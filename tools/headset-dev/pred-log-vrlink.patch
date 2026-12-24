@@ -2,13 +2,13 @@
 # /tmp/q1-shimreplay: the head of /tmp/q1hd/headrec.txt (tools/headset-dev/headrec.py: lines "t_ns qx qy qz qw wx wy wz px py pz
 # vx vy vz", the angular rate in the head's frame, no place in an older file; a recorded one is the wearer's: keep it local, delete
 # it after) replaces the head given to vrlink, from its start each time the flag appears, looped. /tmp/q1-predlog: each vrlink
-# submit's pose (/tmp/q1pred-sub.txt) and the head given (/tmp/q1pred-head.txt). /tmp/q1-eyes-straight: the eyes' speed goes as
-# measured instead of round the neck (quest1_head_rate.h), to compare the two in one stream.
+# submit's pose (/tmp/q1pred-sub.txt) and the head, as the driver gave it and as the PC was told it (/tmp/q1pred-head.txt).
+# /tmp/q1-head-plain: the PC is told the head as measured, not its line (quest1_head_line.h), to compare the two in one stream.
 # Analysis: tools/headset-dev/predfit.py (tools/headset-dev/README.md).
 # Compare settings within one stream session only: the PC's prediction horizon changes between sessions (30-97 ms).
 --- a/src/v4l2shim/quest1_vrlink.c
 +++ b/src/v4l2shim/quest1_vrlink.c
-@@ -2851,6 +2851,28 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
+@@ -2890,6 +2890,28 @@
  	} else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < EMPTY_PASS_NS) {
  		return 0; // VRCompositorError_None
  	}
@@ -37,7 +37,7 @@
  	flash_watch(frame, picture, !picture && !eye_l && !eye_r && !count, now);
  	if (picture) {
  		rec_add('S', (uint32_t)frame, 0, 0, 0, 0);
-@@ -2935,6 +2957,68 @@ static void wmr_as_touch(uint32_t dev, unsigned char *o)
+@@ -2976,6 +2998,68 @@
  	memcpy(o + RAW_DFH_TRANSLATION, t, sizeof(t));
  }
  
@@ -106,7 +106,7 @@
  static uint64_t raw_pose(void *self, uint32_t dev, void *out)
  {
  	uint64_t r = real_raw_pose(self, dev, out);
-@@ -2964,6 +3048,7 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
+@@ -3004,6 +3088,7 @@
  		memcpy(&p, shm, sizeof(p));
  		__atomic_thread_fence(__ATOMIC_ACQUIRE);
  	} while (((seq & 1) || seq != __atomic_load_n(&shm->seq, __ATOMIC_RELAXED)) && ++tries < 100);
@@ -114,19 +114,19 @@
  	double q[4];
  	memcpy(q, o + RAW_ROTATION, sizeof(q));
  	double qn = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-@@ -2988,6 +3073,31 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
- 		q1_head_rate_braked(&rate, p.time_ns, p.ang, ang);
- 		memcpy(o + RAW_ANGULAR, ang, sizeof(ang));
- 		q1_head_eyes_velocity(&rate, p.time_ns, p.q, p.ang, p.vel, vel); // (the eyes go round the neck, not straight on)
-+		{ // test only (pred-log-vrlink.patch): /tmp/q1-eyes-straight: the speed as measured, to compare; the head's pose as the
-+		  // driver gave it to /tmp/q1pred-head.txt
+@@ -3020,6 +3105,34 @@
+ 		memcpy(is.q, p.q, sizeof(is.q)), memcpy(is.p, p.pos, sizeof(is.p));
+ 		memcpy(is.w, p.ang, sizeof(is.w)), memcpy(is.v, p.vel, sizeof(is.v));
+ 		q1_head_line(&head_line, p.time_ns, &is, &line);
++		{ // test only (pred-log-vrlink.patch): /tmp/q1-head-plain: the head as measured, to compare; the head's pose as the driver
++		  // gave it, and the line, to /tmp/q1pred-head.txt
 +			static uint64_t chk;
 +			static int64_t lastt;
 +			static FILE *lf;
-+			static bool straight;
++			static bool plain;
 +			if (now - chk > 300000000ull) {
 +				chk = now;
-+				straight = access("/tmp/q1-eyes-straight", F_OK) == 0;
++				plain = access("/tmp/q1-head-plain", F_OK) == 0;
 +				if (access("/tmp/q1-predlog", F_OK) == 0) {
 +					if (!lf)
 +						lf = fopen("/tmp/q1pred-head.txt", "w");
@@ -135,14 +135,17 @@
 +					lf = NULL;
 +				}
 +			}
-+			if (straight)
-+				memcpy(vel, p.vel, sizeof(vel));
++			if (plain)
++				line = is;
 +			if (lf && p.time_ns != lastt) {
 +				lastt = p.time_ns;
-+				fprintf(lf, "%lld %lld %.7f %.7f %.7f %.7f %.5f %.5f %.5f %.5f %.5f %.5f\n", (long long)p.time_ns, (long long)lead,
++				fprintf(lf, "%lld %lld %.7f %.7f %.7f %.7f %.5f %.5f %.5f %.5f %.5f %.5f", (long long)p.time_ns, (long long)lead,
 +				        p.q[0], p.q[1], p.q[2], p.q[3], p.pos[0], p.pos[1], p.pos[2], p.ang[0], p.ang[1], p.ang[2]);
++				fprintf(lf, " %.7f %.7f %.7f %.7f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.2f %.2f\n", line.q[0], line.q[1], line.q[2],
++				        line.q[3], line.p[0], line.p[1], line.p[2], line.w[0], line.w[1], line.w[2], line.v[0], line.v[1], line.v[2],
++				        head_line.ahead * 1e3, head_line.half * 1e3);
 +			}
 +		}
- 		memcpy(o + RAW_VELOCITY, vel, sizeof(vel));
- 	}
- 	pthread_mutex_unlock(&lock);
+ 		memcpy(o + RAW_POSITION, line.p, sizeof(line.p));
+ 		memcpy(o + RAW_ROTATION, line.q, sizeof(line.q));
+ 		memcpy(o + RAW_ANGULAR, line.w, sizeof(line.w));

@@ -273,7 +273,7 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   recorded head (`/tmp/q1hd/headrec.txt`, from its start each time the flag appears) instead of the head: no one
   wears the headset, Monado is untouched, and runs compare the same motion. Compare settings within one stream session
   only (the PC's horizon changes between sessions, 30-97 ms). predfit also gives how far the pictures' eyes are from the head's
-  at the light, in mm and as a time; `/tmp/q1-eyes-straight` gives vrlink the eyes' speed as measured, to compare
+  at the light, in mm and as a time; `/tmp/q1-head-plain` gives vrlink the head as measured, to compare
   (docs/streaming.md, "The eyes' place while the head turns").
 - `headrec.py record SECONDS FILE` (as root on the headset): q1trackd's head, 500 poses a second with their rates, for
   the replay above; it is the wearer's: keep it local, delete it after. `headrec.py turns FILE` makes one up (turns and nods about

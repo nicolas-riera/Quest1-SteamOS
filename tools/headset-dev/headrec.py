@@ -12,7 +12,7 @@ import struct
 import sys
 import time
 
-NECK = (0.0, 0.075, -0.0805)  # to between the eyes (src/v4l2shim/quest1_head_rate.h)
+NECK = (0.0, 0.075, -0.0805)  # to between the eyes (src/v4l2shim/quest1_head_line.h)
 
 
 def cross(a, b):
