@@ -118,6 +118,54 @@ static inline unsigned qer_take(struct qer_cells *c, int w, int h, struct qhr *o
 	return n;
 }
 
+//! c and the cells next to it: what is drawn has moved a little since
+static inline struct qer_cells qer_grown(const struct qer_cells *c, int w, int h)
+{
+	struct qer_cells g = qer_none(), eye = qer_none();
+	for (int y = 0; y < QER_ROWS; y++) {
+		const uint64_t r = c->row[y], wide = r | r << 1 | r >> 1;
+		g.row[y] |= wide;
+		if (y > 0)
+			g.row[y - 1] |= wide;
+		if (y + 1 < QER_ROWS)
+			g.row[y + 1] |= wide;
+	}
+	qer_add(&eye, (struct qhr){0, 0, w, h}, w, h);
+	for (int y = 0; y < QER_ROWS; y++)
+		g.row[y] &= eye.row[y];
+	return g;
+}
+
+//! c as QER_FEW rectangles of pixels at most, which may hold more than c does and lie over one another: for a clear before anything is drawn.
+//! Each costs the CPU more than the pixels too many cost the GPU (2026-12-24: as exact rectangles, and the depth again before each
+//! draw, vkCmdClearAttachments took 15 % of vrcompositor's render thread, 1.2 ms a frame).
+#define QER_FEW 6
+static inline unsigned qer_few(struct qer_cells c, int w, int h, struct qhr out[QER_FEW])
+{
+	struct qhr r[24];
+	unsigned n = 0;
+	for (unsigned got; (got = qer_take(&c, w, h, r + n, 24 - n)) > 0;) {
+		n += got;
+		const unsigned most = qer_count(&c) ? 12 : QER_FEW; // (more to come: room for it)
+		while (n > most) {
+			unsigned a = 0, b = 1;
+			int64_t least = INT64_MAX;
+			for (unsigned i = 0; i < n; i++)
+				for (unsigned j = i + 1; j < n; j++) {
+					const struct qhr u = qhr_union(r[i], r[j]);
+					const int64_t more = (int64_t)(u.x1 - u.x0) * (u.y1 - u.y0) - (int64_t)(r[i].x1 - r[i].x0) * (r[i].y1 - r[i].y0) -
+					                     (int64_t)(r[j].x1 - r[j].x0) * (r[j].y1 - r[j].y0);
+					if (more < least)
+						least = more, a = i, b = j;
+				}
+			r[a] = qhr_union(r[a], r[b]);
+			r[b] = r[--n];
+		}
+	}
+	memcpy(out, r, n * sizeof(r[0]));
+	return n;
+}
+
 //! What a buffer holds: nothing but transparent black outside of `held`. Not `known`: anything.
 struct qer_buf
 {

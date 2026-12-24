@@ -87,9 +87,51 @@ static void outlines(void)
 	qer_add_outline(&c, bad, 2, 4, w, h); // (no crash; quest1_backdrop.h gives none)
 }
 
+//! A few rectangles over any cells: all of them, inside the eye, and not much more than them
+static void few(void)
+{
+	double held = 0, cleared = 0;
+	for (int t = 0; t < 3000; t++) {
+		struct qer_cells c = qer_none();
+		for (int k = rand() % 5; k > 0; k--) {
+			const int x = rand() % w, y = rand() % h, s = 20 + rand() % 300;
+			if (k % 2) {
+				const float l[1][4] = {{(float)x, (float)y, rnd(0, 1500), rnd(0, 1664)}};
+				qer_add_outline(&c, l, 1, 4, w, h);
+			} else {
+				add_around(&c, (struct qhr){x - s, y - s, x + s, y + s}, (struct qhr){x - s + 70, y - s + 70, x + s - 70, y + s - 70}, w, h);
+			}
+		}
+		struct qhr r[QER_FEW];
+		struct qer_cells got = qer_none(), left = c;
+		const unsigned n = qer_few(c, w, h, r);
+		CHECK(n <= QER_FEW && (n == 0) == (qer_count(&c) == 0));
+		for (unsigned i = 0; i < n; i++) {
+			CHECK(!qhr_none(r[i]) && r[i].x0 >= 0 && r[i].y0 >= 0 && r[i].x1 <= w && r[i].y1 <= h);
+			qer_add(&got, r[i], w, h);
+		}
+		CHECK(!qer_sub(&left, &got));
+		held += qer_count(&c), cleared += qer_count(&got);
+		const struct qer_cells g = qer_grown(&c, w, h);
+		left = c;
+		CHECK(!qer_sub(&left, &g));
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				int near = 0;
+				for (int j = -1; j <= 1; j++)
+					for (int i = -1; i <= 1; i++)
+						near |= y + j >= 0 && y + j < H && x + i >= 0 && x + i < W && (c.row[y + j] >> (x + i)) & 1;
+				CHECK(((g.row[y] >> x) & 1) == (unsigned)near);
+			}
+		CHECK((g.row[0] >> W) == 0 && g.row[H] == 0);
+	}
+	CHECK(cleared < 2.2 * held);
+}
+
 int main(void)
 {
 	outlines();
+	few();
 	static unsigned char color[4][H][W], meant[H][W], depth[H][W], all[H][W];
 	struct qer_buf b[4];
 	memset(b, 0, sizeof(b));

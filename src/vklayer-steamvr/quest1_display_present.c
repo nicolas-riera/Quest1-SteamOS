@@ -3,6 +3,7 @@
 
 static void qmc_reserved(int idx); // quest1_compose.c
 static void qbd_reserved(int idx); // quest1_backdrop.c
+static void qrv_reserved(int idx); // quest1_roomview.c
 
 static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphore semaphore, VkFence fence,
                            uint32_t *index)
@@ -53,6 +54,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 		qmc_reserved((int)found);
 		qbd_reserved((int)found);
 		qpg_reserved((int)found);
+		qrv_reserved((int)found);
 	}
 	sc->next = (found + 1) % sc->count;
 	qd_stats.acquire += now_ns() - t0;

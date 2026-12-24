@@ -98,6 +98,8 @@ static PFN_vkVoidFunction device_intercept(const char *name)
 	I("vkAllocateCommandBuffers", AllocateCommandBuffers)
 	I("vkFreeCommandBuffers", FreeCommandBuffers)
 	I("vkDestroyCommandPool", DestroyCommandPool)
+	I("vkResetCommandBuffer", ResetCommandBuffer)
+	I("vkResetCommandPool", ResetCommandPool)
 	I("vkBeginCommandBuffer", BeginCommandBuffer)
 #undef I
 	return NULL;
