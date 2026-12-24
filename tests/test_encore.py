@@ -868,7 +868,7 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
         return r.returncode, log.read_text().splitlines()
 
     assert run("close")[0] == 0 and not press.exists()  # closed: the button would open it
-    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "left connected 2\nleft system 1 0.2\n"
+    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right connected 2\nright system 1 0.2\n"
     manifest = tmp_path / "m.vrmanifest"
     manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
     assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])

@@ -81,7 +81,8 @@ static int close_dashboard()
 		if (!f) {
 			perror("vrdash: " Q1_CTRL_PRESS);
 		} else {
-			fputs("left connected 2\nleft system 1 0.2\n", f);
+			// the right one: while a Quest game runs the left button is the game's (quest_game.h)
+			fputs("right connected 2\nright system 1 0.2\n", f);
 			fclose(f);
 			const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 			while ((open = ov->IsDashboardVisible()) && std::chrono::steady_clock::now() < until)
