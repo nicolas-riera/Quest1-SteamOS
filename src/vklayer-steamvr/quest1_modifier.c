@@ -75,7 +75,7 @@ static void qnv_prewarm(void);
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice pd, VkFormat format,
                                                                     VkFormatProperties2 *p)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	WITH_UNLINKED(p, in->GetPhysicalDeviceFormatProperties2(pd, format, p));
 	if (!qdb_front())
 		return;
@@ -111,7 +111,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties2(Vk
                                                                             const VkPhysicalDeviceImageFormatInfo2 *info,
                                                                             VkImageFormatProperties2 *out)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	const VkPhysicalDeviceExternalImageFormatInfo *ext =
 	    find_struct(info->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO);
 	bool dmabuf = ext && ext->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;

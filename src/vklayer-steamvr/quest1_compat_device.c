@@ -36,7 +36,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	PFN_vkGetInstanceProcAddr gipa = chain->u.pLayerInfo->pfnNextGetInstanceProcAddr;
 	PFN_vkGetDeviceProcAddr gdpa = chain->u.pLayerInfo->pfnNextGetDeviceProcAddr;
 	chain->u.pLayerInfo = chain->u.pLayerInfo->pNext;
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	PFN_vkCreateDevice next_create = (PFN_vkCreateDevice)gipa(in->handle, "vkCreateDevice");
 
 	// remove the advertised-only extensions and their feature structures

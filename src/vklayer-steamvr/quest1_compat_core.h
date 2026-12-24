@@ -205,6 +205,20 @@ static struct instance *any_instance(void)
 	return r;
 }
 
+/// The instance of a physical device. When its mark is no instance's we know, the first one's functions, and a line in the log: a Quest
+/// game's engine on ANGLE died here instead at its start (2026-12-24, SIGSEGV in vkEnumerateDeviceExtensionProperties, called by
+/// SteamVR's client), most likely of the heap that Android's loader had spoilt (quest1_names.h).
+static struct instance *instance_of_pd(VkPhysicalDevice pd)
+{
+	struct instance *in = instance_of(pd);
+	static bool said;
+	if (!in && (in = any_instance()) && !said) {
+		said = true;
+		LOG("physical device %p (mark %p) is of no instance recorded: taken for one of the first\n", (void *)pd, key_of(pd));
+	}
+	return in;
+}
+
 static struct device *device_of(const void *dispatchable)
 {
 	void *k = key_of(dispatchable);
