@@ -33,8 +33,14 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   alone, the dashboard, the room view, both, then the dashboard toggled; vrcompositor's fps, Monado's warp, the
   spectator's and each GPU context's time. Without the controllers' models, the pointer and the hands, the bench gave
   71 fps where the worn session fell to 25-55 (2026-12-16).
+- `spectcost.py LABEL [off|encode|session]` (`gputrace.sh` beside it, `venctest` in /root): what the spectator's picture costs, in ~25 s: the
+  GPU's time by context a frame and a second, the frame rates, the pictures and their encodes, the CPU of the threads involved. `encode` takes
+  the pictures as Steam's stream does, without a PC.
+- `spect-knobs.patch` (Monado): the spectator's picture on a lower GPU ring, through the file, or without Steam's page, switched live
+  by `/tmp/quest1-spect-knobs` to compare on one boot.
 - `spectgreen.py SECONDS`: the spectator's pictures with the PC's key colour left in (a green flash), from a grid of
-  their chroma; no picture kept.
+  their chroma; no picture kept. Reads the file, which a session with Steam's own encoder no longer fills (docs/streaming.md, 2026-12-24):
+  `copy` in `spect-knobs.patch` brings it back.
 - `stallcatch.py SECONDS [OUTDIR] [MS]`: a flight recorder for the tracking's rare stalls: keeps the last seconds of who
   blocked, the memory reclaim and the storage's requests in a ftrace instance, saved when Meta's sensor HAL reports a
   packet that took MS (15) or more.

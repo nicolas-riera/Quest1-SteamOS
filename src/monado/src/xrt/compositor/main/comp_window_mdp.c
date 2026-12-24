@@ -45,8 +45,10 @@
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
 #include "quest1_warp_jump.h"
-#include "quest1_spect_spv.h"
 #include "quest1_page.h"
+#include "quest1_spect_gpu.h"
+#include "quest1_spect_pace.h"
+#include "quest1_spect_pool.h"
 #include "quest1_warp_soa.h"
 #include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
@@ -58,6 +60,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/socket.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -142,6 +145,8 @@ android_dlsym(void *handle, const char *symbol);
 //! threads (50) and Meta's pose thread (52). As a normal thread under Steam's load (load average ~10) it woke late
 //! and a frame vrcompositor had finished in time missed the warp: the panels showed the previous one again.
 #define MDP_DIRECT_RT_PRIO 53
+//! The spectator's thread (comp_window_mdp_spect.c): after all of these, before the normal ones
+#define MDP_SPECT_RT_PRIO 1
 //! Exists while the panels are (going) off: an external scanout must not commit then.
 #define MDP_PANELS_OFF "/tmp/quest1-panels-off"
 //! Exists while the proximity sensor says nobody wears the headset (the sensor alone: not standby, not "nothing
@@ -213,7 +218,6 @@ struct direct_buf
 	VkImageView view;
 	VkFramebuffer fb;      //!< outputs
 	VkDescriptorSet set;   //!< sources
-	bool transfer_src;     //!< sources: can be blitted from (spect_tick)
 	uint32_t w, h;         //!< stream buffers: their size (the others: the layer's eye size)
 	bool hud;              //!< a buffer of head-locked overlays (sampled with a transparent border)
 	VkDescriptorSet combo; //!< head-locked overlays: theirs and the frame's (warp_render)
@@ -263,6 +267,7 @@ struct direct_page
 	struct q1d_tex tex; //!< id 0: none
 	uint32_t w, h;
 	int fd;             //!< its memory, until it is imported; -1
+	int spect_fd;       //!< ... and for the spectator's device
 	VkImage image;
 	VkDeviceMemory mem;
 	VkImageView view;
@@ -320,50 +325,97 @@ struct direct_vk
 	VkQueryPool qp;
 };
 
-//! Remote Play spectator (see spect_tick): its conversion objects and shared file
+//! A buffer the spectator's picture reads: the thread has a reference on it (comp_window_mdp_spect.c)
+struct spect_ref
+{
+	AHardwareBuffer *ahb; //!< NULL: none
+	uint32_t w, h;
+};
+
+//! What the vsync thread asks the "Quest1 spect" thread to draw
+struct spect_request
+{
+	struct spect_params params;
+	struct spect_ref src[SPECT_SOURCES]; //!< (SPECT_PAGE is the panel below)
+	bool swap_rb;                        //!< the layer's buffers hold B, G, R, A
+	bool keyed, empty;
+	int hud_rect[4];
+	struct q1d_page_half page; //!< a panel left out of the frame, and its texture; page_tex.id 0: none
+	struct q1d_tex page_tex;
+	uint32_t page_w, page_h;
+	int page_fd; //!< its memory, for the first time; -1
+};
+
+//! The images of buffers read before, on the spectator's device: four frames, the pictures under them, the overlays over them, panels
+#define SPECT_CACHED 20
+struct spect_cached
+{
+	AHardwareBuffer *ahb;
+	uint32_t page; //!< or a panel's texture, by its id
+	struct spect_image img;
+	int64_t used_ns;
+};
+
+//! A buffer the video encoder reads
+struct spect_given
+{
+	AHardwareBuffer *ahb;
+	struct spect_image img;
+};
+
+//! The pictures in a file, for who is not the encoder
+struct spect_file
+{
+	struct spect_image target;
+	VkBuffer buf; //!< copied here for the CPU (cached memory)
+	VkDeviceMemory mem;
+	uint8_t *map;
+	bool invalidate; //!< before the CPU reads it
+	uint8_t *shm;
+	size_t size;
+};
+
+struct spect_stats
+{
+	int64_t since, took;
+	double gpu_ms;
+	uint32_t n;
+};
+
+enum spect_state
+{
+	SPECT_IDLE = 0, //!< the request is the vsync thread's to fill in
+	SPECT_ASKED,    //!< the spectator's thread draws it
+};
+
+//! Remote Play spectator (comp_window_mdp_spect.c)
 struct direct_spect
 {
-	bool ready;
+	pthread_t thread;
+	bool running;
+	int wake_fd, listen_fd;
+	// atomic
+	int quit;
+	int state;       //!< enum spect_state
+	int ready;       //!< there is a device, and a buffer for the next picture
+	int hold;        //!< 1 + the layer's image that is read, 0 none: not given back until then
+	int forget;      //!< the layer is gone: its buffers with it
+	int page_failed; //!< panels cannot be read: vrcompositor draws them while the spectator runs
+	int64_t want_ns; //!< the last vsync that wanted pictures
+
+	struct spect_request req;
+	// the vsync thread's
+	struct spect_pace pace;
+	int64_t woken_ns;
+	// the spectator's thread's
+	struct spect_gpu gpu;
 	int64_t failed_ns; //!< as direct_vk's
-	VkSampler sampler;
-	VkDescriptorSetLayout dsl;
-	VkDescriptorPool dpool;
-	VkDescriptorSet set;
-	VkPipelineLayout playout;
-	//! quest1_spect_spv.h: crop, scale and NV12, by [luma, chroma][with the head-locked overlays][SPECT_PIPE]
-	VkPipeline pipeline[2][2][5];
-	VkImage plane[2]; //!< the NV12 planes, drawn (device memory)
-	VkDeviceMemory plane_mem[2];
-	VkImageView plane_view[2];
-	VkRenderPass rp[2];
-	VkFramebuffer fb[2];
-	VkQueryPool qp;         //!< the pass's GPU time, for the log
-	PFN_vkGetQueryPoolResults get_query;
-	float ts_period;
-	int initing; //!< atomic: spect_init_thread makes the objects
-	VkBuffer buf; //!< the planes copied here for the CPU (cached memory)
-	VkDeviceMemory buf_mem;
-	uint8_t *map;
-	VkBuffer ubuf; //!< struct spect_params, the shader's uniform buffer (host visible, coherent)
-	VkDeviceMemory ubuf_mem;
-	void *umap;
-	VkDevice device;                               //!< for the thread's invalidate
-	PFN_vkInvalidateMappedMemoryRanges invalidate; //!< not in vk_bundle
-	bool noncoherent; //!< buf_mem needs an invalidate before the thread reads it
-	VkCommandPool cpool;
-	VkCommandBuffer cmd;
-	VkFence fence;
-	bool submitted;   //!< a copy is on the GPU
-	int busy;         //!< atomic: from a copy's submit until the thread has published it
-	int64_t last_ns;  //!< last copy submitted
-	int64_t want_ns;  //!< last tick that wanted copies
-	int fd;           //!< the shared file, mapped at shm
-	uint8_t *shm;
-	size_t shm_size;
-	bool thread_running;
-	pthread_mutex_t mtx;
-	pthread_cond_t cond;
-	bool go;
+	int64_t first_ns;  //!< since when pictures are wanted, 0 not
+	struct spect_pool pool;
+	struct spect_given given[SPECT_POOL];
+	struct spect_cached cache[SPECT_CACHED];
+	struct spect_file file;
+	struct spect_stats stats;
 };
 
 struct mdp_direct_stats
@@ -1382,6 +1434,7 @@ factory_create_target(const struct comp_target_factory *ctf, struct comp_composi
 	}
 	*(void **)&t->get_native_handle = get_handle;
 	direct_init(t, nw);
+	spect_start(t);
 
 	// Shown until the sensor says otherwise: its first state comes right after opening.
 	t->worn = true;

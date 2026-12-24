@@ -2,11 +2,14 @@
 // (CGameStreamVideoStageV4L2, see quest1_v4l2.c), to check quest1_v4l2 on the venus encoder without Steam.
 //
 //   LD_PRELOAD=libquest1_v4l2.so venctest [-d /dev/video-enc0] [-c h264|hevc] [-s 1280x720] [-r 60] [-b kbit/s]
-//                                         [-n frames] [-k keyframe-at] [-o out.264] [-S libtier0_s.so]
+//                                         [-n frames] [-k keyframe-at] [-o out.264] [-S libtier0_s.so] [-M]
 //
 // -S: also Steam's rule for dropping the hardware encoder (quest1_encode_clock.h), on Steam's own clock and with its
 // 100 ms wait. 2026-12-22, 14 busy threads and venctest at nice 4 (44 ms a frame): 145 late of 150 and dropped at frame
 // 104 with the library before, none late with it.
+//
+// -M: what the headset shows instead of the clip, as Steam's VR stream has it (Remote Play's spectator, without a PC): the library puts
+// Monado's pictures in the place of ours, and makes us wait for each. As the user Steam runs as; an output file then shows the wearer's view.
 //
 // Per frame: moving bars (luma) over a chroma ramp, written with the S_FMT bytesperline and the UV plane right
 // under the S_FMT height, as Steam writes them. Reports encode latency (QBUF of the frame to DQBUF of its
@@ -27,6 +30,8 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+
+#define SPECT_TRIGGER "/tmp/quest1-spectator"
 
 static int fd;
 
@@ -66,7 +71,8 @@ int main(int argc, char **argv)
 	unsigned w = 1280, h = 720;
 	uint64_t (*ticks)(void) = NULL, hz = 0;
 	int late = 0, count = 0, count_max = 0, dropped = -1;
-	for (int o; (o = getopt(argc, argv, "d:c:s:r:b:n:k:o:S:")) != -1;) {
+	void (*spectator)(void) = NULL;
+	for (int o; (o = getopt(argc, argv, "d:c:s:r:b:n:k:o:S:M")) != -1;) {
 		switch (o) {
 		case 'd': dev = optarg; break;
 		case 'c': hevc = !strcmp(optarg, "hevc"); break;
@@ -91,6 +97,15 @@ int main(int argc, char **argv)
 			printf("Steam's clock: %.0f MHz\n", hz / 1e6);
 			break;
 		}
+		case 'M':
+			*(void **)&spectator = dlsym(RTLD_DEFAULT, "quest1_v4l2_spectator");
+			if (!spectator) {
+				fprintf(stderr, "venctest: -M needs the preloaded library\n");
+				return 2;
+			}
+			close(open(SPECT_TRIGGER, O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
+			spectator();
+			break;
 		default: return 2;
 		}
 	}
@@ -173,7 +188,9 @@ int main(int argc, char **argv)
 	int keys = 0, bad = 0;
 	for (int n = 0; n < frames; n++) {
 		uint32_t i = n % nout;
-		if (n >= (int)nout) { // take a raw buffer back
+		if (spectator)
+			spectator();
+		if (n >= (spectator ? 1 : (int)nout)) { // take a raw buffer back (Steam: each after its bitstream)
 			struct v4l2_plane p = {0};
 			struct v4l2_buffer b = {.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE, .memory = V4L2_MEMORY_MMAP, .m.planes = &p, .length = 1};
 			must(ioctl(fd, VIDIOC_DQBUF, &b), "DQBUF OUTPUT");
@@ -181,10 +198,10 @@ int main(int argc, char **argv)
 		}
 		uint64_t s0 = ticks ? ticks() : 0;
 		uint8_t *y = omap[i], *uv = omap[i] + stride * h; // Steam's layout
-		for (unsigned r = 0; r < h; r++)
+		for (unsigned r = 0; !spectator && r < h; r++)
 			for (unsigned c = 0; c < w; c++)
 				y[r * stride + c] = (uint8_t)(((c + n * 8) / 64 % 2) ? 200 : 40) + (uint8_t)(r * 32 / h);
-		for (unsigned r = 0; r < h / 2; r++)
+		for (unsigned r = 0; !spectator && r < h / 2; r++)
 			for (unsigned c = 0; c < w; c += 2) {
 				uv[r * stride + c] = (uint8_t)(c * 255 / w);
 				uv[r * stride + c + 1] = (uint8_t)(r * 2 * 255 / h);
@@ -260,6 +277,8 @@ int main(int argc, char **argv)
 	for (uint32_t i = 0; i < ncap; i++)
 		munmap(cmap[i], clen[i]);
 	close(fd);
+	if (spectator)
+		unlink(SPECT_TRIGGER);
 	if (f)
 		fclose(f);
 	return bad ? 1 : 0;

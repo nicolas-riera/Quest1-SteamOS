@@ -34,7 +34,8 @@ static void
 direct_release_unused(struct mdp_direct *D)
 {
 	for (uint32_t i = 0; i < D->count; i++) {
-		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend) {
+		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend ||
+		    (int)i + 1 == __atomic_load_n(&D->spect.hold, __ATOMIC_ACQUIRE)) { // (the spectator's picture reads it)
 			continue;
 		}
 		bool used = false;
@@ -75,7 +76,9 @@ static void
 warp_free_page(struct mdp_target *t, uint32_t k);
 
 static void
-spect_stop(struct mdp_target *t);
+spect_quit(struct mdp_target *t);
+static void
+spect_layer_gone(struct mdp_target *t);
 
 //! Call with D->lock held.
 static void
@@ -83,6 +86,7 @@ direct_reset(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
 	direct_flush_commits(D);
+	spect_layer_gone(t);
 	warp_free(t);
 	for (uint32_t i = 0; i < Q1D_MAX_IMAGES; i++) {
 		for (int h = 0; h < 2; h++) {
@@ -186,7 +190,8 @@ direct_thread_func(void *ptr)
 			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads)
 			warp_free_page(t, m.index);
 			if (fd >= 0) {
-				D->page[m.index] = (struct direct_page){.tex = m.tex, .w = m.width, .h = m.height, .fd = fd};
+				D->page[m.index] = (struct direct_page){.tex = m.tex, .w = m.width, .h = m.height, .fd = fd,
+				                                           .spect_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0)};
 			}
 			pthread_mutex_unlock(&D->lock);
 			U_LOG_W("mdp: page %u from the layer: %ux%u, format %u%s", m.index, m.width, m.height, m.tex.format,
@@ -345,7 +350,7 @@ direct_init(struct mdp_target *t, void *nw)
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
 	for (int k = 0; k < Q1D_PAGES; k++) {
-		D->page[k].fd = -1;
+		D->page[k].fd = D->page[k].spect_fd = -1;
 	}
 	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
 	pthread_mutexattr_t ma;
@@ -389,6 +394,7 @@ direct_destroy(struct mdp_target *t)
 	close_fd(&D->client_fd);
 	direct_reset(t);
 	pthread_mutex_unlock(&D->lock);
+	spect_quit(t);
 	if (D->listen_fd >= 0) {
 		close_fd(&D->listen_fd);
 		unlink(Q1D_SOCKET);

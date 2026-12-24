@@ -13,11 +13,13 @@
 //   nothing of the page is in the depth buffer: a frame with such a thing over it has the page drawn whole.
 // - The texture is the image vrcompositor made and gave Steam's browser to draw into; Monado makes the same image over the same memory.
 //   Who writes it and when is as before: vrcompositor's draw read it at any time too.
-// - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a keyed stream, head-locked overlays, Remote Play's
-//   spectator, an older Monado) is drawn as SteamVR does.
+// - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a keyed stream, a head-locked overlay over the page,
+//   an older Monado) is drawn as SteamVR does. A head-locked overlay elsewhere is in nobody's way: Remote Play's watching icon is one, for
+//   the whole of a session, and had every page drawn by SteamVR meanwhile (2026-12-24; quest1_page_hud.h).
 // "drawpage" in /tmp/quest1-layer turns it off.
 
 #include "quest1_page.h"
+#include "quest1_page_hud.h"
 
 #define QPG_IMGS 32
 #define QPG_VIEWS 128
@@ -59,6 +61,8 @@ static struct
 	uint32_t next_id;
 	struct q1d_page frame[QD_MAX_IMAGES]; //!< each image's frame's
 	_Atomic uint64_t hold_ns;             //!< something that forbids it was seen
+	float hud[2][4];                      //!< where the last frame had head-locked overlays, by eye (u0, v0, u1, v1)
+	uint64_t hud_ns;                      //!< when
 	_Atomic unsigned n_cut, n_whole, n_behind;
 } qpg = {PTHREAD_MUTEX_INITIALIZER};
 
@@ -269,6 +273,22 @@ static bool qpg_panel(const float *u, const float mesh[4], bool curved, struct q
 	return q1_page_make(&d, (int)qs_scene_w, (int)qs_scene_h, p);
 }
 
+//! Whether a head-locked overlay lies over this part of the eye: Monado draws those in a pass of their own, that knows nothing of the page
+static bool qpg_hud_over(int eye, const float rect[4])
+{
+	pthread_mutex_lock(&qpg.lock);
+	const float *h = qpg.hud[eye & 1];
+	const bool over = qpg.hud_ns && now_ns() - qpg.hud_ns < QPG_HOLD_NS && q1_hud_over_page(h, rect);
+	static bool logged;
+	if (over && !logged) {
+		logged = true;
+		LOG("page: a head-locked overlay (%.2f %.2f %.2f %.2f) lies over the panel (%.2f %.2f %.2f %.2f): SteamVR draws it\n", h[0], h[1],
+		    h[2], h[3], rect[0], rect[1], rect[2], rect[3]);
+	}
+	pthread_mutex_unlock(&qpg.lock);
+	return over;
+}
+
 //! A draw of the frame's own, at `rect` (NULL: not known where) and `depth`, in the eye's passes that Monado puts over another picture.
 //! True: it is a panel that is left out inside of p->rect, by qpg_draw, which comes next.
 static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
@@ -282,8 +302,11 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 	int place = -1;
 	if (one && !qpg_is_off) {
 		const char *name = qd_pipeline_name((VkPipeline)s->pipe);
-		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p))
+		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p)) {
 			would = true;
+			if (qpg_hud_over(s->eye, p->rect))
+				qpg_hold();
+		}
 		// held: drawn whole, but what is drawn after it is looked at all the same, or the page went away for a frame each second
 		if (would && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS) {
 			would = false;
@@ -413,9 +436,16 @@ static void qpg_mon_connected(void)
 //! qs_mon_present, sc->mutex held: the panel left out of image idx's frame. The textures go first, once each.
 static void qpg_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_msg *f)
 {
-	if (f->hud) // Monado draws them over the frame in a pass of their own, that knows nothing of the page
-		atomic_store(&qpg.hold_ns, now_ns());
 	pthread_mutex_lock(&qpg.lock);
+	if (f->hud) { // (for the next frames: this one is drawn)
+		for (int h = 0; h < 2; h++) {
+			if (f->hud & (0x100u << h))
+				memcpy(qpg.hud[h], f->hud_rect[h], sizeof(qpg.hud[h]));
+			else
+				memset(qpg.hud[h], 0, sizeof(qpg.hud[h]));
+		}
+		qpg.hud_ns = now_ns();
+	}
 	for (uint32_t i = 0; i < Q1D_PAGES; i++) {
 		typeof(qpg.place[0]) *pl = &qpg.place[i];
 		const struct qpg_img *e = pl->gone ? NULL : qpg_find(pl->img);
