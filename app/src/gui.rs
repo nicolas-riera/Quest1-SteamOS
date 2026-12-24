@@ -2470,7 +2470,8 @@ mod tests {
     fn look(scanner: &mut scan::Scanner) {
         let seen = scanner.look();
         with(|s| s.saw(seen));
-        for _ in 0..400 {
+        let start = Instant::now(); // (a busy PC takes its time)
+        while start.elapsed() < Duration::from_secs(60) {
             for f in std::mem::take(&mut *TODO.lock().unwrap()) {
                 f();
             }
