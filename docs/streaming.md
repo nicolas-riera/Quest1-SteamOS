@@ -3470,6 +3470,20 @@ places, not contents.
 
 The figures by scene are in [performance.md](performance.md).
 
+**The right picture in the right place, with the head moving (2026-12-24, 23:35).** Two markers at one place of the world, one drawn by the PC into the stream, one by
+the headset (`pcmarker.py`, `q1marker.cpp`), 104 Hz, real stream, a made-up head motion, 219 snapshots of the panels, both eyes. What lies between the two,
+along the turn (rms), and how late the PC's marker is:
+
+| motion | with vrcompositor's frames | by themselves |
+| --- | --- | --- |
+| still | 0 px | 0 px |
+| yaw, 20 deg/s at most | 0.4 px, 1.6 ms | 0.2 px, 0.7 ms |
+| pitch, 20 deg/s | 0.3 px, 1.1 ms | 0.2 px, 0.6 ms |
+| yaw, 60 deg/s | 1.1 px, 1.5 ms | 0.4 px, 0.4 ms |
+| pitch, 60 deg/s | 0.7 px, 0.8 ms | 0.3 px, 0.4 ms |
+
+No picture was off by more than 0.05 degrees (0.10 before): none came with another one's pose. The layer had the four fixes below.
+
 **What a read of the whole path found (2026-12-24, 23:30)**, that benches of minutes had not shown; each is fixed and has a test off the headset:
 
 - *"No frame shows the stream", at random.* `now - atomic_load(&asked_ns)` with the clock read first: a frame of vrcompositor's that stored its time between
