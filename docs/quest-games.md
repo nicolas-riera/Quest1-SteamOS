@@ -321,6 +321,10 @@ The engine works out the same from SteamVR's angles, which are Meta's own here [
 **QuakeQuest's picture in three quarters of the lens' width is the game's own.** While it plays its demo, and in its menu, it draws on a screen of 2 by 1.5 m, 1.5 m away (`SCREEN_COORDS` and `modelScreen` in its v1.4.1 `QuakeQuest_SurfaceView.c`), over a colour of 1 % red: the dark red that reaches the edges of the lens in the snapshots [R].
 A game that is played fills the view.
 
+**The size of an eye is a multiple of what a game is told** (Venture's `eye_scale`): Beat Saber renders 1.206 times as much, so it is told 1008x1114 to render 1216x1344. It shows its start at 1.0 for 15 s. A start that ended in these wrote 1.003 down, the next one was told
+1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only after 90 s now (patch 25,
+`encore/eye_size.h`) [T].
+
 ## What Horizon OS did for a game, and what is done here
 
 | Horizon OS on this headset | Here |

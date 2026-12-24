@@ -1045,6 +1045,42 @@ def test_the_next_frame_is_asked_for_once_and_met_by_its_end():
     assert code.index("next_frame.take()") < code.index("ahead_info.displayTime = host->frame.predictedDisplayTime")
 
 
+@posix
+def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
+    """encore/eye_size.h, Beat Saber's own case played back: known by 1.206, started, ended while it showed its start (1008 wide),
+    started again. It must be told some 1008 then and render 1216, not be told 1216 and ask for 1472, which SteamVR had no memory for."""
+    exe = build_native('#include "encore/eye_size.h"\n#include <cassert>\n#include <cmath>\n' + r"""
+    using namespace std::chrono;
+    constexpr double whole = 1216;
+    static std::optional<double> file;  // what is written down
+    static std::mutex reading;
+    static std::optional<double> read() { std::lock_guard l(reading); return file; }
+    struct Start {  // the engine, from a game's start to its end
+        std::optional<double> known = read();
+        double told = std::round(whole / known.value_or(1));
+        encore::EyeSize size;
+        explicit Start(milliseconds patience = milliseconds(300)) : size(patience) {}
+        double renders(double multiple) {
+            const double wide = std::round(told * multiple), learned = wide / told;
+            size.learned(learned, known, [learned] { std::lock_guard l(reading); file = learned; });
+            return wide;
+        }
+    };
+    static bool near(std::optional<double> a, double b) { return a && std::fabs(*a - b) < 0.002; }
+    int main() {
+        { Start first; assert(first.told == 1216 && first.renders(1.0) == 1216); assert(near(read(), 1.0));
+          assert(first.renders(1.206) == 1466 && near(read(), 1.206)); }  // nothing was known: too large, once
+        { Start cut{hours(1)}; assert(cut.told == 1009 && cut.renders(1.0) == 1009); assert(near(read(), 1.206)); }  // its process ends here, its wait with it
+        { Start again; assert(again.told == 1009 && again.renders(1.0) == 1009 && again.renders(1.206) == 1217); }
+        std::this_thread::sleep_for(milliseconds(500));
+        assert(near(read(), 1.206));  // the small picture's turn is over
+        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // a game that has changed
+        assert(near(read(), 1.0));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    assert "size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier)" in added("25-eye-size-of-a-start.patch")
+
+
 def test_games_run_at_the_headsets_own_rate():
     """72 frames a second at the most, at 90 Hz too, until 2026-12-24."""
     assert "VENTURE_FRAME_RATE" not in (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
