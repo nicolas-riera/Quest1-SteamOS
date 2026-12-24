@@ -31,6 +31,8 @@ static struct qbm
 	uint64_t b;
 	VkDeviceSize size;
 	bool known;
+	bool flat;   //!< read as vertices of 20 bytes, their texture coordinates go with x and y alone:
+	float uv[4]; //!< ... uv[0] + uv[1] * x, uv[2] + uv[3] * y
 	float lo[2][3], hi[2][3]; //!< read as vertices of 20 and of 32 bytes, their position first (vrcompositor's two kinds)
 } qbm_bufs[QBM_BUFS];
 static pthread_mutex_t qbm_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -59,6 +61,35 @@ static void qbm_note_buffer(VkBuffer b, const VkBufferCreateInfo *ci)
 	pthread_mutex_unlock(&qbm_lock);
 }
 
+//! Whether the texture coordinates of vertices of 20 bytes in the box lo..hi are uv[0] + uv[1] * x and uv[2] + uv[3] * y
+static bool qbm_uv(const void *data, VkDeviceSize size, const float *lo, const float *hi, float uv[4])
+{
+	float at[2][2] = {{0}}, v[5];
+	const VkDeviceSize n = size / 20;
+	if (n < 4 || n > 4096 || size % 20 || !(hi[0] > lo[0]) || !(hi[1] > lo[1]) || lo[2] != 0 || hi[2] != 0)
+		return false;
+	for (int pass = 0; pass < 2; pass++) {
+		for (VkDeviceSize i = 0; i < n; i++) {
+			memcpy(v, (const uint8_t *)data + i * 20, sizeof(v));
+			for (int k = 0; k < 2; k++) {
+				if (!pass) {
+					if (v[k] == lo[k])
+						at[k][0] = v[3 + k];
+					if (v[k] == hi[k])
+						at[k][1] = v[3 + k];
+				} else if (!(fabsf(uv[2 * k] + uv[2 * k + 1] * v[k] - v[3 + k]) < 1e-3f)) {
+					return false;
+				}
+			}
+		}
+		for (int k = 0; k < 2 && !pass; k++) {
+			uv[2 * k + 1] = (at[k][1] - at[k][0]) / (hi[k] - lo[k]);
+			uv[2 * k] = at[k][0] - uv[2 * k + 1] * lo[k];
+		}
+	}
+	return uv[1] != 0 && uv[3] != 0;
+}
+
 //! The buffer gets `data` (NULL: something the layer does not see) at `off`.
 static void qbm_write(VkBuffer b, VkDeviceSize off, VkDeviceSize size, const void *data)
 {
@@ -82,6 +113,7 @@ static void qbm_write(VkBuffer b, VkDeviceSize off, VkDeviceSize size, const voi
 				}
 			}
 		}
+		m->flat = m->known && qbm_uv(data, size, m->lo[0], m->hi[0], m->uv);
 	}
 	pthread_mutex_unlock(&qbm_lock);
 }
@@ -122,7 +154,13 @@ static struct
 	_Atomic unsigned n_frame, n_draw, n_keep, n_all, n_full;
 } qbd = {PTHREAD_MUTEX_INITIALIZER, .eye = {{.cur = -1}, {.cur = -1}}};
 
-static _Atomic bool qer_is_off;
+static _Atomic bool qer_is_off, qpg_is_off;
+struct q1d_page_half;
+static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
+                    struct q1d_page_half *p); // quest1_pagecut.c
+static float qpg_depth(const float *u, const float lo[3], const float hi[3]);
+static void qpg_cover(struct q1d_stream_half *h, const float rect[4], const struct q1d_page_half *p);
+static void qpg_stats(void);
 static bool qbd_off(void)
 {
 	static _Atomic uint64_t checked;
@@ -138,6 +176,7 @@ static bool qbd_off(void)
 		}
 		off = strstr(b, "nobackdrop") != NULL;
 		qer_is_off = strstr(b, "wholeeye") != NULL;
+		qpg_is_off = strstr(b, "drawpage") != NULL;
 	}
 	return off;
 }
@@ -340,14 +379,15 @@ static bool qbd_enter(VkCommandBuffer cb)
 	VkFramebuffer fb = qs_scene_twin(device_of(cb)->handle, (VkFramebuffer)s.app_fb, qbd.b[s.eye][s.bd_buf].img);
 	if (!fb)
 		return false;
-	qbd_switch(cb, (VkRenderPass)s.cur_rp, fb, s.full, false);
+	qbd_switch(cb, (VkRenderPass)s.cur_rp, fb, s.area, false);
 	if (!s.bd_cleared) {
-		qer_clear_around(cb, s.area); // (the frame's pass cleared its depth there only)
+		if (s.part) // (the frame's pass did not clear its depth)
+			qer_draw(cb, s.idx, s.eye, NULL, NULL, false);
 		static PFN_vkCmdClearAttachments clear;
 		if (!clear)
 			clear = (PFN_vkCmdClearAttachments)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdClearAttachments");
 		VkClearAttachment ca = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 1}}}};
-		VkClearRect cr = {s.full, 0, 1};
+		VkClearRect cr = {s.area, 0, 1};
 		clear(cb, 1, &ca, 1, &cr);
 	}
 	pthread_mutex_lock(&qs_cbst_lock);
@@ -360,6 +400,7 @@ static bool qbd_enter(VkCommandBuffer cb)
 
 //! Before a draw of n indices or vertices. What it is for: QBD_IS_OVER: the frame's own; QBD_IS_BACK: the surroundings', into the pass
 //! that is open now; QBD_IS_LEFT_OUT: the surroundings', not drawn.
+static void qbd_covers_all(VkCommandBuffer cb);
 enum qbd_is { QBD_IS_OVER, QBD_IS_BACK, QBD_IS_LEFT_OUT };
 static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 {
@@ -408,13 +449,17 @@ static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 					e->bd_mode = QBD_FRAME;
 			}
 			pthread_mutex_unlock(&qs_cbst_lock);
-			if (!ok)
+			if (!ok) {
+				qbd_covers_all(cb);
 				return QBD_IS_BACK;
+			}
 		}
 		if (s.bd_mode == QBD_KEEP)
 			return QBD_IS_LEFT_OUT;
 		if (s.bd_mode == QBD_DRAW && !s.bd_open)
 			qbd_enter(cb);
+		else if (s.bd_mode == QBD_FRAME && s.part) // (over a stream's picture)
+			qbd_covers_all(cb);
 		return QBD_IS_BACK;
 	}
 	if (!s.bd_over) {
@@ -440,30 +485,16 @@ static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 	return QBD_IS_OVER;
 }
 
-//! Before a draw of the frame's own at `rect` (NULL: its place is not known), into the eye's open pass: over the whole eye from here on
-//! when it does not fit in it (quest1_eyerect.c)
-static void qbd_fits(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect)
+//! A panel's part that is not drawn, in pixels of the eye (quest1_pagecut.c's four scissors)
+static struct qhr qpg_hole(const struct q1d_page_half *p);
+
+//! Before a draw of the frame's own at `rect` (NULL: its place is not known) but for `hole` (NULL: none), into the eye's open pass: the
+//! depth is cleared where it goes (quest1_eyerect.c).
+static void qbd_fits(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, const struct q1d_page_half *hole)
 {
-	const int w = (int)qs_scene_w, h = (int)qs_scene_h;
-	const struct qhr a = {s->area.offset.x, s->area.offset.y, s->area.offset.x + (int)s->area.extent.width,
-	                      s->area.offset.y + (int)s->area.extent.height};
-	const struct qhr r = rect ? qhr_quad(rect, w, h) : (struct qhr){0, 0, 0, 0};
-	pthread_mutex_lock(&qer.lock);
-	const bool fits = qer_draw(&qer.eye[s->eye], &qer.buf[s->idx][s->eye], rect ? &r : NULL, a, w, h);
-	pthread_mutex_unlock(&qer.lock);
-	if (fits)
-		return;
-	atomic_fetch_add(&qer.n_grown, 1);
-	pthread_mutex_lock(&qs_cbst_lock);
-	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	if (e)
-		e->area = e->full;
-	pthread_mutex_unlock(&qs_cbst_lock);
-	qbd_switch(cb, (VkRenderPass)s->cur_rp, (VkFramebuffer)s->cur_fb, s->full, true);
-	struct rm_cb *c = rm_get(cb);
-	if (c && c->cand)
-		c->area = s->full;
-	qer_clear_around(cb, s->area);
+	const struct qhr r = rect ? qhr_quad(rect, (int)qs_scene_w, (int)qs_scene_h) : (struct qhr){0, 0, 0, 0};
+	const struct qhr h = hole ? qpg_hole(hole) : r;
+	qer_draw(cb, s->idx, s->eye, rect ? &r : NULL, hole ? &h : NULL, true);
 }
 
 //! After what a draw of the frame's own needed was made ready (it was not a head-locked overlay, drawn apart): the part of the eye it
@@ -479,6 +510,8 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	if (!run)
 		return;
 	uint32_t stride = 0;
+	float mesh[4];
+	bool flat = false;
 	bool curved = false, known = s.have_u && qd_pipeline_mesh((VkPipeline)s.pipe, &stride, &curved) && s.vb_off == 0;
 	float lo[3], hi[3], rect[4];
 	if (known) {
@@ -488,14 +521,13 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 		if (known) {
 			memcpy(lo, m->lo[stride == 32], sizeof(lo));
 			memcpy(hi, m->hi[stride == 32], sizeof(hi));
+			flat = stride == 20 && m->flat;
+			memcpy(mesh, m->uv, sizeof(mesh));
 		}
 		pthread_mutex_unlock(&qbm_lock);
 	}
-	if (known && curved) { // bent by its vertex shader: a panel's sag stays under a quarter of its width up to half a turn
-		const float sag = 0.25f * (hi[0] - lo[0]);
-		lo[2] -= sag;
-		hi[2] += sag;
-	}
+	if (known && curved)
+		qbd_bend(s.u, lo, hi);
 	bool covers = true;
 	if (known) {
 		covers = qbd_rect(s.u, lo, hi, rect);
@@ -504,8 +536,11 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	}
 	if (qs_trace_left > 0 && known && covers)
 		LOG("trace: over the surroundings of eye %d: %.2f %.2f to %.2f %.2f\n", s.eye, rect[0], rect[1], rect[2], rect[3]);
+	struct q1d_page_half page;
+	const bool cut = (covers || !known) && qpg_cut(cb, &s, known ? rect : NULL, known ? qpg_depth(s.u, lo, hi) : 0, flat ? mesh : NULL,
+	                                               curved, &page); // a panel that Monado reads itself, but for its edges
 	if (s.part && (covers || !known))
-		qbd_fits(cb, &s, known ? rect : NULL);
+		qbd_fits(cb, &s, known ? rect : NULL, cut ? &page : NULL);
 	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;
 	pthread_mutex_lock(lock);
 	struct q1d_stream_half *h = s.compose ? &qer.over[s.idx][s.eye] : &qbd.half[s.idx][s.eye];
@@ -517,6 +552,8 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 			LOG("backdrop: a draw of %u (%s) whose place is not known (uniforms %d, stride %u, vertices at +%llu): it covers all\n", n,
 			    qd_pipeline_name((VkPipeline)s.pipe) ? qd_pipeline_name((VkPipeline)s.pipe) : "?", s.have_u, stride,
 			    (unsigned long long)s.vb_off);
+	} else if (cut) {
+		qpg_cover(h, rect, &page);
 	} else if (covers) {
 		qbd_cover(h, rect);
 	}
@@ -539,7 +576,7 @@ static void qbd_covers_all(VkCommandBuffer cb)
 	if (!run)
 		return;
 	if (s.part)
-		qbd_fits(cb, &s, NULL);
+		qbd_fits(cb, &s, NULL, NULL);
 	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;
 	pthread_mutex_lock(lock);
 	(s.compose ? &qer.over[s.idx][s.eye] : &qbd.half[s.idx][s.eye])->ncover = Q1D_COVER_ALL;
@@ -647,6 +684,7 @@ static void qbd_stats(void)
 	unsigned f = atomic_exchange(&qbd.n_frame, 0), d = atomic_exchange(&qbd.n_draw, 0), k = atomic_exchange(&qbd.n_keep, 0),
 	         a = atomic_exchange(&qbd.n_all, 0), full = atomic_exchange(&qbd.n_full, 0);
 	qer_stats();
+	qpg_stats();
 	if (d || k || full)
 		LOG("backdrop: of the eyes of 5 s, %u drew the surroundings apart, %u showed older ones, %u drew them in the frame (%u: too much "
 		    "over them, %.0f %% %.0f %% now); %u draws over them of unknown place\n",

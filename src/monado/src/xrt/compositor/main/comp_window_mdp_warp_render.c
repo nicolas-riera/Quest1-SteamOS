@@ -51,6 +51,61 @@ warp_hud_scissor(const struct mdp_direct *D, const float *mesh, const float *rec
 	return true;
 }
 
+//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass
+static void
+warp_draw_page(struct mdp_target *t,
+               VkCommandBuffer cmd,
+               int h,
+               const struct warp_pipes *P,
+               const struct direct_page *page,
+               const struct q1d_page_half *ph,
+               const struct direct_buf *src,
+               const struct direct_buf *pic,
+               const float lift[2])
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &D->vk;
+	const struct q1d_stream *st = &D->latest_frame.stream;
+	VkDescriptorImageInfo ci[3] = {
+	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
+	                          .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
+	vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
+	struct warp_page_push pc = {.c = {.scale = {1, 1, 1, 2}, .post = {1, 1, 1, 0}, .fsize = {0, 0, lift[0], lift[1]}}};
+	if (pic != NULL) {
+		const struct q1d_stream_half *sh = &st->half[h];
+		memcpy(pc.c.inside, sh->inside, sizeof(pc.c.inside));
+		memcpy(pc.c.place, sh->place, sizeof(pc.c.place));
+		memcpy(pc.c.tile, sh->tile, sizeof(pc.c.tile));
+		for (int k = 0; k < 3; k++) {
+			pc.c.scale[k] = st->scale[k];
+			pc.c.post[k] = st->post[k];
+		}
+		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
+		pc.c.post[3] = st->floor_;
+	}
+	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
+	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
+	const VkDeviceSize off[3] = {(VkDeviceSize)h * mesh, (VkDeviceSize)(pic != NULL ? 4 + h : h) * mesh, (VkDeviceSize)(6 + h) * mesh};
+	const VkBuffer bufs[3] = {V->vbuf, V->vbuf, V->vbuf};
+	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->page_pl, 0, 1, &V->page_set[h], 0, NULL);
+	vk->vkCmdPushConstants(cmd, V->page_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+	vk->vkCmdBindVertexBuffers(cmd, 0, 3, bufs, off);
+	const uint32_t at = V->ncull[h], in = at + V->page_edge[h];
+	const uint32_t run[3][2] = {[WARP_PAGE_EDGE] = {at, V->page_edge[h]},
+	                            [WARP_PAGE_FREE] = {in, V->page_free[h]},
+	                            [WARP_PAGE_IN] = {in + V->page_free[h], V->page_in[h] - V->page_free[h]}};
+	for (int k = 0; k < 3; k++) {
+		if (run[k][1] > 0) {
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic != NULL][k]);
+			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
+		}
+	}
+}
+
 //! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
 static bool
 warp_render(struct mdp_target *t, int o, const float *delta_top, const float *delta_bot, double *gpu_ms)
@@ -62,6 +117,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	if (!warp_settle(t, 0)) {
 		return false; // the GPU still has the last warp (logged below): the panels keep what they show
 	}
+	warp_pages(t);
 	// the darkest levels lifted (quest1_black_lift.h), or the pipelines without a trace of it
 	const bool lifted = D->lift > 0 && warp_lift_ready(t);
 	const struct warp_pipes *P = &V->pipes[lifted];
@@ -125,6 +181,12 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		pics[h] = b;
 	}
 	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
+	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
+	const struct q1d_page *pg = &D->latest_frame.page;
+	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
+	                                         D->page[pg->place - 1].view != VK_NULL_HANDLE
+	                                     ? &D->page[pg->place - 1]
+	                                     : NULL;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
 	static uint16_t hmask[2][WARP_NV];
@@ -164,18 +226,34 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static uint8_t imask[WARP_NV];
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 		V->ninner[h] = V->nfree[h] = 0;
+		V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
+		const uint32_t ncells = V->ncull[h];
+		static uint32_t cmask[WARP_NV]; // each vertex against what the frame holds: made once
+		const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover <= Q1D_COVERS;
+		if (covers) {
+			warp_cover_masks(cpu, &st->half[h], cmask);
+		}
+		if (page != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
+			static float gcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+			static uint8_t gmask[WARP_NV];
+			warp_build_page_mesh(&pg->half[h], cpu, gcpu, gmask);
+			memcpy(V->vptr + (6 + h) * mesh_floats, gcpu, sizeof(gcpu));
+			V->ncull[h] = q1_page_split(gmask, list, ncells, &V->page_edge[h], &V->page_in[h]);
+			if (covers) { // those the frame holds nothing over come first
+				uint16_t *in = list + V->ncull[h] + V->page_edge[h];
+				V->page_free[h] = q1_cover_split(cmask, fmask, st->half[h].ncover, in, V->page_in[h]);
+			}
+		}
 		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
 			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
 			                                V->ncull[h]);
-			if (!st->empty && sh->ncover <= Q1D_COVERS && P->comp[keyed][3] != VK_NULL_HANDLE) {
-				static uint16_t cmask[WARP_NV];
-				warp_cover_masks(cpu, sh, cmask);
+			if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
 				V->nfree[h] = q1_cover_split(cmask, fmask, sh->ncover, list, V->ninner[h]);
 			}
 		}
-		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
+		memcpy(V->iptr + V->nidx * (1 + h), list, ncells * sizeof(uint16_t));
 	}
 	static int inner_logged;
 	if (V->ninner[0] > 0 && !inner_logged++) {
@@ -222,6 +300,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
+		if (page != NULL && h == 0) { // (written by Steam's browser, another process, at any time: as vrcompositor reads it)
+			ib.image = page->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
 		const VkClearValue black = {.color = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}}};
 		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
 		                              .renderPass = V->rp,
@@ -243,6 +326,9 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		// panel it read them in every pixel, and Remote Play's watching icon (a head-locked overlay shown for the whole
 		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
 		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
+		if (V->page_edge[h] + V->page_in[h] > 0) {
+			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
+		}
 		const int cvar = st->empty ? 2 : 0;
 		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {

@@ -49,8 +49,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device, const VkI
 {
 	PFN_vkCreateImageView next = device_of(device)->CreateImageView;
 	int n = qnv_find(ci->image);
-	if (n < 0)
-		return qs_enabled() ? qs_CreateImageView(device, ci, alloc, out) : next(device, ci, alloc, out);
+	if (n < 0) {
+		const VkResult r = qs_enabled() ? qs_CreateImageView(device, ci, alloc, out) : next(device, ci, alloc, out);
+		if (r == VK_SUCCESS)
+			qpg_note_view(*out, ci); // (quest1_pagecut.c)
+		return r;
+	}
 	int k = !qdb_vrlink() ? qcp_get(device_of(device), device, n) : -1;
 	if (k >= 0) {
 		VkImageViewCreateInfo c = *ci;

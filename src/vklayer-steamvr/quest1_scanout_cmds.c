@@ -4,6 +4,7 @@
 #include "quest1_hud.c"
 #include "quest1_eyerect.c"
 #include "quest1_backdrop.c"
+#include "quest1_pagecut.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                                        VkSubpassContents contents)
@@ -32,6 +33,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 	VkImage half_img = t ? (VkImage)t->img[h] : VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qs_twin_lock);
 	VkRenderPassBeginInfo sb;
+	int loaded_idx = -1, loaded_eye = -1; // an eye's first pass that is to clear nothing: its image and half (quest1_eyerect.c)
 	VkClearValue bd_clear[QS_SFB_ATT];
 	if (qs_scene_w && !eye_pass) { // an eye's pass into the scene image: into the eye's gralloc buffer instead
 		bool scene_fb = false;
@@ -72,9 +74,11 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->bd_mode = QBD_FRAME;
 			e->bd_buf = -1;
 			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
+			e->pg_place = 0;
+			e->pg_draw = e->pg_none = false;
+			e->nother = 0;
 		}
 		int started_eye = start ? e->eye : -1;
-		VkRect2D start_area = bi->renderArea;
 		VkImage target = VK_NULL_HANDLE;
 		if (e && e->redirect) {
 			pthread_mutex_lock(&qs_twin_lock);
@@ -116,9 +120,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		}
 		VkFramebuffer stw = target ? qs_scene_twin(device_of(cb)->handle, bi->framebuffer, target) : VK_NULL_HANDLE;
 		if (scene_fb) {
-			// only what lies over another picture, on nothing: a part of the eye (quest1_eyerect.c)
+			// only what lies over another picture, on nothing: cleared where it is drawn (quest1_eyerect.c)
 			const VkRect2D asked = bi->renderArea;
-			VkRect2D area = asked;
 			bool part = false;
 			if (started_eye >= 0 && stw) {
 				const VkClearValue *depth = NULL;
@@ -134,32 +137,25 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 					if (qs_scene_fbs[i].fb == (uint64_t)bi->framebuffer && qs_scene_fbs[i].ci.attachmentCount == 2 && bi->clearValueCount == 2)
 						depth = &bi->pClearValues[1 - qs_scene_fbs[i].color];
 				pthread_mutex_unlock(&qs_scene_lock);
-				part = part && depth;
-				const VkRect2D got = qer_eye_start(at, started_eye, part, depth);
-				if (part)
-					area = got;
+				part = part && depth && contents == VK_SUBPASS_CONTENTS_INLINE && qh_load_rp(bi->renderPass) != bi->renderPass;
+				if (qer_eye_start(at, started_eye, part, depth))
+					loaded_idx = at, loaded_eye = started_eye;
 			}
 			pthread_mutex_lock(&qs_cbst_lock);
 			e = qs_cbst_get(cb, false);
 			if (e && e->in_run) {
-				if (started_eye >= 0) {
+				if (started_eye >= 0)
 					e->part = part;
-					e->area = area;
-				} else if (!e->part) {
-					e->area = asked;
-				}
-				e->full = asked;
+				e->area = asked;
 				e->cur_rp = (uint64_t)bi->renderPass;
 				e->cur_fb = (uint64_t)(stw ? stw : bi->framebuffer);
 				e->app_fb = (uint64_t)bi->framebuffer;
-				start_area = e->area;
 			}
 			pthread_mutex_unlock(&qs_cbst_lock);
 		}
 		if (stw) {
 			sb = *bi;
 			sb.framebuffer = stw;
-			sb.renderArea = start_area;
 			bi = &sb;
 		} else if (e && e->redirect) { // (cannot happen once the first pass of the eye had its twin)
 			pthread_mutex_lock(&qs_cbst_lock);
@@ -264,6 +260,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			qs_set_shifted(cb, true);
 		return;
 	}
+	if (loaded_idx >= 0) {
+		sb = *bi;
+		sb.renderPass = qh_load_rp(bi->renderPass);
+		next(cb, &sb, contents);
+		qer_begun(cb, loaded_idx, loaded_eye);
+		return;
+	}
 	// fallback without a twin: run the pass over the whole image
 	VkRenderPass load = VK_NULL_HANDLE;
 	if (contents == VK_SUBPASS_CONTENTS_INLINE && eye_pass && !getenv("QUEST1_DIRECT_NO_FULL_PASS"))
@@ -347,6 +350,11 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdSetScissor(VkCommandBuffer cb, uint32_t 
 		next(cb, first, n, s);
 		return;
 	}
+	if (qs_scene_w && first == 0 && n) {
+		pthread_mutex_lock(&qs_cbst_lock);
+		qs_cbst_get(cb, true)->scissor = r[0];
+		pthread_mutex_unlock(&qs_cbst_lock);
+	}
 	next(cb, first, n, r);
 }
 
@@ -422,6 +430,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u, %s\n", (void *)cb, n, ic, fi, qs_drawn_name(cb));
 	qs_ts_draw(cb, n * ic);
+	if (qpg_draw(cb, n, ic, fi, vo, fin, next))
+		return;
 	next(cb, n, ic, fi, vo, fin);
 }
 
@@ -586,6 +596,11 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindDescriptorSets(VkCommandBuffer cb, V
 	QS_TRACE_NEXT(PFN_vkCmdBindDescriptorSets, "vkCmdBindDescriptorSets")
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p BindDescriptorSets %u..%u\n", (void *)cb, first, first + n);
+	if (qs_scene_w && first == 0 && n && bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+		pthread_mutex_lock(&qs_cbst_lock);
+		qs_cbst_get(cb, true)->set0 = (uint64_t)sets[0];
+		pthread_mutex_unlock(&qs_cbst_lock);
+	}
 	next(cb, bp, pl, first, n, sets, nd, dyn);
 	rm_bind(cb, bp, pl, first, n, sets, nd);
 	qsp_bind(cb, bp, pl, first, n, sets, nd); // (the stream's pose, quest1_modifier.c)

@@ -11,7 +11,8 @@
 #define G 24
 #define NV ((G + 1) * (G + 1))
 static float uv[NV][6];
-static uint16_t mask[NV], frame[NV], idx[G * G * 6], was[G * G * 6];
+static uint32_t mask[NV];
+static uint16_t frame[NV], idx[G * G * 6], was[G * G * 6];
 static int failed;
 #define CHECK(c) \
 	do { \

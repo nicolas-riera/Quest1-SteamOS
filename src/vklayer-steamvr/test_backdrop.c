@@ -97,6 +97,24 @@ int main(void)
 			CHECK(fabsf(X / Z - c2[0] / c2[3]) < 2e-3f && fabsf(Y / Z - c2[1] / c2[3]) < 2e-3f);
 		}
 
+		// a mesh that SteamVR bends: each of its vertices, put as its vertex shader puts it, is in the box
+		{
+			float um[136] = {0}, l[3] = {-0.5f, -0.5f, 0}, g[3] = {0.5f, 0.5f, rnd(0, 0.1f)};
+			const float tilt = rnd(-1, 1), sy = rnd(0.05f, 1);
+			um[48] = 1, um[53] = cosf(tilt) * sy, um[54] = sinf(tilt), um[57] = -sinf(tilt) * sy, um[58] = cosf(tilt), um[63] = 1;
+			um[121] = rnd(0.3f, 6), um[122] = 1 / um[121], um[123] = um[122] / 2;
+			const float bl[3] = {l[0], l[1], l[2]}, bg[3] = {g[0], g[1], g[2]};
+			qbd_bend(um, l, g);
+			for (int k = 0; k < 20; k++) {
+				const float s = rnd(0, 1), v[3] = {s - 0.5f, rnd(bl[1], bg[1]), rnd(bl[2], bg[2])};
+				const float y = um[53] * v[1] + um[54] * v[2], z = um[57] * v[1] + um[58] * v[2], t = s * um[122] - um[123];
+				const float q[3] = {sinf(t) * um[121] - sinf(t) * z, y, (1 - cosf(t)) * um[121] + cosf(t) * z};
+				for (int c = 0; c < 3; c++)
+					CHECK(q[c] >= l[c] - 1e-4f && q[c] <= g[c] + 1e-4f);
+			}
+			CHECK(g[1] - l[1] < fabsf(um[53]) + 0.1f * fabsf(um[54]) + 1e-4f); // (no higher than it is)
+		}
+
 		// a box anywhere, the eye in it too: every point of it that the eye sees is in the rectangle
 		float lo[3], hi[3], rect[4] = {0};
 		for (int i = 0; i < 3; i++) {

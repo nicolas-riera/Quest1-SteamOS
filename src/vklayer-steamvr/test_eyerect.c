@@ -1,5 +1,5 @@
-// quest1_eyerect.h: the part of an eye a frame clears and stores. A buffer of pixels is kept beside it: whatever is drawn, what is shown is
-// what the whole eye cleared each time would show.
+// quest1_eyerect.h: the parts of an eye a frame clears. A buffer's colour and depth are kept beside it, cell by cell: whatever is drawn, what
+// is shown is what the whole eye cleared each time would show, and every draw finds its depth cleared, and nobody's cleared after it.
 #include "quest1_eyerect.h"
 
 #include <stdio.h>
@@ -7,100 +7,121 @@
 #include <string.h>
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
-#define W 47 // in 32s, as the areas are
+#define CHECK(c) do { if (!(c)) { if (fails++ < 10) printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define W 47 // cells
 #define H 52
+static const int w = 1500, h = 1664; // (1500 is no multiple of 32)
 
-static unsigned char px[4][H][W], meant[H][W];
-
-static void fill(unsigned char b[H][W], struct qhr r, int v)
+//! The cells c as rectangles, into b: none twice, none beyond the eye, few of them
+static unsigned paint(struct qer_cells c, unsigned char b[H][W], int v)
 {
-	for (int y = r.y0 / 32; y < (r.y1 + 31) / 32; y++)
-		for (int x = r.x0 / 32; x < (r.x1 + 31) / 32; x++)
-			b[y][x] = (unsigned char)v;
+	static unsigned char n[H][W];
+	memset(n, 0, sizeof(n));
+	const unsigned cells = qer_count(&c);
+	struct qhr r[5];
+	unsigned total = 0, seen = 0;
+	for (unsigned k; (k = qer_take(&c, w, h, r, 5)) > 0; total += k) {
+		for (unsigned i = 0; i < k; i++) {
+			CHECK(!qhr_none(r[i]) && r[i].x0 % 32 == 0 && r[i].y0 % 32 == 0 && r[i].x1 <= w && r[i].y1 <= h);
+			CHECK((r[i].x1 % 32 == 0 || r[i].x1 == w) && (r[i].y1 % 32 == 0 || r[i].y1 == h));
+			for (int y = r[i].y0 / 32; y < (r[i].y1 + 31) / 32; y++)
+				for (int x = r[i].x0 / 32; x < (r[i].x1 + 31) / 32; x++) {
+					CHECK(n[y][x]++ == 0);
+					b[y][x] = (unsigned char)v;
+					seen++;
+				}
+		}
+	}
+	CHECK(seen == cells && qer_count(&c) == 0);
+	return total;
 }
 
 int main(void)
 {
-	const int w = 1500, h = 1664; // (1500 is no multiple of 32)
-	struct qer_eye f;
+	static unsigned char color[4][H][W], meant[H][W], depth[H][W], all[H][W];
 	struct qer_buf b[4];
-	memset(&f, 0, sizeof(f));
 	memset(b, 0, sizeof(b));
-	// nothing is known: whole, until each buffer was drawn into once
-	struct qhr a = qer_start(&f, &b[0], w, h);
-	CHECK(a.x0 == 0 && a.y0 == 0 && a.x1 == w && a.y1 == h);
-	struct qhr panel = {512, 640, 1024, 1056};
-	CHECK(qer_draw(&f, &b[0], &panel, a, w, h));
-	a = qer_start(&f, &b[1], w, h);
-	CHECK(a.x1 - a.x0 == w && a.y1 - a.y0 == h);
-	CHECK(qer_draw(&f, &b[1], &panel, a, w, h));
-	a = qer_start(&f, &b[0], w, h);
-	CHECK(a.x0 == 480 && a.y0 == 608 && a.x1 == 1056 && a.y1 == 1088);
-	CHECK(qer_draw(&f, &b[0], &panel, a, w, h));
-	// a draw beside it does not fit; one of an unknown place never does, and the next frames are whole until it is gone
-	struct qhr far = {0, 0, 64, 64};
-	CHECK(!qer_draw(&f, &b[0], &far, a, w, h));
-	CHECK(!qer_draw(&f, &b[0], NULL, a, w, h) && qer_draw(&f, &b[0], NULL, (struct qhr){0, 0, w, h}, w, h));
-	a = qer_start(&f, &b[1], w, h);
-	CHECK(a.x1 - a.x0 == w);
-	a = qer_start(&f, &b[2], w, h); // (this buffer was never drawn into)
-	CHECK(a.x1 - a.x0 == w);
-	a = qer_start(&f, &b[1], w, h); // nothing drawn any more, nothing left in it: the least there is
-	CHECK(a.x0 == 0 && a.y0 == 0 && a.x1 == 32 && a.y1 == 32);
-	// what is around an area, and the area, are the eye, once each
-	struct qhr r[4];
-	unsigned char n[H][W];
-	const struct qhr in = {480, 608, 1056, 1088};
-	memset(n, 0, sizeof(n));
-	fill(n, in, 1);
-	int px_n = (in.x1 - in.x0) * (in.y1 - in.y0);
-	for (unsigned i = 0, k = qer_around(in, w, h, r); i < k; i++)
-		px_n += (r[i].x1 - r[i].x0) * (r[i].y1 - r[i].y0);
-	CHECK(px_n == w * h);
-	CHECK(qer_around((struct qhr){0, 0, w, h}, w, h, r) == 0);
-	// panels that move, come and go, now and then one of an unknown place, over four buffers taken in turn, a frame lost sometimes:
-	// always the picture that was meant
-	memset(&f, 0, sizeof(f));
-	memset(b, 0, sizeof(b));
-	memset(px, 99, sizeof(px));
+	// all of an eye is one rectangle; one with a hole is what lies around the hole's whole cells
+	struct qer_cells c = qer_none();
+	qer_add(&c, (struct qhr){-50, -50, 5000, 5000}, w, h);
+	CHECK(qer_count(&c) == W * H && paint(c, all, 1) == 1);
+	c = qer_none();
+	qer_add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){330, 330, 630, 630}, w, h);
+	CHECK(qer_count(&c) == 100 - 64 && paint(c, all, 1) == 4);
+	c = qer_none();
+	qer_add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){400, 400, 410, 410}, w, h);
+	CHECK(qer_count(&c) == 100);
+	qer_add(&c, (struct qhr){10, 10, 10, 700}, w, h); // nothing
+	CHECK(qer_count(&c) == 100);
+	// panels that move, come and go, some with a hole that nothing is drawn into, now and then one of an unknown place, over four buffers
+	// taken in turn
 	srand(7);
-	double sum = 0;
-	int cx = 700, cy = 800, vx = 0, vy = 0, frames = 40000, grown = 0;
-	for (int i = 0; i < frames; i++) {
-		const int k = rand() % 50 ? i % 4 : rand() % 4;
-		vx += rand() % 9 - 4, vy += rand() % 9 - 4;
-		vx = qhr_clamp(vx, -40, 40), vy = qhr_clamp(vy, -40, 40);
-		cx = qhr_clamp(cx + vx, -100, w + 100), cy = qhr_clamp(cy + vy, -100, h + 100);
-		struct qhr area = qer_start(&f, &b[k], w, h);
-		CHECK(area.x0 % 32 == 0 && area.y0 % 32 == 0 && (area.x1 % 32 == 0 || area.x1 == w) && (area.y1 % 32 == 0 || area.y1 == h));
-		sum += (double)(area.x1 - area.x0) * (area.y1 - area.y0) / ((double)w * h);
+	double colors = 0, depths = 0;
+	unsigned rects = 0, frames = 40000;
+	int cx = 700, cy = 800, vx = 0, vy = 0;
+	memset(color, 99, sizeof(color));
+	for (unsigned i = 0; i < frames; i++) {
+		const int k = rand() % 50 ? (int)(i % 4) : rand() % 4;
+		vx = qhr_clamp(vx + rand() % 9 - 4, -40, 40), vy = qhr_clamp(vy + rand() % 9 - 4, -40, 40);
+		cx += vx, cy += vy;
+		if (cx < -100 || cx > w + 100 || cy < -100 || cy > h + 100) // (it comes back)
+			cx = rand() % w, cy = rand() % h, vx = vy = 0;
 		memset(meant, 0, sizeof(meant));
-		fill(px[k], area, 0);
-		for (int d = rand() % 4; d > 0; d--) {
-			const int s = 60 + 100 * d;
-			const float rect[4] = {(float)(cx - s) / w, (float)(cy - s) / h, (float)(cx + s) / w, (float)(cy + s) / h};
-			struct qhr q = qhr_quad(rect, w, h);
-			const bool unknown = rand() % 200 == 0;
-			if (qhr_none(q) && !unknown)
-				continue;
-			if (!qer_draw(&f, &b[k], unknown ? NULL : &q, area, w, h)) {
-				area = (struct qhr){0, 0, w, h}; // (what is around it was transparent already)
-				grown++;
-			}
-			CHECK(unknown || (q.x0 >= area.x0 && q.x1 <= area.x1 && q.y0 >= area.y0 && q.y1 <= area.y1));
-			fill(px[k], unknown ? (struct qhr){96, 96, w, 640} : q, d);
-			fill(meant, unknown ? (struct qhr){96, 96, w, 640} : q, d);
+		memset(depth, 99, sizeof(depth)); // an older frame's
+		if (b[k].known) {
+			colors += qer_count(&b[k].held);
+			rects += paint(b[k].held, color[k], 0);
+			b[k].depth = qer_none();
+		} else {
+			memset(color[k], 0, sizeof(color[k]));
+			memset(depth, 0, sizeof(depth));
+			b[k].known = true;
+			b[k].depth = qer_none();
+			qer_add(&b[k].depth, (struct qhr){0, 0, w, h}, w, h);
 		}
-		if (memcmp(px[k], meant, sizeof(meant))) {
+		b[k].held = qer_none();
+		for (int d = rand() % 5; d > 0; d--) {
+			const int s = 60 + 100 * d, x = cx + rand() % 400 - 200, y = cy + rand() % 400 - 200;
+			const struct qhr r = {x - s, y - s, x + s, y + s}, hole = {x - s + 40, y - s + 50, x + s - 45, y + s - 60};
+			const bool unknown = rand() % 200 == 0, holed = rand() % 3 == 0;
+			c = qer_none();
+			if (unknown)
+				qer_add(&c, (struct qhr){0, 0, w, h}, w, h);
+			else if (holed)
+				qer_add_around(&c, r, hole, w, h);
+			else
+				qer_add(&c, r, w, h);
+			struct qer_cells need = c;
+			qer_or(&b[k].held, &c);
+			if (qer_sub(&need, &b[k].depth)) {
+				qer_or(&b[k].depth, &need);
+				depths += qer_count(&need);
+				struct qer_cells t = need;
+				for (int gy = 0; gy < H; gy++)
+					for (int gx = 0; gx < W; gx++)
+						CHECK(!((t.row[gy] >> gx) & 1) || depth[gy][gx] == 99); // nobody drew there before
+				rects += paint(need, depth, 0);
+			}
+			for (int py = 5; py < h; py += 16)
+				for (int px = 5; px < w; px += 16) {
+					const bool in = unknown || (px >= r.x0 && px < r.x1 && py >= r.y0 && py < r.y1);
+					const bool out = !unknown && holed && px >= hole.x0 && px < hole.x1 && py >= hole.y0 && py < hole.y1;
+					if (!in || out)
+						continue;
+					CHECK(depth[py / 32][px / 32] != 99);
+					depth[py / 32][px / 32] = color[k][py / 32][px / 32] = meant[py / 32][px / 32] = (unsigned char)d;
+				}
+		}
+		if (memcmp(color[k], meant, sizeof(meant))) {
 			CHECK(!"the picture is the one that was meant");
 			break;
 		}
 		if (rand() % 500 == 0)
-			b[k].known = false, memset(px[k], 77, sizeof(px[k])); // something else drew into it
+			b[k].known = false, memset(color[k], 77, sizeof(color[k])); // something else drew into it
 	}
-	CHECK(sum / frames < 0.6 && grown < frames / 4);
+	CHECK(rects < frames * 24);
 	if (!fails)
-		printf("ok: %.0f %% of the eye, made whole in %.1f %% of the frames\n", 100 * sum / frames, 100.0 * grown / frames);
+		printf("ok: %.0f %% of the colour cleared, %.0f %% of the depth, %.1f rectangles a frame\n", 100 * colors / frames / (W * H),
+		       100 * depths / frames / (W * H), (double)rects / frames);
 	return fails != 0;
 }

@@ -1,0 +1,440 @@
+// quest1_pagecut: a big panel of SteamVR's (Steam's page on the dashboard) left out of the eyes, for Monado to read its texture itself.
+// Part of quest1_scanout.c (included by it, after quest1_eyerect.c: one translation unit with quest1_compat.c).
+//
+// Why (2026-12-24, docs/performance.md): over a stream at 104 Hz vrcompositor and Monado took all of the GPU, and Steam's page moved
+// 8 times a second. The page alone was ~2 ms of the frame's 9.6: drawn into both eyes (1.3 ms, all of it memory: a blended pixel is read
+// and written), its part of them cleared before, and read again by the warp. It also lost its detail on the way: 1920 texels became
+// ~750 pixels of the eye, spread again over ~1100 of the panel. Monado's warp, which writes every pixel anyway, now reads the page's own
+// texture there (quest1_page.h), once.
+//
+// - The layer knows vrcompositor's draw by its fragment shader, and where it lies by its uniforms and its mesh. Inside of an upright
+//   rectangle the page is not drawn; around it, its bent and smoothed edges are, as ever, by the same draw in four scissors.
+// - Everything else of the frame is drawn as ever and laid over the page by Monado. What lies *behind* the page would show then, as
+//   nothing of the page is in the depth buffer: a frame with such a thing over it has the page drawn whole.
+// - The texture is the image vrcompositor made and gave Steam's browser to draw into; Monado makes the same image over the same memory.
+//   Who writes it and when is as before: vrcompositor's draw read it at any time too.
+// - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a keyed stream, head-locked overlays, Remote Play's
+//   spectator, an older Monado) is drawn as SteamVR does.
+// "drawpage" in /tmp/quest1-layer turns it off.
+
+#include "quest1_page.h"
+
+#define QPG_IMGS 32
+#define QPG_VIEWS 128
+#define QPG_SETS 1024
+#define QPG_PIXELS (1280u * 720u) //!< a smaller panel is not worth it
+#define QPG_HOLD_NS 1000000000ull
+
+static bool qcp_stream_keyed(void); // quest1_modifier_copy.c
+static uint32_t qd_page_shown(uint32_t place); // quest1_display_vblank.c
+
+static struct
+{
+	pthread_mutex_t lock;
+	struct qpg_img
+	{
+		uint64_t img;
+		VkDeviceMemory mem;
+		uint32_t w, h;
+		struct q1d_tex tex; //!< memory_size 0: its memory is not known
+	} img[QPG_IMGS];
+	struct
+	{
+		uint64_t view, img;
+	} view[QPG_VIEWS];
+	unsigned next_view;
+	struct
+	{
+		uint64_t set, view;
+	} set[QPG_SETS]; //!< what a descriptor set's binding 9 holds
+	//! Q1D_PAGE's places
+	struct
+	{
+		uint64_t img;   //!< 0: none
+		uint32_t id;
+		int sent_sock;  //!< Monado has it, on socket sent_sock - 1
+		uint64_t used_ns;
+		bool gone;      //!< Monado is to forget it
+	} place[Q1D_PAGES];
+	uint32_t next_id;
+	struct q1d_page frame[QD_MAX_IMAGES]; //!< each image's frame's
+	_Atomic uint64_t hold_ns;             //!< something that forbids it was seen
+	_Atomic unsigned n_cut, n_whole, n_behind;
+} qpg = {PTHREAD_MUTEX_INITIALIZER};
+
+static _Atomic bool qpg_is_off; // (read with the others, qbd_off)
+
+// --- which texture a draw reads ---------------------------------------------------------------------------------------
+
+//! Under qpg.lock.
+static struct qpg_img *qpg_find(uint64_t img)
+{
+	for (int i = 0; i < QPG_IMGS && img; i++)
+		if (qpg.img[i].img == img)
+			return &qpg.img[i];
+	return NULL;
+}
+
+//! vkCreateImage: an image that other programs get
+static void qpg_note_image(VkImage img, const VkImageCreateInfo *ci)
+{
+	const VkExternalMemoryImageCreateInfo *ext = find_struct(ci->pNext, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+	if (!qs_scene_w)
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	struct qpg_img *e = qpg_find((uint64_t)img); // (a handle used again)
+	if (e)
+		e->img = 0;
+	if (ext && ext->handleTypes == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT && ci->imageType == VK_IMAGE_TYPE_2D &&
+	    ci->tiling == VK_IMAGE_TILING_OPTIMAL && ci->samples == VK_SAMPLE_COUNT_1_BIT && ci->arrayLayers == 1 &&
+	    (ci->format == VK_FORMAT_R8G8B8A8_SRGB || ci->format == VK_FORMAT_B8G8R8A8_SRGB) &&
+	    ci->extent.width * ci->extent.height >= QPG_PIXELS) {
+		for (int i = 0; i < QPG_IMGS; i++)
+			if (!qpg.img[i].img) {
+				qpg.img[i] = (struct qpg_img){(uint64_t)img, VK_NULL_HANDLE, ci->extent.width, ci->extent.height,
+				                              {0, (uint32_t)ci->format, ci->mipLevels, ci->usage, ci->flags, 0, 0}};
+				break;
+			}
+	}
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! vkAllocateMemory: the memory of one of them
+static void qpg_note_memory(VkDeviceMemory mem, const VkMemoryAllocateInfo *ai)
+{
+	const VkMemoryDedicatedAllocateInfo *ded = find_struct(ai->pNext, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO);
+	const VkExportMemoryAllocateInfo *ex = find_struct(ai->pNext, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
+	if (!qs_scene_w || !ded || !ded->image || !ex || !(ex->handleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT))
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	struct qpg_img *e = qpg_find((uint64_t)ded->image);
+	if (e) {
+		e->mem = mem;
+		e->tex.memory_type = ai->memoryTypeIndex;
+		e->tex.memory_size = ai->allocationSize;
+	}
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! vkDestroyImage
+static void qpg_forget_image(VkImage img)
+{
+	if (!qs_scene_w || !img)
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	struct qpg_img *e = qpg_find((uint64_t)img);
+	if (e) {
+		e->img = 0;
+		for (int i = 0; i < Q1D_PAGES; i++)
+			if (qpg.place[i].img == (uint64_t)img)
+				qpg.place[i].gone = true;
+	}
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! vkCreateImageView
+static void qpg_note_view(VkImageView view, const VkImageViewCreateInfo *ci)
+{
+	if (!qs_scene_w)
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	for (int i = 0; i < QPG_VIEWS; i++)
+		if (qpg.view[i].view == (uint64_t)view)
+			qpg.view[i].view = 0;
+	const struct qpg_img *e = qpg_find((uint64_t)ci->image);
+	if (e && ci->subresourceRange.baseMipLevel == 0 && (uint32_t)ci->format == e->tex.format) {
+		const unsigned i = qpg.next_view++ % QPG_VIEWS;
+		qpg.view[i].view = (uint64_t)view;
+		qpg.view[i].img = (uint64_t)ci->image;
+	}
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! vkUpdateDescriptorSets
+static void qpg_note_writes(uint32_t n, const VkWriteDescriptorSet *w)
+{
+	if (!qs_scene_w)
+		return;
+	for (uint32_t i = 0; i < n; i++) {
+		if (w[i].dstBinding != 9 || w[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || !w[i].descriptorCount)
+			continue;
+		pthread_mutex_lock(&qpg.lock);
+		const unsigned k = (unsigned)(((uint64_t)w[i].dstSet >> 4) * 2654435761u) % QPG_SETS;
+		qpg.set[k].set = (uint64_t)w[i].dstSet; // (two of the same place: the older one's panel is drawn as ever)
+		qpg.set[k].view = (uint64_t)w[i].pImageInfo[0].imageView;
+		pthread_mutex_unlock(&qpg.lock);
+	}
+}
+
+//! Under qpg.lock: the image that `set` has at binding 9, if it is one of those.
+static struct qpg_img *qpg_of_set(uint64_t set)
+{
+	const unsigned k = (unsigned)((set >> 4) * 2654435761u) % QPG_SETS;
+	if (!set || qpg.set[k].set != set)
+		return NULL;
+	for (int i = 0; i < QPG_VIEWS; i++)
+		if (qpg.view[i].view && qpg.view[i].view == qpg.set[k].view)
+			return qpg_find(qpg.view[i].img);
+	return NULL;
+}
+
+//! Under qpg.lock: the place of an image Monado has and can read, -1 (and it is given one, for a later frame).
+static int qpg_place(const struct qpg_img *e)
+{
+	const uint64_t t = now_ns();
+	int old = 0;
+	for (int i = 0; i < Q1D_PAGES; i++) {
+		if (qpg.place[i].img == e->img && !qpg.place[i].gone) {
+			qpg.place[i].used_ns = t;
+			return qpg.place[i].sent_sock && qd_page_shown((uint32_t)i) == qpg.place[i].id ? i : -1;
+		}
+		if (qpg.place[i].used_ns < qpg.place[old].used_ns)
+			old = i;
+	}
+	if (t - qpg.place[old].used_ns < QPG_HOLD_NS)
+		return -1; // (more panels at once than places)
+	qpg.place[old] = (typeof(qpg.place[0])){.img = e->img, .id = ++qpg.next_id, .used_ns = t};
+	return -1;
+}
+
+// --- the draws --------------------------------------------------------------------------------------------------------
+
+//! How far in front of the eye the middle of the box lo..hi is, with a draw's uniforms
+static float qpg_depth(const float *u, const float lo[3], const float hi[3])
+{
+	const float *M = u, *V = u + 16;
+	float w[3], z = V[11];
+	for (int r = 0; r < 3; r++) {
+		w[r] = M[r * 4 + 3];
+		for (int k = 0; k < 3; k++)
+			w[r] += M[r * 4 + k] * 0.5f * (lo[k] + hi[k]);
+		z += V[8 + r] * w[r];
+	}
+	return -z;
+}
+
+//! Whether something drawn at `rect`, `depth` in front of the eye (0: not known), lies over the page's part and behind it
+static bool qpg_behind(const struct q1d_page_half *p, const float rect[4], float depth)
+{
+	const float x0 = fmaxf(rect[0], p->rect[0]), y0 = fmaxf(rect[1], p->rect[1]);
+	const float x1 = fminf(rect[2], p->rect[2]), y1 = fminf(rect[3], p->rect[3]);
+	if (x1 <= x0 || y1 <= y0)
+		return false;
+	float uv[2], at;
+	return !(depth > 0) || !q1_page_uv(p, 0.5f * (x0 + x1), 0.5f * (y0 + y1), uv, &at) || depth > at + 0.05f;
+}
+
+//! The panel of a draw of n indices with the uniforms u, `mesh` its texture coordinates by its position. False: not one to leave out
+static bool qpg_panel(const float *u, const float mesh[4], bool curved, struct q1d_page_half *p)
+{
+	const uint32_t *i = (const uint32_t *)(const void *)u;
+	for (int k = 96; k < 100; k++) // its colour and opacity
+		if (u[k] != 1)
+			return false;
+	// not decoded, not turned, not its luma, its alpha read, premultiplied, not as a mask, its edges smoothed by its own texture
+	if (u[120] != 0 || (curved && u[125] != 0) || i[127] || i[128] || !i[129] || i[130] || u[134] != 0)
+		return false;
+	// the mesh's own transform: a scale, and moves (the flat panels' vertex shader has none)
+	static const float one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+	const float *m3 = curved ? u + 48 : one;
+	if (m3[1] || m3[2] || m3[4] || m3[6] || m3[8] || m3[9] || m3[11] || m3[12] || m3[13] || m3[14] || m3[15] != 1)
+		return false;
+	const struct q1_page_draw d = {
+	    .model = u, .view = u + 16, .proj = u + 32,
+	    .sy = m3[5], .ty = m3[7], .sx = m3[0], .tx = m3[3],
+	    .curved = curved, .radius = u[121], .span = u[122], .start = u[123],
+	    .ax = mesh[0], .bx = mesh[1], .ay = mesh[2], .by = mesh[3],
+	    .uv0 = {u[104], u[105]}, .uv1 = {u[106], u[107]},
+	};
+	return q1_page_make(&d, (int)qs_scene_w, (int)qs_scene_h, p);
+}
+
+//! A draw of the frame's own, at `rect` (NULL: not known where) and `depth`, in the eye's passes that Monado puts over another picture.
+//! True: it is a panel that is left out inside of p->rect, by qpg_draw, which comes next.
+static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
+                    struct q1d_page_half *p)
+{
+	const bool one = s->pg_place == 0 && rect && mesh && !s->pg_none && s->nother <= QPG_OTHERS;
+	bool cut = false;
+	int place = -1;
+	if (one && !qpg_is_off) {
+		const char *name = qd_pipeline_name((VkPipeline)s->pipe);
+		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS &&
+		    !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p)) {
+			cut = true;
+			for (unsigned k = 0; k < s->nother && cut; k++)
+				cut = !qpg_behind(p, s->other[k], s->other[k][4]);
+			if (!cut)
+				atomic_fetch_add(&qpg.n_behind, 1);
+			pthread_mutex_lock(&qpg.lock);
+			const struct qpg_img *e = cut ? qpg_of_set(s->set0) : NULL;
+			place = e && e->tex.memory_size ? qpg_place(e) : -1;
+			struct q1d_page *f = &qpg.frame[s->idx];
+			cut = place >= 0 && (f->place == 0 || f->place == (uint32_t)place + 1);
+			if (cut) {
+				f->place = (uint32_t)place + 1;
+				f->half[s->eye] = *p;
+			}
+			pthread_mutex_unlock(&qpg.lock);
+			atomic_fetch_add(cut ? &qpg.n_cut : &qpg.n_whole, 1);
+		}
+	}
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e && cut) {
+		e->pg_place = place + 1;
+		e->pg_half = *p;
+		e->pg_draw = true;
+	} else if (e && !rect) {
+		e->pg_none = true;
+	} else if (e && e->nother < QPG_OTHERS) {
+		memcpy(e->other[e->nother], rect, 4 * sizeof(float));
+		e->other[e->nother++][4] = depth;
+	} else if (e) {
+		e->nother = QPG_OTHERS + 1; // (too many to look at)
+	}
+	pthread_mutex_unlock(&qs_cbst_lock);
+	// after the panel, and behind it: it shows through in this frame, and the next ones have the panel drawn
+	if (!cut && s->pg_place && (!rect || qpg_behind(&s->pg_half, rect, depth))) {
+		atomic_store(&qpg.hold_ns, now_ns());
+		atomic_fetch_add(&qpg.n_behind, 1);
+	}
+	return cut;
+}
+
+//! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge
+static struct qhr qpg_hole(const struct q1d_page_half *p)
+{
+	const float w = (float)qs_scene_w, h = (float)qs_scene_h;
+	return (struct qhr){(int)ceilf(p->rect[0] * w) + 2, (int)ceilf(p->rect[1] * h) + 2, (int)floorf(p->rect[2] * w) - 2,
+	                    (int)floorf(p->rect[3] * h) - 2};
+}
+
+//! The panel's draw, around the part that Monado shows. False: not one.
+static bool qpg_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin, PFN_vkCmdDrawIndexed next)
+{
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const bool on = e && e->pg_draw;
+	if (e)
+		e->pg_draw = false;
+	const struct q1d_page_half p = on ? e->pg_half : (struct q1d_page_half){{0}};
+	const VkRect2D was = on ? e->scissor : (VkRect2D){{0, 0}, {0, 0}};
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!on)
+		return false;
+	static PFN_vkCmdSetScissor scissor;
+	if (!scissor)
+		scissor = (PFN_vkCmdSetScissor)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdSetScissor");
+	const struct qhr o = qpg_hole(&p);
+	const int w = (int)qs_scene_w, h = (int)qs_scene_h, x0 = o.x0, y0 = o.y0, x1 = o.x1, y1 = o.y1;
+	const VkRect2D r[4] = {{{0, 0}, {(uint32_t)w, (uint32_t)y0}},
+	                       {{0, y1}, {(uint32_t)w, (uint32_t)(h - y1)}},
+	                       {{0, y0}, {(uint32_t)x0, (uint32_t)(y1 - y0)}},
+	                       {{x1, y0}, {(uint32_t)(w - x1), (uint32_t)(y1 - y0)}}};
+	const VkRect2D whole = {{0, 0}, {(uint32_t)w, (uint32_t)h}}, all = was.extent.width ? was : whole;
+	for (int k = 0; k < 4; k++) { // (in the scissor it had)
+		const int l = r[k].offset.x > all.offset.x ? r[k].offset.x : all.offset.x;
+		const int t = r[k].offset.y > all.offset.y ? r[k].offset.y : all.offset.y;
+		const int e1 = r[k].offset.x + (int)r[k].extent.width, a1 = all.offset.x + (int)all.extent.width;
+		const int e2 = r[k].offset.y + (int)r[k].extent.height, a2 = all.offset.y + (int)all.extent.height;
+		const VkRect2D s = {{l, t}, {(uint32_t)((e1 < a1 ? e1 : a1) - l), (uint32_t)((e2 < a2 ? e2 : a2) - t)}};
+		if ((e1 < a1 ? e1 : a1) <= l || (e2 < a2 ? e2 : a2) <= t)
+			continue;
+		scissor(cb, 0, 1, &s);
+		next(cb, n, ic, fi, vo, fin);
+	}
+	scissor(cb, 0, 1, &all);
+	return true;
+}
+
+//! What of a panel at `rect` is still drawn, for the places Monado reads the frame at (q1d_stream_half::cover)
+static void qpg_cover(struct q1d_stream_half *h, const float rect[4], const struct q1d_page_half *p)
+{
+	const float mx = 3.0f / (float)qs_scene_w, my = 3.0f / (float)qs_scene_h;
+	const float r[4] = {p->rect[0] + mx, p->rect[1] + my, p->rect[2] - mx, p->rect[3] - my};
+	const float s[4][4] = {{rect[0], rect[1], rect[2], r[1]}, {rect[0], r[3], rect[2], rect[3]},
+	                       {rect[0], r[1], r[0], r[3]}, {r[2], r[1], rect[2], r[3]}};
+	for (int k = 0; k < 4; k++)
+		if (s[k][2] > s[k][0] && s[k][3] > s[k][1])
+			qbd_cover(h, s[k]);
+}
+
+// --- to Monado --------------------------------------------------------------------------------------------------------
+
+//! Swapchain image idx gets a frame.
+static void qpg_reserved(int idx)
+{
+	if (idx < 0 || idx >= QD_MAX_IMAGES)
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	memset(&qpg.frame[idx], 0, sizeof(qpg.frame[idx]));
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! qs_mon_present, sc->mutex held: the panel left out of image idx's frame. The textures go first, once each.
+static void qpg_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_msg *f)
+{
+	if (f->hud) // Monado draws them over the frame in a pass of their own, that knows nothing of the page
+		atomic_store(&qpg.hold_ns, now_ns());
+	pthread_mutex_lock(&qpg.lock);
+	for (uint32_t i = 0; i < Q1D_PAGES; i++) {
+		typeof(qpg.place[0]) *pl = &qpg.place[i];
+		const struct qpg_img *e = pl->gone ? NULL : qpg_find(pl->img);
+		if (!pl->id || (e && pl->sent_sock == sc->mon_sock + 1))
+			continue;
+		struct q1d_msg m;
+		memset(&m, 0, sizeof(m));
+		m.type = Q1D_PAGE;
+		m.index = i;
+		m.stream.buf = -1;
+		union
+		{
+			struct cmsghdr h;
+			char b[CMSG_SPACE(sizeof(int))];
+		} c;
+		memset(&c, 0, sizeof(c));
+		struct iovec io = {&m, sizeof(m)};
+		struct msghdr mh = {.msg_iov = &io, .msg_iovlen = 1};
+		int fd = -1;
+		if (e) {
+			static PFN_vkGetMemoryFdKHR get;
+			if (!get)
+				get = (PFN_vkGetMemoryFdKHR)device_of(sc->device)->gdpa(sc->device, "vkGetMemoryFdKHR");
+			const VkMemoryGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, e->mem,
+			                                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+			if (!get || get(sc->device, &gi, &fd) != VK_SUCCESS || fd < 0) {
+				pl->sent_sock = sc->mon_sock + 1; // (never ready: drawn as ever)
+				continue;
+			}
+			m.width = e->w;
+			m.height = e->h;
+			m.tex = e->tex;
+			m.tex.id = pl->id;
+			mh.msg_control = &c;
+			mh.msg_controllen = sizeof(c);
+			c.h = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+			memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
+		}
+		const bool ok = sendmsg(sc->mon_sock, &mh, MSG_NOSIGNAL) == (ssize_t)sizeof(m);
+		if (fd >= 0)
+			close(fd);
+		if (e)
+			pl->sent_sock = ok ? sc->mon_sock + 1 : 0;
+		else
+			*pl = (typeof(qpg.place[0])){0};
+		if (e && ok)
+			LOG("page: a panel's texture (%ux%u, format %u) goes to Monado\n", e->w, e->h, e->tex.format);
+	}
+	if (qpg.frame[idx].place)
+		f->page = qpg.frame[idx];
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! Logged with the backdrop's statistics.
+static void qpg_stats(void)
+{
+	const unsigned c = atomic_exchange(&qpg.n_cut, 0), w = atomic_exchange(&qpg.n_whole, 0), b = atomic_exchange(&qpg.n_behind, 0);
+	if (c || w)
+		LOG("page: of the eyes of 5 s, %u left it to Monado, %u had it drawn (%u: something behind it)\n", c, w, b);
+}

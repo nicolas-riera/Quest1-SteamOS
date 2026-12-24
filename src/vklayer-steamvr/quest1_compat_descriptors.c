@@ -70,6 +70,7 @@ static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t
 	if (!next)
 		next = (PFN_vkUpdateDescriptorSets)device_of(device)->gdpa(device, "vkUpdateDescriptorSets");
 	rm_note_writes(nw, w, nc, c);
+	qpg_note_writes(nw, w); // (quest1_pagecut.c)
 	next(device, nw, w, nc, c);
 }
 

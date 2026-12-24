@@ -25,6 +25,9 @@ enum q1d_msg_type
 	Q1D_RELEASE = 3,
 	//! Monado -> layer: frame `frame` is on the panels (time_ns, CLOCK_MONOTONIC)
 	Q1D_DISPLAYED = 4,
+	//! layer -> Monado: the texture of a panel that Monado is to read itself (struct q1d_page), in place `index` (< Q1D_PAGES):
+	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
+	Q1D_PAGE = 5,
 };
 
 //! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -76,11 +79,28 @@ struct q1d_vsync
 	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
 	//! taken away
 	uint32_t rates[Q1D_RATES];
+	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its
+	//! texture is there; none while the spectator's picture is made, which does not know them
+	uint32_t pages[4];
 };
 
 //! q1d_stream_half::cover
-#define Q1D_COVERS 4
+#define Q1D_COVERS 8
 #define Q1D_COVER_ALL 0xffffffffu
+
+//! Q1D_PAGE's places
+#define Q1D_PAGES 4
+
+//! A panel of SteamVR's as one eye sees it, left out of the frame's buffer inside of `rect` for Monado to read its texture there
+//! (quest1_page.h)
+struct q1d_page_half
+{
+	float rect[4];     //!< u0, v0, u1, v1 of the frame's buffer; u1 <= u0: none in this eye
+	float o[3];        //!< the eye, in the panel's space,
+	float d[3][3];     //!< ... and the ray of the NDC (x, y): x * d[0] + y * d[1] + d[2]
+	float radius;      //!< of the cylinder it is bent to, 0: flat
+	float s[2], t[2];  //!< texture coordinates: s[0] + s[1] * the angle (flat: x), t[0] + t[1] * y
+};
 
 struct q1d_msg
 {
@@ -138,6 +158,20 @@ struct q1d_msg
 	} stream;
 	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
 	uint32_t hz;
+	//! Q1D_FRAME: the panel left out of it. `place`: 1 + its texture's (Q1D_PAGE), 0: none
+	struct q1d_page
+	{
+		uint32_t place;
+		struct q1d_page_half half[2];
+	} page;
+	//! Q1D_PAGE: the image, for Monado to make the same one over the same memory (VkImageCreateInfo's values; the size and type of the
+	//! memory). An image made another way than the one who writes it has another layout (docs/steam-gpu.md, 2026-12-15)
+	struct q1d_tex
+	{
+		uint32_t id; //!< not 0, another one for each texture
+		uint32_t format, mips, usage, flags, memory_type;
+		uint64_t memory_size;
+	} tex;
 };
 
 //! Q1D_BUFFER's half for a stream buffer (index < Q1D_STREAM_BUFS): width x height, R8G8B8A8 holding the copy of a
