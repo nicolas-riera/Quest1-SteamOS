@@ -532,9 +532,13 @@ def ready(sr, vid, cur, no_boot):
             if not other or not bootimg.is_ours(bootimg.read(other, 64 << 20)):
                 raise Error("the other boot partition does not hold a boot image of ours: nothing was changed")
             bootimg.write(other, now)
-            # before the image: what is cut in the middle must not be a slot that is said to run well
-            bootimg.tell("b" if slot == "a" else "a", True)
-            bootimg.tell(slot, False)
+            back = "b" if slot == "a" else "a"
+            if bootimg.whole(back, started(sr)):
+                # before the image: what is cut in the middle must not be a slot that is said to run well
+                bootimg.tell(back, True)
+                bootimg.tell(slot, False)
+            else:  # no way back by the bootloader: this slot stays the one that starts, and the initramfs goes back after its trials
+                log("slot %s has never started here: it is not offered to the bootloader" % back)
             bootimg.write(part, img)
             written = slot
     else:
@@ -573,6 +577,15 @@ def try_slot(sr):
 def previous(sr):
     p = (sr.get("previous") or [None])[0]
     return p if p and sr.valid(p) else None
+
+
+def started(sr, now=None):
+    """The slots that have started this installation, `now` among them from here on."""
+    s = [x for x in sr.get("started") or [] if x in ("a", "b")]
+    if now in ("a", "b") and now not in s:
+        s = sorted([*s, now])
+        sr.set("started", *s)
+    return s
 
 
 def cancel(sr, no_boot=False):
@@ -632,7 +645,7 @@ def confirm(a):
                         restore_boot(sr, slot)
                     if sr.valid(f[0]) and f[0] not in sr.get("default"):
                         sr.remove(f[0])
-            bootimg.runs_well(bootimg.cmdline_slot())
+            bootimg.runs_well(bootimg.cmdline_slot(), started(sr, bootimg.cmdline_slot()))
             return
         # the monotonic clock: the network sets the wall clock during this very start, and a sleep is not counted
         since, last, end = None, None, time.monotonic() + a.timeout
@@ -645,7 +658,7 @@ def confirm(a):
                 since = since or time.monotonic()
                 if time.monotonic() - since >= a.steady:
                     keep(sr, me)
-                    bootimg.runs_well(bootimg.cmdline_slot())
+                    bootimg.runs_well(bootimg.cmdline_slot(), started(sr, bootimg.cmdline_slot()))
                     return
             else:
                 since = None
@@ -674,11 +687,35 @@ def keep(sr, me):
                 p = bootimg.partition("boot_" + s)
                 if p and bootimg.is_ours(bootimg.read(p, 64 << 20)):
                     bootimg.write(p, img)
-                    bootimg.tell(s, True)
+                    if bootimg.whole(s, started(sr, bootimg.cmdline_slot())):
+                        bootimg.tell(s, True)
     log("version %s is kept" % me)
 
 
+def ran(sr):
+    """What changes each time a system of this storage runs (systemd saves its random seed at each start and stop), None without it."""
+    try:
+        return str(os.stat(sr.p("var/lib/systemd/random-seed")).st_mtime_ns)
+    except OSError:
+        return None
+
+
 def rollback(a):
+    """--no-boot: the PC writes the boot image afterwards. When that failed it asks again, and what is asked again before anything has
+    run is the same way back: a second one would lead to the version the user is leaving."""
+    if a.no_boot:
+        with mounted(a) as sr, lock(sr):
+            cur = sr.current()
+            if cur and ran(sr) and sr.get("rolled") == [cur, ran(sr)]:
+                log("version %s starts at the next restart, as asked before" % cur)
+                return result(sr, cur, bootimg.cmdline_slot() or "a")
+    go_back(a)
+    if a.no_boot:
+        with mounted(a) as sr, lock(sr):
+            sr.set("rolled", sr.current(), ran(sr) or "-")
+
+
+def go_back(a):
     with mounted(a) as sr, lock(sr):
         if waiting(sr):
             slot = sr.get("try")[2:]

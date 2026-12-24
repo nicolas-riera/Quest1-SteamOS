@@ -267,10 +267,15 @@ struct direct_page
 	bool failed;
 };
 
+//! What could not be made is asked for again after this long: with the memory short for a moment as SteamVR starts, the warp was off until
+//! SteamVR's next start, and the PC's view of the headset until Monado's (2026-12-24, by reading).
+#define MDP_AGAIN_NS (3 * (int64_t)U_TIME_1S_IN_NS)
+
 //! Objects of the warp pass (see warp_init).
 struct direct_vk
 {
-	bool ready, failed;
+	bool ready;
+	int64_t failed_ns; //!< when making them failed, 0: not (tried again after MDP_AGAIN_NS)
 	VkRenderPass rp;
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl;
@@ -316,7 +321,8 @@ struct direct_vk
 //! Remote Play spectator (see spect_tick): its conversion objects and shared file
 struct direct_spect
 {
-	bool ready, failed;
+	bool ready;
+	int64_t failed_ns; //!< as direct_vk's
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl;
 	VkDescriptorPool dpool;
@@ -1264,10 +1270,8 @@ target_calc_frame_pacing(struct comp_target *ct,
 
 	// First vsync that leaves the compositor its render budget, and never the
 	// same one twice.
-	int64_t target = vsync + vsync_period;
-	while (target < now + MDP_RENDER_BUDGET_NS || target <= t->last_display_ns) {
-		target += period;
-	}
+	const int64_t after = now + MDP_RENDER_BUDGET_NS > t->last_display_ns + 1 ? now + MDP_RENDER_BUDGET_NS : t->last_display_ns + 1;
+	int64_t target = q1_vsync_from(vsync + vsync_period, period, after);
 	t->last_display_ns = target;
 
 	*out_frame_id = ++t->frame_id;

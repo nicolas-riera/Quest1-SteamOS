@@ -105,6 +105,7 @@
  "backup-there": "You already have a backup of this headset",
  "backup-use": "Go on with this one",
  "backup-away": "The backup's folder does not answer",
+ "backup-fat": "This drive takes no file over 4 GB (FAT32)",
  "backup-away-wait": "It is on a drive or a network share that is gone. This goes on by itself once it is back.",
  "backup-away-help": "Bring its drive or network share back and try again, or pick another folder: what is there already is kept.",
  "backup-yes": "Yes, back it up first",

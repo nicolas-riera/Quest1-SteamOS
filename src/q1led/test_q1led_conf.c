@@ -119,6 +119,23 @@ int main(void)
 	CHECK(!boot_allowed(&c, &s));
 	s = (struct sys){.level = 5};
 	CHECK(!boot_allowed(&c, &s));
+	// after days of the same effect: no jump as its time goes back, and each picture of 20 ms still is one step of 20 ms
+	for (float speed = 0.5f; speed <= 2; speed *= 2) {
+		struct conf e = from("effect=breathing\ncolors=ff0000,00ff00,0000ff\n");
+		e.speed = speed;
+		struct fx_state fx = {.next = 7200 / speed + 1}; // (an effect that waits for a moment just after)
+		double t0 = 100, now = t0 + 7200 / speed - 0.5;
+		struct rgb was = render(&e, &s, &fx, effect_time(&t0, now, speed, &fx), 0.02f);
+		for (int i = 0; i < 100; i++) {
+			struct rgb is = render(&e, &s, &fx, effect_time(&t0, now += 0.02, speed, &fx), 0.02f);
+			CHECK(fabsf(is.r - was.r) < 0.1f && fabsf(is.g - was.g) < 0.1f && fabsf(is.b - was.b) < 0.1f);
+			was = is;
+		}
+		CHECK(fabsf(fx.next - 1) < 0.01f);
+		now = t0 + 400000;
+		float a = effect_time(&t0, now, speed, &fx), b = effect_time(&t0, now + 0.02, speed, &fx);
+		CHECK(a < 7200 / speed && fabsf(b - a - 0.02f) < 0.002f);
+	}
 	puts(bad ? "FAILED" : "ok");
 	return bad;
 }

@@ -210,7 +210,7 @@ static void *worker_main(void *arg)
 				pthread_mutex_unlock(&d->mutex);
 				if (!src && atomic_load(&sh->value) < w->value) {
 					uint64_t t0 = now_ns();
-					counter_wait(sh, w->value, UINT64_MAX);
+					submit_wait(w->sem, sh, w->value);
 					d->cpu_waits++;
 					d->cpu_wait_ns += now_ns() - t0;
 				}

@@ -1142,3 +1142,9 @@ def test_boot_led_marker():
     # there from the first animated frame to the end of the loop, however it ends
     start = splash.index("mark_anim(t);")
     assert splash.index("while (frame && !stop") < start < splash.index("unlink(ANIM_FILE); // the movie is over")
+
+
+def test_the_led_comes_back_after_a_crash():
+    with open(os.path.join(ROOT, "device", "holo-battery.sh"), encoding="utf-8") as f:
+        unit = f.read().split("quest1-led.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0].splitlines()
+    assert "Restart=on-failure" in unit and "RestartSec=5" in unit

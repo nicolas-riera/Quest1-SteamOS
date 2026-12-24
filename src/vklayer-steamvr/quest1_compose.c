@@ -357,8 +357,14 @@ static void qmc_note_copy(VkBuffer src, VkBuffer dst, uint32_t n, const VkBuffer
 	unsigned k = 0;
 	while (k < qmc.ncopy && qmc.copy[k].dst != dst)
 		k++;
-	if (k == qmc.ncopy)
-		k = qmc.ncopy < 16 ? qmc.ncopy++ : 15;
+	if (k == qmc.ncopy && qmc.ncopy < 16) {
+		qmc.ncopy++;
+	} else { // to the end: the first one is the one not used for the longest, and goes when a new one finds no place
+		if (k == qmc.ncopy)
+			k = 0;
+		memmove(&qmc.copy[k], &qmc.copy[k + 1], (qmc.ncopy - 1 - k) * sizeof(qmc.copy[0]));
+		k = qmc.ncopy - 1;
+	}
 	qmc.copy[k].dst = dst;
 	qmc.copy[k].smem = m;
 	qmc.copy[k].soff = o + r[0].srcOffset;

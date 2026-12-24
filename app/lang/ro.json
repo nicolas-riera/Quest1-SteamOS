@@ -105,6 +105,7 @@
  "backup-there": "Ai deja un backup al acestei căști",
  "backup-use": "Continuă cu acesta",
  "backup-away": "Folderul copiei nu răspunde",
+ "backup-fat": "Această unitate nu acceptă fișiere de peste 4 GB (FAT32)",
  "backup-away-wait": "Este pe o unitate sau un folder de rețea care a dispărut. Continuă singur când revine.",
  "backup-away-help": "Reconectează unitatea sau rețeaua și încearcă din nou, ori alege alt folder: ce e deja acolo se păstrează.",
  "backup-yes": "Da, fă întâi backup",

@@ -558,6 +558,19 @@ static struct rgb render(const struct conf *c, const struct sys *s, struct fx_st
 	return battery_color(s); // unknown effect
 }
 
+//! The time of an effect that began at *t0. It goes back to 0 after 7200 s at the speed 1, a whole number of turns of every effect:
+//! as a float, after a day and a half of the same one, it went by steps of 16 ms.
+static float effect_time(double *t0, double now, float speed, struct fx_state *st)
+{
+	const double turn = 7200.0 / speed;
+	while (now - *t0 >= turn) {
+		*t0 += turn;
+		st->next -= (float)turn;
+		st->t0 -= (float)turn;
+	}
+	return (float)(now - *t0);
+}
+
 // --- the boot animation ---------------------------------------------------------------------------------------------
 // White and blue along the movie (src/q1splash/quest1-boot_450x450.webm, 4.97 s): a soft white breath on the logo, a
 // crossfade to blue while it becomes the ball and the cube, one blue pulse on the sound's peak (2.8 s), then back into
@@ -808,7 +821,7 @@ static int daemon_main(void)
 			out = (struct rgb){1, 0, 0};
 			moving = false;
 		} else
-			out = render(&c, &s, &fx, (float)(now - t0), dt);
+			out = render(&c, &s, &fx, effect_time(&t0, now, c.speed, &fx), dt);
 		float br = c.override ? c.brightness : STOCK_BRIGHTNESS; // the stock look when the override is off
 		struct rgb duty = {(float)to255(out.r, br), (float)to255(out.g, br), (float)to255(out.b, br)};
 		float at = 0, gain = boot_step(&boot, now, boot_start(), boot_allowed(&c, &s), &at);

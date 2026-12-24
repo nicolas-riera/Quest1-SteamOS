@@ -105,6 +105,7 @@
  "backup-there": "Já tens uma cópia deste headset",
  "backup-use": "Avançar com esta",
  "backup-away": "A pasta da cópia não responde",
+ "backup-fat": "Esta unidade não aceita ficheiros com mais de 4 GB (FAT32)",
  "backup-away-wait": "Está numa unidade ou partilha de rede que desapareceu. Continua sozinho assim que voltar.",
  "backup-away-help": "Volta a ligar a unidade ou a rede e tenta de novo, ou escolhe outra pasta: o que já lá está é mantido.",
  "backup-yes": "Sim, copiar primeiro",

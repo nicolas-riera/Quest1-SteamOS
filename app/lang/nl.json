@@ -105,6 +105,7 @@
  "backup-there": "Je hebt al een back-up van deze headset",
  "backup-use": "Met deze doorgaan",
  "backup-away": "De back-upmap reageert niet",
+ "backup-fat": "Deze schijf neemt geen bestanden boven 4 GB aan (FAT32)",
  "backup-away-wait": "Ze staat op een schijf of netwerkmap die weg is. Zodra die terug is, gaat het vanzelf verder.",
  "backup-away-help": "Sluit de schijf of netwerkmap weer aan en probeer opnieuw, of kies een andere map: wat er al staat, blijft.",
  "backup-yes": "Ja, eerst back-uppen",

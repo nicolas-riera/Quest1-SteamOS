@@ -105,6 +105,7 @@
  "backup-there": "Du hast schon ein Backup dieses Headsets",
  "backup-use": "Mit diesem weiter",
  "backup-away": "Der Backup-Ordner antwortet nicht",
+ "backup-fat": "Dieses Laufwerk nimmt keine Dateien über 4 GB an (FAT32)",
  "backup-away-wait": "Er liegt auf einem Laufwerk oder einer Netzwerkfreigabe, die weg ist. Sobald sie wieder da ist, geht es von selbst weiter.",
  "backup-away-help": "Verbinde das Laufwerk oder die Freigabe wieder und versuch es erneut, oder wähle einen anderen Ordner: Was schon dort ist, bleibt.",
  "backup-yes": "Ja, erst sichern",

@@ -21,6 +21,7 @@ struct tsem
 	struct shared_counter *_Atomic sh;
 	int fd; // memfd backing sh (exported as the "OPAQUE_FD")
 	_Atomic int refs;
+	uint64_t lost;           // the value it stood at when a wait of the submit worker was given up, + 1 (submit_wait)
 	struct old_counter *old; // counters replaced by an import, unmapped with the tsem (see ImportSemaphoreFdKHR)
 	struct tsem *next;
 };
@@ -89,6 +90,28 @@ static bool counter_wait(struct shared_counter *c, uint64_t v, uint64_t deadline
 		struct timespec ts = {(time_t)(left / 1000000000ull), (long)(left % 1000000000ull)};
 		syscall(SYS_futex, &c->seq, FUTEX_WAIT, seq, &ts, NULL, 0);
 	}
+}
+
+#ifndef Q1_LOST_NS
+#define Q1_LOST_NS 2000000000ull
+#endif
+
+//! The submit worker's wait for a value that another process signals: not for ever. The value is written by that process itself, once
+//! its GPU work is done (a real driver's would come from the GPU): one that dies in between never writes it, and the worker held every
+//! later frame of vrcompositor back with it, the picture frozen until SteamVR was killed. Given up after 2 s, more than the longest
+//! stall seen with the memory full; what waits for the same semaphore then is not held up again until the value moves.
+static bool submit_wait(struct tsem *t, struct shared_counter *sh, uint64_t v)
+{
+	const uint64_t at = atomic_load(&sh->value);
+	if (counter_wait(sh, v, now_ns() + (t->lost == at + 1 ? 1000000ull : Q1_LOST_NS)))
+		return true;
+	const uint64_t now = atomic_load(&sh->value);
+	static _Atomic unsigned said;
+	if (t->lost != now + 1 && atomic_fetch_add(&said, 1) < 20)
+		LOG("a wait for the value %llu of another process's semaphore was given up: it stands at %llu\n", (unsigned long long)v,
+		    (unsigned long long)now);
+	t->lost = now + 1;
+	return false;
 }
 
 // The blob returns VK_TIMEOUT at once for an UINT64_MAX timeout (it overflows converting it), so wait

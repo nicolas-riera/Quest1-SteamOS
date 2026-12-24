@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..0bd3c30
+index 0000000..38f552c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1444 @@
+@@ -0,0 +1,1448 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -687,10 +687,15 @@ index 0000000..0bd3c30
 +	bool failed;
 +};
 +
++//! What could not be made is asked for again after this long: with the memory short for a moment as SteamVR starts, the warp was off until
++//! SteamVR's next start, and the PC's view of the headset until Monado's (2026-12-24, by reading).
++#define MDP_AGAIN_NS (3 * (int64_t)U_TIME_1S_IN_NS)
++
 +//! Objects of the warp pass (see warp_init).
 +struct direct_vk
 +{
-+	bool ready, failed;
++	bool ready;
++	int64_t failed_ns; //!< when making them failed, 0: not (tried again after MDP_AGAIN_NS)
 +	VkRenderPass rp;
 +	VkSampler sampler;
 +	VkDescriptorSetLayout dsl;
@@ -736,7 +741,8 @@ index 0000000..0bd3c30
 +//! Remote Play spectator (see spect_tick): its conversion objects and shared file
 +struct direct_spect
 +{
-+	bool ready, failed;
++	bool ready;
++	int64_t failed_ns; //!< as direct_vk's
 +	VkSampler sampler;
 +	VkDescriptorSetLayout dsl;
 +	VkDescriptorPool dpool;
@@ -1684,10 +1690,8 @@ index 0000000..0bd3c30
 +
 +	// First vsync that leaves the compositor its render budget, and never the
 +	// same one twice.
-+	int64_t target = vsync + vsync_period;
-+	while (target < now + MDP_RENDER_BUDGET_NS || target <= t->last_display_ns) {
-+		target += period;
-+	}
++	const int64_t after = now + MDP_RENDER_BUDGET_NS > t->last_display_ns + 1 ? now + MDP_RENDER_BUDGET_NS : t->last_display_ns + 1;
++	int64_t target = q1_vsync_from(vsync + vsync_period, period, after);
 +	t->last_display_ns = target;
 +
 +	*out_frame_id = ++t->frame_id;
@@ -3340,7 +3344,7 @@ index 0000000..ceed67e
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
 new file mode 100644
-index 0000000..6bfb26e
+index 0000000..3f69ff4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
 @@ -0,0 +1,751 @@
@@ -3614,7 +3618,7 @@ index 0000000..6bfb26e
 +	struct mdp_direct *D = &t->direct;
 +	struct direct_spect *S = &D->spect;
 +	struct vk_bundle *vk = &t->base.c->base.vk;
-+	S->failed = true;
++	S->failed_ns = os_monotonic_get_ns();
 +	S->fd = -1;
 +	// the passes: the eye render (sampled, linear filter) and the rest in, the NV12 planes out
 +	VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -3827,7 +3831,7 @@ index 0000000..6bfb26e
 +		pthread_detach(th);
 +		S->thread_running = true;
 +	}
-+	S->failed = false;
++	S->failed_ns = 0;
 +	S->ready = true; // seen by the vsync thread once `initing` falls (spect_init_thread)
 +	U_LOG_W("mdp: spectator: %ux%u NV12 frames of the left eye to %s (%s host memory)", SPECT_W, SPECT_H, SPECT_FILE,
 +	        S->noncoherent ? "cached" : "coherent");
@@ -3836,7 +3840,7 @@ index 0000000..6bfb26e
 +	U_LOG_E("mdp: spectator: setup failed");
 +	S->ready = true; // spect_free frees what was made
 +	spect_free(t);
-+	S->failed = true;
++	S->failed_ns = os_monotonic_get_ns();
 +	return false;
 +}
 +
@@ -3857,14 +3861,14 @@ index 0000000..6bfb26e
 +spect_start(struct mdp_target *t)
 +{
 +	struct direct_spect *S = &t->direct.spect;
-+	if (S->ready || S->failed) {
++	if (S->ready || (S->failed_ns != 0 && os_monotonic_get_ns() - S->failed_ns < MDP_AGAIN_NS)) {
 +		return S->ready;
 +	}
 +	__atomic_store_n(&S->initing, 1, __ATOMIC_RELAXED);
 +	pthread_t th;
 +	if (pthread_create(&th, NULL, spect_init_thread, t) != 0) {
 +		__atomic_store_n(&S->initing, 0, __ATOMIC_RELAXED);
-+		S->failed = true;
++		S->failed_ns = os_monotonic_get_ns();
 +		return false;
 +	}
 +	pthread_detach(th);
@@ -4097,10 +4101,10 @@ index 0000000..6bfb26e
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..a2e664a
+index 0000000..0b17175
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,466 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4483,7 +4487,9 @@ index 0000000..a2e664a
 +			direct_ack_early(D);
 +			D->fresh = false;
 +			D->need_refresh = false;
-+		} else if (commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
++		} else if (commit_raw && !D->lens && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
++			// (never the eyes as they were rendered, of another size than the panels and without the lens: with no buffer free,
++			// or a warp that could not be made, what the panels show stays. 2026-12-24)
 +			committed = true;
 +			D->stats.raw_commits++;
 +			// the panels show this frame as rendered, i.e. warped by the identity: a head that stays still
@@ -4567,10 +4573,10 @@ index 0000000..a2e664a
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..2b3d987
+index 0000000..000632c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1453 @@
+@@ -0,0 +1,1480 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5707,18 +5713,38 @@ index 0000000..2b3d987
 +	return true;
 +}
 +
++static void
++warp_unmake(struct mdp_target *t);
++static bool
++warp_make(struct mdp_target *t);
++
++//! Call with D->lock held: whether the warp's objects are there. Made when first asked for; when that fails, what was made goes, and it is
++//! tried again later (MDP_AGAIN_NS).
 +static bool
 +warp_init(struct mdp_target *t)
 +{
 +	struct mdp_direct *D = &t->direct;
-+	struct vk_bundle *vk = &t->base.c->base.vk;
 +	if (D->vk.ready) {
 +		return true;
 +	}
-+	if (D->vk.failed || !t->has_init_vulkan || D->height == 0) {
++	if (!t->has_init_vulkan || D->height == 0 ||
++	    (D->vk.failed_ns != 0 && os_monotonic_get_ns() - D->vk.failed_ns < MDP_AGAIN_NS)) {
 +		return false;
 +	}
-+	D->vk.failed = true;
++	if (warp_make(t)) {
++		D->vk.failed_ns = 0;
++		return true;
++	}
++	warp_unmake(t);
++	D->vk.failed_ns = os_monotonic_get_ns();
++	return false;
++}
++
++static bool
++warp_make(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	struct vk_bundle *vk = &t->base.c->base.vk;
 +	struct direct_vk *V = &D->vk;
 +
 +	VkAttachmentDescription att = {
@@ -5777,7 +5803,6 @@ index 0000000..2b3d987
 +		U_LOG_E("mdp: warp: pipeline layout failed");
 +		return false;
 +	}
-+	warp_lens_setup(t);
 +	if (D->lens) {
 +		// the head-locked overlays (lens mode only: they come with the eye renders), with the frame, per channel
 +		VkDescriptorSetLayoutBinding hb[2] = {
@@ -5897,7 +5922,6 @@ index 0000000..2b3d987
 +	}
 +	U_LOG_W("mdp: warp ready: %d x 2 output buffers %ux%u (%s), %dx%d grid", WARP_OUT_SETS, MDP_HALF, D->height,
 +	        D->out[0][0].ubwc ? "UBWC" : "linear", WARP_GRID, WARP_GRID);
-+	V->failed = false;
 +	V->ready = true;
 +	return true;
 +}
@@ -5908,7 +5932,6 @@ index 0000000..2b3d987
 +{
 +	struct mdp_direct *D = &t->direct;
 +	struct vk_bundle *vk = &t->base.c->base.vk;
-+	struct direct_vk *V = &D->vk;
 +	if (!t->has_init_vulkan) {
 +		return;
 +	}
@@ -5930,6 +5953,16 @@ index 0000000..2b3d987
 +	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 +		warp_free_page(t, k);
 +	}
++	warp_unmake(t);
++}
++
++//! What warp_make made, all of it or the part it came to.
++static void
++warp_unmake(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	struct direct_vk *V = &D->vk;
 +	for (int k = 0; k < WARP_OUT_SETS; k++) {
 +		for (int h = 0; h < 2; h++) {
 +			struct direct_buf *b = &D->out[k][h];
@@ -5943,7 +5976,7 @@ index 0000000..2b3d987
 +	if (V->vmem != VK_NULL_HANDLE && V->vptr != NULL) {
 +		vk->vkUnmapMemory(vk->device, V->vmem);
 +	}
-+	if (V->imem != VK_NULL_HANDLE) {
++	if (V->imem != VK_NULL_HANDLE && V->iptr != NULL) {
 +		vk->vkUnmapMemory(vk->device, V->imem);
 +	}
 +	if (V->vbuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, V->vbuf, NULL);
@@ -11030,10 +11063,10 @@ index 0000000..8f96077
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..8bdc148
+index 0000000..0df31b6
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,382 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11407,6 +11440,14 @@ index 0000000..8bdc148
 +		return Q1_REFRESH_TRUST;
 +	}
 +	return Q1_REFRESH_NOTHING;
++}
++
++//! The first of vsync, vsync + period... that is not before `after`. Counted, not walked: with the panels off their last vsync stays where
++//! it was, and after three days nobody wore the headset each frame walked two million of them (2026-12-24, by reading).
++static inline int64_t
++q1_vsync_from(int64_t vsync, int64_t period, int64_t after)
++{
++	return vsync >= after ? vsync : vsync + (after - vsync + period - 1) / period * period;
 +}
 diff --git a/src/xrt/compositor/main/quest1_spect_map.h b/src/xrt/compositor/main/quest1_spect_map.h
 new file mode 100644
@@ -13596,10 +13637,10 @@ index 0000000..6d1ec24
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..8574e6b
+index 0000000..0e960e0
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,468 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -14037,9 +14078,25 @@ index 0000000..8574e6b
 +	CHECK(e.hz == 72 && e.period == (double)q1d_real_period_ns(72));
 +}
 +
++static void
++test_vsync_from(void)
++{
++	const int64_t p = 13888889;
++	CHECK(q1_vsync_from(100, p, 50) == 100 && q1_vsync_from(100, p, 100) == 100);
++	CHECK(q1_vsync_from(100, p, 101) == 100 + p && q1_vsync_from(100, p, 100 + p) == 100 + p);
++	CHECK(q1_vsync_from(100, p, 101 + p) == 100 + 2 * p);
++	// the panels off for three days: the same vsync as one at a time, at once
++	int64_t after = 3 * 86400 * (int64_t)1000000000 + 12345, walked = 100;
++	while (walked < after) {
++		walked += 8 * p;
++	}
++	CHECK(q1_vsync_from(100, 8 * p, after) == walked);
++}
++
 +int
 +main(void)
 +{
++	test_vsync_from();
 +	test_panels();
 +	test_change();
 +	test_not_offered();

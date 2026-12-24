@@ -261,6 +261,19 @@ pub fn there(p: &Path) -> bool {
 }
 
 /// What went wrong with a file, said as what it is when its place is gone.
+/// Why a backup of `size` bytes does not fit in its folder; None: it does. Asked before the headset restarts for it.
+pub fn no_room(folder: &Path, size: u64) -> Option<Fault> {
+    misfit(size, crate::sys::free_space(folder), crate::sys::file_limit(folder))
+}
+
+fn misfit(size: u64, free: Option<u64>, limit: Option<u64>) -> Option<Fault> {
+    use crate::lang::bytes;
+    if limit.is_some_and(|n| n < size) {
+        return Some(Fault::Told("backup-fat", Vec::new()));
+    }
+    free.filter(|n| *n < size).map(|n| Fault::Told("room-low", vec![bytes(n), bytes(size)]))
+}
+
 fn away(place: &Path, e: Fault) -> Fault {
     if matches!(e, Fault::Other(_)) && !there(place) { Fault::Told("backup-away", Vec::new()) } else { e }
 }
@@ -455,6 +468,10 @@ impl Copy<'_> {
             return Err(Fault::Other("the headset does not have the partitions of an Oculus Quest".into()));
         }
         h.parts.retain(|p| system.parts().contains(&p.name.as_str()));
+        // (a drive that would refuse it in the middle, an hour later)
+        if crate::sys::file_limit(folder).is_some_and(|n| n < h.takes()) {
+            return Err(Fault::Told("backup-fat", Vec::new()));
+        }
         let steamos = if system == System::SteamOS { ".steamos" } else { "" };
         let part = folder.join(format!("{}{steamos}.{EXTENSION}.part", h.id));
         let mut have = HashSet::new();
@@ -1057,6 +1074,18 @@ mod tests {
         let used = 13 * gb - 4_294_967_296 + disk / 64 + 300_000_000;
         h.parts = vec![part("boot_a", 67_108_864, 67_108_864), part("boot_b", 67_108_864, 67_108_864), part("userdata", disk, used)];
         assert!(h.takes() <= new.file && h.used() <= new.sent, "{} {} {new:?}", h.takes(), h.used());
+    }
+
+    #[test]
+    fn a_drive_that_takes_no_large_file_is_told_before() {
+        let (four, gb) = (u32::MAX as u64, 1 << 30);
+        assert_eq!(misfit(5 * gb, Some(30 * gb), Some(four)), Some(Fault::Told("backup-fat", Vec::new())), "a 32 GB stick, in FAT32");
+        assert_eq!(misfit(3 * gb, Some(30 * gb), Some(four)), None);
+        assert_eq!(misfit(5 * gb, Some(30 * gb), None), None);
+        assert!(matches!(misfit(5 * gb, Some(gb), None), Some(Fault::Told("room-low", a)) if a.len() == 2));
+        assert_eq!(misfit(5 * gb, None, None), None, "not known");
+        assert_eq!(Fault::from(std::io::Error::from(std::io::ErrorKind::FileTooLarge)), Fault::Told("backup-fat", Vec::new()));
+        assert_eq!(crate::sys::file_limit(&std::env::temp_dir()), None);
     }
 
     #[test]

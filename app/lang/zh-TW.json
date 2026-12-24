@@ -105,6 +105,7 @@
  "backup-there": "你已有這台頭戴裝置的備份",
  "backup-use": "用這份備份繼續",
  "backup-away": "備份資料夾沒有回應",
+ "backup-fat": "此磁碟機無法存放超過 4 GB 的檔案（FAT32）",
  "backup-away-wait": "它所在的磁碟或網路共享不見了。恢復後會自動繼續。",
  "backup-away-help": "重新連接磁碟或網路共享後再試一次，或選擇其他資料夾：已有的內容會保留。",
  "backup-yes": "要，先備份",

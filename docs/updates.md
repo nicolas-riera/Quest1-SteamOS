@@ -181,6 +181,9 @@ Closed on 2026-12-22, in the review of the whole repository:
   asks to be started again.
 - **`rollback` while the new version is on trial** goes to the version before (it went one further back), and the
   confirmation running beside it stops instead of keeping the new version.
+- **"Go back" from the PC, twice** (2026-12-24): the headset changes the version, then the PC writes its boot image. When that second part failed
+  (a cable pulled), the button pressed again went back to the version the user was leaving. The same way back is now given again as long as no
+  system has run since, which systemd's random seed tells: it is written at each start and stop.
 - **After a power cut**, our own disk is mounted normally at once, so the journal is replayed before the look at it.
 
 ### `/etc`
@@ -236,9 +239,15 @@ Every value we write is one that Android writes itself, read in its boot control
 `| 0x40` for a slot that runs well (its count stays), `0x3F` for a slot to try (7 starts, active, the highest priority).
 
 - `quest1-update confirm` says it for the slot in use at the first start that is no trial (`installer/gpt.py`; written once). The
-  other slot is only touched when the bootloader gave it up: its image is put in order, then it is made active again.
+  other slot is only touched when it has started this installation and the bootloader gave it up: its image is put in order, then it is made
+  active again.
 - An update with a new boot image takes it back for the slot it writes, with 7 starts: this is what makes the bootloader come back
   by itself from an image that does not start. The slot that keeps the image that works is marked good first.
+- **Only a slot that is known to be whole is ever offered to the bootloader**: one that has started this installation (`boot/started`), or that Android
+  said runs well. Each slot has a bootloader of its own. Meta's updater, its cable pulled, leaves half of one in the slot it was writing, marked as
+  not to be started; until 2026-12-24 the first start of SteamOS on the other slot cleared that mark ("the bootloader gave it up"), and the
+  next boot image that did not start would have led the headset there, to something only a repair shop opens (found by a review; it
+  happened to nobody). Without such a slot an update has the initramfs' way back alone.
 - The app fills a count up that is about to run out (`set_active` of the same slot) before it starts anything from the bootloader.
 
 The table is on the disk that holds the bootloader's own partitions (`sde`), so `gpt.py` checks both of its copies first and writes

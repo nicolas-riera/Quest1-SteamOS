@@ -760,12 +760,12 @@ impl State {
         a.set_steamos_room("".into());
         let (Some(size), folder) = (size, self.settings.backups.clone()) else { return };
         std::thread::spawn(move || {
-            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            let Some(no) = backup::no_room(&folder, size.file) else { return };
             post(move |s| {
                 if s.settings.backups == folder && s.steamos_size() == Some(size) {
                     let ui = s.ui();
                     let a = ui.global::<App>();
-                    a.set_steamos_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                    a.set_steamos_room(no.to_string().into());
                     a.set_keep_first(false); // (it would only stop there: the way back stays one click)
                 }
             });
@@ -813,10 +813,10 @@ impl State {
         let (Some(size), folder) = (self.estimate, self.settings.backups.clone()) else { return };
         // (a network drive takes its time to answer)
         std::thread::spawn(move || {
-            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            let Some(no) = backup::no_room(&folder, size.file) else { return };
             post(move |s| {
                 if s.settings.backups == folder && s.estimate == Some(size) {
-                    s.ui().global::<App>().set_backup_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                    s.ui().global::<App>().set_backup_room(no.to_string().into());
                 }
             });
         });
@@ -1339,6 +1339,17 @@ impl State {
         self.turn(Page::Stopped, 0);
     }
 
+    /// To an installation, from its beginning.
+    fn set_out(&mut self) {
+        self.forgotten.clear();
+        self.again = false;
+        self.pick = None;
+        self.backup = None;
+        self.show_backup();
+        self.turn(Page::Connect, 1);
+        self.connect();
+    }
+
     fn install(&mut self) {
         if self.job.is_some() {
             return;
@@ -1467,6 +1478,9 @@ impl State {
                 a.set_operation_folder(job == Job::Keep);
                 a.set_operation_button(t(button).into());
                 a.set_operation_done(true);
+                if matches!(job, Job::Horizon | Job::Restore) {
+                    settings::whole(&self.job_who);
+                }
                 if job == Job::Horizon {
                     let who = if self.settings.lists(&self.job_who) { self.job_who.clone() } else { self.settings.chosen.clone() };
                     self.settings.gone(&who);
@@ -1474,7 +1488,6 @@ impl State {
                     self.known = None;
                 }
                 if job == Job::Restore {
-                    settings::set_running(None);
                     let storage = self.settings.headsets.iter().find(|k| k.serial == self.job_who).map_or(self.facts.storage, |k| k.storage);
                     self.settings.saw(Known { serial: self.job_who.clone(), storage, seen: work::now(), ..Default::default() });
                     self.settings.chosen = self.job_who.clone();
@@ -1992,13 +2005,7 @@ fn wire(ui: &Main) {
     a.on_start(|| {
         with(|s| {
             s.settings.installed = !s.settings.headsets.is_empty();
-            s.forgotten.clear();
-            s.again = false;
-            s.pick = None;
-            s.backup = None;
-            s.show_backup();
-            s.turn(Page::Connect, 1);
-            s.connect();
+            s.set_out();
         });
     });
     a.on_already(|| {
@@ -2174,7 +2181,8 @@ fn wire(ui: &Main) {
     a.on_go(|p| {
         with(|s| {
             // (the headset's page offered to start SteamOS in the middle of a restore, 2026-12-23)
-            if s.at_work() {
+            // From an installation that stopped, to Help alone: a click there says what the user wants instead
+            if s.at_work() && !(p == Page::Help && s.page == Page::Stopped && s.job.is_none()) {
                 return;
             }
             s.ui().global::<App>().set_operation_why("".into());
@@ -2300,6 +2308,10 @@ fn wire(ui: &Main) {
     });
     a.on_reinstall(|| {
         with(|s| {
+            // (Horizon OS is on it, or nothing says that SteamOS is: the whole way, with its checks and its backup)
+            if s.quest().is_some_and(|d| d.mode == scan::Mode::Android || !s.settings.lists(&d.serial)) {
+                return s.set_out();
+            }
             s.backup = None;
             s.again = true;
             // (it says who it is, or it is asked in its bootloader)
@@ -2807,8 +2819,14 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
         meta::awake(&who, false);
     }
     // (a backup can be left in the middle: the headset goes back to where it was, and the copy goes on another time)
-    if with(|s| s.job.as_ref().is_none_or(|j| j.0 == Job::Backup)).unwrap_or(false) && settings::running().is_none() {
-        work::leave("");
+    // Anything else that waits there stays when it is not whole: the restore that failed would be started
+    if settings::running().is_none() {
+        let backs_up = |s: &mut State| s.job.as_ref().is_some_and(|j| j.0 == Job::Backup) || s.job.is_none() && s.page == Page::BackupStopped;
+        match with(|s| (s.job.is_none(), backs_up(s).then(|| s.job_who.clone()))) {
+            Some((_, Some(who))) => work::closing(Some(&who)),
+            Some((true, None)) => work::closing(None),
+            _ => {}
+        }
     }
     engine::tools::end();
     logs::line("closed");
@@ -2987,6 +3005,7 @@ mod tests {
         let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(Default::default());
         slint::platform::set_platform(Box::new(Quiet(window))).unwrap();
         let ui = Main::new().unwrap();
+        wire(&ui);
         STILL.store(true, Ordering::Relaxed); // (no film)
         let backups = std::env::temp_dir().join("q1app-no-backups");
         let mut fresh = Settings::default();
@@ -3056,6 +3075,19 @@ mod tests {
         assert_eq!((chosen().0.as_str(), page(), app.get_about().contains("B1")), ("B1", Page::Headset, true));
         assert_eq!(tabs.iter().map(|r| r.shown).collect::<Vec<_>>(), [false, true]);
         with(|s| s.choose_tab(0));
+        // an installation that stopped does not hold the window: Help, and from there everything
+        with(|s| s.stopped(StopKind::Failed, String::new(), String::new()));
+        app.invoke_go(Page::Headset);
+        assert_eq!(page(), Page::Stopped, "it would offer to start what is half there");
+        app.invoke_go(Page::Help);
+        assert_eq!((page(), with(|s| s.at_work()).unwrap()), (Page::Help, false));
+        // once Horizon OS is back, that installation is not gone on with: it would erase it. Another headset's still is
+        for (whose, stays) in [("A1", false), ("B1", true)] {
+            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, begun: true }));
+            settings::whole("A1");
+            assert_eq!(settings::running().is_some(), stays);
+        }
+        settings::set_running(None);
         // on Help, nothing changes it by itself
         with(|s| s.turn(Page::Help, 1));
         f.change(|q| q[1].at = At::Out);
@@ -3082,6 +3114,14 @@ mod tests {
         f.change(|q| q[1].at = At::SteamOS);
         look(&mut sc);
         assert_eq!((chosen(), page()), (("B1".into(), 1), Page::Headset));
+        drop(f);
+
+        // installed again from Help while Horizon OS is on it: with the checks and the backup, not at the last question at once
+        let f = plug(&[("A1", At::Android)]);
+        let mut sc = open(Page::Help);
+        look(&mut sc);
+        app.invoke_reinstall();
+        assert!(!with(|s| s.again).unwrap() && page() != Page::Confirm, "{:?}", page());
         drop(f);
 
         // --- an old headset, from its backup to the question before the installation

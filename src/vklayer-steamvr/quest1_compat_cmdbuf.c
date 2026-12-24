@@ -116,9 +116,18 @@ static void u32_note(uint64_t b, uint64_t off, bool u32)
 //! handle had its 16-bit indices bound as 32-bit ones.
 static void u32_forget_buffer(VkBuffer b)
 {
-	if (!b || !u32_nibs)
+	if (!b)
 		return;
 	pthread_mutex_lock(&u32_lock);
+	// (all the places of a buffer are looked at, a free one among them or not. Kept, the dead ones filled them, and a new buffer took
+	// the place of one that lives: the stream's pose was then no longer read from where it is, until SteamVR was restarted. 2026-12-24)
+	const int at = u32_buf_slot((uint64_t)b, false);
+	if (at >= 0)
+		u32_bufs[at].buf = 0;
+	if (!u32_nibs) {
+		pthread_mutex_unlock(&u32_lock);
+		return;
+	}
 	for (int i = 0; i < U32_IBS; i++)
 		if (u32_ibs[i].buf == (uint64_t)b) {
 			u32_ibs[i].buf = 0;

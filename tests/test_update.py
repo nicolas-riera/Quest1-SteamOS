@@ -572,6 +572,39 @@ def test_go_back(world):
     assert world.boot().id == "2-a2a2a2a"
 
 
+def test_the_way_back_asked_again_is_the_same_one(world):
+    """From the PC, which writes the boot image itself: when that failed, the user presses the button again."""
+    import argparse
+
+    import bootimg
+    import update
+    bootimg.PARTS = world.parts
+    seed, old = world.path("var/lib/systemd/random-seed"), world.sr().current()
+
+    def back(version):
+        update.rollback(argparse.Namespace(**{**vars(world.args(version)), "no_boot": True}))
+        return world.sr().current()
+
+    def start():  # (what systemd does at each start)
+        write(seed, "x")
+        os.utime(seed, ns=(start.n, start.n))
+        start.n += 1
+        return world.boot().id
+    start.n = 1
+    # an update that waits is forgotten, once
+    start()
+    assert world.make(2) == 0
+    assert [back(2), back(2)] == [old, old] and world.sr().get("try") == []
+    # one in use
+    assert world.make(2) == 0
+    start()
+    world.keep("2-a2a2a2a")
+    assert [back(2), back(2)] == [old, old]
+    assert start() == old
+    # it ran: this is another way back, to the newer one
+    assert back(2) == "2-a2a2a2a"
+
+
 def test_going_back_on_a_full_disk_breaks_no_file(world):
     assert world.make(2) == 0
     world.boot()
@@ -888,7 +921,9 @@ def test_the_bootloader_knows_which_slot_runs_well(world, monkeypatch, tmp_path)
     update.confirm(here)
     assert flags("b") == 0x22
 
-    # a new boot image: on trial, the slot with the image that works is good
+    # a new boot image: on trial, the slot with the image that works, which has started this system before, is good
+    assert world.sr().get("started") == ["a"]
+    world.sr().set("started", "a", "b")
     assert world.make(2) == 0
     assert gpt.starts(flags("a")) == gpt.STARTS and not flags("a") & gpt.GOOD and flags("b") & gpt.GOOD
     # ...that does not start at all: the bootloader itself comes back to the other slot, whose system puts everything in order
@@ -903,6 +938,33 @@ def test_the_bootloader_knows_which_slot_runs_well(world, monkeypatch, tmp_path)
     assert start()
     world.keep(world.boot(slot="b").id)
     assert flags("a") & gpt.GOOD and flags("b") & gpt.GOOD and world.slot("a") == "v2"
+
+
+@pytest.mark.parametrize("other", [0x80, 0xBF, 0x3F, 0x00])
+def test_a_slot_that_never_started_is_not_offered_to_the_bootloader(world, monkeypatch, other):
+    """Meta's updater, its cable pulled, leaves half of a bootloader in the slot it was writing and marks it. The headset runs on the other
+    slot, and SteamOS goes there: no start, no update and no way back of ours may clear that mark, or the bootloader takes that slot one day."""
+    from pathlib import Path
+
+    import bootimg
+    import gpt
+    import test_gpt
+    import update
+    monkeypatch.setattr(bootimg, "PARTS", world.parts)
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+    disk = test_gpt.make(Path(world.parts) / "gpt", flags={"boot_a": 0x3F, "boot_b": other})
+    flags = lambda s: gpt.slot_flags(s, disk)
+    here = world.args(1, timeout=0, steady=0)
+    update.confirm(here)
+    assert flags("a") & gpt.GOOD and flags("b") == other
+    assert world.make(2) == 0  # a new boot image: this slot stays the one that starts
+    assert flags("a") & gpt.GOOD and flags("b") == other and world.slot("a") == "v2"
+    world.keep(world.boot().id)
+    update.confirm(world.args(2, timeout=0, steady=0))
+    assert flags("a") & gpt.GOOD and flags("b") == other
+    # one that Android said runs well is a way back, as before
+    bootimg_b = test_gpt.make(Path(world.parts) / "gpt", flags={"boot_a": 0x7F, "boot_b": 0x7A})
+    assert bootimg.whole("b", []) and gpt.slot_flags("b", bootimg_b) == 0x7A
 
 
 def test_never_deletes_through_a_mount(world, tmp_path):

@@ -135,6 +135,18 @@ static void qpg_forget_image(VkImage img)
 	pthread_mutex_unlock(&qpg.lock);
 }
 
+//! vkDestroyImageView
+static void qpg_forget_view(VkImageView view)
+{
+	if (!qs_scene_w || !view)
+		return;
+	pthread_mutex_lock(&qpg.lock);
+	for (int i = 0; i < QPG_VIEWS; i++)
+		if (qpg.view[i].view == (uint64_t)view)
+			qpg.view[i].view = 0;
+	pthread_mutex_unlock(&qpg.lock);
+}
+
 //! vkCreateImageView
 static void qpg_note_view(VkImageView view, const VkImageViewCreateInfo *ci)
 {
@@ -146,7 +158,12 @@ static void qpg_note_view(VkImageView view, const VkImageViewCreateInfo *ci)
 			qpg.view[i].view = 0;
 	const struct qpg_img *e = qpg_find((uint64_t)ci->image);
 	if (e && ci->subresourceRange.baseMipLevel == 0 && (uint32_t)ci->format == e->tex.format) {
-		const unsigned i = qpg.next_view++ % QPG_VIEWS;
+		// a free place, else the oldest one's (until 2026-12-24 always that: a page that stays open lost its own way after 128 more)
+		unsigned i = 0;
+		while (i < QPG_VIEWS && qpg.view[i].view)
+			i++;
+		if (i == QPG_VIEWS)
+			i = qpg.next_view++ % QPG_VIEWS;
 		qpg.view[i].view = (uint64_t)view;
 		qpg.view[i].img = (uint64_t)ci->image;
 	}

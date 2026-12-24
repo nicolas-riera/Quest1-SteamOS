@@ -105,6 +105,7 @@
  "backup-there": "Kamu sudah punya cadangan headset ini",
  "backup-use": "Lanjut dengan yang ini",
  "backup-away": "Folder cadangan tidak merespons",
+ "backup-fat": "Drive ini tidak menerima file di atas 4 GB (FAT32)",
  "backup-away-wait": "Folder ada di drive atau folder jaringan yang hilang. Proses lanjut sendiri setelah kembali.",
  "backup-away-help": "Sambungkan lagi drive atau jaringannya lalu coba lagi, atau pilih folder lain: yang sudah ada tetap disimpan.",
  "backup-yes": "Ya, cadangkan dulu",

@@ -111,6 +111,7 @@ struct device
 	PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
 	PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout;
 	PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
+	PFN_vkDestroyPipelineLayout DestroyPipelineLayout;
 	PFN_vkCreatePipelineLayout CreatePipelineLayout;
 	PFN_vkDestroyPipeline DestroyPipeline;
 	PFN_vkCreateRenderPass CreateRenderPass;

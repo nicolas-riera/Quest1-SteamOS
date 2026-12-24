@@ -576,7 +576,11 @@ export component Stopped-page inherits Body {
     Details { }
     if App.stop == Stop.unplugged : Waiting { text: T.waiting-headset; }
     Filler { }
-    if App.stop != Stop.unplugged : Buttons {
+    // (Help has the ways out that go on with nothing: a repair, Horizon OS, a backup)
+    if App.stop == Stop.unplugged : Buttons { Button { text: T.help; clicked => { App.go(Page.help); } } }
+    if App.stop != Stop.unplugged : FlexboxLayout {
+        spacing: 12px;
+        Button { text: T.help; clicked => { App.go(Page.help); } }
         Button { text: T.copy-report; clicked => { App.copy-report(); } }
         Button { text: T.resume; kind: Kind.primary; clicked => { App.resume(); } }
     }

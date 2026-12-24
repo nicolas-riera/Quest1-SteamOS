@@ -95,7 +95,16 @@ def test_a_web_page_starts_nothing(ag):
     r = urllib.request.Request("http://%s:%d/install" % (ag.host, ag.port), data=b'{"wipe": true}', headers={"Origin": "https://example.com"})
     with pytest.raises(urllib.error.HTTPError, match="403"):
         urllib.request.urlopen(r, timeout=10)
+    # an <img> of it names no page, but says the browser's languages; a page whose name leads here asks for that name
+    for path, headers in (("/chunk?part=boot_a&n=0", {"Accept-Language": "en"}), ("/info", {"Referer": "https://example.com/"}),
+                          ("/tunnel", {"Sec-Fetch-Site": "cross-site"}), ("/info", {"Host": "example.com:8077"}), ("/info", {"Host": "1.example.com"})):
+        r = urllib.request.Request("http://%s:%d%s" % (ag.host, ag.port, path), headers=headers)
+        with pytest.raises(urllib.error.HTTPError, match="403"):
+            urllib.request.urlopen(r, timeout=10)
     assert ag.json("GET", "/info")["state"] == "idle"
+    for host in ("headset", "192.168.77.1:8077", "[::1]:8077", "localhost:8077"):  # (the app's tunnels say "headset")
+        with urllib.request.urlopen(urllib.request.Request("http://%s:%d/info" % (ag.host, ag.port), headers={"Host": host}), timeout=10) as a:
+            assert a.status == 200
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the micro Linux's sockets")
@@ -179,6 +188,23 @@ def test_a_backup_and_its_way_back(ag, monkeypatch):
     with pytest.raises(urllib.error.HTTPError, match="403"):
         put(ag, "/chunk?part=boot_a&n=0", b"data", Origin="https://example.com")
     assert put(ag, "/chunk?part=boot_a&n=0", b"data") == {"ok": True} and b.kept == {("boot_a", 0): b"data"}
+    ag.json("POST", "/copied", {})
+
+
+def test_a_restore_that_fails_leaves_no_steamos_to_keep(ag, monkeypatch):
+    """The app keeps the SteamOS that is there first, when asked to: after a restore that was cut there is none, and what is there must not
+    be started."""
+    b = FakeBlocks()
+    monkeypatch.setattr(agent, "B", b)
+    monkeypatch.setattr(agent, "copying", None)
+    assert ag.json("GET", "/info")["system"] == "steamos"
+
+    def cut():
+        raise ValueError("the storage does not answer")
+    b.erase = cut
+    with pytest.raises(RuntimeError, match="does not answer"):
+        ag.json("POST", "/restore", {"wipe": True})
+    assert ag.json("GET", "/info")["system"] == "partial"
     ag.json("POST", "/copied", {})
 
 

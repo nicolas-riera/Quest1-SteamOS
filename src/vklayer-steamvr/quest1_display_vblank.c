@@ -543,7 +543,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_WaitForPresentKHR(VkDevice device, VkSw
 	if (!sc || getenv("QUEST1_PRESENT_WAIT_NOW") || qd_present_wait_now())
 		return VK_SUCCESS;
 	struct timespec deadline;
-	clock_gettime(CLOCK_REALTIME, &deadline);
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
 	if (timeout != UINT64_MAX) {
 		uint64_t ns = deadline.tv_nsec + timeout % 1000000000ull;
 		deadline.tv_sec += timeout / 1000000000ull + ns / 1000000000ull;
@@ -557,7 +557,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_WaitForPresentKHR(VkDevice device, VkSw
 	uint64_t latest = sc->present_ids[sc->frame % 64].id;
 	qd_stats.wait_depth += latest > id ? latest - id : 0;
 	while (sc->displayed_id < id && sc->sock >= 0 && !sc->stopping) {
-		if (pthread_cond_timedwait(&sc->cond, &sc->mutex, &deadline) == ETIMEDOUT) {
+		if (pthread_cond_clockwait(&sc->cond, &sc->mutex, CLOCK_MONOTONIC, &deadline) == ETIMEDOUT) {
 			r = timeout == UINT64_MAX ? VK_SUCCESS : VK_TIMEOUT;
 			break;
 		}

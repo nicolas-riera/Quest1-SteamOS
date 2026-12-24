@@ -174,7 +174,12 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
             ["getvar", ..] | ["shell", ..] => return Ok(String::new()),
             ["reboot", "bootloader"] => q.at = At::Bootloader,
             ["reboot"] => starts(q),
-            ["boot", _] => q.at = At::Installer,
+            ["boot", _] => {
+                q.at = At::Installer;
+                if q.job.0 == "restore" {
+                    q.job = (String::new(), "idle"); // (it runs anew)
+                }
+            }
             _ => {}
         }
         q.done.push(format!("{} {}", args[0], args.get(1).filter(|_| args[0] != "boot").unwrap_or(&"")).trim().to_string());
@@ -263,7 +268,7 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let Some(q) = w.quests.iter_mut().find(|q| q.at == At::Installer) else { return gone };
         let parts: Vec<_> = super::backup::PARTS.iter().map(|n| json!({"name": n, "size": 1000, "used": 1000})).collect();
         let info = |q: &Quest| {
-            let system = if q.steamos { json!("steamos") } else { json!(null) };
+            let system = if q.steamos { json!("steamos") } else if q.job.0 == "restore" { json!("partial") } else { json!(null) };
             let serial = if q.tells { q.serial.as_str() } else { "" };
             json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "version": "3-abcdef0", "commit": "abcdef0123", "release": "v1.0.0",
                 "job": q.job.0, "state": q.job.1, "total": 0, "next": 0, "lines": [],
@@ -295,7 +300,8 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
                         q.steamos = path != "/stock";
                         q.job = (path[1..].into(), "done");
                     }
-                    "/restore" => q.steamos = false,
+                    "/restore" => (q.steamos, q.job) = (false, ("restore".into(), "copying")),
+                    "/copied" if q.job.0 == "restore" => q.job.1 = "done",
                     _ => {}
                 }
                 json!({"ok": true})

@@ -117,6 +117,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sets.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_layoutbind.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
