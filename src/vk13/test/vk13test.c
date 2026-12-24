@@ -38,7 +38,7 @@
 	X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(QueueSubmit)        \
 	X(QueueWaitIdle) X(DeviceWaitIdle) X(CreateFence) X(WaitForFences) X(CreateSemaphore) X(DestroySemaphore)      \
 	X(CreateDescriptorSetLayout) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets)         \
-	X(CreateSampler) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(CmdWriteTimestamp)            \
+	X(CreateSampler) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(CmdWriteTimestamp) X(CmdResetQueryPool) \
 	X(CreateRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass)       \
 	X(CmdBindPipeline) X(CmdPushConstants) X(CmdBindDescriptorSets) X(CmdDraw) X(CmdDispatch) X(CmdSetViewport)    \
 	X(CmdSetScissor) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CmdExecuteCommands) X(CmdFillBuffer)          \
@@ -64,6 +64,8 @@ static uint32_t version;
 static VkExtensionProperties exts[400];
 static uint32_t next;
 static int failures, passes, skips;
+
+static VkPhysicalDeviceDescriptorIndexingFeatures indexing; //!< as the device answers
 
 static bool has(const char *e)
 {
@@ -575,6 +577,37 @@ static int t_timeline_host_threads(void)
 
 // --- host query reset ---------------------------------------------------------------------------------------------------------------
 
+#define NOT_WRITTEN 0x5a5a5a5a5a5a5a5aull
+static int unavailable(VkQueryPool q, const char *when, int round)
+{
+	uint64_t v[4] = {NOT_WRITTEN, NOT_WRITTEN, NOT_WRITTEN, NOT_WRITTEN};
+	VkResult r = GetQueryPoolResults(dev, q, 0, 2, sizeof(v), v, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+	CHECK(r == VK_NOT_READY && !v[1] && !v[3], "round %d, %s: %d, value and available: %llx %llx, %llx %llx (5a5a: not written)", round,
+	      when, r, (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2], (unsigned long long)v[3]);
+	return 0;
+}
+//! Vulkan 1.0 only: what the driver itself says of queries reset in a command buffer.
+static int t_queries_plain(void)
+{
+	VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2};
+	VkQueryPool q;
+	OK(CreateQueryPool(dev, &ci, NULL, &q));
+	for (int round = 0; round < 2; round++) {
+		VkCommandBuffer cb = begin();
+		CmdResetQueryPool(cb, q, 0, 2);
+		run(cb);
+		if (unavailable(q, "reset by a command", round))
+			return 1;
+		cb = begin();
+		CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, q, 0);
+		CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, q, 1);
+		run(cb);
+		uint64_t t[2];
+		OK(GetQueryPoolResults(dev, q, 0, 2, sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT));
+	}
+	DestroyQueryPool(dev, q, NULL);
+	return 0;
+}
 static int t_query_reset(void)
 {
 	NEED(ResetQueryPool);
@@ -585,10 +618,11 @@ static int t_query_reset(void)
 	for (int round = 0; round < 20; round++) {
 		for (uint32_t i = 0; i < 8; i++)
 			ResetQueryPool(dev, q, i, 1);
-		uint64_t v[4] = {1, 1, 1, 1};
-		VkResult r = GetQueryPoolResults(dev, q, 0, 2, sizeof(v), v, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-		CHECK(r == VK_NOT_READY && !v[1] && !v[3], "right after the reset: %d, available %llu %llu", r, (unsigned long long)v[1],
-		      (unsigned long long)v[3]);
+		if (unavailable(q, "right after the reset", round))
+			return 1;
+		run(begin()); // some other work takes the reset to the GPU: from here on the driver answers for it
+		if (unavailable(q, "reset, and submitted", round))
+			return 1;
 		VkCommandBuffer cb = begin();
 		for (uint32_t i = 0; i < 8; i++)
 			CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, q, i);
@@ -863,7 +897,9 @@ static int t_probe_dynamic_state(void)
 	CHECK(x[0] == GREEN && x[1] != x[2] && (x[1] == RED || x[2] == RED) && x[3] == RED, "%08x %08x %08x %08x", x[0], x[1], x[2], x[3]);
 	return 0;
 }
-static int after_bind(VkDescriptorBindingFlags fl)
+//! The set is written a second time at `when`: 0 after the bind, 1 after the dispatch, 2 after the end of the recording.
+//! *read: 255 for the texture set last, 51 for the one set at the bind.
+static int after_bind(VkDescriptorBindingFlags fl, int when, uint32_t *read)
 {
 	struct set s = make_set(1, fl, 0);
 	struct buf b = buffer(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -884,25 +920,56 @@ static int after_bind(VkDescriptorBindingFlags fl)
 	VkPipeline p = compute(MODULE(sample1_comp), s.pl, NULL, 0);
 	CHECK(p, "no pipeline");
 	cb = begin();
-	dispatch(cb, p, s, 1);
+	CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+	CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, s.pl, 0, 1, &s.s, 0, NULL);
+	if (when == 0)
+		set_texture(s.s, 0, t[1].v);
+	CmdDispatch(cb, 1, 1, 1);
+	if (when == 1)
+		set_texture(s.s, 0, t[1].v);
 	MUST(EndCommandBuffer(cb));
-	set_texture(s.s, 0, t[1].v); // after the bind and the end of recording, before the submission
+	if (when == 2)
+		set_texture(s.s, 0, t[1].v);
 	VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
 	OK(QueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
 	OK(QueueWaitIdle(queue));
-	CHECK(b.p[0] == 255, "it read %u: 255 is the texture set last, 51 the one set at the bind", b.p[0]);
+	*read = b.p[0];
 	return 0;
 }
 static int t_probe_update_after_bind(void)
 {
-	NEED(has("VK_EXT_descriptor_indexing") && CmdBeginRendering);
-	return after_bind(VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+	NEED(indexing.descriptorBindingSampledImageUpdateAfterBind && CmdBeginRendering);
+	uint32_t r = 0;
+	if (after_bind(VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 2, &r))
+		return 1;
+	CHECK(r == 255, "it read %u: 255 is the texture set last, 51 the one set at the bind", r);
+	return 0;
 }
-//! Not allowed by Vulkan 1.1: only to know how the driver keeps its sets. Asked for by name, never in a run of all.
-static int t_unsafe_update_after_bind(void)
+//! Not allowed by Vulkan 1.1: only to know when the driver takes a set's contents. Asked for by name, never in a run of all.
+static int t_unsafe_set_moments(void)
 {
 	NEED(CmdBeginRendering);
-	return after_bind(0);
+	static const char *const at[] = {"between bind and dispatch", "between dispatch and end", "between end and submission"};
+	for (int i = 0; i < 3; i++) {
+		uint32_t r = 0;
+		if (after_bind(0, i, &r))
+			return 1;
+		printf("     written again %s: %s (%u)\n", at[i], r == 255 ? "the new one is read" : r == 51 ? "the old one is read" : "?", r);
+	}
+	return 0;
+}
+//! What the driver says of descriptor indexing, as the layer passes it on.
+static int t_probe_indexing_list(void)
+{
+	NEED(has("VK_EXT_descriptor_indexing"));
+#define P(f) printf("     %d %s\n", indexing.f, #f);
+	P(shaderSampledImageArrayNonUniformIndexing) P(shaderStorageBufferArrayNonUniformIndexing)
+	P(shaderUniformTexelBufferArrayNonUniformIndexing) P(shaderUniformTexelBufferArrayDynamicIndexing)
+	P(shaderStorageTexelBufferArrayDynamicIndexing) P(descriptorBindingSampledImageUpdateAfterBind)
+	P(descriptorBindingUpdateUnusedWhilePending) P(descriptorBindingPartiallyBound)
+	P(descriptorBindingVariableDescriptorCount) P(runtimeDescriptorArray)
+#undef P
+	return 0;
 }
 static int t_probe_nonuniform(void)
 {
@@ -991,9 +1058,9 @@ static const struct test
 #define T(f) {#f, t_##f},
     T(rendering_clear_draw) T(rendering_depth) T(rendering_resolve) T(rendering_suspend) T(rendering_secondary) T(rendering_views_go)
     T(sync2) T(timeline_order) T(timeline_wait_before_signal) T(timeline_early_value) T(timeline_wait_mixed) T(timeline_host_threads)
-    T(query_reset) T(copy2) T(imageless) T(maintenance4) T(format_flags2) T(shader_later) T(shader_terminate)
+    T(queries_plain) T(query_reset) T(copy2) T(imageless) T(maintenance4) T(format_flags2) T(shader_later) T(shader_terminate)
     T(probe_demote) T(probe_dynamic_state) T(probe_update_after_bind) T(probe_nonuniform) T(probe_buffer_address)
-    T(probe_scalar_layout) T(probe_float16_int8) T(unsafe_update_after_bind)
+    T(probe_scalar_layout) T(probe_float16_int8) T(probe_indexing_list) T(unsafe_set_moments)
 #undef T
 };
 
@@ -1088,6 +1155,10 @@ static bool start(void)
 	}
 	GetPhysicalDeviceFeatures2(pd, &f2);
 	f2.features.robustBufferAccess = VK_FALSE;
+	VkPhysicalDeviceFeatures2 again = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &indexing};
+	indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+	if (has("VK_EXT_descriptor_indexing"))
+		GetPhysicalDeviceFeatures2(pd, &again);
 	float prio = 1;
 	VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio};
 	VkDeviceCreateInfo di = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, 0, 1, &qi, 0, NULL, non, on, NULL};

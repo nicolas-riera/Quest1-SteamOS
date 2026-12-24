@@ -8,7 +8,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice dev, const VkS
 	struct device *d = device_of(dev);
 	uint32_t *code = NULL, words = 0;
 	const char *error = NULL;
-	int r = q1spv_lower(ci->pCode, (uint32_t)(ci->codeSize / 4), &code, &words, &error);
+	const bool demote = d->caps->f[F_shaderDemoteToHelperInvocation];
+	int r = q1spv_lower(ci->pCode, (uint32_t)(ci->codeSize / 4), demote, &code, &words, &error);
 	if (r < 0) {
 		say("a shader needs what SPIR-V 1.3 lacks: %s", error);
 		return VK_ERROR_UNKNOWN; // the driver would take it and draw anything, or crash

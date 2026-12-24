@@ -822,6 +822,19 @@ static bool is_name(const char *name, const char *hook)
 
 static bool g_known_core(const char *name);
 
+//! The functions of VK_EXT_extended_dynamic_state.
+static bool is_dynamic_state(const char *name)
+{
+	static const char *const names[] = {
+	    "vkCmdSetCullMode", "vkCmdSetFrontFace", "vkCmdSetPrimitiveTopology", "vkCmdSetViewportWithCount",
+	    "vkCmdSetScissorWithCount", "vkCmdBindVertexBuffers2", "vkCmdSetDepthTestEnable", "vkCmdSetDepthWriteEnable",
+	    "vkCmdSetDepthCompareOp", "vkCmdSetDepthBoundsTestEnable", "vkCmdSetStencilTestEnable", "vkCmdSetStencilOp"};
+	for (uint32_t i = 0; i < COUNT(names); i++)
+		if (is_name(name, names[i]))
+			return true;
+	return false;
+}
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice h, const char *name)
 {
 	if (!strcmp(name, "vkGetDeviceProcAddr"))
@@ -836,6 +849,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice h, co
 		return (PFN_vkVoidFunction)f;
 	DEVICE_HOOKS(HOOK)
 #undef HOOK
+	if (is_dynamic_state(name) && !below_has(d->caps, "VK_EXT_extended_dynamic_state"))
+		return NULL; // the driver has them, and they do nothing (vk13_physdev.c, drop_pretended)
 	PFN_vkVoidFunction f = d->gdpa(h, name);
 	// the names without a suffix are the announced version's
 	if (!f && profile() > 11 && g_known_core(name))

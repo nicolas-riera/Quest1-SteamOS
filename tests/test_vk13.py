@@ -17,7 +17,7 @@ from conftest import ROOT, find_compiler
 VK13 = os.path.join(ROOT, "src", "vk13")
 OURS = ["rendering_clear_draw", "rendering_depth", "rendering_resolve", "rendering_suspend", "rendering_secondary",
         "rendering_views_go", "timeline_order", "timeline_wait_before_signal", "timeline_early_value", "timeline_wait_mixed",
-        "timeline_host_threads", "query_reset", "copy2", "imageless", "maintenance4", "format_flags2", "shader_later",
+        "timeline_host_threads", "queries_plain", "query_reset", "copy2", "imageless", "maintenance4", "format_flags2", "shader_later",
         "shader_terminate"]
 
 
@@ -52,10 +52,11 @@ def built(tmp_path_factory):
     return out, icd, bool(sync2)
 
 
-def run(built, layers, mode="ext", tests=()):
+def run(built, layers, mode="ext", tests=(), shown=False):
     out, icd, sync2 = built
     env = dict(os.environ, VK_DRIVER_FILES=icd, VK_ICD_FILENAMES=icd, VK_LAYER_PATH=out, QUEST1_VK13=mode, LP_NUM_THREADS="2",
                VK_INSTANCE_LAYERS=":".join("VK_LAYER_QUEST1_" + x for x in layers))
+    env["HIDE11_SHOWN"] = "1" if shown else "0"
     if not sync2:
         env["QUEST1_VK13_BELOW"] = ""
     r = subprocess.run([out + "/vk13test", *tests], env=env, capture_output=True, text=True, timeout=300)
@@ -66,7 +67,8 @@ def run(built, layers, mode="ext", tests=()):
 def test_without_the_layer_nothing_is_there(built):
     r, res = run(built, ["hide11"])
     assert r.returncode == 0 and "Vulkan 1.1.128" in r.stdout, r.stdout + r.stderr
-    assert set(res.values()) == {"skip"}, res
+    # (queries_plain is Vulkan 1.0: what the driver does by itself)
+    assert res.pop("queries_plain") == "ok" and set(res.values()) == {"skip"}, res
 
 
 @pytest.mark.parametrize("mode", ["ext", "1.3"])
@@ -87,3 +89,18 @@ def test_with_the_layer(built, mode):
 def test_what_is_missing_is_not_claimed(built):
     r, res = run(built, ["vulkan13", "hide11"], "1.3", ["probe"])
     assert res and set(res.values()) == {"skip"}, r.stdout  # the hidden extensions of Qualcomm's driver: never ours to list
+
+
+@pytest.mark.parametrize("mode", ["ext", "1.3"])
+def test_what_the_driver_hides_and_is_shown(built, mode):
+    """The headset as vk13test found it on 2026-12-24: the extensions that work are passed on, the dead ones are not believed
+    (host query reset and imageless framebuffers are the layer's own then, extended dynamic state is missing)."""
+    r, res = run(built, ["vulkan13", "hide11"], mode, shown=True)
+    assert "LEAK" not in r.stderr and r.returncode == 0, r.stdout + r.stderr
+    assert {t: res.get(t) for t in OURS} == dict.fromkeys(OURS, "ok"), r.stdout + r.stderr
+    works = ["probe_nonuniform", "probe_buffer_address", "probe_scalar_layout", "probe_float16_int8", "probe_demote"]
+    assert {t: res.get(t) for t in works} == dict.fromkeys(works, "ok"), r.stdout
+    assert res["probe_dynamic_state"] == res["probe_update_after_bind"] == "skip"
+    if mode == "1.3":
+        missing = r.stderr.split("NOT there:")[1].splitlines()[0]
+        assert "vkCmdSetCullMode" in missing and "bufferDeviceAddress" not in missing and "Demote" not in missing

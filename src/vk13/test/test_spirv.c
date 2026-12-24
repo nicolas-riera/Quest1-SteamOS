@@ -35,7 +35,7 @@ static int file(const char *in, const char *out)
 	FILE *f = fopen(in, "rb");
 	uint32_t n = f ? (uint32_t)fread(w, 4, N(w), f) : 0, *o = NULL, on = 0;
 	const char *e = NULL;
-	int r = q1spv_lower(w, n, &o, &on, &e);
+	int r = q1spv_lower(w, n, false, &o, &on, &e);
 	if (r < 0) {
 		printf("%s: %s\n", in, e);
 		return 1;
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
 
 	// a compute shader with all of it: zeroed shared memory, LocalSizeId, select of a vector, debugPrintf
 	CHECK(count(later_comp_spv, N(later_comp_spv), 331) == 1); // LocalSizeId: what the compiler wrote
-	CHECK(q1spv_lower(later_comp_spv, N(later_comp_spv), &o, &n, &e) == 1);
+	CHECK(q1spv_lower(later_comp_spv, N(later_comp_spv), false, &o, &n, &e) == 1);
 	if (o) {
 		CHECK(o[1] == 0x00010300 && o[3] > later_comp_spv[3]);
 		CHECK(count(o, n, 331) == 0 && count(o, n, 16) == 1);  // OpExecutionMode instead
@@ -72,13 +72,13 @@ int main(int argc, char **argv)
 				CHECK(strncmp((const char *)&o[i + 2], "NonSemantic", 11) != 0);
 		}
 		uint32_t *again = NULL, m = 0;
-		CHECK(q1spv_lower(o, n, &again, &m, &e) == 0 && !again); // nothing left to do
+		CHECK(q1spv_lower(o, n, false, &again, &m, &e) == 0 && !again); // nothing left to do
 		free(o);
 		o = NULL;
 	}
 
 	CHECK(count(terminate_frag_spv, N(terminate_frag_spv), 4416) == 1);
-	CHECK(q1spv_lower(terminate_frag_spv, N(terminate_frag_spv), &o, &n, &e) == 1);
+	CHECK(q1spv_lower(terminate_frag_spv, N(terminate_frag_spv), false, &o, &n, &e) == 1);
 	if (o) {
 		CHECK(count(o, n, 4416) == 0 && count(o, n, 252) == 1);
 		free(o);
@@ -86,10 +86,21 @@ int main(int argc, char **argv)
 	}
 
 	// what cannot be done says so, and what is broken is not read past its end
-	CHECK(q1spv_lower(demote_frag_spv, N(demote_frag_spv), &o, &n, &e) == -1 && e && !o);
-	CHECK(q1spv_lower(tri_vert_spv, 3, &o, &n, &e) == -1);
+	CHECK(q1spv_lower(demote_frag_spv, N(demote_frag_spv), false, &o, &n, &e) == -1 && e && !o);
+	// with a driver that has the extension it goes through, and a module of 1.6 names the extension it needs in 1.3
+	CHECK(q1spv_lower(demote_frag_spv, N(demote_frag_spv), true, &o, &n, &e) == 0 && !o);
+	CHECK(q1spv_lower(demote16_frag_spv, N(demote16_frag_spv), true, &o, &n, &e) == 1);
+	if (o) {
+		CHECK(count(o, n, 5380) == 1 && count(o, n, 10) == 1);
+		for (uint32_t i = 5; i < n; i += o[i] >> 16)
+			if ((o[i] & 0xffff) == 10)
+				CHECK(!strcmp((const char *)&o[i + 1], "SPV_EXT_demote_to_helper_invocation"));
+		free(o);
+		o = NULL;
+	}
+	CHECK(q1spv_lower(tri_vert_spv, 3, false, &o, &n, &e) == -1);
 	for (uint32_t cut = 5; cut < N(later_comp_spv); cut++) {
-		int r = q1spv_lower(later_comp_spv, cut, &o, &n, &e);
+		int r = q1spv_lower(later_comp_spv, cut, false, &o, &n, &e);
 		if (r == 1)
 			free(o);
 		o = NULL;
@@ -98,11 +109,11 @@ int main(int argc, char **argv)
 	for (uint32_t i = 5; i < N(w); i++) { // every word damaged in turn: any answer, no crash
 		memcpy(w, later_comp_spv, sizeof(w));
 		w[i] = 0xffffffff;
-		if (q1spv_lower(w, N(w), &o, &n, &e) == 1)
+		if (q1spv_lower(w, N(w), false, &o, &n, &e) == 1)
 			free(o);
 		memcpy(w, later_comp_spv, sizeof(w));
 		w[i] = (w[i] & 0xffff) | 1u << 16;
-		if (q1spv_lower(w, N(w), &o, &n, &e) == 1)
+		if (q1spv_lower(w, N(w), false, &o, &n, &e) == 1)
 			free(o);
 		o = NULL;
 	}

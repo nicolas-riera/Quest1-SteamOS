@@ -99,6 +99,8 @@ static const char *q1s_cap_extension(uint32_t cap)
 		return "SPV_KHR_vulkan_memory_model";
 	if (cap == 5347)
 		return "SPV_KHR_physical_storage_buffer";
+	if (cap == 5379)
+		return "SPV_EXT_demote_to_helper_invocation";
 	return NULL;
 }
 
@@ -133,10 +135,11 @@ static uint32_t q1s_find_type(struct q1spv *s, uint32_t op, uint32_t a, uint32_t
 }
 
 /*!
- * Rewrite `in` (n words). Returns 0 when nothing had to change, 1 with *out (to be freed) and *on set, -1 with *error set
+ * Rewrite `in` (n words). `demote`: the driver has VK_EXT_shader_demote_to_helper_invocation, those instructions go through as
+ * they are. Returns 0 when nothing had to change, 1 with *out (to be freed) and *on set, -1 with *error set
  * when the module needs something that cannot be rewritten or is not valid.
  */
-static int q1spv_lower(const uint32_t *in, uint32_t n, uint32_t **out, uint32_t *on, const char **error)
+static int q1spv_lower(const uint32_t *in, uint32_t n, bool demote, uint32_t **out, uint32_t *on, const char **error)
 {
 	struct q1spv s = {0};
 	*error = NULL;
@@ -227,8 +230,12 @@ static int q1spv_lower(const uint32_t *in, uint32_t n, uint32_t **out, uint32_t 
 		case 401:
 		case 402:
 		case 403: s.error = "comparison of pointers"; goto fail;
-		case 5380: s.error = "OpDemoteToHelperInvocation"; goto fail;
-		case 5381: s.error = "OpIsHelperInvocationEXT"; goto fail;
+		case 5380:
+		case 5381:
+			if (demote)
+				break;
+			s.error = op == 5380 ? "OpDemoteToHelperInvocation" : "OpIsHelperInvocationEXT";
+			goto fail;
 		case 4450:
 		case 4451:
 		case 4452:

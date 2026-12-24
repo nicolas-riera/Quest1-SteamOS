@@ -20,6 +20,7 @@ one terminate.frag terminate_frag vulkan1.3
 one later.comp later_comp vulkan1.3
 one sample1.comp sample1_comp vulkan1.3
 one demote.frag demote_frag vulkan1.1
+one demote.frag demote16_frag vulkan1.3
 one address.comp address_comp vulkan1.1
 one indexing.comp indexing_comp vulkan1.1
 one scalar.comp scalar_comp vulkan1.1

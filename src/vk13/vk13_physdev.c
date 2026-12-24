@@ -65,22 +65,37 @@ static void report(const struct caps *c)
 	say("%u gaps. A program that uses one of them fails or draws wrong (docs/vulkan13.md)", missing);
 }
 
+static bool is_adreno540(const struct caps *c)
+{
+	return c->props.vendorID == 0x5143 && c->props.deviceID == 0x5040001;
+}
+
 //! SteamVR's layer lists a few extensions by name only, for vrcompositor (quest1_compat.c, default_fake). Under this layer they
 //! are taken off the list again, unless the driver has them.
 static void drop_pretended(struct caps *c)
 {
+	// What Qualcomm's driver has for the Adreno 540, hides, and does not do when qgl_config.txt shows it. Seen on the headset,
+	// 2026-12-24, with vk13test:
+	//  - VK_EXT_extended_dynamic_state: cull mode and depth test set in the command buffer change nothing;
+	//  - VK_EXT_host_query_reset: right after the reset the queries are said to be available;
+	//  - VK_KHR_imageless_framebuffer: it crashes.
+	// The installed qgl_config.txt shows the first two to every program: taking the driver's word would be worse than this
+	// layer's own version of the last two, and than saying that the first is missing.
+	static const char *const dead[] = {"VK_EXT_extended_dynamic_state", "VK_EXT_host_query_reset", "VK_KHR_imageless_framebuffer"};
 	static const char *const pretended[] = {"VK_EXT_shader_viewport_index_layer", "VK_EXT_extended_dynamic_state3",
 	                                        "VK_KHR_present_id", "VK_KHR_present_wait", "VK_EXT_display_control"};
 	uint32_t nreal = 0, m = 0;
 	bool own;
 	VkExtensionProperties *real = real_extensions(c->pd, &nreal, &own);
 	for (uint32_t i = 0; i < c->nbelow && real; i++) {
-		bool keep = true;
+		bool keep = true, works = true;
+		for (uint32_t k = 0; k < COUNT(dead) && is_adreno540(c); k++)
+			works &= strcmp(c->below[i].extensionName, dead[k]) != 0;
 		for (uint32_t k = 0; k < COUNT(pretended) && keep; k++)
 			keep = strcmp(c->below[i].extensionName, pretended[k]) != 0;
 		for (uint32_t k = 0; k < nreal && !keep; k++)
 			keep = !strcmp(c->below[i].extensionName, real[k].extensionName);
-		if (keep)
+		if (keep && works)
 			c->below[m++] = c->below[i];
 	}
 	if (real)
@@ -107,8 +122,8 @@ static const struct caps *caps_of(struct instance *in, VkPhysicalDevice pd)
 	    in->EnumerateDeviceExtensionProperties(pd, NULL, &c->nbelow, c->below) != VK_SUCCESS)
 		goto fail;
 	c->pd = pd;
-	drop_pretended(c);
 	in->GetPhysicalDeviceProperties(pd, &c->props);
+	drop_pretended(c);
 	for (uint32_t i = 0; i < COUNT(g_ours); i++)
 		c->ours[i] = !below_has(c, g_ours[i].ext);
 
@@ -131,6 +146,13 @@ static const struct caps *caps_of(struct instance *in, VkPhysicalDevice pd)
 	free(mem);
 	c->sampled_read = f2.features.shaderStorageImageReadWithoutFormat;
 	c->sampled_write = f2.features.shaderStorageImageWriteWithoutFormat;
+
+	// VK_EXT_descriptor_indexing, shown on the Adreno 540: indexing works, but a set's contents are taken when it is recorded, so
+	// a later write is not seen (vk13test, on the headset, 2026-12-24)
+	if (is_adreno540(c))
+		for (uint32_t i = F_descriptorBindingUniformBufferUpdateAfterBind;
+		     i <= F_descriptorBindingStorageTexelBufferUpdateAfterBind; i++)
+			c->f[i] = VK_FALSE;
 
 	// and ours
 	c->f[F_imagelessFramebuffer] |= ours(c, "VK_KHR_imageless_framebuffer");
@@ -219,6 +241,10 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice pd
 			v->descriptorIndexing = descriptor_indexing(c);
 			v->subgroupBroadcastDynamicId = VK_FALSE;
 		}
+		// not in the core structures; the driver answers for itself, also where it is wrong (drop_pretended)
+		if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT &&
+		    !below_has(c, "VK_EXT_extended_dynamic_state"))
+			((VkPhysicalDeviceExtendedDynamicStateFeaturesEXT *)s)->extendedDynamicState = VK_FALSE;
 	}
 }
 

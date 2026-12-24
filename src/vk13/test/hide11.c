@@ -5,6 +5,9 @@
 // of the headset's stack are imitated: a wait of UINT64_MAX gives up at once, vkCreateDevice is not found without an
 // instance. Whatever the driver of the headset could not take makes the program end with "hide11: LEAK": a Mesa driver would have
 // accepted it and the test would have proved nothing.
+//
+// HIDE11_SHOWN=1: like the headset with the hidden extensions shown by qgl_config.txt, as vk13test found them there on 2026-12-24.
+// The ones that work are Mesa's; of the ones that do not, the query reset does nothing and the others stop the program.
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
@@ -33,11 +36,38 @@ static const char *const kept[] = {
     "VK_KHR_sampler_mirror_clamp_to_edge", "VK_KHR_sampler_ycbcr_conversion", "VK_KHR_separate_depth_stencil_layouts",
     "VK_KHR_shader_draw_parameters", "VK_KHR_storage_buffer_storage_class", "VK_KHR_swapchain", "VK_KHR_variable_pointers"};
 
+static const char *const shown_works[] = {"VK_EXT_descriptor_indexing", "VK_KHR_buffer_device_address", "VK_EXT_scalar_block_layout",
+                                          "VK_KHR_shader_float16_int8", "VK_EXT_shader_demote_to_helper_invocation"};
+static const char *const shown_dead[] = {"VK_EXT_extended_dynamic_state", "VK_EXT_host_query_reset", "VK_KHR_imageless_framebuffer"};
+static bool shown(void)
+{
+	const char *e = getenv("HIDE11_SHOWN");
+	return e && *e == '1';
+}
+static bool in_list(const char *name, const char *const *list, unsigned n)
+{
+	for (unsigned i = 0; i < n; i++)
+		if (!strcmp(name, list[i]))
+			return true;
+	return false;
+}
+
 // structures the driver knows; the others are skipped, as a driver does, or stop the program where they matter
 static bool known(VkStructureType t)
 {
 	if (t < 1000000000 && t > VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)
 		return false; // Vulkan 1.2's three core structures and what may follow
+	switch ((int)t) {
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES:
+	case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES: return shown();
+	default: break;
+	}
 	switch ((int)t) {
 	case VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO:
 	case VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO:
@@ -94,6 +124,8 @@ static bool hidden_function(const char *name)
 	static const char *const renamed[] = {"vkCreateRenderPass2", "vkCmdBeginRenderPass2", "vkCmdNextSubpass2",
 	                                      "vkCmdEndRenderPass2", "vkCreatePrivateDataSlot", "vkDestroyPrivateDataSlot",
 	                                      "vkSetPrivateData", "vkGetPrivateData"};
+	if (shown() && !strcmp(name, "vkGetBufferDeviceAddressKHR"))
+		return false;
 	for (unsigned i = 0; i < COUNT(renamed); i++)
 		if (!strcmp(name, renamed[i]))
 			return true;
@@ -155,10 +187,18 @@ static void uncut(struct cut *cuts, unsigned n)
 		cuts[n].at->pNext = cuts[n].was;
 }
 
+static void like_adreno(VkPhysicalDeviceProperties *p)
+{
+	p->apiVersion = VK_MAKE_API_VERSION(0, 1, 1, 128);
+	if (shown()) {
+		p->vendorID = 0x5143;
+		p->deviceID = 0x5040001;
+	}
+}
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice pd, VkPhysicalDeviceProperties *p)
 {
 	NEXT(GetPhysicalDeviceProperties)(pd, p);
-	p->apiVersion = VK_MAKE_API_VERSION(0, 1, 1, 128);
+	like_adreno(p);
 }
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p)
 {
@@ -166,7 +206,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 	unsigned n = cut_chain(p, cuts, 32);
 	NEXT(GetPhysicalDeviceProperties2)(pd, p);
 	uncut(cuts, n);
-	p->properties.apiVersion = VK_MAKE_API_VERSION(0, 1, 1, 128);
+	like_adreno(&p->properties);
 }
 static void mask(VkPhysicalDeviceFeatures *f)
 {
@@ -200,10 +240,8 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalD
 }
 static bool is_kept(const char *name)
 {
-	for (unsigned i = 0; i < COUNT(kept); i++)
-		if (!strcmp(name, kept[i]))
-			return true;
-	return false;
+	return in_list(name, kept, COUNT(kept)) ||
+	       (shown() && (in_list(name, shown_works, COUNT(shown_works)) || in_list(name, shown_dead, COUNT(shown_dead))));
 }
 static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char *layer, uint32_t *n,
                                                                          VkExtensionProperties *p)
@@ -250,6 +288,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 			fprintf(stderr, "hide11: %s is not there\n", ci->ppEnabledExtensionNames[i]);
 			return VK_ERROR_EXTENSION_NOT_PRESENT;
 		}
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
+		if (in_list(ci->ppEnabledExtensionNames[i], shown_dead, COUNT(shown_dead)))
+			LEAK("%s, which does not work on the headset, was turned on", ci->ppEnabledExtensionNames[i]);
 	for (const VkBaseInStructure *s = ci->pNext; s; s = s->pNext)
 		if (!known(s->sType) && !(s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES &&
 		                          !((const VkPhysicalDeviceTimelineSemaphoreFeatures *)s)->timelineSemaphore))
@@ -311,11 +352,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice d, uint32_t n, cons
 	return NEXT_DEV(WaitForFences)(d, n, f, all, timeout == UINT64_MAX ? 0 : timeout);
 }
 
+static VKAPI_ATTR void VKAPI_CALL dead_ResetQueryPool(VkDevice d, VkQueryPool p, uint32_t first, uint32_t n) {}
+static VKAPI_ATTR void VKAPI_CALL dead_command(void) { LEAK("a dynamic state that does nothing on the headset"); }
+
 #define HOOKS(H)                                                                                                       \
 	H(CreateShaderModule) H(CreateFramebuffer) H(CreateGraphicsPipelines) H(CreateSemaphore) H(WaitForFences)
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice d, const char *name)
 {
+	if (shown() && !strcmp(name, "vkResetQueryPoolEXT"))
+		return (PFN_vkVoidFunction)dead_ResetQueryPool;
+	if (shown() && (!strcmp(name, "vkCmdSetCullModeEXT") || !strcmp(name, "vkCmdSetDepthTestEnableEXT")))
+		return (PFN_vkVoidFunction)dead_command; // there even when its extension is not on
 	if (hidden_function(name))
 		return NULL;
 	if (!strcmp(name, "vkGetDeviceProcAddr"))
