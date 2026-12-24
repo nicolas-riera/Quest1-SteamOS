@@ -1,12 +1,12 @@
 import { Theme, Ease, Look } from "theme.slint";
-import { App, Page, Headset, Stop, Device, CheckLine, Choice } from "app.slint";
+import { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad } from "app.slint";
 import { Title-bar, Steps, Tabs, Settings } from "bars.slint";
 import { Label, Part } from "widgets.slint";
 import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
-    Backing-up-page, Backup-stopped-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
-import { Headset-page, Update-page, Help-page, Dead-page, Horizon-page } from "headset.slint";
+    Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
+import { Headset-page, Update-page, Help-page, Dead-page, Horizon-page, Keep-page, Restore-page } from "headset.slint";
 import { T } from "@strings";
-export { App, Page, Headset, Stop, Device, CheckLine, Choice, Part, Theme, Look, T }
+export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad, Part, Theme, Look, T }
 
 component View inherits Rectangle {
     in property <Page> page;
@@ -21,6 +21,10 @@ component View inherits Rectangle {
     if page == Page.backup : Backup-page { }
     if page == Page.backing-up : Backing-up-page { }
     if page == Page.backup-stopped : Backup-stopped-page { }
+    if page == Page.meta-offer : Meta-offer-page { }
+    if page == Page.meta-updating : Meta-updating-page { }
+    if page == Page.meta-stopped : Meta-stopped-page { }
+    if page == Page.pads : Pads-page { }
     if page == Page.confirm : Confirm-page { }
     if page == Page.installing : Installing-page { }
     if page == Page.stopped : Stopped-page { }
@@ -30,6 +34,8 @@ component View inherits Rectangle {
     if page == Page.help : Help-page { }
     if page == Page.dead : Dead-page { }
     if page == Page.horizon : Horizon-page { }
+    if page == Page.keep : Keep-page { }
+    if page == Page.restore : Restore-page { }
     if page == Page.operation : Operation-page { }
 }
 
@@ -99,7 +105,7 @@ export component Main inherits Window {
     animate at { duration: 400ms; easing: Ease.soft; }
     animate up { duration: 300ms; easing: Ease.soft; }
     property <Page> now: front-b ? page-b : page-a;
-    property <bool> tabbed: now == Page.headset || now == Page.update || now == Page.help || now == Page.dead || now == Page.horizon || now == Page.operation;
+    property <bool> tabbed: now == Page.headset || now == Page.update || now == Page.help || now == Page.dead || now == Page.horizon || now == Page.keep || now == Page.restore || now == Page.operation;
     property <length> top: 44px + (App.step > 0 || tabbed ? 64px : 0px);
     animate top { duration: 300ms; easing: Ease.soft; }
 

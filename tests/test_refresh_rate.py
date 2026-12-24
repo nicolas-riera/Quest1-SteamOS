@@ -29,11 +29,11 @@ def settings_script(root, tmp_path):
 def test_the_rate_steamvr_starts_at(root, tmp_path):
     s = settings_script(root, tmp_path)
 
-    def start(chosen, info=INFO % (1, 90), trial=False):
+    def start(chosen, info=INFO % (1, 90), trial=None):
         (tmp_path / "panel").write_text(info)
         (tmp_path / "trial").unlink(missing_ok=True)
-        if trial:
-            (tmp_path / "trial").write_text("")
+        if trial is not None:
+            (tmp_path / "trial").write_text(trial)
         d = {"driver_quest1": {}, "steamvr": {} if chosen is None else {"preferredRefreshRate": chosen},
              "vrlink.client": {"preferredRefreshRate": 71.816925}}
         (tmp_path / "steamvr.vrsettings").write_text(json.dumps(d))
@@ -50,13 +50,17 @@ def test_the_rate_steamvr_starts_at(root, tmp_path):
     assert start(89.775) == 89.775 and start(103.74, both) == 103.74
     assert abs(start(90.0) - 89.773) < 0.001  # vrcompositor takes a rate within 0.1 Hz of one of the panels'
     assert abs(start(104, both) - 103.738) < 0.001
+    assert start(79.798) == 79.798 and abs(start(80.0) - 79.798) < 0.001 and start(79.798, both, trial="80\n") == base
     assert start(120.0, both) == base and start("90") == base
     # panels that do not take it: AUO's, a kernel without the patches or with the first only
     for info in (INFO % (0, 72) + "power_on_fps=0\n", INFO % (1, 72), ""):
-        assert start(89.775, info) == base and start(103.74, info) == base
+        assert start(89.775, info) == base and start(103.74, info) == base and start(80.0, info) == base
     assert start(103.74) == base
     # the last session ended with a rate on trial
-    assert start(89.775, trial=True) == base and start(103.74, both, trial=True) == base
+    assert start(89.775, trial="90\n") == base and start(103.74, both, trial="104\n") == base
+    assert start(89.775, trial="") == base and start(103.74, both, trial="") == base  # cut short by the power-off
+    # tried for a moment weeks ago: no reason to refuse the other one, at each start
+    assert start(89.775, both, trial="104\n") == 89.775 and start(103.74, both, trial="90\n") == 103.74
     os.unlink(tmp_path / "panel")
     assert s["refresh_rate"](89.775) == base
 
@@ -72,6 +76,8 @@ def test_the_kernel_makes_90_of_the_front_porch(root):
     line = 480 + 70 + 110 + porch
     assert line * 72 % 90 == 0
     assert (line * 72 // 90, porch - line * (90 - 72) // 90) == (728, 68)
+    # 80 Hz, between the two, is a whole number of pixel clocks too, and asks nothing more of the kernel
+    assert line * 72 % 80 == 0 and porch - line * (80 - 72) // 80 == 159
     # and the display engine's clock is voted for the highest rate: 1440 pixels a line of 1624, 5 % over
     assert "pinfo->panel_max_fps = pinfo->max_fps;" in patch
     assert 1440 * 1624 * 72 * 1.05 < 200e6 < 1440 * 1624 * 90

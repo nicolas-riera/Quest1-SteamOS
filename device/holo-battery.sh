@@ -43,7 +43,7 @@ put() { # file value: written only when it changes, atomically
 }
 trap 'exit 0' TERM INT
 mkdir -p $V
-n=0 full=0 left=0 last=
+n=0 full=0 left=0 last= said=3600
 while :; do
 	# The power-supply driver may still be probing. Never publish an
 	# empty reading as zero charge.
@@ -78,14 +78,20 @@ while :; do
 	empty=$left
 	if [ "$empty" -le 0 ]; then # µAh left / µA drawn (at least 0.5 A when charging)
 		cf=0 cn=0
-		{ read -r cf <$P/battery/charge_full; read -r cn <$P/battery/current_now; } 2>/dev/null
-		cn=${cn#-}
-		[ "$cn" -lt 500000 ] && cn=500000
-		empty=$((cf * level / 100 * 3600 / cn))
+		# A read that fails leaves nothing, and the division by it ended this script: Steam kept the battery's last level until a
+		# restart (2026-12-24). The time stays what it was then.
+		if { read -r cf <$P/battery/charge_full && read -r cn <$P/battery/current_now; } 2>/dev/null; then
+			cn=${cn#-}
+			[ "$cn" -lt 500000 ] && cn=500000
+			empty=$((cf * level / 100 * 3600 / cn))
+		else
+			empty=$said
+		fi
 	fi
 	[ "$empty" -lt 60 ] && { [ "$level" -gt 0 ] || [ $st != Discharging ]; } && empty=60
 	put secs_until_battery_full "$full"
 	put secs_until_shutdown_request "$empty"
+	said=$empty
 	n=$((n + 1))
 	sleep 5 &
 	wait $!
@@ -100,6 +106,8 @@ Wants=upower.service
 
 [Service]
 ExecStart=/usr/local/sbin/q1-battery
+Restart=on-failure
+RestartSec=5
 Nice=10
 
 [Install]
@@ -125,6 +133,25 @@ StandardError=kmsg
 WantedBy=systemd-poweroff.service
 EOF
 systemctl enable quest1-charge-poweroff.service
+# A hot headset that powers off keeps its fan at full speed until the power goes (q1-fan-bye; not at a restart or a sleep).
+# Nothing runs before: one short job among the first of the shutdown.
+install -Dm755 "$(dirname "$0")/q1-fan-bye.sh" /usr/local/sbin/q1-fan-bye
+cat > /etc/systemd/system/quest1-fan-bye.service <<'EOF'
+[Unit]
+Description=Fan: full speed while a hot headset powers off
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/q1-fan-bye
+TimeoutStartSec=5s
+StandardOutput=kmsg
+StandardError=kmsg
+
+[Install]
+WantedBy=poweroff.target
+EOF
+systemctl enable quest1-fan-bye.service
 # the power LED (src/q1led, built into /usr/local/sbin by tools/build-native.sh)
 cat > /etc/systemd/system/quest1-led.service <<'EOF'
 [Unit]

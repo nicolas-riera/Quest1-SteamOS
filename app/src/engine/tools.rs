@@ -47,6 +47,11 @@ pub fn tools() -> &'static Tools {
 
 /// Runs a program to its end, at most `secs` seconds; its output, both streams.
 fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
+    #[cfg(test)]
+    if true {
+        // (never the PC's own: a test must not reach a headset that is plugged in)
+        return super::fake::tool(bin.file_stem().is_some_and(|s| s == "adb"), args); // (adb.exe in a build that holds it)
+    }
     use std::process::Stdio;
     let mut c = sys::quiet(bin);
     let mut child = c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {}", bin.display(), super::plain(&e)))?;
@@ -86,6 +91,65 @@ fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
     if status.success() { Ok(text) } else { Err(text) }
 }
 
+/// Gives a package to the updater that waits for it ("sideload"); `told`: how much of it was read, in percent. A package is read about
+/// twice, checked first, and adb counts both.
+pub fn sideload(serial: &str, file: &std::path::Path, stop: &super::Stop, told: impl Fn(u64)) -> Result<(), String> {
+    #[cfg(test)]
+    if true {
+        return super::fake::sideload(serial, told);
+    }
+    use std::process::Stdio;
+    let mut c = sys::quiet(&tools().adb);
+    let mut child = c.args(["-s", serial, "sideload"]).arg(file).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| super::plain(&e))?;
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let streams: [Box<dyn Read + Send>; 2] = [Box::new(child.stdout.take().unwrap()), Box::new(child.stderr.take().unwrap())];
+    for mut s in streams {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut b = [0; 4096];
+            while let Ok(n) = s.read(&mut b) {
+                if n == 0 || tx.send(b[..n].to_vec()).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    drop(tx);
+    let (mut text, mut heard) = (String::new(), Instant::now());
+    let status = loop {
+        if let Ok(b) = rx.recv_timeout(Duration::from_millis(200)) {
+            heard = Instant::now();
+            text += &String::from_utf8_lossy(&b);
+            if let Some(p) = sideload_percent(&text) {
+                told(p);
+            }
+            // (its line is written again and again: only the end of it matters)
+            if text.len() > 4000 {
+                text = text.chars().rev().take(1000).collect::<Vec<_>>().into_iter().rev().collect();
+            }
+            continue;
+        }
+        if let Ok(Some(s)) = child.try_wait() {
+            break s;
+        }
+        // (the updater writes and checks the partitions without reading: minutes)
+        if stop.check().is_err() || heard.elapsed() > Duration::from_secs(1800) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("given up".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let end = text.rsplit(['\r', '\n']).find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+    if status.success() { Ok(()) } else { Err(end) }
+}
+
+/// The last "(~47%)" adb wrote.
+fn sideload_percent(s: &str) -> Option<u64> {
+    let (_, rest) = s.rsplit_once("(~")?;
+    rest.split_once('%')?.0.trim().parse().ok().map(|p: u64| p.min(100))
+}
+
 pub fn adb(serial: &str, args: &[&str], secs: u64) -> Result<String, String> {
     run(&tools().adb, &[&["-s", serial], args].concat(), secs)
 }
@@ -97,6 +161,10 @@ pub fn fastboot(serial: &str, args: &[&str], secs: u64) -> Result<String, String
 /// (serial, state) of what adb sees: "device", "unauthorized", "offline"... Asked of its server, without a new process each time.
 pub fn adb_devices() -> Vec<(String, String)> {
     let ask = || -> std::io::Result<String> {
+        #[cfg(test)]
+        if true {
+            return Ok(format!("OKAY0000{}", super::fake::tool(true, &["devices"]).unwrap_or_default()));
+        }
         let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], 5037).into(), Duration::from_millis(400))?;
         s.set_read_timeout(Some(Duration::from_secs(3)))?;
         s.write_all(b"000chost:devices")?;
@@ -148,12 +216,18 @@ fn parse_getvar(out: &str, name: &str) -> Option<String> {
 /// at the end nothing starts any more, not even an image from memory ("Load Error", 2026-12-23). The count is filled up again, for the
 /// same slot, when it is about to run out.
 pub fn refill_starts(serial: &str) {
-    let Some(slot) = getvar(serial, "current-slot").map(|s| s.trim_start_matches('_').to_string()).filter(|s| s == "a" || s == "b") else { return };
+    let Some(slot) = slot(serial) else { return };
     let var = |n: &str| getvar(serial, &format!("{n}:{slot}")).unwrap_or_default();
     if runs_out(&var("slot-successful"), &var("slot-retry-count"), &var("slot-unbootable")) {
         crate::logs::line(&format!("slot {slot} has no starts left: set_active {slot}"));
         let _ = fastboot(serial, &["set_active", &slot], 20);
     }
+}
+
+/// The slot in use, "a" or "b". Each has its own boot chain, and the last update that Meta's updater made is in this one: what is
+/// installed stays there.
+pub fn slot(serial: &str) -> Option<String> {
+    getvar(serial, "current-slot").map(|s| s.trim_start_matches('_').to_string()).filter(|s| s == "a" || s == "b")
 }
 
 fn runs_out(successful: &str, left: &str, unbootable: &str) -> bool {
@@ -186,6 +260,12 @@ mod tests {
         assert_eq!(parse_getvar("unlocked: yes\nFinished. Total time: 0.001s", "unlocked").as_deref(), Some("yes"));
         assert_eq!(parse_getvar("partition-size:userdata:  0xD15C00000\n", "partition-size:userdata").as_deref(), Some("0xD15C00000"));
         assert_eq!(parse_getvar("getvar:unlocked FAILED", "unlocked"), None);
+    }
+
+    #[test]
+    fn how_far_a_sideload_is() {
+        assert_eq!(sideload_percent("serving: 'C:\\a (~1)\\x.zip'  (~3%)    \rserving: 'C:\\a (~1)\\x.zip'  (~12%)    "), Some(12));
+        assert_eq!((sideload_percent("loading"), sideload_percent("serving: 'x'  (~4")), (None, None));
     }
 
     #[test]

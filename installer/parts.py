@@ -12,7 +12,7 @@ forgets it before the next one starts.
     meta    Meta's tracking stack, GPU driver and firmware, from Meta's Quest 1 OTA
     hands   hand tracking v72, from Meta's Quest 2 OTA and the community's converted models
     ours    our binaries, then every install script of this repository (device/), then the repository itself"""
-import contextlib, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
+import contextlib, fnmatch, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
@@ -25,12 +25,43 @@ FIRST_ONLY = ("holo", "steam")
 RECIPE = {"holo": 1, "pkgs": 1, "frame": 1, "steam": 1, "meta": 1, "hands": 1, "ours": 1}
 
 
+# what sources.json says of each component (made_of)
+SOURCES = {"holo": "holo_rootfs", "pkgs": "holo_packages", "frame": "steam_frame_ota", "steam": "steam_client",
+           "meta": "meta_ota", "hands": "hands_v72"}
+RELEASE = ("native-arm64.tar.zst", "boot-native-holo.img")  # our own files that a version is made of, beside its source tree
+
 MARGIN = 400 << 20  # room left to the system in use while an update is made
 
 
 def text_lines(path):
     with open(path) as f:
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def slim_patterns(path):
+    """slim.txt as the NoExtract patterns it stands for, in order: a {lang} line once for each of its "languages"."""
+    out, langs = [], []
+    for l in text_lines(path):
+        if l.startswith("languages "):
+            langs = l.split()[1:]
+        elif "{lang}" in l:
+            out += [l.replace("{lang}", n) for n in langs]
+        else:
+            out.append(l)
+    return out
+
+
+def slim_rules(slim):
+    """What pacman makes of its NoExtract patterns: left_out(path, ...) says whether the last pattern that matches one of
+    these names leaves it out ("!": keeps it). A folder's name ends in "/"."""
+    rules = [(not p.startswith("!"), re.compile(fnmatch.translate(p.lstrip("!")))) for p in slim]
+    drops = re.compile("|".join(fnmatch.translate(p) for p in slim if not p.startswith("!")) or "(?!)")
+
+    def left_out(*names):
+        if not any(drops.match(n) for n in names):
+            return False
+        return next((drop for drop, r in reversed(rules) if any(r.match(n) for n in names)), False)
+    return left_out
 
 
 def words(path):
@@ -140,15 +171,15 @@ def damaged(lines, slim, ours):
 
     A warning can stand in the middle of a line: pacman writes them to stderr and its summaries, buffered, to stdout, and both end
     in one pipe ("harfbuzz: 68 total filewarning: konsole: ..."). On 2026-12-23 a deleted konsole was missed that way."""
-    import fnmatch
+    left_out = slim_rules(slim)
     out = {}
     for l in lines:
         m = DAMAGED.search(l)
         if not m:
             continue
         rel = m.group(2)
-        if rel in ours or rel.startswith("var/") or rel in GENERATED or \
-                any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel + "/", p) for p in slim):
+        # (pacman names a folder without its "/")
+        if rel in ours or rel.startswith("var/") or rel in GENERATED or left_out(rel, rel + "/"):
             continue
         if "/" + rel not in out.setdefault(m.group(1), []):  # (its size and its sum: one file)
             out[m.group(1)].append("/" + rel)
@@ -159,8 +190,24 @@ def damaged(lines, slim, ours):
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
               "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+# until 2026-12-24 the microphones' names were written into these files of ours in the headset's language, at each start
+# (src/q1lang/q1lang.py audio-names, which has a file of its own now): their node, and its English name as it was
+MIC_NAMES = {"pipewire/pipewire.conf.d/50-quest1-audio.conf": ("quest1-mic", "Quest 1 microphone"),
+             "pipewire/pipewire.conf.d/51-quest1-mic-aec.conf": ("quest1-mic-aec", "Microphone (echo cancelled)"),
+             "pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf": (None, "Microphone")}
 # made once per headset, or chosen at the first install (the logs switch): never removed to be made again
 ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections", "quest1/log.conf")
+
+
+def names_back(path, node, name):
+    """The signature a file of MIC_NAMES has with its English names back; None when it is not there or no text."""
+    before = r'(node\.name = "%s"\s*node\.description = ")' % node if node else r'((?:node\.description|media\.name) = ")'
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            text = re.sub(before + r'[^"\n]*"', lambda m: m.group(1) + name + '"', f.read())
+        return "f%o:%s" % (os.stat(path).st_mode & 0o7777, hashlib.sha256(text.encode()).hexdigest())
+    except (OSError, ValueError):
+        return None
 
 
 class Context:
@@ -174,7 +221,7 @@ class Context:
             self.src = json.load(f)
         self.dl = os.path.join(sr.work, "dl")
         self.dir = sr.path(vid)
-        self.slim = text_lines(os.path.join(tree, "installer", "slim.txt"))
+        self.slim = slim_patterns(os.path.join(tree, "installer", "slim.txt"))
         self.notes = []
         self.later = 0  # room the components after the packages need
         self.whole = False  # a repair: the packages' own files are looked at too
@@ -212,6 +259,20 @@ class Context:
              "ours": digest(self.man["commit"], self.man["files"]["native-arm64.tar.zst"]["sha256"])}
         return {n: "%s-%d" % (k[n][:32], RECIPE[n]) for n in ORDER}
 
+    def made_of(self):
+        """The keys, for an install or update that goes on with another commit than it began with: they also hold everything
+        sources.json says of the component. A key leaves out what is no reason for installed systems to get it again (SteamVR's
+        folders that are left out), but a version must not come out with one commit's and be called another's."""
+        return {n: digest(k, self.src[SOURCES[n]]) if n in SOURCES else k for n, k in self.keys().items()}
+
+    def forget(self, c):
+        """What the component c of another commit left here, where the component itself would take it for its own."""
+        if c == "hands":  # hands_there()
+            rmtree(os.path.join(self.dir, OWN, "hands-v72"))
+        elif c == "steam":  # (a first install: nobody has used it yet)
+            rmtree(self.sr.p("home/steamos/.local/share/Steam"))
+            rmtree(os.path.join(self.sr.work, "steam-done"))
+
     # --- components ------------------------------------------------------------------------------------------------
     def holo(self, prog):
         s = self.src["holo_rootfs"]
@@ -220,8 +281,7 @@ class Context:
         fetch(s["url"], z, s["sha256"], s["size"], prog)
         d = self.sr.begin(self.vid)  # from the start: a half unpacked one is thrown away
         self.untar(z, d, prog)
-        for p in self.slim:
-            self.drop(d, p)
+        self.drop(d)
         # what the versions share goes to the top of the file system, pacman's database to the version's own folder
         rmtree(os.path.join(d, sysroot.PACMAN))
         os.makedirs(os.path.join(d, OWN), exist_ok=True)
@@ -254,11 +314,21 @@ class Context:
         if z1.wait() or p.wait():
             raise Error("unpacking %s failed" % os.path.basename(z))
 
-    @staticmethod
-    def drop(root, pattern):
-        import glob
-        for p in glob.glob(os.path.join(root, pattern)):
-            rmtree(p)
+    def drop(self, root):
+        """What slim.txt leaves out, removed from the tree as pacman would not have unpacked it. A version made by an
+        update shares its files with the one in use by hard links: only its own names go."""
+        left_out = slim_rules(self.slim)
+        for top in sorted({p.split("/")[0] for p in self.slim if not p.startswith("!")}):
+            for folder, dirs, files in os.walk(os.path.join(root, top), topdown=False):
+                rel = os.path.relpath(folder, root).replace(os.sep, "/") + "/"
+                links = [d for d in dirs if os.path.islink(os.path.join(folder, d))]
+                for n in files + links:
+                    if left_out(rel + n):
+                        os.remove(os.path.join(folder, n))
+                for n in dirs:
+                    p = os.path.join(folder, n)
+                    if n not in links and left_out(rel + n + "/") and not os.listdir(p):
+                        os.rmdir(p)
 
     def pkgs(self, prog):
         s = self.src["holo_packages"]
@@ -393,9 +463,19 @@ class Context:
         this one: what the user can have changed. Empty for a first install."""
         try:
             with open(os.path.join(self.dir, sysroot.CARRY)) as f:
-                return json.load(f)["etc"]
+                etc = json.load(f)["etc"]
         except OSError:
             return {}
+        for rel, (node, name) in MIC_NAMES.items():  # translated by us, not by the user
+            if rel in etc and etc[rel] == signature(os.path.join(self.dir, "etc", rel)):
+                etc[rel] = names_back(os.path.join(self.dir, "etc", rel), node, name) or etc[rel]
+        return etc
+
+    def from_before(self, f):
+        """The record f (a path in this version) as it is in the version this one was made from."""
+        with open(os.path.join(self.dir, sysroot.CARRY)) as c:
+            old = os.path.join(self.sr.path(json.load(c)["from"]), os.path.relpath(f, self.dir))
+        return json.load(open(old)) if os.path.exists(old) else {}
 
     def place(self, name, files, copy):
         """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
@@ -407,18 +487,21 @@ class Context:
         ours = {**rec["created"], **rec["modified"]}
 
         before = self.etc_before()
+        prev = self.from_before(f) if before else had  # (had may be this very step's, of an earlier commit)
 
         def free(rel):
             if self.fresh or not rel.startswith("etc/"):
                 return True
             was = before.get(rel[4:])
             if was is None:
-                return rel not in had and rel not in ours  # new, else removed by the user
-            # (changed since this version was made: by an interrupted run of this very step)
-            return was in (had.get(rel), ours.get(rel)) or was != signature(os.path.join(self.dir, rel))
+                return rel not in prev and rel not in ours  # new, else removed by the user
+            # (changed since this version was made: by an earlier run of this very step)
+            return was in (prev.get(rel), ours.get(rel)) or was != signature(os.path.join(self.dir, rel))
         for rel in set(had) - set(files):
             if free(rel):
                 rmtree(os.path.join(self.dir, rel))
+        # before they are there: another commit may go on from here, whose files these are not
+        sysroot.put(f, json.dumps({**dict.fromkeys(files, ""), **had}))
         for rel, what in files.items():
             if free(rel):
                 os.makedirs(os.path.join(self.dir, os.path.dirname(rel)), exist_ok=True)
@@ -563,6 +646,11 @@ class Context:
                 p = os.path.join(m, rel)
                 if os.path.lexists(p) and (not rel.startswith("etc/") or
                                            (signature(p) == sig and not rel[4:].startswith(ETC_ONCE))):
+                    os.remove(p)
+            before = self.etc_before()
+            for rel, sig in known.items():  # what an update left beside a file of the user's that is ours again
+                p = os.path.join(m, rel + ".q1new")
+                if rel.startswith("etc/") and before.get(rel[4:]) == sig and os.path.lexists(p):
                     os.remove(p)
             self.stale = self.originals(m, rec)
             if self.fresh:

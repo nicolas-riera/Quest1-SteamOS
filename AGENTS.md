@@ -229,7 +229,7 @@ for users. The installer is in testing, not public yet. Everything comes from pu
    fastboot reboot bootloader                           # (power + volume down)
    fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
    fastboot erase system_a && fastboot erase system_b
-   fastboot set_active a && fastboot reboot
+   fastboot set_active a && fastboot reboot             # the slot in use: fastboot getvar current-slot (docs/meta-update.md)
    ```
    This **wipes Android and all its data**. The boot chain, firmware, `modem`, `persist`, `private` and `vision` are never
    touched. Going back to stock means the OTA's `boot.img` and `system.img` to both slots and `userdata` wiped.
@@ -239,11 +239,14 @@ for users. The installer is in testing, not public yet. Everything comes from pu
 
 Status (2026-12-23): **the whole path has run on the development headset, with the app**: backup, installation, start by the
 headset's own bootloader, update, way back, repair, and the backup put back (installer/README.md, "the whole life of a headset, with
-the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Linux and macOS are still to be tried; on a clean Windows 10 (a
-virtual machine) the headset's USB network comes up by itself, the app has not run there. The owner has since installed it with the app
+the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Linux and macOS are still to be tried. The owner has since installed it with the app
 on Windows 11 three times (8 to 9 min), gone through the first setup (the phone sign-in over Bluetooth included), and Steam Link VR
 worked. **The development headset now runs that installation**, started by its own bootloader; the older development layout
 (`/data/steamos/holo.img` inside Android's `userdata`, started by `fastboot boot`) is what older pages describe.
+**2026-12-24, the first full installation with the app on somebody else's headset (#172)**: Windows 10 22H2, a 64 GB Quest 1 with
+Samsung's panels, version 913f2a4. The USB network, the backup (6.5 min), the installation (7 min to the first start), controllers never
+paired to that headset before, hands, the room view, the LED and Steam Link VR all worked. Not tried there: the backup put back, an
+update, the way back.
 The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
 start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
 root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.

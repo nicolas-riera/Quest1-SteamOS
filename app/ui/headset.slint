@@ -1,8 +1,8 @@
 // Once SteamOS is on the headset: its state, its files, updates, help.
 import { Theme, Ease } from "theme.slint";
-import { App, Page, Headset } from "app.slint";
+import { App, Page, Headset, Choice } from "app.slint";
 import { Label, Title, Icon, Button, Kind, Card, Notice, Busy, Waiting, Bar, Check, Body, Filler } from "widgets.slint";
-import { Numbered, Dot } from "setup.slint";
+import { Numbered, Dot, Cost } from "setup.slint";
 import { T } from "@strings";
 
 component Reading inherits VerticalLayout {
@@ -80,6 +80,7 @@ export component Headset-page inherits Body {
                         if root.wide : State-label { horizontal-alignment: right; horizontal-stretch: 1; }
                     }
                     if !root.wide : State-label { }
+                    if App.about != "" : Label { text: App.about; color: Theme.dim; }
                     if root.wide : HorizontalLayout {
                         spacing: 24px;
                         opacity: root.on ? 1 : 0.5;
@@ -122,6 +123,20 @@ export component Headset-page inherits Body {
     }
     Line { title: T.files; enabled: root.on; Button { text: T.open-files; enabled: root.on && !App.disk-busy; clicked => { App.open-files(); } } }
     Line { title: T.terminal; enabled: root.on; Button { text: T.open-terminal; enabled: root.on; clicked => { App.open-shell(); } } }
+    // (a Line with two buttons: in a narrow window they may go under its title)
+    Card {
+        pad: 20px;
+        FlexboxLayout {
+            spacing: 12px;
+            alignment: space-between;
+            Label { text: T.part-backup; font-size: 20px; font-weight: 600; color: App.can-keep ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+            HorizontalLayout {
+                spacing: 12px;
+                Button { text: T.restore; enabled: App.can-keep; clicked => { App.go(Page.restore); } }
+                Button { text: T.do-backup; enabled: App.can-keep; clicked => { App.go(Page.keep); } }
+            }
+        }
+    }
     Filler { }
 }
 
@@ -229,6 +244,7 @@ export component Help-page inherits Body {
             Help-row { first: true; name: T.dead; clicked => { App.go(Page.dead); } }
             Help-row { name: T.repair-steamos; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; open: root.open == 1; fold => { root.open = root.open == 1 ? 0 : 1; } acted => { App.repair(); } }
             Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != ""; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
+            Help-row { name: T.restore-steamos; fate: T.erases; clicked => { App.go(Page.restore); } }
             Help-row { name: T.reinstall; fate: T.erases; clicked => { App.reinstall(); } }
             Help-row { name: T.to-horizon; fate: T.erases; clicked => { App.go(Page.horizon); } }
         }
@@ -260,36 +276,81 @@ export component Dead-page inherits Body {
     HorizontalLayout { alignment: start; Button { text: T.back; clicked => { App.go(Page.help); } } }
 }
 
+// One of several, of which one is taken.
+component Choice-row inherits Rectangle {
+    in property <Choice> choice;
+    in property <bool> picked;
+    callback clicked;
+    vertical-stretch: 0;
+    background: picked || touch.has-hover ? Theme.hover : Theme.panel;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: picked ? Theme.accent : Theme.border;
+    animate background, border-color { duration: 150ms; easing: ease-out; }
+    accessible-role: radio-button;
+    accessible-checked: picked;
+    accessible-label: choice.name + ", " + choice.detail;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 16px;
+        Dot { on: root.picked; }
+        Label { text: root.choice.name; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        Label { text: root.choice.detail; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Keep-page inherits Body {
+    Title { text: T.keep-steamos; }
+    if App.operation-why != "" : Notice { title: T.backup-stopped; text: App.operation-why; tint: Theme.bad; }
+    Card {
+        gap: 16px;
+        Label { text: T.backup-yes-text; }
+        Cost { size: App.steamos-size; time: App.steamos-time; room: App.steamos-room; }
+        FlexboxLayout {
+            spacing: 12px;
+            Button { text: T.do-backup; kind: Kind.primary; enabled: App.can-keep; clicked => { App.do-keep(); } }
+            Button { text: T.other-folder; clicked => { App.pick-folder(); } }
+        }
+    }
+    Filler { }
+    HorizontalLayout { alignment: start; Button { text: T.back; clicked => { App.back(); } } }
+}
+
+export component Restore-page inherits Body {
+    property <bool> agreed;
+    gap: 16px;
+    Title { text: T.restore-steamos; }
+    if App.operation-why != "" : Notice { text: App.operation-why; tint: Theme.bad; }
+    for c[i] in App.steamos-choices : Choice-row { choice: c; picked: App.steamos-index == i; clicked => { App.steamos-index = i; } }
+    if !App.steamos-ready : HorizontalLayout { alignment: start; Busy { } }
+    if App.steamos-ready && App.steamos-choices.length == 0 : Notice { text: T.no-steamos-backup; tint: Theme.border; }
+    HorizontalLayout { alignment: start; Button { text: T.pick-backup; clicked => { App.pick-steamos(); } } }
+    Notice { title: T.confirm; text: T.restore-warning; tint: Theme.bad; }
+    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: T.agree; checked <=> root.agreed; } }
+    Filler { }
+    HorizontalLayout {
+        alignment: space-between;
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.erase-restore; kind: Kind.danger; enabled: root.agreed && App.steamos-choices.length > 0; clicked => { App.restore-steamos(); } }
+    }
+}
+
 export component Horizon-page inherits Body {
+    property <bool> kept: App.keep-first && App.headset != Headset.horizon;
     property <bool> agreed;
     gap: 16px;
     Title { text: T.to-horizon; }
-    for c[i] in App.horizon-choices : Rectangle {
-        vertical-stretch: 0;
-        property <bool> picked: App.horizon-index == i;
-        background: picked || touch.has-hover ? Theme.hover : Theme.panel;
-        border-radius: 6px;
-        border-width: 1px;
-        border-color: picked ? Theme.accent : Theme.border;
-        animate background, border-color { duration: 150ms; easing: ease-out; }
-        accessible-role: radio-button;
-        accessible-checked: picked;
-        accessible-label: c.name + ", " + c.detail;
-        accessible-action-default => { App.horizon-index = i; }
-        HorizontalLayout {
-            padding: 16px;
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 16px;
-            Dot { on: picked; }
-            Label { text: c.name; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-            Label { text: c.detail; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
-        }
-        touch := TouchArea { mouse-cursor: pointer; clicked => { App.horizon-index = i; } }
-    }
+    if App.operation-why != "" : Notice { text: App.operation-why; tint: Theme.bad; }
+    for c[i] in App.horizon-choices : Choice-row { choice: c; picked: App.horizon-index == i; clicked => { App.horizon-index = i; } }
     HorizontalLayout { alignment: start; Button { text: T.pick-backup; clicked => { App.pick-backup(); } } }
-    Notice { title: T.confirm; text: T.horizon-warning; tint: Theme.bad; }
-    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: T.agree-lost; checked <=> root.agreed; } }
+    if App.headset != Headset.horizon : HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.keep-first-text; checked <=> App.keep-first; } }
+    if App.headset != Headset.horizon && App.steamos-room != "" : Label { text: App.steamos-room; color: Theme.bad; }
+    Notice { title: T.confirm; text: root.kept ? T.horizon-warning-kept : T.horizon-warning; tint: Theme.bad; }
+    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: root.kept ? T.agree : T.agree-lost; checked <=> root.agreed; } }
     Filler { }
     HorizontalLayout {
         alignment: space-between;

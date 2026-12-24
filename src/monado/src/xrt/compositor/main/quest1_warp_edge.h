@@ -37,3 +37,31 @@ q1_warp_edge_fill(float t, bool seen)
 	}
 	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
 }
+
+/*!
+ * Steam Link VR's picture has an edge of its own, inside a frame that has none to show: the PC draws it for where the head
+ * will be 50 to 80 ms later, and what the head turns more or less than that is black at the side. On sharp turns that is
+ * 9 to 13 degrees (p99, simulated at 65 and 80 ms; docs/streaming.md, "The eyes' place while the head turns"), against the
+ * 6 to 13 of the frames above in a minute of quick turns. Same answer: with the head where the PC drew it for, the
+ * picture covers the whole frame (its projection is the headset's, to 1e-4), so a place within the frame and beyond the
+ * picture is one the turn uncovered: it takes the picture's edge. When no such place is further from it than 0.4 of the
+ * view, which holds those turns (11 degrees are 0.31 of it at an eye's outer side, 52 degrees from its middle): a picture held for longer (a cut in the stream) with the head well away from it still
+ * shows where it ends, instead of its edge drawn over half the view. All of the picture is filled around or none: with
+ * each vertex on its own, the limit was a staircase with blocks of one colour (snapshots, 2026-12-24). What lies behind the eye
+ * stays as it is.
+ *
+ * t: the place along one axis of the picture's view (0..1 of it). The edge is taken a texel inside (`texel`, of the view):
+ * next to a view in the atlas is another one.
+ */
+#define Q1_WARP_PICTURE_FILL 0.4f
+static inline bool
+q1_warp_picture_near(float t)
+{
+	return t >= -Q1_WARP_PICTURE_FILL && t <= 1.0f + Q1_WARP_PICTURE_FILL;
+}
+
+static inline float
+q1_warp_picture_fill(float t, float texel)
+{
+	return t < texel ? texel : t > 1.0f - texel ? 1.0f - texel : t;
+}

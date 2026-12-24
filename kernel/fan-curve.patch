@@ -17,8 +17,8 @@
 +
 +static int fan_curve_span(unsigned int trip)
 +{
-+	/* the tsens zones are in 0.1 C (trip 850: from 60 C), the battery in mC (trip 48000: from 40 C) */
-+	return trip < 2000 ? 250 : 8000;
++	/* the tsens zones are in 0.1 C (trip 850: from 55 C), the battery in mC (trip 48000: from 36 C) */
++	return trip < 2000 ? 300 : 12000;
 +}
 +
  static void fan_poll_tz(struct work_struct *work)

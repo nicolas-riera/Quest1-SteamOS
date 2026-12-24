@@ -6,11 +6,13 @@ Wi-Fi stage only gates NetworkManager, not audio/tracking. These tests pin those
 the modem script's staged, polled bring-up. What only the headset can confirm is the real timings and that
 the daemons register before their consumers ask (docs/performance.md, 2026-12-18).
 """
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -628,6 +630,8 @@ static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0;
 #define draw(...) 0
 #define write_cache(...) ((void)0)
 #define mark_lit() ((void)0)
+#define mark_anim(t) ((void)0)
+#define ANIM_FILE "anim"
 #define hold_last_frame(...) true
 """ + begin + """
 static int play(void) {
@@ -656,9 +660,11 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "getpid", lambda: 104)
     ns["target"] = lambda pid: {"101": "tracking", "102": "rest", "104": "tracking"}.get(pid)
     ns["move"] = lambda pid, group: events.append((pid, group))
+    ns["weigh"] = lambda pid: None
     ns["M"] = str(tmp_path)
     (tmp_path / "tracking").mkdir()
     (tmp_path / "rest").mkdir()
+    (tmp_path / "ui").mkdir()
     ns["SYSTEM_SLICE"] = str(tmp_path)
     unit = "android-sensors-hal.service"
     (tmp_path / unit).mkdir()
@@ -680,6 +686,25 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
 
 
+def test_steams_pages_may_use_the_trackings_cpus():
+    """Steam's GPU process waited three times as long as it ran beside a 104 Hz stream, with CPUs 0-3 half idle (2026-12-24): its threads
+    go there too, all but the pages' main threads, which keep CPU 7; the tracking keeps 0-3 to itself against everything else."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    proc = {"/proc/1/stat": "1 (steamwebhelper) S 0 1 1 0 0 0 0", "/proc/1/cgroup": "0::/system.slice/steam.service",
+            "/proc/2/stat": "2 (vrcompositor) S 0 1 1 0 0 0 0", "/proc/2/cgroup": "0::/system.slice/quest1-steamvr.service",
+            "/proc/3/stat": "3 (tracking (x)) S 0 1 1 0 0 0 0", "/proc/3/cgroup": "0::/system.slice/android-trackingservice.service",
+            "/proc/4/stat": "4 (kworker) S 0 1 1 0 0 2097152", "/proc/4/cgroup": "0::/"}
+    ns["open"] = lambda path, *a: io.StringIO(proc[path])
+    assert [ns["target"](p) for p in "1234"] == ["ui", "rest", "tracking", None]
+    assert ns["SETS"] == {"tracking": "0-3", "rest": "4-7", "ui": "0-7"}
+    # threads: a page's main one, its others as Valve pins them or as this file did, and one that somebody else pinned
+    have = {10: {2, 3, 4, 5, 6}, 11: {4, 5, 6}, 12: {5}, 20: {2, 3, 4, 5, 6}}
+    ns["os"] = types.SimpleNamespace(sched_getaffinity=lambda t: have[t], sched_setaffinity=lambda t, c: have.update({t: c}))
+    ns["widen"]({"10": (True, ["10", "11", "12"]), "20": (False, ["20"])})
+    assert have == {10: {7}, 11: set(range(7)), 12: {5}, 20: set(range(7))}
+
+
 @pytest.mark.parametrize("mode, expected", [("meta", 17), ("imu", 0)])
 def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
     (tmp_path / "mode").write_text(mode + "\n")
@@ -695,6 +720,34 @@ def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
         assert "android-q1trackd" in start and "android-q1handsd" in start
     else:
         assert not calls.exists()
+
+
+@pytest.mark.parametrize("hal, left, said", [("active", False, "stopped"), ("failed", False, "stopped"),
+                                             ("inactive", True, "stopped"), ("inactive", False, "idle")])
+def test_a_sleep_brings_back_a_tracking_whose_hal_died(tmp_path, hal, left, said):
+    """The sensors HAL is not started again when it dies. The next sleep and wake do it, as they do for all the rest."""
+    sh = sh_or_skip()
+    text = read(TRACKING)
+    (tmp_path / "tracking").write_text("meta\n")
+    if left:
+        (tmp_path / "sleep-stack").write_text("meta\n")
+    script = """
+SLEEPFILE=./sleep-stack
+systemctl() {
+	case "$1" in
+	is-active) [ "$HAL" = active ] ;;
+	is-failed) [ "$HAL" = failed ] ;;
+	stop) echo stop >> ./did ;;
+	esac
+}
+meta_up() { echo up >> ./did; HAL=active; }
+""" + "".join(shell_func(text, f) for f in ("meta_stop", "meta_sleep", "meta_wake")) + "meta_sleep; meta_wake\n"
+    r = subprocess.run([sh, "-e", "-c", script.replace("/etc/quest1-tracking", "./tracking")], cwd=tmp_path, capture_output=True,
+                       text=True, env=dict(os.environ, HAL=hal), check=True)
+    assert r.stdout.split() == [said]
+    did = (tmp_path / "did").read_text().split() if (tmp_path / "did").exists() else []
+    assert did == (["stop", "up"] if said == "stopped" else [])
+    assert not (tmp_path / "sleep-stack").exists()
 
 
 def test_hand_prep_can_overlap_tracking_but_gates_hands():
@@ -966,6 +1019,29 @@ def test_what_the_picture_needs_is_never_given_up():
             assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit
 
 
+def test_steamvr_starts_over_a_vrserver_of_somebody_elses():
+    """One that a program had started while there was none kept SteamVR from starting until a reboot (2026-12-24)."""
+    unit = read(DEVICE / "holo-frame-mode.sh").split("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")[1].split("\nEOF\n")[0]
+    end = "ExecStartPre=-+/usr/bin/pkill -KILL -x vrserver\n"  # as root, and no failure when there is none
+    assert end in unit and unit.index(end) < unit.index("ExecStart=/usr/local/bin/steamvr-q1 vrserver")
+
+
+def test_what_a_path_unit_starts_has_no_start_limit():
+    """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
+    ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""
+    paths, units = [], {}
+    for p in sorted(DEVICE.glob("*.sh")):
+        for m in re.finditer(r"(\S+)\.(path|service) <<\s*'?(\w+)'?\n(.*?)\n\3\n", read(p), re.S):
+            name = m[1].rsplit("/", 1)[-1]
+            if m[2] == "path":
+                paths.append(name)
+            else:
+                units[name] = m[4]
+    assert {"q1-log", "q1-mains", "quest1-update"} <= set(paths)
+    for name in paths:
+        assert "\nStartLimitIntervalSec=0\n" in units[name].split("\n[Service]\n")[0], name
+
+
 def test_a_boot_oneshot_remains_active():
     """Each unit that starts asks for sysinit.target again, and so for what that one wants: a oneshot that did not remain active
     ran again each time, until systemd gave up on it (quest1-cpufreq "failed" on a fresh install, 2026-12-23)."""
@@ -1009,3 +1085,26 @@ def test_kernel_has_its_own_name():
     config = re.findall(r'^CONFIG_LOCALVERSION="(.*)"$', read(Path(ROOT) / "kernel/steamos.config"), re.M)
     assert config == ["-monterey-proteus"]
     assert re.search(r"^\s*export LOCALVERSION=$", read(Path(ROOT) / "tools/build-boot.sh"), re.M)   # no "+" at its end
+
+
+def test_metas_partitions_are_locked_and_what_we_write_is_not():
+    text = MODEM.read_text(encoding="utf-8")
+    locked = re.search(r'^LOCKED="([^"]+)"$', text, re.M).group(1).split()
+    assert {"xbl_a", "xbl_b", "abl_a", "abl_b", "tz_a", "tz_b", "persist", "private", "vision", "modem_a", "modem_b"} <= set(locked)
+    assert not {"boot_a", "boot_b", "userdata", "modemst1", "modemst2", "fsg", "fsc", "misc"} & set(locked)
+    prep = text[text.index("\nprep() {"):text.index("\nwait_proc() {")]
+    assert "blockdev --setro" in prep and prep.index("blockdev --setro") < prep.index("mount -t ext4")
+    assert all("-o ro,noload" in l for l in prep.splitlines() if "by-name/private" in l)
+
+
+def test_boot_led_marker():
+    """q1splash says when the movie plays, q1-led reads the same file (docs/power-led.md)."""
+    with open(os.path.join(ROOT, "src", "q1splash", "q1splash.c"), encoding="utf-8") as f:
+        splash = f.read()
+    with open(os.path.join(ROOT, "src", "q1led", "q1led.c"), encoding="utf-8") as f:
+        led = f.read()
+    path = re.search(r'#define ANIM_FILE "([^"]+)"', splash).group(1)
+    assert re.search(r'#define BOOT_ANIM "([^"]+)"', led).group(1) == path
+    # there from the first animated frame to the end of the loop, however it ends
+    start = splash.index("mark_anim(t);")
+    assert splash.index("while (frame && !stop") < start < splash.index("unlink(ANIM_FILE); // the movie is over")

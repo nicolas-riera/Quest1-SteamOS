@@ -235,7 +235,8 @@ static struct
 	unsigned runs;         //!< eyes begun in this recording
 	// the eye's latest pass into its gralloc buffer (quest1_hud.c goes out of it and back)
 	uint64_t cur_rp, cur_fb, app_fb; //!< the app's render pass, the twin framebuffer, the app's framebuffer
-	VkRect2D area;
+	VkRect2D area;    //!< what its passes cover
+	bool part;        //!< they hold only what lies over another picture (quest1_eyerect.c)
 	bool hud_cleared; //!< the eye's buffer of head-locked overlays was cleared in this run
 	bool hud_open;    //!< the open render pass is the one into that buffer (quest1_hud.c, qh_leave goes back)
 	bool drawn;       //!< something was drawn into an eye's own buffer in this recording
@@ -250,7 +251,17 @@ static struct
 	bool bd_seen;        //!< one of them was drawn (or left out)
 	bool bd_over;        //!< and something else since
 	bool have_u;
-	float u[48];         //!< the last draw uniforms given: model, view, projection
+	float u[136];        //!< the last draw uniforms given: model, view, projection, the mesh's transform, the colour...
+	uint64_t set0;       //!< the graphics descriptor set 0 bound
+	VkRect2D scissor;    //!< the scissor set last
+	// a panel left out of the eye for Monado to read itself (quest1_pagecut.c), of the eye being recorded
+	int pg_place;        //!< 1 + its texture's place, 0: none
+	bool pg_draw;        //!< the next draw is it
+	bool pg_none;        //!< something was drawn that is not known where
+	struct q1d_page_half pg_half;
+#define QPG_OTHERS 32
+	unsigned nother;     //!< the frame's other draws: where (u0, v0, u1, v1) and how far in front of the eye
+	float other[QPG_OTHERS][5];
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
 } qs_cbst[16];

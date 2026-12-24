@@ -35,6 +35,7 @@ struct sim
 	bool dark;               //!< ... or the panel stops
 	int64_t underruns;
 	int wrong;  //!< so many power-ups go wrong: 90 underruns every 100 ms, at any rate, until the next one
+	int no_link; //!< so many power-ups bring no picture: the vsyncs stay as they were, the panel gives no signal
 	int resets;
 	bool no_te; //!< the kernel gives no time for the panel's frame signal
 	int64_t te;
@@ -48,7 +49,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 {
 	const int64_t lit = s->now + 400 * MS; // the panels' first signals come a while after they are lit
 	for (int64_t end = s->now + ns; s->now < end; s->now += 100 * MS) {
-		if (on && !s->stuck && s->now - s->applied_ns >= 100 * MS) {
+		if (on && !s->stuck && s->no_link == 0 && s->now - s->applied_ns >= 100 * MS) {
 			s->panels = s->kernel;
 		}
 		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
@@ -58,7 +59,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 		if (on && s->wrong > 0) {
 			s->underruns += 90;
 		}
-		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
+		if (on && s->no_link == 0 && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 			s->te = s->now - 5 * MS;
 		}
 		const uint32_t before = s->kernel;
@@ -88,6 +89,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 				s->kernel = hz;
 				s->powers++;
 				s->wrong -= s->wrong > 0;
+				s->no_link -= s->no_link > 0;
 				s->resets += (d & Q1_REFRESH_RESET) != 0;
 			}
 			s->applied_ns = s->now;
@@ -114,9 +116,9 @@ static void
 test_panels(void)
 {
 	uint32_t r[Q1D_RATES], l[Q1D_RATES];
-	CHECK(q1_refresh_rates(BOTH, r, l) == 3 && r[0] == 72 && r[1] == 90 && r[2] == 104 && r[3] == 0);
-	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 1);
-	CHECK(q1_refresh_rates(ONLY90, r, l) == 2 && r[1] == 90 && r[2] == 0);
+	CHECK(q1_refresh_rates(BOTH, r, l) == 4 && r[0] == 72 && r[1] == 80 && r[2] == 90 && r[3] == 104);
+	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 1);
+	CHECK(q1_refresh_rates(ONLY90, r, l) == 3 && r[1] == 80 && r[2] == 90 && r[3] == 0);
 	CHECK(q1_refresh_rates(META, r, l) == 1 && r[0] == 72 && r[1] == 0);
 	CHECK(q1_refresh_rates(AUO, r, l) == 1);
 	CHECK(q1_refresh_rates("dyn_fps_en=0\nmax_fps=90\npower_on_fps=104\n", r, l) == 1);
@@ -127,8 +129,9 @@ test_panels(void)
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(72) - 71.82) < 0.01);
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.775) < 0.01); // measured 2026-12-23
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(104) - 103.74) < 0.01);
-	for (int i = 0; i < 3; i++) {
-		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 90, 104}[i])));
+	CHECK(fabs(1e9 / (double)q1d_real_period_ns(80) - 79.80) < 0.01);
+	for (int i = 0; i < 4; i++) {
+		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 80, 90, 104}[i])));
 	}
 	CHECK(!q1d_period_ok(0));
 }
@@ -163,13 +166,24 @@ test_change(void)
 	CHECK(s.panels == 104 && s.powers == 3 && !s.trial);
 	run(&s, 72, true, true, 2000 * MS);
 	CHECK(s.panels == 72 && s.powers == 4 && s.writes == 4 && !s.failed);
+	// 80, between them: live from 72 and from 90, through 72's power-up from 104, and on trial by itself
+	run(&s, 80, true, true, 1000 * MS);
+	CHECK(s.panels == 80 && s.writes == 5 && s.trial);
+	run(&s, 90, true, true, 1000 * MS);
+	run(&s, 80, true, true, 35000 * MS);
+	CHECK(s.panels == 80 && s.writes == 7 && s.powers == 4 && !s.trial);
+	run(&s, 104, true, true, 2000 * MS);
+	run(&s, 80, true, true, 3000 * MS);
+	CHECK(s.panels == 80 && s.powers == 6 && s.writes == 8);
+	run(&s, 72, true, true, 2000 * MS);
+	CHECK(s.panels == 72 && s.powers == 6 && s.writes == 9 && !s.failed);
 	// a client that does not say (an older layer) changes nothing
 	run(&s, 90, true, true, 2000 * MS);
 	run(&s, 0, true, true, 5000 * MS);
-	CHECK(s.panels == 90 && s.writes == 5);
-	// known to be good from an earlier start, 90 (bit 1) and not 104: a trial for 104 only
+	CHECK(s.panels == 90 && s.writes == 10);
+	// known to be good from an earlier start, 90 (bit 2) and not 104: a trial for 104 only
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
 	run(&s, 90, true, true, 1000 * MS);
 	CHECK(!s.trial && s.panels == 90);
 	run(&s, 104, true, true, 3000 * MS);
@@ -183,7 +197,7 @@ test_change(void)
 	// the wearer goes up and down as fast as the menu lets them
 	s = headset(BOTH);
 	for (int i = 0; i < 40; i++) {
-		run(&s, (uint32_t[]){72, 104, 90, 104, 90}[i % 5], true, true, (100 + i * 70 % 900) * MS);
+		run(&s, (uint32_t[]){72, 104, 90, 104, 80, 90, 80}[i % 7], true, true, (100 + i * 70 % 900) * MS);
 	}
 	run(&s, 90, true, true, 6000 * MS);
 	CHECK(!s.failed && s.panels == 90);
@@ -210,8 +224,8 @@ static void
 test_off(void)
 {
 	// the panels off: nothing is written until they are lit, and the time does not count against the rate
-	for (int i = 0; i < 2; i++) {
-		const uint32_t hz = i ? 104 : 90;
+	for (int i = 0; i < 3; i++) {
+		const uint32_t hz = (uint32_t[]){90, 104, 80}[i];
 		struct sim s = headset(BOTH);
 		run(&s, hz, false, false, 60000 * MS);
 		CHECK(s.writes + s.powers == 0);
@@ -233,8 +247,8 @@ test_off(void)
 static void
 test_failures(void)
 {
-	for (int i = 0; i < 2; i++) {
-		const uint32_t hz = i ? 104 : 90, other = i ? 90 : 104;
+	for (int i = 0; i < 3; i++) {
+		const uint32_t hz = (uint32_t[]){90, 104, 80}[i], other = i ? 90 : 104;
 		// the kernel does not take it
 		struct sim s = headset(BOTH);
 		s.stuck = true;
@@ -259,8 +273,8 @@ test_failures(void)
 		s.bad_hz = hz;
 		s.dark = true;
 		run(&s, 72, true, true, 3000 * MS);
-		run(&s, hz, true, true, 1700 * MS);
-		CHECK(s.failed && s.panels == 72);
+		run(&s, hz, true, true, (hz == 104 ? 3400 : 1700) * MS); // (104: one more power-up first)
+		CHECK(s.failed && s.panels == 72 && s.resets == (hz == 104));
 		// where its signal is not to be had, it says nothing
 		s = headset(BOTH);
 		s.no_te = true;
@@ -314,7 +328,7 @@ test_came_up_wrong(void)
 	// on the way from 104 to 90, both known to be good: 90 it is in the end, and still offered
 	for (int late = 0; late < 2; late++) {
 		s = headset(BOTH);
-		q1_refresh_start(&s.r, BOTH, 72, 1u << 1 | 1u << 2);
+		q1_refresh_start(&s.r, BOTH, 72, 1u << 2 | 1u << 3);
 		run(&s, 104, true, true, 5000 * MS);
 		s.wrong = 2; // the power-up to 72 ends one and begins another
 		run(&s, late ? 72 : 90, true, true, 200 * MS);
@@ -323,11 +337,23 @@ test_came_up_wrong(void)
 	}
 	// at 104
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 	run(&s, 104, true, true, 5000 * MS);
 	s.wrong = 1;
 	run(&s, 104, true, true, 3000 * MS);
 	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
+	// the power-up to 104 brings no picture (90 to 104 under a stream, 2026-12-24): the next one does, 104 stays on offer.
+	// One such try for a rate that is new, three for one worn before
+	for (int known = 0; known < 2; known++) {
+		for (int times = 1; times <= 4; times++) {
+			s = headset(BOTH);
+			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 2 | 1u << 3 : 1u << 2);
+			run(&s, 90, true, true, 5000 * MS);
+			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
+			run(&s, 104, true, true, 15000 * MS);
+			CHECK(s.failed == (times > (known ? 3 : 1)) && s.panels == (s.failed ? 72 : 104));
+		}
+	}
 	// it does not help: three times a minute, no more
 	s = headset(BOTH);
 	s.wrong = 1000;
@@ -337,7 +363,7 @@ test_came_up_wrong(void)
 	CHECK(s.resets == 6);
 	// a rate worn before that no longer holds: tried again, then given up, and 72 is left alone
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
 	s.bad_hz = 90;
 	s.underruns_step = 9;
 	run(&s, 90, true, true, 20000 * MS);
@@ -355,7 +381,7 @@ test_came_up_wrong(void)
 static void
 test_period(void)
 {
-	const uint32_t rates[Q1D_RATES] = {72, 90, 104};
+	const uint32_t rates[Q1D_RATES] = {72, 80, 90, 104};
 	struct q1_vsync_est e;
 	q1_vsync_start(&e, 72, 0);
 	uint64_t count = 0;
@@ -363,8 +389,8 @@ test_period(void)
 	unsigned seed = 7;
 	double t = (double)ts;
 	uint64_t made = 0;
-	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 72};
-	for (int part = 0; part < 7; part++) {
+	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72};
+	for (int part = 0; part < 13; part++) {
 		const double real = 13924000.0 * 72 / order[part];
 		for (int i = 0; i < 2000; i++) {
 			// the thread misses some, and a timestamp is off by up to 60 us; never within the change itself
@@ -393,6 +419,11 @@ test_period(void)
 		CHECK(q1_vsync_add(&e, ts += 4 * 13924000, rates) == 4);
 	}
 	CHECK(e.hz == 72);
+	// nor nine at 72, that take as long as ten at 80
+	for (int i = 0; i < 20; i++) {
+		q1_vsync_add(&e, ts += 9 * 13924000, rates);
+	}
+	CHECK(e.hz == 72 && e.period < 13926000 && e.period > 13922000);
 	// the last run's estimate of another rate is not taken
 	q1_vsync_start(&e, 90, 13925000);
 	CHECK(e.period == (double)q1d_real_period_ns(90));

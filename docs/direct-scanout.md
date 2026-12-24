@@ -550,14 +550,17 @@ the temperature above. Nothing is written to the panel: 72 Hz is one write, or a
 - **The way back** (`quest1_refresh.h`). Within 1.5 s the vsyncs must come at the rate asked for; 8 underruns within 10 s, or half a second
   without the left panel's own frame signal, and Monado writes 72 and takes 90 off the offer; the driver puts SteamVR's setting
   back. A panel that shows garbage gives none of these signs: so until the headset has been worn at 90 for 30 s, once, a file
-  says that it is on trial, and SteamVR starts at 72 when it finds it. A black headset is a hold of the power button away from 72.
+  says that it is on trial, and SteamVR starts at 72 when that is the rate chosen (until 2026-12-24 whatever the rate was: 104 tried for a
+  moment put 90 back to 72 at each start). A black headset is a hold of the power button away from 72.
 - **No 72 left** where the real rate belongs: Monado's period, its tick, the rows' lighting times (shares of the period), the layer's
   vblanks and tick lead, the driver's vsync-to-photons time and idle loops. The period estimate follows a change within 3 vsyncs.
   Left at 72 on purpose: the 2D stream client's display in name only (`quest1_streamdrm.c`) and the flat apps' upload cap
   (`q1apps`), which is above the 60 fps they make.
-- **A stream** runs at the rate the headset is at when it starts. vrlink used to send the PC the whole list, and the PC takes the one
-  it prefers, 90 by default: it is told one rate now (`quest1_vrlink_rates.h`). `vrlink.client`'s own setting follows SteamVR's, except
-  while a stream runs.
+- **A stream** runs at the rate chosen in the PC's SteamVR (its settings, General), which offers the headset's own rates: vrlink sends the PC the
+  whole list, the PC asks for the one it prefers, 90 if nobody chose, and the panels follow within a few seconds. Seen in a real stream on
+  2026-12-24: headset at 104, PC at 90, the stream at 90. A filter that told the PC one rate only (2026-12-23) sat on a getter that vrlink never
+  calls; it is gone rather than repaired, as it would have taken that choice off the PC's page. `vrlink.client`'s own setting follows
+  SteamVR's when no stream runs, so the headset has its own rate back afterwards.
 
 ### What 11.1 ms leave
 
@@ -585,6 +588,28 @@ From the GPU times measured before at 710 MHz, both processes, ms a frame. **Wor
 1. The cameras: SyncBoss times them on the panel's signal. 30 frames a second, and the head's and the controllers' tracking, at 90.
 2. A stream at 90 for 30 minutes; vrcompositor's fps and Monado's late commits in the table's scenes.
 3. The power 72 Hz costs with the display engine at 275 MHz instead of 200.
+
+## 2026-12-24: 80 Hz too
+
+Asked for by the owner, as experimental, between the 72 Hz the panels were made for and 90. **It takes nothing new of the kernel**: with
+`panel-90hz.patch` any rate from 60 to 90 can be written to `fb0/dynamic_fps`, live, and 80 Hz is a whole number of pixel clocks: a line of 910
+at 72 becomes 819, all of it from the front porch (250 -> 159). The DSI clock, the D-PHY's timings and the display engine's clock stay
+as they are for 90, so 80 lies inside of what those panels already do.
+
+So the rates are 72, 80, 90 and 104 (`quest1_refresh.h`), each with a trial of its own as before: worn for half a minute once, or SteamVR starts at 72
+again. From 104 it is reached by 72's power-up, as 90 is. The first start at 80 needs `quest1-frame-settings` to know it: an older one puts it back to 72.
+
+Measured on the development headset, nobody wearing it, SteamVR's home with the dashboard, no stream (the left panel's own signal, TE):
+
+| from | to | TE's period | the panels, by the vsyncs | vrcompositor | underruns |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 72 | 90 | 11.135 ms | 89.78 Hz | | 0 |
+| 90 | 80 | 12.531 ms | 79.83 Hz | 79.7 fps | 0 |
+| 80 | 104 | 9.638 ms | 103.72 Hz | 103.3 fps | 0 |
+| 104 | 80 (by 72) | | 79.79 Hz | | 0 |
+| 80 | 72 | | 71.83 Hz | | 0 |
+
+A frame has 12.5 ms at 80 Hz, against 13.9 at 72 and 11.1 at 90. Left: somebody to wear it.
 
 ## 2026-12-23: 104 Hz (#139), and the word "experimental"
 

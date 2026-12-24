@@ -5,7 +5,7 @@
     hzrates.py [SECONDS [HZ...]]     as root on the headset, with SteamVR and Monado stopped
 
 Each part takes SECONDS (10; 60 at most) and shows a dim still picture: a grey ramp, the three colours, thin lines, the same for
-both eyes. The parts are 72 Hz, then the rates asked for (90 104 by default, those the panels take), then 72 again. It holds the
+both eyes. The parts are 72 Hz, then the rates asked for (80 90 104 by default, those the panels take), then 72 again. It holds the
 panels itself, because 104 Hz needs them powered down and up, and a frame somebody else commits meanwhile wedges the display
 driver: it does not start while another program has /dev/fb0. After the first part that is not right it goes no further up.
 
@@ -17,7 +17,7 @@ What it prints for each part:
   vsync    the display engine's: rate, and the spread of its periods
   te       the left panel's own signal: rate, and where it falls after the vsync. None: the panel does not follow
   underrun frames the display engine could not feed in time
-  clocks   72 and 90: pclk 106.4 MHz, byte 79.8. 104: 133.1 and 99.8. mdp 275
+  clocks   72, 80 and 90: pclk 106.4 MHz, byte 79.8. 104: 133.1 and 99.8. mdp 275
 """
 import fcntl
 import glob
@@ -56,7 +56,7 @@ def rates(info):
     d = dict(line.split("=", 1) for line in info.split("\n") if "=" in line)
     if d.get("dyn_fps_en") != "1":
         return [72]
-    return [72] + [90] * (int(d.get("max_fps", 0)) >= 90) + [104] * (d.get("power_on_fps") == "104")
+    return [72] + [hz for hz in (80, 90) if int(d.get("max_fps", 0)) >= hz] + [104] * (d.get("power_on_fps") == "104")
 
 
 def underruns(stat):
@@ -142,7 +142,7 @@ class Panels:
         self.mem = None
 
     def on(self, hz):
-        """Powered up at 72 or, on the faster link, at 104; 90 is 72's power-up and then live."""
+        """Powered up at 72 or, on the faster link, at 104; 80 and 90 are 72's power-up and then live."""
         if read(FB + "power_on_fps"):
             write(FB + "power_on_fps", 104 if hz == 104 else 72)
         fcntl.ioctl(self.fd, FBIOBLANK, UNBLANK)
@@ -206,7 +206,7 @@ def measure(panels, hz, seconds):
 def main():
     seconds = min(60, int(sys.argv[1]) if len(sys.argv) > 1 else 10)
     takes = rates(read(FB + "msm_fb_panel_info"))
-    asked = [int(a) for a in sys.argv[2:]] or [90, 104]
+    asked = [int(a) for a in sys.argv[2:]] or [80, 90, 104]
     parts = [72] + [hz for hz in asked if hz in takes and hz != 72]
     print("the panels take %s Hz: %s" % (takes, " ".join(str(p) for p in parts + [72])), flush=True)
     if len(parts) < 2:

@@ -71,6 +71,8 @@ static void
 warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
 static bool
 warp_settle(struct mdp_target *t, int64_t wait_ns);
+static void
+warp_free_page(struct mdp_target *t, uint32_t k);
 
 static void
 spect_stop(struct mdp_target *t);
@@ -105,8 +107,12 @@ direct_reset(struct mdp_target *t)
 		}
 		D->stream[k] = (struct direct_buf){0};
 	}
+	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
+		warp_free_page(t, k);
+	}
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
+	D->latest_frame.page.place = D->pend_frame.page.place = 0;
 	D->count = 0;
 	D->latest = -1;
 	D->pend = -1;
@@ -158,11 +164,36 @@ direct_thread_func(void *ptr)
 			continue;
 		}
 		struct q1d_msg m;
-		ssize_t n = recv(D->client_fd, &m, sizeof(m), 0);
+		union
+		{
+			struct cmsghdr h;
+			char b[CMSG_SPACE(sizeof(int))];
+		} c;
+		struct iovec io = {&m, sizeof(m)};
+		struct msghdr mh = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = &c, .msg_controllen = sizeof(c)};
+		ssize_t n = recvmsg(D->client_fd, &mh, MSG_CMSG_CLOEXEC);
+		int fd = -1; // (a page's memory, Q1D_PAGE; the buffers' handles are packets of their own)
+		const struct cmsghdr *ch = n > 0 ? CMSG_FIRSTHDR(&mh) : NULL;
+		if (ch != NULL && ch->cmsg_level == SOL_SOCKET && ch->cmsg_type == SCM_RIGHTS && ch->cmsg_len == CMSG_LEN(sizeof(int))) {
+			memcpy(&fd, CMSG_DATA(ch), sizeof(fd));
+		}
 		if (n != (ssize_t)sizeof(m)) {
+			close_fd(&fd);
 			direct_disconnect(t);
 			continue;
 		}
+		if (m.type == Q1D_PAGE && m.index < Q1D_PAGES) {
+			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads)
+			warp_free_page(t, m.index);
+			if (fd >= 0) {
+				D->page[m.index] = (struct direct_page){.tex = m.tex, .w = m.width, .h = m.height, .fd = fd};
+			}
+			pthread_mutex_unlock(&D->lock);
+			U_LOG_W("mdp: page %u from the layer: %ux%u, format %u%s", m.index, m.width, m.height, m.tex.format,
+			        fd >= 0 ? "" : ": gone");
+			continue;
+		}
+		close_fd(&fd);
 		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 			// freed it: no such overlay for a while), no handle follows
@@ -289,6 +320,10 @@ direct_thread_func(void *ptr)
 			if (m.stream.buf >= Q1D_STREAM_BUFS) {
 				D->latest_frame.stream.buf = -1;
 			}
+			D->latest_frame.page = m.page;
+			if (m.page.place > Q1D_PAGES) {
+				D->latest_frame.page.place = 0;
+			}
 			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
 			D->stats.hud += D->latest_frame.hud >= 0;
 			D->fresh = true;
@@ -309,6 +344,9 @@ direct_init(struct mdp_target *t, void *nw)
 	D->pend = -1;
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
+	for (int k = 0; k < Q1D_PAGES; k++) {
+		D->page[k].fd = -1;
+	}
 	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
 	pthread_mutexattr_t ma;
 	pthread_mutexattr_init(&ma);

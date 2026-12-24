@@ -1,0 +1,84 @@
+diff --git a/drivers/platform/oculus/vs1-board.c b/drivers/platform/oculus/vs1-board.c
+index 45a6aeb..8997646 100644
+--- a/drivers/platform/oculus/vs1-board.c
++++ b/drivers/platform/oculus/vs1-board.c
+@@ -57,6 +57,7 @@ struct fan_ctx {
+ 	struct thermal_cooling_device *cdev;
+ 	bool is_screen_on;
+ 	bool standby; /* Quest1-SteamOS: the headset sleeps, see fan_poll_tz */
++	bool full; /* Quest1-SteamOS: full speed until the power goes, see set_full */
+ 	unsigned char pwm_value;
+ 	unsigned char last_reported_pwm;
+ 
+@@ -316,9 +317,45 @@ static ssize_t set_standby(struct device *dev, struct device_attribute *attr,
+ 
+ static DEVICE_ATTR(standby, S_IRUGO | S_IWUSR, show_standby, set_standby);
+ 
++/*
++ * Quest1-SteamOS: full (0/1), written by q1-fan-bye when a hot headset is powered off. While it is 1 the fan is at its
++ * top cooling level, panels on or off: a speed written to pwm1 is ignored with the panels off, which they are during a
++ * shutdown, and brought back down to the curve by the next polls otherwise.
++ */
++static ssize_t show_full(struct device *dev, struct device_attribute *attr,
++			char *buf)
++{
++	struct fan_ctx *ctx = dev_get_drvdata(dev);
++
++	return scnprintf(buf, PAGE_SIZE, "%d\n", ctx ? ctx->full : 0);
++}
++
++static ssize_t set_full(struct device *dev, struct device_attribute *attr,
++			const char *buf, size_t count)
++{
++	struct fan_ctx *ctx = dev_get_drvdata(dev);
++	unsigned long on;
++	int rc = 0;
++
++	if (!ctx || !ctx->fan_cooling_levels || kstrtoul(buf, 10, &on) || on > 1)
++		return -EINVAL;
++	mutex_lock(&ctx->lock);
++	ctx->full = on;
++	if (on) {
++		rc = fan_set_pwm_locked(ctx, ctx->fan_cooling_levels[ctx->fan_max_state]);
++		if (!rc)
++			rc = fan_power_locked(ctx, true);
++	}
++	mutex_unlock(&ctx->lock);
++	return rc ? rc : count;
++}
++
++static DEVICE_ATTR(full, S_IRUGO | S_IWUSR, show_full, set_full);
++
+ static struct attribute *fan_attrs[] = {
+ 	&dev_attr_force_failure.attr,
+-	&dev_attr_pwm1.attr, &dev_attr_standby.attr, NULL,
++	&dev_attr_pwm1.attr, &dev_attr_standby.attr,
++	&dev_attr_full.attr, NULL,
+ };
+ ATTRIBUTE_GROUPS(fan);
+ 
+@@ -462,7 +499,7 @@ static void fan_poll_tz(struct work_struct *work)
+ 	lo = ctx->fan_cooling_levels[FAN_STATE_DEFAULT];
+ 	hi = ctx->fan_cooling_levels[ctx->fan_max_state];
+ 	mutex_lock(&ctx->lock);
+-	if (fan_state == FAN_STATE_TRIP) {
++	if (fan_state == FAN_STATE_TRIP || ctx->full) {
+ 		want = hi;
+ 	} else if (ctx->standby && frac < 0) {
+ 		want = 0; /* asleep and cool: off at once, no ramp */
+@@ -615,11 +652,13 @@ static int fb_notifier_callback(struct notifier_block *self,
+ 		mutex_lock(&ctx->lock);
+ 		if (*blank == FB_BLANK_UNBLANK) {
+ 			ctx->is_screen_on = true;
+-			fan_set_pwm_locked(ctx, ctx->last_reported_pwm);
++			if (!ctx->full)
++				fan_set_pwm_locked(ctx, ctx->last_reported_pwm);
+ 		} else if (*blank == FB_BLANK_POWERDOWN ||
+ 		    *blank == FB_BLANK_VSYNC_SUSPEND) {
+ 			ctx->is_screen_on = false;
+-			fan_set_pwm_locked(ctx, 0);
++			if (!ctx->full)
++				fan_set_pwm_locked(ctx, 0);
+ 		}
+ 		mutex_unlock(&ctx->lock);
+ 	}

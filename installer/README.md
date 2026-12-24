@@ -11,11 +11,13 @@ downloads their parts from their owners' servers, every one checked against a ha
 Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows, Linux or macOS
 (macOS never tried on a real Mac). The installer is in testing: it is not public yet.
 
-1. **Install:** the checks (an Oculus Quest on any Meta build, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
-   internet), a backup if the user wants one, then the warning: the headset will be erased. Then nothing more to do until the
-   headset starts SteamOS. An installation that was cut goes on from where it was.
+1. **Install:** the checks (an Oculus Quest, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
+   internet), a backup if the user wants one, Meta's last system if the headset has an older one than v50 (by Meta's own updater: it brings
+   the controllers' and the sensors' firmware, which SteamOS never writes; [docs/meta-update.md](../docs/meta-update.md)), then the
+   warning: the headset will be erased. Then nothing more to do until the headset starts SteamOS. An installation that was cut goes on
+   from where it was.
 2. **Later:** the headset updates itself, from Steam's settings; the app can do it too, repair SteamOS, go back to the version
-   before, or bring Horizon OS back (the backup, or as new).
+   before, keep SteamOS in a file and put it back, or bring Horizon OS back (the backup, or as new).
 
 ## Design (2026-12-22)
 
@@ -61,13 +63,15 @@ image at the end.
   downloaded under another name and gets its own once its hash is right. Only Steam's client is not pinned: it is Valve's
   current one, checked against Valve's manifest over HTTPS, and it updates itself anyway.
 - **Interruptions:** each component is recorded when it is done and on the disk; the next run goes on after it, and inside
-  one after the last file or download (HTTP ranges). `userdata` is formatted again only when it holds no install in progress.
+  one after the last file or download (HTTP ranges), also when the release was replaced since (2026-12-24, issue #171:
+  [docs/updates.md](../docs/updates.md), "A release that is replaced meanwhile"). `userdata` is formatted again only when it holds no install in progress.
 - **Boot partitions last:** they are flashed by the PC once the system is complete. Until then a failed install leaves a
   headset whose bootloader works: run the app again.
 - **Never touched:** the boot chain and firmware (`xbl`, `abl`, `tz`, `rpm`, `hyp`, `pmic`, `keymaster`, `cmnlib*`,
   `devcfg`, `ovrtz`, `modem`, `bluetooth`...) and the per-device data (`persist`, `private` = the calibration the tracking
   reads, `vision` = Meta's tracking maps, `misc`, `frp`, `devinfo`): none of them is in the OTA or can be rebuilt.
-  Written: `userdata`, `boot_a`, `boot_b`; `system_a`/`system_b` erased; slot `a` made active.
+  Written: `userdata`, `boot_a`, `boot_b`; `system_a`/`system_b` erased; the slot in use stays the active one (until
+  2026-12-24 it was always `a`: after an update by Meta's updater, that one may hold an older boot chain).
 
 ### Measured (2026-12-22, WSL 2, a file the size of the 64 GB model's userdata)
 
@@ -138,7 +142,7 @@ the PC keeps a few connections open **to** the agent, and each one carries one o
 the panels stay off; the power LED blinks white and purple while it works, then stays green or red.
 
 Lines for the app and Steam in the job's output: `@plan {"steps": {component: bytes}}`,
-`@step {"step", "status": "start"|"done"}` (`copy`, the components, `finish`), `@progress {"step", "done", "total"}`,
+`@step {"step", "status": "start"|"done"}` (`copy`: our own files at an install, before the plan, or the version in use at an update; the components; `finish`), `@progress {"step", "done", "total"}`,
 `@result {"id", "commit", "slot", "boot"}`, `@error {"message"}`.
 
 Since 2026-12-22 a request that names a web page as its origin is refused (403): any page open in the PC's browser could have
@@ -153,7 +157,7 @@ python3 installer/remote.py status
 python3 installer/remote.py install --accept-wipe # wipes the headset; ends with boot.img
 fastboot reboot bootloader                        # (power + volume down)
 fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
-fastboot erase system_a && fastboot erase system_b && fastboot set_active a && fastboot reboot
+fastboot erase system_a && fastboot erase system_b && fastboot set_active a && fastboot reboot   # the slot in use: fastboot getvar current-slot
 ```
 
 Without a headset, into a file, as root (an x86 PC needs qemu-user binfmt for aarch64; `unshare`, GNU tar, zstd,
@@ -178,6 +182,12 @@ PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash
 the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files; and on a headset,
 whose Android opened its encrypted data again after two wipes ("the whole life of a headset", below). A restore that was cut in the
 middle was started again from its beginning.
+
+**A backup of SteamOS** (2026-12-24, issue #173) goes the same way ([docs/app.md](../docs/app.md#backups-of-steamos-2026-12-24-issue-173)):
+the app asks `/info` what is there, then takes `boot_a`, `boot_b` and `userdata`. `blocks.py` reads the file system that `update.py` makes
+(`MKFS`: 64bit and flex_bg, no checksums, no meta_bg); of the swap file only the first block travels. A look at the headset (`update.py`,
+`looked_at`) mounts it read-only since then: for writing, it changed the superblock at each start of the installer, and a copy that was cut
+could not go on. `tests/test_installer_blocks.py` copies such a storage, an unclean one too, puts it back on another and compares.
 
 ## Releases
 

@@ -10,24 +10,43 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 
 - **Finding the headset.** adb and fastboot are asked once a second; the installer's micro Linux and SteamOS are looked for on the
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
+- **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
+  started for.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
-  so the headset restarts there for a moment. Every Meta build is accepted.
-- **The refresh rates** the panels take are one of the checks' lines, "72, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
+  so the headset restarts there for a moment. "Meta's software" says the version that is on it ("v7"); an old one is no fault, and the room
+  and the download asked for count its update in.
+- **Meta's update** ([meta-update.md](meta-update.md), 2026-12-24): a headset below v50 gets Meta's last system after its backup and before
+  SteamOS, by Meta's own updater, because it brings the controllers and the sensors the firmware that the tracking expects, and
+  SteamOS never writes any. Four pages, in the third part: the offer, the update, what to do when it stops, and the controllers, which Android
+  updates by itself once someone presses their buttons. One that is up to date sees none of them. "Go on without" is on each.
+- **The refresh rates** the panels take are one of the checks' lines, "72, 80, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
   panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
   `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
+  An installation that had ended without the app seeing it (a first start that took too long, a PC that went off) is not made again:
+  "Resume" finds SteamOS running, or on the headset, and only does what was left (`work.rs`, `made`).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
-  on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
-  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
-  finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+  on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
+  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
+  ("Oculus Quest 1PABCDE0123456 2026-12-24 Horizon OS v7.q1backup") and in its header since 2026-12-24; older ones are found and restored the same.
+  Its header also says which version of Horizon OS it holds, and every page that names a backup shows it; an older file's is found from its build.
+  The same hash finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+- **What a backup puts back** is [below](#what-a-backup-puts-back-2026-12-24): not every partition.
+- **What a backup will take** is said before it starts, "at most": the storage in use, as Android counts it (`df /data`), whose files are
+  encrypted and do not shrink, and 2.75 GB for Meta's two systems (2026-12-24: 5.2 before; they took 2.0 in a real one). When the folder's
+  drive has less room than that, the page says so. The headset does the rest of the counting once it restarted: a backup that would not
+  fit stops before the first byte. (That real one: 35.9 GB in use, a file of 17.3 GB. Most of it was a disk image of the first port of
+  SteamOS, which shrinks; nothing tells that from outside.)
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
   next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
-- **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
+- **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)). Its files
+  open in the PC's own file manager and its shell in the PC's own terminal, on Windows, Linux and macOS; on Linux the files need GVfs, and the app
+  names the packages when they are missing.
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
   an old driver would otherwise show nothing at all (same pages; the film costs a third of a core).
@@ -41,6 +60,93 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+
+## What a backup puts back (2026-12-24)
+
+Not all of the headset: what an installation of SteamOS writes, and nothing else (`backup.rs`, `PARTS`; `installer/blocks.py`).
+
+| partitions | in the backup, put back | written by Meta's update |
+| --- | --- | --- |
+| `boot_a`, `boot_b` (kernel, recovery) | yes, both | the one of the slot that was not in use |
+| `system_a`, `system_b` (Horizon OS, with `vendor`) | yes, both | the one of the slot that was not in use |
+| `userdata` (apps, games, saves, accounts, still encrypted) | yes, the blocks in use | not by the package; the new Android changes it as it starts |
+| which slot is active | yes | the other slot becomes the active one |
+| the boot chain: `xbl`, `abl`, `tz`, `hyp`, `rpm`, `pmic`, `keymaster`, `cmnlib`, `cmnlib64`, `devcfg`, `ovrtz` | **no** | of the slot that was not in use |
+| `modem` (Wi-Fi, ADSP, video firmware) | **no** | of the slot that was not in use |
+| `persist`, `private`, `vision` (factory calibration, maps) | **no** (a copy of `persist` stays on the PC, never written back) | no |
+| `devinfo` (unlocked or not, the highest boot version seen) | **no** | not by the package; the bootloader writes it |
+| the sensors' MCU and the controllers, which are chips of their own | **no** | not by the package; the new Android updates them |
+
+**Going back to v7** after Meta's update and SteamOS. Say v7 was in slot `a`: the update wrote v50 to `b`, boot chain and modem included, and
+SteamOS went to `b`. The backup writes both `boot` and both `system` again, `userdata`, and makes `a` active. Slot `a`'s own boot chain and modem were
+written by nobody meanwhile: they are still v7's, so what starts is v7 on v7's own chain, and what the backup leaves out of slot `a` is not
+missing. Three things are not as they were:
+
+- slot `b` holds the old `boot_b` and `system_b` over v50's boot chain and modem. It only starts if `a` fails;
+- the sensors and the controllers have v50's firmware, until v7 puts its own back as it starts;
+- `devinfo` and what the keymaster keeps for itself have seen v50. Whether v7 then starts, and still decrypts its data, is for a headset to tell:
+  [meta-update.md](meta-update.md), "A backup of the old version, afterwards".
+
+A backup is only this whole for the slot that was in use when it was made. A headset that Meta's updater updates **twice** after the backup (by hand,
+over Wi-Fi) has a new boot chain in both slots, and the old system would start on that one.
+
+## Backups of SteamOS (2026-12-24, issue #173)
+
+A headset that runs SteamOS can be kept in a file too, and put back: as it was at some moment, or after a while on Horizon OS.
+
+- **Where:** "Backup" on the headset's page, "Restore SteamOS" there and on "Help", a box "Back up SteamOS first" on the page of the way back
+  to Horizon OS (ticked when there is room for it; the backup and the way back are then one work), and, before an installation,
+  "You have a backup of SteamOS" when the PC has one of that headset. On the command line `backup` keeps the system that is there, `restore
+  FILE` puts back the one that the file holds, and `stock` asks whether to back up first.
+- **The same file and the same copy** as a backup of Horizon OS (`backup.rs`, `installer/blocks.py`). Its header says which system it holds
+  (`system`), its name too ("Oculus Quest 1PABCDE0123456 2026-12-24 SteamOS 1.0.0.q1backup"); a file without it is Horizon OS'. What is there
+  is asked of the installer, never guessed from the page. Each page offers its own kind only, and a file of the other kind, or of another
+  headset, is refused before anything is written. Half an installation is not backed up.
+- **What it holds:** `boot_a`, `boot_b` and `userdata`'s blocks in use: all versions on the headset with their boot images, `/home`, `/var`,
+  `/data` (the room, the tracking's maps). `system_a` and `system_b` stay out: an installation erases them, and SteamOS has its own copy of
+  what it takes of Meta's system (`device/holo-android-blobs.sh`). Put back over Horizon OS, SteamOS leaves that system in them, unused.
+- **Not the swap file's contents**: 4 GB that are of no use after a restart, and hold whatever the programs held. They are put back as zeros.
+- **Unlike Horizon OS' own, SteamOS' storage is not encrypted**: the file holds the Steam login, the Wi-Fi's passwords and the ssh keys as they
+  are on the headset. Whoever has the file has them.
+- **The slot.** SteamOS starts from the slot in use, not from the one it had: Meta's updater may have run meanwhile, and the slot in use has the
+  newer boot chain. When the two differ, the boot image that was in use goes to the slot in use, and the other one to the other: they are not
+  always the same (the app's "Go back" writes one of them only). A new version that was on trial at that moment is then given up by the
+  initramfs ("has a boot image that does not start") and the version in use starts.
+- **SteamOS is shut down first**, not cut off. One that was switched off in the middle of something is read after its journal was replayed.
+- **The size is told before**, from what the headset says of its storage: what is in use without the swap file, 8 GB of it (the system, SteamVR
+  and Steam) counted as half. Holo's files take 0.43 of their size in the file, games nearly all of it. The page says when the folder has less room.
+
+Checked on files, with a storage made by the installer's own options, the real `agent.py` and the app's own code: a 56 GB
+file system with Holo's 2.5 GB, 600 MB of made-up games and a swap file with 900 MB of rubbish in it, copied by the Windows app out of WSL
+(1.83 GB, 1.95 said before) and put back on another one full of something else. `e2fsck -f` finds nothing, every file is the same with its
+owner, mode and date, the swap file is zeros behind its first block, and `system_a`, `system_b` and `persist` were not written.
+On a headset, nothing of it has run.
+
+## Several headsets (2026-12-24)
+
+- **The list.** A headset that runs SteamOS joins it as it is plugged in; so does one that was just installed. With a second headset, known or
+  plugged in, each has its tab, named by the end of its serial number; the one that is shown has a cross that takes it off the list. It
+  is the one that every page and every work acts on: "Help", which has no tab of its own for each, shows its number at the right. With
+  one headset there is one tab, "Headset", and the settings take it off. The plus installs another one. The headset's page has its whole
+  number and its last backup. (Until the evening before, a page "Headsets" listed them: one click more, and a place to go back from.)
+- **Taken off the list**, a headset is only forgotten: nothing is written to it, its backups stay. It comes back the next time it is
+  plugged in. Without any, the app is as at its first start.
+- **The setup ends by itself** when a headset that runs SteamOS is plugged in and the app knows of none, or not of this one: from the
+  welcome to the choice of a headset, never once one was taken for an installation, nor under a work. The next start opens on it.
+- **The page follows the cable** only when the headset it shows is not there and another one, alone, is plugged in. Only that page does:
+  "Help" and what erases never change their headset by themselves.
+- **They all have the same address** (`192.168.77.1`), in SteamOS as in the installer. So each command is run with the number of the
+  headset it is for, which the shell there compares first (`headset.rs`, `only`); the installer says its own (`GET /info`), and is asked
+  again each time it did not answer for a moment, a copy's threads after 1 s of silence. adb and fastboot always get `-s`.
+- **What cannot work: two headsets on SteamOS or in the installer at once.** The PC reaches one of them, and nobody chooses which. The
+  app shows the one that answers as connected and the other as not connected; what is asked of the other ends with "This is not the
+  headset ..., leave only that one plugged in", or waits as for a cable that is out when it happens during a work. Any number of them under
+  Android or in their bootloader beside it is fine.
+- **On the command line**, `--serial NUMBER` (its end is enough) says which one; without it, a question when there are several.
+- **Settings of an older app** are read: its headset is the list's first, and gets its number when it is next plugged in.
+
+The project has one headset: all of this is tested against made-up ones (`src/engine/fake.rs`), which answer as adb, fastboot, the installer
+and ssh do and keep what was done to each.
 
 ## macOS (2026-12-23)
 
@@ -112,7 +218,7 @@ The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`
 The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
 under it shows the data that really goes through. The person's own Steam games scroll in the background.
 
-Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 27 of them (`tip-1`... in
+Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 33 of them (`tip-1`... in
 `app/lang`), in a random order, each there as long as it takes to read (`src/tips.rs`). The block is as tall as the longest, so that
 nothing moves, and a window too low for the whole page goes without it. Each tip says only what the pages of `docs/` show working:
 when a feature changes, so does its tip.
@@ -131,7 +237,7 @@ into a rainbow, and the app's bar with it; another press brings the fade back, a
 
 ### Once SteamOS is on the headset
 
-<img src="app-mockup/headset-usb.webp" width="400" alt="My headset">
+<img src="app-mockup/headset-usb.webp" width="400" alt="Headset">
 <img src="app-mockup/headset-after-a-failed-update.webp" width="400" alt="After an update that did not start">
 <img src="app-mockup/headset-not-connected.webp" width="400" alt="Not connected">
 <img src="app-mockup/headset-asleep.webp" width="400" alt="Asleep">

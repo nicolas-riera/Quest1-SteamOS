@@ -152,6 +152,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 			    (unsigned long long)ai->allocationSize, (unsigned long long)mr.size);
 		}
 	}
+	if (r == VK_SUCCESS)
+		qpg_note_memory(*out, ai); // (quest1_pagecut.c)
 	if (r == VK_SUCCESS && !dmabuf)
 		qrw_alloc(*out, ai->allocationSize); // vrcompositor's transfer ring (quest1_ringwrap.c)
 	if (r != VK_SUCCESS && fail_logs < 40) {
@@ -208,6 +210,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImage
 		VkResult r = qdb_create_image(d, device, ci, alloc, out); // a plane of a dma-buf, or not (quest1_dmabuf.c)
 		if (r == VK_SUCCESS)
 			qs_scene_note(*out, ci); // scene mode: vrcompositor's eye render targets (quest1_scanout.c)
+		if (r == VK_SUCCESS)
+			qpg_note_image(*out, ci); // a panel's texture, that another program draws (quest1_pagecut.c)
 		if (r != VK_SUCCESS && fail_logs < 40) {
 			fail_logs++;
 			LOG("vkCreateImage %ux%ux%u format %d mips %u layers %u samples %d usage 0x%x flags 0x%x tiling %d: %d\n",

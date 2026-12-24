@@ -265,29 +265,39 @@ export component Locked-page inherits Body {
     }
 }
 
+// How big a backup is, how long it takes and where it goes.
+export component Cost inherits GridLayout {
+    in property <string> size;
+    in property <string> time;
+    in property <string> room;
+    // the names' column is as wide as the longest of them
+    spacing-horizontal: 16px;
+    spacing-vertical: 8px;
+    Row {
+        Label { text: T.size; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+        Label { text: root.size; horizontal-stretch: 1; }
+    }
+    Row {
+        Label { text: T.duration; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+        Label { text: root.time; horizontal-stretch: 1; }
+    }
+    Row {
+        Label { text: T.folder; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Label { text: App.backup-dir; }
+            if root.room != "" : Label { text: root.room; color: Theme.bad; }
+        }
+    }
+}
+
 component Yes inherits Card {
     border-width: 1px;
     border-color: Theme.accent;
     gap: 16px;
     Label { text: T.backup-yes; font-size: 20px; font-weight: 600; }
     Label { text: T.backup-yes-text; }
-    // the names' column is as wide as the longest of them
-    GridLayout {
-        spacing-horizontal: 16px;
-        spacing-vertical: 8px;
-        Row {
-            Label { text: T.size; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
-            Label { text: App.backup-size; horizontal-stretch: 1; }
-        }
-        Row {
-            Label { text: T.duration; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
-            Label { text: App.backup-time; horizontal-stretch: 1; }
-        }
-        Row {
-            Label { text: T.folder; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
-            Label { text: App.backup-dir; horizontal-stretch: 1; }
-        }
-    }
+    Cost { size: App.backup-size; time: App.backup-time; room: App.backup-room; }
     FlexboxLayout {
         spacing: 12px;
         Button { text: T.do-backup; kind: Kind.primary; clicked => { App.do-backup(); } }
@@ -380,8 +390,10 @@ export component Confirm-page inherits Body {
     property <bool> wide: self.inner >= 640px;
     property <bool> agreed;
     Title { text: T.confirm; }
+    if App.target != "" : Label { text: "Oculus Quest, " + App.target; font-weight: 600; }
     if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
     if !App.backup-made && !App.again : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
+    if App.steamos-found != "" : Notice { narrow: !root.wide; title: T.steamos-backup-there; text: App.steamos-found; tint: Theme.accent; Button { text: T.restore; clicked => { App.go(Page.restore); } } }
     if root.wide : HorizontalLayout {
         spacing: 24px;
         Fate { title: T.erased; text: App.again ? T.erased-steamos : T.erased-text; tint: Theme.bad; }
@@ -570,6 +582,101 @@ export component Stopped-page inherits Body {
     }
 }
 
+// Meta's last system, on a headset that has an older one: before SteamOS, and after the backup.
+export component Meta-offer-page inherits Body {
+    Title { text: T.meta-first; }
+    Card {
+        border-width: 1px;
+        border-color: Theme.accent;
+        gap: 16px;
+        Label { text: App.meta-versions; font-size: 24px; font-weight: 600; }
+        Label { text: T.meta-first-text; }
+        GridLayout {
+            spacing-horizontal: 16px;
+            spacing-vertical: 8px;
+            Row {
+                Label { text: T.meta-download; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+                Label { text: App.meta-size; horizontal-stretch: 1; }
+            }
+            Row {
+                Label { text: T.duration; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+                Label { text: App.meta-time; horizontal-stretch: 1; }
+            }
+        }
+    }
+    if App.meta-keeps != "" : Notice { title: App.meta-keeps; text: App.meta-keeps-text; tint: Theme.good; }
+    Filler { }
+    FlexboxLayout {
+        spacing: 12px;
+        alignment: space-between;
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.meta-skip; clicked => { App.skip-meta(); } }
+        Button { text: T.do-update; kind: Kind.primary; clicked => { App.do-meta(); } }
+    }
+}
+
+export component Meta-updating-page inherits Body {
+    gap: 16px;
+    Work-card { title: App.meta-title; }
+    if App.meta-asks : Notice { title: T.connect-2; text: T.connect-2-text; tint: Theme.warn; spinning: true; }
+    Notice { title: T.do-not-unplug; text: T.meta-restarts; }
+    Details { }
+    Filler { }
+}
+
+export component Meta-stopped-page inherits Body {
+    gap: 16px;
+    Title { text: T.meta-stopped; }
+    Notice { title: App.meta-why; text: App.meta-help; tint: App.meta-unplugged ? Theme.warn : Theme.bad; spinning: App.meta-unplugged; }
+    if !App.meta-unplugged : Card { gap: 8px; Label { text: T.meta-by-hand; font-size: 18px; font-weight: 600; } Label { text: T.meta-by-hand-text; } }
+    Details { }
+    Filler { }
+    if !App.meta-unplugged : FlexboxLayout {
+        spacing: 12px;
+        alignment: space-between;
+        Button { text: T.meta-skip; clicked => { App.skip-meta(); } }
+        Button { text: T.copy-report; clicked => { App.copy-report(); } }
+        Button { text: T.retry; kind: Kind.primary; clicked => { App.do-meta(); } }
+    }
+}
+
+export component Pads-page inherits Body {
+    gap: 16px;
+    Title { text: T.pads; }
+    Numbered { number: 1; title: T.pads-1; text: T.pads-1-text; }
+    Numbered { number: 2; title: T.pads-2; text: T.pads-2-text; }
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.panel;
+        border-radius: 6px;
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            for p[i] in App.pads : Rectangle {
+                min-height: 56px;
+                if i > 0 : Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        if !p.ok : Busy { }
+                        if p.ok : Icon { source: @image-url("icons/check.svg"); tint: Theme.good; }
+                    }
+                    Label { text: p.name; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                    Label { text: p.state; color: p.ok ? Theme.good : Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
+                }
+            }
+        }
+    }
+    if App.meta-unplugged : Notice { title: T.unplugged; tint: Theme.warn; spinning: true; }
+    if !App.meta-unplugged && App.pads-slow : Notice { text: T.pads-slow; }
+    if !App.meta-unplugged && !App.pads-slow : Waiting { text: T.pads-wait; }
+    Label { text: T.pads-skip-text; }
+    Filler { }
+    HorizontalLayout { alignment: end; Button { text: T.pads-skip; clicked => { App.skip-pads(); } } }
+}
+
 component Next-thing inherits Card {
     in property <int> number;
     in property <string> title;
@@ -605,5 +712,11 @@ export component Operation-page inherits Body {
     if !App.operation-done : Notice { title: T.do-not-unplug; }
     if App.operation-done : Notice { text: App.operation-end; tint: Theme.good; }
     Filler { }
-    if App.operation-done : HorizontalLayout { alignment: start; Button { text: App.operation-button; kind: Kind.primary; clicked => { App.operation-close(); } } }
+    if !App.operation-done && App.operation-cancels : Buttons { Button { text: T.cancel; clicked => { App.cancel-backup(); } } }
+    if App.operation-done : HorizontalLayout {
+        alignment: start;
+        spacing: 12px;
+        Button { text: App.operation-button; kind: Kind.primary; clicked => { App.operation-close(); } }
+        if App.operation-folder : Button { text: T.open-folder; clicked => { App.open-kept(); } }
+    }
 }

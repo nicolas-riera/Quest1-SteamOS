@@ -268,7 +268,7 @@ class Engine:
         self.reloc = False  # relocalizing into a saved map (isRelocalizing)
         self.lost = False  # map tracking lost ("Switching from Tracking to NoTracking")
         self.bad = []  # (time, weight) of bad map tracking lines
-        self.last_bad = 0.0
+        self.last_bad = -1e9
         self.good_since = None  # since when the state has been `tracking`
 
     def feed(self, now):
@@ -345,7 +345,7 @@ def main():
     empty_since = None  # since when mapdb has been empty
     handles, last_place = set(), 0.0  # room anchors: handles placed this engine session
     eng, pid = Engine(), engine_pid()
-    mstate, last_mstate, unfound_worn, last_stat, last_t, last_cur = 'unknown', '', 0.0, 0.0, time.time(), ''
+    mstate, last_mstate, unfound_worn, last_stat, last_t, last_cur = 'unknown', '', 0.0, -1e9, time.monotonic(), ''
     prev_cur = ''  # the current map at the last look
     cur, asked = '', 0  # the engine's answer, and for how many looks it has served
     while True:
@@ -356,7 +356,10 @@ def main():
                 # the new map must grow for 45 s worn before it is persisted: the time worn before the clear
                 # persisted it 3 s after (2026-11-12), when it held a few views from one spot
                 worn_since = None
-            now = time.time()
+            # Not the wall clock: the network sets it at each start, by as long as the headset was off, hours later than it was.
+            # Two looks 3 s apart were then "120 s worn without the saved map" (the room anchored on the head, then moved as the map
+            # was found), and a first map "good for 20 s, worn for 45" with a few seconds in it (2026-12-24)
+            now = time.monotonic()
             p = engine_pid(pid)
             if p != pid:  # trackingservice restarted: a new session, the saved map has to be found again
                 pid, found, lost_logged, unfound_worn, prev_cur = p, '', '', 0.0, ''

@@ -75,6 +75,15 @@ def test_a_copy_put_back_is_the_same(headset, tmp_path):
         assert out.read_bytes() == d, n
 
 
+def test_a_headset_that_ran_since_says_another_mark(headset):
+    parts, _ = headset
+    first = blocks.Blocks(serial="S").parts()
+    assert first["mark"] and blocks.Blocks(serial="S").parts() == first  # the installer started again: nothing changed
+    subprocess.run(["debugfs", "-w", "-R", "ssv mtime 20261224120000", str(parts / "userdata")], check=True, capture_output=True)
+    after = blocks.Blocks(serial="S").parts()
+    assert after["mark"] != first["mark"] and after["parts"] == first["parts"]
+
+
 def test_only_what_an_installation_writes_can_be_written(headset):
     b = blocks.Blocks(serial="SERIAL")
     b.erase()
@@ -95,7 +104,8 @@ def test_a_file_system_it_does_not_know_is_copied_whole(headset):
     assert sum(len(d) - 2 * blocks.MAP for (n, _), d in got.items() if n == "userdata") == 10 * MB
 
 
-def test_the_headset_is_told_apart_without_its_serial_number():
+def test_the_headset_is_told_apart_without_its_serial_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootimg, "PARTS", str(tmp_path))  # (it looks for each partition of a real headset for 3 s)
     a, b = blocks.Blocks(serial="A").ident(), blocks.Blocks(serial="B").ident()
     assert a != b and len(a) == 16 and "A" not in a
 
@@ -134,3 +144,128 @@ def test_stock_writes_both_slots_and_empties_userdata(headset, monkeypatch):
             assert (parts / (n + s)).read_bytes()[:len(d)] == d
     assert (parts / "userdata").read_bytes()[:MB] == bytes(MB)  # Android formats a userdata that starts with zeros
     assert (parts / "persist").read_bytes() == persist
+
+
+# --- a headset that runs SteamOS: its storage as the installer formats it ------------------------------------------------------------
+
+def steamos_files(top, rnd):
+    """What a SteamOS leaves on its storage, small: {name: its bytes}, and a swap file that the memory wrote to."""
+    files = {"quest1/roots/2-abcdef0/usr/lib/big": rnd.randbytes(9 * MB + 5), "home/steamos/save": b"level 7", "data/map": rnd.randbytes(70000),
+             "var/zeros": bytes(3 * MB), "home/steamos/with space é": b"x" * 5000}
+    for n, d in files.items():
+        (top / n).parent.mkdir(parents=True, exist_ok=True)
+        (top / n).write_bytes(d)
+    for i in range(3000):  # (more than one block of names)
+        (top / "home/steamos" / ("small-%d" % i)).write_bytes(b"%d" % i)
+    swap = bytes(4086) + b"SWAPSPACE2" + b"what the memory held" * (12 * MB // 20)
+    (top / "var/swap").mkdir()
+    (top / "var/swap/swapfile").write_bytes(swap[:12 * MB])
+    return files
+
+
+def listing(img):
+    """Every file and folder, its mode, owner, size and date."""
+    return subprocess.run(["debugfs", "-R", "ls -l /home/steamos", str(img)], capture_output=True, check=True).stdout
+
+
+def contents(img, name, tmp):
+    out = tmp / "out"
+    subprocess.run(["debugfs", "-R", 'dump "/%s" %s' % (name, out), str(img)], check=True, stderr=subprocess.DEVNULL)
+    return out.read_bytes()
+
+
+def put_back(got, monkeypatch, parts, to):
+    """The pieces into another headset's storage, full of something else."""
+    to.mkdir()
+    for n in blocks.PARTS:
+        with open(to / n, "wb") as f:
+            for off in range(0, (parts / n).stat().st_size, 64 * MB):  # (what was there; a hole in between)
+                f.seek(off)
+                f.write(b"\xa5" * MB)
+            f.truncate((parts / n).stat().st_size)
+    monkeypatch.setattr(bootimg, "PARTS", str(to))
+    b = blocks.Blocks(serial="SERIAL")
+    b.erase()
+    for (n, i), d in got.items():
+        b.write(n, i, d)
+
+
+@pytest.fixture
+def steamos(tmp_path, monkeypatch):
+    import update
+    parts, src = tmp_path / "parts", tmp_path / "src"
+    parts.mkdir()
+    src.mkdir()
+    rnd = random.Random(8)
+    files = steamos_files(src, rnd)
+    with open(parts / "userdata", "wb") as f:
+        f.truncate(5 << 30)  # 40 groups, copies of the superblock in some of them, nothing in most
+    if subprocess.run([*update.MKFS, "-d", str(src), str(parts / "userdata")], capture_output=True).returncode:
+        pytest.skip("this mkfs.ext4 does not know the installer's options")
+    for n in blocks.PARTS[:4]:
+        (parts / n).write_bytes(rnd.randbytes(MB) if n.startswith("boot") else bytes(MB))
+    monkeypatch.setattr(bootimg, "PARTS", str(parts))
+    return parts, files
+
+
+def test_a_steamos_put_back_on_another_storage_is_the_same(steamos, tmp_path, monkeypatch):
+    parts, files = steamos
+    monkeypatch.setattr(blocks, "replay", lambda dev: False)
+    v, got = pieces(blocks.Blocks(serial="SERIAL"))
+    data = sum(len(d) - 2 * blocks.MAP for (n, _), d in got.items() if n == "userdata")
+    assert data <= v["parts"][-1]["used"]
+    assert not any(b"what the memory held" in d for d in got.values()), "nothing of the swap file leaves the headset"
+    to = tmp_path / "to"
+    put_back(got, monkeypatch, parts, to)
+    r = subprocess.run(["e2fsck", "-f", "-n", str(to / "userdata")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
+    assert listing(to / "userdata") == listing(parts / "userdata")
+    for n, d in files.items():
+        assert contents(to / "userdata", n, tmp_path) == d, n
+    swap = contents(to / "userdata", "var/swap/swapfile", tmp_path)
+    assert len(swap) == 12 * MB and swap[4086:4096] == b"SWAPSPACE2" and not any(swap[4096:]), "still a swap file"
+    for n in ("boot_a", "boot_b"):
+        assert (to / n).read_bytes() == (parts / n).read_bytes()
+
+
+def mounts():
+    """Can this PC mount a file? (root, loop devices)"""
+    return hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("losetup") and \
+        subprocess.run(["losetup", "-f"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not mounts(), reason="needs root and loop devices")
+def test_a_steamos_that_was_switched_off_in_the_middle(steamos, tmp_path, monkeypatch):
+    """Its last changes are in the journal only: they are in the copy, and looking at it changes nothing."""
+    import update
+    parts, files = steamos
+    at = tmp_path / "at"
+    at.mkdir()
+    disk = str(parts / "userdata")
+    subprocess.run(["mount", "-o", "loop,noatime", disk, str(at)], check=True)
+    try:
+        (at / "home/steamos/new").write_bytes(b"written last" * 1000)
+        os.remove(at / "data/map")
+        subprocess.run(["sync", "-f", str(at)], check=True)
+        cut = tmp_path / "cut"
+        subprocess.run(["cp", "--sparse=always", disk, str(cut)], check=True)
+    finally:
+        subprocess.run(["umount", str(at)], check=True)
+    os.replace(cut, disk)
+    assert blocks.Used(disk).dirty
+    loop = subprocess.run(["losetup", "-f", "--show", disk], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        first = blocks.Blocks(loop, serial="SERIAL")
+        v, got = pieces(first)
+        assert not first.map("userdata").dirty
+        update.look(loop)  # the installer started again
+        assert blocks.Blocks(loop, serial="SERIAL").parts() == v, "a copy that was cut goes on"
+    finally:
+        subprocess.run(["losetup", "-d", loop], check=True)
+    to = tmp_path / "to"
+    put_back(got, monkeypatch, parts, to)
+    r = subprocess.run(["e2fsck", "-f", "-n", str(to / "userdata")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
+    assert contents(to / "userdata", "home/steamos/new", tmp_path) == b"written last" * 1000
+    assert contents(to / "userdata", "quest1/roots/2-abcdef0/usr/lib/big", tmp_path) == files["quest1/roots/2-abcdef0/usr/lib/big"]
+    assert "File not found" in subprocess.run(["debugfs", "-R", "stat /data/map", str(to / "userdata")], capture_output=True, text=True).stderr

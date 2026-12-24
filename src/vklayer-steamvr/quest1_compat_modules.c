@@ -473,7 +473,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,
 static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout l,
                                                              const VkAllocationCallbacks *alloc)
 {
-	if (rm_forget_layout(l))
+	if (rm_forget_layout(l, alloc != NULL))
 		device_of(device)->DestroyDescriptorSetLayout(device, l, alloc);
 }
 

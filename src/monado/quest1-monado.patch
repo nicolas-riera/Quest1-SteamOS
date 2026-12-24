@@ -222,7 +222,7 @@ index cc7d3b5..5ba2840 100644
 +	target_link_libraries(comp_main PRIVATE drv_qbridge)
 +endif()
 diff --git a/src/xrt/compositor/main/comp_compositor.c b/src/xrt/compositor/main/comp_compositor.c
-index a8fbd01..41bab44 100644
+index a8fbd01..3d871ca 100644
 --- a/src/xrt/compositor/main/comp_compositor.c
 +++ b/src/xrt/compositor/main/comp_compositor.c
 @@ -167,6 +167,11 @@ compositor_end_session(struct xrt_compositor *xc)
@@ -237,7 +237,17 @@ index a8fbd01..41bab44 100644
  	compositor_session_cleanup(c);
  
  	return XRT_SUCCESS;
-@@ -838,6 +843,8 @@ const struct comp_target_factory *ctfs[] = {
+@@ -588,6 +593,9 @@ static const char *required_device_extensions[] = {
+ static const char *optional_device_extensions[] = {
+     VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, //
+     VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME,   //
++#if defined(XRT_GRAPHICS_BUFFER_HANDLE_IS_AHARDWAREBUFFER)
++    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, // Q1: a panel's texture, from vrcompositor (comp_window_mdp_warp.c, warp_import_page)
++#endif
+ 
+ // Platform version of "external_fence" and "external_semaphore"
+ #if defined(XRT_GRAPHICS_SYNC_HANDLE_IS_FD)
+@@ -838,6 +846,8 @@ const struct comp_target_factory *ctfs[] = {
  #ifdef VK_USE_PLATFORM_DISPLAY_KHR
      &comp_target_factory_vk_display,
  #endif
@@ -404,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..67798f2
+index 0000000..0bd3c30
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1387 @@
+@@ -0,0 +1,1444 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -456,6 +466,9 @@ index 0000000..67798f2
 +#include "quest1_warp_edge.h"
 +#include "quest1_warp_jump.h"
 +#include "quest1_spect_spv.h"
++#include "quest1_page.h"
++#include "quest1_warp_soa.h"
++#include "quest1_page_spv.h"
 +#include "quest1_warp_spv.h"
 +#include "quest1_compose_spv.h"
 +
@@ -463,6 +476,7 @@ index 0000000..67798f2
 +#include <dlfcn.h>
 +#include <errno.h>
 +#include <pthread.h>
++#include <semaphore.h>
 +#include <sys/socket.h>
 +#include <sys/mman.h>
 +#include <sys/stat.h>
@@ -476,6 +490,7 @@ index 0000000..67798f2
 +#include <string.h>
 +#include <sys/file.h>
 +#include <sys/ioctl.h>
++#include <sys/syscall.h>
 +#include <time.h>
 +#include <unistd.h>
 +#include <linux/fb.h>
@@ -649,6 +664,27 @@ index 0000000..67798f2
 +	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
 +	//! key][head-locked overlays]
 +	VkPipeline comp_inner[2][2];
++	//! cells of a panel read from its own texture (quest1_page_spv.h), by [a picture under it][enum warp_page_pipe]
++	VkPipeline page[2][3];
++};
++
++enum warp_page_pipe
++{
++	WARP_PAGE_IN = 0,   //!< wholly in its rectangle
++	WARP_PAGE_FREE = 1, //!< ... where the frame holds nothing over it
++	WARP_PAGE_EDGE = 2, //!< across its rectangle's edge
++};
++
++//! A panel's texture (Q1D_PAGE), read by the warp where the frame leaves the panel out
++struct direct_page
++{
++	struct q1d_tex tex; //!< id 0: none
++	uint32_t w, h;
++	int fd;             //!< its memory, until it is imported; -1
++	VkImage image;
++	VkDeviceMemory mem;
++	VkImageView view;
++	bool failed;
 +};
 +
 +//! Objects of the warp pass (see warp_init).
@@ -673,6 +709,8 @@ index 0000000..67798f2
 +	VkDescriptorSetLayout comp_dsl;
 +	VkPipelineLayout comp_pl;
 +	VkDescriptorSet comp_set[2];
++	VkDescriptorSet page_set[2]; //!< the same layout for the cells of a panel (Q1D_PAGE), its texture in the third place
++	VkPipelineLayout page_pl;
 +	VkSampler comp_sampler; //!< the picture's: clamped to its edge (the shader blacks out what lies outside its view)
 +	VkDescriptorPool dpool;
 +	VkBuffer vbuf, ibuf;
@@ -683,6 +721,9 @@ index 0000000..67798f2
 +	//! ncull[h] indices at nidx * (1 + h))
 +	uint16_t *iptr;
 +	uint32_t ncull[2];
++	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
++	//! last `page_free` where the frame holds nothing
++	uint32_t page_edge[2], page_in[2], page_free[2];
 +	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 +	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 +	VkCommandPool cpool;
@@ -791,6 +832,7 @@ index 0000000..67798f2
 +	struct direct_buf hud[Q1D_HUD_SETS][2];
 +	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
 +	struct direct_buf stream[Q1D_STREAM_BUFS];
++	struct direct_page page[Q1D_PAGES];
 +	uint32_t count, height;
 +	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 +	//! renders, of its render size, which only the warp (lens mode) can show
@@ -809,6 +851,7 @@ index 0000000..67798f2
 +		uint32_t hud_halves; //!< bit h: half h has some
 +		float hud_rect[2][4]; //!< where in each half's buffer (u0, v0, u1, v1)
 +		struct q1d_stream stream; //!< Steam Link VR's picture under the frame (buf -1: none)
++		struct q1d_page page;     //!< the panel left out of it (place 0: none)
 +	} latest_frame;
 +	bool fresh;        //!< `latest` was not on the panels yet
 +	bool need_refresh; //!< the panels came back on: show the latest frame again
@@ -975,6 +1018,9 @@ index 0000000..67798f2
 +}
 +
 +
++//! The panels' textures the warp can read (q1d_vsync::pages), set by warp_pages
++static uint32_t mdp_pages[Q1D_PAGES];
++
 +#include "comp_window_mdp_refresh.c"
 +#include "comp_window_mdp_panels.c"
 +#include "comp_window_mdp_direct.c"
@@ -1000,10 +1046,13 @@ index 0000000..67798f2
 +	uint64_t count;          //!< vsyncs so far (q1d_vsync::count)
 +};
 +
-+//! The rates the panels take, as the files thread has them now
++//! The rates the panels take, as the files thread has them now, and the panels' textures
 +static void
 +vsync_page_rates(struct vsync_pub *v)
 +{
++	for (int i = 0; i < Q1D_PAGES; i++) {
++		__atomic_store_n(&v->page->pages[i], __atomic_load_n(&mdp_pages[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++	}
 +	for (int i = 0; i < Q1D_RATES; i++) {
 +		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
 +	}
@@ -1378,15 +1427,33 @@ index 0000000..67798f2
 + *
 + */
 +
++//! The GPU contexts this thread makes from now on with a high priority go to the top ring (`on`), above everybody's: Meta's own addition to
++//! kgsl (IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY), made for the warp. Vulkan's highest priority that the driver gives (HIGH) is the ring
++//! below, which vrcompositor has since 2026-12-24 (src/vklayer-steamvr/quest1_gpu_ring.h).
++static void
++gpu_top_ring(bool on)
++{
++	const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
++	const int32_t tid = on ? (int32_t)syscall(SYS_gettid) : -1;
++	if (fd < 0 || ioctl(fd, _IOW(0x09, 0x57, int32_t), &tid) != 0) {
++		U_LOG_W("mdp: no top GPU ring for the warp (%s): next to vrcompositor", strerror(errno));
++	}
++	if (fd >= 0) {
++		close(fd);
++	}
++}
++
 +static bool
 +target_init_pre_vulkan(struct comp_target *ct)
 +{
++	gpu_top_ring(true);
 +	return true;
 +}
 +
 +static bool
 +target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
 +{
++	gpu_top_ring(false);
 +	mdpt(ct)->has_init_vulkan = true;
 +	return true;
 +}
@@ -1797,10 +1864,10 @@ index 0000000..67798f2
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..caf32c6
+index 0000000..4d01b3a
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,611 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -1874,6 +1941,8 @@ index 0000000..caf32c6
 +warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
 +static bool
 +warp_settle(struct mdp_target *t, int64_t wait_ns);
++static void
++warp_free_page(struct mdp_target *t, uint32_t k);
 +
 +static void
 +spect_stop(struct mdp_target *t);
@@ -1908,8 +1977,12 @@ index 0000000..caf32c6
 +		}
 +		D->stream[k] = (struct direct_buf){0};
 +	}
++	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
++		warp_free_page(t, k);
++	}
 +	D->latest_frame.stream.buf = -1;
 +	D->pend_frame.stream.buf = -1;
++	D->latest_frame.page.place = D->pend_frame.page.place = 0;
 +	D->count = 0;
 +	D->latest = -1;
 +	D->pend = -1;
@@ -1961,11 +2034,36 @@ index 0000000..caf32c6
 +			continue;
 +		}
 +		struct q1d_msg m;
-+		ssize_t n = recv(D->client_fd, &m, sizeof(m), 0);
++		union
++		{
++			struct cmsghdr h;
++			char b[CMSG_SPACE(sizeof(int))];
++		} c;
++		struct iovec io = {&m, sizeof(m)};
++		struct msghdr mh = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = &c, .msg_controllen = sizeof(c)};
++		ssize_t n = recvmsg(D->client_fd, &mh, MSG_CMSG_CLOEXEC);
++		int fd = -1; // (a page's memory, Q1D_PAGE; the buffers' handles are packets of their own)
++		const struct cmsghdr *ch = n > 0 ? CMSG_FIRSTHDR(&mh) : NULL;
++		if (ch != NULL && ch->cmsg_level == SOL_SOCKET && ch->cmsg_type == SCM_RIGHTS && ch->cmsg_len == CMSG_LEN(sizeof(int))) {
++			memcpy(&fd, CMSG_DATA(ch), sizeof(fd));
++		}
 +		if (n != (ssize_t)sizeof(m)) {
++			close_fd(&fd);
 +			direct_disconnect(t);
 +			continue;
 +		}
++		if (m.type == Q1D_PAGE && m.index < Q1D_PAGES) {
++			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads)
++			warp_free_page(t, m.index);
++			if (fd >= 0) {
++				D->page[m.index] = (struct direct_page){.tex = m.tex, .w = m.width, .h = m.height, .fd = fd};
++			}
++			pthread_mutex_unlock(&D->lock);
++			U_LOG_W("mdp: page %u from the layer: %ux%u, format %u%s", m.index, m.width, m.height, m.tex.format,
++			        fd >= 0 ? "" : ": gone");
++			continue;
++		}
++		close_fd(&fd);
 +		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 +			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 +			// freed it: no such overlay for a while), no handle follows
@@ -2092,6 +2190,10 @@ index 0000000..caf32c6
 +			if (m.stream.buf >= Q1D_STREAM_BUFS) {
 +				D->latest_frame.stream.buf = -1;
 +			}
++			D->latest_frame.page = m.page;
++			if (m.page.place > Q1D_PAGES) {
++				D->latest_frame.page.place = 0;
++			}
 +			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
 +			D->stats.hud += D->latest_frame.hud >= 0;
 +			D->fresh = true;
@@ -2112,6 +2214,9 @@ index 0000000..caf32c6
 +	D->pend = -1;
 +	D->latest_frame.stream.buf = -1;
 +	D->pend_frame.stream.buf = -1;
++	for (int k = 0; k < Q1D_PAGES; k++) {
++		D->page[k].fd = -1;
++	}
 +	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
 +	pthread_mutexattr_t ma;
 +	pthread_mutexattr_init(&ma);
@@ -3044,14 +3149,14 @@ index 0000000..d095ed4
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_refresh.c b/src/xrt/compositor/main/comp_window_mdp_refresh.c
 new file mode 100644
-index 0000000..119597b
+index 0000000..ceed67e
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_refresh.c
 @@ -0,0 +1,185 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_refresh.c: part of comp_window_mdp.c (included there, not built alone):
-+// the panels' refresh rate, 72 Hz or, on panels that take it, 90 (quest1_refresh.h has the rules).
++// the panels' refresh rate, 72 Hz or, on panels that take them, 80, 90 and 104 (quest1_refresh.h has the rules).
 +
 +/*
 + * vrcompositor's layer says with each frame which rate vrcompositor presents for (q1d_msg::hz, from the display mode
@@ -3179,8 +3284,8 @@ index 0000000..119597b
 +	}
 +	refresh_offer(r);
 +	__atomic_store_n(&mdp_refresh.hz, q1_refresh_hz(r), __ATOMIC_RELAXED);
-+	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
-+	        r->rates[0], r->rates[1], r->rates[2]);
++	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
++	        r->rates[0], r->rates[1], r->rates[2], r->rates[3]);
 +}
 +
 +//! Ten times a second, on the files thread.
@@ -4462,10 +4567,10 @@ index 0000000..a2e664a
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..09da5c4
+index 0000000..30cf83d
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1349 @@
+@@ -0,0 +1,1438 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5075,6 +5180,101 @@ index 0000000..09da5c4
 +static void
 +warp_lens_setup(struct mdp_target *t);
 +
++//! Call with D->lock held: a panel's texture goes.
++static void
++warp_free_page(struct mdp_target *t, uint32_t k)
++{
++	struct direct_page *p = &t->direct.page[k];
++	__atomic_store_n(&mdp_pages[k], 0, __ATOMIC_RELAXED);
++	if (p->image != VK_NULL_HANDLE || p->mem != VK_NULL_HANDLE) {
++		struct vk_bundle *vk = &t->base.c->base.vk;
++		warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
++		if (p->view != VK_NULL_HANDLE) {
++			vk->vkDestroyImageView(vk->device, p->view, NULL);
++		}
++		if (p->image != VK_NULL_HANDLE) {
++			vk->vkDestroyImage(vk->device, p->image, NULL);
++		}
++		if (p->mem != VK_NULL_HANDLE) {
++			vk->vkFreeMemory(vk->device, p->mem, NULL);
++		}
++	}
++	close_fd(&p->fd);
++	*p = (struct direct_page){.fd = -1};
++}
++
++//! The panel's image as vrcompositor made it, over the same memory. Its values are read as they are stored (no sRGB decoding: they are
++//! what the panels take): the view's format is the one without it, and so must be the image's, which has none of the flags for another.
++static bool
++warp_import_page(struct mdp_target *t, struct direct_page *p)
++{
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	const VkFormat format = p->tex.format == VK_FORMAT_R8G8B8A8_SRGB   ? VK_FORMAT_R8G8B8A8_UNORM
++	                        : p->tex.format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM
++	                                                                   : VK_FORMAT_UNDEFINED;
++	if (format == VK_FORMAT_UNDEFINED || p->fd < 0) {
++		return false;
++	}
++	VkExternalMemoryImageCreateInfo ext = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++	                                       .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
++	VkImageCreateInfo ici = {
++	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++	    .pNext = &ext,
++	    .flags = p->tex.flags,
++	    .imageType = VK_IMAGE_TYPE_2D,
++	    .format = format,
++	    .extent = {p->w, p->h, 1},
++	    .mipLevels = p->tex.mips,
++	    .arrayLayers = 1,
++	    .samples = VK_SAMPLE_COUNT_1_BIT,
++	    .tiling = VK_IMAGE_TILING_OPTIMAL,
++	    .usage = p->tex.usage,
++	    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++	};
++	if (vk->vkCreateImage(vk->device, &ici, NULL, &p->image) != VK_SUCCESS) {
++		p->image = VK_NULL_HANDLE;
++		return false;
++	}
++	VkMemoryRequirements mr;
++	vk->vkGetImageMemoryRequirements(vk->device, p->image, &mr);
++	if (mr.size != p->tex.memory_size) { // another layout: it would show noise (docs/steam-gpu.md, 2026-12-15)
++		U_LOG_W("mdp: warp: a page's image of %llu bytes over %llu", (unsigned long long)mr.size,
++		        (unsigned long long)p->tex.memory_size);
++		return false;
++	}
++	VkImportMemoryFdInfoKHR imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
++	                               .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, .fd = p->fd};
++	VkMemoryDedicatedAllocateInfo ded = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = p->image};
++	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ded, .allocationSize = mr.size,
++	                            .memoryTypeIndex = p->tex.memory_type};
++	if (vk->vkAllocateMemory(vk->device, &mai, NULL, &p->mem) != VK_SUCCESS) {
++		p->mem = VK_NULL_HANDLE;
++		return false;
++	}
++	p->fd = -1; // (the driver's now)
++	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
++	                             .format = format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++	return vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) == VK_SUCCESS &&
++	       vk->vkCreateImageView(vk->device, &vci, NULL, &p->view) == VK_SUCCESS;
++}
++
++//! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
++//! (q1d_vsync::pages). None while the spectator's picture is made: it is the frame's, without them.
++static void
++warp_pages(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE && !__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED);
++	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
++		struct direct_page *p = &D->page[k];
++		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
++			U_LOG_E("mdp: warp: cannot read page %u: vrcompositor goes on drawing it", k);
++			p->failed = true;
++		}
++		__atomic_store_n(&mdp_pages[k], on && !p->failed ? p->tex.id : 0, __ATOMIC_RELAXED);
++	}
++}
++
 +//! quest1_compose_spv.h's push constants (std430: seven vec4)
 +struct warp_compose_push
 +{
@@ -5086,36 +5286,12 @@ index 0000000..09da5c4
 +	                //!< the darkest levels and 1 / its knee (quest1_black_lift.h)
 +};
 +
-+//! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
-+//! plain memory): each channel's place in the frame's buffer taken through vrcompositor's re-projection of the picture
-+//! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
-+//! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
-+//! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
-+static void
-+warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
++//! quest1_page_spv.h's: those, and the panel's rectangle
++struct warp_page_push
 +{
-+	const float *m = sh->h;
-+	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
-+		const float *f = frame + WARP_VTX_FLOATS * i;
-+		float *o = out + WARP_VTX_FLOATS * i;
-+		o[0] = f[0];
-+		o[1] = f[1];
-+		for (int k = 0; k < 3; k++) {
-+			float u = f[2 + 2 * k], v = f[3 + 2 * k], su = -10.0f, sv = -10.0f; // -10: black (behind the eye)
-+			if (u > -5.0f) {
-+				float x = 2.0f * u - 1.0f, y = 1.0f - 2.0f * v;
-+				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
-+				if (cw > 1e-6f) {
-+					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
-+					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
-+					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
-+				}
-+			}
-+			o[2 + 2 * k] = su;
-+			o[3 + 2 * k] = sv;
-+		}
-+	}
-+}
++	struct warp_compose_push c;
++	float rect[4];
++};
 +
 +#define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
 +
@@ -5151,40 +5327,10 @@ index 0000000..09da5c4
 +	return n;
 +}
 +
-+//! Per vertex, for warp_split_inner: bit 0 when every channel's place is inside the picture's view and, in an empty
-+//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_mask; NULL: a frame with something drawn, whose
-+//! buffer is read anyway); bits 1-4 when all three lie left of, right of, above, below the inset.
-+static void
-+warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
-+{
-+	for (int i = 0; i < WARP_NV; i++) {
-+		const float *v = pic + WARP_VTX_FLOATS * i + 2;
-+		uint8_t m = frame == NULL || ((frame[i] >> 12) & 1) ? 0x1f : 0x1e;
-+		for (int k = 0; k < 3; k++) {
-+			const float u = v[2 * k], w = v[2 * k + 1];
-+			if (fabsf(u - sh->inside[0]) >= sh->inside[2] || fabsf(w - sh->inside[1]) >= sh->inside[3]) {
-+				m &= (uint8_t)~1u;
-+			}
-+			m &= (uint8_t)(1u | (u <= sh->place[0]) << 1 | (u >= sh->place[2]) << 2 | (w <= sh->place[1]) << 3 |
-+			               (w >= sh->place[3]) << 4);
-+		}
-+		mask[i] = m;
-+	}
-+}
-+
-+//! Per vertex, where it lies against each part of the frame that something was drawn into (quest1_warp_cover.h)
-+static void
-+warp_cover_masks(const float *mesh, const struct q1d_stream_half *sh, uint16_t *mask)
-+{
-+	for (int i = 0; i < WARP_NV; i++) {
-+		mask[i] = q1_cover_mask(mesh + WARP_VTX_FLOATS * i + 2, sh->cover, sh->ncover);
-+	}
-+}
-+
 +//! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
 +//! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 +//! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
-+//! corners decide (masks: warp_inner_masks). Returns how many indices the first run has. Tested per pixel, the border,
++//! corners decide (masks: q1_soa_inner). Returns how many indices the first run has. Tested per pixel, the border,
 +//! the view and the inset cost ~0.45 ms of the 3.4 a vsync (2026-12-04).
 +static uint32_t
 +warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
@@ -5239,9 +5385,17 @@ index 0000000..09da5c4
 +	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
 +	                                   .pSetLayouts = &V->comp_dsl, .pushConstantRangeCount = 1,
 +	                                   .pPushConstantRanges = &pcr};
++	const VkPushConstantRange page_pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct warp_page_push)};
++	VkPipelineLayoutCreateInfo page_plci = plci;
++	page_plci.pPushConstantRanges = &page_pcr;
 +	VkDescriptorSetLayout dsls[2] = {V->comp_dsl, V->comp_dsl};
 +	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 +	                                   .descriptorPool = V->dpool, .descriptorSetCount = 2, .pSetLayouts = dsls};
++	if (vk->vkAllocateDescriptorSets(vk->device, &dai, V->page_set) != VK_SUCCESS ||
++	    vk->vkCreatePipelineLayout(vk->device, &page_plci, NULL, &V->page_pl) != VK_SUCCESS) {
++		V->page_pl = VK_NULL_HANDLE;
++		U_LOG_E("mdp: warp: panels are not read from their own textures (layout, descriptors)");
++	}
 +	return vk->vkAllocateDescriptorSets(vk->device, &dai, V->comp_set) == VK_SUCCESS &&
 +	       vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->comp_pl) == VK_SUCCESS;
 +}
@@ -5315,6 +5469,36 @@ index 0000000..09da5c4
 +		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_inner[k / 2][k % 2]) !=
 +		    VK_SUCCESS) {
 +			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
++		}
++	}
++	// the cells of a panel read from its own texture
++	VkShaderModuleCreateInfo gsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
++	                                 .codeSize = sizeof(q1_page_frag_spv), .pCode = q1_page_frag_spv};
++	VkShaderModule gs = VK_NULL_HANDLE;
++	if (V->page_pl != VK_NULL_HANDLE && vk->vkCreateShaderModule(vk->device, &gsci, NULL, &gs) == VK_SUCCESS) {
++		bool all = true;
++		for (int k = 0; k < 6; k++) {
++			VkBool32 sv[4] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3, lift};
++			VkSpecializationInfo si = {4, me, sizeof(sv), sv};
++			VkPipelineShaderStageCreateInfo st[2] = {
++			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
++			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, gs, "main", &si},
++			};
++			VkGraphicsPipelineCreateInfo gpci = *base;
++			gpci.pStages = st;
++			gpci.pVertexInputState = &vi;
++			gpci.layout = V->page_pl;
++			if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->page[k / 3][k % 3]) != VK_SUCCESS) {
++				P->page[k / 3][k % 3] = VK_NULL_HANDLE;
++				all = false;
++			}
++		}
++		vk->vkDestroyShaderModule(vk->device, gs, NULL);
++		for (int k = 0; k < 6 && !all; k++) { // (all of them or none: warp_pages looks at the first)
++			if (P->page[k / 3][k % 3] != VK_NULL_HANDLE) {
++				vk->vkDestroyPipeline(vk->device, P->page[k / 3][k % 3], NULL);
++			}
++			P->page[k / 3][k % 3] = VK_NULL_HANDLE;
 +		}
 +	}
 +	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -5455,14 +5639,17 @@ index 0000000..09da5c4
 +static void
 +warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 +{
-+	VkPipeline *all[2 + 8 + 4] = {&P->warp, &P->hud};
++	VkPipeline *all[2 + 8 + 4 + 6] = {&P->warp, &P->hud};
 +	for (int k = 0; k < 8; k++) {
 +		all[2 + k] = &P->comp[k / 4][k % 4];
 +	}
 +	for (int k = 0; k < 4; k++) {
 +		all[10 + k] = &P->comp_inner[k / 2][k % 2];
 +	}
-+	for (int k = 0; k < 14; k++) {
++	for (int k = 0; k < 6; k++) {
++		all[14 + k] = &P->page[k / 3][k % 3];
++	}
++	for (int k = 0; k < 20; k++) {
 +		if (*all[k] != VK_NULL_HANDLE) {
 +			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 +		}
@@ -5486,6 +5673,9 @@ index 0000000..09da5c4
 +	bool ok = warp_make_pipes(t, true) && (off->hud == VK_NULL_HANDLE || on->hud != VK_NULL_HANDLE);
 +	for (int k = 0; k < 8; k++) {
 +		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
++	}
++	for (int k = 0; k < 6; k++) {
++		ok = ok && (off->page[k / 3][k % 3] == VK_NULL_HANDLE || on->page[k / 3][k % 3] != VK_NULL_HANDLE);
 +	}
 +	for (int k = 0; k < 4; k++) {
 +		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
@@ -5545,12 +5735,12 @@ index 0000000..09da5c4
 +	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 +	                                         .bindingCount = 1, .pBindings = &bind};
 +	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render); a set per
-+	// stream buffer, and the two of the stream's composition (three images each)
++	// stream buffer, and the two of the stream's composition and the two of a panel's cells (three images each)
 +	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-+	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2 * 3};
++	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 3};
 +	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 +	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-+	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2,
++	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4,
 +	                                   .poolSizeCount = 1,
 +	                                   .pPoolSizes = &psz};
 +	VkSamplerCreateInfo hsci = sci;
@@ -5596,9 +5786,9 @@ index 0000000..09da5c4
 +	}
 +
 +	// vertices (host visible): the two halves' meshes, rewritten for every warp, then the two of the head-locked
-+	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it);
-+	// indices
-+	const uint32_t nverts = 6 * (WARP_GRID + 1) * (WARP_GRID + 1);
++	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it) and
++	// the two of a panel read from its own texture (the same); indices
++	const uint32_t nverts = 8 * (WARP_GRID + 1) * (WARP_GRID + 1);
 +	V->nidx = WARP_GRID * WARP_GRID * 6;
 +	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 +	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
@@ -5722,6 +5912,9 @@ index 0000000..09da5c4
 +	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
 +		warp_free_buf_vk(vk, D->vk.dpool, &D->stream[k]);
 +	}
++	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
++		warp_free_page(t, k);
++	}
 +	for (int k = 0; k < WARP_OUT_SETS; k++) {
 +		for (int h = 0; h < 2; h++) {
 +			struct direct_buf *b = &D->out[k][h];
@@ -5750,6 +5943,7 @@ index 0000000..09da5c4
 +	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 +	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 +	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
++	if (V->page_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->page_pl, NULL);
 +	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 +	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
 +	if (V->comp_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->comp_sampler, NULL);
@@ -5817,10 +6011,10 @@ index 0000000..09da5c4
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..9e0ae0e
+index 0000000..2294824
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,595 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5874,6 +6068,201 @@ index 0000000..9e0ae0e
 +	return true;
 +}
 +
++//! What the two halves' lists and meshes of a warp are made from (warp_half)
++struct warp_job
++{
++	const struct mdp_direct *D;
++	struct direct_vk *V;
++	const struct warp_pipes *P;
++	const float *delta_top, *delta_bot;
++	const struct direct_buf *pics[2];
++	const struct q1d_page *pg; //!< NULL: no panel left out
++	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
++	bool keyed;
++};
++
++//! One half's vertices and the lists of its cells, into the vertex and index buffers
++static void
++warp_half(const struct warp_job *J, int h)
++{
++	const struct mdp_direct *D = J->D;
++	struct direct_vk *V = J->V;
++	const struct warp_pipes *P = J->P;
++	const struct q1d_stream *st = &D->latest_frame.stream;
++	const struct q1d_page *pg = J->pg;
++	const bool keyed = J->keyed;
++	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
++	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
++	// write-combined); a set for each half: the two are made at once
++	static struct warp_half_mem
++	{
++		float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)], made[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
++		struct q1_soa at, on; // (each vertex's places as arrays, quest1_warp_soa.h)
++		uint32_t cmask[WARP_NV]; // each vertex against what the frame holds
++		uint16_t fmask[WARP_NV], list[WARP_GRID * WARP_GRID * 6];
++		uint8_t imask[WARP_NV], gmask[WARP_NV];
++	} mem[2];
++	struct warp_half_mem *m = &mem[h];
++	warp_build_mesh(D, h, J->delta_top, J->delta_bot, m->cpu, m->fmask);
++	memcpy(V->vptr + h * mesh_floats, m->cpu, sizeof(m->cpu));
++	q1_soa_from(&m->at, m->cpu, WARP_NV);
++	const struct direct_buf *pic = J->pics[h];
++	if (pic != NULL) {
++		// (the edge drawn on, but not of a keyed picture: the room shows beyond it; nor of the home's surroundings, own_buf)
++		q1_soa_picture(&st->half[h], &m->at, &m->on, !keyed && st->half[h].own_buf == 0, WARP_NV);
++		q1_soa_to(&m->on, m->cpu, m->made, 0, WARP_NV);
++		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, sizeof(m->made));
++		q1_soa_inner(&m->on, &st->half[h], m->imask, WARP_NV);
++		for (int i = 0; st->empty && i < WARP_NV; i++) { // an empty frame's border: 3 texels inside its buffer
++			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1));
++		}
++	}
++	// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
++	// the split took 6 ms of CPU a warp, 2026-12-04)
++	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
++	V->ninner[h] = V->nfree[h] = 0;
++	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
++	const uint32_t ncells = V->ncull[h];
++	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover <= Q1D_COVERS;
++	if (covers) {
++		q1_soa_cover(&m->at, (const float(*)[4])st->half[h].cover, st->half[h].ncover, m->cmask, WARP_NV);
++	}
++	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
++		q1_soa_page_mask(&m->at, pg->half[h].rect, m->gmask, WARP_NV);
++		int from;
++		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
++		from *= WARP_GRID + 1;
++		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
++		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
++		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
++		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
++		V->ncull[h] = q1_page_split(m->gmask, m->list, ncells, &V->page_edge[h], &V->page_in[h]);
++		if (covers) { // those the frame holds nothing over come first
++			uint16_t *in = m->list + V->ncull[h] + V->page_edge[h];
++			V->page_free[h] = q1_cover_split(m->cmask, m->fmask, st->half[h].ncover, in, V->page_in[h]);
++		}
++	}
++	if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
++		const struct q1d_stream_half *sh = &st->half[h];
++		V->ninner[h] = warp_split_inner(m->imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], m->list,
++		                                V->ncull[h]);
++		if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
++			V->nfree[h] = q1_cover_split(m->cmask, m->fmask, sh->ncover, m->list, V->ninner[h]);
++		}
++	}
++	memcpy(V->iptr + V->nidx * (1 + h), m->list, ncells * sizeof(uint16_t));
++}
++
++//! The left half is made by a thread of its own while the vsync thread makes the right one: at 104 Hz a warp has 6 ms from its tick to its
++//! commit, the GPU needs 4 to 5 of them, and the meshes one after the other 1.3 (2026-12-24)
++static struct
++{
++	pthread_t thread;
++	sem_t go, done;
++	int state; //!< 0 not made yet, 1 runs, -1 cannot
++	const struct warp_job *job;
++} warp_helper;
++
++static void *
++warp_helper_func(void *ptr)
++{
++	(void)ptr;
++	pthread_setname_np(pthread_self(), "Quest1 warp 2");
++	struct sched_param sp = {.sched_priority = MDP_VSYNC_RT_PRIO};
++	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
++	cpu_set_t big;
++	CPU_ZERO(&big);
++	for (int c = 4; c < 8; c++) {
++		CPU_SET(c, &big);
++	}
++	pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
++	for (;;) {
++		while (sem_wait(&warp_helper.go) != 0) {
++		}
++		warp_half(warp_helper.job, 1);
++		sem_post(&warp_helper.done);
++	}
++	return NULL;
++}
++
++static void
++warp_halves(const struct warp_job *job)
++{
++	if (warp_helper.state == 0) {
++		lens_inverse_init(); // (a table of both)
++		warp_helper.state = sem_init(&warp_helper.go, 0, 0) == 0 && sem_init(&warp_helper.done, 0, 0) == 0 &&
++		                            pthread_create(&warp_helper.thread, NULL, warp_helper_func, NULL) == 0
++		                        ? 1
++		                        : -1;
++	}
++	warp_helper.job = job;
++	if (warp_helper.state == 1) {
++		sem_post(&warp_helper.go);
++	}
++	warp_half(job, 0);
++	if (warp_helper.state == 1) {
++		while (sem_wait(&warp_helper.done) != 0) {
++		}
++	} else {
++		warp_half(job, 1);
++	}
++}
++
++//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass
++static void
++warp_draw_page(struct mdp_target *t,
++               VkCommandBuffer cmd,
++               int h,
++               const struct warp_pipes *P,
++               const struct direct_page *page,
++               const struct q1d_page_half *ph,
++               const struct direct_buf *src,
++               const struct direct_buf *pic,
++               const float lift[2])
++{
++	struct mdp_direct *D = &t->direct;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	struct direct_vk *V = &D->vk;
++	const struct q1d_stream *st = &D->latest_frame.stream;
++	VkDescriptorImageInfo ci[3] = {
++	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
++	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
++	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
++	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
++	                          .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
++	vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
++	struct warp_page_push pc = {.c = {.scale = {1, 1, 1, 2}, .post = {1, 1, 1, 0}, .fsize = {0, 0, lift[0], lift[1]}}};
++	if (pic != NULL) {
++		const struct q1d_stream_half *sh = &st->half[h];
++		memcpy(pc.c.inside, sh->inside, sizeof(pc.c.inside));
++		memcpy(pc.c.place, sh->place, sizeof(pc.c.place));
++		memcpy(pc.c.tile, sh->tile, sizeof(pc.c.tile));
++		for (int k = 0; k < 3; k++) {
++			pc.c.scale[k] = st->scale[k];
++			pc.c.post[k] = st->post[k];
++		}
++		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
++		pc.c.post[3] = st->floor_;
++	}
++	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
++	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
++	const VkDeviceSize off[3] = {(VkDeviceSize)h * mesh, (VkDeviceSize)(pic != NULL ? 4 + h : h) * mesh, (VkDeviceSize)(6 + h) * mesh};
++	const VkBuffer bufs[3] = {V->vbuf, V->vbuf, V->vbuf};
++	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->page_pl, 0, 1, &V->page_set[h], 0, NULL);
++	vk->vkCmdPushConstants(cmd, V->page_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
++	vk->vkCmdBindVertexBuffers(cmd, 0, 3, bufs, off);
++	const uint32_t at = V->ncull[h], in = at + V->page_edge[h];
++	const uint32_t run[3][2] = {[WARP_PAGE_EDGE] = {at, V->page_edge[h]},
++	                            [WARP_PAGE_FREE] = {in, V->page_free[h]},
++	                            [WARP_PAGE_IN] = {in + V->page_free[h], V->page_in[h] - V->page_free[h]}};
++	for (int k = 0; k < 3; k++) {
++		if (run[k][1] > 0) {
++			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic != NULL][k]);
++			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
++		}
++	}
++}
++
 +//! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
 +static bool
 +warp_render(struct mdp_target *t, int o, const float *delta_top, const float *delta_bot, double *gpu_ms)
@@ -5885,6 +6274,7 @@ index 0000000..9e0ae0e
 +	if (!warp_settle(t, 0)) {
 +		return false; // the GPU still has the last warp (logged below): the panels keep what they show
 +	}
++	warp_pages(t);
 +	// the darkest levels lifted (quest1_black_lift.h), or the pipelines without a trace of it
 +	const bool lifted = D->lift > 0 && warp_lift_ready(t);
 +	const struct warp_pipes *P = &V->pipes[lifted];
@@ -5948,6 +6338,12 @@ index 0000000..9e0ae0e
 +		pics[h] = b;
 +	}
 +	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
++	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
++	const struct q1d_page *pg = &D->latest_frame.page;
++	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
++	                                         D->page[pg->place - 1].view != VK_NULL_HANDLE
++	                                     ? &D->page[pg->place - 1]
++	                                     : NULL;
 +	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 +	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
 +	static uint16_t hmask[2][WARP_NV];
@@ -5967,39 +6363,13 @@ index 0000000..9e0ae0e
 +		}
 +	}
 +	int64_t tm0 = os_monotonic_get_ns();
-+	for (int h = 0; h < 2; h++) {
-+		// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
-+		// write-combined)
-+		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-+		static uint16_t fmask[WARP_NV];
-+		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
-+		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
-+		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-+		const struct direct_buf *pic = pics[h];
-+		if (pic != NULL) {
-+			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
-+			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
-+		}
-+		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
-+		// the split took 6 ms of CPU a warp, 2026-12-04)
-+		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
-+		static uint16_t list[WARP_GRID * WARP_GRID * 6];
-+		static uint8_t imask[WARP_NV];
-+		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
-+		V->ninner[h] = V->nfree[h] = 0;
-+		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
-+			const struct q1d_stream_half *sh = &st->half[h];
-+			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
-+			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
-+			                                V->ncull[h]);
-+			if (!st->empty && sh->ncover <= Q1D_COVERS && P->comp[keyed][3] != VK_NULL_HANDLE) {
-+				static uint16_t cmask[WARP_NV];
-+				warp_cover_masks(cpu, sh, cmask);
-+				V->nfree[h] = q1_cover_split(cmask, fmask, sh->ncover, list, V->ninner[h]);
-+			}
-+		}
-+		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
-+	}
++	const struct warp_job job = {
++	    .D = D, .V = V, .P = P, .delta_top = delta_top, .delta_bot = delta_bot, .pics = {pics[0], pics[1]},
++	    .pg = page != NULL ? pg : NULL,
++	    .hmask = {hud != NULL && (hud_halves & 1u) ? hmask[0] : NULL, hud != NULL && (hud_halves & 2u) ? hmask[1] : NULL},
++	    .keyed = keyed,
++	};
++	warp_halves(&job);
 +	static int inner_logged;
 +	if (V->ninner[0] > 0 && !inner_logged++) {
 +		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,
@@ -6045,6 +6415,11 @@ index 0000000..9e0ae0e
 +			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 +			                         0, NULL, 0, NULL, 1, &ib);
 +		}
++		if (page != NULL && h == 0) { // (written by Steam's browser, another process, at any time: as vrcompositor reads it)
++			ib.image = page->image;
++			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
++			                         0, NULL, 0, NULL, 1, &ib);
++		}
 +		const VkClearValue black = {.color = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}}};
 +		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
 +		                              .renderPass = V->rp,
@@ -6066,6 +6441,9 @@ index 0000000..9e0ae0e
 +		// panel it read them in every pixel, and Remote Play's watching icon (a head-locked overlay shown for the whole
 +		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
 +		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
++		if (V->page_edge[h] + V->page_in[h] > 0) {
++			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
++		}
 +		const int cvar = st->empty ? 2 : 0;
 +		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 +		if (cpipe != VK_NULL_HANDLE) {
@@ -6164,6 +6542,14 @@ index 0000000..9e0ae0e
 +	vk_queue_unlock(vk->main_queue);
 +	if (r != VK_SUCCESS) {
 +		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
++		if (r == VK_ERROR_DEVICE_LOST) {
++			// For good: the kernel reset the GPU and gave up this program's context, which need not be the one at fault (kgsl does it
++			// when a program that ends has waited 30 s for its turn; docs/performance.md, 2026-12-24). Every submission failed
++			// from there on, and the panels held one picture until somebody restarted Monado. It starts anew, and SteamVR after
++			// it: a picture again within 20 s.
++			U_LOG_E("mdp: the GPU's context is gone: starting anew");
++			_exit(EXIT_FAILURE); // (nothing to end in order: the driver would wait for a GPU that no longer answers)
++		}
 +		return false;
 +	}
 +	V->pending = true;
@@ -10193,10 +10579,10 @@ index 0000000..8eb2e62
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..3eaa5f8
+index 0000000..4513db5
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,183 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -10224,6 +10610,9 @@ index 0000000..3eaa5f8
 +	Q1D_RELEASE = 3,
 +	//! Monado -> layer: frame `frame` is on the panels (time_ns, CLOCK_MONOTONIC)
 +	Q1D_DISPLAYED = 4,
++	//! layer -> Monado: the texture of a panel that Monado is to read itself (struct q1d_page), in place `index` (< Q1D_PAGES):
++	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
++	Q1D_PAGE = 5,
 +};
 +
 +//! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -10275,11 +10664,28 @@ index 0000000..3eaa5f8
 +	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
 +	//! taken away
 +	uint32_t rates[Q1D_RATES];
++	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its
++	//! texture is there; none while the spectator's picture is made, which does not know them
++	uint32_t pages[4];
 +};
 +
 +//! q1d_stream_half::cover
-+#define Q1D_COVERS 4
++#define Q1D_COVERS 8
 +#define Q1D_COVER_ALL 0xffffffffu
++
++//! Q1D_PAGE's places
++#define Q1D_PAGES 4
++
++//! A panel of SteamVR's as one eye sees it, left out of the frame's buffer inside of `rect` for Monado to read its texture there
++//! (quest1_page.h)
++struct q1d_page_half
++{
++	float rect[4];     //!< u0, v0, u1, v1 of the frame's buffer; u1 <= u0: none in this eye
++	float o[3];        //!< the eye, in the panel's space,
++	float d[3][3];     //!< ... and the ray of the NDC (x, y): x * d[0] + y * d[1] + d[2]
++	float radius;      //!< of the cylinder it is bent to, 0: flat
++	float s[2], t[2];  //!< texture coordinates: s[0] + s[1] * the angle (flat: x), t[0] + t[1] * y
++};
 +
 +struct q1d_msg
 +{
@@ -10337,6 +10743,20 @@ index 0000000..3eaa5f8
 +	} stream;
 +	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
 +	uint32_t hz;
++	//! Q1D_FRAME: the panel left out of it. `place`: 1 + its texture's (Q1D_PAGE), 0: none
++	struct q1d_page
++	{
++		uint32_t place;
++		struct q1d_page_half half[2];
++	} page;
++	//! Q1D_PAGE: the image, for Monado to make the same one over the same memory (VkImageCreateInfo's values; the size and type of the
++	//! memory). An image made another way than the one who writes it has another layout (docs/steam-gpu.md, 2026-12-15)
++	struct q1d_tex
++	{
++		uint32_t id; //!< not 0, another one for each texture
++		uint32_t format, mips, usage, flags, memory_type;
++		uint64_t memory_size;
++	} tex;
 +};
 +
 +//! Q1D_BUFFER's half for a stream buffer (index < Q1D_STREAM_BUFS): width x height, R8G8B8A8 holding the copy of a
@@ -10348,10 +10768,10 @@ index 0000000..3eaa5f8
 +#define Q1D_LINK_BUFS 4
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
-index 0000000..17d2a36
+index 0000000..59e514e
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_frame_queue.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,65 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -10369,10 +10789,16 @@ index 0000000..17d2a36
 + * late (2026-12-22). A model of it gives the same: with one late frame in 280, a third of all frames were late, with one
 + * in 29, 97 %.
 + *
-+ * So the waiting frame is skipped at once, as long as late frames are rare: over the last two seconds or so, less than one
-+ * tick in ten came without a new frame. In the model, at one late frame in 29: 4 % shown late. It costs a skipped frame
++ * So the waiting frame is skipped at once, as long as late frames are rare: over the last seconds, less than one tick in 17 came
++ * without a new frame. In the model, at one late frame in 29: 4 % shown late. It costs a skipped frame
 + * for each late one (5 irregular steps a second there, against 0.1: the reason to have few late frames in the first place).
-+ * With more of them than that, the frames straddle the tick and the queue is what makes the motion regular: it stays.
++ * With more of them than that, the frames straddle the tick and the queue is what makes the motion regular: it stays, until less than
++ * one tick in 50 comes without a frame.
++ *
++ * It was one limit for both, one in ten (2026-12-24): at 104 Hz with Steam's pages at work, whose batches hold vrcompositor's up by 2.5
++ * to 3.7 ms, 5 to 15 % of the frames come late. The rule changed its mind several times a second, each time a step in the motion and
++ * another prediction of the poses. In the model, at one late frame in ten: 164 changes a minute and 14 irregular steps a second then, under
++ * one a minute and 0.1 now.
 + *
 + * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
 + */
@@ -10381,15 +10807,17 @@ index 0000000..17d2a36
 +#include <stdbool.h>
 +#include <stdint.h>
 +
-+//! The share of late ticks is a mean over about 2^7 = 128 ticks, 1.8 s; in 1/65536
-+#define Q1_QUEUE_RATE_SHIFT 7
++//! The share of late ticks is a mean over about 2^8 = 256 ticks, 2.5 s at 104 Hz, 3.6 s at 72; in 1/65536
++#define Q1_QUEUE_RATE_SHIFT 8
 +#define Q1_QUEUE_RATE_ONE 65536
-+//! Late frames beyond this are no accident: the queue stays
-+#define Q1_QUEUE_RATE_MAX (Q1_QUEUE_RATE_ONE / 10)
++//! Late frames beyond this are no accident: the queue stays, until there are fewer than the second
++#define Q1_QUEUE_RATE_MAX (Q1_QUEUE_RATE_ONE * 6 / 100)
++#define Q1_QUEUE_RATE_BACK (Q1_QUEUE_RATE_ONE * 2 / 100)
 +
 +struct q1_frame_queue
 +{
 +	bool came;    //!< a frame came since the last tick
++	bool stays;   //!< late frames are the rule now: the queue is kept
 +	int32_t rate; //!< the share of ticks that no new frame came before
 +};
 +
@@ -10406,7 +10834,8 @@ index 0000000..17d2a36
 +{
 +	q->rate += ((q->came ? 0 : Q1_QUEUE_RATE_ONE) - q->rate) / (1 << Q1_QUEUE_RATE_SHIFT);
 +	q->came = false;
-+	return waiting && q->rate < Q1_QUEUE_RATE_MAX;
++	q->stays = q->rate > (q->stays ? Q1_QUEUE_RATE_BACK : Q1_QUEUE_RATE_MAX);
++	return waiting && !q->stays;
 +}
 diff --git a/src/xrt/compositor/main/quest1_lens_decenter.h b/src/xrt/compositor/main/quest1_lens_decenter.h
 new file mode 100644
@@ -10593,10 +11022,10 @@ index 0000000..8f96077
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..914833e
+index 0000000..8bdc148
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,374 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -10604,8 +11033,8 @@ index 0000000..914833e
 + * @brief The panels' refresh rate: which ones they take, which one they run at, and the way back when one fails
 + * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz").
 + *
-+ * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 90 and 104 too; AUO's do
-+ * not, and the kernel then says so (fb0/msm_fb_panel_info). 72 and 90 share a DSI clock: the rate is written to
++ * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 80, 90 and 104 too; AUO's do
++ * not, and the kernel then says so (fb0/msm_fb_panel_info). 72, 80 and 90 share a DSI clock: the rate is written to
 + * fb0/dynamic_fps and taken by the display engine after the next commit, without a blank. 104 is on a faster clock, its
 + * "link", which the panels take only as they are powered up: fb0/power_on_fps, then off and on, half a second of black.
 + *
@@ -10651,8 +11080,8 @@ index 0000000..914833e
 +	if (q1_refresh_info(panel_info, "dyn_fps_en") != 1) {
 +		return n;
 +	}
-+	if (q1_refresh_info(panel_info, "max_fps") >= 90) {
-+		rates[n++] = 90;
++	for (uint32_t hz = 80; hz <= 90 && hz <= q1_refresh_info(panel_info, "max_fps"); hz += 10) {
++		rates[n++] = hz;
 +	}
 +	if (q1_refresh_info(panel_info, "power_on_fps") == 104) {
 +		link[n] = 1;
@@ -10717,7 +11146,7 @@ index 0000000..914833e
 +		return prev <= 0 ? 1 : 0;
 +	}
 +	const double d = (double)(ts - prev);
-+	// One period of another rate? Only single ones count: four at 72 are five at 90
++	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80
 +	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 +		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
 +			continue;
@@ -10758,6 +11187,8 @@ index 0000000..914833e
 +//! Then they are powered down and up again, half a second of black: so many times at most in Q1_REFRESH_RESET_NS
 +#define Q1_REFRESH_RESETS 3
 +#define Q1_REFRESH_RESET_NS 60000000000ll
++//! A rate nobody has worn yet gets one such try: the next time it is the rate's fault
++#define Q1_REFRESH_RESETS_NEW 1
 +//! A panel that has given no frame signal for that long no longer runs
 +#define Q1_REFRESH_TE_NS 500000000ll
 +//! Worn that long at a rate, it is one the wearer can see something at
@@ -10892,7 +11323,10 @@ index 0000000..914833e
 +	if (measured == q1_refresh_hz(r)) {
 +		r->settled = true;
 +	}
-+	bool bad = false;
++	// `wrong`: the panels show nothing of the rate they were powered up at. That is the power-up more often than the rate: at
++	// 90 to 104 Hz under a stream the DSI link came up with its FIFOs in error, and 104 was off the offer until Monado
++	// started anew (2026-12-24)
++	bool bad = false, wrong = false;
 +	if (!r->settled || measured != q1_refresh_hz(r)) {
 +		if (since > Q1_REFRESH_SETTLE_NS && lit > Q1_REFRESH_SETTLE_NS) {
 +			if (r->settled || r->now == 0) {
@@ -10904,7 +11338,7 @@ index 0000000..914833e
 +				r->underruns = -1;
 +				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 +			}
-+			bad = true;
++			wrong = true;
 +		}
 +	}
 +	if (r->now == 0) {
@@ -10939,8 +11373,17 @@ index 0000000..914833e
 +			}
 +		}
 +		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
-+			bad = true;
++			wrong = true;
 +		}
++	}
++	if (wrong) {
++		const bool trusted = (r->trusted & 1u << r->now) != 0;
++		const bool more = trusted || r->resets < Q1_REFRESH_RESETS_NEW || now - r->reset_ns > Q1_REFRESH_RESET_NS;
++		const int todo = r->link[r->now] != 0 && more ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
++		if (todo != Q1_REFRESH_NOTHING) {
++			return todo;
++		}
++		bad = true;
 +	}
 +	if (bad) {
 +		r->failed |= 1u << r->now;
@@ -11744,10 +12187,10 @@ index 0000000..e4fee49
 +};
 diff --git a/src/xrt/compositor/main/quest1_tick_lead.h b/src/xrt/compositor/main/quest1_tick_lead.h
 new file mode 100644
-index 0000000..e1cce70
+index 0000000..f16e012
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_tick_lead.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,42 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11762,7 +12205,9 @@ index 0000000..e1cce70
 + * notification, and it is 12.5 again at the next vsync; back to 9.5 after a second without.
 + *
 + * At 90 Hz a period (11.1 ms) is shorter than that: the tick then comes Q1_TICK_AFTER_VSYNC_NS after the vsync before, about
-+ * where 12.5 ms put it at 72, and the warp has what is left (docs/direct-scanout.md, "90 Hz").
++ * where 12.5 ms put it at 72, and the warp has what is left (docs/direct-scanout.md, "90 Hz"). At 104 Hz (9.6 ms) that left 4.9 ms until
++ * the commit, too little with Steam at work over a stream: with something over the picture it comes Q1_TICK_AFTER_VSYNC_BUSY_NS after it
++ * (2026-12-24, docs/performance.md); a game alone keeps the pose that is fresher.
 + *
 + * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
 + */
@@ -11776,22 +12221,24 @@ index 0000000..e1cce70
 +#define Q1_TICK_LEAD_STREAM_NS 9500000
 +#define Q1_TICK_LEAD_ALONE 72u
 +#define Q1_TICK_AFTER_VSYNC_NS 1200000
++#define Q1_TICK_AFTER_VSYNC_BUSY_NS 300000
 +
 +//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them. `period`: a vsync's.
 +static inline int64_t
 +q1_tick_lead(uint32_t *n, bool alone, int64_t period)
 +{
 +	*n = alone ? (*n < Q1_TICK_LEAD_ALONE ? *n + 1 : *n) : 0;
-+	const int64_t lead = *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
-+	const int64_t most = period - Q1_TICK_AFTER_VSYNC_NS;
++	const bool long_alone = *n >= Q1_TICK_LEAD_ALONE;
++	const int64_t lead = long_alone ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
++	const int64_t most = period - (long_alone ? Q1_TICK_AFTER_VSYNC_NS : Q1_TICK_AFTER_VSYNC_BUSY_NS);
 +	return lead < most ? lead : most;
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_edge.h b/src/xrt/compositor/main/quest1_warp_edge.h
 new file mode 100644
-index 0000000..ed4f8f6
+index 0000000..f77f88e
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_edge.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11830,6 +12277,34 @@ index 0000000..ed4f8f6
 +		return t;
 +	}
 +	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
++}
++
++/*!
++ * Steam Link VR's picture has an edge of its own, inside a frame that has none to show: the PC draws it for where the head
++ * will be 50 to 80 ms later, and what the head turns more or less than that is black at the side. On sharp turns that is
++ * 9 to 13 degrees (p99, simulated at 65 and 80 ms; docs/streaming.md, "The eyes' place while the head turns"), against the
++ * 6 to 13 of the frames above in a minute of quick turns. Same answer: with the head where the PC drew it for, the
++ * picture covers the whole frame (its projection is the headset's, to 1e-4), so a place within the frame and beyond the
++ * picture is one the turn uncovered: it takes the picture's edge. When no such place is further from it than 0.4 of the
++ * view, which holds those turns (11 degrees are 0.31 of it at an eye's outer side, 52 degrees from its middle): a picture held for longer (a cut in the stream) with the head well away from it still
++ * shows where it ends, instead of its edge drawn over half the view. All of the picture is filled around or none: with
++ * each vertex on its own, the limit was a staircase with blocks of one colour (snapshots, 2026-12-24). What lies behind the eye
++ * stays as it is.
++ *
++ * t: the place along one axis of the picture's view (0..1 of it). The edge is taken a texel inside (`texel`, of the view):
++ * next to a view in the atlas is another one.
++ */
++#define Q1_WARP_PICTURE_FILL 0.4f
++static inline bool
++q1_warp_picture_near(float t)
++{
++	return t >= -Q1_WARP_PICTURE_FILL && t <= 1.0f + Q1_WARP_PICTURE_FILL;
++}
++
++static inline float
++q1_warp_picture_fill(float t, float texel)
++{
++	return t < texel ? texel : t > 1.0f - texel ? 1.0f - texel : t;
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_jump.h b/src/xrt/compositor/main/quest1_warp_jump.h
 new file mode 100644
@@ -12867,10 +13342,10 @@ index 0000000..e422dbf
 +#endif
 diff --git a/src/xrt/compositor/main/test_frame_queue.c b/src/xrt/compositor/main/test_frame_queue.c
 new file mode 100644
-index 0000000..84b14eb
+index 0000000..a8dabdc
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_frame_queue.c
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,137 @@
 +// Unit test of quest1_frame_queue.h: Monado's ticks over a model of vrcompositor's frames, some of which come after the tick they
 +// were made for. Rare ones must not leave the frames after them late; when they are the rule, every frame is shown once.
 +// Build: gcc -std=gnu11 -O2 test_frame_queue.c -o test_frame_queue
@@ -12979,8 +13454,27 @@ index 0000000..84b14eb
 +	s = run(&q, n, 4, 0);
 +	CHECK(s.steps < 1, "one in four: %.1f steps", s.steps);
 +
-+	// and it goes within three seconds once they come in time again
-+	(void)run(&q, 216, 0, 0);
++	// one in ten, in 14, in 17, for ten minutes: either way, but not back and forth
++	const uint32_t many[] = {10, 14, 17};
++	for (int i = 0; i < 3; i++) {
++		q = (struct q1_frame_queue){0};
++		int changes = 0;
++		for (int k = 0; k < n * 5; k++) {
++			const bool was = q.stays;
++			(void)run(&q, 1, many[i], 0);
++			changes += was != q.stays;
++		}
++		CHECK(changes <= 20, "one in %u: %d changes", many[i], changes);
++		q = (struct q1_frame_queue){0};
++		(void)run(&q, 1440, many[i], 0);
++		s = run(&q, n, many[i], 0);
++		CHECK(many[i] == 17 || s.steps < 1, "one in %u: %.1f steps", many[i], s.steps);
++	}
++
++	// and it goes within eight seconds once they come in time again
++	q = (struct q1_frame_queue){0};
++	(void)run(&q, n, 4, 0);
++	(void)run(&q, 860, 0, 0);
 +	s = run(&q, n, 0, 0);
 +	CHECK(s.late == 0, "in time again: %.1f %% late", s.late);
 +
@@ -13094,10 +13588,10 @@ index 0000000..6d1ec24
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..91f5d0e
+index 0000000..8574e6b
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,452 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -13135,6 +13629,7 @@ index 0000000..91f5d0e
 +	bool dark;               //!< ... or the panel stops
 +	int64_t underruns;
 +	int wrong;  //!< so many power-ups go wrong: 90 underruns every 100 ms, at any rate, until the next one
++	int no_link; //!< so many power-ups bring no picture: the vsyncs stay as they were, the panel gives no signal
 +	int resets;
 +	bool no_te; //!< the kernel gives no time for the panel's frame signal
 +	int64_t te;
@@ -13148,7 +13643,7 @@ index 0000000..91f5d0e
 +{
 +	const int64_t lit = s->now + 400 * MS; // the panels' first signals come a while after they are lit
 +	for (int64_t end = s->now + ns; s->now < end; s->now += 100 * MS) {
-+		if (on && !s->stuck && s->now - s->applied_ns >= 100 * MS) {
++		if (on && !s->stuck && s->no_link == 0 && s->now - s->applied_ns >= 100 * MS) {
 +			s->panels = s->kernel;
 +		}
 +		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
@@ -13158,7 +13653,7 @@ index 0000000..91f5d0e
 +		if (on && s->wrong > 0) {
 +			s->underruns += 90;
 +		}
-+		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
++		if (on && s->no_link == 0 && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 +			s->te = s->now - 5 * MS;
 +		}
 +		const uint32_t before = s->kernel;
@@ -13188,6 +13683,7 @@ index 0000000..91f5d0e
 +				s->kernel = hz;
 +				s->powers++;
 +				s->wrong -= s->wrong > 0;
++				s->no_link -= s->no_link > 0;
 +				s->resets += (d & Q1_REFRESH_RESET) != 0;
 +			}
 +			s->applied_ns = s->now;
@@ -13214,9 +13710,9 @@ index 0000000..91f5d0e
 +test_panels(void)
 +{
 +	uint32_t r[Q1D_RATES], l[Q1D_RATES];
-+	CHECK(q1_refresh_rates(BOTH, r, l) == 3 && r[0] == 72 && r[1] == 90 && r[2] == 104 && r[3] == 0);
-+	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 1);
-+	CHECK(q1_refresh_rates(ONLY90, r, l) == 2 && r[1] == 90 && r[2] == 0);
++	CHECK(q1_refresh_rates(BOTH, r, l) == 4 && r[0] == 72 && r[1] == 80 && r[2] == 90 && r[3] == 104);
++	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 1);
++	CHECK(q1_refresh_rates(ONLY90, r, l) == 3 && r[1] == 80 && r[2] == 90 && r[3] == 0);
 +	CHECK(q1_refresh_rates(META, r, l) == 1 && r[0] == 72 && r[1] == 0);
 +	CHECK(q1_refresh_rates(AUO, r, l) == 1);
 +	CHECK(q1_refresh_rates("dyn_fps_en=0\nmax_fps=90\npower_on_fps=104\n", r, l) == 1);
@@ -13227,8 +13723,9 @@ index 0000000..91f5d0e
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(72) - 71.82) < 0.01);
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.775) < 0.01); // measured 2026-12-23
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(104) - 103.74) < 0.01);
-+	for (int i = 0; i < 3; i++) {
-+		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 90, 104}[i])));
++	CHECK(fabs(1e9 / (double)q1d_real_period_ns(80) - 79.80) < 0.01);
++	for (int i = 0; i < 4; i++) {
++		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 80, 90, 104}[i])));
 +	}
 +	CHECK(!q1d_period_ok(0));
 +}
@@ -13263,13 +13760,24 @@ index 0000000..91f5d0e
 +	CHECK(s.panels == 104 && s.powers == 3 && !s.trial);
 +	run(&s, 72, true, true, 2000 * MS);
 +	CHECK(s.panels == 72 && s.powers == 4 && s.writes == 4 && !s.failed);
++	// 80, between them: live from 72 and from 90, through 72's power-up from 104, and on trial by itself
++	run(&s, 80, true, true, 1000 * MS);
++	CHECK(s.panels == 80 && s.writes == 5 && s.trial);
++	run(&s, 90, true, true, 1000 * MS);
++	run(&s, 80, true, true, 35000 * MS);
++	CHECK(s.panels == 80 && s.writes == 7 && s.powers == 4 && !s.trial);
++	run(&s, 104, true, true, 2000 * MS);
++	run(&s, 80, true, true, 3000 * MS);
++	CHECK(s.panels == 80 && s.powers == 6 && s.writes == 8);
++	run(&s, 72, true, true, 2000 * MS);
++	CHECK(s.panels == 72 && s.powers == 6 && s.writes == 9 && !s.failed);
 +	// a client that does not say (an older layer) changes nothing
 +	run(&s, 90, true, true, 2000 * MS);
 +	run(&s, 0, true, true, 5000 * MS);
-+	CHECK(s.panels == 90 && s.writes == 5);
-+	// known to be good from an earlier start, 90 (bit 1) and not 104: a trial for 104 only
++	CHECK(s.panels == 90 && s.writes == 10);
++	// known to be good from an earlier start, 90 (bit 2) and not 104: a trial for 104 only
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
 +	run(&s, 90, true, true, 1000 * MS);
 +	CHECK(!s.trial && s.panels == 90);
 +	run(&s, 104, true, true, 3000 * MS);
@@ -13283,7 +13791,7 @@ index 0000000..91f5d0e
 +	// the wearer goes up and down as fast as the menu lets them
 +	s = headset(BOTH);
 +	for (int i = 0; i < 40; i++) {
-+		run(&s, (uint32_t[]){72, 104, 90, 104, 90}[i % 5], true, true, (100 + i * 70 % 900) * MS);
++		run(&s, (uint32_t[]){72, 104, 90, 104, 80, 90, 80}[i % 7], true, true, (100 + i * 70 % 900) * MS);
 +	}
 +	run(&s, 90, true, true, 6000 * MS);
 +	CHECK(!s.failed && s.panels == 90);
@@ -13310,8 +13818,8 @@ index 0000000..91f5d0e
 +test_off(void)
 +{
 +	// the panels off: nothing is written until they are lit, and the time does not count against the rate
-+	for (int i = 0; i < 2; i++) {
-+		const uint32_t hz = i ? 104 : 90;
++	for (int i = 0; i < 3; i++) {
++		const uint32_t hz = (uint32_t[]){90, 104, 80}[i];
 +		struct sim s = headset(BOTH);
 +		run(&s, hz, false, false, 60000 * MS);
 +		CHECK(s.writes + s.powers == 0);
@@ -13333,8 +13841,8 @@ index 0000000..91f5d0e
 +static void
 +test_failures(void)
 +{
-+	for (int i = 0; i < 2; i++) {
-+		const uint32_t hz = i ? 104 : 90, other = i ? 90 : 104;
++	for (int i = 0; i < 3; i++) {
++		const uint32_t hz = (uint32_t[]){90, 104, 80}[i], other = i ? 90 : 104;
 +		// the kernel does not take it
 +		struct sim s = headset(BOTH);
 +		s.stuck = true;
@@ -13359,8 +13867,8 @@ index 0000000..91f5d0e
 +		s.bad_hz = hz;
 +		s.dark = true;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, hz, true, true, 1700 * MS);
-+		CHECK(s.failed && s.panels == 72);
++		run(&s, hz, true, true, (hz == 104 ? 3400 : 1700) * MS); // (104: one more power-up first)
++		CHECK(s.failed && s.panels == 72 && s.resets == (hz == 104));
 +		// where its signal is not to be had, it says nothing
 +		s = headset(BOTH);
 +		s.no_te = true;
@@ -13414,7 +13922,7 @@ index 0000000..91f5d0e
 +	// on the way from 104 to 90, both known to be good: 90 it is in the end, and still offered
 +	for (int late = 0; late < 2; late++) {
 +		s = headset(BOTH);
-+		q1_refresh_start(&s.r, BOTH, 72, 1u << 1 | 1u << 2);
++		q1_refresh_start(&s.r, BOTH, 72, 1u << 2 | 1u << 3);
 +		run(&s, 104, true, true, 5000 * MS);
 +		s.wrong = 2; // the power-up to 72 ends one and begins another
 +		run(&s, late ? 72 : 90, true, true, 200 * MS);
@@ -13423,11 +13931,23 @@ index 0000000..91f5d0e
 +	}
 +	// at 104
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 +	run(&s, 104, true, true, 5000 * MS);
 +	s.wrong = 1;
 +	run(&s, 104, true, true, 3000 * MS);
 +	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
++	// the power-up to 104 brings no picture (90 to 104 under a stream, 2026-12-24): the next one does, 104 stays on offer.
++	// One such try for a rate that is new, three for one worn before
++	for (int known = 0; known < 2; known++) {
++		for (int times = 1; times <= 4; times++) {
++			s = headset(BOTH);
++			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 2 | 1u << 3 : 1u << 2);
++			run(&s, 90, true, true, 5000 * MS);
++			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
++			run(&s, 104, true, true, 15000 * MS);
++			CHECK(s.failed == (times > (known ? 3 : 1)) && s.panels == (s.failed ? 72 : 104));
++		}
++	}
 +	// it does not help: three times a minute, no more
 +	s = headset(BOTH);
 +	s.wrong = 1000;
@@ -13437,7 +13957,7 @@ index 0000000..91f5d0e
 +	CHECK(s.resets == 6);
 +	// a rate worn before that no longer holds: tried again, then given up, and 72 is left alone
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
 +	s.bad_hz = 90;
 +	s.underruns_step = 9;
 +	run(&s, 90, true, true, 20000 * MS);
@@ -13455,7 +13975,7 @@ index 0000000..91f5d0e
 +static void
 +test_period(void)
 +{
-+	const uint32_t rates[Q1D_RATES] = {72, 90, 104};
++	const uint32_t rates[Q1D_RATES] = {72, 80, 90, 104};
 +	struct q1_vsync_est e;
 +	q1_vsync_start(&e, 72, 0);
 +	uint64_t count = 0;
@@ -13463,8 +13983,8 @@ index 0000000..91f5d0e
 +	unsigned seed = 7;
 +	double t = (double)ts;
 +	uint64_t made = 0;
-+	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 72};
-+	for (int part = 0; part < 7; part++) {
++	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72};
++	for (int part = 0; part < 13; part++) {
 +		const double real = 13924000.0 * 72 / order[part];
 +		for (int i = 0; i < 2000; i++) {
 +			// the thread misses some, and a timestamp is off by up to 60 us; never within the change itself
@@ -13493,6 +14013,11 @@ index 0000000..91f5d0e
 +		CHECK(q1_vsync_add(&e, ts += 4 * 13924000, rates) == 4);
 +	}
 +	CHECK(e.hz == 72);
++	// nor nine at 72, that take as long as ten at 80
++	for (int i = 0; i < 20; i++) {
++		q1_vsync_add(&e, ts += 9 * 13924000, rates);
++	}
++	CHECK(e.hz == 72 && e.period < 13926000 && e.period > 13922000);
 +	// the last run's estimate of another rate is not taken
 +	q1_vsync_start(&e, 90, 13925000);
 +	CHECK(e.period == (double)q1d_real_period_ns(90));
@@ -13603,10 +14128,10 @@ index 0000000..9990768
 +}
 diff --git a/src/xrt/compositor/main/test_tick_lead.c b/src/xrt/compositor/main/test_tick_lead.c
 new file mode 100644
-index 0000000..746b259
+index 0000000..f675fd3
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_tick_lead.c
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,57 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_tick_lead.h. Build: gcc -std=gnu11 -O2 test_tick_lead.c -o test_tick_lead
@@ -13625,6 +14150,7 @@ index 0000000..746b259
 +
 +#define P72 13888888
 +#define P90 11111111
++#define P104 9639692
 +
 +int
 +main(void)
@@ -13650,11 +14176,14 @@ index 0000000..746b259
 +	// at 90 Hz the tick stays after the vsync before, and the picture alone still waits longer than the rest, if by less
 +	n = 0;
 +	const int64_t lead90 = q1_tick_lead(&n, false, P90);
-+	CHECK(lead90 == P90 - Q1_TICK_AFTER_VSYNC_NS && lead90 > 0);
++	CHECK(lead90 == P90 - Q1_TICK_AFTER_VSYNC_BUSY_NS && lead90 > 0);
 +	for (unsigned i = 0; i < Q1_TICK_LEAD_ALONE; i++) {
 +		q1_tick_lead(&n, true, P90);
 +	}
 +	CHECK(q1_tick_lead(&n, true, P90) <= lead90);
++	// at 104 it gives the warp 5.8 ms until the commit with something over the picture, and a game alone the pose it had
++	CHECK(q1_tick_lead(&n, true, P104) == P104 - Q1_TICK_AFTER_VSYNC_NS);
++	CHECK(q1_tick_lead(&n, false, P104) == P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS);
 +	if (fails == 0) {
 +		printf("ok\n");
 +	}
@@ -13662,10 +14191,10 @@ index 0000000..746b259
 +}
 diff --git a/src/xrt/compositor/main/test_warp_edge.c b/src/xrt/compositor/main/test_warp_edge.c
 new file mode 100644
-index 0000000..0dfca78
+index 0000000..e221cbf
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_edge.c
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,57 @@
 +// Unit test of quest1_warp_edge.h: on a turn, the places of vertices the panel shows unturned stay within the render
 +// (its edge stretched), and the others keep their place (the panel's corners stay black).
 +// Build: gcc -std=gnu11 -O2 test_warp_edge.c -o test_warp_edge
@@ -13706,6 +14235,15 @@ index 0000000..0dfca78
 +	CHECK(q1_warp_edge_fill(1.25f, false) == 1.25f);
 +	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
 +	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
++
++	// Steam Link VR's picture: what a turn uncovers beyond it takes its edge, a texel inside, up to 0.4 of the view
++	const float x = 1.0f / 1024;
++	CHECK(q1_warp_picture_near(1.39f) && q1_warp_picture_near(-0.39f)); // 13 degrees beyond an eye's outer side
++	CHECK(!q1_warp_picture_near(1.5f) && !q1_warp_picture_near(-10.0f)); // a picture held, the head well away: its end shows
++	CHECK(q1_warp_picture_fill(0.5f, x) == 0.5f);
++	CHECK(q1_warp_picture_fill(1.19f, x) == 1.0f - x);
++	CHECK(q1_warp_picture_fill(-0.19f, x) == x);
++	CHECK(q1_warp_picture_fill(1.0f, x) == 1.0f - x); // the edge itself: no step as the head begins to turn
 +
 +	if (fails) {
 +		fprintf(stderr, "warp edge: %d checks failed\n", fails);
@@ -17235,10 +17773,10 @@ index 0000000..fc2cb6a
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_cover.h b/src/xrt/compositor/main/quest1_warp_cover.h
 new file mode 100755
-index 0000000..90c9d12
+index 0000000..58d22d4
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_cover.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,77 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -17257,28 +17795,33 @@ index 0000000..90c9d12
 +#include <stdbool.h>
 +#include <stdint.h>
 +
++static inline float
++q1_least(float a, float b, float c)
++{
++	const float m = a < b ? a : b;
++	return m < c ? m : c;
++}
++
 +//! Of a vertex, whose three channels lie at uv (u, v each) in the frame's buffer: four bits a part, set when all three are left of it,
 +//! right of it, above, below. A cell whose corners share one bit of a part has nothing of that part: its texture coordinates are
 +//! interpolated between theirs.
-+static inline uint16_t
++static inline uint32_t
 +q1_cover_mask(const float uv[6], const float cover[Q1D_COVERS][4], uint32_t ncover)
 +{
-+	uint16_t m = 0;
++	// (the channels' extremes first: a pass over 1681 vertices for each warp)
++	const float u0 = q1_least(uv[0], uv[2], uv[4]), u1 = -q1_least(-uv[0], -uv[2], -uv[4]);
++	const float v0 = q1_least(uv[1], uv[3], uv[5]), v1 = -q1_least(-uv[1], -uv[3], -uv[5]);
++	uint32_t m = 0;
 +	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
 +		const float *r = cover[c];
-+		uint16_t b = 0xf;
-+		for (int k = 0; k < 3; k++) {
-+			const float u = uv[2 * k], v = uv[2 * k + 1];
-+			b &= (uint16_t)((u <= r[0]) | (u >= r[2]) << 1 | (v <= r[1]) << 2 | (v >= r[3]) << 3);
-+		}
-+		m |= (uint16_t)(b << (4 * c));
++		m |= (uint32_t)((u1 <= r[0]) | (u0 >= r[2]) << 1 | (v1 <= r[1]) << 2 | (v0 >= r[3]) << 3) << (4 * c);
 +	}
 +	return m;
 +}
 +
 +//! `a`: the masks of a cell's corners, and-ed
 +static inline bool
-+q1_cover_free(uint16_t a, uint32_t ncover)
++q1_cover_free(uint32_t a, uint32_t ncover)
 +{
 +	for (uint32_t c = 0; c < ncover; c++) {
 +		if (c >= Q1D_COVERS || ((a >> (4 * c)) & 0xf) == 0) {
@@ -17292,7 +17835,7 @@ index 0000000..90c9d12
 +//! indices they have. `frame`: a vertex's mask whose bit 12 says that its place is well inside the frame's buffer: beyond it there is the
 +//! frame's black border, which is not free.
 +static inline uint32_t
-+q1_cover_split(const uint16_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
++q1_cover_split(const uint32_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
 +{
 +	uint32_t lo = 0, hi = n;
 +	while (lo < hi) {
@@ -17313,10 +17856,10 @@ index 0000000..90c9d12
 +}
 diff --git a/src/xrt/compositor/main/test_warp_cover.c b/src/xrt/compositor/main/test_warp_cover.c
 new file mode 100755
-index 0000000..3059ddb
+index 0000000..6b5a170
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_cover.c
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,92 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_warp_cover.c: quest1_warp_cover.h on bent grids: no pixel of a free cell reads a part of the frame that something was drawn into,
@@ -17330,7 +17873,8 @@ index 0000000..3059ddb
 +#define G 24
 +#define NV ((G + 1) * (G + 1))
 +static float uv[NV][6];
-+static uint16_t mask[NV], frame[NV], idx[G * G * 6], was[G * G * 6];
++static uint32_t mask[NV];
++static uint16_t frame[NV], idx[G * G * 6], was[G * G * 6];
 +static int failed;
 +#define CHECK(c) \
 +	do { \
@@ -17407,4 +17951,1405 @@ index 0000000..3059ddb
 +	if (!failed)
 +		printf("test_warp_cover: all checks passed\n");
 +	return failed;
++}
+diff --git a/src/xrt/compositor/main/quest1_page.h b/src/xrt/compositor/main/quest1_page.h
+new file mode 100755
+index 0000000..55c1ec8
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_page.h
+@@ -0,0 +1,210 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief Where a big panel of SteamVR's lies (Steam's page on the dashboard), so that Monado reads its texture itself
++ * (struct q1d_page_half; docs/performance.md, 2026-12-24).
++ *
++ * vrcompositor drew the page into each eye, and Monado's warp read that: 1920 texels made ~750 pixels, then ~1100 on the panel, and all of
++ * it written to memory and read back, twice. Now the layer leaves the inside of the page out of the eye (quest1_page.c) and says where it
++ * would have been: the ray of each place of the eye's buffer in the panel's own space, and the panel, flat or a part of a cylinder, as
++ * SteamVR's vertex shader bends it. The warp takes the page's texture coordinates from that.
++ *
++ * No Monado and no Vulkan in here: test_page.c (tests/test_native.py).
++ */
++#pragma once
++
++#include "quest1_direct_proto.h"
++#include "quest1_warp_cover.h"
++
++#include <math.h>
++#include <stdbool.h>
++#include <string.h>
++
++//! What the draw's uniforms and its mesh say of the panel
++struct q1_page_draw
++{
++	const float *model, *view, *proj; //!< 4x4, row-major
++	float sy, ty;     //!< the mesh's y after its own transform: sy * y + ty
++	float sx, tx;     //!< the same for x (flat panels)
++	bool curved;
++	float radius, span, start; //!< a vertex at texture coordinate s of the mesh lies at the angle s * span - start
++	float ax, bx, ay, by;      //!< the mesh's texture coordinates by its position: ax + bx * x, ay + by * y
++	float uv0[2], uv1[2];      //!< the texture's part, by the mesh's coordinates 0 and 1
++};
++
++//! The place in the eye's buffer (u, v; row 0 first) of the panel's point at the mesh's texture coordinates s, t. False: behind the eye
++static inline bool
++q1_page_project(const struct q1_page_draw *d, float s, float t, float uv[2])
++{
++	const float y = d->sy * (t - d->ay) / d->by + d->ty;
++	float p[3];
++	if (d->curved) {
++		const float a = s * d->span - d->start;
++		p[0] = sinf(a) * d->radius, p[1] = y, p[2] = (1.0f - cosf(a)) * d->radius;
++	} else {
++		p[0] = d->sx * (s - d->ax) / d->bx + d->tx, p[1] = y, p[2] = 0;
++	}
++	float w[3], e[3];
++	for (int r = 0; r < 3; r++) {
++		w[r] = d->model[r * 4] * p[0] + d->model[r * 4 + 1] * p[1] + d->model[r * 4 + 2] * p[2] + d->model[r * 4 + 3];
++	}
++	for (int r = 0; r < 3; r++) {
++		e[r] = d->view[r * 4] * w[0] + d->view[r * 4 + 1] * w[1] + d->view[r * 4 + 2] * w[2] + d->view[r * 4 + 3];
++	}
++	if (e[2] > -0.05f) {
++		return false;
++	}
++	uv[0] = 0.5f + 0.5f * (d->proj[0] * e[0] + d->proj[2] * e[2]) / -e[2];
++	uv[1] = 0.5f - 0.5f * (d->proj[5] * e[1] + d->proj[6] * e[2]) / -e[2];
++	return true;
++}
++
++//! The place (u, v) of the eye's buffer on the panel: its texture coordinates, and how far in front of the eye it is there. False: the
++//! ray does not meet it. Beyond the panel's edges the coordinates go on (a warp cell across them is interpolated).
++static inline bool
++q1_page_uv(const struct q1d_page_half *p, float u, float v, float uv[2], float *depth)
++{
++	const float x = 2.0f * u - 1.0f, y = 1.0f - 2.0f * v;
++	float d[3], t, s;
++	for (int i = 0; i < 3; i++) {
++		d[i] = p->d[0][i] * x + p->d[1][i] * y + p->d[2][i];
++	}
++	if (p->radius > 0) {
++		// the cylinder's axis is at (0, radius) of x and z, and the panel around z = 0: the farther of the two places
++		const float oz = p->o[2] - p->radius;
++		const float a = d[0] * d[0] + d[2] * d[2], b = p->o[0] * d[0] + oz * d[2];
++		const float c = p->o[0] * p->o[0] + oz * oz - p->radius * p->radius, q = b * b - a * c;
++		if (a < 1e-9f || q < 0) {
++			return false;
++		}
++		t = (sqrtf(q) - b) / a;
++		s = atan2f(p->o[0] + t * d[0], -(oz + t * d[2]));
++	} else {
++		if (fabsf(d[2]) < 1e-6f) {
++			return false;
++		}
++		t = -p->o[2] / d[2];
++		s = p->o[0] + t * d[0];
++	}
++	if (!(t > 0.05f)) {
++		return false;
++	}
++	uv[0] = p->s[0] + p->s[1] * s;
++	uv[1] = p->t[0] + p->t[1] * (p->o[1] + t * d[1]);
++	if (depth != NULL) {
++		*depth = t; // (the rays are one long along the view)
++	}
++	return true;
++}
++
++//! Makes `p` of the draw, for an eye's buffer of w x h pixels. False when it is not such a panel, or too little of it is upright in the
++//! eye: then it is drawn as ever.
++static inline bool
++q1_page_make(const struct q1_page_draw *d, int w, int h, struct q1d_page_half *p)
++{
++	const float *P = d->proj, *M = d->model, *V = d->view;
++	memset(p, 0, sizeof(*p));
++	if (!(P[0] > 0 && P[5] > 0) || P[1] != 0 || P[3] != 0 || P[4] != 0 || P[7] != 0 || P[12] != 0 || P[13] != 0 || P[14] != -1 ||
++	    P[15] != 0 || d->sy == 0 || d->by == 0 || (d->curved ? !(d->radius > 0.05f) || !(d->span > 0) : d->sx == 0 || d->bx == 0)) {
++		return false;
++	}
++	// the panel's space to the eye's, and back
++	float a[9], t[3], inv[9];
++	for (int r = 0; r < 3; r++) {
++		for (int c = 0; c < 3; c++) {
++			a[r * 3 + c] = V[r * 4] * M[c] + V[r * 4 + 1] * M[4 + c] + V[r * 4 + 2] * M[8 + c];
++		}
++		t[r] = V[r * 4] * M[3] + V[r * 4 + 1] * M[7] + V[r * 4 + 2] * M[11] + V[r * 4 + 3];
++	}
++	const float det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
++	if (!(fabsf(det) > 1e-9f)) {
++		return false;
++	}
++	inv[0] = (a[4] * a[8] - a[5] * a[7]) / det, inv[1] = (a[2] * a[7] - a[1] * a[8]) / det, inv[2] = (a[1] * a[5] - a[2] * a[4]) / det;
++	inv[3] = (a[5] * a[6] - a[3] * a[8]) / det, inv[4] = (a[0] * a[8] - a[2] * a[6]) / det, inv[5] = (a[2] * a[3] - a[0] * a[5]) / det;
++	inv[6] = (a[3] * a[7] - a[4] * a[6]) / det, inv[7] = (a[1] * a[6] - a[0] * a[7]) / det, inv[8] = (a[0] * a[4] - a[1] * a[3]) / det;
++	const float dir[3][3] = {{1 / P[0], 0, 0}, {0, 1 / P[5], 0}, {P[2] / P[0], P[6] / P[5], -1}};
++	for (int r = 0; r < 3; r++) {
++		p->o[r] = -(inv[r * 3] * t[0] + inv[r * 3 + 1] * t[1] + inv[r * 3 + 2] * t[2]);
++		for (int k = 0; k < 3; k++) {
++			p->d[k][r] = inv[r * 3] * dir[k][0] + inv[r * 3 + 1] * dir[k][1] + inv[r * 3 + 2] * dir[k][2];
++		}
++	}
++	p->radius = d->curved ? d->radius : 0;
++	// the mesh's coordinates by the place on the panel, then the texture's
++	const float s0 = d->curved ? d->start / d->span : d->ax - d->bx * d->tx / d->sx, s1 = d->curved ? 1 / d->span : d->bx / d->sx;
++	const float t0 = d->ay - d->by * d->ty / d->sy, t1 = d->by / d->sy;
++	p->s[0] = d->uv0[0] + (d->uv1[0] - d->uv0[0]) * s0, p->s[1] = (d->uv1[0] - d->uv0[0]) * s1;
++	p->t[0] = d->uv0[1] + (d->uv1[1] - d->uv0[1]) * t0, p->t[1] = (d->uv1[1] - d->uv0[1]) * t1;
++	// the largest upright rectangle its four edges leave free (bent and turned as they are): the innermost place of each
++	float in[4] = {-1e9f, -1e9f, 1e9f, 1e9f}, mid[2];
++	if (!q1_page_project(d, 0.5f, 0.5f, mid)) {
++		return false;
++	}
++	for (int k = 0; k <= 16; k++) {
++		const float f = (float)k / 16;
++		const float at[4][2] = {{0, f}, {1, f}, {f, 0}, {f, 1}};
++		for (int e = 0; e < 4; e++) {
++			float uv[2];
++			if (!q1_page_project(d, at[e][0], at[e][1], uv)) {
++				return false;
++			}
++			const int axis = e >> 1;
++			if (uv[axis] < mid[axis]) {
++				in[axis] = fmaxf(in[axis], uv[axis]);
++			} else {
++				in[2 + axis] = fminf(in[2 + axis], uv[axis]);
++			}
++		}
++	}
++	// a little inside its smoothed edges, and off the eye's border, where the warp has its black one
++	const float mx = 3.0f / (float)w, my = 3.0f / (float)h, bx = 8.0f / (float)w, by = 8.0f / (float)h;
++	p->rect[0] = fmaxf(in[0] + mx, bx), p->rect[1] = fmaxf(in[1] + my, by);
++	p->rect[2] = fminf(in[2] - mx, 1.0f - bx), p->rect[3] = fminf(in[3] - my, 1.0f - by);
++	return (p->rect[2] - p->rect[0]) * (float)w >= 200 && (p->rect[3] - p->rect[1]) * (float)h >= 120;
++}
++
++/*
++ * The warp's cells.
++ */
++
++//! Of a vertex whose three channels lie at uv (u, v each) in the frame's buffer: bits 0-3 when all three are left of the page's rectangle,
++//! right of it, above, below; bit 4 when all three are in it
++static inline uint8_t
++q1_page_mask(const float uv[6], const float r[4])
++{
++	const float u0 = q1_least(uv[0], uv[2], uv[4]), u1 = -q1_least(-uv[0], -uv[2], -uv[4]);
++	const float v0 = q1_least(uv[1], uv[3], uv[5]), v1 = -q1_least(-uv[1], -uv[3], -uv[5]);
++	return (uint8_t)((u1 <= r[0]) | (u0 >= r[2]) << 1 | (v1 <= r[1]) << 2 | (v0 >= r[3]) << 3 |
++	                 (u0 >= r[0] && u1 <= r[2] && v0 >= r[1] && v1 <= r[3]) << 4);
++}
++
++//! Of n indices (six a cell; its corners are indices 0, 1, 2 and 4) the cells that show some of the page go to the end: those across its
++//! rectangle's edge first (`edge` indices), then those wholly in it (`in`). Returns how many indices are left before them.
++static inline uint32_t
++q1_page_split(const uint8_t *mask, uint16_t *idx, uint32_t n, uint32_t *edge, uint32_t *in)
++{
++	uint32_t lo = 0, mid = n, hi = n; // [0, lo) none, [mid, hi) edge, [hi, n) in
++	while (lo < mid) {
++		uint16_t *q = idx + lo, c[6];
++		const uint8_t a = mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]];
++		if (a & 0xf) {
++			lo += 6;
++			continue;
++		}
++		memcpy(c, q, sizeof(c));
++		mid -= 6;
++		memcpy(q, idx + mid, sizeof(c)); // (one not looked at yet)
++		if (a & 0x10) {
++			hi -= 6;
++			memcpy(idx + mid, idx + hi, sizeof(c));
++			memcpy(idx + hi, c, sizeof(c));
++		} else {
++			memcpy(idx + mid, c, sizeof(c));
++		}
++	}
++	*edge = hi - mid;
++	*in = n - hi;
++	return lo;
++}
+diff --git a/src/xrt/compositor/main/quest1_page_spv.h b/src/xrt/compositor/main/quest1_page_spv.h
+new file mode 100755
+index 0000000..704cec2
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_page_spv.h
+@@ -0,0 +1,572 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// SPIR-V of the fragment shader that shows a panel of SteamVR's from its own texture (glslangValidator -V), source below; its vertex shader
++// is quest1_compose_spv.h's, with the panel's texture coordinates in the place of the head-locked overlays'.
++
++// #version 450
++// #extension GL_EXT_control_flow_attributes : require
++// // A panel of SteamVR's read from its own texture (quest1_page.h), under the frame's buffer, in which it was left out, and over Steam Link
++// // VR's picture or the surroundings where it lets them through. Per channel, as quest1_compose_spv.h, whose vertex shader, picture and
++// // colour work these are.
++// layout(constant_id = 0) const bool FREE = false; // cells where the frame holds nothing: not read
++// layout(constant_id = 1) const bool EDGE = false; // cells across the panel's rectangle: beyond it the frame holds it
++// layout(constant_id = 2) const bool PIC = false;  // there is a picture under it
++// layout(constant_id = 3) const bool LIFT = false; // black shown as the lowest lit level (quest1_black_lift.h)
++// layout(location = 0) in vec4 v_rg;
++// layout(location = 1) in vec4 v_bs;
++// layout(location = 2) in vec4 s_gb;
++// layout(location = 3) in vec4 h_rg;
++// layout(location = 4) in vec2 h_b;
++// layout(location = 0) out vec4 o;
++// layout(set = 0, binding = 0) uniform sampler2D sys;
++// layout(set = 0, binding = 1) uniform sampler2D pic;
++// layout(set = 0, binding = 2) uniform sampler2D page;
++// layout(push_constant) uniform P
++// {
++// 	vec4 inside, place, tile, key, scale, post, fsize; // as quest1_compose_spv.h's
++// 	vec4 rect;                                         // the panel's part of the frame's buffer
++// } p;
++//
++// mediump vec3 dec(mediump vec3 c)
++// {
++// 	return mix(pow(c * 0.947867334 + 0.0521327, vec3(2.4)), c * 0.0773993805, lessThanEqual(c, vec3(0.04045)));
++// }
++// mediump vec3 enc(mediump vec3 r)
++// {
++// 	return mix(pow(r, vec3(0.41666667)) * 1.055 - 0.055, r * 12.92, lessThanEqual(r, vec3(0.0031308)));
++// }
++// mediump float inset_w(vec2 uv, out vec2 t)
++// {
++// 	vec2 f = (uv - p.place.xy) / (p.place.zw - p.place.xy);
++// 	vec2 e = abs(f * 2.0 - 1.0);
++// 	t = mix(p.tile.xy, p.tile.zw, f);
++// 	return max(e.x, e.y) < 1.0 ? 1.0 - clamp((max(e.x, e.y) - 0.8) * 5.2631578, 0.0, 1.0) : 0.0;
++// }
++// mediump float in_view(vec2 uv)
++// {
++// 	vec2 s = step(abs(uv - p.inside.xy), p.inside.zw);
++// 	return s.x * s.y;
++// }
++// mediump float in_rect(vec2 uv)
++// {
++// 	vec2 s = step(p.rect.xy, uv) * step(uv, p.rect.zw);
++// 	return s.x * s.y;
++// }
++// mediump vec3 lift(mediump vec3 c, vec2 l)
++// {
++// 	mediump vec3 t = max(1.0 - c * l.y, vec3(0.0));
++// 	return c + l.x * t * t;
++// }
++//
++// void main()
++// {
++// 	const vec2 ur = v_rg.xy, ug = v_rg.zw, ub = v_bs.xy;
++// 	const vec2 sr = v_bs.zw, sg = s_gb.xy, sb = s_gb.zw;
++// 	const bool trivial = p.scale.w > 1.5 || !PIC;
++// 	mediump vec3 ov = vec3(0.0), oa = vec3(0.0);
++// 	if (!FREE) {
++// 		mediump vec4 a = texture(sys, ur), b = texture(sys, ug), c = texture(sys, ub);
++// 		ov = vec3(a.r, b.g, c.b);
++// 		oa = vec3(a.a, b.a, c.a);
++// 	}
++// 	mediump vec3 r = ov;
++// 	[[dont_flatten]] if (FREE || !trivial || any(lessThan(oa, vec3(1.0)))) {
++// 		mediump vec4 a = texture(page, h_rg.xy), b = texture(page, h_rg.zw), c = texture(page, h_b);
++// 		mediump vec3 gv = vec3(a.r, b.g, c.b), ga = vec3(a.a, b.a, c.a);
++// 		if (EDGE) {
++// 			mediump vec3 w = vec3(in_rect(ur), in_rect(ug), in_rect(ub));
++// 			gv *= w;
++// 			ga *= w;
++// 		}
++// 		// Where one of the three alone shows, it is the output as stored, without the colour work: a cell across the panel's edge is
++// 		// mostly the picture on one side and the panel on the other (all of it blended in linear light: 0.7 ms a warp for the edges)
++// 		const bool full = all(greaterThanEqual(ga, vec3(1.0))), none = all(lessThanEqual(ga, vec3(0.0)));
++// 		const bool clear = FREE || all(lessThanEqual(oa, vec3(0.0)));
++// 		mediump vec3 s = vec3(0.0);
++// 		[[dont_flatten]] if (PIC && !full) {
++// 			s = vec3(texture(pic, sr).r, texture(pic, sg).g, texture(pic, sb).b);
++// 			[[dont_flatten]] if (sg.x > p.place.x && sg.x < p.place.z && sg.y > p.place.y && sg.y < p.place.w) {
++// 				vec2 tr, tg, tb;
++// 				mediump vec3 w = vec3(inset_w(sr, tr), inset_w(sg, tg), inset_w(sb, tb));
++// 				s = mix(s, vec3(texture(pic, tr).r, texture(pic, tg).g, texture(pic, tb).b), w);
++// 			}
++// 			s *= vec3(in_view(sr), in_view(sg), in_view(sb));
++// 		}
++// 		r = full ? gv : s;
++// 		[[dont_flatten]] if (!trivial || !clear || !(full || none)) {
++// 			mediump vec3 under = dec(gv) + (p.scale.w > 0.0 ? dec(s) : s) * (1.0 - ga);
++// 			under = dec(ov) + under * (1.0 - oa);
++// 			r = PIC ? max(enc(under * p.scale.xyz) * p.post.xyz, vec3(p.post.w)) : enc(under);
++// 		}
++// 	}
++// 	if (LIFT)
++// 		r = lift(r, p.fsize.zw);
++// 	o = vec4(r, 1.0);
++// }
++
++static const uint32_t q1_page_frag_spv[] = {
++	0x07230203, 0x00010000, 0x0008000b, 0x0000022c, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
++	0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
++	0x000b000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x000000d2, 0x000000d9, 0x000000e0,
++	0x0000012a, 0x00000136, 0x00000226, 0x00030010, 0x00000004, 0x00000007, 0x00030003, 0x00000002,
++	0x000001c2, 0x00090004, 0x455f4c47, 0x635f5458, 0x72746e6f, 0x665f6c6f, 0x5f776f6c, 0x72747461,
++	0x74756269, 0x00007365, 0x00040005, 0x00000004, 0x6e69616d, 0x00000000, 0x00050005, 0x0000000b,
++	0x28636564, 0x3b336676, 0x00000000, 0x00030005, 0x0000000a, 0x00000063, 0x00050005, 0x0000000e,
++	0x28636e65, 0x3b336676, 0x00000000, 0x00030005, 0x0000000d, 0x00000072, 0x00070005, 0x00000015,
++	0x65736e69, 0x28775f74, 0x3b326676, 0x3b326676, 0x00000000, 0x00030005, 0x00000013, 0x00007675,
++	0x00030005, 0x00000014, 0x00000074, 0x00060005, 0x00000019, 0x765f6e69, 0x28776569, 0x3b326676,
++	0x00000000, 0x00030005, 0x00000018, 0x00007675, 0x00060005, 0x0000001c, 0x725f6e69, 0x28746365,
++	0x3b326676, 0x00000000, 0x00030005, 0x0000001b, 0x00007675, 0x00060005, 0x00000021, 0x7466696c,
++	0x33667628, 0x3266763b, 0x0000003b, 0x00030005, 0x0000001f, 0x00000063, 0x00030005, 0x00000020,
++	0x0000006c, 0x00030005, 0x0000004b, 0x00000066, 0x00030005, 0x0000004e, 0x00000050, 0x00050006,
++	0x0000004e, 0x00000000, 0x69736e69, 0x00006564, 0x00050006, 0x0000004e, 0x00000001, 0x63616c70,
++	0x00000065, 0x00050006, 0x0000004e, 0x00000002, 0x656c6974, 0x00000000, 0x00040006, 0x0000004e,
++	0x00000003, 0x0079656b, 0x00050006, 0x0000004e, 0x00000004, 0x6c616373, 0x00000065, 0x00050006,
++	0x0000004e, 0x00000005, 0x74736f70, 0x00000000, 0x00050006, 0x0000004e, 0x00000006, 0x7a697366,
++	0x00000065, 0x00050006, 0x0000004e, 0x00000007, 0x74636572, 0x00000000, 0x00030005, 0x00000050,
++	0x00000070, 0x00030005, 0x00000060, 0x00000065, 0x00030005, 0x00000090, 0x00000073, 0x00030005,
++	0x000000a5, 0x00000073, 0x00030005, 0x000000bb, 0x00000074, 0x00030005, 0x000000d0, 0x00007275,
++	0x00040005, 0x000000d2, 0x67725f76, 0x00000000, 0x00030005, 0x000000d5, 0x00006775, 0x00030005,
++	0x000000d8, 0x00006275, 0x00040005, 0x000000d9, 0x73625f76, 0x00000000, 0x00030005, 0x000000dc,
++	0x00007273, 0x00030005, 0x000000df, 0x00006773, 0x00040005, 0x000000e0, 0x62675f73, 0x00000000,
++	0x00030005, 0x000000e3, 0x00006273, 0x00040005, 0x000000e7, 0x76697274, 0x006c6169, 0x00030005,
++	0x000000ef, 0x00434950, 0x00030005, 0x000000f2, 0x0000766f, 0x00030005, 0x000000f3, 0x0000616f,
++	0x00040005, 0x000000f4, 0x45455246, 0x00000000, 0x00030005, 0x000000f9, 0x00000061, 0x00030005,
++	0x000000fd, 0x00737973, 0x00030005, 0x00000101, 0x00000062, 0x00030005, 0x00000105, 0x00000063,
++	0x00030005, 0x00000118, 0x00000072, 0x00030005, 0x00000127, 0x00000061, 0x00040005, 0x00000128,
++	0x65676170, 0x00000000, 0x00040005, 0x0000012a, 0x67725f68, 0x00000000, 0x00030005, 0x0000012e,
++	0x00000062, 0x00030005, 0x00000133, 0x00000063, 0x00030005, 0x00000136, 0x00625f68, 0x00030005,
++	0x00000139, 0x00007667, 0x00030005, 0x00000141, 0x00006167, 0x00040005, 0x00000149, 0x45474445,
++	0x00000000, 0x00030005, 0x0000014c, 0x00000077, 0x00040005, 0x0000014d, 0x61726170, 0x0000006d,
++	0x00040005, 0x00000150, 0x61726170, 0x0000006d, 0x00040005, 0x00000153, 0x61726170, 0x0000006d,
++	0x00040005, 0x0000015d, 0x6c6c7566, 0x00000000, 0x00040005, 0x00000161, 0x656e6f6e, 0x00000000,
++	0x00040005, 0x00000165, 0x61656c63, 0x00000072, 0x00030005, 0x0000016d, 0x00000073, 0x00030005,
++	0x00000173, 0x00636970, 0x00030005, 0x000001a0, 0x00000077, 0x00030005, 0x000001a1, 0x00007274,
++	0x00040005, 0x000001a2, 0x61726170, 0x0000006d, 0x00040005, 0x000001a4, 0x61726170, 0x0000006d,
++	0x00030005, 0x000001a7, 0x00006774, 0x00040005, 0x000001a8, 0x61726170, 0x0000006d, 0x00040005,
++	0x000001aa, 0x61726170, 0x0000006d, 0x00030005, 0x000001ad, 0x00006274, 0x00040005, 0x000001ae,
++	0x61726170, 0x0000006d, 0x00040005, 0x000001b0, 0x61726170, 0x0000006d, 0x00040005, 0x000001c4,
++	0x61726170, 0x0000006d, 0x00040005, 0x000001c7, 0x61726170, 0x0000006d, 0x00040005, 0x000001ca,
++	0x61726170, 0x0000006d, 0x00040005, 0x000001e4, 0x65646e75, 0x00000072, 0x00040005, 0x000001e5,
++	0x61726170, 0x0000006d, 0x00040005, 0x000001ee, 0x61726170, 0x0000006d, 0x00040005, 0x000001f9,
++	0x61726170, 0x0000006d, 0x00040005, 0x0000020a, 0x61726170, 0x0000006d, 0x00040005, 0x00000216,
++	0x61726170, 0x0000006d, 0x00040005, 0x0000021a, 0x5446494c, 0x00000000, 0x00040005, 0x0000021e,
++	0x61726170, 0x0000006d, 0x00040005, 0x00000220, 0x61726170, 0x0000006d, 0x00030005, 0x00000226,
++	0x0000006f, 0x00030047, 0x0000000a, 0x00000000, 0x00030047, 0x0000000b, 0x00000000, 0x00030047,
++	0x0000000d, 0x00000000, 0x00030047, 0x0000000e, 0x00000000, 0x00030047, 0x00000015, 0x00000000,
++	0x00030047, 0x00000019, 0x00000000, 0x00030047, 0x0000001c, 0x00000000, 0x00030047, 0x0000001f,
++	0x00000000, 0x00030047, 0x00000021, 0x00000000, 0x00030047, 0x00000023, 0x00000000, 0x00030047,
++	0x00000025, 0x00000000, 0x00030047, 0x00000027, 0x00000000, 0x00030047, 0x00000028, 0x00000000,
++	0x00030047, 0x0000002b, 0x00000000, 0x00030047, 0x0000002c, 0x00000000, 0x00030047, 0x0000002e,
++	0x00000000, 0x00030047, 0x0000002f, 0x00000000, 0x00030047, 0x00000034, 0x00000000, 0x00030047,
++	0x00000035, 0x00000000, 0x00030047, 0x00000038, 0x00000000, 0x00030047, 0x0000003b, 0x00000000,
++	0x00030047, 0x0000003d, 0x00000000, 0x00030047, 0x0000003f, 0x00000000, 0x00030047, 0x00000040,
++	0x00000000, 0x00030047, 0x00000041, 0x00000000, 0x00030047, 0x00000043, 0x00000000, 0x00030047,
++	0x00000044, 0x00000000, 0x00030047, 0x00000047, 0x00000000, 0x00030047, 0x00000048, 0x00000000,
++	0x00030047, 0x0000004e, 0x00000002, 0x00050048, 0x0000004e, 0x00000000, 0x00000023, 0x00000000,
++	0x00050048, 0x0000004e, 0x00000001, 0x00000023, 0x00000010, 0x00050048, 0x0000004e, 0x00000002,
++	0x00000023, 0x00000020, 0x00050048, 0x0000004e, 0x00000003, 0x00000023, 0x00000030, 0x00050048,
++	0x0000004e, 0x00000004, 0x00000023, 0x00000040, 0x00050048, 0x0000004e, 0x00000005, 0x00000023,
++	0x00000050, 0x00050048, 0x0000004e, 0x00000006, 0x00000023, 0x00000060, 0x00050048, 0x0000004e,
++	0x00000007, 0x00000023, 0x00000070, 0x00030047, 0x0000008c, 0x00000000, 0x00030047, 0x0000008d,
++	0x00000000, 0x00030047, 0x000000a1, 0x00000000, 0x00030047, 0x000000a2, 0x00000000, 0x00030047,
++	0x000000b7, 0x00000000, 0x00030047, 0x000000b8, 0x00000000, 0x00030047, 0x000000bb, 0x00000000,
++	0x00030047, 0x000000bc, 0x00000000, 0x00030047, 0x000000c4, 0x00000000, 0x00030047, 0x000000c7,
++	0x00000000, 0x00030047, 0x000000c9, 0x00000000, 0x00030047, 0x000000cc, 0x00000000, 0x00030047,
++	0x000000cd, 0x00000000, 0x00040047, 0x000000d2, 0x0000001e, 0x00000000, 0x00040047, 0x000000d9,
++	0x0000001e, 0x00000001, 0x00040047, 0x000000e0, 0x0000001e, 0x00000002, 0x00040047, 0x000000ef,
++	0x00000001, 0x00000002, 0x00030047, 0x000000f2, 0x00000000, 0x00030047, 0x000000f3, 0x00000000,
++	0x00040047, 0x000000f4, 0x00000001, 0x00000000, 0x00030047, 0x000000f9, 0x00000000, 0x00040047,
++	0x000000fd, 0x00000021, 0x00000000, 0x00040047, 0x000000fd, 0x00000022, 0x00000000, 0x00030047,
++	0x00000101, 0x00000000, 0x00030047, 0x00000105, 0x00000000, 0x00030047, 0x0000010a, 0x00000000,
++	0x00030047, 0x0000010c, 0x00000000, 0x00030047, 0x0000010f, 0x00000000, 0x00030047, 0x00000110,
++	0x00000000, 0x00030047, 0x00000112, 0x00000000, 0x00030047, 0x00000114, 0x00000000, 0x00030047,
++	0x00000116, 0x00000000, 0x00030047, 0x00000117, 0x00000000, 0x00030047, 0x00000118, 0x00000000,
++	0x00030047, 0x00000119, 0x00000000, 0x00030047, 0x00000120, 0x00000000, 0x00030047, 0x00000122,
++	0x00000000, 0x00030047, 0x00000127, 0x00000000, 0x00040047, 0x00000128, 0x00000021, 0x00000002,
++	0x00040047, 0x00000128, 0x00000022, 0x00000000, 0x00040047, 0x0000012a, 0x0000001e, 0x00000003,
++	0x00030047, 0x0000012e, 0x00000000, 0x00030047, 0x00000133, 0x00000000, 0x00040047, 0x00000136,
++	0x0000001e, 0x00000004, 0x00030047, 0x00000139, 0x00000000, 0x00030047, 0x0000013b, 0x00000000,
++	0x00030047, 0x0000013d, 0x00000000, 0x00030047, 0x0000013f, 0x00000000, 0x00030047, 0x00000140,
++	0x00000000, 0x00030047, 0x00000141, 0x00000000, 0x00030047, 0x00000143, 0x00000000, 0x00030047,
++	0x00000145, 0x00000000, 0x00030047, 0x00000147, 0x00000000, 0x00030047, 0x00000148, 0x00000000,
++	0x00040047, 0x00000149, 0x00000001, 0x00000001, 0x00030047, 0x0000014c, 0x00000000, 0x00030047,
++	0x0000014f, 0x00000000, 0x00030047, 0x00000152, 0x00000000, 0x00030047, 0x00000155, 0x00000000,
++	0x00030047, 0x00000156, 0x00000000, 0x00030047, 0x00000157, 0x00000000, 0x00030047, 0x00000158,
++	0x00000000, 0x00030047, 0x00000159, 0x00000000, 0x00030047, 0x0000015a, 0x00000000, 0x00030047,
++	0x0000015b, 0x00000000, 0x00030047, 0x0000015c, 0x00000000, 0x00030047, 0x0000015e, 0x00000000,
++	0x00030047, 0x0000015f, 0x00000000, 0x00030047, 0x00000162, 0x00000000, 0x00030047, 0x00000163,
++	0x00000000, 0x00030047, 0x00000169, 0x00000000, 0x00030047, 0x0000016a, 0x00000000, 0x00030047,
++	0x0000016d, 0x00000000, 0x00040047, 0x00000173, 0x00000021, 0x00000001, 0x00040047, 0x00000173,
++	0x00000022, 0x00000000, 0x00030047, 0x000001a0, 0x00000000, 0x00030047, 0x000001a5, 0x00000000,
++	0x00030047, 0x000001ab, 0x00000000, 0x00030047, 0x000001b1, 0x00000000, 0x00030047, 0x000001b3,
++	0x00000000, 0x00030047, 0x000001b4, 0x00000000, 0x00030047, 0x000001c2, 0x00000000, 0x00030047,
++	0x000001c6, 0x00000000, 0x00030047, 0x000001c9, 0x00000000, 0x00030047, 0x000001cc, 0x00000000,
++	0x00030047, 0x000001cd, 0x00000000, 0x00030047, 0x000001ce, 0x00000000, 0x00030047, 0x000001cf,
++	0x00000000, 0x00030047, 0x000001d1, 0x00000000, 0x00030047, 0x000001d2, 0x00000000, 0x00030047,
++	0x000001e4, 0x00000000, 0x00030047, 0x000001e5, 0x00000000, 0x00030047, 0x000001e6, 0x00000000,
++	0x00030047, 0x000001e7, 0x00000000, 0x00030047, 0x000001eb, 0x00000000, 0x00030047, 0x000001ee,
++	0x00000000, 0x00030047, 0x000001ef, 0x00000000, 0x00030047, 0x000001f0, 0x00000000, 0x00030047,
++	0x000001f2, 0x00000000, 0x00030047, 0x000001f3, 0x00000000, 0x00030047, 0x000001f4, 0x00000000,
++	0x00030047, 0x000001f5, 0x00000000, 0x00030047, 0x000001f6, 0x00000000, 0x00030047, 0x000001f7,
++	0x00000000, 0x00030047, 0x000001f8, 0x00000000, 0x00030047, 0x000001f9, 0x00000000, 0x00030047,
++	0x000001fa, 0x00000000, 0x00030047, 0x000001fb, 0x00000000, 0x00030047, 0x000001fc, 0x00000000,
++	0x00030047, 0x000001fd, 0x00000000, 0x00030047, 0x000001fe, 0x00000000, 0x00030047, 0x000001ff,
++	0x00000000, 0x00030047, 0x00000200, 0x00000000, 0x00030047, 0x00000201, 0x00000000, 0x00030047,
++	0x00000205, 0x00000000, 0x00030047, 0x0000020a, 0x00000000, 0x00030047, 0x0000020b, 0x00000000,
++	0x00030047, 0x00000216, 0x00000000, 0x00030047, 0x00000217, 0x00000000, 0x00030047, 0x00000218,
++	0x00000000, 0x00040047, 0x0000021a, 0x00000001, 0x00000003, 0x00030047, 0x0000021e, 0x00000000,
++	0x00030047, 0x0000021f, 0x00000000, 0x00030047, 0x00000224, 0x00000000, 0x00040047, 0x00000226,
++	0x0000001e, 0x00000000, 0x00030047, 0x00000227, 0x00000000, 0x00030047, 0x00000228, 0x00000000,
++	0x00030047, 0x00000229, 0x00000000, 0x00030047, 0x0000022a, 0x00000000, 0x00030047, 0x0000022b,
++	0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006,
++	0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000003, 0x00040020, 0x00000008, 0x00000007,
++	0x00000007, 0x00040021, 0x00000009, 0x00000007, 0x00000008, 0x00040017, 0x00000010, 0x00000006,
++	0x00000002, 0x00040020, 0x00000011, 0x00000007, 0x00000010, 0x00050021, 0x00000012, 0x00000006,
++	0x00000011, 0x00000011, 0x00040021, 0x00000017, 0x00000006, 0x00000011, 0x00050021, 0x0000001e,
++	0x00000007, 0x00000008, 0x00000011, 0x0004002b, 0x00000006, 0x00000024, 0x3f72a76f, 0x0004002b,
++	0x00000006, 0x00000026, 0x3d558919, 0x0004002b, 0x00000006, 0x00000029, 0x4019999a, 0x0006002c,
++	0x00000007, 0x0000002a, 0x00000029, 0x00000029, 0x00000029, 0x0004002b, 0x00000006, 0x0000002d,
++	0x3d9e8391, 0x0004002b, 0x00000006, 0x00000030, 0x3d25aee6, 0x0006002c, 0x00000007, 0x00000031,
++	0x00000030, 0x00000030, 0x00000030, 0x00020014, 0x00000032, 0x00040017, 0x00000033, 0x00000032,
++	0x00000003, 0x0004002b, 0x00000006, 0x00000039, 0x3ed55555, 0x0006002c, 0x00000007, 0x0000003a,
++	0x00000039, 0x00000039, 0x00000039, 0x0004002b, 0x00000006, 0x0000003c, 0x3f870a3d, 0x0004002b,
++	0x00000006, 0x0000003e, 0x3d6147ae, 0x0004002b, 0x00000006, 0x00000042, 0x414eb852, 0x0004002b,
++	0x00000006, 0x00000045, 0x3b4d2e1c, 0x0006002c, 0x00000007, 0x00000046, 0x00000045, 0x00000045,
++	0x00000045, 0x00040017, 0x0000004d, 0x00000006, 0x00000004, 0x000a001e, 0x0000004e, 0x0000004d,
++	0x0000004d, 0x0000004d, 0x0000004d, 0x0000004d, 0x0000004d, 0x0000004d, 0x0000004d, 0x00040020,
++	0x0000004f, 0x00000009, 0x0000004e, 0x0004003b, 0x0000004f, 0x00000050, 0x00000009, 0x00040015,
++	0x00000051, 0x00000020, 0x00000001, 0x0004002b, 0x00000051, 0x00000052, 0x00000001, 0x00040020,
++	0x00000053, 0x00000009, 0x0000004d, 0x0004002b, 0x00000006, 0x00000062, 0x40000000, 0x0004002b,
++	0x00000006, 0x00000064, 0x3f800000, 0x0004002b, 0x00000051, 0x00000068, 0x00000002, 0x00040015,
++	0x00000071, 0x00000020, 0x00000000, 0x0004002b, 0x00000071, 0x00000072, 0x00000000, 0x00040020,
++	0x00000073, 0x00000007, 0x00000006, 0x0004002b, 0x00000071, 0x00000076, 0x00000001, 0x0004002b,
++	0x00000006, 0x00000083, 0x3f4ccccd, 0x0004002b, 0x00000006, 0x00000085, 0x40a86bca, 0x0004002b,
++	0x00000006, 0x00000087, 0x00000000, 0x0004002b, 0x00000051, 0x00000092, 0x00000000, 0x0004002b,
++	0x00000051, 0x000000a6, 0x00000007, 0x0006002c, 0x00000007, 0x000000c2, 0x00000087, 0x00000087,
++	0x00000087, 0x00040020, 0x000000d1, 0x00000001, 0x0000004d, 0x0004003b, 0x000000d1, 0x000000d2,
++	0x00000001, 0x0004003b, 0x000000d1, 0x000000d9, 0x00000001, 0x0004003b, 0x000000d1, 0x000000e0,
++	0x00000001, 0x00040020, 0x000000e6, 0x00000007, 0x00000032, 0x0004002b, 0x00000051, 0x000000e8,
++	0x00000004, 0x0004002b, 0x00000071, 0x000000e9, 0x00000003, 0x00040020, 0x000000ea, 0x00000009,
++	0x00000006, 0x0004002b, 0x00000006, 0x000000ed, 0x3fc00000, 0x00030031, 0x00000032, 0x000000ef,
++	0x00050034, 0x00000032, 0x000000f0, 0x000000a8, 0x000000ef, 0x00030031, 0x00000032, 0x000000f4,
++	0x00050034, 0x00000032, 0x000000f5, 0x000000a8, 0x000000f4, 0x00040020, 0x000000f8, 0x00000007,
++	0x0000004d, 0x00090019, 0x000000fa, 0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
++	0x00000001, 0x00000000, 0x0003001b, 0x000000fb, 0x000000fa, 0x00040020, 0x000000fc, 0x00000000,
++	0x000000fb, 0x0004003b, 0x000000fc, 0x000000fd, 0x00000000, 0x0004002b, 0x00000071, 0x0000010d,
++	0x00000002, 0x0006002c, 0x00000007, 0x00000121, 0x00000064, 0x00000064, 0x00000064, 0x0004003b,
++	0x000000fc, 0x00000128, 0x00000000, 0x0004003b, 0x000000d1, 0x0000012a, 0x00000001, 0x00040020,
++	0x00000135, 0x00000001, 0x00000010, 0x0004003b, 0x00000135, 0x00000136, 0x00000001, 0x00030031,
++	0x00000032, 0x00000149, 0x0004003b, 0x000000fc, 0x00000173, 0x00000000, 0x0004002b, 0x00000051,
++	0x0000020c, 0x00000005, 0x00030031, 0x00000032, 0x0000021a, 0x0004002b, 0x00000051, 0x0000021d,
++	0x00000006, 0x00040020, 0x00000225, 0x00000003, 0x0000004d, 0x0004003b, 0x00000225, 0x00000226,
++	0x00000003, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005,
++	0x0004003b, 0x00000011, 0x000000d0, 0x00000007, 0x0004003b, 0x00000011, 0x000000d5, 0x00000007,
++	0x0004003b, 0x00000011, 0x000000d8, 0x00000007, 0x0004003b, 0x00000011, 0x000000dc, 0x00000007,
++	0x0004003b, 0x00000011, 0x000000df, 0x00000007, 0x0004003b, 0x00000011, 0x000000e3, 0x00000007,
++	0x0004003b, 0x000000e6, 0x000000e7, 0x00000007, 0x0004003b, 0x00000008, 0x000000f2, 0x00000007,
++	0x0004003b, 0x00000008, 0x000000f3, 0x00000007, 0x0004003b, 0x000000f8, 0x000000f9, 0x00000007,
++	0x0004003b, 0x000000f8, 0x00000101, 0x00000007, 0x0004003b, 0x000000f8, 0x00000105, 0x00000007,
++	0x0004003b, 0x00000008, 0x00000118, 0x00000007, 0x0004003b, 0x000000f8, 0x00000127, 0x00000007,
++	0x0004003b, 0x000000f8, 0x0000012e, 0x00000007, 0x0004003b, 0x000000f8, 0x00000133, 0x00000007,
++	0x0004003b, 0x00000008, 0x00000139, 0x00000007, 0x0004003b, 0x00000008, 0x00000141, 0x00000007,
++	0x0004003b, 0x00000008, 0x0000014c, 0x00000007, 0x0004003b, 0x00000011, 0x0000014d, 0x00000007,
++	0x0004003b, 0x00000011, 0x00000150, 0x00000007, 0x0004003b, 0x00000011, 0x00000153, 0x00000007,
++	0x0004003b, 0x000000e6, 0x0000015d, 0x00000007, 0x0004003b, 0x000000e6, 0x00000161, 0x00000007,
++	0x0004003b, 0x000000e6, 0x00000165, 0x00000007, 0x0004003b, 0x00000008, 0x0000016d, 0x00000007,
++	0x0004003b, 0x00000008, 0x000001a0, 0x00000007, 0x0004003b, 0x00000011, 0x000001a1, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001a2, 0x00000007, 0x0004003b, 0x00000011, 0x000001a4, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001a7, 0x00000007, 0x0004003b, 0x00000011, 0x000001a8, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001aa, 0x00000007, 0x0004003b, 0x00000011, 0x000001ad, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001ae, 0x00000007, 0x0004003b, 0x00000011, 0x000001b0, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001c4, 0x00000007, 0x0004003b, 0x00000011, 0x000001c7, 0x00000007,
++	0x0004003b, 0x00000011, 0x000001ca, 0x00000007, 0x0004003b, 0x00000008, 0x000001e4, 0x00000007,
++	0x0004003b, 0x00000008, 0x000001e5, 0x00000007, 0x0004003b, 0x00000008, 0x000001eb, 0x00000007,
++	0x0004003b, 0x00000008, 0x000001ee, 0x00000007, 0x0004003b, 0x00000008, 0x000001f9, 0x00000007,
++	0x0004003b, 0x00000008, 0x00000202, 0x00000007, 0x0004003b, 0x00000008, 0x0000020a, 0x00000007,
++	0x0004003b, 0x00000008, 0x00000216, 0x00000007, 0x0004003b, 0x00000008, 0x0000021e, 0x00000007,
++	0x0004003b, 0x00000011, 0x00000220, 0x00000007, 0x0004003d, 0x0000004d, 0x000000d3, 0x000000d2,
++	0x0007004f, 0x00000010, 0x000000d4, 0x000000d3, 0x000000d3, 0x00000000, 0x00000001, 0x0003003e,
++	0x000000d0, 0x000000d4, 0x0004003d, 0x0000004d, 0x000000d6, 0x000000d2, 0x0007004f, 0x00000010,
++	0x000000d7, 0x000000d6, 0x000000d6, 0x00000002, 0x00000003, 0x0003003e, 0x000000d5, 0x000000d7,
++	0x0004003d, 0x0000004d, 0x000000da, 0x000000d9, 0x0007004f, 0x00000010, 0x000000db, 0x000000da,
++	0x000000da, 0x00000000, 0x00000001, 0x0003003e, 0x000000d8, 0x000000db, 0x0004003d, 0x0000004d,
++	0x000000dd, 0x000000d9, 0x0007004f, 0x00000010, 0x000000de, 0x000000dd, 0x000000dd, 0x00000002,
++	0x00000003, 0x0003003e, 0x000000dc, 0x000000de, 0x0004003d, 0x0000004d, 0x000000e1, 0x000000e0,
++	0x0007004f, 0x00000010, 0x000000e2, 0x000000e1, 0x000000e1, 0x00000000, 0x00000001, 0x0003003e,
++	0x000000df, 0x000000e2, 0x0004003d, 0x0000004d, 0x000000e4, 0x000000e0, 0x0007004f, 0x00000010,
++	0x000000e5, 0x000000e4, 0x000000e4, 0x00000002, 0x00000003, 0x0003003e, 0x000000e3, 0x000000e5,
++	0x00060041, 0x000000ea, 0x000000eb, 0x00000050, 0x000000e8, 0x000000e9, 0x0004003d, 0x00000006,
++	0x000000ec, 0x000000eb, 0x000500ba, 0x00000032, 0x000000ee, 0x000000ec, 0x000000ed, 0x000500a6,
++	0x00000032, 0x000000f1, 0x000000ee, 0x000000f0, 0x0003003e, 0x000000e7, 0x000000f1, 0x0003003e,
++	0x000000f2, 0x000000c2, 0x0003003e, 0x000000f3, 0x000000c2, 0x000300f7, 0x000000f7, 0x00000000,
++	0x000400fa, 0x000000f5, 0x000000f6, 0x000000f7, 0x000200f8, 0x000000f6, 0x0004003d, 0x000000fb,
++	0x000000fe, 0x000000fd, 0x0004003d, 0x00000010, 0x000000ff, 0x000000d0, 0x00050057, 0x0000004d,
++	0x00000100, 0x000000fe, 0x000000ff, 0x0003003e, 0x000000f9, 0x00000100, 0x0004003d, 0x000000fb,
++	0x00000102, 0x000000fd, 0x0004003d, 0x00000010, 0x00000103, 0x000000d5, 0x00050057, 0x0000004d,
++	0x00000104, 0x00000102, 0x00000103, 0x0003003e, 0x00000101, 0x00000104, 0x0004003d, 0x000000fb,
++	0x00000106, 0x000000fd, 0x0004003d, 0x00000010, 0x00000107, 0x000000d8, 0x00050057, 0x0000004d,
++	0x00000108, 0x00000106, 0x00000107, 0x0003003e, 0x00000105, 0x00000108, 0x00050041, 0x00000073,
++	0x00000109, 0x000000f9, 0x00000072, 0x0004003d, 0x00000006, 0x0000010a, 0x00000109, 0x00050041,
++	0x00000073, 0x0000010b, 0x00000101, 0x00000076, 0x0004003d, 0x00000006, 0x0000010c, 0x0000010b,
++	0x00050041, 0x00000073, 0x0000010e, 0x00000105, 0x0000010d, 0x0004003d, 0x00000006, 0x0000010f,
++	0x0000010e, 0x00060050, 0x00000007, 0x00000110, 0x0000010a, 0x0000010c, 0x0000010f, 0x0003003e,
++	0x000000f2, 0x00000110, 0x00050041, 0x00000073, 0x00000111, 0x000000f9, 0x000000e9, 0x0004003d,
++	0x00000006, 0x00000112, 0x00000111, 0x00050041, 0x00000073, 0x00000113, 0x00000101, 0x000000e9,
++	0x0004003d, 0x00000006, 0x00000114, 0x00000113, 0x00050041, 0x00000073, 0x00000115, 0x00000105,
++	0x000000e9, 0x0004003d, 0x00000006, 0x00000116, 0x00000115, 0x00060050, 0x00000007, 0x00000117,
++	0x00000112, 0x00000114, 0x00000116, 0x0003003e, 0x000000f3, 0x00000117, 0x000200f9, 0x000000f7,
++	0x000200f8, 0x000000f7, 0x0004003d, 0x00000007, 0x00000119, 0x000000f2, 0x0003003e, 0x00000118,
++	0x00000119, 0x0004003d, 0x00000032, 0x0000011a, 0x000000e7, 0x000400a8, 0x00000032, 0x0000011b,
++	0x0000011a, 0x000500a6, 0x00000032, 0x0000011c, 0x000000f4, 0x0000011b, 0x000400a8, 0x00000032,
++	0x0000011d, 0x0000011c, 0x000300f7, 0x0000011f, 0x00000000, 0x000400fa, 0x0000011d, 0x0000011e,
++	0x0000011f, 0x000200f8, 0x0000011e, 0x0004003d, 0x00000007, 0x00000120, 0x000000f3, 0x000500b8,
++	0x00000033, 0x00000122, 0x00000120, 0x00000121, 0x0004009a, 0x00000032, 0x00000123, 0x00000122,
++	0x000200f9, 0x0000011f, 0x000200f8, 0x0000011f, 0x000700f5, 0x00000032, 0x00000124, 0x0000011c,
++	0x000000f7, 0x00000123, 0x0000011e, 0x000300f7, 0x00000126, 0x00000002, 0x000400fa, 0x00000124,
++	0x00000125, 0x00000126, 0x000200f8, 0x00000125, 0x0004003d, 0x000000fb, 0x00000129, 0x00000128,
++	0x0004003d, 0x0000004d, 0x0000012b, 0x0000012a, 0x0007004f, 0x00000010, 0x0000012c, 0x0000012b,
++	0x0000012b, 0x00000000, 0x00000001, 0x00050057, 0x0000004d, 0x0000012d, 0x00000129, 0x0000012c,
++	0x0003003e, 0x00000127, 0x0000012d, 0x0004003d, 0x000000fb, 0x0000012f, 0x00000128, 0x0004003d,
++	0x0000004d, 0x00000130, 0x0000012a, 0x0007004f, 0x00000010, 0x00000131, 0x00000130, 0x00000130,
++	0x00000002, 0x00000003, 0x00050057, 0x0000004d, 0x00000132, 0x0000012f, 0x00000131, 0x0003003e,
++	0x0000012e, 0x00000132, 0x0004003d, 0x000000fb, 0x00000134, 0x00000128, 0x0004003d, 0x00000010,
++	0x00000137, 0x00000136, 0x00050057, 0x0000004d, 0x00000138, 0x00000134, 0x00000137, 0x0003003e,
++	0x00000133, 0x00000138, 0x00050041, 0x00000073, 0x0000013a, 0x00000127, 0x00000072, 0x0004003d,
++	0x00000006, 0x0000013b, 0x0000013a, 0x00050041, 0x00000073, 0x0000013c, 0x0000012e, 0x00000076,
++	0x0004003d, 0x00000006, 0x0000013d, 0x0000013c, 0x00050041, 0x00000073, 0x0000013e, 0x00000133,
++	0x0000010d, 0x0004003d, 0x00000006, 0x0000013f, 0x0000013e, 0x00060050, 0x00000007, 0x00000140,
++	0x0000013b, 0x0000013d, 0x0000013f, 0x0003003e, 0x00000139, 0x00000140, 0x00050041, 0x00000073,
++	0x00000142, 0x00000127, 0x000000e9, 0x0004003d, 0x00000006, 0x00000143, 0x00000142, 0x00050041,
++	0x00000073, 0x00000144, 0x0000012e, 0x000000e9, 0x0004003d, 0x00000006, 0x00000145, 0x00000144,
++	0x00050041, 0x00000073, 0x00000146, 0x00000133, 0x000000e9, 0x0004003d, 0x00000006, 0x00000147,
++	0x00000146, 0x00060050, 0x00000007, 0x00000148, 0x00000143, 0x00000145, 0x00000147, 0x0003003e,
++	0x00000141, 0x00000148, 0x000300f7, 0x0000014b, 0x00000000, 0x000400fa, 0x00000149, 0x0000014a,
++	0x0000014b, 0x000200f8, 0x0000014a, 0x0004003d, 0x00000010, 0x0000014e, 0x000000d0, 0x0003003e,
++	0x0000014d, 0x0000014e, 0x00050039, 0x00000006, 0x0000014f, 0x0000001c, 0x0000014d, 0x0004003d,
++	0x00000010, 0x00000151, 0x000000d5, 0x0003003e, 0x00000150, 0x00000151, 0x00050039, 0x00000006,
++	0x00000152, 0x0000001c, 0x00000150, 0x0004003d, 0x00000010, 0x00000154, 0x000000d8, 0x0003003e,
++	0x00000153, 0x00000154, 0x00050039, 0x00000006, 0x00000155, 0x0000001c, 0x00000153, 0x00060050,
++	0x00000007, 0x00000156, 0x0000014f, 0x00000152, 0x00000155, 0x0003003e, 0x0000014c, 0x00000156,
++	0x0004003d, 0x00000007, 0x00000157, 0x0000014c, 0x0004003d, 0x00000007, 0x00000158, 0x00000139,
++	0x00050085, 0x00000007, 0x00000159, 0x00000158, 0x00000157, 0x0003003e, 0x00000139, 0x00000159,
++	0x0004003d, 0x00000007, 0x0000015a, 0x0000014c, 0x0004003d, 0x00000007, 0x0000015b, 0x00000141,
++	0x00050085, 0x00000007, 0x0000015c, 0x0000015b, 0x0000015a, 0x0003003e, 0x00000141, 0x0000015c,
++	0x000200f9, 0x0000014b, 0x000200f8, 0x0000014b, 0x0004003d, 0x00000007, 0x0000015e, 0x00000141,
++	0x000500be, 0x00000033, 0x0000015f, 0x0000015e, 0x00000121, 0x0004009b, 0x00000032, 0x00000160,
++	0x0000015f, 0x0003003e, 0x0000015d, 0x00000160, 0x0004003d, 0x00000007, 0x00000162, 0x00000141,
++	0x000500bc, 0x00000033, 0x00000163, 0x00000162, 0x000000c2, 0x0004009b, 0x00000032, 0x00000164,
++	0x00000163, 0x0003003e, 0x00000161, 0x00000164, 0x000400a8, 0x00000032, 0x00000166, 0x000000f4,
++	0x000300f7, 0x00000168, 0x00000000, 0x000400fa, 0x00000166, 0x00000167, 0x00000168, 0x000200f8,
++	0x00000167, 0x0004003d, 0x00000007, 0x00000169, 0x000000f3, 0x000500bc, 0x00000033, 0x0000016a,
++	0x00000169, 0x000000c2, 0x0004009b, 0x00000032, 0x0000016b, 0x0000016a, 0x000200f9, 0x00000168,
++	0x000200f8, 0x00000168, 0x000700f5, 0x00000032, 0x0000016c, 0x000000f4, 0x0000014b, 0x0000016b,
++	0x00000167, 0x0003003e, 0x00000165, 0x0000016c, 0x0003003e, 0x0000016d, 0x000000c2, 0x0004003d,
++	0x00000032, 0x0000016e, 0x0000015d, 0x000400a8, 0x00000032, 0x0000016f, 0x0000016e, 0x000500a7,
++	0x00000032, 0x00000170, 0x000000ef, 0x0000016f, 0x000300f7, 0x00000172, 0x00000002, 0x000400fa,
++	0x00000170, 0x00000171, 0x00000172, 0x000200f8, 0x00000171, 0x0004003d, 0x000000fb, 0x00000174,
++	0x00000173, 0x0004003d, 0x00000010, 0x00000175, 0x000000dc, 0x00050057, 0x0000004d, 0x00000176,
++	0x00000174, 0x00000175, 0x00050051, 0x00000006, 0x00000177, 0x00000176, 0x00000000, 0x0004003d,
++	0x000000fb, 0x00000178, 0x00000173, 0x0004003d, 0x00000010, 0x00000179, 0x000000df, 0x00050057,
++	0x0000004d, 0x0000017a, 0x00000178, 0x00000179, 0x00050051, 0x00000006, 0x0000017b, 0x0000017a,
++	0x00000001, 0x0004003d, 0x000000fb, 0x0000017c, 0x00000173, 0x0004003d, 0x00000010, 0x0000017d,
++	0x000000e3, 0x00050057, 0x0000004d, 0x0000017e, 0x0000017c, 0x0000017d, 0x00050051, 0x00000006,
++	0x0000017f, 0x0000017e, 0x00000002, 0x00060050, 0x00000007, 0x00000180, 0x00000177, 0x0000017b,
++	0x0000017f, 0x0003003e, 0x0000016d, 0x00000180, 0x00050041, 0x00000073, 0x00000181, 0x000000df,
++	0x00000072, 0x0004003d, 0x00000006, 0x00000182, 0x00000181, 0x00060041, 0x000000ea, 0x00000183,
++	0x00000050, 0x00000052, 0x00000072, 0x0004003d, 0x00000006, 0x00000184, 0x00000183, 0x000500ba,
++	0x00000032, 0x00000185, 0x00000182, 0x00000184, 0x000300f7, 0x00000187, 0x00000000, 0x000400fa,
++	0x00000185, 0x00000186, 0x00000187, 0x000200f8, 0x00000186, 0x00050041, 0x00000073, 0x00000188,
++	0x000000df, 0x00000072, 0x0004003d, 0x00000006, 0x00000189, 0x00000188, 0x00060041, 0x000000ea,
++	0x0000018a, 0x00000050, 0x00000052, 0x0000010d, 0x0004003d, 0x00000006, 0x0000018b, 0x0000018a,
++	0x000500b8, 0x00000032, 0x0000018c, 0x00000189, 0x0000018b, 0x000200f9, 0x00000187, 0x000200f8,
++	0x00000187, 0x000700f5, 0x00000032, 0x0000018d, 0x00000185, 0x00000171, 0x0000018c, 0x00000186,
++	0x000300f7, 0x0000018f, 0x00000000, 0x000400fa, 0x0000018d, 0x0000018e, 0x0000018f, 0x000200f8,
++	0x0000018e, 0x00050041, 0x00000073, 0x00000190, 0x000000df, 0x00000076, 0x0004003d, 0x00000006,
++	0x00000191, 0x00000190, 0x00060041, 0x000000ea, 0x00000192, 0x00000050, 0x00000052, 0x00000076,
++	0x0004003d, 0x00000006, 0x00000193, 0x00000192, 0x000500ba, 0x00000032, 0x00000194, 0x00000191,
++	0x00000193, 0x000200f9, 0x0000018f, 0x000200f8, 0x0000018f, 0x000700f5, 0x00000032, 0x00000195,
++	0x0000018d, 0x00000187, 0x00000194, 0x0000018e, 0x000300f7, 0x00000197, 0x00000000, 0x000400fa,
++	0x00000195, 0x00000196, 0x00000197, 0x000200f8, 0x00000196, 0x00050041, 0x00000073, 0x00000198,
++	0x000000df, 0x00000076, 0x0004003d, 0x00000006, 0x00000199, 0x00000198, 0x00060041, 0x000000ea,
++	0x0000019a, 0x00000050, 0x00000052, 0x000000e9, 0x0004003d, 0x00000006, 0x0000019b, 0x0000019a,
++	0x000500b8, 0x00000032, 0x0000019c, 0x00000199, 0x0000019b, 0x000200f9, 0x00000197, 0x000200f8,
++	0x00000197, 0x000700f5, 0x00000032, 0x0000019d, 0x00000195, 0x0000018f, 0x0000019c, 0x00000196,
++	0x000300f7, 0x0000019f, 0x00000002, 0x000400fa, 0x0000019d, 0x0000019e, 0x0000019f, 0x000200f8,
++	0x0000019e, 0x0004003d, 0x00000010, 0x000001a3, 0x000000dc, 0x0003003e, 0x000001a2, 0x000001a3,
++	0x00060039, 0x00000006, 0x000001a5, 0x00000015, 0x000001a2, 0x000001a4, 0x0004003d, 0x00000010,
++	0x000001a6, 0x000001a4, 0x0003003e, 0x000001a1, 0x000001a6, 0x0004003d, 0x00000010, 0x000001a9,
++	0x000000df, 0x0003003e, 0x000001a8, 0x000001a9, 0x00060039, 0x00000006, 0x000001ab, 0x00000015,
++	0x000001a8, 0x000001aa, 0x0004003d, 0x00000010, 0x000001ac, 0x000001aa, 0x0003003e, 0x000001a7,
++	0x000001ac, 0x0004003d, 0x00000010, 0x000001af, 0x000000e3, 0x0003003e, 0x000001ae, 0x000001af,
++	0x00060039, 0x00000006, 0x000001b1, 0x00000015, 0x000001ae, 0x000001b0, 0x0004003d, 0x00000010,
++	0x000001b2, 0x000001b0, 0x0003003e, 0x000001ad, 0x000001b2, 0x00060050, 0x00000007, 0x000001b3,
++	0x000001a5, 0x000001ab, 0x000001b1, 0x0003003e, 0x000001a0, 0x000001b3, 0x0004003d, 0x00000007,
++	0x000001b4, 0x0000016d, 0x0004003d, 0x000000fb, 0x000001b5, 0x00000173, 0x0004003d, 0x00000010,
++	0x000001b6, 0x000001a1, 0x00050057, 0x0000004d, 0x000001b7, 0x000001b5, 0x000001b6, 0x00050051,
++	0x00000006, 0x000001b8, 0x000001b7, 0x00000000, 0x0004003d, 0x000000fb, 0x000001b9, 0x00000173,
++	0x0004003d, 0x00000010, 0x000001ba, 0x000001a7, 0x00050057, 0x0000004d, 0x000001bb, 0x000001b9,
++	0x000001ba, 0x00050051, 0x00000006, 0x000001bc, 0x000001bb, 0x00000001, 0x0004003d, 0x000000fb,
++	0x000001bd, 0x00000173, 0x0004003d, 0x00000010, 0x000001be, 0x000001ad, 0x00050057, 0x0000004d,
++	0x000001bf, 0x000001bd, 0x000001be, 0x00050051, 0x00000006, 0x000001c0, 0x000001bf, 0x00000002,
++	0x00060050, 0x00000007, 0x000001c1, 0x000001b8, 0x000001bc, 0x000001c0, 0x0004003d, 0x00000007,
++	0x000001c2, 0x000001a0, 0x0008000c, 0x00000007, 0x000001c3, 0x00000001, 0x0000002e, 0x000001b4,
++	0x000001c1, 0x000001c2, 0x0003003e, 0x0000016d, 0x000001c3, 0x000200f9, 0x0000019f, 0x000200f8,
++	0x0000019f, 0x0004003d, 0x00000010, 0x000001c5, 0x000000dc, 0x0003003e, 0x000001c4, 0x000001c5,
++	0x00050039, 0x00000006, 0x000001c6, 0x00000019, 0x000001c4, 0x0004003d, 0x00000010, 0x000001c8,
++	0x000000df, 0x0003003e, 0x000001c7, 0x000001c8, 0x00050039, 0x00000006, 0x000001c9, 0x00000019,
++	0x000001c7, 0x0004003d, 0x00000010, 0x000001cb, 0x000000e3, 0x0003003e, 0x000001ca, 0x000001cb,
++	0x00050039, 0x00000006, 0x000001cc, 0x00000019, 0x000001ca, 0x00060050, 0x00000007, 0x000001cd,
++	0x000001c6, 0x000001c9, 0x000001cc, 0x0004003d, 0x00000007, 0x000001ce, 0x0000016d, 0x00050085,
++	0x00000007, 0x000001cf, 0x000001ce, 0x000001cd, 0x0003003e, 0x0000016d, 0x000001cf, 0x000200f9,
++	0x00000172, 0x000200f8, 0x00000172, 0x0004003d, 0x00000032, 0x000001d0, 0x0000015d, 0x0004003d,
++	0x00000007, 0x000001d1, 0x00000139, 0x0004003d, 0x00000007, 0x000001d2, 0x0000016d, 0x00060050,
++	0x00000033, 0x000001d3, 0x000001d0, 0x000001d0, 0x000001d0, 0x000600a9, 0x00000007, 0x000001d4,
++	0x000001d3, 0x000001d1, 0x000001d2, 0x0003003e, 0x00000118, 0x000001d4, 0x0004003d, 0x00000032,
++	0x000001d5, 0x000000e7, 0x000400a8, 0x00000032, 0x000001d6, 0x000001d5, 0x0004003d, 0x00000032,
++	0x000001d7, 0x00000165, 0x000400a8, 0x00000032, 0x000001d8, 0x000001d7, 0x000500a6, 0x00000032,
++	0x000001d9, 0x000001d6, 0x000001d8, 0x000400a8, 0x00000032, 0x000001da, 0x000001d9, 0x000300f7,
++	0x000001dc, 0x00000000, 0x000400fa, 0x000001da, 0x000001db, 0x000001dc, 0x000200f8, 0x000001db,
++	0x0004003d, 0x00000032, 0x000001dd, 0x0000015d, 0x0004003d, 0x00000032, 0x000001de, 0x00000161,
++	0x000500a6, 0x00000032, 0x000001df, 0x000001dd, 0x000001de, 0x000400a8, 0x00000032, 0x000001e0,
++	0x000001df, 0x000200f9, 0x000001dc, 0x000200f8, 0x000001dc, 0x000700f5, 0x00000032, 0x000001e1,
++	0x000001d9, 0x00000172, 0x000001e0, 0x000001db, 0x000300f7, 0x000001e3, 0x00000002, 0x000400fa,
++	0x000001e1, 0x000001e2, 0x000001e3, 0x000200f8, 0x000001e2, 0x0004003d, 0x00000007, 0x000001e6,
++	0x00000139, 0x0003003e, 0x000001e5, 0x000001e6, 0x00050039, 0x00000007, 0x000001e7, 0x0000000b,
++	0x000001e5, 0x00060041, 0x000000ea, 0x000001e8, 0x00000050, 0x000000e8, 0x000000e9, 0x0004003d,
++	0x00000006, 0x000001e9, 0x000001e8, 0x000500ba, 0x00000032, 0x000001ea, 0x000001e9, 0x00000087,
++	0x000300f7, 0x000001ed, 0x00000000, 0x000400fa, 0x000001ea, 0x000001ec, 0x000001f1, 0x000200f8,
++	0x000001ec, 0x0004003d, 0x00000007, 0x000001ef, 0x0000016d, 0x0003003e, 0x000001ee, 0x000001ef,
++	0x00050039, 0x00000007, 0x000001f0, 0x0000000b, 0x000001ee, 0x0003003e, 0x000001eb, 0x000001f0,
++	0x000200f9, 0x000001ed, 0x000200f8, 0x000001f1, 0x0004003d, 0x00000007, 0x000001f2, 0x0000016d,
++	0x0003003e, 0x000001eb, 0x000001f2, 0x000200f9, 0x000001ed, 0x000200f8, 0x000001ed, 0x0004003d,
++	0x00000007, 0x000001f3, 0x000001eb, 0x0004003d, 0x00000007, 0x000001f4, 0x00000141, 0x00060050,
++	0x00000007, 0x000001f5, 0x00000064, 0x00000064, 0x00000064, 0x00050083, 0x00000007, 0x000001f6,
++	0x000001f5, 0x000001f4, 0x00050085, 0x00000007, 0x000001f7, 0x000001f3, 0x000001f6, 0x00050081,
++	0x00000007, 0x000001f8, 0x000001e7, 0x000001f7, 0x0003003e, 0x000001e4, 0x000001f8, 0x0004003d,
++	0x00000007, 0x000001fa, 0x000000f2, 0x0003003e, 0x000001f9, 0x000001fa, 0x00050039, 0x00000007,
++	0x000001fb, 0x0000000b, 0x000001f9, 0x0004003d, 0x00000007, 0x000001fc, 0x000001e4, 0x0004003d,
++	0x00000007, 0x000001fd, 0x000000f3, 0x00060050, 0x00000007, 0x000001fe, 0x00000064, 0x00000064,
++	0x00000064, 0x00050083, 0x00000007, 0x000001ff, 0x000001fe, 0x000001fd, 0x00050085, 0x00000007,
++	0x00000200, 0x000001fc, 0x000001ff, 0x00050081, 0x00000007, 0x00000201, 0x000001fb, 0x00000200,
++	0x0003003e, 0x000001e4, 0x00000201, 0x000300f7, 0x00000204, 0x00000000, 0x000400fa, 0x000000ef,
++	0x00000203, 0x00000215, 0x000200f8, 0x00000203, 0x0004003d, 0x00000007, 0x00000205, 0x000001e4,
++	0x00050041, 0x00000053, 0x00000206, 0x00000050, 0x000000e8, 0x0004003d, 0x0000004d, 0x00000207,
++	0x00000206, 0x0008004f, 0x00000007, 0x00000208, 0x00000207, 0x00000207, 0x00000000, 0x00000001,
++	0x00000002, 0x00050085, 0x00000007, 0x00000209, 0x00000205, 0x00000208, 0x0003003e, 0x0000020a,
++	0x00000209, 0x00050039, 0x00000007, 0x0000020b, 0x0000000e, 0x0000020a, 0x00050041, 0x00000053,
++	0x0000020d, 0x00000050, 0x0000020c, 0x0004003d, 0x0000004d, 0x0000020e, 0x0000020d, 0x0008004f,
++	0x00000007, 0x0000020f, 0x0000020e, 0x0000020e, 0x00000000, 0x00000001, 0x00000002, 0x00050085,
++	0x00000007, 0x00000210, 0x0000020b, 0x0000020f, 0x00060041, 0x000000ea, 0x00000211, 0x00000050,
++	0x0000020c, 0x000000e9, 0x0004003d, 0x00000006, 0x00000212, 0x00000211, 0x00060050, 0x00000007,
++	0x00000213, 0x00000212, 0x00000212, 0x00000212, 0x0007000c, 0x00000007, 0x00000214, 0x00000001,
++	0x00000028, 0x00000210, 0x00000213, 0x0003003e, 0x00000202, 0x00000214, 0x000200f9, 0x00000204,
++	0x000200f8, 0x00000215, 0x0004003d, 0x00000007, 0x00000217, 0x000001e4, 0x0003003e, 0x00000216,
++	0x00000217, 0x00050039, 0x00000007, 0x00000218, 0x0000000e, 0x00000216, 0x0003003e, 0x00000202,
++	0x00000218, 0x000200f9, 0x00000204, 0x000200f8, 0x00000204, 0x0004003d, 0x00000007, 0x00000219,
++	0x00000202, 0x0003003e, 0x00000118, 0x00000219, 0x000200f9, 0x000001e3, 0x000200f8, 0x000001e3,
++	0x000200f9, 0x00000126, 0x000200f8, 0x00000126, 0x000300f7, 0x0000021c, 0x00000000, 0x000400fa,
++	0x0000021a, 0x0000021b, 0x0000021c, 0x000200f8, 0x0000021b, 0x0004003d, 0x00000007, 0x0000021f,
++	0x00000118, 0x0003003e, 0x0000021e, 0x0000021f, 0x00050041, 0x00000053, 0x00000221, 0x00000050,
++	0x0000021d, 0x0004003d, 0x0000004d, 0x00000222, 0x00000221, 0x0007004f, 0x00000010, 0x00000223,
++	0x00000222, 0x00000222, 0x00000002, 0x00000003, 0x0003003e, 0x00000220, 0x00000223, 0x00060039,
++	0x00000007, 0x00000224, 0x00000021, 0x0000021e, 0x00000220, 0x0003003e, 0x00000118, 0x00000224,
++	0x000200f9, 0x0000021c, 0x000200f8, 0x0000021c, 0x0004003d, 0x00000007, 0x00000227, 0x00000118,
++	0x00050051, 0x00000006, 0x00000228, 0x00000227, 0x00000000, 0x00050051, 0x00000006, 0x00000229,
++	0x00000227, 0x00000001, 0x00050051, 0x00000006, 0x0000022a, 0x00000227, 0x00000002, 0x00070050,
++	0x0000004d, 0x0000022b, 0x00000228, 0x00000229, 0x0000022a, 0x00000064, 0x0003003e, 0x00000226,
++	0x0000022b, 0x000100fd, 0x00010038, 0x00050036, 0x00000007, 0x0000000b, 0x00000000, 0x00000009,
++	0x00030037, 0x00000008, 0x0000000a, 0x000200f8, 0x0000000c, 0x0004003d, 0x00000007, 0x00000023,
++	0x0000000a, 0x0005008e, 0x00000007, 0x00000025, 0x00000023, 0x00000024, 0x00060050, 0x00000007,
++	0x00000027, 0x00000026, 0x00000026, 0x00000026, 0x00050081, 0x00000007, 0x00000028, 0x00000025,
++	0x00000027, 0x0007000c, 0x00000007, 0x0000002b, 0x00000001, 0x0000001a, 0x00000028, 0x0000002a,
++	0x0004003d, 0x00000007, 0x0000002c, 0x0000000a, 0x0005008e, 0x00000007, 0x0000002e, 0x0000002c,
++	0x0000002d, 0x0004003d, 0x00000007, 0x0000002f, 0x0000000a, 0x000500bc, 0x00000033, 0x00000034,
++	0x0000002f, 0x00000031, 0x000600a9, 0x00000007, 0x00000035, 0x00000034, 0x0000002e, 0x0000002b,
++	0x000200fe, 0x00000035, 0x00010038, 0x00050036, 0x00000007, 0x0000000e, 0x00000000, 0x00000009,
++	0x00030037, 0x00000008, 0x0000000d, 0x000200f8, 0x0000000f, 0x0004003d, 0x00000007, 0x00000038,
++	0x0000000d, 0x0007000c, 0x00000007, 0x0000003b, 0x00000001, 0x0000001a, 0x00000038, 0x0000003a,
++	0x0005008e, 0x00000007, 0x0000003d, 0x0000003b, 0x0000003c, 0x00060050, 0x00000007, 0x0000003f,
++	0x0000003e, 0x0000003e, 0x0000003e, 0x00050083, 0x00000007, 0x00000040, 0x0000003d, 0x0000003f,
++	0x0004003d, 0x00000007, 0x00000041, 0x0000000d, 0x0005008e, 0x00000007, 0x00000043, 0x00000041,
++	0x00000042, 0x0004003d, 0x00000007, 0x00000044, 0x0000000d, 0x000500bc, 0x00000033, 0x00000047,
++	0x00000044, 0x00000046, 0x000600a9, 0x00000007, 0x00000048, 0x00000047, 0x00000043, 0x00000040,
++	0x000200fe, 0x00000048, 0x00010038, 0x00050036, 0x00000006, 0x00000015, 0x00000000, 0x00000012,
++	0x00030037, 0x00000011, 0x00000013, 0x00030037, 0x00000011, 0x00000014, 0x000200f8, 0x00000016,
++	0x0004003b, 0x00000011, 0x0000004b, 0x00000007, 0x0004003b, 0x00000011, 0x00000060, 0x00000007,
++	0x0004003b, 0x00000073, 0x0000007b, 0x00000007, 0x0004003b, 0x00000073, 0x0000008c, 0x00000007,
++	0x0004003d, 0x00000010, 0x0000004c, 0x00000013, 0x00050041, 0x00000053, 0x00000054, 0x00000050,
++	0x00000052, 0x0004003d, 0x0000004d, 0x00000055, 0x00000054, 0x0007004f, 0x00000010, 0x00000056,
++	0x00000055, 0x00000055, 0x00000000, 0x00000001, 0x00050083, 0x00000010, 0x00000057, 0x0000004c,
++	0x00000056, 0x00050041, 0x00000053, 0x00000058, 0x00000050, 0x00000052, 0x0004003d, 0x0000004d,
++	0x00000059, 0x00000058, 0x0007004f, 0x00000010, 0x0000005a, 0x00000059, 0x00000059, 0x00000002,
++	0x00000003, 0x00050041, 0x00000053, 0x0000005b, 0x00000050, 0x00000052, 0x0004003d, 0x0000004d,
++	0x0000005c, 0x0000005b, 0x0007004f, 0x00000010, 0x0000005d, 0x0000005c, 0x0000005c, 0x00000000,
++	0x00000001, 0x00050083, 0x00000010, 0x0000005e, 0x0000005a, 0x0000005d, 0x00050088, 0x00000010,
++	0x0000005f, 0x00000057, 0x0000005e, 0x0003003e, 0x0000004b, 0x0000005f, 0x0004003d, 0x00000010,
++	0x00000061, 0x0000004b, 0x0005008e, 0x00000010, 0x00000063, 0x00000061, 0x00000062, 0x00050050,
++	0x00000010, 0x00000065, 0x00000064, 0x00000064, 0x00050083, 0x00000010, 0x00000066, 0x00000063,
++	0x00000065, 0x0006000c, 0x00000010, 0x00000067, 0x00000001, 0x00000004, 0x00000066, 0x0003003e,
++	0x00000060, 0x00000067, 0x00050041, 0x00000053, 0x00000069, 0x00000050, 0x00000068, 0x0004003d,
++	0x0000004d, 0x0000006a, 0x00000069, 0x0007004f, 0x00000010, 0x0000006b, 0x0000006a, 0x0000006a,
++	0x00000000, 0x00000001, 0x00050041, 0x00000053, 0x0000006c, 0x00000050, 0x00000068, 0x0004003d,
++	0x0000004d, 0x0000006d, 0x0000006c, 0x0007004f, 0x00000010, 0x0000006e, 0x0000006d, 0x0000006d,
++	0x00000002, 0x00000003, 0x0004003d, 0x00000010, 0x0000006f, 0x0000004b, 0x0008000c, 0x00000010,
++	0x00000070, 0x00000001, 0x0000002e, 0x0000006b, 0x0000006e, 0x0000006f, 0x0003003e, 0x00000014,
++	0x00000070, 0x00050041, 0x00000073, 0x00000074, 0x00000060, 0x00000072, 0x0004003d, 0x00000006,
++	0x00000075, 0x00000074, 0x00050041, 0x00000073, 0x00000077, 0x00000060, 0x00000076, 0x0004003d,
++	0x00000006, 0x00000078, 0x00000077, 0x0007000c, 0x00000006, 0x00000079, 0x00000001, 0x00000028,
++	0x00000075, 0x00000078, 0x000500b8, 0x00000032, 0x0000007a, 0x00000079, 0x00000064, 0x000300f7,
++	0x0000007d, 0x00000000, 0x000400fa, 0x0000007a, 0x0000007c, 0x0000008a, 0x000200f8, 0x0000007c,
++	0x00050041, 0x00000073, 0x0000007e, 0x00000060, 0x00000072, 0x0004003d, 0x00000006, 0x0000007f,
++	0x0000007e, 0x00050041, 0x00000073, 0x00000080, 0x00000060, 0x00000076, 0x0004003d, 0x00000006,
++	0x00000081, 0x00000080, 0x0007000c, 0x00000006, 0x00000082, 0x00000001, 0x00000028, 0x0000007f,
++	0x00000081, 0x00050083, 0x00000006, 0x00000084, 0x00000082, 0x00000083, 0x00050085, 0x00000006,
++	0x00000086, 0x00000084, 0x00000085, 0x0008000c, 0x00000006, 0x00000088, 0x00000001, 0x0000002b,
++	0x00000086, 0x00000087, 0x00000064, 0x00050083, 0x00000006, 0x00000089, 0x00000064, 0x00000088,
++	0x0003003e, 0x0000007b, 0x00000089, 0x000200f9, 0x0000007d, 0x000200f8, 0x0000008a, 0x0003003e,
++	0x0000007b, 0x00000087, 0x000200f9, 0x0000007d, 0x000200f8, 0x0000007d, 0x0004003d, 0x00000006,
++	0x0000008b, 0x0000007b, 0x0003003e, 0x0000008c, 0x0000008b, 0x0004003d, 0x00000006, 0x0000008d,
++	0x0000008c, 0x000200fe, 0x0000008d, 0x00010038, 0x00050036, 0x00000006, 0x00000019, 0x00000000,
++	0x00000017, 0x00030037, 0x00000011, 0x00000018, 0x000200f8, 0x0000001a, 0x0004003b, 0x00000011,
++	0x00000090, 0x00000007, 0x0004003b, 0x00000073, 0x000000a1, 0x00000007, 0x0004003d, 0x00000010,
++	0x00000091, 0x00000018, 0x00050041, 0x00000053, 0x00000093, 0x00000050, 0x00000092, 0x0004003d,
++	0x0000004d, 0x00000094, 0x00000093, 0x0007004f, 0x00000010, 0x00000095, 0x00000094, 0x00000094,
++	0x00000000, 0x00000001, 0x00050083, 0x00000010, 0x00000096, 0x00000091, 0x00000095, 0x0006000c,
++	0x00000010, 0x00000097, 0x00000001, 0x00000004, 0x00000096, 0x00050041, 0x00000053, 0x00000098,
++	0x00000050, 0x00000092, 0x0004003d, 0x0000004d, 0x00000099, 0x00000098, 0x0007004f, 0x00000010,
++	0x0000009a, 0x00000099, 0x00000099, 0x00000002, 0x00000003, 0x0007000c, 0x00000010, 0x0000009b,
++	0x00000001, 0x00000030, 0x00000097, 0x0000009a, 0x0003003e, 0x00000090, 0x0000009b, 0x00050041,
++	0x00000073, 0x0000009c, 0x00000090, 0x00000072, 0x0004003d, 0x00000006, 0x0000009d, 0x0000009c,
++	0x00050041, 0x00000073, 0x0000009e, 0x00000090, 0x00000076, 0x0004003d, 0x00000006, 0x0000009f,
++	0x0000009e, 0x00050085, 0x00000006, 0x000000a0, 0x0000009d, 0x0000009f, 0x0003003e, 0x000000a1,
++	0x000000a0, 0x0004003d, 0x00000006, 0x000000a2, 0x000000a1, 0x000200fe, 0x000000a2, 0x00010038,
++	0x00050036, 0x00000006, 0x0000001c, 0x00000000, 0x00000017, 0x00030037, 0x00000011, 0x0000001b,
++	0x000200f8, 0x0000001d, 0x0004003b, 0x00000011, 0x000000a5, 0x00000007, 0x0004003b, 0x00000073,
++	0x000000b7, 0x00000007, 0x00050041, 0x00000053, 0x000000a7, 0x00000050, 0x000000a6, 0x0004003d,
++	0x0000004d, 0x000000a8, 0x000000a7, 0x0007004f, 0x00000010, 0x000000a9, 0x000000a8, 0x000000a8,
++	0x00000000, 0x00000001, 0x0004003d, 0x00000010, 0x000000aa, 0x0000001b, 0x0007000c, 0x00000010,
++	0x000000ab, 0x00000001, 0x00000030, 0x000000a9, 0x000000aa, 0x0004003d, 0x00000010, 0x000000ac,
++	0x0000001b, 0x00050041, 0x00000053, 0x000000ad, 0x00000050, 0x000000a6, 0x0004003d, 0x0000004d,
++	0x000000ae, 0x000000ad, 0x0007004f, 0x00000010, 0x000000af, 0x000000ae, 0x000000ae, 0x00000002,
++	0x00000003, 0x0007000c, 0x00000010, 0x000000b0, 0x00000001, 0x00000030, 0x000000ac, 0x000000af,
++	0x00050085, 0x00000010, 0x000000b1, 0x000000ab, 0x000000b0, 0x0003003e, 0x000000a5, 0x000000b1,
++	0x00050041, 0x00000073, 0x000000b2, 0x000000a5, 0x00000072, 0x0004003d, 0x00000006, 0x000000b3,
++	0x000000b2, 0x00050041, 0x00000073, 0x000000b4, 0x000000a5, 0x00000076, 0x0004003d, 0x00000006,
++	0x000000b5, 0x000000b4, 0x00050085, 0x00000006, 0x000000b6, 0x000000b3, 0x000000b5, 0x0003003e,
++	0x000000b7, 0x000000b6, 0x0004003d, 0x00000006, 0x000000b8, 0x000000b7, 0x000200fe, 0x000000b8,
++	0x00010038, 0x00050036, 0x00000007, 0x00000021, 0x00000000, 0x0000001e, 0x00030037, 0x00000008,
++	0x0000001f, 0x00030037, 0x00000011, 0x00000020, 0x000200f8, 0x00000022, 0x0004003b, 0x00000008,
++	0x000000bb, 0x00000007, 0x0004003b, 0x00000008, 0x000000cc, 0x00000007, 0x0004003d, 0x00000007,
++	0x000000bc, 0x0000001f, 0x00050041, 0x00000073, 0x000000bd, 0x00000020, 0x00000076, 0x0004003d,
++	0x00000006, 0x000000be, 0x000000bd, 0x0005008e, 0x00000007, 0x000000bf, 0x000000bc, 0x000000be,
++	0x00060050, 0x00000007, 0x000000c0, 0x00000064, 0x00000064, 0x00000064, 0x00050083, 0x00000007,
++	0x000000c1, 0x000000c0, 0x000000bf, 0x0007000c, 0x00000007, 0x000000c3, 0x00000001, 0x00000028,
++	0x000000c1, 0x000000c2, 0x0003003e, 0x000000bb, 0x000000c3, 0x0004003d, 0x00000007, 0x000000c4,
++	0x0000001f, 0x00050041, 0x00000073, 0x000000c5, 0x00000020, 0x00000072, 0x0004003d, 0x00000006,
++	0x000000c6, 0x000000c5, 0x0004003d, 0x00000007, 0x000000c7, 0x000000bb, 0x0005008e, 0x00000007,
++	0x000000c8, 0x000000c7, 0x000000c6, 0x0004003d, 0x00000007, 0x000000c9, 0x000000bb, 0x00050085,
++	0x00000007, 0x000000ca, 0x000000c8, 0x000000c9, 0x00050081, 0x00000007, 0x000000cb, 0x000000c4,
++	0x000000ca, 0x0003003e, 0x000000cc, 0x000000cb, 0x0004003d, 0x00000007, 0x000000cd, 0x000000cc,
++	0x000200fe, 0x000000cd, 0x00010038,
++};
+diff --git a/src/xrt/compositor/main/test_page.c b/src/xrt/compositor/main/test_page.c
+new file mode 100755
+index 0000000..2d9732a
+--- /dev/null
++++ b/src/xrt/compositor/main/test_page.c
+@@ -0,0 +1,158 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_page.c: quest1_page.h: the texture coordinates of a place in the eye's buffer are those of the point SteamVR's vertex shader puts
++// there, flat and bent, from anywhere; the rectangle left out of the frame shows nothing but the panel; and every cell of the warp is
++// drawn once, with the page wherever one of its pixels may read it. Build: gcc -std=gnu11 -O2 test_page.c -o test_page -lm
++#include "quest1_page.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++
++static int fails;
++#define CHECK(c) \
++	do { \
++		if (!(c) && fails++ < 10) \
++			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
++	} while (0)
++
++static float
++rnd(float a, float b)
++{
++	return a + (b - a) * (float)rand() / (float)RAND_MAX;
++}
++
++static void
++turn(float *m, float yaw, float pitch, float roll, float scale, float x, float y, float z)
++{
++	const float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch), cr = cosf(roll), sr = sinf(roll);
++	const float r[9] = {cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp, cp * sr, cp * cr, -sp,
++	                    -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp};
++	for (int i = 0; i < 3; i++) {
++		for (int k = 0; k < 3; k++) {
++			m[i * 4 + k] = r[i * 3 + k] * scale;
++		}
++	}
++	m[3] = x, m[7] = y, m[11] = z;
++	m[12] = m[13] = m[14] = 0, m[15] = 1;
++}
++
++#define G 40
++#define NV ((G + 1) * (G + 1))
++
++int
++main(void)
++{
++	srand(5);
++	int made = 0;
++	for (int round = 0; round < 4000; round++) {
++		float model[16], view[16], proj[16] = {0};
++		// the eye looks along -z, the panel in front of it faces it
++		turn(view, rnd(-0.6f, 0.6f), rnd(-0.4f, 0.4f), rnd(-0.3f, 0.3f), 1, rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), 0);
++		turn(model, rnd(-0.5f, 0.5f), rnd(-0.3f, 0.3f), 0, rnd(0.6f, 2.5f), rnd(-0.5f, 0.5f), rnd(-0.5f, 0.5f), rnd(-3, -1));
++		proj[0] = rnd(0.7f, 1.1f), proj[2] = rnd(-0.2f, 0.2f), proj[5] = rnd(0.7f, 1.1f), proj[6] = rnd(-0.2f, 0.2f);
++		proj[10] = -1, proj[11] = -0.1f, proj[14] = -1;
++		const bool curved = round & 1;
++		struct q1_page_draw d = {.model = model, .view = view, .proj = proj, .sy = 0.5625f, .ty = rnd(-0.1f, 0.1f), .sx = 1, .tx = 0,
++		                         .curved = curved, .radius = rnd(0.6f, 3), .ax = 0.5f, .bx = 1, .ay = 0.5f, .by = 1,
++		                         .uv0 = {0, 1}, .uv1 = {1, 0}};
++		d.span = 1.0f / d.radius, d.start = d.span / 2; // as SteamVR's: the panel's width along the arc
++		struct q1d_page_half p;
++		if (!q1_page_make(&d, 1500, 1664, &p)) {
++			continue;
++		}
++		made++;
++		for (int i = 0; i < 40; i++) {
++			const float s = rnd(0, 1), t = rnd(0, 1);
++			float at[2], uv[2] = {-1, -1}, depth = -1;
++			if (!q1_page_project(&d, s, t, at) || at[0] < 0 || at[0] > 1 || at[1] < 0 || at[1] > 1) {
++				continue;
++			}
++			CHECK(q1_page_uv(&p, at[0], at[1], uv, &depth));
++			CHECK(fabsf(uv[0] - s) < 2e-3f && fabsf(uv[1] - (1 - t)) < 2e-3f && depth > 0.05f);
++		}
++		for (int i = 0; i < 40; i++) { // in the rectangle: the panel, all of it
++			float uv[2] = {-1, -1};
++			CHECK(q1_page_uv(&p, rnd(p.rect[0], p.rect[2]), rnd(p.rect[1], p.rect[3]), uv, NULL));
++			CHECK(uv[0] > 0 && uv[0] < 1 && uv[1] > 0 && uv[1] < 1);
++		}
++		// the warp's cells over it: a bent grid, its channels apart
++		static float uv[NV][6];
++		static uint8_t mask[NV];
++		static uint16_t idx[G * G * 6], was[G * G * 6];
++		const float zoom = rnd(0.9f, 1.3f), dx = rnd(-0.1f, 0.1f), dy = rnd(-0.1f, 0.1f), roll = rnd(-0.1f, 0.1f);
++		for (int j = 0; j <= G; j++) {
++			for (int i = 0; i <= G; i++) {
++				const float x = (float)i / G - 0.5f, y = (float)j / G - 0.5f, k = zoom * (1 + 0.6f * (x * x + y * y));
++				for (int c = 0; c < 3; c++) {
++					const float q = k * (1 + 0.01f * (float)(c - 1));
++					uv[j * (G + 1) + i][2 * c] = 0.5f + dx + q * (x - roll * y);
++					uv[j * (G + 1) + i][2 * c + 1] = 0.5f + dy + q * (y + roll * x);
++				}
++				mask[j * (G + 1) + i] = q1_page_mask(uv[j * (G + 1) + i], p.rect);
++			}
++		}
++		uint32_t n = 0;
++		for (int j = 0; j < G; j++) {
++			for (int i = 0; i < G; i++) {
++				if (rand() % 8 == 0) {
++					continue; // (warp_cull left it out)
++				}
++				const uint16_t a = (uint16_t)(j * (G + 1) + i), b = a + 1, c = a + G + 1, e = c + 1;
++				uint16_t *q = idx + n;
++				q[0] = a, q[1] = b, q[2] = c, q[3] = b, q[4] = e, q[5] = c;
++				n += 6;
++			}
++		}
++		memcpy(was, idx, sizeof(was));
++		uint32_t edge, in;
++		const uint32_t none = q1_page_split(mask, idx, n, &edge, &in);
++		CHECK(none + edge + in == n && none % 6 == 0 && edge % 6 == 0);
++		static uint8_t seen[NV];
++		memset(seen, 0, sizeof(seen));
++		for (uint32_t k = 0; k < n; k += 6) {
++			const uint16_t *q = idx + k;
++			CHECK(q[1] == q[0] + 1 && q[2] == q[0] + G + 1 && q[4] == q[2] + 1 && q[3] == q[1] && q[5] == q[2]);
++			CHECK(seen[q[0]]++ == 0);
++			int hit = 0, all = 1;
++			for (int s = 0; s < 6; s++) {
++				const float fx = rnd(0, 1), fy = rnd(0, 1);
++				for (int c = 0; c < 3; c++) {
++					float g[2];
++					for (int o = 0; o < 2; o++) {
++						g[o] = (1 - fy) * ((1 - fx) * uv[q[0]][2 * c + o] + fx * uv[q[1]][2 * c + o]) +
++						       fy * ((1 - fx) * uv[q[2]][2 * c + o] + fx * uv[q[4]][2 * c + o]);
++					}
++					const int inside = g[0] > p.rect[0] + 1e-5f && g[0] < p.rect[2] - 1e-5f && g[1] > p.rect[1] + 1e-5f &&
++					                   g[1] < p.rect[3] - 1e-5f;
++					const int outside = g[0] < p.rect[0] - 1e-5f || g[0] > p.rect[2] + 1e-5f || g[1] < p.rect[1] - 1e-5f ||
++					                    g[1] > p.rect[3] + 1e-5f;
++					hit |= inside, all &= !outside;
++				}
++			}
++			CHECK(k >= none || !hit);      // nothing of the page in a cell drawn without it
++			CHECK(k < none + edge || all); // and nothing else in one drawn without looking
++		}
++		for (uint32_t k = 0; k < n; k += 6) {
++			CHECK(seen[was[k]] == 1);
++		}
++	}
++	CHECK(made > 1000);
++	// what it does not know is drawn as ever
++	float m[16], v[16], P[16] = {0};
++	turn(v, 0, 0, 0, 1, 0, 0, 0), turn(m, 0, 0, 0, 1, 0, 0, -1.5f);
++	P[0] = P[5] = 0.9f, P[14] = -1;
++	struct q1_page_draw d = {.model = m, .view = v, .proj = P, .sy = 0.5625f, .sx = 1, .ax = 0.5f, .bx = 1, .ay = 0.5f, .by = 1,
++	                         .uv0 = {0, 1}, .uv1 = {1, 0}};
++	struct q1d_page_half p;
++	CHECK(q1_page_make(&d, 1500, 1664, &p));
++	m[11] = -9; // too small
++	CHECK(!q1_page_make(&d, 1500, 1664, &p));
++	m[11] = 1; // behind the eye
++	CHECK(!q1_page_make(&d, 1500, 1664, &p));
++	m[11] = -1.5f, P[1] = 0.1f; // another projection
++	CHECK(!q1_page_make(&d, 1500, 1664, &p));
++	if (!fails) {
++		printf("test_page: all checks passed (%d panels)\n", made);
++	}
++	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/quest1_warp_soa.h b/src/xrt/compositor/main/quest1_warp_soa.h
+new file mode 100755
+index 0000000..c3ec544
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_warp_soa.h
+@@ -0,0 +1,284 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief The warp's per-vertex work, four vertices at a time.
++ *
++ * Each vsync the warp takes the 1681 vertices of a panel through the picture's re-projection, a panel's cylinder and the places something was
++ * drawn at, three colour channels each. One vertex after the other, with the mesh of the frame itself, that was 1.9 ms of CPU of the 9.6 a
++ * vsync has at 104 Hz: the commit then came too late 300 times a minute as soon as Steam worked (2026-12-24). As arrays of one kind of value
++ * each, without a branch, the compiler makes NEON of them.
++ *
++ * The same values as the functions they stand for (quest1_page.h, quest1_warp_cover.h): test_warp_soa.c.
++ */
++#pragma once
++
++#include "quest1_page.h"
++#include "quest1_warp_cover.h"
++#include "quest1_warp_edge.h"
++
++#ifdef __aarch64__
++#include <arm_neon.h>
++#endif
++
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC push_options
++#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
++#endif
++
++//! Vertices, up to a multiple of four
++#define Q1_SOA_N 1684
++
++struct q1_soa
++{
++	float u[3][Q1_SOA_N], v[3][Q1_SOA_N]; //!< each channel's place
++	float u0[Q1_SOA_N], u1[Q1_SOA_N], v0[Q1_SOA_N], v1[Q1_SOA_N]; //!< the least and the most of the three
++} __attribute__((aligned(16)));
++
++static inline void
++q1_soa_extremes(struct q1_soa *s, int n)
++{
++	for (int i = 0; i < n; i++) {
++		const float a = s->u[0][i], b = s->u[1][i], c = s->u[2][i], d = a < b ? a : b, e = a < b ? b : a;
++		s->u0[i] = d < c ? d : c;
++		s->u1[i] = e < c ? c : e;
++	}
++	for (int i = 0; i < n; i++) {
++		const float a = s->v[0][i], b = s->v[1][i], c = s->v[2][i], d = a < b ? a : b, e = a < b ? b : a;
++		s->v0[i] = d < c ? d : c;
++		s->v1[i] = e < c ? c : e;
++	}
++}
++
++//! From the vertices of a mesh: x, y, then u, v of the three channels
++static inline void
++q1_soa_from(struct q1_soa *s, const float *mesh, int n)
++{
++	for (int i = 0; i < n; i++) {
++		const float *f = mesh + 8 * i;
++		s->u[0][i] = f[2], s->v[0][i] = f[3];
++		s->u[1][i] = f[4], s->v[1][i] = f[5];
++		s->u[2][i] = f[6], s->v[2][i] = f[7];
++	}
++	q1_soa_extremes(s, n);
++}
++
++//! To the vertices of a mesh at the places of `mesh`, n of them from `at`. Not straight into the vertex buffer: its memory is write-combined, and takes these
++//! single values one by one, 0.5 ms a mesh; copied there whole (memcpy) it is a tenth of that
++static inline void
++q1_soa_to(const struct q1_soa *s, const float *mesh, float *out, int at, int n)
++{
++	for (int i = at; i < at + n; i++) {
++		float *o = out + 8 * i;
++		o[0] = mesh[8 * i], o[1] = mesh[8 * i + 1];
++		o[2] = s->u[0][i], o[3] = s->v[0][i];
++		o[4] = s->u[1][i], o[5] = s->v[1][i];
++		o[6] = s->u[2][i], o[7] = s->v[2][i];
++	}
++}
++
++//! What a head turn uncovers beyond the picture takes its edge, unless one of its places `o` that show a part of the frame (`f`) is further
++//! than the fill goes (quest1_warp_edge.h). The vertices around the frame too: a cell across the frame's border is cut there by the
++//! frame's own texture, black and opaque beyond its edge; with those left where they were, the picture ended a cell too soon
++static inline void
++q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
++{
++	const float t = 1.0f / 1024, far0 = -Q1_WARP_PICTURE_FILL, far1 = 1.0f + Q1_WARP_PICTURE_FILL; // a texel of a view: 1024 rows
++	float lo[2], hi[2], a[2], b[2]; // the furthest places, and the edges
++	for (int c = 0; c < 2; c++) {
++		const float from = sh->uv[c], size = sh->uv[c + 2] - from;
++		lo[c] = from + size * (size > 0 ? far0 : far1), hi[c] = from + size * (size > 0 ? far1 : far0);
++		a[c] = from + size * (size > 0 ? t : 1.0f - t), b[c] = from + size * (size > 0 ? 1.0f - t : t);
++	}
++	uint32_t beyond = 0;
++	for (int k = 0; k < 3; k++) {
++		const float *restrict fu = f->u[k], *restrict fv = f->v[k], *restrict pu = o->u[k], *restrict pv = o->v[k];
++		for (int i = 0; i < n; i++) {
++			const int in = (fu[i] >= 0.0f) & (fu[i] <= 1.0f) & (fv[i] >= 0.0f) & (fv[i] <= 1.0f);
++			const int near = (pu[i] >= lo[0]) & (pu[i] <= hi[0]) & (pv[i] >= lo[1]) & (pv[i] <= hi[1]);
++			beyond += (uint32_t)(in & !near);
++		}
++	}
++	for (int k = 0; k < 3 && beyond == 0; k++) {
++		float *restrict pu = o->u[k], *restrict pv = o->v[k];
++		for (int i = 0; i < n; i++) {
++			const float x = pu[i], y = pv[i];
++			const int in = x > -9.0f;
++			const float u = x < a[0] ? a[0] : x > b[0] ? b[0] : x, v = y < a[1] ? a[1] : y > b[1] ? b[1] : y;
++			pu[i] = in ? u : x;
++			pv[i] = in ? v : y;
++		}
++	}
++}
++
++//! The places `f` of the frame's buffer through the picture's re-projection (q1d_stream_half's h and uv). Behind the eye: -10.
++//! fill: see q1_soa_fill
++static inline void
++q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, bool fill, int n)
++{
++	const float *m = sh->h;
++	const float su = sh->uv[2] - sh->uv[0], sv = sh->uv[3] - sh->uv[1], ou = sh->uv[0], ov = sh->uv[1];
++	for (int k = 0; k < 3; k++) {
++		const float *restrict fu = f->u[k], *restrict fv = f->v[k];
++		float *restrict pu = o->u[k], *restrict pv = o->v[k];
++		for (int i = 0; i < n; i++) {
++			const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
++			const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
++			const int seen = (fu[i] > -5.0f) & (cw > 1e-6f);
++			const float iw = 0.5f / (seen ? cw : 1.0f);
++			const float a = ou + su * (0.5f + cx * iw), b = ov + sv * (0.5f - cy * iw);
++			pu[i] = seen ? a : -10.0f;
++			pv[i] = seen ? b : -10.0f;
++		}
++	}
++	if (fill) {
++		q1_soa_fill(sh, f, o, n);
++	}
++	q1_soa_extremes(o, n);
++}
++
++//! atan2f to 1e-6
++static inline float
++q1_atan2(float y, float x)
++{
++	const float ax = fabsf(x), ay = fabsf(y), hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax;
++	const float a = lo / (hi > 1e-20f ? hi : 1e-20f), s = a * a;
++	float r = 0.0028662257f;
++	r = r * s - 0.0161657367f;
++	r = r * s + 0.0429096138f;
++	r = r * s - 0.0752896400f;
++	r = r * s + 0.1065626393f;
++	r = r * s - 0.1420889944f;
++	r = r * s + 0.1999355085f;
++	r = r * s - 0.3333314528f;
++	r = r * s * a + a;
++	r = ay > ax ? 1.57079632679f - r : r;
++	r = x < 0 ? 3.14159265359f - r : r;
++	return y < 0 ? -r : r;
++}
++
++//! In place, 0 for what is under 0. (sqrtf may set errno, and one in a loop kept the compiler from making NEON of all of it)
++static inline void
++q1_soa_sqrt(float *g, int n)
++{
++	int i = 0;
++#ifdef __aarch64__
++	for (; i + 4 <= n; i += 4) {
++		vst1q_f32(g + i, vsqrtq_f32(vmaxq_f32(vld1q_f32(g + i), vdupq_n_f32(0))));
++	}
++#endif
++	for (; i < n; i++) {
++		g[i] = g[i] > 0 ? sqrtf(g[i]) : 0;
++	}
++}
++
++//! The rows of `row` vertices that a cell showing some of a panel has corners in (q1_page_mask of each vertex): from *first, as many as
++//! returned
++static inline int
++q1_soa_rows(const uint8_t *mask, int row, int rows, int *first)
++{
++	int lo = rows, hi = -1;
++	uint32_t before = 0xc; // whether all of the row before lies above the panel's rectangle, or all below
++	for (int j = 0; j < rows; j++) {
++		uint32_t beyond = 0xc;
++		for (int i = 0; i < row; i++) {
++			beyond &= mask[j * row + i];
++		}
++		if (j > 0 && (beyond & before) == 0) {
++			lo = j - 1 < lo ? j - 1 : lo;
++			hi = j;
++		}
++		before = beyond;
++	}
++	*first = hi < 0 ? 0 : lo;
++	return hi < 0 ? 0 : hi + 1 - lo;
++}
++
++//! The places `f` of the frame's buffer on a panel (q1_page_uv), of n vertices from `at`. Where the ray does not meet it: anything
++static inline void
++q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *f, struct q1_soa *o, int at, int n)
++{
++	const float oz = p->o[2] - p->radius, cc = p->o[0] * p->o[0] + oz * oz - p->radius * p->radius;
++	const float ox = p->o[0], oy = p->o[1], s0 = p->s[0], s1 = p->s[1], t0 = p->t[0], t1 = p->t[1];
++	const struct q1d_page_half q = *p;
++	for (int k = 0; k < 3; k++) {
++		const float *restrict fu = f->u[k] + at, *restrict fv = f->v[k] + at;
++		float *restrict pu = o->u[k] + at, *restrict pv = o->v[k] + at;
++		if (p->radius > 0) {
++			float g[Q1_SOA_N];
++			for (int i = 0; i < n; i++) {
++				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
++				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
++				const float a = dx * dx + dz * dz + 1e-12f, b = ox * dx + oz * dz;
++				g[i] = b * b - a * cc;
++			}
++			q1_soa_sqrt(g, n);
++			for (int i = 0; i < n; i++) {
++				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
++				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dy = q.d[0][1] * x + q.d[1][1] * y + q.d[2][1];
++				const float dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
++				const float a = dx * dx + dz * dz + 1e-12f, b = ox * dx + oz * dz;
++				const float t = (g[i] - b) / a;
++				pu[i] = s0 + s1 * q1_atan2(ox + t * dx, -(oz + t * dz));
++				pv[i] = t0 + t1 * (oy + t * dy);
++			}
++		} else {
++			for (int i = 0; i < n; i++) {
++				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
++				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dy = q.d[0][1] * x + q.d[1][1] * y + q.d[2][1];
++				const float dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
++				const float t = -q.o[2] / (fabsf(dz) > 1e-6f ? dz : 1e-6f);
++				pu[i] = s0 + s1 * (ox + t * dx);
++				pv[i] = t0 + t1 * (oy + t * dy);
++			}
++		}
++	}
++}
++
++//! q1_cover_mask of each vertex
++static inline void
++q1_soa_cover(const struct q1_soa *f, const float cover[Q1D_COVERS][4], uint32_t ncover, uint32_t *restrict mask, int n)
++{
++	memset(mask, 0, (size_t)n * sizeof(mask[0]));
++	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
++	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
++		const float a = cover[c][0], b = cover[c][1], d = cover[c][2], e = cover[c][3];
++		const uint32_t one = 1u << (4 * c), two = 2u << (4 * c), four = 4u << (4 * c), eight = 8u << (4 * c);
++		for (int i = 0; i < n; i++) {
++			mask[i] |= (u1[i] <= a ? one : 0u) | (u0[i] >= d ? two : 0u) | (v1[i] <= b ? four : 0u) | (v0[i] >= e ? eight : 0u);
++		}
++	}
++}
++
++//! q1_page_mask of each vertex
++static inline void
++q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)
++{
++	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
++	const float a = r[0], b = r[1], d = r[2], e = r[3];
++	for (int i = 0; i < n; i++) {
++		const uint32_t in = (u0[i] >= a) & (u1[i] <= d) & (v0[i] >= b) & (v1[i] <= e);
++		mask[i] = (uint8_t)((u1[i] <= a ? 1u : 0u) | (u0[i] >= d ? 2u : 0u) | (v1[i] <= b ? 4u : 0u) | (v0[i] >= e ? 8u : 0u) |
++		                    (in ? 16u : 0u));
++	}
++}
++
++//! Of each vertex of the picture's places `f`: bit 0 when the three channels are inside its view, bits 1-4 when they all lie left of its
++//! inset, right of it, above, below (warp_split_inner)
++static inline void
++q1_soa_inner(const struct q1_soa *f, const struct q1d_stream_half *sh, uint8_t *restrict mask, int n)
++{
++	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
++	const float a = sh->inside[0] - sh->inside[2], d = sh->inside[0] + sh->inside[2], b = sh->inside[1] - sh->inside[3],
++	            e = sh->inside[1] + sh->inside[3];
++	const float p0 = sh->place[0], p1 = sh->place[1], p2 = sh->place[2], p3 = sh->place[3];
++	for (int i = 0; i < n; i++) {
++		const uint32_t in = (u0[i] > a) & (u1[i] < d) & (v0[i] > b) & (v1[i] < e);
++		mask[i] = (uint8_t)((in ? 1u : 0u) | (u1[i] <= p0 ? 2u : 0u) | (u0[i] >= p2 ? 4u : 0u) | (v1[i] <= p1 ? 8u : 0u) |
++		                    (v0[i] >= p3 ? 16u : 0u));
++	}
++}
++
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC pop_options
++#endif
+diff --git a/src/xrt/compositor/main/test_warp_soa.c b/src/xrt/compositor/main/test_warp_soa.c
+new file mode 100755
+index 0000000..5720758
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_soa.c
+@@ -0,0 +1,147 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_warp_soa.c: quest1_warp_soa.h gives what the functions for one vertex give (quest1_page.h, quest1_warp_cover.h), and what
++// comp_window_mdp_warp.c did for the picture and its inner cells until 2026-12-24.
++// Build: gcc -std=gnu11 -O2 test_warp_soa.c -o test_warp_soa -lm
++#include "quest1_warp_soa.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++
++static int fails;
++#define CHECK(c) \
++	do { \
++		if (!(c) && fails++ < 10) \
++			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
++	} while (0)
++#define N 1681
++
++static float
++rnd(float a, float b)
++{
++	return a + (b - a) * (float)rand() / (float)RAND_MAX;
++}
++
++int
++main(void)
++{
++	static float mesh[8 * N], out[8 * N];
++	static struct q1_soa f, o;
++	static uint32_t cover[N];
++	static uint8_t page[N], inner[N];
++	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
++	srand(3);
++	for (int i = 0; i < 100000; i++) {
++		const float y = rnd(-2, 2), x = rnd(-2, 2);
++		CHECK(fabsf(q1_atan2(y, x) - atan2f(y, x)) < 2e-6f);
++	}
++	CHECK(q1_atan2(0, 1) == 0 && fabsf(q1_atan2(1, 0) - 1.5707963f) < 1e-6f);
++	for (int round = 0; round < 60; round++) {
++		for (int i = 0; i < N; i++) {
++			float *m = mesh + 8 * i;
++			m[0] = rnd(-1, 1), m[1] = rnd(-1, 1);
++			const float u = rnd(-0.2f, 1.2f), v = rnd(-0.2f, 1.2f);
++			const int behind = rand() % 40 == 0;
++			for (int k = 0; k < 3; k++) {
++				m[2 + 2 * k] = behind ? -10 : u + rnd(-0.01f, 0.01f);
++				m[3 + 2 * k] = behind ? -10 : v + rnd(-0.01f, 0.01f);
++			}
++		}
++		struct q1d_stream_half sh = {.uv = {0, 0.25f, 1, 0.5f}, .inside = {0.5f, 0.375f, 0.5f, 0.12f}, .place = {0.3f, 0.3f, 0.7f, 0.45f}};
++		for (int k = 0; k < 9; k++) {
++			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
++			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
++		}
++		sh.ncover = (uint32_t)(rand() % (Q1D_COVERS + 1));
++		for (uint32_t c = 0; c < sh.ncover; c++) {
++			sh.cover[c][0] = rnd(0, 0.8f), sh.cover[c][1] = rnd(0, 0.8f);
++			sh.cover[c][2] = sh.cover[c][0] + rnd(0, 0.4f), sh.cover[c][3] = sh.cover[c][1] + rnd(0, 0.4f);
++		}
++		q1_soa_from(&f, mesh, N);
++		q1_soa_cover(&f, (const float(*)[4])sh.cover, sh.ncover, cover, N);
++		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
++		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
++		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
++		                                {rnd(-0.2f, 0.2f), rnd(-0.2f, 0.2f), -1}},
++		                          .radius = round & 1 ? rnd(1.2f, 3) : 0, .s = {0.5f, rnd(0.5f, 1.5f)}, .t = {0.5f, rnd(-2, -1)}};
++		q1_soa_page_mask(&f, p.rect, page, N);
++		q1_soa_page(&p, &f, &o, 0, N);
++		for (int i = 0; i < N; i++) {
++			CHECK(cover[i] == q1_cover_mask(mesh + 8 * i + 2, (const float(*)[4])sh.cover, sh.ncover));
++			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
++			for (int k = 0; k < 3; k++) {
++				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
++				float uv[2];
++				if (u > -5 && q1_page_uv(&p, u, v, uv, NULL)) {
++					CHECK(fabsf(uv[0] - o.u[k][i]) < 1e-4f * (1 + fabsf(uv[0])) && fabsf(uv[1] - o.v[k][i]) < 1e-4f * (1 + fabsf(uv[1])));
++				}
++			}
++		}
++		const bool fill = round % 3 != 0;
++		bool all = fill; // (one place further than the fill goes, and there is none)
++		q1_soa_picture(&sh, &f, &o, fill, N);
++		q1_soa_inner(&o, &sh, inner, N);
++		q1_soa_to(&o, mesh, out, 0, N);
++		for (int i = 0; i < 3 * N && all; i++) {
++			const float u = mesh[8 * (i / 3) + 2 + 2 * (i % 3)], v = mesh[8 * (i / 3) + 3 + 2 * (i % 3)], *m = sh.h;
++			const float x = 2 * u - 1, y = 1 - 2 * v, cw = x * m[2] + y * m[5] + m[8];
++			if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
++				all = cw > 1e-6f && q1_warp_picture_near(0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw) &&
++				      q1_warp_picture_near(0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw);
++			}
++		}
++		filled += all, left += fill && !all;
++		for (int i = 0; i < N; i++) {
++			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
++			uint8_t in = 0x1f;
++			for (int k = 0; k < 3; k++) {
++				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k], *m = sh.h;
++				float su = -10, sv = -10;
++				const float x = 2 * u - 1, y = 1 - 2 * v;
++				const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
++				if (u > -5 && cw > 1e-6f) {
++					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
++					if (all) {
++						fx = q1_warp_picture_fill(fx, 1.0f / 1024), fy = q1_warp_picture_fill(fy, 1.0f / 1024);
++					}
++					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * fx;
++					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * fy;
++				}
++				const float gu = out[8 * i + 2 + 2 * k], gv = out[8 * i + 3 + 2 * k];
++				CHECK(fabsf(gu - su) < 1e-4f * (1 + fabsf(su)) && fabsf(gv - sv) < 1e-4f * (1 + fabsf(sv)));
++				if (fabsf(gu - sh.inside[0]) >= sh.inside[2] || fabsf(gv - sh.inside[1]) >= sh.inside[3]) {
++					in &= 0x1e;
++				}
++				in &= (uint8_t)(1 | (gu <= sh.place[0]) << 1 | (gu >= sh.place[2]) << 2 | (gv <= sh.place[1]) << 3 | (gv >= sh.place[3]) << 4);
++			}
++			CHECK(inner[i] == in);
++		}
++	}
++	CHECK(filled > 5 && left > 5);
++	// the rows a panel needs: every cell that is not beside it has its corners in them
++	for (int round = 0; round < 2000; round++) {
++		uint8_t m[41 * 41];
++		const float a = rnd(-0.2f, 1), b = a + rnd(0, 0.5f), tilt = rnd(-0.1f, 0.1f);
++		for (int j = 0; j < 41; j++) {
++			for (int i = 0; i < 41; i++) {
++				const float v = (float)j / 40 + tilt * (float)i / 40;
++				m[j * 41 + i] = (uint8_t)((v <= a) << 2 | (v >= b) << 3 | (i < 5) | (i > 30) << 1);
++			}
++		}
++		int from;
++		const int n = q1_soa_rows(m, 41, 41, &from);
++		CHECK(from >= 0 && from + n <= 41);
++		for (int j = 0; j < 40; j++) {
++			for (int i = 0; i < 40; i++) {
++				const int k = j * 41 + i;
++				if (((m[k] & m[k + 1] & m[k + 41] & m[k + 42]) & 0xf) == 0) {
++					CHECK(j >= from && j + 2 <= from + n);
++				}
++			}
++		}
++	}
++	if (!fails) {
++		printf("test_warp_soa: all checks passed\n");
++	}
++	return fails != 0;
 +}

@@ -12,7 +12,7 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
 - **Which versions it is offered:** the same page, the system's update channel. "Stable" is the releases, "Preview" the
   version being tested (the last push to `main`). "Beta" is the releases too, with the Steam client's beta: that menu of Steam's
   sets the system and the client together (Stable: both stable; Beta and Preview: the client's beta).
-- **From a PC:** the app's pages "My headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
+- **From a PC:** the app's pages "Headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
   installer's system (which has no `quest1-update`).
 
 An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var` (Bluetooth pairings, Flatpak apps...),
@@ -116,7 +116,8 @@ give: protection from a program that rewrites a file of `/usr` in place outside 
 `installer/update.py` (`quest1-update`):
 
 1. `manifest.json` of the last release names a commit and the sha256 of its source tree, our binaries and boot image.
-   The tree is downloaded and checked, and **its own `update.py`** does the rest: the installed one may be too old to know
+   All three are downloaded and checked first, before anything long, and stay on the storage until they are used (43 MB; "A release
+   that is replaced meanwhile", below). Then the tree's **own `update.py`** does the rest: the installed one may be too old to know
    how its successor is made.
 2. Each component (`installer/parts.py`) has a key made of its pinned inputs; those whose key is the installed version's
    are not touched. The room is checked before anything is written, and again by each component once it knows exactly what
@@ -142,6 +143,34 @@ An interruption at any point (power cut, full disk, no network) leaves the versi
 in the meantime. When a package changes while a finished update waits for the restart, a pacman hook drops that update, and
 the next check offers it again.
 
+### A release that is replaced meanwhile
+
+The test version is replaced at each push to `main`. Until 2026-12-24 an install read the manifest at its start and took
+`native-arm64.tar.zst` from the release at its end: a push in between stopped it there, and trying again began from nothing, because
+the commit was another one (issue #171: 2.9 GB again).
+
+- **What is ours comes first**: the source tree, the binaries and the boot image are on the headset, checked, before the first
+  component. From there on the release may change or go: everything else is pinned in the tree. If the manifest is missing, or a file
+  is not the one it names, the release is just being replaced: all is read again from the manifest, 8 times 5 s apart. The app does the
+  same for `installer.img`; the boot image it flashes comes from the headset.
+- **A new try at another commit goes on** (`installer/update.py` `begin()`): the half made version takes the new commit's name, the
+  components that are the same there stay, the others are made again over what is there, as an update does. A component that was only
+  begun counts too, also when the version in use has the right one. "The same" is stricter than the key: it also covers all
+  that `sources.json` says of the component (the key of `frame` does not hold the folders left out of SteamVR). A change in *how* a
+  component is made is only seen through `RECIPE`, as for any update.
+- **It begins again from nothing** when the packages or Holo are others at the new commit (pacman neither goes down nor removes what
+  is not asked for any more), or when our scripts and binaries are in the version already: they are the last component, so that is the last
+  seconds of an install, with nothing left to download but a power cut to fear. The Steam client's packages stay even then.
+
+How long the release is inconsistent, measured on GitHub's own log and file dates (push of 2026-12-24, 02:03 UTC): 6.4 s for the whole
+replacement, 79 MB; the four files are uploaded side by side in 2 s, and the manifest, removed first, is back 3 s after they
+began. Uploading them under other names and renaming them afterwards was looked at and not done: a removal and a renaming for each of
+five files is ten requests one after the other, no shorter. `tools/ci/releases.py` stays as it is.
+
+Proven by `tests/test_update.py`: a release replaced in the middle of the components, at each of our three files, and with no
+manifest for a while; eleven failures followed by a try at another commit, for an install and for an update of a system with a user's
+things in it, each compared file by file with one that never saw the first commit; the second try killed too. Not yet run on a headset.
+
 Closed on 2026-12-22, in the review of the whole repository:
 
 - **A first install cut right after the formatting** (no network yet, cable pulled) left a disk where the app found nothing
@@ -160,10 +189,15 @@ Every version has its own `/etc`, which starts as a copy of the one in use. The 
 there (`usr/lib/quest1/ours.json`). For each file they write:
 
 - not changed by the user: the new one is taken;
-- changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new`;
+- changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new` (which goes once the file is ours again);
 - removed by the user (`systemctl disable`...): it stays removed;
 - users, groups, `hosts`, `pacman.conf`...: our scripts add to what is there, so their result is taken;
 - a package's configuration file: pacman's own rule (`.pacnew`).
+
+Nothing of ours may write into a file that an install script writes, it would pass for the user's: until 2026-12-24 the
+microphones' names, in a headset set to another language, were put into the three PipeWire files at each start, and what later
+versions had in these came as `.q1new`, unread. They are in a file of their own now, and an update recognises the three with their
+English names back (`installer/parts.py` `MIC_NAMES`).
 
 `quest1-update status` lists the files concerned. What changes in `/etc`, `/usr/local` or `/opt` between the making of the
 version and its first start (a Wi-Fi network added before the restart) is carried over at that start

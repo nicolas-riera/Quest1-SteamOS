@@ -392,6 +392,7 @@ REQUIRED = [
     ("usr/local/lib/q1track/q1trackd", "exec", "the tracking bridge (component ours)"),
     ("usr/local/lib/libVkLayer_quest1_steamvr_compat.so", "file", "the Vulkan layer (component ours)"),
     ("usr/lib/quest1-native.json", "file", "the native archive's manifest"),
+    ("usr/local/bin/fastfetch", "exec", "fastfetch's own arm64 build (component ours)"),
     ("usr/local/sbin/holo-android-blobs", "exec", "device/install-image.sh"),
     ("etc/systemd/system/holo-android-blobs.service", "file", "device/install-image.sh"),
     ("etc/systemd/system/fakelogd.service", "file", "device/install-image.sh"),

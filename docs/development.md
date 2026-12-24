@@ -25,7 +25,7 @@ the headset they are used from its own partitions, mounted read-only.
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | Our kernel, `4.4.205-monterey-proteus` (the Quest 1's code name, and the shape-changing moon of Neptune): the patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
+| `kernel/` | Our kernel, `4.4.205-monterey-proteus` (the Quest 1's code name, and the shape-changing moon of Neptune): the patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve and its full speed at a hot power off, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
 | `initrd/` | The initramfs: `init` (it also starts the boot logo), `rootsel.sh` (which version of the system boots), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | Installs and updates, on the headset itself: sources, components, versions side by side; the micro Linux's agent and the PC's side |
@@ -98,6 +98,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
 | [The headset from its PC](pc-access.md) | Its files as a disk in the PC's explorer and a terminal in it, over the USB cable: what the PC app calls |
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
+| [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |

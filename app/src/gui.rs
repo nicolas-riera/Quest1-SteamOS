@@ -1,14 +1,17 @@
 //! The graphical app: takes what the engine says to the pages, and what the pages ask to the engine. Everything here runs on the
 //! window's thread; the works run on their own and come back through `post`.
+use crate::engine::backup::System;
+use crate::engine::meta::{self, Need, Side, Versions};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
-use crate::settings::{self, Known, Running, Settings};
-use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
+use crate::settings::{self, Known, Running, Settings, Updating};
+use crate::ui::{App, CheckLine, Choice, Device, Headset, Known as Row, Look, Main, Pad, Page, Part, Stop as StopKind, T, Theme};
 use crate::{covers, film, flow, logs, sound, sys, tips};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,10 +23,18 @@ use std::time::{Duration, Instant};
 enum Job {
     Install,
     Backup,
+    /// Meta's last system, by Meta's updater.
+    Meta,
+    /// Android updates the controllers: this only looks on.
+    Pads,
     Repair,
     Rollback,
     /// Back to Horizon OS, from a backup or as new.
     Horizon,
+    /// A backup of SteamOS.
+    Keep,
+    /// SteamOS from one.
+    Restore,
 }
 
 struct State {
@@ -40,12 +51,11 @@ struct State {
     pick: Option<scan::Device>,
     listed: Vec<scan::Device>,
     facts: Facts,
-    build: String,
     free: Option<u64>,
     net: Option<bool>,
     looking: bool,
     back_by: Option<Instant>, // its bootloader is being read: it leaves, and is not expected before this
-    estimate: Option<u64>,
+    estimate: Option<backup::Size>,
     backup: Option<PathBuf>,
     again: bool, // SteamOS is on the headset, and installed again from the page Help
 
@@ -64,7 +74,18 @@ struct State {
     tips: tips::Deck,
     tip_next: slint::Timer,
 
+    /// Of the headset that is shown, while it runs SteamOS on this PC.
     known: Option<headset::State>,
+    /// The number of the one that runs SteamOS there, whichever is shown; None: not asked yet, "": it does not say it.
+    at: Option<String>,
+    /// How many times in a row SteamOS did not answer.
+    missed: u32,
+    /// Taken off the list while they were plugged in: they come back to it once they are plugged in again.
+    forgotten: Vec<String>,
+    /// The last backup of each headset of the list, by its day and what it holds.
+    backup_days: HashMap<String, String>,
+    /// The headset the job is about, "" until it says its number.
+    job_who: String,
     restarting: Option<Instant>, // the app restarted it
     asked: Option<Instant>,      // when the headset's state was last asked for
     asking: bool,                // ... and it has not answered yet
@@ -77,6 +98,17 @@ struct State {
     found: Option<PathBuf>,
     log_due: bool,
     picked_backup: Option<PathBuf>,
+    /// The system it brings back.
+    picked_title: String,
+    /// The backups of SteamOS that the page Restore offers, the last one first.
+    steamos: Vec<(backup::Head, PathBuf)>,
+    /// The page that Restore was opened from: in the middle of an installation, it is about the headset that is installed.
+    restore_from: Page,
+    /// The backup that was just made.
+    kept: Option<PathBuf>,
+    pads_asked: bool,
+    /// The storage in use that the size of a backup was last told for.
+    shown_used: std::cell::Cell<Option<u64>>,
 }
 
 thread_local! {
@@ -161,6 +193,9 @@ fn stage(p: Page, value: f32) -> (i32, f32) {
         Page::Locked => (1, 0.8),
         Page::Backup => (2, 0.1),
         Page::BackingUp | Page::BackupStopped => (2, 0.1 + value * 0.9),
+        Page::MetaOffer => (3, 0.05),
+        Page::MetaUpdating | Page::MetaStopped => (3, 0.05 + value * 0.35),
+        Page::Pads => (3, 0.45),
         Page::Confirm => (3, 0.6),
         Page::Installing | Page::Stopped => (4, value),
         Page::Done => (4, 1.0),
@@ -189,8 +224,22 @@ fn remains(seconds: f64) -> String {
     if m > 1 { tf("remains", &[&m.to_string()]) } else { t("remains-one") }
 }
 
-fn hex_end(serial: &str) -> &str {
-    &serial[serial.len().saturating_sub(4)..]
+/// On the way to an installation, before a headset is taken for it: a headset that runs SteamOS ends it as soon as it is plugged in.
+fn free_setup(p: Page, working: bool) -> bool {
+    !working && matches!(p, Page::Welcome | Page::Driver | Page::Connect | Page::Choose | Page::Wrong)
+}
+
+/// A headset that runs SteamOS said who it is: it is in the list from now on. True when its page opens by itself: it is new, and the app
+/// is in its setup. `plugged`: the numbers of all that are there.
+fn joins(set: &mut Settings, k: Known, plugged: &[String], page: Page, working: bool) -> bool {
+    let shown = plugged.contains(&set.chosen) && set.lists(&set.chosen);
+    let serial = k.serial.clone();
+    let opens = set.saw(k) && free_setup(page, working);
+    // (never away from one that is there, nor under a work)
+    if set.chosen.is_empty() || opens || !working && !shown && !set.lists(&set.chosen) {
+        set.chosen = serial;
+    }
+    opens
 }
 
 impl State {
@@ -228,7 +277,7 @@ impl State {
 
     /// Something runs, or waits for an answer, that another page would hide.
     fn at_work(&self) -> bool {
-        self.job.is_some() || matches!(self.page, Page::AppUpdate | Page::Stopped | Page::Installing)
+        self.job.is_some() || matches!(self.page, Page::AppUpdate | Page::Stopped | Page::Installing | Page::MetaStopped)
     }
 
     fn turn(&mut self, to: Page, way: i32) {
@@ -277,21 +326,28 @@ impl State {
             self.asked = None;
             self.headset();
         }
+        if to == Page::Backup {
+            self.look_for_room();
+        }
+        if to == Page::Headset {
+            self.look_at_backups();
+        }
     }
 
     /// The four parts at the top.
     fn bars(&self) {
         let ui = self.ui();
         let a = ui.global::<App>();
-        let (step, value) = stage(self.page, self.course.value() as f32);
+        let at = if self.page == Page::Restore && self.in_setup() { Page::Confirm } else { self.page };
+        let (step, value) = stage(at, self.course.value() as f32);
         a.set_step(step);
         a.set_step_value(value);
-        a.set_step_works(matches!(self.page, Page::BackingUp | Page::Installing));
+        a.set_step_works(matches!(self.page, Page::BackingUp | Page::Installing | Page::MetaUpdating | Page::Pads));
         a.set_step_failed(
-            matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped) || (self.page == Page::Checks && self.failing()),
+            matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped | Page::MetaStopped) || (self.page == Page::Checks && self.failing()),
         );
         a.set_at_work(self.at_work());
-        a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| *j != Job::Backup));
+        a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| !matches!(j, Job::Backup | Job::Pads | Job::Keep)));
     }
 
     /// The covers show behind a backup and an installation, never elsewhere.
@@ -352,21 +408,42 @@ impl State {
     fn saw(&mut self, seen: scan::Seen) {
         let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
         let news = there(&self.seen) != there(&seen);
+        let before = self.plugged();
         if self.seen.steamos != headset::Link::On {
             self.asked = None; // what it is once it answers again is not what it was: asked at once
         }
         self.seen = seen;
+        self.missed = if self.seen.steamos == headset::Link::On { 0 } else { self.missed + 1 };
+        if self.missed > 0 {
+            self.at = None;
+        }
+        if self.missed >= 3 {
+            // (a busy headset may be late once)
+            let now = self.plugged();
+            self.forgotten.retain(|s| now.contains(s));
+        }
+        self.follow(&before);
+        if self.at.is_none() && self.job.is_none() {
+            self.ask();
+        }
+        if self.arrives() {
+            return self.arrive();
+        }
         match self.page {
             Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
             Page::Checks => self.check(),
             Page::BackupStopped if self.unplugged && self.job.is_none() && self.here() => self.back_up(),
             Page::Stopped if self.unplugged && self.job.is_none() && (self.here() || self.seen.installer) => self.install(),
+            // (it was updated by hand, in the headset)
+            Page::MetaOffer | Page::MetaStopped if self.job.is_none() => self.look_at_versions(),
             Page::Headset | Page::Update | Page::Help => self.headset(),
             // (only when that changes: the page can be read with a headset that runs)
-            Page::Dead if news && (self.seen.steamos == headset::Link::On || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
-                let to = if self.seen.steamos == headset::Link::On { Page::Headset } else { Page::Help };
+            Page::Dead if news && (self.on() || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
+                let to = if self.on() { Page::Headset } else { Page::Help };
                 self.turn(to, 0);
             }
+            Page::Keep | Page::Horizon => self.headset(),
+            Page::Restore if !self.in_setup() => self.headset(),
             _ => {}
         }
     }
@@ -376,17 +453,86 @@ impl State {
         self.pick.as_ref().is_some_and(|p| self.seen.devices.iter().any(|d| d.serial == p.serial))
     }
 
+    /// The numbers of all the headsets that are plugged in.
+    fn plugged(&self) -> Vec<String> {
+        self.seen.plugged(self.at.as_deref().unwrap_or(""))
+    }
+
+    /// The headset's page goes to the one that was just plugged in, when the one it shows is not there.
+    fn follow(&mut self, before: &[String]) {
+        if self.page == Page::Headset
+            && self.job.is_none()
+            && let Some(s) = self.settings.follows(before, &self.plugged())
+        {
+            self.choose(s);
+        }
+    }
+
+    /// The headset that is shown, in Android or in its bootloader.
     fn quest(&self) -> Option<&scan::Device> {
-        self.seen.devices.iter().find(|d| d.is_quest())
+        self.seen.quests().find(|d| self.settings.chosen.is_empty() || d.serial == self.settings.chosen)
+    }
+
+    /// The headset that is shown runs SteamOS on this PC.
+    fn on(&self) -> bool {
+        self.seen.steamos == headset::Link::On && engine::same(&self.settings.chosen, self.at.as_deref().unwrap_or(""))
+    }
+
+    fn in_installer(&self) -> bool {
+        self.seen.installer && engine::same(&self.settings.chosen, &self.seen.installer_serial)
+    }
+
+    /// The headset that everything acts on, by its number: "" when it does not say it.
+    fn who(&self) -> String {
+        self.seen.serial(&self.settings.chosen, self.at.as_deref().unwrap_or(""))
+    }
+
+    /// Another one is shown from now on.
+    fn choose(&mut self, serial: String) {
+        self.steamos.clear();
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        // (an update goes on for the one before: its page has to stay)
+        if serial == self.settings.chosen || self.at_work() || a.get_update_state() == 1 {
+            return;
+        }
+        logs::line("another headset is shown");
+        self.settings.chosen = serial;
+        settings::save(&self.settings);
+        (self.known, self.asked, self.restarting, self.picked_backup) = (None, None, None, None);
+        a.set_update_state(0);
+        self.show_headset();
+    }
+
+    fn choose_tab(&mut self, i: usize) {
+        let Some((serial, _)) = self.all().into_iter().nth(i) else { return };
+        self.choose(serial.clone());
+        if self.settings.chosen == serial {
+            self.turn(Page::Headset, -1);
+        }
+    }
+
+    fn arrives(&self) -> bool {
+        // (one that was just taken off the list, still plugged in, does not come back to it by itself)
+        let known = self.at.as_ref().map_or(self.forgotten.is_empty(), |s| !self.forgotten.contains(s));
+        self.seen.steamos == headset::Link::On
+            && known
+            && self.settings.headsets.is_empty()
+            && free_setup(self.page, self.job.is_some())
+    }
+
+    /// Its page, from anywhere in the setup. The next start opens on it too.
+    fn arrive(&mut self) {
+        SKIP.store(true, Ordering::Relaxed);
+        self.ui().global::<App>().set_intro(0.0);
+        self.settings.installed = true;
+        settings::save(&self.settings);
+        self.turn(Page::Headset, 1);
     }
 
     fn connect(&mut self) {
-        if self.seen.steamos == headset::Link::On {
-            // it runs SteamOS already: nothing to install, its own page
-            self.settings.installed = true;
-            settings::save(&self.settings);
-            self.turn(Page::Headset, 1);
-            return;
+        if self.arrives() {
+            return self.arrive();
         }
         let ready: Vec<_> = self.seen.devices.iter().filter(|d| d.is_quest()).cloned().collect();
         let others: Vec<_> = self.seen.devices.iter().filter(|d| !d.product.is_empty() && !d.is_quest()).cloned().collect();
@@ -394,6 +540,19 @@ impl State {
         self.ui().global::<App>().set_usb_denied(self.seen.devices.iter().any(|d| d.mode == scan::Mode::Denied));
         match ready.len() {
             0 if others.is_empty() || asking => {
+                if self.seen.installer && self.job.is_none() {
+                    // a backup that was cancelled as the headset started, or whose app ended: nothing else brings it back
+                    std::thread::spawn(|| {
+                        if work::leave_idle() {
+                            // half an installation or a restore, which this PC knows nothing of: the headset's page has what can be done
+                            post(|s| {
+                                if s.page == Page::Connect && s.job.is_none() {
+                                    s.turn(Page::Headset, 1);
+                                }
+                            });
+                        }
+                    });
+                }
                 let lost = !sys::has_driver() && self.seen.devices.is_empty();
                 if self.page != Page::Driver && !(lost && self.page == Page::Connect) {
                     self.turn(Page::Connect, 0);
@@ -429,7 +588,6 @@ impl State {
         let new = self.pick.as_ref().is_none_or(|p| p.serial != d.serial);
         if new {
             self.facts = Facts::default();
-            self.build.clear();
             self.estimate = None;
         }
         self.facts.storage = d.storage.max(self.facts.storage);
@@ -485,30 +643,38 @@ impl State {
         };
         self.pick = Some(d.clone());
         self.looking = true;
-        let (peek, need) = (self.facts.unlocked.is_none(), self.estimate.is_none());
+        let (peek, need, old) = (self.facts.unlocked.is_none(), self.estimate.is_none(), self.facts.meta.is_none() || self.facts.need() != Need::Nothing);
         if peek {
             self.back_by = Some(Instant::now() + Duration::from_secs(180));
         }
         let stop = Stop::default();
         std::thread::spawn(move || {
+            let of = d.serial.clone();
+            // (another one may have been taken meanwhile: what this one says is not its own)
+            let same = move |s: &State| s.pick.as_ref().is_some_and(|p| p.serial == of);
+            let still = same.clone();
             let online = std::thread::spawn(web::online);
             let free = sys::free_space(&sys::cache_dir());
             let battery = work::battery(&d);
             let size = if need { backup::estimate(&d) } else { None };
-            let build = if peek { engine::tools::getprop(&d.serial, "ro.build.fingerprint") } else { String::new() };
+            // (asked again as long as it is old: someone may be updating it by hand)
+            let meta = if peek || old { meta::versions(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
                 s.net = net;
+                if !same(s) {
+                    return;
+                }
                 s.facts.battery = battery.or(s.facts.battery);
+                if meta.is_some() {
+                    s.facts.meta = meta;
+                }
                 if !rates.is_empty() {
                     s.facts.rates = rates;
                 }
                 s.estimate = size.or(s.estimate);
-                if !build.is_empty() {
-                    s.build = build;
-                }
                 if s.page == Page::Checks {
                     s.show_checks();
                 }
@@ -517,6 +683,9 @@ impl State {
             let unlocked = if peek { work::unlocked(&d, &stop).ok() } else { None };
             post(move |s| {
                 s.looking = false;
+                if !still(s) {
+                    return;
+                }
                 s.facts.unlocked = unlocked.or(s.facts.unlocked);
                 if s.page != Page::Checks {
                     return;
@@ -546,25 +715,126 @@ impl State {
         let ui = self.ui();
         let a = ui.global::<App>();
         let size = self.estimate;
-        a.set_backup_size(size.map_or("…".into(), |n| tf("at-most", &[&bytes(n)])).into());
+        a.set_backup_size(size.map_or("…".into(), |n| tf("at-most", &[&bytes(n.file)])).into());
         // (measured on the cable: see docs/app.md)
-        a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])).into());
+        a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])).into());
         a.set_backup_dir(short(&self.settings.backups).into());
         a.set_backup_made(self.backup.is_some());
         a.set_again(self.again);
+        // which one, as soon as there is another
+        let who = self.pick.as_ref().map(|d| d.serial.clone()).filter(|s| !s.is_empty());
+        let others = |s: &String| self.seen.quests().any(|d| d.serial != *s) || self.settings.headsets.iter().any(|k| k.serial != *s);
+        a.set_target(who.filter(others).map_or(String::new(), |s| tf("serial-number", &[&s])).into());
+    }
+
+    // --- backups of SteamOS --------------------------------------------------------------------------------------------------------
+
+    fn in_setup(&self) -> bool {
+        self.restore_from == Page::Confirm
+    }
+
+    /// The headset that a backup of SteamOS is put back on.
+    fn restores(&self) -> String {
+        let picked = self.pick.as_ref().filter(|_| self.in_setup()).map(|d| d.serial.clone());
+        picked.unwrap_or_else(|| self.who())
+    }
+
+    /// What a backup of the SteamOS that is shown will be, by what is known of its storage.
+    fn steamos_size(&self) -> Option<backup::Size> {
+        self.settings.known().filter(|k| k.used > 0).map(|k| backup::Size::of_steamos(k.used, k.storage as u64 * 1_000_000_000, k.swap))
+    }
+
+    /// Its size and time, on its page and on the one of Horizon OS.
+    fn show_keep(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let size = self.steamos_size();
+        let seconds: f64 = backup::keep_steps(size).iter().map(|s| s.1).sum();
+        let time = size.map(|_| tf("minutes", &[&((seconds / 60.0).ceil() as u32).to_string()]));
+        let file = size.map(|s| tf("at-most", &[&bytes(s.file)]));
+        let more = file.iter().chain(&time).cloned().collect::<Vec<_>>().join(", ");
+        a.set_keep_first_text(if more.is_empty() { t("keep-first") } else { format!("{} ({more})", t("keep-first")) }.into());
+        a.set_steamos_size(file.unwrap_or("…".into()).into());
+        a.set_steamos_time(time.unwrap_or("…".into()).into());
+        a.set_backup_dir(short(&self.settings.backups).into());
+        a.set_steamos_room("".into());
+        let (Some(size), folder) = (size, self.settings.backups.clone()) else { return };
+        std::thread::spawn(move || {
+            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            post(move |s| {
+                if s.settings.backups == folder && s.steamos_size() == Some(size) {
+                    let ui = s.ui();
+                    let a = ui.global::<App>();
+                    a.set_steamos_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                    a.set_keep_first(false); // (it would only stop there: the way back stays one click)
+                }
+            });
+        });
+    }
+
+    /// The backups of SteamOS of this headset, for the page Restore and the one before an installation.
+    fn look_for_steamos(&mut self, serial: String) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_steamos_ready(false);
+        self.steamos.clear();
+        self.show_steamos();
+        let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
+        std::thread::spawn(move || {
+            let all = backup::all(serial.clone(), folder, last, Some(System::SteamOS));
+            post(move |s| {
+                // (another headset was taken meanwhile, or one was picked by hand)
+                let still = s.pick.as_ref().is_some_and(|d| d.serial == serial) || s.who() == serial;
+                s.ui().global::<App>().set_steamos_ready(true);
+                if still && s.steamos.is_empty() {
+                    s.steamos = all;
+                    s.show_steamos();
+                }
+            });
+        });
+    }
+
+    fn show_steamos(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let line = |(h, p): &(backup::Head, PathBuf)| {
+            let size = std::fs::metadata(p).map_or(0, |m| m.len());
+            Choice { name: h.title().into(), detail: format!("{}, {}", h.made, bytes(size)).into() }
+        };
+        let all: Vec<_> = self.steamos.iter().map(line).collect();
+        a.set_steamos_found(all.first().map_or(String::new(), |c| format!("{}, {}", c.name, c.detail)).into());
+        a.set_steamos_choices(model(all));
+        a.set_steamos_index(0);
+    }
+
+    /// Is there room for it in its folder? Its page says so, before the headset has to restart to find out.
+    fn look_for_room(&self) {
+        self.ui().global::<App>().set_backup_room("".into());
+        let (Some(size), folder) = (self.estimate, self.settings.backups.clone()) else { return };
+        // (a network drive takes its time to answer)
+        std::thread::spawn(move || {
+            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            post(move |s| {
+                if s.settings.backups == folder && s.estimate == Some(size) {
+                    s.ui().global::<App>().set_backup_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                }
+            });
+        });
     }
 
     /// Is there a backup of this headset already? Its page says so.
     fn look_back(&mut self) {
+        self.look_for_room();
         self.found = None;
         self.ui().global::<App>().set_backup_found("".into());
         let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
-        let (folder, last) = (self.settings.backups.clone(), self.settings.last_backup.clone());
+        let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
+        self.look_for_steamos(serial.clone());
         std::thread::spawn(move || {
-            let Some((p, _)) = backup::found(&serial, &folder, last.as_deref()) else { return };
+            let Some((p, h)) = backup::found(&serial, &folder, &last) else { return };
             post(move |s| {
                 if s.pick.as_ref().is_some_and(|d| d.serial == serial) {
-                    s.ui().global::<App>().set_backup_found(told(&p).into());
+                    s.ui().global::<App>().set_backup_found(told(&p, &h.title()).into());
                     s.found = Some(p);
                 }
             });
@@ -580,13 +850,14 @@ impl State {
         let d = self.pick.clone().unwrap_or(any);
         self.start(
             Job::Backup,
-            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
+            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.map_or(500, |n| n.seconds()) as f64), ("check", 40.0)],
         );
         self.ui().global::<App>().set_wall(model(Vec::new()));
         self.turn(Page::BackingUp, 1);
-        let (folder, build) = (self.settings.backups.clone(), self.build.clone());
+        let (folder, meta) = (self.settings.backups.clone(), self.facts.meta.clone().unwrap_or_default());
         let in_android = d.mode == scan::Mode::Android;
         let work = self.work(d.serial.clone());
+        let mine = work.stop.clone();
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             // the headset's own games, asked for while Android still runs on it
@@ -598,8 +869,13 @@ impl State {
                     }
                 });
             }
-            let r = work.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &build));
-            post(move |s| s.backed_up(r));
+            let r = work.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &meta));
+            // (one that was given up for an installation ends seconds later: it is nobody's any more)
+            post(move |s| {
+                if s.job.as_ref().is_some_and(|j| j.1.is(&mine)) {
+                    s.backed_up(r);
+                }
+            });
         });
     }
 
@@ -608,15 +884,16 @@ impl State {
         match r {
             Ok(p) => {
                 logs::line("backup made and checked");
-                self.settings.last_backup = Some(p.clone());
+                self.settings.backed_up(&self.job_who.clone(), p.clone());
                 settings::save(&self.settings);
                 self.backup = Some(p);
                 self.show_backup();
                 self.look_back();
-                self.turn(Page::Confirm, 1);
+                self.after_backup();
             }
             Err(Fault::Cancelled) => {
-                std::thread::spawn(work::leave);
+                let who = self.job_who.clone();
+                std::thread::spawn(move || work::leave(&who));
                 self.back_by = Some(Instant::now() + Duration::from_secs(180));
                 if self.page == Page::BackingUp {
                     self.turn(Page::Backup, -1);
@@ -645,6 +922,175 @@ impl State {
         self.turn(Page::BackupStopped, 0);
     }
 
+    // --- Meta's update, between the backup and SteamOS -------------------------------------------------------------------------------
+
+    /// What comes next once the backup is made, or nobody wants one.
+    fn after_backup(&mut self) {
+        match self.facts.need() {
+            Need::System => {
+                self.show_meta();
+                self.turn(Page::MetaOffer, 1);
+            }
+            Need::Pads => self.wait_for_pads(),
+            Need::Nothing => self.turn(Page::Confirm, 1),
+        }
+    }
+
+    fn show_meta(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let from = self.facts.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+        a.set_meta_versions(format!("Horizon OS {from} → {}", meta::NAME).into());
+        a.set_meta_title(tf("meta-updating", &[meta::NAME]).into());
+        a.set_meta_size(bytes(meta::SIZE).into());
+        a.set_meta_time(tf("minutes", &[&meta_minutes().to_string()]).into());
+        // (the backup's own version: it may be one from before)
+        let kept = self.backup.as_ref().and_then(|p| backup::first_line(p)).filter(|h| h.system == System::Horizon).map(|h| h.meta()).filter(|v| !v.is_empty() && v != meta::NAME);
+        a.set_meta_keeps(kept.as_ref().map_or(String::new(), |v| tf("meta-keeps", &[v])).into());
+        a.set_meta_keeps_text(kept.as_ref().map_or(String::new(), |v| tf("meta-keeps-text", &[v])).into());
+    }
+
+    fn update_meta(&mut self) {
+        let Some(d) = self.pick.clone().filter(|_| self.job.is_none()) else { return };
+        self.start(Job::Meta, meta::STEPS);
+        self.ui().global::<App>().set_meta_asks(false);
+        settings::set_updating(Some(&Updating { serial: d.serial.clone(), storage: self.facts.storage, backup: self.backup.clone() }));
+        self.show_meta();
+        self.turn(Page::MetaUpdating, 1);
+        let work = self.work(d.serial);
+        std::thread::spawn(move || {
+            let _awake = sys::keep_awake();
+            let r = work.update_meta();
+            post(move |s| s.meta_updated(r));
+        });
+    }
+
+    fn meta_updated(&mut self, r: engine::Res<Versions>) {
+        self.job = None;
+        match r {
+            Ok(v) => {
+                logs::line(&format!("Meta's software is {}", v.name));
+                self.facts.meta = Some(v);
+                self.wait_for_pads();
+            }
+            Err(e) => {
+                logs::line(&format!("Meta's update: {}", e.english()));
+                self.note(e.english());
+                let help = match &e {
+                    Fault::Room(n) => tf("backup-full-help", &[&bytes(*n)]),
+                    Fault::Net(_) => t("net-help"),
+                    Fault::Told("err-updater", _) => t("err-updater-help"),
+                    Fault::Told("err-meta-start", _) => String::new(),
+                    _ => t("meta-stopped-help"),
+                };
+                let why = match &e {
+                    Fault::Room(_) => tf("room-low", &[&bytes(self.free.unwrap_or(0)), &bytes(meta::SIZE)]),
+                    Fault::Net(_) => t("net-none"),
+                    e => e.to_string(),
+                };
+                notify(&t("meta-stopped"), &why);
+                self.show_course();
+                self.meta_stopped(false, why, help);
+            }
+        }
+        self.bars();
+    }
+
+    fn meta_stopped(&mut self, unplugged: bool, why: String, help: String) {
+        self.unplugged = unplugged;
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_meta_unplugged(unplugged);
+        a.set_meta_why(why.into());
+        a.set_meta_help(help.into());
+        self.turn(Page::MetaStopped, 0);
+    }
+
+    /// The headset may have been updated by hand meanwhile: the page that offers it, or that says it failed, goes on by itself then.
+    fn look_at_versions(&mut self) {
+        let found = |s: &State| s.pick.as_ref().and_then(|p| s.seen.devices.iter().find(|d| d.serial == p.serial && d.mode == scan::Mode::Android)).cloned();
+        let Some(d) = found(self).filter(|_| !self.looking) else { return };
+        self.looking = true;
+        std::thread::spawn(move || {
+            let v = meta::versions(&d);
+            // (it asks four things of the headset: not all the time)
+            std::thread::sleep(Duration::from_millis(if cfg!(test) { 10 } else { 4000 }));
+            post(move |s| {
+                s.looking = false;
+                let Some(v) = v.filter(|_| s.job.is_none() && matches!(s.page, Page::MetaOffer | Page::MetaStopped)) else { return };
+                let done = v.need() != Need::System && v.build.contains("/vr_monterey/");
+                s.facts.meta = Some(v);
+                if done {
+                    s.wait_for_pads();
+                }
+            });
+        });
+    }
+
+    /// The controllers get their firmware from Android, not from here.
+    fn wait_for_pads(&mut self) {
+        let Some(d) = self.pick.clone().filter(|_| self.job.is_none()) else { return };
+        self.start(Job::Pads, &[("android", 1.0)]);
+        self.show_pads(&self.facts.meta.as_ref().map(|v| v.pads.clone()).unwrap_or_default());
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_meta_unplugged(false);
+        a.set_pads_slow(false);
+        let work = self.work(d.serial);
+        let mine = work.stop.clone();
+        let slow = work.stop.clone();
+        std::thread::spawn(move || {
+            let _awake = sys::keep_awake();
+            let r = work.wait_for_pads();
+            post(move |s| {
+                if s.job.as_ref().is_some_and(|j| j.1.is(&mine)) {
+                    logs::line(if r.is_ok() { "the controllers are up to date" } else { "nobody waits for the controllers any more" });
+                    s.job = None;
+                    s.meta_done();
+                }
+            });
+        });
+        // (measured on no headset: long enough for two controllers, one after the other)
+        slint::Timer::single_shot(Duration::from_secs(360), move || {
+            with(|s| {
+                if s.job.as_ref().is_some_and(|j| j.1.is(&slow)) {
+                    s.ui().global::<App>().set_pads_slow(true);
+                }
+            });
+        });
+        self.turn(Page::Pads, 1);
+        self.pads_asked = false;
+    }
+
+    fn show_pads(&mut self, pads: &[meta::Pad]) {
+        self.ui().global::<App>().set_pads(model(pad_lines(pads)));
+        // someone has to come and press their buttons: said once, and not when they are done already
+        if !self.pads_asked && self.page == Page::Pads && !(pads.len() > 1 && pads.iter().all(meta::Pad::fits)) {
+            self.pads_asked = true;
+            notify(&t("pads"), &t("pads-2"));
+        }
+    }
+
+    /// On to the installation, updated or not.
+    fn meta_done(&mut self) {
+        settings::set_updating(None);
+        self.show_backup();
+        self.turn(Page::Confirm, 1);
+    }
+
+    /// The app ended in the middle of it: the same headset and the same backup. Its page goes on by itself when the update is there.
+    fn update_goes_on(&mut self, u: Updating) {
+        self.pick = Some(scan::Device { serial: u.serial, mode: scan::Mode::Android, product: scan::PRODUCT.into(), name: String::new(), storage: u.storage });
+        self.facts.storage = u.storage;
+        self.backup = u.backup.filter(|p| backup::there(p));
+        self.show_backup();
+        self.look_back();
+        self.show_meta();
+        self.course = Course::new(meta::STEPS);
+        self.show_course();
+        self.meta_stopped(false, t("meta-cut"), t("meta-stopped-help"));
+    }
+
     // --- the long works --------------------------------------------------------------------------------------------------------------
 
     fn start(&mut self, job: Job, steps: &[(&str, f64)]) {
@@ -660,8 +1106,13 @@ impl State {
     }
 
     /// The engine's side of the job that was just started: what happens there comes back here.
-    fn work(&self, serial: String) -> Work {
-        let tell: Tell = Arc::new(|e| {
+    fn work(&mut self, serial: String) -> Work {
+        let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
+        let mine = stop.clone();
+        let tell: Tell = Arc::new(move |e| {
+            if mine.check().is_err() && !matches!(e, Event::Led(_)) {
+                return; // what a work that was told to stop still says is not the next one's
+            }
             // progress and the LED come many times a second: only the last of them matters
             static LED: Mutex<Option<Option<[u8; 3]>>> = Mutex::new(None);
             static LAST: Mutex<Option<Event>> = Mutex::new(None);
@@ -686,7 +1137,7 @@ impl State {
                 e => post(move |s| s.event(e)),
             }
         });
-        let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
+        self.job_who = serial.clone();
         Work { serial, channel: self.installs(), logs: true, tell, stop }
     }
 
@@ -709,8 +1160,26 @@ impl State {
             Event::Away(away) => {
                 self.ui().global::<App>().set_backup_away(*away);
                 if *away {
-                    sys::notify(&t("backup-away"), &t("backup-away-wait"));
+                    notify(&t("backup-away"), &t("backup-away-wait"));
                 }
+                return;
+            }
+            Event::Asks(asks) => return self.ui().global::<App>().set_meta_asks(*asks),
+            Event::Pads(p) => {
+                let p = p.clone();
+                if let Some(v) = &mut self.facts.meta {
+                    v.pads = p.clone();
+                }
+                return self.show_pads(&p);
+            }
+            Event::Headset(s) => self.job_who = s.clone(),
+            Event::Kept(p) => {
+                // (whatever comes next: it is not made twice)
+                self.settings.backed_up(&self.job_who.clone(), p.clone());
+                settings::save(&self.settings);
+                self.ui().global::<App>().set_keep_first(false);
+                self.kept = Some(p.clone());
+                self.note("the backup of SteamOS is made and checked".into());
                 return;
             }
             Event::Log(l) => self.note(l.clone()),
@@ -728,12 +1197,13 @@ impl State {
 
     fn remember(&self) {
         let r = Running {
-            serial: self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default(),
+            serial: self.job_who.clone(),
             test: self.settings.test_versions,
             dev: self.dev,
             step: self.course.step().into(),
             percent: (self.course.value() * 100.0) as u32,
             backup: self.backup.clone(),
+            begun: false, // (what the engine said of it stays)
         };
         settings::set_running(Some(&r));
     }
@@ -833,19 +1303,25 @@ impl State {
     }
 
     fn lost(&mut self, lost: bool) {
-        self.unplugged = lost;
         let job = self.job.as_ref().map(|j| j.0);
+        if job == Some(Job::Pads) {
+            return self.ui().global::<App>().set_meta_unplugged(lost); // (its page says it, and stays)
+        }
+        self.unplugged = lost;
         self.show_course();
         if lost {
             self.note(en("unplugged", &[]));
-            sys::notify(&t("unplugged"), &t("note-unplugged"));
+            notify(&t("unplugged"), &t("note-unplugged"));
             match job {
                 Some(Job::Backup) => self.backup_stopped(true, t("backup-unplugged"), t("backup-unplugged-help")),
+                Some(Job::Meta) => self.meta_stopped(true, t("unplugged"), t("meta-unplugged-help")),
+                Some(Job::Keep) => self.stopped(StopKind::Unplugged, String::new(), t("backup-unplugged-help")),
                 _ => self.stopped(StopKind::Unplugged, String::new(), t("unplugged-help")),
             }
         } else {
             let back = match job {
                 Some(Job::Backup) => Page::BackingUp,
+                Some(Job::Meta) => Page::MetaUpdating,
                 Some(Job::Install) => Page::Installing,
                 _ => Page::Operation,
             };
@@ -869,10 +1345,10 @@ impl State {
         }
         let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
         self.start(Job::Install, work::INSTALL);
+        let work = self.work(serial);
         self.remember();
         self.cover(covers::steam);
         self.turn(Page::Installing, 1);
-        let work = self.work(serial);
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             let r = work.install();
@@ -887,10 +1363,15 @@ impl State {
                 self.course.end();
                 self.show_course();
                 settings::set_running(None);
-                self.settings.installed = true;
-                self.settings.headset = Some(Known { storage: self.facts.storage, seen: work::now(), ..Default::default() });
+                let who = self.job_who.clone();
+                self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), ..Default::default() });
+                self.settings.chosen = who.clone();
+                if let Some(b) = &self.backup {
+                    self.settings.backed_up(&who, b.clone());
+                }
                 settings::save(&self.settings);
-                sys::notify(&t("done"), &t("note-done"));
+                self.known = None;
+                notify(&t("done"), &t("note-done"));
                 self.turn(Page::Done, 1);
             }
             Err(e) => {
@@ -901,7 +1382,7 @@ impl State {
                     Fault::Net(_) => (tf("stopped-net", &[&step]), t("stopped-net-help"), t("note-net")),
                     e => (e.to_string(), t("stopped-help"), t("note-stopped")),
                 };
-                sys::notify(&t("stopped"), &note);
+                notify(&t("stopped"), &note);
                 self.show_course();
                 self.stopped(StopKind::Failed, why, help);
             }
@@ -911,43 +1392,57 @@ impl State {
 
     // --- repair, the version before, Horizon OS ------------------------------------------------------------------------------------
 
-    fn operate(&mut self, job: Job) {
+    /// `backup`: what is put back; for the way back to Horizon OS, None is as new.
+    fn operate(&mut self, job: Job, backup: Option<PathBuf>) {
         if self.job.is_some() {
             return;
         }
-        let backup = self.picked_backup.clone();
-        let steps: Vec<(&str, f64)> = match (job, &backup) {
-            (Job::Horizon, Some(b)) => engine::backup::steps(b),
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let first = job == Job::Horizon && a.get_keep_first() && a.get_headset() != Headset::Horizon;
+        let folder = (job == Job::Keep || first).then(|| self.settings.backups.clone());
+        let mut steps: Vec<(&str, f64)> = match (job, &backup) {
+            (Job::Horizon | Job::Restore, Some(b)) => engine::backup::steps(b),
+            (Job::Keep, _) => backup::keep_steps(self.steamos_size()).into_iter().chain([("first", 45.0)]).collect(),
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
             (Job::Rollback, _) => work::ROLLBACK.to_vec(),
             _ => work::REPAIR.to_vec(),
         };
+        if first {
+            steps.splice(..2, backup::keep_steps(self.steamos_size()));
+        }
         self.start(job, &steps);
-        let ui = self.ui();
-        let a = ui.global::<App>();
+        self.kept = None;
+        a.set_operation_why("".into());
+        a.set_operation_cancels(job == Job::Keep);
+        a.set_operation_folder(false);
         let title = match job {
             Job::Repair => "repairing",
             Job::Rollback => "rolling-back",
+            Job::Keep => "keeping-steamos",
+            Job::Restore => "restoring-steamos",
             _ => "going-horizon",
         };
         a.set_operation_title(t(title).into());
         a.set_operation_done(false);
         self.turn(Page::Operation, 1);
-        let serial = self.quest().map(|d| d.serial.clone()).unwrap_or_default();
-        let work = self.work(serial);
+        let work = self.work(if job == Job::Restore { self.restores() } else { self.who() });
+        let kept = backup.is_some();
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             let r = match (job, backup) {
                 (Job::Repair, _) => work.repair(),
                 (Job::Rollback, _) => work.rollback(),
-                (_, Some(b)) => work.restore(&b),
-                _ => work.stock(),
+                (Job::Keep, _) => work.back_up(&folder.unwrap_or_default()).map(|_| ()),
+                (Job::Restore, Some(b)) => work.restore(&b, System::SteamOS, None),
+                (_, Some(b)) => work.restore(&b, System::Horizon, folder.as_deref()),
+                _ => work.stock(folder.as_deref()),
             };
-            post(move |s| s.operated(job, r));
+            post(move |s| s.operated(job, kept, r));
         });
     }
 
-    fn operated(&mut self, job: Job, r: engine::Res<()>) {
+    fn operated(&mut self, job: Job, kept: bool, r: engine::Res<()>) {
         self.job = None;
         let ui = self.ui();
         let a = ui.global::<App>();
@@ -957,25 +1452,65 @@ impl State {
                 let (title, end, button) = match job {
                     Job::Repair => ("repaired", "repaired-end", "to-headset"),
                     Job::Rollback => ("rolled-back", "repaired-end", "to-headset"),
-                    _ if self.picked_backup.is_some() => ("horizon-back", "horizon-back-end", "finish"),
+                    Job::Keep => ("steamos-kept", "", "to-headset"),
+                    Job::Restore => ("steamos-restored", "steamos-restored-end", "to-headset"),
+                    _ if kept => ("horizon-back", "horizon-back-end", "finish"),
                     _ => ("horizon-back", "horizon-new-end", "finish"),
                 };
                 a.set_operation_title(t(title).into());
-                a.set_operation_end(t(end).into());
+                let end = match &self.kept {
+                    // (of the file: its name and size)
+                    Some(p) if job == Job::Keep => told(p, ""),
+                    _ => t(end),
+                };
+                a.set_operation_end(end.clone().into());
+                a.set_operation_folder(job == Job::Keep);
                 a.set_operation_button(t(button).into());
                 a.set_operation_done(true);
                 if job == Job::Horizon {
-                    self.settings.installed = false;
-                    self.settings.headset = None;
+                    let who = if self.settings.lists(&self.job_who) { self.job_who.clone() } else { self.settings.chosen.clone() };
+                    self.settings.gone(&who);
                     settings::save(&self.settings);
+                    self.known = None;
                 }
-                sys::notify(&t(title), &t(end));
+                if job == Job::Restore {
+                    settings::set_running(None);
+                    let storage = self.settings.headsets.iter().find(|k| k.serial == self.job_who).map_or(self.facts.storage, |k| k.storage);
+                    self.settings.saw(Known { serial: self.job_who.clone(), storage, seen: work::now(), ..Default::default() });
+                    self.settings.chosen = self.job_who.clone();
+                    settings::save(&self.settings);
+                    (self.known, self.asked, self.restore_from) = (None, None, Page::Headset);
+                }
+                notify(&t(title), &end);
                 self.turn(Page::Operation, 0);
             }
             Err(e) => {
                 logs::line(&format!("{job:?}: {}", e.english()));
-                self.flash(tf("op-stopped", &[&e.to_string()]));
-                self.turn(if job == Job::Horizon { Page::Horizon } else { Page::Help }, -1);
+                let why = match &e {
+                    Fault::Cancelled => String::new(),
+                    Fault::Room(n) => tf("backup-full-help", &[&bytes(*n)]),
+                    e => e.to_string(),
+                };
+                let to = match job {
+                    Job::Horizon => Page::Horizon,
+                    Job::Restore => Page::Restore,
+                    Job::Keep => Page::Keep,
+                    _ => Page::Help,
+                };
+                if e == Fault::Cancelled {
+                    // (the work was stopped wherever it was: a headset that waits in the installer goes back to SteamOS)
+                    let who = self.job_who.clone();
+                    std::thread::spawn(move || work::leave(&who));
+                } else if to == Page::Help {
+                    self.flash(tf("op-stopped", &[&why]));
+                }
+                // (a line that goes after three seconds is not seen by who comes back after ten minutes)
+                a.set_operation_why(match job {
+                    _ if why.is_empty() => why,
+                    Job::Keep => why,
+                    _ => tf("op-stopped", &[&why]),
+                }.into());
+                self.turn(to, -1);
             }
         }
         self.bars();
@@ -983,7 +1518,8 @@ impl State {
 
     // --- the headset that runs SteamOS ------------------------------------------------------------------------------------------------
 
-    fn headset(&mut self) {
+    /// Who runs SteamOS there, and how it is: one that the app does not know yet joins the list.
+    fn ask(&mut self) {
         let on = self.seen.steamos == headset::Link::On;
         // its battery and storage, now and then: each look is a short ssh command there
         if on && !self.asking && self.asked.is_none_or(|a| a.elapsed() > headset::look_again(self.known.as_ref())) {
@@ -997,22 +1533,46 @@ impl State {
                     s.built = built;
                 });
                 post(move |s| match r {
-                    Ok(k) => {
-                        s.settings.headset = Some(Known {
-                            storage: scan::model(k.size),
-                            battery: k.battery,
-                            used: k.used,
-                            version: name(&k.release, &k.version),
-                            seen: work::now(),
-                        });
-                        settings::save(&s.settings);
-                        s.known = Some(k);
-                        s.show_headset();
-                    }
+                    Ok(k) => s.told(k),
                     Err(e) => logs::line(&format!("state: {}", e.english())),
                 });
             });
         }
+    }
+
+    fn told(&mut self, k: headset::State) {
+        if self.seen.steamos != headset::Link::On {
+            return; // it left meanwhile
+        }
+        let before = self.plugged();
+        self.at = Some(k.serial.clone());
+        if self.forgotten.contains(&k.serial) {
+            return;
+        }
+        let known = Known {
+            serial: k.serial.clone(),
+            storage: scan::model(k.size),
+            battery: k.battery,
+            used: k.used,
+            swap: k.swap,
+            version: name(&k.release, &k.version),
+            seen: work::now(),
+        };
+        self.follow(&before);
+        let there = self.plugged();
+        let opens = joins(&mut self.settings, known, &there, self.page, self.job.is_some());
+        settings::save(&self.settings);
+        if self.settings.chosen == k.serial {
+            self.known = Some(k);
+        }
+        if opens {
+            self.arrive();
+        }
+        self.show_headset();
+    }
+
+    fn headset(&mut self) {
+        self.ask();
         let c = self.channel();
         if self.release_for.is_none_or(|(f, a)| f != c || a.elapsed() > Duration::from_secs(3600)) {
             self.release_for = Some((c, Instant::now()));
@@ -1031,10 +1591,11 @@ impl State {
         let ui = self.ui();
         let a = ui.global::<App>();
         let quest = self.quest();
-        let last = self.settings.headset.clone();
+        let last = self.settings.known().cloned();
         let k = self.known.clone().unwrap_or_default();
-        let on = self.seen.steamos == headset::Link::On;
-        let mode = match (self.seen.steamos, quest.map(|d| d.mode)) {
+        let on = self.on();
+        let link = if self.seen.steamos == headset::Link::On && !on { headset::Link::Nothing } else { self.seen.steamos };
+        let mode = match (link, quest.map(|d| d.mode)) {
             (headset::Link::On, _) if k.asleep => Headset::Asleep,
             (headset::Link::On, _) if !k.failed.is_empty() => Headset::Reverted,
             (headset::Link::On, _) => Headset::Usb,
@@ -1042,16 +1603,20 @@ impl State {
             (_, None) if self.restarting.is_some_and(|a| a.elapsed() < Duration::from_secs(120)) => Headset::Other,
             (_, Some(scan::Mode::Bootloader)) => Headset::Bootloader,
             // (left there by a work that did not end)
-            (_, None) if self.seen.installer => Headset::Bootloader,
+            (_, None) if self.in_installer() => Headset::Bootloader,
             (_, Some(_)) => Headset::Horizon,
             _ => Headset::Away,
         };
         a.set_headset(mode);
+        a.set_can_keep(!matches!(mode, Headset::Away | Headset::Horizon));
+        if matches!(self.page, Page::Keep | Page::Horizon) && self.known.as_ref().map(|k| k.used) != self.shown_used.replace(self.known.as_ref().map(|k| k.used)) {
+            self.show_keep();
+        }
         let (state, message) = match mode {
             Headset::Usb => ("state-usb", String::new()),
             Headset::Reverted => ("state-usb", tf("reverted-help", &[&name("", &k.failed), &name(&k.release, &k.version)])),
             Headset::Asleep => ("state-asleep", t("asleep-help")),
-            Headset::Bootloader => (if self.seen.installer { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),
+            Headset::Bootloader => (if self.in_installer() { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),
             Headset::Horizon => ("state-horizon", t("horizon-help")),
             Headset::Other => ("state-starting", String::new()),
             _ => ("state-away", last.as_ref().filter(|l| l.seen > 0).map_or(t("away-help"), |l| tf("away-seen", &[&sys::local_time(l.seen)]))),
@@ -1103,9 +1668,91 @@ impl State {
         }
         let previous = if k.previous.is_empty() { String::new() } else { name(&k.previous_release, &k.previous) };
         a.set_previous(if quest.is_some_and(|d| d.mode == scan::Mode::Bootloader) && previous.is_empty() { "…".into() } else { previous.clone() }.into());
+        self.show_list();
         let strings = ui.global::<T>();
         strings.set_rollback_effect(tf("rollback-effect", &[&previous]).into());
         strings.set_rollback_do(if previous.is_empty() { t("rollback") } else { tf("rollback-do", &[&previous]) }.into());
+    }
+
+    /// Every headset of the list, then those without SteamOS that are plugged in: (its number, what is known of it).
+    fn all(&self) -> Vec<(String, Option<Known>)> {
+        let listed = self.settings.headsets.iter().map(|k| (k.serial.clone(), Some(k.clone())));
+        let there = self.plugged();
+        // (one whose number is not known yet may be one of the list)
+        let more = there.into_iter().filter(|s| !s.is_empty() && !self.settings.lists(s) && !self.forgotten.contains(s)).map(|s| (s, None));
+        listed.chain(more).collect()
+    }
+
+    fn show_list(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let all = self.all();
+        a.set_several(all.len() > 1);
+        a.set_any_headset(!self.settings.headsets.is_empty());
+        let chosen = self.settings.chosen.clone();
+        let serial = if all.len() > 1 { chosen.clone() } else { String::new() };
+        a.set_serial_end(end_of(&serial).into());
+        a.set_serial(serial.into());
+        let about = [if chosen.is_empty() { String::new() } else { tf("serial-number", &[&chosen]) }, self.backup_days.get(&chosen).cloned().unwrap_or_default()];
+        a.set_about(about.iter().filter(|p| !p.is_empty()).map(|p| capital(p)).collect::<Vec<_>>().join(" · ").into());
+        let rows = all.iter().map(|(serial, known)| {
+            let device = self.seen.devices.iter().find(|d| d.serial == *serial);
+            let (state, there) = match device.map(|d| d.mode) {
+                _ if self.at.as_ref() == Some(serial) => ("state-usb", true),
+                _ if self.seen.installer && self.seen.installer_serial == *serial => ("state-installer", true),
+                Some(scan::Mode::Bootloader) => ("state-bootloader", true),
+                Some(_) => ("state-horizon", true),
+                None => ("state-away", false),
+            };
+            Row { serial: serial.into(), end: end_of(serial).into(), state: t(state).into(), there, shown: *serial == chosen, listed: known.is_some() }
+        });
+        let rows: Vec<Row> = rows.collect();
+        // (only what changed, in its place: made again each second, a tab would lose the click that is on it, and the strip its place)
+        let shown = a.get_headsets();
+        if shown.row_count() != rows.len() {
+            return a.set_headsets(model(rows));
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            if shown.row_data(i).as_ref() != Some(&row) {
+                shown.set_row_data(i, row);
+            }
+        }
+    }
+
+    /// The last backup of each headset, for its page.
+    fn look_at_backups(&mut self) {
+        let all: Vec<_> = self.all().into_iter().map(|(s, _)| (self.settings.backups_of(&s), s)).filter(|(_, s)| !s.is_empty()).collect();
+        let folder = self.settings.backups.clone();
+        std::thread::spawn(move || {
+            let days: HashMap<_, _> =
+                all.into_iter().filter_map(|(last, s)| Some((s.clone(), last_backup(&backup::latest(s, folder.clone(), last, None)?.0)))).collect();
+            post(move |s| {
+                s.backup_days = days;
+                s.show_list();
+            });
+        });
+    }
+
+    /// Off the list. The last one: the app is as it was at its first start.
+    fn forget(&mut self, serial: &str) {
+        let ui = self.ui();
+        if self.at_work() || ui.global::<App>().get_update_state() == 1 {
+            return;
+        }
+        logs::line("a headset is taken off the list");
+        self.forgotten.push(serial.into());
+        let last = self.settings.forget(serial);
+        settings::save(&self.settings);
+        (self.known, self.asked, self.restarting, self.picked_backup) = (None, None, None, None);
+        ui.global::<App>().set_update_state(0);
+        self.show_headset();
+        if last {
+            (self.pick, self.backup, self.again) = (None, None, false);
+            if !STILL.load(Ordering::Relaxed) {
+                intro(&ui);
+            }
+            self.turn(Page::Welcome, 0);
+        }
     }
 
     /// What the page Update puts on the headset, as people call it.
@@ -1125,6 +1772,7 @@ impl State {
         a.set_job_detail("0 %".into());
         let channel = if self.of_built { web::Channel::Local } else { self.channel() };
         let name = self.next_name();
+        let who = self.who();
         let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
         let tell: Tell = Arc::new(move |e| {
             let mut c = bar.lock().unwrap();
@@ -1154,7 +1802,7 @@ impl State {
             });
         });
         std::thread::spawn(move || {
-            let r = headset::update(channel, tell, Stop::default());
+            let r = headset::update(&who, channel, tell, Stop::default());
             post(move |s| {
                 let ui = s.ui();
                 let a = ui.global::<App>();
@@ -1179,7 +1827,7 @@ impl State {
         a.set_horizon_ready(true);
         let mut v = Vec::new();
         if let Some(p) = &backup {
-            v.push(Choice { name: t("with-backup").into(), detail: told(p).into() });
+            v.push(Choice { name: t("with-backup").into(), detail: told(p, &self.picked_title).into() });
         }
         v.push(Choice { name: t("as-new").into(), detail: "".into() });
         a.set_horizon_choices(model(v));
@@ -1193,13 +1841,14 @@ impl State {
         self.picked_backup = None;
         self.choices();
         self.ui().global::<App>().set_horizon_ready(false);
-        let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
-        let (folder, last) = (self.settings.backups.clone(), self.settings.last_backup.clone());
+        let serial = self.who();
+        let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
         std::thread::spawn(move || {
-            let p = backup::latest(serial, folder, last);
+            let p = backup::latest(serial, folder, last, Some(System::Horizon));
             post(move |s| {
                 if s.picked_backup.is_none() {
-                    s.picked_backup = p;
+                    s.picked_title = p.as_ref().map_or(String::new(), |b| b.0.title());
+                    s.picked_backup = p.map(|b| b.1);
                     s.choices();
                 }
             });
@@ -1207,14 +1856,60 @@ impl State {
     }
 }
 
-/// A backup, by its name and size.
-fn told(p: &Path) -> String {
+/// (a test has nobody to tell)
+fn notify(title: &str, text: &str) {
+    if !cfg!(test) {
+        sys::notify(title, text);
+    }
+}
+
+/// A backup: the system it brings back, its name and size.
+fn told(p: &Path, system: &str) -> String {
     let size = std::fs::metadata(p).map_or(0, |m| m.len());
-    format!("{}, {}", p.file_stem().unwrap_or_default().to_string_lossy(), bytes(size))
+    let name = p.file_stem().unwrap_or_default().to_string_lossy();
+    // (its name says it already since 2026-12-24)
+    let system = if system.is_empty() || name.contains(system) { String::new() } else { format!("{system}, ") };
+    format!("{system}{name}, {}", bytes(size))
+}
+
+/// The same on the headset's page, where its day is enough.
+fn last_backup(h: &backup::Head) -> String {
+    format!("{}, {}", tf("last-backup", &[h.day()]), h.title())
+}
+
+/// A line's first word: "serial number ..." is written for the middle of a sentence.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The last characters of a serial number: enough to tell two headsets apart.
+fn end_of(serial: &str) -> &str {
+    serial.get(serial.len().saturating_sub(5)..).unwrap_or_default()
+}
+
+/// Both controllers, seen or not: (its name, how it is, whether it is up to date).
+pub fn pad_lines(pads: &[meta::Pad]) -> Vec<Pad> {
+    let line = |(side, name)| {
+        // (of two on the same side, the one that is not done)
+        let p = pads.iter().filter(|p| p.side == side).min_by_key(|p| p.fits());
+        let state = match p {
+            Some(p) if p.fits() => t("up-to-date"),
+            Some(p) if p.old() => tf("pad-old", &[&p.version()]),
+            _ => t("pad-unseen"),
+        };
+        Pad { name: t(name).into(), state: state.into(), ok: p.is_some_and(|p| p.fits()) }
+    };
+    [(Side::Left, "pad-left"), (Side::Right, "pad-right")].into_iter().map(line).collect()
+}
+
+/// What Meta's update takes, in minutes.
+pub fn meta_minutes() -> u32 {
+    (meta::STEPS.iter().map(|s| s.1).sum::<f64>() / 60.0).ceil() as u32 + 3 // (and the controllers)
 }
 
 fn row(d: &scan::Device) -> Device {
-    let serial = tf("serial-end", &[hex_end(&d.serial)]);
+    let serial = tf("serial-number", &[&d.serial]);
     Device {
         name: scan::title(d).into(),
         detail: if d.storage > 0 { format!("{} {}, {serial}", d.storage, t("unit-gb")) } else { serial }.into(),
@@ -1272,7 +1967,7 @@ fn short(p: &std::path::Path) -> String {
 }
 
 /// A folder or a file the user picks, in the system's own window.
-fn pick(what: impl FnOnce() -> Option<PathBuf> + Send + 'static, then: impl FnOnce(&mut State, PathBuf) + Send + 'static) {
+fn pick<X: Send + 'static>(what: impl FnOnce() -> Option<X> + Send + 'static, then: impl FnOnce(&mut State, X) + Send + 'static) {
     std::thread::spawn(move || {
         if let Some(p) = what() {
             post(move |s| then(s, p));
@@ -1296,7 +1991,8 @@ fn wire(ui: &Main) {
     let a = ui.global::<App>();
     a.on_start(|| {
         with(|s| {
-            s.settings.installed = false;
+            s.settings.installed = !s.settings.headsets.is_empty();
+            s.forgotten.clear();
             s.again = false;
             s.pick = None;
             s.backup = None;
@@ -1316,8 +2012,10 @@ fn wire(ui: &Main) {
         with(|s| {
             let to = match s.page {
                 Page::Backup => Page::Checks,
+                Page::Keep => Page::Headset,
+                Page::Restore => s.restore_from,
                 Page::Confirm if s.again => Page::Help,
-                Page::Confirm => Page::Backup,
+                Page::Confirm | Page::MetaOffer => Page::Backup,
                 Page::Locked | Page::Checks => Page::Connect,
                 _ => Page::Welcome,
             };
@@ -1325,7 +2023,8 @@ fn wire(ui: &Main) {
                 s.pick = None;
             }
             // (a single headset would be taken again at once: from the checks, back means the first page)
-            s.turn(if to == Page::Connect { Page::Welcome } else { to }, -1);
+            let to = if to == Page::Connect { Page::Welcome } else { to };
+            s.turn(if to == Page::Welcome && !s.settings.headsets.is_empty() { Page::Headset } else { to }, -1);
         });
     });
     a.on_next(|| {
@@ -1366,17 +2065,36 @@ fn wire(ui: &Main) {
             }
             s.backup = None;
             s.show_backup();
-            s.turn(Page::Confirm, 1);
+            s.after_backup();
         });
     });
     a.on_use_backup(|| {
         with(|s| {
             let Some(p) = s.found.clone() else { return };
-            s.settings.last_backup = Some(p.clone());
+            let who = s.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+            s.settings.backed_up(&who, p.clone());
             settings::save(&s.settings);
             s.backup = Some(p);
             s.show_backup();
-            s.turn(Page::Confirm, 1);
+            s.after_backup();
+        });
+    });
+    a.on_do_meta(|| {
+        with(State::update_meta);
+    });
+    a.on_skip_meta(|| {
+        with(|s| {
+            if s.job.is_none() {
+                logs::line("on without Meta's update");
+                s.meta_done();
+            }
+        });
+    });
+    a.on_skip_pads(|| {
+        with(|s| {
+            if let Some((_, stop)) = &s.job {
+                stop.stop();
+            }
         });
     });
     a.on_cancel_backup(|| {
@@ -1393,6 +2111,9 @@ fn wire(ui: &Main) {
                 s.settings.backups = p;
                 settings::save(&s.settings);
                 s.show_backup();
+                if s.page == Page::Keep {
+                    return s.show_keep();
+                }
                 s.look_back();
                 if s.page == Page::BackupStopped {
                     s.back_up();
@@ -1404,7 +2125,12 @@ fn wire(ui: &Main) {
         with(|s| sys::open(s.backup.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
     });
     a.on_install(|| {
-        with(State::install);
+        with(|s| {
+            if s.job.is_none() {
+                settings::set_running(None); // the user's yes is for a new one, whatever was there
+                s.install();
+            }
+        });
     });
     a.on_resume(|| {
         with(State::install);
@@ -1426,10 +2152,13 @@ fn wire(ui: &Main) {
         });
     });
     a.on_fetch_logs(|| {
-        with(|s| s.ui().global::<App>().set_logs_busy(true));
-        std::thread::spawn(|| {
+        let who = with(|s| {
+            s.ui().global::<App>().set_logs_busy(true);
+            s.who()
+        });
+        std::thread::spawn(move || {
             let folder = sys::documents();
-            let r = headset::logs(&folder);
+            let r = headset::logs(&who.unwrap_or_default(), &folder);
             post(move |s| {
                 s.ui().global::<App>().set_logs_busy(false);
                 match r {
@@ -1448,10 +2177,20 @@ fn wire(ui: &Main) {
             if s.at_work() {
                 return;
             }
+            s.ui().global::<App>().set_operation_why("".into());
             if p == Page::Horizon {
+                s.ui().global::<App>().set_keep_first(true);
                 s.look_for_choices();
             }
-            let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
+            if matches!(p, Page::Horizon | Page::Keep) {
+                s.show_keep();
+            }
+            if p == Page::Restore {
+                s.restore_from = s.page;
+                let of = s.restores();
+                s.look_for_steamos(of);
+            }
+            let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update | Page::Keep | Page::Restore);
             let way = if p == Page::Backup {
                 -1
             } else if deep(p) {
@@ -1465,9 +2204,12 @@ fn wire(ui: &Main) {
         });
     });
     a.on_open_files(|| {
-        with(|s| s.ui().global::<App>().set_disk_busy(true));
-        std::thread::spawn(|| {
-            let r = headset::open_files();
+        let who = with(|s| {
+            s.ui().global::<App>().set_disk_busy(true);
+            s.who()
+        });
+        std::thread::spawn(move || {
+            let r = headset::open_files(&who.unwrap_or_default());
             post(move |s| {
                 s.ui().global::<App>().set_disk_busy(false);
                 if let Err(e) = r {
@@ -1478,9 +2220,12 @@ fn wire(ui: &Main) {
         });
     });
     a.on_open_shell(|| {
-        std::thread::spawn(|| {
-            if let Err(e) = headset::open_shell() {
-                post(move |s| s.flash(tf("err-ssh", &[&e.to_string()])));
+        let who = with(|s| s.who()).unwrap_or_default();
+        std::thread::spawn(move || {
+            if let Err(e) = headset::open_shell(&who) {
+                logs::line(&format!("terminal: {}", e.english()));
+                let said = if matches!(e, Fault::Told(..)) { e.to_string() } else { tf("err-ssh", &[&e.to_string()]) };
+                post(move |s| s.flash(said));
             }
         });
     });
@@ -1498,8 +2243,13 @@ fn wire(ui: &Main) {
         with(State::do_update);
     });
     a.on_restart_headset(|| {
-        std::thread::spawn(headset::restart);
         with(|s| {
+            let who = s.who();
+            std::thread::spawn(move || {
+                if let Err(e) = headset::restart(&who) {
+                    post(move |s| s.flash(e.to_string()));
+                }
+            });
             s.restarting = Some(Instant::now());
             s.ui().global::<App>().set_update_state(0);
             s.turn(Page::Headset, -1);
@@ -1513,9 +2263,10 @@ fn wire(ui: &Main) {
             if s.at_work() {
                 return;
             }
-            if s.seen.installer {
+            if s.in_installer() {
                 s.restarting = Some(Instant::now());
-                std::thread::spawn(work::leave);
+                let who = s.who();
+                std::thread::spawn(move || work::leave(&who));
             } else if let Some(d) = s.quest().cloned() {
                 s.restarting = Some(Instant::now());
                 std::thread::spawn(move || {
@@ -1526,13 +2277,14 @@ fn wire(ui: &Main) {
         });
     });
     a.on_repair(|| {
-        with(|s| s.operate(Job::Repair));
+        with(|s| s.operate(Job::Repair, None));
     });
     a.on_rollback(|| {
         with(|s| {
-            if s.seen.steamos == headset::Link::On {
-                std::thread::spawn(|| {
-                    let r = headset::rollback();
+            if s.on() {
+                let who = s.who();
+                std::thread::spawn(move || {
+                    let r = headset::rollback(&who);
                     post(move |s| match r {
                         Ok(()) => {
                             s.restarting = Some(Instant::now());
@@ -1542,7 +2294,7 @@ fn wire(ui: &Main) {
                     });
                 });
             } else {
-                s.operate(Job::Rollback);
+                s.operate(Job::Rollback, None);
             }
         });
     });
@@ -1550,16 +2302,23 @@ fn wire(ui: &Main) {
         with(|s| {
             s.backup = None;
             s.again = true;
+            // (it says who it is, or it is asked in its bootloader)
+            let of = |serial: String| scan::Device { serial, mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
+            let who = s.who();
+            s.look_for_steamos(who);
+            s.pick = Some(s.who()).filter(|w| !w.is_empty()).map(|w| s.quest().filter(|d| d.serial == w).cloned().unwrap_or_else(|| of(w)));
             s.show_backup();
-            s.pick = s.quest().cloned();
             s.turn(Page::Confirm, 1);
         });
     });
     a.on_pick_backup(|| {
+        let who = with(|s| s.who()).unwrap_or_default();
         pick(
-            || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file(),
-            |s, p| match backup::about(&p) {
-                Ok(_) => {
+            // (looked at here, not on the window's thread: it goes through the whole file, 15,000 places of a disk)
+            move || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file().map(|p| (backup::of(&p, &who, System::Horizon), p)),
+            |s, (about, p)| match about {
+                Ok(h) => {
+                    s.picked_title = h.title();
                     s.picked_backup = Some(p);
                     s.choices();
                 }
@@ -1570,10 +2329,47 @@ fn wire(ui: &Main) {
     a.on_to_horizon(|| {
         with(|s| {
             let i = s.ui().global::<App>().get_horizon_index();
-            if s.picked_backup.is_some() && i == 1 {
-                s.picked_backup = None;
+            // (what the page offers stays as it is: it is there again if this fails)
+            let backup = s.picked_backup.clone().filter(|_| i != 1);
+            s.operate(Job::Horizon, backup);
+        });
+    });
+    a.on_do_keep(|| {
+        with(|s| s.operate(Job::Keep, None));
+    });
+    a.on_pick_steamos(|| {
+        let who = with(|s| s.restores()).unwrap_or_default();
+        pick(
+            move || rfd::FileDialog::new().add_filter("SteamOS", &[backup::EXTENSION]).pick_file().map(|p| (backup::of(&p, &who, System::SteamOS), p)),
+            |s, (about, p)| match about {
+                Ok(h) => {
+                    s.steamos.retain(|b| b.1 != p);
+                    s.steamos.insert(0, (h, p));
+                    s.show_steamos();
+                }
+                Err(e) => s.flash(e.to_string()),
+            },
+        );
+    });
+    a.on_restore_steamos(|| {
+        with(|s| {
+            let i = s.ui().global::<App>().get_steamos_index();
+            if let Some((_, p)) = s.steamos.get(i.max(0) as usize).cloned() {
+                s.operate(Job::Restore, Some(p));
             }
-            s.operate(Job::Horizon);
+        });
+    });
+    a.on_open_kept(|| {
+        with(|s| sys::open(s.kept.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
+    });
+    a.on_choose_headset(|i| {
+        with(|s| s.choose_tab(i.max(0) as usize));
+    });
+    a.on_forget_headset(|i| {
+        with(|s| {
+            if let Some((serial, Some(_))) = s.all().into_iter().nth(i.max(0) as usize) {
+                s.forget(&serial);
+            }
         });
     });
     a.on_operation_close(|| {
@@ -1592,6 +2388,7 @@ fn wire(ui: &Main) {
             ui.global::<App>().set_language(i);
             s.show_checks();
             s.show_backup();
+            s.show_meta();
             s.show_headset();
             s.show_course();
         });
@@ -1836,6 +2633,73 @@ pub fn show_file() -> PathBuf {
     sys::cache_dir().join("show")
 }
 
+/// The state of the window, with nothing done yet.
+fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
+    let a = ui.global::<App>();
+    let parts = Rc::new(VecModel::default());
+    a.set_parts(ModelRc::from(parts.clone()));
+    let dots: [(flow::Flow, Rc<VecModel<i64>>); 2] = Default::default();
+    a.set_dots_out(ModelRc::from(dots[0].1.clone()));
+    a.set_dots_in(ModelRc::from(dots[1].1.clone()));
+    STATE.with(|st| {
+        *st.borrow_mut() = Some(State {
+            ui: ui.as_weak(),
+            dev,
+            backup: running.and_then(|r| r.backup.clone()).filter(|p| backup::there(p)),
+            settings: s,
+            page: Page::None,
+            place: 0.0,
+            risen: 0.0,
+            front_b: false,
+            seen: Default::default(),
+            pick: None,
+            listed: Vec::new(),
+            facts: Facts::default(),
+            free: None,
+            net: None,
+            looking: false,
+            back_by: None,
+            estimate: None,
+            again: false,
+            job: None,
+            course: Course::new(work::INSTALL),
+            since: Instant::now(),
+            log: Vec::new(),
+            parts,
+            meter: (0, 0, Instant::now(), 0.0, 0.0),
+            dots,
+            dots_next: slint::Timer::default(),
+            opened: Instant::now(),
+            unplugged: false,
+            wall: Stop::default(),
+            tips: Default::default(),
+            tip_next: Default::default(),
+            known: None,
+            at: None,
+            missed: 0,
+            forgotten: Vec::new(),
+            backup_days: HashMap::new(),
+            job_who: String::new(),
+            restarting: None,
+            asked: None,
+            asking: false,
+            release: None,
+            release_for: None,
+            built: None,
+            of_built: false,
+            picked_backup: None,
+            picked_title: String::new(),
+            steamos: Vec::new(),
+            restore_from: Page::Headset,
+            kept: None,
+            shown_used: Default::default(),
+            pads_asked: false,
+            found: None,
+            log_due: false,
+        })
+    });
+}
+
 /// Opens the window and stays until it is closed.
 pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     #[cfg(target_os = "macos")]
@@ -1874,60 +2738,9 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     let dev = local.is_some();
     a.set_local(local.map_or(String::new(), |l| l.1).into());
     a.set_installs(if dev { 2 } else { s.test_versions as i32 });
-    let parts = Rc::new(VecModel::default());
-    a.set_parts(ModelRc::from(parts.clone()));
-    let dots: [(flow::Flow, Rc<VecModel<i64>>); 2] = Default::default();
-    a.set_dots_out(ModelRc::from(dots[0].1.clone()));
-    a.set_dots_in(ModelRc::from(dots[1].1.clone()));
     let first = !s.installed;
     let running = settings::running();
-    STATE.with(|st| {
-        *st.borrow_mut() = Some(State {
-            ui: ui.as_weak(),
-            dev,
-            backup: s.last_backup.clone().filter(|p| running.is_some() && backup::there(p)),
-            settings: s,
-            page: Page::None,
-            place: 0.0,
-            risen: 0.0,
-            front_b: false,
-            seen: Default::default(),
-            pick: None,
-            listed: Vec::new(),
-            facts: Facts::default(),
-            build: String::new(),
-            free: None,
-            net: None,
-            looking: false,
-            back_by: None,
-            estimate: None,
-            again: false,
-            job: None,
-            course: Course::new(work::INSTALL),
-            since: Instant::now(),
-            log: Vec::new(),
-            parts,
-            meter: (0, 0, Instant::now(), 0.0, 0.0),
-            dots,
-            dots_next: slint::Timer::default(),
-            opened: Instant::now(),
-            unplugged: false,
-            wall: Stop::default(),
-            tips: Default::default(),
-            tip_next: Default::default(),
-            known: None,
-            restarting: None,
-            asked: None,
-            asking: false,
-            release: None,
-            release_for: None,
-            built: None,
-            of_built: false,
-            picked_backup: None,
-            found: None,
-            log_due: false,
-        })
-    });
+    begin(&ui, s, running.as_ref(), dev);
     wire(&ui);
     with(|s| s.show_backup());
 
@@ -1943,6 +2756,11 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             s.show_course();
             s.turn(Page::None, 0);
             s.stopped(StopKind::Crashed, String::new(), t("crashed-help"));
+        });
+    } else if let Some(u) = settings::updating() {
+        with(|s| {
+            s.turn(Page::None, 0);
+            s.update_goes_on(u);
         });
     } else {
         update_first(first);
@@ -1985,9 +2803,12 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     ui.show()?;
     slint::run_event_loop()?;
     headset::close_files();
+    if let Some(Some(who)) = with(|s| s.job.as_ref().filter(|j| j.0 == Job::Pads).map(|_| s.job_who.clone())) {
+        meta::awake(&who, false);
+    }
     // (a backup can be left in the middle: the headset goes back to where it was, and the copy goes on another time)
     if with(|s| s.job.as_ref().is_none_or(|j| j.0 == Job::Backup)).unwrap_or(false) && settings::running().is_none() {
-        work::leave();
+        work::leave("");
     }
     engine::tools::end();
     logs::line("closed");
@@ -2021,7 +2842,14 @@ fn update_first(first: bool) {
             return;
         }
         let tag = r.tag.clone();
+        // GitHub may answer half a minute later: something may run on the headset by then, and the app would end under it
+        let (say, may) = std::sync::mpsc::channel();
         post(move |s| {
+            let busy = s.at_work() || s.looking || s.ui().global::<App>().get_update_state() == 1;
+            let _ = say.send(!busy);
+            if busy {
+                return;
+            }
             let ui = s.ui();
             let a = ui.global::<App>();
             SKIP.store(true, Ordering::Relaxed);
@@ -2031,6 +2859,9 @@ fn update_first(first: bool) {
             a.set_job_works(true);
             s.turn(Page::AppUpdate, 0);
         });
+        if !may.recv().unwrap_or(false) {
+            return;
+        }
         let done = crate::update::replace(&r, |d, all| {
             post(move |s| {
                 let ui = s.ui();
@@ -2068,22 +2899,366 @@ mod tests {
         assert!(!runs("", "11248f9") && !runs("", ""));
     }
 
+    const SETUP: [Page; 5] = [Page::Welcome, Page::Driver, Page::Connect, Page::Choose, Page::Wrong];
+
+    fn k(serial: &str) -> Known {
+        Known { serial: serial.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_headset_with_steamos_joins_the_list_and_ends_the_setup() {
+        use engine::fake::{At, plug};
+        let look = || {
+            let seen = scan::Scanner::default().look();
+            let at = headset::state().map(|s| s.serial).unwrap_or_default();
+            (seen.steamos == headset::Link::On, seen.plugged(&at), at)
+        };
+        for page in SETUP {
+            // the first one ever, alone or beside one under Android
+            for list in [vec![("A1", At::SteamOS)], vec![("B1", At::Android), ("A1", At::SteamOS)]] {
+                let _f = plug(&list);
+                let (on, plugged, at) = look();
+                let mut set = Settings::default();
+                assert!(on && joins(&mut set, k(&at), &plugged, page, false), "{page:?}");
+                assert!(set.installed && set.chosen == "A1" && set.lists("A1"), "the next start opens on it");
+                // it is known now: the way to an installation of another one is not left for it
+                assert!(!joins(&mut set, k(&at), &plugged, page, false));
+            }
+            // under a work, it joins, and nothing else changes
+            let mut set = Settings::default();
+            set.saw(k("C1"));
+            set.chosen = "C1".into();
+            assert!(!joins(&mut set, k("A1"), &["A1".into()], page, true) && set.lists("A1") && set.chosen == "C1");
+        }
+        // another one was taken for an installation already, or the page is not one of the setup
+        for page in [Page::Checks, Page::Locked, Page::Backup, Page::BackingUp, Page::BackupStopped, Page::Confirm, Page::Installing, Page::Stopped, Page::Done] {
+            let mut set = Settings::default();
+            assert!(!joins(&mut set, k("A1"), &["A1".into(), "B1".into()], page, false) && set.lists("A1"), "{page:?}");
+            assert!(!free_setup(page, false));
+        }
+        assert!(SETUP.iter().all(|p| free_setup(*p, false) && !free_setup(*p, true)));
+    }
+
+    /// The window without a screen, and what other threads want done on its own.
+    struct Quiet(Rc<slint::platform::software_renderer::MinimalSoftwareWindow>);
+    type Todo = Box<dyn FnOnce() + Send>;
+    static TODO: Mutex<Vec<Todo>> = Mutex::new(Vec::new());
+    struct Later;
+
+    impl slint::platform::EventLoopProxy for Later {
+        fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+            Ok(())
+        }
+        fn invoke_from_event_loop(&self, f: Todo) -> Result<(), slint::EventLoopError> {
+            TODO.lock().unwrap().push(f);
+            Ok(())
+        }
+    }
+
+    impl slint::platform::Platform for Quiet {
+        fn create_window_adapter(&self) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+        fn new_event_loop_proxy(&self) -> Option<Box<dyn slint::platform::EventLoopProxy>> {
+            Some(Box::new(Later))
+        }
+    }
+
+    /// What is plugged in, looked at as the app does, until everything that was asked is answered.
+    fn look(scanner: &mut scan::Scanner) {
+        let seen = scanner.look();
+        with(|s| s.saw(seen));
+        let start = Instant::now(); // (a busy PC takes its time)
+        while start.elapsed() < Duration::from_secs(60) {
+            for f in std::mem::take(&mut *TODO.lock().unwrap()) {
+                f();
+            }
+            if with(|s| !s.asking).unwrap() && TODO.lock().unwrap().is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no answer");
+    }
+
+    #[test]
+    fn the_window_with_headsets_that_come_and_go() {
+        use engine::fake::{At, plug};
+        let window = slint::platform::software_renderer::MinimalSoftwareWindow::new(Default::default());
+        slint::platform::set_platform(Box::new(Quiet(window))).unwrap();
+        let ui = Main::new().unwrap();
+        STILL.store(true, Ordering::Relaxed); // (no film)
+        let backups = std::env::temp_dir().join("q1app-no-backups");
+        let mut fresh = Settings::default();
+        fresh.backups = backups;
+        let open = |page: Page| {
+            begin(&ui, fresh.clone(), None, false);
+            with(|s| {
+                s.release_for = Some((web::Channel::Stable, Instant::now())); // (nothing is asked of GitHub)
+                s.page = page;
+            });
+            scan::Scanner::default()
+        };
+        let page = || with(|s| s.page).unwrap();
+        let chosen = || with(|s| (s.settings.chosen.clone(), s.settings.headsets.len())).unwrap();
+        let app = ui.global::<App>();
+
+        // the first start on another PC: from each page of the setup, without a click, and for good
+        for p in SETUP {
+            for list in [vec![("A1", At::SteamOS)], vec![("B1", At::Android), ("A1", At::SteamOS)]] {
+                let _f = plug(&list);
+                let mut sc = open(p);
+                look(&mut sc);
+                assert_eq!((page(), chosen()), (Page::Headset, ("A1".into(), 1)), "{p:?} {list:?}");
+                let kept = settings::load();
+                assert!(kept.installed && kept.lists("A1"), "the next start opens on it");
+                assert_eq!(app.get_headset(), Headset::Usb);
+            }
+        }
+        // not under a work, nor once another one was taken for the installation
+        for (p, job) in [(Page::BackingUp, Some(Job::Backup)), (Page::Installing, Some(Job::Install)), (Page::Operation, Some(Job::Horizon)), (Page::Backup, None), (Page::Confirm, None)] {
+            let _f = plug(&[("B1", At::Android), ("A1", At::SteamOS)]);
+            let mut sc = open(p);
+            with(|s| {
+                s.pick = Some(scan::Device { serial: "B1".into(), mode: scan::Mode::Android, product: scan::PRODUCT.into(), name: String::new(), storage: 64 });
+                s.job = job.map(|j| (j, Stop::default()));
+            });
+            look(&mut sc);
+            look(&mut sc);
+            assert_eq!(page(), p, "{job:?}");
+            assert_eq!(chosen().1, job.is_none() as usize, "it joins the list, once nothing runs");
+            assert_eq!(with(|s| s.pick.as_ref().unwrap().serial.clone()).unwrap(), "B1");
+        }
+
+        // one is known; a second one comes alone: it joins, and is shown
+        let f = plug(&[("A1", At::SteamOS), ("B1", At::Out)]);
+        let mut sc = open(Page::Welcome);
+        look(&mut sc);
+        assert!(!app.get_several(), "as simple as with one");
+        f.change(|q| (q[0].at, q[1].at) = (At::Out, At::Out));
+        look(&mut sc);
+        assert_eq!(app.get_headset(), Headset::Away);
+        f.change(|q| q[1].at = At::SteamOS);
+        look(&mut sc);
+        look(&mut sc);
+        assert_eq!((chosen(), app.get_headset(), app.get_several()), (("B1".into(), 2), Headset::Usb, true));
+        // the other one is picked: B is there, and is not taken for it, whatever is asked
+        with(|s| s.turn(Page::Headset, 1));
+        with(|s| s.choose("A1".into()));
+        look(&mut sc);
+        assert_eq!((app.get_headset(), app.get_serial().as_str(), with(|s| s.who()).unwrap()), (Headset::Away, "A1", "A1".into()));
+        let rows: Vec<_> = app.get_headsets().iter().map(|r| (r.shown, r.there, r.listed)).collect();
+        assert_eq!(rows, [(true, false, true), (false, true, true)]);
+        // a tab each, that stay the same ones as they change
+        let tabs = app.get_headsets();
+        assert_eq!(tabs.iter().map(|r| r.end.to_string()).collect::<Vec<_>>(), ["A1", "B1"]);
+        with(|s| s.choose_tab(1));
+        assert_eq!((chosen().0.as_str(), page(), app.get_about().contains("B1")), ("B1", Page::Headset, true));
+        assert_eq!(tabs.iter().map(|r| r.shown).collect::<Vec<_>>(), [false, true]);
+        with(|s| s.choose_tab(0));
+        // on Help, nothing changes it by itself
+        with(|s| s.turn(Page::Help, 1));
+        f.change(|q| q[1].at = At::Out);
+        look(&mut sc);
+        f.change(|q| q[1].at = At::SteamOS);
+        look(&mut sc);
+        look(&mut sc);
+        assert_eq!(chosen().0, "A1");
+        // one after the other off the list: nothing is done to them, and after the last one the app is as new
+        with(|s| s.forget("A1"));
+        assert_eq!((chosen(), page()), (("B1".into(), 1), Page::Help));
+        with(|s| s.forget("B1"));
+        for _ in 0..5 {
+            look(&mut sc);
+        }
+        assert_eq!((chosen(), page()), ((String::new(), 0), Page::Welcome), "still plugged in, it does not come back by itself");
+        assert_eq!(settings::load(), fresh);
+        assert!(f.done("A1").is_empty() && f.done("B1").is_empty());
+        // plugged in again, it does
+        f.change(|q| q[1].at = At::Out);
+        for _ in 0..3 {
+            look(&mut sc);
+        }
+        f.change(|q| q[1].at = At::SteamOS);
+        look(&mut sc);
+        assert_eq!((chosen(), page()), (("B1".into(), 1), Page::Headset));
+        drop(f);
+
+        // --- an old headset, from its backup to the question before the installation
+        use engine::fake::Updater;
+        let v7 = "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys";
+        let pads = |v: &str| ["Left", "Right"].map(|s| format!("Paired device: x, Type: {s}, Firmware: {v}, Battery: 60%\n")).concat();
+        let old = |updater| {
+            let f = plug(&[("A1", At::Android)]);
+            f.change(|q| (q[0].build, q[0].pads, q[0].updater) = ((v7.into(), "1564600671".into()), pads("1.12.1"), updater));
+            let sc = open(Page::Backup);
+            let d = scan::Device { serial: "A1".into(), mode: scan::Mode::Android, product: scan::PRODUCT.into(), name: String::new(), storage: 64 };
+            with(|s| {
+                s.facts = Facts { storage: 64, meta: meta::versions(&d), ..Default::default() };
+                s.pick = Some(d);
+                s.after_backup();
+            });
+            assert_eq!(page(), Page::MetaOffer);
+            (f, sc)
+        };
+        let until = |sc: &mut scan::Scanner, to: Page| {
+            for _ in 0..600 {
+                look(sc);
+                if page() == to {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("{:?} and not {to:?}", page());
+        };
+        let (f, mut sc) = old(Updater::Takes);
+        assert_eq!((app.get_meta_versions().as_str(), app.get_meta_keeps().as_str()), ("Horizon OS v7 → v50", ""), "no backup to speak of");
+        with(State::update_meta);
+        assert!(settings::updating().is_some_and(|u| u.serial == "A1" && u.storage == 64) && app.get_locked_open());
+        until(&mut sc, Page::Pads);
+        assert!(!app.get_locked_open(), "nothing is lost by closing the app there");
+        f.change(|q| q[0].pads = pads("1.17.2"));
+        until(&mut sc, Page::Confirm);
+        assert!(settings::updating().is_none() && with(|s| s.facts.need()).unwrap() == Need::Nothing);
+        drop(f);
+        // refused, then updated in the headset by hand: its page goes on by itself; nobody waits for the controllers
+        let (f, mut sc) = old(Updater::Refuses);
+        with(State::update_meta);
+        until(&mut sc, Page::MetaStopped);
+        look(&mut sc);
+        assert_eq!((page(), app.get_meta_why()), (Page::MetaStopped, t("meta-refused").into()));
+        f.change(|q| q[0].build.0 = meta::LAST.into());
+        until(&mut sc, Page::Pads);
+        app.on_skip_pads(|| {
+            with(|s| s.job.as_ref().unwrap().1.stop());
+        });
+        app.invoke_skip_pads();
+        until(&mut sc, Page::Confirm);
+        drop(f);
+        // the app ended in the middle, and is started again
+        let (f, _) = old(Updater::Takes);
+        let mut sc = open(Page::None);
+        with(|s| s.update_goes_on(Updating { serial: "A1".into(), storage: 64, backup: Some("gone.q1backup".into()) }));
+        assert_eq!((page(), with(|s| s.backup.is_none())), (Page::MetaStopped, Some(true)));
+        with(State::update_meta);
+        until(&mut sc, Page::Pads);
+        f.change(|q| q[0].pads = pads("1.17.2"));
+        until(&mut sc, Page::Confirm);
+        drop(f);
+
+        // --- SteamOS kept, Horizon OS back, then SteamOS again in the middle of an installation
+        engine::fake::image();
+        let d = std::env::temp_dir().join(format!("q1app-gui-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // (another headset is plugged in all along: nothing is done to it)
+        let f = plug(&[("A1", At::SteamOS), ("B1", At::Android)]);
+        let mut sc = open(Page::Welcome);
+        with(|s| (s.settings.backups, s.dev) = (d.clone(), true));
+        look(&mut sc);
+        assert_eq!((page(), app.get_can_keep()), (Page::Headset, true));
+        with(|s| {
+            s.turn(Page::Keep, 1);
+            s.show_keep();
+        });
+        // (20 GB in use, 4.3 of them the swap file: 12.4 at most in the file)
+        assert_eq!(app.get_steamos_size().as_str(), tf("at-most", &[&bytes(with(|s| s.steamos_size().unwrap().file).unwrap())]));
+        with(|s| s.operate(Job::Keep, None));
+        assert!(app.get_operation_cancels() && !app.get_locked_open());
+        let done = |sc: &mut scan::Scanner| {
+            for _ in 0..600 {
+                look(sc);
+                if with(|s| s.job.is_none()).unwrap() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("it does not end");
+        };
+        done(&mut sc);
+        assert_eq!((page(), app.get_operation_done(), app.get_operation_folder(), f.at("A1")), (Page::Operation, true, true, At::SteamOS));
+        assert!(app.get_operation_end().contains("SteamOS 1.0.0"), "{}", app.get_operation_end());
+        let kept = with(|s| s.settings.steamos_backups["A1"].clone()).unwrap();
+        // the way back, without another backup: SteamOS' own is not offered for it
+        with(|s| {
+            s.turn(Page::Horizon, 1);
+            s.look_for_choices();
+        });
+        for _ in 0..200 {
+            if app.get_horizon_ready() {
+                break;
+            }
+            look(&mut sc);
+        }
+        assert_eq!((app.get_horizon_ready(), app.get_horizon_choices().row_count()), (true, 1), "as new, and nothing else");
+        app.set_keep_first(false);
+        with(|s| s.operate(Job::Horizon, None));
+        done(&mut sc);
+        assert_eq!((f.at("A1"), chosen().1), (At::Android, 0));
+        // it is installed again: its SteamOS is offered, and put back on it alone
+        let a1 = scan::Device { serial: "A1".into(), mode: scan::Mode::Android, product: scan::PRODUCT.into(), name: String::new(), storage: 64 };
+        with(|s| {
+            s.pick = Some(a1);
+            s.look_back();
+            s.turn(Page::Confirm, 1);
+        });
+        for _ in 0..200 {
+            if app.get_steamos_ready() {
+                break;
+            }
+            look(&mut sc);
+        }
+        assert!(app.get_steamos_found().starts_with("SteamOS 1.0.0, "), "{}", app.get_steamos_found());
+        with(|s| {
+            s.restore_from = Page::Confirm;
+            s.turn(Page::Restore, 1);
+            assert_eq!((s.restores().as_str(), s.steamos[0].1.as_path()), ("A1", kept.as_path()));
+            s.operate(Job::Restore, Some(kept.clone()));
+        });
+        done(&mut sc);
+        assert_eq!((page(), app.get_operation_why().as_str(), f.at("A1"), chosen()), (Page::Operation, "", At::SteamOS, ("A1".into(), 1)));
+        // a file that is gone: its page says why, and the headset is as it was
+        with(|s| s.operate(Job::Restore, Some(d.join("gone.q1backup"))));
+        done(&mut sc);
+        assert!(page() == Page::Restore && !app.get_operation_why().is_empty() && f.at("A1") == At::SteamOS);
+        assert!(f.done("B1").is_empty() && f.at("B1") == At::Android);
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+        STATE.with(|s| *s.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_new_headset_does_not_take_the_place_of_the_one_that_is_shown() {
+        let mut set = Settings::default();
+        joins(&mut set, k("A1"), &["A1".into()], Page::Headset, false);
+        assert!(!joins(&mut set, k("B1"), &["B1".into(), "A1".into()], Page::Help, false));
+        assert_eq!((set.chosen.as_str(), set.headsets.len()), ("A1", 2));
+        // (alone, it is shown: Settings::follows, on the headset's page only)
+        assert!(!joins(&mut set, k("B1"), &["B1".into()], Page::Help, false) && set.chosen == "A1");
+        // one without SteamOS was shown, and is still there with it: it stays
+        set.chosen = "D1".into();
+        joins(&mut set, k("D1"), &["D1".into()], Page::Headset, false);
+        assert_eq!((set.chosen.as_str(), set.headsets.len()), ("D1", 3));
+    }
+
     #[test]
     fn small_words() {
         assert_eq!(name("1.0.0", "3-abcdef1234"), "1.0.0");
         assert_eq!(name("", "3-abcdef1234"), "abcdef1");
-        assert_eq!(hex_end("1PABC4F2A"), "4F2A");
+        assert_eq!((end_of("1PEXAMPLE04F2A"), end_of("A1"), end_of("")), ("04F2A", "A1", ""));
+        assert_eq!((capital("số sê-ri 1"), capital("")), ("Số sê-ri 1".into(), String::new()));
         assert_eq!(shown([70, 70, 70]), [255, 255, 255]);
         assert_eq!(shown([12, 32, 70])[2], 255);
     }
 
     #[test]
     fn every_step_has_a_name() {
-        for (n, _) in work::INSTALL.iter().chain(work::REPAIR).chain(&[
+        for (n, _) in work::INSTALL.iter().chain(work::REPAIR).chain(meta::STEPS).chain(&[
             ("charge", 0.0),
             ("copy", 0.0),
             ("check", 0.0),
             ("erase", 0.0),
+            ("system", 0.0),
+            ("sysfiles", 0.0),
             ("data", 0.0),
             ("stock", 0.0),
             ("restart", 0.0),

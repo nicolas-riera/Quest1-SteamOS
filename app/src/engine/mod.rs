@@ -2,7 +2,10 @@
 //! told what happens through a `Tell`.
 pub mod agent;
 pub mod backup;
+#[cfg(test)]
+pub mod fake;
 pub mod headset;
+pub mod meta;
 pub mod scan;
 pub mod serve;
 pub mod tools;
@@ -24,6 +27,14 @@ pub enum Event {
     Lost(bool),
     /// The backup's drive or network share does not answer any more (true), or does again (false).
     Away(bool),
+    /// The serial number of the headset at work, when only it could tell.
+    Headset(String),
+    /// Android waits for the user's yes to this PC (true), or no longer does (false).
+    Asks(bool),
+    /// The controllers, as Android says them (meta.rs).
+    Pads(Vec<meta::Pad>),
+    /// A backup of SteamOS was made and checked, whatever comes next (work.rs).
+    Kept(std::path::PathBuf),
     /// The colour of the headset's LED, read from it; None when nothing there can tell.
     Led(Option<[u8; 3]>),
 }
@@ -90,6 +101,11 @@ pub fn other<E: std::fmt::Display + 'static>(e: E) -> Fault {
     Fault::Other(plain(&e))
 }
 
+/// Is `said` the headset `who`? Yes as long as one of the two is not known.
+pub fn same(who: &str, said: &str) -> bool {
+    who.is_empty() || said.is_empty() || who == said
+}
+
 /// Asks a work to stop.
 #[derive(Clone, Default)]
 pub struct Stop(Arc<AtomicBool>);
@@ -98,11 +114,16 @@ impl Stop {
     pub fn stop(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
+    /// The same work's, not only one that says the same.
+    pub fn is(&self, other: &Stop) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     pub fn check(&self) -> Res<()> {
         if self.0.load(Ordering::Relaxed) { Err(Fault::Cancelled) } else { Ok(()) }
     }
     /// A pause that ends at once when the work is asked to stop.
     pub fn sleep(&self, ms: u64) -> Res<()> {
+        let ms = if cfg!(test) { ms.min(50) } else { ms };
         for _ in 0..ms.div_ceil(50) {
             self.check()?;
             std::thread::sleep(std::time::Duration::from_millis(50.min(ms)));

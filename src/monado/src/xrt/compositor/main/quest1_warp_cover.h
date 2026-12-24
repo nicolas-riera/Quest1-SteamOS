@@ -16,28 +16,33 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+static inline float
+q1_least(float a, float b, float c)
+{
+	const float m = a < b ? a : b;
+	return m < c ? m : c;
+}
+
 //! Of a vertex, whose three channels lie at uv (u, v each) in the frame's buffer: four bits a part, set when all three are left of it,
 //! right of it, above, below. A cell whose corners share one bit of a part has nothing of that part: its texture coordinates are
 //! interpolated between theirs.
-static inline uint16_t
+static inline uint32_t
 q1_cover_mask(const float uv[6], const float cover[Q1D_COVERS][4], uint32_t ncover)
 {
-	uint16_t m = 0;
+	// (the channels' extremes first: a pass over 1681 vertices for each warp)
+	const float u0 = q1_least(uv[0], uv[2], uv[4]), u1 = -q1_least(-uv[0], -uv[2], -uv[4]);
+	const float v0 = q1_least(uv[1], uv[3], uv[5]), v1 = -q1_least(-uv[1], -uv[3], -uv[5]);
+	uint32_t m = 0;
 	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
 		const float *r = cover[c];
-		uint16_t b = 0xf;
-		for (int k = 0; k < 3; k++) {
-			const float u = uv[2 * k], v = uv[2 * k + 1];
-			b &= (uint16_t)((u <= r[0]) | (u >= r[2]) << 1 | (v <= r[1]) << 2 | (v >= r[3]) << 3);
-		}
-		m |= (uint16_t)(b << (4 * c));
+		m |= (uint32_t)((u1 <= r[0]) | (u0 >= r[2]) << 1 | (v1 <= r[1]) << 2 | (v0 >= r[3]) << 3) << (4 * c);
 	}
 	return m;
 }
 
 //! `a`: the masks of a cell's corners, and-ed
 static inline bool
-q1_cover_free(uint16_t a, uint32_t ncover)
+q1_cover_free(uint32_t a, uint32_t ncover)
 {
 	for (uint32_t c = 0; c < ncover; c++) {
 		if (c >= Q1D_COVERS || ((a >> (4 * c)) & 0xf) == 0) {
@@ -51,7 +56,7 @@ q1_cover_free(uint16_t a, uint32_t ncover)
 //! indices they have. `frame`: a vertex's mask whose bit 12 says that its place is well inside the frame's buffer: beyond it there is the
 //! frame's black border, which is not free.
 static inline uint32_t
-q1_cover_split(const uint16_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
+q1_cover_split(const uint32_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
 {
 	uint32_t lo = 0, hi = n;
 	while (lo < hi) {

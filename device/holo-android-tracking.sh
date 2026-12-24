@@ -28,7 +28,7 @@
 # whenever the headset is worn.
 #
 # Safety:
-#  * /persist (sda8, mounted rw by android-modem for the modem's RFS) is never written by this
+#  * /persist (sda8, mounted read-only by android-modem) is never written by this
 #    stack: every unit sees /persist read-only, with a tmpfs copy of /persist/calibration.
 #  * The controller firmware archives are hidden from the sensors HAL and trackingservice
 #    (InaccessiblePaths), and persist.ovr.skipctrlfwupdate=1 is in the property area, so no
@@ -422,6 +422,9 @@ EOF
 [Unit]
 Description=Quest 1 tracking: the cameras' mains frequency (Meta's preferences)
 After=android-settingsserver.service
+# asked more than 5 times in 10 s, systemd would refuse it, and with it end the .path unit that starts it: nothing
+# would be heard again until a restart (2026-12-24)
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -585,8 +588,10 @@ SLEEPFILE=/run/quest1-sleep-stack
 meta_sleep() {
 	if [ "$(cat /etc/quest1-tracking 2>/dev/null)" != meta ]; then
 		echo none
-	elif systemctl is-active -q android-sensors-hal || [ -e $SLEEPFILE ]; then
-		# also when the last wake did not bring the stack up (SLEEPFILE kept): stop what it left, wake again after
+	elif systemctl is-active -q android-sensors-hal || systemctl is-failed -q android-sensors-hal || [ -e $SLEEPFILE ]; then
+		# also when the last wake did not bring the stack up (SLEEPFILE kept): stop what it left, wake again after.
+		# And when the sensors HAL ended by itself, which its unit does not start again (Restart=no): that was "idle"
+		# until 2026-12-24, and no sleep brought the tracking back
 		echo meta > $SLEEPFILE # before the stop: a wake must follow whatever happens to it
 		meta_stop
 		echo stopped

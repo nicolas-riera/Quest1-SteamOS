@@ -57,6 +57,7 @@ static struct
 	VkDescriptorSetLayout dsl2;
 	VkPipelineLayout pl2;
 	VkPipeline pipe2;
+	VkRenderPass rp_more; //!< qcs.rp for an image that holds something already
 	VkRenderPass rp_out; //!< the output's render pass: qcs.rp, or its sRGB twin (qcp_srgb_out)
 	VkDescriptorPool pool;
 	struct
@@ -295,6 +296,7 @@ static void qcs_undo(struct device *d, VkDevice device)
 	if (qcs.rp_out == qcs.rp)
 		qcs.rp_out = VK_NULL_HANDLE; // the same render pass (no sRGB output)
 	QCS_DESTROY(RenderPass, rp_out);
+	QCS_DESTROY(RenderPass, rp_more);
 	QCS_DESTROY(RenderPass, rp);
 	QCS_DESTROY(SamplerYcbcrConversion, conv);
 #undef QCS_DESTROY
@@ -357,6 +359,11 @@ static bool qcs_init(struct device *d, VkDevice device)
 	VkRenderPassCreateInfo rc = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, NULL, 0, 1, &att, 1, &sub, 2, dep};
 	if (r == VK_SUCCESS)
 		r = d->CreateRenderPass(device, &rc, NULL, &qcs.rp);
+	if (r == VK_SUCCESS) { // (the copy's passes after the first: what they do not write stays)
+		att.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+		r = d->CreateRenderPass(device, &rc, NULL, &qcs.rp_more);
+		att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	}
 	qcs.rp_out = qcs.rp;
 	if (r == VK_SUCCESS && qcp_srgb_out()) {
 		att.format = VK_FORMAT_R8G8B8A8_SRGB;

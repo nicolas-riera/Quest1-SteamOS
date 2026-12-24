@@ -57,7 +57,7 @@ static _Atomic uint32_t qd_evpool_slots;        //!< slots made so far (0: nothi
 static struct
 {
 	uint64_t since;
-	unsigned registered, pooled, abandoned, destroyed, aged;
+	unsigned registered, pooled, abandoned, destroyed, aged, late;
 } qd_evstat; //!< under qd_event_mutex
 
 static bool qd_evpool_on(void)
@@ -151,15 +151,17 @@ static void qd_evpool_count(bool pooled)
 	for (int i = 0; i < QD_EV_POOL; i++)
 		held += qd_evpool[i].fence != VK_NULL_HANDLE && qd_evpool[i].held;
 	LOG("display: event fences in %.0f s: %u registered, %u from the pool (%u slots, %u held now), %u abandoned "
-		"after a wait that timed out, %u destroyed by the application, %u taken back after %d s\n",
+		"after a wait that timed out, %u destroyed by the application, %u taken back after %d s; %u waits came after their tick\n",
 		(t - qd_evstat.since) / 1e9, qd_evstat.registered, qd_evstat.pooled, (unsigned)atomic_load(&qd_evpool_slots),
-		held, qd_evstat.abandoned, qd_evstat.destroyed, qd_evstat.aged, (int)(QD_EV_AGE_NS / 1000000000ull));
+		held, qd_evstat.abandoned, qd_evstat.destroyed, qd_evstat.aged, (int)(QD_EV_AGE_NS / 1000000000ull), qd_evstat.late);
 	qd_evstat.since = t;
-	qd_evstat.registered = qd_evstat.pooled = qd_evstat.abandoned = qd_evstat.destroyed = qd_evstat.aged = 0;
+	qd_evstat.registered = qd_evstat.pooled = qd_evstat.abandoned = qd_evstat.destroyed = qd_evstat.aged = qd_evstat.late = 0;
 }
 
 //! Woken at each tick, under qd_event_mutex (CLOCK_MONOTONIC, qd_vblank_start)
 static pthread_cond_t qd_event_cond;
+static uint64_t qd_event_ticks;  //!< under qd_event_mutex: how many there were
+static int64_t qd_event_period; //!< and the period of the last one
 
 //! vkWaitForFences with a timeout of up to 100 ms on one fence. For a pool fence the tick has not submitted yet, this is
 //! vrcompositor's vblank thread: it has slept 97 % of a period and now waits for the vblank itself, to start the next period
@@ -190,6 +192,18 @@ static bool qd_event_wait_pending(struct device *d, VkFence fence, uint64_t time
 				;
 			*r = s->pending ? VK_TIMEOUT : VK_SUCCESS;
 			if (s->pending && s->held) {
+				s->held = false;
+				qd_evstat.abandoned++;
+			}
+			answered = true;
+		} else if (s->held && s->submitted && timeout) { // it comes after the tick (q1_tick_at_once)
+			const uint64_t n = qd_event_ticks;
+			bool ok = q1_tick_at_once((int64_t)(now_ns() - s->submitted_at), qd_event_period);
+			qd_evstat.late++;
+			while (!ok && s->fence == fence && pthread_cond_timedwait(&qd_event_cond, &qd_event_mutex, &ts) != ETIMEDOUT)
+				ok = qd_event_ticks != n;
+			*r = ok ? VK_SUCCESS : VK_TIMEOUT;
+			if (!ok && s->held) {
 				s->held = false;
 				qd_evstat.abandoned++;
 			}
@@ -316,6 +330,12 @@ static bool qd_vsync_mapped(void)
 	return qd_vsync_page != NULL;
 }
 
+//! The id of the panel's texture that Monado can show in this place (Q1D_PAGE), 0: none
+static uint32_t qd_page_shown(uint32_t place)
+{
+	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->pages[place], __ATOMIC_RELAXED) : 0;
+}
+
 //! What the panels' rate `hz` really is, in mHz, from Monado's page: measured when they run at it, also while they are off
 //! (the last period it published). 0 when there is no page.
 static uint32_t qd_rate_mhz(uint32_t hz)
@@ -359,9 +379,10 @@ static int64_t qd_tick_lead(void)
 //! A frame of vrcompositor's was just handed to Monado, rendered.
 static void qd_phase_ready(void)
 {
+	static int64_t shown; // (one thread hands them over)
 	int64_t vs, per;
 	if (qd_real_vsync(&vs, &per))
-		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per));
+		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per, &shown));
 }
 
 static void *qd_vblank_thread(void *arg)
@@ -413,6 +434,8 @@ static void *qd_vblank_thread(void *arg)
 			}
 		}
 		qd_event_count = 0;
+		qd_event_ticks++;
+		qd_event_period = period;
 		pthread_cond_broadcast(&qd_event_cond);
 		pthread_mutex_unlock(&qd_event_mutex);
 	}

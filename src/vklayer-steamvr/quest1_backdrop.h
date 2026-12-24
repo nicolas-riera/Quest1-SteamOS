@@ -92,6 +92,35 @@ static inline void qbd_map(const struct qbd_cam *now, const struct qbd_cam *was,
 			h[c * 3 + r] = C[r * 3] * T[c] + C[r * 3 + 1] * T[3 + c] + C[r * 3 + 2] * T[6 + c];
 }
 
+//! The box lo..hi of a mesh that SteamVR's vertex shader bends to a cylinder (distort_geom_curved_vs, 2.19.3), as it is before the model's
+//! matrix: the mesh's own transform (u + 48) first, a scale and a tilt, then each vertex by the angle its texture coordinate gives. Until
+//! 2026-12-24 that transform was left out, and the dashboard's bar, 0.13 high, counted as 1.
+static inline void qbd_bend(const float u[136], float lo[3], float hi[3])
+{
+	const float *M = u + 48, r = u[121], a0 = -u[123], a1 = u[122] - u[123];
+	float y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+	for (int k = 0; k < 8; k++) {
+		const float p[3] = {k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]};
+		const float y = M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7], z = M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11];
+		y0 = fminf(y0, y), y1 = fmaxf(y1, y);
+		z0 = fminf(z0, z), z1 = fmaxf(z1, z);
+	}
+	// (x and z of the angles' ends, and of the middle, where it bulges; more than half a turn: all of the cylinder)
+	const float at[3] = {a0, a1, a0 < 0 && a1 > 0 ? 0 : a0};
+	float x[2] = {1e9f, -1e9f}, d[2] = {1e9f, -1e9f};
+	for (int k = 0; k < 6; k++) {
+		const float a = at[k >> 1], z = k & 1 ? z1 : z0, px = sinf(a) * (r - z), pz = r - cosf(a) * (r - z);
+		x[0] = fminf(x[0], px), x[1] = fmaxf(x[1], px);
+		d[0] = fminf(d[0], pz), d[1] = fmaxf(d[1], pz);
+	}
+	if (fmaxf(fabsf(a0), fabsf(a1)) > 1.57f) {
+		const float far = fmaxf(fabsf(r - z0), fabsf(r - z1));
+		x[0] = -far, x[1] = far, d[0] = r - far, d[1] = r + far;
+	}
+	lo[0] = x[0], lo[1] = y0, lo[2] = d[0];
+	hi[0] = x[1], hi[1] = y1, hi[2] = d[1];
+}
+
 //! The part of the eye's buffer (u0, v0, u1, v1; row 0 at the top) that the box lo..hi of a draw's own coordinates covers, with the
 //! draw's uniforms. False: nothing, it is behind the eye or beside its view.
 static inline bool qbd_rect(const float u[48], const float lo[3], const float hi[3], float rect[4])

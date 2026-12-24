@@ -1,0 +1,284 @@
+// Copyright 2026, Quest1-SteamOS contributors
+// SPDX-License-Identifier: BSL-1.0
+/*!
+ * @file
+ * @brief The warp's per-vertex work, four vertices at a time.
+ *
+ * Each vsync the warp takes the 1681 vertices of a panel through the picture's re-projection, a panel's cylinder and the places something was
+ * drawn at, three colour channels each. One vertex after the other, with the mesh of the frame itself, that was 1.9 ms of CPU of the 9.6 a
+ * vsync has at 104 Hz: the commit then came too late 300 times a minute as soon as Steam worked (2026-12-24). As arrays of one kind of value
+ * each, without a branch, the compiler makes NEON of them.
+ *
+ * The same values as the functions they stand for (quest1_page.h, quest1_warp_cover.h): test_warp_soa.c.
+ */
+#pragma once
+
+#include "quest1_page.h"
+#include "quest1_warp_cover.h"
+#include "quest1_warp_edge.h"
+
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
+#endif
+
+//! Vertices, up to a multiple of four
+#define Q1_SOA_N 1684
+
+struct q1_soa
+{
+	float u[3][Q1_SOA_N], v[3][Q1_SOA_N]; //!< each channel's place
+	float u0[Q1_SOA_N], u1[Q1_SOA_N], v0[Q1_SOA_N], v1[Q1_SOA_N]; //!< the least and the most of the three
+} __attribute__((aligned(16)));
+
+static inline void
+q1_soa_extremes(struct q1_soa *s, int n)
+{
+	for (int i = 0; i < n; i++) {
+		const float a = s->u[0][i], b = s->u[1][i], c = s->u[2][i], d = a < b ? a : b, e = a < b ? b : a;
+		s->u0[i] = d < c ? d : c;
+		s->u1[i] = e < c ? c : e;
+	}
+	for (int i = 0; i < n; i++) {
+		const float a = s->v[0][i], b = s->v[1][i], c = s->v[2][i], d = a < b ? a : b, e = a < b ? b : a;
+		s->v0[i] = d < c ? d : c;
+		s->v1[i] = e < c ? c : e;
+	}
+}
+
+//! From the vertices of a mesh: x, y, then u, v of the three channels
+static inline void
+q1_soa_from(struct q1_soa *s, const float *mesh, int n)
+{
+	for (int i = 0; i < n; i++) {
+		const float *f = mesh + 8 * i;
+		s->u[0][i] = f[2], s->v[0][i] = f[3];
+		s->u[1][i] = f[4], s->v[1][i] = f[5];
+		s->u[2][i] = f[6], s->v[2][i] = f[7];
+	}
+	q1_soa_extremes(s, n);
+}
+
+//! To the vertices of a mesh at the places of `mesh`, n of them from `at`. Not straight into the vertex buffer: its memory is write-combined, and takes these
+//! single values one by one, 0.5 ms a mesh; copied there whole (memcpy) it is a tenth of that
+static inline void
+q1_soa_to(const struct q1_soa *s, const float *mesh, float *out, int at, int n)
+{
+	for (int i = at; i < at + n; i++) {
+		float *o = out + 8 * i;
+		o[0] = mesh[8 * i], o[1] = mesh[8 * i + 1];
+		o[2] = s->u[0][i], o[3] = s->v[0][i];
+		o[4] = s->u[1][i], o[5] = s->v[1][i];
+		o[6] = s->u[2][i], o[7] = s->v[2][i];
+	}
+}
+
+//! What a head turn uncovers beyond the picture takes its edge, unless one of its places `o` that show a part of the frame (`f`) is further
+//! than the fill goes (quest1_warp_edge.h). The vertices around the frame too: a cell across the frame's border is cut there by the
+//! frame's own texture, black and opaque beyond its edge; with those left where they were, the picture ended a cell too soon
+static inline void
+q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
+{
+	const float t = 1.0f / 1024, far0 = -Q1_WARP_PICTURE_FILL, far1 = 1.0f + Q1_WARP_PICTURE_FILL; // a texel of a view: 1024 rows
+	float lo[2], hi[2], a[2], b[2]; // the furthest places, and the edges
+	for (int c = 0; c < 2; c++) {
+		const float from = sh->uv[c], size = sh->uv[c + 2] - from;
+		lo[c] = from + size * (size > 0 ? far0 : far1), hi[c] = from + size * (size > 0 ? far1 : far0);
+		a[c] = from + size * (size > 0 ? t : 1.0f - t), b[c] = from + size * (size > 0 ? 1.0f - t : t);
+	}
+	uint32_t beyond = 0;
+	for (int k = 0; k < 3; k++) {
+		const float *restrict fu = f->u[k], *restrict fv = f->v[k], *restrict pu = o->u[k], *restrict pv = o->v[k];
+		for (int i = 0; i < n; i++) {
+			const int in = (fu[i] >= 0.0f) & (fu[i] <= 1.0f) & (fv[i] >= 0.0f) & (fv[i] <= 1.0f);
+			const int near = (pu[i] >= lo[0]) & (pu[i] <= hi[0]) & (pv[i] >= lo[1]) & (pv[i] <= hi[1]);
+			beyond += (uint32_t)(in & !near);
+		}
+	}
+	for (int k = 0; k < 3 && beyond == 0; k++) {
+		float *restrict pu = o->u[k], *restrict pv = o->v[k];
+		for (int i = 0; i < n; i++) {
+			const float x = pu[i], y = pv[i];
+			const int in = x > -9.0f;
+			const float u = x < a[0] ? a[0] : x > b[0] ? b[0] : x, v = y < a[1] ? a[1] : y > b[1] ? b[1] : y;
+			pu[i] = in ? u : x;
+			pv[i] = in ? v : y;
+		}
+	}
+}
+
+//! The places `f` of the frame's buffer through the picture's re-projection (q1d_stream_half's h and uv). Behind the eye: -10.
+//! fill: see q1_soa_fill
+static inline void
+q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, bool fill, int n)
+{
+	const float *m = sh->h;
+	const float su = sh->uv[2] - sh->uv[0], sv = sh->uv[3] - sh->uv[1], ou = sh->uv[0], ov = sh->uv[1];
+	for (int k = 0; k < 3; k++) {
+		const float *restrict fu = f->u[k], *restrict fv = f->v[k];
+		float *restrict pu = o->u[k], *restrict pv = o->v[k];
+		for (int i = 0; i < n; i++) {
+			const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
+			const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
+			const int seen = (fu[i] > -5.0f) & (cw > 1e-6f);
+			const float iw = 0.5f / (seen ? cw : 1.0f);
+			const float a = ou + su * (0.5f + cx * iw), b = ov + sv * (0.5f - cy * iw);
+			pu[i] = seen ? a : -10.0f;
+			pv[i] = seen ? b : -10.0f;
+		}
+	}
+	if (fill) {
+		q1_soa_fill(sh, f, o, n);
+	}
+	q1_soa_extremes(o, n);
+}
+
+//! atan2f to 1e-6
+static inline float
+q1_atan2(float y, float x)
+{
+	const float ax = fabsf(x), ay = fabsf(y), hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax;
+	const float a = lo / (hi > 1e-20f ? hi : 1e-20f), s = a * a;
+	float r = 0.0028662257f;
+	r = r * s - 0.0161657367f;
+	r = r * s + 0.0429096138f;
+	r = r * s - 0.0752896400f;
+	r = r * s + 0.1065626393f;
+	r = r * s - 0.1420889944f;
+	r = r * s + 0.1999355085f;
+	r = r * s - 0.3333314528f;
+	r = r * s * a + a;
+	r = ay > ax ? 1.57079632679f - r : r;
+	r = x < 0 ? 3.14159265359f - r : r;
+	return y < 0 ? -r : r;
+}
+
+//! In place, 0 for what is under 0. (sqrtf may set errno, and one in a loop kept the compiler from making NEON of all of it)
+static inline void
+q1_soa_sqrt(float *g, int n)
+{
+	int i = 0;
+#ifdef __aarch64__
+	for (; i + 4 <= n; i += 4) {
+		vst1q_f32(g + i, vsqrtq_f32(vmaxq_f32(vld1q_f32(g + i), vdupq_n_f32(0))));
+	}
+#endif
+	for (; i < n; i++) {
+		g[i] = g[i] > 0 ? sqrtf(g[i]) : 0;
+	}
+}
+
+//! The rows of `row` vertices that a cell showing some of a panel has corners in (q1_page_mask of each vertex): from *first, as many as
+//! returned
+static inline int
+q1_soa_rows(const uint8_t *mask, int row, int rows, int *first)
+{
+	int lo = rows, hi = -1;
+	uint32_t before = 0xc; // whether all of the row before lies above the panel's rectangle, or all below
+	for (int j = 0; j < rows; j++) {
+		uint32_t beyond = 0xc;
+		for (int i = 0; i < row; i++) {
+			beyond &= mask[j * row + i];
+		}
+		if (j > 0 && (beyond & before) == 0) {
+			lo = j - 1 < lo ? j - 1 : lo;
+			hi = j;
+		}
+		before = beyond;
+	}
+	*first = hi < 0 ? 0 : lo;
+	return hi < 0 ? 0 : hi + 1 - lo;
+}
+
+//! The places `f` of the frame's buffer on a panel (q1_page_uv), of n vertices from `at`. Where the ray does not meet it: anything
+static inline void
+q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *f, struct q1_soa *o, int at, int n)
+{
+	const float oz = p->o[2] - p->radius, cc = p->o[0] * p->o[0] + oz * oz - p->radius * p->radius;
+	const float ox = p->o[0], oy = p->o[1], s0 = p->s[0], s1 = p->s[1], t0 = p->t[0], t1 = p->t[1];
+	const struct q1d_page_half q = *p;
+	for (int k = 0; k < 3; k++) {
+		const float *restrict fu = f->u[k] + at, *restrict fv = f->v[k] + at;
+		float *restrict pu = o->u[k] + at, *restrict pv = o->v[k] + at;
+		if (p->radius > 0) {
+			float g[Q1_SOA_N];
+			for (int i = 0; i < n; i++) {
+				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
+				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
+				const float a = dx * dx + dz * dz + 1e-12f, b = ox * dx + oz * dz;
+				g[i] = b * b - a * cc;
+			}
+			q1_soa_sqrt(g, n);
+			for (int i = 0; i < n; i++) {
+				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
+				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dy = q.d[0][1] * x + q.d[1][1] * y + q.d[2][1];
+				const float dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
+				const float a = dx * dx + dz * dz + 1e-12f, b = ox * dx + oz * dz;
+				const float t = (g[i] - b) / a;
+				pu[i] = s0 + s1 * q1_atan2(ox + t * dx, -(oz + t * dz));
+				pv[i] = t0 + t1 * (oy + t * dy);
+			}
+		} else {
+			for (int i = 0; i < n; i++) {
+				const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
+				const float dx = q.d[0][0] * x + q.d[1][0] * y + q.d[2][0], dy = q.d[0][1] * x + q.d[1][1] * y + q.d[2][1];
+				const float dz = q.d[0][2] * x + q.d[1][2] * y + q.d[2][2];
+				const float t = -q.o[2] / (fabsf(dz) > 1e-6f ? dz : 1e-6f);
+				pu[i] = s0 + s1 * (ox + t * dx);
+				pv[i] = t0 + t1 * (oy + t * dy);
+			}
+		}
+	}
+}
+
+//! q1_cover_mask of each vertex
+static inline void
+q1_soa_cover(const struct q1_soa *f, const float cover[Q1D_COVERS][4], uint32_t ncover, uint32_t *restrict mask, int n)
+{
+	memset(mask, 0, (size_t)n * sizeof(mask[0]));
+	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
+	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
+		const float a = cover[c][0], b = cover[c][1], d = cover[c][2], e = cover[c][3];
+		const uint32_t one = 1u << (4 * c), two = 2u << (4 * c), four = 4u << (4 * c), eight = 8u << (4 * c);
+		for (int i = 0; i < n; i++) {
+			mask[i] |= (u1[i] <= a ? one : 0u) | (u0[i] >= d ? two : 0u) | (v1[i] <= b ? four : 0u) | (v0[i] >= e ? eight : 0u);
+		}
+	}
+}
+
+//! q1_page_mask of each vertex
+static inline void
+q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)
+{
+	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
+	const float a = r[0], b = r[1], d = r[2], e = r[3];
+	for (int i = 0; i < n; i++) {
+		const uint32_t in = (u0[i] >= a) & (u1[i] <= d) & (v0[i] >= b) & (v1[i] <= e);
+		mask[i] = (uint8_t)((u1[i] <= a ? 1u : 0u) | (u0[i] >= d ? 2u : 0u) | (v1[i] <= b ? 4u : 0u) | (v0[i] >= e ? 8u : 0u) |
+		                    (in ? 16u : 0u));
+	}
+}
+
+//! Of each vertex of the picture's places `f`: bit 0 when the three channels are inside its view, bits 1-4 when they all lie left of its
+//! inset, right of it, above, below (warp_split_inner)
+static inline void
+q1_soa_inner(const struct q1_soa *f, const struct q1d_stream_half *sh, uint8_t *restrict mask, int n)
+{
+	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
+	const float a = sh->inside[0] - sh->inside[2], d = sh->inside[0] + sh->inside[2], b = sh->inside[1] - sh->inside[3],
+	            e = sh->inside[1] + sh->inside[3];
+	const float p0 = sh->place[0], p1 = sh->place[1], p2 = sh->place[2], p3 = sh->place[3];
+	for (int i = 0; i < n; i++) {
+		const uint32_t in = (u0[i] > a) & (u1[i] < d) & (v0[i] > b) & (v1[i] < e);
+		mask[i] = (uint8_t)((in ? 1u : 0u) | (u1[i] <= p0 ? 2u : 0u) | (u0[i] >= p2 ? 4u : 0u) | (v1[i] <= p1 ? 8u : 0u) |
+		                    (v0[i] >= p3 ? 16u : 0u));
+	}
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

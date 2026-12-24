@@ -174,5 +174,23 @@ RestartSec=5
 WantedBy=quest1-steamvr.service
 EOF
 
+# fastfetch's system-wide settings (2026-12-24; the program is in our archive, tools/build-native.sh). Its own detection
+# named the SoC's board as the host, "mtp" as the CPU and llvmpipe as the GPU (no DRM here: it asked OpenGL, Mesa's).
+# The three are written out, so no graphics API is started. A user's ~/.config/fastfetch/config.jsonc comes first.
+mkdir -p /etc/fastfetch
+cat > /etc/fastfetch/config.jsonc <<'EOF'
+{
+  "modules": [
+    "title", "separator", "os",
+    { "type": "custom", "key": "Host", "format": "Oculus Quest" },
+    "kernel", "uptime", "packages", "shell", "display", "de", "wm", "wmtheme", "theme", "icons", "font", "cursor",
+    "terminal", "terminalfont",
+    { "type": "cpu", "format": "Qualcomm Snapdragon 835 ({core-types}) @ {freq-max}" },
+    { "type": "custom", "key": "GPU", "format": "Qualcomm Adreno 540" },
+    "memory", "swap", "disk", "localip", "battery", "poweradapter", "locale", "break", "colors"
+  ]
+}
+EOF
+
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable quest1-apps.service 2>/dev/null || true

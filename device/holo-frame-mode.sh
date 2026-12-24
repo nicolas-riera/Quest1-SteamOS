@@ -147,23 +147,31 @@ FIRST = {
 
 
 PANEL = "/sys/class/graphics/fb0/msm_fb_panel_info"
-TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): the last session ended before a rate had been worn for long
+TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): a session ended before the rate it names had been worn for long
 
 
 def refresh_rate(chosen):
-    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if no
-    new rate ended the last session, else 72."""
+    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if it is
+    not the one that a session ended on trial with, else 72. The file stays until that rate has been worn: until 2026-12-24 it held
+    back every rate, so with 104 tried for a moment, 90 was put back to 72 at each start."""
     try:
         with open(PANEL) as f:
             info = dict(line.strip().split("=", 1) for line in f if "=" in line)
         names = []
         if info.get("dyn_fps_en") == "1":
-            names = [90] * (int(info.get("max_fps", 0)) >= 90) + [104] * (info.get("power_on_fps") == "104")
+            names = [hz for hz in (80, 90) if int(info.get("max_fps", 0)) >= hz] + [104] * (info.get("power_on_fps") == "104")
     except (OSError, ValueError):
         names = []
-    if isinstance(chosen, (int, float)) and not os.path.exists(TRIAL):
+    try:
+        with open(TRIAL) as f:
+            tried = f.read().strip()
+    except FileNotFoundError:
+        tried = None
+    except (OSError, ValueError):
+        tried = ""
+    if isinstance(chosen, (int, float)) and tried != "":  # (empty: cut by the power-off, it may be any)
         for name in names:
-            if abs(chosen - name) < 1:
+            if abs(chosen - name) < 1 and tried != str(name):
                 exact = name * 1000 / (13.924 * 72)  # q1d_real_period_ns: vrcompositor takes a rate within 0.1 Hz of it
                 return chosen if abs(chosen - exact) < 0.09 else round(exact, 3)
     return FRAME["steamvr"]["preferredRefreshRate"]
@@ -279,6 +287,10 @@ User=steamos
 $ENV
 Environment=QUEST1_COMPAT_SPIRV=
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
+# A vrserver that another program started: SteamVR's client library starts one for whoever asks while there is none, from the time between
+# a stop and this start. It has no headset (none of the driver's surroundings), stays for ever, and this unit's own ended at once beside it,
+# 850 times in seven minutes: a black headset until a reboot (2026-12-24). None is this unit's before its start
+ExecStartPre=-+/usr/bin/pkill -KILL -x vrserver
 # as steamos: all it writes is the user's, and as root it followed the links that any of the user's programs could put there
 ExecStartPre=/usr/local/sbin/quest1-frame-settings
 ExecStartPre=/bin/sh -c 'rm -f /home/steamos/.local/share/Steam/logs/vr*.txt /tmp/steamvr/logs/vr*.txt'

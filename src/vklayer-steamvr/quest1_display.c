@@ -99,7 +99,12 @@ static void qd_stats_present(uint64_t entry, uint64_t gpu_done, uint64_t posed_d
 static void qd_trace(const char *what)
 {
 	static atomic_uint n;
-	const char *e = getenv("QUEST1_DISPLAY_TRACE");
+	static const char *e;
+	static atomic_int asked; // (several times a frame: not getenv's walk each time)
+	if (!atomic_load_explicit(&asked, memory_order_acquire)) {
+		e = getenv("QUEST1_DISPLAY_TRACE");
+		atomic_store_explicit(&asked, 1, memory_order_release);
+	}
 	if (!e)
 		return;
 	unsigned skip = atoi(e) > 1 ? (unsigned)atoi(e) - 1 : 0, i = atomic_fetch_add(&n, 1);

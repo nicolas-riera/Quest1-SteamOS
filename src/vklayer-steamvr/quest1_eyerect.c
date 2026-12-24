@@ -1,0 +1,163 @@
+// quest1_eyerect: only the parts of an eye that vrcompositor draws are cleared.
+// Part of quest1_scanout.c (included by it, after quest1_hud.c: one translation unit with quest1_compat.c).
+//
+// With a picture under it that Monado reads itself (Steam Link VR's, quest1_compose.c; SteamVR's surroundings, quest1_backdrop.c) an
+// eye's buffer holds the panels, the controllers and the laser, on nothing. Clearing the whole of it, its colour and its depth, 5 million
+// pixels a frame, was most of what vrcompositor's GPU did: 3 ms of a frame at 104 Hz (2026-12-24, docs/performance.md; skipping every
+// draw changed nothing). RenderMode=Direct (holo-frame-mode.sh): each clear is written to memory, and a pass that clears nothing costs
+// nothing, however large.
+//
+// So the eye's first pass clears nothing. The colour is cleared where the buffer still holds something of its own last frame; the depth
+// just before a draw, where it goes and was not cleared yet (quest1_eyerect.h). A draw whose place is not known has all of it cleared
+// first: the picture is always the one SteamVR meant. (Until later that day: one rectangle around everything, guessed from the last frame's.)
+// "wholeeye" in /tmp/quest1-layer turns it off.
+
+#include "quest1_eyerect.h"
+
+static bool qer_off(void); // quest1_backdrop.c
+
+static struct
+{
+	pthread_mutex_t lock;
+	struct qer_buf buf[QD_MAX_IMAGES][2]; //!< each image's two eyes
+	bool fresh[QD_MAX_IMAGES][2];         //!< no eye was begun in it since the image was reserved
+	struct q1d_stream_half over[QD_MAX_IMAGES][2]; //!< with a stream's picture: where the frame's draws are (cover, ncover)
+	VkClearValue depth;                   //!< what vrcompositor clears its depth to
+	_Atomic unsigned n_part, n_whole;
+	_Atomic unsigned long long n_color, n_depth; //!< cells cleared
+} qer = {PTHREAD_MUTEX_INITIALIZER};
+
+//! The buffers go, or something else draws into them: nothing is known of them.
+static void qer_reset(void)
+{
+	pthread_mutex_lock(&qer.lock);
+	memset(qer.buf, 0, sizeof(qer.buf));
+	memset(qer.fresh, 0, sizeof(qer.fresh));
+	pthread_mutex_unlock(&qer.lock);
+}
+
+//! Swapchain image idx gets a frame. Not `fresh`: it was given out before and its frame never came, whatever was recorded for it.
+static void qer_reserved(int idx, bool fresh)
+{
+	if (idx < 0 || idx >= QD_MAX_IMAGES)
+		return;
+	pthread_mutex_lock(&qer.lock);
+	for (int e = 0; e < 2; e++) {
+		if (!fresh)
+			qer.buf[idx][e].known = false;
+		qer.fresh[idx][e] = true;
+		memset(&qer.over[idx][e], 0, sizeof(qer.over[idx][e]));
+		qer.over[idx][e].ncover = Q1D_COVER_ALL;
+	}
+	pthread_mutex_unlock(&qer.lock);
+}
+
+//! An eye's first pass of a frame, into its buffer of image idx. `part`: the frame holds only what lies over another picture. True: it is
+//! to begin without clearing, and qer_begun comes next; false: as SteamVR asked, all of it cleared.
+static bool qer_eye_start(int idx, int e, bool part, const VkClearValue *depth)
+{
+	bool load = false;
+	pthread_mutex_lock(&qer.lock);
+	if (idx >= 0 && idx < QD_MAX_IMAGES && e >= 0 && e <= 1) {
+		struct qer_buf *b = &qer.buf[idx][e];
+		if (part && depth && !qer_off() && qs_scene_w <= 2048 && qs_scene_h <= 2048) {
+			load = b->known && qer.fresh[idx][e];
+			qer.over[idx][e].ncover = 0;
+			qer.depth = *depth;
+			b->known = true;
+			b->depth = qer_none();
+			if (!load) {
+				b->held = qer_none();
+				qer_add(&b->depth, (struct qhr){0, 0, (int)qs_scene_w, (int)qs_scene_h}, (int)qs_scene_w, (int)qs_scene_h);
+			}
+			atomic_fetch_add(load ? &qer.n_part : &qer.n_whole, 1);
+		} else {
+			b->known = false;
+			qer.over[idx][e].ncover = Q1D_COVER_ALL;
+		}
+		qer.fresh[idx][e] = false;
+	}
+	pthread_mutex_unlock(&qer.lock);
+	return load;
+}
+
+//! In an open pass over the eye: its cells c, colour (transparent) or depth
+static void qer_clear(VkCommandBuffer cb, struct qer_cells c, bool depth)
+{
+	struct device *d = device_of(cb);
+	static PFN_vkCmdClearAttachments clear;
+	if (!clear)
+		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
+	atomic_fetch_add(depth ? &qer.n_depth : &qer.n_color, qer_count(&c));
+	VkClearAttachment ca = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 0}}}};
+	if (depth) {
+		ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+		pthread_mutex_lock(&qer.lock);
+		ca.clearValue = qer.depth;
+		pthread_mutex_unlock(&qer.lock);
+	}
+	struct qhr r[16];
+	VkClearRect cr[16];
+	for (unsigned n; (n = qer_take(&c, (int)qs_scene_w, (int)qs_scene_h, r, 16)) > 0;) {
+		for (unsigned i = 0; i < n; i++)
+			cr[i] = (VkClearRect){{{r[i].x0, r[i].y0}, {(uint32_t)(r[i].x1 - r[i].x0), (uint32_t)(r[i].y1 - r[i].y0)}}, 0, 1};
+		clear(cb, 1, &ca, n, cr);
+	}
+}
+
+//! The pass that qer_eye_start had begin without clearing is open: what the buffer still holds of its own last frame goes.
+static void qer_begun(VkCommandBuffer cb, int idx, int e)
+{
+	pthread_mutex_lock(&qer.lock);
+	const struct qer_cells held = qer.buf[idx][e].held;
+	qer.buf[idx][e].held = qer_none();
+	pthread_mutex_unlock(&qer.lock);
+	qer_clear(cb, held, false);
+}
+
+//! Before a draw at the pixels r (NULL: not known where), but for those in `hole` (NULL: none), into the eye's open pass: the depth is
+//! cleared where it goes, and the buffer holds something there from now on. `color` false: it is not drawn into the eye's buffer, only
+//! against its depth.
+static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qhr *r, const struct qhr *hole, bool color)
+{
+	const int w = (int)qs_scene_w, h = (int)qs_scene_h;
+	struct qer_cells c = qer_none();
+	if (!r)
+		qer_add(&c, (struct qhr){0, 0, w, h}, w, h);
+	else if (hole)
+		qer_add_around(&c, *r, *hole, w, h);
+	else
+		qer_add(&c, *r, w, h);
+	pthread_mutex_lock(&qer.lock);
+	struct qer_buf *b = &qer.buf[idx][e];
+	if (color)
+		qer_or(&b->held, &c);
+	const bool any = qer_sub(&c, &b->depth);
+	qer_or(&b->depth, &c);
+	pthread_mutex_unlock(&qer.lock);
+	if (any)
+		qer_clear(cb, c, true);
+}
+
+//! With a stream's picture under the frame: where an eye's draws are, for Monado (quest1_compose.c)
+static void qer_cover(int idx, int e, struct q1d_stream_half *out)
+{
+	out->ncover = Q1D_COVER_ALL;
+	if (idx < 0 || idx >= QD_MAX_IMAGES)
+		return;
+	pthread_mutex_lock(&qer.lock);
+	out->ncover = qer.over[idx][e].ncover;
+	memcpy(out->cover, qer.over[idx][e].cover, sizeof(out->cover));
+	pthread_mutex_unlock(&qer.lock);
+}
+
+//! Logged with the backdrop's statistics.
+static void qer_stats(void)
+{
+	const unsigned p = atomic_exchange(&qer.n_part, 0), w = atomic_exchange(&qer.n_whole, 0);
+	const unsigned long long c = atomic_exchange(&qer.n_color, 0), z = atomic_exchange(&qer.n_depth, 0);
+	const double eye = (double)((qs_scene_w + 31) / 32) * ((qs_scene_h + 31) / 32);
+	if (p || w)
+		LOG("eyes' buffers in 5 s: %u in part, %u whole; of the former %.0f %% of the colour cleared and %.0f %% of the depth\n", p, w,
+		    p ? 100.0 * (double)c / (p * eye) : 0, p ? 100.0 * (double)z / (p * eye) : 0);
+}

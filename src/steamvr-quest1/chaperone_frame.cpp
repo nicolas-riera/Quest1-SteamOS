@@ -223,7 +223,7 @@ void CheckSaved()
 		          : "quest1 floor: no playspace saved: looking for the floor when the room view is shown\n");
 	// cleared again: looked for again, from the height there is
 	if (baseRead && !saved && gate.saved)
-		placed = true, floorSet = floorFinished = false, standing.Stop();
+		placed = true, floorSet = floorFinished = false, floorUpdates = floorReports = 0, floorWornS = 0, standing.Stop();
 	baseRead = true;
 	gate.Saved(saved);
 }
@@ -497,7 +497,13 @@ bool Quest1FrameFloorWanted()
 	return gate.Open() && !floorSet && !floorFinished && trackedNow && floorUpdates < kFloorUpdatesMax && OnHead();
 }
 
-void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
+double Quest1FrameOffset()
+{
+	std::lock_guard<std::mutex> l(mtx);
+	return Moved() ? t[1] : baseY;
+}
+
+void Quest1FrameFloorDepth(const float rawPose[12], double offset, const StereoDense &grid)
 {
 	// the finder is this thread's (the camera's): the lock is not held while it works, the pose thread wants it
 	static floorheight::Finder finder;
@@ -513,7 +519,7 @@ void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
 			finder.Reset(), generation = gate.generation, since = 0;
 		if (!gate.Open() || floorFinished || finder.Done() || !trackedNow || !OnHead())
 			return;
-		pose[7] -= Moved() ? t[1] : baseY; // the tracking's own heights: ours move
+		pose[7] -= offset; // the tracking's own heights: ours move
 	}
 	if (since == 0)
 		since = now;

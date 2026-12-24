@@ -5,8 +5,8 @@
  * @brief The panels' refresh rate: which ones they take, which one they run at, and the way back when one fails
  * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz").
  *
- * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 90 and 104 too; AUO's do
- * not, and the kernel then says so (fb0/msm_fb_panel_info). 72 and 90 share a DSI clock: the rate is written to
+ * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 80, 90 and 104 too; AUO's do
+ * not, and the kernel then says so (fb0/msm_fb_panel_info). 72, 80 and 90 share a DSI clock: the rate is written to
  * fb0/dynamic_fps and taken by the display engine after the next commit, without a blank. 104 is on a faster clock, its
  * "link", which the panels take only as they are powered up: fb0/power_on_fps, then off and on, half a second of black.
  *
@@ -52,8 +52,8 @@ q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t lin
 	if (q1_refresh_info(panel_info, "dyn_fps_en") != 1) {
 		return n;
 	}
-	if (q1_refresh_info(panel_info, "max_fps") >= 90) {
-		rates[n++] = 90;
+	for (uint32_t hz = 80; hz <= 90 && hz <= q1_refresh_info(panel_info, "max_fps"); hz += 10) {
+		rates[n++] = hz;
 	}
 	if (q1_refresh_info(panel_info, "power_on_fps") == 104) {
 		link[n] = 1;
@@ -118,7 +118,7 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 		return prev <= 0 ? 1 : 0;
 	}
 	const double d = (double)(ts - prev);
-	// One period of another rate? Only single ones count: four at 72 are five at 90
+	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80
 	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
 			continue;
@@ -159,6 +159,8 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 //! Then they are powered down and up again, half a second of black: so many times at most in Q1_REFRESH_RESET_NS
 #define Q1_REFRESH_RESETS 3
 #define Q1_REFRESH_RESET_NS 60000000000ll
+//! A rate nobody has worn yet gets one such try: the next time it is the rate's fault
+#define Q1_REFRESH_RESETS_NEW 1
 //! A panel that has given no frame signal for that long no longer runs
 #define Q1_REFRESH_TE_NS 500000000ll
 //! Worn that long at a rate, it is one the wearer can see something at
@@ -293,7 +295,10 @@ q1_refresh_step(struct q1_refresh *r,
 	if (measured == q1_refresh_hz(r)) {
 		r->settled = true;
 	}
-	bool bad = false;
+	// `wrong`: the panels show nothing of the rate they were powered up at. That is the power-up more often than the rate: at
+	// 90 to 104 Hz under a stream the DSI link came up with its FIFOs in error, and 104 was off the offer until Monado
+	// started anew (2026-12-24)
+	bool bad = false, wrong = false;
 	if (!r->settled || measured != q1_refresh_hz(r)) {
 		if (since > Q1_REFRESH_SETTLE_NS && lit > Q1_REFRESH_SETTLE_NS) {
 			if (r->settled || r->now == 0) {
@@ -305,7 +310,7 @@ q1_refresh_step(struct q1_refresh *r,
 				r->underruns = -1;
 				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 			}
-			bad = true;
+			wrong = true;
 		}
 	}
 	if (r->now == 0) {
@@ -340,8 +345,17 @@ q1_refresh_step(struct q1_refresh *r,
 			}
 		}
 		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
-			bad = true;
+			wrong = true;
 		}
+	}
+	if (wrong) {
+		const bool trusted = (r->trusted & 1u << r->now) != 0;
+		const bool more = trusted || r->resets < Q1_REFRESH_RESETS_NEW || now - r->reset_ns > Q1_REFRESH_RESET_NS;
+		const int todo = r->link[r->now] != 0 && more ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
+		if (todo != Q1_REFRESH_NOTHING) {
+			return todo;
+		}
+		bad = true;
 	}
 	if (bad) {
 		r->failed |= 1u << r->now;

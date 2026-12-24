@@ -46,6 +46,9 @@
 #include "quest1_warp_edge.h"
 #include "quest1_warp_jump.h"
 #include "quest1_spect_spv.h"
+#include "quest1_page.h"
+#include "quest1_warp_soa.h"
+#include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
 #include "quest1_compose_spv.h"
 
@@ -53,6 +56,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -66,6 +70,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/fb.h>
@@ -239,6 +244,27 @@ struct warp_pipes
 	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
 	//! key][head-locked overlays]
 	VkPipeline comp_inner[2][2];
+	//! cells of a panel read from its own texture (quest1_page_spv.h), by [a picture under it][enum warp_page_pipe]
+	VkPipeline page[2][3];
+};
+
+enum warp_page_pipe
+{
+	WARP_PAGE_IN = 0,   //!< wholly in its rectangle
+	WARP_PAGE_FREE = 1, //!< ... where the frame holds nothing over it
+	WARP_PAGE_EDGE = 2, //!< across its rectangle's edge
+};
+
+//! A panel's texture (Q1D_PAGE), read by the warp where the frame leaves the panel out
+struct direct_page
+{
+	struct q1d_tex tex; //!< id 0: none
+	uint32_t w, h;
+	int fd;             //!< its memory, until it is imported; -1
+	VkImage image;
+	VkDeviceMemory mem;
+	VkImageView view;
+	bool failed;
 };
 
 //! Objects of the warp pass (see warp_init).
@@ -263,6 +289,8 @@ struct direct_vk
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
+	VkDescriptorSet page_set[2]; //!< the same layout for the cells of a panel (Q1D_PAGE), its texture in the third place
+	VkPipelineLayout page_pl;
 	VkSampler comp_sampler; //!< the picture's: clamped to its edge (the shader blacks out what lies outside its view)
 	VkDescriptorPool dpool;
 	VkBuffer vbuf, ibuf;
@@ -273,6 +301,9 @@ struct direct_vk
 	//! ncull[h] indices at nidx * (1 + h))
 	uint16_t *iptr;
 	uint32_t ncull[2];
+	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
+	//! last `page_free` where the frame holds nothing
+	uint32_t page_edge[2], page_in[2], page_free[2];
 	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;
@@ -381,6 +412,7 @@ struct mdp_direct
 	struct direct_buf hud[Q1D_HUD_SETS][2];
 	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
 	struct direct_buf stream[Q1D_STREAM_BUFS];
+	struct direct_page page[Q1D_PAGES];
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 	//! renders, of its render size, which only the warp (lens mode) can show
@@ -399,6 +431,7 @@ struct mdp_direct
 		uint32_t hud_halves; //!< bit h: half h has some
 		float hud_rect[2][4]; //!< where in each half's buffer (u0, v0, u1, v1)
 		struct q1d_stream stream; //!< Steam Link VR's picture under the frame (buf -1: none)
+		struct q1d_page page;     //!< the panel left out of it (place 0: none)
 	} latest_frame;
 	bool fresh;        //!< `latest` was not on the panels yet
 	bool need_refresh; //!< the panels came back on: show the latest frame again
@@ -565,6 +598,9 @@ close_fd(int *fd)
 }
 
 
+//! The panels' textures the warp can read (q1d_vsync::pages), set by warp_pages
+static uint32_t mdp_pages[Q1D_PAGES];
+
 #include "comp_window_mdp_refresh.c"
 #include "comp_window_mdp_panels.c"
 #include "comp_window_mdp_direct.c"
@@ -590,10 +626,13 @@ struct vsync_pub
 	uint64_t count;          //!< vsyncs so far (q1d_vsync::count)
 };
 
-//! The rates the panels take, as the files thread has them now
+//! The rates the panels take, as the files thread has them now, and the panels' textures
 static void
 vsync_page_rates(struct vsync_pub *v)
 {
+	for (int i = 0; i < Q1D_PAGES; i++) {
+		__atomic_store_n(&v->page->pages[i], __atomic_load_n(&mdp_pages[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	}
 	for (int i = 0; i < Q1D_RATES; i++) {
 		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
 	}
@@ -968,15 +1007,33 @@ target_create_images(struct comp_target *ct,
  *
  */
 
+//! The GPU contexts this thread makes from now on with a high priority go to the top ring (`on`), above everybody's: Meta's own addition to
+//! kgsl (IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY), made for the warp. Vulkan's highest priority that the driver gives (HIGH) is the ring
+//! below, which vrcompositor has since 2026-12-24 (src/vklayer-steamvr/quest1_gpu_ring.h).
+static void
+gpu_top_ring(bool on)
+{
+	const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+	const int32_t tid = on ? (int32_t)syscall(SYS_gettid) : -1;
+	if (fd < 0 || ioctl(fd, _IOW(0x09, 0x57, int32_t), &tid) != 0) {
+		U_LOG_W("mdp: no top GPU ring for the warp (%s): next to vrcompositor", strerror(errno));
+	}
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
 static bool
 target_init_pre_vulkan(struct comp_target *ct)
 {
+	gpu_top_ring(true);
 	return true;
 }
 
 static bool
 target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
 {
+	gpu_top_ring(false);
 	mdpt(ct)->has_init_vulkan = true;
 	return true;
 }

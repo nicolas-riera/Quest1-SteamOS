@@ -22,6 +22,7 @@ CHUNK = 4 << 20
 MAP = CHUNK // BLOCK // 8
 ZERO = bytes(BLOCK)
 BLKDISCARD = 0x1277
+SWAP = "var/swap/swapfile"  # of a SteamOS (device/native-setup.sh)
 
 
 def size_of(path):
@@ -34,12 +35,15 @@ class Used:
 
     def __init__(self, path):
         self.f = open(path, "rb", buffering=0)
-        self.groups = None
+        self.groups, self.mark, self.blank = None, "", []  # blank: runs of blocks (where, how many)
         sb = os.pread(self.f.fileno(), 1024, 1024)
         u32 = lambda o: struct.unpack_from("<I", sb, o)[0]  # noqa: E731
         u16 = lambda o: struct.unpack_from("<H", sb, o)[0]  # noqa: E731
         if len(sb) < 1024 or u16(56) != 0xEF53 or 1024 << u32(24) != BLOCK or u32(20):
             return  # something else (F2FS, nothing): every block counts
+        # Its superblock holds when it was last mounted and written: a copy that was cut only goes on when Android did not run since.
+        # The bytes in use alone do not tell: files can change in the blocks they have.
+        self.mark = hashlib.sha256(sb).hexdigest()[:16]
         incompat, ro = u32(96), u32(100)
         self.dirty = bool(incompat & 4)  # a journal to replay: the bitmaps may be behind
         big = bool(incompat & 0x80)
@@ -69,6 +73,8 @@ class Used:
                 mark(g * self.per, base)
         self.own, self.groups, self.last = own, groups, (None, None)
         self.lock = threading.Lock()
+        if sb[120:136].rstrip(b"\0") == b"steamos" and not self.dirty:  # (its label: update.py, LABEL)
+            self.leave_out_swap()
 
     @staticmethod
     def power(g):
@@ -110,7 +116,32 @@ class Used:
             return size
         bits = sum(bin(int.from_bytes(self.bitmap(g), "little")).count("1") for g in range(len(self.groups)))
         tail = len(self.groups) * self.per - self.count  # the last group's bits behind the end are set
-        return (bits - tail) * BLOCK + size - self.count * BLOCK
+        return (bits - tail - sum(n for _, n in self.blank)) * BLOCK + size - self.count * BLOCK
+
+    def leave_out_swap(self):
+        """What the memory left in a SteamOS' swap file is of no use after a restart: 4 GB that hardly shrink, and hold whatever the
+        programs held. Its blocks count as zeros, but the first one, that makes a swap file of it."""
+        import ext4read
+        try:
+            fs = ext4read.Ext4(self.f.name)
+            try:
+                ino = fs.inode(fs.lookup(SWAP))
+                runs = [(at + (not first), n - (not first)) for first, at, n in fs.runs(ino) if at is not None]
+            finally:
+                fs.r.close()
+        except (OSError, ValueError, struct.error, ext4read.Error) as e:
+            log("the swap file is kept as it is: %s" % (e or type(e).__name__))
+            return
+        self.blank = runs
+
+    def blanks(self, n):
+        """The bits of the piece's blocks that count as zeros."""
+        first, bits = n * (CHUNK // BLOCK), 0
+        for at, ln in self.blank:
+            a, b = max(at - first, 0), min(at + ln - first, CHUNK // BLOCK)
+            if a < b:
+                bits |= (1 << b) - (1 << a)
+        return bits.to_bytes(MAP, "little")
 
 
 class Blocks:
@@ -121,13 +152,16 @@ class Blocks:
         self.maps, self.lock, self.writable = {}, threading.Lock(), False
         self.serial = serial
 
+    def number(self):
+        """This headset's serial number, "" when the bootloader did not say it."""
+        if self.serial is None:
+            with open("/proc/cmdline") as f:
+                self.serial = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
+        return self.serial
+
     def ident(self):
         """This headset, without its serial number."""
-        s = self.serial
-        if s is None:
-            with open("/proc/cmdline") as f:
-                s = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
-        return hashlib.sha256(b"quest1-backup:" + s.encode()).hexdigest()[:16]
+        return hashlib.sha256(b"quest1-backup:" + self.number().encode()).hexdigest()[:16]
 
     def dev(self, name):
         if name not in READABLE or not self.devs.get(name):
@@ -155,7 +189,8 @@ class Blocks:
                 self.forget()
                 m = self.map(n)
             out.append({"name": n, "size": size, "used": m.used(size) if m else size})
-        return {"id": self.ident(), "slot": bootimg.cmdline_slot() or "a", "chunk": CHUNK, "parts": out}
+        return {"id": self.ident(), "slot": bootimg.cmdline_slot() or "a", "chunk": CHUNK, "parts": out,
+                "mark": self.map("userdata").mark}
 
     def read(self, name, n):
         dev, m = self.dev(name), self.map(name)
@@ -163,12 +198,15 @@ class Blocks:
         with open(dev, "rb", buffering=0) as f:
             if bits is not None and not any(bits):
                 return bytes(2 * MAP)
+            blank = m.blanks(n) if m else bytes(MAP)
+            if bits is not None and bits == blank:
+                return bytes(MAP) + blank
             d = os.pread(f.fileno(), CHUNK, n * CHUNK)
         full, zero, out = bytearray(MAP), bytearray(MAP), []
         for k in range(-(-len(d) // BLOCK)):
             if bits is None or bits[k >> 3] >> (k & 7) & 1:
                 b = d[k * BLOCK:(k + 1) * BLOCK]
-                if b == ZERO:
+                if b == ZERO or blank[k >> 3] >> (k & 7) & 1:
                     zero[k >> 3] |= 1 << (k & 7)
                 else:
                     full[k >> 3] |= 1 << (k & 7)

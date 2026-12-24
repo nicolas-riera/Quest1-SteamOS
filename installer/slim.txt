@@ -21,3 +21,30 @@ usr/lib/libgdruntime.so*
 usr/lib/python3*/site-packages/samba/*
 usr/share/samba/*
 usr/bin/smbtorture
+#
+# What follows: 2026-12-24 (du of an installed version). Kept translations: the languages offered anywhere, which are Steam's
+# (app/lang's 29, with Arabic and Malay; nn and no beside nb) with their regional variants and scripts, and English. A {lang}
+# pattern stands once for each of the "languages" below; "!" keeps what an earlier pattern left out (pacman's NoExtract:
+# the last pattern that matches wins). Desktop mode in another language than these is English.
+languages ar bg cs da de el en es fi fr hu id it ja ko ms nb nl nn no pl pt ro ru sv th tr uk vi zh
+#
+# Programs' and KDE's translations (224 of 515 MB).
+usr/share/locale/?*
+!usr/share/locale/locale.alias
+!usr/share/locale/{lang}[-_@./]*
+# ibus's emoji names, read by its emoji picker alone (77 of 108 MB).
+usr/share/ibus/dicts/emoji-*
+!usr/share/ibus/dicts/emoji-{lang}[-_@./]*
+# Plasma's emoji picker's names, which falls back to English (7 of 9 MB).
+usr/share/plasma/emoji/?*
+!usr/share/plasma/emoji/{lang}[-_@./]*
+# Qt WebEngine's own words, which falls back to English (20 of 41 MB).
+usr/share/qt6/translations/qtwebengine_locales/?*
+!usr/share/qt6/translations/qtwebengine_locales/{lang}[-_@./]*
+# KDE's default wallpaper in portrait and ultrawide; the same picture stays in 16:9, light and dark (23 of 39 MB).
+usr/share/wallpapers/Next/contents/images*/1440x2960.png
+usr/share/wallpapers/Next/contents/images*/7680x2160.png
+# Qt's static libraries of its QML language tools (qmlls, qmlformat), private to Qt: nothing links them unless Qt itself is
+# built. The other static libraries stay, for what is built on the headset (42 MB).
+usr/lib/libQt6QmlDom.a
+usr/lib/libQt6QmlLS.a

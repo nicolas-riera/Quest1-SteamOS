@@ -1,0 +1,72 @@
+--- a/drivers/gpu/msm/adreno_a5xx_preempt.c
++++ b/drivers/gpu/msm/adreno_a5xx_preempt.c
+@@ -170,12 +170,36 @@
+ }
+ 
+ /* Find the highest priority active ringbuffer */
++/*
++ * Quest1-SteamOS: the rings below the one of vrcompositor get some of the GPU
++ * whatever happens. The first ring that has work always ran, so with Monado
++ * (ring 0) and vrcompositor (ring 1) taking all of it, Steam's programs got
++ * none at all: their pages stood still, and one that ended then waited 30 s for
++ * its turn in adreno_drawctxt_detach, which resets the GPU and gives up the
++ * context that happens to run: Monado's, and the picture froze (2026-12-24, and
++ * 2026-12-15). A ring that has waited for Q1_STARVED_NS now goes before
++ * vrcompositor's for Q1_SLICE_NS, never before ring 0: the warp comes first.
++ *
++ * Looked at whenever a ring gets work or runs out of it, so at each start and
++ * end of a warp: a slice needs no timer to end. The rings' state is read and
++ * these are written with the preemption's state at ADRENO_PREEMPT_START: by one
++ * at a time.
++ */
++#define Q1_STARVED_NS (50 * NSEC_PER_MSEC)
++#define Q1_SLICE_NS (6 * NSEC_PER_MSEC)
++
++static u64 q1_ran[KGSL_PRIORITY_MAX_RB_LEVELS]; /* when a ring last ran or had no work */
++static struct adreno_ringbuffer *q1_slice;	/* goes first until q1_slice_end */
++static u64 q1_slice_end;
++
+ static struct adreno_ringbuffer *a5xx_next_ringbuffer(
+ 		struct adreno_device *adreno_dev)
+ {
+-	struct adreno_ringbuffer *rb;
++	struct adreno_ringbuffer *rb, *first = NULL, *starved = NULL;
+ 	unsigned long flags;
+ 	unsigned int i;
++	bool slice = false;
++	u64 now = ktime_get_ns();
+ 
+ 	FOR_EACH_RINGBUFFER(adreno_dev, rb, i) {
+ 		bool empty;
+@@ -184,11 +208,28 @@
+ 		empty = adreno_rb_empty(rb);
+ 		spin_unlock_irqrestore(&rb->preempt_lock, flags);
+ 
+-		if (empty == false)
+-			return rb;
++		if (empty || rb == adreno_dev->cur_rb)
++			q1_ran[i] = now;
++		if (empty)
++			continue;
++
++		if (first == NULL)
++			first = rb;
++		else if (starved == NULL && now - q1_ran[i] > Q1_STARVED_NS)
++			starved = rb;
++		if (rb == q1_slice)
++			slice = now < q1_slice_end;
+ 	}
+ 
+-	return NULL;
++	if (first == NULL || first == &adreno_dev->ringbuffers[0])
++		return first;
++
++	if (slice)
++		return q1_slice;
++	q1_slice = starved;
++	q1_slice_end = now + Q1_SLICE_NS;
++
++	return starved ? starved : first;
+ }
+ 
+ void a5xx_preemption_trigger(struct adreno_device *adreno_dev)
