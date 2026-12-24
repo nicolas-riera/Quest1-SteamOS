@@ -25,6 +25,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include "quest1_direct_proto.h"
+#include "quest1_page.h"
 
 #define __user
 #define GC msm_mdp_GC
@@ -284,13 +285,16 @@ static struct
 	VkRect2D scissor;    //!< the scissor set last
 	// a panel left out of the eye for Monado to read itself (quest1_pagecut.c), of the eye being recorded
 	int pg_place;        //!< 1 + its texture's place, 0: none
-	bool pg_draw;        //!< the next draw is it
+	bool pg_draw;        //!< the next draw is it, or lies behind it: not made inside of its part
 	bool pg_none;        //!< something was drawn that is not known where
 	bool pg_would;       //!< a panel (pg_half) that would have been left out, but for the hold: drawn whole
 	struct q1d_page_half pg_half;
 #define QPG_OTHERS 32
-	unsigned nother;     //!< the frame's other draws: where (u0, v0, u1, v1) and how far in front of the eye
-	float other[QPG_OTHERS][5];
+#define QPG_CLEARS 4
+	unsigned nother; //!< the frame's other draws
+	struct q1_page_other other[QPG_OTHERS];
+	unsigned pg_nclear; //!< the parts of the panel that something behind it was drawn over, transparent again before the next draw
+	float pg_clear[QPG_CLEARS][4];
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
 	uint64_t ib;         //!< and the index buffer (quest1_walls.c)

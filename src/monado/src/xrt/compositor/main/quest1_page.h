@@ -166,6 +166,82 @@ q1_page_make(const struct q1_page_draw *d, int w, int h, struct q1d_page_half *p
 }
 
 /*
+ * What else is drawn over the page's part of the eye.
+ */
+
+//! Something drawn into the eye: where (u0, v0, u1, v1), and how far in front of the eye its middle and its nearest corner are (0: not
+//! known)
+struct q1_page_other
+{
+	float rect[4], mid, near;
+};
+
+enum q1_page_over
+{
+	Q1_PAGE_OVER_NOT,    //!< not over the page's part, or in front of it: drawn as ever, it lies over the page
+	Q1_PAGE_OVER_HIDDEN, //!< all of it behind the page: what of it lies over the page's part is not to be seen
+	Q1_PAGE_OVER_MIXED,  //!< not known, or through the page: only the depth buffer can tell
+};
+
+//! Which of them `o` is, and with Q1_PAGE_OVER_HIDDEN the part of the page it lies over (`part`)
+static inline enum q1_page_over
+q1_page_other_is(const struct q1d_page_half *p, const struct q1_page_other *o, float part[4])
+{
+	part[0] = fmaxf(o->rect[0], p->rect[0]), part[1] = fmaxf(o->rect[1], p->rect[1]);
+	part[2] = fminf(o->rect[2], p->rect[2]), part[3] = fminf(o->rect[3], p->rect[3]);
+	if (part[2] <= part[0] || part[3] <= part[1]) {
+		return Q1_PAGE_OVER_NOT;
+	}
+	// the page's depth over that part: its middle and its corners
+	float far = 0, mid = 0;
+	for (int k = 0; k < 5; k++) {
+		const float u = k == 4 ? 0.5f * (part[0] + part[2]) : part[(k & 1) * 2];
+		const float v = k == 4 ? 0.5f * (part[1] + part[3]) : part[1 + (k >> 1) * 2];
+		float uv[2], at;
+		if (!q1_page_uv(p, u, v, uv, &at)) {
+			return Q1_PAGE_OVER_MIXED;
+		}
+		far = fmaxf(far, at);
+		mid = at;
+	}
+	if (!(o->mid > 0)) {
+		return Q1_PAGE_OVER_MIXED;
+	}
+	if (o->mid <= mid + 0.05f) {
+		return Q1_PAGE_OVER_NOT;
+	}
+	return o->near > far + 0.05f ? Q1_PAGE_OVER_HIDDEN : Q1_PAGE_OVER_MIXED;
+}
+
+//! Whether the page can be left out of an eye that holds the n things of `o` already. The parts of it that hidden ones were drawn over are to
+//! be made transparent again (`clear`, *nclear of them, `max` at most): so none where something in front lies as well.
+static inline bool
+q1_page_fits(const struct q1d_page_half *p, const struct q1_page_other *o, unsigned n, float clear[][4], unsigned max, unsigned *nclear)
+{
+	*nclear = 0;
+	for (unsigned k = 0; k < n; k++) {
+		float part[4];
+		const enum q1_page_over is = q1_page_other_is(p, &o[k], part);
+		if (is == Q1_PAGE_OVER_MIXED || (is == Q1_PAGE_OVER_HIDDEN && *nclear == max)) {
+			return false;
+		}
+		if (is == Q1_PAGE_OVER_HIDDEN) {
+			memcpy(clear[(*nclear)++], part, sizeof(part));
+		}
+	}
+	for (unsigned c = 0; c < *nclear; c++) {
+		for (unsigned k = 0; k < n; k++) {
+			float part[4];
+			if (o[k].rect[0] < clear[c][2] && o[k].rect[2] > clear[c][0] && o[k].rect[1] < clear[c][3] && o[k].rect[3] > clear[c][1] &&
+			    q1_page_other_is(p, &o[k], part) != Q1_PAGE_OVER_HIDDEN) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/*
  * The warp's cells.
  */
 

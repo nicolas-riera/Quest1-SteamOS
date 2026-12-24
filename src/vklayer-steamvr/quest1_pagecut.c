@@ -10,7 +10,10 @@
 // - The layer knows vrcompositor's draw by its fragment shader, and where it lies by its uniforms and its mesh. Inside of an upright
 //   rectangle the page is not drawn; around it, its bent and smoothed edges are, as ever, by the same draw in four scissors.
 // - Everything else of the frame is drawn as ever and laid over the page by Monado. What lies *behind* the page would show then, as
-//   nothing of the page is in the depth buffer: a frame with such a thing over it has the page drawn whole.
+//   nothing of the page is in the depth buffer. All of it behind: that part of the eye is made transparent again when the page comes, or not
+//   drawn when it comes after. Through the page, or of an unknown place: the frame, and those of a second after, have the page drawn whole.
+//   2026-12-24, worn over a stream: a second panel, 2 m away, with a corner behind Steam's page had it drawn whole each time the
+//   dashboard opened or a tab changed: 67 frames a second of 90, and the stream shook while the head turned.
 // - The texture is the image vrcompositor made and gave Steam's browser to draw into; Monado makes the same image over the same memory.
 //   Who writes it and when is as before: vrcompositor's draw read it at any time too.
 // - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a keyed stream, a head-locked overlay over the page,
@@ -223,29 +226,20 @@ static int qpg_place(const struct qpg_img *e)
 
 // --- the draws --------------------------------------------------------------------------------------------------------
 
-//! How far in front of the eye the middle of the box lo..hi is, with a draw's uniforms
-static float qpg_depth(const float *u, const float lo[3], const float hi[3])
+//! How far in front of the eye the box lo..hi is, with a draw's uniforms: its middle, and its nearest corner
+static void qpg_depth(const float *u, const float lo[3], const float hi[3], struct q1_page_other *o)
 {
 	const float *M = u, *V = u + 16;
-	float w[3], z = V[11];
-	for (int r = 0; r < 3; r++) {
-		w[r] = M[r * 4 + 3];
-		for (int k = 0; k < 3; k++)
-			w[r] += M[r * 4 + k] * 0.5f * (lo[k] + hi[k]);
-		z += V[8 + r] * w[r];
+	float z = V[11], half = 0;
+	for (int r = 0; r < 3; r++)
+		z += V[8 + r] * M[r * 4 + 3];
+	for (int k = 0; k < 3; k++) {
+		const float a = V[8] * M[k] + V[9] * M[4 + k] + V[10] * M[8 + k]; // (the eye's depth along this side of the box)
+		z += a * 0.5f * (lo[k] + hi[k]);
+		half += fabsf(a) * 0.5f * (hi[k] - lo[k]);
 	}
-	return -z;
-}
-
-//! Whether something drawn at `rect`, `depth` in front of the eye (0: not known), lies over the page's part and behind it
-static bool qpg_behind(const struct q1d_page_half *p, const float rect[4], float depth)
-{
-	const float x0 = fmaxf(rect[0], p->rect[0]), y0 = fmaxf(rect[1], p->rect[1]);
-	const float x1 = fminf(rect[2], p->rect[2]), y1 = fminf(rect[3], p->rect[3]);
-	if (x1 <= x0 || y1 <= y0)
-		return false;
-	float uv[2], at;
-	return !(depth > 0) || !q1_page_uv(p, 0.5f * (x0 + x1), 0.5f * (y0 + y1), uv, &at) || depth > at + 0.05f;
+	o->mid = -z;
+	o->near = -z - half;
 }
 
 //! The panel of a draw of n indices with the uniforms u, `mesh` its texture coordinates by its position. False: not one to leave out
@@ -289,16 +283,18 @@ static bool qpg_hud_over(int eye, const float rect[4])
 	return over;
 }
 
-//! A draw of the frame's own, at `rect` (NULL: not known where) and `depth`, in the eye's passes that Monado puts over another picture.
-//! True: it is a panel that is left out inside of p->rect, by qpg_draw, which comes next.
-static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
+//! A draw of the frame's own, `o` (NULL: not known where), in the eye's passes that Monado puts over another picture. True: it is a panel
+//! left out inside of p->rect, or something that such a panel hides there; qpg_draw, which comes next, draws what is around.
+static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, bool indexed, const float *mesh, bool curved,
                     struct q1d_page_half *p)
 {
 	// (not where the eye's own buffer holds SteamVR's surroundings, drawn into the frame while the head moves: opaque, they would lie
 	// over the page, whose inside showed the sky; review, 2026-12-24)
 	const bool over = s->compose || s->bd_mode != QBD_FRAME;
-	const bool one = over && s->pg_place == 0 && !s->pg_would && rect && mesh && !s->pg_none && s->nother <= QPG_OTHERS;
+	const bool one = over && s->pg_place == 0 && !s->pg_would && o && indexed && mesh && !s->pg_none && s->nother <= QPG_OTHERS;
 	bool cut = false, would = false;
+	float clear[QPG_CLEARS][4];
+	unsigned nclear = 0;
 	int place = -1;
 	if (one && !qpg_is_off) {
 		const char *name = qd_pipeline_name((VkPipeline)s->pipe);
@@ -310,9 +306,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 		// held: drawn whole, but what is drawn after it is looked at all the same, or the page went away for a frame each second
 		if (would && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS) {
 			would = false;
-			cut = true;
-			for (unsigned k = 0; k < s->nother && cut; k++)
-				cut = !qpg_behind(p, s->other[k], s->other[k][4]);
+			cut = q1_page_fits(p, s->other, s->nother, clear, QPG_CLEARS, &nclear);
 			if (!cut)
 				atomic_fetch_add(&qpg.n_behind, 1);
 			pthread_mutex_lock(&qpg.lock);
@@ -334,24 +328,40 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 		e->pg_place = place + 1;
 		e->pg_half = *p;
 		e->pg_draw = true;
+		e->pg_nclear = nclear;
+		memcpy(e->pg_clear, clear, sizeof(e->pg_clear));
 	} else if (e && would) {
 		e->pg_would = true;
 		e->pg_half = *p;
-	} else if (e && !rect) {
+	} else if (e && !o) {
 		e->pg_none = true;
 	} else if (e && e->nother < QPG_OTHERS) {
-		memcpy(e->other[e->nother], rect, 4 * sizeof(float));
-		e->other[e->nother++][4] = depth;
+		e->other[e->nother++] = *o;
 	} else if (e) {
 		e->nother = QPG_OTHERS + 1; // (too many to look at)
 	}
 	pthread_mutex_unlock(&qs_cbst_lock);
-	// after the panel, and behind it: it shows through in this frame, and the next ones have the panel drawn
-	if (!cut && (s->pg_place || s->pg_would) && (!rect || qpg_behind(&s->pg_half, rect, depth))) {
+	if (cut || !(s->pg_place || s->pg_would))
+		return cut;
+	// after the panel
+	float part[4];
+	const enum q1_page_over is = o ? q1_page_other_is(&s->pg_half, o, part) : Q1_PAGE_OVER_MIXED;
+	if (is == Q1_PAGE_OVER_HIDDEN && indexed) {
+		if (!s->pg_place)
+			return false; // (the panel is drawn whole: its depth hides it)
+		*p = s->pg_half;
+		pthread_mutex_lock(&qs_cbst_lock);
+		e = qs_cbst_get(cb, false);
+		if (e)
+			e->pg_draw = true;
+		pthread_mutex_unlock(&qs_cbst_lock);
+		return e != NULL;
+	}
+	if (is != Q1_PAGE_OVER_NOT) { // it shows through in this frame, and the next ones have the panel drawn
 		atomic_store(&qpg.hold_ns, now_ns());
 		atomic_fetch_add(&qpg.n_behind, 1);
 	}
-	return cut;
+	return false;
 }
 
 //! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge
@@ -362,7 +372,31 @@ static struct qhr qpg_hole(const struct q1d_page_half *p)
 	                    (int)floorf(p->rect[3] * h) - 2};
 }
 
-//! The panel's draw, around the part that Monado shows. False: not one.
+//! In the open pass over `area` of the eye: what was drawn behind the panel goes, inside of the part that Monado shows
+static void qpg_clear(VkCommandBuffer cb, const struct qhr *o, VkRect2D area, const float (*part)[4], unsigned n)
+{
+	struct device *d = device_of(cb);
+	static PFN_vkCmdClearAttachments clear;
+	if (!clear)
+		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
+	const int ax1 = area.offset.x + (int)area.extent.width, ay1 = area.offset.y + (int)area.extent.height;
+	VkClearRect r[QPG_CLEARS];
+	uint32_t nr = 0;
+	for (unsigned k = 0; k < n && k < QPG_CLEARS; k++) {
+		const struct qhr q = qhr_quad(part[k], (int)qs_scene_w, (int)qs_scene_h);
+		const int x0 = q.x0 > o->x0 ? q.x0 : o->x0, y0 = q.y0 > o->y0 ? q.y0 : o->y0;
+		const int x1 = q.x1 < o->x1 ? q.x1 : o->x1, y1 = q.y1 < o->y1 ? q.y1 : o->y1;
+		const int l = x0 > area.offset.x ? x0 : area.offset.x, t = y0 > area.offset.y ? y0 : area.offset.y;
+		const int e = x1 < ax1 ? x1 : ax1, b = y1 < ay1 ? y1 : ay1;
+		if (e > l && b > t)
+			r[nr++] = (VkClearRect){{{l, t}, {(uint32_t)(e - l), (uint32_t)(b - t)}}, 0, 1};
+	}
+	const VkClearAttachment none = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 0}}}};
+	if (nr)
+		clear(cb, 1, &none, nr, r);
+}
+
+//! The panel's draw, or that of something behind it, around the part that Monado shows. False: not one.
 static bool qpg_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin, PFN_vkCmdDrawIndexed next)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
@@ -372,6 +406,13 @@ static bool qpg_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, i
 		e->pg_draw = false;
 	const struct q1d_page_half p = on ? e->pg_half : (struct q1d_page_half){{0}};
 	const VkRect2D was = on ? e->scissor : (VkRect2D){{0, 0}, {0, 0}};
+	const unsigned nclear = on ? e->pg_nclear : 0;
+	float clear[QPG_CLEARS][4];
+	if (nclear) {
+		memcpy(clear, e->pg_clear, sizeof(clear));
+		e->pg_nclear = 0;
+	}
+	const VkRect2D area = on ? e->area : (VkRect2D){{0, 0}, {0, 0}};
 	pthread_mutex_unlock(&qs_cbst_lock);
 	if (!on)
 		return false;
@@ -385,6 +426,8 @@ static bool qpg_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, i
 	                       {{0, y0}, {(uint32_t)x0, (uint32_t)(y1 - y0)}},
 	                       {{x1, y0}, {(uint32_t)(w - x1), (uint32_t)(y1 - y0)}}};
 	const VkRect2D whole = {{0, 0}, {(uint32_t)w, (uint32_t)h}}, all = was.extent.width ? was : whole;
+	if (nclear)
+		qpg_clear(cb, &o, area, (const float(*)[4])clear, nclear);
 	for (int k = 0; k < 4; k++) { // (in the scissor it had)
 		const int l = r[k].offset.x > all.offset.x ? r[k].offset.x : all.offset.x;
 		const int t = r[k].offset.y > all.offset.y ? r[k].offset.y : all.offset.y;

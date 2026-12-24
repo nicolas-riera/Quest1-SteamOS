@@ -80,7 +80,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
 			e->pg_place = 0;
 			e->pg_draw = e->pg_none = e->pg_would = false;
-			e->nother = 0;
+			e->nother = e->pg_nclear = 0;
 		}
 		int started_eye = start ? e->eye : -1;
 		VkImage target = VK_NULL_HANDLE;
@@ -415,7 +415,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 		return;
 	qh_leave(cb);
 	if (is == QBD_IS_OVER)
-		qbd_covers(cb, vc);
+		qbd_covers(cb, vc, false);
 	rm_draw(cb);
 	if (is == QBD_IS_BACK)
 		qbd_enter(cb); // (a split in rm_draw went back to the eye's buffer)
@@ -441,7 +441,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	if (!qh_before_draw(cb, n)) { // a head-locked quad: into its own buffer
 		qh_leave(cb);
 		if (is == QBD_IS_OVER)
-			qbd_covers(cb, n);
+			qbd_covers(cb, n, true);
 	}
 	rm_draw(cb);
 	if (is == QBD_IS_BACK)

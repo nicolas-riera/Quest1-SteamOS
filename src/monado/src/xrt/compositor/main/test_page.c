@@ -151,6 +151,30 @@ main(void)
 	CHECK(!q1_page_make(&d, 1500, 1664, &p));
 	m[11] = -1.5f, P[1] = 0.1f; // another projection
 	CHECK(!q1_page_make(&d, 1500, 1664, &p));
+	// what else is drawn over the page's part: the page 1.5 m away, flat, over most of the eye
+	P[1] = 0;
+	CHECK(q1_page_make(&d, 1500, 1664, &p));
+	float part[4], clear[2][4];
+	unsigned nc;
+	const float *r = p.rect;
+	const float left[4] = {r[0] - 0.05f, r[1] + 0.05f, r[0] + 0.1f, r[1] + 0.1f}, right[4] = {r[2] - 0.1f, r[1], r[2] + 0.05f, r[3]};
+#define OTHER(q, m, n) ((struct q1_page_other){{(q)[0], (q)[1], (q)[2], (q)[3]}, m, n})
+	const struct q1_page_other hidden = OTHER(left, 2.1f, 2.0f), laser = OTHER(right, 1.0f, 0.5f), across = OTHER(left, 1.7f, 1.4f);
+	CHECK(q1_page_other_is(&p, &hidden, part) == Q1_PAGE_OVER_HIDDEN);
+	CHECK(part[0] == r[0] && part[1] == left[1] && part[2] == left[2] && part[3] == left[3]);
+	CHECK(q1_page_other_is(&p, &laser, part) == Q1_PAGE_OVER_NOT);
+	CHECK(q1_page_other_is(&p, &across, part) == Q1_PAGE_OVER_MIXED);
+	CHECK(q1_page_other_is(&p, &OTHER(left, 0, 0), part) == Q1_PAGE_OVER_MIXED);
+	const float beside[4] = {0, 0, r[0], r[1]}; // wherever it is
+	CHECK(q1_page_other_is(&p, &OTHER(beside, 0, 0), part) == Q1_PAGE_OVER_NOT);
+	const struct q1_page_other two[2] = {hidden, laser}; // a panel behind and a laser in front, apart: the page stays Monado's
+	CHECK(q1_page_fits(&p, two, 2, clear, 2, &nc) && nc == 1 && clear[0][0] == r[0] && clear[0][2] == left[2]);
+	const struct q1_page_other over[2] = {hidden, OTHER(left, 1.0f, 0.9f)}; // the one in front would be made transparent too
+	CHECK(!q1_page_fits(&p, over, 2, clear, 2, &nc));
+	const struct q1_page_other cut[2] = {laser, across};
+	CHECK(!q1_page_fits(&p, cut, 2, clear, 2, &nc));
+	const struct q1_page_other many[3] = {hidden, hidden, hidden};
+	CHECK(q1_page_fits(&p, many, 2, clear, 2, &nc) && nc == 2 && !q1_page_fits(&p, many, 3, clear, 2, &nc));
 	if (!fails) {
 		printf("test_page: all checks passed (%d panels)\n", made);
 	}

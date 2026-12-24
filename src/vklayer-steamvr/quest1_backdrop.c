@@ -181,9 +181,9 @@ static struct
 
 static _Atomic bool qer_is_off, qpg_is_off;
 struct q1d_page_half;
-static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
+static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, bool indexed, const float *mesh, bool curved,
                     struct q1d_page_half *p); // quest1_pagecut.c
-static float qpg_depth(const float *u, const float lo[3], const float hi[3]);
+static void qpg_depth(const float *u, const float lo[3], const float hi[3], struct q1_page_other *o);
 static void qpg_cover(struct q1d_stream_half *h, const float rect[4], const struct q1d_page_half *p);
 static void qpg_stats(void);
 static void qw_stats(void); // quest1_walls.c
@@ -532,8 +532,8 @@ static void qbd_fits(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const floa
 }
 
 //! After what a draw of the frame's own needed was made ready (it was not a head-locked overlay, drawn apart): the part of the eye it
-//! covers.
-static void qbd_covers(VkCommandBuffer cb, uint32_t n)
+//! covers. `indexed`: it is a vkCmdDrawIndexed, which can be made in parts (qpg_draw).
+static void qbd_covers(VkCommandBuffer cb, uint32_t n, bool indexed)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
@@ -571,8 +571,13 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	if (qs_trace_left > 0 && known && covers)
 		LOG("trace: over the surroundings of eye %d: %.2f %.2f to %.2f %.2f\n", s.eye, rect[0], rect[1], rect[2], rect[3]);
 	struct q1d_page_half page;
-	const bool cut = (covers || !known) && qpg_cut(cb, &s, known ? rect : NULL, known ? qpg_depth(s.u, lo, hi) : 0, flat ? mesh : NULL,
-	                                               curved, &page); // a panel that Monado reads itself, but for its edges
+	struct q1_page_other o = {{0}, 0, 0};
+	if (known && covers) {
+		memcpy(o.rect, rect, sizeof(o.rect));
+		qpg_depth(s.u, lo, hi, &o);
+	}
+	// a panel that Monado reads itself, but for its edges; or what is behind it, but for what the panel hides
+	const bool cut = (covers || !known) && qpg_cut(cb, &s, known ? &o : NULL, indexed, flat ? mesh : NULL, curved, &page);
 	if (s.part && (covers || !known))
 		qbd_fits(cb, &s, known ? rect : NULL, cut ? &page : NULL);
 	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;
@@ -634,7 +639,7 @@ static bool qbd_indirect(VkCommandBuffer cb)
 		return false;
 	qh_leave(cb);
 	if (is == QBD_IS_OVER)
-		qbd_covers(cb, 0);
+		qbd_covers(cb, 0, false);
 	return true;
 }
 
