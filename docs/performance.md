@@ -227,6 +227,92 @@ fast and slow turns, no late commit. `test_backdrop.c` and `test_warp_cover.c` c
 
 A larger margin before Monado takes a frame (3.3 and 4.2 ms for 2.5) changed nothing beyond the runs' spread. Not kept.
 
+## 2026-12-23 (night): Steam's client, the dashboard, the keyboard and the VR settings: prepared without the headset
+
+Read in the pages' scripts (the PC's Steam client of 2026-12-22 and SteamVR 2.19.3, the same page code) and tried in headless Chrome.
+**Nothing here was measured on the headset**, and Chrome on a PC says which work is done twice, not how long it takes there.
+
+**The VR settings' modals draw the page behind them again and again.** The camera test and Test Controller are both a modal over the
+settings, dimmed by `.FadedForModal {filter: saturate(50%) brightness(30%)}`. These pages are drawn on the CPU, and modal and page
+share a layer: each camera picture (10 a second) and each widget that moves runs the filter again over what lies behind it. A page
+made up for this (1904x985, software drawing, two cores at idle priority; three rounds, their order turning), CPU in ms/s,
+renderer + compositor:
+
+| | as SteamVR has it | no dimming at all | the picture, or the modal, in a layer of its own |
+| --- | --- | --- | --- |
+| a camera picture 10 times a second | 68+14, 81+19, 80+19 | 40+14, 50+20, 51+20 | 32+18, 37+27, 37+25 |
+| small widgets 60 times a second | 126+59, 128+61, 137+75 | 87+54, 100+60, 101+75 | 71+73, 82+84, 76+78 |
+
+`.CameraTest img {will-change: transform}` left the picture as it was (221 pixels of 1.9 million changed, by 2 levels of 255 at most).
+`.Modal {will-change: transform}` helps both pages, but turned the sub-pixel smoothing of the modal's text into the plain one
+(307106 pixels): to look at on the headset, whose off-screen pages may have the plain one already. The background in a layer of its
+own is the wrong way round: the filter then runs in the compositor, 146-188 ms/s. Neither rule is installed: nothing of ours puts a
+style into SteamVR's pages, and that is worth making only if the headset shows the same. `vrsettings.py page 10 --rounds 3 --camera
+--style '.CameraTest img{will-change:transform}'` compares them there.
+
+**Steam's bar took all its device listeners back at each render** (the `unregister` of 2026-12-21, 23 ms a click). Its hook gives
+`RegisterForDevicePropertyChange` a new callback at every render. `q1-steamui-patch` now keeps one native listener for a device's
+property behind all of them, and asks for it anew 2 s after the last change, one a task, in case a SteamVR restart ends the old ones.
+In the test, 5 renders of 18 hooks make 90 + 90 native calls without it, none with it, and a change is heard once by the last
+render's callback either way (`tests/test_steamui_patch.py`). Each render still reads the values.
+
+**The keyboard, never measured.** Its page is 854x279 CSS pixels, about a quarter of the main page's. Read in its code: with the laser
+a letter is typed when the trigger is released, not when it is pressed (a long press opens the accents); the press and the release each draw all the
+keys anew in React; the pressed key has a 0.3 s animation, every frame of it a frame of the whole page on the GPU; and the click sound
+opens an audio context when none has played for 10 s. `tools/headset-dev/panels.py keyboard` times these; `panels.py dashboard`
+the dashboard at rest and as it opens. Both flows were run on the PC against made-up pages: they gave back the 25 ms of script and
+the 30 ms of delay built into those, and left nothing behind.
+
+**Looked at and left:**
+- The quick menu tab's scan of Steam's page every 10 s (`rescan`, src/q1qam): 0.5 ms for 10000 React nodes, 4 ms for 40000 on the PC.
+- The hook that read every scroll ancestor's style (140-280 ms a click on 2026-12-05): `library.js` has no `getComputedStyle` any more
+  and only one other chunk still holds such a loop (`FindScrollableAncestors`; whether the VR pages use it is not known). That
+  profile may be out of date: `jsprof.py` again before any work on it.
+- An audio context kept open for the click sound: it would keep PipeWire running all the time.
+
+## 2026-12-23: SteamVR's settings slow, most on Test Controller and the camera test (read, not yet measured)
+
+User: VR Settings are slow for such a simple page, and lag on "Test Controller" and on the camera test. Read in the
+page's code (dashboard `chunk~8012d0c89.js` of SteamVR; the snippets named here are the same in the headset's 2.19.3)
+and in the running processes. Nothing was benchmarked: the headset was in use.
+
+**The page is drawn on the CPU.** `vrwebhelper` runs with `-forceOnPaint=cpu` (vrclient starts it so) and its
+compositor process (the one with `VizCompositorThread`) maps no GPU library and no KGSL memory: raster and composite
+are software. The browser process then copies each painted frame into a Vulkan image for the overlay
+(`CCefClientVk`, `vkCmdCopyBufferToImage`). Steam's GL swizzle fix (below, 2026-12-03) does not apply to it. So every
+repaint costs CPU, and what repaints often lags. Not checked: why the GPU is off (`disable-gpu` is a switch the
+binary can add itself), which `vrsettings.py page` prints as the GPU feature status.
+
+**Test Controller.** The page asks for the input state of every device and gets `update_component_states` messages on
+its websocket to vrserver. Each widget calls `setState` for each value it is given, equal or not (`x` and `y` are two
+renders), and `componentDidUpdate` then reads the layout twice (`getBoundingClientRect`) and rewrites the three SVG
+attributes of its leader line. Not known: how often vrserver sends, and whether it repeats unchanged values.
+
+**Camera test.** Every 100 ms the page calls `GetCameraTestFrame`: our shim (`libq1trackedcam.so`) makes the 256x192
+picture, vrwebhelper PNG-encodes it into a data URL, the page decodes it, scales it up and repaints in software, under
+a modal that dims the page behind it with a CSS filter. Ten pictures a second is Valve's rate. The shim's own part
+(1.2 million pixels read a picture) is small beside this as far as reading says; not timed. Opening the Camera page
+also turns the room view on when `VRHTML.IsSteamFrame()` says yes (printed by the bench).
+
+**Ruled out, read in our code:**
+- The driver does not send unchanged inputs: booleans and scalars only on change (`Set`), the hand skeleton only when
+  a finger's curl moves by 0.01, battery and IPD properties only on change. A stick at rest reads its exact centre.
+- vrwebhelper's `nice 15` (5 from the unit, 10 from `vrwebhelper.sh`) costs nothing against other services: its
+  processes are alone in their autogroup, and nice only orders threads inside one.
+- No endless animation or backdrop filter in the settings pages' style sheets (spinners and the streaming notice
+  aside).
+
+**Prepared, to measure.** `tools/headset-dev/vrsettings.py` (CPU and wait per thread; frames, OnPaint, messages,
+message-to-paint latency, layout and script time) and `vrfilter.js`, a filter for the page's message listener that
+leaves out unchanged values (all again every 0.5 s) and hands the rest over once a frame, without hiding a press
+shorter than a frame. It is test-only: keeping it needs a service holding vrwebhelper's debugging port open, worth
+it only if the A/B shows the gain. The bench's `page` flow was run on the PC against headless Edge and a made-up
+mailbox server (not the headset, not CEF, so no OnPaint): the filter attached to the live socket, the page got 12
+messages a second instead of 90 and did 11 layouts a second instead of 87, and both came back when it was taken off.
+Those figures are the made-up traffic's, not a gain. Other leads, by what the numbers say: the GPU for vrwebhelper (it would compete
+with Steam's pages on a GPU that is already the limit), the renderer's main thread on CPU 7 as Steam's
+(`q1-cpuset`) if it waits for a CPU.
+
 ## 2026-12-23: Steam's VR UI timed action by action; two scheduler leads closed
 
 Measured from the input to the frames that show it, as uploaded into the page's overlay (`tools/headset-dev/uibench.py`), panels on
@@ -1031,7 +1117,7 @@ scratch page for the GPU and its pages are freed. Its last CPU write is then ove
 2 s: 4 s), long consumed by the GPU (the take from behind relies on 1 s). Every lazy fault now takes
 `kgsl_lazy_mutex` and the page's reference under it, also for a page that is already backed, so no fault can map a
 page the trim frees (before, a backed page was read without the lock, which raced with the take from behind too). The
-layer (quest1_compat_memory.c) starts one thread, `q1-lazytrim`, in each process where it marked a ring lazy; it calls
+layer (quest1_compat_ring.c) starts one thread, `q1-lazytrim`, in each process where it marked a ring lazy; it calls
 the ioctl once a second (SCHED_OTHER, not the real-time policy of the thread that allocated the ring) and stops if the
 kernel does not know the ioctl.
 

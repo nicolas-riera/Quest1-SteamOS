@@ -36,7 +36,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/ovrstub/` | Stand-ins for the Android system services Meta's tracking service talks to |
 | `src/camtap/` | Camera frames from Meta's tracking service for the room view (passthrough): the provider, depth, the camera test |
 | `src/q1grid/` | A full-screen calibration grid for the lens distortion |
-| `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`) |
+| `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`; `quest1_android.c` takes some of them for Android applications in Lepton, [lepton-prep.md](lepton-prep.md)) |
 | `src/v4l2shim/` | The video decoder (venus) for Steam's clients and Steam Link VR (vrlink's frames, poses, controls) |
 | `src/vaapi/`, `src/chromium-hwvideo/` | VA-API on the video decoder, with the GBM and DRI3 that Chromium needs for it on X11; YouTube kept on H.264 |
 | `src/xscreen/`, `src/qcam/`, `src/sbimu/`, `src/sbinput/` | Steam screen in VR, camera capture, IMU and controller tests |
@@ -100,6 +100,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
 | [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
+| [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |

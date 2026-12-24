@@ -1,0 +1,281 @@
+diff --git a/fs/exec.c b/fs/exec.c
+index eba40240..b5231ce0 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1342,7 +1342,7 @@ static void bprm_fill_uid(struct linux_binprm *bprm)
+ 	bprm->cred->euid = current_euid();
+ 	bprm->cred->egid = current_egid();
+ 
+-	if (bprm->file->f_path.mnt->mnt_flags & MNT_NOSUID)
++	if (!mnt_may_suid(bprm->file->f_path.mnt))
+ 		return;
+ 
+ 	if (task_no_new_privs(current))
+diff --git a/fs/fuse/cuse.c b/fs/fuse/cuse.c
+index d9aba970..fb2655c1 100644
+--- a/fs/fuse/cuse.c
++++ b/fs/fuse/cuse.c
+@@ -499,6 +499,7 @@ static int cuse_channel_open(struct inode *inode, struct file *file)
+ 		return -ENOMEM;
+ 
+ 	fuse_conn_init(&cc->fc);
++	cc->fc.user_ns = &init_user_ns; /* never put: CUSE releases its connection itself (cuse_fc_release) */
+ 
+ 	fud = fuse_dev_alloc(&cc->fc);
+ 	if (!fud) {
+diff --git a/fs/fuse/dev.c b/fs/fuse/dev.c
+index 817e4653..d42ded89 100644
+--- a/fs/fuse/dev.c
++++ b/fs/fuse/dev.c
+@@ -18,6 +18,7 @@
+ #include <linux/pagemap.h>
+ #include <linux/file.h>
+ #include <linux/slab.h>
++#include <linux/user_namespace.h>
+ #include <linux/pipe_fs_i.h>
+ #include <linux/swap.h>
+ #include <linux/splice.h>
+@@ -127,10 +128,10 @@ static void __fuse_put_request(struct fuse_req *req)
+ 	atomic_dec(&req->count);
+ }
+ 
+-static void fuse_req_init_context(struct fuse_req *req)
++static void fuse_req_init_context(struct fuse_conn *fc, struct fuse_req *req)
+ {
+-	req->in.h.uid = from_kuid_munged(&init_user_ns, current_fsuid());
+-	req->in.h.gid = from_kgid_munged(&init_user_ns, current_fsgid());
++	req->in.h.uid = from_kuid_munged(fc->user_ns, current_fsuid());
++	req->in.h.gid = from_kgid_munged(fc->user_ns, current_fsgid());
+ 	req->in.h.pid = current->pid;
+ }
+ 
+@@ -194,7 +195,7 @@ static struct fuse_req *__fuse_get_req(struct fuse_conn *fc, unsigned npages,
+ 		goto out;
+ 	}
+ 
+-	fuse_req_init_context(req);
++	fuse_req_init_context(fc, req);
+ 	__set_bit(FR_WAITING, &req->flags);
+ 	if (for_background)
+ 		__set_bit(FR_BACKGROUND, &req->flags);
+@@ -287,7 +288,7 @@ struct fuse_req *fuse_get_req_nofail_nopages(struct fuse_conn *fc,
+ 	if (!req)
+ 		req = get_reserved_req(fc, file);
+ 
+-	fuse_req_init_context(req);
++	fuse_req_init_context(fc, req);
+ 	__set_bit(FR_WAITING, &req->flags);
+ 	__clear_bit(FR_BACKGROUND, &req->flags);
+ 	return req;
+diff --git a/fs/fuse/dir.c b/fs/fuse/dir.c
+index 4a9f20a8..fa275b75 100644
+--- a/fs/fuse/dir.c
++++ b/fs/fuse/dir.c
+@@ -13,6 +13,7 @@
+ #include <linux/sched.h>
+ #include <linux/namei.h>
+ #include <linux/slab.h>
++#include <linux/user_namespace.h>
+ 
+ static bool fuse_use_readdirplus(struct inode *dir, struct dir_context *ctx)
+ {
+@@ -889,8 +890,8 @@ static void fuse_fillattr(struct inode *inode, struct fuse_attr *attr,
+ 	stat->ino = attr->ino;
+ 	stat->mode = (inode->i_mode & S_IFMT) | (attr->mode & 07777);
+ 	stat->nlink = attr->nlink;
+-	stat->uid = make_kuid(&init_user_ns, attr->uid);
+-	stat->gid = make_kgid(&init_user_ns, attr->gid);
++	stat->uid = make_kuid(get_fuse_conn(inode)->user_ns, attr->uid);
++	stat->gid = make_kgid(get_fuse_conn(inode)->user_ns, attr->gid);
+ 	stat->rdev = inode->i_rdev;
+ 	stat->atime.tv_sec = attr->atime;
+ 	stat->atime.tv_nsec = attr->atimensec;
+@@ -1062,8 +1063,15 @@ int fuse_allow_current_process(struct fuse_conn *fc)
+ {
+ 	const struct cred *cred;
+ 
+-	if (fc->flags & FUSE_ALLOW_OTHER)
+-		return 1;
++	/* 73f03c2b4b52: allow_other reaches the user namespace of the mount and those below it, nobody else */
++	if (fc->flags & FUSE_ALLOW_OTHER) {
++		struct user_namespace *ns = current_user_ns();
++
++		for (; ns; ns = ns->parent)
++			if (ns == fc->user_ns)
++				return 1;
++		return fc->user_ns == &init_user_ns;
++	}
+ 
+ 	cred = current_cred();
+ 	if (uid_eq(cred->euid, fc->user_id) &&
+@@ -1504,7 +1512,7 @@ static bool update_mtime(unsigned ivalid, bool trust_local_mtime)
+ 	return true;
+ }
+ 
+-static void iattr_to_fattr(struct iattr *iattr, struct fuse_setattr_in *arg,
++static void iattr_to_fattr(struct fuse_conn *fc, struct iattr *iattr, struct fuse_setattr_in *arg,
+ 			   bool trust_local_cmtime)
+ {
+ 	unsigned ivalid = iattr->ia_valid;
+@@ -1512,9 +1520,9 @@ static void iattr_to_fattr(struct iattr *iattr, struct fuse_setattr_in *arg,
+ 	if (ivalid & ATTR_MODE)
+ 		arg->valid |= FATTR_MODE,   arg->mode = iattr->ia_mode;
+ 	if (ivalid & ATTR_UID)
+-		arg->valid |= FATTR_UID,    arg->uid = from_kuid(&init_user_ns, iattr->ia_uid);
++		arg->valid |= FATTR_UID,    arg->uid = from_kuid(fc->user_ns, iattr->ia_uid);
+ 	if (ivalid & ATTR_GID)
+-		arg->valid |= FATTR_GID,    arg->gid = from_kgid(&init_user_ns, iattr->ia_gid);
++		arg->valid |= FATTR_GID,    arg->gid = from_kgid(fc->user_ns, iattr->ia_gid);
+ 	if (ivalid & ATTR_SIZE)
+ 		arg->valid |= FATTR_SIZE,   arg->size = iattr->ia_size;
+ 	if (ivalid & ATTR_ATIME) {
+@@ -1698,7 +1706,7 @@ int fuse_do_setattr(struct inode *inode, struct iattr *attr,
+ 
+ 	memset(&inarg, 0, sizeof(inarg));
+ 	memset(&outarg, 0, sizeof(outarg));
+-	iattr_to_fattr(attr, &inarg, trust_local_cmtime);
++	iattr_to_fattr(fc, attr, &inarg, trust_local_cmtime);
+ 	if (file) {
+ 		struct fuse_file *ff = file->private_data;
+ 		inarg.valid |= FATTR_FH;
+diff --git a/fs/fuse/fuse_i.h b/fs/fuse/fuse_i.h
+index 5a8cef20..19167891 100644
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -477,6 +477,9 @@ struct fuse_conn {
+ 	/** The group id for this mount */
+ 	kgid_t group_id;
+ 
++	/** The user namespace the file system was mounted in (Linux 4.18, 8cb08329b080) */
++	struct user_namespace *user_ns;
++
+ 	/** The fuse mount flags for this mount */
+ 	unsigned flags;
+ 
+diff --git a/fs/fuse/inode.c b/fs/fuse/inode.c
+index ca9c492a..0f98a06d 100644
+--- a/fs/fuse/inode.c
++++ b/fs/fuse/inode.c
+@@ -10,6 +10,7 @@
+ 
+ #include <linux/pagemap.h>
+ #include <linux/slab.h>
++#include <linux/user_namespace.h>
+ #include <linux/file.h>
+ #include <linux/seq_file.h>
+ #include <linux/init.h>
+@@ -166,8 +167,8 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
+ 	inode->i_ino     = fuse_squash_ino(attr->ino);
+ 	inode->i_mode    = (inode->i_mode & S_IFMT) | (attr->mode & 07777);
+ 	set_nlink(inode, attr->nlink);
+-	inode->i_uid     = make_kuid(&init_user_ns, attr->uid);
+-	inode->i_gid     = make_kgid(&init_user_ns, attr->gid);
++	inode->i_uid     = make_kuid(fc->user_ns, attr->uid);
++	inode->i_gid     = make_kgid(fc->user_ns, attr->gid);
+ 	inode->i_blocks  = attr->blocks;
+ 	inode->i_atime.tv_sec   = attr->atime;
+ 	inode->i_atime.tv_nsec  = attr->atimensec;
+@@ -551,8 +552,8 @@ static int fuse_show_options(struct seq_file *m, struct dentry *root)
+ 	struct super_block *sb = root->d_sb;
+ 	struct fuse_conn *fc = get_fuse_conn_super(sb);
+ 
+-	seq_printf(m, ",user_id=%u", from_kuid_munged(&init_user_ns, fc->user_id));
+-	seq_printf(m, ",group_id=%u", from_kgid_munged(&init_user_ns, fc->group_id));
++	seq_printf(m, ",user_id=%u", from_kuid_munged(fc->user_ns, fc->user_id));
++	seq_printf(m, ",group_id=%u", from_kgid_munged(fc->user_ns, fc->group_id));
+ 	if (fc->flags & FUSE_DEFAULT_PERMISSIONS)
+ 		seq_puts(m, ",default_permissions");
+ 	if (fc->flags & FUSE_ALLOW_OTHER)
+@@ -952,6 +953,7 @@ static void fuse_send_init(struct fuse_conn *fc, struct fuse_req *req)
+ static void fuse_free_conn(struct fuse_conn *fc)
+ {
+ 	WARN_ON(!list_empty(&fc->devices));
++	put_user_ns(fc->user_ns);
+ 	kfree_rcu(fc, rcu);
+ }
+ 
+@@ -1073,7 +1075,7 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
+ 		goto err;
+ 
+ 	if ((file->f_op != &fuse_dev_operations) ||
+-	    (file->f_cred->user_ns != &init_user_ns))
++	    (file->f_cred->user_ns != current_user_ns()))
+ 		goto err_fput;
+ 
+ 	fc = kmalloc(sizeof(*fc), GFP_KERNEL);
+@@ -1082,6 +1084,7 @@ static int fuse_fill_super(struct super_block *sb, void *data, int silent)
+ 		goto err_fput;
+ 
+ 	fuse_conn_init(fc);
++	fc->user_ns = get_user_ns(current_user_ns());
+ 	fc->release = fuse_free_conn;
+ 
+ 	fud = fuse_dev_alloc(fc);
+@@ -1202,7 +1205,7 @@ static void fuse_kill_sb_anon(struct super_block *sb)
+ static struct file_system_type fuse_fs_type = {
+ 	.owner		= THIS_MODULE,
+ 	.name		= "fuse",
+-	.fs_flags	= FS_HAS_SUBTYPE,
++	.fs_flags	= FS_HAS_SUBTYPE | FS_USERNS_MOUNT,
+ 	.mount		= fuse_mount,
+ 	.kill_sb	= fuse_kill_sb_anon,
+ };
+diff --git a/fs/namespace.c b/fs/namespace.c
+index e6585f28..2cdb0d30 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -801,6 +801,16 @@ static inline int check_mnt(struct mount *mnt)
+ 	return mnt->mnt_ns == current->nsproxy->mnt_ns;
+ }
+ 
++/*
++ * May a program on this mount gain privileges (setuid, file capabilities)? Not one of another mount namespace, reached
++ * through a file descriptor or /proc: since FUSE can be mounted in a user namespace, its files say what their owner likes
++ * (Linux 4.8, 380cf5ba6b0a "fs: Treat foreign mounts as nosuid").
++ */
++bool mnt_may_suid(struct vfsmount *mnt)
++{
++	return !(mnt->mnt_flags & MNT_NOSUID) && check_mnt(real_mount(mnt));
++}
++
+ /*
+  * vfsmount lock must be held for write
+  */
+diff --git a/include/linux/mount.h b/include/linux/mount.h
+index b606d8f5..4f333413 100644
+--- a/include/linux/mount.h
++++ b/include/linux/mount.h
+@@ -82,6 +82,7 @@ extern void mntput(struct vfsmount *mnt);
+ extern struct vfsmount *mntget(struct vfsmount *mnt);
+ extern struct vfsmount *mnt_clone_internal(struct path *path);
+ extern int __mnt_is_readonly(struct vfsmount *mnt);
++extern bool mnt_may_suid(struct vfsmount *mnt);
+ 
+ struct path;
+ extern struct vfsmount *clone_private_mount(struct path *path);
+diff --git a/security/commoncap.c b/security/commoncap.c
+index 7fa251ae..745ee272 100644
+--- a/security/commoncap.c
++++ b/security/commoncap.c
+@@ -464,7 +464,7 @@ static int get_file_caps(struct linux_binprm *bprm, bool *effective, bool *has_c
+ 	if (!file_caps_enabled)
+ 		return 0;
+ 
+-	if (bprm->file->f_path.mnt->mnt_flags & MNT_NOSUID)
++	if (!mnt_may_suid(bprm->file->f_path.mnt))
+ 		return 0;
+ 
+ 	rc = get_vfs_caps_from_disk(bprm->file->f_path.dentry, &vcaps);
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index f7e2cd8c..6c10eaca 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -2181,7 +2181,7 @@ static int check_nnp_nosuid(const struct linux_binprm *bprm,
+ 			    const struct task_security_struct *new_tsec)
+ {
+ 	int nnp = (bprm->unsafe & LSM_UNSAFE_NO_NEW_PRIVS);
+-	int nosuid = (bprm->file->f_path.mnt->mnt_flags & MNT_NOSUID);
++	int nosuid = !mnt_may_suid(bprm->file->f_path.mnt);
+ 	int rc;
+ 
+ 	if (!nnp && !nosuid)

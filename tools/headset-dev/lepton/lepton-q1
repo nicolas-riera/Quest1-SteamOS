@@ -1,0 +1,35 @@
+#!/bin/bash
+# lepton-q1: Valve's Lepton started with what this headset has (issue #94, docs/lepton-prep.md). Same arguments as Valve's
+# own `lepton` (start [dev|file.apk], stop, ps, logcat...). Nothing of Valve's is changed: a copy of its scripts only (the
+# Android image is linked) goes to ~/.local/share/lepton-q1, and liblepton-q1.sh wraps some of their functions there. The
+# idea of that shape is armada-os's (packages/lepton); the code is ours.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+src=${LEPTON_Q1_SOURCE:-$HOME/.local/share/Steam/steamapps/common/Lepton}
+tool=$HOME/.local/share/lepton-q1/tool
+[ -x "$src/lepton" ] && [ -d "$src/images/rootfs" ] || { echo "lepton-q1: no Lepton in $src (Steam installs it: app 3029110)" >&2; exit 1; }
+
+stamp="$src $(cat "$src/version.txt" "$src/images/version.txt" 2>/dev/null || true) $(cat "$here/lepton-q1" "$here/liblepton-q1.sh" | sha256sum)"
+if [ "$(cat "$tool/.stamp" 2>/dev/null || true)" != "$stamp" ]; then
+	rm -rf "$tool.new"
+	mkdir -p "$tool.new/images"
+	cp -a "$src/lepton" "$src/liblepton" "$tool.new/"
+	for f in "$src"/* "$src"/images/*; do
+		[ -e "$tool.new/${f#"$src/"}" ] || ln -s "$f" "$tool.new/${f#"$src/"}"
+	done
+	mv "$tool.new/liblepton/liblepton.sh" "$tool.new/liblepton/liblepton.valve.sh"
+	cp "$here/liblepton-q1.sh" "$tool.new/liblepton/liblepton.sh"
+	echo "$stamp" > "$tool.new/.stamp"
+	rm -rf "$tool"
+	mv "$tool.new" "$tool"
+fi
+# the Frame's own command `steamvr path|logpath|configpath`, where it is missing
+command -v steamvr >/dev/null || export PATH="$PATH:$here/bin"
+# Lepton's display service wants a Wayland compositor even for a VR app: a headless one of its own
+if [[ "${1:-}" == start || "${1:-}" == waitforexitandrun ]] && [ ! -S "$XDG_RUNTIME_DIR/wayland-lepton" ]; then
+	weston --backend=headless --renderer=pixman --socket=wayland-lepton --idle-time=0 >/tmp/weston-lepton.log 2>&1 &
+	for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-lepton" ] && break; sleep 0.2; done
+fi
+export GAMESCOPE_WAYLAND_DISPLAY=wayland-lepton Q1_LEPTON_HERE=$here
+# not exec: Valve's script moves itself to a process group of its own, which the first process of a systemd unit may not
+"$tool/lepton" "$@"

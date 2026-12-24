@@ -84,7 +84,8 @@ globalThis.window = {
   overlayStore: new OverlayStore(),
   SteamClient: {
     Input: { ControllerKeyboardSendText(k) { return k; } },
-    OpenVR: { Keyboard: { RegisterForStatus() {}, SendText() {} } },
+    OpenVR: { Keyboard: { RegisterForStatus() {}, SendText() {} },
+      DeviceProperties: { RegisterForDevicePropertyChange() { return { unregister() {} }; } } },
     System: { Network: { Device: device } },
   },
 };
@@ -136,8 +137,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -172,3 +173,95 @@ def test_address_is_the_one_holo_wifi_gives():
     script = (Path(ROOT) / "device" / "holo-wifi.sh").read_text(encoding="utf-8")
     a, b, c, d = map(int, re.search(r"^Address=([\d.]+)/24$", script, re.M).group(1).split("."))
     assert "0x%x" % (a << 24 | b << 16 | c << 8 | d) in patch_text()
+
+
+# Steam's hook for a device's property as steamui has it (chunk~5ad53110ba.js, 2026-12-22), without React: at each render
+# the effect of the render before is undone (unregister), then done again with a new callback. The clock is made by hand.
+LISTENERS = """
+let now = 0, timers = [], nextId = 1;
+const setTimeout = (fn, ms) => { timers.push({ id: nextId, at: now + ms, fn }); return nextId++; };
+const clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
+const advance = (ms) => {
+  for (const end = now + ms; ;) {
+    timers.sort((a, b) => a.at - b.at || a.id - b.id);
+    if (!timers.length || timers[0].at > end) { now = end; return; }
+    const t = timers.shift();
+    now = t.at;
+    t.fn();
+  }
+};
+const log = { register: 0, unregister: 0 };
+const live = new Map();
+const props = { RegisterForDevicePropertyChange(device, prop, fn) {
+  if (this !== props) throw new Error('called on something else');
+  if (typeof fn !== 'function') throw new Error('no callback');
+  const h = {};
+  log.register++;
+  live.set(h, [device, prop, fn]);
+  return { unregister() { if (!live.delete(h)) throw new Error('twice'); log.unregister++; } };
+} };
+const change = (device, prop, v) => { for (const [d, p, fn] of [...live.values()]) if (d === device && p === prop) fn(v); };
+const window = { SteamClient: { OpenVR: { DeviceProperties: props } } }, SteamClient = window.SteamClient;
+const state = PATCHED ? eval(PATCH) : '';
+const got = [];
+const hooks = [];
+for (const d of ['/user/head', '/user/hand/left', '/user/hand/right'])
+  for (const p of [1, 2, 3, 4, 5, 6]) hooks.push({ d, p, off: null });
+let n = 0;
+const render = () => { n++; for (const h of hooks) {
+  const mine = n;
+  if (h.off) h.off.unregister();
+  h.off = SteamClient.OpenVR.DeviceProperties.RegisterForDevicePropertyChange(h.d, h.p, (v) => got.push([mine, h.d, h.p, v]));
+} };
+const step = (fn) => { const a = { ...log }; got.length = 0; fn(); return [log.register - a.register, log.unregister - a.unregister]; };
+const out = { state };
+out.first = step(render);
+out.click = step(() => { for (let i = 0; i < 5; i++) { render(); advance(100); } });
+change('/user/hand/left', 2, 55);
+out.heard = [...got];
+out.quiet = step(() => advance(5000));
+out.later = step(() => advance(60000));
+got.length = 0;
+change('/user/head', 6, 'x');
+out.heardLater = [...got];
+out.closed = step(() => { for (const h of hooks) h.off.unregister(); advance(5000); });
+out.live = live.size;
+got.length = 0;
+change('/user/head', 6, 'y');
+out.heardClosed = [...got];
+console.log(JSON.stringify(out));
+"""
+
+
+def listeners(tmp_path, patched=True, patch=None):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    head = "const PATCHED = %s, PATCH = %s;\n" % (json.dumps(patched), json.dumps(patch or patch_text()))
+    (tmp_path / "listeners.js").write_text(head + LISTENERS, encoding="utf-8")
+    r = subprocess.run([node, str(tmp_path / "listeners.js")], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_device_property_listeners_stay_across_renders(tmp_path):
+    """#47: each render of Steam's VR bar gave back every listener and asked for it again through the Steam client."""
+    before = listeners(tmp_path, patched=False)
+    assert before["click"] == [90, 90]  # 5 renders of 18 hooks: what Steam does by itself
+    out = listeners(tmp_path)
+    assert "patched" in out["state"].split()
+    assert out["first"] == [18, 0]
+    assert out["click"] == [0, 0]                       # nothing native while the page answers
+    assert out["heard"] == before["heard"] == [[6, "/user/hand/left", 2, 55]]  # once, by the last render's callback
+    assert out["quiet"] == [18, 18]                     # then each one asked for anew, once
+    assert out["later"] == [0, 0]
+    assert out["heardLater"] == before["heardLater"] == [[6, "/user/head", 6, "x"]]
+    assert out["closed"] == [0, 18] and out["live"] == 0  # none is left behind
+    assert out["heardClosed"] == []
+
+
+def test_device_property_listeners_left_alone_when_they_look_different(tmp_path):
+    text = patch_text().replace("'RegisterForDevicePropertyChange'", "'RegisterForSomethingElse'")
+    out = listeners(tmp_path, patch=text)
+    assert "no-device-properties" in out["state"].split()
+    assert out["click"] == [90, 90]

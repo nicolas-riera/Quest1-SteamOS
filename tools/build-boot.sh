@@ -21,6 +21,7 @@
 # usage: build-boot.sh kernel <workdir> <kernel-out dir>      (Image.gz-dtb + gen_init_cpio)
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
+#        (Q1_LEPTON=1 with "kernel" or "vm": a TEST kernel with what Android containers need, docs/lepton-prep.md)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
 #        build-boot.sh vm <workdir> <kernel-out dir>          (Image.vm: the same kernel for QEMU's virt machine, tools/vm)
@@ -133,6 +134,12 @@ kernel() {
 	git -C kernel apply "$P/kernel/panel-90hz.patch"
 	# ... and for 104, on a faster DSI clock that they take as they are powered up (issue #139)
 	git -C kernel apply "$P/kernel/panel-104hz.patch"
+	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
+	LEPTON=/dev/null
+	if [ -n "${Q1_LEPTON:-}" ]; then
+		git -C kernel apply "$P/kernel/fuse-userns.patch"
+		LEPTON=$P/kernel/lepton.config
+	fi
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile
@@ -154,7 +161,7 @@ kernel() {
 	if [ "$1" = vm ]; then
 		rm -rf out-vm && mkdir out-vm
 		make -C kernel O=$W/out-vm defconfig >/dev/null
-		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" | tr -d '\r' >> out-vm/.config
+		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" "$LEPTON" | tr -d '\r' >> out-vm/.config
 		make -C kernel O=$W/out-vm olddefconfig >/dev/null
 		make -C kernel O=$W/out-vm HOSTCFLAGS="-O2 -fcommon -w" -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
 			{ grep -E 'error|Error' kernel-vm.log | head -20; exit 1; }
@@ -163,6 +170,7 @@ kernel() {
 	fi
 	rm -rf out && mkdir out
 	{ tr -d '\r' < "$P/recon/kernel.config"; tr -d '\r' < "$P/kernel/steamos.config"
+	  tr -d '\r' < "$LEPTON"
 	  echo 'CONFIG_SYSTEM_TRUSTED_KEYS=""'; } > out/.config
 	make -C kernel O=$W/out DTC=/usr/bin/dtc olddefconfig >/dev/null
 	# about 15 min on a 4-core CI runner: a progress line every 30 s, the log tail on failure
