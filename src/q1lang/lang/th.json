@@ -136,6 +136,7 @@
  "encore.error.trial": "หมดเวลาทดลองเล่นฟรีแล้ว",
  "encore.error.memory": "หน่วยความจำของแว่นหมด",
  "encore.error.headset": "SteamVR ไม่ตอบสนอง",
+ "encore.error.kernel": "Encore ใช้ได้เฉพาะบน Quest1-SteamOS",
  "encore.error.stopped": "เกมหยุดทำงานเอง",
  "encore.error.engine": "SteamOS เวอร์ชันนี้ไม่มีเอนจินเกม",
  "encore.removeSure": "กดอีกครั้งเพื่อถอนการติดตั้ง",

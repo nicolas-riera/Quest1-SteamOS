@@ -136,6 +136,7 @@
  "encore.error.trial": "無料体験は終了しました",
  "encore.error.memory": "ヘッドセットのメモリが不足しました",
  "encore.error.headset": "SteamVRが応答しません",
+ "encore.error.kernel": "EncoreはQuest1-SteamOSでのみ動作します",
  "encore.error.stopped": "ゲームが自動的に終了しました",
  "encore.error.engine": "このバージョンのSteamOSにはゲームエンジンがありません",
  "encore.removeSure": "もう一度押すとアンインストールします",

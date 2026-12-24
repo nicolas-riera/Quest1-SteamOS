@@ -136,6 +136,7 @@
  "encore.error.trial": "Den gratis prøve er slut",
  "encore.error.memory": "Headsettet løb tør for hukommelse",
  "encore.error.headset": "SteamVR svarer ikke",
+ "encore.error.kernel": "Encore kører kun på Quest1-SteamOS",
  "encore.error.stopped": "Spillet stoppede af sig selv",
  "encore.error.engine": "Spilmotoren mangler i denne version af SteamOS",
  "encore.removeSure": "Tryk igen for at afinstallere",

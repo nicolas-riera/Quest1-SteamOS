@@ -136,6 +136,7 @@
  "encore.error.trial": "L'essai gratuit est terminé",
  "encore.error.memory": "Le casque a manqué de mémoire",
  "encore.error.headset": "SteamVR ne répond pas",
+ "encore.error.kernel": "Encore fonctionne uniquement sur Quest1-SteamOS",
  "encore.error.stopped": "Le jeu s'est arrêté tout seul",
  "encore.error.engine": "Le moteur de jeu manque dans cette version de SteamOS",
  "encore.removeSure": "Appuyez encore pour désinstaller",

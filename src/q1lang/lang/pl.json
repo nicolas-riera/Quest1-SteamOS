@@ -136,6 +136,7 @@
  "encore.error.trial": "Wersja próbna wygasła",
  "encore.error.memory": "W goglach zabrakło pamięci",
  "encore.error.headset": "SteamVR nie odpowiada",
+ "encore.error.kernel": "Encore działa tylko na Quest1-SteamOS",
  "encore.error.stopped": "Gra sama się zamknęła",
  "encore.error.engine": "W tej wersji SteamOS brakuje silnika gier",
  "encore.removeSure": "Naciśnij ponownie, aby odinstalować",

@@ -136,6 +136,7 @@
  "encore.error.trial": "The free trial is over",
  "encore.error.memory": "The headset ran out of memory",
  "encore.error.headset": "SteamVR does not answer",
+ "encore.error.kernel": "Encore runs on Quest1-SteamOS only",
  "encore.error.stopped": "The game stopped by itself",
  "encore.error.engine": "The game engine is missing from this version of SteamOS",
  "encore.removeSure": "Press again to uninstall",

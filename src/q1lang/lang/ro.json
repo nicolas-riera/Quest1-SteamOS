@@ -136,6 +136,7 @@
  "encore.error.trial": "Proba gratuită s-a încheiat",
  "encore.error.memory": "Casca a rămas fără memorie",
  "encore.error.headset": "SteamVR nu răspunde",
+ "encore.error.kernel": "Encore funcționează doar pe Quest1-SteamOS",
  "encore.error.stopped": "Jocul s-a oprit singur",
  "encore.error.engine": "Motorul de joc lipsește din această versiune de SteamOS",
  "encore.removeSure": "Apasă din nou pentru a dezinstala",

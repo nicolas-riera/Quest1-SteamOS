@@ -136,6 +136,7 @@
  "encore.error.trial": "Az ingyenes próba lejárt",
  "encore.error.memory": "A headset memóriája elfogyott",
  "encore.error.headset": "A SteamVR nem válaszol",
+ "encore.error.kernel": "Az Encore csak Quest1-SteamOS-en működik",
  "encore.error.stopped": "A játék magától leállt",
  "encore.error.engine": "A játékmotor hiányzik a SteamOS ezen verziójából",
  "encore.removeSure": "Nyomd meg újra az eltávolításhoz",

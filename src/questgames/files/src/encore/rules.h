@@ -12,13 +12,17 @@ namespace encore {
 // Every word that "error" can be; the app has a sentence for each, in every language.
 inline constexpr std::string_view kErrors[] = {"signed-out", "offline",  "meta",     "not-owned", "not-installed", "no-version",
                                                "space",      "download", "running",  "remove",    "trial",         "memory",
-                                               "headset",    "stopped",  "cancelled", "usage"};
+                                               "headset",    "stopped",  "cancelled", "usage",     "kernel"};
 
 // Meta's number of an app: what the store's addresses hold.
 constexpr bool app_id(std::string_view id) {
   return id.size() >= 5 && id.size() <= 20 && id.front() != '0' &&
          std::ranges::all_of(id, [](char c) { return c >= '0' && c <= '9'; });
 }
+
+// Encore is made for this project's kernel, and runs on no other (encore/kernel.h): `release` is uname's, "4.4.205-monterey-proteus"
+// (CONFIG_LOCALVERSION in kernel/steamos.config). That kernel starts on a Quest 1 alone, which is also what Meta's store is told.
+constexpr bool our_kernel(std::string_view release) { return release.ends_with("-monterey-proteus"); }
 
 // Room for a download, with 500 MB left to the system: a full disk stops Steam and the updates too.
 constexpr bool fits(std::uint64_t size, std::uint64_t have, std::uint64_t free) {

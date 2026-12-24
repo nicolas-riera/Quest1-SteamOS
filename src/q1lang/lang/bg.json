@@ -136,6 +136,7 @@
  "encore.error.trial": "Пробният период изтече",
  "encore.error.memory": "Паметта на устройството свърши",
  "encore.error.headset": "SteamVR не отговаря",
+ "encore.error.kernel": "Encore работи само на Quest1-SteamOS",
  "encore.error.stopped": "Играта спря сама",
  "encore.error.engine": "Игровият енджин липсва в тази версия на SteamOS",
  "encore.removeSure": "Натиснете отново за деинсталиране",

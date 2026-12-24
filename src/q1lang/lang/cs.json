@@ -136,6 +136,7 @@
  "encore.error.trial": "Zkušební verze skončila",
  "encore.error.memory": "Headsetu došla paměť",
  "encore.error.headset": "SteamVR neodpovídá",
+ "encore.error.kernel": "Encore funguje jen na Quest1-SteamOS",
  "encore.error.stopped": "Hra se sama ukončila",
  "encore.error.engine": "V této verzi SteamOS chybí herní engine",
  "encore.removeSure": "Dalším stisknutím odinstalujete",

@@ -136,6 +136,7 @@
  "encore.error.trial": "Uji coba gratis sudah berakhir",
  "encore.error.memory": "Headset kehabisan memori",
  "encore.error.headset": "SteamVR tidak merespons",
+ "encore.error.kernel": "Encore hanya berjalan di Quest1-SteamOS",
  "encore.error.stopped": "Game berhenti sendiri",
  "encore.error.engine": "Mesin game tidak ada di versi SteamOS ini",
  "encore.removeSure": "Tekan lagi untuk menghapus instalan",

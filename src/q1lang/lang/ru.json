@@ -136,6 +136,7 @@
  "encore.error.trial": "Пробный период закончился",
  "encore.error.memory": "Шлему не хватило памяти",
  "encore.error.headset": "SteamVR не отвечает",
+ "encore.error.kernel": "Encore работает только на Quest1-SteamOS",
  "encore.error.stopped": "Игра закрылась сама",
  "encore.error.engine": "В этой версии SteamOS нет игрового движка",
  "encore.removeSure": "Нажмите ещё раз, чтобы удалить",

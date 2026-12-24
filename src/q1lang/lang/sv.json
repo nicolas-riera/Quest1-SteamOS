@@ -136,6 +136,7 @@
  "encore.error.trial": "Provperioden är slut",
  "encore.error.memory": "Headsetet fick slut på minne",
  "encore.error.headset": "SteamVR svarar inte",
+ "encore.error.kernel": "Encore körs bara på Quest1-SteamOS",
  "encore.error.stopped": "Spelet avslutades av sig självt",
  "encore.error.engine": "Spelmotorn saknas i den här versionen av SteamOS",
  "encore.removeSure": "Tryck igen för att avinstallera",

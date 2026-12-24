@@ -136,6 +136,7 @@
  "encore.error.trial": "Thời gian dùng thử đã hết",
  "encore.error.memory": "Kính đã hết bộ nhớ",
  "encore.error.headset": "SteamVR không phản hồi",
+ "encore.error.kernel": "Encore chỉ chạy trên Quest1-SteamOS",
  "encore.error.stopped": "Game tự dừng",
  "encore.error.engine": "Phiên bản SteamOS này thiếu công cụ chạy game",
  "encore.removeSure": "Nhấn lần nữa để gỡ cài đặt",

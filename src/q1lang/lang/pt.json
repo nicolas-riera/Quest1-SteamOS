@@ -136,6 +136,7 @@
  "encore.error.trial": "O teste gratuito terminou",
  "encore.error.memory": "O headset ficou sem memória",
  "encore.error.headset": "O SteamVR não responde",
+ "encore.error.kernel": "O Encore só funciona no Quest1-SteamOS",
  "encore.error.stopped": "O jogo parou sozinho",
  "encore.error.engine": "Falta o motor de jogo nesta versão do SteamOS",
  "encore.removeSure": "Prima de novo para desinstalar",

@@ -136,6 +136,7 @@
  "encore.error.trial": "Die Testversion ist abgelaufen",
  "encore.error.memory": "Dem Headset ging der Arbeitsspeicher aus",
  "encore.error.headset": "SteamVR antwortet nicht",
+ "encore.error.kernel": "Encore läuft nur auf Quest1-SteamOS",
  "encore.error.stopped": "Das Spiel wurde von selbst beendet",
  "encore.error.engine": "Die Spiel-Engine fehlt in dieser Version von SteamOS",
  "encore.removeSure": "Zum Deinstallieren erneut drücken",

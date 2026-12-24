@@ -136,6 +136,7 @@
  "encore.error.trial": "Η δωρεάν δοκιμή έληξε",
  "encore.error.memory": "Η μνήμη του headset εξαντλήθηκε",
  "encore.error.headset": "Το SteamVR δεν απαντά",
+ "encore.error.kernel": "Το Encore λειτουργεί μόνο στο Quest1-SteamOS",
  "encore.error.stopped": "Το παιχνίδι σταμάτησε μόνο του",
  "encore.error.engine": "Η μηχανή παιχνιδιών λείπει από αυτή την έκδοση του SteamOS",
  "encore.removeSure": "Πατήστε ξανά για απεγκατάσταση",

@@ -136,6 +136,7 @@
  "encore.error.trial": "Ücretsiz deneme bitti",
  "encore.error.memory": "Başlığın belleği tükendi",
  "encore.error.headset": "SteamVR yanıt vermiyor",
+ "encore.error.kernel": "Encore yalnızca Quest1-SteamOS'ta çalışır",
  "encore.error.stopped": "Oyun kendiliğinden kapandı",
  "encore.error.engine": "Bu SteamOS sürümünde oyun motoru yok",
  "encore.removeSure": "Kaldırmak için yeniden basın",

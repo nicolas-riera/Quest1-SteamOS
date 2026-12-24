@@ -40,6 +40,7 @@
 #include "common/meta/auth.h"
 #include "common/meta/store.h"
 #include "common/process.h"
+#include "encore/kernel.h"
 #include "encore/rules.h"
 #include "hle/ovrplatform/broker.h"
 
@@ -392,6 +393,10 @@ int main(int argc, char** argv) {
   if (needs_id && !encore::app_id(id)) {
     say({{"error", "usage"}, {"text", command + " needs the number of a game"}});
     return 2;
+  }
+  if (!encore::on_our_kernel()) {
+    say({{"error", "kernel"}, {"text", encore::kOtherKernel}});
+    return 1;
   }
   const char* otherwise = "meta";
   try {

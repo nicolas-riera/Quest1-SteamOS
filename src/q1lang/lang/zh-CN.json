@@ -136,6 +136,7 @@
  "encore.error.trial": "免费试玩已结束",
  "encore.error.memory": "头显内存不足",
  "encore.error.headset": "SteamVR 没有响应",
+ "encore.error.kernel": "Encore 仅可在 Quest1-SteamOS 上运行",
  "encore.error.stopped": "游戏自行停止了",
  "encore.error.engine": "此版本的 SteamOS 缺少游戏引擎",
  "encore.removeSure": "再按一次即可卸载",

@@ -1,4 +1,5 @@
-What the program starts: no Steam API and no mirror window, which are not in it (cut.txt); and the check of the OpenGL driver.
+What the program starts: no Steam API and no mirror window, which are not in it (cut.txt); the check of the OpenGL driver; and nothing
+on another kernel than ours (encore/kernel.h).
 
 diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
 --- a/src/runtime/main.cpp
@@ -8,15 +9,16 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
  #include "xr/trial_timer.h"
  #include "xr/eye_scale.h"
  #include "xr/panel_window.h"
-@@ -36,6 +35,7 @@
+@@ -36,6 +35,8 @@
  #include "common/file_ops.h"
  #include "cpu/portable_cache.h"
  #include "cpu/pretranslate.h"
++#include "encore/kernel.h"
 +#include "gfx/native_gles.h"
  #include "host_check.h"
  #include <chrono>
  #include <condition_variable>
-@@ -49,8 +49,6 @@
+@@ -49,8 +50,6 @@
  #include "hle/libandroid/libandroid.h"
  #include "hle/ovrplatform/hle.h"
  #include "hle/ovrplatform/microphone.h"
@@ -25,7 +27,7 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
  #include "hle/vulkan/vulkan.h"
  #include "audio/audio.h"
  #include "core/process_exit.h"
-@@ -77,12 +75,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+@@ -77,12 +76,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
      std::shared_ptr<venture::PipeChannel> broker = {}) {
    venture::AddressSpace::get().initialize(venture::process_config().isa());
    const auto& config = venture::process_config();
@@ -38,7 +40,7 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
    venture::register_all_hle_libraries();
    venture::hle::register_libandroid();
    venture::hle::register_libmediandk();
-@@ -94,7 +86,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+@@ -94,7 +87,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
    venture::xr::eye_scale::begin(config.package);
    venture::hle::openxr::register_library();
    venture::hle::vrapi::register_libraries();
@@ -46,7 +48,7 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
    venture::ovrplatform::AppIdentity identity;
    identity.package = config.package;
    identity.version_code = config.version_code;
-@@ -125,7 +116,6 @@ struct Shutdown {
+@@ -125,7 +117,6 @@ struct Shutdown {
      venture::audio::shutdown_libraries();
      venture::shutdown_trace::phase("host-guest-drain");
      venture::shutdown_guest_threads();
@@ -54,17 +56,21 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
      // A failed boot must not run destructors in partially initialized libraries.
      thread.exit_requested = true;
      if (venture::java::host_vm()) {
-@@ -404,9 +394,6 @@ int main(int argc, char** argv) {
+@@ -404,9 +395,10 @@ int main(int argc, char** argv) {
    // Venture foveates the game's own passes; the host's layer would foveate only
    // its copy (common/environment.h). Before any thread or loader (setenv).
    venture::environment::disable_host_foveation_layer();
 -  // The desktop mirror's window process (xr/mirror_process.h): nothing else
 -  // of the runtime starts in it.
 -  if (argc == 3 && std::string_view(argv[1]) == "--desktop-mirror") return venture::xr::run_mirror_window(argv[2]);
++  if (!encore::on_our_kernel()) {
++    std::cerr << encore::kOtherKernel << std::endl;
++    return 1;
++  }
    venture::platform::pre_reserve_low_memory();
    struct ProfileExit { ~ProfileExit() { venture::profile::stop(); } } profile_exit;
    try {
-@@ -482,6 +469,12 @@ int main(int argc, char** argv) {
+@@ -482,6 +474,12 @@ int main(int argc, char** argv) {
          std::cout << venture::host_check(option == "--host-check") << std::flush;
          return 0;
        }

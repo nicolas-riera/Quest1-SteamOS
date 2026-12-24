@@ -136,6 +136,7 @@
  "encore.error.trial": "De gratis proefversie is afgelopen",
  "encore.error.memory": "De headset had geen geheugen meer",
  "encore.error.headset": "SteamVR reageert niet",
+ "encore.error.kernel": "Encore werkt alleen op Quest1-SteamOS",
  "encore.error.stopped": "De game is vanzelf gestopt",
  "encore.error.engine": "De game-engine ontbreekt in deze versie van SteamOS",
  "encore.removeSure": "Druk nogmaals om te verwijderen",

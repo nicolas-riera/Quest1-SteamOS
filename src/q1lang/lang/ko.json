@@ -136,6 +136,7 @@
  "encore.error.trial": "무료 체험이 끝났습니다",
  "encore.error.memory": "헤드셋의 메모리가 부족해졌습니다",
  "encore.error.headset": "SteamVR이 응답하지 않습니다",
+ "encore.error.kernel": "Encore는 Quest1-SteamOS에서만 실행됩니다",
  "encore.error.stopped": "게임이 저절로 종료되었습니다",
  "encore.error.engine": "이 SteamOS 버전에는 게임 엔진이 없습니다",
  "encore.removeSure": "다시 누르면 제거됩니다",

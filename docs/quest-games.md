@@ -322,9 +322,11 @@ But it does not see itself as the one that decides, and three things were not ta
 
 A free trial counts its time as on a headset, and ends. `tests/test_encore.py` holds these points.
 
-**What is left to the owner before any release**: these are Meta's private web services, used with the user's own token by a program that is not
-Meta's, and the engine tells games and Meta's store that the headset is a Quest (it is one). Meta's terms may forbid it, and Meta can
-break it at any time.
+**Meta's services**: these are Meta's private web services, used with the user's own token by a program that is not
+Meta's, and the engine tells games and Meta's store that the headset is a Quest 1. Meta's terms may forbid it, and Meta can
+break it at any time. The owner decided on 2026-12-24 to publish the source all the same, for this project and this headset alone: `encore-cli` asks
+nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours, `monterey-proteus`, which starts on a Quest 1 alone
+(`encore/kernel.h`; the owner's idea).
 
 ## The app
 

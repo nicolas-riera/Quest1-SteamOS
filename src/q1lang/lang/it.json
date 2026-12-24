@@ -136,6 +136,7 @@
  "encore.error.trial": "La prova gratuita è terminata",
  "encore.error.memory": "Il visore ha esaurito la memoria",
  "encore.error.headset": "SteamVR non risponde",
+ "encore.error.kernel": "Encore funziona solo su Quest1-SteamOS",
  "encore.error.stopped": "Il gioco si è chiuso da solo",
  "encore.error.engine": "Il motore di gioco manca in questa versione di SteamOS",
  "encore.removeSure": "Premi di nuovo per disinstallare",

@@ -136,6 +136,7 @@
  "encore.error.trial": "Ilmainen kokeilu on päättynyt",
  "encore.error.memory": "Laitteesta loppui muisti",
  "encore.error.headset": "SteamVR ei vastaa",
+ "encore.error.kernel": "Encore toimii vain Quest1-SteamOSissä",
  "encore.error.stopped": "Peli sulkeutui itsestään",
  "encore.error.engine": "Pelimoottori puuttuu tästä SteamOS-versiosta",
  "encore.removeSure": "Poista painamalla uudelleen",

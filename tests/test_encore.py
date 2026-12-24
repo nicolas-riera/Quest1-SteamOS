@@ -327,12 +327,25 @@ def test_every_word_the_app_shows_exists_and_no_other(root):
 
 
 # --- the engine's folder
+def test_encore_runs_on_our_kernel_only(root):
+    """Both programs ask for the kernel's name before anything else, and it is the name that our kernel is built with."""
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    main = cli[cli.index("int main("):]
+    assert main.index("on_our_kernel()") < main.index("Here here") < main.index('set_store_headset("MONTEREY")')
+    patch = (GAMES / "patches/01-main.patch").read_text(encoding="utf-8")
+    assert re.search(r"^@@.*int main\(.*\n(?:[ -].*\n)+\+  if \(!encore::on_our_kernel\(\)\) \{\n(?:\+.*\n)\+    return 1;", patch, re.M)
+    name = re.search(r'^CONFIG_LOCALVERSION="(.+)"', Path(root, "kernel/steamos.config").read_text(encoding="utf-8"), re.M)[1]
+    assert 'ends_with("%s")' % name in (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+
+
 def test_the_rules_of_encore_cli(build_native):
     exe = build_native('#include "encore/rules.h"\n#include "encore/outcome.h"\n#include <cassert>\n#include <string>\n' + r"""
     int main() {
         using namespace encore;
         assert(app_id("2448060205267927") && !app_id("") && !app_id("0123456") && !app_id("12a45") && !app_id("1234"));
         assert(!app_id("123456789012345678901") && !app_id("12345 "));
+        assert(our_kernel("4.4.205-monterey-proteus") && our_kernel("7.2.0-monterey-proteus"));
+        assert(!our_kernel("") && !our_kernel("4.4.205") && !our_kernel("4.4.205-monterey-proteus-other") && !our_kernel("6.6.87.2-microsoft-standard-WSL2"));
         assert(fits(1'000'000'000, 0, 1'500'000'000) && !fits(1'000'000'000, 0, 1'499'999'999));
         assert(fits(1'000'000'000, 900'000'000, 600'000'000) && fits(10, 900, 500'000'000)); // what is there counts
         auto is = [](const char *text, const char *word) { return std::string(error_word(text, "stopped")) == word; };
