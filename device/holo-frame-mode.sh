@@ -159,7 +159,7 @@ def refresh_rate(chosen):
             info = dict(line.strip().split("=", 1) for line in f if "=" in line)
         names = []
         if info.get("dyn_fps_en") == "1":
-            names = [90] * (int(info.get("max_fps", 0)) >= 90) + [104] * (info.get("power_on_fps") == "104")
+            names = [hz for hz in (80, 90) if int(info.get("max_fps", 0)) >= hz] + [104] * (info.get("power_on_fps") == "104")
     except (OSError, ValueError):
         names = []
     try:

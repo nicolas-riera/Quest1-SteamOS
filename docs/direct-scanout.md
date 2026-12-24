@@ -589,6 +589,28 @@ From the GPU times measured before at 710 MHz, both processes, ms a frame. **Wor
 2. A stream at 90 for 30 minutes; vrcompositor's fps and Monado's late commits in the table's scenes.
 3. The power 72 Hz costs with the display engine at 275 MHz instead of 200.
 
+## 2026-12-24: 80 Hz too
+
+Asked for by the owner, as experimental, between the 72 Hz the panels were made for and 90. **It takes nothing new of the kernel**: with
+`panel-90hz.patch` any rate from 60 to 90 can be written to `fb0/dynamic_fps`, live, and 80 Hz is a whole number of pixel clocks: a line of 910
+at 72 becomes 819, all of it from the front porch (250 -> 159). The DSI clock, the D-PHY's timings and the display engine's clock stay
+as they are for 90, so 80 lies inside of what those panels already do.
+
+So the rates are 72, 80, 90 and 104 (`quest1_refresh.h`), each with a trial of its own as before: worn for half a minute once, or SteamVR starts at 72
+again. From 104 it is reached by 72's power-up, as 90 is. The first start at 80 needs `quest1-frame-settings` to know it: an older one puts it back to 72.
+
+Measured on the development headset, nobody wearing it, SteamVR's home with the dashboard, no stream (the left panel's own signal, TE):
+
+| from | to | TE's period | the panels, by the vsyncs | vrcompositor | underruns |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 72 | 90 | 11.135 ms | 89.78 Hz | | 0 |
+| 90 | 80 | 12.531 ms | 79.83 Hz | 79.7 fps | 0 |
+| 80 | 104 | 9.638 ms | 103.72 Hz | 103.3 fps | 0 |
+| 104 | 80 (by 72) | | 79.79 Hz | | 0 |
+| 80 | 72 | | 71.83 Hz | | 0 |
+
+A frame has 12.5 ms at 80 Hz, against 13.9 at 72 and 11.1 at 90. Left: somebody to wear it.
+
 ## 2026-12-23: 104 Hz (#139), and the word "experimental"
 
 **State: written and tested on the PC, not yet run on the headset.**
