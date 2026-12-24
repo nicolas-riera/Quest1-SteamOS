@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -367,6 +368,13 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   const auto [key, session] = here.signed_in();
   const auto install = here.installed(id);
   if (!install || !install->complete) throw Failure("not-installed", "The game is not installed");
+  // Meta is asked twice over the network, at once (2026-12-24): whether the account owns the game, which nothing below goes past
+  // without a yes, and for the game's credentials, which are the account's own and are only handed to the game that starts.
+  const ovrplatform::AppIdentity identity{install->plan.app_id, install->plan.package, install->plan.binary_id,
+                                          std::int64_t(number(Json(install->plan.version_code)))};
+  auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
+                                                                ovrplatform::meta_http_transport());
+  auto prepared = std::async(std::launch::async, [broker] { return broker->prepare(); });
   // Asked of Meta at each start, whether or not the game itself will ask. An app that is not from the account's library
   // (plan.local) never starts from here. Without an answer nothing starts either.
   std::optional<meta::Game> game;
@@ -391,11 +399,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   } catch (const std::exception&) {
     throw Failure("running", "The game runs already");
   }
-  const ovrplatform::AppIdentity identity{install->plan.app_id, install->plan.package, install->plan.binary_id,
-                                          std::int64_t(number(Json(install->plan.version_code)))};
-  auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
-                                                                ovrplatform::meta_http_transport());
-  if (auto error = broker->prepare()) throw Failure("meta", error.message);
+  if (auto error = prepared.get()) throw Failure("meta", error.message);
 
   const auto log = here.data / "logs" / (install->plan.package + ".log");
   const auto console = here.data / "logs" / (install->plan.package + ".out");

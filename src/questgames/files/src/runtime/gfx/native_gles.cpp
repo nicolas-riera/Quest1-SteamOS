@@ -272,6 +272,8 @@ std::string contents(const std::filesystem::path& file) {
   return {std::istreambuf_iterator<char>(in), {}};
 }
 std::filesystem::path found_file() { return paths::data_dir() / "own-gles.found"; }
+// the driver that the finds are about: an update of the headset's own system brings another one under the same engine
+std::filesystem::path driver_file() { return paths::data_dir() / "own-gles.driver"; }
 bool may_try() {
   before = read_tries(contents(tries_file()), engine_id()).count;
   return before < kTries;
@@ -348,7 +350,15 @@ void try_all() {
   step("has" + has);
   // a start that failed before may have died of a way to share: the next one begins with the way after it
   const char* first = all_checks ? environment::getenv("ENCORE_GLES_WAY") : nullptr;
-  const auto kept = all_checks || before ? std::nullopt : read_found(contents(found_file()), engine_id());
+  const std::string driver = text(GL_VERSION);
+  const bool same_driver = contents(driver_file()) == driver;
+  const auto kept = all_checks || before || !same_driver ? std::nullopt : read_found(contents(found_file()), engine_id());
+  // why a start takes the second and a half of every check, or does not
+  step(kept ? "what an earlier start found holds: one picture is tried"
+            : std::format("every check: {}", all_checks      ? "asked for"
+                                              : before       ? "the last start showed no picture"
+                                              : !same_driver ? "nothing kept for this driver"
+                                                             : "nothing kept for this engine"));
   if (kept && (kept->sharing[0] < 0 || kept->sharing[1] < 0)) stop("no way to share a picture was right, when this engine first looked");
   if (kept) {
     found = *kept;
@@ -358,13 +368,15 @@ void try_all() {
     check_shortly();
   } else {
     struct Keep {  // also when no way was right: what Vulkan games need was found all the same
+      const std::string& driver;
       ~Keep() {
         try {
           paths::atomic_write(found_file(), write_found(found, engine_id()));
+          paths::atomic_write(driver_file(), driver);
         } catch (...) {
         }
       }
-    } keep;
+    } keep{driver};
     check_everything(found, first ? std::atoi(first) : before, all_checks);
   }
   step(std::format("shared as: {}; two layers: {}", kSharings[std::size_t(sharing[0])].name,

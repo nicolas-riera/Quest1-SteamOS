@@ -533,6 +533,11 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     # the next start of the same engine takes what this one found
     again = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
     assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file;" in again.stdout
+    assert "what an earlier start found holds: one picture is tried" in again.stdout
+    # another driver under the same engine: everything is tried again, once
+    (tmp_path / "own-gles.driver").write_text("another")
+    moved = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert "every check: nothing kept for this driver" in moved.stdout and "multiview, two layers" in moved.stdout
     # with gralloc buffers, played: the best way, and none is left over; every way is right in the end
     (tmp_path / "own-gles.found").unlink()
     run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1", VENTURE_XR_DUMP_DIR=str(tmp_path / "dump")),
@@ -728,6 +733,33 @@ def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
 
 
+def test_the_libraries_are_checked_with_a_zips_crc(build_native):
+    import random
+    import shutil
+    import zlib
+    data = random.Random(1).randbytes(70001)
+    cases = [data[:n] for n in (0, 1, 7, 8, 9, 65536, 70001)]
+    source = '#include "encore/crc32.h"\n#include <cstdio>\n#include <vector>\n' + r"""
+    int main() {
+        std::vector<unsigned char> all(70001);
+        if (std::fread(all.data(), 1, all.size(), stdin) != all.size()) return 1;
+        for (std::size_t n : {0, 1, 7, 8, 9, 65536, 70001}) std::printf("%u ", encore::crc32(0, all.data(), n));
+        std::printf("%u", encore::crc32(encore::crc32(0, all.data(), 13), all.data() + 13, all.size() - 13));  // in two parts
+    }"""
+    flags = ["-std=c++20", "-I" + str(GAMES / "files/src")]
+    runs = [[build_native(source, lang="c++", flags=flags)]]
+    cross, qemu = shutil.which("aarch64-linux-gnu-g++"), shutil.which("qemu-aarch64-static") or shutil.which("qemu-aarch64")
+    if cross and qemu:  # the CPU's instruction, as the headset runs it
+        src = Path(runs[0][0]).with_name("arm.cpp")
+        src.write_text(source, encoding="utf-8")
+        arm = src.with_suffix("")
+        subprocess.run([cross, "-O2", "-static", "-mcpu=cortex-a73", "-o", arm, src, *flags], check=True)
+        runs.append([qemu, str(arm)])
+    for run in runs:
+        out = subprocess.run(run, input=data, check=True, capture_output=True, timeout=30).stdout.split()
+        assert [int(v) for v in out] == [zlib.crc32(c) for c in cases] + [zlib.crc32(data)]
+
+
 @posix
 def test_the_engine_asks_vrdash_once_and_without_what_was_preloaded_into_it(build_native, tmp_path):
     log = tmp_path / "asked"
@@ -824,3 +856,5 @@ def test_nothing_a_player_sees_is_named_after_the_engines_source():
         assert any(what in line for line in added), what
     cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
     assert '"ENCORE_GAME_NAME", "SDL_APP_NAME"' in cli and 'environment.push_back({"ENCORE_VR_KEY"' in cli
+    # ownership is still what a start waits for: the credentials asked meanwhile are only used after it
+    assert cli.index('Failure("not-owned", "Meta says') < cli.index("prepared.get()") < cli.index("process.spawn(engine")

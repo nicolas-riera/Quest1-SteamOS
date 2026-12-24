@@ -399,6 +399,26 @@ stream, the messages a game may show. Licence notices are as they were.
 12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
 is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
 
+## The start of a game
+
+Beat Saber, 17.4 s from the engine's start to its first frame (14.3 s on the run before). Above 100 ms, in seconds from the engine's
+start [M, the engine's log]:
+
+| From | Took | What | Since |
+| ---: | ---: | --- | --- |
+| 0.05 | 0.95 | CRC of the APK's 14 libraries, by miniz's table | by the CPU's CRC instruction (`encore/crc32.h`): under 0.1 s [G] |
+| 1.10 | 2.27 | xrCreateInstance, 2.1 of them the wait for an application key | identified before it: the 2.1 s gone [G] |
+| 3.45 | 1.10 | every check of the own OpenGL ES driver | kept for an engine and a driver, then one picture, about 20 ms; the log says which and why |
+| 4.64 | 1.50 | nothing logged: the launcher's answer, behind the playtime word to Meta on the same pipe [R] | the word goes after the answer |
+| 6.15 | 1.10 | HotSpot | the next line runs meanwhile |
+| 7.35 | 0.92 | the APK's Java found converted, by a JVM of its own | during HotSpot's start and OpenXR's: up to 0.9 s [G] |
+| 8.28 | 3.50 | the game's Java and activity, to `libmain.so` | the game's own |
+| 11.75 | 3.45 | Unity | the game's own |
+| 15.2 | 2.2 | session, first frame | |
+
+Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
+nothing starts without the yes, as before.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
