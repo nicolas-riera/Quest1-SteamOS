@@ -161,4 +161,12 @@ inline std::string page_hero(std::string_view page) {
   }
   return picture_address(out) ? out : std::string();
 }
+// --- SteamVR
+// A game's application key, the same as src/encore/encore-setup.py writes into our manifest: its Steam entry's (`shortcut`, the
+// number Steam gave it), so that what Steam knows of that entry is shown for it; our own without one.
+inline std::string vr_key(std::string_view app, std::uint32_t shortcut) {
+  return shortcut ? "steam.app." + std::to_string(shortcut) : "encore.app." + std::string(app);
+}
+// Steam's SteamGameId of a program that is not one of its own.
+constexpr std::uint64_t steam_game_id(std::uint32_t shortcut) { return std::uint64_t(shortcut) << 32 | 0x02000000u; }
 }  // namespace encore

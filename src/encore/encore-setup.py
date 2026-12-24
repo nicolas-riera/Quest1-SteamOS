@@ -266,12 +266,17 @@ def watch_steam(give):
 
 def in_front(*what):
     """The dashboard shows Steam's page, or a window of ours, by itself: Meta's page opened behind Encore's (2026-12-24)."""
+    vrdash(*what)
+
+
+def vrdash(*what):
+    """Our program on SteamVR (src/steamvr-quest1/vrdash.cpp)."""
     env = dict(os.environ, LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64")
     try:
         subprocess.run(["vrdash", *what], env=env, timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.SubprocessError):
-        pass  # the user can press the tab
+        pass  # the user can press the tab; SteamVR learns of a game at its start
 
 
 def browse(url):
@@ -422,6 +427,45 @@ def fetch(keys):
                        stdout=subprocess.DEVNULL, timeout=60 + 60 * len(keys), check=False)
 
 
+# --- SteamVR: a game shows with its own name and picture (encore-cli tells it which entry a game is, src/questgames encore/helper.h)
+VRMANIFEST = os.path.join(DATA, "encore.vrmanifest")
+
+
+def vr_key(key, number):
+    """The game's application key, as encore-cli's (encore/rules.h): its Steam entry's, our own when it has none."""
+    return "steam.app.%d" % number if number else "encore.app.%s" % key
+
+
+def vr_manifest(want, state):
+    """SteamVR's manifest of the installed games; one that was uninstalled is not in it."""
+    apps = []
+    for key, game in want.items():
+        if key == APP:
+            continue
+        app = {"app_key": vr_key(key, state.get(key)), "launch_type": "binary", "binary_path_linux": "/usr/local/bin/encore",
+               "arguments": "play " + key, "strings": {"en_us": {"name": " ".join(game["name"].split())}}}
+        picture = os.path.join(art(key)[1], "wide.jpg")
+        if os.path.exists(picture):
+            app["image_path"] = picture
+        apps.append(app)
+    return json.dumps({"applications": apps}, indent=1) + "\n"
+
+
+def register(want, state):
+    """Writes the manifest and has SteamVR read it again, when it changed. Without a SteamVR up, the next game's start does."""
+    text = vr_manifest(want, state)
+    try:
+        with open(VRMANIFEST, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    with open(VRMANIFEST + ".new", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(VRMANIFEST + ".new", VRMANIFEST)
+    vrdash("manifest", VRMANIFEST)
+
+
 def follow(want, state, ask, by_link):
     """Brings Steam's library from `state` (what we added) to `want` ({key: {"name"}}); `state` is changed as it goes.
     An entry the user took out of Steam by hand stays out: it is still in `state`. Only our own entries are ever removed."""
@@ -490,6 +534,7 @@ def entries(end):
                 json.dump(state, f)
             os.replace(STATE + ".new", STATE)
         dress(want, state, ask)
+        register(want, state)
     return [k for k in want if k != APP]
 
 

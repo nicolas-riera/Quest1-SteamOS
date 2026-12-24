@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -91,6 +92,16 @@ struct Here {
     return newest;
   }
 };
+
+// The number Steam gave the game's entry (encore-setup.py's steam.json, beside the engine's data); 0: it has none.
+std::uint32_t steam_entry(const Here& here, const std::string& id) {
+  try {
+    const auto state = paths::read_json(here.data.parent_path() / "steam.json");
+    return std::uint32_t(number(field(state, id)));
+  } catch (const std::exception&) {
+    return 0;
+  }
+}
 
 // What went wrong, as a word: a refusal of Meta's, no network, or the rest.
 Failure explain(const std::exception& e, const char* otherwise) {
@@ -357,6 +368,13 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   const auto [key, session] = here.signed_in();
   const auto install = here.installed(id);
   if (!install || !install->complete) throw Failure("not-installed", "The game is not installed");
+  // Meta is asked twice over the network, at once (2026-12-24): whether the account owns the game, which nothing below goes past
+  // without a yes, and for the game's credentials, which are the account's own and are only handed to the game that starts.
+  const ovrplatform::AppIdentity identity{install->plan.app_id, install->plan.package, install->plan.binary_id,
+                                          std::int64_t(number(Json(install->plan.version_code)))};
+  auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
+                                                                ovrplatform::meta_http_transport());
+  auto prepared = std::async(std::launch::async, [broker] { return broker->prepare(); });
   // Asked of Meta at each start, whether or not the game itself will ask. An app that is not from the account's library
   // (plan.local) never starts from here. Without an answer nothing starts either.
   std::optional<meta::Game> game;
@@ -381,11 +399,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   } catch (const std::exception&) {
     throw Failure("running", "The game runs already");
   }
-  const ovrplatform::AppIdentity identity{install->plan.app_id, install->plan.package, install->plan.binary_id,
-                                          std::int64_t(number(Json(install->plan.version_code)))};
-  auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
-                                                                ovrplatform::meta_http_transport());
-  if (auto error = broker->prepare()) throw Failure("meta", error.message);
+  if (auto error = prepared.get()) throw Failure("meta", error.message);
 
   const auto log = here.data / "logs" / (install->plan.package + ".log");
   const auto console = here.data / "logs" / (install->plan.package + ".out");
@@ -403,6 +417,23 @@ int play(const Here& here, const std::string& id, const std::string& level) {
            {"VENTURE_HOT_SPOTS", "0"},
            {"VENTURE_LOG_LEVEL", level.c_str()}})
     environment.push_back({name, value});
+  // The game's own name, for SteamVR (encore/helper.h) and for the stream of its sound
+  std::string name = install->plan.package;
+  if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;
+  for (auto variable : {"ENCORE_GAME_NAME", "SDL_APP_NAME", "SDL_AUDIO_DEVICE_APP_NAME"}) environment.push_back({variable, name});
+  // To SteamVR it is the game's entry in Steam's library, not the one the start came from (Encore's, from its window)
+  const auto shortcut = steam_entry(here, id);
+  std::vector<std::string> unset;
+  if (shortcut) {
+    environment.push_back({"SteamAppId", std::to_string(shortcut)});
+    environment.push_back({"SteamGameId", std::to_string(encore::steam_game_id(shortcut))});
+    environment.push_back({"SteamOverlayGameId", std::to_string(encore::steam_game_id(shortcut))});
+  } else {
+    unset = {"SteamAppId", "SteamGameId", "SteamOverlayGameId"};
+  }
+  environment.push_back({"ENCORE_VR_KEY", encore::vr_key(id, shortcut)});
+  environment.push_back({"ENCORE_VR_MANIFEST", (here.data.parent_path() / "encore.vrmanifest").string()});
+  environment.push_back({"ENCORE_VRDASH", "/usr/local/bin/vrdash"});
   download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
   assets.set_account(key);
   const auto on_demand = download::asset_launcher_handler(assets, here.data, here.games, install->directory, key);
@@ -421,7 +452,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                   if (op == "launch_other_app") return Json{{"success", false}};
                   return broker->handle(request);
                 },
-                environment);
+                environment, unset);
   say({{"started", true}, {"log", log.string()}});
   std::optional<int> exit;
   for (bool asked = false; !(exit = process.wait(250));)

@@ -1,0 +1,106 @@
+A faster start: the libraries' CRC by the CPU, the APK's Java looked at meanwhile, the word to Meta after the launcher's answer.
+
+diff --git a/src/runtime/core/process.cpp b/src/runtime/core/process.cpp
+--- a/src/runtime/core/process.cpp
++++ b/src/runtime/core/process.cpp
+@@ -19,6 +19,7 @@
+ #include "common/saves_migration.h"
+ #include <nlohmann/json.hpp>
+ #include <miniz.h>
++#include "encore/crc32.h"
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
+@@ -56,9 +57,10 @@
+ std::uint32_t file_crc(const std::filesystem::path& path) {
+   std::ifstream in(path, std::ios::binary);
+   std::array<unsigned char, 65536> data{};
+-  mz_ulong crc = MZ_CRC32_INIT;
+-  while (in) { in.read(reinterpret_cast<char*>(data.data()), data.size()); crc = mz_crc32(crc, data.data(), static_cast<std::size_t>(in.gcount())); }
+-  return static_cast<std::uint32_t>(crc);
++  std::uint32_t crc = 0;
++  // Encore: the same CRC, by the CPU's own instruction: miniz's took 0.9 s for Beat Saber's 14 libraries at each start (2026-12-24)
++  while (in) { in.read(reinterpret_cast<char*>(data.data()), data.size()); crc = encore::crc32(crc, data.data(), static_cast<std::size_t>(in.gcount())); }
++  return crc;
+ }
+ }  // namespace
+ void select_process_isa(GuestIsa isa) {
+diff --git a/src/runtime/java/app_runtime.cpp b/src/runtime/java/app_runtime.cpp
+--- a/src/runtime/java/app_runtime.cpp
++++ b/src/runtime/java/app_runtime.cpp
+@@ -8,6 +8,7 @@
+ #include <gnu/libc-version.h>
+ #endif
+ #include <atomic>
++#include <future>
+ #include <chrono>
+ #include <format>
+ #include <cstdlib>
+@@ -398,6 +399,24 @@
+       log::warn("launch", "The app's launch activity is 2D, but this build has no layoutlib; using Venture's framework");
+     log::info("launch", "Starting HotSpot with Android framework and verified class loading");
+   }
++  // Encore: the APK's Java, converted or found converted, is looked at by a JVM of its own: 0.9 s at each start when done after
++  // HotSpot's own start (2026-12-24). The two results outlive the future, which waits in its destructor.
++  ConvertedApk converted;
++  std::string conversion_error;
++  std::future<bool> conversion;
++  if (options.class_path.empty() && process_config().has_code) {
++    log::info("launch", "Converting and verifying APK Java (cached)");
++    ConversionOptions wanted;
++    wanted.java = paths::utf8(support.dex_java);
++    wanted.tools = paths::utf8(support.dex_tools);
++    wanted.apk = paths::utf8(process_config().apk);
++    wanted.package = process_config().package;
++    wanted.cache = paths::utf8(process_config().cache_dir / "java");
++    wanted.framework_jars = framework_jars;
++    wanted.hierarchy_metadata = {paths::utf8(support.hierarchy)};
++    conversion = std::async(std::launch::async,
++                            [wanted, &converted, &conversion_error] { return convert_apk(wanted, &converted, &conversion_error); });
++  }
+   JvmOptions jvm{paths::utf8(options.java_home), framework_jars,
+                  {"-Dventure.displayPeriodNs=" +
+                      std::to_string(xr::display_timing_state().period.load())}};
+@@ -472,18 +491,8 @@
+     log::info("launch", "APK has no Java code; its native activity starts through the framework");
+     class_path.push_back(paths::utf8(process_config().apk));
+   } else if (class_path.empty()) {
+-    log::info("launch", "Converting and verifying APK Java (cached)");
+-    ConversionOptions conversion;
+-    conversion.java = paths::utf8(support.dex_java);
+-    conversion.tools = paths::utf8(support.dex_tools);
+-    conversion.apk = paths::utf8(process_config().apk);
+-    conversion.package = process_config().package;
+-    conversion.cache = paths::utf8(process_config().cache_dir / "java");
+-    conversion.framework_jars = framework_jars;
+-    conversion.hierarchy_metadata = {paths::utf8(support.hierarchy)};
+-    ConvertedApk converted;
+-    if (!convert_apk(conversion, &converted, &error)) {
+-      if (!converted.translation_complete) throw std::runtime_error(error);
++    if (!conversion.get()) {
++      if (!converted.translation_complete) throw std::runtime_error(conversion_error);
+       log::warn("launch", "APK has unresolved optional/framework dependencies; each reached class is verified by HotSpot. Details: {}", converted.report);
+     }
+     class_path.push_back(converted.app_jar);
+diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
+--- a/src/runtime/main.cpp
++++ b/src/runtime/main.cpp
+@@ -107,8 +107,6 @@
+   if (!game.empty()) venture::xr::gamepads::install_java_bridge();
+   // A 2D app's panel window (opens on its first frame; VR games present none).
+   if (!game.empty()) venture::xr::panel::install_java_bridge();
+-  // An installed game: Meta hears it is being played, as from a headset.
+-  if (!game.empty()) session->report_playing();
+   return session;
+ }
+ struct Shutdown {
+@@ -726,6 +724,9 @@
+       platform_session->set_launch_details(venture::read_launch_details(frame.at("details")));
+       platform_session->attach_launcher(broker);
+     }
++    // An installed game: Meta hears it is being played, as from a headset. Encore: after the launcher was asked, as that word
++    // asks Meta through the same pipe and the start would wait for Meta's answer (1.5 s, 2026-12-24)
++    if (platform_session) platform_session->report_playing();
+     venture::Linker::get().set_search_paths({venture::paths::utf8(venture::process_config().native_lib_dir)});
+     venture::linker_set_inspection(inspect);
+     if (inspect && venture::process_config().isa() == venture::GuestIsa::a32) venture::hle::a32::install_import_coverage_hook();

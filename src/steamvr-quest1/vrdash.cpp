@@ -1,5 +1,10 @@
 // vrdash [show|hide] [--wait S]: open or close the SteamVR dashboard without a controller.
 // vrdash steam: open it on Steam's page. vrdash app NAME: on the window of that name (its overlay is q1apps', src/q1desktop).
+// vrdash close: close it if it is open, as the system button does. For Encore, at a game's first frame (2026-12-24: the dashboard
+// the game was started from stayed over it, and the game ran at 7 to 12 fps). `hide` no longer closes it since SteamVR 2.19
+// (tools/headset-dev/README.md): the button is pressed, through our driver (controllers_xr.cpp, /tmp/quest1-ctrl-press).
+// vrdash identify PID KEY MANIFEST: the process PID, which has not connected yet, is the application KEY of that manifest.
+// vrdash manifest PATH: SteamVR reads our manifest again (its entries for Encore's games), or forgets it when it has none.
 // Build: see build.sh / tools/build-native.sh. Run as the SteamVR user with steamvr-q1 (LD_LIBRARY_PATH to
 // libopenvr_api.so).
 //
@@ -14,14 +19,88 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
+
+#ifndef Q1_CTRL_PRESS
+#define Q1_CTRL_PRESS "/tmp/quest1-ctrl-press"
+#endif
 
 static const char *kSteamMain = "valve.steam.gamepadui.main";
 static constexpr std::chrono::milliseconds kLook{50};
 
+static bool has_apps(const char *manifest)
+{
+	std::ifstream in(manifest);
+	const std::string text{std::istreambuf_iterator<char>(in), {}};
+	return text.find("\"app_key\"") != std::string::npos;
+}
+
+// identify and manifest: a utility's connection, which does not start SteamVR
+static int applications(const char *manifest, const char *key, uint32_t pid)
+{
+	vr::EVRInitError err = vr::VRInitError_None;
+	vr::VR_Init(&err, vr::VRApplication_Utility);
+	if (err != vr::VRInitError_None) {
+		fprintf(stderr, "vrdash: VR_Init: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+		return 1;
+	}
+	vr::IVRApplications *apps = vr::VRApplications();
+	int failed = 0;
+	// SteamVR reads a manifest when it is added: again when this one is new to it or changed
+	if (!key || !apps->IsApplicationInstalled(key)) {
+		apps->RemoveApplicationManifest(manifest);
+		if (has_apps(manifest))
+			failed = apps->AddApplicationManifest(manifest, false) != vr::VRApplicationError_None;
+	}
+	if (key) {
+		const vr::EVRApplicationError e = apps->IdentifyApplication(pid, key);
+		failed = e != vr::VRApplicationError_None;
+		printf("vrdash: process %u is %s: %d\n", pid, key, int(e));
+	}
+	vr::VR_Shutdown();
+	return failed;
+}
+
+static int close_dashboard()
+{
+	vr::EVRInitError err = vr::VRInitError_None;
+	vr::VR_Init(&err, vr::VRApplication_Background);
+	if (err != vr::VRInitError_None) {
+		fprintf(stderr, "vrdash: VR_Init: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+		return 1;
+	}
+	vr::IVROverlay *ov = vr::VROverlay();
+	bool open = ov->IsDashboardVisible();
+	printf("vrdash: dashboard visible: %d\n", open);
+	// only when it is open: the button would open a closed one
+	if (open) {
+		FILE *f = fopen(Q1_CTRL_PRESS, "w");
+		if (!f) {
+			perror("vrdash: " Q1_CTRL_PRESS);
+		} else {
+			fputs("left connected 2\nleft system 1 0.2\n", f);
+			fclose(f);
+			const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			while ((open = ov->IsDashboardVisible()) && std::chrono::steady_clock::now() < until)
+				std::this_thread::sleep_for(kLook);
+			printf("vrdash: dashboard visible: %d\n", open);
+		}
+	}
+	vr::VR_Shutdown();
+	return open;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "close"))
+		return close_dashboard();
+	if (argc == 5 && !strcmp(argv[1], "identify"))
+		return applications(argv[4], argv[3], uint32_t(strtoul(argv[2], nullptr, 10)));
+	if (argc == 3 && !strcmp(argv[1], "manifest"))
+		return applications(argv[2], nullptr, 0);
 	bool hide = false, steam = false;
 	const char *app = nullptr;
 	int wait_s = 0;
