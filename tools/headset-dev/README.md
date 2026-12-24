@@ -251,8 +251,14 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   head, and the error at the display (~30 ms after the submit). With `/tmp/q1-shimreplay` the shim gives vrlink a
   recorded head (`/tmp/q1hd/headrec.txt`, from its start each time the flag appears) instead of the head: no one
   wears the headset, Monado is untouched, and runs compare the same motion. Compare settings within one stream session
-  only (the PC's horizon changes between sessions, 30-97 ms). A head to replay is recorded worn from q1trackd's shared
-  memory (500 poses a second, "t_ns qx qy qz qw wx wy wz"); it is the user's: keep it local, delete it after.
+  only (the PC's horizon changes between sessions, 30-97 ms). predfit also gives how far the pictures' eyes are from the head's
+  at the light, in mm and as a time; `/tmp/q1-eyes-straight` gives vrlink the eyes' speed as measured, to compare
+  (docs/streaming.md, "The eyes' place while the head turns").
+- `headrec.py record SECONDS FILE` (as root on the headset): q1trackd's head, 500 poses a second with their rates, for
+  the replay above; it is the wearer's: keep it local, delete it after. `headrec.py turns FILE` makes one up (turns and nods about
+  the neck), and `headrec.py check FILE` compares the linear velocity with the position: how late, what size, of which point.
+- `edgeblack.py N` (as root on the headset, during a stream, with `fake-motion-monado.patch` and `QUEST1_WARP_USAGE=0`): how much
+  of each eye a head turn leaves black, in N snapshots, which it deletes.
 - `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the
   gate handed it after a cut (docs/streaming.md, "A gate for whole frames"). It finds vrlink 2.19.3's own objects in
   its memory by their vtables (the FEC receiver, the V4L2 codec, the datagram window; read only, through
