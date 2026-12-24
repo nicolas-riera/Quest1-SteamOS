@@ -41,9 +41,21 @@ diff --git a/src/runtime/hle/vrapi/properties.cpp b/src/runtime/hle/vrapi/proper
      if (state().mobile) {
        auto tracking = vrapi_GetPredictedTracking2(state().mobile, 0);
        auto &p = tracking.eye[0].projection;
-@@ -159,8 +165,7 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+@@ -149,7 +155,7 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+     // EnterVrMode (CryEngine's mobile plugin keeps it for the game camera).
+     // Report the symmetric frustum covering this host's view as a session will;
+     // the last session remembers it. Without one, a nominal 90 degrees: zero
+-    // creates a degenerate camera.
++    // creates a degenerate camera. Encore: this headset's own (encore/rules.h), not a nominal 90.
+     if (const auto fov = venture::xr::remembered_eye_fov()) {
+       const auto &f = (*fov)[0];
+       const float x = std::max(std::abs(f.angleLeft), std::abs(f.angleRight));
+@@ -157,10 +163,9 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+       const float half = gear_vr_era() ? std::max(x, y) : property == 7 ? x : y;
+       return 2 * half * 57.2957795f;
      }
-     return 90.f;
+-    return 90.f;
++    return gear_vr_era() ? encore::kSuggestedFov[1] : encore::kSuggestedFov[property - 7];
    }
 -  failure("GetSystemPropertyFloat unavailable property", property);
 -  return 0;

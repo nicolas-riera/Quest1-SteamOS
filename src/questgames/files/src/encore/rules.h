@@ -89,6 +89,10 @@ constexpr bool wants_black_behind(bool steamvr, bool opaque, std::uint32_t layer
 // (libvrapiimpl.so, one function behind both getters: fcvtzs, scvtf). Venture had each on one side only: QuakeQuest asks for its field of
 // view as a whole number, got 0, and no frame of its reached SteamVR (headset, 2026-12-24). These are the ones that are floats here:
 // the refresh rate and the two fields of view; of the statuses, the latencies and the frame counters.
+// VRAPI_SYS_PROP_SUGGESTED_EYE_FOV_DEGREES_X and _Y on a Quest 1, before anything of SteamVR's is known: Meta's runtime gives twice the wider
+// side of the left eye (libvrapiimpl.so, 0x183484 and 0x1836e8), 52 and 42 degrees left and right, 47 and 53 up and down (docs/quest1-lens.md).
+// In a session the engine works out the same from SteamVR's angles, which are those.
+inline constexpr float kSuggestedFov[] = {104, 106};
 constexpr bool float_property(int property) { return property == 4 || property == 7 || property == 8; }
 constexpr bool float_status(int status) { return (status >= 5 && status <= 12) || status == 2 || status == 3; }
 // The refresh rate as a game knows it, 72 where the panels' is 71.83: some compare it with their list.

@@ -358,6 +358,7 @@ def test_the_rules_of_encore_cli(build_native):
         // VrApi's properties: the field of view and the rate are floats, and no property is on both sides, which would ask for ever
         assert(float_property(7) && float_property(8) && float_property(4) && !float_property(5) && !float_property(130));
         assert(float_status(8) && !float_status(1) && !float_status(13) && !float_status(130));
+        assert(kSuggestedFov[0] == 2 * 52 && kSuggestedFov[1] == 2 * 53);
         assert(nominal_rate(71.832f) == 72 && nominal_rate(90.2f) == 90 && nominal_rate(103.9f) == 104 && nominal_rate(75) == 75);
         // the status of a game that says 0 after it was refused a texture and showed nothing
         Outcome o;

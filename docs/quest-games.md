@@ -28,6 +28,7 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | the same, fourth build, `dump quake` | [M] foveation works. Not one of Quake's layers reaches SteamVR, for the reason below ("A frame for SteamVR"). 15 to 19 frames a second all the same: not explained yet |
 | 2026-12-24 | the same, fifth build, `dump quake` | [M] **Quake draws**: the dungeon, the menu and the status bar are in the game's texture and, through Vulkan, in the shared memory. SteamVR's image is black: the copy. 1.8 ms of GPU a picture. After about 18 s a crash in a library of the driver's. `hello-gl` is seen on the panels |
 | 2026-12-24 | the same, sixth build, `gles`, `run quake` | [M] 40 s of Quake without a crash, still black. Of the 16 kinds of copy, `vkCmdBlitImage` is wrong in all that turn the picture over |
+| 2026-12-24 | the own pass for the copy, `run quake`, `trace` | [M] **Quake on the panels**, in both eyes, no crash; 25 frames a second, then 43 with SteamVR's end of a frame on its own thread, then **71 with its picture composited by Monado** ("A frame's time") |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -198,7 +199,7 @@ lies at a random place below 0x7fb8000000 on this kernel, so in some starts insi
 | --- | ---: |
 | the end of the frame on the game's thread | 24.5 to 26 [M] |
 | on a thread of its own (patch 07; `ENCORE_END_HERE=1` is the old way) | 26 to 33 [M] |
-| its picture composited by Monado (below) | the first try gave it none: 47 either way, Steam stopped [M] |
+| its picture composited by Monado (below), the dashboard open over it | **71** [M], 43 on the same boot without |
 
 **What held it: the GPU had no time for it.** Its share "25 % busy" was `gpu_busy_percentage`, which stands still while the panels are on (the clock is held at its top, and only its governor counts; frame-features.md). The two traces of a frame (`trace`, below) say the opposite [M]:
 vrwebhelper, on the lowest of the GPU's four rings, always had some 65 batches with the driver, and 69 of 81 were done 3 to 5 ms after hello-vk's own work was, which is what one takes. A ring runs when all above it are empty (or for 6 ms after 50 without, kgsl-starve.patch): the GPU was never idle.
@@ -235,13 +236,21 @@ either: 0.05 to 0.6 ms from a signal to who waits for it, 1.6 at worst.
 | the distortion pass, which lays that over the app's picture | 1.7 |
 
 Twice that is 8.4 of the 8.7 (one distortion pass reads 4.3 to 4.6: Monado's warp comes in between). Then Monado read the result again. Now an app's
-picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, and put under the frame by Monado in the pass it runs anyway. The distortion pass goes (3.4 ms) and most of the clearing (1.2 to 1.5); the copy comes (0.6 [G]), and what vrcompositor draws over the app stays: the three curved panels are ~2.5 ms, and nothing when nothing is there. Every app of the headset's own has it, OpenXR or OpenVR, Quest game or not.
+picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, and put under the frame by Monado in the pass it runs anyway. The distortion pass goes (3.4 ms) and most of the clearing (1.2 to 1.5), the copy comes, and what vrcompositor draws over the app stays, the dashboard's three curved panels here: 5.5 ms a frame now, Monado 2.7, the engine 3.5, the GPU 85 % busy [M]. Every app of the headset's own has it, OpenXR or OpenVR, Quest game or not.
 
 Which picture is the app's: vrclient fills a ring of three textures an eye, and vrcompositor's vertex shader takes the newest [R, `distort_vs_reproject_layered`]. Which one that is and its pose are written after vrcompositor recorded its frame, so the copy is recorded as the frame is submitted, in a command buffer after vrcompositor's: before the
-submission that gives the textures back to the app. The first eight frames of an app go the old way, and what the copy would need is looked up at their submit as it would be for a copy; an app of which it is not found stays there. (The first version looked at the draw and took one known picture of the three for enough. Quake's others were not known [M], so it fell back at each try: its tables held 128 images and 256 views, and were most likely full [G]. They grow now, and the log says how many there are.)
+submission that gives the textures back to the app. How, and when the old way is taken: [direct-scanout.md](direct-scanout.md), "an app's picture composited by Monado".
 
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
+
+## The field of view
+
+A game asks `vrapi_GetSystemProperty...` for it, 7 and 8, and Meta's runtime answers with twice the wider side of the left eye (`libvrapiimpl.so`, 0x183484 and 0x1836e8) [R]. The Quest 1's eye is 52 and 42 degrees to the sides, 47 up and 53 down ([quest1-lens.md](quest1-lens.md)): **104 by 106**.
+The engine works out the same from SteamVR's angles, which are Meta's own here [M: the log's "Host eye FOV"]. Only the very first start of a game had nothing to work with, and was told Venture's nominal 90, for as long as it ran if it asks once: it is told 104 by 106 now (`encore::kSuggestedFov`).
+
+**QuakeQuest's picture in three quarters of the lens' width is the game's own.** While it plays its demo, and in its menu, it draws on a screen of 2 by 1.5 m, 1.5 m away (`SCREEN_COORDS` and `modelScreen` in its v1.4.1 `QuakeQuest_SurfaceView.c`), over a colour of 1 % red: the dark red that reaches the edges of the lens in the snapshots [R].
+A game that is played fills the view.
 
 ## What Horizon OS did for a game, and what is done here
 
