@@ -716,4 +716,7 @@ less or be split differently. trackingservice took 972-975 ms of CPU a second, t
 - **The allocator** gives memory back at once (bionic's jemalloc, decay 0): 429 `madvise` and ~2850 page faults a second. `mallopt(M_DECAY_TIME, 1)`
   would keep it for a second (under qemu, a made-up load: 23541 `madvise` -> 195, +5 MB; not measured on the headset). Not done: freed
   memory would come back with its old contents more often, in a program that is not ours.
+- **The cameras' pictures copied only when somebody takes them** (branch perf/meta-tracking, 14e8aa9), measured on 2026-12-25 with a better map, six runs of
+  30 s in turn on one boot: 21.7 sets copied a second -> 3.8, trackingservice 561 -> 547 ms of CPU a second, and the poses the same (6DoF 100 %,
+  490 a second, 4.2 ms old, 0.06 mm of noise in both). Not taken: 1.4 % of a core, for a room view whose first picture would come some 7 ms later.
 - Left alone, being the times at which samples arrive: the HAL's ~1160 polls a second and the SPI thread.
