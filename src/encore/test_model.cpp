@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "model.h"
+#include "pull.h"
 
 static std::string line(const Command &c)
 {
@@ -36,6 +37,15 @@ static Model listed()
 
 int main()
 {
+	// a page pulled by a laser: a press that trembles is a press, a pull scrolls and presses nothing
+	Pull p;
+	assert(p.move(300, 40, 500) == 40 && !p.release()); // nothing held
+	p.press(300, 40);
+	assert(p.move(308, 40, 500) == 40 && p.release());
+	p.press(300, 40);
+	assert(p.move(280, 40, 500) == 40 && p.move(230, 40, 500) == 90); // it starts where it was, without a jump
+	assert(p.move(900, 90, 500) == 0 && p.move(-900, 0, 500) == 500 && p.move(-900, 0, 0) == 0);
+	assert(!p.release() && p.move(100, 90, 500) == 90);
 	// JSON: what the programs write, and what they do not
 	Json j = Json::parse(R"({"a":[1,2.5,-3],"b":{"c":"é\u00e9\ud83c\udfb2\n\"\\"},"d":true,"e":null})");
 	assert(j["a"].items.size() == 3 && j["a"].items[1].number == 2.5 && j["b"]["c"].text == "éé🎲\n\"\\" && bool(j["d"]) && !bool(j["e"]));

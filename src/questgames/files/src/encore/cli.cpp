@@ -21,10 +21,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -150,6 +153,52 @@ int sign_out(const Here& here) {
   return 0;
 }
 
+// Which of the account's games have a version for the Quest 1. The library's answer does not say it, and most newer games have none
+// (2026-12-24: their tiles could only end in an error). Each game's page does, asked as this headset: once, then kept for a month,
+// or until the game has a new version. A game that Meta did not answer for stays in the list.
+std::set<std::string> not_for_this_headset(const Here& here, const std::string& token, const std::vector<meta::Game>& games) {
+  const auto file = here.data / "compatible.json";
+  Json known = Json::object();
+  try {
+    if (fs::exists(file)) known = paths::read_json(file);
+  } catch (const std::exception&) {
+  }
+  if (!known.is_object()) known = Json::object();
+  const auto now = std::uint64_t(time(nullptr));
+  Json kept = Json::object();
+  std::vector<const meta::Game*> ask;
+  for (const auto& g : games) {
+    const auto& k = field(known, g.id);
+    if (encore::answer_holds(str(k, "live"), number(k, "at"), g.live_version_code, now)) kept[g.id] = k;
+    else ask.push_back(&g);
+  }
+  std::mutex lock;
+  std::atomic<std::size_t> next{0}, done{0};
+  {
+    std::vector<std::jthread> workers;
+    for (int i = 0; i < 6; ++i)
+      workers.emplace_back([&] {
+        const meta::Store store(token);
+        for (std::size_t n; (n = next++) < ask.size() && !stopping;) {
+          std::optional<bool> has;
+          try {
+            has = store.for_headset(ask[n]->id);
+          } catch (const std::exception& e) {
+            log::warn("encore", "Meta did not say whether {} is for this headset: {}", ask[n]->id, e.what());
+          }
+          std::lock_guard hold(lock);
+          if (has) kept[ask[n]->id] = {{"has", *has}, {"at", now}, {"live", ask[n]->live_version_code}};
+          say({{"done", ++done}, {"total", ask.size()}});
+        }
+      });
+  }
+  if (!ask.empty()) paths::atomic_write(file, kept.dump());
+  std::set<std::string> none;
+  for (const auto& [id, k] : kept.items())
+    if (field(k, "has") == false) none.insert(id);
+  return none;
+}
+
 int list(const Here& here) {
   const auto [key, session] = here.signed_in();
   auto snapshot = meta::Store(session.access_token).library();
@@ -167,8 +216,10 @@ int list(const Here& here) {
         snapshot.complete && !pictures.contains(id) && std::ranges::none_of(installs, [&](const auto& i) { return i.plan.app_id == id; }))
       fs::remove_all(folder.path(), none);
   Json games = Json::array();
+  const auto none_for_it = not_for_this_headset(here, session.access_token, snapshot.games);
   for (const auto& g : snapshot.games) {
     auto i = std::ranges::find(installs, g.id, [](const auto& x) { return x.plan.app_id; });
+    if (i == installs.end() && none_for_it.contains(g.id)) continue;
     games.push_back(game_line(g, i == installs.end() ? nullptr : &*i));
   }
   say({{"ok", true}, {"games", games}, {"complete", snapshot.complete}, {"free", fs::space(here.data).available}});
@@ -177,10 +228,9 @@ int list(const Here& here) {
 
 meta::Plan plan_for(const Session& session, const std::string& id) {
   // Meta answers for this account and for a Quest 1 (main); it refuses here a game that the account does not own
-  auto plan = meta::Store(session.access_token).owned_plan(id);
-  // without its catalog of files, what is an add-on to buy cannot be told from the game itself
-  meta::require_asset_catalog(plan);
-  return plan;
+  // For a game with hundreds of add-ons (Beat Saber's songs) Meta fails to list the files with what each one costs. The plan then has the game
+  // itself, its APK and expansion, and nothing else is ever fetched from it: what may have to be bought is not known (meta::File::base).
+  return meta::Store(session.access_token).owned_plan(id);
 }
 
 int details(const Here& here, const std::string& id) {
@@ -363,6 +413,8 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                 console, false,
                 [&](const Json& request) {
                   const auto op = str(request, "op");
+                  // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
+                  if (op == "asset.download" && !install->plan.assets_complete) return Json{{"ok", false}};
                   if (op.starts_with("asset.")) return on_demand(request);
                   if (op == "launch_details") return Json{{"details", Json::object()}};
                   if (op == "launch_other_app") return Json{{"success", false}};

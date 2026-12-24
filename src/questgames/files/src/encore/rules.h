@@ -24,6 +24,12 @@ constexpr bool app_id(std::string_view id) {
 // (CONFIG_LOCALVERSION in kernel/steamos.config). That kernel starts on a Quest 1 alone, which is also what Meta's store is told.
 constexpr bool our_kernel(std::string_view release) { return release.ends_with("-monterey-proteus"); }
 
+// Whether Meta's answer "this game has a version for this headset", or has none, is still good: a month, and as long as the game's version is
+// the one it was given for.
+constexpr bool answer_holds(std::string_view given_for, std::uint64_t at, std::string_view live, std::uint64_t now) {
+  return at && at <= now && now - at < 30 * 86400 && given_for == live;
+}
+
 // Room for a download, with 500 MB left to the system: a full disk stops Steam and the updates too.
 constexpr bool fits(std::uint64_t size, std::uint64_t have, std::uint64_t free) {
   constexpr std::uint64_t kept = 500'000'000;

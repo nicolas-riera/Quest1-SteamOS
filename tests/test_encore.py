@@ -363,6 +363,9 @@ def test_the_rules_of_encore_cli(build_native):
         assert(!app_id("123456789012345678901") && !app_id("12345 "));
         assert(our_kernel("4.4.205-monterey-proteus") && our_kernel("7.2.0-monterey-proteus"));
         assert(!our_kernel("") && !our_kernel("4.4.205") && !our_kernel("4.4.205-monterey-proteus-other") && !our_kernel("6.6.87.2-microsoft-standard-WSL2"));
+        const long now = 1'800'000'000, day = 86400;
+        assert(answer_holds("7", now - 29 * day, "7", now) && !answer_holds("7", now - 31 * day, "7", now));
+        assert(!answer_holds("7", now - day, "8", now) && !answer_holds("", 0, "", now) && !answer_holds("7", now + day, "7", now));
         assert(fits(1'000'000'000, 0, 1'500'000'000) && !fits(1'000'000'000, 0, 1'499'999'999));
         assert(fits(1'000'000'000, 900'000'000, 600'000'000) && fits(10, 900, 500'000'000)); // what is there counts
         auto is = [](const char *text, const char *word) { return std::string(error_word(text, "stopped")) == word; };

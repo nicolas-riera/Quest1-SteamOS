@@ -324,6 +324,7 @@ int main(int argc, char **argv)
 	run(m.start());
 
 	Hit down{0, 0, 0, 0, Act::Nothing, 0};
+	Pull pull;
 	while (!quit) {
 		while (XPending(dpy)) {
 			XEvent e;
@@ -340,13 +341,15 @@ int main(int argc, char **argv)
 			case MotionNotify: {
 				const Hit a = v.at(v.px, v.py), b = v.at(e.xmotion.x, e.xmotion.y);
 				v.px = e.xmotion.x, v.py = e.xmotion.y;
+				if (const double s = pull.move(e.xmotion.y, v.scroll, v.scroll_max); s != v.scroll)
+					v.scroll = s, dirty = true;
 				dirty |= a.x != b.x || a.y != b.y || a.act != b.act; // drawn again only when it changes what is lit
 				break;
 			}
 			case LeaveNotify: v.px = v.py = -1, dirty = true; break;
 			case ButtonPress:
 				if (e.xbutton.button == 1)
-					down = v.at(e.xbutton.x, e.xbutton.y);
+					down = v.at(e.xbutton.x, e.xbutton.y), pull.press(e.xbutton.y, v.scroll);
 				else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
 					v.scroll = std::clamp(v.scroll + (e.xbutton.button == 4 ? -90 : 90), 0.0, v.scroll_max);
 					dirty = true;
@@ -355,7 +358,7 @@ int main(int argc, char **argv)
 			case ButtonRelease:
 				if (e.xbutton.button == 1) {
 					const Hit up = v.at(e.xbutton.x, e.xbutton.y);
-					if (up.act == down.act && up.arg == down.arg)
+					if (pull.release() && up.act == down.act && up.arg == down.arg)
 						act(up);
 				}
 				break;

@@ -316,8 +316,9 @@ But it does not see itself as the one that decides, and three things were not ta
 1. **Its Play is "never a launch gate"**: a game that makes no check itself starts without being owned, for instance from an imported APK.
    `encore-cli play` asks Meta at each start, for every game, and starts nothing without a yes. No answer, no start: **offline play does not exist**.
    There is no import of APKs, from a file or from another headset.
-2. **A paid add-on of unknown state was "entitled"** (when Meta's full list of files is missing). Here it is not, and without that list a game is not
-   installed.
+2. **A paid add-on of unknown state was "entitled"** (when Meta's full list of files is missing). Here it is not. Without that list the game itself is
+   installed, its APK and expansion, and no other file is fetched, not when the game asks for one either. Meta fails to give the list of games with
+   hundreds of add-ons, Beat Saber's songs for one (seen 2026-12-24; until then such a game was not installed at all): songs bought for it do not come yet.
 3. **Mods could replace the bought APK.** Taken out.
 
 A free trial counts its time as on a headset, and ends. `tests/test_encore.py` holds these points.
@@ -330,6 +331,10 @@ nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours
 
 ## The app
 
+- **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
+  opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
+  version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
+- **The library is scrolled by pulling it**, or with the stick (`pull.h`).
 - `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
   one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages
   with made-up contents.

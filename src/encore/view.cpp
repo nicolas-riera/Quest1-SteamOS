@@ -288,6 +288,8 @@ void View::library(const Model &m)
 	}
 	if (m.games.empty()) {
 		text(W / 2, H / 2 - 20, words(m.listed ? "empty" : "loading"), 24, Dim, W - 2 * Margin, false, 1);
+		if (m.busy == "library" && m.total) // the first time, each game is asked for
+			bar(W / 2 - 260, H / 2 + 30, 520, double(m.done) / m.total);
 		return;
 	}
 	const int rows = (int(m.games.size()) + across - 1) / across;
