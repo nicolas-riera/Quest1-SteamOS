@@ -69,7 +69,7 @@ prep() {
 # shell's builtin read instead of spawning pgrep: at boot on 2026-12-18 the four daemons were running by 5.53 s
 # but the five cold pgrep spawns (each reloading procps through the I/O-saturated disk) kept the rpc unit from
 # completing until 7.05 s. Never matches a command line, so it cannot match the caller itself (AGENTS.md, 2).
-wait_proc() {
+wait_proc() { # NAME [TRIES of 50 ms]
 	n=0
 	while :; do
 		for c in /proc/[0-9]*/comm; do
@@ -78,9 +78,15 @@ wait_proc() {
 			[ "$comm" = "$1" ] && return 0
 		done
 		n=$((n + 1))
-		[ "$n" -ge 60 ] && return 1
+		[ "$n" -ge "${2:-60}" ] && return 1
 		sleep 0.05
 	done
+}
+
+# One that takes long to appear (a first start, cold storage) is waited for 30 s, then the rest goes on: this stage given up for one of them
+# left the headset without Wi-Fi, Bluetooth and sound until a restart, on the setup's network page the first time (2026-12-24, by reading).
+rpc_up() {
+	wait_proc "$1" 600 || echo "android-modem: $1 is not seen after 30 s: going on" >&2
 }
 
 rpc() {
@@ -91,17 +97,17 @@ rpc() {
 	# looks up once per boot to follow the modem's Wi-Fi user PD and the ADSP its PDRs. qrtr-ns
 	# first, then pd-mapper, so pd-mapper can register with the IPC router.
 	setsid $E $V/qrtr-ns -f > $L/qrtr-ns.log 2>&1 &
-	wait_proc qrtr-ns || { echo "android-modem: qrtr-ns did not start" >&2; return 1; }
+	rpc_up qrtr-ns
 	setsid $E $V/pd-mapper > $L/pd-mapper.log 2>&1 &
-	wait_proc pd-mapper || { echo "android-modem: pd-mapper did not start" >&2; return 1; }
+	rpc_up pd-mapper
 	sleep 0.3 # let pd-mapper register its QRTR service before the ADSP asks for its PDRs
 	# Both daemons start at once and are polled together: they are independent, and waiting for
 	# each in turn made the rpc stage pay two polls in series (2026-12-19).
 	for d in rmt_storage tftp_server; do
 		setsid $E $V/$d > $L/$d.log 2>&1 &
 	done
-	wait_proc rmt_storage || { echo "android-modem: rmt_storage did not start" >&2; return 1; }
-	wait_proc tftp_server || { echo "android-modem: tftp_server did not start" >&2; return 1; }
+	rpc_up rmt_storage
+	rpc_up tftp_server
 	mv "$L/rpc-starting" "$L/rpc"
 }
 

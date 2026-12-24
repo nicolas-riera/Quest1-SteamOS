@@ -26,7 +26,8 @@ phase() {
 }
 # After kill -9 -1 the initramfs daemons are dying, and switch_root needs the old root free of
 # live processes before the mounts move. Poll /proc until only PID 1 (this shell) is left: a
-# process counts as live while its exe symlink exists (a zombie has none). ~500 ms at most, then
+# process counts as live while its exe leads to a file: that of a zombie, and of the kernel's own threads, is a link that leads
+# nowhere (taken for live until 2026-12-24: every start waited for the whole limit). ~500 ms at most, then
 # hand over whatever is left. The fixed 0.2 s this replaced was paid on every boot; the daemons
 # are gone in tens of milliseconds (2026-12-19). $1: proc directory, for the host test.
 drain() {
@@ -35,7 +36,7 @@ drain() {
 		live=
 		for d in "${1:-/proc}"/[0-9]*; do
 			[ "${d##*/}" = 1 ] && continue
-			[ -L "$d/exe" ] && { live=1; break; }
+			[ -e "$d/exe" ] && { live=1; break; }
 		done
 		[ -z "$live" ] && return 0
 		n=$((n + 1))

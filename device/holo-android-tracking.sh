@@ -91,8 +91,28 @@ v72_dropin() {
 	return 0
 }
 
+# Meta's map of the room (/vision/insideout/mapdb) in a folder that every version of the system has: /data. It was in the version's own
+# root, while the map's number, the room's anchors and the playspace are in /data and /home: a room made again before an update started, or
+# after it and then "Go back", met the other version's map, and stayed lost until it was made once more (2026-12-24, by reading). The first
+# time, the newest of the versions' maps is taken.
+vision() { # ROOT (tests)
+	local d newest= t m=0
+	mkdir -p "$1/vision"
+	mountpoint -q "$1/vision" && return 0
+	if [ ! -d "$1/data/vision" ]; then
+		for d in "$1/vision" "$1"/sysroot/quest1/roots/*/vision; do
+			t=$(stat -c %Y "$d/insideout/mapdb" 2>/dev/null) || continue
+			[ "$t" -gt "$m" ] && m=$t newest=$d
+		done
+		rm -rf "$1/data/vision.new"
+		cp -a "${newest:-$1/vision}" "$1/data/vision.new" && sync -f "$1/data/vision.new" && mv "$1/data/vision.new" "$1/data/vision" || return 1
+	fi
+	mount --bind "$1/data/vision" "$1/vision"
+}
+
 setup() {
 	mkdir -p $R
+	vision "" || echo "android-tracking: the room's map stays with this version of the system" >&2
 	# /persist for the tracking stack: the units bind it read-only and put a tmpfs copy of
 	# calibration/ on top (calibrationserver writes online/ and online.tmp/). An overlayfs upper
 	# layer cannot be used: copy-up fails on the ext4 files' security.selinux xattrs.
@@ -380,6 +400,8 @@ PartOf=android-sensors-hal.service"
 	cat > $U/android-q1anchord-restore.service <<'EOF'
 [Unit]
 Description=q1anchord: restore the persisted tracking map if mapdb was emptied
+# (/vision is put in place there)
+After=android-tracking-setup.service
 Before=android-trackingservice.service
 
 [Service]

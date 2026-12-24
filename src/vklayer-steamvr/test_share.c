@@ -313,7 +313,15 @@ static void VKAPI_CALL drv_GetPhysicalDeviceExternalSemaphoreProperties(VkPhysic
 	p->externalSemaphoreFeatures = ok ? VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT : 0;
 	p->compatibleHandleTypes = p->exportFromImportedHandleTypes = ok ? i->handleType : 0;
 }
-static VkResult VKAPI_CALL drv_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *a, VkInstance *out) { (void)ci, (void)a; *out = (VkInstance)&drv_inst; return VK_SUCCESS; }
+static VkResult VKAPI_CALL drv_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *a, VkInstance *out)
+{
+	(void)a;
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
+		if (!strcmp(ci->ppEnabledExtensionNames[i], VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+			return VK_ERROR_EXTENSION_NOT_PRESENT; // listed before the first instance, refused after
+	*out = (VkInstance)&drv_inst;
+	return VK_SUCCESS;
+}
 static void VKAPI_CALL drv_DestroyInstance(VkInstance i, const VkAllocationCallbacks *a) { (void)i, (void)a; }
 static VkResult VKAPI_CALL drv_CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *a, VkDevice *out)
 {
@@ -431,11 +439,11 @@ static void load_layer(const char *path)
 	CHECK(n == 1);
 	OK(dl(VK_NULL_HANDLE, &n, &b));
 	CHECK(!memcmp(&a, &b, sizeof(a)) && !strcmp(a.layerName, "VK_LAYER_QUEST1_steamvr_compat"));
-	OK(ie(a.layerName, &n, NULL));
-	CHECK(n == 0);
-	OK(ie(a.layerName, &n, (VkExtensionProperties *)&b)); // (a vector's data, of no element: often not NULL)
-	CHECK(n == 0);
 	VkExtensionProperties e;
+	OK(ie(a.layerName, &n, NULL));
+	CHECK(n == 1);
+	OK(ie(a.layerName, &n, &e));
+	CHECK(!strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)); // else the loader refuses it when the driver no longer lists it
 	OK(de(VK_NULL_HANDLE, a.layerName, &n, NULL));
 	CHECK(n == 1);
 	OK(de(VK_NULL_HANDLE, a.layerName, &n, &e));
@@ -525,7 +533,31 @@ int main(int argc, char **argv)
 	VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "test_share", 1, NULL, 0, VK_API_VERSION_1_1};
 	VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, gpu_test ? NULL : &ic, 0, &ai, 0, NULL, 0, NULL};
 	VkInstance inst;
-	OK(((PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance"))(&ici, NULL, &inst));
+	PFN_vkCreateInstance CreateInstance = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
+	// As with OpenXR: the application looks at the list, SteamVR's client makes an instance of its own, then the application's
+	const char *utils = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+	bool listed = !gpu_test;
+	if (gpu_test) {
+		static VkExtensionProperties all[64];
+		uint32_t k = 64;
+		OK(((PFN_vkEnumerateInstanceExtensionProperties)gipa(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"))(NULL, &k, all));
+		for (uint32_t i = 0; i < k; i++)
+			listed |= !strcmp(all[i].extensionName, utils);
+		OK(CreateInstance(&ici, NULL, &inst));
+		((PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance"))(inst, NULL);
+	}
+	if (listed) {
+		ici.enabledExtensionCount = 1;
+		ici.ppEnabledExtensionNames = &utils;
+	}
+	OK(CreateInstance(&ici, NULL, &inst));
+	if (listed) {
+		PFN_vkCreateDebugUtilsMessengerEXT make = (PFN_vkCreateDebugUtilsMessengerEXT)gipa(inst, "vkCreateDebugUtilsMessengerEXT");
+		VkDebugUtilsMessengerCreateInfoEXT mc = {VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+		VkDebugUtilsMessengerEXT m;
+		CHECK(make);
+		OK(make(inst, &mc, NULL, &m));
+	}
 	VkPhysicalDevice pd = (VkPhysicalDevice)&drv_pd;
 	if (gpu_test) {
 		pd = g_pick(inst);

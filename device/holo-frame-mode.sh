@@ -200,14 +200,19 @@ def logs_in_memory(paths, logs, owner):
 
 
 def main():
-    if os.path.exists(P) and not os.path.exists(P + ".pre-frame"):
-        shutil.copy2(P, P + ".pre-frame")
+    was = None
+    try:
+        if os.path.exists(P) and not os.path.exists(P + ".pre-frame"):
+            shutil.copy2(P, P + ".pre-frame")
+    except OSError as e:
+        print("quest1-frame-settings: %s" % e, file=sys.stderr)
     d = {}
     try:
         with open(P) as f:
             d = json.load(f)
         if not isinstance(d, dict):
             raise ValueError("not an object")
+        was = json.dumps(d)
     except FileNotFoundError:
         pass
     except ValueError as e:  # cut short by a power loss: SteamVR would never start again
@@ -247,12 +252,23 @@ def main():
         logs_in_memory(PATHS, LOGS, os.stat(os.path.dirname(P)))
     except OSError as e:  # logs left where they were: no reason for SteamVR not to start
         print("quest1-frame-settings: logs: %s" % e, file=sys.stderr)
+    if json.dumps(d) == was:
+        return
+    # On a full storage the settings of the last start stay: they are nearly always the same, and without SteamVR nobody could delete a
+    # game to make room. This script failed there, and the unit with it, again and again (2026-12-24, by reading)
     tmp = P + ".tmp"
-    with open(tmp, "w", newline="\n") as f:
-        json.dump(d, f, indent=3)
-    st = os.stat(os.path.dirname(P))
-    os.chown(tmp, st.st_uid, st.st_gid)
-    os.replace(tmp, P)
+    try:
+        with open(tmp, "w", newline="\n") as f:
+            json.dump(d, f, indent=3)
+        st = os.stat(os.path.dirname(P))
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, P)
+    except OSError as e:
+        print("quest1-frame-settings: %s: the settings stay as they were" % e, file=sys.stderr)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 if __name__ == "__main__":
     sys.exit(main())

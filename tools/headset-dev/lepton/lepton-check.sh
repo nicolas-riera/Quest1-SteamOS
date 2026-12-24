@@ -1,21 +1,11 @@
 #!/bin/bash
 # lepton-check.sh: what this headset has and lacks for Lepton (issue #94, docs/lepton-prep.md). Read only, a few seconds, no
-# container started; as root. With "blobs": also writes the list of Meta's libraries that its Vulkan driver loads
-# (~steamos/.local/share/lepton-q1/blobs.txt, for Q1_LEPTON_GPU=blob).
+# container started; as root.
 H=/home/steamos; L=${LEPTON_Q1_SOURCE:-$H/.local/share/Steam/steamapps/common/Lepton}
 u() { runuser -u steamos -- env HOME=$H XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
 ok() { printf '  ok       %s\n' "$*"; }
 no() { printf '  MISSING  %s\n' "$*"; }
 is() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else no "$what"; fi; }
-
-if [ "${1:-}" = blobs ]; then
-	O=$H/.local/share/lepton-q1/blobs.txt; u mkdir -p "${O%/*}"
-	# what a program that draws holds of /vendor (/system/vendor on an installed SteamOS) right now: vrcompositor when it runs, else a vulkaninfo of ours
-	P=$(pgrep -x vrcompositor | head -1)
-	[ -n "$P" ] || { echo "start SteamVR first: the list is read in vrcompositor's maps"; exit 1; }
-	awk '$6 ~ "^(/system)?/vendor/lib64/" && $6 !~ "/hw/" {sub("^(/system)?/vendor/lib64/", "", $6); print $6}' "/proc/$P/maps" | sort -u > "$O"
-	echo "$(wc -l < "$O") libraries in $O"; exit
-fi
 
 echo "kernel $(uname -r)"
 for n in binder hwbinder vndbinder; do is "/dev/anbox-$n (kernel/lepton.config)" test -c /dev/anbox-$n; is "  open to steamos" u test -w /dev/anbox-$n; done
@@ -48,4 +38,6 @@ is "installed by Steam in $L" test -x "$L/lepton"
 is "Open Brush's Android build" sh -c "ls '$H/.local/share/Steam/steamapps/common/Open Brush/'*.apk"
 is "SteamVR's client for Android" test -e /opt/steamvr/bin/androidarm64/vrclient.so
 is "our Vulkan layer for Android, beside this script (src/vklayer-steamvr/build_android.sh)" u test -r "$(dirname "$(readlink -f "$0")")/libVkLayer_quest1_android.so"
+is "what opens Meta's driver there, beside this script (the same build)" u test -r "$(dirname "$(readlink -f "$0")")/libquest1_vkhal.so"
+is "Meta's driver and its compiler" sh -c 'cd /vendor/lib64 && ls hw/vulkan.msm8998.so libgsl.so libadreno_utils.so libllvm-glnext.so libllvm-qgl.so'
 echo "memory: $(awk '/^MemAvail/{print int($2/1024)}' /proc/meminfo) MB available, $(awk '/^SwapFree/{print int($2/1024)}' /proc/meminfo) MB of swap free"
