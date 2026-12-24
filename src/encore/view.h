@@ -11,7 +11,7 @@
 #include "model.h"
 #include "pull.h"
 
-enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close };
+enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick };
 
 struct Hit {
 	double x, y, w, h;
@@ -62,4 +62,5 @@ private:
 	void library(const Model &m);
 	void game(const Model &m);
 	void about(const Model &m);
+	void files(const Model &m);
 };

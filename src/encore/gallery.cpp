@@ -134,6 +134,40 @@ int main(int argc, char **argv)
 		m.about();
 		return m;
 	};
+	pages["13-signed-out"] = [] { return with({R"({"ok":true})", "END", R"({"ok":true,"installed":[],"free":31200000000})", "END"}); };
+	const char *found = R"({"ok":true,"files":[
+	    {"path":"a","name":"Downloads/wivrn-client.apk","size":38000000},
+	    {"path":"b","name":"Downloads/a_port_of_an_old_shooter_v2.zip","size":1240000000},
+	    {"path":"c","name":"Downloads/Paper Plane/paper-plane.apk","size":412000000},
+	    {"path":"d","name":"streaming.apk","size":52000000}]})";
+	auto picking = [=] {
+		Model m = listed();
+		m.pick();
+		m.line(Json::parse(found));
+		m.ended();
+		return m;
+	};
+	pages["14-files"] = picking;
+	pages["15-adding"] = [=] {
+		Model m = picking();
+		m.add(1);
+		m.line(Json::parse(R"({"done":551000000,"total":1240000000})"));
+		return m;
+	};
+	pages["16-add-refused"] = [=] {
+		Model m = picking();
+		m.add(2);
+		m.line(Json::parse(R"({"error":"sign-in-first","text":""})"));
+		m.ended();
+		return m;
+	};
+	pages["17-no-files"] = [=] {
+		Model m = listed();
+		m.pick();
+		m.line(Json::parse(R"({"ok":true,"files":[]})"));
+		m.ended();
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

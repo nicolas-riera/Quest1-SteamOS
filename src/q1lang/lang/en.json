@@ -141,5 +141,19 @@
  "encore.error.engine": "The game engine is missing from this version of SteamOS",
  "encore.removeSure": "Press again to uninstall",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Install an APK",
+ "encore.noFiles": "No APK or ZIP file found",
+ "encore.error.bad-apk": "This file is not a readable APK",
+ "encore.error.bad-archive": "This ZIP file cannot be used",
+ "encore.error.no-apk": "There is no APK in this file",
+ "encore.error.several-apks": "There is more than one APK",
+ "encore.error.not-vr": "This app is not a VR app",
+ "encore.error.newer-quest": "This app is made for a newer headset",
+ "encore.error.32-bit": "32-bit apps do not run",
+ "encore.error.cpu": "This app is made for another processor",
+ "encore.error.signature": "The APK's signature is missing or wrong",
+ "encore.error.certificate": "The installed app is signed by someone else: uninstall it first",
+ "encore.error.from-library": "This app is already installed from your library",
+ "encore.error.sign-in-first": "Meta's store sells this app: sign in to the Meta account that owns it"
 }

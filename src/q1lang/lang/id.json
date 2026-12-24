@@ -141,5 +141,19 @@
  "encore.error.engine": "Mesin game tidak ada di versi SteamOS ini",
  "encore.removeSure": "Tekan lagi untuk menghapus instalan",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Pasang APK",
+ "encore.noFiles": "Tidak ada file APK atau ZIP",
+ "encore.error.bad-apk": "File ini bukan APK yang bisa dibaca",
+ "encore.error.bad-archive": "File ZIP ini tidak bisa digunakan",
+ "encore.error.no-apk": "Tidak ada APK di file ini",
+ "encore.error.several-apks": "Ada lebih dari satu APK",
+ "encore.error.not-vr": "Aplikasi ini bukan aplikasi VR",
+ "encore.error.newer-quest": "Aplikasi ini dibuat untuk headset yang lebih baru",
+ "encore.error.32-bit": "Aplikasi 32-bit tidak dapat berjalan",
+ "encore.error.cpu": "Aplikasi ini dibuat untuk prosesor lain",
+ "encore.error.signature": "Tanda tangan APK tidak ada atau salah",
+ "encore.error.certificate": "Aplikasi yang terpasang ditandatangani pihak lain: copot dulu",
+ "encore.error.from-library": "Aplikasi ini sudah dipasang dari koleksi Anda",
+ "encore.error.sign-in-first": "Aplikasi ini dijual di toko Meta: masuk ke akun Meta yang memilikinya"
 }

@@ -141,5 +141,19 @@
  "encore.error.engine": "このバージョンのSteamOSにはゲームエンジンがありません",
  "encore.removeSure": "もう一度押すとアンインストールします",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "APKをインストール",
+ "encore.noFiles": "APKまたはZIPファイルがありません",
+ "encore.error.bad-apk": "このファイルは読み取れるAPKではありません",
+ "encore.error.bad-archive": "このZIPファイルは使えません",
+ "encore.error.no-apk": "このファイルにAPKがありません",
+ "encore.error.several-apks": "APKが複数あります",
+ "encore.error.not-vr": "このアプリはVRアプリではありません",
+ "encore.error.newer-quest": "このアプリは新しいヘッドセット向けです",
+ "encore.error.32-bit": "32ビットアプリは動作しません",
+ "encore.error.cpu": "このアプリは別のプロセッサ向けです",
+ "encore.error.signature": "APKの署名がないか、正しくありません",
+ "encore.error.certificate": "インストール済みのアプリは別の署名です。先にアンインストールしてください",
+ "encore.error.from-library": "このアプリはライブラリからインストール済みです",
+ "encore.error.sign-in-first": "このアプリはMetaのストアで販売されています。所有しているMetaアカウントでサインインしてください"
 }

@@ -141,5 +141,19 @@
  "encore.error.engine": "Игровият енджин липсва в тази версия на SteamOS",
  "encore.removeSure": "Натиснете отново за деинсталиране",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Инсталиране на APK",
+ "encore.noFiles": "Не са намерени APK или ZIP файлове",
+ "encore.error.bad-apk": "Този файл не е четим APK",
+ "encore.error.bad-archive": "Този ZIP файл не може да се използва",
+ "encore.error.no-apk": "В този файл няма APK",
+ "encore.error.several-apks": "Има повече от един APK",
+ "encore.error.not-vr": "Това не е VR приложение",
+ "encore.error.newer-quest": "Това приложение е за по-нови очила",
+ "encore.error.32-bit": "32-битовите приложения не работят",
+ "encore.error.cpu": "Това приложение е за друг процесор",
+ "encore.error.signature": "Подписът на APK липсва или е грешен",
+ "encore.error.certificate": "Инсталираното приложение е подписано от друг: първо го деинсталирайте",
+ "encore.error.from-library": "Това приложение вече е инсталирано от библиотеката ви",
+ "encore.error.sign-in-first": "Магазинът на Meta продава това приложение: влезте в профила в Meta, който го притежава"
 }

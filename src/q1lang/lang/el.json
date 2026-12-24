@@ -141,5 +141,19 @@
  "encore.error.engine": "Η μηχανή παιχνιδιών λείπει από αυτή την έκδοση του SteamOS",
  "encore.removeSure": "Πατήστε ξανά για απεγκατάσταση",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Εγκατάσταση APK",
+ "encore.noFiles": "Δεν βρέθηκε αρχείο APK ή ZIP",
+ "encore.error.bad-apk": "Αυτό το αρχείο δεν είναι αναγνώσιμο APK",
+ "encore.error.bad-archive": "Αυτό το αρχείο ZIP δεν μπορεί να χρησιμοποιηθεί",
+ "encore.error.no-apk": "Δεν υπάρχει APK σε αυτό το αρχείο",
+ "encore.error.several-apks": "Υπάρχουν περισσότερα από ένα APK",
+ "encore.error.not-vr": "Αυτή η εφαρμογή δεν είναι εφαρμογή VR",
+ "encore.error.newer-quest": "Αυτή η εφαρμογή είναι για νεότερα γυαλιά",
+ "encore.error.32-bit": "Οι εφαρμογές 32 bit δεν εκτελούνται",
+ "encore.error.cpu": "Αυτή η εφαρμογή είναι για άλλον επεξεργαστή",
+ "encore.error.signature": "Η υπογραφή του APK λείπει ή είναι λανθασμένη",
+ "encore.error.certificate": "Η εγκατεστημένη εφαρμογή έχει υπογραφεί από άλλον: απεγκαταστήστε την πρώτα",
+ "encore.error.from-library": "Αυτή η εφαρμογή είναι ήδη εγκατεστημένη από τη βιβλιοθήκη σας",
+ "encore.error.sign-in-first": "Το κατάστημα της Meta πουλά αυτή την εφαρμογή: συνδεθείτε στον λογαριασμό Meta που την κατέχει"
 }

@@ -67,8 +67,9 @@ int main()
 	assert(answer(m, R"({"error":"offline"})") == "" && m.error == "offline");
 	m.get_engine();
 	assert(answer(m, R"({"ok":true})") == "cli status");
-	assert(answer(m, R"({"ok":true,"installed":[]})") == "" && m.page == Page::SignIn);
+	assert(answer(m, R"({"ok":true,"installed":[]})") == "" && m.page == Page::Library && m.listed && m.refresh().none());
 	m.sign_in();
+	assert(m.page == Page::SignIn);
 	m.line(Json::parse(R"({"url":"https://auth.meta.com/x"})"));
 	assert(m.url == "https://auth.meta.com/x");
 	assert(answer(m, R"({"ok":true,"account":"B"})") == "cli library" && m.url.empty() && m.account == "B" && m.page == Page::Library);
@@ -116,7 +117,7 @@ int main()
 	// Meta no longer takes the token: the sign-in page, whatever was asked
 	m = listed();
 	m.open(0), m.play();
-	assert(answer(m, R"({"error":"signed-out"})") == "" && m.page == Page::SignIn && m.account.empty());
+	assert(answer(m, R"({"error":"signed-out"})") == "" && m.page == Page::Library && m.account.empty() && m.error == "signed-out");
 
 	// started from Steam, it did not run: the window opens on that game and says why, and keeps saying it once Meta answered
 	m = Model();
@@ -133,6 +134,36 @@ int main()
 	answer(m, R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","complete":true}]})");
 	answer(m, R"({"error":"offline"})");
 	assert(m.games.size() == 1 && m.error == "offline" && m.page == Page::Library);
+	// an APK, without any account: the list of files, the installation, the app's page, its removal
+	m = Model();
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"installed":[]})");
+	assert(line(m.pick()) == "setup files" && m.page == Page::Files);
+	answer(m, R"({"ok":true,"files":[{"path":"/srv/a.apk","name":"Downloads/a.apk","size":5}]})");
+	assert(m.files.size() == 1 && m.add(1).none() && line(m.add(0)) == "cli add /srv/a.apk");
+	m.line(Json::parse(R"({"done":1,"total":5})"));
+	m.back();
+	assert(m.page == Page::Files && m.done == 1); // not while it installs
+	assert(line(m.cancel()) == "STOP");
+	assert(line(m.ended()) == "" && m.error.empty() && m.page == Page::Files);
+	m.add(0);
+	assert(answer(m, R"({"error":"sign-in-first"})") == "" && m.error == "sign-in-first" && m.page == Page::Files);
+	m.add(0);
+	answer(m, R"({"ok":true,"id":"org.example.port","name":"Port","version":"1","bytes":5})");
+	assert(m.page == Page::Game && m.current()->id == "org.example.port" && m.current()->installed && m.current()->local && m.steam_due);
+	assert(line(m.play()) == "cli play org.example.port");
+	answer(m, R"({"ok":true,"exit":0})");
+	m.remove();
+	assert(line(m.remove()) == "cli remove org.example.port");
+	answer(m, R"({"ok":true})");
+	assert(m.games.empty() && m.page == Page::Library);
+	// signing out keeps what was brought
+	m = listed();
+	assert(line(m.sign_out()) == "cli sign-out");
+	assert(answer(m, R"({"ok":true})") == "cli status");
+	assert(answer(m, R"({"ok":true,"installed":[{"id":"org.example.port","name":"Port","local":true,"complete":true}]})") == "");
+	assert(m.page == Page::Library && m.games.size() == 1 && m.games[0].local && m.account.empty());
+
 	bool big;
 	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);
 	assert(size_number(1430000000, big) == "1.4" && big);

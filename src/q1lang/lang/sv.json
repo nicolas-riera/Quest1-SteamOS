@@ -141,5 +141,19 @@
  "encore.error.engine": "Spelmotorn saknas i den här versionen av SteamOS",
  "encore.removeSure": "Tryck igen för att avinstallera",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Installera en APK",
+ "encore.noFiles": "Ingen APK- eller ZIP-fil hittades",
+ "encore.error.bad-apk": "Den här filen är inte en läsbar APK",
+ "encore.error.bad-archive": "Den här ZIP-filen kan inte användas",
+ "encore.error.no-apk": "Det finns ingen APK i den här filen",
+ "encore.error.several-apks": "Det finns mer än en APK",
+ "encore.error.not-vr": "Den här appen är ingen VR-app",
+ "encore.error.newer-quest": "Den här appen är gjord för ett nyare headset",
+ "encore.error.32-bit": "32-bitarsappar fungerar inte",
+ "encore.error.cpu": "Den här appen är gjord för en annan processor",
+ "encore.error.signature": "APK-filens signatur saknas eller är fel",
+ "encore.error.certificate": "Den installerade appen är signerad av någon annan: avinstallera den först",
+ "encore.error.from-library": "Den här appen är redan installerad från ditt bibliotek",
+ "encore.error.sign-in-first": "Metas butik säljer den här appen: logga in på Meta-kontot som äger den"
 }

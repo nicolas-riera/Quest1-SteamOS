@@ -141,5 +141,19 @@
  "encore.error.engine": "Le moteur de jeu manque dans cette version de SteamOS",
  "encore.removeSure": "Appuyez encore pour désinstaller",
  "encore.gb": "{0} Go",
- "encore.mb": "{0} Mo"
+ "encore.mb": "{0} Mo",
+ "encore.add": "Installer un APK",
+ "encore.noFiles": "Aucun fichier APK ou ZIP trouvé",
+ "encore.error.bad-apk": "Ce fichier n'est pas un APK lisible",
+ "encore.error.bad-archive": "Ce fichier ZIP ne peut pas être utilisé",
+ "encore.error.no-apk": "Aucun APK dans ce fichier",
+ "encore.error.several-apks": "Il y a plusieurs APK",
+ "encore.error.not-vr": "Cette application n'est pas une application VR",
+ "encore.error.newer-quest": "Cette application est faite pour un casque plus récent",
+ "encore.error.32-bit": "Les applications 32 bits ne fonctionnent pas",
+ "encore.error.cpu": "Cette application est faite pour un autre processeur",
+ "encore.error.signature": "La signature de l'APK est absente ou incorrecte",
+ "encore.error.certificate": "L'application installée est signée par quelqu'un d'autre : désinstallez-la d'abord",
+ "encore.error.from-library": "Cette application est déjà installée depuis votre bibliothèque",
+ "encore.error.sign-in-first": "La boutique Meta vend cette application : connectez-vous au compte Meta qui la possède"
 }
