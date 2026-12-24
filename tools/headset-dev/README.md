@@ -29,6 +29,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
   2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
+- `steamweight.py LABEL [SECONDS]`: CPU per process and thread (with wakeups), GPU busy and memory by program, Steam's and
+  SteamVR's Chromium processes apart by kind.
 - `spectbench.sh LABEL [SECONDS]`: the stream's heavy cases with a controller simulated in each hand, as worn: the stream
   alone, the dashboard, the room view, both, then the dashboard toggled; vrcompositor's fps, Monado's warp, the
   spectator's and each GPU context's time. Without the controllers' models, the pointer and the hands, the bench gave

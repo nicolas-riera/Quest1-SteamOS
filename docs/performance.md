@@ -4,6 +4,27 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-24 (evening): what Steam weighs at rest; an image that moves where nothing shows it
+
+Panels on, nobody wearing the headset (a recorded head motion replayed), dashboard shown, no stream, 72 Hz, 30 s with
+`tools/headset-dev/steamweight.py`. In % of one core, 327 in all: Meta's trackingservice 97-99, vrcompositor 53,
+Steam's web processes 41 (renderers 23, browser 10.5, GPU process 7.5) and the client 5, SteamVR's web processes 28,
+Monado 27, vrserver 18. GPU 64 % busy. Memory: MemAvailable 1.07 GB, 0.56 GB swapped; PSS of Steam's renderers 261 MB
+(79 swapped), of SteamVR's 189; held in the GPU driver, vrcompositor 361 MB, Steam's browser 301, SteamVR's browser 287,
+Steam's GPU process 173.
+
+**The thread that costs most in Steam** is its renderer's compositor thread: 20 % of a core with a still page. A CEF trace
+shows 60 begin frames a second and, 31 times a second, an image animation
+(`ImageAnimationController::AnimateImagesForSyncTree`, infinite, two drivers) that ends each time in
+`EmptyDamageRect` / `EarlyOut_NoDamage`: something moves that nothing shows. It is in the 1280x720 main VR page: with
+`document.documentElement.style.display='none'` there the thread goes to 0.0 %, and **stays there once the page is shown
+again** (19.5 -> 0.0, and after a restart of Steam 12.2 -> 0.0). Not identified: no animated GIF, APNG, WebP or AVIF was
+found in that page's elements, backgrounds or masks, so the compositor likely keeps an image that the DOM no longer has
+(Steam's start-up is the suspect, not checked). Nothing is changed yet. To do: name the image, see whether it comes back
+after navigating, and only then a fix (hiding the page for a moment may lose the gamepad's focus and the scroll positions).
+
+The dashboard hidden was not measured: without a scene application SteamVR's home keeps it open (`vrdash hide`).
+
 ## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
 
 The headset restarted by itself during a bench, 0.9 s after the log's first complaint (`/sys/fs/pstore/dmesg-ramoops-0`, which survives a panic):
