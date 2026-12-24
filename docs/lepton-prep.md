@@ -2,7 +2,7 @@
 
 2026-12-24, for [#94](https://github.com/nicolas-riera/Quest1-SteamOS/issues/94) and
 [#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69). It continues [games-scouting.md](games-scouting.md), which has the
-requirements one by one; this page has what was made since, the steps on the headset, and two subjects that page left out: WayVR and
+requirements one by one; this page has what was made since, the layer that shares SteamVR's semaphores with an Android application, the steps on the headset, and two subjects that page left out: WayVR and
 WiVRn, and the Quest 1 games one owns. **Nothing here has run on the headset yet.** Marks as there: **[P]** proven on the PC (QEMU, the
 headset's kernel, ARMv8.0), **[R]** read in a source, **[G]** guessed.
 
@@ -15,6 +15,8 @@ headset's kernel, ARMv8.0), **[R]** read in a source, **[G]** guessed.
 | `tools/headset-dev/lepton/setup.sh install\|remove` | podman and what it needs, and all of it gone again |
 | `tools/headset-dev/lepton/lepton-check.sh` | what the headset has and lacks: read only, seconds |
 | `tools/headset-dev/lepton/lepton-q1`, `liblepton-q1.sh` | Valve's Lepton with this headset's differences, Valve's files untouched |
+| `src/vklayer-steamvr/quest1_android.c`, `build_android.sh` | our Vulkan layer for an Android application: SteamVR's shared semaphores on Meta's driver |
+| `src/vklayer-steamvr/test_share.c`, `test_share_apk.sh` | two processes that share semaphores and an image through it, one of them in Android |
 | `tools/headset-dev/lepton/userns-caps.c` | proves that the kernel patch gives nobody the real root |
 
 ## The kernel
@@ -57,7 +59,7 @@ no longer has it.
 | `/sys/kernel/debug`, `/sys/kernel/tracing` | left out | AGENTS.md, section 2 |
 | `/dev/dri/renderD128` as `/dev/kgsl-3d0` | the real one, with `/dev/ion` | |
 | pasta, all ports forwarded | no network; `Q1_LEPTON_NET=pasta`: out only; `host`: SteamVR's sockets | adb in the container asks for no password |
-| Fossilize and the Frame's layers | none; `Q1_LEPTON_LAYER`: ours | Frame-only files |
+| Fossilize and the Frame's layers | ours, when `libVkLayer_quest1_android.so` is beside the scripts and `Q1_LEPTON_GPU=blob`; `Q1_LEPTON_LAYER=FILE` or `none` | Frame-only files |
 | a cgroup and a cgroup namespace of its own | neither | with either, crun refuses every `podman exec` on 4.4 (it reads `cgroup.freeze`, Linux 5.2, and enters `ns/cgroup`, 4.6) [P]: Lepton never learns that Android has started and can't install the app. Without, the container also stays inside `guard.py`'s memory limit |
 | a sound server's socket, and other binds that may be missing | left out when missing | podman refuses the whole otherwise [P] |
 
@@ -76,14 +78,72 @@ window, or takes its failure well [G]: step 6 tells.
 news: no OpenGL ES needed. It asks for Quest 2 and newer; nothing enforces that outside Meta's store. The Quest 2 port runs it at 72 fps [R].
 
 **SteamVR's client on Android** shares timeline semaphores as file descriptors, which Meta's driver never does
-([adreno-vk-extensions.md](adreno-vk-extensions.md)). Our layer emulates them on Linux with a counter in a memfd; it has to be built with the
-Android NDK too (about 25 uses of glibc to replace). **Until then Open Brush reaches its VR session and fails there** [G]: that build is
-the real work left, and `hello_xr` is its test.
+([adreno-vk-extensions.md](adreno-vk-extensions.md)): the next section.
+
+## The layer in an Android application
+
+2026-12-24. `src/vklayer-steamvr/quest1_android.c` is the layer that vrcompositor runs with, less all that is vrcompositor's, Steam's or
+Monado's: the same files for the semaphores, the submissions, the fences, the instance and the device, so that both sides of a
+semaphore can't drift apart. 91 KB, needs `liblog`, `libdl` and `libc`, Android 10 and up. It adds `VK_KHR_timeline_semaphore` and nothing else.
+
+### What crosses over
+
+Read in SteamVR 2.17.10's Android `vrclient.so` (its symbols are in it) [R]; **2.19.3's, the headset's, was not at hand** [G: the same].
+
+| | How | On Meta's driver |
+| --- | --- | --- |
+| **the code** | `CSharedImageLinux`, `CSharedSemaphoreLinux`, `CSharedBufferLinux`: the Linux client's, not another for Android | as SteamOS's own programs |
+| images, buffers | the memory as an `OPAQUE_FD` (`vkGetMemoryFdKHR`, `vkImportMemoryFdInfo` with a dedicated allocation), over SteamVR's sockets. No `AHardwareBuffer` anywhere in the file; dma-buf only by a call of its own (`ImportDmabuf`), which we have not seen an application make | the driver does it. Both sides must have the same driver and `qgl_config.txt` (bound read-only by `Q1_LEPTON_GPU=blob`): without `VK_KHR_image_format_list` the client does not start, and another layout of the same image is noise |
+| semaphores | timeline ones, exported and imported as an `OPAQUE_FD` | **the layer**: a page of a memfd, the value at 0, a futex word at 8 |
+| device extensions it wants | `external_memory(_fd)`, `external_semaphore(_fd)`, `timeline_semaphore`, `dedicated_allocation`, `get_memory_requirements2`, `image_format_list` | all there with the layer and `qgl_config.txt` |
+| a binary semaphore for OpenGL ES applications | `OPAQUE_FD` | refused by the driver; the client then says "falling back to glFinish()" and goes on. Not Open Brush's case |
+
+### How Android loads it, and what that asked for
+
+Android has no manifests [R, `frameworks/native/vulkan/libvulkan` at Android 11 and 14; Lepton's Android 11 has the 1.3 loader patched in]. The loader takes files called
+`libVkLayer*.so` in the application's own library folder, when the system is a debuggable one (Lepton's is) and the settings name them. Valve does exactly that for its
+own layers, so `liblepton-q1.sh` only adds ours to its two lists: the file is bound at `lib/arm64/` of the application, and `gpu_debug_app`, `gpu_debug_layers` and
+`enable_gpu_debug_layers` are written before it starts. Nothing of Valve's is changed. Two traps:
+
+- a layer that is not in the **device's** list of layers too, with the same properties, is left out of `vkCreateDevice` without a word;
+- a layer named in the settings whose file is missing makes **every** `vkCreateInstance` fail with -6 [P]. `lepton-q1` checks the file first.
+
+`debug.vulkan.layers` as a property would load it as well, but only from the same folders, and does not list its extensions: not used. Ours must be the last of the list
+if there is ever another one: it takes the loader's links out of what it hands on.
+
+**The application's seccomp filter** kills on a call that is not in bionic's lists. The layer's calls (`strace`, qemu): `futex`, `memfd_create`, `ftruncate`, `mmap`, `munmap`, `fcntl`,
+`close`, `clone`, `prctl`, `sched_getscheduler`, `sched_getparam`, `clock_gettime`, `ioctl`. All in Android 11's and 14's lists [R], and run under the real filter [P]. `memfd_create`,
+shared futexes and `F_DUPFD_CLOEXEC` are older than Linux 4.4; Android 11's own trouble with memfd here (a seal of 5.1) is not ours: the layer sets none.
+
+**One difference with vrcompositor's side**: `vkQueueSubmit` returns before the driver has the work. An application that presents to its Android window, or exports a sync file,
+would give the driver a semaphore nobody signals yet; those calls wait until the work was handed over.
+
+### Proven on the PC, and not
+
+| Test | Result |
+| --- | --- |
+| `test_share.c`: vrcompositor's layer in one process, this one in another, 200 rounds of "wait for the other on the GPU, draw, signal", each side exporting one semaphore. The driver is a small stand-in that refuses what Meta's refuses | [P] glibc with glibc; glibc with bionic (x86_64); the arm64 library as shipped with arm64 bionic, in qemu: 0.9 ms a round. With private futexes 13 ms (the layer's own 10 ms look): found by the test. `tests/test_android_layer.py` |
+| the same as an **application** in Android 11 and Android 14 (Google's emulator, x86_64), the layer loaded by Android's loader through the settings Lepton writes, the filter on (`Seccomp: 2`), vrcompositor's build outside with glibc | [P] 300 rounds, both. SELinux was set to permissive: Lepton has none |
+| Valve's own scripts (v3.3.16) with `liblepton-q1.sh` | [P] the settings and the mounts above |
+| the image: made by one process, drawn by the other, read back | [P] with Mesa's software driver only |
+| vrcompositor's build, unchanged by the split of its files | [P] same symbols, same size of each of its 1411 functions and objects |
+| Meta's driver in Android 11, its images between the container and SteamOS, SteamVR's client itself | **not at all**: steps 6 to 8 |
+
+### Building
+
+```sh
+export ANDROID_NDK=... ANDROID_SDK=... VULKAN_HEADERS=.../Vulkan-Headers/include      # NDK r23 or later; the SDK for the .apk only
+sh src/vklayer-steamvr/build_android.sh   $PWD/out/lepton/libVkLayer_quest1_android.so
+sh src/vklayer-steamvr/test_share_apk.sh  $PWD/out/lepton/test_share.apk
+aarch64-linux-gnu-gcc -std=gnu11 -O2 -I$VULKAN_HEADERS -o out/lepton/test_share src/vklayer-steamvr/test_share.c -lpthread -ldl
+```
 
 ## Steps on the headset
 
 Copy `tools/headset-dev/lepton` to `D=/usr/local/lib/lepton-q1` first (`chmod -R a+rX $D; chmod +x $D/guard.py $D/lepton-q1 $D/bin/steamvr`; not in `/root`, which
-steamos can't read), with `userns-caps` built (its first lines). Everything as root; each experiment ends by itself, and its log is in
+steamos can't read), with `userns-caps` built (its first lines), and from `out/lepton` the four files of steps 6 to 8: `libVkLayer_quest1_android.so` (this name, beside the scripts:
+`lepton-q1` then uses it by itself), `test_share`, `test_share.apk`, and Khronos' `hello_xr-Vulkan-release-1.1.65.apk` ([its release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.65),
+SHA-256 `80eaa7105fdefda2936fc74622ac91fec7cf60a9940090b6bb58d92e0a73c2ab`). Everything as root; each experiment ends by itself, and its log is in
 `/userdata/lepton-prep/` (`guard.log` is written at once: read it first after a freeze). `G=$D/guard.py`, `L=$D/lepton-q1`; "as steamos" is
 `runuser -u steamos -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000`.
 SteamVR and Steam are stopped and started through the lock (AGENTS.md, section 5). Times are guesses until the first run.
@@ -95,16 +155,32 @@ SteamVR and Steam are stopped and started through the lock (AGENTS.md, section 5
 | 3 | `bash $D/setup.sh install`, then `userns-caps` as steamos | step 1 all `ok`; "refused, as it should be" | packages from Holo's own repository (~45 MB); `setup.sh remove` undoes it | 4 min |
 | 4 | Steam and SteamVR stopped: `$G android --minutes 6 --max-mb 900 --floor-mb 400 -- $L start dev` | `out.log`: "Boot complete!"; `guard.log`: what an idle Android takes. Again with `--env Q1_LEPTON_NET=pasta` | memory, bounded three ways | 2 × 6 min |
 | 5 | SteamVR started: `bash $D/lepton-check.sh blobs`; stopped again: step 4 with `--env Q1_LEPTON_GPU=blob`, and from a second shell, as steamos, `$L exec dev /system/bin/cmd gpu vkjson` | the JSON names "Adreno (TM) 540" | first use of the GPU from there: a GPU hang, so SteamVR stays stopped; a missing library is more likely, `$L logcat dev` names it | 10 min |
-| 6 | SteamVR started, Steam stopped: `$G brush --minutes 5 --max-mb 1000 --floor-mb 260 --need-mb 1100 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start "Open Brush"` | the app is installed, starts, finds SteamVR, and stops at the shared semaphores [G] | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
-| 7 | our Vulkan layer built with the NDK, `--env Q1_LEPTON_LAYER=...` in step 6, `hello_xr` first | a cube, then Open Brush | as 6 | after the build |
+| 6 | No container, SteamVR stopped, two shells as steamos. `V="env QUEST1_STEAMVR_COMPAT=1 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hybris/lib LD_PRELOAD=/opt/hybris/lib/libbionictls.so"`, then `$V $D/test_share gpu @q1share compositor 300` and `$V $D/test_share gpu @q1share app 300` | both: "Adreno (TM) 540", "4 of the 4 extensions", "300 rounds with an image", "OK" | a new program on the GPU; a hang resets it | 1 min |
+| 7 | The first command of 6 again, and in the other shell as root `$G share --minutes 5 --max-mb 900 --floor-mb 400 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/test_share.apk`. The compositor's side waits 10 minutes for the application, the application 1 minute for it. Again without a new start of Android: `$L exec test_share.apk /system/bin/cmd activity start -S -n org.quest1steamos.share/android.app.NativeActivity` | the same lines from `test_share`; `$L exec test_share.apk /system/bin/logcat -d \| grep -E "q1share\|quest1_compat\|vulkan"`: "added global layer 'VK_LAYER_QUEST1_steamvr_compat'", "app: 300 rounds with an image", "app: OK" | as 5 | 5 min |
+| 8 | SteamVR started, Steam stopped: `$G hello --minutes 5 --max-mb 900 --floor-mb 260 --need-mb 1000 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/hello_xr-Vulkan-release-1.1.65.apk` (its defaults: Vulkan, stereo, opaque). Its log: `$L exec hello_xr-Vulkan-release-1.1.65.apk /system/bin/logcat -d` | cubes in the headset, at the controllers and around; logcat: "emulating VK_KHR_timeline_semaphore", then every 5 s "timeline waits in 5 s" | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
+| 9 | the same with `--max-mb 1000 --need-mb 1100` and `$L start "Open Brush"` | the app is installed, starts, finds SteamVR, and draws | as 8 | 5 min |
 
-Stop at the first step that does not give what is expected; 1 to 5 need no one in the headset. With the Quest 2 port's numbers (Open Brush at
+What a failure of 6 to 8 says:
+
+| Seen | Cause |
+| --- | --- |
+| every `vkCreateInstance` is -6 | the layer's file is not in the application's library folder: `$L exec <the .apk's name> /system/bin/sh -c "ls /data/app/*/*/lib/arm64 /vendor/enabled_vulkan_layers"` |
+| "VK_KHR_timeline_semaphore is listed 0 times" | the settings came after the application's start, or the system is not debuggable: `settings list global \| grep gpu_debug`, `getprop ro.debuggable`; start the application again |
+| "3 of the 4 extensions" | `qgl_config.txt` is not seen in the container: `image_format_list` is missing, SteamVR's client would stop too |
+| "the same image takes ... bytes here and ... there" | the driver chooses another layout under Android 11: a finding for this page, nothing to tune |
+| a wrong pixel, with equal sizes | the layouts differ inside: the same |
+| SLOW, 8 ms a round or more | the wake-ups do not cross: the futex words are not the same page |
+| `SIGSYS` in logcat | the filter: the line has the call's number |
+| `hello_xr` stops at `xrCreateInstance` or a "timed out contacting vrserver" | SteamVR's sockets, not this layer: `Q1_LEPTON_NET=host`? |
+
+Stop at the first step that does not give what is expected; 1 to 7 need no one in the headset. With the Quest 2 port's numbers (Open Brush at
 72 fps on an Adreno 650), 72 on this GPU is not promised.
 
 ## What a working Lepton would change in the system
 
 - `kernel/fuse-userns.patch` and `kernel/lepton.config` for every image, after a review of the patch and step 2 on more than one start.
 - `setup.sh`'s packages and files in `device/packages.txt` and a `device/` script; `lepton-q1` as a compatibility tool of Steam's.
+- The layer's Android build made by `prebuilt.yml` (GitHub's runners have the NDK) and installed beside `lepton-q1`.
 - **`q1-memguard` must know the game**: Android's programs run from `/system/bin`, as Meta's own services do, so by their path they are not
   apps, and a short memory would end Steam's interface instead. Their cgroup tells them apart.
 - Containers stopped before the headset sleeps; Android's services at a low priority, the game at a normal one (the Quest 2 port's experience).

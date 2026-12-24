@@ -494,7 +494,7 @@ int main(int argc, char **argv)
 	who = argv[3];
 	bool app = !strcmp(who, "app");
 	uint32_t rounds = argc > 4 ? (uint32_t)atoi(argv[4]) : 200;
-	alarm(120);
+	alarm(600); // the other side may be an Android that still starts
 
 	struct sockaddr_un sa = {.sun_family = AF_UNIX};
 	snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", argv[2]);
@@ -513,6 +513,7 @@ int main(int argc, char **argv)
 		CHECK((sock = accept(l, NULL, NULL)) >= 0);
 	}
 
+	alarm(60);
 	const bool gpu_test = !strcmp(argv[1], "gpu");
 	if (gpu_test)
 		gipa = g_loader();
