@@ -373,8 +373,7 @@ def make(a, sr, st, ctx, keys, have, todo):
                                                                   (free - sysroot.free_space(sr.top)) / 1e6))
         event("step", step=c, status="done")
     event("step", step="finish", status="start")
-    for p in ctx.slim:
-        ctx.drop(ctx.dir, p)
+    ctx.drop(ctx.dir)
     ctx.notes = st.d.get("notes", [])
     for n in ctx.notes:
         log("note:", n)
