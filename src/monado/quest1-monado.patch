@@ -5836,10 +5836,10 @@ index 0000000..09da5c4
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..9e0ae0e
+index 0000000..fcdd8dc
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,411 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -6183,6 +6183,14 @@ index 0000000..9e0ae0e
 +	vk_queue_unlock(vk->main_queue);
 +	if (r != VK_SUCCESS) {
 +		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
++		if (r == VK_ERROR_DEVICE_LOST) {
++			// For good: the kernel reset the GPU and gave up this program's context, which need not be the one at fault (kgsl does it
++			// when a program that ends has waited 30 s for its turn; docs/performance.md, 2026-12-24). Every submission failed
++			// from there on, and the panels held one picture until somebody restarted Monado. It starts anew, and SteamVR after
++			// it: a picture again within 20 s.
++			U_LOG_E("mdp: the GPU's context is gone: starting anew");
++			_exit(EXIT_FAILURE); // (nothing to end in order: the driver would wait for a GPU that no longer answers)
++		}
 +		return false;
 +	}
 +	V->pending = true;

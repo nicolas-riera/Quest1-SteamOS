@@ -341,6 +341,14 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	vk_queue_unlock(vk->main_queue);
 	if (r != VK_SUCCESS) {
 		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
+		if (r == VK_ERROR_DEVICE_LOST) {
+			// For good: the kernel reset the GPU and gave up this program's context, which need not be the one at fault (kgsl does it
+			// when a program that ends has waited 30 s for its turn; docs/performance.md, 2026-12-24). Every submission failed
+			// from there on, and the panels held one picture until somebody restarted Monado. It starts anew, and SteamVR after
+			// it: a picture again within 20 s.
+			U_LOG_E("mdp: the GPU's context is gone: starting anew");
+			_exit(EXIT_FAILURE); // (nothing to end in order: the driver would wait for a GPU that no longer answers)
+		}
 		return false;
 	}
 	V->pending = true;

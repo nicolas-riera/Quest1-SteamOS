@@ -2,6 +2,7 @@
 // Part of quest1_scanout.c (included by it, in this order: one translation unit with quest1_compat.c).
 
 #include "quest1_hud.c"
+#include "quest1_eyerect.c"
 #include "quest1_backdrop.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
@@ -67,11 +68,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->hud_open = false;
 			if (e->runs == 1)
 				e->drawn = false;
+			e->part = false;
 			e->bd_mode = QBD_FRAME;
 			e->bd_buf = -1;
 			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
 		}
 		int started_eye = start ? e->eye : -1;
+		VkRect2D start_area = bi->renderArea;
 		VkImage target = VK_NULL_HANDLE;
 		if (e && e->redirect) {
 			pthread_mutex_lock(&qs_twin_lock);
@@ -113,19 +116,50 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		}
 		VkFramebuffer stw = target ? qs_scene_twin(device_of(cb)->handle, bi->framebuffer, target) : VK_NULL_HANDLE;
 		if (scene_fb) {
+			// only what lies over another picture, on nothing: a part of the eye (quest1_eyerect.c)
+			const VkRect2D asked = bi->renderArea;
+			VkRect2D area = asked;
+			bool part = false;
+			if (started_eye >= 0 && stw) {
+				const VkClearValue *depth = NULL;
+				int at;
+				pthread_mutex_lock(&qs_cbst_lock);
+				e = qs_cbst_get(cb, true);
+				part = (e->compose || e->bd_mode != QBD_FRAME) && asked.offset.x == 0 && asked.offset.y == 0 &&
+				       asked.extent.width == qs_scene_w && asked.extent.height == qs_scene_h;
+				at = e->idx;
+				pthread_mutex_unlock(&qs_cbst_lock);
+				pthread_mutex_lock(&qs_scene_lock);
+				for (unsigned i = 0; i < qs_nsfbs; i++)
+					if (qs_scene_fbs[i].fb == (uint64_t)bi->framebuffer && qs_scene_fbs[i].ci.attachmentCount == 2 && bi->clearValueCount == 2)
+						depth = &bi->pClearValues[1 - qs_scene_fbs[i].color];
+				pthread_mutex_unlock(&qs_scene_lock);
+				part = part && depth;
+				const VkRect2D got = qer_eye_start(at, started_eye, part, depth);
+				if (part)
+					area = got;
+			}
 			pthread_mutex_lock(&qs_cbst_lock);
 			e = qs_cbst_get(cb, false);
 			if (e && e->in_run) {
+				if (started_eye >= 0) {
+					e->part = part;
+					e->area = area;
+				} else if (!e->part) {
+					e->area = asked;
+				}
+				e->full = asked;
 				e->cur_rp = (uint64_t)bi->renderPass;
 				e->cur_fb = (uint64_t)(stw ? stw : bi->framebuffer);
 				e->app_fb = (uint64_t)bi->framebuffer;
-				e->area = bi->renderArea;
+				start_area = e->area;
 			}
 			pthread_mutex_unlock(&qs_cbst_lock);
 		}
 		if (stw) {
 			sb = *bi;
 			sb.framebuffer = stw;
+			sb.renderArea = start_area;
 			bi = &sb;
 		} else if (e && e->redirect) { // (cannot happen once the first pass of the eye had its twin)
 			pthread_mutex_lock(&qs_cbst_lock);
@@ -574,7 +608,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdClearAttachments(VkCommandBuffer cb, uin
 		return;
 	qbd_before_draw(cb, 0);
 	qh_leave(cb);
-	qbd_covers(cb, 0);
+	qbd_covers_all(cb);
 	next(cb, n, a, nr, r);
 }
 

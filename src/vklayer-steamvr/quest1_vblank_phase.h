@@ -15,6 +15,7 @@
 //
 // No Vulkan in here: test_vblank_phase.c checks it on the PC.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 //! How long before Monado's tick a frame should be ready: the jitter of a frame's end (~1 ms at the dashboard), and what
@@ -47,3 +48,10 @@ static inline int64_t q1_phase_frame(int64_t off, int64_t ready, int64_t tick, i
 	off %= per;
 	return off > 0 ? off - per : off;
 }
+
+//! vrcompositor's vblank thread comes to wait for a vblank `late` after its tick: is it answered at once? It sleeps 97 % of a period from
+//! one to the next, so 0.29 ms are left at 104 Hz: a tick that Q1_PHASE_EARLIER_NS moved, or a CPU that was busy, and the tick is first.
+//! Told of it at once, its next sleep ends in time again. Until 2026-12-24 such a wait went to the fence itself, whose empty submission
+//! comes after the frame being rendered: 5 to 8 ms more, and the frame that vrcompositor starts from there was one lost (1.2 a second with
+//! the dashboard over a stream at 104 Hz). Later than half a period it is nearer to the next tick, and waits for that one.
+static inline bool q1_tick_at_once(int64_t late, int64_t per) { return late * 2 < per; }
