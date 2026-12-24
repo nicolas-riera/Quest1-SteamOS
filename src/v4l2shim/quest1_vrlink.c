@@ -2845,6 +2845,9 @@ static void head_line_seen(const void *eye_l, uint64_t now)
 
 // --- vrlink at the panels' pace while the layer gives its pictures to Monado by themselves (quest1_own_pace.h)
 #define SLOT_WAIT_POSES 2 // IVRCompositor_029
+#ifndef PACE_SAY_NS
+#define PACE_SAY_NS 60000000000ll
+#endif
 typedef int (*wait_poses_t)(void *self, void *render, uint32_t nrender, void *game, uint32_t ngame);
 static wait_poses_t real_wait_poses;
 static struct
@@ -2858,6 +2861,17 @@ static struct
 	const struct q1d_vsync *page;
 	int64_t last; //!< when vrlink's frame began
 } pace = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER};
+
+//! What became of vrlink's frames at the panels' pace, once a minute: those with a picture, those with none decoded in time, the ticks it had no frame for
+static struct
+{
+	unsigned frames, pictures, missed;
+	int64_t since;
+} own_seen; // (vrlink's frame thread's)
+static void pace_count(bool picture)
+{
+	own_seen.pictures += picture && pace.last;
+}
 
 //! Whether vrlink goes by itself now; the panels' vsync then.
 static bool pace_own(int64_t *vsync, int64_t *period, int64_t *lead)
@@ -2929,6 +2943,9 @@ static int wait_poses(void *self, void *render, uint32_t nrender, void *game, ui
 	if (was != own) {
 		was = own;
 		fprintf(stderr, "quest1_v4l2: vrlink: its frames go by %s\n", own ? "the panels' vsync" : "vrcompositor's");
+		// its frame thread is now on time or its picture is a period late: right below Meta's tracking (48), above vrlink's other threads
+		const struct sched_param sp = {.sched_priority = own ? 47 : 38};
+		syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &sp);
 	}
 	pthread_mutex_lock(&pace.lock);
 	pace.self = self;
@@ -2958,7 +2975,17 @@ static int wait_poses(void *self, void *render, uint32_t nrender, void *game, ui
 		pthread_cond_broadcast(&pace.cond);
 	}
 	const int r = pace.result;
-	const int64_t at = pace.last = q1_pace_next((int64_t)vnum_ns(), pace.last, vs, per, lead);
+	const int64_t before = pace.last, nowns = (int64_t)vnum_ns();
+	const int64_t at = pace.last = q1_pace_next(nowns, before, vs, per, lead);
+	own_seen.frames++;
+	own_seen.missed += before && at - before > per * 3 / 2 ? (unsigned)((at - before + per / 2) / per - 1) : 0;
+	if (nowns - own_seen.since > PACE_SAY_NS) {
+		if (own_seen.since)
+			fprintf(stderr, "quest1_v4l2: vrlink: its own frames in %.0f s: %u, %u with a picture; %u ticks without a frame\n", (nowns - own_seen.since) / 1e9,
+			        own_seen.frames, own_seen.pictures, own_seen.missed);
+		own_seen.since = nowns;
+		own_seen.frames = own_seen.pictures = own_seen.missed = 0;
+	}
 	pthread_mutex_unlock(&pace.lock);
 	const struct timespec t = {at / 1000000000, at % 1000000000};
 	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
@@ -3063,6 +3090,7 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		head_line_seen(eye_l, now);
 		publish_pose(eye_l, frame, now, have_views ? &vw : NULL);
 	}
+	pace_count(picture);
 	if (!pace_submits())
 		return 0; // (the layer has it; vrcompositor is still at its last frame)
 	const uint32_t r = real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);

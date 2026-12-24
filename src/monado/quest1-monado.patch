@@ -11392,10 +11392,10 @@ index 0000000..f4a5d03
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..27dedef
+index 0000000..5cc17a8
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,201 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -11591,11 +11591,12 @@ index 0000000..27dedef
 +//! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 +//! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 +#define Q1D_STREAM_HALF 4
-+#define Q1D_STREAM_BUFS 12
-+//! Of them, Steam Link VR's; the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
-+#define Q1D_LINK_BUFS 4
++#define Q1D_STREAM_BUFS 13
++//! Of them, Steam Link VR's: two that the last warps read, one that waits, the newest, one being copied into (a fifth is made only when
++//! no other is free); the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
++#define Q1D_LINK_BUFS 5
 +//! ... and from here on for the room view, one for each of the layer's images (quest1_roomview.c)
-+#define Q1D_ROOM_BUFS_AT 8
++#define Q1D_ROOM_BUFS_AT 9
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
 index 0000000..59e514e
@@ -20931,10 +20932,10 @@ index 0000000..18b61c6
 +}
 diff --git a/src/xrt/compositor/main/quest1_spect_gpu.h b/src/xrt/compositor/main/quest1_spect_gpu.h
 new file mode 100755
-index 0000000..8c597c6
+index 0000000..d5fd6f9
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_spect_gpu.h
-@@ -0,0 +1,706 @@
+@@ -0,0 +1,709 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -20962,8 +20963,10 @@ index 0000000..8c597c6
 +
 +//! The target's width, and what of it is luma: SPECT_H rows, then SPECT_H / 2 of U and V from the row the encoder has them at
 +#define SPECT_TW (SPECT_W / 4)
-+//! Luma rows a band; the chroma is one band
-+#define SPECT_BAND 240
++//! Luma rows a band, and those that a band of chroma stands for. The warp waited 1 to 1.5 ms for the end of a band of 240 (2026-12-24, over a keyed
++//! stream), which at 104 Hz is what its commits have left.
++#define SPECT_BAND 120
++#define SPECT_BAND_UV 240
 +//! The layout the sources come in, for the driver: what they hold is another program's, and stays (as the warp's)
 +#ifndef SPECT_SOURCE_LAYOUT
 +#define SPECT_SOURCE_LAYOUT VK_IMAGE_LAYOUT_UNDEFINED
@@ -21568,9 +21571,10 @@ index 0000000..8c597c6
 +	// around the panel's cells: above, below, left, right (without one: all of it is "below")
 +	const int around[4][4] = {{0, 0, SPECT_W, cells[1]}, {0, cells[3], SPECT_W, SPECT_H}, {0, cells[1], cells[0], cells[3]},
 +	                          {cells[2], cells[1], SPECT_W, cells[3]}};
-+	for (int y = 0; y < SPECT_H + SPECT_BAND; y += SPECT_BAND) {
++	for (int y = 0; y < 2 * SPECT_H; y += y < SPECT_H ? SPECT_BAND : SPECT_BAND_UV) {
 +		const bool chroma = y >= SPECT_H;
-+		const int band[4] = {0, chroma ? 0 : y, SPECT_W, chroma ? SPECT_H : y + SPECT_BAND}, row = chroma ? (int)uv_row : 0;
++		const int top = chroma ? y - SPECT_H : y;
++		const int band[4] = {0, top, SPECT_W, top + (chroma ? SPECT_BAND_UV : SPECT_BAND)}, row = chroma ? (int)uv_row : 0;
 +		VkRenderPassBeginInfo rb = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = G->rp, .framebuffer = to->fb};
 +		VkRect2D sc;
 +		spect_scissor(band, band, chroma, row, &rb.renderArea);

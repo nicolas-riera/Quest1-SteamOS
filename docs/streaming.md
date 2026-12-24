@@ -3376,6 +3376,42 @@ is left of the trembling is the pictures' own time: shown a period late, or miss
 
 @@HEADSET@@
 
+## 2026-12-24 (evening): the stream's pictures go to Monado by themselves
+
+**Why.** A picture was copied by vrcompositor's commands and went to Monado inside of vrcompositor's frame. With Steam's page over the room view at
+104 Hz that frame and Monado's warp need 10.6 ms of GPU, for 9.64: vrcompositor made 75 frames a second, and so the stream had 75 pictures. The
+copy (1.5 ms) and the warp (5.4) had time for 104. A game must not stutter because a menu is heavy, and a menu at 90 is hardly seen.
+
+**How** (`src/vklayer-steamvr/quest1_live.c`):
+
+1. vrlink submits a picture. The shim publishes its buffer, head pose and views, as it did for the pairing (`quest1_views.h`), and wakes a thread of the layer's.
+2. The thread copies it, on a Vulkan queue of its own: the key colour taken out, the play area's walls over it.
+3. It tells Monado (`Q1D_PICTURE`): the buffer, and how the world goes to the picture (`clip`: the eyes' views from the head pose, their projection).
+4. vrcompositor's frames only say that a stream goes under them (`live`), and how their own buffer goes to the world (`world`). At its tick Monado puts
+   the two together (`quest1_picture.h`) and warps, with the newest picture and the newest frame, whatever the age of each.
+
+The projection, the place of each eye in the head, the key and the walls are learnt from vrcompositor's frames. So a stream begins the old way, for a
+fraction of a second, and goes back to it when anything is not as expected (another size, no pose, Monado gone).
+
+**The GPU's ring decides.** The first run was worse than before: 57 to 94 pictures a second. The second queue was on vrcompositor's ring, where a batch waits for the
+ones before it: 4 to 15 ms in the mean, 78 at most. It has to be on the top one, with Monado's warp. kgsl gives that to a high priority context which
+one thread asks for that it was told of (`IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY`, Meta's, for the same purpose), and Vulkan has one priority for all of
+a device's queues. libhybris lets its user answer for a symbol that Android's libraries are linked to (`hybris_set_hook_callback`): the layer sees the ioctls
+of the driver's library, and tells kgsl of the thread for the second context alone (`quest1_ctxring.c`). The layer's log has "the second queue has the
+GPU's top ring". When it does not, the pictures go with the frames as before.
+
+**A thread that was not real-time.** glibc said that the new thread had its parent's real-time priority, the kernel had given it none (`SCHED_RESET_ON_FORK`),
+and `q1_realtime` left it alone. One copy took 734 ms. Priorities of threads made by vrcompositor's or vrlink's real-time ones are now set by the
+kernel's own call.
+
+**vrlink's pace** (`src/v4l2shim/quest1_own_pace.h`). Its `WaitGetPoses` (it asks for no pose, it only waits) returned with vrcompositor's frames. While the pictures go by
+themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives. The picture is taken
+so late in the period that its copy still ends before the next tick: copy, walls and 1.3 ms. The copy then starts as the warp ends. Taken
+sooner it waited for the warp, 7 ms instead of 3, and came now before the tick, now after it: two pictures in a period, none in the next. For when the GPU is full
+all the same, Monado keeps one picture waiting, by the rule it has for vrcompositor's frames (`quest1_frame_queue.h`).
+
+The figures by scene are in [performance.md](performance.md).
+
 ## 2026-12-24: The spectator's picture drawn into the encoder's memory
 
 The owner: the PC's view of the headset (Remote Play's spectator) "really makes the headset lag"; vrcompositor has to hold the panels' rate with it,
