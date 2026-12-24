@@ -61,7 +61,8 @@ image at the end.
   downloaded under another name and gets its own once its hash is right. Only Steam's client is not pinned: it is Valve's
   current one, checked against Valve's manifest over HTTPS, and it updates itself anyway.
 - **Interruptions:** each component is recorded when it is done and on the disk; the next run goes on after it, and inside
-  one after the last file or download (HTTP ranges). `userdata` is formatted again only when it holds no install in progress.
+  one after the last file or download (HTTP ranges), also when the release was replaced since (2026-12-24, issue #171:
+  [docs/updates.md](../docs/updates.md), "A release that is replaced meanwhile"). `userdata` is formatted again only when it holds no install in progress.
 - **Boot partitions last:** they are flashed by the PC once the system is complete. Until then a failed install leaves a
   headset whose bootloader works: run the app again.
 - **Never touched:** the boot chain and firmware (`xbl`, `abl`, `tz`, `rpm`, `hyp`, `pmic`, `keymaster`, `cmnlib*`,
@@ -138,7 +139,7 @@ the PC keeps a few connections open **to** the agent, and each one carries one o
 the panels stay off; the power LED blinks white and purple while it works, then stays green or red.
 
 Lines for the app and Steam in the job's output: `@plan {"steps": {component: bytes}}`,
-`@step {"step", "status": "start"|"done"}` (`copy`, the components, `finish`), `@progress {"step", "done", "total"}`,
+`@step {"step", "status": "start"|"done"}` (`copy`: our own files at an install, before the plan, or the version in use at an update; the components; `finish`), `@progress {"step", "done", "total"}`,
 `@result {"id", "commit", "slot", "boot"}`, `@error {"message"}`.
 
 Since 2026-12-22 a request that names a web page as its origin is refused (403): any page open in the PC's browser could have

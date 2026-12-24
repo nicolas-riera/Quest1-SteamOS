@@ -23,6 +23,11 @@ class NoRoom(Error):
     pass
 
 
+class Replaced(Error):
+    """The server has no such file, or another one than its manifest names: what a release answers while it is replaced
+    (installer/update.py settled())."""
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
@@ -107,7 +112,8 @@ def retrying(what, fn, tries=0):
             return fn()
         except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are OSErrors, IncompleteRead is not
             if not transient(e) or attempt == tries:
-                raise Error("%s: %s: %s" % (what, type(e).__name__, e))
+                kind = Replaced if isinstance(e, urllib.error.HTTPError) and e.code in (404, 410) else Error
+                raise kind("%s: %s: %s" % (what, type(e).__name__, e))
             log("retry", what, "(%s: %s)" % (type(e).__name__, e))
             time.sleep(RETRY_WAIT * min(attempt, 5))
 
@@ -188,7 +194,7 @@ def fetch(url, dest, sha256, size=None, prog=None):
         if prog:
             prog.add(-counted[0])
     os.remove(tmp)
-    raise Error("%s: sha256 %s, expected %s" % (url, got, sha256))
+    raise Replaced("%s: sha256 %s, expected %s" % (url, got, sha256))
 
 
 def fetch_any(urls, *a, **k):
