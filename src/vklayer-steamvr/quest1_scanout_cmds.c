@@ -54,8 +54,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			idx = qs_reserve(&sc);
 		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
 		// scene mode, and no distortion pass
-		// (an app's own picture is not copied for Monado: the distortion pass)
-		bool compose = streaming && idx >= 0 && qs_streaming() && qmc_want(sc);
+		// (an app's of the headset's own the same way, once its picture is known: quest1_appcopy.c)
+		bool compose = streaming && idx >= 0 && (qs_streaming() ? qmc_want(sc) : qap_want(sc));
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
@@ -165,8 +165,17 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		}
 	}
 	if (twin && qs_scene_on) { // a distortion pass: its eye is in its gralloc buffer already, or gets copied there
+		// an app's frame with no eye pass (nothing over it): decided here, a stream's is at its copy (qmc_noeye)
+		const bool app = qap_showing();
 		pthread_mutex_lock(&qs_cbst_lock);
-		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, app);
+		const bool fresh = app && e->runs == 0 && !e->noeye;
+		pthread_mutex_unlock(&qs_cbst_lock);
+		const bool want = fresh && half_img && qap_want(qs_direct_scs[0]);
+		pthread_mutex_lock(&qs_cbst_lock);
+		e = qs_cbst_get(cb, false);
+		if (want && e)
+			e->compose = e->noeye = true;
 		bool rendered = e && e->in_run && e->redirect, run = e && e->in_run;
 		const bool noeye = e && e->noeye && e->runs == 0;
 		int eye = e ? e->eye : -1, idx = e ? e->idx : -1;
@@ -203,7 +212,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 					found = (int)i;
 			pthread_mutex_unlock(&qs_twin_lock);
 			// (no picture copied into a stream buffer yet: the last copy is still in vrcompositor's, the pass runs)
-			const bool drop = found >= 0 && qmc_latest() >= 0;
+			// (an app's is copied at the submit)
+			const bool drop = found >= 0 && (app || qmc_latest() >= 0);
 			pthread_mutex_lock(&qs_cbst_lock);
 			e = qs_cbst_get(cb, false);
 			if (e) {
@@ -434,6 +444,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u, %s\n", (void *)cb, n, ic, fi, qs_drawn_name(cb));
 	qs_ts_draw(cb, n * ic);
+	if (atomic_load(&qs_app_ns) && qap_showing())
+		qap_learn(cb); // (what an app's frame reads: quest1_compose.c)
 	if (qpg_draw(cb, n, ic, fi, vo, fin, next))
 		return;
 	next(cb, n, ic, fi, vo, fin);

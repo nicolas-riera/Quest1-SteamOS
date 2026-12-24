@@ -68,6 +68,7 @@ static void qnv_forget(VkImage image)
 // handle took an entry back, and vrcompositor ran out of them after a few of vrlink's decoder resets (2026-11-11:
 // "Unable to create VkImage", and vrlink waited for its texture forever).
 static void qcp_forget(VkDevice device, VkImage nv12);
+static void qap_forget_image(VkImage img); // quest1_appcopy.c
 
 static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks *alloc)
 {
@@ -75,6 +76,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, c
 	if (image) {
 		qcp_forget(device, image); // (its RGBA copy's view of it goes first)
 		qpg_forget_image(image); // (quest1_pagecut.c)
+		qap_forget_image(image);
 		qs_scene_forget(image); // (quest1_scanout.c)
 		qdb_mod_forget(image); // before the driver frees the handle: another thread's new image may get it at once
 	}

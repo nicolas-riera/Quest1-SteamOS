@@ -26,3 +26,13 @@ q1_high_ring_process(const char *prog)
 {
 	return prog && !strcmp(prog, "vrcompositor");
 }
+
+//! How many submissions the process @p prog may have waiting or on the GPU, 0: as many as it likes. SteamVR's pages are drawn 72 times a
+//! second whether the GPU gets to them or not: vkQueueSubmit gives the work to a thread and returns, so nothing told them, and beside a
+//! game that took the GPU they were 370 pictures, five seconds, behind, each still drawn (2026-12-24, docs/quest-games.md). With three
+//! they are drawn as often as the GPU can.
+static inline int
+q1_submits_ahead(const char *prog)
+{
+	return prog && !strcmp(prog, "vrwebhelper") ? 3 : 0;
+}

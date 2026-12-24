@@ -2,6 +2,7 @@
 // Part of quest1_modifier.c (included by it, in this order: one translation unit).
 
 static void qmc_noeye(VkCommandBuffer cb); // quest1_compose.c
+static void qap_note_view(VkImageView view, const VkImageViewCreateInfo *ci); // quest1_appcopy.c
 
 //! vkCmdPipelineBarrier: vrcompositor's barrier on an NV12 image of vrlink's, before it reads the frame: the frame is
 //! copied into the RGBA image it reads instead. Every barrier then goes on to direct scanout's when it is on.
@@ -51,8 +52,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device, const VkI
 	int n = qnv_find(ci->image);
 	if (n < 0) {
 		const VkResult r = qs_enabled() ? qs_CreateImageView(device, ci, alloc, out) : next(device, ci, alloc, out);
-		if (r == VK_SUCCESS)
+		if (r == VK_SUCCESS) {
 			qpg_note_view(*out, ci); // (quest1_pagecut.c)
+			qap_note_view(*out, ci);
+		}
 		return r;
 	}
 	int k = !qdb_vrlink() ? qcp_get(device_of(device), device, n) : -1;

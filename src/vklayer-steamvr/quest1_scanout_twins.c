@@ -106,10 +106,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL qs_CreateImageView(VkDevice device, const 
 }
 
 static void qpg_forget_view(VkImageView view); // quest1_pagecut.c
+static void qap_forget_view(VkImageView view); // quest1_appcopy.c
 static VKAPI_ATTR void VKAPI_CALL qs_DestroyImageView(VkDevice device, VkImageView view, const VkAllocationCallbacks *alloc)
 {
 	struct device *d = device_of(device);
 	qpg_forget_view(view); // (quest1_pagecut.c)
+	qap_forget_view(view);
 	PFN_vkDestroyImageView next = (PFN_vkDestroyImageView)d->gdpa(device, "vkDestroyImageView");
 	pthread_mutex_lock(&qs_twin_lock);
 	for (unsigned i = 0; i < qs_nviews; i++)

@@ -226,4 +226,5 @@ static void qdb_mod_forget(VkImage image)
 #include "quest1_modifier_record.c"
 #include "quest1_modifier_pose.c"
 #include "quest1_modifier_hooks.c"
+#include "quest1_appcopy.c"
 #include "quest1_compose.c"

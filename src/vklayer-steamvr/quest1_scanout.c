@@ -325,6 +325,9 @@ static void qs_hud_closed(VkCommandBuffer cb)
 
 // quest1_compose.c: Steam Link VR's picture composited by Monado
 static bool qmc_want(struct qd_swapchain *sc);
+static bool qap_want(struct qd_swapchain *sc);   // ... an app's, whether this frame goes that way
+static bool qap_showing(void);                   // quest1_appcopy.c
+static void qap_learn(VkCommandBuffer cb);
 static void qmc_cb_begin(VkCommandBuffer cb);
 static void qmc_capture(VkCommandBuffer cb);
 static int qmc_latest(void);

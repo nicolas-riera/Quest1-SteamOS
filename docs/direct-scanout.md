@@ -19,8 +19,12 @@ pass stretched over the eye's buffer. An app's frames read their pose from two m
 Checked in snapshots of the panels: helloxr's surroundings show, the dashboard over them, 71.6 frames a second. A real stream at 104 Hz as before (103.7 at
 rest, 0 to 2.4 late frames a minute with Steam's pages at work).
 
-Left: the distortion pass costs an app what it cost the stream before 2026-12-04, ~4 ms of GPU a frame. Monado could read an app's picture itself,
-as it reads the stream's: its buffers are shared by file descriptor already.
+The distortion pass cost an app what it cost the stream before 2026-12-04, ~4 ms of GPU a frame, and the eyes' own passes 3 more, on a ring that goes
+before the app's. Since the same day an app's picture goes to Monado as the stream's does (`quest1_appcopy.c`; quest-games.md, "A frame's time", has why
+and how). **Not run on the headset yet.** "drawapp" in `/tmp/quest1-layer` is the old way.
+
+What was called "how many layers the pass draws" here is which picture of the ring of three is the newest, 0 to 2, read in the vertex shader:
+`qs_pictured` holds because an app that draws goes round. One that stops on 0 for more than half a second (loading) is black until its next frame. Open.
 
 ## Current state (2026-11-01)
 
