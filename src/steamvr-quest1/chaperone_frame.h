@@ -32,7 +32,10 @@ void Quest1FrameApply(vr::DriverPose_t &pose);
 bool Quest1FrameFloorWanted();
 //! Gives the finder a depth update. Quest1FrameFloorWanted: the floor is still being looked for, so the camera computes the
 //! depth for it even while the room view is not shown.
-void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid);
+//! offset: Quest1FrameOffset as rawPose was read. The depth takes tens of ms, and the floor may move meanwhile.
+void Quest1FrameFloorDepth(const float rawPose[12], double offset, const StereoDense &grid);
+//! The height that Quest1FrameApply adds to a pose at the moment.
+double Quest1FrameOffset();
 //! SteamVR's events: the dashboard is up (a move of the floor waits for it a little), a room setup starts (the floor
 //! stays as it is from then on), a playspace was committed (the file is read at once).
 void Quest1FrameDashboard(bool up);

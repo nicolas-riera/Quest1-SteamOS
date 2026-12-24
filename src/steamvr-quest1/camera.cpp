@@ -1690,7 +1690,7 @@ private:
 		views.CellGrays(byId, grid.data(), grays.data());
 		dense.SetGrays(grays.data());
 		dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
-		Quest1FrameFloorDepth(pose, dense); // while no playspace is saved (chaperone_frame.h)
+		Quest1FrameFloorDepth(pose, poseOffset, dense); // while no playspace is saved (chaperone_frame.h)
 		gridKnown.resize(grays.size());
 		for (size_t i = 0; i < grays.size(); i++)
 			gridKnown[i] = dense.CellSource((int)i) == StereoDense::kMeasured || dense.CellSource((int)i) == StereoDense::kFused;
@@ -1805,6 +1805,7 @@ private:
 					frameSets = 0;
 					const int64_t t0 = MonoNs(), depthBefore = lastDepthCapNs;
 					const double cpu0 = ThreadCpuMs();
+					poseOffset = Quest1FrameOffset();
 					const bool havePose = MeshPose(cap, true, meshPose), ok = DenseStep(img, cap, meshPose, havePose, floorOnly);
 					if (!ring->Done() || !ok)
 						continue; // torn frame set
@@ -1861,6 +1862,7 @@ private:
 	std::vector<uint8_t> gridKnown; //!< per cell of the grid: measured, not filled
 	bool denseBottomOk = false, denseTopOk = false, denseOn = false;
 	CameraViews views;
+	double poseOffset = 0; //!< what the frame added to the height of DenseStep's pose
 	uint32_t gridTurn = 0; //!< the depths so far: the grid's and the top pair's turn (DenseStep)
 	bool gridNew = true;   //!< a grid the views have not read yet
 	float viewsPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; //!< the head's when the views last read the grid

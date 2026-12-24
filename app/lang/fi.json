@@ -63,7 +63,7 @@
  "waiting-quest": "Odotetaan Oculus Questia…",
  "choose": "Mitä laseja haluat käyttää?",
  "searching": "Etsitään muita laitteita…",
- "serial-end": "sarjanumeron loppu {0}",
+ "serial-number": "sarjanumero {0}",
  "compatible": "Yhteensopiva",
  "incompatible": "Ei yhteensopiva",
  "android-device": "Android-laite",
@@ -312,6 +312,8 @@
  "err-no-release": "Vakaata versiota ei ole vielä. Valitse testiversiot asetuksista.",
  "err-first-start": "SteamOS ei ole vielä vastannut. Pue lasit: jos SteamOS näkyy, kaikki on hyvin.",
  "err-disk": "Lasien levy ei avautunut: {0}",
+ "err-no-smb": "Mikään tällä tietokoneella ei avaa verkkojakoja. Asennettava: {0}.",
+ "err-no-terminal": "Tältä tietokoneelta ei löytynyt päätettä.",
  "err-ssh": "Lasit eivät vastanneet: {0}",
  "unit-b": "t",
  "unit-kb": "kt",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Käynnistetäänkö lasit nyt uudelleen?",
  "cli-update-now": "Päivitetäänkö nyt?",
  "cli-current": "SteamOS on ajan tasalla.",
- "cli-made": "Varmuuskopio: {0}"
+ "cli-made": "Varmuuskopio: {0}",
+ "headsets": "Lasit",
+ "forget-headset": "Poista luettelosta",
+ "add-headset": "Lisää lasit",
+ "last-backup": "Varmuuskopio {0}",
+ "other-headset": "Nämä eivät ole lasit {0}. Jätä vain ne kytketyiksi.",
+ "backup-of-headset": "Tämä varmuuskopio on laseista {0}."
 }

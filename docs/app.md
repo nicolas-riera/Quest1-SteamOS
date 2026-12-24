@@ -10,6 +10,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 
 - **Finding the headset.** adb and fastboot are asked once a second; the installer's micro Linux and SteamOS are looked for on the
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
+- **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
+  started for.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
   so the headset restarts there for a moment. Every Meta build is accepted.
 - **The refresh rates** the panels take are one of the checks' lines, "72, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
@@ -18,16 +20,21 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
+  An installation that had ended without the app seeing it (a first start that took too long, a PC that went off) is not made again:
+  "Resume" finds SteamOS running, or on the headset, and only does what was left (`work.rs`, `made`).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
-  on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
-  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
-  finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+  on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
+  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
+  ("Oculus Quest 1PABCDE0123456 2026-12-24.q1backup") and in its header since 2026-12-24; older ones are found and restored the same.
+  The same hash finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
   next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
-- **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
+- **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)). Its files
+  open in the PC's own file manager and its shell in the PC's own terminal, on Windows, Linux and macOS; on Linux the files need GVfs, and the app
+  names the packages when they are missing.
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
   an old driver would otherwise show nothing at all (same pages; the film costs a third of a core).
@@ -41,6 +48,31 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+
+## Several headsets (2026-12-24)
+
+- **The list.** A headset that runs SteamOS joins it as it is plugged in; so does one that was just installed. With a second headset, known or
+  plugged in, a tab "Headsets" shows them all: serial number, storage, where it is, the day of its last backup. The one that is picked
+  is the one that every page and every work acts on, and its number stands beside the tabs. With one headset nothing of this shows;
+  the settings lead to the list all the same.
+- **Taken off the list**, a headset is only forgotten: nothing is written to it, its backups stay. It comes back the next time it is
+  plugged in. Without any, the app is as at its first start.
+- **The setup ends by itself** when a headset that runs SteamOS is plugged in and the app knows of none, or not of this one: from the
+  welcome to the choice of a headset, never once one was taken for an installation, nor under a work. The next start opens on it.
+- **The page follows the cable** only when the headset it shows is not there and another one, alone, is plugged in. Only that page does:
+  "Help" and what erases never change their headset by themselves.
+- **They all have the same address** (`192.168.77.1`), in SteamOS as in the installer. So each command is run with the number of the
+  headset it is for, which the shell there compares first (`headset.rs`, `only`); the installer says its own (`GET /info`), and is asked
+  again each time it did not answer for a moment, a copy's threads after 1 s of silence. adb and fastboot always get `-s`.
+- **What cannot work: two headsets on SteamOS or in the installer at once.** The PC reaches one of them, and nobody chooses which. The
+  app shows the one that answers as connected and the other as not connected; what is asked of the other ends with "This is not the
+  headset ..., leave only that one plugged in", or waits as for a cable that is out when it happens during a work. Any number of them under
+  Android or in their bootloader beside it is fine.
+- **On the command line**, `--serial NUMBER` (its end is enough) says which one; without it, a question when there are several.
+- **Settings of an older app** are read: its headset is the list's first, and gets its number when it is next plugged in.
+
+The project has one headset: all of this is tested against made-up ones (`src/engine/fake.rs`), which answer as adb, fastboot, the installer
+and ssh do and keep what was done to each.
 
 ## macOS (2026-12-23)
 

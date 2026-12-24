@@ -63,7 +63,7 @@
  "waiting-quest": "Venter på en Oculus Quest…",
  "choose": "Hvilket headset vil du bruge?",
  "searching": "Søger efter andre enheder…",
- "serial-end": "serienummer, der slutter på {0}",
+ "serial-number": "serienummer {0}",
  "compatible": "Kompatibel",
  "incompatible": "Ikke kompatibel",
  "android-device": "Android-enhed",
@@ -312,6 +312,8 @@
  "err-no-release": "Der er ingen stabil version endnu. Vælg testversionerne i indstillingerne.",
  "err-first-start": "SteamOS har ikke svaret endnu. Tag headsettet på: viser det SteamOS, er alt godt.",
  "err-disk": "Headsettets disk kunne ikke åbnes: {0}",
+ "err-no-smb": "Intet på denne pc åbner netværksdrev. Skal installeres: {0}.",
+ "err-no-terminal": "Der blev ikke fundet en terminal på denne pc.",
  "err-ssh": "Headsettet svarede ikke: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Genstart headsettet nu?",
  "cli-update-now": "Opdater nu?",
  "cli-current": "SteamOS er opdateret.",
- "cli-made": "Backup: {0}"
+ "cli-made": "Backup: {0}",
+ "headsets": "Headsets",
+ "forget-headset": "Fjern fra listen",
+ "add-headset": "Tilføj et headset",
+ "last-backup": "Backup fra {0}",
+ "other-headset": "Dette er ikke headsettet {0}. Lad kun det være tilsluttet.",
+ "backup-of-headset": "Denne backup er fra headsettet {0}."
 }

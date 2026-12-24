@@ -79,9 +79,9 @@ ssh -F none -i <app>/id_ed25519 -o IdentitiesOnly=yes -o HostKeyAlias=quest1 -o 
 | | Windows | Linux |
 | --- | --- | --- |
 | Open the disk | ssh `quest1-pc share open` gives `{"share", "user", "password"}`; `WNetAddConnection2W("Q:", \\192.168.77.1\Oculus Quest, password, user, CONNECT_TEMPORARY)` with a free letter | the same; `gio mount "smb://steamos@192.168.77.1/Oculus%20Quest"`, the domain (`WORKGROUP`) and the password on its standard input |
-| Show it | `ShellExecute("Q:\")` | `xdg-open` of that address |
+| Show it | `ShellExecute("Q:\")` | `xdg-open` of the folder GVfs shows it as (`gio info`, "local path"), of the address without one |
 | Eject | `WNetCancelConnection2W("Q:", 0, FALSE)` (error 2401: a file is open on it), then ssh `quest1-pc share close` | `gio mount -u`, then the same |
-| Terminal | `CreateProcess("ssh -t ...", CREATE_NEW_CONSOLE)`: it opens in the terminal the user chose | `xdg-terminal-exec`, else `konsole -e`, `gnome-terminal --`, ... with `ssh -t ...` |
+| Terminal | `CreateProcess("ssh -t ...", CREATE_NEW_CONSOLE)`: it opens in the terminal the user chose | `xdg-terminal-exec`, `$TERMINAL`, else `konsole -e`, `gnome-terminal --`, ... with `ssh -t ...` |
 | The page | ssh `quest1-pc state`, 0.6 s with ssh (0.1 s on the headset): below | the same |
 | Is it there? | TCP to 22: on. Only 23: starting, or off and charging. Neither: no cable, asleep, or off | the same |
 
@@ -94,6 +94,39 @@ ssh -F none -i <app>/id_ed25519 -o IdentitiesOnly=yes -o HostKeyAlias=quest1 -o 
 and the versions of the system ([updates.md](updates.md)): `version` and its `release` (`1.2.3`), `previous` and `previous_release`,
 `next` (made, starts at the next restart), `failed` (its release, or its id: tried and not kept). `""` for what there is not: the
 test version and one made from a folder have no release, the development layout has no versions.
+
+## Linux and macOS (2026-12-24)
+
+**The files, Linux.** GVfs mounts the share, with the password on a pipe, and shows it as a folder
+(`/run/user/1000/gvfs/smb-share:...`): the app opens that folder, so Dolphin and every other file manager can, without a question. A share left
+from before the headset restarted holds the password of then: when it does not list any more, it is unmounted and mounted again. A PC without
+GVfs or its SMB part gets the names of the packages for its distribution (Debian and Ubuntu: `gvfs-backends`, `gvfs-fuse`, `libglib2.0-bin`;
+Fedora: `gvfs-smb`, `gvfs-fuse`; Arch: `gvfs-smb`; openSUSE: `gvfs-backend-samba`, `gvfs-fuse`); so does KDE without that folder, where
+Dolphin would open the address by itself and ask for a password nobody knows. Two ways to hand it to KDE were tried and left:
+
+- in the address, over the session's bus (`org.freedesktop.FileManager1`): Dolphin starts itself again with that address on its command
+  line, which every user of the PC can read, and writes it in the recent files;
+- told to KDE's keeper of passwords (`kpasswdserver`, `addAuthInfo`): it wants to open KDE's wallet first, and waits for the answer to the
+  dialog that makes one.
+
+**The terminal, Linux.** The desktop's choice (`xdg-terminal-exec`), `$TERMINAL`, then konsole, gnome-terminal, ptyxis, kgx, xfce4-terminal,
+mate-terminal, alacritty, kitty, foot, wezterm, `x-terminal-emulator`, xterm, each with its own way to take a command. One that ends with an error
+within 1.5 s (no window here, no terminal behind the wrapper) gives way to the next. What an AppImage adds to the environment is
+taken out of all that the app starts: zsh gives `ARGV0` as its name to every program it runs.
+
+**macOS.** AppleScript's `mount volume` mounts the share, the password in the environment of that one process, which other users cannot read;
+the Finder opens the folder. `open smb://...` would ask for it. The terminal is a file `headset.command`, readable by its owner alone, that `open -a
+Terminal` runs with the same ssh and the same options; it holds paths and no secret.
+
+**What was run.** The app itself (its command line, and the button's own function) in a Debian 13 made for it in WSL, in a network of
+its own where 192.168.77.1 was a second sshd, `quest1-pc`'s own pairing and Samba configuration: paired, mounted, listed, read, written, opened a
+second time, opened after the headset "restarted" with another password, closed, and without GVfs's SMB part or without `gio`. The folder was looked at in
+Dolphin's window. The terminal: konsole, gnome-terminal, xfce4-terminal, alacritty, kitty, xterm and `x-terminal-emulator` each opened a shell on
+that sshd; foot (Wayland only) and an `xdg-terminal-exec` that finds nothing gave way to xterm. The command lines of all processes were recorded
+all along: the password was in none, nor in a file of the user's.
+
+**Not run:** any of it with a headset; Nautilus' and Thunar's windows, a Wayland desktop, ptyxis, kgx, mate-terminal and wezterm; Fedora, Arch
+and openSUSE, whose packages' names were not tried; and on macOS nothing at all: its commands were read, and the file for Terminal has a unit test.
 
 ## Measured (2026-12-23)
 
@@ -159,6 +192,5 @@ for a result with less in it. USB mass storage is out too: Windows does not read
   been written: on the development headset they are read-only.
 - **A folder with a link to `/`** deleted from the PC: tried with links inside a test folder only, on the headset; with links out of it
   against the same Samba on a PC.
-- **Linux:** `gio mount`, list, copy, unmount against the same Samba on the same PC; not over USB, not in a file manager's window, not with
-  KDE's.
+- **Linux and macOS with a headset**: below, what was run without one.
 - **Sleep:** what an open drive does when the headset falls asleep.

@@ -380,6 +380,7 @@ export component Confirm-page inherits Body {
     property <bool> wide: self.inner >= 640px;
     property <bool> agreed;
     Title { text: T.confirm; }
+    if App.target != "" : Label { text: "Oculus Quest, " + App.target; font-weight: 600; }
     if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
     if !App.backup-made && !App.again : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
     if root.wide : HorizontalLayout {

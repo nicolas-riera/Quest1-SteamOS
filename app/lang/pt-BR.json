@@ -63,7 +63,7 @@
  "waiting-quest": "Aguardando um Oculus Quest…",
  "choose": "Qual headset você quer usar?",
  "searching": "Procurando outros dispositivos…",
- "serial-end": "número de série terminado em {0}",
+ "serial-number": "número de série {0}",
  "compatible": "Compatível",
  "incompatible": "Não compatível",
  "android-device": "Dispositivo Android",
@@ -312,6 +312,8 @@
  "err-no-release": "Ainda não há versão estável. Escolha as versões de teste nas configurações.",
  "err-first-start": "O SteamOS ainda não respondeu. Coloque o headset: se aparecer o SteamOS, está tudo certo.",
  "err-disk": "O disco do headset não abriu: {0}",
+ "err-no-smb": "Nada neste PC abre compartilhamentos de rede. Para instalar: {0}.",
+ "err-no-terminal": "Nenhum terminal foi encontrado neste PC.",
  "err-ssh": "O headset não respondeu: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Reiniciar o headset agora?",
  "cli-update-now": "Atualizar agora?",
  "cli-current": "O SteamOS está atualizado.",
- "cli-made": "Backup: {0}"
+ "cli-made": "Backup: {0}",
+ "headsets": "Headsets",
+ "forget-headset": "Remover da lista",
+ "add-headset": "Adicionar um headset",
+ "last-backup": "Backup de {0}",
+ "other-headset": "Este não é o headset {0}. Deixe conectado só ele.",
+ "backup-of-headset": "Este backup é do headset {0}."
 }

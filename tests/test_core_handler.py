@@ -86,3 +86,6 @@ def test_cores_bounded_in_bytes(tmp_path):
     subprocess.run(["sh", str(tmp_path / "q1-core"), "42", "11", "1000", "vrserver"], input=b"memory", env=env, check=True)
     if "low disk" not in (tmp_path / "kmsg").read_text():
         assert [p.name for p in cores.glob("core.*")] == ["core.vrserver.42.1000.zst"]
+        # one that is over it alone goes, and does not take the others with it
+        subprocess.run(["sh", str(tmp_path / "q1-core"), "43", "11", "1001", "steam"], input=os.urandom(5000), env=env, check=True)
+        assert [p.name for p in cores.glob("core.*")] == ["core.vrserver.42.1000.zst"]

@@ -127,6 +127,9 @@ class FakeBlocks:
     def __init__(self):
         self.yes, self.kept = False, {}
 
+    def number(self):
+        return "1PABC"
+
     def parts(self):
         return {"id": "x", "slot": "a", "chunk": 4, "parts": [{"name": "boot_a", "size": 4, "used": 4}]}
 
@@ -159,7 +162,8 @@ def test_a_backup_and_its_way_back(ag, monkeypatch):
     with pytest.raises(RuntimeError, match="no such partition"):
         ag.req("GET", "/chunk?part=xbl&n=0")
     # while the PC copies, the LED fades and no work starts; it ends when the PC says so
-    assert ag.json("GET", "/info")["state"] == "copying"
+    info = ag.json("GET", "/info")
+    assert info["state"] == "copying" and info["serial"] == "1PABC"  # every headset has this address: the app asks who answers
     with pytest.raises(RuntimeError, match="409"):
         ag.json("POST", "/install", {"wipe": True})
     ag.json("POST", "/copied", {})

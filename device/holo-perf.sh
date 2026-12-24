@@ -324,8 +324,8 @@ head -c 4294967296 | nice -n 10 zstd -q -1 -o "$F" && log "$@" "$F" || { rm -f "
 # 256 MB for all of them together, the newest first (the four of one day held 42 MB, 2026-12-23)
 total=0
 for f in $(ls -1t $D/core.* 2>/dev/null); do
-	total=$((total + $(stat -c %s "$f")))
-	[ $total -le ${CORES_MAX:-268435456} ] || rm -f "$f"
+	size=$(stat -c %s "$f")
+	if [ $((total + size)) -le ${CORES_MAX:-268435456} ]; then total=$((total + size)); else rm -f "$f"; fi
 done
 exit 0
 EOF

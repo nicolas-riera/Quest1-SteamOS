@@ -29,6 +29,10 @@ fn open(port: u16) -> bool {
 }
 
 pub fn link() -> Link {
+    #[cfg(test)]
+    if true {
+        return super::fake::link();
+    }
     if open(22) {
         Link::On
     } else if open(23) {
@@ -54,6 +58,7 @@ fn openssh(name: &str) -> PathBuf {
 /// ~/.ssh is neither read nor written.
 fn ssh(more: &[&str]) -> Command {
     let mut c = Command::new(openssh("ssh"));
+    sys::own_env(&mut c);
     let known = dir().join("known_hosts").to_string_lossy().replace('\\', "/");
     c.args(["-F", "none", "-i"]).arg(dir().join("id_ed25519"));
     for o in [
@@ -92,21 +97,49 @@ pub fn pair() -> Res<Value> {
     if let Some(e) = v["error"].as_str() {
         return Err(Fault::Other(e.into()));
     }
-    let known: String = v["hostkeys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| format!("quest1 {k}\n")).collect();
-    std::fs::write(dir().join("known_hosts"), known)?;
+    let file = dir().join("known_hosts");
+    let new = v["hostkeys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| format!("quest1 {k}"));
+    std::fs::write(&file, hosts(new.collect(), &std::fs::read_to_string(&file).unwrap_or_default()))?;
     Ok(v)
 }
 
-/// One command in the headset. A PC it does not know yet is paired first.
-pub fn run(command: &str) -> Res<String> {
+/// The keys of the headsets this PC was plugged into, the last one's first: going from one to another asks for no new pairing.
+fn hosts(mut lines: Vec<String>, old: &str) -> String {
+    for l in old.lines() {
+        if lines.len() < 60 && !lines.iter().any(|n| n == l) {
+            lines.push(l.into());
+        }
+    }
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// `command`, for the headset `who` alone ("": any): they all have the same address, and what is asked of one must not be done to another
+/// that was plugged in instead. One whose bootloader does not tell its number is taken at its word.
+fn only(who: &str, command: &str) -> String {
+    let who: String = who.chars().filter(char::is_ascii_alphanumeric).collect();
+    if who.is_empty() {
+        return command.into();
+    }
+    format!("s=$({SERIAL}); [ -z \"$s\" ] || [ \"$s\" = {who} ] || exit {OTHER}; {command}")
+}
+const SERIAL: &str = r"sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline";
+const OTHER: i32 = 78;
+
+/// One command in the headset `who`. A PC it does not know yet is paired first.
+pub fn run(who: &str, command: &str) -> Res<String> {
+    let command = only(who, command);
     let once = || -> Res<String> {
+        #[cfg(test)]
+        if true {
+            return super::fake::ssh(&command).map_err(|(code, e)| failed(who, code, &e));
+        }
         let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
         sys::hide(&mut c);
-        let o = c.arg(command).stdin(Stdio::null()).output().map_err(other)?;
+        let o = c.arg(&command).stdin(Stdio::null()).output().map_err(other)?;
         if o.status.success() {
             Ok(String::from_utf8_lossy(&o.stdout).into_owned())
         } else {
-            Err(Fault::Other(format!("{} {}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim())))
+            Err(failed(who, o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim()))
         }
     };
     match once() {
@@ -119,8 +152,14 @@ pub fn run(command: &str) -> Res<String> {
     }
 }
 
+fn failed(who: &str, code: i32, said: &str) -> Fault {
+    if code == OTHER { Fault::Told("other-headset", vec![who.into()]) } else { Fault::Other(format!("{code} {said}")) }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
+    /// The headset's own number, "" when it does not tell it.
+    pub serial: String,
     pub battery: u32,
     pub charging: bool,
     pub used: u64,
@@ -142,15 +181,18 @@ pub fn look_again(known: Option<&State>) -> Duration {
     Duration::from_secs(if known.is_some_and(|k| k.asleep) { 2 } else { 15 })
 }
 
+/// Of whichever headset answers: it says which one it is.
 pub fn state() -> Res<State> {
-    read_state(&run("quest1-pc state")?)
+    read_state(&run("", &format!("quest1-pc state && {SERIAL}"))?)
 }
 
 fn read_state(s: &str) -> Res<State> {
+    let (s, serial) = s.trim().split_once('\n').unwrap_or((s, ""));
     let v: Value = serde_json::from_str(s).map_err(other)?;
     let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| v[k].as_u64().unwrap_or(0);
     Ok(State {
+        serial: serial.trim().into(),
         battery: n("battery") as u32,
         charging: v["charging"] == true,
         used: n("used"),
@@ -166,13 +208,19 @@ fn read_state(s: &str) -> Res<State> {
 }
 
 /// Its files as a disk of the PC, opened in the file explorer.
-pub fn open_files() -> Res<()> {
-    let v: Value = serde_json::from_str(&run("quest1-pc share open")?).map_err(other)?;
+pub fn open_files(who: &str) -> Res<()> {
+    let v: Value = serde_json::from_str(&run(who, "quest1-pc share open")?).map_err(other)?;
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-    let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Told("err-disk", vec![e]))?;
+    let at = mount(&s("share"), &s("user"), &s("password"))?;
     sys::open(at);
     watch_files();
     Ok(())
+}
+
+/// The share's address. Never with its password: it shows in lists of processes, title bars and recent files.
+#[cfg(any(test, not(windows)))]
+fn share_url(user: Option<&str>, share: &str) -> String {
+    format!("smb://{}{HOST}/{}", user.map_or(String::new(), |u| format!("{u}@")), share.replace(' ', "%20"))
 }
 
 fn mounted() -> PathBuf {
@@ -206,12 +254,12 @@ pub fn close_files() {
     let Ok(at) = std::fs::read_to_string(mounted()) else { return };
     if unmount(at.trim(), link() != Link::On) {
         let _ = std::fs::remove_file(mounted());
-        let _ = run("quest1-pc share close");
+        let _ = run("", "quest1-pc share close");
     }
 }
 
 #[cfg(windows)]
-fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
+fn mount(share: &str, user: &str, password: &str) -> Res<String> {
     use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W, WNetGetConnectionW};
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
     let remote = format!(r"\\{HOST}\{share}");
@@ -244,11 +292,11 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
                 85 | 1202 => break, // the letter is taken after all (a remembered drive)
                 // for some 20 s after the cable was out, Windows still thinks that nobody is there
                 53 | 64 | 1203 if tries < 12 => std::thread::sleep(Duration::from_secs(2)),
-                e => return Err(super::plain(&std::io::Error::from_raw_os_error(e as i32))),
+                e => return Err(disk(super::plain(&std::io::Error::from_raw_os_error(e as i32)))),
             }
         }
     }
-    Err("no free drive letter".into())
+    Err(disk("no free drive letter".into()))
 }
 
 #[cfg(windows)]
@@ -259,8 +307,8 @@ fn unmount(at: &str, gone: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
-    let at = sys::mount_share(&format!("smb://{HOST}/{}", share.replace(' ', "%20")), user, password)?;
+fn mount(share: &str, user: &str, password: &str) -> Res<String> {
+    let at = sys::mount_share(&share_url(None, share), user, password).map_err(disk)?;
     let _ = std::fs::write(mounted(), &at);
     Ok(at)
 }
@@ -271,30 +319,105 @@ fn unmount(at: &str, gone: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn open_shell() -> Res<()> {
-    run("true")?;
+pub fn open_shell(who: &str) -> Res<()> {
+    run(who, "true")?;
     sys::terminal(&ssh(&["-t"])).map_err(other)
 }
 
+/// By GVfs, which GNOME, Xfce, Cinnamon, MATE and others bring, and most KDE desktops have too. It shows the share as a folder, which any
+/// file manager opens without a question. KDE's own way (kio-extras) is not used: it asks for the password, and there is no way to tell
+/// it that neither shows it in the list of processes nor opens KDE's wallet first (both tried, 2026-12-24).
 #[cfg(not(any(windows, target_os = "macos")))]
-fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
-    let url = format!("smb://{user}@{HOST}/{}", share.replace(' ', "%20"));
-    let mut c = Command::new("gio")
-        .args(["mount", &url])
+fn mount(share: &str, user: &str, password: &str) -> Res<String> {
+    let url = share_url(Some(user), share);
+    let missing = || Fault::Told("err-no-smb", vec![smb_package(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()).into()]);
+    let ready = |e: String| if no_smb(&e) { missing() } else { disk(e) };
+    let mut at = None;
+    if gio_mount(&url, password).map_err(ready)? {
+        at = gio_local(&url);
+        if at.is_none() {
+            // mounted before the headset restarted: a dead one, whose password is the old one's
+            unmount(&url, true);
+            gio_mount(&url, password).map_err(ready)?;
+        }
+    }
+    let _ = std::fs::write(mounted(), &url);
+    let at = at.or_else(|| gio_local(&url)).unwrap_or_default();
+    if !at.is_empty() {
+        return Ok(at);
+    }
+    // without that folder, only the file managers that know GVfs open the address
+    if std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').any(|d| d == "KDE") {
+        close_files();
+        return Err(missing());
+    }
+    Ok(url)
+}
+
+/// True: it was mounted already.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn gio_mount(url: &str, password: &str) -> Result<bool, String> {
+    let mut c = sys::quiet("gio")
+        .args(["mount", url])
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("gio: {}", super::plain(&e)))?;
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { NO_GIO.into() } else { format!("gio: {}", super::plain(&e)) })?;
     // it asks for the domain, then the password
     let _ = c.stdin.take().unwrap().write_all(format!("WORKGROUP\n{password}\n").as_bytes());
     let o = c.wait_with_output().map_err(|e| super::plain(&e))?;
-    let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
-    if !o.status.success() && !said.contains("already mounted") {
-        return Err(said);
+    let said = gio_said(&String::from_utf8_lossy(&o.stderr));
+    let again = said.contains("already mounted");
+    if o.status.success() || again { Ok(again) } else { Err(said) }
+}
+
+/// The folder where GVfs shows a mounted share to every program, "" without its FUSE part. None: the share does not answer.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn gio_local(url: &str) -> Option<String> {
+    let ask = |what: &str| sys::quiet("gio").args([what, url]).env("LC_ALL", "C.UTF-8").output().ok().filter(|o| o.status.success());
+    ask("list")?; // (what it says of the share itself may be what it remembers)
+    let info = ask("info")?;
+    let Some(path) = String::from_utf8_lossy(&info.stdout).lines().find_map(|l| l.strip_prefix("local path: ").map(str::to_string)) else {
+        return Some(String::new());
+    };
+    // (the folder comes a moment after the share)
+    for _ in 0..10 {
+        if std::fs::read_dir(&path).is_ok() {
+            return Some(path);
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
-    let _ = std::fs::write(mounted(), &url);
-    Ok(url)
+    Some(String::new())
+}
+
+/// Its own words, without the warnings of what runs behind it ("monitor says it's not supported").
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn gio_said(stderr: &str) -> String {
+    stderr.lines().filter(|l| l.starts_with("gio: ")).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+const NO_GIO: &str = "gio: not installed";
+
+/// Is that GIO's way to say that nothing here opens an address like smb://? (A share that does not answer is something else.)
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn no_smb(said: &str) -> bool {
+    said == NO_GIO || ["not supported", "not mountable", "implement mount"].iter().any(|w| said.contains(w))
+}
+
+/// What to install for it, by its name in the distribution.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn smb_package(os_release: &str) -> &'static str {
+    let ids: Vec<&str> = os_release.lines().filter_map(|l| l.strip_prefix("ID=").or(l.strip_prefix("ID_LIKE="))).flat_map(|v| v.trim_matches('"').split(' ')).collect();
+    let is = |names: &[&str]| ids.iter().any(|i| names.contains(i) || names.iter().any(|n| i.starts_with(&format!("{n}-"))));
+    match () {
+        _ if is(&["debian", "ubuntu"]) => "gvfs-backends, gvfs-fuse, libglib2.0-bin",
+        _ if is(&["suse", "opensuse"]) => "gvfs-backend-samba, gvfs-fuse",
+        _ if is(&["fedora", "rhel"]) => "gvfs-smb, gvfs-fuse",
+        _ => "gvfs-smb",
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -302,49 +425,77 @@ fn unmount(at: &str, gone: bool) -> bool {
     sys::quiet("gio").args(["mount", if gone { "-uf" } else { "-u" }, at]).output().is_ok_and(|o| o.status.success())
 }
 
+fn disk(why: String) -> Fault {
+    Fault::Told("err-disk", vec![why])
+}
+
 /// A terminal of the PC, in the headset.
 #[cfg(windows)]
-pub fn open_shell() -> Res<()> {
+pub fn open_shell(who: &str) -> Res<()> {
     use std::os::windows::process::CommandExt;
-    run("true")?; // paired, and it answers: the terminal would only show a line and go
+    run(who, "true")?; // paired, and it answers: the terminal would only show a line and go
     ssh(&["-t"]).creation_flags(0x10).spawn().map_err(other)?; // CREATE_NEW_CONSOLE: in the terminal the user chose
     Ok(())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn open_shell() -> Res<()> {
-    run("true")?;
+pub fn open_shell(who: &str) -> Res<()> {
+    run(who, "true")?;
     let c = ssh(&["-t"]);
-    const TERMINALS: &[&[&str]] = &[
-        &["xdg-terminal-exec"],
-        &["konsole", "-e"],
-        &["gnome-terminal", "--"],
-        &["kgx", "--"],
-        &["ptyxis", "--"],
-        &["xfce4-terminal", "-x"],
-        &["x-terminal-emulator", "-e"],
-        &["xterm", "-e"],
-    ];
-    for t in TERMINALS {
-        if Command::new(t[0])
-            .args(&t[1..])
-            .arg(c.get_program())
-            .args(c.get_args())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
-        {
-            return Ok(());
+    for t in terminals(std::env::var("TERMINAL").ok().as_deref()) {
+        let mut window = sys::quiet(&t[0]);
+        window.args(&t[1..]).arg(c.get_program()).args(c.get_args()).stdout(Stdio::null()).stderr(Stdio::null());
+        let Ok(mut child) = window.spawn() else { continue };
+        // one that cannot open its window says so at once: the next one. (Some give the command to a window that is there, and end well)
+        let mut end = None;
+        for _ in 0..15 {
+            end = child.try_wait().ok().flatten();
+            if end.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
+        if end.is_some_and(|s| !s.success()) {
+            continue;
+        }
+        std::thread::spawn(move || child.wait());
+        return Ok(());
     }
-    Err(Fault::Other("no terminal found".into()))
+    Err(Fault::Told("err-no-terminal", Vec::new()))
+}
+
+/// The terminals there may be, each with what goes before a command and its arguments: the desktop's choice, the user's ($TERMINAL), then
+/// the usual ones.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn terminals(own: Option<&str>) -> Vec<Vec<String>> {
+    const ALL: &[(&str, &[&str])] = &[
+        ("xdg-terminal-exec", &[]),
+        ("konsole", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("ptyxis", &["--"]),
+        ("kgx", &["--"]),
+        ("xfce4-terminal", &["-x"]),
+        ("mate-terminal", &["-x"]),
+        ("alacritty", &["-e"]),
+        ("kitty", &[]),
+        ("foot", &[]),
+        ("wezterm", &["start", "--"]),
+        ("x-terminal-emulator", &["-e"]),
+        ("xterm", &["-e"]),
+    ];
+    let line = |program: &str, before: &[&str]| std::iter::once(program).chain(before.iter().copied()).map(str::to_string).collect::<Vec<_>>();
+    let mut all: Vec<_> = ALL.iter().map(|(p, b)| line(p, b)).collect();
+    if let Some(program) = own.and_then(|t| t.split_whitespace().next()) {
+        let name = program.rsplit('/').next().unwrap_or(program);
+        // (one that is not known: most take xterm's way)
+        all.insert(1, line(program, ALL.iter().find(|(p, _)| *p == name).map_or(&["-e"], |(_, b)| b)));
+    }
+    all
 }
 
 /// The same in the terminal the app itself runs in, or one command there: its exit status.
-pub fn shell_here(command: &[String]) -> Res<i32> {
-    run("true")?;
+pub fn shell_here(who: &str, command: &[String]) -> Res<i32> {
+    run(who, "true")?;
     let mut c = ssh(if command.is_empty() { &["-t"] } else { &["-T"] });
     if !command.is_empty() {
         c.arg(command.join(" "));
@@ -353,44 +504,46 @@ pub fn shell_here(command: &[String]) -> Res<i32> {
 }
 
 /// The new version made beside the one in use, while the headset goes on being used. It starts at the next restart.
-pub fn update(channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
+pub fn update(who: &str, channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
     if channel == Channel::Local {
         let pack = super::web::pack().ok_or(Fault::Other("no version built on this PC".into()))?;
         let files = pack.serve()?;
         // through this very connection, and the headset's channel stays as it is. (--again: also over the same commit)
-        return follow(&format!("quest1-update install --again --base {}", files.base()), Some(files.port), tell, stop);
+        return follow(who, &format!("quest1-update install --again --base {}", files.base()), Some(files.port), tell, stop);
     }
-    follow(&format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), None, tell, stop)
+    follow(who, &format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), None, tell, stop)
 }
 
-pub fn rollback() -> Res<()> {
-    run("quest1-update rollback")?;
-    restart()
+pub fn rollback(who: &str) -> Res<()> {
+    run(who, "quest1-update rollback")?;
+    restart(who)
 }
 
 /// To its bootloader. A system that has no `quest1-pc` (installed before 2026-12-23), or whose ssh does not start, takes it from the
 /// rescue shell of the cable (telnet, root).
-pub fn to_bootloader() {
+pub fn to_bootloader(who: &str) {
     const COMMAND: &str = "systemctl --no-block reboot --reboot-argument=bootloader";
-    if run(COMMAND).is_ok() {
-        return;
+    if !matches!(run(who, COMMAND), Err(Fault::Other(_))) {
+        return; // it goes there, or it is another one
     }
+    let command = only(who, COMMAND);
     if let Ok(mut s) = TcpStream::connect_timeout(&format!("{HOST}:23").parse().unwrap(), Duration::from_secs(3)) {
         std::thread::sleep(Duration::from_millis(500)); // its greeting first: what comes before the shell is lost
-        let _ = s.write_all(format!("{COMMAND}\n").as_bytes());
+        let _ = s.write_all(format!("{command}\n").as_bytes());
         std::thread::sleep(Duration::from_secs(2));
     }
 }
 
-pub fn restart() -> Res<()> {
-    // the answer may not come: it is restarting
-    let _ = run("systemctl --no-block reboot");
-    Ok(())
+pub fn restart(who: &str) -> Res<()> {
+    match run(who, "systemctl --no-block reboot") {
+        Err(e @ Fault::Told(..)) => Err(e),
+        _ => Ok(()), // (the answer may not come: it is restarting)
+    }
 }
 
 /// `port`: one of this PC that the headset reaches as its own while the command runs.
-fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
-    run("true")?;
+fn follow(who: &str, command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
+    run(who, "true")?;
     let lent = port.map(|p| format!("127.0.0.1:{p}:127.0.0.1:{p}"));
     let mut more = vec!["-T", "-o", "BatchMode=yes"];
     if let Some(l) = &lent {
@@ -398,7 +551,7 @@ fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
     }
     let mut c = ssh(&more);
     sys::hide(&mut c);
-    let mut child = c.arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
+    let mut child = c.arg(only(who, command)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
     let mut why = String::new();
     for l in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
         if stop.check().is_err() {
@@ -419,8 +572,8 @@ fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
 }
 
 /// The headset's logs, without personal data (quest1-log report), in a file of `folder`.
-pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
-    run("true")?;
+pub fn logs(who: &str, folder: &std::path::Path) -> Res<PathBuf> {
+    run(who, "true")?;
     let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
     sys::hide(&mut c);
     let o = c.arg("quest1-log report -").stdin(Stdio::null()).output().map_err(other)?;
@@ -436,6 +589,50 @@ pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_terminal_has_its_way_to_take_a_command() {
+        let of = |own: Option<&str>| terminals(own).into_iter().map(|t| t.join(" ")).collect::<Vec<_>>();
+        let all = of(None);
+        assert_eq!((all[0].as_str(), all.last().unwrap().as_str()), ("xdg-terminal-exec", "xterm -e"));
+        for t in ["konsole -e", "gnome-terminal --", "ptyxis --", "kgx --", "xfce4-terminal -x", "alacritty -e", "kitty", "foot"] {
+            assert!(all.iter().any(|a| a == t), "{t}");
+        }
+        assert_eq!(of(Some("/opt/kitty/bin/kitty"))[1], "/opt/kitty/bin/kitty");
+        assert_eq!((of(Some("wezterm"))[1].as_str(), of(Some("st -f x"))[1].as_str()), ("wezterm start --", "st -e"));
+        assert_eq!((of(Some("")), of(Some(" "))), (all.clone(), all));
+    }
+
+    #[test]
+    fn a_shares_address() {
+        assert_eq!(share_url(Some("steamos"), "Oculus Quest"), "smb://steamos@192.168.77.1/Oculus%20Quest");
+        assert_eq!(share_url(None, "Oculus Quest"), "smb://192.168.77.1/Oculus%20Quest");
+    }
+
+    #[test]
+    fn a_pc_that_opens_no_share_says_what_to_install() {
+        assert!(no_smb("gio: smb://x: The specified location is not supported") && no_smb("gio: smb://x/: volume doesn’t implement mount"));
+        assert!(no_smb("gio: smb://x/: Location is not mountable") && no_smb(NO_GIO));
+        let said = "\n(process:780): GVFS-WARNING **: monitor says it's not supported\ngio: smb://x: Connection timed out\n";
+        assert_eq!((gio_said(said).as_str(), no_smb(&gio_said(said))), ("gio: smb://x: Connection timed out", false));
+        assert!(!no_smb("gio: smb://x: Failed to mount Windows share: Connection timed out") && !no_smb(""));
+        let of = smb_package;
+        assert_eq!(of("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), "gvfs-backends, gvfs-fuse, libglib2.0-bin");
+        assert_eq!((of("ID=fedora\n"), of("ID=arch")), ("gvfs-smb, gvfs-fuse", "gvfs-smb"));
+        assert_eq!(of("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"), "gvfs-backend-samba, gvfs-fuse");
+    }
+
+    #[test]
+    fn the_right_headset_or_none() {
+        assert_eq!(only("", "x"), "x");
+        assert!(only("A1; rm -rf /", "x").contains("= A1rmrf ]"), "nothing of a number is a command");
+        assert_eq!(failed("A1", 78, ""), Fault::Told("other-headset", vec!["A1".into()]));
+        // the keys of both stay
+        let one = hosts(vec!["quest1 a".into(), "quest1 b".into()], "");
+        assert_eq!(hosts(vec!["quest1 c".into()], &one), "quest1 c\nquest1 a\nquest1 b\n");
+        assert_eq!(hosts(vec!["quest1 a".into(), "quest1 b".into()], &one), one);
+        assert_eq!(read_state("{\"battery\": 5}\n1PABC\n").unwrap().serial, "1PABC");
+    }
 
     #[test]
     fn its_state() {

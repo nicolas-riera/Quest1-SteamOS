@@ -63,7 +63,7 @@
  "waiting-quest": "Čekání na Oculus Quest…",
  "choose": "Který headset chcete použít?",
  "searching": "Hledání dalších zařízení…",
- "serial-end": "sériové číslo končí na {0}",
+ "serial-number": "sériové číslo {0}",
  "compatible": "Kompatibilní",
  "incompatible": "Nekompatibilní",
  "android-device": "Zařízení s Androidem",
@@ -312,6 +312,8 @@
  "err-no-release": "Stabilní verze zatím nevyšla. Zvolte v nastavení testovací verze.",
  "err-first-start": "SteamOS zatím neodpověděl. Nasaďte si headset: pokud ukazuje SteamOS, je vše v pořádku.",
  "err-disk": "Disk headsetu se neotevřel: {0}",
+ "err-no-smb": "Nic na tomto PC neotevírá síťové sdílené složky. K instalaci: {0}.",
+ "err-no-terminal": "Na tomto PC nebyl nalezen žádný terminál.",
  "err-ssh": "Headset neodpověděl: {0}",
  "unit-b": "B",
  "unit-kb": "kB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Restartovat headset teď?",
  "cli-update-now": "Aktualizovat teď?",
  "cli-current": "SteamOS je aktuální.",
- "cli-made": "Záloha: {0}"
+ "cli-made": "Záloha: {0}",
+ "headsets": "Headsety",
+ "forget-headset": "Odebrat ze seznamu",
+ "add-headset": "Přidat headset",
+ "last-backup": "Záloha z {0}",
+ "other-headset": "Tohle není headset {0}. Nechte zapojený jen ten.",
+ "backup-of-headset": "Tato záloha je z headsetu {0}."
 }

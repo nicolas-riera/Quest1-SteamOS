@@ -4,7 +4,7 @@ import { Part } from "widgets.slint";
 export enum Page {
     none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
     backup, backing-up, backup-stopped, confirm, installing, stopped, done,
-    headset, update, help, dead, horizon, operation
+    headset, update, help, dead, horizon, operation, headsets
 }
 export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
 export enum Stop { failed, unplugged, crashed }
@@ -12,6 +12,7 @@ export enum Stop { failed, unplugged, crashed }
 export struct Device { name: string, detail: string, state: string, ok: bool }
 export struct CheckLine { name: string, value: string, help: string, ok: bool, busy: bool }
 export struct Choice { name: string, detail: string }
+export struct Known { name: string, detail: string, state: string, there: bool, backup: string, shown: bool, listed: bool }
 
 export global App {
     in property <bool> usb-out-on;     // data goes through the cable, to the headset and back
@@ -92,6 +93,16 @@ export global App {
     // --- the installing page's tips (src/tips.rs)
     in property <[string]> tips;
     in property <int> tip;
+
+    // --- the headsets this app knows
+    in property <[Known]> headsets;
+    in property <bool> several;          // there is a choice: their page has its tab
+    in property <bool> any-headset;
+    in property <string> serial;         // of the one that is shown, "" when it is the only one
+    in property <string> serial-end;     // its last characters, for a narrow window
+    in property <string> target;         // of the one that is being installed, "" when there is no other
+    callback choose-headset(int);
+    callback forget-headset(int);
 
     // --- the headset that runs SteamOS
     in property <Headset> headset: Headset.away;

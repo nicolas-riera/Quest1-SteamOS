@@ -63,7 +63,7 @@
  "waiting-quest": "正在等待 Oculus Quest…",
  "choose": "要使用哪一台頭戴裝置？",
  "searching": "正在尋找其他裝置…",
- "serial-end": "序號末碼 {0}",
+ "serial-number": "序號 {0}",
  "compatible": "相容",
  "incompatible": "不相容",
  "android-device": "Android 裝置",
@@ -312,6 +312,8 @@
  "err-no-release": "尚未推出穩定版。請在設定中選擇測試版。",
  "err-first-start": "SteamOS 尚未回應。戴上頭戴裝置：若顯示 SteamOS，就一切正常。",
  "err-disk": "無法開啟頭戴裝置的磁碟：{0}",
+ "err-no-smb": "這台電腦上沒有能開啟網路共用的程式。需要安裝：{0}",
+ "err-no-terminal": "這台電腦上找不到終端機。",
  "err-ssh": "頭戴裝置沒有回應：{0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "現在重新啟動頭戴裝置？",
  "cli-update-now": "現在更新？",
  "cli-current": "SteamOS 已是最新版本。",
- "cli-made": "備份：{0}"
+ "cli-made": "備份：{0}",
+ "headsets": "頭戴裝置",
+ "forget-headset": "從清單中移除",
+ "add-headset": "新增頭戴裝置",
+ "last-backup": "{0} 的備份",
+ "other-headset": "這不是頭戴裝置 {0}。請只連接那一台。",
+ "backup-of-headset": "這份備份屬於頭戴裝置 {0}。"
 }

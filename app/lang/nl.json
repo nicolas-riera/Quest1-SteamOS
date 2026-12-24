@@ -63,7 +63,7 @@
  "waiting-quest": "Wachten op een Oculus Quest…",
  "choose": "Welke headset wil je gebruiken?",
  "searching": "Zoeken naar andere apparaten…",
- "serial-end": "serienummer eindigt op {0}",
+ "serial-number": "serienummer {0}",
  "compatible": "Compatibel",
  "incompatible": "Niet compatibel",
  "android-device": "Android-apparaat",
@@ -312,6 +312,8 @@
  "err-no-release": "Er is nog geen stabiele versie. Kies de testversies in de instellingen.",
  "err-first-start": "SteamOS heeft nog niet gereageerd. Zet de headset op: zie je SteamOS, dan is alles goed.",
  "err-disk": "De schijf van de headset ging niet open: {0}",
+ "err-no-smb": "Niets op deze pc opent netwerkshares. Te installeren: {0}.",
+ "err-no-terminal": "Er is geen terminal gevonden op deze pc.",
  "err-ssh": "De headset reageerde niet: {0}",
  "unit-b": "B",
  "unit-kb": "kB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Headset nu herstarten?",
  "cli-update-now": "Nu bijwerken?",
  "cli-current": "SteamOS is up-to-date.",
- "cli-made": "Back-up: {0}"
+ "cli-made": "Back-up: {0}",
+ "headsets": "Headsets",
+ "forget-headset": "Uit de lijst verwijderen",
+ "add-headset": "Headset toevoegen",
+ "last-backup": "Back-up van {0}",
+ "other-headset": "Dit is niet headset {0}. Laat alleen die aangesloten.",
+ "backup-of-headset": "Deze back-up is van headset {0}."
 }

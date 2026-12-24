@@ -153,6 +153,7 @@ pub fn now() -> u64 {
 
 /// An installer that runs on the headset, with its way out to the internet.
 pub struct Installer {
+    /// (it knows which headset this is: Agent::who)
     pub agent: Agent,
     /// A whole version built on this PC, for the headset to take (web::pack).
     files: Option<super::serve::Server>,
@@ -212,9 +213,13 @@ impl Work {
     /// The installer's image, then the headset into it: a small Linux in its memory, nothing is written. One that runs
     /// there already is taken as it is.
     pub fn installer(&self) -> Res<Installer> {
-        let agent = Agent::default();
+        let mut agent = Agent::of(&self.serial);
         let tell = &self.tell;
-        if agent.get("/info").is_err() {
+        let there = agent.serial();
+        if there.as_ref().is_some_and(|s| !super::same(&self.serial, s)) {
+            return Err(Fault::Told("other-headset", vec![self.serial.clone()]));
+        }
+        if there.is_none() {
             tell(Event::Start("files".into()));
             let own = if self.channel == Channel::Local { web::local().map(|l| l.0) } else { None };
             let img = own.clone().unwrap_or_else(|| sys::cache_dir().join("installer.img"));
@@ -228,12 +233,14 @@ impl Work {
             tell(Event::Done("files".into()));
 
             tell(Event::Start("boot".into()));
-            let serial = self.bootloader()?;
+            let there = others(&self.serial);
+            let serial = self.bootloader(&self.serial, if headset::link() == headset::Link::Nothing { Vec::new() } else { there })?;
             super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
             tools::refill_starts(&serial);
             tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
             let start = Instant::now();
-            while agent.get("/info").is_err() {
+            agent = Agent::of(&serial);
+            while !agent.ours() {
                 let s = start.elapsed().as_secs();
                 if s > 150 {
                     return Err(Fault::Told("err-installer", Vec::new()));
@@ -242,6 +249,15 @@ impl Work {
                 self.stop.sleep(800)?;
             }
             tell(Event::Done("boot".into()));
+        }
+        // from here on this very one, also when nobody knew its number until now
+        if agent.who().is_empty()
+            && let Some(s) = agent.serial().filter(|s| !s.is_empty())
+        {
+            agent = Agent::of(&s);
+        }
+        if !agent.who().is_empty() {
+            tell(Event::Headset(agent.who().into()));
         }
         let files = if self.channel == Channel::Local { web::pack().map(|p| p.serve()).transpose()? } else { None };
         let installer = Installer { files, _tunnels: Tunnels::lend(&agent, 4), _led: Led::watch(agent.clone(), tell.clone()), agent };
@@ -252,8 +268,8 @@ impl Work {
 
     /// The headset in its bootloader, wherever it is now: Android, SteamOS, there already, or on its way to one of them. Its serial
     /// number: one that runs SteamOS only tells it there.
-    fn bootloader(&self) -> Res<String> {
-        let mine = |s: &String| if self.serial.is_empty() { tools::getvar(s, "product").as_deref() == Some(scan::PRODUCT) } else { *s == self.serial };
+    fn bootloader(&self, serial: &str, others: Vec<String>) -> Res<String> {
+        let mine = |s: &String| mine(serial, &others, s, |s| tools::getvar(s, "product"));
         let end = Instant::now() + Duration::from_secs(180);
         let mut asked: Option<Instant> = None;
         while Instant::now() < end {
@@ -263,11 +279,15 @@ impl Work {
             }
             // asked again when it is still there after a while
             if asked.is_none_or(|a| a.elapsed() > Duration::from_secs(40)) {
-                if !self.serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
-                    let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
+                if !serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| s == serial && st == "device") {
+                    let _ = tools::adb(serial, &["reboot", "bootloader"], 20);
+                    asked = Some(Instant::now());
+                } else if super::agent::answers() && Agent::of(serial).ours() {
+                    // the cable was out as the installer was told to restart
+                    let _ = Agent::default().post("/reboot", &json!({"target": "bootloader"}));
                     asked = Some(Instant::now());
                 } else if headset::link() != headset::Link::Nothing {
-                    headset::to_bootloader();
+                    headset::to_bootloader(serial);
                     asked = Some(Instant::now());
                 }
             }
@@ -278,10 +298,11 @@ impl Work {
 
     /// Once the installer said it goes back there.
     fn back_in_bootloader(&self, agent: &Agent) -> Res<String> {
+        let others = others(agent.who());
         // the headset answers, then restarts
         let _ = agent.post("/reboot", &json!({"target": "bootloader"}));
         self.stop.sleep(2000)?;
-        self.bootloader()
+        self.bootloader(agent.who(), others)
     }
 
     /// The headset as it was when the backup was made: its data, and the very system they were made with.
@@ -345,7 +366,10 @@ impl Work {
             for n in 0..64 {
                 // (a piece: which blocks hold something, which are zeros, then the first ones' data. Neither: behind the end)
                 let p = agent.bytes(&format!("/chunk?part=persist&n={n}"))?;
-                let (maps, mut data) = p.split_at(256.min(p.len()));
+                if p.len() < 256 {
+                    return Err(Fault::Other("a piece is too short".into()));
+                }
+                let (maps, mut data) = p.split_at(256);
                 if maps.iter().all(|b| *b == 0) {
                     break;
                 }
@@ -361,7 +385,10 @@ impl Work {
                 }
             }
             let _ = agent.post("/copied", &json!({}));
-            Ok(std::fs::write(out, image)?)
+            // (under another name until it is whole: a half of it would never be made again)
+            let new = out.with_extension("part");
+            std::fs::write(&new, image)?;
+            Ok(std::fs::rename(new, out)?)
         };
         match keep() {
             Ok(()) => self.log("the headset's calibration is kept on this PC"),
@@ -369,16 +396,27 @@ impl Work {
         }
     }
 
-    /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on.
+    /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on; one that had
+    /// ended there, seen by nobody (the first start took too long, the PC went off), is never made again over what the user did since.
     pub fn install(&self) -> Res<()> {
+        let begun = crate::settings::running().is_some_and(|r| r.begun);
+        if begun && runs(&self.serial) {
+            return self.first_start(&self.serial);
+        }
         let i = self.installer()?;
         self.charge(&i.agent)?;
-        self.keep_calibration(&i.agent);
-        let logs = if self.logs { "on" } else { "off" };
-        self.job(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})))?;
+        if made(begun, &i.agent.get("/info")?) {
+            self.log("SteamOS is on the headset already: its boot image only");
+            self.job(&i.agent, "/boot", json!({}))?;
+        } else {
+            self.keep_calibration(&i.agent);
+            let logs = if self.logs { "on" } else { "off" };
+            self.job_then(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})), crate::settings::begun)?;
+        }
         self.flash(&i.agent, Flash::New)?;
+        let who = i.agent.who().to_string();
         drop(i);
-        self.first_start()
+        self.first_start(&who)
     }
 
     /// The version in use made again on the headset (its files taken anew, the user's own kept), its boot image written.
@@ -387,8 +425,9 @@ impl Work {
         self.charge(&i.agent)?;
         self.job(&i.agent, "/repair", i.from(self.channel, json!({})))?;
         self.flash(&i.agent, Flash::Both)?;
+        let who = i.agent.who().to_string();
         drop(i);
-        self.first_start()
+        self.first_start(&who)
     }
 
     /// A headset that does not start, back to the version before (one that starts does it itself: headset.rs).
@@ -398,27 +437,41 @@ impl Work {
         self.job(&i.agent, "/rollback", json!({}))?;
         (self.tell)(Event::Done("sysfiles".into()));
         self.flash(&i.agent, Flash::Slot)?;
+        let who = i.agent.who().to_string();
         drop(i);
-        self.first_start()
+        self.first_start(&who)
     }
 
     /// Starts a job on the headset, or takes the one that runs, and follows it to its end. The work goes on there whatever happens
     /// to the cable, so a headset that does not answer is waited for as long as it takes.
-    pub fn job(&self, agent: &Agent, path: &str, mut body: Value) -> Res<Value> {
+    pub fn job(&self, agent: &Agent, path: &str, body: Value) -> Res<Value> {
+        self.job_then(agent, path, body, || {})
+    }
+
+    /// `taken`: called once the headset has accepted the job.
+    fn job_then(&self, agent: &Agent, path: &str, mut body: Value, taken: impl FnOnce()) -> Res<Value> {
         body["time"] = json!(now());
         let name = &path[1..];
         let ev = agent.get("/events?from=0")?;
         let mut n = 0;
-        if ev["state"] != "running" || ev["job"] != name {
+        // one that is done is not done twice: the headset restarts at the end of a work, so its boot image was not written yet (a
+        // second rollback went back to the version that does not start)
+        if ev["job"] != name || ev["state"] != "running" && ev["state"] != "done" {
+            if ev["state"] == "copying" {
+                // a backup that was given up: the headset waits half a minute for its next piece, and refuses everything meanwhile
+                agent.post("/copied", &json!({}))?;
+            }
             n = ev["total"].as_u64().unwrap_or(0);
             agent.post(path, &body)?;
         }
+        taken();
         let (mut lost, mut misses) = (false, 0);
         loop {
             self.stop.check()?;
             let ev = match agent.get(&format!("/events?from={n}")) {
-                Ok(v) => v,
-                Err(_) => {
+                // (one that did not answer for a moment may be another one now)
+                Ok(v) if misses == 0 || agent.ours() => v,
+                _ => {
                     misses += 1;
                     // a busy headset answers late: only a longer silence is a cable that was pulled
                     if misses > 3 && !lost {
@@ -426,7 +479,7 @@ impl Work {
                         (self.tell)(Event::Lost(true));
                     }
                     // it restarted (its battery ran out, someone held its button): the installer is started on it again
-                    if lost && !tools::fastboot_devices().is_empty() {
+                    if lost && tools::fastboot_devices().iter().any(|s| super::same(agent.who(), s)) {
                         (self.tell)(Event::Lost(false));
                         return Err(Fault::Told("err-installer", Vec::new()));
                     }
@@ -501,11 +554,11 @@ impl Work {
     }
 
     /// The headset said it itself: SteamOS runs.
-    fn first_start(&self) -> Res<()> {
+    fn first_start(&self, who: &str) -> Res<()> {
         (self.tell)(Event::Start("first".into()));
         let start = Instant::now();
         loop {
-            if headset::link() == headset::Link::On {
+            if runs(who) {
                 (self.tell)(Event::Done("first".into()));
                 return Ok(());
             }
@@ -517,6 +570,29 @@ impl Work {
             self.stop.sleep(1500)?;
         }
     }
+}
+
+/// SteamOS runs on this headset, and not only on another one that is plugged in too.
+fn runs(who: &str) -> bool {
+    headset::link() == headset::Link::On && (who.is_empty() || !matches!(headset::run(who, "true"), Err(Fault::Told("other-headset", _))))
+}
+
+/// The headsets that are in their bootloader while this one is known to be somewhere else, when its number is not known: none of
+/// them is it, and one of them would be written in its place.
+fn others(serial: &str) -> Vec<String> {
+    if serial.is_empty() { tools::fastboot_devices() } else { Vec::new() }
+}
+
+/// Is `s`, a device in its bootloader, the headset to work on? The one that was chosen, or without a number what calls itself an
+/// Oculus Quest and was not there before.
+fn mine(serial: &str, others: &[String], s: &String, product: impl Fn(&str) -> Option<String>) -> bool {
+    if serial.is_empty() { !others.contains(s) && product(s).as_deref() == Some(scan::PRODUCT) } else { s == serial }
+}
+
+/// Is the SteamOS on the headset the one that this installation made? One that is being installed again still says "steamos" until it
+/// is erased (`begun`), and while the new one is made.
+fn made(begun: bool, info: &Value) -> bool {
+    begun && info["system"] == "steamos" && info["state"] != "running"
 }
 
 /// A line of the headset's work, as an event. What only its own log needs is left out.
@@ -554,10 +630,37 @@ fn check(id: &'static str, ok: bool, value: String, help: String) -> Check {
 }
 
 /// A headset that waits in the installer for nothing goes back to where it was.
-pub fn leave() {
-    if super::agent::answers() {
-        let _ = Agent::default().post("/reboot", &json!({"target": ""}));
+pub fn leave(who: &str) {
+    let agent = Agent::of(who);
+    if super::agent::answers() && agent.ours() {
+        let _ = agent.post("/reboot", &json!({"target": ""}));
     }
+}
+
+/// The same for one found there, that no work of this app is waiting for. One that is half installed or half restored stays: what it
+/// would start is not whole. True for such a one, that its owner has to decide about.
+pub fn leave_idle() -> bool {
+    static ONE: AtomicBool = AtomicBool::new(false);
+    if ONE.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    let agent = Agent::default();
+    let info = agent.get("/info").unwrap_or_default();
+    if idle(&info) {
+        crate::logs::line("a headset waits in the installer for nothing: it restarts");
+        let _ = agent.post("/reboot", &json!({"target": ""}));
+    }
+    ONE.store(false, Ordering::Relaxed);
+    unfinished(&info)
+}
+
+/// (a copy that another program makes says "copying")
+fn idle(info: &Value) -> bool {
+    info["agent"].is_number() && info["system"] != "partial" && (info["job"].is_null() || info["job"] == "backup" && info["state"] == "done")
+}
+
+fn unfinished(info: &Value) -> bool {
+    info["agent"].is_number() && !idle(info) && info["job"] != "backup"
 }
 
 /// What the checks need of the headset. The bootloader's part is read once: it takes a restart.
@@ -568,6 +671,29 @@ pub struct Facts {
     pub unlocked: Option<bool>,
     /// What the panels take, in Hz; empty: not known.
     pub rates: &'static [u32],
+    /// Meta's last system or a later one is on it; None: not known.
+    pub meta: Option<bool>,
+}
+
+/// Meta's last system for the Oculus Quest (installer/sources.json, meta_ota), and the time it was made (its own post-timestamp).
+const META: &str = "oculus/vr_monterey/monterey:10/QQ3A.200805.001/49845030443200410:user/release-keys";
+const META_MADE: u64 = 1_722_416_542;
+
+/// Is Meta's software on the headset the last one? Its update is what brings the controllers and the sensors the firmware that Meta's
+/// tracking, which SteamOS uses, expects: with an older one the controllers are dead (docs/controllers-native.md), and SteamOS never
+/// writes any. Only told while Android runs.
+pub fn meta(d: &scan::Device) -> Option<bool> {
+    let get = |name| tools::getprop(&d.serial, name);
+    if d.mode == scan::Mode::Android { meta_of(&get("ro.build.fingerprint"), &get("ro.build.date.utc")) } else { None }
+}
+
+fn meta_of(fingerprint: &str, made: &str) -> Option<bool> {
+    if fingerprint.trim() == META {
+        return Some(true);
+    }
+    // (the builds' own numbers do not count up: their dates do. The first Quest is of 2019)
+    let made = made.trim().parse::<u64>().ok().filter(|t| (1_500_000_000..10_000_000_000).contains(t))?;
+    fingerprint.contains("/vr_monterey/").then_some(made >= META_MADE)
 }
 
 pub fn battery(d: &scan::Device) -> Option<u32> {
@@ -654,6 +780,7 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::fake::{At, plug};
 
     #[test]
     fn the_headsets_lines() {
@@ -663,6 +790,151 @@ mod tests {
         assert_eq!(parse(r#"@tunnel {"to": "x"}"#), None);
         assert_eq!(parse("Optional dependencies for vlc"), None);
         assert_eq!(parse(&"x".repeat(9000)), Some(Event::Log("x".repeat(300))));
+    }
+
+    /// A headset's installer whose last job was `job`, now `state`: what it was asked with POST comes back.
+    fn agent(job: &str, state: &str) -> (Agent, Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (log, mut now) = (asked.clone(), (job.to_string(), state.to_string()));
+        let agent = crate::engine::agent::fake(move |what, _| {
+            let mut code = 200;
+            if let Some(path) = what.strip_prefix("POST ") {
+                log.lock().unwrap().push(path.to_string());
+                match path {
+                    "/copied" => now.1 = "done".into(),
+                    _ if now.1 == "copying" => code = 409,
+                    _ => now = (path[1..].into(), "done".into()),
+                }
+            }
+            (code, json!({"job": now.0, "state": now.1, "total": 0, "next": 0, "lines": [], "result": {"by": now.0}}).to_string().into_bytes())
+        });
+        (agent, asked)
+    }
+
+    fn work(serial: &str) -> Work {
+        crate::engine::fake::image();
+        Work { serial: serial.into(), channel: Channel::Local, logs: true, tell: Arc::new(|_| {}), stop: Stop::default() }
+    }
+
+    type Do = fn(&Work) -> Res<()>;
+    const ALL: [(&str, Do); 4] = [("install", Work::install), ("repair", Work::repair), ("rollback", Work::rollback), ("stock", Work::stock)];
+
+    #[test]
+    fn a_work_only_touches_the_headset_it_is_for() {
+        for (name, run) in ALL {
+            for a in [At::Android, At::Bootloader, At::Installer, At::SteamOS] {
+                // (without its number: one that runs SteamOS or the installer, whose number the page has not read yet)
+                for known in [true, false] {
+                    for b in [At::Android, At::Bootloader] {
+                        if !known && matches!(a, At::Android | At::Bootloader) {
+                            continue;
+                        }
+                        let f = plug(&[("B1", b), ("A1", a)]);
+                        f.change(|q| q[1].steamos = name != "install");
+                        let r = run(&work(if known { "A1" } else { "" }));
+                        let what = format!("{name}, A {a:?} ({known}), B {b:?}");
+                        assert_eq!(r, Ok(()), "{what}");
+                        assert_eq!((f.done("B1"), f.at("B1")), (vec![], b), "{what}");
+                        let done = f.done("A1");
+                        assert!(done.contains(&format!("/{name}")) && done.last().unwrap() == "reboot", "{what}: {done:?}");
+                        assert_eq!(f.at("A1"), if name == "stock" { At::Android } else { At::SteamOS }, "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn of_two_with_the_same_address_never_the_wrong_one() {
+        // B answers at the address they share: A's work does not start, and B is left alone
+        for (name, run) in ALL {
+            let f = plug(&[("B1", At::Installer), ("A1", At::Android)]);
+            assert_eq!(run(&work("A1")), Err(Fault::Told("other-headset", vec!["A1".into()])), "{name}");
+            assert!(f.done("B1").is_empty() && f.done("A1").is_empty());
+        }
+        for command in [headset::restart, headset::rollback, headset::open_shell, headset::open_files] {
+            let f = plug(&[("B1", At::SteamOS), ("A1", At::SteamOS)]);
+            assert_eq!(command("A1"), Err(Fault::Told("other-headset", vec!["A1".into()])));
+            headset::to_bootloader("A1");
+            assert!(f.done("B1").is_empty() && f.done("A1").is_empty());
+        }
+        // SteamOS on B is not the end of A's first start
+        let f = plug(&[("B1", At::SteamOS), ("A1", At::Out)]);
+        assert!(!runs("A1") && runs("B1") && runs(""));
+        drop(f);
+    }
+
+    #[test]
+    fn another_headset_plugged_in_during_a_job() {
+        let f = plug(&[("A1", At::Installer), ("B1", At::Out)]);
+        f.change(|q| q[0].job = ("repair".into(), "running"));
+        // A is pulled, B is there with an installer that has done nothing, then with one that has done the same; A comes back
+        f.script(|q, n| match n {
+            5 => q[0].at = At::Out,
+            8 => q[1].at = At::Installer,
+            14 => q[1].job = ("repair".into(), "done"),
+            22 => q[1].at = At::Out,
+            25 => {
+                q[0].at = At::Installer;
+                q[0].job.1 = "done";
+            }
+            _ => {}
+        });
+        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let said = lost.clone();
+        let tell: Tell = Arc::new(move |e| {
+            if let Event::Lost(l) = e {
+                said.lock().unwrap().push(l)
+            }
+        });
+        Work { tell, ..work("A1") }.job(&Agent::of("A1"), "/repair", json!({})).unwrap();
+        assert_eq!(*lost.lock().unwrap(), [true, false]);
+        assert!(f.done("B1").is_empty() && f.done("A1").is_empty());
+    }
+
+    #[test]
+    fn a_job_is_asked_for_once() {
+        let w = Work { serial: String::new(), channel: Channel::Stable, logs: true, tell: Arc::new(|_| {}), stop: Stop::default() };
+        let ask = |job, state| {
+            let (a, asked) = agent(job, state);
+            assert_eq!(w.job(&a, "/rollback", json!({})).unwrap()["by"], "rollback");
+            asked.lock().unwrap().clone()
+        };
+        assert!(ask("rollback", "done").is_empty(), "its boot image is what is missing");
+        assert_eq!(ask("rollback", "failed"), ["/rollback"]);
+        assert_eq!(ask("repair", "done"), ["/rollback"]);
+        assert_eq!(ask("backup", "copying"), ["/copied", "/rollback"]);
+    }
+
+    #[test]
+    fn never_another_headset() {
+        let quest = |_: &str| Some(scan::PRODUCT.to_string());
+        let (a, b) = ("A".to_string(), "B".to_string());
+        assert!(mine("A", &[], &a, quest) && !mine("A", &[], &b, quest));
+        let others = [b.clone()];
+        assert!(mine("", &others, &a, quest) && !mine("", &others, &b, quest), "B waited in its bootloader before A came there");
+        assert!(!mine("", &[], &a, |_| Some("hollywood".into())) && !mine("", &[], &a, |_| None));
+    }
+
+    #[test]
+    fn a_headset_left_in_the_installer() {
+        let of = |system: Option<&str>, job: Option<&str>, state: &str| json!({"agent": 2, "system": system, "job": job, "state": state});
+        let info = |system: Option<&str>, job: Option<&str>, state: &str| idle(&of(system, job, state));
+        assert!(unfinished(&of(Some("partial"), None, "idle")) && unfinished(&of(None, Some("restore"), "copying")));
+        assert!(!unfinished(&of(None, Some("backup"), "copying")) && !unfinished(&of(None, None, "idle")));
+        assert!(!unfinished(&Value::Null) && !idle(&Value::Null), "it did not answer");
+        assert!(info(None, None, "idle") && info(None, Some("backup"), "done") && info(Some("steamos"), None, "idle"));
+        assert!(!info(None, Some("backup"), "copying"), "the command line makes one");
+        assert!(!info(Some("partial"), None, "idle") && !info(None, Some("restore"), "done") && !info(None, Some("stock"), "failed"));
+    }
+
+    #[test]
+    fn an_installation_that_had_ended_is_not_made_again() {
+        let info = |system: Option<&str>, state: &str| json!({"system": system, "state": state});
+        assert!(made(true, &info(Some("steamos"), "idle")) && made(true, &info(Some("steamos"), "done")));
+        assert!(!made(false, &info(Some("steamos"), "idle")), "installed again: the old one goes");
+        assert!(!made(true, &info(Some("partial"), "failed")) && !made(true, &info(None, "idle")));
+        assert!(!made(true, &info(Some("steamos"), "running")), "the old one, being replaced: it is followed");
     }
 
     #[test]
@@ -695,6 +967,22 @@ mod tests {
     }
 
     #[test]
+    fn metas_software_on_the_headset() {
+        // the last one, as the installer knows it
+        let sources = concat!(env!("CARGO_MANIFEST_DIR"), "/../installer/sources.json");
+        let v: Value = serde_json::from_slice(&std::fs::read(sources).unwrap()).unwrap();
+        assert_eq!(v["meta_ota"]["post_build"], META);
+        let (last, before) = (META_MADE.to_string(), (META_MADE - 1).to_string());
+        assert_eq!(meta_of(&format!("{META}\n"), ""), Some(true), "the same, whatever its date");
+        let old = "oculus/vr_monterey/monterey:7.1.1/NGI77B/256550.6810.0:user/release-keys";
+        assert_eq!((meta_of(old, "1572000000\n"), meta_of(old, &before)), (Some(false), Some(false)));
+        assert_eq!(meta_of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/59845030443200410:user/release-keys", &last), Some(true), "a later one");
+        for (f, d) in [("", ""), (old, ""), (old, "x"), (old, "0"), (old, "99999999999"), ("garbage", &last), ("oculus/hollywood/hollywood:10/x/1:user/release-keys", "1600000000")] {
+            assert_eq!(meta_of(f, d), None, "{f} {d}");
+        }
+    }
+
+    #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
         assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
@@ -704,7 +992,7 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72] };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72], meta: Some(true) };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));
