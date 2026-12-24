@@ -395,6 +395,10 @@ them its process is (`encore/helper.h`). SteamVR had also waited 2.1 s for someo
 key", `xrclient_encore-engine.txt`). The other places that said "Venture" to a user say "Encore": SteamVR's action sets, the sound
 stream, the messages a game may show. Licence notices are as they were.
 
+**The dashboard closes at the game's first frame** (`patches/17-dashboard.patch`, `vrdash close`): left open, the game ran at 7 to
+12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
+is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries

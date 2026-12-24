@@ -50,4 +50,12 @@ inline pid_t identify_to_steamvr() {
   if (!key || !*key || !manifest || !*manifest) return 0;
   return start_vrdash({"identify", std::to_string(getpid()), key, manifest});
 }
+
+// At a game's first frame, once: the dashboard it was started from is closed if it is open (vrdash close), and never again,
+// as the player may open it over the game. Nothing waits for it.
+inline void close_dashboard_once() {
+  static std::atomic_flag done;
+  if (done.test_and_set()) return;
+  if (const pid_t pid = start_vrdash({"close"})) std::thread([pid] { wait_helper(pid, std::chrono::seconds(10)); }).detach();
+}
 }  // namespace encore

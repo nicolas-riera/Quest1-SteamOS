@@ -729,7 +729,7 @@ def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
 
 
 @posix
-def test_the_engine_asks_vrdash_without_what_was_preloaded_into_it(build_native, tmp_path):
+def test_the_engine_asks_vrdash_once_and_without_what_was_preloaded_into_it(build_native, tmp_path):
     log = tmp_path / "asked"
     fake = tmp_path / "vrdash"
     fake.write_text('#!/bin/sh\necho "$* preload=${LD_PRELOAD-none}" >> "%s"\n' % log)
@@ -739,10 +739,13 @@ def test_the_engine_asks_vrdash_without_what_was_preloaded_into_it(build_native,
         using namespace encore;
         wait_helper(identify_to_steamvr(), std::chrono::seconds(5));
         std::printf("%d", int(getpid()));
+        close_dashboard_once();
+        close_dashboard_once();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
     }""", lang="c++", flags=["-std=c++20", "-pthread", "-I" + str(GAMES / "files/src")])
     env = dict(os.environ, ENCORE_VRDASH=str(fake), ENCORE_VR_KEY="steam.app.7", ENCORE_VR_MANIFEST="/m", LD_PRELOAD="libdl.so.2")
     pid = subprocess.run([exe], env=env, check=True, capture_output=True, text=True, timeout=20).stdout
-    assert log.read_text().splitlines() == ["identify %s steam.app.7 /m preload=none" % pid]
+    assert log.read_text().splitlines() == ["identify %s steam.app.7 /m preload=none" % pid, "close preload=none"]
     # try.sh, and a PC: nothing is asked
     log.unlink()
     env.pop("ENCORE_VRDASH")
@@ -789,17 +792,20 @@ inline IVRApplications *VRApplications() { static IVRApplications a; return &a; 
 
 
 @posix
-def test_vrdash_names_a_game(build_native, tmp_path):
+def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(build_native, tmp_path):
     (tmp_path / "openvr.h").write_text(FAKE_OPENVR)
+    press = tmp_path / "press"
     vrdash = Path(ROOT, "src/steamvr-quest1/vrdash.cpp")
-    exe = build_native('#include "%s"\n' % vrdash, lang="c++", flags=["-pthread", "-I" + str(tmp_path)])
+    exe = build_native('#define Q1_CTRL_PRESS "%s"\n#include "%s"\n' % (press, vrdash), lang="c++", flags=["-pthread", "-I" + str(tmp_path)])
     log = tmp_path / "log"
 
     def run(*args, **more):
         log.write_text("")
-        r = subprocess.run([exe, *args], env=dict(os.environ, LOG=str(log), **more), capture_output=True, timeout=20)
+        r = subprocess.run([exe, *args], env=dict(os.environ, LOG=str(log), PRESS=str(press), **more), capture_output=True, timeout=20)
         return r.returncode, log.read_text().splitlines()
 
+    assert run("close")[0] == 0 and not press.exists()  # closed: the button would open it
+    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "left connected 2\nleft system 1 0.2\n"
     manifest = tmp_path / "m.vrmanifest"
     manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
     assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])
