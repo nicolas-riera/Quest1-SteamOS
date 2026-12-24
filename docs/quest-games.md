@@ -297,7 +297,7 @@ A game that is played fills the view.
 
 | Horizon OS on this headset | Here |
 | --- | --- |
-| An eye of 1216x1344, 72 Hz | the same, set by `encore-cli` [R] |
+| An eye of 1216x1344, 72 Hz | the same eye, set by `encore-cli` [R]; the rate is the headset's, 72, 90 or 104 Hz. Until 2026-12-24 `encore-cli` held games at 72 whatever the panels did (`VENTURE_FRAME_RATE`) |
 | `vrapi_SetClockLevels`, `XR_EXT_performance_settings`: CPU 0-4 = big cores held at 979, 1344, 1651, 1958, 2304 MHz; GPU 0-5 = 257, 342, 414, 515, 670, 710 MHz (`powerhint.json`) [R] | nothing to raise: while the panels are on, Monado holds the big cores at 1651 MHz at least, and more under load, and the GPU's governor is `performance` ([performance.md](performance.md)). A game that asks for less does not get less: warmer, not slower |
 | Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | the threads that wait for and end the display's frames take `SCHED_FIFO` 1 after 72 frames (patch 21), below SteamVR's and the audio's; the rest is at nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`, whose group keeps a tenth of the time for the others |
 | The game in front: `schedtune` boost of top-app [R] | a cpu cgroup of its own, weight 4096, as Steam's interface has (`q1-cpuset`, new) |

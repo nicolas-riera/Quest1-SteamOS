@@ -907,3 +907,95 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
     assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
     assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
     assert len(setup.files([(str(home), 2)], most=2)) == 2
+
+
+@posix
+def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(build_native):
+    """encore/frame_thread.h: what that thread starts has every CPU again, the engine's threads and the game's."""
+    if len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("one CPU")
+    exe = build_native('#include "encore/frame_thread.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    static int cpus() { cpu_set_t s; assert(!sched_getaffinity(0, sizeof(s), &s)); return CPU_COUNT(&s); }
+    static void* of_the_game(void* before) { *static_cast<int*>(before) = cpus(); encore::any_cpu(); return reinterpret_cast<void*>(long(cpus())); }
+    int main() {
+        cpu_set_t s;
+        assert(!sched_getaffinity(0, sizeof(s), &s));
+        const int every = CPU_COUNT(&s);
+        int last = CPU_SETSIZE - 1;
+        while (!CPU_ISSET(last, &s)) --last;
+        encore::any_cpu();
+        assert(cpus() == every && !encore::frame_cpu.taken);
+        assert(!encore::take_frame_cpu(CPU_SETSIZE - 1) && cpus() == every);  // no such CPU: nothing changes, and it may be asked again
+        assert(encore::take_frame_cpu(last) && cpus() == 1 && sched_getcpu() == last);
+        std::thread([&] { assert(cpus() == every); assert(!encore::take_frame_cpu(last)); assert(cpus() == every); }).join();
+        pthread_attr_t own;  // a game's thread has attributes of its own: born on this CPU, freed as it starts
+        pthread_attr_init(&own);
+        pthread_attr_setstacksize(&own, 1 << 20);
+        pthread_t t;
+        int before = 0;
+        void* after = nullptr;
+        assert(!pthread_create(&t, &own, of_the_game, &before) && !pthread_join(t, &after));
+        assert(before == 1 && long(after) == every && cpus() == 1);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/21-frame-threads.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(true\);", patch, re.M)
+
+
+@posix
+def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
+    """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: 12 ms of drawing
+    in a period of 11 made two periods of each frame. Beside the drawing it makes one, with a miss now and then."""
+    exe = build_native('#include "encore/next_frame.h"\n#include <cassert>\n#include <chrono>\n' + r"""
+    using namespace std::chrono;
+    constexpr auto period = milliseconds(22);  // twice the headset's, for a busy PC
+    static steady_clock::time_point zero;
+    static void sleep_to(steady_clock::time_point t) { std::this_thread::sleep_until(t); }
+    // the host: back at the next multiple of the period
+    static int host_wait() { const auto n = (steady_clock::now() - zero) / period + 1; sleep_to(zero + n * period); return int(n); }
+    int main() {
+        encore::Drawing d;
+        assert(!d.too_long_to_wait(11'111'111));  // nothing known yet
+        for (int i = 0; i < 40; ++i) d.took(2'000'000);
+        assert(!d.too_long_to_wait(11'111'111));
+        d.took(900'000'000);  // a hitch alone, of at most 100 ms, wears off
+        for (int i = 0; i < 40; ++i) d.took(2'000'000);
+        assert(!d.too_long_to_wait(11'111'111));
+        for (int i = 0; i < 40; ++i) d.took(12'000'000);
+        assert(d.too_long_to_wait(11'111'111) && !d.too_long_to_wait(0));
+        for (int i = 0; i < 40; ++i) d.took(4'500'000);
+        assert(d.too_long_to_wait(11'111'111));  // between the two marks: as before
+        for (int i = 0; i < 40; ++i) d.took(3'000'000);
+        assert(!d.too_long_to_wait(11'111'111));
+
+        encore::NextFrame<int> next;
+        assert(!next.asked() && !next.take() && !next.look());
+        next.drain(), next.cancel();
+        zero = steady_clock::now();
+        auto from = steady_clock::now();
+        for (int i = 0; i < 20; ++i) { host_wait(); std::this_thread::sleep_for(milliseconds(24)); }
+        const auto plain = steady_clock::now() - from;
+        assert(plain > 38 * period);  // two periods each
+        from = steady_clock::now();
+        assert(next.ask(host_wait) && !next.ask(host_wait));
+        for (int i = 0; i < 20; ++i) {
+            std::this_thread::sleep_for(milliseconds(24));
+            const auto n = next.take();
+            assert(n && !next.asked());
+            next.ask(host_wait);
+        }
+        assert(steady_clock::now() - from < 31 * period);
+        // never more than one frame under way: a quick game is held to the host's rate
+        next.drain();
+        assert(!next.asked());
+        int last = 0;
+        for (int i = 0; i < 5; ++i) { next.ask(host_wait); const int n = *next.take(); assert(n > last); last = n; }
+        // whoever waits goes on when the session is lost, and the host's call is waited for before it ends
+        bool back = false;
+        next.ask([&] { std::this_thread::sleep_for(milliseconds(200)); back = true; return 1; });
+        std::thread([&] { std::this_thread::sleep_for(milliseconds(20)); next.cancel(); }).detach();
+        assert(!next.take() && !back);
+        next.drain();
+        assert(back && !next.asked() && next.ask([] { return 7; }) && *next.take() == 7);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True, timeout=60)
