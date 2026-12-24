@@ -225,6 +225,13 @@ html:not(.js) .lang { display: none; }
 .eb.wide { width: 100%; }
 .emid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4em; height: calc(100% - 4.4em); }
 .emid .enc-mark { width: 9em; height: 9em; }
+.two { display: flex; flex-wrap: wrap; justify-content: center; gap: 1em; padding: 0 1em; }
+.eh .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.efiles { display: grid; gap: .6em; padding: 1.2em 2em; }
+.efile { display: flex; justify-content: space-between; align-items: center; gap: 1em; min-height: 3.6em; padding: .6em 1em; border-radius: .5em; background: #24364b; }
+.efile span { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.efile small { flex: none; font-size: 1em; color: #a7b8ca; }
+.screen.on .efile:first-child { animation: aim 8s steps(1) infinite; outline: 2px solid transparent; outline-offset: -2px; }
 .egrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.2em; padding: 1.2em 2em; }
 .eg { border-radius: .5em; overflow: hidden; background: #24364b; outline: 2px solid transparent; outline-offset: -2px; }
 .eg svg, .egame > svg { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
@@ -256,7 +263,8 @@ html:not(.js) .lang { display: none; }
 @container (max-width: 560px) {
   .ui { aspect-ratio: 4 / 5; font-size: 3.6cqw; }
   .eh { padding: 0 1em; gap: .5em; }
-  .eh .who, .eh b { display: none; }
+  .eh .who, .eh b:not(.title), .eh .wideonly { display: none; }
+  .efiles { padding: 1em; }
   .egrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8em; padding: 1em; }
   .eg:nth-child(n+7) { display: none; }
   .egame { grid-template-columns: minmax(0, 1fr); gap: .8em; padding: 1em; }
@@ -264,6 +272,9 @@ html:not(.js) .lang { display: none; }
   .ei { gap: .4em; }
   .ef.strong { margin-top: .4em; }
 }
+.apk { margin-top: 12px; padding: 22px 24px; border-radius: 6px; background: var(--panel); text-align: center; }
+.apk h3 { margin-bottom: 6px; }
+.apk p { max-width: 780px; margin: 0 auto; text-wrap: pretty; }
 .library { margin: 40px 0 28px; text-align: center; }
 .library h3 { margin-bottom: 16px; text-wrap: balance; }
 /* the covers of Steam, as behind the first screen; the name stays where a cover does not come */
@@ -347,6 +358,7 @@ footer p + p { margin-top: 12px; }
   .tabs .glide { display: none; }
   .tabs button { height: auto; min-height: 44px; border-bottom: 3px solid var(--hover); }
   .tabs button[aria-selected="true"] { border-bottom-color: var(--accent); }
+  .tabs button:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
   .tiles li { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 16px; padding: 18px; }
   .tiles .ic { grid-row: span 2; margin: 0; }
   .badge { font-size: 14px; }

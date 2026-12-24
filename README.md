@@ -88,11 +88,16 @@ erased, its files as a disk of the PC, its terminal, updates, repairs, and the w
 > **In testing, coming soon.** Encore is not in this branch or in the releases yet.
 
 Encore is a small app on the headset for the Quest 1 games of your own Meta account: sign in on Meta's own page, then install,
-play and uninstall them, in SteamVR. A game's code runs on the headset's own processor, with its own graphics driver and no
+play and uninstall them, in SteamVR. It also installs APK files that you bring. A game's code runs on the headset's own processor, with its own graphics driver and no
 Android underneath, and each installed game gets its entry in your Steam library.
 
-- You need a Meta account and games you own on it. Encore goes round no protection: it asks Meta at each start, and a game
-  your account does not own does not start. So there is no offline play.
+- The games of Meta's store need a Meta account and must be yours. Encore goes round no protection: it asks Meta at each
+  start, and a game your account does not own does not start. So those games are not played offline.
+- An APK of your own (a streaming client, a port of a game made for the Quest 1...) is taken from the headset's Downloads,
+  from what you copied from your PC or from a USB stick: alone, or in a ZIP or a folder with its data files. It needs no Meta
+  account, unless Meta's store sells the app: then the account that owns it.
+- Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,
+  which is sent the package's name only.
 - 32-bit games, among the oldest, do not run.
 - It uses Meta's private web services with your own sign-in, from a program that is not Meta's: Meta's terms may forbid it,
   and Meta can break it at any time.
