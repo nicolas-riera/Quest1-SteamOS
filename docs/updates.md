@@ -12,7 +12,7 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
 - **Which versions it is offered:** the same page, the system's update channel. "Stable" is the releases, "Preview" the
   version being tested (the last push to `main`). "Beta" is the releases too, with the Steam client's beta: that menu of Steam's
   sets the system and the client together (Stable: both stable; Beta and Preview: the client's beta).
-- **From a PC:** the app's pages "My headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
+- **From a PC:** the app's pages "Headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
   installer's system (which has no `quest1-update`).
 
 An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var` (Bluetooth pairings, Flatpak apps...),

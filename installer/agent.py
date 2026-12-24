@@ -8,7 +8,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
 
     GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
-                                "previous", "job", "state", "rc", "error", "result"}
+                                "release": its tag, "previous", "job", "state", "rc", "error", "result"}
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
                                install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
                                /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version

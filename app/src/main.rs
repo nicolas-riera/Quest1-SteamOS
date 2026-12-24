@@ -53,7 +53,7 @@ fn watch() -> ExitCode {
             }
             // it ended as it opened: a graphics driver that cannot draw it (a virtual machine, a remote desktop, an old PC)
             Ok(s) if !s.success() && !plain && start.elapsed() < Duration::from_secs(10) => plain = true,
-            Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() => {
+            Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() && settings::updating().is_none() => {
                 return if s.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
             }
             Err(_) => return ExitCode::FAILURE,

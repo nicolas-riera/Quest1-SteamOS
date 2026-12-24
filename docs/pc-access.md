@@ -1,6 +1,6 @@
 # The headset from its owner's PC: its files as a disk, a terminal
 
-The PC app's page "My headset", for a headset that runs SteamOS, has two buttons: one opens the headset's files in the PC's own file
+The PC app's page "Headset", for a headset that runs SteamOS, has two buttons: one opens the headset's files in the PC's own file
 explorer, like a disk; the other opens a terminal of the PC in the headset. Both over the USB cable only, and nothing runs on the
 headset for them while the app does not use them (the user, 2026-12-23).
 

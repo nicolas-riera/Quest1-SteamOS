@@ -5,6 +5,7 @@ pub mod backup;
 #[cfg(test)]
 pub mod fake;
 pub mod headset;
+pub mod meta;
 pub mod scan;
 pub mod serve;
 pub mod tools;
@@ -28,6 +29,12 @@ pub enum Event {
     Away(bool),
     /// The serial number of the headset at work, when only it could tell.
     Headset(String),
+    /// Android waits for the user's yes to this PC (true), or no longer does (false).
+    Asks(bool),
+    /// The controllers, as Android says them (meta.rs).
+    Pads(Vec<meta::Pad>),
+    /// A backup of SteamOS was made and checked, whatever comes next (work.rs).
+    Kept(std::path::PathBuf),
     /// The colour of the headset's LED, read from it; None when nothing there can tell.
     Led(Option<[u8; 3]>),
 }
