@@ -50,7 +50,7 @@ fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
     #[cfg(test)]
     if true {
         // (never the PC's own: a test must not reach a headset that is plugged in)
-        return super::fake::tool(bin.ends_with("adb"), args);
+        return super::fake::tool(bin.file_stem().is_some_and(|s| s == "adb"), args); // (adb.exe in a build that holds it)
     }
     use std::process::Stdio;
     let mut c = sys::quiet(bin);
