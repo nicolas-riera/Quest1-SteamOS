@@ -10,9 +10,10 @@
 # vrsettings.py tour [SECONDS] [--only A,B] [--also CMD]  the pages one after the other, each with an action of its own (rest,
 #                                                 pages, scroll, hover, camera, controller): frames painted, the time from
 #                                                 a click to its picture, CPU. CMD (a bench of the headset) runs beside each.
+#                                                 With --cmd, each part for both commands, N times.
 #
 # Runs on the headset, as root, next to cdplib.py and vrfilter.js. Measures what is on screen: open the page to measure
-# first (Test Controller, the camera test, a plain settings page) and do the same thing on it in both halves of an A/B
+# first (Test Controller, the camera test, a plain settings page; the settings are the overlay system.settings) and do the same thing on it in both halves of an A/B
 # (--press gives it a repeatable input through the driver's simulated presses).
 # `page` needs vrwebhelper's debugging port: as user steamos `touch /tmp/q1-webdebug`, then a new dashboard
 # (`quest1-frame restart`); afterwards remove the file and restart again. It changes nothing else, writes nothing to
@@ -25,6 +26,7 @@ import cdplib  # noqa: E402
 
 PORT = 9333
 PRESS = '/tmp/quest1-ctrl-press'
+LEAST = 1  # --min
 PAINTS = ('OnPaint', 'OnAcceleratedPaint')  # drawn on the CPU, on the GPU (steamvr.forceCEFMode)
 
 
@@ -102,8 +104,8 @@ def read_threads():
     return out
 
 
-def cpu_table(before, after, secs):
-    """[(role, thread, % of a core, % of the time waiting for a CPU)], busiest first; threads of 1 % and up."""
+def cpu_table(before, after, secs, least=1):
+    """[(role, thread, % of a core, % of the time waiting for a CPU)], busiest first; threads of `least` % and up."""
     rows = {}
     for t, (r, name, run, wait) in after.items():
         if t not in before:
@@ -113,7 +115,7 @@ def cpu_table(before, after, secs):
         a[0] += run - before[t][2]
         a[1] += wait - before[t][3]
     out = [(r, n, run / secs / 1e7, wait / secs / 1e7) for (r, n), (run, wait) in rows.items()]
-    return sorted([x for x in out if x[2] >= 1 or x[3] >= 1], key=lambda x: -x[2])
+    return sorted([x for x in out if max(x[2], x[3]) >= least], key=lambda x: -x[2])
 
 
 # ---- the page --------------------------------------------------------------------------------------------------
@@ -418,39 +420,57 @@ class Page:
 TOUR = ('rest', 'pages', 'scroll', 'hover', 'camera', 'controller')
 
 
-def tour(page, secs, names, also):
-    for name in names:
+def tour(page, secs, parts, also, variants=(('', None),), rounds=1):
+    """Each part, measured with each of the variants [(name, shell command)] in turn, their order turning."""
+    for part in parts:
         page.section(None)
-        if name == 'camera':
+        if part == 'camera':
             page.camera(True)
-        elif name == 'controller' and not page.controller(True):
+        elif part == 'controller' and not page.controller(True):
             print('controller: no Test Controller here')
             continue
-        elif name == 'scroll':  # the longest page
+        elif part == 'scroll':  # the longest page
             page.page.ev('''(async () => { let best = 0, at = null;
                 for (const b of document.querySelectorAll('.SettingsSidebarButton')) { b.click(); await new Promise((r) => setTimeout(r, 400));
                     const h = Math.max(0, ...[...document.querySelectorAll('.SettingsPageContainer, .SettingsPageContainer *')]
                         .map((e) => e.scrollHeight - e.clientHeight)); if (h > best) { best = h; at = b; } }
                 at?.click(); return best; })()''')
-        pump([page.page, page.browser], 1)
-        print('%s:' % name, flush=True)
-        beside = subprocess.Popen(also.replace('NAME', name), shell=True) if also else None
         stop = threading.Event()
-        presser = threading.Thread(target=presses, args=(stop,), daemon=True) if name == 'controller' else None
+        presser = threading.Thread(target=presses, args=(stop,), daemon=True) if part == 'controller' else None
         try:
             if presser:
                 presser.start()
-            page.measure(secs, name)
+            for i in range(rounds):
+                for name, command in turns(list(variants), i):
+                    if command:
+                        subprocess.run(['sh', '-c', command], check=True, timeout=15)
+                    pump([page.page, page.browser], 1)
+                    label = (part + ' ' + name).strip()
+                    print('%s:' % label, flush=True)
+                    beside = subprocess.Popen(also.replace('NAME', '"%s"' % label), shell=True) if also else None
+                    page.measure(secs, part)
+                    if beside:
+                        beside.wait(20)
         finally:
             stop.set()
-            if beside:
-                beside.wait(20)
-            undo(*[lambda: page.camera(False)] * (name == 'camera'), *[lambda: page.controller(False)] * (name == 'controller'))
+            undo(*[lambda: page.camera(False)] * (part == 'camera'), *[lambda: page.controller(False)] * (part == 'controller'))
         pump([page.page, page.browser], 1)
 
 
+def role_totals(before, after, secs):
+    """{role: % of a core} over all its threads, those below the table's 1 % too."""
+    out = {}
+    for t, (r, _, run, _) in after.items():
+        if t in before:
+            out[r] = out.get(r, 0) + (run - before[t][2]) / secs / 1e7
+    return out
+
+
 def print_cpu(before, after, secs):
-    for r, name, cpu, wait in cpu_table(before, after, secs):
+    totals = role_totals(before, after, secs)
+    web = sum(totals.get(r, 0) for r in ('browser', 'compositor', 'renderer', 'other-web'))
+    print("  SteamVR's web UI: %.0f%% of a core (%s)" % (web, ', '.join('%s %.0f' % x for x in sorted(totals.items(), key=lambda x: -x[1]))))
+    for r, name, cpu, wait in cpu_table(before, after, secs, LEAST):
         print('    %-14s %-16s %5.1f%% of a core, waited %4.1f%% of the time' % (r, name[:16], cpu, wait))
 
 
@@ -477,6 +497,7 @@ def presses(stop):
 
 
 def main():
+    global LEAST
     ap = argparse.ArgumentParser()
     ap.add_argument('what', choices=['cpu', 'page', 'tour'])
     ap.add_argument('seconds', nargs='?', type=float, default=15)
@@ -487,14 +508,16 @@ def main():
     ab.add_argument('--cmd', nargs=2, metavar=('OFF', 'ON'))
     ap.add_argument('--camera', action='store_true')
     ap.add_argument('--press', action='store_true', help='simulated stick and trigger (no game running)')
+    ap.add_argument('--min', type=float, default=1, help='threads below this %% of a core are left out')
     ap.add_argument('--only', help='tour: %s' % ','.join(TOUR))
     ap.add_argument('--also', metavar='CMD', help='tour: a command beside each part, NAME in it is the part')
     ap.add_argument('--match', default='systemui', help='part of the page\'s URL (default systemui)')
     a = ap.parse_args()
+    LEAST = a.min
     secs, rounds = min(a.seconds, 60), max(1, min(a.rounds, 5))
     names = ['as it is', 'filtered' if a.filter else 'styled' if a.style else 'command'] if a.filter or a.style or a.cmd else ['as it is']
     parts = a.only.split(',') if a.only else TOUR
-    hard_limit((len(parts) if a.what == 'tour' else rounds * len(names)) * (secs + 20) + 30)
+    hard_limit((len(parts) if a.what == 'tour' else 1) * rounds * len(names) * (secs + 20) + 30)
     stop = threading.Event()
     presser = threading.Thread(target=presses, args=(stop,), daemon=True) if a.press else None
     page = None
@@ -509,7 +532,7 @@ def main():
         page = Page(a.match)
         page.about()
         if a.what == 'tour':
-            tour(page, secs, parts, a.also)
+            tour(page, secs, parts, a.also, [('as it is', a.cmd[0]), ('command', a.cmd[1])] if a.cmd else (('', None),), rounds)
             return
         if a.camera:
             page.camera(True)

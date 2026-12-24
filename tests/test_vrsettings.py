@@ -66,3 +66,5 @@ def test_roles_and_cpu():
     after = {"5": ("renderer", "5", 500_000_000, 100_000_000), "6": ("renderer", "idle", 1, 0),
              "7": ("renderer", "new", 9, 9)}
     assert vrsettings.cpu_table(before, after, 1.0) == [("renderer", "main", 50.0, 10.0)]
+    assert vrsettings.cpu_table(before, after, 1.0, 60) == []
+    assert vrsettings.role_totals(before, after, 1.0)["renderer"] == pytest.approx(50.0, abs=0.01)
