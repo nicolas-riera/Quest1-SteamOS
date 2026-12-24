@@ -663,7 +663,8 @@ def channel(a):
         else:
             set_channel("/", a.value)
     c = conf()
-    print(c.get("base") or c.get("channel") or "stable")
+    name = c.get("channel") or "stable"
+    print(c.get("base") or ('stable ("Beta" in Steam\'s settings: the releases too)' if name == "beta" else name))
 
 
 def boot(a):
