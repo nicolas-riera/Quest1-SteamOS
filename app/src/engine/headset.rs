@@ -25,6 +25,9 @@ pub enum Link {
 }
 
 fn open(port: u16) -> bool {
+    if cfg!(test) {
+        panic!("a test reaches for the headset of this PC");
+    }
     TcpStream::connect_timeout(&format!("{HOST}:{port}").parse().unwrap(), Duration::from_millis(400)).is_ok()
 }
 
@@ -57,6 +60,9 @@ fn openssh(name: &str) -> PathBuf {
 /// Windows, Linux and macOS all have OpenSSH. The headset's keys are looked up in a file of the app's own, under a name of ours: the user's
 /// ~/.ssh is neither read nor written.
 fn ssh(more: &[&str]) -> Command {
+    if cfg!(test) {
+        panic!("a test reaches for the headset of this PC");
+    }
     let mut c = Command::new(openssh("ssh"));
     sys::own_env(&mut c);
     let known = dir().join("known_hosts").to_string_lossy().replace('\\', "/");
@@ -80,6 +86,11 @@ fn ssh(more: &[&str]) -> Command {
 
 /// This PC's key given to the headset, the headset's learnt. Whoever holds the cable is its owner.
 pub fn pair() -> Res<Value> {
+    #[cfg(test)]
+    if true {
+        // (a made-up headset that is pulled as it is asked leads here, and the real one on this PC would get the test's key, 2026-12-24)
+        return Err(Fault::Other("a test pairs with nobody".into()));
+    }
     let key = dir().join("id_ed25519");
     if !key.exists() {
         let o = sys::quiet(openssh("ssh-keygen")).args(["-q", "-t", "ed25519", "-N", "", "-C", "quest1-app", "-f"]).arg(&key).output().map_err(other)?;
@@ -527,6 +538,11 @@ pub fn to_bootloader(who: &str) {
         return; // it goes there, or it is another one
     }
     let command = only(who, COMMAND);
+    #[cfg(test)]
+    if true {
+        // (the real headset's rescue shell would take it: it restarts to its bootloader)
+        return super::fake::telnet(&command);
+    }
     if let Ok(mut s) = TcpStream::connect_timeout(&format!("{HOST}:23").parse().unwrap(), Duration::from_secs(3)) {
         std::thread::sleep(Duration::from_millis(500)); // its greeting first: what comes before the shell is lost
         let _ = s.write_all(format!("{command}\n").as_bytes());
@@ -620,6 +636,17 @@ mod tests {
         assert_eq!(of("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), "gvfs-backends, gvfs-fuse, libglib2.0-bin");
         assert_eq!((of("ID=fedora\n"), of("ID=arch")), ("gvfs-smb, gvfs-fuse", "gvfs-smb"));
         assert_eq!(of("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"), "gvfs-backend-samba, gvfs-fuse");
+    }
+
+    #[test]
+    fn a_test_never_reaches_the_headset_of_this_pc() {
+        use crate::engine::fake::{At, plug, telnets};
+        // pulled between the look and the question: ssh says 255, and what comes next is the pairing, then the rescue shell
+        let _f = plug(&[("A1", At::Out)]);
+        assert_eq!(state(), Err(Fault::Other("a test pairs with nobody".into())));
+        to_bootloader("A1");
+        assert_eq!(telnets(), [only("A1", "systemctl --no-block reboot --reboot-argument=bootloader")]);
+        assert!(!dir().join("id_ed25519").exists(), "no key was made for it");
     }
 
     #[test]

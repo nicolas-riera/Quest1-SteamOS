@@ -39,6 +39,8 @@ struct World {
     quests: Vec<Quest>,
     /// Called at each request to the installer, with its number, before it is answered.
     script: Option<Script>,
+    /// What was typed in the rescue shell.
+    telnets: Vec<String>,
     asked: usize,
 }
 
@@ -150,6 +152,14 @@ pub fn ssh(command: &str) -> Result<String, (i32, String)> {
         }
         Ok(String::new())
     })
+}
+
+pub fn telnet(command: &str) {
+    world((), |w| w.telnets.push(command.into()));
+}
+
+pub fn telnets() -> Vec<String> {
+    world(Vec::new(), |w| w.telnets.clone())
 }
 
 /// The installer of whichever headset is first there, at one address as on the cable.
