@@ -159,7 +159,7 @@ SteamVR and Steam are stopped and started through the lock (AGENTS.md, section 5
 | 5 | step 4 with `--env Q1_LEPTON_GPU=blob`, and from a second shell, as steamos, `$L exec dev /system/bin/cmd gpu vkjson` | the JSON names "Adreno (TM) 540" | first use of the GPU from there: a GPU hang, so SteamVR stays stopped; a missing library is more likely, `$L logcat dev` names it | 10 min |
 | 6 | No container, SteamVR stopped, two shells as steamos. `V="env QUEST1_STEAMVR_COMPAT=1 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hybris/lib LD_PRELOAD=/opt/hybris/lib/libbionictls.so"`, then `$V $D/test_share gpu @q1share compositor 300` and `$V $D/test_share gpu @q1share app 300` | both: "Adreno (TM) 540", "4 of the 4 extensions", "300 rounds with an image", "OK" | a new program on the GPU; a hang resets it | 1 min |
 | 7 | The first command of 6 again, and in the other shell as root `$G share --minutes 5 --max-mb 900 --floor-mb 400 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/test_share.apk`. The compositor's side waits 10 minutes for the application, the application 1 minute for it. Again without a new start of Android: `$L exec test_share.apk /system/bin/cmd activity start -S -n org.quest1steamos.share/android.app.NativeActivity` | the same lines from `test_share`; `$L exec test_share.apk /system/bin/logcat -d \| grep -E "q1share\|quest1_compat\|vulkan"`: "added global layer 'VK_LAYER_QUEST1_steamvr_compat'", "app: 300 rounds with an image", "app: OK" | as 5 | 5 min |
-| 8 | SteamVR started, Steam stopped: `$G hello --minutes 5 --max-mb 900 --floor-mb 260 --need-mb 1000 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/hello_xr-Vulkan-release-1.1.65.apk` (its defaults: Vulkan, stereo, opaque). Its log: `$L exec hello_xr-Vulkan-release-1.1.65.apk /system/bin/logcat -d` | cubes in the headset, at the controllers and around; logcat: "emulating VK_KHR_timeline_semaphore", then every 5 s "timeline waits in 5 s" | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
+| 8 | SteamVR started, Steam stopped: `$G hello --minutes 5 --max-mb 900 --floor-mb 260 --need-mb 1000 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/hello_xr-Vulkan-release-1.1.65.apk` (its defaults: Vulkan, stereo, opaque). Its log: `$L exec hello_xr-Vulkan-release-1.1.65.apk /system/bin/logcat -d` | cubes in the headset, at the controllers and around, but only with Steam running ("Why it draws and is not seen"); logcat: "emulating VK_KHR_timeline_semaphore", then every 5 s "timeline waits in 5 s" | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
 | 9 | the same with `--max-mb 1000 --need-mb 1100` and `$L start "Open Brush"` | the app is installed, starts, finds SteamVR, and draws | as 8 | 5 min |
 
 What a failure of 6 to 8 says:
@@ -219,27 +219,29 @@ the panels on at the lowest brightness (AGENTS.md, section 6; the script changes
   stand-ins]. SteamVR's own `helloxr` stopped at `CreateVulkanInstanceKHR` in the same run. It was started without our Vulkan, which `steamvr-q1` gives to vrcompositor alone;
   the script now gives it, which is not tried yet.
 
-- **8, fifth and sixth runs: it draws to the end** (10 and 11 times 5 s, SteamVR beside it unharmed) **and SteamVR's waiting scene covers it.** Why is next; `seen-try.sh` is the
-  script for it.
+- **8, fifth and sixth runs: it draws to the end** (10 and 11 times 5 s, SteamVR beside it unharmed) **and SteamVR's waiting scene covers it**: next section.
 
-### Why a slow application is not seen
+### Why it draws and is not seen: Steam is stopped
 
-**vrcompositor takes the Android application's frames; it never uncovers them, because they come too slowly.** So nothing is lost in the container: not the images, not the semaphores, not
-the event "new frame" (a shared futex), not the process number, which SteamVR's client replaces with the one outside ("Overriding pid with 12802 (was 1035)") [M, its log].
+**SteamVR's dashboard covers every VR application while it waits for Steam**, and the bench stops Steam to save memory. Nothing is lost in the container, and it is not the speed, which was the first reading.
 
-- vrcompositor's own count at the end of the sixth run [M]: 3665 pictures shown for the application, 3377 of them an older frame again, **all 3665 in the "Startup" column**, which OpenVR's header describes as
-  "before application has fully faded in the first time". An application that is seen leaves that column: Steam Link the day before, 399 of 18023.
-- **SteamVR's own `helloxr`, right after it and without Android, was not uncovered either**: 964 of 964 in "Startup", at 27 new frames a second. It is seen when it runs at 60 to 72.
-- The rule, in vrcompositor 2.19.3 [R, 0x1615a8 to 0x162a7c, 0x1589fc]: at each of its frames it notes whether the application gave a new one. It takes the grid away the first time that
-  **two of its frames running had a new one each**. After 10 frames running without one (139 ms at 72 Hz) it calls the application hung.
-- So the average is not what counts: 27 to 33 a second with an irregular pace has such a pair sooner or later (Quake is seen), a steady 24 or 36 has none, and 5 or 6 a second has none either.
+- `systemui.js`, the dashboard's page [R, 2.19.3]: with `dashboard.expectSteam` on (`device/holo-frame-mode.sh` sets it, so that the dashboard waits for Steam instead of showing SteamVR's own) and Steam's VR
+  page not ready (`valve.steam.gamepadui.main`, its overlay flag 32768), it shows the Steam logo and asks vrcompositor for three things: `construct-alpha-override` 1, the room view, and the anti-aliasing of its own scene.
+- vrcompositor [R, 0x12e1ec to 0x12e6b0]: with that override, the grid's strength is the page's number, whatever the application does. The same page does it for a locked Steam, Steam's first setup and the recovery session.
+- So `FadeGrid` cannot end it: `seen-try.sh` sent the message, SteamVR took it ("0 0"), the grid stayed at 1.00 and the second picture showed the waiting scene [M].
+- **It makes the application slow too.** `seen-try.sh`, one second of the GPU, 100 % busy [M]: vrcompositor 8.8 ms of its own in each 13.9, Monado's warp 3.3, the application 1.1, on a ring below both. SteamVR's own
+  `helloxr` without Android is as slow (111 and 64 ms between frames in its two turns, against 67 and 43): nothing of the speed is Android's.
 
-**The rate.** New frames that vrcompositor counted: 288 in 51 s with Android, 5.6 a second, against 27.5 for `helloxr` in the same run. "17 to 20 a second" was the number of waits for a fence;
-`hello_xr` waits once for each eye [G], and what it does once per frame came 8 to 9 times a second. Whether Android costs that is **open**: the two did not run in the same conditions.
-During Android's the dashboard was redrawn (559 overlay pictures made in 22 s, 0 during the other's last 8 s) and vrcompositor took 14.0 ms of GPU a frame, all there is at 72 Hz, against 5.4 ms; and its work goes before the application's.
-That may hold itself up: the waiting scene costs the GPU time that the application lacks to end it [G]. `seen-try.sh` compares them in turn, and uncovers each by hand, with the message that a program's own `FadeGrid` sends.
+**What ends it**: Steam's page being there, as on a headset in use; or `expectSteam` off while Steam is stopped on purpose. That takes away the grid, the forced room view and the anti-aliasing together [R; not tried,
+nor whether the page follows the setting without a new dashboard]. It should not stay off: SteamVR's own bar would come back while Steam starts.
 
-"GPU 26 %" in the runs above means nothing: `gpu_busy_percentage` stands still while the panels are on (frame-features.md). `appwatch.py` reads `gpu_clock_stats` now.
+**So a bench that wants to see its application needs Steam running, or that setting off.** The same will happen to a game when Steam is ended to give it memory, and when Steam dies under it.
+
+What had been read before the cause was known, and holds [R, 0x1615a8 to 0x162a7c, 0x1589fc]: without an override, vrcompositor uncovers a new application the first time two of its own frames running had a new one each, and calls it hung after 10 without
+one (139 ms at 72 Hz). It was not what hid `hello_xr`: 1 to 13 of its frames a second stayed for one period only, so there were such pairs [M].
+
+vrcompositor's count at an application's end tells whether it was ever uncovered: "Startup" equal to "Total" means never (3665 of 3665; Steam Link, seen, 399 of 18023). New frames a second are "presents" less "reprojected"; the number of waits for a
+fence, "17 to 20", was not that. "GPU 26 %" in the runs above means nothing: `gpu_busy_percentage` stands still while the panels are on (frame-features.md). `appwatch.py` reads `gpu_clock_stats` now.
 
 ### Meta's driver and Android's graphics memory module
 

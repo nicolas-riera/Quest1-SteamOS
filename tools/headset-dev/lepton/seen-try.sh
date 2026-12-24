@@ -1,6 +1,6 @@
 #!/bin/bash
-# seen-try.sh: why hello_xr draws and is not seen (docs/lepton-prep.md, "Why a slow application is not seen"), under 4 minutes, in one file. As root,
-# in hello-try.sh's conditions: SteamVR started, Steam stopped, the panels on at the lowest brightness, by whoever starts this.
+# seen-try.sh: why hello_xr draws and is not seen (docs/lepton-prep.md, "Why it draws and is not seen"), under 4 minutes, in one file. As root,
+# in hello-try.sh's conditions: SteamVR started, Steam stopped (so the dashboard's waiting scene covers all of them, which is what it found), the panels on at the lowest brightness, by whoever starts this.
 # Three times the same program, with what vrcompositor makes of it (scenewatch) and whose work the GPU does (gputrace.sh, gpuexcl.py beside
 # this script): SteamVR's own without Android, before anything else; the one in Android as it comes, then uncovered by hand; SteamVR's own again,
 # uncovered by hand.
@@ -30,7 +30,6 @@ watch() { # what it is, seconds, "show" or nothing
 	echo "the GPU, a second of it:"; python3 "$D/gpuexcl.py" /tmp/gpu.trace; rm -f /tmp/gpu.trace
 	grep -a "display:.*per frame" "$L" | tail -n 1 | cut -c1-200
 }
-rings() { say "the GPU's contexts"; timeout 5 head -c 6000 /sys/kernel/debug/kgsl/kgsl-3d0/ctx; }
 snap() { [ -z "${Q1_SNAP:-}" ] || { say "a picture: $1"; timeout 20 $Q1_SNAP "/userdata/lepton-prep/seen-$1.png"; }; }
 
 native 14 & N=$!
@@ -47,7 +46,6 @@ if start_android 60 dev "${BLOB[@]}" && install_app "$APK" "$PKG"; then
 		! X /system/bin/logcat -d -s quest1_compat | grep -q "submissions in" || break
 	done
 	watch "Android, as it comes" 8
-	rings
 	snap android-covered
 	watch "Android, uncovered" 12 show
 	snap android-uncovered

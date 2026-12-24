@@ -1,7 +1,8 @@
 #!/bin/bash
 # hello-try.sh: step 8 of docs/lepton-prep.md, Khronos' hello_xr for Android against the SteamVR that runs, under 4 minutes, in one file. As
 # root; SteamVR started, Steam stopped (memory), the panels on at the lowest brightness (AGENTS.md, section 6): whoever starts this
-# does that, and undoes it. Android runs in guard.py's unit and is gone at the end, whatever happens.
+# does that, and undoes it. Without Steam the dashboard's waiting scene covers the application (same page, "Why it draws and is not
+# seen"). Android runs in guard.py's unit and is gone at the end, whatever happens.
 #   hello-try.sh [FILE.apk PACKAGE]     another one with an android.app.NativeActivity
 #   Q1_SNAP="command"                   run once while the application draws (tools/headset-dev/snap.sh OUT.png: a picture with the room in it)
 MAX=1000 FLOOR=260 NEED=1000

@@ -1,12 +1,12 @@
 // scenewatch SECONDS [show]: what vrcompositor makes of the VR application that runs, a line a second (issue #94, docs/lepton-prep.md,
-// "Why a slow application is not seen"). Test tool, for the headset:
+// "Why it draws and is not seen"). Test tool, for the headset:
 //   aarch64-linux-gnu-g++ -std=c++17 -O2 -Wall -I/root/openvr-sdk/headers -o scenewatch scenewatch.cpp
 //     -L/root/openvr-sdk/lib/linuxarm64 -lopenvr_api -Wl,-rpath,/opt/steamvr/bin/linuxarm64
 //
 // grid: how much of SteamVR's grid (its waiting scene) covers the application, 1 all of it, 0 none.
-// shown N times: how many of the application's frames stayed on the panels for 1, 2, 3... of their periods. vrcompositor uncovers a new
-//   application once two frames of it came in two periods running, so not one whose frames all stay for 2 and more.
-// show: the message that an application's own IVRCompositor::FadeGrid(0.2, false) sends, once, at the start: uncovered whatever its speed.
+// shown N times: how many of the application's frames stayed on the panels for 1, 2, 3... of their periods.
+// show: the message that an application's own IVRCompositor::FadeGrid(0.2, false) sends, once, at the start: without effect while the
+//   dashboard waits for Steam, which covers every application.
 #include <openvr.h>
 
 #include <stdio.h>
