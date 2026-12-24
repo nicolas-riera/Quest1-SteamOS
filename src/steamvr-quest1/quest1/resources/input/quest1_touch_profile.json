@@ -14,6 +14,13 @@
 			"touch": false,
 			"order": 0
 		},
+		"/input/menu": {
+			"type": "button",
+			"side": "left",
+			"click": true,
+			"touch": false,
+			"order": 6
+		},
 		"/input/trigger": {
 			"type": "trigger",
 			"value": true,

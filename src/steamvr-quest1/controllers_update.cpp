@@ -609,7 +609,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.systemIgnored = false;
 	else if (hd.systemIgnored)
 		system = 0;
-	d->Set(C_SYSTEM_CLICK, system);
+	// the left button is a running Quest game's (the pinch too); the right Oculus button stays the system's
+	const bool toGame = d->left && hd.menu.ToGame(system > 0, questGame);
+	d->Set(C_SYSTEM_CLICK, toGame ? 0.f : system);
+	if (d->left)
+		d->Set(C_MENU_CLICK, toGame ? 1.f : 0.f);
 	d->Set(C_PRIMARY_CLICK, bPrimary);
 	d->Set(C_PRIMARY_TOUCH, tPrimary);
 	d->Set(C_SECONDARY_CLICK, bSecondary);

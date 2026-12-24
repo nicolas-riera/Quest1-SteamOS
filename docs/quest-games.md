@@ -381,6 +381,43 @@ nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours
   pictures of them; the window with made-up pictures, broken and oversized files among them (20 MB resident on a PC) [T]. Not checked: the fields of a signed-in library's answer
   for the portrait and the logo (`cover_portrait_image` seen on the store's page only, the logos' names from memory), and Steam's functions for them on the headset [G].
 
+## Recentering
+
+2026-12-24, worn, Beat Saber: the right Oculus button held recentred, but did not put the centre where the player was. Meta's contract: a recenter puts LOCAL and
+the floor-level space where the head is, in x, z and yaw, keeps the floor's height, and never moves STAGE.
+
+**The cause** [M, the worn session's log]: at Beat Saber's start the head was 1.70 m above SteamVR's LOCAL, which lies on the floor, so the engine gave the
+game STAGE at a place of its own for LOCAL and the floor level (`xr/reference_spaces.cpp`: `STAGE at [-0.06,1.07,-0.95]`), measured once, the headset not even on yet.
+SteamVR's recenter moves its zero to the head, and the game's spaces stayed 0.95 m, and a turn, from it.
+
+**Now** (`patches/13-recenter.patch`, the arithmetic in `encore/recenter.h`, `tests/test_encore.py`): SteamVR's LOCAL change event is kept from the game until the
+time it names, the head is measured in STAGE, and every LOCAL and floor-level space of the game is made again under it, the game's handle unchanged; then the game gets
+the events. Under the head in STAGE is right whether SteamVR moved STAGE too or not. STAGE is left to SteamVR, which moves it at its own recenter ("Seated and
+Standing"): the engine has nothing fixed to hold it by. The event says nothing of where the old space was (`poseValid` false): SteamVR has its new zero by then.
+A VrApi game's floor-level tracking space was STAGE itself; it is LOCAL_FLOOR now, made again at a recenter with LOCAL, and `RECENTER_COUNT` rises.
+
+The log proves it: `xr: Recenter: the head is at x= z= yaw= in STAGE`, then `xr-space: recentered floor-level space: head x=+0.00 ... z=+0.00 yaw=+0.0`;
+the probe's lines (`after-recenter`, `periodic`) say x, z and yaw too. Not run on the headset yet.
+
+## The menu button
+
+2026-12-24. Meta's contract: the left Menu button is the game's, the right Oculus button alone the system's. Our driver gave SteamVR both as `/input/system`. A game's
+`menu/click` SteamVR binds to `/user/hand/left/input/menu`, which the Touch profile did not have [M: `Invalid input type button::click for path
+(/user/hand/left/input/menu)` in `vrserver.txt`]. The left controller has that input now, and while a Quest game runs its presses (a tracked left hand's
+pinch too) go there instead of `/input/system` (`src/steamvr-quest1/quest_game.h`, `test_quest_game.cpp`). Otherwise the left button opens SteamVR's dashboard as before.
+A game runs while the process whose PID `encore-run` leaves in `$XDG_RUNTIME_DIR/encore-game` is `encore-cli`: a crash or a killed launcher leaves nothing
+stuck. The driver looks three times a second. A press goes where it began. Not run on the headset yet.
+
+## WMR controllers
+
+A game is told it has Touch controllers; on SteamVR's side the engine binds what each controller has (`common/controls.h` of Venture's, `kProfiles`). The G2 has the
+Touch's buttons, its own profile (`hp/mixed_reality_controller`). The reference and Samsung controllers (`microsoft/motion_controller`): trigger, grip (a click, so 0 or 1),
+stick and its click, the menu button (SteamVR reads it as `application_menu`, which our driver has), and A/X and B/Y by the trackpad's lower and upper half, as
+Steam Link VR gets them ([wmr-controllers.md](wmr-controllers.md)). Not quite the same: the halves here are SteamVR's `dpad_down` and `dpad_up` (a click outside the
+pad's middle and nearer the top or bottom than a side; no touch), Steam Link's are every point of the half, touched or clicked. A session without one says `Unable to find input profile for
+holographic_controller` [M]; with one connected, whether SteamVR takes the game's bindings or remaps the Touch's (its file puts X and Y on the same halves
+[R]) is to be seen. Not tried with a game.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries

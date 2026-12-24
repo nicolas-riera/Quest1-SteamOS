@@ -52,6 +52,7 @@ COMPONENTS = {
                                   "src/steamvr-quest1/test_stereo_sgm.cpp",
                                   "src/steamvr-quest1/test_stereo_dense.cpp",
                                   "src/steamvr-quest1/test_camera_views.cpp", "src/steamvr-quest1/test_membrane.cpp",
+                                 "src/steamvr-quest1/test_quest_game.cpp",
                                   "src/steamvr-quest1/test_roomview_mesh.cpp", "src/steamvr-quest1/test_wmr_mode.cpp",
                                   "src/steamvr-quest1/test_hand_hold.cpp",
                                   "src/steamvr-quest1/test_wmr_pose.cpp", "src/steamvr-quest1/test_wmr_leds.cpp",
