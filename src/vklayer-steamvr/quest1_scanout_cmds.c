@@ -76,7 +76,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->bd_buf = -1;
 			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
 			e->pg_place = 0;
-			e->pg_draw = e->pg_none = false;
+			e->pg_draw = e->pg_none = e->pg_would = false;
 			e->nother = 0;
 		}
 		int started_eye = start ? e->eye : -1;
@@ -231,6 +231,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			if (e)
 				e->scene = 0;
 			pthread_mutex_unlock(&qs_cbst_lock);
+			qer_overwritten(half_img);
 			VkRenderPassBeginInfo s = *bi;
 			s.framebuffer = stream_fb;
 			s.renderArea = (VkRect2D){{0, 0}, {qs_scene_w, qs_scene_h}};
@@ -246,8 +247,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		if (half_img) { // (also notes the render size when it differs: qs_scene_copy)
 			(void)run;
 			rm_flush(cb);
-			if (qs_scene_copy(cb, half_img))
+			if (qs_scene_copy(cb, half_img)) {
+				qer_overwritten(half_img);
 				return;
+			}
 		}
 	}
 	if (rm_begin(cb, bi, contents, eye_pass))
