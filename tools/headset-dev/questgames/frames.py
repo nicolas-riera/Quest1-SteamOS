@@ -86,6 +86,18 @@ def main(argv):
     for what, text in (("work", "taken by the layer's thread"), ("in-driver", "given to the driver"), ("gpu-done", "done")):
         if phases[what]:
             print("%-46s %s" % (text, stats(phases[what])))
+    print("== every program's submissions: a second, done a second, the furthest behind; from the driver to done")
+    for process in sorted({e[1] for e in events}):
+        mine = [e for e in events if e[1] == process]
+        given = {a: t for t, _, _, _, what, a, _, _ in mine if what == "in-driver"}
+        done = [(t, a) for t, _, _, _, what, a, _, _ in mine if what == "gpu-done"]
+        made = [(t, a) for t, _, _, _, what, a, _, _ in mine if what == "submit"]
+        if not made or not done:
+            continue
+        s = max(mine[-1][0] - mine[0][0], 1) / 1000
+        took = [t - given[a] for t, a in done if a in given]
+        print("%-16s %5.0f %5.0f %5d   %s" % (process, len(made) / s, len(done) / s, max(max(a for q, a in made if q <= t) - n
+              for t, n in done if t >= made[0][0]) if done[-1][0] >= made[0][0] else 0, stats(took) if took else ""))
     print("== what the app waits for (a semaphore, where, who signals it)")
     by = defaultdict(list)
     for sem, _, where, since, until, who, _ in waits(events, app):

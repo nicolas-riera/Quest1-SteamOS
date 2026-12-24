@@ -93,7 +93,7 @@ index 0000000..7df93db
 +}
 +#define AT(what, a, b) at_from(what, (uint64_t)(a), (uint64_t)(b), __builtin_return_address(0))
 diff --git a/src/vklayer-steamvr/quest1_compat.c b/src/vklayer-steamvr/quest1_compat.c
-index 570f74b..ecf92af 100644
+index 570f74b..ecf92af 100755
 --- a/src/vklayer-steamvr/quest1_compat.c
 +++ b/src/vklayer-steamvr/quest1_compat.c
 @@ -153,6 +153,7 @@ static void init_fake(void)
@@ -105,10 +105,10 @@ index 570f74b..ecf92af 100644
  #include "quest1_ringwrap.c"
  #include "quest1_compat_submit.c"
 diff --git a/src/vklayer-steamvr/quest1_compat_submit.c b/src/vklayer-steamvr/quest1_compat_submit.c
-index f3add68..881f5a9 100644
+index 3beb2ed..24d899b 100755
 --- a/src/vklayer-steamvr/quest1_compat_submit.c
 +++ b/src/vklayer-steamvr/quest1_compat_submit.c
-@@ -25,6 +25,7 @@ struct batch
+@@ -27,6 +27,7 @@ struct batch
  
  struct submit_job
  {
@@ -116,7 +116,7 @@ index f3add68..881f5a9 100644
  	struct submit_job *next;
  	VkQueue queue;
  	struct batch *batches;
-@@ -181,6 +182,7 @@ static void *worker_main(void *arg)
+@@ -183,6 +184,7 @@ static void *worker_main(void *arg)
  		// worker takes jobs off the head. A producer can still append at the tail under the lock.
  		struct submit_job *j = d->head;
  		pthread_mutex_unlock(&d->mutex);
@@ -124,7 +124,7 @@ index f3add68..881f5a9 100644
  
  		// Timeline waits: the blob cannot wait for a value on the GPU. When an earlier submission of
  		// this process signals the value and is still in flight, wait on the binary semaphore it
-@@ -206,11 +208,14 @@ static void *worker_main(void *arg)
+@@ -208,11 +210,14 @@ static void *worker_main(void *arg)
  					x->wait_stages[x->info.waitSemaphoreCount++] = w->stage;
  					j->needs_fence = true;
  					d->gpu_waits++;
@@ -134,12 +134,12 @@ index f3add68..881f5a9 100644
  				if (!src && atomic_load(&sh->value) < w->value) {
  					uint64_t t0 = now_ns();
 +					AT("work-wait", at_sem(w->sem), w->value);
- 					counter_wait(sh, w->value, UINT64_MAX);
+ 					submit_wait(w->sem, sh, w->value);
 +					AT("work-waited", at_sem(w->sem), w->value);
  					d->cpu_waits++;
  					d->cpu_wait_ns += now_ns() - t0;
  				}
-@@ -234,12 +239,14 @@ static void *worker_main(void *arg)
+@@ -236,12 +241,14 @@ static void *worker_main(void *arg)
  		if (fenced)
  			j->fence = fence_take(d);
  
@@ -154,7 +154,7 @@ index f3add68..881f5a9 100644
  		if (r != VK_SUCCESS)
  			LOG("vkQueueSubmit failed: %d\n", r);
  
-@@ -299,6 +306,10 @@ static void *completer_main(void *arg)
+@@ -301,6 +308,10 @@ static void *completer_main(void *arg)
  			// review). Its signals are given anyway: the waiters go on (the work is lost either way).
  			if (!j->fence_lost)
  				wait_fence(d, d->handle, j->fence);
@@ -165,7 +165,7 @@ index f3add68..881f5a9 100644
  			for (uint32_t b = 0; b < j->nbatches; b++)
  				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
  					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
-@@ -354,6 +365,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+@@ -376,6 +387,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
  	struct device *d = device_of(queue);
  	q1_rt_cap();
  	ft("submit", (int64_t)(uint64_t)fence);
@@ -175,7 +175,7 @@ index f3add68..881f5a9 100644
  	// Publish the whole call in order, or none on allocation failure. Even a zero-batch call can carry a fence.
  	struct submit_job *first = NULL, *last = NULL;
  	uint32_t jobs = 0, at = 0;
-@@ -367,6 +381,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+@@ -389,6 +403,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
  			}
  			return VK_ERROR_OUT_OF_HOST_MEMORY;
  		}
@@ -192,7 +192,7 @@ index f3add68..881f5a9 100644
  			last->next = j;
  		else
 diff --git a/src/vklayer-steamvr/quest1_compat_sync.c b/src/vklayer-steamvr/quest1_compat_sync.c
-index 6bbdedf..fc854bf 100644
+index 6bbdedf..fc854bf 100755
 --- a/src/vklayer-steamvr/quest1_compat_sync.c
 +++ b/src/vklayer-steamvr/quest1_compat_sync.c
 @@ -109,6 +109,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n,
@@ -212,10 +212,10 @@ index 6bbdedf..fc854bf 100644
  	return r;
  }
 diff --git a/src/vklayer-steamvr/quest1_compat_timeline.c b/src/vklayer-steamvr/quest1_compat_timeline.c
-index 7864c03..63d5b7d 100644
+index bb13c9c..44947e3 100755
 --- a/src/vklayer-steamvr/quest1_compat_timeline.c
 +++ b/src/vklayer-steamvr/quest1_compat_timeline.c
-@@ -64,6 +64,12 @@ static bool counter_map(int fd, struct shared_counter **out)
+@@ -65,6 +65,12 @@ static bool counter_map(int fd, struct shared_counter **out)
  	return true;
  }
  
@@ -228,7 +228,7 @@ index 7864c03..63d5b7d 100644
  static void counter_signal(struct shared_counter *c, uint64_t v)
  {
  	uint64_t cur = atomic_load(&c->value);
-@@ -192,6 +198,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL SignalSemaphore(VkDevice device, const VkS
+@@ -215,6 +221,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL SignalSemaphore(VkDevice device, const VkS
  	struct tsem *t = tsem_get(info->semaphore);
  	if (!t)
  		return VK_ERROR_UNKNOWN;
@@ -236,7 +236,7 @@ index 7864c03..63d5b7d 100644
  	counter_signal(t->sh, info->value);
  	tsem_put(t);
  	return VK_SUCCESS;
-@@ -202,6 +209,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitSemaphores(VkDevice device, const VkSe
+@@ -225,6 +232,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitSemaphores(VkDevice device, const VkSe
  	(void)device;
  	q1_rt_cap();
  	uint64_t deadline = timeout == UINT64_MAX ? UINT64_MAX : now_ns() + timeout;
@@ -252,7 +252,7 @@ index 7864c03..63d5b7d 100644
  	bool any = info->flags & VK_SEMAPHORE_WAIT_ANY_BIT;
  	for (;;) {
  		uint32_t satisfied = 0;
-@@ -224,6 +240,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitSemaphores(VkDevice device, const VkSe
+@@ -247,6 +263,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitSemaphores(VkDevice device, const VkSe
  		if ((any && satisfied > 0) || satisfied == info->semaphoreCount) {
  			if (first_unsatisfied)
  				tsem_put(first_unsatisfied);

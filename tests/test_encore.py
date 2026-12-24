@@ -529,7 +529,7 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
 
 def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
     """tools/headset-dev/questgames/frames.py: an app's submission held by a semaphore that vrcompositor signals."""
-    app, compositor, engine = [], [], []
+    app, compositor, engine, pages = [], [], [], []
     for n in range(4):
         t = 1000000 + n * 14000000
         engine += ["%d 7 engine +xr_end_frame 0 0 -" % t, "%d 7 engine -xr_end_frame 0 0 -" % (t + 12000000)]
@@ -538,13 +538,17 @@ def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
                 "%d 8 q1compat_submit work-waited 55 %d -" % (t + 11003000, n + 9),
                 "%d 8 q1compat_submit in-driver %d 0 -" % (t + 11100000, n + 1)]
         compositor += ["%d 3 done gpu-signal 55 %d x.so+0x1" % (t + 11000000, n + 9)]
+        # a program that draws two pictures for each one the GPU gets to
+        pages += ["%d 5 page submit %d 0 x.so+0x1" % (t + k * 1000, 2 * n + k + 1) for k in (0, 1)]
+        pages += ["%d 6 worker in-driver %d 0 -" % (t + 3000, n + 1), "%d 6 done gpu-done %d 0 -" % (t + 5003000, n + 1)]
     files = []
-    for name, lines in (("encore-engine-1", app), ("vrcompositor-2", compositor), ("engine-1", engine)):
+    for name, lines in (("encore-engine-1", app), ("vrcompositor-2", compositor), ("engine-1", engine), ("vrwebhelper-4", pages)):
         files.append(tmp_path / ("quest1-apptrace-%s.txt" % name))
         files[-1].write_text("\n".join(lines) + "\n")
     out = subprocess.run([sys.executable, Path(ROOT) / "tools/headset-dev/questgames/frames.py", *files], check=True, capture_output=True,
                          text=True).stdout
     assert re.search(r"xr_end_frame +4 x +mean +12\.00", out) and re.search(r"given to the driver +4 x +mean +11\.10", out), out
+    assert re.search(r"vrwebhelper +\d+ +\d+ +4 +4 x +mean +5\.00", out), out
     assert re.search(r"55 +work-wait +<- vrcompositor gpu-signal +4 x +mean +11\.00", out), out
     assert "== 2 frames" in out and out.count("work-waited") == 2
 
