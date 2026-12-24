@@ -98,6 +98,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
+| [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |

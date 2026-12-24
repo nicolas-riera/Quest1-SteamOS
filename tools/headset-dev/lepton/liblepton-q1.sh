@@ -1,0 +1,147 @@
+#!/bin/bash
+# What is different on the Quest 1, as wrappers around the functions of Valve's Lepton (lepton-q1 puts this file in the
+# place of liblepton.sh). Each one looks for the function it wraps and says so when a new Lepton no longer has it.
+#
+#   Q1_LEPTON_NET=none|pasta|host   none (default): no network. host: the headset's, which SteamVR's abstract sockets need
+#   Q1_LEPTON_GPU=software|blob     software (default): Android draws in software, Vulkan included. blob: Meta's Vulkan driver
+#                                   for the app, read-only; Android's own display stays in software, so that no graphics
+#                                   memory of the app's goes through Android's allocator (a VR app shows nothing there)
+#   Q1_LEPTON_LAYER=FILE            a Vulkan layer built for Android, for the app (our shared semaphores)
+Q1_NET=${Q1_LEPTON_NET:-none}
+Q1_GPU=${Q1_LEPTON_GPU:-software}
+
+# The arguments of `podman run` for this headset, into Q1_ARGS (tests/test_lepton_prep.py)
+q1_run_args() {
+	# no cgroup of its own: the container stays in the unit that started it, under its memory limit (guard.py); and with
+	# one, crun refuses every `podman exec` here: it asks cgroup.freeze (Linux 5.2) whether the container is paused, and
+	# Lepton learns through exec that Android has started, and installs the app with it
+	Q1_ARGS=(--cgroups=disabled)
+	while (($#)); do
+		case "$1 ${2:-}" in
+		# crun refuses a nice limit above the session's own (armada-os found it, e555e5b3)
+		"--ulimit nice="*) shift 2; continue ;;
+		# the kernel's debug files: Android needs none, and reading some of them hangs this SoC (AGENTS.md, section 2);
+		# the GPU as a DRM node: ours is KGSL (setup_podman_mounts)
+		"--mount type=bind,source=/sys/kernel/debug,"* | "--mount type=bind,source=/sys/kernel/tracing,"* | \
+			"--mount type=bind,source=/dev/dri/renderD128,destination=/dev/kgsl-3d0,"*) shift 2; continue ;;
+		# Linux 4.4 wants to be told that a user namespace's terminals are its own
+		"--mount type=devpts,"*) Q1_ARGS+=(--mount "$2,newinstance"); shift 2; continue ;;
+		# no cgroup namespaces before Linux 4.6: the container starts without, but no `podman exec` can enter it
+		"--cgroupns=private "*) Q1_ARGS+=(--cgroupns=host) ;;
+		"--network="*)
+			case "$Q1_NET" in
+			# no port of the headset opened: adb in there asks nobody for a password
+			pasta) Q1_ARGS+=("$(sed -E 's/,(-[tuTU]|--(tcp|udp)-ports),[^,]+//g' <<<"$1"),-t,none,-u,none") ;;
+			*) Q1_ARGS+=("--network=$Q1_NET") ;;
+			esac ;;
+		*) Q1_ARGS+=("$1") ;;
+		esac
+		shift
+	done
+}
+
+[[ -n "${Q1_LEPTON_TEST:-}" ]] && return 0
+export LEPTON_FORCE_SOFTWARE=true
+source "$(dirname -- "${BASH_SOURCE[0]}")/liblepton.valve.sh"
+
+podman() {
+	if [[ "${1:-}" != run ]]; then
+		command podman "$@"
+		return
+	fi
+	shift
+	q1_run_args "$@"
+	q1_drop_missing
+	local ret=0
+	command podman run "${Q1_ARGS[@]}" || ret=$?
+	# When podman or crun refuses to start it, Valve's script asks for ever, ten times a second, whether it runs (seen in
+	# the test machine: 14 processes and 100 MB, until the time limit)
+	case "$(command podman container inspect -f '{{.State.Status}}' "lepton-${LEPTON_CONTEXT}" 2>/dev/null)" in
+	running | exited | stopped) ;;
+	*)
+		echo "lepton-q1: podman did not start the container ($ret)" >&2
+		kill -TERM $$ ;;
+	esac
+	return $ret
+}
+
+# A folder or socket that is not here (the Frame's sound server, a log folder) is left out: podman would refuse the whole
+q1_drop_missing() {
+	local out=() i from
+	for ((i = 0; i < ${#Q1_ARGS[@]}; i++)); do
+		if [[ "${Q1_ARGS[i]}" == --mount && "${Q1_ARGS[i + 1]}" == type=bind,source=* ]]; then
+			from=${Q1_ARGS[i + 1]#type=bind,source=}
+			if [[ ! -e "${from%%,*}" ]]; then
+				echo "lepton-q1: not here, left out: ${from%%,*}" >&2
+				i=$((i + 1))
+				continue
+			fi
+		fi
+		out+=("${Q1_ARGS[i]}")
+	done
+	Q1_ARGS=("${out[@]}")
+}
+
+q1_wrap() { # function: Valve's becomes valve_function
+	if ! declare -F "$1" >/dev/null; then
+		echo "lepton-q1: this Lepton has no $1: not adapted" >&2
+		return 1
+	fi
+	eval "valve_$(declare -f "$1")"
+}
+
+if q1_wrap setup_podman_mounts; then
+	setup_podman_mounts() {
+		valve_setup_podman_mounts "$@"
+		local n
+		# No binderfs on Linux 4.4: three devices of the container's own (kernel/lepton.config), where its init looks
+		for n in binder hwbinder vndbinder; do
+			podman_mount_entry "/dev/anbox-$n" "/dev/binderfs/$n" rw
+		done
+		# Android 11 opens /dev/ashmem<boot id>; its memfd wants a seal of Linux 5.1
+		podman_mount_entry /dev/ashmem /dev/ashmem rw
+		podman_mount_entry /dev/ashmem "/dev/ashmem$(cat /proc/sys/kernel/random/boot_id)" rw
+		# Android's init reads this: "charger", after a start by the USB cable, stops it; and the headset's serial number
+		# is in there
+		echo "androidboot.mode=normal" >"$(prefix)/cmdline"
+		podman_mount_entry "$(prefix)/cmdline" /proc/cmdline ro
+		if [[ "$Q1_GPU" == blob ]]; then
+			podman_mount_entry /dev/kgsl-3d0 /dev/kgsl-3d0 rw
+			podman_mount_entry /dev/ion /dev/ion rw
+			q1_blob_mounts
+		fi
+	}
+fi
+
+# Meta's driver at the name Lepton's property asks for (ro.hardware.vulkan=adreno), bound read-only from the headset's own
+# /vendor; and the libraries it needs (blobs.txt, lepton-check.sh writes it), only those the image has not itself: a library
+# of Android 11 is never replaced by Android 10's.
+q1_blob_mounts() {
+	local v=/vendor/lib64 root=${LEPTON_DIR}/../images/rootfs f
+	podman_mount_entry "$v/hw/vulkan.msm8998.so" /vendor/lib64/hw/vulkan.adreno.so ro
+	# the driver's own switches, as SteamVR has them here (device/qgl_config.txt: the extensions it hides otherwise)
+	podman_mount_entry_optional /data/vendor/gpu/qgl_config.txt /data/vendor/gpu/qgl_config.txt ro
+	while read -r f; do
+		if [[ -n "$f" && -e "$v/$f" && ! -e "$root/vendor/lib64/$f" && ! -e "$root/system/lib64/$f" ]]; then
+			podman_mount_entry "$v/$f" "/vendor/lib64/$f" ro
+		fi
+	done <"${Q1_LEPTON_BLOBS:-$HOME/.local/share/lepton-q1/blobs.txt}"
+}
+
+if q1_wrap setup_props; then
+	setup_props() {
+		valve_setup_props "$@"
+		[[ "$Q1_GPU" != blob ]] || sed -i 's/^ro.hardware.vulkan=.*/ro.hardware.vulkan=adreno/' "$(props_file)"
+		printf '%s\n' service.adb.tcp.port=-1 persist.adb.tcp.port=-1 >>"$(props_file)"
+	}
+fi
+
+# The Frame's own layers (Fossilize, for its driver's shader cache) are not here, and Lepton stops without them
+if q1_wrap enable_vulkan_layers; then
+	enable_vulkan_layers() {
+		if [[ -n "${Q1_LEPTON_LAYER:-}" ]]; then
+			ENABLED_VULKAN_LAYER_PATHS+=("$Q1_LEPTON_LAYER")
+			ENABLED_VULKAN_LAYER_IDS+=(VK_LAYER_QUEST1_steamvr_compat)
+		fi
+	}
+fi
