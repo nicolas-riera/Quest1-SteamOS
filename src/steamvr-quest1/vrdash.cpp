@@ -1,4 +1,5 @@
 // vrdash [show|hide] [--wait S]: open or close the SteamVR dashboard without a controller.
+// vrdash steam: open it on Steam's page. vrdash app NAME: on the window of that name (its overlay is q1apps', src/q1desktop).
 // Build: see build.sh / tools/build-native.sh. Run as the SteamVR user with steamvr-q1 (LD_LIBRARY_PATH to
 // libopenvr_api.so).
 //
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 
 static const char *kSteamMain = "valve.steam.gamepadui.main";
@@ -20,11 +22,16 @@ static constexpr std::chrono::milliseconds kLook{50};
 
 int main(int argc, char **argv)
 {
-	bool hide = false;
+	bool hide = false, steam = false;
+	const char *app = nullptr;
 	int wait_s = 0;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "hide") == 0)
 			hide = true;
+		else if (strcmp(argv[i], "steam") == 0)
+			steam = true;
+		else if (strcmp(argv[i], "app") == 0 && i + 1 < argc)
+			app = argv[++i];
 		else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc)
 			wait_s = atoi(argv[++i]);
 	}
@@ -50,6 +57,22 @@ int main(int argc, char **argv)
 			std::this_thread::sleep_for(kLook);
 		printf("vrdash: Steam's VR page %s after %.1f s\n", h != vr::k_ulOverlayHandleInvalid ? "found" : "not found",
 		       std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+	}
+	if (steam || app) {
+		std::string key = steam ? kSteamMain : "";
+		for (int i = 0; app && i < 32 && key.empty(); i++) {
+			const std::string k = "quest1.app." + std::to_string(i);
+			char name[vr::k_unVROverlayMaxNameLength] = "";
+			vr::VROverlayHandle_t h;
+			if (ov->FindOverlay(k.c_str(), &h) == vr::VROverlayError_None &&
+			    ov->GetOverlayName(h, name, sizeof(name)) && strcmp(name, app) == 0)
+				key = k;
+		}
+		if (!key.empty())
+			ov->ShowDashboard(key.c_str());
+		printf("vrdash: %s\n", key.empty() ? "no such window" : key.c_str());
+		vr::VR_Shutdown();
+		return key.empty();
 	}
 	printf("vrdash: dashboard visible: %d\n", ov->IsDashboardVisible());
 	if (hide) {

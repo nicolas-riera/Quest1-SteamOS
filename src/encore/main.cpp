@@ -253,6 +253,22 @@ int main(int argc, char **argv)
 	const long pid = getpid();
 	XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_PID", False), XA_CARDINAL, 32, PropModeReplace,
 			reinterpret_cast<const unsigned char *>(&pid), 1);
+	{ // its picture in the dashboard's bar: q1apps takes the window's
+		constexpr int S = 256;
+		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S, S);
+		cairo_t *cr = cairo_create(s);
+		View().art(cr, S, S, nullptr, nullptr, true);
+		cairo_destroy(cr);
+		cairo_surface_flush(s);
+		std::vector<unsigned long> icon{S, S}; // longs, whatever their size: Xlib's rule for format 32
+		for (int y = 0; y < S; y++) {
+			const auto *row = reinterpret_cast<const uint32_t *>(cairo_image_surface_get_data(s) + y * cairo_image_surface_get_stride(s));
+			icon.insert(icon.end(), row, row + S);
+		}
+		XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace,
+				reinterpret_cast<const unsigned char *>(icon.data()), int(icon.size()));
+		cairo_surface_destroy(s);
+	}
 	Atom close_atom = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
 	XSetWMProtocols(dpy, win, &close_atom, 1);
 	XSelectInput(dpy, win, ExposureMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |

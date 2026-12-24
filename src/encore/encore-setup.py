@@ -264,13 +264,24 @@ def watch_steam(give):
         time.sleep(1)
 
 
+def in_front(*what):
+    """The dashboard shows Steam's page, or a window of ours, by itself: Meta's page opened behind Encore's (2026-12-24)."""
+    env = dict(os.environ, LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64")
+    try:
+        subprocess.run(["vrdash", *what], env=env, timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass  # the user can press the tab
+
+
 def browse(url):
     if not META.match(url):
         raise Refused("usage", "not one of Meta's pages")
-    done = threading.Event()
+    done, came = threading.Event(), []
 
     def give(address):
         if not done.is_set():
+            came.append(True)
             say(address=address)
         done.set()
 
@@ -278,8 +289,11 @@ def browse(url):
     threading.Thread(target=watch_steam, args=(give,), daemon=True).start()
     subprocess.Popen(["steam", "steam://openurl/" + url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
+    in_front("steam")
     threading.Thread(target=lambda: (sys.stdin.buffer.read(), done.set()), daemon=True).start()
     done.wait(600)  # Meta's page is good for ten minutes
+    if came:
+        in_front("app", "Encore")
     try:
         os.unlink(SOCKET)
     except FileNotFoundError:

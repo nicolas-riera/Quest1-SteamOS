@@ -3,6 +3,8 @@
 # Meta's sign-in page.
 L=/usr/local/lib/encore
 unset LD_PRELOAD LD_LIBRARY_PATH
+# Steam gives what it starts a PATH without /usr/local/bin, where its own command is here: Meta's sign-in page never opened (2026-12-24)
+export PATH="/usr/local/bin:$PATH"
 case "$1" in
 play)
 	# after an update of SteamOS the engine is put together again, without a download

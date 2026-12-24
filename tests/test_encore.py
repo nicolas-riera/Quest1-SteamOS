@@ -157,6 +157,23 @@ def test_only_metas_pages_are_opened_or_watched(setup):
     assert re.findall(r'ws\.call\("(\w+)\.', source) == ["Page"]
 
 
+def test_the_app_finds_steams_command_when_steam_starts_it():
+    """Steam's own PATH ends at /usr/bin; the `steam` that opens Meta's page is in /usr/local/bin (2026-12-24: no page came)."""
+    sh = (ENCORE / "encore").read_text(encoding="utf-8")
+    assert sh.index('export PATH="/usr/local/bin:$PATH"') < sh.index('case "$1"') < sh.index('exec "$L/encore-app"')
+
+
+def test_the_page_of_the_sign_in_is_shown_then_encore_again(setup, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(setup.subprocess, "Popen", lambda args, **k: calls.append(args[0]))
+    monkeypatch.setattr(setup, "in_front", lambda *w: calls.append(w))
+    monkeypatch.setattr(setup, "watch_steam", lambda give: None)
+    monkeypatch.setattr(setup, "listen", lambda give: give("oculus://x?token=a"))
+    monkeypatch.setattr(setup.sys, "stdin", type("In", (), {"buffer": type("B", (), {"read": staticmethod(lambda: b"")})}))
+    setup.browse("https://auth.meta.com/x")
+    assert calls == ["steam", ("steam",), ("app", "Encore")]
+
+
 # --- Steam's library
 class Steam:
     """Steam's functions, as the page answers them; `library`: its entries."""

@@ -15,7 +15,8 @@ uninstall)
 	rm -rf "$L"
 	systemctl disable quest1-encore.service 2>/dev/null || true
 	rm -f /etc/systemd/system/quest1-encore.service
-	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/scalable/apps/encore.svg
+	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/*/apps/encore.svg /usr/share/icons/hicolor/*/apps/encore.png
+	gtk-update-icon-cache -q -f /usr/share/icons/hicolor 2>/dev/null || true
 	update-desktop-database -q $A 2>/dev/null || true
 	exit 0 ;;
 *) echo "usage: $0 install [FOLDER]|uninstall" >&2; exit 2 ;;
@@ -35,7 +36,15 @@ fi
 install -m 755 "$S/encore-run" "$L/encore-run"
 install -m 644 "$S/encore-setup.py" "$L/encore-setup.py"
 install -m 755 "$S/encore" /usr/local/bin/encore
-install -Dm644 "$S/encore.svg" /usr/share/icons/hicolor/scalable/apps/encore.svg
+H=/usr/share/icons/hicolor
+install -Dm644 "$S/encore.svg" $H/scalable/apps/encore.svg
+for n in 48 128 256; do # Steam's "+" menu wants a picture of pixels
+	mkdir -p $H/${n}x$n/apps
+	rsvg-convert -w $n -h $n "$S/encore.svg" -o $H/${n}x$n/apps/encore.png.new 2>/dev/null &&
+		mv $H/${n}x$n/apps/encore.png.new $H/${n}x$n/apps/encore.png || rm -f $H/${n}x$n/apps/encore.png.new
+done
+# the theme's own list of its files: what is not in it does not exist for GTK, and Encore had no icon (2026-12-24)
+gtk-update-icon-cache -q -f $H 2>/dev/null || true
 # the licence of the two programs made from Venture, beside them
 install -m 644 "$S/../questgames/LICENSE" "$L/LICENSE.engine"
 install -m 644 "$S/../questgames/NOTICE.md" "$L/NOTICE.engine.md"
