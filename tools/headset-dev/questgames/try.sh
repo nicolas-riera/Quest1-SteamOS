@@ -3,6 +3,7 @@
 #
 #   try.sh get                    download the engine and three free apps, each checked against its hash
 #   try.sh check                  what the engine finds here: CPU, seccomp, OpenXR (no game, no panels needed)
+#   OURS=FOLDER try.sh gles       does the headset's own OpenGL ES driver carry a game, step by step (docs/quest-games.md)
 #   try.sh run APP [SECONDS]      APP: hello-gl, hello-vk (Khronos' hello_xr: OpenXR), quake (QuakeQuest: VrApi)
 #   try.sh clean                  delete all of it
 #   OURS=FOLDER try.sh ...        the same with our own engine (src/questgames): FOLDER holds encore-engine
@@ -85,13 +86,14 @@ run() { # name seconds
 	done
 	wait $pid || code=$?
 	echo "exit $code, lowest available $low MB; $log, $D/logs/$1.out"
-	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |Own driver|Foveation|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
 }
 
 case "${1:-}" in
 get) get ;;
 check) (environment; mkdir -p "$D/data"; timeout 60 "$E/$RUN" --host-check) ;;
+gles) (environment; mkdir -p "$D/data"; ENCORE_GLES=native timeout 60 "$E/$RUN" --gles-check) ;;
 run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
 clean) rm -rf "$D" ;;
-*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

@@ -57,6 +57,16 @@ constexpr const char* error_word(std::string_view text, const char* otherwise) {
   return otherwise;
 }
 
+// --- Vulkan
+// Extensions that src/vklayer-steamvr and its shim emulate, for SteamVR's client and for ANGLE. A game must not find them: an engine
+// that sees timeline semaphores takes a path that no Quest 1 ever ran, on an emulation.
+constexpr bool added_by_our_layer(std::string_view extension) {
+  for (std::string_view name : {"VK_KHR_timeline_semaphore", "VK_EXT_shader_viewport_index_layer", "VK_EXT_extended_dynamic_state3",
+                                "VK_KHR_image_format_list", "VK_EXT_provoking_vertex"})
+    if (extension == name) return true;
+  return false;
+}
+
 // --- the games' pictures
 // The fields of a game in Meta's answers that hold a picture ({"uri": ...}), the best of a kind first. Seen: the first five in
 // Venture's store code (card()), cover_portrait_image and hero_image in the store's public page (2026-12-24: 720x405, 720x720,

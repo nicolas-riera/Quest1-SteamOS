@@ -30,6 +30,17 @@ programs behind it, 14 MB resident of which 2 MB its own. **No game has run with
 nothing: Khronos' `hello_xr` in Vulkan and in OpenGL ES (Apache-2.0), and QuakeQuest (GPL-2.0, with the shareware episode; VrApi, as the
 first Quest games). First that, then our engine with the same apps (`OURS=FOLDER`), then a small game that the owner bought.
 
+With our engine, as `steamos`, SteamVR running, from the unpacked `encore-try.tar.gz` (folder `encore/`), each step only if the one before went well:
+
+```sh
+export OURS=$PWD/bin
+./try.sh gles               # the own OpenGL ES driver, step by step: a few seconds, no panels, nothing shown
+./try.sh run hello-vk 30    # OpenXR and Vulkan
+./try.sh run hello-gl 30    # OpenXR and OpenGL ES: "Own driver: in use" in what it prints
+./try.sh run quake 60       # VrApi and OpenGL ES
+ENCORE_GLES=angle ./try.sh run quake 60    # the same on ANGLE: pictures, CPU and GPU time beside the line above
+```
+
 ## Why Venture, and why not as it is
 
 [lepton-prep.md](lepton-prep.md) (branch `feat/lepton-prep`) compared the ways: a Quest game wants Meta's VR library, Meta's platform library and Android's own;
@@ -53,7 +64,7 @@ Venture as a separate program; this replaces it.
 
 - `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engine that is left
   (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of APKs (`library/no_import.cpp`).
-- **32-bit games do not run**: they needed the translator. Meta asked for 64-bit in 2020; which old titles stay out is unknown.
+- **32-bit games do not run**: they needed the translator. "32-bit games", below, has how many and what to do.
 - **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
   its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
   the rest in OpenSSL and the compiler's library, which ask the CPU first [R].
@@ -65,12 +76,101 @@ Venture as a separate program; this replaces it.
 
 | Wanted | Here |
 | --- | --- |
+| OpenGL ES | the headset's own driver ("The game's own driver", below); ANGLE if that one cannot |
 | Vulkan 1.1; ANGLE also `image_format_list` and `provoking_vertex` [R] | the driver's 1.1, and `QUEST1_VKSHIM_EMULATE=1` for the two, as for Chromium |
 | Timeline semaphores, for SteamVR's client | our layer (`QUEST1_STEAMVR_COMPAT=1`) |
 | OpenXR 1.0 with `XR_KHR_vulkan_enable2` | SteamVR [M]; named by `encore-run`, as the system's file leads to Monado |
 | glibc 2.35, 4 KB pages, seccomp by address, memfd | yes [M, R] |
 | `MAP_FIXED_NOREPLACE` (Linux 4.17), pidfd (5.3) | 4.4 ignores the first; the ranges are looked up as free just before [R]. The second has a fallback [R] |
 | 39-bit addresses | planned for in `address_space.cpp`: 128 GB below 512 GB [R] |
+
+## The game's own driver
+
+2026-12-24. The owner's point: these games were made for one GPU and one driver, and both are here; only the software around them differs. So the
+engine gives them that driver, for OpenGL ES (nearly every early Quest game) as for Vulkan.
+
+**OpenGL ES** (`gfx/native_gles.h`, patch 05): `libEGL_adreno.so` and `libGLESv2_adreno.so` of Meta's vendor partition, loaded by libhybris as the Vulkan
+driver is; Android's `libEGL.so` in front of them is left out. The game's calls go to it as they are: its extensions, its own name in `GL_VERSION`, the
+shaders untouched (for ANGLE, Venture rewrites those that only Qualcomm's compiler accepts), ASTC, its program binaries and shader cache.
+
+| | ANGLE over Vulkan | the own driver |
+| --- | --- | --- |
+| `GL_OVR_multiview*`, multisampled render to texture | made of Vulkan's | the driver's [R] |
+| `GL_QCOM_texture_foveated`, `tiled_rendering`, `shading_rate` | hidden: ANGLE has none | the driver's [R] |
+| from an eye texture to SteamVR, two layers | a copy in OpenGL, then one in Vulkan | one in Vulkan (it also turns the rows) |
+
+What had to be made is the way to SteamVR, which takes Vulkan images. Vulkan allocates an eye texture's memory and OpenGL draws in it (`GL_EXT_memory_object_fd`);
+the order of the two is a fence's descriptor in each direction (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`), so the CPU waits for nothing. All the entry
+points used are exported by the two libraries [R]; the driver finds its context by `pthread_getspecific`, which libhybris maps, and not in a thread slot [R].
+
+**It checks itself, and ANGLE stays behind it.** At each start, before the game, it draws four colours in the corners of a picture of an eye's size, one and two layers, sRGB
+and not, and looks at what Vulkan reads. A missing extension, another colour, an error: ANGLE, and the log says which step (`Own driver: ...`). A crash cannot be caught, so
+each start is noted in `own-gles.tries` until 30 pictures were shown: after three in a row that were not, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
+forces one, for comparing.
+
+[T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, 40 frames of two
+layers arrive with their rows and colours right, no descriptor is left open; the fences are played there, as Mesa has none without a GPU. The arm64 engine under qemu, without
+libhybris, falls back. **[G] until the headset says so**: that Qualcomm's two drivers agree on a picture's layout (`try.sh gles` answers), that foveation works on such a texture.
+
+**Vulkan**: the calls went to the driver already. What it says of itself is now the driver's too: the five extensions that our layer adds for SteamVR and
+ANGLE (timeline semaphores and others) are not shown to a game (patch 06). A game asking for `VK_EXT_fragment_density_map` finds the driver's own; the map that VrApi and
+`XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R].
+
+**Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images; its rows would then be turned by the
+layer's field of view, up and down exchanged, which SteamVR may refuse.
+
+## What Horizon OS did for a game, and what is done here
+
+| Horizon OS on this headset | Here |
+| --- | --- |
+| An eye of 1216x1344, 72 Hz | the same, set by `encore-cli` [R] |
+| `vrapi_SetClockLevels`, `XR_EXT_performance_settings`: CPU 0-4 = big cores held at 979, 1344, 1651, 1958, 2304 MHz; GPU 0-5 = 257, 342, 414, 515, 670, 710 MHz (`powerhint.json`) [R] | nothing to raise: while the panels are on, Monado holds the big cores at 1651 MHz at least, and more under load, and the GPU's governor is `performance` ([performance.md](performance.md)). A game that asks for less does not get less: warmer, not slower |
+| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`. Not realtime: SteamVR's server has normal threads on the same four cores |
+| The game in front: `schedtune` boost of top-app [R] | a cpu cgroup of its own, weight 4096, as Steam's interface has (`q1-cpuset`, new) |
+| Fixed foveation, levels 0 to 4 | the same numbers, read in the last runtime for the Quest 1 (`libvrapiimpl.so`): sharp within 20x26, 17x19 or 13x14 degrees of the lens' middle, then falling to 1/8 or less. OpenGL games, on the own driver only |
+| Dynamic foveation (the level follows the GPU's load) | the level asked for, always |
+| `vrapi_SetExtraLatencyMode` (a frame more of time) | refused by the engine [R]; to be looked at with a game that needs it |
+
+No helper with root was needed: the clocks are Monado's, the groups `q1-cpuset`'s.
+
+## Memory
+
+Android had swap here too, half of the memory: `SwapTotal` 1950172 kB of `MemTotal` 3900352 kB on this very headset [M, 2026-10, recon; that it is zram: G, the size is Android's
+usual one for it]. So zram is no advantage over Android; ours is larger (3 GB) and zstd.
+At its home, Android had 1948 MB available [M]. Here, with Steam and SteamVR idle and the dashboard hidden:
+
+| | MB available |
+| --- | --- |
+| As it is | 887 [M, 2026-12-21] |
+| Steam's and SteamVR's interfaces, unseen, pressed into zram (`q1_webtrim.h`) | 1077 to 1230 [M, 2026-12-21] |
+| With a test program that keeps 800 MB in use, incompressible | 426 [M, 2026-12-21] |
+| Steam's web interface ended while a game runs | about 860 more [M, 2026-12-22, for the ending; not tried with a game] |
+
+So a game has about 1 GB before anything of it is compressed, half of Android's. What follows from the code, **not measured**:
+
+- `encore-run` asks for 1200 MB before the engine starts, and memguard makes them of the interfaces, at once.
+- The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
+- The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
+- Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
+- **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
+  Not done: to be decided with the first game that needs it.
+
+## 32-bit games
+
+**How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
+store passed 100 titles around then, and had 170 in the spring of 2020, 113 of them games ([UploadVR](https://uploadvr.com/oculus-quest-store-stats-2020/)). So: **at most about a hundred, the oldest ones**, less those that moved to 64-bit in an update; no public
+list says which. Venture's compatibility page names 188 games and does not say either. The way to know is to read which `lib/` folder the APKs in an owner's library have.
+
+**How to run them.** This CPU runs 32-bit code, and our kernel has `CONFIG_COMPAT`. But a process is 32-bit or 64-bit, from its start.
+
+| | What it takes | Speed | Against it |
+| --- | --- | --- | --- |
+| **A. The translator back** (Dynarmic, `src/jit`, 149,000 lines of Venture's, plus four files of `cpu/`) | lines out of `cut.txt` and in our CMake file; its caches made to fit 4 GB. The 32-bit side of VrApi, OpenXR, OpenGL ES, the NDK and Java is in our engine already (16,000 lines) [R] | the game's code slower than native, by how much here is unknown; the driver, the engine and SteamVR stay native, 64-bit | memory for translated code; a slow first minute |
+| **B. A 32-bit engine** with Meta's 32-bit driver (`/vendor/lib`) | a 32-bit glibc, JRE, FFmpeg, libhybris and bionic; Meta's 32-bit libraries, which the installer leaves out (`meta-exclude.txt`); an engine written for 64-bit hosts; and SteamVR's client library exists for arm64 only, so a second process and a protocol between them | native | the most work by far, and a second copy of everything in memory |
+| **C. 32-bit code inside the 64-bit engine**, by our kernel | a call that runs a thread in AArch32 with given registers until it makes a system call, faults or gets a signal, and comes back with them (some hundreds of lines, in the arm64 entry code of our 4.4); a CPU back end that uses it in the translator's place. All the rest as in A | native; each call to OpenGL or the system costs two kernel entries, about 1 us [G] | the kernel's most delicate code; only for this headset |
+
+**Recommendation: A first, then C if a game that matters is too slow.** A is known to work with these games on PCs and needs nothing new; C replaces only the translator, keeps all that A brings back, and is what "native speed" means here. B is not worth it. A 32-bit game on Vulkan runs
+with none of them: the engine's 32-bit side has no Vulkan [R].
 
 ## Ownership
 
@@ -151,5 +251,3 @@ libturbojpeg, cairo-xlib and x11 (`libwebp` is in `device/packages.txt`; the oth
 
 - **Android games from Steam in the same app**: Venture has an answer to Steam's API for them (`hle/steam`, cut here), with the Steam client's own
   answer about the licence. It might do what Lepton does without an Android system beside SteamVR. To be read before Lepton is taken further.
-- **OpenGL ES on Meta's own driver** instead of ANGLE over Vulkan: the first Quest games were written for exactly that driver, and libhybris loads it. Less memory, less
-  CPU [G]. The images would have to be shared with SteamVR's Vulkan (`GL_EXT_memory_object_fd` or an Android buffer).

@@ -1,0 +1,69 @@
+// What native_gles.cpp decides, without a driver: tests/test_encore.py.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace venture::gfx::native_gles {
+// A driver that crashes takes the game with it, before anything can be said. So each start is noted in a file and struck out
+// once pictures were shown; after three that were not, ANGLE. A new engine tries again: the note names the one it is about.
+struct Tries {
+  int count = 0;
+};
+inline constexpr int kTries = 3;
+inline Tries read_tries(std::string_view text, std::string_view engine) {
+  const auto space = text.find(' ');
+  if (space == text.npos || space == 0 || space > 3 || text.substr(space + 1) != engine) return {};
+  int n = 0;
+  for (char c : text.substr(0, space)) {
+    if (c < '0' || c > '9') return {};
+    n = n * 10 + (c - '0');
+  }
+  return {n};
+}
+inline std::string write_tries(Tries t, std::string_view engine) { return std::to_string(t.count) + ' ' + std::string(engine); }
+
+// The game sees what the driver has, less what would let it past the engine: memory and semaphores of other processes, and
+// Android's buffers, which are objects of the engine's here.
+constexpr bool extension_shown(std::string_view name) {
+  for (std::string_view no : {"GL_EXT_memory_object", "GL_EXT_semaphore", "GL_EXT_external_buffer", "GL_ANDROID_extension_pack_es31a_",
+                              "GL_EXT_protected_textures", "GL_QCOM_frame_extrapolation", "GL_QCOM_motion_estimation"})
+    if (name.starts_with(no)) return false;
+  return name.starts_with("GL_");
+}
+constexpr bool command_blocked(std::string_view name) {
+  for (std::string_view no : {"MemoryObject", "Semaphore", "StorageMem", "ImportMemory", "Win32", "FdEXT", "StorageExternal"})
+    if (name.find(no) != name.npos) return true;
+  return name.ends_with("ANGLE") || name.ends_with("CHROMIUM");
+}
+
+// Fixed foveation. The levels of VrApi and XR_FB_foveation (0 none, 1 low, 2 medium, 3 high, 4 high top), as the last runtime for
+// the Quest 1 sets them (read in its libvrapiimpl.so): full density inside an ellipse of these angles from the middle of
+// the lens, then 1 / (gain * r^2 - (gain - 1)), r the distance in ellipses, and never less than the last number.
+struct Foveation {
+  float x_degrees, y_degrees, gain, least;
+};
+inline constexpr Foveation kFoveation[] = {
+    {90, 90, 1, 1}, {19.9707f, 25.6355f, 1, .125f}, {17.3554f, 18.5378f, 1.25f, .125f}, {13.0213f, 14.2784f, 1.125f, 0},
+    {13.0213f, 14.2784f, 1.125f, 0}};
+// glTextureFoveationParametersQCOM's: the point looked at in -1..1 of the picture (rows from the bottom), the gains, the area.
+struct FocalPoint {
+  float x, y, gain_x, gain_y, area;
+};
+inline FocalPoint focal_point(const Foveation& f, const std::array<float, 4>& fov) {
+  const float left = std::tan(fov[0]), right = std::tan(fov[1]), up = std::tan(fov[2]), down = std::tan(fov[3]);
+  const float width = right - left, height = up - down, degree = 3.14159265f / 180;
+  if (!(width > 0) || !(height > 0)) return {0, 0, 0, 0, 0};
+  const float rx = 2 * std::tan(f.x_degrees * degree) / width, ry = 2 * std::tan(f.y_degrees * degree) / height;
+  return {-(left + right) / width, -(up + down) / height, std::sqrt(f.gain) / rx, std::sqrt(f.gain) / ry, f.gain - 1};
+}
+inline float density(const FocalPoint& p, float x, float y) {
+  const float dx = (x - p.x) * p.gain_x, dy = (y - p.y) * p.gain_y;
+  return 1 / std::max(dx * dx + dy * dy - p.area, 1.f);
+}
+}  // namespace venture::gfx::native_gles

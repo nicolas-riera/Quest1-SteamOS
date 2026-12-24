@@ -1,0 +1,341 @@
+The headset's own OpenGL ES driver under a game, instead of ANGLE (gfx/native_gles.h, xr/native_textures.h): who is asked for an
+entry point, what the game sees of the driver, how its textures reach SteamVR, and the foveation it asks for.
+
+diff --git a/src/runtime/gfx/angle.cpp b/src/runtime/gfx/angle.cpp
+--- a/src/runtime/gfx/angle.cpp
++++ b/src/runtime/gfx/angle.cpp
+@@ -19,6 +19,7 @@
+ #include "gfx/angle_callbacks.h"
+ #include "gfx/blob_cache.h"
+ #include "gfx/gpu_device_internal.h"
++#include "gfx/native_gles.h"
+ #include "platform/gfx_library.h"
+ #include "xr/host_xr.h"
+ 
+@@ -39,6 +40,7 @@ PFNEGLGETPROCADDRESSPROC get_proc = nullptr;
+ using QueueLock = void (*)(EGLDisplay);
+ QueueLock queue_lock = nullptr, queue_unlock = nullptr;
+ void load_libraries() {
++  if (native_gles::start()) return;  // Encore: the headset's own driver; ANGLE's files are not opened
+   std::lock_guard lock(config_lock);
+   started = true;
+   if (angle_directory.empty()) {
+@@ -95,6 +97,13 @@ void init_display() {
+     log::warn("gfx", "{}", failure);
+     return;
+   }
++  if (native_gles::active()) {
++    // Encore: its Vulkan device is there already (native_gles.cpp), and nothing below is about this driver
++    display = native_gles::display();
++    shared = general_layout = true;
++    install_blob_cache(display);
++    return;
++  }
+   auto query_string = angle_function<PFNEGLQUERYSTRINGPROC>("eglQueryString");
+   const char* client_extensions =
+       query_string ? query_string(EGL_NO_DISPLAY, EGL_EXTENSIONS) : nullptr;
+@@ -325,7 +334,7 @@ void* angle_proc(const char* name) {
+   }
+   // EGL names are libEGL exports and GL names libGLESv2 exports; look there first.
+   const bool egl = std::string_view(name).starts_with("egl");
+-  void* p = platform::graphics_symbol(egl ? egl_library : gles_library, name);
++  void* p = native_gles::active() ? native_gles::proc(name) : platform::graphics_symbol(egl ? egl_library : gles_library, name);
+   if (!p) p = platform::graphics_symbol(egl ? gles_library : egl_library, name);
+   if (!p && get_proc) p = reinterpret_cast<void*>(get_proc(name));
+   std::unique_lock write(lock);
+@@ -350,6 +359,7 @@ bool angle_uses_general_layout() {
+   return initialize_angle() && general_layout;
+ }
+ bool lock_angle_queue() {
++  if (native_gles::active()) return true;  // OpenGL has a queue of its own then
+   if (!queue_lock || !queue_unlock) return false;
+   queue_lock(display);
+   return true;
+diff --git a/src/runtime/gfx/dispatch.cpp b/src/runtime/gfx/dispatch.cpp
+--- a/src/runtime/gfx/dispatch.cpp
++++ b/src/runtime/gfx/dispatch.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include "core/linker.h"
+ #include "gfx/angle.h"
++#include "gfx/native_gles.h"
++#include "gfx/native_gles_rules.h"
+ #include "core/process.h"
+ #include "hle/gles/gles_state.h"
+ #include "hle/egl/egl.h"
+@@ -119,6 +121,7 @@ GuestAddr guest_proc_address(std::string_view name) {
+   return it == addresses.end() ? 0 : it->second;
+ }
+ bool gl_extension_supported(std::string_view name) {
++  if (native_gles::active()) return native_gles::extension_shown(name);
+   // ANGLE_multiview_multisample adds no entry points or host handles: it
+   // permits multisample array attachments in FramebufferTextureMultiviewOVR.
+   if (name == "GL_ANGLE_multiview_multisample") return true;
+@@ -141,6 +144,7 @@ bool gl_extension_supported(std::string_view name) {
+   });
+ }
+ bool blocked_gl_command(std::string_view name) {
++  if (native_gles::start()) return native_gles::command_blocked(name);
+   return name.ends_with("ANGLE") || name.ends_with("CHROMIUM") ||
+          name.ends_with("QCOM") || name.ends_with("NV") ||
+          name.find("MemoryObject") != name.npos ||
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -1073,6 +1073,36 @@ void discard_angle_device() {
+   instance_enabled.clear();
+   device_enabled.clear();
+ }
++namespace {
++const std::string kExchange[] = {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME};
++}
++bool create_device_for_native_gles(std::string* error) {
++  std::lock_guard lock(creation_lock);
++  if (gpu.device) {
++    *error = "there is one already";
++    return false;
++  }
++  device_requirements.insert(device_requirements.end(), std::begin(kExchange), std::end(kExchange));
++  try {
++    create_direct();
++  } catch (const std::exception& e) {
++    *error = e.what();
++    return false;
++  }
++  return gpu.queue != nullptr;
++}
++void abandon_native_gles_device() {
++  std::lock_guard lock(creation_lock);
++  std::erase_if(device_requirements, [](const std::string& n) { return std::ranges::find(kExchange, n) != std::end(kExchange); });
++  const auto instance = gpu.instance;
++  const auto device = gpu.device;
++  const auto destroy_instance = instance ? vk<PFN_vkDestroyInstance>(instance, "vkDestroyInstance") : nullptr;
++  const auto destroy_device = device ? vk<PFN_vkDestroyDevice>(instance, "vkDestroyDevice") : nullptr;
++  discard_angle_device();
++  device_through_xr = false;
++  if (destroy_device) destroy_device(device, nullptr);
++  if (destroy_instance) destroy_instance(instance, nullptr);
++}
+ bool supports_filtered_blit(std::int64_t format) {
+   // Never creates the device: without one there is nothing to present with.
+   auto& device = gpu_device_state();
+diff --git a/src/runtime/gfx/gpu_device_internal.h b/src/runtime/gfx/gpu_device_internal.h
+--- a/src/runtime/gfx/gpu_device_internal.h
++++ b/src/runtime/gfx/gpu_device_internal.h
+@@ -27,4 +27,8 @@ bool borrow_angle_device(VkInstance, VkPhysicalDevice, VkDevice, VkQueue,
+                          const char* const* instance_extensions,
+                          const char* const* device_extensions);
+ void discard_angle_device();
++// Encore (gfx/native_gles.h): the shared device, made for SteamVR and with what an exchange with another driver needs, before
++// any OpenGL; and away with it if that driver is not to be used, so that ANGLE can make its own.
++bool create_device_for_native_gles(std::string* error);
++void abandon_native_gles_device();
+ }  // namespace venture::gfx
+diff --git a/src/runtime/hle/gles/gles.cpp b/src/runtime/hle/gles/gles.cpp
+--- a/src/runtime/hle/gles/gles.cpp
++++ b/src/runtime/hle/gles/gles.cpp
+@@ -23,6 +23,7 @@
+ #include "hle/gles/gles_state.h"
+ #include "gfx/a32_handles.h"
+ #include "gfx/gpu_device.h"
++#include "gfx/native_gles.h"
+ #include "gfx/texture_decode.h"
+ 
+ namespace venture::gfx {
+@@ -78,7 +79,8 @@ void build_extensions(GlContextState& state) {
+     state.major_version = version[10] - '0';
+   const auto* renderer = reinterpret_cast<const char*>(
+       angle_function<PFNGLGETSTRINGPROC, "glGetString">()(GL_RENDERER));
+-  if (version && renderer) state.version_string = host_gl_version(version, renderer, angle_shader_options());
++  // Encore: the headset's own driver keeps its own name, which a game's program binaries are made for
++  if (version && renderer && !native_gles::active()) state.version_string = host_gl_version(version, renderer, angle_shader_options());
+   // ANGLE offers ASTC on every Vulkan GPU and, without native support (NVIDIA,
+   // AMD), decodes it to RGBA8 itself. Those textures overran 8 GB GPUs
+   // (Hellsweeper VR: 11.6 GB in use, GL_OUT_OF_MEMORY, black screen), so the
+@@ -424,6 +426,7 @@ std::atomic<bool> raised_shader_versions{false};
+ // source is unchanged (or unreadable, which ANGLE then reports itself).
+ std::optional<std::string> flat_varying_source(GLenum type, GLsizei count,
+                                                const GLchar* const* strings, const GLint* lengths) {
++  if (native_gles::active()) return std::nullopt;  // the compiler these shaders were written for
+   if (count <= 0 || !strings || (type != GL_VERTEX_SHADER && type != GL_FRAGMENT_SHADER))
+     return std::nullopt;
+   std::string original;
+diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphics.cpp
+--- a/src/runtime/hle/openxr/graphics.cpp
++++ b/src/runtime/hle/openxr/graphics.cpp
+@@ -1,6 +1,9 @@
+ #include "xr/dev_dump.h"
+ #include "gfx/gpu_device.h"
+ #include "gfx/foveation_vulkan.h"
++#include "gfx/native_gles.h"
++#include "hle/gles/gles_state.h"
++#include "xr/display_memory.h"
+ #include "xr/eye_gaze.h"
+ #include "xr/math.h"
+ #include "common/environment.h"
+@@ -1527,6 +1530,15 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
+       result = staged(r)
+           ? xr_images()->stage(r.textures[index], r.backing->staged()[index], r.desc)
+           : xr_images()->copy_to_image(r.textures[index], r.images[index].image, r.desc, 0, true);
++    // Encore: the game's own XR_FB_foveation level, on the texture that holds both eyes, for its next use
++    if (const auto fov = venture::xr::remembered_eye_fov();
++        XR_SUCCEEDED(result) && gfx::native_gles::active() && r.desc.layers == 2 && r.desc.face_count == 1 && fov) {
++      std::array<gfx::native_gles::Fov, 2> eyes;
++      for (int i = 0; i < 2; ++i)
++        eyes[i] = {(*fov)[i].angleLeft, (*fov)[i].angleRight, (*fov)[i].angleUp, (*fov)[i].angleDown};
++      gfx::preserve_gl_errors();
++      gfx::native_gles::foveate(r.textures[index], 2, -1, int(r.foveation_requested.level), eyes);
++    }
+     lock.lock();
+     if (XR_FAILED(result))
+       return result;
+diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapchains.cpp
+--- a/src/runtime/hle/vrapi/swapchains.cpp
++++ b/src/runtime/hle/vrapi/swapchains.cpp
+@@ -27,6 +27,8 @@
+ #include <utility>
+ #if defined(VENTURE_XR_HAS_ANGLE)
+ #include "gfx/angle.h"
++#include "gfx/native_gles.h"
++#include "xr/display_memory.h"
+ #include "hle/gles/gles_state.h"
+ #endif
+ 
+@@ -119,6 +121,23 @@ XrResult apply_gles_sampler(const Ring &ring, const TextureSamplerState &s) {
+ #endif
+   return XR_SUCCESS;
+ }
++// Encore: VRAPI_FOVEATION_LEVEL, as the headset's own runtime applies it: to the texture that was just shown, for the next time
++// the game draws into it.
++void foveate(const Ring &ring, int slot, int eye, Rect rect) {
++#if defined(VENTURE_XR_HAS_ANGLE)
++  if (!gfx::native_gles::active() || !xr_images()->application_uses_gles() || ring.desc.face_count != 1) return;
++  // both eyes side by side in one picture: no one middle
++  if (ring.desc.layers == 1 && rect.width < .75f) return;
++  const auto level = state().properties.find(15);
++  const auto fov = venture::xr::remembered_eye_fov();
++  if (level == state().properties.end() || !fov) return;
++  std::array<gfx::native_gles::Fov, 2> eyes;
++  for (int i = 0; i < 2; ++i)
++    eyes[i] = {(*fov)[i].angleLeft, (*fov)[i].angleRight, (*fov)[i].angleUp, (*fov)[i].angleDown};
++  gfx::preserve_gl_errors();
++  gfx::native_gles::foveate(ring.textures[slot], ring.desc.layers, eye, level->second, eyes);
++#endif
++}
+ XrResult apply_host_sampler(HostChain &h, const TextureSamplerState &s) {
+   if (h.sampler_current)
+     return XR_SUCCESS;
+@@ -433,6 +452,7 @@ struct Submission {
+       if (XR_FAILED(released))
+         return released;
+       copied.insert(h.handle);
++      if (projection) foveate(ring, slot, eye, rect);
+     }
+     return XR_SUCCESS;
+   }
+diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
+--- a/src/runtime/xr/angle_images.cpp
++++ b/src/runtime/xr/angle_images.cpp
+@@ -9,6 +9,7 @@
+ #include "gfx/xr_images.h"
+ #include "hle/gles/gles_state.h"
+ #include "hle/vulkan/timing.h"
++#include "xr/native_textures.h"
+ #include "platform/profile.h"
+ #include <algorithm>
+ #include <cstdlib>
+@@ -65,6 +66,7 @@ class AngleImages final : public XrImages {
+     d.bridge->take_gpu_span(0, s.vk_begin_ns, s.vk_end_ns);
+     vulkan::timing_xr_copy(s);
+   }
++  NativeTextures native;  // Encore: used on the headset's own OpenGL ES driver, instead of ANGLE's images
+   std::map<Key, ImageDesc> owned;
+   // Application textures accepted as copy sources (adopt_texture); never deleted here.
+   // owns_texture checks them on use; erased on a mismatch.
+@@ -280,7 +282,8 @@ public:
+     gfx::angle_function<PFNGLGENTEXTURESPROC>("glGenTextures")(GLsizei(names.size()), names.data());
+     for (auto name : names) {
+       bind(type, name);
+-      if (type != GL_TEXTURE_2D_ARRAY)
++      if (gfx::native_gles::active() && native.create({current.get(), name}, type, d)) {}
++      else if (type != GL_TEXTURE_2D_ARRAY)
+         gfx::angle_function<PFNGLTEXSTORAGE2DPROC>("glTexStorage2D")(type, d.mip_count, GLenum(d.gl_format),
+                                                                      d.width, d.height);
+       else
+@@ -305,6 +308,15 @@ public:
+     if (names.size() != out.size()) return XR_ERROR_VALIDATION_FAILURE;
+     for (auto name : names)
+       if (!owns_texture(name, d)) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
++    if (gfx::native_gles::active()) {
++      gfx::preserve_gl_errors();
++      for (auto &slot : out)
++        if (auto r = native.create_staging(d, staged_images(d), slot); XR_FAILED(r)) {
++          for (auto &made : out) native.destroy_staging(made);
++          return r;
++        }
++      return XR_SUCCESS;
++    }
+     const auto *text = gfx::angle_function<PFNGLGETSTRINGPROC>("glGetString")(GL_EXTENSIONS);
+     if (!text || !gfx::has_extension(reinterpret_cast<const char *>(text), "GL_ANGLE_vulkan_image") ||
+         !gfx::angle_proc("eglExportVkImageANGLE") || !copy_image())
+@@ -372,6 +384,11 @@ public:
+     const auto start = vulkan::timing_enabled() ? monotonic_ns() : 0;
+     std::unique_lock queue(gfx::gpu_device().queue_lock);
+     auto current = group();
++    if (current && native.staged(slot)) {
++      if (!owns_texture(name, d)) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
++      gfx::preserve_gl_errors();
++      return native.stage(name, target(d), d, slot);
++    }
+     auto it = staging.find(&slot);
+     if (!current || it == staging.end() || it->second.group != current.get() || !owns_texture(name, d) ||
+         it->second.textures.size() != staged_images(d) || slot.layers.size() != staged_images(d))
+@@ -412,6 +429,7 @@ public:
+   void destroy_staging(std::span<StagedImage> slots) override {
+     auto current = group();
+     for (auto &slot : slots) {
++      if (current) native.destroy_staging(slot);
+       auto it = staging.find(&slot);
+       if (it == staging.end()) continue;
+       auto &record = it->second;
+@@ -448,8 +466,10 @@ public:
+     }
+     std::vector<GLuint> textures;
+     for (auto name : names)
+-      if (owned.erase({current.get(), name}))
++      if (owned.erase({current.get(), name})) {
+         textures.push_back(name);
++        if (gfx::native_gles::active()) native.forget({current.get(), name});
++      }
+     gfx::angle_function<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(GLsizei(textures.size()),
+                                                                      textures.data());
+   }
+@@ -580,6 +600,7 @@ public:
+     for (auto name : names) {
+       adopted.erase({current.get(), name});
+       unchecked.erase({current.get(), name});
++      if (gfx::native_gles::active()) native.forget({current.get(), name});
+     }
+   }
+   XrResult copy_to_image(std::uint32_t name, VkImage image, const ImageDesc &d,
+@@ -597,6 +618,7 @@ public:
+     // producer's sync in the current context before the GPU-side image copy.
+     auto sync_result = wait_producer_sync(fence);
+     if (XR_FAILED(sync_result)) return sync_result;
++    if (gfx::native_gles::active()) return native.copy({current.get(), name}, target(d), d, image, bottom_up);
+     auto copy =
+         reinterpret_cast<PFNGLCOPYIMAGESUBDATAPROC>(gfx::angle_proc("glCopyImageSubDataEXT"));
+     if (!copy)
+@@ -709,6 +731,12 @@ public:
+     return copy_failed ? error("Copying the guest XR texture failed") : XR_SUCCESS;
+   }
+   XrResult release_images(std::span<const VkImage> images) override {
++    if (gfx::native_gles::active()) try {
++        gfx::native_gles::finish();
++        return XR_SUCCESS;
++      } catch (const std::exception &e) {
++        return error(e.what());
++      }
+     auto current = group();
+     for (auto image : images) {
+       auto it = targets.find(image);

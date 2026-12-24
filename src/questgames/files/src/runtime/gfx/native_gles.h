@@ -1,0 +1,65 @@
+// The headset's own OpenGL ES driver under a game, instead of ANGLE (docs/quest-games.md, "The game's own driver").
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The first Quest games were made for one driver, Qualcomm's for the Adreno 540, and this headset still has it. Its libEGL and
+// libGLESv2 are Android's; libhybris loads them, as it loads the Vulkan driver. A game's calls go to it as they are: its
+// extensions, its shader compiler, its program binaries.
+//
+// What ANGLE gave besides is made here: the pictures that OpenGL draws have to reach SteamVR, which takes Vulkan images. An
+// eye texture's memory is allocated by Vulkan, exported, and given to OpenGL (GL_EXT_memory_object_fd: one vendor's two drivers,
+// one layout), so that no copy is needed between them. The order of their work is a fence's file descriptor in each direction
+// (EGL_ANDROID_native_fence_sync, VK_KHR_external_semaphore_fd): the CPU waits for nothing.
+//
+// start() tries all of that once, on a small picture, and looks at what arrived. If anything is not as it should be, the
+// game runs on ANGLE, as before.
+#pragma once
+
+#include <vulkan/vulkan.h>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "gfx/angle.h"
+
+namespace venture::gfx::native_gles {
+// Before any other EGL or GL entry point is looked up: loads the driver, makes the Vulkan device, checks the exchange.
+// False: ANGLE. ENCORE_GLES=angle asks for that, ENCORE_GLES=native skips the memory of failed starts (native_gles_rules.h).
+bool start();
+bool active();
+EGLDisplay display();
+// nullptr for what this driver does not have, and for ANGLE's own functions.
+void* proc(const char* name);
+// `encore-engine --gles-check`: what start() found, a line a step.
+std::string report();
+
+struct Shape {
+  std::uint32_t width = 0, height = 0, layers = 1, levels = 1;
+  VkFormat format = VK_FORMAT_UNDEFINED;
+};
+// The memory of a GL texture, seen as a Vulkan image too.
+struct Storage {
+  Shape shape;
+  VkImage image{};
+  VkImage srgb{};  // the same bytes read as sRGB, for a UNORM texture that holds encoded colours; may be missing
+  VkDeviceMemory memory{};
+  ~Storage();
+};
+// Gives `texture`, a new name bound to `target` (2D, or 2D array for more than a layer), its storage. nullptr: it has none yet.
+std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& shape, std::string* error);
+// What the current context drew so far, then a copy of `from` into `to` (levels from 0, scaled if the size differs), which
+// ends in COLOR_ATTACHMENT_OPTIMAL; the context's next work waits for it, on the GPU.
+bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
+          std::string* error);
+// What is submitted to the shared Vulkan queue from here on waits for what the current context drew.
+bool hand_over(std::string* error);
+// Every copy so far is done.
+void finish();
+
+// Fixed foveation, as the headset's own runtime sets it on a game's eye textures (native_gles_rules.h). The angles are
+// the eyes' fields of view, in radians: left, right, up, down. `eye`: whose picture a texture of one layer holds.
+using Fov = std::array<float, 4>;
+void foveate(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes);
+void forget(GLuint texture);
+}  // namespace venture::gfx::native_gles

@@ -346,11 +346,12 @@ def test_the_rules_of_encore_cli(build_native):
         assert(is("Network transfer failed (Timeout was reached). Check your connection and retry.", "offline"));
         assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
         for (auto word : kErrors) assert(!word.empty());
+        assert(added_by_our_layer("VK_KHR_timeline_semaphore") && !added_by_our_layer("VK_KHR_multiview"));
         // pictures: Meta's delivery servers over https, nothing else
         for (auto url : {"https://scontent-cdg4-1.oculuscdn.com/v/a.webp?stp=dst-webp&oh=1", "https://scontent.xx.fbcdn.net/x"})
             assert(picture_address(url));
         for (auto url : {"http://scontent.oculuscdn.com/a", "https://oculuscdn.com.example.org/a", "https://example.org/.oculuscdn.com",
-                         "https://x@scontent.oculuscdn.com/a", "https://scontent.oculuscdn.com:8443/a", "https://notoculuscdn.com/a",
+                         "https://x" "@scontent.oculuscdn.com/a", "https://scontent.oculuscdn.com:8443/a", "https://notoculuscdn.com/a",
                          "https://www.meta.com/a", "https://graph.oculus.com/me?access_token=x", "file:///etc/passwd", "",
                          "https://a.oculuscdn.com/ b"})
             assert(!picture_address(url));
@@ -362,6 +363,79 @@ def test_the_rules_of_encore_cli(build_native):
         assert(page_hero(R"({"hero_image":{"uri":"https:\/\/a.oculuscdn.com\)").empty()); // cut short
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=10)
+
+
+def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
+    exe = build_native('#include "gfx/native_gles_rules.h"\n#include <cassert>\n' + r"""
+    int main() {
+        using namespace venture::gfx::native_gles;
+        // a driver that crashed three times is left alone, until the engine is another one
+        assert(read_tries("", "a-1").count == 0 && read_tries("2 a-1", "a-1").count == 2 && read_tries("3 a-0", "a-1").count == 0);
+        assert(read_tries("x a-1", "a-1").count == 0 && read_tries("99999 a-1", "a-1").count == 0 && read_tries("2", "").count == 0);
+        assert(read_tries(write_tries({3}, "a-1"), "a-1").count == kTries);
+        // Qualcomm's extensions, but not what reaches other processes' memory or Android's buffers
+        for (auto yes : {"GL_QCOM_texture_foveated", "GL_OVR_multiview2", "GL_EXT_shader_framebuffer_fetch", "GL_QCOM_tiled_rendering",
+                         "GL_KHR_texture_compression_astc_ldr", "GL_OVR_multiview_multisampled_render_to_texture"})
+            assert(extension_shown(yes));
+        for (auto no : {"GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_external_buffer", "GL_EXT_semaphore_fd", "EGL_KHR_image"})
+            assert(!extension_shown(no));
+        for (auto no : {"glImportMemoryFdEXT", "glTexStorageMem2DEXT", "glBufferStorageExternalEXT", "glReleaseTexturesANGLE",
+                        "glCreateMemoryObjectsEXT", "glSignalSemaphoreEXT"})
+            assert(command_blocked(no));
+        for (auto yes : {"glTextureFoveationParametersQCOM", "glStartTilingQCOM", "glFramebufferTextureMultiviewOVR", "glBufferStorageEXT"})
+            assert(!command_blocked(yes));
+        // foveation: sharp in the middle of the lens, which is not the middle of the picture, and less and less around it
+        const std::array<float, 4> left = {-.9f, .7f, .8f, -.9f};
+        float before = 1;
+        for (int level = 1; level <= 3; ++level) {
+            const auto p = focal_point(kFoveation[level], left);
+            assert(p.x > 0 && p.x < .3f && p.y > 0 && p.y < .3f && p.area >= 0);
+            assert(density(p, p.x, p.y) == 1);
+            // the edge of the sharp ellipse: that many degrees from where one looks straight ahead
+            const float edge = p.x + 2 * std::tan(kFoveation[level].x_degrees * 3.14159265f / 180) / (std::tan(.7f) + std::tan(.9f));
+            assert(density(p, edge - .01f, p.y) == 1 && density(p, edge + .05f, p.y) < 1);
+            const float corner = density(p, -1, -1);
+            assert(corner < before && corner < .3f);
+            before = corner;
+        }
+        assert(focal_point(kFoveation[1], {0, 0, 0, 0}).gain_x == 0); // no field of view known: no foveation
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src/runtime")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_game_does_not_see_what_our_vulkan_layer_adds():
+    """Every device extension that the layer's manifest and the shim emulate is in added_by_our_layer (encore/rules.h)."""
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    layer = Path(ROOT) / "src/vklayer-steamvr"
+    ours = [e["name"] for e in json.loads((layer / "VkLayer_quest1_steamvr_compat.json").read_text())["layer"]["device_extensions"]]
+    shim = (layer / "quest1_vkshim.c").read_text(encoding="utf-8")
+    table = shim[shim.index("emu_ext[EMU_COUNT] = {"):]
+    ours += ["VK_" + n.replace("_EXTENSION_NAME", "") for n in re.findall(r"\{VK_(\w+_EXTENSION_NAME)", table[:table.index("};")])]
+    assert len(ours) == 5
+    for name in ours:
+        assert name.upper() in rules.upper(), name
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's OpenGL and Vulkan")
+def test_opengls_pictures_reach_vulkan(tmp_path):
+    """native_gles.cpp itself, on Mesa's software drivers: src/questgames/test."""
+    software = Path("/usr/share/vulkan/icd.d")
+    icd = next((f for f in (software / "lvp_icd.json", software / "lvp_icd.x86_64.json") if f.exists()), None)
+    headers = ["-I" + d for d in os.environ.get("Q1_GL_HEADERS", "").split(":") if d]
+    if icd is None or not (headers or Path("/usr/include/GLES3/gl32.h").exists()):
+        pytest.skip("Mesa's software Vulkan and the headers of OpenGL ES (libgles-dev, libegl-dev, or Q1_GL_HEADERS)")
+    test, runtime = GAMES / "test", GAMES / "files/src/runtime"
+    subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
+    subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, *headers, "-o", tmp_path / "x",
+                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", "-ldl"], check=True)
+    env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
+               EGL_PLATFORM="surfaceless")
+    run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    if run.returncode == 77 and " is missing" in run.stdout:
+        pytest.skip("this Mesa cannot share memory: " + run.stdout.strip().splitlines()[-1])
+    assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
+    off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
+    assert off.returncode == 77 and "not asked for" in off.stdout
 
 
 def test_the_engine_says_whose_it_is():
