@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..38f552c
+index 0000000..0650ab4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1448 @@
+@@ -0,0 +1,1450 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -576,6 +576,8 @@ index 0000000..38f552c
 +//! SteamVR's layer connects (its first frame replaces that one); our own frames (black, before any app) leave
 +//! them alone. Whoever unlinks it, under its flock, owns the panels from then on.
 +#define MDP_SPLASH_HOLD "/run/quest1-splash-hold"
++//! The PID of the Quest game that runs, written by encore-run (src/encore)
++#define MDP_QUEST_GAME "/run/user/1000/encore-game"
 +//! Exists while the boot animation holds the panels and the headset is not worn: q1splash powers them down, and
 +//! up again with its last frame once it is gone.
 +#define MDP_SPLASH_OFF "/run/quest1-splash-off"
@@ -2485,10 +2487,10 @@ index 0000000..4d01b3a
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
 new file mode 100644
-index 0000000..d095ed4
+index 0000000..2135b35
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,678 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2673,6 +2675,29 @@ index 0000000..d095ed4
 +	__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
 +}
 +
++//! What the big cores' floor stands at: the panels are lit, a Quest game runs (set_cpu_floor)
++static struct
++{
++	pthread_mutex_t lock;
++	bool on, game;
++} cpu_floor = {.lock = PTHREAD_MUTEX_INITIALIZER};
++
++//! The big cores' lowest clock while the panels show the VR stack, and a Quest game's (quest1_cpu_floor.h)
++static void
++set_cpu_floor(const bool *on, const bool *game)
++{
++	pthread_mutex_lock(&cpu_floor.lock);
++	const bool was_on = cpu_floor.on, had_game = cpu_floor.game;
++	cpu_floor.on = on != NULL ? *on : was_on;
++	cpu_floor.game = game != NULL ? *game : had_game;
++	// the panels' own changes always write: whatever else wrote there meanwhile
++	if ((on != NULL || (cpu_floor.on && cpu_floor.game != had_game)) &&
++	    q1_cpu_floor("/sys/devices/system/cpu", cpu_floor.on, cpu_floor.game) < 0) {
++		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
++	}
++	pthread_mutex_unlock(&cpu_floor.lock);
++}
++
 +static void
 +mdp_files_poll(void)
 +{
@@ -2692,6 +2717,8 @@ index 0000000..d095ed4
 +	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 +	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 +	refresh_poll();
++	const bool game = q1_quest_game(MDP_QUEST_GAME, "/proc");
++	set_cpu_floor(NULL, &game);
 +	static unsigned long written;
 +	unsigned long seq = __atomic_load_n(&mdp_files.age_seq, __ATOMIC_ACQUIRE);
 +	if (seq != written) {
@@ -2924,15 +2951,6 @@ index 0000000..d095ed4
 +	return false;
 +}
 +
-+//! The big cores' lowest clock while the panels show the VR stack (quest1_cpu_floor.h)
-+static void
-+set_cpu_floor(bool on)
-+{
-+	if (q1_cpu_floor("/sys/devices/system/cpu", on) < 0) {
-+		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
-+	}
-+}
-+
 +static void
 +set_panels_locked(struct mdp_target *t, bool on)
 +{
@@ -2959,7 +2977,7 @@ index 0000000..d095ed4
 +		}
 +		close(gov);
 +	}
-+	set_cpu_floor(on);
++	set_cpu_floor(&on, NULL);
 +	// An external scanout (MDP_EXTERNAL_SCANOUT) must not commit while the panels power down: a
 +	// commit queued then never completes and wedges mdss (every later FBIOBLANK times out). So
 +	// MDP_PANELS_OFF tells it to stop first, and gives its last commit time to complete.
@@ -17671,10 +17689,10 @@ index 78efb9b..74bf1f2 100644
  #endif // T_BUILDER_QWERTY
 diff --git a/src/xrt/compositor/main/quest1_cpu_floor.h b/src/xrt/compositor/main/quest1_cpu_floor.h
 new file mode 100644
-index 0000000..4ebe54d
+index 0000000..e727d21
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_cpu_floor.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,98 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -17693,6 +17711,11 @@ index 0000000..4ebe54d
 + * A floor only: the governor still goes higher, and the thermal limits, which lower scaling_max_freq, still win over
 + * it (cpufreq keeps min <= max). Off, the floor goes back to the cluster's own lowest clock (cpuinfo_min_freq).
 + *
++ * While a Quest game runs (Encore, src/encore) the floor is 2304 MHz, one step under the cluster's top:
++ * Horizon OS let a game ask for it (vrapi_SetClockLevels, CPU level 4 of powerhint.json: 2304 MHz), the governor alone does
++ * not give it: it sees two threads busy half of each 13.9 ms. 2026-12-24, Beat Saber in a song, 72 Hz, frames a second with the
++ * floor at 1651 / 1958 / 2304 MHz: 41 / 71.2 / 71.5.
++ *
 + * No Monado in here: test_cpu_floor.c checks it on the PC (tests/test_native.py).
 + */
 +#pragma once
@@ -17700,21 +17723,24 @@ index 0000000..4ebe54d
 +#include <fcntl.h>
 +#include <stdbool.h>
 +#include <stdio.h>
++#include <string.h>
 +#include <unistd.h>
 +
 +#define Q1_VR_BIG_MIN_KHZ 1651200L
++#define Q1_GAME_BIG_MIN_KHZ 2304000L
 +
 +/*!
 + * Sets (on) or clears (off) the big cluster's floor under `cpu_dir` (/sys/devices/system/cpu). The cluster is cores
-+ * 4-7 and shares one policy: written through the first of them that has one (an offline core has none).
++ * 4-7 and shares one policy: written through the first of them that has one (an offline core has none). `game`: a Quest
++ * game runs.
 + * Returns the value written, or -1 when nothing could be.
 + */
 +static inline long
-+q1_cpu_floor(const char *cpu_dir, bool on)
++q1_cpu_floor(const char *cpu_dir, bool on, bool game)
 +{
 +	for (int c = 4; c < 8; c++) {
 +		char path[256];
-+		long khz = Q1_VR_BIG_MIN_KHZ;
++		long khz = game ? Q1_GAME_BIG_MIN_KHZ : Q1_VR_BIG_MIN_KHZ;
 +		if (!on) {
 +			snprintf(path, sizeof(path), "%s/cpu%d/cpufreq/cpuinfo_min_freq", cpu_dir, c);
 +			FILE *f = fopen(path, "r");
@@ -17740,12 +17766,37 @@ index 0000000..4ebe54d
 +	}
 +	return -1;
 +}
++
++/*!
++ * Whether a Quest game runs: encore-run leaves the PID of the game's program in `file`, and it is still that program (a
++ * launcher that was killed leaves its file behind). The same rule as the driver's (src/steamvr-quest1/quest_game.h).
++ */
++static inline bool
++q1_quest_game(const char *file, const char *proc)
++{
++	long pid = 0;
++	FILE *f = fopen(file, "r");
++	if (f == NULL) {
++		return false;
++	}
++	bool ok = fscanf(f, "%ld", &pid) == 1 && pid > 0;
++	fclose(f);
++	char path[256], name[32] = "";
++	snprintf(path, sizeof(path), "%s/%ld/comm", proc, pid);
++	f = ok ? fopen(path, "r") : NULL;
++	if (f == NULL) {
++		return false;
++	}
++	ok = fgets(name, sizeof(name), f) != NULL;
++	fclose(f);
++	return ok && strcmp(name, "encore-cli\n") == 0;
++}
 diff --git a/src/xrt/compositor/main/test_cpu_floor.c b/src/xrt/compositor/main/test_cpu_floor.c
 new file mode 100644
-index 0000000..fc2cb6a
+index 0000000..5c68cf4
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_cpu_floor.c
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,113 @@
 +// Unit test of quest1_cpu_floor.h: the big cluster's floor goes on and back off through its first core that has a
 +// policy, and nothing else is touched.
 +// Build: gcc -std=gnu11 -O2 test_cpu_floor.c -o test_cpu_floor
@@ -17804,8 +17855,8 @@ index 0000000..fc2cb6a
 +		return 1;
 +	}
 +	// no cluster at all: nothing written
-+	CHECK(q1_cpu_floor(root, true) == -1);
-+	CHECK(q1_cpu_floor(root, false) == -1);
++	CHECK(q1_cpu_floor(root, true, false) == -1);
++	CHECK(q1_cpu_floor(root, false, false) == -1);
 +
 +	// cpu4 offline (no cpufreq directory), the policy through cpu5; the little cluster left alone
 +	put(0, "scaling_min_freq", "300000\n");
@@ -17813,17 +17864,40 @@ index 0000000..fc2cb6a
 +	put(5, "scaling_min_freq", "300000\n");
 +	put(6, "cpuinfo_min_freq", "300000\n");
 +	put(6, "scaling_min_freq", "300000\n");
-+	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
++	CHECK(q1_cpu_floor(root, true, false) == Q1_VR_BIG_MIN_KHZ);
 +	CHECK(get(5, "scaling_min_freq") == Q1_VR_BIG_MIN_KHZ);
 +	CHECK(get(6, "scaling_min_freq") == 300000);
 +	CHECK(get(0, "scaling_min_freq") == 300000);
-+	CHECK(q1_cpu_floor(root, false) == 300000);
++	CHECK(q1_cpu_floor(root, false, false) == 300000);
 +	CHECK(get(5, "scaling_min_freq") == 300000);
++
++	// a Quest game: its clock while it runs, the cluster's own with the panels off
++	CHECK(q1_cpu_floor(root, true, true) == Q1_GAME_BIG_MIN_KHZ);
++	CHECK(get(5, "scaling_min_freq") == Q1_GAME_BIG_MIN_KHZ);
++	CHECK(q1_cpu_floor(root, false, true) == 300000);
++	char file[96], dir[96], comm[128];
++	snprintf(file, sizeof(file), "%s/encore-game", root);
++	snprintf(dir, sizeof(dir), "%s/4321", root);
++	snprintf(comm, sizeof(comm), "%s/comm", dir);
++	CHECK(!q1_quest_game(file, root));
++	FILE *g = fopen(file, "w");
++	fputs("4321\n", g);
++	fclose(g);
++	CHECK(!q1_quest_game(file, root)); // it ended, its file left behind
++	mkdir(dir, 0755);
++	g = fopen(comm, "w");
++	fputs("bash\n", g);
++	fclose(g);
++	CHECK(!q1_quest_game(file, root)); // and its number is another's
++	g = fopen(comm, "w");
++	fputs("encore-cli\n", g);
++	fclose(g);
++	CHECK(q1_quest_game(file, root));
 +
 +	// Monado killed with the floor on, then started again: off still goes back to the cluster's own lowest clock,
 +	// not to what scaling_min_freq held at start
-+	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
-+	CHECK(q1_cpu_floor(root, false) == 300000);
++	CHECK(q1_cpu_floor(root, true, false) == Q1_VR_BIG_MIN_KHZ);
++	CHECK(q1_cpu_floor(root, false, false) == 300000);
 +	CHECK(get(5, "scaling_min_freq") == 300000);
 +
 +	char cmd[96];

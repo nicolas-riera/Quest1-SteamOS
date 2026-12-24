@@ -56,8 +56,8 @@ main(void)
 		return 1;
 	}
 	// no cluster at all: nothing written
-	CHECK(q1_cpu_floor(root, true) == -1);
-	CHECK(q1_cpu_floor(root, false) == -1);
+	CHECK(q1_cpu_floor(root, true, false) == -1);
+	CHECK(q1_cpu_floor(root, false, false) == -1);
 
 	// cpu4 offline (no cpufreq directory), the policy through cpu5; the little cluster left alone
 	put(0, "scaling_min_freq", "300000\n");
@@ -65,17 +65,40 @@ main(void)
 	put(5, "scaling_min_freq", "300000\n");
 	put(6, "cpuinfo_min_freq", "300000\n");
 	put(6, "scaling_min_freq", "300000\n");
-	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
+	CHECK(q1_cpu_floor(root, true, false) == Q1_VR_BIG_MIN_KHZ);
 	CHECK(get(5, "scaling_min_freq") == Q1_VR_BIG_MIN_KHZ);
 	CHECK(get(6, "scaling_min_freq") == 300000);
 	CHECK(get(0, "scaling_min_freq") == 300000);
-	CHECK(q1_cpu_floor(root, false) == 300000);
+	CHECK(q1_cpu_floor(root, false, false) == 300000);
 	CHECK(get(5, "scaling_min_freq") == 300000);
+
+	// a Quest game: its clock while it runs, the cluster's own with the panels off
+	CHECK(q1_cpu_floor(root, true, true) == Q1_GAME_BIG_MIN_KHZ);
+	CHECK(get(5, "scaling_min_freq") == Q1_GAME_BIG_MIN_KHZ);
+	CHECK(q1_cpu_floor(root, false, true) == 300000);
+	char file[96], dir[96], comm[128];
+	snprintf(file, sizeof(file), "%s/encore-game", root);
+	snprintf(dir, sizeof(dir), "%s/4321", root);
+	snprintf(comm, sizeof(comm), "%s/comm", dir);
+	CHECK(!q1_quest_game(file, root));
+	FILE *g = fopen(file, "w");
+	fputs("4321\n", g);
+	fclose(g);
+	CHECK(!q1_quest_game(file, root)); // it ended, its file left behind
+	mkdir(dir, 0755);
+	g = fopen(comm, "w");
+	fputs("bash\n", g);
+	fclose(g);
+	CHECK(!q1_quest_game(file, root)); // and its number is another's
+	g = fopen(comm, "w");
+	fputs("encore-cli\n", g);
+	fclose(g);
+	CHECK(q1_quest_game(file, root));
 
 	// Monado killed with the floor on, then started again: off still goes back to the cluster's own lowest clock,
 	// not to what scaling_min_freq held at start
-	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
-	CHECK(q1_cpu_floor(root, false) == 300000);
+	CHECK(q1_cpu_floor(root, true, false) == Q1_VR_BIG_MIN_KHZ);
+	CHECK(q1_cpu_floor(root, false, false) == 300000);
 	CHECK(get(5, "scaling_min_freq") == 300000);
 
 	char cmd[96];

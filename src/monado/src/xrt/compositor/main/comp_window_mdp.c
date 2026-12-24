@@ -156,6 +156,8 @@ android_dlsym(void *handle, const char *symbol);
 //! SteamVR's layer connects (its first frame replaces that one); our own frames (black, before any app) leave
 //! them alone. Whoever unlinks it, under its flock, owns the panels from then on.
 #define MDP_SPLASH_HOLD "/run/quest1-splash-hold"
+//! The PID of the Quest game that runs, written by encore-run (src/encore)
+#define MDP_QUEST_GAME "/run/user/1000/encore-game"
 //! Exists while the boot animation holds the panels and the headset is not worn: q1splash powers them down, and
 //! up again with its last frame once it is gone.
 #define MDP_SPLASH_OFF "/run/quest1-splash-off"
