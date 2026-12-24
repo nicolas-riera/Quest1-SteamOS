@@ -165,6 +165,8 @@
  "tip-31": "Ha kevesebb elmosódást szeretnél a sötét jelenetekben, próbáld ki a(z) „Fekete elmosódás csökkentése” beállítást a SteamVR beállításainak „Oculus Quest” oldalán.",
  "tip-32": "A SteamVR beállításainak „Oculus Quest” oldala mutatja az egyes Touch kontrollerek töltöttségét.",
  "tip-33": "Valami nem stimmel? Ez az app meg tudja javítani a SteamOS-t, a játékaid és beállításaid pedig megmaradnak.",
+ "tip-34": "Az Encore a Steam-könyvtáradban telepíti és elindítja a Quest-játékaidat.",
+ "tip-35": "Ez az app megőrzi a Quest-játékaid mentéseit, az Encore pedig átveszi őket.",
  "confirm": "A headset törlődni fog",
  "backup-done": "A mentés kész és ellenőrizve",
  "backup-none": "Nincs mentés",

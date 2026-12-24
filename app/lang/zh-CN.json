@@ -165,6 +165,8 @@
  "tip-31": "想减少暗场里的拖影，可以试试 SteamVR 设置“Oculus Quest”页面里的“减少黑色拖影”。",
  "tip-32": "SteamVR 设置的“Oculus Quest”页面会显示每个 Touch 手柄的电量。",
  "tip-33": "哪里不对劲？本应用可以修复 SteamOS，游戏和设置都会保留。",
+ "tip-34": "Steam 库中的 Encore 可以安装并启动你拥有的 Quest 游戏。",
+ "tip-35": "本应用会保留 Quest 游戏的存档，Encore 会接着使用。",
  "confirm": "头显将被清空",
  "backup-done": "备份已完成并校验",
  "backup-none": "没有备份",

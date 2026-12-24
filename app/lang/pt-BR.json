@@ -165,6 +165,8 @@
  "tip-31": "Para menos rastro nas cenas escuras, experimente “Reduzir o rastro no preto” na página “Oculus Quest” das configurações do SteamVR.",
  "tip-32": "A página “Oculus Quest” das configurações do SteamVR mostra a carga de cada controle Touch.",
  "tip-33": "Algo estranho? Este app pode reparar o SteamOS, e seus jogos e configurações continuam.",
+ "tip-34": "O Encore, na sua biblioteca Steam, instala e abre os jogos de Quest que você tem.",
+ "tip-35": "Este app guarda os saves dos seus jogos de Quest, e o Encore os recupera.",
  "confirm": "O headset será apagado",
  "backup-done": "Backup feito e conferido",
  "backup-none": "Sem backup",

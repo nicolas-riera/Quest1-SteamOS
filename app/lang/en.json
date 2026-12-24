@@ -165,6 +165,8 @@
  "tip-31": "For less trailing in dark scenes, try “Reduce black smearing” on the “Oculus Quest” page of SteamVR's settings.",
  "tip-32": "The “Oculus Quest” page of SteamVR's settings shows the charge of each Touch controller.",
  "tip-33": "Something acting up? This app can repair SteamOS, and your games and settings stay.",
+ "tip-34": "Encore, in your Steam library, installs and starts the Quest games you own.",
+ "tip-35": "This app keeps the saves of your Quest games, and Encore takes them back.",
  "confirm": "The headset will be erased",
  "backup-done": "Backup made and checked",
  "backup-none": "No backup",

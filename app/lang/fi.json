@@ -165,6 +165,8 @@
  "tip-31": "Jos haluat vähemmän laahausta tummissa kohtauksissa, kokeile asetusta ”Vähennä mustan laahausta” SteamVR:n asetusten ”Oculus Quest” -sivulla.",
  "tip-32": "SteamVR:n asetusten ”Oculus Quest” -sivu näyttää kunkin Touch-ohjaimen varauksen.",
  "tip-33": "Takkuileeko jokin? Tämä sovellus voi korjata SteamOS:n, ja pelisi ja asetuksesi säilyvät.",
+ "tip-34": "Steam-kirjastosi Encore asentaa ja käynnistää omistamasi Quest-pelit.",
+ "tip-35": "Tämä sovellus säilyttää Quest-peliesi tallennukset, ja Encore ottaa ne taas käyttöön.",
  "confirm": "Lasit tyhjennetään",
  "backup-done": "Varmuuskopio tehty ja tarkistettu",
  "backup-none": "Ei varmuuskopiota",

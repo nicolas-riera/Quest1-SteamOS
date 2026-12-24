@@ -165,6 +165,8 @@
  "tip-31": "Pentru mai puține dâre în scenele întunecate, încearcă „Reduce dârele în negru” pe pagina „Oculus Quest” din setările SteamVR.",
  "tip-32": "Pagina „Oculus Quest” din setările SteamVR arată bateria fiecărui controler Touch.",
  "tip-33": "Ceva nu merge bine? Aplicația aceasta poate repara SteamOS, iar jocurile și setările rămân.",
+ "tip-34": "Encore, din biblioteca ta Steam, instalează și pornește jocurile Quest pe care le deții.",
+ "tip-35": "Aplicația păstrează salvările jocurilor tale Quest, iar Encore le preia.",
  "confirm": "Casca va fi ștearsă",
  "backup-done": "Backup făcut și verificat",
  "backup-none": "Fără backup",

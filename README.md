@@ -81,11 +81,11 @@ Wi-Fi are driven natively.
 ## The PC app
 
 One program for Windows, Linux and macOS that installs SteamOS on the headset and looks after it: a backup of the headset before it is
-erased, its files as a disk of the PC, its terminal, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
+erased, the saves of its Quest games kept for Encore, its files as a disk of the PC, its terminal, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
 
 ## Encore: the Quest games you own
 
-> **In testing, coming soon.** Encore is not in this branch or in the releases yet.
+> **In testing.** Encore is not in the releases yet.
 
 Encore is a small app on the headset for the Quest 1 games of your own Meta account: sign in on Meta's own page, then install,
 play and uninstall them, in SteamVR. It also installs APK files that you bring. A game's code runs on the headset's own processor, with its own graphics driver and no

@@ -165,6 +165,8 @@
  "tip-31": "Aby ograniczyć smużenie w ciemnych scenach, wypróbuj „Ogranicz smużenie czerni” na stronie „Oculus Quest” w ustawieniach SteamVR.",
  "tip-32": "Strona „Oculus Quest” w ustawieniach SteamVR pokazuje naładowanie każdego kontrolera Touch.",
  "tip-33": "Coś szwankuje? Ta aplikacja potrafi naprawić SteamOS, a gry i ustawienia zostają.",
+ "tip-34": "Encore w bibliotece Steam instaluje i uruchamia gry na Questa, które posiadasz.",
+ "tip-35": "Ta aplikacja zachowuje zapisy twoich gier na Questa, a Encore je przejmuje.",
  "confirm": "Gogle zostaną wymazane",
  "backup-done": "Kopia utworzona i sprawdzona",
  "backup-none": "Brak kopii",

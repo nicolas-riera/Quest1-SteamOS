@@ -165,6 +165,8 @@
  "tip-31": "Para menos arrastamento nas cenas escuras, experimenta “Reduzir o arrastamento no preto” na página “Oculus Quest” das definições do SteamVR.",
  "tip-32": "A página “Oculus Quest” das definições do SteamVR mostra a carga de cada comando Touch.",
  "tip-33": "Algo não está bem? Esta app pode reparar o SteamOS, e os teus jogos e definições ficam.",
+ "tip-34": "O Encore, na tua biblioteca do Steam, instala e inicia os jogos Quest que tens.",
+ "tip-35": "Esta app guarda o progresso dos teus jogos Quest, e o Encore recupera-o.",
  "confirm": "O headset vai ser apagado",
  "backup-done": "Cópia feita e verificada",
  "backup-none": "Sem cópia",

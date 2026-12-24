@@ -165,6 +165,8 @@
  "tip-31": "Per avere meno scie nelle scene scure, prova “Riduci le scie nel nero” nella pagina “Oculus Quest” delle impostazioni di SteamVR.",
  "tip-32": "La pagina “Oculus Quest” delle impostazioni di SteamVR mostra la carica di ogni controller Touch.",
  "tip-33": "Qualcosa non va? Questa app può riparare SteamOS, e i tuoi giochi e le impostazioni restano.",
+ "tip-34": "Encore, nella tua libreria di Steam, installa e avvia i giochi Quest che possiedi.",
+ "tip-35": "Questa app conserva i salvataggi dei tuoi giochi Quest, ed Encore li riprende.",
  "confirm": "Il visore verrà cancellato",
  "backup-done": "Backup fatto e verificato",
  "backup-none": "Nessun backup",

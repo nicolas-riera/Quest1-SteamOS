@@ -165,6 +165,8 @@
  "tip-31": "Pro menší rozmazávání v tmavých scénách zkuste „Omezit rozmazávání černé“ na stránce „Oculus Quest“ v nastavení SteamVR.",
  "tip-32": "Stránka „Oculus Quest“ v nastavení SteamVR ukazuje nabití každého ovladače Touch.",
  "tip-33": "Něco zlobí? Tato aplikace umí opravit SteamOS a vaše hry i nastavení zůstanou.",
+ "tip-34": "Encore ve vaší knihovně Steam nainstaluje a spustí hry pro Quest, které vlastníte.",
+ "tip-35": "Tato aplikace uchová uložené pozice vašich her pro Quest a Encore je převezme.",
  "confirm": "Headset bude vymazán",
  "backup-done": "Záloha vytvořena a ověřena",
  "backup-none": "Žádná záloha",

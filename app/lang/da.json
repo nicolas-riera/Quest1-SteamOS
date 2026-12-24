@@ -165,6 +165,8 @@
  "tip-31": "Vil du have mindre udtværing i mørke scener, så prøv “Mindsk udtværing i sort” på siden “Oculus Quest” i SteamVR's indstillinger.",
  "tip-32": "Siden “Oculus Quest” i SteamVR's indstillinger viser opladningen for hver Touch-controller.",
  "tip-33": "Er der noget, der driller? Denne app kan reparere SteamOS, og dine spil og indstillinger bliver.",
+ "tip-34": "Encore i dit Steam-bibliotek installerer og starter de Quest-spil, du ejer.",
+ "tip-35": "Denne app beholder dine gemte Quest-spil, og Encore tager dem i brug igen.",
  "confirm": "Headsettet bliver slettet",
  "backup-done": "Backup lavet og tjekket",
  "backup-none": "Ingen backup",

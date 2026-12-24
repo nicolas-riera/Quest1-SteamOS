@@ -165,6 +165,8 @@
  "tip-31": "想減少暗場裡的殘影，可以試試 SteamVR 設定「Oculus Quest」頁面裡的「減少黑色殘影」。",
  "tip-32": "SteamVR 設定的「Oculus Quest」頁面會顯示每支 Touch 控制器的電量。",
  "tip-33": "哪裡怪怪的？本應用程式可以修復 SteamOS，遊戲和設定都會保留。",
+ "tip-34": "Steam 收藏庫中的 Encore 可以安裝並啟動你擁有的 Quest 遊戲。",
+ "tip-35": "本應用程式會保留 Quest 遊戲的存檔，Encore 會接著使用。",
  "confirm": "頭戴裝置將被清除",
  "backup-done": "備份已完成並驗證",
  "backup-none": "沒有備份",

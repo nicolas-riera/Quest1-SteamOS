@@ -165,6 +165,8 @@
  "tip-31": "Para menos estelas en las escenas oscuras, prueba «Reducir la estela en los negros» en la página «Oculus Quest» de los ajustes de SteamVR.",
  "tip-32": "La página «Oculus Quest» de los ajustes de SteamVR muestra la carga de cada mando Touch.",
  "tip-33": "¿Algo va mal? Esta app puede reparar SteamOS, y tus juegos y ajustes se quedan.",
+ "tip-34": "Encore, en tu biblioteca de Steam, instala e inicia los juegos de Quest que tienes.",
+ "tip-35": "Esta app guarda las partidas de tus juegos de Quest, y Encore las recupera.",
  "confirm": "Se va a borrar el visor",
  "backup-done": "Copia hecha y comprobada",
  "backup-none": "Sin copia",

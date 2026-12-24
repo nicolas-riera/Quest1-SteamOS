@@ -165,6 +165,8 @@
  "tip-31": "Karanlık sahnelerde daha az izlenme için SteamVR ayarlarındaki “Oculus Quest” sayfasında “Siyahtaki izlenmeyi azalt” seçeneğini deneyin.",
  "tip-32": "SteamVR ayarlarındaki “Oculus Quest” sayfası her Touch kumandasının şarjını gösterir.",
  "tip-33": "Bir şeyler ters mi gidiyor? Bu uygulama SteamOS'u onarabilir; oyunlarınız ve ayarlarınız kalır.",
+ "tip-34": "Steam kütüphanenizdeki Encore, sahip olduğunuz Quest oyunlarını kurar ve başlatır.",
+ "tip-35": "Bu uygulama Quest oyunlarınızın kayıtlarını saklar, Encore da onları geri alır.",
  "confirm": "Başlık silinecek",
  "backup-done": "Yedek alındı ve doğrulandı",
  "backup-none": "Yedek yok",

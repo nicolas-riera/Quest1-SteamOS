@@ -165,6 +165,8 @@
  "tip-31": "Vil du ha mindre ettersleping i mørke scener, prøv «Reduser ettersleping i svart» på siden «Oculus Quest» i SteamVR-innstillingene.",
  "tip-32": "Siden «Oculus Quest» i SteamVR-innstillingene viser ladenivået til hver Touch-kontroller.",
  "tip-33": "Er det noe som krangler? Denne appen kan reparere SteamOS, og spillene og innstillingene dine blir.",
+ "tip-34": "Encore i Steam-biblioteket installerer og starter Quest-spillene du eier.",
+ "tip-35": "Denne appen tar vare på de lagrede Quest-spillene dine, og Encore tar dem i bruk igjen.",
  "confirm": "Headsettet blir slettet",
  "backup-done": "Backup laget og sjekket",
  "backup-none": "Ingen backup",
