@@ -460,6 +460,7 @@ def test_handoff_drain_waits_for_live_processes(tmp_path):
             os.symlink("/bin/sh", str(d / "42" / "exe"))
         if zombie:
             (d / "7").mkdir()
+            os.symlink("/nowhere/at/all", str(d / "7" / "exe"))  # (there, but it cannot be read: as a kernel thread's)
         return d
 
     assert drain(proc_dir("proc-pid1", False, False)).returncode == 0

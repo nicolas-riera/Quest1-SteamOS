@@ -400,6 +400,10 @@ chmod 755 /usr/local/bin/vrdevice_path
 # 2026-12-20: vrserver tried Vulkan at 96 s, but udev gave render access to KGSL only around 196 s.
 # Set the same permissions on the existing devtmpfs nodes before udev starts. Keep the rules for later events.
 mkdir -p /etc/tmpfiles.d
+# Our state in /tmp is not for systemd's daily clean-up, which takes what is older than 10 days: a headset that was off that long starts at the
+# time of its last run, the network then sets the clock, and 15 minutes after the start each of these files looked old. Gone, the headset
+# counts as worn on its table (no sleep), and a mains frequency that was chosen is forgotten (2026-12-24, by reading)
+printf 'x /tmp/%s\n' 'quest1-*' 'q1*' steamvr > /etc/tmpfiles.d/quest1-tmp.conf
 cat > /etc/tmpfiles.d/quest1-gpu.conf <<'EOF'
 z /dev/kgsl-3d0 0660 root render -
 z /dev/ion 0660 root render -

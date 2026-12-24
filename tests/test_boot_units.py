@@ -1114,3 +1114,70 @@ def test_the_led_comes_back_after_a_crash():
     with open(os.path.join(ROOT, "device", "holo-battery.sh"), encoding="utf-8") as f:
         unit = f.read().split("quest1-led.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0].splitlines()
     assert "Restart=on-failure" in unit and "RestartSec=5" in unit
+
+
+def test_the_rooms_map_is_every_versions(tmp_path):
+    """/vision was in the version's own root: after an update or a way back the engine had another map than the number, the anchors and the
+    playspace of the shared folders were made with."""
+    if sys.platform == "win32" or os.geteuid() != 0:
+        pytest.skip("needs root on Linux")
+    text = read(Path(ROOT) / "device" / "holo-android-tracking.sh")
+    top = tmp_path / "top"
+    maps = {"vision": 100, "sysroot/quest1/roots/1-a/vision": 300, "sysroot/quest1/roots/2-b/vision": 200}
+    for d, t in maps.items():
+        m = top / d / "insideout" / "mapdb"
+        m.mkdir(parents=True)
+        (m / "map").write_text(d)
+        os.utime(m, (t, t))
+    (top / "data").mkdir()
+
+    def start():
+        r = subprocess.run(["bash", "-c", shell_func(text, "vision") + 'vision "$1"', "-", str(top)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return (top / "vision/insideout/mapdb/map").read_text()
+    try:
+        assert start() == "sysroot/quest1/roots/1-a/vision", "the newest one, the first time"
+        assert start() == "sysroot/quest1/roots/1-a/vision", "mounted once"
+        assert sum(l.split()[4] == str(top / "vision") for l in open("/proc/self/mountinfo")) == 1
+        (top / "vision/insideout/mapdb/map").write_text("a new room")
+    finally:
+        subprocess.run(["umount", str(top / "vision")])
+    # another version starts: its own old map is not what it gets
+    assert (top / "vision/insideout/mapdb/map").read_text() == "vision"
+    try:
+        assert start() == "a new room"
+    finally:
+        subprocess.run(["umount", str(top / "vision")])
+    setup = shell_func(text, "setup")
+    assert setup.index('vision ""') < setup.index("/vision/tempMaps")
+    unit = text.split("android-q1anchord-restore.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0].splitlines()
+    assert "After=android-tracking-setup.service" in unit
+
+
+def test_tmp_cleanup_leaves_our_state():
+    """systemd takes what is older than 10 days out of /tmp: all of ours, once the network has set the clock of a headset that was off that long."""
+    text = read(Path(ROOT) / "device" / "holo-steam-session.sh")
+    line = next(l for l in text.splitlines() if l.endswith("> /etc/tmpfiles.d/quest1-tmp.conf"))
+    kept = re.findall(r"'([^' ]*\*)'", line) + ["steamvr"]
+    assert "'x /tmp/%s\\n'" in line and line.split(" > ")[0].endswith(" steamvr")
+    names = set()
+    for f in [*Path(ROOT, "device").iterdir(), *Path(ROOT, "src").rglob("*.[ch]*")]:
+        if f.is_file():
+            names |= set(re.findall(r"/tmp/((?:quest1|q1)[a-z0-9-]*)", f.read_text(encoding="utf-8", errors="replace")))
+    assert len(names) > 10
+    assert [n for n in names if not any(n.startswith(k.rstrip("*")) for k in kept) and n not in ("quest1", "q1")] == []
+
+
+def test_a_modem_helper_that_comes_late_does_not_end_the_stage(tmp_path):
+    sh = sh_or_skip()
+    text = read(Path(ROOT) / "device" / "holo-android-modem.sh")
+    rpc = shell_func(text, "rpc")
+    assert "return 1; }" not in rpc.split("rpc-starting", 2)[2], "nothing after the start gives the stage up"
+    d = tmp_path / "L"
+    d.mkdir()
+    stub = tmp_path / "wait"
+    stub.write_text("wait_proc() { echo \"$1 $2\" >> %s/asked; [ \"$1\" != pd-mapper ]; }\nsetsid() { :; }\nsleep() { :; }\n" % d)
+    r = subprocess.run([sh, "-c", "L=%s E= V=/v\n%s%s%s\nrpc" % (d, stub.read_text(), shell_func(text, "rpc_up"), rpc)], capture_output=True, text=True)
+    assert r.returncode == 0 and (d / "rpc").exists() and not (d / "rpc-starting").exists(), r.stderr
+    assert "pd-mapper is not seen" in r.stderr
+    assert (d / "asked").read_text().split() == ["qrtr-ns", "600", "pd-mapper", "600", "rmt_storage", "600", "tftp_server", "600"]

@@ -124,3 +124,44 @@ def test_steam_can_set_the_time_zone_and_the_name(root):
         assert 'exec /usr/bin/%s %s "$1"' % (tool, verb) in text
         assert "> /usr/bin/steamos-polkit-helpers/steamos-%s\n" % verb in text
         assert bus in rules
+
+
+def test_a_full_storage_does_not_keep_steamvr_from_starting(root, tmp_path, monkeypatch, capsys):
+    """The settings of the last start stay, whole; the script ended with an error, and SteamVR's unit with it, for ever."""
+    import builtins
+    import errno
+    import json
+    import os
+    script = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    start = script.index("cat > /usr/local/sbin/quest1-frame-settings <<")
+    scope = {"__name__": "quest1_frame_settings"}
+    exec(compile(script[script.index("\n", start) + 1:script.index("\nEOF\n", start)], "quest1-frame-settings", "exec"), scope)
+    p = tmp_path / "steamvr.vrsettings"
+    p.write_text(json.dumps({"steamvr": {"mine": 1}}))
+    monkeypatch.setattr(os, "chown", lambda *a: None, raising=False)
+    scope.update(P=str(p), PATHS=str(tmp_path / "none"), LOGS=str(tmp_path / "logs"))
+    real = builtins.open
+    full = []
+
+    def no_room(path, mode="r", *a, **k):
+        f = real(path, mode, *a, **k)
+        if "w" in mode and str(path).startswith(str(p)):
+            full.append(path)
+
+            def write(_):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return type("Full", (), {"__enter__": lambda s: s, "__exit__": lambda s, *e: f.close(), "write": lambda s, t: write(t)})()
+        return f
+    monkeypatch.setattr(builtins, "open", no_room)
+    assert not scope["main"]() and full
+    assert json.loads(p.read_text()) == {"steamvr": {"mine": 1}} and not os.path.exists(str(p) + ".tmp")
+    assert "stay as they were" in capsys.readouterr().err
+    monkeypatch.setattr(builtins, "open", real)
+    # with room: written, once; the next start has nothing to change
+    assert not scope["main"]()
+    got = json.loads(p.read_text())
+    assert got["steamvr"]["mine"] == 1 and got["driver_quest1"]["blocked_by_safe_mode"] is False
+    before = os.stat(p).st_mtime_ns, p.read_text()
+    monkeypatch.setattr(os, "replace", lambda *a: (_ for _ in ()).throw(AssertionError("written again")))
+    scope["main"]()
+    assert (os.stat(p).st_mtime_ns, p.read_text()) == before

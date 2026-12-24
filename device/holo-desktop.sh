@@ -38,14 +38,13 @@ done
 # home, Steam's 4 GB included), Discover's update notifier (it refreshes the repositories' metadata in the background;
 # the system is updated from images, apps from Discover when opened), ibus (input methods for Chinese, Japanese,
 # Korean...: ~80 MB with its panel; typing goes through the SteamVR keyboard) and kaccess (keyboard accessibility,
-# 40 MB). Plasma's search and Dolphin still find files by name without the index. To get one back: delete its file in
-# ~/.config/autostart.
+# 40 MB). Plasma's search and Dolphin still find files by name without the index. To get one back: remove "Hidden=true" from its file in
+# /etc/xdg/autostart. (Not in the user's own folder, as until 2026-12-24: a file deleted there came back with each update.)
 kwriteconfig6 --file /etc/xdg/baloofilerc --group "Basic Settings" --key "Indexing-Enabled" false
-install -d -o 1000 -g 1000 /home/steamos/.config/autostart
+install -d /etc/xdg/autostart
 for a in org.kde.discover.notifier ibus kaccess; do
 	printf '[Desktop Entry]\nType=Application\nName=%s (off: holo-desktop.sh)\nHidden=true\n' $a \
-		> /home/steamos/.config/autostart/$a.desktop
-	chown 1000:1000 /home/steamos/.config/autostart/$a.desktop
+		> /etc/xdg/autostart/$a.desktop
 done
 
 # Flatpak apps (Chromium from Steam's "Install Chromium", Discover installs): flatpak's bwrap options

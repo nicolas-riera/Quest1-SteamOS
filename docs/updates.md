@@ -16,7 +16,7 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
   installer's system (which has no `quest1-update`).
 
 An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var` (Bluetooth pairings, Flatpak apps...),
-`/data` (the room, Meta's tracking maps), the packages the user installed, what was put by hand in `/usr/local` and `/opt`,
+`/data` (the room; Meta's tracking maps since 2026-12-24), the packages the user installed, what was put by hand in `/usr/local` and `/opt`,
 and `/etc` by the rule below. If the new version does not start or does not run well, the one before comes back by itself.
 
 ## In short
@@ -181,6 +181,14 @@ Closed on 2026-12-22, in the review of the whole repository:
   asks to be started again.
 - **`rollback` while the new version is on trial** goes to the version before (it went one further back), and the
   confirmation running beside it stops instead of keeping the new version.
+- **The room after an update or a way back** (2026-12-24, by reading): Meta's map of the room is in `/vision`, which was in each version's own
+  root, while its number, the anchors and the playspace are shared. A room made again between an update and its first start, or after it and
+  before "Go back", met the other version's map, and stayed lost until it was made once more. It is in `/data/vision` now, bound over
+  `/vision` at each start (`holo-android-tracking setup`); the first time, the newest of the versions' maps goes there.
+- **A full storage** (the same day, by reading): SteamVR's unit writes its settings before each start, and that write's failure kept SteamVR
+  from starting, so that nobody could delete a game in the headset. The last start's settings stay, then.
+- **Switched off for more than 10 days**: systemd's daily clean-up of `/tmp` took our state files 15 minutes after the start, once the
+  network had set the clock. They are not its business any more (`/etc/tmpfiles.d/quest1-tmp.conf`).
 - **"Go back" from the PC, twice** (2026-12-24): the headset changes the version, then the PC writes its boot image. When that second part failed
   (a cable pulled), the button pressed again went back to the version the user was leaving. The same way back is now given again as long as no
   system has run since, which systemd's random seed tells: it is written at each start and stop.
