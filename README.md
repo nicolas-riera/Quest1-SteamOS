@@ -37,7 +37,7 @@ Wi-Fi are driven natively.
 | Part | State |
 | --- | --- |
 | Display | Both panels with lens correction and re-projection, brightness from SteamVR, "Reduce black smearing" in its settings ([direct-scanout](docs/direct-scanout.md)) |
-| Refresh rate | 72 Hz; on headsets with Samsung screens, 80 Hz and 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings or the quick menu ([direct-scanout](docs/direct-scanout.md)) |
+| Refresh rate | 60 Hz (experimental on AUO screens) and 72 Hz; on headsets with Samsung screens, 80 Hz and 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings or the quick menu ([direct-scanout](docs/direct-scanout.md)) |
 | Lenses | The physical IPD slider |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
 | Touch controllers | 6DoF, buttons, sticks, vibration; each one with its charge and serial number, and Forget, in the VR settings |
