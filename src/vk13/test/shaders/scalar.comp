@@ -1,0 +1,6 @@
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, scalar) buffer B { uint o[]; };
+layout(push_constant, scalar) uniform P { float a[3]; vec3 b; float c; } p; // 28 bytes; std430 would take more
+void main() { o[0] = uint(p.a[1]) * 100 + uint(p.b.y) * 10 + uint(p.c); }

@@ -119,9 +119,9 @@ mixed): all 6 extensions reappeared, and a `=0` key removed `KHR_multiview`.
 |---|---|---|---|---|---|
 | VK_KHR_timeline_semaphore | 37 | 1 | SDK ≤ 29 (0x9e1e0) **and** A5xx class (0xbe3c4) | `0x4c45e5a6` | Also needs kernel support (§4) |
 | VK_KHR_image_format_list | 59 | 1 | A5xx class (0xbe368) | `0xa0b0665d` | Pure API struct; should be harmless [I] |
-| VK_EXT_host_query_reset | 45 | 1 | A5xx class (0xbe3ac) | `0x5c029c11` | CPU reset of query memory; likely OK [I] |
+| VK_EXT_host_query_reset | 45 | 1 | A5xx class (0xbe3ac) | `0x5c029c11` | **Does not work** (headset, 2026-12-24, [vulkan13.md](vulkan13.md)): right after the reset the queries are said to be available |
 | VK_EXT_custom_border_color | 44 | 1 | A5xx class (0xbe3e4) | `0x5ad1c414` | A5xx sampler path untested by Qualcomm [I] |
-| VK_EXT_extended_dynamic_state | 25 | 1 | A5xx class (0xbe3cc) | `0x2f4e28ec` | `vkCmdSet*EXT` entry points exist (exported). Whether the A5xx state emitter honours them is unknown [I] |
+| VK_EXT_extended_dynamic_state | 25 | 1 | A5xx class (0xbe3cc) | `0x2f4e28ec` | `vkCmdSet*EXT` entry points exist (exported). **They do nothing** (headset, 2026-12-24, [vulkan13.md](vulkan13.md)): cull mode and depth test |
 | VK_EXT_sample_locations | 92 | 1 | A5xx class (0xbe378) | `0xf9b17f24` | Programmable sample positions on A5xx are unverified [I] |
 | VK_EXT_shader_viewport_index_layer | — | — | **not implemented** | — | No name or entry. `multiViewport=false`. Must be faked or rewritten in the layer |
 | VK_KHR_driver_properties | 83 | 1 | only if SDK < 29 | `0xd6067eac` | **Already exposed** (SDK 29) |
@@ -255,7 +255,7 @@ The file is global: it affects every Vulkan process using the blob.
    Risk: the same as the config route, because the extension's code path runs on A540 untested by Qualcomm. The copy
    is overlaid in tmpfs, so nothing on the device is modified.
 3. **Practical advice:**
-   - Enabling `image_format_list` and `host_query_reset` in the blob is low-risk and saves layer work.
+   - Enabling `image_format_list` in the blob is low-risk and saves layer work. (`host_query_reset` was thought so too, until it was tried, 2026-12-24: the table above.)
    - `custom_border_color`, `extended_dynamic_state` and `sample_locations` should first be tested with a small
      Vulkan test program. Otherwise keep them faked in the layer (steamvr-port.md §8.2: SteamVR's default path uses no
      EDS state).

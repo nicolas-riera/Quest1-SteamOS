@@ -1,0 +1,11 @@
+{
+	"file_format_version": "1.2.0",
+	"layer": {
+		"name": "VK_LAYER_QUEST1_hide11",
+		"type": "GLOBAL",
+		"library_path": "./libVkLayer_quest1_hide11.so",
+		"api_version": "1.3.0",
+		"implementation_version": "1",
+		"description": "Tests only: a driver cut down to the Adreno 540's"
+	}
+}

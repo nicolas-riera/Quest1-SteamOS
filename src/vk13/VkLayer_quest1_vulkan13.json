@@ -1,0 +1,73 @@
+{
+	"file_format_version": "1.2.0",
+	"layer": {
+		"name": "VK_LAYER_QUEST1_vulkan13",
+		"type": "GLOBAL",
+		"library_path": "./libVkLayer_quest1_vulkan13.so",
+		"api_version": "1.3.0",
+		"implementation_version": "1",
+		"description": "Parts of Vulkan 1.2 and 1.3 on a Vulkan 1.1 driver (docs/vulkan13.md)",
+		"device_extensions": [
+			{
+				"name": "VK_KHR_copy_commands2",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_dynamic_rendering",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_depth_stencil_resolve",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_format_feature_flags2",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_image_format_list",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_imageless_framebuffer",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_maintenance4",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_shader_non_semantic_info",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_shader_terminate_invocation",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_zero_initialize_workgroup_memory",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_EXT_host_query_reset",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_EXT_separate_stencil_usage",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_EXT_subgroup_size_control",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_synchronization2",
+				"spec_version": "1"
+			},
+			{
+				"name": "VK_KHR_timeline_semaphore",
+				"spec_version": "1"
+			}
+		]
+	}
+}
