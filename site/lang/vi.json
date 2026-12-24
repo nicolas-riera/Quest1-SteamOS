@@ -40,6 +40,7 @@
  "enc-installing": "Đang cài đặt",
  "enc-k1": "Bạn cần một tài khoản Meta và những game bạn sở hữu trên đó. Encore không lách bất kỳ lớp bảo vệ nào: nó hỏi Meta mỗi lần khởi động, và game mà tài khoản không sở hữu sẽ không chạy. Vì vậy không thể chơi ngoại tuyến.",
  "enc-k2": "Game 32-bit, thuộc số cũ nhất, không chạy được. Với game có hàng trăm nội dung bổ sung, như bài hát, những mục bạn đã mua chưa được tải về.",
+ "enc-lib": "Từ kho game của Quest đời đầu, dành cho người đã sở hữu",
  "enc-meta": "Đăng nhập Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

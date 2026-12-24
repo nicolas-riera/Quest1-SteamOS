@@ -40,6 +40,7 @@
  "enc-installing": "Instalace",
  "enc-k1": "Potřebuješ účet Meta a hry, které na něm vlastníš. Encore neobchází žádnou ochranu: při každém spuštění se ptá Mety a hra, kterou tvůj účet nevlastní, se nespustí. Hrát offline tedy nejde.",
  "enc-k2": "32bitové hry, které patří k nejstarším, neběží. U her se stovkami doplňků, třeba skladeb, se ty koupené zatím nestahují.",
+ "enc-lib": "Z nabídky prvního Questu, pro ty, kdo je vlastní",
  "enc-meta": "Přihlásit se k Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",

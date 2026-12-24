@@ -40,6 +40,7 @@
  "enc-installing": "Installazione",
  "enc-k1": "Servono un account Meta e giochi che possiedi su di esso. Encore non aggira alcuna protezione: chiede a Meta a ogni avvio, e un gioco che il tuo account non possiede non parte. Quindi non si gioca offline.",
  "enc-k2": "I giochi a 32 bit, tra i più vecchi, non funzionano. Nei giochi con centinaia di contenuti aggiuntivi, come i brani, quelli acquistati non vengono ancora scaricati.",
+ "enc-lib": "Dal catalogo del primo Quest, per chi li possiede",
  "enc-meta": "Accedi a Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

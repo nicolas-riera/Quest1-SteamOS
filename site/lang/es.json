@@ -40,6 +40,7 @@
  "enc-installing": "Instalando",
  "enc-k1": "Necesitas una cuenta de Meta y juegos que tengas en ella. Encore no se salta ninguna protección: pregunta a Meta en cada arranque, y un juego que tu cuenta no posee no arranca. Por eso no se puede jugar sin conexión.",
  "enc-k2": "Los juegos de 32 bits, de los más antiguos, no funcionan. En juegos con cientos de complementos, como canciones, los que has comprado aún no se descargan.",
+ "enc-lib": "Del catálogo del primer Quest, para quien los tenga",
  "enc-meta": "Iniciar sesión en Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",

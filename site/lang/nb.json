@@ -40,6 +40,7 @@
  "enc-installing": "Installerer",
  "enc-k1": "Du trenger en Meta-konto og spill du eier på den. Encore går ikke rundt noen beskyttelse: det spør Meta ved hver start, og et spill kontoen din ikke eier, starter ikke. Derfor kan man ikke spille frakoblet.",
  "enc-k2": "32-bits spill, blant de eldste, kjører ikke. I spill med hundrevis av tillegg, som sanger, lastes de du har kjøpt ikke ned ennå.",
+ "enc-lib": "Fra utvalget til den første Quest, for den som eier dem",
  "enc-meta": "Logg på Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",

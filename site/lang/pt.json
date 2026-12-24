@@ -40,6 +40,7 @@
  "enc-installing": "A instalar",
  "enc-k1": "Precisas de uma conta Meta e de jogos que tenhas nela. O Encore não contorna nenhuma proteção: pergunta à Meta em cada arranque, e um jogo que a tua conta não tem não arranca. Por isso não há jogo sem ligação.",
  "enc-k2": "Os jogos de 32 bits, dos mais antigos, não funcionam. Em jogos com centenas de extras, como músicas, os que compraste ainda não são transferidos.",
+ "enc-lib": "Do catálogo do primeiro Quest, para quem os tem",
  "enc-meta": "Iniciar sessão na Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

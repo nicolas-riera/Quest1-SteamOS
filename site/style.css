@@ -264,6 +264,14 @@ html:not(.js) .lang { display: none; }
   .ei { gap: .4em; }
   .ef.strong { margin-top: .4em; }
 }
+.library { margin: 40px 0 28px; text-align: center; }
+.library h3 { margin-bottom: 16px; text-wrap: balance; }
+/* the covers of Steam, as behind the first screen; the name stays where a cover does not come */
+.library ul { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.library li { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 3; padding: 8px; border-radius: 6px; overflow: hidden; color: #ffffff; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.library img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 860px) { .library ul { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .library ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .library li { font-size: 12px; } }
 #encore .tiles { margin-top: 12px; }
 #encore .honest { max-width: 880px; }
 #encore .honest p { margin-top: 6px; }

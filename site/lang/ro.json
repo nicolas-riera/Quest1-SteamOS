@@ -40,6 +40,7 @@
  "enc-installing": "Se instalează",
  "enc-k1": "Ai nevoie de un cont Meta și de jocuri pe care le deții în el. Encore nu ocolește nicio protecție: întreabă Meta la fiecare pornire, iar un joc pe care contul tău nu îl deține nu pornește. Așadar nu se poate juca offline.",
  "enc-k2": "Jocurile pe 32 de biți, dintre cele mai vechi, nu rulează. La jocurile cu sute de suplimente, cum sunt melodiile, cele cumpărate încă nu se descarcă.",
+ "enc-lib": "Din catalogul primului Quest, pentru cine le deține",
  "enc-meta": "Conectează-te la Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

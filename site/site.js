@@ -236,6 +236,15 @@
     });
   });
 
+  // Quest games under Encore: their covers on Steam; the name shows until one comes, and stays if none does
+  all('[data-steam]').forEach(function (tile) {
+    var img = new Image();
+    img.alt = tile.textContent;
+    img.referrerPolicy = 'no-referrer';
+    img.onload = function () { tile.appendChild(img); }; // in the page only once it is there: never a broken picture
+    img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + tile.dataset.steam + '/library_600x900.jpg';
+  });
+
   // the contributors, asked from GitHub and kept some hours (it allows 60 requests an hour to an address); no answer,
   // no section
   var section = document.getElementById('people'), board = section.querySelector('ul'), folk = [], width = 0;

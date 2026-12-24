@@ -40,6 +40,7 @@
  "enc-installing": "Installation",
  "enc-k1": "Il faut un compte Meta et des jeux que tu possèdes dessus. Encore ne contourne aucune protection : il interroge Meta à chaque lancement, et un jeu que ton compte ne possède pas ne démarre pas. Il n'y a donc pas de jeu hors ligne.",
  "enc-k2": "Les jeux 32 bits, parmi les plus anciens, ne tournent pas. Pour les jeux qui ont des centaines de contenus additionnels, comme des musiques, ceux que tu as achetés ne sont pas encore téléchargés.",
+ "enc-lib": "Dans le catalogue du premier Quest, pour qui les possède",
  "enc-meta": "Se connecter à Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",

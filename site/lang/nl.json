@@ -40,6 +40,7 @@
  "enc-installing": "Bezig met installeren",
  "enc-k1": "Je hebt een Meta-account nodig en games die je daarop bezit. Encore omzeilt geen enkele beveiliging: het vraagt het bij elke start aan Meta, en een game die je account niet bezit, start niet. Offline spelen kan dus niet.",
  "enc-k2": "32-bits games, die tot de oudste behoren, werken niet. Bij games met honderden extra's, zoals nummers, worden de gekochte nog niet gedownload.",
+ "enc-lib": "Uit het aanbod van de eerste Quest, voor wie ze bezit",
  "enc-meta": "Inloggen bij Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

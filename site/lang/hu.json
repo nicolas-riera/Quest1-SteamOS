@@ -40,6 +40,7 @@
  "enc-installing": "Telepítés folyamatban",
  "enc-k1": "Kell hozzá egy Meta-fiók és rajta a saját játékaid. Az Encore semmilyen védelmet nem kerül meg: minden indításkor megkérdezi a Metát, és amelyik játék nincs a fiókod birtokában, nem indul el. Ezért offline nem lehet játszani.",
  "enc-k2": "A 32 bites játékok, a legrégebbiek közül valók, nem futnak. A több száz kiegészítős játékoknál, például dalok esetén, a megvettek még nem töltődnek le.",
+ "enc-lib": "Az első Quest kínálatából, azoknak, akiknek megvannak",
  "enc-meta": "Bejelentkezés a Metába",
  "enc-number": "1.1",
  "enc-percent": "57%",

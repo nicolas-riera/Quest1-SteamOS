@@ -40,6 +40,7 @@
  "enc-installing": "Yükleme sürüyor",
  "enc-k1": "Bir Meta hesabı ve o hesapta sahip olduğun oyunlar gerekir. Encore hiçbir korumayı aşmaz: her açılışta Meta'ya sorar ve hesabının sahip olmadığı oyun başlamaz. Bu yüzden çevrimdışı oynanamaz.",
  "enc-k2": "En eskilerden olan 32 bit oyunlar çalışmaz. Şarkılar gibi yüzlerce ek içeriği olan oyunlarda satın aldıkların henüz indirilmez.",
+ "enc-lib": "İlk Quest'in kataloğundan, sahip olanlar için",
  "enc-meta": "Meta'da oturum aç",
  "enc-number": "1.1",
  "enc-percent": "%57",
