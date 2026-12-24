@@ -33,8 +33,8 @@ up=1 drew=0
 if start_android 90 dev "${BLOB[@]}"; then
 	up=0
 	say "$PKG"
-	install_app "$APK" "$PKG"
-	t=$((SECONDS + 30)) dead=0
+	install_app "$APK" "$PKG" && t=$((SECONDS + 30)) || t=0
+	dead=0
 	while [ $SECONDS -lt $t ]; do
 		sleep 3
 		# the layer says so every 5 s while the application submits
@@ -81,7 +81,10 @@ say "vrcompositor after"; fps 2
 dmesg | grep -i -E "kgsl|gpu fault|q1-core" | tail -n 15
 if [ $SECONDS -lt 185 ] && [ -x /opt/steamvr/bin/linuxarm64/helloxr ]; then
 	say "the same program without Android, to compare"
-	u env XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json timeout 16 /usr/local/bin/steamvr-q1 helloxr -g Vulkan2 >/run/q1try-native 2>&1 &
+	# through our Vulkan (steamvr-q1 gives that to vrcompositor alone); it ends when its input does
+	u "${V[@]}" XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json \
+		LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/steamvr/bin/linuxarm64:/opt/hybris/lib \
+		timeout 14 /opt/steamvr/bin/linuxarm64/helloxr -g Vulkan2 < <(sleep 15) >/run/q1try-native 2>&1 &
 	N=$!
 	sleep 5
 	timeout 20 python3 "$D/appwatch.py" /opt/steamvr/bin/linuxarm64/helloxr 6
@@ -89,4 +92,4 @@ if [ $SECONDS -lt 185 ] && [ -x /opt/steamvr/bin/linuxarm64/helloxr ]; then
 	tail -n 15 /run/q1try-native; rm -f /run/q1try-native
 fi
 say "RESULT: Android up $up (0 is good), drew for $drew times 5 s (4 and more is good), SteamVR still the same $same (0 is good)"
-printf '=== %s\n' "${RATES[@]}"
+[ ${#RATES[@]} = 0 ] || printf '=== %s\n' "${RATES[@]}"

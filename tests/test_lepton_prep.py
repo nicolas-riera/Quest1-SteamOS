@@ -177,6 +177,15 @@ def test_where_a_program_waits(root, appwatch, build_native):
         p.wait()
 
 
+def test_the_scripts_run_from_anywhere(root):
+    """podman as steamos refuses to start from root's own folder, where a script is often called."""
+    common = open(os.path.join(root, HERE, "try-common.sh"), encoding="utf-8").read()
+    assert common.index("\ncd / ") < common.index("podman exec")
+    for f in ("blob-try.sh", "hello-try.sh"):
+        text = open(os.path.join(root, HERE, f), encoding="utf-8").read()
+        assert "/try-common.sh" in text and text.index("/try-common.sh") < text.index("install_app")
+
+
 def test_a_threads_time(appwatch):
     # 2 s: ran 0.5, waited for a CPU 1.0, put on one 30 times
     assert appwatch.shares((0, 0, 10), (500000000, 1000000000, 40), 2.0) == (25.0, 50.0, 15.0)

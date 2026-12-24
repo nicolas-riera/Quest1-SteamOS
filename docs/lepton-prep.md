@@ -214,6 +214,11 @@ the panels on at the lowest brightness (AGENTS.md, section 6; the script changes
   `appwatch.py` says for each thread how long it ran, waited for a CPU and slept, in which system call, and the functions it is in; our layer says every 5 s how many
   submissions there were, the longest pause, and what was waited for.
 
+- **8, fourth run: nothing ran, so nothing was measured.** "The application is gone" was wrong: it was never installed. The script was started from `/root`, which `steamos` may
+  not enter, and `podman exec` refused every command ("cannot chdir to /root"). The scripts now go to `/` first, and say "NOT INSTALLED" when that is what happened [P, against
+  stand-ins]. SteamVR's own `helloxr` stopped at `CreateVulkanInstanceKHR` in the same run. It was started without our Vulkan, which `steamvr-q1` gives to vrcompositor alone;
+  the script now gives it, which is not tried yet.
+
 ### Meta's driver and Android's graphics memory module
 
 The driver asks Android for its "gralloc" module and opens it. Without looking at its version it takes the function at 128 bytes of the device: in the second

@@ -9,6 +9,9 @@ if [ -z "${Q1_TRY:-}" ]; then
 	exit
 fi
 D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# podman, as steamos, does nothing at all from a folder that steamos cannot enter, /root above all (2026-12-24: "cannot chdir to /root", an
+# application never installed and taken for one that died)
+cd / || exit 1
 UNIT=q1exp-q1try C=lepton-dev PEER= GUARD= MAX=${MAX:-900} FLOOR=${FLOOR:-400} NEED=${NEED:-900}
 BLOB=(--env Q1_LEPTON_GPU=blob --env Q1_LEPTON_NET=host)
 say() { echo; echo "=== [$SECONDS s] $*"; }
@@ -60,8 +63,12 @@ android_said() {
 
 # an .apk into the "dev" container, and what Lepton does by itself for a game: our layer in Android's settings; then its start
 install_app() { # the .apk, its package
-	u timeout 60 podman exec -i -e PATH=$P "$C" /system/bin/pm install -g -S "$(stat -c %s "$1")" <"$1"
+	local said
+	said=$(u timeout 60 podman exec -i -e PATH=$P "$C" /system/bin/pm install -g -S "$(stat -c %s "$1")" <"$1" 2>&1)
+	echo "$said"
+	grep -q '^Success' <<<"$said" || { say "NOT INSTALLED: $1"; return 1; }
 	X /system/bin/sh -c "settings put global gpu_debug_app $2; settings put global enable_gpu_debug_layers 1
 		settings put global gpu_debug_layers VK_LAYER_QUEST1_steamvr_compat
 		cmd activity start -S -n $2/android.app.NativeActivity"
+	return 0
 }
