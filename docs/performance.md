@@ -41,6 +41,38 @@ What each step was:
 - **The stream's pictures by themselves**, whatever vrcompositor does (docs/streaming.md, "the stream's pictures go to Monado by themselves").
 - **The spectator's picture in smaller bands**: the warp waited 1 to 1.5 ms for the end of one.
 
+## 2026-12-24 (evening): what Steam weighs at rest; an image that moves where nothing shows it
+
+Panels on, nobody wearing the headset (a recorded head motion replayed), dashboard shown, no stream, 72 Hz, 30 s with
+`tools/headset-dev/steamweight.py`. In % of one core, 327 in all: Meta's trackingservice 97-99, vrcompositor 53,
+Steam's web processes 41 (renderers 23, browser 10.5, GPU process 7.5) and the client 5, SteamVR's web processes 28,
+Monado 27, vrserver 18. GPU 64 % busy. Memory: MemAvailable 1.07 GB, 0.56 GB swapped; PSS of Steam's renderers 261 MB
+(79 swapped), of SteamVR's 189; held in the GPU driver, vrcompositor 361 MB, Steam's browser 301, SteamVR's browser 287,
+Steam's GPU process 173.
+
+**The thread that costs most in Steam** is its renderer's compositor thread: 20 % of a core with a still page. A CEF trace
+shows 60 begin frames a second and, 31 times a second, an image animation
+(`ImageAnimationController::AnimateImagesForSyncTree`, infinite, two drivers) that ends each time in
+`EmptyDamageRect` / `EarlyOut_NoDamage`: something moves that nothing shows. It is in the 1280x720 main VR page: with
+`document.documentElement.style.display='none'` there the thread goes to 0.0 %, and **stays there once the page is shown
+again** (19.5 -> 0.0, and after a restart of Steam 12.2 -> 0.0). Not identified: no animated GIF, APNG, WebP or AVIF was
+found in that page's elements, backgrounds or masks, so the compositor likely keeps an image that the DOM no longer has
+(Steam's start-up is the suspect, not checked). The likely one, read in Steam's web files (the PC client's) and not yet
+checked on the headset: `images/steam_spinner.png`, an APNG of 180 frames at 60 a second that repeats for ever (the
+loading spinner, also preloaded by the start-up movie's page). No such image was in the page's DOM while the thread
+was busy.
+
+**On the headset** (the same evening): that spinner shown costs 11-12 % of a core and nothing once removed, and the
+animation is back after some starts of Steam only (2 restarts of 3 and one first start). Tried on a busy page, in this
+order: a repaint, a new layer, the spinner shown off screen and removed, a hidden image's source taken away: nothing.
+**The page one pixel taller for 0.3 s** (`Emulation.setDeviceMetricsOverride`, then cleared): 15.5 % -> 0.0 %, still
+0.0 % 10 s later, gamepad focus and scroll positions as before. `q1qamd` does it once for each new main window, when no
+moving image has been on screen for 30 s (`unstickImages` in src/q1qam/inject.js; the images are told by their bytes,
+nothing is named). Not checked: whether the nudge can be seen with the headset worn, the fix as installed, and the
+figure with the dashboard hidden.
+
+The dashboard hidden was not measured: without a scene application SteamVR's home keeps it open (`vrdash hide`).
+
 ## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
 
 The headset restarted by itself during a bench, 0.9 s after the log's first complaint (`/sys/fs/pstore/dmesg-ramoops-0`, which survives a panic):

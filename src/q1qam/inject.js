@@ -579,6 +579,56 @@
         return false;
       }
     };
+    // ---- an image that moves where nothing shows it (docs/performance.md, 2026-12-24) ----
+    // After Steam's start the main VR page's compositor thread may keep an endless image animation going that no
+    // frame shows: 15 % of a core, for as long as Steam runs. The page given one pixel more for a moment ends it
+    // (q1qamd does that, through the debug protocol); a repaint or a new layer do not. So once for each new main
+    // window, when no image that moves (the loading spinner, by the bytes of any GIF, APNG, animated WebP or AVIF;
+    // no name of Steam's) has been on screen for 30 s, this answers with the page to nudge. No focus or scroll moves.
+    const MAY_MOVE = /\.(gif|a?png|webp|avif)([?#]|$)|^data:image\/(gif|a?png|webp|avif)/i;
+    const text = (d, at, n) => String.fromCharCode.apply(null, d.subarray(at, at + n));
+    const moves = (d) => {
+      if (text(d, 0, 3) === 'GIF') { // two graphic controls are two frames
+        let n = 0;
+        for (let i = 0; i + 2 < d.length && n < 2; i++) if (d[i] === 0x21 && d[i + 1] === 0xf9 && d[i + 2] === 4) n++;
+        return n > 1;
+      }
+      if (text(d, 1, 3) === 'PNG') { // acTL comes before the first IDAT
+        for (let i = 8; i + 8 <= d.length;) {
+          const type = text(d, i + 4, 4);
+          if (type === 'acTL') return true;
+          if (type === 'IDAT') return false;
+          i += 12 + ((d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3]) >>> 0);
+        }
+        return false;
+      }
+      if (text(d, 8, 4) === 'WEBP') return text(d, 12, 4) === 'VP8X' && (d[20] & 2) !== 0;
+      return text(d, 4, 8) === 'ftypavis';
+    };
+    const imageMoves = new Map(); // url -> true or false, null while it is read
+    let imageWin = null, quietSince = 0, nudged = false;
+    S.unstickImages = () => {
+      try {
+        const w = window.g_PopupManager?.GetPopupForVROverlayKey?.('valve.steam.gamepadui.main')?.window;
+        if (!w?.document?.images) return null;
+        if (w !== imageWin) { imageWin = w; quietSince = Date.now(); nudged = false; }
+        if (nudged) return null;
+        for (const img of w.document.images) {
+          const url = img.currentSrc || img.src;
+          if (url && MAY_MOVE.test(url) && !imageMoves.has(url)) {
+            imageMoves.set(url, null);
+            fetch(url).then((r) => r.arrayBuffer()).then((b) => imageMoves.set(url, moves(new Uint8Array(b))))
+              .catch(() => imageMoves.set(url, false)); // another origin: taken as still
+          }
+          const r = imageMoves.get(url) !== false && MAY_MOVE.test(url) && img.getBoundingClientRect();
+          if (r && r.width > 0 && r.height > 0 && w.getComputedStyle(img).visibility !== 'hidden') quietSince = Date.now();
+        }
+        // a page that draws no frame ticks no animation: wait until it is shown
+        if (w.document.visibilityState !== 'visible' || Date.now() - quietSince < 30000) return null;
+        nudged = true;
+        return { title: w.document.title, width: w.innerWidth, height: w.innerHeight };
+      } catch (e) { return null; }
+    };
     S.deinit = () => {
       restorePan();
       resumeBackground();

@@ -1,5 +1,7 @@
 """The quick menu tab's injector (src/q1qam/inject.js) on a made-up Steam UI of ES modules (src/q1qam/test_inject.js,
 issue #113). Needs Node.js; skipped without it."""
+import io
+import json
 import os
 import runpy
 import shutil
@@ -18,6 +20,33 @@ def test_inject_finders():
         pytest.skip("no Node.js")
     r = subprocess.run([node, os.path.join(ROOT, "src", "q1qam", "test_inject.js")], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_nudge_page_gives_the_named_page_one_pixel_and_takes_it_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    nudge = runpy.run_path(str(Path(ROOT) / "src/q1qam/q1qamd"))["nudge_page"]
+    calls = []
+
+    class Page:
+        def __init__(self, url):
+            self.url, self.s = url, type("S", (), {"close": lambda s: calls.append("closed " + url)})()
+
+        def call(self, method, params=None, wait=15):
+            if method == "Runtime.evaluate":
+                return {"result": {"result": {"value": "300x800" if self.url == "menu" else "1280x720"}}}
+            calls.append((method, params and params["height"]))
+
+    pages = [{"type": "page", "title": "main", "webSocketDebuggerUrl": "menu"},
+             {"type": "page", "title": "other", "webSocketDebuggerUrl": "other"},
+             {"type": "page", "title": "main", "webSocketDebuggerUrl": "vr"}]
+    g = nudge.__globals__
+    monkeypatch.setitem(g, "WS", Page)
+    monkeypatch.setattr(g["urllib"].request, "urlopen", lambda *a, **k: io.StringIO(json.dumps(pages)))
+    monkeypatch.setattr(g["time"], "sleep", lambda s: None)
+    assert nudge({"title": "main", "width": 1280, "height": 720})
+    assert calls == ["closed menu", ("Emulation.setDeviceMetricsOverride", 721),
+                     ("Emulation.clearDeviceMetricsOverride", None), "closed vr"]
+    assert not nudge({"title": "gone", "width": 1280, "height": 720})
 
 
 def test_idle_background_requires_both_flags_and_no_viewer(tmp_path, monkeypatch):

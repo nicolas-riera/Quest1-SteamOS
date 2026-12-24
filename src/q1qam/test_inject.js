@@ -164,6 +164,44 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
+  // the image that moves where nothing shows it: the main page is named for a nudge once, when no spinner has been on
+  // screen for 30 s
+  {
+    const bytes = (...p) => Uint8Array.from(p.flatMap((x) => typeof x === 'string' ? [...x].map((c) => c.charCodeAt(0)) : x));
+    const chunk = (type) => bytes([0, 0, 0, 0], type, [0, 0, 0, 0]);
+    const png = (...types) => bytes([0x89], 'PNG', [13, 10, 26, 10], ...types.map((t) => [...chunk(t)]));
+    const files = { 'a/spinner.png': png('IHDR', 'acTL', 'IDAT'), 'a/still.png': png('IHDR', 'IDAT') };
+    let now = 1000, fetched = 0, page;
+    const win = { __q1qamConfig: { port: 1, token: 't', icon: '' },
+      g_PopupManager: { GetPopupForVROverlayKey: () => ({ window: page }) } };
+    const image = (src) => ({ src, currentSrc: src, width: 100,
+      getBoundingClientRect() { return { width: this.width, height: this.width }; } });
+    const spinner = image('a/spinner.png');
+    const newPage = () => ({ innerWidth: 1280, innerHeight: 720, getComputedStyle: () => ({ visibility: 'visible' }),
+      document: { title: 'main', visibilityState: 'visible', images: [spinner, image('a/still.png'), image('a/photo.jpg')] } });
+    page = newPage();
+    await run(all, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }, {
+      window: win, Date: { now: () => now },
+      fetch: (u) => { if (!files[u]) return Promise.resolve({ text: () => Promise.resolve(all[u.replace(BASE, '')] || '') });
+        fetched++; return Promise.resolve({ arrayBuffer: () => Promise.resolve(files[u].buffer) }); },
+    });
+    const look = async (later = 0) => { now += later; const r = win.__q1qam.unstickImages();
+      await new Promise((d) => setImmediate(d)); return r; };
+    check(await look() === null && await look(60000) === null && fetched === 2, 'a spinner on screen is waited for; no JPEG read');
+    spinner.width = 0;
+    check(await look(29000) === null, 'not before 30 s without one');
+    page.document.visibilityState = 'hidden';
+    check(await look(2000) === null, 'not while the page draws nothing');
+    page.document.visibilityState = 'visible';
+    const r = await look();
+    check(r && r.title === 'main' && r.width === 1280 && r.height === 720, 'the page to nudge: ' + JSON.stringify(r));
+    check(await look(60000) === null, 'once');
+    page = newPage();
+    check(await look() === null && (await look(31000))?.title === 'main', 'and again for a new window');
+    delete win.g_PopupManager;
+    check(win.__q1qam.unstickImages() === null, 'no window: silent');
+  }
+
   // the refresh rate slider, components deep in the Performance tab: our text under it, for the experimental rates only
   const rateSrc = qamSrc + [
     'function Deck(e){return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:o})}',
