@@ -4,7 +4,8 @@ Issue #168. The Quest 1 games of one's own Meta account, played on SteamOS, thro
 `device/holo-encore.sh` is not called by `install-image.sh`. Marks: **[M]** measured on the headset, **[T]** tested on the PC, **[R]** read in the
 source or the binaries, **[G]** guessed.
 
-**The rule**: no copy, no way around a check. A game that the account does not own does not start.
+**The rule**: no copy, no way around a check. A game of Meta's store that the account does not own does not start, whether it
+came from the library or from a file ("An APK file").
 
 ## In short
 
@@ -72,7 +73,8 @@ Venture as a separate program; this replaces it.
 ### What was cut, and what differs
 
 - `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engine that is left
-  (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of APKs (`library/no_import.cpp`).
+  (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of Venture's (`library/no_import.cpp`; APKs
+  are installed by our own `encore/sideload.h`).
 - **32-bit games do not run**: they needed the translator. "32-bit games", below, has how many and what to do.
 - **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
   its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
@@ -314,8 +316,8 @@ account, without a cache, and "not entitled" goes back to the game (`ovrplatform
 But it does not see itself as the one that decides, and three things were not taken as they are:
 
 1. **Its Play is "never a launch gate"**: a game that makes no check itself starts without being owned, for instance from an imported APK.
-   `encore-cli play` asks Meta at each start, for every game, and starts nothing without a yes. No answer, no start: **offline play does not exist**.
-   There is no import of APKs, from a file or from another headset.
+   `encore-cli play` asks Meta at each start, for every game of the store, and starts nothing without a yes. No answer, no start: **offline play of the
+   store's games does not exist**. There is no import from another headset; an APK file goes by the rule below.
 2. **A paid add-on of unknown state was "entitled"** (when Meta's full list of files is missing). Here it is not. Without that list the game itself is
    installed, its APK and expansion, and no other file is fetched, not when the game asks for one either. Meta fails to give the list of games with
    hundreds of add-ons, Beat Saber's songs for one (seen 2026-12-24; until then such a game was not installed at all): songs bought for it do not come yet.
@@ -329,8 +331,61 @@ break it at any time. The owner decided on 2026-12-24 to publish the source all 
 nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours, `monterey-proteus`, which starts on a Quest 1 alone
 (`encore/kernel.h`; the owner's idea).
 
+## An APK file
+
+2026-12-24 (the owner's request: ALVR, WiVRn, ports of games made for the Quest 1, "not piracy"). `encore-cli add PATH [OBB...]`
+takes an APK, a folder or a ZIP that holds one with its expansion files; the app lists those of the headset's home folder
+(Downloads, what was copied from a PC: [pc-access.md](pc-access.md)) and of USB storage, newest first, and installs the one
+pressed. **No Meta account is needed**, to install, start or remove, unless Meta's store sells the app. Code:
+`src/questgames/files/src/encore/sideload.h` (the installation), `sideload_rules.h` (the decisions), `signature.h`.
+
+- **Read from the APK itself**: package, label, icon, version, minSdk, ABI, `com.oculus.supportedDevices`, what makes it a VR app
+  (`vr_only`, the head-tracking feature, a VR category, VrApi's or OpenXR's library).
+- **Refused**, each with its words: no arm64 code (32-bit, or another processor), minSdk over 29 or a list of devices without the Quest 1,
+  not a VR app, no valid signature, a ZIP with a path that climbs out, several APKs.
+- **Whose it is.** The package name is looked up in [OculusDB](https://oculusdb.rui2015.me) (a community's public database of Meta's
+  store; only the package name is sent, with no account). **Meta itself has no lookup by package name that we know of** [R: Venture uses
+  OculusDB for this too; G that Meta has none]. Sold there (any price that is not clearly nothing, a discounted one too): accepted only if
+  the signed-in account owns it, by its library or by Meta's answer for that app; a trial is not owning. Free or unknown: accepted. No
+  answer: an APK with Meta's platform library (`libovrplatformloader.so`) or a package of Meta's own is refused ("cannot be reached"), any
+  other is accepted and looked up again at its next start. An app that is sold is asked about again at every start.
+  Looked at on 2026-12-24: Beat Saber is there as paid, WiVRn as free, ALVR's and QuakeQuest's packages not at all [T]. The database is
+  a third party's: if it is wrong or gone, so is this check. No list of names is kept here.
+- **Installed** as `games/<package>/<version code>/`, with a plan of Venture's import kind, so the engine, the list, Steam's entry and the
+  uninstall are those of every game. Expansion files (`main.N.<package>.obb`, `patch...`) are taken from the folder, the ZIP, or beside
+  the APK (`<package>/`, `Android/obb/<package>/`), and go beside it. An update needs the same certificate, as on Android (APK Signature
+  Scheme v3 or v2, else the JAR signature, verified); it keeps the expansion files it brings none for. A package installed from the
+  library is not replaced by a file. A lower version is not refused.
+- **Meta's platform calls** are answered by Meta, as for any game: the app declares its own number of an app. Nothing is answered in its place.
+- Not done: data that a port wants in the Android storage (`/sdcard/<folder>`) beside its APK, as some ports of SideQuest do; a port that
+  asks for it must be tried. Nothing of this was run on the headset yet: the installation is tested on the PC with made-up APKs [T].
+
+## Video decoding (MediaCodec): what streaming clients need
+
+Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
+
+- The engine has `AMediaCodec` (`hle/libmediandk/media.cpp`), `AImageReader` (`hle/libmediandk/image_reader.cpp`) and Java's `MediaCodec`
+  (`java/natives/media_bridge.cpp`), all on `media/media.cpp`, which decodes with the FFmpeg of Venture's release through D3D11, Vulkan
+  video, NVDEC or VA-API, else in software. None of these hardware ways exists here, and that FFmpeg is built without V4L2
+  (`--disable-everything`, no `v4l2_m2m` decoder). So **a game's video is decoded by the CPU today**: enough for a short film in a menu,
+  not for a stream (1280x720 is about 100 fps flat out, [streaming.md](streaming.md)).
+- The venus decoder is reached through `libquest1_v4l2.so` (`src/v4l2shim/quest1_vdec.c`), which makes FFmpeg 8's `h264_v4l2m2m` and
+  `hevc_v4l2m2m` work, measured with the system's `ffmpeg`.
+- Missing, in order:
+  1. an FFmpeg with these two decoders: ours built for the engine, or the system's if its ABI is the same (libavcodec 62) (`src/questgames/build.sh`,
+     `encore-setup.py`);
+  2. a patch of `media/media.cpp` (`Decoder::open`, `hardware_decoder`) that takes them for `video/avc` and `video/hevc`, and `encore-run`
+     preloading the shim: some tens of lines, a few days with the tries on the headset. That gives hardware decode with a copy per frame;
+  3. **the frames without a copy**: the NV12 ION buffers imported by the game's GPU API as the `AHardwareBuffer` that `AImageReader` gives
+     out (today: RGBA pictures made by `media/media.cpp` and `media/shaders/yuv_nv12.comp`), so `quest1_vdec.c` has to hand out its buffers'
+     descriptors and `image_reader.cpp` to import them. The large part;
+  4. low latency: no frame held back (the shim does it for vrlink, `quest1_vdec.c`, "DEC_DISPLAY_DELAY"; FFmpeg's way does not ask for it).
+- Size: 1 to 2 weeks to a stream that is worth wearing [G], most of it 3 and the measuring. Whether the current ALVR and WiVRn clients
+  still install on a Quest 1 (their minSdk, their list of devices) is to be tried with their APKs.
+
 ## The app
 
+- **Without an account** the app opens on its library, with "Sign in to Meta" and "Install an APK".
 - **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
   opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
   version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
