@@ -155,6 +155,7 @@ struct device
 	void *pc;              //!< the pipeline cache on disk (quest1_compat_pcache.c)
 	bool has_q0;           //!< first queue family of vkCreateDevice, for one-shot submissions
 	uint32_t q0_family;
+	bool second_queue;     //!< the family has one more queue than was asked for, the layer's (quest1_live.c)
 
 	// submission worker (all queues of the device, in call order)
 	pthread_mutex_t mutex;

@@ -42,6 +42,7 @@
 #include "quest1_warp_cover.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
+#include "quest1_picture.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
 #include "quest1_warp_jump.h"
@@ -412,6 +413,7 @@ struct direct_spect
 	int state;       //!< enum spect_state
 	int ready;       //!< there is a device, and a buffer for the next picture
 	int hold;        //!< 1 + the layer's image that is read, 0 none: not given back until then
+	int hold_pic;    //!< ... and the stream buffer of a picture that came by itself (mdp_direct::picture)
 	int forget;      //!< the layer is gone: its buffers with it
 	int page_failed; //!< panels cannot be read: vrcompositor draws them while the spectator runs
 	int64_t want_ns; //!< the last vsync that wanted pictures
@@ -452,6 +454,8 @@ struct mdp_direct_stats
 	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
+	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
+	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
@@ -486,6 +490,24 @@ struct mdp_direct
 	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
 	struct direct_buf stream[Q1D_STREAM_BUFS];
 	struct direct_page page[Q1D_PAGES];
+	//! Steam Link VR's newest picture, that came by itself (Q1D_PICTURE; quest1_picture.h): under every frame that is `live`
+	struct direct_picture
+	{
+		bool valid;
+		bool fresh; //!< not taken by a tick yet
+		uint32_t buf, baked;
+		int64_t came_ns;
+		struct
+		{
+			float uv[4], inside[4], place[4], tile[4], clip[12];
+		} half[2];
+	} picture;
+	//! The one before it that no tick has shown yet, if there is one: they come close to the tick when the GPU is full, now before it, now after, two in a
+	//! period and none in the next. As vrcompositor's frames (`pend`, quest1_frame_queue.h)
+	struct direct_picture pic_wait;
+	struct q1_frame_queue pic_queue;
+	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
+	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 	//! renders, of its render size, which only the warp (lens mode) can show

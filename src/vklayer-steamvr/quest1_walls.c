@@ -41,6 +41,7 @@ static _Atomic unsigned qw_noted; //!< lists in use: none almost always
 
 static uint8_t qd_pipeline_walls(VkPipeline p); // quest1_compat_pipelines.c
 static bool qmc_walls_carried(void);             // quest1_compose.c
+static void ql_buffer_gone(VkBuffer b);           // quest1_live.c
 
 //! Call with qw.lock held.
 static struct q1w_list *qw_find(VkCommandBuffer cb)
@@ -73,6 +74,7 @@ static void qw_cb_begin(VkCommandBuffer cb)
 //! A write into b recorded in cb: a mesh drawn from it before would be drawn with the new contents
 static void qw_written(VkCommandBuffer cb, VkBuffer b)
 {
+	ql_buffer_gone(b);
 	if (!atomic_load(&qw_noted))
 		return;
 	pthread_mutex_lock(&qw.lock);
@@ -268,6 +270,16 @@ static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p
 			    l->n[0], l->n[1], deg, m);
 	}
 	return out;
+}
+
+//! The way from the walls' room to the pictures', when it is known
+static bool qw_way(float way[16])
+{
+	pthread_mutex_lock(&qw.lock);
+	const bool known = qw.room.known;
+	memcpy(way, qw.room.way, sizeof(qw.room.way));
+	pthread_mutex_unlock(&qw.lock);
+	return known;
 }
 
 //! After it: cb is submitted, the picture it shows has its walls (`drawn`) or not

@@ -4,6 +4,37 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-24 (evening): 104 pictures a second with the play area's walls, the room view and Steam's page
+
+Worn at 104 Hz, a stream lagged nearly all the time, and with the room view on it was "10 fps". The bench had said 104. It had the walls of the
+play area off, no room view, and a head that did not move. `accept.py` now goes through what a person does (menu closed, Steam's page, its tabs, the
+dashboard opened and closed, the room view with each; all of it again with Remote Play's spectator), with the walls as set, a recorded head and a real
+stream. A scene that cannot be set up fails too: a double press sent by two programs came 0.6 s apart under load, SteamVR took it for two presses, and
+three "ok" were of a room view that was never on.
+
+At 104 Hz a frame has 9.64 ms of GPU, for Monado's warp and vrcompositor's frame together.
+
+| Pictures a second (104 Hz, walls shown) | 17:00 | One picture for the room | The key taken out at the copy, walls in the picture | The inset alone where it is | By themselves |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Menu closed | 103.7 | 103.7 | 103.7 | 103.7 | 102.6 |
+| Steam's page | 66 | 68 | 68, then 99 to 103.7 | | 103.7 |
+| Its tabs | 92 | 92 | | | 103.4 |
+| Opened and closed | 87 | 87 | 88 | | 96 |
+| Room view, menu closed | 55 | | 77 to 83 | 103.8 | 103.2 |
+| Room view, Steam's page | 40 | | 52 | 75 | 78 |
+| Room view, tabs | 63 | | 61 | 90 | 91 |
+
+What each step was:
+
+- **The room view in a picture of its own** (`quest1_roomview.c`), half as large as the eyes: vrcompositor filled both eyes with it, and Monado read the
+  whole of them.
+- **The PC's key colour taken out as the picture is copied** (`nv12_key.frag`): once a picture, a texel each, instead of for every pixel of the panels at
+  every refresh in the warp (1.2 ms).
+- **The walls into the stream's picture** (docs/streaming.md, "Over a stream they go with its picture").
+- **The cells wholly in the sharp inset read it alone** (`CORE` in quest1_compose_spv.h, bit 5 of `q1_soa_inner`): the wide picture and the inset were read
+  and mixed wherever the inset is, though it is alone up to 80 % of its half size. The warp with the room view: 5.4 -> 4.3 ms.
+- **The pictures by themselves**: next section.
+
 ## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
 
 The headset restarted by itself during a bench, 0.9 s after the log's first complaint (`/sys/fs/pstore/dmesg-ramoops-0`, which survives a panic):

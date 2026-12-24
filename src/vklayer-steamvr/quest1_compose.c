@@ -39,6 +39,7 @@
 // work, "nocompose" in /tmp/quest1-layer, went before the branch was merged.)
 
 #include "quest1_keep_view.h"
+#include "quest1_picture.h"
 
 static _Atomic int qmc_219; //!< vrcompositor's distortion shader is 2.19.3's (quest1_compat_modules.c)
 static bool qd_is_distortion(VkPipeline p); // quest1_compat_pipelines.c
@@ -79,6 +80,9 @@ static struct
 	uint64_t failed_ns; //!< when it failed: tried again QMC_IDLE_NS later
 	uint32_t w, h;              //!< the buffers' size
 	int latest;                 //!< the buffer of the last picture copied for a composited frame, -1
+	int taken;                  //!< 1 + the buffer that a frame's copy is being recorded into, 0 none
+	uint32_t lent;              //!< those of the pictures that go by themselves (quest1_live.c), copied into or Monado's, a bit each
+	int newest;                 //!< ... and the last one of them
 	VkCommandBuffer fresh_cb;   //!< a stream's: the command buffer it was copied in
 	int img_buf[QD_MAX_IMAGES]; //!< the buffer each swapchain image's frame shows, -1
 	unsigned sent;              //!< buffers handed to Monado on socket sent_sock - 1
@@ -91,6 +95,7 @@ static struct
 		bool empty; //!< no eye pass: nothing in the frame's buffer
 		bool app;   //!< an app's of the headset's own, copied at the submit
 		bool look;  //!< ... that vrcompositor draws: only looked at
+		bool live;  //!< a stream's whose pictures go by themselves
 		struct qmc_half_cap half[2];
 	} cap[16];
 	struct
@@ -120,7 +125,7 @@ static struct
 static int qmc_free_locked(void)
 {
 	for (unsigned s = 0; s < qmc.n; s++) {
-		bool used = (int)s == qmc.latest;
+		bool used = (int)s == qmc.latest || (int)s + 1 == qmc.taken || (qmc.lent >> s & 1);
 		for (unsigned i = 0; i < QD_MAX_IMAGES && !used; i++)
 			used = qmc.img_buf[i] == (int)s;
 		if (!used)
@@ -129,12 +134,22 @@ static int qmc_free_locked(void)
 	return -1;
 }
 
+static bool ql_live(void);        // quest1_live.c
+static void ql_off_locked(void);
+static void ql_wanted(struct device *d);
+static void ql_learn(int h, const float proj[16], const float view[16], const struct q1d_stream_half *half, const struct q1_views *v, bool have_views);
+static void ql_keep_walls(const struct q1w_list *l);
+static bool ql_walls_shown(void);
+static bool ql_keyed(void);
+
 //! A new connection to Monado (sc->mutex held, as qs_mon_present takes them): the buffers go to it again.
 static void qmc_mon_connected(void)
 {
 	pthread_mutex_lock(&qmc.lock);
 	qmc.sent_sock = 0;
 	qmc.sent = 0;
+	qmc.lent = 0; // (the last Monado's)
+	ql_off_locked();
 	pthread_mutex_unlock(&qmc.lock);
 }
 
@@ -250,6 +265,9 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 	qmc.n = 0;
 	qmc.sent = 0;
 	qmc.latest = -1;
+	qmc.lent = 0;
+	qmc.taken = 0;
+	ql_off_locked();
 	qmc.failed = false; // (another size can be made then)
 	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
 		qmc.img_buf[i] = -1;
@@ -275,7 +293,7 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	if (qmc.failed && !qmc.n && now_ns() - qmc.failed_ns > QMC_IDLE_NS)
 		qmc.failed = false; // (with buffers made, qmc_release_locked clears it once they go)
 	bool ok = !qmc.failed && fits;
-	if (ok && qmc_free_locked() < 0)
+	if (ok && !ql_live() && qmc_free_locked() < 0) // (a picture that comes by itself needs none of the frame's)
 		ok = qmc_make_locked(sc, w, h);
 	if (ok)
 		qmc.want_ns = now_ns();
@@ -366,6 +384,7 @@ static int qmc_take(VkFramebuffer *fb)
 	int s = qmc_free_locked();
 	if (s >= 0)
 		*fb = qmc.b[s].fb;
+	qmc.taken = s + 1;
 	pthread_mutex_unlock(&qmc.lock);
 	return s;
 }
@@ -415,6 +434,7 @@ static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked)
 	qmc_source_locked(false);
 	qmc.b[s].baked = baked;
 	qmc.latest = s;
+	qmc.taken = 0;
 	qmc.b[s].walls_ns = 0;
 	qmc.fresh_cb = cb;
 	pthread_mutex_unlock(&qmc.lock);
@@ -424,7 +444,7 @@ static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked)
 static int qmc_latest(void)
 {
 	pthread_mutex_lock(&qmc.lock);
-	int s = qmc.latest;
+	int s = ql_live() ? qmc.newest : qmc.latest;
 	pthread_mutex_unlock(&qmc.lock);
 	return s;
 }
@@ -444,6 +464,8 @@ static void qmc_cb_begin(VkCommandBuffer cb)
 //! As vrcompositor draws the walls into a stream's frame: whether the picture shown last has them, and a new one could (quest1_walls.h).
 static bool qmc_walls_carried(void)
 {
+	if (ql_live())
+		return !ql_keyed() && ql_walls_shown();
 	if (qcp_stream_keyed() && !qmc_baked(qmc_latest()))
 		return false; // (its colour is the key: a line would be taken for it, or tinted)
 	pthread_mutex_lock(&qmc.lock);
@@ -626,16 +648,17 @@ static void qmc_capture(VkCommandBuffer cb)
 	struct qmc_half_cap h = {0};
 	if (!qmc_look(cb, half, &h))
 		return;
-	const bool app = !qs_streaming();
+	const bool app = !qs_streaming(), live = !app && ql_live();
 	pthread_mutex_lock(&qmc.lock);
 	qmc_source_locked(app);
 	const unsigned i = qmc_cap_locked(cb);
 	qmc.cap[i].idx = idx;
-	qmc.cap[i].buf = app ? 0 : qmc.latest; // (an app's is known at the submit)
+	qmc.cap[i].buf = app || live ? 0 : qmc.latest; // (an app's is known at the submit, a live one's to Monado)
 	qmc.cap[i].app = app;
+	qmc.cap[i].live = live;
 	qmc.cap[i].empty = empty;
 	qmc.cap[i].half[half] = h;
-	qmc.img_buf[idx] = app ? -1 : qmc.latest;
+	qmc.img_buf[idx] = app || live ? -1 : qmc.latest;
 	pthread_mutex_unlock(&qmc.lock);
 }
 
@@ -677,6 +700,7 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 	qmc_mul(t1, m4, t2);
 	qmc_mul(t2, m0, A);
 	const float z0 = Fu[74] ? 0.99999f : B[98];
+	q1p_world(t1, z0, out->world);
 	const int col[3] = {0, 1, 3};
 	for (int c = 0; c < 3; c++) {
 		out->h[c] = A[col[c]];
@@ -792,6 +816,21 @@ static void qmc_walls(struct device *d, VkCommandBuffer cb, struct q1w_pic pic[2
 	}
 	if (!atomic_load(&qw_noted))
 		return;
+	if (st->live) { // the next pictures get them, as they come (quest1_live.c)
+		struct qwd_over l = {.n = 0};
+		pthread_mutex_lock(&qmc.lock);
+		const uint32_t bw = qmc.w, bh = qmc.h;
+		pthread_mutex_unlock(&qmc.lock);
+		bool fits = qwd.ok && st->srgb && !ql_keyed();
+		for (int k = 0; k < 2 && fits; k++) {
+			const uint32_t n = q1w_link_parts(&l.part[l.n], k, st->half[k].uv, st->half[k].place, st->half[k].tile, bw, bh);
+			fits = n > 0;
+			l.n += n;
+		}
+		ql_keep_walls(qw_over(cb, pic, l.part, l.n, fits));
+		qw_done(cb, ql_walls_shown());
+		return;
+	}
 	const int s = st->buf;
 	pthread_mutex_lock(&qmc.lock);
 	const bool there = s >= 0 && (unsigned)s < qmc.n, fresh = there && qmc.fresh_cb == cb && qmc.latest == s;
@@ -858,6 +897,7 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			memset(&st, 0, sizeof(st));
 			st.buf = cap.buf;
 			st.empty = cap.empty;
+			st.live = cap.live;
 			struct rm_cb *c = rm_get(cb);
 			struct q1_views views;
 			float tile[2][4];
@@ -896,6 +936,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
+				if (!cap.app && !cap.look)
+					ql_learn(h, pic[h].proj, pic[h].view, &st.half[h], &views, have_views);
 				if (cap.app) {
 					const uint32_t slot = qmc_slot(L, B);
 					tex[h] = qap_of_set(hc->set, slot);
@@ -909,14 +951,20 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					}
 					st.key = 0; // (vrcompositor's shader keys a stream's only, qd_plain_pipeline)
 				}
-				if (!cap.app)
+				if (!cap.app) {
+					float world[12]; // (this frame's, whatever view is kept)
+					memcpy(world, st.half[h].world, sizeof(world));
 					kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
+					memcpy(st.half[h].world, world, sizeof(world));
+				}
 				if (!cap.empty && !cap.app)
 					qer_cover(cap.idx, h, &st.half[h]);
 			}
 			if (cap.look)
 				qw_done(cb, false); // (none)
 			else if (!cap.app) {
+				if (st.buf >= 0)
+					ql_wanted(device_of(cb));
 				VkCommandBuffer cbx = VK_NULL_HANDLE;
 				if (!extra)
 					qmc_walls(device_of(cb), cb, pic, &st, &cbx);
@@ -967,7 +1015,7 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				memcpy(qmc.key, (float[4]){st.key_lo, st.key_hi, st.key_min, st.srgb ? 1.0f : 0.0f}, sizeof(qmc.key));
 				qmc.colour = st.key ? st.key : qmc.colour;
 				// (what was done to the picture counts, whatever this frame's key says: its colour is gone from it)
-				st.baked = qmc.b[st.buf].baked;
+				st.baked = st.live ? 0 : qmc.b[st.buf].baked;
 				st.key = st.baked ? st.baked : st.key;
 			}
 			qmc.params[cap.idx] = st;
@@ -993,6 +1041,31 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 	return extra;
 }
 
+//! Call with sc->mutex and qmc.lock held: Monado has the buffers, each sent once on a connection.
+static bool qmc_send_locked(struct qd_swapchain *sc)
+{
+	if (qmc.sent_sock != sc->mon_sock + 1)
+		qmc.sent = 0;
+	bool ok = true;
+	while (ok && qmc.sent < qmc.n) {
+		struct q1d_msg m;
+		memset(&m, 0, sizeof(m));
+		m.type = Q1D_BUFFER;
+		m.index = qmc.sent;
+		m.half = Q1D_STREAM_HALF;
+		m.width = qmc.w;
+		m.height = qmc.h;
+		m.stride_px = qmc.b[qmc.sent].stride_px;
+		m.ubwc = qmc.b[qmc.sent].ubwc;
+		m.stream.buf = -1;
+		ok = send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m) &&
+		     qs_ahb.send_handle(qmc.b[qmc.sent].ahb, sc->mon_sock) == 0;
+		qmc.sent += ok;
+	}
+	qmc.sent_sock = sc->mon_sock + 1;
+	return ok;
+}
+
 //! qs_mon_present, sc->mutex held: image idx's frame's picture for its Q1D_FRAME (the buffers go to Monado first).
 static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_stream *out)
 {
@@ -1002,27 +1075,12 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	if (qmc.n && now_ns() - qmc.want_ns > QMC_IDLE_NS)
 		qmc_release_locked(sc);
 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
-		if (qmc.sent_sock != sc->mon_sock + 1)
-			qmc.sent = 0;
-		bool ok = true;
-		while (ok && qmc.sent < qmc.n) {
-			struct q1d_msg m;
-			memset(&m, 0, sizeof(m));
-			m.type = Q1D_BUFFER;
-			m.index = qmc.sent;
-			m.half = Q1D_STREAM_HALF;
-			m.width = qmc.w;
-			m.height = qmc.h;
-			m.stride_px = qmc.b[qmc.sent].stride_px;
-			m.ubwc = qmc.b[qmc.sent].ubwc;
-			m.stream.buf = -1;
-			ok = send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m) &&
-			     qs_ahb.send_handle(qmc.b[qmc.sent].ahb, sc->mon_sock) == 0;
-			qmc.sent += ok;
-		}
-		qmc.sent_sock = sc->mon_sock + 1;
-		if (ok)
+		if (qmc_send_locked(sc))
 			*out = qmc.params[idx];
+		if (out->buf >= 0 && out->live && !ql_live())
+			out->buf = -1; // (no picture of its own, and Monado has none any more)
 	}
 	pthread_mutex_unlock(&qmc.lock);
 }
+
+#include "quest1_live.c"

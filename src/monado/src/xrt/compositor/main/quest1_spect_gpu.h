@@ -25,8 +25,10 @@
 
 //! The target's width, and what of it is luma: SPECT_H rows, then SPECT_H / 2 of U and V from the row the encoder has them at
 #define SPECT_TW (SPECT_W / 4)
-//! Luma rows a band; the chroma is one band
-#define SPECT_BAND 240
+//! Luma rows a band, and those that a band of chroma stands for. The warp waited 1 to 1.5 ms for the end of a band of 240 (2026-12-24, over a keyed
+//! stream), which at 104 Hz is what its commits have left.
+#define SPECT_BAND 120
+#define SPECT_BAND_UV 240
 //! The layout the sources come in, for the driver: what they hold is another program's, and stays (as the warp's)
 #ifndef SPECT_SOURCE_LAYOUT
 #define SPECT_SOURCE_LAYOUT VK_IMAGE_LAYOUT_UNDEFINED
@@ -631,9 +633,10 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 	// around the panel's cells: above, below, left, right (without one: all of it is "below")
 	const int around[4][4] = {{0, 0, SPECT_W, cells[1]}, {0, cells[3], SPECT_W, SPECT_H}, {0, cells[1], cells[0], cells[3]},
 	                          {cells[2], cells[1], SPECT_W, cells[3]}};
-	for (int y = 0; y < SPECT_H + SPECT_BAND; y += SPECT_BAND) {
+	for (int y = 0; y < 2 * SPECT_H; y += y < SPECT_H ? SPECT_BAND : SPECT_BAND_UV) {
 		const bool chroma = y >= SPECT_H;
-		const int band[4] = {0, chroma ? 0 : y, SPECT_W, chroma ? SPECT_H : y + SPECT_BAND}, row = chroma ? (int)uv_row : 0;
+		const int top = chroma ? y - SPECT_H : y;
+		const int band[4] = {0, top, SPECT_W, top + (chroma ? SPECT_BAND_UV : SPECT_BAND)}, row = chroma ? (int)uv_row : 0;
 		VkRenderPassBeginInfo rb = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = G->rp, .framebuffer = to->fb};
 		VkRect2D sc;
 		spect_scissor(band, band, chroma, row, &rb.renderArea);

@@ -48,6 +48,7 @@ direct_handle_fences(struct mdp_target *t, const struct pollfd *p, int n)
 		}
 	}
 	direct_release_unused(D);
+	direct_release_pictures(D);
 	pthread_mutex_unlock(&D->lock);
 }
 
@@ -163,6 +164,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->latest_frame = D->pend_frame;
 			D->pend = -1;
 			D->stats.queued++;
+		}
+		if (direct_take_picture(D, &D->latest_frame, now)) {
+			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 		}
 		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
 		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
@@ -336,6 +340,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 					int64_t t0 = os_monotonic_get_ns();
 					D->tick_st[0] = t0;
 					if (o >= 0 && warp_render(t, o, delta_top, delta_bot, &gpu_ms)) {
+						D->pic_read[1] = -1; // (the GPU is done with this warp, so with the one before)
 						D->tick_st[1] = os_monotonic_get_ns();
 						warp_snapshot(D, o);
 						int64_t tc0 = os_monotonic_get_ns();
@@ -426,6 +431,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		}
 	}
 	direct_release_unused(D);
+	direct_release_pictures(D);
 	if (D->stats.since_ns == 0) {
 		D->stats.since_ns = now;
 	} else if (now - D->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
@@ -455,6 +461,11 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
 		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 		        s->perr_over[2], s->perr_n);
+
+		if (s->pictures + s->pic_over > 0) {
+			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick",
+			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0);
+		}
 
 		double report;
 		if (q1_pose_age_slow(&D->pose_age, &report)) {
