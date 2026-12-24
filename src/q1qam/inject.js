@@ -579,7 +579,153 @@
         return false;
       }
     };
+    // --- images that move where nothing shows them: begin (docs/performance.md, 2026-12-24) ---
+    // Steam's main VR page costs 12-20 % of a core after Steam's start: an endless image animation that no frame
+    // shows (the loading spinner, an APNG, is the likely one). No name of Steam's in here: any image that moves
+    // (GIF, APNG, animated WebP or AVIF, by its bytes), and what is done when none of them is on screen any more.
+    // Self-contained (window, fetch, timers): a bench evaluates it alone to try the cures on the headset.
+    const makeImageRest = (getWindow) => {
+      const MAY_MOVE = /\.(gif|a?png|webp|avif)([?#]|$)|^data:image\/(gif|a?png|webp|avif)/i;
+      const STILL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+      const text = (d, at, n) => String.fromCharCode.apply(null, d.subarray(at, at + n));
+      const moves = (d) => {
+        if (text(d, 0, 3) === 'GIF') { // two graphic controls are two frames
+          let n = 0;
+          for (let i = 0; i + 2 < d.length && n < 2; i++) if (d[i] === 0x21 && d[i + 1] === 0xf9 && d[i + 2] === 4) n++;
+          return n > 1;
+        }
+        if (text(d, 1, 3) === 'PNG') { // acTL comes before the first IDAT
+          for (let i = 8; i + 8 <= d.length;) {
+            const type = text(d, i + 4, 4);
+            if (type === 'acTL') return true;
+            if (type === 'IDAT') return false;
+            i += 12 + ((d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3]) >>> 0);
+          }
+          return false;
+        }
+        if (text(d, 8, 4) === 'WEBP') return text(d, 12, 4) === 'VP8X' && (d[20] & 2) !== 0;
+        return text(d, 4, 8) === 'ftypavis';
+      };
+      const known = new Map(); // url -> true or false, null while it is read
+      const read = (url) => {
+        if (!url || url === STILL || known.has(url) || !MAY_MOVE.test(url)) return;
+        known.set(url, null);
+        fetch(url).then((r) => r.arrayBuffer()).then((b) => known.set(url, moves(new Uint8Array(b))))
+          .catch(() => known.set(url, false)); // another origin: left alone
+      };
+      const urlOf = (el) => {
+        if (el.tagName === 'IMG') return el.currentSrc || el.src || '';
+        const m = /url\(["']?([^"')]+)/.exec(el.style?.backgroundImage || '');
+        return m ? m[1] : '';
+      };
+      const drawn = (w, el) => {
+        if (!el.isConnected || !el.getClientRects().length) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && w.getComputedStyle(el).visibility !== 'hidden';
+      };
+      const unloaded = new Map(); // element -> its own src
+      let win = null, observer = null, shownSince, quiet = 0;
+      const restore = (el) => {
+        const src = unloaded.get(el);
+        unloaded.delete(el);
+        if (src !== undefined && el.getAttribute('src') === STILL) el.setAttribute('src', src);
+      };
+      const cures = {
+        // a property that changes no layout, for one moment: the page is drawn again
+        repaint: (w) => flash(w, 'opacity', '0.999'),
+        layer: (w) => flash(w, 'transform', 'translateZ(0)'),
+        // the same image shown off screen for half a second, then taken out again
+        blink: (w) => {
+          const url = [...known].find(([, m]) => m)?.[0];
+          if (!url) return;
+          const i = w.document.createElement('img');
+          i.src = url;
+          i.style.cssText = 'position:fixed;left:-9px;top:-9px;width:1px;height:1px;pointer-events:none';
+          w.document.body.appendChild(i);
+          setTimeout(() => i.remove(), 500);
+        },
+        // moving images that are in the page and not shown lose their picture until they are shown again
+        unload: (w, hidden) => {
+          for (const el of hidden) {
+            if (el.tagName !== 'IMG' || unloaded.has(el) || !w.IntersectionObserver) continue;
+            const src = el.getAttribute('src');
+            if (!src) continue;
+            unloaded.set(el, src);
+            el.setAttribute('src', STILL);
+            const seen = new w.IntersectionObserver((list) => {
+              if (list.some((e) => e.isIntersecting)) { seen.disconnect(); restore(el); }
+            });
+            seen.observe(el);
+          }
+        },
+        // the whole page laid out again, with the focus and the scroll positions put back
+        relayout: (w) => {
+          const at = w.document.activeElement;
+          const scrolled = [...w.document.querySelectorAll('*')].filter((e) => e.scrollTop || e.scrollLeft)
+            .map((e) => [e, e.scrollTop, e.scrollLeft]);
+          flash(w, 'display', 'none', () => {
+            for (const [e, top, left] of scrolled) { e.scrollTop = top; e.scrollLeft = left; }
+            if (at && at !== w.document.activeElement) at.focus?.({ preventScroll: true });
+          });
+        },
+      };
+      const flash = (w, property, value, then) => {
+        const style = w.document.documentElement.style, was = style[property];
+        style[property] = value;
+        setTimeout(() => { style[property] = was; then && then(); }, 50);
+      };
+      // One look. The cure runs once each time the last moving image leaves the screen (and once for a window never
+      // seen before: at Steam's start it may have left already), after two looks without one.
+      const look = (cure) => {
+        try {
+          const w = getWindow();
+          if (!w?.document?.images) return 'no page';
+          if (w !== win) {
+            observer?.disconnect();
+            win = w; shownSince = true; quiet = 0; unloaded.clear();
+            // an image that comes and goes between two looks still counts
+            observer = w.MutationObserver ? new w.MutationObserver((list) => {
+              for (const m of list) {
+                for (const n of m.addedNodes) {
+                  for (const i of n.tagName === 'IMG' ? [n] : n.querySelectorAll?.('img') || []) {
+                    read(urlOf(i));
+                    if (known.get(urlOf(i))) { shownSince = true; quiet = 0; }
+                  }
+                }
+              }
+            }) : null;
+            observer?.observe(w.document.documentElement, { childList: true, subtree: true });
+          }
+          const all = [...w.document.images, ...w.document.querySelectorAll('[style*="url("]')];
+          for (const el of all) read(urlOf(el));
+          if ([...known.values()].includes(null)) return 'reading';
+          const moving = all.filter((el) => known.get(urlOf(el)));
+          if (moving.some((el) => drawn(w, el))) { shownSince = true; quiet = 0; return 'shown'; }
+          if (!shownSince) return 'nothing';
+          if (++quiet < 2) return 'waiting';
+          shownSince = false;
+          if (!cures[cure]) return 'nothing';
+          cures[cure](w, moving);
+          return 'cured: ' + cure;
+        } catch (e) { return 'failed: ' + (e && e.message); }
+      };
+      const stop = () => {
+        observer?.disconnect();
+        win = null;
+        for (const el of [...unloaded.keys()]) restore(el);
+      };
+      return { look, stop, cures, moves };
+    };
+    // --- images that move where nothing shows them: end ---
+    // Which cure stops the animation is to be found on the headset: none until then, and nothing runs.
+    const IMAGE_CURE = '';
+    const images = makeImageRest(() =>
+      window.g_PopupManager?.GetPopupForVROverlayKey?.('valve.steam.gamepadui.main')?.window);
+    S.restImages = images.look;
+    const imageTimer = IMAGE_CURE ? setInterval(() => images.look(IMAGE_CURE), 2000) : null;
     S.deinit = () => {
+      if (imageTimer) clearInterval(imageTimer);
+      images.stop();
       restorePan();
       resumeBackground();
       for (const [m, orig] of S.memos) m.type = orig;
