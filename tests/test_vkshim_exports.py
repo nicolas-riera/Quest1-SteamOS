@@ -1,0 +1,98 @@
+"""The Vulkan shim (src/vklayer-steamvr/quest1_vkshim.c) as the libvulkan.so.1 that a program is linked with.
+
+SteamVR's helloxr ended with "undefined symbol: vkGetPhysicalDeviceQueueFamilyProperties" (2026-12-24): the shim had only what
+Steam and Chromium look up. Skipped without a compiler, the Vulkan headers (Q1_SDK_DIR) or, to run it, xcb and Mesa's lavapipe."""
+import ctypes.util
+import glob
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+from conftest import ROOT, find_compiler
+
+D = os.path.join(ROOT, "src", "vklayer-steamvr")
+SDK = os.environ.get("Q1_SDK_DIR")
+HEADERS = os.path.join(SDK, "Vulkan-Headers") if SDK else ""
+LOADERS = glob.glob("/usr/lib/*-linux-gnu/libvulkan.so.1") + glob.glob("/usr/lib64/libvulkan.so.1")
+ICDS = sorted(glob.glob("/usr/share/vulkan/icd.d/lvp_icd*.json"))
+
+
+def listed():
+    with open(os.path.join(D, "quest1_exports.inc"), encoding="utf-8") as f:
+        return re.findall(r"^Q1X\(\w, \w, \w+, (vk\w+), ", f.read(), re.M)
+
+
+def generator():
+    spec = importlib.util.spec_from_file_location("gen_exports", os.path.join(D, "gen_exports.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_each_function_once():
+    names = listed()
+    assert len(names) > 200 and len(set(names)) == len(names)
+    assert {"vkGetPhysicalDeviceQueueFamilyProperties", "vkCmdDraw", "vkQueuePresentKHR", "vkCreateXcbSurfaceKHR"} <= set(names)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(HEADERS, "registry", "vk.xml")), reason="no registry (Q1_SDK_DIR)")
+def test_the_list_is_the_registry_s():
+    """Every function of the versions and extensions that the list knows, as the registry of the headers at hand has them."""
+    text = generator().generate(os.path.join(HEADERS, "registry", "vk.xml"))
+    with open(os.path.join(D, "quest1_exports.inc"), encoding="utf-8") as f:
+        known = set(re.findall(r"#ifdef (\w+)", f.read()))
+    want, macro = set(), None
+    for line in text.splitlines():
+        if line.startswith("#ifdef"):
+            macro = line.split()[1]
+        elif line.startswith("Q1X") and macro in known:
+            want.add(re.match(r"Q1X\(\w, \w, \w+, (vk\w+), ", line).group(1))
+    assert len(want) > 200 and want <= set(listed()), "run gen_exports.py again: " + ", ".join(sorted(want - set(listed())))
+
+
+@pytest.fixture(scope="module")
+def shim(tmp_path_factory):
+    cc = find_compiler("c")
+    if not sys.platform.startswith("linux") or not cc or not HEADERS or not ctypes.util.find_library("xcb-shm"):
+        pytest.skip("needs Linux, a C compiler, Q1_SDK_DIR and xcb-shm")
+    out = str(tmp_path_factory.mktemp("vkshim"))
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-w", "-fPIC", "-shared", "-fvisibility=hidden", "-Wl,-soname,libvulkan.so.1",
+                        "-Wl,-z,nodelete", "-I" + HEADERS + "/include", "-I" + D + "/../monado/src/xrt/compositor/main",
+                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c",
+                        D + "/quest1_wsi_x11.c", "-ldl", "-lpthread", "-lxcb", "-lxcb-shm"], capture_output=True, text=True, timeout=300)
+    if r.returncode and re.search(r"xcb/\w+\.h|cannot find -lxcb", r.stderr):
+        pytest.skip("no xcb headers")
+    assert r.returncode == 0, r.stderr[-3000:]
+    os.symlink("libvulkan.so.1", out + "/libvulkan.so")
+    return cc, out
+
+
+def symbols(lib):
+    r = subprocess.run(["nm", "-D", "--defined-only", lib], capture_output=True, text=True, timeout=60, check=True)
+    return {x.split()[-1].split("@")[0] for x in r.stdout.splitlines() if x.split()[-1].startswith("vk")}
+
+
+def test_the_symbols_are_there(shim):
+    have = symbols(shim[1] + "/libvulkan.so.1")
+    assert set(listed()) <= have
+    for loader in LOADERS[:1]:  # what programs are linked with elsewhere
+        assert symbols(loader) <= have, sorted(symbols(loader) - have)
+
+
+def test_a_linked_program(shim, tmp_path):
+    if not ICDS or not LOADERS:
+        pytest.skip("no lavapipe (mesa-vulkan-drivers)")
+    cc, out = shim
+    exe = str(tmp_path / "linked")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_exports.c", "-L" + out,
+                        "-Wl,-z,now", "-lvulkan"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, LD_LIBRARY_PATH=out, QUEST1_VKSHIM_NEXT=LOADERS[0], QUEST1_VKSHIM_LAYER="none", LP_NUM_THREADS="2",
+               VK_DRIVER_FILES=ICDS[0], VK_ICD_FILENAMES=ICDS[0], NODEVICE_SELECT="1")
+    r = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+    assert "vkCreateXlibSurfaceKHR was called" in r.stderr, r.stderr

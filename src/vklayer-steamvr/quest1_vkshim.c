@@ -6,7 +6,7 @@
 // SteamVR only, this library takes the place of libvulkan.so.1 (directory first on
 // LD_LIBRARY_PATH) and chains: application -> quest1 compat layer -> hybris libvulkan.
 // vrcompositor and vrserver dlopen libvulkan.so.1 and resolve everything through
-// vkGetInstanceProcAddr / vkGetDeviceProcAddr, which is all this exports besides the global commands.
+// vkGetInstanceProcAddr / vkGetDeviceProcAddr; for programs linked with it, quest1_exports.c has every function as a symbol.
 //
 // It also lets X11 clients present (quest1_wsi_x11.c, QUEST1_VKSHIM_WSI=1): the Android loader only
 // knows Android/Wayland surfaces, the Steam webhelper's ANGLE Vulkan backend needs VK_KHR_xcb_surface.
@@ -96,6 +96,11 @@ static void load(void)
 // (SteamVR processes create a single instance)
 static VkInstance last_instance;
 
+// the library's functions as symbols (quest1_exports.c, at the end)
+struct x_table;
+static struct x_table *x_instances, *x_devices;
+static void x_created(struct x_table **list, void *handle);
+
 // the layer may register dispatchable objects it creates itself; the Android loader below already
 // owns their dispatch word, so there is nothing to set
 static VKAPI_ATTR VkResult VKAPI_CALL set_instance_data(VkInstance i, void *o) { return VK_SUCCESS; }
@@ -141,6 +146,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 		VkResult r = create(&copy, alloc, out);
 		if (r == VK_SUCCESS) {
 			last_instance = *out;
+			x_created(&x_instances, *out);
 			wsi_instance_created(*out);
 		}
 		return r;
@@ -148,6 +154,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	VkResult r = create(&copy, alloc, out);
 	if (r == VK_SUCCESS) {
 		last_instance = *out;
+		x_created(&x_instances, *out);
 		wsi_instance_created(*out);
 	}
 	if (getenv("QUEST1_VKSHIM_DEBUG"))
@@ -218,6 +225,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 		if (r != VK_SUCCESS && have) // never refused, LOW needs no privilege; but keep the device either way
 			r = ((PFN_vkCreateDevice)next_gipa(inst, "vkCreateDevice"))(pd, ci, alloc, out);
 	}
+	if (r == VK_SUCCESS)
+		x_created(&x_devices, *out);
 	if (r == VK_SUCCESS && wsi_enabled())
 		wsi_device_created(inst, pd, ci, *out, down_gdpa);
 	return r;
@@ -1439,14 +1448,4 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 	return c ? c : next;
 }
 
-EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *alloc)
-{
-	((PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance, "vkDestroyInstance"))(instance, alloc);
-}
-
-EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count,
-                                                                 VkPhysicalDevice *pds)
-{
-	return ((PFN_vkEnumeratePhysicalDevices)vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"))(instance,
-	                                                                                                       count, pds);
-}
+#include "quest1_exports.c"
