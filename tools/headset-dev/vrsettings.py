@@ -443,7 +443,7 @@ def tour(page, secs, parts, also, variants=(('', None),), rounds=1):
             for i in range(rounds):
                 for name, command in turns(list(variants), i):
                     if command:
-                        subprocess.run(['sh', '-c', command], check=True, timeout=15)
+                        subprocess.run(['sh', '-c', command], check=True, timeout=30)
                     pump([page.page, page.browser], 1)
                     label = (part + ' ' + name).strip()
                     print('%s:' % label, flush=True)

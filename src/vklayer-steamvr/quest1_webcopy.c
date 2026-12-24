@@ -3,13 +3,18 @@
 //
 // vrwebhelper has its pages drawn on the CPU: Chromium gives it each picture of a page and the places that changed, it writes their rows into a
 // linear image, and vrclient copies that image into the texture shared with vrcompositor, whole: 1860x2048 in one vkCmdCopyImage, 4.09 ms of
-// the GPU. The GPU gives way to another program between two batches, not within one, and at 104 Hz Monado's warp has no 4 ms to spare: with the
-// settings' page scrolling (20 pictures a second) 200 of its pictures in 6 s came a vsync late and vrcompositor fell from 101 to 86 frames a
-// second, with the camera test (9 a second) 190 and 91 (2026-12-24, docs/performance.md; issue #34).
+// the GPU. The GPU gives way to another program between two batches, not within one, and at 104 Hz (9.62 ms) Monado's warp has no 4 ms to spare:
+// in SteamVR's home, where it takes 5.3 ms, 2 of its pictures in 6 s came a vsync late with the settings at rest, 330 and 382 while they scrolled
+// (21 pictures a second), 160 and 140 in the camera test (9 a second) (2026-12-24, docs/performance.md; issue #34).
 //
 // So such a copy is made of what changed since the last one into that same texture, in pieces of 0.7 ms at most (quest1_webcopy.h), each
 // submitted by itself, as Steam's page is (src/v4l2shim/quest1_strips.h). The first piece stays in vrclient's command buffer. The others follow
 // in command buffers of the layer's, and what vrclient's submission signals is signalled by the last of them.
+//
+// What vrclient records (SteamVR 2.19.3, traced on the headset 2026-12-24): a barrier on the texture, the copy of the page into its first level
+// (it has 11 mip levels, the others are not written here), a barrier that gives the texture to vrcompositor (queue family EXTERNAL), each in a
+// call of its own, then the end; one command buffer a submission, which signals two semaphores and a fence. Two textures take turns. The page
+// itself gets no barrier. The barrier that gives the texture away is put after the last piece.
 //
 // What changed is known from vrwebhelper's own memcpy calls, row by row, while the page's memory is mapped: its entry for memcpy in its table
 // of imported functions (in this process's memory, no file is touched) leads here. Without it, or with rows that do not look like a page's, the
@@ -54,6 +59,10 @@ struct qwc_picture
 	int texture;
 	VkImage page;
 	VkImageLayout page_copy, page_after, copy, after; //!< the layouts for the copy, and those the command buffer leaves
+	bool held; //!< the barrier after the copy, not recorded yet
+	VkImageMemoryBarrier give;
+	VkPipelineStageFlags give_src, give_dst;
+	VkDependencyFlags give_dep;
 	uint32_t n; //!< pieces after the first
 	struct q1_web_rect piece[QWC_PIECES];
 	VkCommandBuffer own[QWC_PIECES];
@@ -167,7 +176,7 @@ static void qwc_hook(void)
 static VKAPI_ATTR VkResult VKAPI_CALL qwc_CreateImage(VkDevice device, const VkImageCreateInfo *ci, const VkAllocationCallbacks *alloc, VkImage *out)
 {
 	VkResult r = CreateImage(device, ci, alloc, out);
-	if (r != VK_SUCCESS || ci->imageType != VK_IMAGE_TYPE_2D || ci->mipLevels != 1 || ci->arrayLayers != 1 || ci->samples != VK_SAMPLE_COUNT_1_BIT)
+	if (r != VK_SUCCESS || ci->imageType != VK_IMAGE_TYPE_2D || ci->arrayLayers != 1 || ci->samples != VK_SAMPLE_COUNT_1_BIT)
 		return r;
 	switch (ci->format) { // four bytes a pixel
 	case VK_FORMAT_R8G8B8A8_UNORM:
@@ -393,6 +402,7 @@ static VKAPI_ATTR void VKAPI_CALL qwc_CmdCopyImage(VkCommandBuffer cb, VkImage s
 			p->page_copy = p->page_after = sl;
 			p->copy = p->after = tl;
 			p->n = pieces ? pieces - 1 : 0;
+			p->held = false;
 			memcpy(p->piece, piece + 1, p->n * sizeof(piece[0]));
 			e->page = s;
 			e->layout = tl;
@@ -425,6 +435,19 @@ static VKAPI_ATTR void VKAPI_CALL qwc_CmdPipelineBarrier(VkCommandBuffer cb, VkP
 	VkImageMemoryBarrier kept[8];
 	pthread_mutex_lock(&qwc.lock);
 	struct qwc_picture *p = qwc_picture_of(cb);
+	if (p && p->n && !p->held && !nm && !nb && ni == 1 && !im->pNext && im->image == qwc.tex[p->texture].image && im->oldLayout == p->copy) {
+		p->held = true; // recorded after the last piece
+		p->give = *im;
+		p->give_src = src, p->give_dst = dst, p->give_dep = dep;
+		qwc.tex[p->texture].layout = im->newLayout;
+		pthread_mutex_unlock(&qwc.lock);
+		return;
+	}
+	if (p && p->held) { // not the last thing in there: it goes where it was
+		p->held = false;
+		p->after = p->give.newLayout;
+		CmdPipelineBarrier(cb, p->give_src, p->give_dst, p->give_dep, 0, NULL, 0, NULL, 1, &p->give);
+	}
 	for (uint32_t i = 0; i < ni; i++) {
 		if (p && im[i].image == p->page)
 			p->page_after = im[i].newLayout;
@@ -460,6 +483,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL qwc_EndCommandBuffer(VkCommandBuffer cb)
 		const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 		const VkImage t = qwc.tex[p->texture].image;
 		d->BeginCommandBuffer(p->own[i], &bi);
+		if (p->held) { // the texture is as the copy left it
+			const VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+			barrier(p->own[i], VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+			qwc_copy_piece(d, p->own[i], p->page, p->page_copy, t, p->copy, p->piece[i]);
+			if (i + 1 == p->n)
+				barrier(p->own[i], p->give_src, p->give_dst, p->give_dep, 0, NULL, 0, NULL, 1, &p->give);
+			end(p->own[i]);
+			continue;
+		}
 		VkImageMemoryBarrier im[2] = {{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, p->page_after,
 		                               p->page_copy, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, p->page, all},
 		                              {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, p->after,

@@ -7,25 +7,38 @@ docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 ## 2026-12-24 (evening): SteamVR's settings: one copy of 4 ms for each of their pictures
 
 "VR settings" made the whole headset lag (issue #34; the section of 2026-12-23 below had only read the code). Measured with `vrsettings.py tour`
-beside vrcompositor's and Monado's own figures: 104 Hz, panels lit and nobody wearing it, no stream, 6 s a page, one run each and two for the scroll.
+beside vrcompositor's and Monado's own figures: 104 Hz, panels lit and nobody wearing it, no stream, 6 s a page. Slots of one evening, each with its
+own scene behind the panel, which changes what Monado's warp costs:
 
-| | vrcompositor, fps | Monado's late commits in 6 s | GPU busy | The page's pictures a second | SteamVR's web UI, % of a core |
+| | Warp, ms | vrcompositor, fps | Late commits in 6 s | GPU busy | The page's pictures a second |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| The settings open, nothing moves | 100.9 | 9 | 93 % | 0 | 20 |
-| Another page every 1.5 s (its picture 219 ms after the click) | 103.7 | 4 | 92 % | 0.5 | 40 |
-| Scrolling | 86.2, 85.8 | 206, 183 | 99 % | 21.7, 20.3 | 145, 162 |
-| The pointer over the items | 96.1 | 29 | 97 % | 2.8 | 64 |
-| Camera test | 91.1 | 190 | 97 % | 9.0 | 164 |
-| Test Controller, a stick and a trigger moving | 78.9 | 63 | 99 % | 1.7 | 116 |
+| **SteamVR's home (23:00), one scene throughout** | | | | | |
+| The settings open, nothing moves | 5.25 | 103.7 | 2 | 94 % | 0 |
+| Scrolling, twice | 6.26, 6.17 | 99.2, 97.2 | 330, 382 | 97, 98 % | 21.7, 21.2 |
+| Camera test, twice | 6.00, 5.95 | 99.7, 98.6 | 160, 140 | 92, 93 % | 9.0, 9.8 |
+| **The room view on (22:58)** | | | | | |
+| Scrolling, twice | 2.87, 2.86 | 103.8, 103.8 | 14, 11 | 95, 93 % | 25.5, 25.8 |
+| Camera test, twice | 2.81, 2.74 | 103.7, 103.7 | 2, 14 | 81, 83 % | 7.8, 12.8 |
+| **19:41, the scene not held: the warp went from 2.4 to 5.3 ms from one row to the next** | | | | | |
+| Nothing moves | 3.93 | 100.9 | 9 | 93 % | 0 |
+| Another page every 1.5 s (its picture 219 ms after the click) | 3.52 | 103.7 | 4 | 92 % | 0.5 |
+| Scrolling, twice | 4.43, 3.97 | 86.2, 85.8 | 206, 183 | 99 % | 21.7, 20.3 |
+| Camera test | 4.15 | 91.1 | 190 | 97 % | 9.0 |
+| Test Controller, a stick and a trigger moving | 2.35 | 78.9 | 63 | 99 % | 1.7 |
 
 **The cause.** For each picture of a page vrwebhelper has the whole page, 1860x2048, copied on the GPU into the texture shared with vrcompositor, in one
-batch of 4.09 ms (kgsl's trace), whatever changed. The GPU gives way between two batches, not within one, and Monado's warp has no 4 ms to spare at
-104 Hz. The camera test shows it best: 9 of these a second, 37 ms of GPU in all, and 190 late commits in 6 s. It is what Steam's page did before its
-copy was cut in strips (above), with twice the pixels.
+batch of 4.09 ms (kgsl's trace), whatever changed. The GPU gives way between two batches, not within one. A vsync at 104 Hz has 9.62 ms: a warp of
+5.3 ms that waits for such a copy to end is late, one of 2.5 ms mostly is not. That is what the first two scenes show, with the same copies in both.
+It is what Steam's page did before its copy was cut in strips (above), with twice the pixels.
 
-The page's own work is large too, but it runs on CPUs that vrcompositor and Monado's real-time threads get first (they waited for one 0 to 2 % of the
-time): in the camera test 71 % of a core goes to Chromium's software compositor, 79 ms a picture, which redraws the dimmed page behind it. In Test
-Controller the messages come 38 to 50 times a second, with 42 to 44 % of their values unchanged.
+The page's own work is large too, on the CPUs: in the camera test 71 % of a core goes to Chromium's software compositor, 79 ms a picture, which redraws
+the dimmed page behind it. In Test Controller the messages come 38 to 50 times a second, with 42 to 44 % of their values unchanged. Its low frame rate is
+not explained: hardly any copy, a cheap warp, and 63 late commits.
+
+**The copy in pieces, and only of what changed** (`src/vklayer-steamvr/quest1_webcopy.c`, its reasons at the top). What vrclient records was traced on the
+headset; the layer cuts that copy, in vrwebhelper only. On the PC the whole layer runs on Mesa under a program that records the same commands
+(`test_webcopy_gpu.c`): 60 pictures of two pages read back the same pixel for pixel, 8.2 % of the pixels copied. **Not measured on the headset yet.**
+The first version took part in the slot of 23:00 and did nothing there: it left alone every texture with more than one mip level, and these have 11.
 
 **Tried and left:**
 
@@ -34,10 +47,14 @@ Controller the messages come 38 to 50 times a second, with 42 to 44 % of their v
   not one picture reached the overlay (0 paints, no GPU work of vrwebhelper's). Its program expects its Chromium to hand over a GPU buffer behind a
   mark in the picture's memory (0xcafeb33f, a process id and a file descriptor), and this `libcef.so` does not hold that mark. The same with the GBM
   stand-in of the Flatpak browser (`src/vaapi/quest1_gbm.c`). A bench without a look at the picture would have shipped a blank panel.
-- **Pictures at every other vblank** (vrwebhelper asks Chromium for one at each: `IVROverlay::WaitFrameSync`, then an external begin frame). Scrolling:
-  90.4 fps for 86.2, 142 late commits for 206, and 18.7 pictures a second for 21.7: as much less lag as less page. At rest it saved 5 % of a core.
-- **The CPUs 0 to 6 for vrwebhelper**, as Steam's pages have them since today: 15.2 pictures a second for 20.3 and 80.5 fps for 85.8. Its compositor
-  thread waited longer, not less (23.6 % of the time for 14.0).
+
+**Tried, and not settled**: one run each, in the slot whose scene was not held, so the frame rates and the late commits say nothing. The page's own
+pictures a second went down in both, which is why neither was kept:
+
+- **Pictures at every other vblank** (vrwebhelper asks Chromium for one at each: `IVROverlay::WaitFrameSync`, then an external begin frame): 18.7 pictures
+  a second while scrolling for 21.7. At rest SteamVR's web UI took 15 % of a core for 20.
+- **The CPUs 0 to 6 for vrwebhelper**, as Steam's pages have them since today: 15.2 pictures a second for 20.3. Its compositor thread waited for a CPU
+  23.6 % of the time for 14.0.
 
 ## 2026-12-24 (evening): 104 pictures a second with the play area's walls, the room view and Steam's page
 
