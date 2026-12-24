@@ -667,7 +667,7 @@ mod tests {
         for stock in [false, true] {
             let (f, work, _) = old(Updater::Takes);
             work.update_meta().unwrap();
-            let r = if stock { work.stock() } else { work.install() };
+            let r = if stock { work.stock(None) } else { work.install() };
             assert_eq!(r, Ok(()));
             let done = f.done("A1");
             assert!(done.contains(&"set_active b".into()) && !done.contains(&"set_active a".into()), "{done:?}");

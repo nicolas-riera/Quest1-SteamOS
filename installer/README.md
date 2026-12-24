@@ -17,7 +17,7 @@ Everything goes through [the PC app](../docs/app.md), one file from the GitHub r
    warning: the headset will be erased. Then nothing more to do until the headset starts SteamOS. An installation that was cut goes on
    from where it was.
 2. **Later:** the headset updates itself, from Steam's settings; the app can do it too, repair SteamOS, go back to the version
-   before, or bring Horizon OS back (the backup, or as new).
+   before, keep SteamOS in a file and put it back, or bring Horizon OS back (the backup, or as new).
 
 ## Design (2026-12-22)
 
@@ -181,6 +181,12 @@ PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash
 the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files; and on a headset,
 whose Android opened its encrypted data again after two wipes ("the whole life of a headset", below). A restore that was cut in the
 middle was started again from its beginning.
+
+**A backup of SteamOS** (2026-12-24, issue #173) goes the same way ([docs/app.md](../docs/app.md#backups-of-steamos-2026-12-24-issue-173)):
+the app asks `/info` what is there, then takes `boot_a`, `boot_b` and `userdata`. `blocks.py` reads the file system that `update.py` makes
+(`MKFS`: 64bit and flex_bg, no checksums, no meta_bg); of the swap file only the first block travels. A look at the headset (`update.py`,
+`looked_at`) mounts it read-only since then: for writing, it changed the superblock at each start of the installer, and a copy that was cut
+could not go on. `tests/test_installer_blocks.py` copies such a storage, an unclean one too, puts it back on another and compares.
 
 ## Releases
 

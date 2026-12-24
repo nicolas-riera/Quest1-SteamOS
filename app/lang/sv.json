@@ -414,5 +414,21 @@
  "meta-by-hand": "Det går också att uppdatera i headsetet",
  "meta-by-hand-text": "Inställningar, System, Programuppdatering. Vi fortsätter själva när det är klart.",
  "meta-unplugged-help": "Anslut det igen: uppdateringen börjar om av sig själv.",
- "cli-pads-skip": "Enter: fortsätt utan att vänta"
+ "cli-pads-skip": "Enter: fortsätt utan att vänta",
+ "backup-of-system": "Det här är en säkerhetskopia av {0}.",
+ "backup-no-system": "Systemet på det här headsetet är inte helt: det finns inget att säkerhetskopiera.",
+ "keep-steamos": "Säkerhetskopiera SteamOS",
+ "keeping-steamos": "Säkerhetskopierar SteamOS",
+ "steamos-kept": "SteamOS är säkerhetskopierat",
+ "restore": "Återställ",
+ "restore-steamos": "Återställ SteamOS",
+ "restoring-steamos": "Återställer SteamOS",
+ "steamos-restored": "SteamOS är tillbaka",
+ "steamos-restored-end": "Ditt konto, dina spel och dina inställningar är som när säkerhetskopian gjordes.",
+ "restore-warning": "Säkerhetskopian ersätter allt som finns på headsetet nu. När det väl har startat kan det inte ångras.",
+ "erase-restore": "Radera och återställ SteamOS",
+ "no-steamos-backup": "Ingen säkerhetskopia av SteamOS på den här datorn",
+ "steamos-backup-there": "Du har en säkerhetskopia av SteamOS",
+ "keep-first": "Säkerhetskopiera SteamOS först",
+ "horizon-warning-kept": "SteamOS, dina spel och deras sparfiler raderas från headsetet och finns kvar i säkerhetskopian. När det väl har startat kan det inte ångras."
 }

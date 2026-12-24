@@ -414,5 +414,21 @@
  "meta-by-hand": "También se puede actualizar en el visor",
  "meta-by-hand-text": "Configuración, Sistema, Actualización de software. Seguimos solos cuando termine.",
  "meta-unplugged-help": "Vuelve a conectarlo: la actualización empieza de nuevo sola.",
- "cli-pads-skip": "Enter: continuar sin esperar"
+ "cli-pads-skip": "Enter: continuar sin esperar",
+ "backup-of-system": "Este es un respaldo de {0}.",
+ "backup-no-system": "El sistema de este visor está incompleto: no hay nada que respaldar.",
+ "keep-steamos": "Respaldar SteamOS",
+ "keeping-steamos": "Respaldando SteamOS",
+ "steamos-kept": "SteamOS está respaldado",
+ "restore": "Restaurar",
+ "restore-steamos": "Restaurar SteamOS",
+ "restoring-steamos": "Restaurando SteamOS",
+ "steamos-restored": "SteamOS está de vuelta",
+ "steamos-restored-end": "Tu cuenta, tus juegos y tu configuración están como cuando se hizo el respaldo.",
+ "restore-warning": "El respaldo reemplaza todo lo que hay ahora en el visor. Una vez iniciado, no se puede deshacer.",
+ "erase-restore": "Borrar y restaurar SteamOS",
+ "no-steamos-backup": "No hay ningún respaldo de SteamOS en esta PC",
+ "steamos-backup-there": "Tienes un respaldo de SteamOS",
+ "keep-first": "Respaldar SteamOS primero",
+ "horizon-warning-kept": "SteamOS, tus juegos y sus partidas guardadas se borran del visor y quedan en el respaldo. Una vez iniciado, no se puede deshacer."
 }

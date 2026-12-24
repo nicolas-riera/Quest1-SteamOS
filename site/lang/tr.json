@@ -1,6 +1,6 @@
 {
  "a1": "Henüz değil. Yakında.",
- "a2": "Evet. Uygulama yedeğinizi geri yükler ya da Horizon OS'u sıfır gibi kurar.",
+ "a2": "Evet. Uygulama yedeğinizi geri yükler ya da Horizon OS'u sıfır gibi kurar. SteamOS'u da saklayabilir, böylece ona geri dönebilirsiniz.",
  "a3": "Hayır. Kurulum onları siler. Meta'nın çevrimiçi sakladıkları hesabınızda kalır.",
  "a4": "Hayır. Kurulum programı onu sizin bilgisayarınıza Valve sunucularından ve Meta'nın son Quest 1 güncellemesinden indirir.",
  "a5": "Vibe coding ile yapıldı: bir yapay zekâ yazdı, bir insan yönlendirdi ve gerçek donanımda test edildi.",
@@ -12,6 +12,7 @@
  "c2": "Dosyalarını bilgisayarda açar",
  "c3": "Günceller ve onarır",
  "c4": "Horizon OS'u geri getirir",
+ "c5": "SteamOS'u yedekler ve geri yükler",
  "contrib-t": "Katkıda bulunanlar",
  "covers": "Oyun kapakları Steam'den yüklenir ve yayıncılarına aittir. Çerez yok, izleme yok.",
  "d-cast": "Çevrenizdekiler için Steam'in izleyici modu.",

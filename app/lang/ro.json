@@ -414,5 +414,21 @@
  "meta-by-hand": "Se poate actualiza și din cască",
  "meta-by-hand-text": "Setări, Sistem, Actualizare software. Continuăm singuri după ce se termină.",
  "meta-unplugged-help": "Reconecteaz-o: actualizarea reîncepe singură.",
- "cli-pads-skip": "Enter: continuă fără să aștepți"
+ "cli-pads-skip": "Enter: continuă fără să aștepți",
+ "backup-of-system": "Acesta este un backup al {0}.",
+ "backup-no-system": "Sistemul de pe această cască nu este complet: nu e nimic de salvat.",
+ "keep-steamos": "Fă backup la SteamOS",
+ "keeping-steamos": "Se face backup la SteamOS",
+ "steamos-kept": "Backupul SteamOS este gata",
+ "restore": "Restaurează",
+ "restore-steamos": "Restaurează SteamOS",
+ "restoring-steamos": "Se restaurează SteamOS",
+ "steamos-restored": "SteamOS a revenit",
+ "steamos-restored-end": "Contul, jocurile și setările sunt ca în momentul backupului.",
+ "restore-warning": "Backupul înlocuiește tot ce e acum pe cască. Odată pornit, nu se mai poate anula.",
+ "erase-restore": "Șterge și restaurează SteamOS",
+ "no-steamos-backup": "Niciun backup SteamOS pe acest PC",
+ "steamos-backup-there": "Ai un backup al SteamOS",
+ "keep-first": "Fă mai întâi backup la SteamOS",
+ "horizon-warning-kept": "SteamOS, jocurile și salvările lor sunt șterse de pe cască și rămân în backup. Odată pornit, nu se mai poate anula."
 }

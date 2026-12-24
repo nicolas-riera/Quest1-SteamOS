@@ -414,5 +414,21 @@
  "meta-by-hand": "Também dá para atualizar no headset",
  "meta-by-hand-text": "Configurações, Sistema, Atualização de software. Seguimos sozinhos quando terminar.",
  "meta-unplugged-help": "Conecte de novo: a atualização recomeça sozinha.",
- "cli-pads-skip": "Enter: continuar sem esperar"
+ "cli-pads-skip": "Enter: continuar sem esperar",
+ "backup-of-system": "Este é um backup do {0}.",
+ "backup-no-system": "O sistema deste headset não está completo: não há nada para fazer backup.",
+ "keep-steamos": "Fazer backup do SteamOS",
+ "keeping-steamos": "Fazendo backup do SteamOS",
+ "steamos-kept": "O backup do SteamOS está pronto",
+ "restore": "Restaurar",
+ "restore-steamos": "Restaurar o SteamOS",
+ "restoring-steamos": "Restaurando o SteamOS",
+ "steamos-restored": "O SteamOS voltou",
+ "steamos-restored-end": "Sua conta, seus jogos e suas configurações estão como quando o backup foi feito.",
+ "restore-warning": "O backup substitui tudo o que está no headset agora. Depois de iniciado, não dá para desfazer.",
+ "erase-restore": "Apagar e restaurar o SteamOS",
+ "no-steamos-backup": "Nenhum backup do SteamOS neste PC",
+ "steamos-backup-there": "Você tem um backup do SteamOS",
+ "keep-first": "Fazer backup do SteamOS antes",
+ "horizon-warning-kept": "O SteamOS, seus jogos e os saves são apagados do headset e ficam no backup. Depois de iniciado, não dá para desfazer."
 }

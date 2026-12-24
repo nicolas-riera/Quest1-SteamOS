@@ -1,4 +1,5 @@
 //! The command line, on Linux: `q1steamos install`, `status`... The same engine and the same words as the window.
+use crate::engine::backup::System;
 use crate::engine::meta::{self, Need, Versions};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, agent, backup, headset, scan, tools, web};
@@ -307,6 +308,7 @@ impl Cli {
             names,
             led: Mutex::new(None),
             before: Mutex::new((0, 0)),
+            kept: Mutex::new(None),
         });
         let b = bar.clone();
         let tell: Tell = Arc::new(move |e| b.event(e));
@@ -343,6 +345,10 @@ impl Cli {
         let row = |k: &str, v: String| println!("  {:<16} {v}", k);
         row(&t("part-backup"), if kept.is_some() { good(&t("cli-done-checked")) } else { bad(&t("cli-none-lost")) });
         row(&bad(&t("erased")), t("erased-text"));
+        let steamos = backup::latest(serial.into(), self.set.backups.clone(), self.set.backups_of(serial), Some(System::SteamOS));
+        if let Some((h, p)) = steamos {
+            println!("  {}  {}, {}\n  {}", good(&t("steamos-backup-there")), h.title(), h.made, blue(&format!("q1steamos restore \"{}\"", p.display())));
+        }
         row(&good(&t("kept")), t("kept-text"));
         row(&t("steamos-version"), match self.installs() {
             web::Channel::Local => format!("{} {}", t("channel-dev"), web::local().map_or(String::new(), |l| l.1)),
@@ -470,7 +476,7 @@ impl Cli {
         }
         let who = settings::running().map(|r| r.serial).unwrap_or_default();
         if let Some(b) = settings::running().and_then(|r| r.backup) {
-            self.set.backups_made.insert(who.clone(), b);
+            self.set.backed_up(&who, b);
         }
         settings::set_running(None);
         self.set.saw(Known { serial: who, storage, seen: work::now(), ..Default::default() });
@@ -492,7 +498,7 @@ impl Cli {
         match r {
             Ok(p) => {
                 println!("{} {}", good("✓"), tf("cli-made", &[&p.to_string_lossy()]));
-                self.set.backups_made.insert(d.serial.clone(), p.clone());
+                self.set.backed_up(&d.serial, p.clone());
                 self.set.backups = folder;
                 settings::save(&self.set);
                 Ok(p)
@@ -509,7 +515,44 @@ impl Cli {
         }
     }
 
+    /// A backup of the headset that runs SteamOS.
+    fn keep(&mut self, serial: &str) -> engine::Res<()> {
+        let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
+        println!("{}\n", bold(&t("keep-steamos")));
+        let size = self.steamos_size();
+        println!("  {}  {}\n", folder.display(), size.map_or(String::new(), |n| tf("at-most", &[&bytes(n.file)])));
+        let _awake = sys::keep_awake();
+        let steps: Vec<_> = backup::keep_steps(size).into_iter().chain([("first", 45.0)]).collect();
+        let (w, bar) = self.work(serial, &steps, copy_name);
+        let r = w.back_up(&folder);
+        bar.end(r.is_ok());
+        self.kept(&bar, serial);
+        r?;
+        self.set.backups = folder;
+        settings::save(&self.set);
+        Ok(())
+    }
+
+    /// What a backup of the SteamOS that is there will be.
+    fn steamos_size(&self) -> Option<backup::Size> {
+        headset::state().ok().map(|k| backup::Size::of_steamos(k.used, k.size, k.swap))
+    }
+
+    /// The backup of SteamOS that a work made, whatever came after it.
+    fn kept(&mut self, bar: &Bar, serial: &str) {
+        if let Some(p) = bar.kept.lock().unwrap().take() {
+            println!("{} {}", good("✓"), tf("cli-made", &[&p.to_string_lossy()]));
+            self.set.backed_up(serial, p);
+            settings::save(&self.set);
+        }
+    }
+
     fn backup_only(&mut self) -> engine::Res<()> {
+        if headset::link() == headset::Link::On
+            && let Ok(serial) = self.there()
+        {
+            return self.keep(&serial);
+        }
         let d = self.pick()?;
         let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
         self.save(&d, folder, &meta::versions(&d).unwrap_or_default())?;
@@ -520,8 +563,29 @@ impl Cli {
 
     fn restore(&mut self) -> engine::Res<()> {
         let p = self.o.rest.first().map(PathBuf::from).or(self.o.backup.clone()).ok_or_else(|| Fault::Told("cli-need-file", Vec::new()))?;
+        if backup::about(&p)?.system == System::SteamOS {
+            return self.restore_steamos(&p);
+        }
         self.o.backup = Some(p);
         self.stock()
+    }
+
+    fn restore_steamos(&mut self, p: &std::path::Path) -> engine::Res<()> {
+        let serial = self.serial()?;
+        let h = backup::of(p, &serial, System::SteamOS)?;
+        println!("{}  {}, {}", bold(&t("restore-steamos")), h.title(), h.made);
+        println!("{} {}", bad(&t("confirm")), t("restore-warning"));
+        self.erase()?;
+        let _awake = sys::keep_awake();
+        let (w, bar) = self.work(&serial, &backup::steps(p), copy_name);
+        let r = w.restore(p, System::SteamOS, None);
+        bar.end(r.is_ok());
+        r?;
+        settings::set_running(None);
+        self.set.saw(Known { serial: h.serial, seen: work::now(), ..Default::default() });
+        settings::save(&self.set);
+        println!("{} {} {}", good("✓"), good(&t("steamos-restored")), t("steamos-restored-end"));
+        Ok(())
     }
 
     // --- a headset that runs SteamOS ---------------------------------------------------------------------------------------------------
@@ -590,7 +654,7 @@ impl Cli {
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
         }
-        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, version: name, seen: work::now() });
+        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, swap: k.swap, version: name, seen: work::now() });
         settings::save(&self.set);
         Ok(())
     }
@@ -700,25 +764,30 @@ impl Cli {
         let from = self.o.backup.clone();
         let serial = self.serial()?;
         if let Some(p) = &from {
-            let h = backup::of(p, &serial)?;
-            let system = h.meta();
-            println!("{}  {}{}", bold(&t("with-backup")), h.made, if system.is_empty() { String::new() } else { format!(", Horizon OS {system}") });
+            let h = backup::of(p, &serial, System::Horizon)?;
+            println!("{}  {}, {}", bold(&t("with-backup")), h.made, h.title());
         } else {
             println!("{}", bold(&t("as-new")));
         }
-        println!("{} {}", bad(&t("confirm")), t("horizon-warning"));
+        let first = headset::link() == headset::Link::On && !self.o.yes && self.agree(&t("keep-first")).is_ok();
+        let keep = first.then(|| self.o.to.clone().unwrap_or(self.set.backups.clone()));
+        println!("{} {}", bad(&t("confirm")), t(if first { "horizon-warning-kept" } else { "horizon-warning" }));
         self.erase()?;
         let _awake = sys::keep_awake();
-        let steps = match &from {
+        let mut steps = match &from {
             Some(p) => backup::steps(p),
             None => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
         };
+        if first {
+            steps.splice(..2, backup::keep_steps(self.steamos_size()));
+        }
         let (w, bar) = self.work(&serial, &steps, copy_name);
         let r = match &from {
-            Some(p) => w.restore(p),
-            None => w.stock(),
+            Some(p) => w.restore(p, System::Horizon, keep.as_deref()),
+            None => w.stock(keep.as_deref()),
         };
         bar.end(r.is_ok());
+        self.kept(&bar, &serial);
         r?;
         let gone = if self.set.lists(&serial) { serial } else { self.set.chosen.clone() };
         self.set.gone(&gone);
@@ -773,6 +842,8 @@ struct Bar {
     names: fn(&str) -> String,
     led: Mutex<Option<[u8; 3]>>,
     before: Mutex<(u64, u64)>,
+    /// The backup of SteamOS that was made on the way.
+    kept: Mutex<Option<PathBuf>>,
 }
 
 const WIDE: usize = 48;
@@ -783,6 +854,7 @@ impl Bar {
             Event::Headset(s) => settings::of(s),
             Event::Led(c) => *self.led.lock().unwrap() = *c,
             Event::Log(l) => logs::line(l),
+            Event::Kept(p) => *self.kept.lock().unwrap() = Some(p.clone()),
             Event::Lost(true) => self.say(&warn(&format!("{}. {}", t("unplugged"), t("waiting-headset")))),
             Event::Lost(false) => self.say(&good(&t("cli-recognised"))),
             Event::Asks(true) => self.say(&warn(&format!("{}. {}", t("connect-2"), t("connect-2-text")))),

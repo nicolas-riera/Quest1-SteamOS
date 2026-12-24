@@ -1,12 +1,14 @@
 //! The long works on a headset: installing SteamOS, repairing it, going back a version. The headset does the work itself
 //! (installer/update.py in its micro Linux); this side starts it, lends it the internet, follows it, and flashes the boot image.
 use super::agent::{Agent, Tunnels};
+use super::backup::{Copy, System};
 use super::web::{self, Channel};
 use super::meta::{self, Need, Versions};
 use super::{Event, Fault, Res, Stop, Tell, headset, other, scan, tools};
 use crate::lang::{t, tf};
 use crate::sys;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -76,7 +78,7 @@ impl Course {
     pub fn event(&mut self, e: &Event) {
         match e {
             Event::Start(n) => {
-                if let Some(i) = self.steps.iter().position(|(s, _)| s == n) {
+                if let Some(i) = self.place(n) {
                     (self.at, self.part, self.done, self.total) = (i, 0.0, 0, 0);
                 } else {
                     // one that is not always there (the battery's charge): it takes its place before the next one
@@ -93,12 +95,19 @@ impl Course {
                 }
             }
             Event::Done(n) => {
-                if let Some(i) = self.steps.iter().position(|(s, _)| s == n) {
+                if let Some(i) = self.steps.iter().skip(self.at).position(|(s, _)| s == n).map(|i| i + self.at).or_else(|| self.place(n)) {
                     (self.at, self.part) = (i, 1.0);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Where a step that starts is: two can have the same name (a backup is checked once it is made, and another before it is put back).
+    fn place(&self, n: &str) -> Option<usize> {
+        let from = self.at + (self.part >= 1.0) as usize;
+        let next = self.steps.iter().skip(from).position(|(s, _)| s == n).map(|i| i + from);
+        next.or_else(|| self.steps.iter().position(|(s, _)| s == n))
     }
 
     pub fn end(&mut self) {
@@ -306,24 +315,70 @@ impl Work {
         self.bootloader(agent.who(), others)
     }
 
-    /// The headset as it was when the backup was made: its data, and the very system they were made with.
-    pub fn restore(&self, path: &std::path::Path) -> Res<()> {
-        let i = self.installer()?;
-        self.charge(&i.agent)?;
-        let copy = super::backup::Copy { agent: &i.agent, tell: self.tell.clone(), stop: self.stop.clone() };
-        let head = copy.restore(path)?;
-        (self.tell)(Event::Start("restart".into()));
-        let serial = self.back_in_bootloader(&i.agent)?;
-        let slot = if head.slot == "b" { "b" } else { "a" };
-        tools::must_fastboot(&serial, &["set_active", slot], 30)?;
-        tools::must_fastboot(&serial, &["reboot"], 30)?;
-        (self.tell)(Event::Done("restart".into()));
-        Ok(())
+    fn copy<'a>(&self, agent: &'a Agent) -> Copy<'a> {
+        Copy { agent, tell: self.tell.clone(), stop: self.stop.clone() }
     }
 
-    /// Horizon OS as new: the headset takes Meta's last system from Meta's own server.
-    pub fn stock(&self) -> Res<()> {
+    /// The SteamOS that is there, in a file of `folder`.
+    fn keep(&self, agent: &Agent, folder: &Path) -> Res<PathBuf> {
+        if agent.get("/info")?["system"] != "steamos" {
+            return Err(Fault::Told("horizon-help", Vec::new()));
+        }
+        let p = self.copy(agent).save(folder, &Versions::default())?;
+        (self.tell)(Event::Kept(p.clone()));
+        Ok(p)
+    }
+
+    /// The same before something that erases it, when the user wants it: if it fails, nothing is erased and SteamOS starts again.
+    fn keep_first(&self, agent: &Agent, folder: Option<&Path>) -> Res<()> {
+        let Some(folder) = folder else { return Ok(()) };
+        let kept = self.keep(agent, folder).map(|_| ());
+        if kept.is_err() {
+            let _ = agent.post("/reboot", &json!({"target": ""}));
+        }
+        kept
+    }
+
+    /// A backup of SteamOS, which starts again afterwards, whatever came of it.
+    pub fn back_up(&self, folder: &Path) -> Res<PathBuf> {
         let i = self.installer()?;
+        let kept = self.keep(&i.agent, folder);
+        let who = i.agent.who().to_string();
+        let _ = i.agent.post("/reboot", &json!({"target": ""}));
+        drop(i);
+        let p = kept?;
+        // (the backup is there, also when this takes longer than it should)
+        if let Err(e) = self.first_start(&who) {
+            self.log(e.english());
+        }
+        Ok(p)
+    }
+
+    /// The headset as it was when the backup was made: its data, and the very system they were made with. `keep`: where to back up the
+    /// SteamOS that is there first.
+    pub fn restore(&self, path: &Path, system: System, keep: Option<&Path>) -> Res<()> {
+        // (what the file can tell by itself, before the headset restarts for it)
+        super::backup::of(path, &self.serial, system)?;
+        let i = self.installer()?;
+        self.keep_first(&i.agent, keep)?;
+        self.charge(&i.agent)?;
+        let head = self.copy(&i.agent).restore(path, system)?;
+        (self.tell)(Event::Start("restart".into()));
+        let serial = self.back_in_bootloader(&i.agent)?;
+        // Horizon OS goes back to the slot of its own boot chain. SteamOS takes the one in use (active), where backup.rs put its image
+        let slot = if system == System::SteamOS { active(&serial) } else { if head.slot == "b" { "b" } else { "a" }.into() };
+        tools::must_fastboot(&serial, &["set_active", &slot], 30)?;
+        tools::must_fastboot(&serial, &["reboot"], 30)?;
+        (self.tell)(Event::Done("restart".into()));
+        let who = i.agent.who().to_string();
+        drop(i);
+        if system == System::SteamOS { self.first_start(&who) } else { Ok(()) }
+    }
+
+    /// Horizon OS as new: the headset takes Meta's last system from Meta's own server. `keep`: as above.
+    pub fn stock(&self, keep: Option<&Path>) -> Res<()> {
+        let i = self.installer()?;
+        self.keep_first(&i.agent, keep)?;
         self.charge(&i.agent)?;
         self.job(&i.agent, "/stock", json!({"wipe": true}))?;
         (self.tell)(Event::Start("restart".into()));
@@ -825,7 +880,7 @@ mod tests {
     }
 
     type Do = fn(&Work) -> Res<()>;
-    const ALL: [(&str, Do); 4] = [("install", Work::install), ("repair", Work::repair), ("rollback", Work::rollback), ("stock", Work::stock)];
+    const ALL: [(&str, Do); 4] = [("install", Work::install), ("repair", Work::repair), ("rollback", Work::rollback), ("stock", |w| w.stock(None))];
 
     #[test]
     fn a_work_only_touches_the_headset_it_is_for() {
@@ -870,6 +925,136 @@ mod tests {
         let f = plug(&[("B1", At::SteamOS), ("A1", At::Out)]);
         assert!(!runs("A1") && runs("B1") && runs(""));
         drop(f);
+    }
+
+    /// A folder for backups, empty.
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("q1app-work-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn steamos_kept_then_horizon_os_then_steamos_again() {
+        let d = folder("there-and-back");
+        let f = plug(&[("A1", At::SteamOS)]);
+        let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let said = kept.clone();
+        let tell: Tell = Arc::new(move |e| {
+            if let Event::Kept(p) = e {
+                said.lock().unwrap().push(p)
+            }
+        });
+        let w = Work { tell, ..work("A1") };
+        // by itself: SteamOS starts again, and nothing was written
+        let p = w.back_up(&d).unwrap();
+        assert_eq!((f.at("A1"), kept.lock().unwrap().as_slice()), (At::SteamOS, std::slice::from_ref(&p)));
+        assert!(!f.done("A1").iter().any(|c| c.starts_with("put") || c == "/restore"));
+        // before Horizon OS, in one go
+        w.stock(Some(&d)).unwrap();
+        assert_eq!((f.at("A1"), kept.lock().unwrap().len()), (At::Android, 2));
+        let done = f.done("A1");
+        let at = |c: &str| done.iter().rposition(|x| x == c).unwrap();
+        assert!(at("/copied") < at("/stock"));
+        // Meta's updater ran since: the other slot is in use, with a newer boot chain. SteamOS starts from it, with the image it ran from
+        f.change(|q| {
+            q[0].slot = "b";
+            q[0].done.clear();
+        });
+        w.restore(&p, System::SteamOS, None).unwrap();
+        assert_eq!(f.at("A1"), At::SteamOS);
+        assert!(f.done("A1").contains(&"set_active b".to_string()));
+        let mut wrote = Vec::new();
+        f.change(|q| wrote = std::mem::take(&mut q[0].wrote));
+        wrote.sort();
+        let own = |to: &str, from: &str| (to.to_string(), format!("A1 {from}"));
+        assert_eq!(wrote, [own("boot_a", "boot_b"), own("boot_b", "boot_a"), own("userdata", "userdata")], "nothing else is ever written");
+        // a backup of the other system, or of another headset: the headset does not even restart
+        f.change(|q| q[0].done.clear());
+        assert_eq!(w.restore(&p, System::Horizon, None), Err(Fault::Told("backup-of-system", vec!["SteamOS 1.0.0".into()])));
+        assert_eq!(work("B1").restore(&p, System::SteamOS, None), Err(Fault::Told("backup-of-headset", vec!["A1".into()])));
+        assert!(f.done("A1").is_empty() && f.at("A1") == At::SteamOS);
+        // the slot did not change: each its own
+        f.change(|q| q[0].slot = "a");
+        w.restore(&p, System::SteamOS, None).unwrap();
+        f.change(|q| wrote = std::mem::take(&mut q[0].wrote));
+        wrote.sort();
+        assert_eq!(wrote, [own("boot_a", "boot_a"), own("boot_b", "boot_b"), own("userdata", "userdata")]);
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_erased_when_steamos_could_not_be_kept_first() {
+        let d = folder("not-kept");
+        // (a file where the folder should be)
+        let no = d.join("file");
+        std::fs::write(&no, "x").unwrap();
+        let f = plug(&[("A1", At::SteamOS)]);
+        assert!(work("A1").stock(Some(&no)).is_err());
+        assert!(!f.done("A1").contains(&"/stock".to_string()));
+        assert_eq!(f.at("A1"), At::SteamOS, "it starts again");
+        assert!(work("A1").back_up(&no).is_err() && f.at("A1") == At::SteamOS);
+        drop(f);
+        // Horizon OS is there: that is no backup of SteamOS
+        let f = plug(&[("A1", At::Android)]);
+        assert_eq!(work("A1").back_up(&d), Err(Fault::Told("horizon-help", Vec::new())));
+        assert_eq!((f.at("A1"), std::fs::read_dir(&d).unwrap().count()), (At::Android, 1));
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_cable_pulled_during_a_backup_and_a_restore_of_steamos() {
+        let d = folder("pulled");
+        let f = plug(&[("A1", At::Installer)]);
+        f.change(|q| q[0].steamos = true);
+        // out for a while, once in each work
+        let pull = || {
+            let mut out: Option<Instant> = None;
+            move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
+                if n > 0 && q[0].at == At::Installer && out.is_none() && n % 7 == 6 {
+                    out = Some(Instant::now());
+                    q[0].at = At::Out;
+                } else if q[0].at == At::Out && out.is_some_and(|o| o.elapsed() > Duration::from_millis(400)) {
+                    q[0].at = At::Installer;
+                }
+            }
+        };
+        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let said = lost.clone();
+        let tell: Tell = Arc::new(move |e| {
+            if let Event::Lost(l) = e {
+                said.lock().unwrap().push(l)
+            }
+        });
+        let agent = Agent::of("A1");
+        let w = Work { tell, ..work("A1") };
+        f.script(pull());
+        let p = w.keep(&agent, &d).unwrap();
+        assert_eq!(*lost.lock().unwrap(), [true, false]);
+        f.script(pull());
+        w.copy(&agent).restore(&p, System::SteamOS).unwrap();
+        assert_eq!(*lost.lock().unwrap(), [true, false, true, false]);
+        let mut wrote = Vec::new();
+        f.change(|q| wrote = q[0].wrote.clone());
+        wrote.sort();
+        wrote.dedup();
+        assert_eq!(wrote.len(), 3);
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn two_steps_of_one_name() {
+        let mut c = Course::new(&[("copy", 1.0), ("check", 1.0), ("check", 1.0), ("erase", 1.0)]);
+        let mut at = Vec::new();
+        for e in [Event::Start("copy".into()), Event::Done("copy".into()), Event::Start("check".into()), Event::Done("check".into()), Event::Start("check".into()), Event::Done("check".into()), Event::Start("erase".into())] {
+            c.event(&e);
+            at.push(c.at);
+        }
+        assert_eq!(at, [0, 0, 1, 1, 2, 2, 3]);
     }
 
     #[test]

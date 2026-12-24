@@ -414,5 +414,21 @@
  "meta-by-hand": "También se puede actualizar en el visor",
  "meta-by-hand-text": "Configuración, Sistema, Actualización de software. Seguimos solos cuando termine.",
  "meta-unplugged-help": "Vuelve a conectarlo: la actualización empieza de nuevo sola.",
- "cli-pads-skip": "Intro: continuar sin esperar"
+ "cli-pads-skip": "Intro: continuar sin esperar",
+ "backup-of-system": "Esta es una copia de {0}.",
+ "backup-no-system": "El sistema de este visor está incompleto: no hay nada que copiar.",
+ "keep-steamos": "Hacer copia de SteamOS",
+ "keeping-steamos": "Haciendo la copia de SteamOS",
+ "steamos-kept": "La copia de SteamOS está hecha",
+ "restore": "Restaurar",
+ "restore-steamos": "Restaurar SteamOS",
+ "restoring-steamos": "Restaurando SteamOS",
+ "steamos-restored": "SteamOS ha vuelto",
+ "steamos-restored-end": "Tu cuenta, tus juegos y tus ajustes están como cuando se hizo la copia.",
+ "restore-warning": "La copia sustituye todo lo que hay ahora en el visor. Una vez iniciado, no se puede deshacer.",
+ "erase-restore": "Borrar y restaurar SteamOS",
+ "no-steamos-backup": "No hay ninguna copia de SteamOS en este PC",
+ "steamos-backup-there": "Tienes una copia de SteamOS",
+ "keep-first": "Hacer antes una copia de SteamOS",
+ "horizon-warning-kept": "SteamOS, tus juegos y sus partidas se borran del visor y quedan en la copia. Una vez iniciado, no se puede deshacer."
 }

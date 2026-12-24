@@ -1,6 +1,6 @@
 {
  "a1": "Et vielä. Se tulee pian.",
- "a2": "Kyllä. Sovellus palauttaa varmuuskopiosi tai asentaa Horizon OS:n uutena.",
+ "a2": "Kyllä. Sovellus palauttaa varmuuskopiosi tai asentaa Horizon OS:n uutena. Se voi tallentaa myös SteamOS:n, jotta voit palata siihen.",
  "a3": "Eivät. Asennus pyyhkii ne. Metan verkkoon tallentamat tiedot säilyvät tililläsi.",
  "a4": "Ei. Asennusohjelma lataa ne sinulle Valven palvelimilta ja Metan viimeisestä Quest 1 -päivityksestä.",
  "a5": "Se on vibekoodattu: tekoälyn kirjoittama, ihmisen ohjaama ja oikealla laitteistolla testattu.",
@@ -12,6 +12,7 @@
  "c2": "Avaa niiden tiedostot tietokoneella",
  "c3": "Päivittää ja korjaa",
  "c4": "Palauttaa Horizon OS:n",
+ "c5": "Varmuuskopioi ja palauttaa SteamOS:n",
  "contrib-t": "Tekijät",
  "covers": "Pelien kannet ladataan Steamista, ja ne kuuluvat julkaisijoilleen. Ei evästeitä eikä seurantaa.",
  "d-cast": "Steamin katselijatila ympärillä oleville.",

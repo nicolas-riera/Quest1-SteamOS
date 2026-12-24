@@ -1,6 +1,6 @@
 {
  "a1": "Ainda não. Chega em breve.",
- "a2": "Sim. O app restaura seu backup, ou instala o Horizon OS como novo.",
+ "a2": "Sim. O app restaura seu backup, ou instala o Horizon OS como novo. Ele também pode guardar o SteamOS, para você voltar a ele.",
  "a3": "Não. A instalação os apaga. O que a Meta guarda online continua na sua conta.",
  "a4": "Não. O instalador baixa no seu computador, dos servidores da Valve e da última atualização do Quest 1 da Meta.",
  "a5": "Foi “vibecodado”: escrito por uma IA, dirigido por uma pessoa e testado em hardware real.",
@@ -12,6 +12,7 @@
  "c2": "Abre os arquivos dele no PC",
  "c3": "Atualiza e repara",
  "c4": "Traz o Horizon OS de volta",
+ "c5": "Faz backup do SteamOS e o restaura",
  "contrib-t": "Colaboradores",
  "covers": "As capas dos jogos são carregadas da Steam e pertencem às editoras. Sem cookies, sem rastreamento.",
  "d-cast": "O modo espectador da Steam, para quem está por perto.",

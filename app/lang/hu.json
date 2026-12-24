@@ -414,5 +414,21 @@
  "meta-by-hand": "A headseten is frissíthető",
  "meta-by-hand-text": "Beállítások, Rendszer, Szoftverfrissítés. Ha kész, magunktól folytatjuk.",
  "meta-unplugged-help": "Dugd vissza: a frissítés magától újrakezdődik.",
- "cli-pads-skip": "Enter: folytatás várakozás nélkül"
+ "cli-pads-skip": "Enter: folytatás várakozás nélkül",
+ "backup-of-system": "Ez a(z) {0} mentése.",
+ "backup-no-system": "Ezen a headseten a rendszer nem teljes: nincs mit menteni.",
+ "keep-steamos": "SteamOS mentése",
+ "keeping-steamos": "A SteamOS mentése folyamatban",
+ "steamos-kept": "A SteamOS mentése kész",
+ "restore": "Visszaállítás",
+ "restore-steamos": "SteamOS visszaállítása",
+ "restoring-steamos": "A SteamOS visszaállítása folyamatban",
+ "steamos-restored": "Visszaállt a SteamOS",
+ "steamos-restored-end": "A fiókod, a játékaid és a beállításaid olyanok, mint a mentés készítésekor.",
+ "restore-warning": "A mentés mindent lecserél, ami most a headseten van. Ha elindult, nem vonható vissza.",
+ "erase-restore": "Törlés és SteamOS visszaállítása",
+ "no-steamos-backup": "Ezen a PC-n nincs SteamOS-mentés",
+ "steamos-backup-there": "Van mentésed a SteamOS-ről",
+ "keep-first": "Előbb a SteamOS mentése",
+ "horizon-warning-kept": "A SteamOS, a játékaid és azok mentései törlődnek a headsetről, és a mentésben maradnak meg. Ha elindult, nem vonható vissza."
 }

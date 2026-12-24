@@ -414,5 +414,21 @@
  "meta-by-hand": "Można też zaktualizować w goglach",
  "meta-by-hand-text": "Ustawienia, System, Aktualizacja oprogramowania. Potem ruszymy dalej sami.",
  "meta-unplugged-help": "Podłącz je z powrotem: aktualizacja zacznie się sama od nowa.",
- "cli-pads-skip": "Enter: kontynuuj bez czekania"
+ "cli-pads-skip": "Enter: kontynuuj bez czekania",
+ "backup-of-system": "To jest kopia {0}.",
+ "backup-no-system": "System na tych goglach jest niekompletny: nie ma czego kopiować.",
+ "keep-steamos": "Utwórz kopię SteamOS",
+ "keeping-steamos": "Tworzenie kopii SteamOS",
+ "steamos-kept": "Kopia SteamOS gotowa",
+ "restore": "Przywróć",
+ "restore-steamos": "Przywróć SteamOS",
+ "restoring-steamos": "Przywracanie SteamOS",
+ "steamos-restored": "SteamOS przywrócony",
+ "steamos-restored-end": "Konto, gry i ustawienia są takie jak w chwili tworzenia kopii.",
+ "restore-warning": "Kopia zastąpi wszystko, co jest teraz na goglach. Po rozpoczęciu nie da się tego cofnąć.",
+ "erase-restore": "Wymaż i przywróć SteamOS",
+ "no-steamos-backup": "Na tym PC nie ma kopii SteamOS",
+ "steamos-backup-there": "Masz kopię SteamOS",
+ "keep-first": "Najpierw utwórz kopię SteamOS",
+ "horizon-warning-kept": "SteamOS, twoje gry i ich zapisy zostaną usunięte z gogli i pozostaną w kopii. Po rozpoczęciu nie da się tego cofnąć."
 }

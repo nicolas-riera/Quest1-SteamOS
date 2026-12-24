@@ -1,5 +1,6 @@
 //! The graphical app: takes what the engine says to the pages, and what the pages ask to the engine. Everything here runs on the
 //! window's thread; the works run on their own and come back through `post`.
+use crate::engine::backup::System;
 use crate::engine::meta::{self, Need, Side, Versions};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
@@ -30,6 +31,10 @@ enum Job {
     Rollback,
     /// Back to Horizon OS, from a backup or as new.
     Horizon,
+    /// A backup of SteamOS.
+    Keep,
+    /// SteamOS from one.
+    Restore,
 }
 
 struct State {
@@ -94,8 +99,16 @@ struct State {
     log_due: bool,
     picked_backup: Option<PathBuf>,
     /// The system it brings back.
-    picked_meta: String,
+    picked_title: String,
+    /// The backups of SteamOS that the page Restore offers, the last one first.
+    steamos: Vec<(backup::Head, PathBuf)>,
+    /// The page that Restore was opened from: in the middle of an installation, it is about the headset that is installed.
+    restore_from: Page,
+    /// The backup that was just made.
+    kept: Option<PathBuf>,
     pads_asked: bool,
+    /// The storage in use that the size of a backup was last told for.
+    shown_used: std::cell::Cell<Option<u64>>,
 }
 
 thread_local! {
@@ -325,7 +338,8 @@ impl State {
     fn bars(&self) {
         let ui = self.ui();
         let a = ui.global::<App>();
-        let (step, value) = stage(self.page, self.course.value() as f32);
+        let at = if self.page == Page::Restore && self.in_setup() { Page::Confirm } else { self.page };
+        let (step, value) = stage(at, self.course.value() as f32);
         a.set_step(step);
         a.set_step_value(value);
         a.set_step_works(matches!(self.page, Page::BackingUp | Page::Installing | Page::MetaUpdating | Page::Pads));
@@ -333,7 +347,7 @@ impl State {
             matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped | Page::MetaStopped) || (self.page == Page::Checks && self.failing()),
         );
         a.set_at_work(self.at_work());
-        a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| !matches!(j, Job::Backup | Job::Pads)));
+        a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| !matches!(j, Job::Backup | Job::Pads | Job::Keep)));
     }
 
     /// The covers show behind a backup and an installation, never elsewhere.
@@ -428,6 +442,8 @@ impl State {
                 let to = if self.on() { Page::Headset } else { Page::Help };
                 self.turn(to, 0);
             }
+            Page::Keep | Page::Horizon => self.headset(),
+            Page::Restore if !self.in_setup() => self.headset(),
             _ => {}
         }
     }
@@ -473,6 +489,7 @@ impl State {
 
     /// Another one is shown from now on.
     fn choose(&mut self, serial: String) {
+        self.steamos.clear();
         let ui = self.ui();
         let a = ui.global::<App>();
         // (an update goes on for the one before: its page has to stay)
@@ -710,6 +727,86 @@ impl State {
         a.set_target(who.filter(others).map_or(String::new(), |s| tf("serial-number", &[&s])).into());
     }
 
+    // --- backups of SteamOS --------------------------------------------------------------------------------------------------------
+
+    fn in_setup(&self) -> bool {
+        self.restore_from == Page::Confirm
+    }
+
+    /// The headset that a backup of SteamOS is put back on.
+    fn restores(&self) -> String {
+        let picked = self.pick.as_ref().filter(|_| self.in_setup()).map(|d| d.serial.clone());
+        picked.unwrap_or_else(|| self.who())
+    }
+
+    /// What a backup of the SteamOS that is shown will be, by what is known of its storage.
+    fn steamos_size(&self) -> Option<backup::Size> {
+        self.settings.known().filter(|k| k.used > 0).map(|k| backup::Size::of_steamos(k.used, k.storage as u64 * 1_000_000_000, k.swap))
+    }
+
+    /// Its size and time, on its page and on the one of Horizon OS.
+    fn show_keep(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let size = self.steamos_size();
+        let seconds: f64 = backup::keep_steps(size).iter().map(|s| s.1).sum();
+        let time = size.map(|_| tf("minutes", &[&((seconds / 60.0).ceil() as u32).to_string()]));
+        let file = size.map(|s| tf("at-most", &[&bytes(s.file)]));
+        let more = file.iter().chain(&time).cloned().collect::<Vec<_>>().join(", ");
+        a.set_keep_first_text(if more.is_empty() { t("keep-first") } else { format!("{} ({more})", t("keep-first")) }.into());
+        a.set_steamos_size(file.unwrap_or("…".into()).into());
+        a.set_steamos_time(time.unwrap_or("…".into()).into());
+        a.set_backup_dir(short(&self.settings.backups).into());
+        a.set_steamos_room("".into());
+        let (Some(size), folder) = (size, self.settings.backups.clone()) else { return };
+        std::thread::spawn(move || {
+            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            post(move |s| {
+                if s.settings.backups == folder && s.steamos_size() == Some(size) {
+                    let ui = s.ui();
+                    let a = ui.global::<App>();
+                    a.set_steamos_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                    a.set_keep_first(false); // (it would only stop there: the way back stays one click)
+                }
+            });
+        });
+    }
+
+    /// The backups of SteamOS of this headset, for the page Restore and the one before an installation.
+    fn look_for_steamos(&mut self, serial: String) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_steamos_ready(false);
+        self.steamos.clear();
+        self.show_steamos();
+        let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
+        std::thread::spawn(move || {
+            let all = backup::all(serial.clone(), folder, last, Some(System::SteamOS));
+            post(move |s| {
+                // (another headset was taken meanwhile, or one was picked by hand)
+                let still = s.pick.as_ref().is_some_and(|d| d.serial == serial) || s.who() == serial;
+                s.ui().global::<App>().set_steamos_ready(true);
+                if still && s.steamos.is_empty() {
+                    s.steamos = all;
+                    s.show_steamos();
+                }
+            });
+        });
+    }
+
+    fn show_steamos(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let line = |(h, p): &(backup::Head, PathBuf)| {
+            let size = std::fs::metadata(p).map_or(0, |m| m.len());
+            Choice { name: h.title().into(), detail: format!("{}, {}", h.made, bytes(size)).into() }
+        };
+        let all: Vec<_> = self.steamos.iter().map(line).collect();
+        a.set_steamos_found(all.first().map_or(String::new(), |c| format!("{}, {}", c.name, c.detail)).into());
+        a.set_steamos_choices(model(all));
+        a.set_steamos_index(0);
+    }
+
     /// Is there room for it in its folder? Its page says so, before the headset has to restart to find out.
     fn look_for_room(&self) {
         self.ui().global::<App>().set_backup_room("".into());
@@ -732,11 +829,12 @@ impl State {
         self.ui().global::<App>().set_backup_found("".into());
         let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
         let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
+        self.look_for_steamos(serial.clone());
         std::thread::spawn(move || {
             let Some((p, h)) = backup::found(&serial, &folder, &last) else { return };
             post(move |s| {
                 if s.pick.as_ref().is_some_and(|d| d.serial == serial) {
-                    s.ui().global::<App>().set_backup_found(told(&p, &h.meta()).into());
+                    s.ui().global::<App>().set_backup_found(told(&p, &h.title()).into());
                     s.found = Some(p);
                 }
             });
@@ -786,7 +884,7 @@ impl State {
         match r {
             Ok(p) => {
                 logs::line("backup made and checked");
-                self.settings.backups_made.insert(self.job_who.clone(), p.clone());
+                self.settings.backed_up(&self.job_who.clone(), p.clone());
                 settings::save(&self.settings);
                 self.backup = Some(p);
                 self.show_backup();
@@ -847,7 +945,7 @@ impl State {
         a.set_meta_size(bytes(meta::SIZE).into());
         a.set_meta_time(tf("minutes", &[&meta_minutes().to_string()]).into());
         // (the backup's own version: it may be one from before)
-        let kept = self.backup.as_ref().and_then(|p| backup::first_line(p)).map(|h| h.meta()).filter(|v| !v.is_empty() && v != meta::NAME);
+        let kept = self.backup.as_ref().and_then(|p| backup::first_line(p)).filter(|h| h.system == System::Horizon).map(|h| h.meta()).filter(|v| !v.is_empty() && v != meta::NAME);
         a.set_meta_keeps(kept.as_ref().map_or(String::new(), |v| tf("meta-keeps", &[v])).into());
         a.set_meta_keeps_text(kept.as_ref().map_or(String::new(), |v| tf("meta-keeps-text", &[v])).into());
     }
@@ -1075,6 +1173,15 @@ impl State {
                 return self.show_pads(&p);
             }
             Event::Headset(s) => self.job_who = s.clone(),
+            Event::Kept(p) => {
+                // (whatever comes next: it is not made twice)
+                self.settings.backed_up(&self.job_who.clone(), p.clone());
+                settings::save(&self.settings);
+                self.ui().global::<App>().set_keep_first(false);
+                self.kept = Some(p.clone());
+                self.note("the backup of SteamOS is made and checked".into());
+                return;
+            }
             Event::Log(l) => self.note(l.clone()),
             Event::Start(n) => self.note(en(&step_key(n), &[])),
             Event::Done(n) => self.note(en("line-done", &[&en(&step_key(n), &[])])),
@@ -1208,6 +1315,7 @@ impl State {
             match job {
                 Some(Job::Backup) => self.backup_stopped(true, t("backup-unplugged"), t("backup-unplugged-help")),
                 Some(Job::Meta) => self.meta_stopped(true, t("unplugged"), t("meta-unplugged-help")),
+                Some(Job::Keep) => self.stopped(StopKind::Unplugged, String::new(), t("backup-unplugged-help")),
                 _ => self.stopped(StopKind::Unplugged, String::new(), t("unplugged-help")),
             }
         } else {
@@ -1259,7 +1367,7 @@ impl State {
                 self.settings.saw(Known { serial: who.clone(), storage: self.facts.storage, seen: work::now(), ..Default::default() });
                 self.settings.chosen = who.clone();
                 if let Some(b) = &self.backup {
-                    self.settings.backups_made.insert(who, b.clone());
+                    self.settings.backed_up(&who, b.clone());
                 }
                 settings::save(&self.settings);
                 self.known = None;
@@ -1284,37 +1392,51 @@ impl State {
 
     // --- repair, the version before, Horizon OS ------------------------------------------------------------------------------------
 
-    /// `backup`: for the way back to Horizon OS, None is as new.
+    /// `backup`: what is put back; for the way back to Horizon OS, None is as new.
     fn operate(&mut self, job: Job, backup: Option<PathBuf>) {
         if self.job.is_some() {
             return;
         }
-        let steps: Vec<(&str, f64)> = match (job, &backup) {
-            (Job::Horizon, Some(b)) => engine::backup::steps(b),
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let first = job == Job::Horizon && a.get_keep_first() && a.get_headset() != Headset::Horizon;
+        let folder = (job == Job::Keep || first).then(|| self.settings.backups.clone());
+        let mut steps: Vec<(&str, f64)> = match (job, &backup) {
+            (Job::Horizon | Job::Restore, Some(b)) => engine::backup::steps(b),
+            (Job::Keep, _) => backup::keep_steps(self.steamos_size()).into_iter().chain([("first", 45.0)]).collect(),
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
             (Job::Rollback, _) => work::ROLLBACK.to_vec(),
             _ => work::REPAIR.to_vec(),
         };
+        if first {
+            steps.splice(..2, backup::keep_steps(self.steamos_size()));
+        }
         self.start(job, &steps);
-        let ui = self.ui();
-        let a = ui.global::<App>();
+        self.kept = None;
+        a.set_operation_why("".into());
+        a.set_operation_cancels(job == Job::Keep);
+        a.set_operation_folder(false);
         let title = match job {
             Job::Repair => "repairing",
             Job::Rollback => "rolling-back",
+            Job::Keep => "keeping-steamos",
+            Job::Restore => "restoring-steamos",
             _ => "going-horizon",
         };
         a.set_operation_title(t(title).into());
         a.set_operation_done(false);
         self.turn(Page::Operation, 1);
-        let work = self.work(self.who());
+        let work = self.work(if job == Job::Restore { self.restores() } else { self.who() });
         let kept = backup.is_some();
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             let r = match (job, backup) {
                 (Job::Repair, _) => work.repair(),
                 (Job::Rollback, _) => work.rollback(),
-                (_, Some(b)) => work.restore(&b),
-                _ => work.stock(),
+                (Job::Keep, _) => work.back_up(&folder.unwrap_or_default()).map(|_| ()),
+                (Job::Restore, Some(b)) => work.restore(&b, System::SteamOS, None),
+                (_, Some(b)) => work.restore(&b, System::Horizon, folder.as_deref()),
+                _ => work.stock(folder.as_deref()),
             };
             post(move |s| s.operated(job, kept, r));
         });
@@ -1330,11 +1452,19 @@ impl State {
                 let (title, end, button) = match job {
                     Job::Repair => ("repaired", "repaired-end", "to-headset"),
                     Job::Rollback => ("rolled-back", "repaired-end", "to-headset"),
+                    Job::Keep => ("steamos-kept", "", "to-headset"),
+                    Job::Restore => ("steamos-restored", "steamos-restored-end", "to-headset"),
                     _ if kept => ("horizon-back", "horizon-back-end", "finish"),
                     _ => ("horizon-back", "horizon-new-end", "finish"),
                 };
                 a.set_operation_title(t(title).into());
-                a.set_operation_end(t(end).into());
+                let end = match &self.kept {
+                    // (of the file: its name and size)
+                    Some(p) if job == Job::Keep => told(p, ""),
+                    _ => t(end),
+                };
+                a.set_operation_end(end.clone().into());
+                a.set_operation_folder(job == Job::Keep);
                 a.set_operation_button(t(button).into());
                 a.set_operation_done(true);
                 if job == Job::Horizon {
@@ -1343,13 +1473,44 @@ impl State {
                     settings::save(&self.settings);
                     self.known = None;
                 }
-                notify(&t(title), &t(end));
+                if job == Job::Restore {
+                    settings::set_running(None);
+                    let storage = self.settings.headsets.iter().find(|k| k.serial == self.job_who).map_or(self.facts.storage, |k| k.storage);
+                    self.settings.saw(Known { serial: self.job_who.clone(), storage, seen: work::now(), ..Default::default() });
+                    self.settings.chosen = self.job_who.clone();
+                    settings::save(&self.settings);
+                    (self.known, self.asked, self.restore_from) = (None, None, Page::Headset);
+                }
+                notify(&t(title), &end);
                 self.turn(Page::Operation, 0);
             }
             Err(e) => {
                 logs::line(&format!("{job:?}: {}", e.english()));
-                self.flash(tf("op-stopped", &[&e.to_string()]));
-                self.turn(if job == Job::Horizon { Page::Horizon } else { Page::Help }, -1);
+                let why = match &e {
+                    Fault::Cancelled => String::new(),
+                    Fault::Room(n) => tf("backup-full-help", &[&bytes(*n)]),
+                    e => e.to_string(),
+                };
+                let to = match job {
+                    Job::Horizon => Page::Horizon,
+                    Job::Restore => Page::Restore,
+                    Job::Keep => Page::Keep,
+                    _ => Page::Help,
+                };
+                if e == Fault::Cancelled {
+                    // (the work was stopped wherever it was: a headset that waits in the installer goes back to SteamOS)
+                    let who = self.job_who.clone();
+                    std::thread::spawn(move || work::leave(&who));
+                } else if to == Page::Help {
+                    self.flash(tf("op-stopped", &[&why]));
+                }
+                // (a line that goes after three seconds is not seen by who comes back after ten minutes)
+                a.set_operation_why(match job {
+                    _ if why.is_empty() => why,
+                    Job::Keep => why,
+                    _ => tf("op-stopped", &[&why]),
+                }.into());
+                self.turn(to, -1);
             }
         }
         self.bars();
@@ -1393,6 +1554,7 @@ impl State {
             storage: scan::model(k.size),
             battery: k.battery,
             used: k.used,
+            swap: k.swap,
             version: name(&k.release, &k.version),
             seen: work::now(),
         };
@@ -1446,6 +1608,10 @@ impl State {
             _ => Headset::Away,
         };
         a.set_headset(mode);
+        a.set_can_keep(!matches!(mode, Headset::Away | Headset::Horizon));
+        if matches!(self.page, Page::Keep | Page::Horizon) && self.known.as_ref().map(|k| k.used) != self.shown_used.replace(self.known.as_ref().map(|k| k.used)) {
+            self.show_keep();
+        }
         let (state, message) = match mode {
             Headset::Usb => ("state-usb", String::new()),
             Headset::Reverted => ("state-usb", tf("reverted-help", &[&name("", &k.failed), &name(&k.release, &k.version)])),
@@ -1559,7 +1725,7 @@ impl State {
         let folder = self.settings.backups.clone();
         std::thread::spawn(move || {
             let days: HashMap<_, _> =
-                all.into_iter().filter_map(|(last, s)| Some((s.clone(), last_backup(&backup::latest(s, folder.clone(), last)?.0)))).collect();
+                all.into_iter().filter_map(|(last, s)| Some((s.clone(), last_backup(&backup::latest(s, folder.clone(), last, None)?.0)))).collect();
             post(move |s| {
                 s.backup_days = days;
                 s.show_list();
@@ -1661,7 +1827,7 @@ impl State {
         a.set_horizon_ready(true);
         let mut v = Vec::new();
         if let Some(p) = &backup {
-            v.push(Choice { name: t("with-backup").into(), detail: told(p, &self.picked_meta).into() });
+            v.push(Choice { name: t("with-backup").into(), detail: told(p, &self.picked_title).into() });
         }
         v.push(Choice { name: t("as-new").into(), detail: "".into() });
         a.set_horizon_choices(model(v));
@@ -1678,10 +1844,10 @@ impl State {
         let serial = self.who();
         let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
         std::thread::spawn(move || {
-            let p = backup::latest(serial, folder, last);
+            let p = backup::latest(serial, folder, last, Some(System::Horizon));
             post(move |s| {
                 if s.picked_backup.is_none() {
-                    s.picked_meta = p.as_ref().map_or(String::new(), |b| b.0.meta());
+                    s.picked_title = p.as_ref().map_or(String::new(), |b| b.0.title());
                     s.picked_backup = p.map(|b| b.1);
                     s.choices();
                 }
@@ -1698,17 +1864,17 @@ fn notify(title: &str, text: &str) {
 }
 
 /// A backup: the system it brings back, its name and size.
-fn told(p: &Path, meta: &str) -> String {
+fn told(p: &Path, system: &str) -> String {
     let size = std::fs::metadata(p).map_or(0, |m| m.len());
-    let system = if meta.is_empty() { String::new() } else { format!("Horizon OS {meta}, ") };
-    format!("{system}{}, {}", p.file_stem().unwrap_or_default().to_string_lossy(), bytes(size))
+    let name = p.file_stem().unwrap_or_default().to_string_lossy();
+    // (its name says it already since 2026-12-24)
+    let system = if system.is_empty() || name.contains(system) { String::new() } else { format!("{system}, ") };
+    format!("{system}{name}, {}", bytes(size))
 }
 
 /// The same on the headset's page, where its day is enough.
 fn last_backup(h: &backup::Head) -> String {
-    let meta = h.meta();
-    let day = tf("last-backup", &[&h.made]);
-    if meta.is_empty() { day } else { format!("{day}, Horizon OS {meta}") }
+    format!("{}, {}", tf("last-backup", &[h.day()]), h.title())
 }
 
 /// A line's first word: "serial number ..." is written for the middle of a sentence.
@@ -1846,6 +2012,8 @@ fn wire(ui: &Main) {
         with(|s| {
             let to = match s.page {
                 Page::Backup => Page::Checks,
+                Page::Keep => Page::Headset,
+                Page::Restore => s.restore_from,
                 Page::Confirm if s.again => Page::Help,
                 Page::Confirm | Page::MetaOffer => Page::Backup,
                 Page::Locked | Page::Checks => Page::Connect,
@@ -1903,7 +2071,8 @@ fn wire(ui: &Main) {
     a.on_use_backup(|| {
         with(|s| {
             let Some(p) = s.found.clone() else { return };
-            s.settings.backups_made.insert(s.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default(), p.clone());
+            let who = s.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+            s.settings.backed_up(&who, p.clone());
             settings::save(&s.settings);
             s.backup = Some(p);
             s.show_backup();
@@ -1942,6 +2111,9 @@ fn wire(ui: &Main) {
                 s.settings.backups = p;
                 settings::save(&s.settings);
                 s.show_backup();
+                if s.page == Page::Keep {
+                    return s.show_keep();
+                }
                 s.look_back();
                 if s.page == Page::BackupStopped {
                     s.back_up();
@@ -2005,10 +2177,20 @@ fn wire(ui: &Main) {
             if s.at_work() {
                 return;
             }
+            s.ui().global::<App>().set_operation_why("".into());
             if p == Page::Horizon {
+                s.ui().global::<App>().set_keep_first(true);
                 s.look_for_choices();
             }
-            let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
+            if matches!(p, Page::Horizon | Page::Keep) {
+                s.show_keep();
+            }
+            if p == Page::Restore {
+                s.restore_from = s.page;
+                let of = s.restores();
+                s.look_for_steamos(of);
+            }
+            let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update | Page::Keep | Page::Restore);
             let way = if p == Page::Backup {
                 -1
             } else if deep(p) {
@@ -2122,6 +2304,8 @@ fn wire(ui: &Main) {
             s.again = true;
             // (it says who it is, or it is asked in its bootloader)
             let of = |serial: String| scan::Device { serial, mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
+            let who = s.who();
+            s.look_for_steamos(who);
             s.pick = Some(s.who()).filter(|w| !w.is_empty()).map(|w| s.quest().filter(|d| d.serial == w).cloned().unwrap_or_else(|| of(w)));
             s.show_backup();
             s.turn(Page::Confirm, 1);
@@ -2131,10 +2315,10 @@ fn wire(ui: &Main) {
         let who = with(|s| s.who()).unwrap_or_default();
         pick(
             // (looked at here, not on the window's thread: it goes through the whole file, 15,000 places of a disk)
-            move || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file().map(|p| (backup::of(&p, &who), p)),
+            move || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file().map(|p| (backup::of(&p, &who, System::Horizon), p)),
             |s, (about, p)| match about {
                 Ok(h) => {
-                    s.picked_meta = h.meta();
+                    s.picked_title = h.title();
                     s.picked_backup = Some(p);
                     s.choices();
                 }
@@ -2149,6 +2333,34 @@ fn wire(ui: &Main) {
             let backup = s.picked_backup.clone().filter(|_| i != 1);
             s.operate(Job::Horizon, backup);
         });
+    });
+    a.on_do_keep(|| {
+        with(|s| s.operate(Job::Keep, None));
+    });
+    a.on_pick_steamos(|| {
+        let who = with(|s| s.restores()).unwrap_or_default();
+        pick(
+            move || rfd::FileDialog::new().add_filter("SteamOS", &[backup::EXTENSION]).pick_file().map(|p| (backup::of(&p, &who, System::SteamOS), p)),
+            |s, (about, p)| match about {
+                Ok(h) => {
+                    s.steamos.retain(|b| b.1 != p);
+                    s.steamos.insert(0, (h, p));
+                    s.show_steamos();
+                }
+                Err(e) => s.flash(e.to_string()),
+            },
+        );
+    });
+    a.on_restore_steamos(|| {
+        with(|s| {
+            let i = s.ui().global::<App>().get_steamos_index();
+            if let Some((_, p)) = s.steamos.get(i.max(0) as usize).cloned() {
+                s.operate(Job::Restore, Some(p));
+            }
+        });
+    });
+    a.on_open_kept(|| {
+        with(|s| sys::open(s.kept.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
     });
     a.on_choose_headset(|i| {
         with(|s| s.choose_tab(i.max(0) as usize));
@@ -2476,7 +2688,11 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             built: None,
             of_built: false,
             picked_backup: None,
-            picked_meta: String::new(),
+            picked_title: String::new(),
+            steamos: Vec::new(),
+            restore_from: Page::Headset,
+            kept: None,
+            shown_used: Default::default(),
             pads_asked: false,
             found: None,
             log_due: false,
@@ -2929,6 +3145,84 @@ mod tests {
         f.change(|q| q[0].pads = pads("1.17.2"));
         until(&mut sc, Page::Confirm);
         drop(f);
+
+        // --- SteamOS kept, Horizon OS back, then SteamOS again in the middle of an installation
+        engine::fake::image();
+        let d = std::env::temp_dir().join(format!("q1app-gui-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // (another headset is plugged in all along: nothing is done to it)
+        let f = plug(&[("A1", At::SteamOS), ("B1", At::Android)]);
+        let mut sc = open(Page::Welcome);
+        with(|s| (s.settings.backups, s.dev) = (d.clone(), true));
+        look(&mut sc);
+        assert_eq!((page(), app.get_can_keep()), (Page::Headset, true));
+        with(|s| {
+            s.turn(Page::Keep, 1);
+            s.show_keep();
+        });
+        // (20 GB in use, 4.3 of them the swap file: 12.4 at most in the file)
+        assert_eq!(app.get_steamos_size().as_str(), tf("at-most", &[&bytes(with(|s| s.steamos_size().unwrap().file).unwrap())]));
+        with(|s| s.operate(Job::Keep, None));
+        assert!(app.get_operation_cancels() && !app.get_locked_open());
+        let done = |sc: &mut scan::Scanner| {
+            for _ in 0..600 {
+                look(sc);
+                if with(|s| s.job.is_none()).unwrap() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("it does not end");
+        };
+        done(&mut sc);
+        assert_eq!((page(), app.get_operation_done(), app.get_operation_folder(), f.at("A1")), (Page::Operation, true, true, At::SteamOS));
+        assert!(app.get_operation_end().contains("SteamOS 1.0.0"), "{}", app.get_operation_end());
+        let kept = with(|s| s.settings.steamos_backups["A1"].clone()).unwrap();
+        // the way back, without another backup: SteamOS' own is not offered for it
+        with(|s| {
+            s.turn(Page::Horizon, 1);
+            s.look_for_choices();
+        });
+        for _ in 0..200 {
+            if app.get_horizon_ready() {
+                break;
+            }
+            look(&mut sc);
+        }
+        assert_eq!((app.get_horizon_ready(), app.get_horizon_choices().row_count()), (true, 1), "as new, and nothing else");
+        app.set_keep_first(false);
+        with(|s| s.operate(Job::Horizon, None));
+        done(&mut sc);
+        assert_eq!((f.at("A1"), chosen().1), (At::Android, 0));
+        // it is installed again: its SteamOS is offered, and put back on it alone
+        let a1 = scan::Device { serial: "A1".into(), mode: scan::Mode::Android, product: scan::PRODUCT.into(), name: String::new(), storage: 64 };
+        with(|s| {
+            s.pick = Some(a1);
+            s.look_back();
+            s.turn(Page::Confirm, 1);
+        });
+        for _ in 0..200 {
+            if app.get_steamos_ready() {
+                break;
+            }
+            look(&mut sc);
+        }
+        assert!(app.get_steamos_found().starts_with("SteamOS 1.0.0, "), "{}", app.get_steamos_found());
+        with(|s| {
+            s.restore_from = Page::Confirm;
+            s.turn(Page::Restore, 1);
+            assert_eq!((s.restores().as_str(), s.steamos[0].1.as_path()), ("A1", kept.as_path()));
+            s.operate(Job::Restore, Some(kept.clone()));
+        });
+        done(&mut sc);
+        assert_eq!((page(), app.get_operation_why().as_str(), f.at("A1"), chosen()), (Page::Operation, "", At::SteamOS, ("A1".into(), 1)));
+        // a file that is gone: its page says why, and the headset is as it was
+        with(|s| s.operate(Job::Restore, Some(d.join("gone.q1backup"))));
+        done(&mut sc);
+        assert!(page() == Page::Restore && !app.get_operation_why().is_empty() && f.at("A1") == At::SteamOS);
+        assert!(f.done("B1").is_empty() && f.at("B1") == At::Android);
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
         STATE.with(|s| *s.borrow_mut() = None);
     }
 
@@ -2963,6 +3257,8 @@ mod tests {
             ("copy", 0.0),
             ("check", 0.0),
             ("erase", 0.0),
+            ("system", 0.0),
+            ("sysfiles", 0.0),
             ("data", 0.0),
             ("stock", 0.0),
             ("restart", 0.0),

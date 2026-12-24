@@ -414,5 +414,21 @@
  "meta-by-hand": "It can also be updated in the headset",
  "meta-by-hand-text": "Settings, System, Software update. We go on by ourselves once it is done.",
  "meta-unplugged-help": "Plug it back in: the update starts again by itself.",
- "cli-pads-skip": "Enter: go on without waiting"
+ "cli-pads-skip": "Enter: go on without waiting",
+ "backup-of-system": "This is a backup of {0}.",
+ "backup-no-system": "The system on this headset is not whole: there is nothing to back up.",
+ "keep-steamos": "Back up SteamOS",
+ "keeping-steamos": "Backing up SteamOS",
+ "steamos-kept": "SteamOS is backed up",
+ "restore": "Restore",
+ "restore-steamos": "Restore SteamOS",
+ "restoring-steamos": "Restoring SteamOS",
+ "steamos-restored": "SteamOS is back",
+ "steamos-restored-end": "Your account, your games and your settings are as they were when the backup was made.",
+ "restore-warning": "The backup replaces everything that is on the headset now. Once it has started, it can't be cancelled.",
+ "erase-restore": "Erase and restore SteamOS",
+ "no-steamos-backup": "No backup of SteamOS on this PC",
+ "steamos-backup-there": "You have a backup of SteamOS",
+ "keep-first": "Back up SteamOS first",
+ "horizon-warning-kept": "SteamOS, your games and their saves are erased from the headset and stay in the backup. Once it has started, it can't be cancelled."
 }

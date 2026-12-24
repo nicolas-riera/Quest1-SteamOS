@@ -29,6 +29,8 @@ pub struct Quest {
     pub done: Vec<String>,
     /// Whether its installer says its serial number.
     pub tells: bool,
+    /// What was written to its partitions, in their order: (partition, whose data).
+    pub wrote: Vec<(String, String)>,
     /// The installer's last job, and its state.
     pub job: (String, &'static str),
     /// Android's build and when it was made, "" when it does not say it.
@@ -90,6 +92,7 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         at: *at,
         steamos: *at == At::SteamOS,
         done: Vec::new(),
+        wrote: Vec::new(),
         tells: true,
         job: (String::new(), "idle"),
         build: Default::default(),
@@ -220,7 +223,7 @@ pub fn ssh(command: &str) -> Result<String, (i32, String)> {
         }
         let command = command.rsplit("|| exit 78; ").next().unwrap();
         if command.starts_with("quest1-pc state") {
-            return Ok(format!("{{\"battery\": 80, \"size\": 56000000000, \"version\": \"1-abcdef0\"}}\n{}\n", q.serial));
+            return Ok(format!("{{\"battery\": 80, \"used\": 20000000000, \"size\": 56000000000, \"version\": \"1-abcdef0\"}}\n{}\nswap 4294967296\n", q.serial));
         }
         if command != "true" {
             q.done.push(command.into());
@@ -262,12 +265,17 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let info = |q: &Quest| {
             let system = if q.steamos { json!("steamos") } else { json!(null) };
             let serial = if q.tells { q.serial.as_str() } else { "" };
-            json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "job": q.job.0, "state": q.job.1, "total": 0, "next": 0, "lines": [],
+            json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "version": "3-abcdef0", "commit": "abcdef0123", "release": "v1.0.0",
+                "job": q.job.0, "state": q.job.1, "total": 0, "next": 0, "lines": [],
                 "result": {"boot": "x/boot.img", "slot": q.slot}})
         };
         let said = match what {
             "GET /parts" => json!({"id": super::backup::ident(&q.serial), "slot": q.slot, "chunk": 1000, "parts": parts, "mark": "m"}),
-            w if w.starts_with("GET /chunk") => return (200, q.serial.as_bytes().repeat(200)),
+            // (SteamOS' pieces also say where they are from)
+            w if w.starts_with("GET /chunk") => {
+                let part = w.split(['=', '&']).nth(1).unwrap_or("");
+                return (200, if q.steamos { format!("{} {part}\n", q.serial).repeat(100) } else { q.serial.repeat(200) }.into_bytes());
+            }
             "GET /boot.img" => return (200, b"ANDROID!".to_vec()),
             w if w.starts_with("GET") => info(q),
             "POST /reboot" => {
@@ -276,6 +284,11 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
             }
             w => {
                 let (method, path) = w.split_once(' ').unwrap();
+                if method == "PUT" {
+                    let first = String::from_utf8_lossy(body).lines().next().unwrap_or("").to_string();
+                    q.steamos |= first.contains(' ');
+                    q.wrote.push((path.split(['=', '&']).nth(1).unwrap_or("").into(), first));
+                }
                 q.done.push(if method == "PUT" { format!("put {}", String::from_utf8_lossy(&body[..body.len().min(q.serial.len())])) } else { path.into() });
                 match path {
                     "/install" | "/repair" | "/rollback" | "/stock" | "/boot" => {

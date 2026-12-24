@@ -414,5 +414,21 @@
  "meta-by-hand": "Aktualizovat jde i v headsetu",
  "meta-by-hand-text": "Nastavení, Systém, Aktualizace softwaru. Až to bude hotové, budeme sami pokračovat.",
  "meta-unplugged-help": "Zapojte ho zpět: aktualizace začne sama znovu.",
- "cli-pads-skip": "Enter: pokračovat bez čekání"
+ "cli-pads-skip": "Enter: pokračovat bez čekání",
+ "backup-of-system": "Tohle je záloha systému {0}.",
+ "backup-no-system": "Systém v tomto headsetu není celý: není co zálohovat.",
+ "keep-steamos": "Zálohovat SteamOS",
+ "keeping-steamos": "Zálohování SteamOS",
+ "steamos-kept": "SteamOS je zálohovaný",
+ "restore": "Obnovit",
+ "restore-steamos": "Obnovit SteamOS",
+ "restoring-steamos": "Obnovování SteamOS",
+ "steamos-restored": "SteamOS je zpět",
+ "steamos-restored-end": "Účet, hry a nastavení jsou takové, jaké byly při záloze.",
+ "restore-warning": "Záloha nahradí vše, co je teď v headsetu. Po spuštění to nejde vrátit.",
+ "erase-restore": "Vymazat a obnovit SteamOS",
+ "no-steamos-backup": "V tomto PC není žádná záloha SteamOS",
+ "steamos-backup-there": "Máte zálohu SteamOS",
+ "keep-first": "Nejdřív zálohovat SteamOS",
+ "horizon-warning-kept": "SteamOS, vaše hry a jejich uložené pozice se z headsetu smažou a zůstanou v záloze. Po spuštění to nejde vrátit."
 }

@@ -4,7 +4,7 @@ import { Part } from "widgets.slint";
 export enum Page {
     none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
     backup, backing-up, backup-stopped, meta-offer, meta-updating, meta-stopped, pads, confirm, installing, stopped, done,
-    headset, update, help, dead, horizon, operation
+    headset, update, help, dead, horizon, keep, restore, operation
 }
 export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
 export enum Stop { failed, unplugged, crashed }
@@ -108,6 +108,8 @@ export global App {
     in property <string> operation-end;
     in property <string> operation-button;
     in property <bool> operation-done;
+    in property <bool> operation-cancels;
+    in property <bool> operation-folder; // it made a file, whose folder can be opened
 
     // --- the installing page's tips (src/tips.rs)
     in property <[string]> tips;
@@ -149,6 +151,23 @@ export global App {
     in property <bool> horizon-ready: true;   // false while the backups are looked for
     in-out property <int> horizon-index;
     in property <string> flash;          // a line that appears for a while: "Report copied"
+
+    // --- backups of SteamOS
+    in property <string> steamos-size;
+    in property <string> steamos-time;
+    in property <string> steamos-room;   // "5 GB free, 14 GB needed", "" when it fits
+    in property <string> steamos-found;  // the last one of the headset to install, "" without one
+    in property <[Choice]> steamos-choices;
+    in property <bool> steamos-ready: true;   // false while they are looked for
+    in-out property <int> steamos-index;
+    in property <bool> can-keep;         // the headset can be asked for one, or have one put back
+    in-out property <bool> keep-first;   // before Horizon OS
+    in property <string> keep-first-text;
+    in property <string> operation-why;  // why the last work of this page stopped
+    callback do-keep();
+    callback pick-steamos();
+    callback restore-steamos();
+    callback open-kept();
 
     // --- settings
     in property <[string]> languages;

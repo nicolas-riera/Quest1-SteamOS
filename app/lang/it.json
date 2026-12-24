@@ -414,5 +414,21 @@
  "meta-by-hand": "Si può fare anche nel visore",
  "meta-by-hand-text": "Impostazioni, Sistema, Aggiornamento software. Proseguiamo da soli appena è fatto.",
  "meta-unplugged-help": "Ricollegalo: l'aggiornamento ricomincia da solo.",
- "cli-pads-skip": "Invio: continua senza aspettare"
+ "cli-pads-skip": "Invio: continua senza aspettare",
+ "backup-of-system": "Questo è un backup di {0}.",
+ "backup-no-system": "Il sistema di questo visore è incompleto: non c'è niente da salvare.",
+ "keep-steamos": "Fai il backup di SteamOS",
+ "keeping-steamos": "Backup di SteamOS",
+ "steamos-kept": "Il backup di SteamOS è fatto",
+ "restore": "Ripristina",
+ "restore-steamos": "Ripristina SteamOS",
+ "restoring-steamos": "Ripristino di SteamOS",
+ "steamos-restored": "SteamOS è tornato",
+ "steamos-restored-end": "Account, giochi e impostazioni sono come al momento del backup.",
+ "restore-warning": "Il backup sostituisce tutto quello che c'è ora sul visore. Una volta avviato, non si può annullare.",
+ "erase-restore": "Cancella e ripristina SteamOS",
+ "no-steamos-backup": "Nessun backup di SteamOS su questo PC",
+ "steamos-backup-there": "Hai un backup di SteamOS",
+ "keep-first": "Fai prima il backup di SteamOS",
+ "horizon-warning-kept": "SteamOS, i tuoi giochi e i salvataggi vengono cancellati dal visore e restano nel backup. Una volta avviato, non si può annullare."
 }

@@ -1,6 +1,6 @@
 {
  "a1": "Inte än. Det kommer snart.",
- "a2": "Ja. Appen lägger tillbaka din säkerhetskopia, eller installerar Horizon OS som nytt.",
+ "a2": "Ja. Appen lägger tillbaka din säkerhetskopia, eller installerar Horizon OS som nytt. Den kan också spara SteamOS, så att du kan gå tillbaka till det.",
  "a3": "Nej. Installationen raderar dem. Det Meta sparar online finns kvar på ditt konto.",
  "a4": "Nej. Installationsprogrammet laddar ner den hos dig, från Valves servrar och Metas sista Quest 1-uppdatering.",
  "a5": "Det är vibekodat: skrivet av en AI, styrt av en människa och testat på riktig hårdvara.",
@@ -12,6 +12,7 @@
  "c2": "Öppnar filerna på datorn",
  "c3": "Uppdaterar och reparerar",
  "c4": "Tar tillbaka Horizon OS",
+ "c5": "Säkerhetskopierar och återställer SteamOS",
  "contrib-t": "Medverkande",
  "covers": "Spelomslagen hämtas från Steam och tillhör sina utgivare. Inga kakor, ingen spårning.",
  "d-cast": "Steams åskådarläge, för dem runt omkring.",

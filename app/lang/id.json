@@ -414,5 +414,21 @@
  "meta-by-hand": "Bisa juga diperbarui dari headset",
  "meta-by-hand-text": "Pengaturan, Sistem, Pembaruan perangkat lunak. Kita lanjut sendiri setelah selesai.",
  "meta-unplugged-help": "Colokkan lagi: pembaruan mulai ulang sendiri.",
- "cli-pads-skip": "Enter: lanjut tanpa menunggu"
+ "cli-pads-skip": "Enter: lanjut tanpa menunggu",
+ "backup-of-system": "Ini cadangan {0}.",
+ "backup-no-system": "Sistem di headset ini tidak utuh: tidak ada yang bisa dicadangkan.",
+ "keep-steamos": "Cadangkan SteamOS",
+ "keeping-steamos": "Mencadangkan SteamOS",
+ "steamos-kept": "SteamOS sudah dicadangkan",
+ "restore": "Pulihkan",
+ "restore-steamos": "Pulihkan SteamOS",
+ "restoring-steamos": "Memulihkan SteamOS",
+ "steamos-restored": "SteamOS sudah kembali",
+ "steamos-restored-end": "Akun, game, dan pengaturanmu sama seperti saat cadangan dibuat.",
+ "restore-warning": "Cadangan menggantikan semua yang ada di headset sekarang. Setelah dimulai, tidak bisa dibatalkan.",
+ "erase-restore": "Hapus dan pulihkan SteamOS",
+ "no-steamos-backup": "Tidak ada cadangan SteamOS di PC ini",
+ "steamos-backup-there": "Kamu punya cadangan SteamOS",
+ "keep-first": "Cadangkan SteamOS dulu",
+ "horizon-warning-kept": "SteamOS, game, dan data simpanannya dihapus dari headset dan tetap ada di cadangan. Setelah dimulai, tidak bisa dibatalkan."
 }

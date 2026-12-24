@@ -414,5 +414,21 @@
  "meta-by-hand": "Може да се актуализира и в хедсета",
  "meta-by-hand-text": "Настройки, Система, Софтуерна актуализация. Щом свърши, продължаваме сами.",
  "meta-unplugged-help": "Свържете го пак: актуализацията започва отначало сама.",
- "cli-pads-skip": "Enter: напред без изчакване"
+ "cli-pads-skip": "Enter: напред без изчакване",
+ "backup-of-system": "Това е копие на {0}.",
+ "backup-no-system": "Системата на този хедсет не е цяла: няма какво да се архивира.",
+ "keep-steamos": "Архивиране на SteamOS",
+ "keeping-steamos": "SteamOS се архивира",
+ "steamos-kept": "SteamOS е архивирана",
+ "restore": "Възстановяване",
+ "restore-steamos": "Възстановяване на SteamOS",
+ "restoring-steamos": "SteamOS се възстановява",
+ "steamos-restored": "SteamOS е върната",
+ "steamos-restored-end": "Профилът, игрите и настройките ви са каквито бяха при архивирането.",
+ "restore-warning": "Копието заменя всичко, което сега е на хедсета. Веднъж започнато, не може да се отмени.",
+ "erase-restore": "Изтриване и възстановяване на SteamOS",
+ "no-steamos-backup": "На този компютър няма копие на SteamOS",
+ "steamos-backup-there": "Имате копие на SteamOS",
+ "keep-first": "Първо архивиране на SteamOS",
+ "horizon-warning-kept": "SteamOS, игрите и записите им се изтриват от хедсета и остават в копието. Веднъж започнато, не може да се отмени."
 }

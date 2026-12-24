@@ -141,7 +141,7 @@ export component Tabs inherits Rectangle {
     in property <Page> page;
     height: 64px;
     background: Theme.bg;
-    property <bool> help: page == Page.help || page == Page.dead || page == Page.horizon || page == Page.operation;
+    property <bool> help: page == Page.help || page == Page.dead || page == Page.horizon || (page == Page.operation && !App.operation-cancels);
     HorizontalLayout {
         padding-left: clamp(root.width * 5%, 20px, 64px);
         padding-right: self.padding-left;

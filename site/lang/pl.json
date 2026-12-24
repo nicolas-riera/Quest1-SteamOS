@@ -1,6 +1,6 @@
 {
  "a1": "Jeszcze nie. Już wkrótce.",
- "a2": "Tak. Aplikacja przywraca twoją kopię albo instaluje Horizon OS jak w nowym urządzeniu.",
+ "a2": "Tak. Aplikacja przywraca twoją kopię albo instaluje Horizon OS jak w nowym urządzeniu. Może też zachować SteamOS, żeby dało się do niego wrócić.",
  "a3": "Nie. Instalacja je usuwa. To, co Meta trzyma online, zostaje na twoim koncie.",
  "a4": "Nie. Instalator pobiera je u ciebie, z serwerów Valve i z ostatniej aktualizacji Quest 1 od Meta.",
  "a5": "Powstał przez vibe coding: napisany przez AI, prowadzony przez człowieka i sprawdzony na prawdziwym sprzęcie.",
@@ -12,6 +12,7 @@
  "c2": "Otwiera ich pliki na PC",
  "c3": "Aktualizuje i naprawia",
  "c4": "Przywraca Horizon OS",
+ "c5": "Robi kopię SteamOS i ją przywraca",
  "contrib-t": "Współtwórcy",
  "covers": "Okładki gier są ładowane ze Steam i należą do ich wydawców. Bez ciasteczek i śledzenia.",
  "d-cast": "Tryb widza Steam dla osób obok.",

@@ -134,6 +134,7 @@ fn main() {
             a.set_system_next(if next.is_empty() { String::new() } else { tf("version-next", &[next]) }.into());
             a.set_update_title(tf("version-out", &["1.1"]).into());
             a.set_built("".into());
+            a.set_can_keep(!matches!(h, Headset::Away | Headset::Horizon));
         })
     };
     let good = checks(&ok, 1 << 40, true);
@@ -388,6 +389,7 @@ fn main() {
         ),
         ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
         ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
+        ("headset-current", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "")), // (the website's)
         (
             "headset-built",
             Page::Headset,
@@ -458,7 +460,54 @@ fn main() {
         ),
         ("help", Page::Help, Box::new(|_| {})),
         ("dead", Page::Dead, Box::new(|_| {})),
-        ("horizon", Page::Horizon, Box::new(|_| {})),
+        ("horizon", Page::Horizon, Box::new(|a| {
+            a.set_can_keep(true);
+            a.set_keep_first(true);
+            a.set_steamos_size(tf("at-most", &[&bytes(11_600_000_000)]).into());
+            a.set_steamos_time(tf("minutes", &["9"]).into());
+            a.set_keep_first_text(format!("{} ({}, {})", t("keep-first"), tf("at-most", &[&bytes(11_600_000_000)]), tf("minutes", &["9"])).into());
+        })),
+        ("keep", Page::Keep, Box::new(|_| {})),
+        ("keep-no-room", Page::Keep, Box::new(|a| a.set_steamos_room(tf("room-low", &[&bytes(5_200_000_000), &bytes(11_600_000_000)]).into()))),
+        ("restore-none", Page::Restore, Box::new(|a| a.set_steamos_room("".into()))),
+        ("restore", Page::Restore, Box::new(|a| {
+            let one = |version: &str, day: &str, size: u64| Choice { name: format!("SteamOS {version}").into(), detail: format!("{day}, {}", bytes(size)).into() };
+            a.set_steamos_choices(model(vec![one("1.1", "2026-12-24 15:02", 9_300_000_000), one("1.0", "2026-12-20 21:40", 7_800_000_000)]));
+        })),
+        ("confirm-restore", Page::Confirm, Box::new(|a| {
+            a.set_step(3);
+            a.set_step_value(0.6);
+            a.set_backup_made(true);
+            a.set_steamos_found(format!("SteamOS 1.1, 2026-12-24 15:02, {}", bytes(9_300_000_000)).into());
+        })),
+        ("keeping", Page::Operation, Box::new(|a| {
+            a.set_step(0);
+            let mut c = Course::new(&[("files", 5.0), ("boot", 45.0), ("copy", 330.0), ("check", 20.0), ("first", 45.0)]);
+            c.event(&Event::Start("copy".into()));
+            c.event(&Event::Progress("copy".into(), 5_400_000_000, 13_200_000_000));
+            a.set_parts(model(gui::parts(&c, true)));
+            a.set_value(c.value() as f32);
+            a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+            a.set_step_name(t("backup-copy").into());
+            a.set_step_detail(tf("of", &[&bytes(c.done), &bytes(c.total)]).into());
+            a.set_operation_title(t("keeping-steamos").into());
+            a.set_remains(tf("remains", &["5"]).into());
+            a.set_operation_cancels(true);
+            a.set_at_work(true);
+        })),
+        ("kept", Page::Operation, Box::new(|a| {
+            a.set_at_work(false);
+            a.set_operation_title(t("steamos-kept").into());
+            a.set_operation_end(format!("Oculus Quest 1PEXAMPLE04F2A 2026-12-24 SteamOS 1.1, {}", bytes(9_300_000_000)).into());
+            a.set_operation_button(t("to-headset").into());
+            a.set_operation_done(true);
+            a.set_operation_folder(true);
+        })),
+        ("restored", Page::Operation, Box::new(|a| {
+            a.set_operation_title(t("steamos-restored").into());
+            a.set_operation_end(t("steamos-restored-end").into());
+            a.set_operation_folder(false);
+        })),
         (
             "operation",
             Page::Operation,
@@ -470,6 +519,8 @@ fn main() {
                 a.set_step_name(t("op-system-files").into());
                 a.set_step_detail("".into());
                 a.set_operation_title(t("repairing").into());
+                a.set_operation_done(false);
+                a.set_operation_cancels(false);
                 a.set_remains(tf("remains", &["2"]).into());
             }),
         ),

@@ -414,5 +414,21 @@
  "meta-by-hand": "Elle peut aussi se faire dans le casque",
  "meta-by-hand-text": "Paramètres, Système, Mise à jour logicielle. On continue tout seuls dès que c'est fait.",
  "meta-unplugged-help": "Rebranche-le : la mise à jour recommence toute seule.",
- "cli-pads-skip": "Entrée : continuer sans attendre"
+ "cli-pads-skip": "Entrée : continuer sans attendre",
+ "backup-of-system": "C'est une sauvegarde de {0}.",
+ "backup-no-system": "Le système de ce casque est incomplet : il n'y a rien à sauvegarder.",
+ "keep-steamos": "Sauvegarder SteamOS",
+ "keeping-steamos": "Sauvegarde de SteamOS",
+ "steamos-kept": "SteamOS est sauvegardé",
+ "restore": "Restaurer",
+ "restore-steamos": "Restaurer SteamOS",
+ "restoring-steamos": "Restauration de SteamOS",
+ "steamos-restored": "SteamOS est de retour",
+ "steamos-restored-end": "Ton compte, tes jeux et tes réglages sont comme au moment de la sauvegarde.",
+ "restore-warning": "La sauvegarde remplace tout ce qui est sur le casque maintenant. Une fois lancé, on ne peut plus annuler.",
+ "erase-restore": "Effacer et restaurer SteamOS",
+ "no-steamos-backup": "Aucune sauvegarde de SteamOS sur ce PC",
+ "steamos-backup-there": "Tu as une sauvegarde de SteamOS",
+ "keep-first": "Sauvegarder SteamOS d'abord",
+ "horizon-warning-kept": "SteamOS, tes jeux et tes parties sont effacés du casque et restent dans la sauvegarde. Une fois lancé, on ne peut plus annuler."
 }

@@ -414,5 +414,21 @@
  "meta-by-hand": "Başlığın içinden de güncellenebilir",
  "meta-by-hand-text": "Ayarlar, Sistem, Yazılım güncellemesi. Bitince kendiliğimizden devam ederiz.",
  "meta-unplugged-help": "Yeniden takın: güncelleme kendiliğinden baştan başlar.",
- "cli-pads-skip": "Enter: beklemeden devam et"
+ "cli-pads-skip": "Enter: beklemeden devam et",
+ "backup-of-system": "Bu, {0} yedeği.",
+ "backup-no-system": "Bu başlıktaki sistem eksik: yedeklenecek bir şey yok.",
+ "keep-steamos": "SteamOS'u yedekle",
+ "keeping-steamos": "SteamOS yedekleniyor",
+ "steamos-kept": "SteamOS yedeklendi",
+ "restore": "Geri yükle",
+ "restore-steamos": "SteamOS'u geri yükle",
+ "restoring-steamos": "SteamOS geri yükleniyor",
+ "steamos-restored": "SteamOS geri geldi",
+ "steamos-restored-end": "Hesabınız, oyunlarınız ve ayarlarınız yedeğin alındığı andaki gibi.",
+ "restore-warning": "Yedek, şu anda başlıkta olan her şeyin yerini alır. Başladıktan sonra geri alınamaz.",
+ "erase-restore": "Sil ve SteamOS'u geri yükle",
+ "no-steamos-backup": "Bu bilgisayarda SteamOS yedeği yok",
+ "steamos-backup-there": "Bir SteamOS yedeğiniz var",
+ "keep-first": "Önce SteamOS'u yedekle",
+ "horizon-warning-kept": "SteamOS, oyunlarınız ve kayıtları başlıktan silinir, yedekte kalır. Başladıktan sonra geri alınamaz."
 }

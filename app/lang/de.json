@@ -414,5 +414,21 @@
  "meta-by-hand": "Es geht auch direkt im Headset",
  "meta-by-hand-text": "Einstellungen, System, Softwareupdate. Danach geht es hier von selbst weiter.",
  "meta-unplugged-help": "Schließ es wieder an: Das Update beginnt von selbst neu.",
- "cli-pads-skip": "Eingabetaste: ohne Warten weiter"
+ "cli-pads-skip": "Eingabetaste: ohne Warten weiter",
+ "backup-of-system": "Das ist ein Backup von {0}.",
+ "backup-no-system": "Das System auf diesem Headset ist unvollständig: Es gibt nichts zu sichern.",
+ "keep-steamos": "SteamOS sichern",
+ "keeping-steamos": "SteamOS wird gesichert",
+ "steamos-kept": "SteamOS ist gesichert",
+ "restore": "Wiederherstellen",
+ "restore-steamos": "SteamOS wiederherstellen",
+ "restoring-steamos": "SteamOS wird wiederhergestellt",
+ "steamos-restored": "SteamOS ist zurück",
+ "steamos-restored-end": "Dein Konto, deine Spiele und deine Einstellungen sind wie zum Zeitpunkt des Backups.",
+ "restore-warning": "Das Backup ersetzt alles, was jetzt auf dem Headset ist. Einmal gestartet, lässt sich das nicht rückgängig machen.",
+ "erase-restore": "Löschen und SteamOS wiederherstellen",
+ "no-steamos-backup": "Kein Backup von SteamOS auf diesem PC",
+ "steamos-backup-there": "Du hast ein Backup von SteamOS",
+ "keep-first": "SteamOS zuerst sichern",
+ "horizon-warning-kept": "SteamOS, deine Spiele und ihre Spielstände werden vom Headset gelöscht und bleiben im Backup. Einmal gestartet, lässt sich das nicht rückgängig machen."
 }

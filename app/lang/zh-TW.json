@@ -414,5 +414,21 @@
  "meta-by-hand": "也可以在頭戴裝置中更新",
  "meta-by-hand-text": "開啟「設定」「系統」「軟體更新」。完成後會自動繼續。",
  "meta-unplugged-help": "重新接上：更新會自動重新開始。",
- "cli-pads-skip": "Enter：不等待直接繼續"
+ "cli-pads-skip": "Enter：不等待直接繼續",
+ "backup-of-system": "這是 {0} 的備份。",
+ "backup-no-system": "這台頭戴裝置的系統不完整，沒有可備份的內容。",
+ "keep-steamos": "備份 SteamOS",
+ "keeping-steamos": "正在備份 SteamOS",
+ "steamos-kept": "SteamOS 已備份",
+ "restore": "還原",
+ "restore-steamos": "還原 SteamOS",
+ "restoring-steamos": "正在還原 SteamOS",
+ "steamos-restored": "SteamOS 回來了",
+ "steamos-restored-end": "你的帳戶、遊戲和設定與備份時完全一樣。",
+ "restore-warning": "備份會取代頭戴裝置上現有的所有內容。一旦開始便無法復原。",
+ "erase-restore": "清除並還原 SteamOS",
+ "no-steamos-backup": "這台電腦上沒有 SteamOS 的備份",
+ "steamos-backup-there": "你有一份 SteamOS 的備份",
+ "keep-first": "先備份 SteamOS",
+ "horizon-warning-kept": "SteamOS、你的遊戲及其存檔會從頭戴裝置清除，並保留在備份中。一旦開始便無法復原。"
 }

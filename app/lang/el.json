@@ -414,5 +414,21 @@
  "meta-by-hand": "Ενημερώνεται και μέσα από το headset",
  "meta-by-hand-text": "Ρυθμίσεις, Σύστημα, Ενημέρωση λογισμικού. Μόλις τελειώσει, συνεχίζουμε μόνοι μας.",
  "meta-unplugged-help": "Συνδέστε το ξανά: η ενημέρωση ξαναρχίζει μόνη της.",
- "cli-pads-skip": "Enter: συνέχεια χωρίς αναμονή"
+ "cli-pads-skip": "Enter: συνέχεια χωρίς αναμονή",
+ "backup-of-system": "Αυτό είναι αντίγραφο του {0}.",
+ "backup-no-system": "Το σύστημα αυτού του headset δεν είναι πλήρες: δεν υπάρχει κάτι για αντίγραφο.",
+ "keep-steamos": "Αντίγραφο του SteamOS",
+ "keeping-steamos": "Δημιουργία αντιγράφου του SteamOS",
+ "steamos-kept": "Το αντίγραφο του SteamOS έγινε",
+ "restore": "Επαναφορά",
+ "restore-steamos": "Επαναφορά του SteamOS",
+ "restoring-steamos": "Το SteamOS επαναφέρεται",
+ "steamos-restored": "Το SteamOS επανήλθε",
+ "steamos-restored-end": "Ο λογαριασμός, τα παιχνίδια και οι ρυθμίσεις σας είναι όπως όταν έγινε το αντίγραφο.",
+ "restore-warning": "Το αντίγραφο αντικαθιστά όλα όσα έχει τώρα το headset. Αφού ξεκινήσει, δεν αναιρείται.",
+ "erase-restore": "Διαγραφή και επαναφορά SteamOS",
+ "no-steamos-backup": "Κανένα αντίγραφο του SteamOS σε αυτόν τον υπολογιστή",
+ "steamos-backup-there": "Έχετε αντίγραφο του SteamOS",
+ "keep-first": "Πρώτα αντίγραφο του SteamOS",
+ "horizon-warning-kept": "Το SteamOS, τα παιχνίδια σας και οι αποθηκεύσεις τους διαγράφονται από το headset και μένουν στο αντίγραφο. Αφού ξεκινήσει, δεν αναιρείται."
 }

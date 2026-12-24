@@ -414,5 +414,21 @@
  "meta-by-hand": "Päivityksen voi tehdä myös laseissa",
  "meta-by-hand-text": "Asetukset, Järjestelmä, Ohjelmistopäivitys. Jatkamme itsestään, kun se on valmis.",
  "meta-unplugged-help": "Kytke ne uudelleen: päivitys alkaa itsestään alusta.",
- "cli-pads-skip": "Enter: jatka odottamatta"
+ "cli-pads-skip": "Enter: jatka odottamatta",
+ "backup-of-system": "Tämä on varmuuskopio: {0}.",
+ "backup-no-system": "Näiden lasien järjestelmä ei ole ehjä: varmuuskopioitavaa ei ole.",
+ "keep-steamos": "Varmuuskopioi SteamOS",
+ "keeping-steamos": "SteamOS varmuuskopioidaan",
+ "steamos-kept": "SteamOS on varmuuskopioitu",
+ "restore": "Palauta",
+ "restore-steamos": "Palauta SteamOS",
+ "restoring-steamos": "SteamOS palautetaan",
+ "steamos-restored": "SteamOS on palautettu",
+ "steamos-restored-end": "Tilisi, pelisi ja asetuksesi ovat sellaisina kuin ne olivat varmuuskopiota tehtäessä.",
+ "restore-warning": "Varmuuskopio korvaa kaiken, mitä laseissa nyt on. Kun toiminto on alkanut, sitä ei voi perua.",
+ "erase-restore": "Tyhjennä ja palauta SteamOS",
+ "no-steamos-backup": "Tällä koneella ei ole SteamOS-varmuuskopiota",
+ "steamos-backup-there": "Sinulla on SteamOS-varmuuskopio",
+ "keep-first": "Varmuuskopioi ensin SteamOS",
+ "horizon-warning-kept": "SteamOS, pelisi ja niiden tallennukset poistetaan laseista, ja ne säilyvät varmuuskopiossa. Kun toiminto on alkanut, sitä ei voi perua."
 }

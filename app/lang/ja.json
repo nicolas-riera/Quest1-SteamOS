@@ -414,5 +414,21 @@
  "meta-by-hand": "ヘッドセットで更新することもできます",
  "meta-by-hand-text": "「設定」「システム」「ソフトウェアアップデート」を開きます。終わると自動で次に進みます。",
  "meta-unplugged-help": "つなぎ直すと、アップデートは自動でやり直されます。",
- "cli-pads-skip": "Enter: 待たずに続ける"
+ "cli-pads-skip": "Enter: 待たずに続ける",
+ "backup-of-system": "これは {0} のバックアップです。",
+ "backup-no-system": "このヘッドセットのシステムは不完全なため、バックアップするものがありません。",
+ "keep-steamos": "SteamOSをバックアップ",
+ "keeping-steamos": "SteamOSをバックアップ中",
+ "steamos-kept": "SteamOSをバックアップしました",
+ "restore": "復元する",
+ "restore-steamos": "SteamOSを復元",
+ "restoring-steamos": "SteamOSを復元中",
+ "steamos-restored": "SteamOSに戻りました",
+ "steamos-restored-end": "アカウント、ゲーム、設定はバックアップした時のままです。",
+ "restore-warning": "今ヘッドセットにあるものはすべてバックアップの内容に置き換わります。開始すると元に戻せません。",
+ "erase-restore": "消去してSteamOSを復元",
+ "no-steamos-backup": "このPCにSteamOSのバックアップはありません",
+ "steamos-backup-there": "SteamOSのバックアップがあります",
+ "keep-first": "先にSteamOSをバックアップする",
+ "horizon-warning-kept": "SteamOS、ゲーム、そのセーブデータはヘッドセットから消去され、バックアップに残ります。開始すると元に戻せません。"
 }

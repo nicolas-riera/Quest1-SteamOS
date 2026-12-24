@@ -1,4 +1,5 @@
 //! What the app remembers: %APPDATA%\Quest1-SteamOS\settings.json, or ~/.config/quest1-steamos/settings.json.
+use crate::engine::backup::{self, System};
 use crate::sys;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
@@ -24,6 +25,8 @@ pub struct Settings {
     pub chosen: String,
     /// The last backup of each headset, by its serial number ("": from before 2026-12-24, it was not kept whose it is).
     pub backups_made: BTreeMap<String, PathBuf>,
+    /// The same of SteamOS: neither hides the other.
+    pub steamos_backups: BTreeMap<String, PathBuf>,
     /// (what these were until then: one of each)
     #[serde(skip_serializing)]
     last_backup: Option<PathBuf>,
@@ -39,6 +42,8 @@ pub struct Known {
     pub storage: u32,
     pub battery: u32,
     pub used: u64,
+    /// What of it is its swap file.
+    pub swap: u64,
     pub version: String,
     /// Unix time.
     pub seen: u64,
@@ -56,6 +61,7 @@ impl Default for Settings {
             headsets: Vec::new(),
             chosen: String::new(),
             backups_made: BTreeMap::new(),
+            steamos_backups: BTreeMap::new(),
             last_backup: None,
             headset: None,
         }
@@ -107,9 +113,11 @@ impl Settings {
     /// The app no longer knows of it; nothing is done to the headset nor to its backups. True when it was the last one: the app is as new.
     pub fn forget(&mut self, serial: &str) -> bool {
         self.gone(serial);
-        self.backups_made.remove(serial);
-        if self.headsets.is_empty() {
-            self.backups_made.clear();
+        for made in [&mut self.backups_made, &mut self.steamos_backups] {
+            made.remove(serial);
+            if self.headsets.is_empty() {
+                made.clear();
+            }
         }
         self.headsets.is_empty()
     }
@@ -128,9 +136,16 @@ impl Settings {
         }
     }
 
-    /// Where a backup of this headset may be, beside the folder of the backups.
+    /// A backup of this headset was made, or chosen.
+    pub fn backed_up(&mut self, serial: &str, p: PathBuf) {
+        let steamos = backup::first_line(&p).is_some_and(|h| h.system == System::SteamOS);
+        let made = if steamos { &mut self.steamos_backups } else { &mut self.backups_made };
+        made.insert(serial.into(), p);
+    }
+
+    /// Where a backup of this headset may be, beside the folder of the backups: of either system, its first line says which.
     pub fn backups_of(&self, serial: &str) -> Vec<PathBuf> {
-        let mine = self.backups_made.iter().filter(|(s, _)| serial.is_empty() || s.is_empty() || *s == serial);
+        let mine = self.backups_made.iter().chain(&self.steamos_backups).filter(|(s, _)| serial.is_empty() || s.is_empty() || *s == serial);
         mine.map(|(_, p)| p.clone()).collect()
     }
 }
@@ -265,6 +280,8 @@ mod tests {
         s.backups_made = BTreeMap::from([("A".into(), "a".into()), ("B".into(), "b".into())]);
         assert_eq!(s.backups_of("B"), [PathBuf::from("b")]);
         assert_eq!(s.backups_of("").len(), 2);
+        s.steamos_backups.insert("B".into(), "steam".into());
+        assert_eq!(s.backups_of("B"), [PathBuf::from("b"), PathBuf::from("steam")], "the way back stays known");
         // one that is plugged in alone is shown, but never in the place of one that is there
         let f = |b: &[&str], n: &[&str]| s.follows(&b.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &n.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!((f(&[], &["A"]), f(&["B"], &["B", "A"]), f(&[], &["A", "C"])), (Some("A".into()), None, None));

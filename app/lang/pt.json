@@ -414,5 +414,21 @@
  "meta-by-hand": "Também se pode atualizar no headset",
  "meta-by-hand-text": "Definições, Sistema, Atualização de software. Avançamos sozinhos quando acabar.",
  "meta-unplugged-help": "Volta a ligá-lo: a atualização recomeça sozinha.",
- "cli-pads-skip": "Enter: continuar sem esperar"
+ "cli-pads-skip": "Enter: continuar sem esperar",
+ "backup-of-system": "Esta é uma cópia do {0}.",
+ "backup-no-system": "O sistema deste headset não está completo: não há nada para copiar.",
+ "keep-steamos": "Copiar o SteamOS",
+ "keeping-steamos": "A copiar o SteamOS",
+ "steamos-kept": "A cópia do SteamOS está feita",
+ "restore": "Repor",
+ "restore-steamos": "Repor o SteamOS",
+ "restoring-steamos": "A repor o SteamOS",
+ "steamos-restored": "O SteamOS voltou",
+ "steamos-restored-end": "A tua conta, os teus jogos e as definições estão como quando a cópia foi feita.",
+ "restore-warning": "A cópia substitui tudo o que está agora no headset. Depois de começar, não dá para anular.",
+ "erase-restore": "Apagar e repor o SteamOS",
+ "no-steamos-backup": "Não há nenhuma cópia do SteamOS neste PC",
+ "steamos-backup-there": "Tens uma cópia do SteamOS",
+ "keep-first": "Copiar primeiro o SteamOS",
+ "horizon-warning-kept": "O SteamOS, os teus jogos e os dados guardados são apagados do headset e ficam na cópia. Depois de começar, não dá para anular."
 }

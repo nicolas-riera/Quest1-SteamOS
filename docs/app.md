@@ -33,7 +33,7 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
-  ("Oculus Quest 1PABCDE0123456 2026-12-24.q1backup") and in its header since 2026-12-24; older ones are found and restored the same.
+  ("Oculus Quest 1PABCDE0123456 2026-12-24 Horizon OS v7.q1backup") and in its header since 2026-12-24; older ones are found and restored the same.
   Its header also says which version of Horizon OS it holds, and every page that names a backup shows it; an older file's is found from its build.
   The same hash finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
 - **What a backup puts back** is [below](#what-a-backup-puts-back-2026-12-24): not every partition.
@@ -89,6 +89,38 @@ missing. Three things are not as they were:
 
 A backup is only this whole for the slot that was in use when it was made. A headset that Meta's updater updates **twice** after the backup (by hand,
 over Wi-Fi) has a new boot chain in both slots, and the old system would start on that one.
+
+## Backups of SteamOS (2026-12-24, issue #173)
+
+A headset that runs SteamOS can be kept in a file too, and put back: as it was at some moment, or after a while on Horizon OS.
+
+- **Where:** "Backup" on the headset's page, "Restore SteamOS" there and on "Help", a box "Back up SteamOS first" on the page of the way back
+  to Horizon OS (ticked when there is room for it; the backup and the way back are then one work), and, before an installation,
+  "You have a backup of SteamOS" when the PC has one of that headset. On the command line `backup` keeps the system that is there, `restore
+  FILE` puts back the one that the file holds, and `stock` asks whether to back up first.
+- **The same file and the same copy** as a backup of Horizon OS (`backup.rs`, `installer/blocks.py`). Its header says which system it holds
+  (`system`), its name too ("Oculus Quest 1PABCDE0123456 2026-12-24 SteamOS 1.0.0.q1backup"); a file without it is Horizon OS'. What is there
+  is asked of the installer, never guessed from the page. Each page offers its own kind only, and a file of the other kind, or of another
+  headset, is refused before anything is written. Half an installation is not backed up.
+- **What it holds:** `boot_a`, `boot_b` and `userdata`'s blocks in use: all versions on the headset with their boot images, `/home`, `/var`,
+  `/data` (the room, the tracking's maps). `system_a` and `system_b` stay out: an installation erases them, and SteamOS has its own copy of
+  what it takes of Meta's system (`device/holo-android-blobs.sh`). Put back over Horizon OS, SteamOS leaves that system in them, unused.
+- **Not the swap file's contents**: 4 GB that are of no use after a restart, and hold whatever the programs held. They are put back as zeros.
+- **Unlike Horizon OS' own, SteamOS' storage is not encrypted**: the file holds the Steam login, the Wi-Fi's passwords and the ssh keys as they
+  are on the headset. Whoever has the file has them.
+- **The slot.** SteamOS starts from the slot in use, not from the one it had: Meta's updater may have run meanwhile, and the slot in use has the
+  newer boot chain. When the two differ, the boot image that was in use goes to the slot in use, and the other one to the other: they are not
+  always the same (the app's "Go back" writes one of them only). A new version that was on trial at that moment is then given up by the
+  initramfs ("has a boot image that does not start") and the version in use starts.
+- **SteamOS is shut down first**, not cut off. One that was switched off in the middle of something is read after its journal was replayed.
+- **The size is told before**, from what the headset says of its storage: what is in use without the swap file, 8 GB of it (the system, SteamVR
+  and Steam) counted as half. Holo's files take 0.43 of their size in the file, games nearly all of it. The page says when the folder has less room.
+
+Checked on files, with a storage made by the installer's own options, the real `agent.py` and the app's own code: a 56 GB
+file system with Holo's 2.5 GB, 600 MB of made-up games and a swap file with 900 MB of rubbish in it, copied by the Windows app out of WSL
+(1.83 GB, 1.95 said before) and put back on another one full of something else. `e2fsck -f` finds nothing, every file is the same with its
+owner, mode and date, the swap file is zeros behind its first block, and `system_a`, `system_b` and `persist` were not written.
+On a headset, nothing of it has run.
 
 ## Several headsets (2026-12-24)
 

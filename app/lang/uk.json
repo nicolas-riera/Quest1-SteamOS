@@ -414,5 +414,21 @@
  "meta-by-hand": "Оновити можна й у самій гарнітурі",
  "meta-by-hand-text": "«Налаштування», «Система», «Оновлення ПЗ». Коли все закінчиться, ми продовжимо самі.",
  "meta-unplugged-help": "Під’єднайте її знову: оновлення почнеться заново саме.",
- "cli-pads-skip": "Enter: продовжити без очікування"
+ "cli-pads-skip": "Enter: продовжити без очікування",
+ "backup-of-system": "Це копія {0}.",
+ "backup-no-system": "Система на цій гарнітурі неповна: копіювати нічого.",
+ "keep-steamos": "Зробити копію SteamOS",
+ "keeping-steamos": "Створення копії SteamOS",
+ "steamos-kept": "Копія SteamOS готова",
+ "restore": "Відновити",
+ "restore-steamos": "Відновити SteamOS",
+ "restoring-steamos": "Відновлення SteamOS",
+ "steamos-restored": "SteamOS повернуто",
+ "steamos-restored-end": "Обліковий запис, ігри та налаштування такі, як під час створення копії.",
+ "restore-warning": "Копія замінить усе, що зараз є на гарнітурі. Після запуску скасувати не можна.",
+ "erase-restore": "Стерти й відновити SteamOS",
+ "no-steamos-backup": "На цьому ПК немає копії SteamOS",
+ "steamos-backup-there": "У вас є копія SteamOS",
+ "keep-first": "Спочатку зробити копію SteamOS",
+ "horizon-warning-kept": "SteamOS, ваші ігри та їхні збереження буде стерто з гарнітури, вони залишаться в копії. Після запуску скасувати не можна."
 }

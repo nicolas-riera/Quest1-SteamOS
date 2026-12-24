@@ -414,5 +414,21 @@
  "meta-by-hand": "Обновить можно и в самой гарнитуре",
  "meta-by-hand-text": "«Настройки», «Система», «Обновление ПО». Когда всё закончится, мы продолжим сами.",
  "meta-unplugged-help": "Подключите её снова: обновление начнётся заново само.",
- "cli-pads-skip": "Enter: продолжить без ожидания"
+ "cli-pads-skip": "Enter: продолжить без ожидания",
+ "backup-of-system": "Это копия {0}.",
+ "backup-no-system": "Система на этой гарнитуре неполная: копировать нечего.",
+ "keep-steamos": "Сделать копию SteamOS",
+ "keeping-steamos": "Создание копии SteamOS",
+ "steamos-kept": "Копия SteamOS готова",
+ "restore": "Восстановить",
+ "restore-steamos": "Восстановить SteamOS",
+ "restoring-steamos": "Восстановление SteamOS",
+ "steamos-restored": "SteamOS возвращена",
+ "steamos-restored-end": "Аккаунт, игры и настройки такие же, как в момент создания копии.",
+ "restore-warning": "Копия заменит всё, что сейчас есть на гарнитуре. После запуска отменить нельзя.",
+ "erase-restore": "Стереть и восстановить SteamOS",
+ "no-steamos-backup": "На этом ПК нет копии SteamOS",
+ "steamos-backup-there": "У вас есть копия SteamOS",
+ "keep-first": "Сначала сделать копию SteamOS",
+ "horizon-warning-kept": "SteamOS, ваши игры и их сохранения будут стёрты с гарнитуры и останутся в копии. После запуска отменить нельзя."
 }

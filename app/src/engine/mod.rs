@@ -33,6 +33,8 @@ pub enum Event {
     Asks(bool),
     /// The controllers, as Android says them (meta.rs).
     Pads(Vec<meta::Pad>),
+    /// A backup of SteamOS was made and checked, whatever comes next (work.rs).
+    Kept(std::path::PathBuf),
     /// The colour of the headset's LED, read from it; None when nothing there can tell.
     Led(Option<[u8; 3]>),
 }

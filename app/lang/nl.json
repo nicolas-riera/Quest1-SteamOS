@@ -414,5 +414,21 @@
  "meta-by-hand": "Het kan ook in de headset zelf",
  "meta-by-hand-text": "Instellingen, Systeem, Software-update. We gaan vanzelf verder als het klaar is.",
  "meta-unplugged-help": "Sluit hem weer aan: de update begint vanzelf opnieuw.",
- "cli-pads-skip": "Enter: doorgaan zonder te wachten"
+ "cli-pads-skip": "Enter: doorgaan zonder te wachten",
+ "backup-of-system": "Dit is een back-up van {0}.",
+ "backup-no-system": "Het systeem op deze headset is niet compleet: er is niets om een back-up van te maken.",
+ "keep-steamos": "Back-up van SteamOS maken",
+ "keeping-steamos": "Back-up van SteamOS",
+ "steamos-kept": "De back-up van SteamOS is klaar",
+ "restore": "Terugzetten",
+ "restore-steamos": "SteamOS terugzetten",
+ "restoring-steamos": "SteamOS wordt teruggezet",
+ "steamos-restored": "SteamOS is terug",
+ "steamos-restored-end": "Je account, je games en je instellingen zijn zoals toen de back-up werd gemaakt.",
+ "restore-warning": "De back-up vervangt alles wat nu op de headset staat. Eenmaal gestart kun je dit niet ongedaan maken.",
+ "erase-restore": "Wissen en SteamOS terugzetten",
+ "no-steamos-backup": "Geen back-up van SteamOS op deze pc",
+ "steamos-backup-there": "Je hebt een back-up van SteamOS",
+ "keep-first": "Eerst een back-up van SteamOS maken",
+ "horizon-warning-kept": "SteamOS, je games en hun opgeslagen spellen worden van de headset gewist en blijven in de back-up. Eenmaal gestart kun je dit niet ongedaan maken."
 }

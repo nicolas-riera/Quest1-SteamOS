@@ -14,7 +14,7 @@ headset: [installer/README.md](../installer/README.md).
 | `lang/` | one JSON file per language |
 | `src/gui.rs` | the window: which page shows, what a button does |
 | `src/cli.rs` | the command line (Linux) |
-| `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, restore), `backup`, `headset` (one that runs SteamOS), `web` (the releases) |
+| `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, back up SteamOS, restore), `backup` (the file, of Horizon OS or of SteamOS), `headset` (one that runs SteamOS), `web` (the releases) |
 | `src/film.rs`, `src/sound.rs`, `src/covers.rs` | the two films of the first page (AV1), the boot animation's sound (Vorbis), the games behind a long work |
 | `src/tips.rs` | the tips shown while an installation runs: their order, how long each stays |
 | `src/engine/serve.rs` | a version built on this PC, given to the headset |

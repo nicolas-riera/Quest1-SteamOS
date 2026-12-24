@@ -414,5 +414,21 @@
  "meta-by-hand": "Det kan også oppdateres i headsettet",
  "meta-by-hand-text": "Innstillinger, System, Programvareoppdatering. Vi fortsetter selv når det er gjort.",
  "meta-unplugged-help": "Koble det til igjen: oppdateringen begynner på nytt av seg selv.",
- "cli-pads-skip": "Enter: fortsett uten å vente"
+ "cli-pads-skip": "Enter: fortsett uten å vente",
+ "backup-of-system": "Dette er en backup av {0}.",
+ "backup-no-system": "Systemet på dette headsettet er ikke helt: det er ingenting å ta backup av.",
+ "keep-steamos": "Ta backup av SteamOS",
+ "keeping-steamos": "Tar backup av SteamOS",
+ "steamos-kept": "Backupen av SteamOS er tatt",
+ "restore": "Gjenopprett",
+ "restore-steamos": "Gjenopprett SteamOS",
+ "restoring-steamos": "Gjenoppretter SteamOS",
+ "steamos-restored": "SteamOS er tilbake",
+ "steamos-restored-end": "Kontoen, spillene og innstillingene er slik de var da backupen ble tatt.",
+ "restore-warning": "Backupen erstatter alt som er på headsettet nå. Når det er startet, kan det ikke angres.",
+ "erase-restore": "Slett og gjenopprett SteamOS",
+ "no-steamos-backup": "Ingen backup av SteamOS på denne PC-en",
+ "steamos-backup-there": "Du har en backup av SteamOS",
+ "keep-first": "Ta backup av SteamOS først",
+ "horizon-warning-kept": "SteamOS, spillene dine og lagringsfilene deres slettes fra headsettet og blir i backupen. Når det er startet, kan det ikke angres."
 }

@@ -414,5 +414,21 @@
  "meta-by-hand": "也可以在头显中更新",
  "meta-by-hand-text": "打开“设置”“系统”“软件更新”。完成后会自动继续。",
  "meta-unplugged-help": "重新插上：更新会自动重新开始。",
- "cli-pads-skip": "Enter：不等待，继续"
+ "cli-pads-skip": "Enter：不等待，继续",
+ "backup-of-system": "这是 {0} 的备份。",
+ "backup-no-system": "这台头显的系统不完整，没有可备份的内容。",
+ "keep-steamos": "备份 SteamOS",
+ "keeping-steamos": "正在备份 SteamOS",
+ "steamos-kept": "SteamOS 已备份",
+ "restore": "恢复",
+ "restore-steamos": "恢复 SteamOS",
+ "restoring-steamos": "正在恢复 SteamOS",
+ "steamos-restored": "SteamOS 已恢复",
+ "steamos-restored-end": "你的账户、游戏和设置与备份时完全一样。",
+ "restore-warning": "备份会替换头显中现有的所有内容。一旦开始便无法撤销。",
+ "erase-restore": "清空并恢复 SteamOS",
+ "no-steamos-backup": "这台电脑上没有 SteamOS 的备份",
+ "steamos-backup-there": "你有一份 SteamOS 的备份",
+ "keep-first": "先备份 SteamOS",
+ "horizon-warning-kept": "SteamOS、你的游戏及其存档会从头显中删除，并保留在备份中。一旦开始便无法撤销。"
 }

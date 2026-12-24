@@ -414,5 +414,21 @@
  "meta-by-hand": "헤드셋에서 직접 업데이트할 수도 있습니다",
  "meta-by-hand-text": "설정, 시스템, 소프트웨어 업데이트로 가세요. 끝나면 자동으로 넘어갑니다.",
  "meta-unplugged-help": "다시 연결하면 업데이트가 자동으로 다시 시작됩니다.",
- "cli-pads-skip": "Enter: 기다리지 않고 계속"
+ "cli-pads-skip": "Enter: 기다리지 않고 계속",
+ "backup-of-system": "{0} 백업입니다.",
+ "backup-no-system": "이 헤드셋의 시스템이 완전하지 않아 백업할 것이 없습니다.",
+ "keep-steamos": "SteamOS 백업",
+ "keeping-steamos": "SteamOS 백업 중",
+ "steamos-kept": "SteamOS를 백업했습니다",
+ "restore": "복원",
+ "restore-steamos": "SteamOS 복원",
+ "restoring-steamos": "SteamOS 복원 중",
+ "steamos-restored": "SteamOS로 돌아왔습니다",
+ "steamos-restored-end": "계정, 게임, 설정이 백업할 때 그대로입니다.",
+ "restore-warning": "지금 헤드셋에 있는 모든 것이 백업으로 바뀝니다. 시작하면 되돌릴 수 없습니다.",
+ "erase-restore": "초기화하고 SteamOS 복원",
+ "no-steamos-backup": "이 PC에 SteamOS 백업이 없습니다",
+ "steamos-backup-there": "SteamOS 백업이 있습니다",
+ "keep-first": "먼저 SteamOS 백업",
+ "horizon-warning-kept": "SteamOS, 게임, 저장 데이터가 헤드셋에서 삭제되고 백업에 남습니다. 시작하면 되돌릴 수 없습니다."
 }

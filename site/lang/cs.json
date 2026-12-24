@@ -1,6 +1,6 @@
 {
  "a1": "Ještě ne. Už brzy.",
- "a2": "Ano. Aplikace obnoví vaši zálohu, nebo nainstaluje Horizon OS jako nový.",
+ "a2": "Ano. Aplikace obnoví vaši zálohu, nebo nainstaluje Horizon OS jako nový. Umí uložit i SteamOS, abyste se k němu mohli vrátit.",
  "a3": "Ne. Instalace je smaže. Co Meta ukládá online, zůstane na vašem účtu.",
  "a4": "Ne. Instalátor ho stáhne u vás, ze serverů Valve a z poslední aktualizace Quest 1 od Meta.",
  "a5": "Vznikl vibecodingem: napsala ho AI, vedl ji člověk a je otestovaný na skutečném hardwaru.",
@@ -12,6 +12,7 @@
  "c2": "Otevře jeho soubory na PC",
  "c3": "Aktualizuje a opraví ho",
  "c4": "Vrátí Horizon OS",
+ "c5": "Zálohuje a obnoví SteamOS",
  "contrib-t": "Přispěvatelé",
  "covers": "Obaly her se načítají ze Steamu a patří jejich vydavatelům. Žádné cookies, žádné sledování.",
  "d-cast": "Divácký režim Steamu pro lidi kolem vás.",
