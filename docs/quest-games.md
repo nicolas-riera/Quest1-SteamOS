@@ -22,9 +22,13 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | Venture 0.3.2.1 as it is, `try.sh check` | [M] arm64 code on the CPU itself, system calls trapped by seccomp, 32-bit code possible, SteamVR's OpenXR 2.19.3 accepts version 1.0 with `XR_KHR_vulkan_enable2` |
 | 2026-12-24 | `try.sh run hello-vk` | [M] refused: our plan.json had a source that the engine does not know. Fixed, to be run again |
 
+On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
+find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
+programs behind it, 14 MB resident of which 2 MB its own. **No game has run with it, nobody has signed in with it.**
+
 `tools/headset-dev/questgames/try.sh` runs Venture's own release, unchanged, with three apps that their authors give away and that ask Meta
 nothing: Khronos' `hello_xr` in Vulkan and in OpenGL ES (Apache-2.0), and QuakeQuest (GPL-2.0, with the shareware episode; VrApi, as the
-first Quest games). First that, then our engine with the same apps, then a small game that the owner bought.
+first Quest games). First that, then our engine with the same apps (`OURS=FOLDER`), then a small game that the owner bought.
 
 ## Why Venture, and why not as it is
 
@@ -51,7 +55,10 @@ Venture as a separate program; this replaces it.
   (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of APKs (`library/no_import.cpp`).
 - **32-bit games do not run**: they needed the translator. Meta asked for 64-bit in 2020; which old titles stay out is unknown.
 - **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
-  its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off.
+  its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
+  the rest in OpenSSL and the compiler's library, which ask the CPU first [R].
+- **For 4 GB**: memory counts as short under 400 MB, not 2 GB; a Java heap of 512 MB at most with one collector thread; no sampling of the game's threads.
+  An eye of 1216x1344 at 72 Hz, what Horizon OS gave these games, whatever SteamVR's own are. All [G] until measured.
 - The store is asked for the version for the Quest 1 (`MONTEREY`); Venture asks for the Quest 3's.
 
 ### What the engine wants, and what is here

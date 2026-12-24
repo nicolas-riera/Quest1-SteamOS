@@ -5,13 +5,19 @@
 #   try.sh check                  what the engine finds here: CPU, seccomp, OpenXR (no game, no panels needed)
 #   try.sh run APP [SECONDS]      APP: hello-gl, hello-vk (Khronos' hello_xr: OpenXR), quake (QuakeQuest: VrApi)
 #   try.sh clean                  delete all of it
+#   OURS=FOLDER try.sh ...        the same with our own engine (src/questgames): FOLDER holds encore-engine
 #
 # The engine is Venture's own arm64 release (GPL-3.0-or-later), unchanged. The apps are given away by their authors on
 # their own release pages and ask Meta nothing: hello_xr (Apache-2.0), QuakeQuest (GPL-2.0, with the shareware episode).
 # No account: the engine is told "local", and its platform calls then have nobody to ask for.
 set -euo pipefail
 D=${Q1_TRY_DIR:-$HOME/.local/share/quest-games-try}
-E=$D/engine/Venture-linux-arm64
+E=$D/engine/Venture-linux-arm64 RUN=venture-runtime
+if [ -n "${OURS:-}" ]; then # beside the release's Java half, ANGLE and FFmpeg, where it looks for them
+	RUN=encore-engine
+	mkdir -p "$E"
+	install -m 755 "$OURS/encore-engine" "$E/encore-engine"
+fi
 GH=https://github.com
 FILES="
 engine.tar.gz 4f956ca160a177ef8f100cf72c16f12187ccb09becdcb5867c0883b7c66df332 $GH/Villagers654/Venture/releases/download/v0.3.2.1/Venture-0.3.2.1-linux-aarch64.tar.gz
@@ -64,7 +70,7 @@ run() { # name seconds
 	mkdir -p "$D/logs" "$D/data"
 	rm -f "$log"
 	pgrep -x vrserver >/dev/null || { echo "run: SteamVR does not run" >&2; exit 2; }
-	(environment; exec timeout -k 5 $((t + 60)) "$E/venture-runtime" --game "$D/apps/$1" --account local --log "$log" \
+	(environment; exec timeout -k 5 $((t + 60)) "$E/$RUN" --game "$D/apps/$1" --account local --log "$log" \
 		--run-seconds "$t") >"$D/logs/$1.out" 2>&1 &
 	pid=$!
 	# the headset locks up when memory runs out (AGENTS.md, section 2): the game goes first
@@ -73,7 +79,7 @@ run() { # name seconds
 		[ "$avail" -lt "$low" ] && low=$avail
 		if [ "$avail" -lt 220 ]; then
 			echo "run: $avail MB left, stopped" >&2
-			pkill -9 -x venture-runtime || true
+			pkill -9 -x "$RUN" || true
 		fi
 		sleep 0.5
 	done
@@ -84,8 +90,8 @@ run() { # name seconds
 
 case "${1:-}" in
 get) get ;;
-check) (environment; mkdir -p "$D/data"; timeout 60 "$E/venture-runtime" --host-check) ;;
+check) (environment; mkdir -p "$D/data"; timeout 60 "$E/$RUN" --host-check) ;;
 run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
 clean) rm -rf "$D" ;;
-*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
