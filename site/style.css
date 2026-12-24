@@ -146,7 +146,7 @@ html:not(.js) .lang { display: none; }
 .shot.inset { position: absolute; width: 42%; right: -3%; bottom: -8%; border: 3px solid var(--bg); }
 .art { border-radius: 6px; background: var(--deep); overflow: hidden; aspect-ratio: 16 / 9; transition: background-color .3s; }
 .art svg { display: block; width: 100%; height: 100%; fill: none; stroke: var(--text); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.art .orbit { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 10; animation: dash 3s linear infinite; }
+.art .orbit { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 10; animation: dash 18s linear infinite; }
 .art-hands .hs rect { fill: var(--panel); }
 .art-hands .ctl circle, .art-hands .ctl path { stroke: var(--accent); fill: var(--panel); }
 .art-hands .hnd { stroke: var(--accent); }
@@ -167,11 +167,13 @@ html:not(.js) .lang { display: none; }
 .art-hands .late .hnd .open { opacity: 1; }
 .art-hands .late .ctl { opacity: 0; }
 .art-room .line { stroke: var(--outline); }
-.art-room .bound { stroke: var(--accent); stroke-dasharray: 12 12; animation: dash 2s linear infinite; }
+.art-room .bound { stroke: var(--accent); stroke-dasharray: 12 12; animation: dash 12s linear infinite; }
 .art-room .look path { stroke: var(--text); stroke-width: 4; fill: var(--accent); fill-opacity: .08; }
 .art-room .look { animation: look 9s ease-in-out infinite; }
 @keyframes look { 0%, 100% { transform: translateX(-140px); } 50% { transform: translateX(140px); } }
-@keyframes dash { to { stroke-dashoffset: -28; } }
+/* a whole number of both patterns (14 and 24), and each pathLength a whole number of its own: no jump at the end
+   of a cycle, none where the outline closes */
+@keyframes dash { to { stroke-dashoffset: -168; } }
 
 /* four, two or one a row: eight tiles, four chips and four steps never leave one alone */
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
