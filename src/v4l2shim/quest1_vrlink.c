@@ -44,6 +44,7 @@
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
 #include "quest1_head_line.h"
+#include "quest1_hmd_read.h"
 #include "quest1_pose_lead.h"
 #include "quest1_recv_batch.h"
 #include "quest1_dead_link.h"
@@ -3168,6 +3169,23 @@ static void wmr_as_touch(uint32_t dev, unsigned char *o)
 	memcpy(o + RAW_DFH_TRANSLATION, t, sizeof(t));
 }
 
+//! Once a minute in the log, when there were any: the calls that read no new pose of the driver's, by reason, and those that gave vrserver's own
+static void raw_pose_count(uint64_t now, enum q1_hmd_read got, bool whole, bool have_lead, bool late)
+{
+	static unsigned calls, written, none, torn, no_lead, old;
+	static uint64_t since;
+	calls++, written += got == Q1_HMD_WRITTEN, none += got == Q1_HMD_NONE, torn += !whole, no_lead += !have_lead, old += late;
+	if (!since)
+		since = now;
+	if (now - since < 60000000000ull)
+		return;
+	if (written + none + torn + no_lead + old)
+		fprintf(stderr, "quest1_v4l2: vrlink: the head, of %u calls: the last pose again for %u caught half written, %u with none, %u with vrserver's half "
+		                "written; vrserver's own for %u with its lead not known, %u with a pose too old\n", calls, written, none, torn, no_lead, old);
+	calls = written = none = torn = no_lead = old = 0;
+	since = now;
+}
+
 static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 {
 	uint64_t r = real_raw_pose(self, dev, out);
@@ -3179,7 +3197,7 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 	pthread_mutex_lock(&head_lock);
-	struct q1_hmd_pose *shm = hmd_pose_open(now), p;
+	struct q1_hmd_pose *shm = hmd_pose_open(now);
 	if (!shm) {
 		pthread_mutex_unlock(&head_lock);
 		return r;
@@ -3189,18 +3207,20 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	int64_t vr_time, lead = 0;
 	memcpy(&vr_time, o + RAW_TIME, sizeof(vr_time));
 	bool have_lead = raw_pose_lead(vr_time - __atomic_load_n(&shm->publish_ns, __ATOMIC_ACQUIRE), &lead);
-	uint32_t seq;
-	int tries = 0;
-	do {
-		seq = __atomic_load_n(&shm->seq, __ATOMIC_ACQUIRE);
-		memcpy(&p, shm, sizeof(p));
-		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-	} while (((seq & 1) || seq != __atomic_load_n(&shm->seq, __ATOMIC_RELAXED)) && ++tries < 100);
+	static struct q1_hmd_pose last;
+	const enum q1_hmd_read got = q1_hmd_read(shm, &last);
+	struct q1_hmd_pose p = last;
 	double q[4];
 	memcpy(q, o + RAW_ROTATION, sizeof(q));
 	double qn = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	// the driver's pose, not too old, and a copy laid out as expected (a unit quaternion where the rotation goes)
-	if (have_lead && tries < 100 && p.valid && q1_head_line_keeps((int64_t)now, p.time_ns) && qn > 0.99 && qn < 1.01) {
+	// a copy laid out as expected: a unit quaternion where the rotation goes (once: vrserver may be writing this one)
+	static bool laid_out;
+	const bool whole = qn > 0.99 && qn < 1.01;
+	laid_out |= whole;
+	// the driver's pose, not too old
+	const bool keeps = q1_head_line_keeps((int64_t)now, p.time_ns);
+	raw_pose_count(now, got, whole, have_lead, p.valid && !keeps);
+	if (have_lead && p.valid && keeps && laid_out) {
 		int64_t t = p.time_ns + lead;
 		double zero = 0;
 		memcpy(o + RAW_TIME, &t, sizeof(t));

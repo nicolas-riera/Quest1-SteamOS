@@ -3389,14 +3389,37 @@ gains (slope over 60 ms, the eyes' 0.80 and 0.65). The light is taken 33 ms afte
 | 104 Hz, first gains | 0.8, 0.08 / 0.9, 0.11 | 3.6, 0.31 / 3.9, 0.38 | 5.7, 0.48 / 6.1, 0.70 |
 
 The eyes tremble 2 to 3 times less, and were 0.1 to 0.8 mm further off when they move. The gains above were changed for that: simulated at the two horizons of
-these sessions (75 and 71 ms) the error is under the old rule's again with the same trembling. **Not measured on the headset yet: the new gains, the line kept
-through a gap, sharp turns.** The PC looked 74 ms ahead at 90 Hz (the shim's own measure: 75) and 68 to 74 at 104 (68 to 69).
+these sessions (75 and 71 ms) the error is under the old rule's again with the same trembling. The new gains and sharp turns were measured later, below;
+the line kept through a gap was not. The PC looked 74 ms ahead at 90 Hz (the shim's own measure: 75) and 68 to 74 at 104 (68 to 69).
 
 Two traps of that bench. A gap of 74 ms in the recording made the shim pass the real headset's pose, 11 cm away, for two pictures of each run: it swamped every rms of its group (2.3 mm)
 and looked like the stream's; those 0.25 s are left out above. And the replay read its file once per vrlink, so that runs meant for made-up turns had the recorded head again: the patch
 reads it at each start now.
 
 Worn (the owner, 2026-12-24, first gains): "almost fine when the headset does not lag".
+
+**With the pictures by themselves, at 104 Hz** (the same evening; "the stream's pictures go to Monado by themselves", below). Now the time a picture is lit is known: the tick after vrlink's, its commit
+latched `lead` later, half a period to the middle of the panels, 18 to 21 ms after the submit (worked out in the shim, not read back from Monado: one that misses its tick is not seen).
+103.2 to 103.6 pictures a second, 30 s a run, old and new in turn, twice; mm, off and shakes:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| The recorded head, before | 0.8, 0.30 / 0.8, 0.23 | 3.1, 0.94 / 2.5, 0.79 | 4.0, 1.40 / 3.3, 1.28 |
+| first gains | 0.8, 0.07 / 0.8, 0.06 | 3.1, 0.29 / 3.0, 0.26 | 3.7, 0.39 / 3.6, 0.30 |
+| **now** | 0.7, 0.08 / 0.7, 0.07 | 2.5, 0.28 / 2.6, 0.25 | 3.1, 0.41 / 3.2, 0.32 |
+| Sharp made-up turns, before | 1.0, 0.52 / 1.0, 0.59 | 2.2, 0.66 / 2.2, 0.69 | 4.3, 1.36 / 4.2, 1.38 |
+| first gains | 2.3, 0.30 / 2.4, 0.29 | 2.9, 0.34 / 3.0, 0.39 | 6.6, 0.57 / 6.5, 0.61 |
+| **now** | 2.9, 0.29 / 2.7, 0.32 | 3.2, 0.29 / 3.1, 0.30 | 6.4, 0.75 / 6.3, 0.79 |
+
+- The new gains are measured with that. The sharp turns (up to 397 degrees a second) cost about 2 mm: accepted by the maintainer's session, for the recorded head's sake.
+- The other way for the pictures does not end the trembling by itself: the old rule behind vrcompositor's frames, in the same session, 0.65 and 0.67 mm at 0.05 to 0.2 m/s, 0.94 and 0.79 by
+  themselves. It does cut the error over 0.2 m/s, 5.2 and 5.4 -> 4.0 and 3.3 mm (behind the frames the light is taken 33 ms after the submit).
+- The PC draws for a moment 1.7 ms before the light now (11 to 13 before). Telling it 1.7 ms more brings nothing, simulated: 2.0 -> 2.1 mm, 2.9 -> 3.0, the turn 1.71 -> 1.64 degrees. Nor does the
+  rule with the light's time measured in place of its 12 ms: made for the light alone, the gains under 1 leave the eyes behind.
+
+**Single pictures with another head's pose** (`quest1_hmd_read.h`). In 5 of those pictures (14 runs, all three rules, both ways) the head was where the headset really lay, to 5 mm and 0.1 degree, not where the played one was: vrserver's own
+pose, which `raw_pose` left in place when it had read none of the driver's. Worn, both are the same head at slightly other moments: 1 picture in 3,212 of a turning head, 4 mm off. `raw_pose` keeps the last pose now, for 100 ms.
+Why it read none (caught half written, none there, or too old) was not logged then: vrlink's log counts them, once a minute. **To be read on the headset.**
 
 ## 2026-12-24 (evening): the stream's pictures go to Monado by themselves
 

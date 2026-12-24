@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "quest1_head_line.h"
+#include "quest1_hmd_read.h"
 
 static int fails;
 
@@ -203,5 +204,16 @@ int main(void)
 	const double nan3[3] = {NAN, NAN, NAN}, up[3] = {0, 1, 0};
 	check("a picture of a head at rest tells nothing", !q1_head_line_seen(&s, 2580000000ll, up, &h, &from) &&
 	                                                       !q1_head_line_seen(&s, 2580000000ll, nan3, &h, &from));
+
+	// The driver's pose as it is written: the last whole one, never none.
+	struct q1_hmd_pose shm = {.seq = 2, .valid = 1, .time_ns = 100}, last = {0};
+	bool good = q1_hmd_read(&shm, &last) == Q1_HMD_READ && last.time_ns == 100;
+	shm.time_ns = 200, shm.seq = 3; // its thread is put aside in the middle
+	good = good && q1_hmd_read(&shm, &last) == Q1_HMD_WRITTEN && last.time_ns == 100 && last.valid;
+	shm.seq = 4;
+	good = good && q1_hmd_read(&shm, &last) == Q1_HMD_READ && last.time_ns == 200;
+	shm.seq = 6, shm.valid = 0, shm.time_ns = 300; // no pose of the tracking's
+	good = good && q1_hmd_read(&shm, &last) == Q1_HMD_NONE && last.time_ns == 200 && last.valid;
+	check("a pose being written, or none: the last one", good);
 	return fails != 0;
 }
