@@ -31,7 +31,7 @@ void check(VkResult r, const char* what);
   X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements2) X(AllocateMemory) X(FreeMemory) X(BindImageMemory)            \
   X(GetMemoryFdKHR) X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)                  \
   X(ResetCommandBuffer) X(CmdPipelineBarrier) X(CmdBlitImage) X(CmdCopyImageToBuffer) X(CmdClearColorImage) X(CreateFence)    \
-  X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(ImportSemaphoreFdKHR) X(GetSemaphoreFdKHR) X(QueueSubmit)              \
+  X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(ImportSemaphoreFdKHR) X(QueueSubmit)              \
   X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory)
 struct Calls {
 #define X(name) PFN_vk##name name = nullptr;
@@ -46,8 +46,16 @@ PFN_vkVoidFunction device_call(const char* name);  // one that only a check need
 void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels, std::uint32_t layers,
              std::uint32_t from_family = VK_QUEUE_FAMILY_IGNORED, std::uint32_t to_family = VK_QUEUE_FAMILY_IGNORED,
              std::uint32_t first_layer = 0);
-// `record` between OpenGL's work before (if after_drawing) and its work after (if gl_waits). wait: until it is done.
-void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool gl_waits = true, bool wait = false);
+// `record`, after what OpenGL drew so far (if after_drawing). wait: until it is done. Its number.
+//
+// The other order, that OpenGL does not draw over what Vulkan still reads, needs no fence of Vulkan's in OpenGL. It had one until
+// 2026-12-24 (vkGetSemaphoreFdKHR, eglWaitSyncKHR): the driver has it a moment after the submission, our layer submits on a thread of its own,
+// and to ask until it is there is to touch a semaphore that the other thread is at. Games draw into their pictures in turn: the one shown
+// now is drawn over in two frames or more, so it is enough that the copies of the frames before are done, which they are.
+std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool wait = false);
+std::uint64_t frame_now();       // SteamVR's
+void settle(std::uint64_t number);  // until that submission is done; 0: none
+void settle_older_frames();
 
 // Memory that the CPU reads (native_gles_look.cpp).
 struct Buffer {
@@ -70,6 +78,7 @@ class Look {
   void steamvr(VkCommandBuffer c, VkImage image, VkExtent2D size, std::uint32_t layer);  // TRANSFER_SRC_OPTIMAL
   // After the submission, in the context that drew: reads OpenGL's texture, and says what there is.
   void tell(bool bottom_up);
+  bool made_srgb = false;  // the copy converts
 
  private:
   explicit Look(const Storage& drawn);
@@ -78,10 +87,6 @@ class Look {
   VkExtent2D size_{};
   std::unique_ptr<Buffer> shared_, steamvr_;
 };
-
-// With the same setting, at each picture handed on: how long the GPU was at the game's OpenGL work since the one before, told every
-// few seconds. A game that waits for the GPU and one that waits for its own CPU look alike from outside.
-void time_the_gpu();
 
 // How a picture is shared (native_gles_share.cpp), the best first.
 struct Sharing {
@@ -107,18 +112,26 @@ std::shared_ptr<Storage> allocate_in(int way, GLenum target, const Shape& shape)
 void take(VkCommandBuffer c, const Storage& s, VkImage image);  // what OpenGL drew, for Vulkan
 void give(VkCommandBuffer c, const Storage& s, VkImage image);  // and back
 
-// How the order between the two is kept, each way: by a fence's descriptor, on the GPU, or by waiting on the CPU.
+// How a picture is copied into SteamVR's image (native_gles_copy.cpp), the cheapest first; OpenGL's two end with a plain copy of Vulkan's.
+enum CopyWay { kVulkan, kBlitted, kDrawn, kCopyWays };
+struct Target {
+  VkImage image{};
+  VkFormat format{};
+  VkExtent2D size{};
+  std::uint32_t levels = 1, layer = 0;
+};
+extern std::array<int, 16> copying;  // the way for each kind (native_gles_rules.h, copy_kind); -1: none was right
+void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool turned, Look* look = nullptr);  // throws
+// One layer of a texture into another's one, turned, scaled and converted as their shapes say, by OpenGL. Its state is kept.
+void redraw(int way, GLuint name, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, bool turned);
+void forget_context();  // the current one
+GLuint make_program(const char* vertex, const char* fragment);  // throws
+
+// How OpenGL's work comes before Vulkan's: by a fence's descriptor, on the GPU, or glFinish.
 struct Ways {
-  bool drawn_fd = true;  // OpenGL's work before Vulkan's; else glFinish
-  bool done_fd = true;   // Vulkan's before OpenGL's next; else the CPU waits for the copy
+  bool drawn_fd = true;
 };
 extern Ways ways;
-// How long Vulkan's descriptors took to be there, at worst, and how many had to be asked for again (native_gles.cpp, done_descriptor).
-struct Waited {
-  int again = 0;
-  double worst_ms = 0;
-};
-extern Waited waited;
 
 // What the checks found, kept from one start to the next (native_gles_rules.h, Found).
 struct Found;

@@ -5,7 +5,6 @@
 // from outside they look the same. So a few pictures are read at each of them: the texture, through OpenGL, by the game's own
 // context; the same memory, through Vulkan; SteamVR's image, before it goes back.
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -15,6 +14,7 @@
 
 #include "common/environment.h"
 #include "common/log.h"
+#include "encore/crash.h"
 #include "gfx/native_gles_internal.h"
 #include "gfx/native_gles_rules.h"
 
@@ -56,24 +56,6 @@ const std::string& folder() {
     return std::string(p ? p : "");
   }();
   return path;
-}
-// What the driver has to say of the game's calls, the first of each.
-void GL_APIENTRY said(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* text, const void*) {
-  static std::mutex mutex;
-  static std::vector<GLuint> told;
-  std::lock_guard lock(mutex);
-  if (severity == GL_DEBUG_SEVERITY_NOTIFICATION || told.size() >= 40 || std::ranges::find(told, id) != told.end()) return;
-  told.push_back(id);
-  log::warn("gles", "The driver: {} ({:#x}, type {:#x})", std::string_view(text, length < 0 ? std::strlen(text) : std::size_t(length)), id, type);
-}
-void listen() {
-  const auto enable = reinterpret_cast<PFNGLENABLEPROC>(proc("glEnable"));
-  auto callback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKKHRPROC>(proc("glDebugMessageCallback"));
-  if (!callback) callback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKKHRPROC>(proc("glDebugMessageCallbackKHR"));
-  if (!enable || !callback) return;
-  enable(GL_DEBUG_OUTPUT);
-  callback(said, nullptr);
-  gl_error();
 }
 std::vector<std::uint8_t> all_eight_bits(const std::uint8_t* bytes, int format, std::size_t count) {
   std::vector<std::uint8_t> out(count * 4);
@@ -152,56 +134,13 @@ std::string words(const Seen& s) {
 }
 }  // namespace
 
-void time_the_gpu() {
-  if (folder().empty()) return;
-  static const auto text = reinterpret_cast<const char*>(gl<PFNGLGETSTRINGPROC>("glGetString")(GL_EXTENSIONS));
-  static const bool there = text && has_extension(text, "GL_EXT_disjoint_timer_query");
-  if (!there) return;
-  static const auto make = gl<PFNGLGENQUERIESEXTPROC>("glGenQueriesEXT");
-  static const auto begin = gl<PFNGLBEGINQUERYEXTPROC>("glBeginQueryEXT");
-  static const auto end = gl<PFNGLENDQUERYEXTPROC>("glEndQueryEXT");
-  static const auto ready = gl<PFNGLGETQUERYOBJECTUIVEXTPROC>("glGetQueryObjectuivEXT");
-  static const auto value = gl<PFNGLGETQUERYOBJECTUI64VEXTPROC>("glGetQueryObjectui64vEXT");
-  static const auto context = gl<PFNEGLGETCURRENTCONTEXTPROC>("eglGetCurrentContext");
-  // (the queries are of the first context that hands a picture on; the caller holds the queue's lock, or is that context's thread)
-  static const EGLContext first = context();
-  if (context() != first) return;
-  static std::array<GLuint, 8> queries{};
-  static std::uint64_t started = 0, read = 0;
-  static double busy_ms = 0, most_ms = 0;
-  static int pictures = 0;
-  static auto since = Clock::now();
-  if (!queries[0]) make(GLsizei(queries.size()), queries.data());
-  if (started) end(GL_TIME_ELAPSED_EXT);
-  for (; read < started; ++read) {
-    GLuint done = 0;
-    ready(queries[read % queries.size()], GL_QUERY_RESULT_AVAILABLE_EXT, &done);
-    if (!done && started - read < queries.size()) break;  // (the oldest is waited for, if it is needed again)
-    GLuint64 ns = 0;
-    value(queries[read % queries.size()], GL_QUERY_RESULT_EXT, &ns);
-    busy_ms += double(ns) / 1e6;
-    most_ms = std::max(most_ms, double(ns) / 1e6);
-    ++pictures;
-  }
-  begin(GL_TIME_ELAPSED_EXT, queries[started++ % queries.size()]);
-  if (gl_error() != GL_NO_ERROR) started = read = 0;  // the game has a query of its own under way
-  const double ms = std::chrono::duration<double, std::milli>(Clock::now() - since).count();
-  if (ms < 5000 || !pictures) return;
-  log::info("gles", "GPU: {:.0f} % of the time at the game's OpenGL work, {:.1f} ms a picture, {:.1f} at most, {} pictures in {:.1f} s",
-            busy_ms * 100 / ms, busy_ms / pictures, most_ms, pictures, ms / 1000);
-  busy_ms = most_ms = 0;
-  pictures = 0;
-  since = Clock::now();
-}
-
 std::unique_ptr<Look> Look::due(const Storage& drawn) {
   if (folder().empty() || !drawn.texture) return nullptr;
   static std::mutex mutex;
   static int copies = 0, times = 0, left = 0;
   static Clock::time_point next{};
   std::lock_guard lock(mutex);
-  if (!copies++) listen();
-  if (copies <= kSkipped) return nullptr;
+  if (++copies <= kSkipped) return nullptr;
   if (!left) {
     if (times >= kTimes || Clock::now() < next) return nullptr;
     ++times;
@@ -236,6 +175,7 @@ void Look::steamvr(VkCommandBuffer c, VkImage image, VkExtent2D size, std::uint3
   to_host(c);
 }
 void Look::tell(bool bottom_up) {
+  const encore::Doing now("looking at a picture (VENTURE_XR_DUMP_DIR)");
   finish();
   const auto& s = drawn_.shape;
   const VkExtent2D own{s.width, s.height};
@@ -259,7 +199,7 @@ void Look::tell(bool bottom_up) {
       write(name("3-steamvr"), rgba, size_, false);
     }
     log::info("gles", "Look {}: {}x{}, layer {} of {}, format {}, {}: {}", number_, s.width, s.height, layer + 1, s.layers, int(s.format),
-              bottom_up ? "turned over" : "as it is", verdict(game, shared, steamvr));
+              std::string(bottom_up ? "turned over" : "as it is") + (made_srgb ? ", made sRGB" : ""), verdict(game, shared, steamvr, made_srgb));
     log::info("gles", "Look {}: the game's texture {}: {}", number_, drawn_.texture, words(game));
     log::info("gles", "Look {}: the shared memory: {}", number_, words(shared));
     log::info("gles", "Look {}: SteamVR's image: {}", number_, words(steamvr));

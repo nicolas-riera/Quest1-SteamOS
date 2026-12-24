@@ -26,6 +26,7 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | the same, third build, `gles` | [M] **`gles: own driver`.** Shared as a compressed gralloc buffer in every format, one layer or two; memory of Vulkan's own is black or refused, whichever way. Sync files in both directions (Vulkan's there after 0.51 ms at worst), 2.71 ms for a frame drawn four times over and copied, against 3.72 with `glFinish` and a wait. Multiview, with 4 samples too, samples on one layer: right. Vulkan resolves both views, 5 times in 5. Foveation: every stripe there, everywhere |
 | 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR and nothing to see but black**; they were empty, as the next run showed. On ANGLE it dies at its start |
 | 2026-12-24 | the same, fourth build, `dump quake` | [M] foveation works. Not one of Quake's layers reaches SteamVR, for the reason below ("A frame for SteamVR"). 15 to 19 frames a second all the same: not explained yet |
+| 2026-12-24 | the same, fifth build, `dump quake` | [M] **Quake draws**: the dungeon, the menu and the status bar are in the game's texture and, through Vulkan, in the shared memory. SteamVR's image is black: the copy. 1.8 ms of GPU a picture. After about 18 s a crash in a library of the driver's. `hello-gl` is seen on the panels |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -110,10 +111,10 @@ What had to be made is the way to SteamVR, which takes Vulkan images: one memory
 With memory of Vulkan's given to OpenGL (`GL_EXT_memory_object_fd`) they disagreed: black [M]; that it is the compression is likely [G], as it was for Steam's pages
 ([steam-gpu.md](steam-gpu.md), 2026-12-15). A gralloc buffer says itself how it is laid out, and Android's own swapchains are made of them. Seven ways are tried in this order, each in four formats and with one layer and two, and the first that is right is used,
 for each format: a gralloc buffer, compressed (with and without other view formats); Vulkan's memory, compressed, dedicated to the image or not; a gralloc buffer, plain; Vulkan's memory, plain, or dedicated.
-If only one-layer pictures can be shared, a layered one goes layer by layer. The order of the two is a fence's descriptor in each direction (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`), so the CPU waits for nothing. All the entry
+If only one-layer pictures can be shared, a layered one goes layer by layer. OpenGL's work comes before Vulkan's by a fence's descriptor (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`); the other way see "The crash" below. All the entry
 points used are exported by the two libraries [R]; the driver finds its context by `pthread_getspecific`, which libhybris maps, and not in a thread slot [R].
 
-**The first run failed on that order, and why.** `vkGetSemaphoreFdKHR` was asked for a sync file from the start; this driver has no other. It makes the file as it takes the submission,
+**The first run failed on that order, and why** (the fence it is about is no longer used). `vkGetSemaphoreFdKHR` was asked for a sync file from the start; this driver has no other. It makes the file as it takes the submission,
 and answers -1 before that (read in `vulkan.msm8998.so`, 0x7c340) [R]. Our own Vulkan layer gives submissions to the driver on a thread of its own, so the engine asked a moment too early. That
 explains the error; the next run confirms it or not. Fixed on both sides: the layer waits for its thread before it passes the question on (`quest1_compat_sync.c`), as Vulkan promises an
 application, and the engine asks again for up to 100 ms, so that it also works with the layer as it is on the headset. Without a descriptor, the CPU waits for the fence; without one of OpenGL's, `glFinish`.
@@ -124,7 +125,8 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 
 | If this fails | then |
 | --- | --- |
-| a sync file, one way or both | the CPU waits there |
+| the sync file | `glFinish` |
+| a kind of copy into SteamVR's image by Vulkan | OpenGL makes that picture first |
 | multiview or samples into the shared memory | the game draws into OpenGL's own texture, which is copied into the shared one |
 | foveation on the shared memory | the game's request is ignored |
 | every way to share, or anything before it | ANGLE |
@@ -161,6 +163,14 @@ layer's field of view, up and down exchanged, which SteamVR may refuse.
 frames went to SteamVR without a layer, each one [M]. It asks for its field of view as a whole number (`vrapi_GetSystemPropertyInt`, property 7) and Venture knows that property as a float only: the answer was 0, and a projection of
 0 degrees is refused. Meta's runtime has one function behind both getters and converts (`libvrapiimpl.so`, 0x18316c) [R]; so does ours now, for all properties and statuses (`encore/rules.h`). **The 72 fps of the runs before were those of
 empty frames.** Also after Meta's: the refresh rate is told as 72, not 71.83, and "foveation available" (130) is answered yes to an OpenGL ES game when it is.
+
+**The copy.** One `vkCmdBlitImage` turned Quake's picture over, made it smaller and made it sRGB (SteamVR takes no RGBA8 that is not), and what arrived was black [M]; `hello-gl`'s, sRGB from the start and of its size, arrived. A flipped blit of this driver had left a
+panel grey before ([steam-gpu.md](steam-gpu.md)). Which of the three it is `gles` says now: each of the 16 kinds of copy, at the size of Quake's eye, with a grey to tell whether the light is right. Where Vulkan's is wrong, OpenGL makes a picture that needs none
+of it, by `glBlitFramebuffer` or by drawing it, and Vulkan copies that one as it is (`gfx/native_gles_copy.cpp`). On the own driver a picture is no longer made smaller on its way: the headset's runtime showed it as the game made it.
+
+**The crash**: not explained yet. Two things of the engine's that touched the driver in odd ways are gone: the driver's debug messages and the GPU timer of `dump`, and the fence from Vulkan to OpenGL. The engine asked for its descriptor until it was
+there, while our layer's thread was submitting the same semaphore: against Vulkan's rules [R]. No fence is needed: a game draws into its pictures in turn, and the copies of the frames before are done by then; a picture that is drawn over in every frame is waited for.
+A crash now names the driver's library and function offset, what called it, and what the engine was at (`encore/crash.h`).
 
 **Panels alone.** Venture found on the Steam Frame that SteamVR shows a frame without a picture for the eyes as black, whatever panels are in it, and makes eyes of the layers it draws itself. Since SteamVR 2.19 takes
 `XR_KHR_composition_layer_cylinder`, a game's cylinder is handed over as it is. So the engine puts a black picture for the eyes behind any frame that has none (`xr/backdrop.h`, patch 07), for OpenXR games as well [G here].

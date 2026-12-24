@@ -79,10 +79,11 @@ XrResult NativeTextures::copy(Key key, GLenum target, const ImageDesc& d, VkImag
   const std::uint32_t levels = d.host_mip_count ? d.host_mip_count : d.mip_count, layers = d.layers * d.face_count;
   const auto format = d.copy_format();
   const bool encoded = format != d.vk_format;
+  const auto host = d.host_format == VK_FORMAT_UNDEFINED ? format : d.host_format;  // SteamVR has no RGBA8 that is not sRGB
   const VkExtent2D size = d.scaled() ? VkExtent2D{d.host_width, d.host_height} : VkExtent2D{d.width, d.height};
   std::string error;
   if (auto it = own_.find(key); it != own_.end() && (!encoded || it->second->srgb))
-    return native::copy(*it->second, encoded, image, size, levels, bottom_up, &error)
+    return native::copy(*it->second, encoded, image, host, size, levels, bottom_up, &error)
                ? XR_SUCCESS
                : failed("Handing a picture to SteamVR: " + error);
   auto& between = between_[{key, format}];
@@ -97,7 +98,7 @@ XrResult NativeTextures::copy(Key key, GLenum target, const ImageDesc& d, VkImag
   for (std::uint32_t i = 0; i < between.size(); ++i)
     copy_layers(key.second, target, d, levels, i * each, each, between[i].name, to_target);
   for (std::uint32_t i = 0; i < between.size(); ++i)
-    if (!native::copy(*between[i].storage, false, image, size, levels, bottom_up, &error, i * each))
+    if (!native::copy(*between[i].storage, false, image, host, size, levels, bottom_up, &error, i * each))
       return failed("Handing a picture to SteamVR: " + error);
   return XR_SUCCESS;
 }
@@ -106,7 +107,8 @@ XrResult NativeTextures::create_staging(const ImageDesc& d, std::uint32_t layers
   auto& textures = staging_[&slot];
   for (std::uint32_t i = 0; i < layers; ++i) {
     std::string error;
-    auto t = make(GL_TEXTURE_2D, shape(d, 1, 1, d.vk_format), &error);
+    const bool as_srgb = d.face_count == 1 && d.vk_format == VK_FORMAT_R8G8B8A8_UNORM && native::stages_srgb();
+    auto t = make(GL_TEXTURE_2D, shape(d, 1, 1, as_srgb ? VK_FORMAT_R8G8B8A8_SRGB : d.vk_format), &error);
     if (!t.storage) {
       destroy_staging(slot);
       failed("No picture for SteamVR's side: " + error);
@@ -123,8 +125,12 @@ XrResult NativeTextures::create_staging(const ImageDesc& d, std::uint32_t layers
 XrResult NativeTextures::stage(std::uint32_t name, GLenum target, const ImageDesc& d, StagedImage& slot) {
   auto it = staging_.find(&slot);
   if (it == staging_.end()) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
-  for (std::uint32_t i = 0; i < it->second.size(); ++i) copy_layers(name, target, d, 1, i, 1, it->second[i].name, GL_TEXTURE_2D);
   std::string error;
+  for (std::uint32_t i = 0; i < it->second.size(); ++i) {
+    const auto& to = it->second[i];
+    if (to.storage->shape.format == d.vk_format) copy_layers(name, target, d, 1, i, 1, to.name, GL_TEXTURE_2D);
+    else if (!native::convert(name, target, shape(d, d.layers, 1, d.vk_format), i, *to.storage, &error)) return failed("A picture made sRGB: " + error);
+  }
   if (!native::hand_over(&error, it->second.empty() ? nullptr : it->second[0].storage.get())) return failed("Handing a picture to Vulkan: " + error);
   slot.layouts.assign(it->second.size(), VK_IMAGE_LAYOUT_GENERAL);
   slot.staged = true;

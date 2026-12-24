@@ -226,6 +226,33 @@ diff --git a/src/runtime/gfx/multiview_resolve.cpp b/src/runtime/gfx/multiview_r
                                         : cached(file);
      const bool known = outcome != Outcome::unavailable;
      double milliseconds = 0;
+diff --git a/src/runtime/hle/egl/egl.cpp b/src/runtime/hle/egl/egl.cpp
+--- a/src/runtime/hle/egl/egl.cpp
++++ b/src/runtime/hle/egl/egl.cpp
+@@ -21,6 +21,7 @@
+ #include "core/process.h"
+ #include "core/profile.h"
+ #include "gfx/dispatch.h"
++#include "gfx/native_gles.h"
+ #include "gfx/shared_texture.h"
+ #include "av_telemetry.h"
+ #include "gfx/a32_handles.h"
+@@ -273,6 +274,7 @@ EGLBoolean guest_eglTerminate(EGLDisplay d) {
+   for (auto c : contexts) {
+     host<PFNEGLDESTROYCONTEXTPROC>("eglDestroyContext", d, c);
+     gles_context_destroyed(c);
++    if (native_gles::active()) native_gles::forget_context(c);  // Encore
+   }
+   for (const auto& [s, state] : surfaces)
+     host<PFNEGLDESTROYSURFACEPROC>("eglDestroySurface", d, s);
+@@ -363,6 +365,7 @@ EGLBoolean guest_eglDestroyContext(EGLDisplay d, EGLContext c) {
+     contexts.erase(c);
+     no_error_contexts.erase(c);
+     gles_context_destroyed(c);
++    if (native_gles::active()) native_gles::forget_context(c);  // Encore
+     if (process_config().isa() == GuestIsa::a32) a32::retire(a32::Handle::context, c);
+   }
+   return ok;
 diff --git a/src/runtime/hle/gles/gles.cpp b/src/runtime/hle/gles/gles.cpp
 --- a/src/runtime/hle/gles/gles.cpp
 +++ b/src/runtime/hle/gles/gles.cpp
@@ -299,7 +326,15 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
    return gl;
  }
  namespace {
-@@ -1140,6 +1151,9 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
+@@ -763,6 +774,7 @@ XrResult prepare_swapchains(const FrameSwapchains& submitted, bool force_opaque,
+       venture::xr::eye_scale::observe(reported.told, reported.target, *eye_rect);
+       const auto size = venture::xr::eye_presentation_extent({r.info.width, r.info.height}, *eye_rect, reported.target);
+       if ((size.width != r.info.width || size.height != r.info.height) && r.info.sampleCount == 1 &&
++          !(s.gles && gfx::native_gles::active()) &&  // Encore: as in hle/vrapi/swapchains.cpp, presentation_size
+           scalable_color_format(r.info.format)) {
+         r.host_info.width = size.width;
+         r.host_info.height = size.height;
+@@ -1140,6 +1152,9 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
        log::warn("xr", "The host offers no swapchain format {}; the game's depth stays its own and is not "
                        "given to the host compositor", info->format);
    }
@@ -309,7 +344,7 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
    // A host may list a depth format the GPU cannot attach (Virtual Desktop
    // lists D24S8 on AMD): the images take the device's depth format, as the
    // game's own images do, and the host gets that depth only if it lists it.
-@@ -1262,6 +1276,7 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
+@@ -1262,6 +1277,7 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
  XrResult xrCreateSwapchain(XrSession handle, const XrSwapchainCreateInfo* info, XrSwapchain* out) {
    const auto result = create_swapchain(handle, info, out, false);
    if (XR_FAILED(result)) {
@@ -317,7 +352,7 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
      if (info && info->type == XR_TYPE_SWAPCHAIN_CREATE_INFO)
        log::warn("xr", "xrCreateSwapchain rejected: result={} flags={} usage={} format={} size={}x{} samples={} faces={} arrays={} mips={} next={}",
                  int(result), info->createFlags, info->usageFlags, info->format,
-@@ -1513,7 +1528,7 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
+@@ -1513,7 +1529,7 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
    }() : nullptr;
    std::uint64_t cpu_begin = 0;
    const bool cpu_timed = native && platform::profile_cpu_time(*native, cpu_begin);
@@ -326,7 +361,7 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
      auto index = r.acquired.front();
      if (index >= r.images.size())
        return XR_ERROR_RUNTIME_FAILURE;
-@@ -1527,6 +1542,15 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
+@@ -1527,6 +1543,15 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
        result = staged(r)
            ? xr_images()->stage(r.textures[index], r.backing->staged()[index], r.desc)
            : xr_images()->copy_to_image(r.textures[index], r.images[index].image, r.desc, 0, true);
@@ -386,7 +421,18 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
  XrResult apply_host_sampler(HostChain &h, const TextureSamplerState &s) {
    if (h.sampler_current)
      return XR_SUCCESS;
-@@ -433,6 +453,7 @@ struct Submission {
+@@ -159,7 +179,9 @@ static VkExtent2D presentation_size(const Ring &ring, Rect rect, bool projection
+   const auto reported = venture::xr::reported_eye();
+   venture::xr::eye_scale::observe(reported.told, reported.target, eye);
+   const auto size = venture::xr::eye_presentation_extent(full, eye, reported.target);
+-  if ((size.width == full.width && size.height == full.height) || ring.desc.samples != 1 ||
++  // Encore: on the own driver the picture goes on as large as the game made it, as the headset's runtime showed it. A smaller one
++  // reads and writes it once more, and SteamVR filters it in any case.
++  if (gfx::native_gles::active() || (size.width == full.width && size.height == full.height) || ring.desc.samples != 1 ||
+       !gfx::supports_filtered_blit(ring.desc.vk_format))
+     return full;
+   log::info("vrapi", "eye swapchain {}x{} (eye rect {}x{}) exceeds the eye size {}x{}; presenting "
+@@ -433,6 +455,7 @@ struct Submission {
        if (XR_FAILED(released))
          return released;
        copied.insert(h.handle);
@@ -394,7 +440,7 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
      }
      return XR_SUCCESS;
    }
-@@ -596,6 +617,7 @@ TextureSwapChain *vrapi_CreateTextureSwapChain4(const SwapChainCreate *ci) {
+@@ -596,6 +619,7 @@ TextureSwapChain *vrapi_CreateTextureSwapChain4(const SwapChainCreate *ci) {
    auto r = xr_images()->create_ring(ring->desc, ring->textures);
    if (XR_SUCCEEDED(r)) r = apply_gles_sampler(*ring, ring->sampler);
    if (XR_FAILED(r)) {

@@ -23,6 +23,8 @@
 #include "common/environment.h"
 #include "common/log.h"
 #include "common/paths.h"
+#include "encore/crash.h"
+#include "encore/outcome.h"
 #include "gfx/native_gles_internal.h"
 #include "gfx/native_gles_rules.h"
 
@@ -66,7 +68,6 @@ void check(VkResult r, const char* what) {
 }
 Calls vk;
 Ways ways;
-Waited waited;
 PFN_vkVoidFunction device_call(const char* name) {
   auto& gpu = gpu_device_state();
   const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gpu.get_instance_proc_addr(gpu.instance, "vkGetDeviceProcAddr"));
@@ -91,8 +92,9 @@ namespace {
 struct Slot {
   VkCommandBuffer command{};
   VkFence fence{};
-  VkSemaphore drawn{}, done{};  // OpenGL's work before it, and what OpenGL waits for after it
+  VkSemaphore drawn{};  // OpenGL's work before it
   bool pending = false;
+  std::uint64_t number = 0, frame = 0;  // of the submission, and of SteamVR's when it was made
 };
 std::mutex slots_lock;
 std::array<Slot, 8> slots;
@@ -113,10 +115,6 @@ void make_slots() {
     check(vk.CreateFence(device, &fence, nullptr, &s.fence), "vkCreateFence");
     VkSemaphoreCreateInfo plain{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     check(vk.CreateSemaphore(device, &plain, nullptr, &s.drawn), "vkCreateSemaphore");
-    VkExportSemaphoreCreateInfo out{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr,
-                                    VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    plain.pNext = &out;
-    check(vk.CreateSemaphore(device, &plain, nullptr, &s.done), "vkCreateSemaphore (sync fd)");
   }
 }
 // Before the device goes: nothing of ours is left in it.
@@ -130,7 +128,6 @@ void free_slots() {
   for (auto& s : slots) {
     if (s.fence) fence(device, s.fence, nullptr);
     if (s.drawn) semaphore(device, s.drawn, nullptr);
-    if (s.done) semaphore(device, s.done, nullptr);
     s = {};
   }
   commands(device, pool, nullptr);
@@ -148,6 +145,7 @@ void wait(Slot& s) {
 }
 // What the current context drew so far, as a descriptor. -1: it is done already.
 int drawn_so_far() {
+  const encore::Doing now("a fence of OpenGL's work");
   if (ways.drawn_fd) {
     static const auto create = gl<PFNEGLCREATESYNCKHRPROC>("eglCreateSyncKHR");
     static const auto destroy = gl<PFNEGLDESTROYSYNCKHRPROC>("eglDestroySyncKHR");
@@ -162,46 +160,6 @@ int drawn_so_far() {
   }
   gl<PFNGLFINISHPROC>("glFinish")();  // no descriptor: then it is done before anybody goes on
   return -1;
-}
-// The end of what was just submitted, as a descriptor; -1: there is none, wait for the fence.
-//
-// The driver makes it while it takes the submission, and answers VK_ERROR_OUT_OF_HOST_MEMORY until then (read in
-// vulkan.msm8998.so: no object, -1). Our own layer hands submissions to the driver on a thread of its own
-// (src/vklayer-steamvr/quest1_compat_submit.c), so vkQueueSubmit has returned a little earlier: found on the headset,
-// 2026-12-24. Asking again changes nothing in the driver.
-int done_descriptor(VkSemaphore done) {
-  using Clock = std::chrono::steady_clock;
-  const auto begin = Clock::now();
-  for (int tries = 0;; ++tries) {
-    int fd = -1;
-    const VkSemaphoreGetFdInfoKHR out{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, done,
-                                      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    const auto r = vk.GetSemaphoreFdKHR(gpu_device_state().device, &out, &fd);
-    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
-    if (r == VK_SUCCESS) {
-      waited.again += tries > 0;
-      waited.worst_ms = std::max(waited.worst_ms, ms);
-      return fd;
-    }
-    if (r != VK_ERROR_OUT_OF_HOST_MEMORY || ms > 100) return -1;
-    std::this_thread::sleep_for(std::chrono::microseconds(50));
-  }
-}
-// The current context's next work waits for it, on the GPU. Takes the descriptor.
-void wait_in_gl(int fd) {
-  if (fd < 0) return;
-  static const auto create = gl<PFNEGLCREATESYNCKHRPROC>("eglCreateSyncKHR");
-  static const auto destroy = gl<PFNEGLDESTROYSYNCKHRPROC>("eglDestroySyncKHR");
-  static const auto wait_sync = gl<PFNEGLWAITSYNCKHRPROC>("eglWaitSyncKHR");
-  const EGLint attributes[]{EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd, EGL_NONE};
-  const auto sync = create(egl, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes);
-  if (sync == EGL_NO_SYNC_KHR) {
-    ::close(fd);
-    stop("OpenGL does not take Vulkan's fence");
-  }
-  const auto waits = wait_sync(egl, sync, 0);
-  destroy(egl, sync);
-  if (waits != EGL_TRUE) stop("OpenGL does not wait for Vulkan's fence");
 }
 }  // namespace
 void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels,
@@ -218,7 +176,7 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
   vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                         nullptr, 1, &b);
 }
-void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool gl_waits, bool wait_here) {
+std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool wait_here) {
   auto& gpu = gpu_device_state();
   std::lock_guard queue(gpu.queue_lock);  // always before slots_lock: VrApi's callers hold it already
   std::lock_guard one(slots_lock);
@@ -250,17 +208,28 @@ void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawi
   info.pWaitDstStageMask = &everything;
   info.commandBufferCount = 1;
   info.pCommandBuffers = &s.command;
-  const bool descriptor = gl_waits && !wait_here && ways.done_fd;
-  info.signalSemaphoreCount = descriptor;
-  info.pSignalSemaphores = &s.done;
   check(vk.QueueSubmit(gpu.queue, 1, &info, s.fence), "vkQueueSubmit");
   s.pending = true;
-  if (descriptor) {
-    if (const int fd = done_descriptor(s.done); fd >= 0) return wait_in_gl(fd);
-    ways.done_fd = false;  // (this slot's semaphore is never used again)
-    log::warn("gles", "Vulkan gives no descriptor of its work: the CPU waits for it from now on");
-  }
-  if (gl_waits || wait_here) wait(s);
+  static std::uint64_t numbers = 0;
+  s.number = ++numbers;
+  s.frame = frame_now();
+  if (wait_here) wait(s);
+  return s.number;
+}
+std::uint64_t frame_now() { return encore::outcome().frames.load(std::memory_order_relaxed); }
+void settle(std::uint64_t number) {
+  if (!number) return;
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  std::lock_guard one(slots_lock);
+  for (auto& s : slots)
+    if (s.number == number) wait(s);
+}
+void settle_older_frames() {
+  const auto now = frame_now();
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  std::lock_guard one(slots_lock);
+  for (auto& s : slots)
+    if (s.frame != now) wait(s);
 }
 namespace {
 // --- the memory of failed starts
@@ -379,7 +348,8 @@ void try_all() {
   if (kept) {
     found = *kept;
     sharing = found.sharing;
-    ways = {found.drawn_fd, found.done_fd};
+    copying = found.copying;
+    ways = {found.drawn_fd};
     check_shortly();
   } else {
     struct Keep {  // also when no way was right: what Vulkan games need was found all the same
@@ -394,8 +364,7 @@ void try_all() {
   }
   step(std::format("shared as: {}; two layers: {}", kSharings[std::size_t(sharing[0])].name,
                    sharing[4] < 0 ? "one by one" : kSharings[std::size_t(sharing[4])].name));
-  step(std::format("order kept by {} and {}; a game draws {}; foveation {}", ways.drawn_fd ? "a sync file" : "glFinish",
-                   ways.done_fd ? "a sync file" : "a CPU wait",
+  step(std::format("order kept by {}; a game draws {}; foveation {}", ways.drawn_fd ? "a sync file" : "glFinish",
                    found.layered && found.single ? "into the shared memory" : found.layered || found.single ? "partly into the shared memory"
                                                                                                     : "into its own, which is copied",
                    found.foveated ? "on" : "off"));
@@ -486,46 +455,26 @@ std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& sh
 }
 
 bool shares(const Shape& shape) { return way_for(shape) >= 0; }
-bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
+bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExtent2D size, std::uint32_t levels, bool bottom_up,
           std::string* error, std::uint32_t to_layer) {
   try {
     const auto& shape = from.shape;
-    const auto source = as_srgb && from.srgb ? from.srgb : from.image;
-    levels = std::clamp(levels, 1u, shape.levels);
     const auto look = on ? Look::due(from) : nullptr;
-    submit([&](VkCommandBuffer c) {
-      take(c, from, source);
-      if (look) look->shared(c, source);
-      barrier(c, to, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, shape.layers,
-              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
-      std::vector<VkImageBlit> regions(levels);
-      for (std::uint32_t level = 0; level < levels; ++level) {
-        const auto side = [&](std::uint32_t n) { return std::int32_t(std::max(1u, n >> level)); };
-        auto& r = regions[level];
-        r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, shape.layers};
-        r.dstSubresource.baseArrayLayer = to_layer;
-        r.srcOffsets[0] = {0, bottom_up ? side(shape.height) : 0, 0};
-        r.srcOffsets[1] = {side(shape.width), bottom_up ? 0 : side(shape.height), 1};
-        r.dstOffsets[1] = {side(size.width), side(size.height), 1};
-      }
-      const bool scaled = size.width != shape.width || size.height != shape.height;
-      vk.CmdBlitImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, regions.data(),
-                      scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-      auto layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-      const auto becomes = [&](VkImageLayout next) {
-        barrier(c, to, layout, next, levels, shape.layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
-        layout = next;
-      };
-      if (look) {
-        becomes(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        look->steamvr(c, to, size, to_layer);
-      }
-      becomes(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-      give(c, from, source);
-    });
-    if (look) look->tell(bottom_up);
-    if (on) time_the_gpu();
+    const bool raw = format == (as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : shape.format);
+    const int way = copying[copy_kind(!raw, bottom_up, size.width != shape.width || size.height != shape.height, shape.layers > 1)];
+    copy_by(std::max(way, 0), from, as_srgb, {to, format, size, std::clamp(levels, 1u, shape.levels), to_layer}, bottom_up, look.get());
+    if (look) look->made_srgb = !raw, look->tell(bottom_up);
     picture_shown();
+    return true;
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+}
+bool stages_srgb() { return on && copying[copy_kind(true, true, false, false)] != kVulkan; }
+bool convert(GLuint texture, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, std::string* error) {
+  try {
+    redraw(std::max(copying[copy_kind(true, false, false, false)], int(kBlitted)), texture, target, shape, layer, to, false);
     return true;
   } catch (const std::exception& e) {
     if (error) *error = e.what();
@@ -542,9 +491,8 @@ bool hand_over(std::string* error, const Storage* drawn) {
       take(c, *drawn, drawn->image);
       look->shared(c, drawn->image);
       give(c, *drawn, drawn->image);
-    }, true, false);
+    });
     if (look) look->tell(true);
-    if (on && drawn) time_the_gpu();
     picture_shown();
     return true;
   } catch (const std::exception& e) {

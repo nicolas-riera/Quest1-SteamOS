@@ -7,8 +7,8 @@
 //
 // What ANGLE gave besides is made here: the pictures that OpenGL draws have to reach SteamVR, which takes Vulkan images. An
 // eye texture's memory is allocated by Vulkan, exported, and given to OpenGL (GL_EXT_memory_object_fd: one vendor's two drivers,
-// one layout), so that no copy is needed between them. The order of their work is a fence's file descriptor in each direction
-// (EGL_ANDROID_native_fence_sync, VK_KHR_external_semaphore_fd): the CPU waits for nothing.
+// one layout), so that no copy is needed between them. The order of their work is a fence's file descriptor
+// (EGL_ANDROID_native_fence_sync, VK_KHR_external_semaphore_fd), or that a picture's copy is done before it is drawn over.
 //
 // start() tries all of that once, on a small picture, and looks at what arrived. If anything is not as it should be, the
 // game runs on ANGLE, as before.
@@ -57,19 +57,26 @@ struct Storage {
   VkDeviceMemory memory{}, srgb_memory{};
   std::shared_ptr<void> buffer;  // the gralloc buffer, if it is one
   std::string about;             // for the check's lines
+  mutable std::uint64_t copy = 0, copied_in = 0;  // the submission that read it last, and SteamVR's frame then
   ~Storage();
 };
 // Gives `texture`, a new name bound to `target` (2D, or 2D array for more than a layer), its storage. nullptr: it has none yet.
 std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& shape, std::string* error);
 // Whether pictures of this format and number of layers can be shared. A layered one that cannot goes layer by layer.
 bool shares(const Shape& shape);
-// What the current context drew so far, then a copy of `from` into `to` (levels from 0, scaled if the size differs), which
-// ends in COLOR_ATTACHMENT_OPTIMAL; the context's next work waits for it, on the GPU.
-bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
+// What the current context drew so far, then a copy of `from` into `to`, an image of `format` (levels from 0, scaled if the size differs), which
+// ends in COLOR_ATTACHMENT_OPTIMAL. The game may draw into `from` again two frames later; if it does so each frame, this waits.
+bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExtent2D size, std::uint32_t levels, bool bottom_up,
           std::string* error, std::uint32_t to_layer = 0);
 // What is submitted to the shared Vulkan queue from here on waits for what the current context drew.
 // `drawn`: a picture that is among it.
 bool hand_over(std::string* error, const Storage* drawn = nullptr);
+// For OpenXR's pictures, which the engine's own Vulkan code copies on (xr/guest_images.cpp): whether an RGBA8 one is better handed to
+// it as sRGB8, since Vulkan's conversion on the way is wrong; and that conversion.
+bool stages_srgb();
+bool convert(GLuint texture, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, std::string* error);
+// A context is no more: neither are the textures and programs made in it, and another may get its number.
+void forget_context(EGLContext context);
 // Every copy so far is done.
 void finish();
 

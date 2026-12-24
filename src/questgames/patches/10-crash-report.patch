@@ -1,0 +1,67 @@
+A crash in a library that libhybris loaded, by its name and offset, and what the engine was at (encore/crash.h).
+
+diff --git a/src/runtime/platform/posix/crash_report.cpp b/src/runtime/platform/posix/crash_report.cpp
+--- a/src/runtime/platform/posix/crash_report.cpp
++++ b/src/runtime/platform/posix/crash_report.cpp
+@@ -3,12 +3,14 @@
+ #include "core/signals.h"
+ #include "core/thread.h"
+ #include "platform/crash_report.h"
++#include "encore/crash.h"
+ #include "platform/memory.h"
+ #include "common/log.h"
+ #include <csignal>
+ #include <atomic>
+ #include <cstdio>
+ #include <cstdint>
++#include <cstring>
+ #include <iterator>
+ #include <dlfcn.h>
+ #include <execinfo.h>
+@@ -24,6 +26,8 @@ thread_local char alternate_stack[65536];
+ std::atomic_flag reporting = ATOMIC_FLAG_INIT;
+ 
+ void location(void* address, char* output, std::size_t size) {
++  // Encore: also a library that libhybris loaded, which the dynamic linker does not know
++  if (Dl_info known{}; !dladdr(address, &known) && encore::mapped_at(reinterpret_cast<std::uintptr_t>(address), output, size)) return;
+   Dl_info module{};
+   const char* name = "unknown";
+   std::uintptr_t base = 0;
+@@ -65,6 +69,37 @@ void host_signal(int signal, siginfo_t* info, void* raw_context) {
+         : std::snprintf(line, sizeof(line), " E [runtime] Host exception 0x%x at %s (thread %ld)\n",
+                         signal, where, static_cast<long>(syscall(SYS_gettid)));
+     venture::log::crash_write(line, n);
++    if (const char* what = encore::doing.load(std::memory_order_relaxed)) {
++      n = std::snprintf(line, sizeof(line), " E [runtime] Then the engine was at: %s\n", what);
++      venture::log::crash_write(line, n);
++    }
++#if defined(__aarch64__)
++    {
++      // where that function would have returned to, which a driver's frames do not tell, and its registers
++      const auto& cpu = static_cast<ucontext_t*>(raw_context)->uc_mcontext;
++      location(reinterpret_cast<void*>(cpu.regs[30]), where, sizeof(where));
++      n = std::snprintf(line, sizeof(line), " E [runtime] Fault address 0x%llx, called from %s\n",
++                        static_cast<unsigned long long>(cpu.fault_address), where);
++      venture::log::crash_write(line, n);
++      for (int i = 0; i < 31; i += 4) {
++        n = std::snprintf(line, sizeof(line), " E [runtime]   x%-2d", i);
++        for (int j = i; j < i + 4 && j < 31; ++j)
++          n += std::snprintf(line + n, sizeof(line) - std::size_t(n), " %016llx", static_cast<unsigned long long>(cpu.regs[j]));
++        n += std::snprintf(line + n, sizeof(line) - std::size_t(n), "\n");
++        venture::log::crash_write(line, n);
++      }
++      // the stack's words that lie in a library's code: the callers, among old ones
++      const auto* stack = reinterpret_cast<const std::uint64_t*>(cpu.sp);
++      for (int i = 0, told = 0; i < 400 && told < 24; ++i) {
++        std::uint64_t word = 0;
++        if (!read_memory(reinterpret_cast<std::uintptr_t>(stack + i), &word, sizeof(word))) break;
++        if (word < 0x10000 || (word & 3) || !encore::mapped_at(word, where, sizeof(where)) || !std::strstr(where, ".so")) continue;
++        ++told;
++        n = std::snprintf(line, sizeof(line), " E [runtime]   sp+0x%x %s\n", i * 8, where);
++        venture::log::crash_write(line, n);
++      }
++    }
++#endif
+     void* frames[16];
+     const int count = backtrace(frames, std::size(frames));
+     for (int i = 0; i < count; ++i) {

@@ -92,7 +92,7 @@ run() { # name seconds
 	wait $pid || code=$?
 	echo "exit $code, lowest available $low MB, $cpu s of CPU; $log, $D/logs/$1.out"
 	[ -z "${VENTURE_XR_DUMP_DIR:-}" ] || return 0
-	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |frame-path|\[hot\]|timeline|blob cache|black one behind|drawn at its geometry|Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+	grep -E "^ E \[runtime\]|^ *[0-9.]+ +[0-9]+ (E|W) |into SteamVR|frame-path|\[hot\]|timeline|blob cache|black one behind|drawn at its geometry|Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
 }
 
 # Where a black picture was still one: "Look" (src/questgames, native_gles_look.cpp) and the engine's own files of what SteamVR was handed.
@@ -102,7 +102,7 @@ dump() { # name seconds
 	mkdir -p "$to"
 	VENTURE_XR_DUMP_DIR=$to VENTURE_XR_DUMP_EVERY=600 run "$1" "${2:-45}" || true
 	cp "$D/logs/$1.log" "$D/logs/$1.out" "$to/" 2>/dev/null || true
-	grep -E " E | W \[gles\]|Look|GPU:|black one behind|drawn at its geometry|Layer |layers arrangement|Eye routing|Presentation formats|Frames submitted|frame-path|\[hot\]|timeline|blob cache" \
+	grep -E " E | W \[gles\]|Look|into SteamVR|black one behind|drawn at its geometry|Layer |layers arrangement|Eye routing|Presentation formats|Frames submitted|frame-path|\[hot\]|timeline|blob cache" \
 		"$D/logs/$1.log" | grep -v "resolves to null" | cut -c1-600 | head -90
 	echo "--- the last frame written:"
 	tail -1 "$to/layers.jsonl" 2>/dev/null | cut -c1-900

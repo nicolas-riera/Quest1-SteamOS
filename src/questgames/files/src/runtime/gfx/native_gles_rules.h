@@ -35,29 +35,34 @@ struct Found {
   // The way to share that is right (native_gles_internal.h, kSharings; -1: none) for a picture of one layer, in sRGB8, RGBA8, RGBA16F
   // and RGB10_A2, and then for one of two layers.
   std::array<int, 8> sharing{-1, -1, -1, -1, -1, -1, -1, -1};
-  bool drawn_fd = false, done_fd = false;      // the order kept by descriptors, each way (else the CPU waits)
+  bool drawn_fd = false;                       // OpenGL's work before Vulkan's by a descriptor (else glFinish)
   bool single = false, layered = false;        // a game may draw into the shared memory itself, as games do (else a copy is made)
   bool foveated = false;
+  std::array<int, 16> copying{};               // the way into SteamVR's image for each copy_kind (native_gles_internal.h, CopyWay; -1: none)
   enum Resolves { unknown, every_view, one_view } resolves = unknown;  // two views, 4 samples, in one Vulkan pass that draws
 };
+inline constexpr std::size_t copy_kind(bool converted, bool turned, bool scaled, bool layered) {
+  return std::size_t(converted) | std::size_t(turned) << 1 | std::size_t(scaled) << 2 | std::size_t(layered) << 3;
+}
 inline std::string write_found(const Found& f, std::string_view engine) {
   std::string text;
   for (int way : f.sharing) text += way < 0 ? '-' : char('0' + way);
-  for (bool b : {f.drawn_fd, f.done_fd, f.single, f.layered, f.foveated}) text += b ? '1' : '0';
+  for (bool b : {f.drawn_fd, f.single, f.layered, f.foveated}) text += b ? '1' : '0';
   text += char('0' + int(f.resolves));
+  for (int way : f.copying) text += way < 0 ? '-' : char('0' + way);
   return text + ' ' + std::string(engine);
 }
 inline std::optional<Found> read_found(std::string_view text, std::string_view engine) {
-  if (text.size() < 16 || text[14] != ' ' || text.substr(15) != engine) return std::nullopt;
+  if (text.size() < 31 || text[29] != ' ' || text.substr(30) != engine) return std::nullopt;
   Found f;
-  for (std::size_t i = 0; i < 14; ++i) {
-    const char c = text[i], most = i < 8 ? '6' : i < 13 ? '1' : '2';
-    if ((c < '0' || c > most) && !(i < 8 && c == '-')) return std::nullopt;
+  for (std::size_t i = 0; i < 29; ++i) {
+    const char c = text[i], most = i < 8 ? '6' : i < 12 ? '1' : '2';
+    if ((c < '0' || c > most) && !((i < 8 || i >= 13) && c == '-')) return std::nullopt;
     if (i < 8) f.sharing[i] = c == '-' ? -1 : c - '0';
+    if (i >= 13) f.copying[i - 13] = c == '-' ? -1 : c - '0';
   }
-  f.drawn_fd = text[8] == '1', f.done_fd = text[9] == '1', f.single = text[10] == '1', f.layered = text[11] == '1';
-  f.foveated = text[12] == '1';
-  f.resolves = Found::Resolves(text[13] - '0');
+  f.drawn_fd = text[8] == '1', f.single = text[9] == '1', f.layered = text[10] == '1', f.foveated = text[11] == '1';
+  f.resolves = Found::Resolves(text[12] - '0');
   return f;
 }
 // Of stripes one pixel wide (RGBA8, n pixels), how many are still there, in percent.
@@ -145,7 +150,8 @@ inline Seen look_at(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t
   s.lit = n ? int(lit * 100 / n) : 0;
   return s;
 }
-inline const char* verdict(const Seen& game, const Seen& shared, const Seen& steamvr) {
+// made_srgb: SteamVR's holds other bytes for the same light.
+inline const char* verdict(const Seen& game, const Seen& shared, const Seen& steamvr, bool made_srgb = false) {
   const auto black = [](const Seen& s) { return s.there && s.lit == 0 && s.mean < 1; };
   const auto far = [](const Seen& a, const Seen& b) { return a.there && b.there && std::abs(a.mean - b.mean) > 16; };
   if (black(game) && !black(shared) && shared.there) return "Vulkan sees more than OpenGL does";
@@ -153,7 +159,7 @@ inline const char* verdict(const Seen& game, const Seen& shared, const Seen& ste
   if (black(shared)) return "Vulkan does not see what OpenGL drew";
   if (far(game, shared)) return "Vulkan sees another picture than OpenGL";
   if (black(steamvr)) return "the copy into SteamVR's image is black";
-  if (far(shared, steamvr)) return "SteamVR's image is another picture";
+  if (!made_srgb && far(shared, steamvr)) return "SteamVR's image is another picture";
   if (!steamvr.there) return "there, as far as it was read";
   return "SteamVR has the picture";
 }

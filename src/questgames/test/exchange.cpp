@@ -28,36 +28,24 @@ T vk(const char* name) {
   return reinterpret_cast<T>(gpu.get_instance_proc_addr(gpu.instance, name));
 }
 #define VK(name) vk<PFN_##name>(#name)
-// Vulkan's half of the played fences (hybris.c): a descriptor given is closed, one asked for is of nothing, and a submission is
+// Vulkan's half of the played fences (hybris.c): a descriptor given is closed, and a submission is
 // done before it returns.
 PFN_vkGetInstanceProcAddr real_instance_proc;
 PFN_vkGetDeviceProcAddr real_device_proc;
 PFN_vkQueueSubmit real_submit;
-PFN_vkCreateSemaphore real_create_semaphore;
-int given = 0, waited_for = 0, asked = 0;
+int given = 0, waited_for = 0;
 VkResult VKAPI_CALL import_fd(VkDevice, const VkImportSemaphoreFdInfoKHR* info) {
   CHECK(info->flags == VK_SEMAPHORE_IMPORT_TEMPORARY_BIT && info->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT);
   CHECK(::close(info->fd) == 0);
   ++given;
   return VK_SUCCESS;
 }
-VkResult VKAPI_CALL get_fd(VkDevice, const VkSemaphoreGetFdInfoKHR*, int* fd) {
-  // as the headset's driver, until our layer has given it the submission
-  if (++asked < 3) return VK_ERROR_OUT_OF_HOST_MEMORY;
-  *fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-  return VK_SUCCESS;
-}
-VkResult VKAPI_CALL create_semaphore(VkDevice device, const VkSemaphoreCreateInfo* info, const VkAllocationCallbacks* a, VkSemaphore* out) {
-  auto plain = *info;
-  plain.pNext = nullptr;
-  return real_create_semaphore(device, &plain, a, out);
-}
 VkResult VKAPI_CALL submit(VkQueue queue, std::uint32_t count, const VkSubmitInfo* info, VkFence fence) {
   CHECK(count == 1);
   auto plain = *info;
   waited_for += int(plain.waitSemaphoreCount);
-  asked = 0;
-  plain.waitSemaphoreCount = plain.signalSemaphoreCount = 0;
+  CHECK(!plain.signalSemaphoreCount);
+  plain.waitSemaphoreCount = 0;
   const auto r = real_submit(queue, 1, &plain, fence);
   return r ? r : reinterpret_cast<PFN_vkQueueWaitIdle>(real_device_proc(gpu.device, "vkQueueWaitIdle"))(queue);
 }
@@ -179,11 +167,6 @@ PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice device, const char* name) {
     }
   }
   if (n == "vkImportSemaphoreFdKHR") return reinterpret_cast<PFN_vkVoidFunction>(import_fd);
-  if (n == "vkGetSemaphoreFdKHR") return reinterpret_cast<PFN_vkVoidFunction>(get_fd);
-  if (n == "vkCreateSemaphore") {
-    real_create_semaphore = reinterpret_cast<PFN_vkCreateSemaphore>(real_device_proc(device, name));
-    return reinterpret_cast<PFN_vkVoidFunction>(create_semaphore);
-  }
   if (n == "vkQueueSubmit") {
     real_submit = reinterpret_cast<PFN_vkQueueSubmit>(real_device_proc(device, name));
     return reinterpret_cast<PFN_vkVoidFunction>(submit);
@@ -310,7 +293,7 @@ int run() {
       GL(GLCLEARCOLOR, glClearColor)(layer ? 0 : shade / 255.f, layer ? shade / 255.f : 0, 0, 1);
       GL(GLCLEAR, glClear)(GL_COLOR_BUFFER_BIT);
     }
-    CHECK(native_gles::copy(*storage, true, to, {w, h}, 1, true, &why));
+    CHECK(native_gles::copy(*storage, true, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, 1, true, &why));
     if (frame % 13 == 0)
       for (std::uint32_t layer = 0; layer < 2; ++layer) {
         const auto p = read(to, w, h, layer);
@@ -322,8 +305,33 @@ int run() {
         VK(vkQueueWaitIdle)(gpu.queue);
       }
   }
+  // a picture made sRGB by OpenGL, for OpenXR's path; the game's state is as it was
+  {
+    GLuint other;
+    GL(GLGENTEXTURES, glGenTextures)(1, &other);
+    GL(GLBINDTEXTURE, glBindTexture)(GL_TEXTURE_2D, other);
+    auto bright = native_gles::allocate(other, GL_TEXTURE_2D, {w, h, 1, 1, VK_FORMAT_R8G8B8A8_SRGB}, &why);
+    CHECK(bright);
+    GL(GLDISABLE, glDisable)(GL_SCISSOR_TEST);
+    GL(GLCLEARCOLOR, glClearColor)(64 / 255.f, 0, 0, 1);
+    GL(GLCLEAR, glClear)(GL_COLOR_BUFFER_BIT);  // (layer 1 is attached)
+    GL(GLENABLE, glEnable)(GL_BLEND);
+    GL(GLVIEWPORT, glViewport)(1, 2, 3, 4);
+    CHECK(native_gles::convert(texture, GL_TEXTURE_2D_ARRAY, {w, h, 2, 1, VK_FORMAT_R8G8B8A8_UNORM}, 1, *bright, &why));
+    GLint bound[2]{}, port[4]{};
+    GL(GLGETINTEGERV, glGetIntegerv)(GL_DRAW_FRAMEBUFFER_BINDING, &bound[0]);
+    GL(GLGETINTEGERV, glGetIntegerv)(GL_TEXTURE_BINDING_2D, &bound[1]);
+    GL(GLGETINTEGERV, glGetIntegerv)(GL_VIEWPORT, port);
+    CHECK(GLuint(bound[0]) == framebuffer && GLuint(bound[1]) == other && port[0] == 1 && port[3] == 4 && GL(GLISENABLED, glIsEnabled)(GL_BLEND));
+    CHECK(native_gles::copy(*bright, false, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, 1, false, &why));
+    const auto p = read(to, w, h, 0);
+    CHECK(p[0] > 133 && p[0] < 141 && p[1] == 0);
+    GL(GLDELETETEXTURES, glDeleteTextures)(1, &other);
+    GL(GLFINISH, glFinish)();
+    native_gles::finish();
+  }
   CHECK(native_gles::hand_over(&why));
-  CHECK(given == before + 41 && waited_for == given && open_files() == files);  // each waits for OpenGL's; no descriptor is left
+  CHECK(given == before + 42 && waited_for == given && open_files() == files);  // each waits for OpenGL's; no descriptor is left
   CHECK(!std::filesystem::exists(note));  // pictures were shown
   native_gles::foveate(texture, 2, -1, 2, {{{-.8f, .7f, .8f, -.8f}, {-.7f, .8f, .8f, -.8f}}});  // (Mesa has none: nothing happens)
   CHECK(GL(GLGETERROR, glGetError)() == GL_NO_ERROR);

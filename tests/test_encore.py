@@ -397,11 +397,14 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         f.sharing = {0, 1, -1, 3, 4, -1, -1, 6};
         f.drawn_fd = f.single = f.layered = true;
         f.resolves = Found::one_view;
-        const char* text = "01-34--6101102 a-1";
-        assert(write_found(f, "a-1") == text && !read_found(text, "a-2") && !read_found("01-34--610110 a-1", "a-1"));
-        assert(!read_found("", "") && !read_found("01-34--7101102 a-1", "a-1") && !read_found("01-34--61-1102 a-1", "a-1"));
+        f.copying[copy_kind(true, true, false, false)] = 1;
+        f.copying[copy_kind(true, true, true, true)] = -1;
+        const char* text = "01-34--611102" "000100000000000-" " a-1";
+        assert(write_found(f, "a-1") == text && !read_found(text, "a-2") && !read_found("01-34--611102 a-1", "a-1"));
+        assert(!read_found("", "") && !read_found("01-34--711102000100000000000- a-1", "a-1"));
+        assert(!read_found("01-34--61-102000100000000000- a-1", "a-1") && !read_found("01-34--611102000300000000000- a-1", "a-1"));
         const auto back = read_found(text, "a-1");
-        assert(back && back->sharing == f.sharing && back->drawn_fd && !back->done_fd && back->single && back->layered);
+        assert(back && back->sharing == f.sharing && back->copying == f.copying && back->drawn_fd && back->single && back->layered);
         assert(!back->foveated && back->resolves == Found::one_view && read_found(write_found({}, "e"), "e")->sharing[0] == -1);
         // a texel in 8 bits: half floats (1, 0.5, 2, a negative one) and ten bits a channel
         const std::uint8_t half[8] = {0, 0x3c, 0, 0x38, 0, 0x40, 0, 0xbc}, ten[4] = {0xff, 0x03, 0x00, 0xc0};
@@ -417,6 +420,9 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         assert(is(verdict(black, black, black), "the game drew it black") && is(verdict(lit, black, black), "Vulkan does not see"));
         assert(is(verdict(lit, lit, black), "the copy into SteamVR's image is black") && is(verdict(lit, lit, lit), "SteamVR has the picture"));
         assert(is(verdict(lit, lit, nothing), "as far as it was read") && is(verdict(black, lit, lit), "more than OpenGL"));
+        Seen brighter = lit;
+        brighter.mean += 40;
+        assert(is(verdict(lit, lit, brighter), "another picture") && is(verdict(lit, lit, brighter, true), "SteamVR has the picture"));
         std::uint8_t row[64 * 4] = {};
         for (int i = 0; i < 64; ++i) row[i * 4] = i & 1 ? 255 : 0;
         assert(stripes_left(row, 64) == 100);
@@ -475,22 +481,23 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
         pytest.skip("Mesa's software Vulkan and the headers of OpenGL ES (libgles-dev, libegl-dev, or Q1_GL_HEADERS)")
     test, runtime = GAMES / "test", GAMES / "files/src/runtime"
     subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
-    subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, *headers, "-o", tmp_path / "x",
+    subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, "-I", GAMES / "files/src", *headers, "-o", tmp_path / "x",
                     test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp",
-                    runtime / "gfx/native_gles_share.cpp", runtime / "gfx/native_gles_look.cpp", "-rdynamic", "-ldl"], check=True)
+                    runtime / "gfx/native_gles_share.cpp", runtime / "gfx/native_gles_look.cpp",
+                    runtime / "gfx/native_gles_copy.cpp", "-rdynamic", "-ldl"], check=True)
     env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
                EGL_PLATFORM="surfaceless")
     run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
     if run.returncode == 77 and " is missing" in run.stdout:
         pytest.skip("this Mesa cannot share memory: " + run.stdout.strip().splitlines()[-1])
     assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
-    # what a game needs: two views in a pass, samples, and Vulkan's descriptors asked for until they are there
-    for what in ("multiview, two layers", "a sync file: ", "Vulkan, two views in a pass, 4 samples, resolved, drawn"):
+    # what a game needs: two views in a pass, samples
+    for what in ("multiview, two layers", "a sync file (", "Vulkan, two views in a pass, 4 samples, resolved, drawn"):
         assert re.search("ok      .*" + re.escape(what), run.stdout), run.stdout
     assert "NOT ok  foveation" in run.stdout and "foveation off" in run.stdout  # Mesa has none
     # the next start of the same engine takes what this one found
     again = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
-    assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file and a sync file" in again.stdout
+    assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file;" in again.stdout
     # with gralloc buffers, played: the best way, and none is left over; every way is right in the end
     (tmp_path / "own-gles.found").unlink()
     run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1", VENTURE_XR_DUMP_DIR=str(tmp_path / "dump")),
@@ -498,7 +505,9 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
     assert "shared as: a gralloc buffer, compressed; two layers: a gralloc buffer, compressed" in run.stdout
     assert "NOT ok" not in run.stdout.replace("NOT ok  foveation", "") and "way 6" in run.stdout
-    assert "the copy into SteamVR's picture, RGBA8 read as sRGB, 2 layers, turned over, smaller" in run.stdout
+    # every kind of copy into SteamVR's image, in each way
+    kinds = re.findall(r"^  into SteamVR's picture.*", run.stdout, re.M)
+    assert len(set(kinds)) == 16 and all(k.count(": ok") == 3 for k in kinds) and "RGBA8 made sRGB, turned over, smaller; Vulkan: ok" in run.stdout
     # looked at (native_gles_look.cpp): three pictures of two layers, at three places, upright
     assert run.stdout.count("SteamVR has the picture") == 6 and "WARNING Look" not in run.stdout
     assert len(list((tmp_path / "dump").iterdir())) == 18
@@ -515,6 +524,31 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert run.returncode == 77 and "left alone" in run.stdout
     off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
     assert off.returncode == 77 and "not asked for" in off.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_a_crash_in_a_driver_has_a_name(build_native):
+    exe = build_native('#include "encore/crash.h"\n' + r"""
+    #include <cassert>
+    #include <string>
+    #include <sys/mman.h>
+    int main(int, char** args) {
+        char out[200];
+        // a file mapped as libhybris maps its libraries: at another place, from another page of it
+        const int fd = open(args[0], O_RDONLY);
+        auto* p = static_cast<char*>(mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, fd, 4096));
+        assert(p != MAP_FAILED && encore::mapped_at(std::uintptr_t(p) + 0x123, out, sizeof out));
+        assert(std::string(out).ends_with("+0x1123") && out[0] != '/');
+        auto* none = mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        assert(!encore::mapped_at(std::uintptr_t(none), out, sizeof out) && !encore::mapped_at(1, out, sizeof out));
+        {
+            const encore::Doing a("a");
+            const encore::Doing b("b");
+            assert(std::string(encore::doing) == "b");
+        }
+        assert(!encore::doing);
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
