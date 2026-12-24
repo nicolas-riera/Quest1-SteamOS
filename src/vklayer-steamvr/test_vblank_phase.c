@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define PER 13923500ll
+static int64_t PER = 13923500ll;
 #define MS(x) ((int64_t)((x) * 1e6))
 
 static int failed;
@@ -33,6 +33,9 @@ struct result
 	double wait, step; // mean wait before the tick (ms), largest move of the vblank between two frames (ms)
 };
 
+static int64_t shown;
+static double quick; //!< every third frame takes this much less: the GPU renders it between two of Monado's warps
+
 //! n frames of `render` ms +- `jitter`, started `start` ms after their vblank; ticks 1.42 ms after each vsync
 static struct result run(int64_t *off, int n, double start, double render, double jitter)
 {
@@ -44,14 +47,14 @@ static struct result run(int64_t *off, int n, double start, double render, doubl
 		// as the layer's vblank thread: the first one at least half a period after the last
 		int64_t from = vblank + PER / 2 - *off;
 		vblank = (from + PER - 1) / PER * PER + *off;
-		int64_t ready = vblank + MS(start + render + jitter * noise());
+		int64_t ready = vblank + MS(start + render + jitter * noise() - (i % 3 ? 0 : quick));
 		int64_t tick = MS(1.42);
 		int64_t taken = (ready - tick + PER - 1) / PER; // the tick that shows it
 		if (i && taken != slot + 1)
 			r.late++; // two in a period, or none
 		slot = taken;
 		r.wait += (tick + taken * PER - ready) / 1e6 / n;
-		*off = q1_phase_frame(*off, ready, tick, PER);
+		*off = q1_phase_frame(*off, ready, tick, PER, &shown);
 		int64_t d = llabs(*off - last);
 		if (d > PER / 2)
 			d = PER - d; // round the period
@@ -89,6 +92,15 @@ int main(void)
 	int64_t before = off;
 	run(&off, 1, 9.5, 6, 0);
 	CHECK(llabs(off - before) <= Q1_PHASE_EARLIER_NS, "one slow frame: %lld", (long long)(off - before));
+	// at 104 Hz one frame in three is done 5.8 ms sooner than the others: the vblanks stay where they are, and no tick goes without a frame
+	PER = 9639600;
+	quick = 5.8;
+	off = 0;
+	run(&off, 1000, 6.9, 8, 0.3);
+	const int64_t there = off;
+	const struct result r = run(&off, 4000, 6.9, 8, 0.3);
+	CHECK(r.late == 0, "one in three sooner: %d late", r.late);
+	CHECK(llabs(off - there) < MS(1), "one in three sooner: the vblanks moved from %.2f to %.2f ms", there / 1e6, off / 1e6);
 	printf(failed ? "%d failed\n" : "ok\n", failed);
 	return failed != 0;
 }

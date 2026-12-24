@@ -114,7 +114,7 @@ install -d $D/opt/hybris/lib $D/usr/local/bin $D/usr/local/lib/q1splash $D/usr/l
 cc -shared -fPIC -o $D/opt/hybris/lib/libbionictls.so bionictls/bionictls.c bionictls/bionicprops.c -ldl -lpthread
 cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wno-format-truncation \
 	-Imonado/src/xrt/compositor/main/msm -Imonado/src/xrt/compositor/main \
-	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread
+	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
 	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \

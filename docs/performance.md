@@ -3,6 +3,47 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-24: 104 frames a second with Steam's pages at work: a GPU ring each, and the vblanks that ran round
+
+With the surroundings drawn less often (next section) Steam's pages had their GPU time, and vrcompositor's frames came late: while the page
+scrolled at 104 Hz, 5 to 25 % of them after Monado's tick, frames shown a period later and then not, and the poses' prediction changed
+14 to 16 times in 12 s by 5 to 6 ms: a tremble of whatever moves with the hands. Two causes.
+
+**One page copy at vrcompositor's own priority.** kgsl has four rings; a batch gives way to one of a higher ring only. By context
+(`/sys/kernel/debug/kgsl/kgsl-3d0/ctx`), Monado was on ring 1, vrcompositor on 2, Steam's GPU process on 3, and Steam's browser process, which
+copies each page into the texture it shares, next to vrcompositor on 2 (since 2026-12-15: on 3 it hung the GPU, docs/steam-gpu.md). Its
+batches were 3.6 ms in the median and 12 a second then; at 104 Hz with pages that move more, 3.4 ms, 7.7 at most, each one in the way.
+
+Meta's kernel has what Horizon OS used for this: `IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY` puts the high-priority contexts of one thread on
+ring 0. Monado asks for it around the making of its device (`gpu_top_ring`, comp_window_mdp.c), and vrcompositor takes ring 1
+(`q1_high_ring_process`): the driver gives `VK_QUEUE_GLOBAL_PRIORITY_HIGH` to who has `CAP_SYS_NICE`, which `steamvr-q1` gives it; only
+REALTIME is refused to everybody. The two Steam processes stay where they were, on rings 2 and 3, apart from each other.
+
+**The vblanks ran round the period.** The layer moves vrcompositor's vblanks so that its frames are ready 2.5 ms before Monado takes one
+(2026-12-22 below), and took a frame ready more than half a period before a tick for one that had missed the tick before. At 104 Hz one frame
+in three is ready 8 ms before its tick, because the GPU rendered it between two warps instead of around one. Each was answered by earlier
+vblanks, for ever: round the period every ~64 frames, a frame too many each time (104.5 a second against panels at 103.7), one skipped,
+the poses' times off by up to a period. Now a frame is late when a tick went by without one (`quest1_vblank_phase.h`), and
+`test_vblank_phase.c` has that pattern.
+
+Monado's rule for a frame left waiting changed its mind too (`quest1_frame_queue.h`): one limit, one late frame in ten, for keeping the queue and
+for emptying it. With 5 to 15 % of them late, a model of it gives 164 changes a minute; with 6 % to begin and 2 % to end, under one.
+
+| 104 Hz, dashboard in view, nobody wearing it | Before that night | Surroundings alone | With all of it |
+| --- | ---: | ---: | ---: |
+| new frames a second, the pointer over the tiles | 101.6 | 98-99.5 | 103.7 |
+| ... the wheel | 101.7 | 96.5-98 | 102.9 |
+| frames shown a period late in 12 s of the wheel | 0 | ~400 | 0 |
+| changes of the poses' prediction in the same 12 s | 0 | 16 | 0 |
+| GPU Steam's pages got, ms a second: pointer, wheel | under 5, 18 | 179, 150 | 199, 162 |
+| from vrcompositor's present to its picture done, ms | 11.5-12.4 | 9.0 | 8.1-8.4 |
+
+Tried and dropped: a margin that grows with each late frame (up to 5.5 ms: the frames did not come sooner, the vblanks ran round faster);
+vblanks held while the frame before is still being rendered (no change).
+
+`-lm` was missing from the layer's link since the surroundings: a program that had not loaded libm itself could not load it. The build now
+refuses unresolved symbols (`-Wl,-z,defs`).
+
 ## 2026-12-24: the surroundings of SteamVR's home drawn every other frame
 
 At 104 Hz with the dashboard open the GPU had nothing left: 98-99 % busy, vrcompositor 7.2 ms of the 9.6 ms of each frame, Monado's
