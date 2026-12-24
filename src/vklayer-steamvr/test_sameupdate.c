@@ -96,7 +96,26 @@ int main(void)
 	su_forget(&s, B);
 	CHECK(!su_update(&s, CB1, B, 0, 8, y));
 	su_forget(&s, C);
-	CHECK(s.total == 0);
+	CHECK(s.total == 0 && !s.waiting);
+
+	// many buffers written by three command buffers: only the one submitted settles, one destroyed meanwhile leaves the others
+	for (uint64_t b = 0; b < 90; b++) {
+		su_track(&s, 0x1000 + 16 * b);
+		CHECK(!su_update(&s, CB1 * (1 + b % 3), 0x1000 + 16 * b, 0, 8, x));
+	}
+	su_forget(&s, 0x1000 + 16 * 45);
+	su_submitted(&s, CB1);
+	su_begun(&s, CB2);
+	unsigned waiting = 0;
+	for (struct su_buf *e = s.waiting; e; e = e->later, waiting++)
+		CHECK(e->writer == CB3 && *e->here == e);
+	CHECK(waiting == 30);
+	for (uint64_t b = 0; b < 90; b++) {
+		const bool held = su_update(&s, CB1, 0x1000 + 16 * b, 0, 8, x);
+		CHECK(b == 45 || held == (b % 3 == 0)); // CB2's never happened, CB3's are not sure
+		su_forget(&s, 0x1000 + 16 * b);
+	}
+	CHECK(s.total == 0 && !s.waiting);
 
 	if (!fails)
 		printf("ok\n");
