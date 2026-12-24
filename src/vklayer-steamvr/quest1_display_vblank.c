@@ -359,9 +359,10 @@ static int64_t qd_tick_lead(void)
 //! A frame of vrcompositor's was just handed to Monado, rendered.
 static void qd_phase_ready(void)
 {
+	static int64_t shown; // (one thread hands them over)
 	int64_t vs, per;
 	if (qd_real_vsync(&vs, &per))
-		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per));
+		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per, &shown));
 }
 
 static void *qd_vblank_thread(void *arg)

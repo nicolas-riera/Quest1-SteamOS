@@ -63,8 +63,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	copy.enabledExtensionCount = ne;
 	copy.ppEnabledExtensionNames = exts;
 
-	// vrcompositor asks for a HIGH/REALTIME global-priority queue, which the blob refuses to non-root
-	// processes (VK_ERROR_NOT_PERMITTED): drop the priority request, keep default priority queues
+	// vrcompositor asks for a REALTIME global-priority queue, which the blob refuses to everybody (VK_ERROR_NOT_PERMITTED; HIGH it
+	// gives to who has CAP_SYS_NICE): drop the priority request, the one it gets is set below
 	VkDeviceQueueCreateInfo queues[8];
 	bool keep = getenv("QUEST1_COMPAT_KEEP_PRIORITY") != NULL;
 	if (ci->queueCreateInfoCount <= 8) {
@@ -89,9 +89,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	}
 
 	// Steam's CEF processes draw their VR pages through vrclient's Vulkan renderer in GPU batches of up to ~40 ms.
-	// At the default priority (kgsl MED) they share vrcompositor's ring buffer, and vrcompositor waits behind
-	// them and misses its frame. With LOW they go on the ring below, which vrcompositor's ring preempts
-	// (Monado, root, is on the ring above both).
+	// At the default priority (kgsl MED) they shared vrcompositor's ring buffer, and vrcompositor waited behind
+	// them and missed its frame. With LOW they go on the ring at the bottom.
+	//
+	// vrcompositor itself gets HIGH (2026-12-24; quest1_gpu_ring.h), alone on its ring: Monado is on the one above
+	// (target_init_pre_vulkan, comp_window_mdp.c).
 	//
 	// Not Steam's browser process (2026-12-15). On ANGLE (src/v4l2shim/quest1_streamclient.c) its GPU work is small:
 	// the upload of each page frame and vrclient's copy into the texture it shares with vrcompositor (3.6 ms a batch
@@ -113,7 +115,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	bool browser = steam_browser_process();
 	if (browser && !keep)
 		LOG("GPU priority kept: Steam's browser process (its pages' uploads, next to vrcompositor)\n");
-	if (!keep && ci->queueCreateInfoCount <= 8 && q1_low_ring_process(prog, browser)) {
+	const bool high = !keep && ci->queueCreateInfoCount <= 8 && q1_high_ring_process(prog);
+	if (high || (!keep && ci->queueCreateInfoCount <= 8 && q1_low_ring_process(prog, browser))) {
 		PFN_vkEnumerateDeviceExtensionProperties enum_exts =
 		    (PFN_vkEnumerateDeviceExtensionProperties)gipa(in->handle, "vkEnumerateDeviceExtensionProperties");
 		uint32_t n = 0;
@@ -138,16 +141,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 					continue;
 				low[i] = (VkDeviceQueueGlobalPriorityCreateInfoKHR){
 				    VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR, queues[i].pNext,
-				    VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR};
+				    high ? VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR : VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR};
 				queues[i].pNext = &low[i];
 			}
-			LOG("GPU priority LOW (below vrcompositor)\n");
+			LOG("GPU priority %s\n", high ? "HIGH (below Monado, above the rest)" : "LOW (below vrcompositor)");
 		}
 	}
 
 	VkResult r;
 	uint64_t t0 = now_ns();
 	WITH_UNLINKED(&copy, r = next_create(pd, &copy, alloc, out));
+	if (r == VK_ERROR_NOT_PERMITTED_KHR && high) { // no CAP_SYS_NICE (steamvr-q1 gives it)
+		LOG("GPU priority HIGH refused: the default one\n");
+		for (uint32_t i = 0; i < ci->queueCreateInfoCount; i++)
+			if (queues[i].pNext == &low[i])
+				queues[i].pNext = low[i].pNext;
+		WITH_UNLINKED(&copy, r = next_create(pd, &copy, alloc, out));
+	}
 	uint64_t t1 = now_ns();
 	free(exts);
 	if (r != VK_SUCCESS)

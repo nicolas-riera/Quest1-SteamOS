@@ -28,7 +28,7 @@
 # whenever the headset is worn.
 #
 # Safety:
-#  * /persist (sda8, mounted rw by android-modem for the modem's RFS) is never written by this
+#  * /persist (sda8, mounted read-only by android-modem) is never written by this
 #    stack: every unit sees /persist read-only, with a tmpfs copy of /persist/calibration.
 #  * The controller firmware archives are hidden from the sensors HAL and trackingservice
 #    (InaccessiblePaths), and persist.ovr.skipctrlfwupdate=1 is in the property area, so no

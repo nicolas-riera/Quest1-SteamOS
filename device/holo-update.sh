@@ -191,7 +191,11 @@ EOF
 S=$(dirname "$0")/../installer/slim.txt
 if [ -f "$S" ]; then
 	sed -i '/^# quest1 slim$/,/^# quest1 slim end$/d' /etc/pacman.conf
-	{ echo '# quest1 slim'; grep -v '^#' "$S" | sed '/^$/d; s/^/NoExtract = /'; echo '# quest1 slim end'; } > /run/q1slim
+	# one NoExtract line a pattern, in their order; a {lang} line once for each of the "languages" (parts.py slim_patterns)
+	{ echo '# quest1 slim'; awk '/^#/ || !NF {next}
+		$1 == "languages" {n = split($0, l); next}
+		/\{lang\}/ {for (i = 2; i <= n; i++) {p = $0; sub(/\{lang\}/, l[i], p); print "NoExtract = " p}; next}
+		{print "NoExtract = " $0}' "$S"; echo '# quest1 slim end'; } > /run/q1slim
 	sed -i '/^\[options\]$/r /run/q1slim' /etc/pacman.conf
 	rm -f /run/q1slim
 fi

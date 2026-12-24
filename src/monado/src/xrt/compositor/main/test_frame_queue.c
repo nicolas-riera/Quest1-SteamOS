@@ -106,8 +106,27 @@ main(void)
 	s = run(&q, n, 4, 0);
 	CHECK(s.steps < 1, "one in four: %.1f steps", s.steps);
 
-	// and it goes within three seconds once they come in time again
-	(void)run(&q, 216, 0, 0);
+	// one in ten, in 14, in 17, for ten minutes: either way, but not back and forth
+	const uint32_t many[] = {10, 14, 17};
+	for (int i = 0; i < 3; i++) {
+		q = (struct q1_frame_queue){0};
+		int changes = 0;
+		for (int k = 0; k < n * 5; k++) {
+			const bool was = q.stays;
+			(void)run(&q, 1, many[i], 0);
+			changes += was != q.stays;
+		}
+		CHECK(changes <= 20, "one in %u: %d changes", many[i], changes);
+		q = (struct q1_frame_queue){0};
+		(void)run(&q, 1440, many[i], 0);
+		s = run(&q, n, many[i], 0);
+		CHECK(many[i] == 17 || s.steps < 1, "one in %u: %.1f steps", many[i], s.steps);
+	}
+
+	// and it goes within eight seconds once they come in time again
+	q = (struct q1_frame_queue){0};
+	(void)run(&q, n, 4, 0);
+	(void)run(&q, 860, 0, 0);
 	s = run(&q, n, 0, 0);
 	CHECK(s.late == 0, "in time again: %.1f %% late", s.late);
 

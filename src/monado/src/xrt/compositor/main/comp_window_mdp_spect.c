@@ -593,7 +593,8 @@ spect_tick(struct mdp_target *t)
 	// Steam Link VR's picture under the frame (see spect_params): the stream buffer the warp just read for this frame
 	// (lens mode: every commit is a warp, which imported it and left it SHADER_READ_ONLY_OPTIMAL)
 	const struct q1d_stream *st = &D->latest_frame.stream;
-	const struct direct_buf *pic = st->buf >= 0 && st->buf < Q1D_STREAM_BUFS ? &D->stream[st->buf] : NULL;
+	const int32_t from = st->half[1].none ? -1 : st->half[1].own_buf != 0 ? (int32_t)st->half[1].own_buf - 1 : st->buf;
+	const struct direct_buf *pic = st->buf >= 0 && from >= 0 && from < Q1D_STREAM_BUFS ? &D->stream[from] : NULL;
 	if (pic != NULL && pic->view == VK_NULL_HANDLE) {
 		pic = NULL;
 	}

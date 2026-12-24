@@ -2,6 +2,7 @@
 // Part of quest1_display.c (included by it, in this order: one translation unit).
 
 static void qmc_reserved(int idx); // quest1_compose.c
+static void qbd_reserved(int idx); // quest1_backdrop.c
 
 static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphore semaphore, VkFence fence,
                            uint32_t *index)
@@ -50,6 +51,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 		// under each frame, unseen but 1.6 ms of its GPU a frame (quest1_compose.c).
 		sc->hud_of[found] = 0;
 		qmc_reserved((int)found);
+		qbd_reserved((int)found);
 	}
 	sc->next = (found + 1) % sc->count;
 	qd_stats.acquire += now_ns() - t0;

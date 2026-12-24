@@ -50,6 +50,7 @@
  "language": "語言",
  "lead": "Valve 的 SteamOS 和 SteamVR 直接在初代 Quest 上執行，底下沒有 Android。電腦上的遊戲則透過 Steam Link 串流。",
  "legal": "本專案為非官方專案，與 Meta、Valve 或 Microsoft 沒有關係，也未獲其認可或贊助。Oculus、Quest 和 Horizon 是 Meta Platforms 的商標。Steam、SteamVR、SteamOS 和 Steam Frame 是 Valve Corporation 的商標。Windows 和 Windows Mixed Reality 是 Microsoft 集團公司的商標。",
+ "liability": "使用風險自負。SteamOS 本質上是開放、未上鎖的系統，本專案按現狀提供，不附帶任何擔保。作者與貢獻者不對你的頭戴裝置負責，包括損壞、資料遺失或裝置無法再啟動（變磚）。",
  "more": "逐項查看所有可用功能",
  "n1": "初代 Oculus Quest",
  "n2": "已解鎖的開機載入程式",

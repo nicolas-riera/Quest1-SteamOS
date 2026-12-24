@@ -37,6 +37,7 @@ static bool ub_alloc(struct device *d, VkCommandBuffer cb, VkDeviceSize size, Vk
                      void **ptr); // quest1_compat.c
 
 static void qh_leave(VkCommandBuffer cb); // quest1_hud.c
+static bool qbd_indirect(VkCommandBuffer cb); // quest1_backdrop.c
 static void su_flush(VkCommandBuffer cb); // quest1_sameupdate.c: a barrier it holds back
 static void su_cb_begin(VkCommandBuffer cb);
 static void su_buf_unknown(VkCommandBuffer cb, VkBuffer b);
@@ -1172,7 +1173,8 @@ static VKAPI_ATTR void VKAPI_CALL rm_CmdDrawIndirect(VkCommandBuffer cb, VkBuffe
 		next = (PFN_vkCmdDrawIndirect)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdDrawIndirect");
 	if (qs_skipping(cb))
 		return;
-	qh_leave(cb);
+	if (!qbd_indirect(cb))
+		return;
 	rm_draw(cb);
 	next(cb, b, o, n, st);
 }
@@ -1185,7 +1187,8 @@ static VKAPI_ATTR void VKAPI_CALL rm_CmdDrawIndexedIndirect(VkCommandBuffer cb, 
 		next = (PFN_vkCmdDrawIndexedIndirect)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdDrawIndexedIndirect");
 	if (qs_skipping(cb))
 		return;
-	qh_leave(cb);
+	if (!qbd_indirect(cb))
+		return;
 	rm_draw(cb);
 	next(cb, b, o, n, st);
 }

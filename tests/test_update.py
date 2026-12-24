@@ -452,6 +452,18 @@ def test_microphones_named_in_the_headsets_language_are_not_the_users(world):
     assert "v = 3" in read(world.root(d + "50-quest1-audio.conf"))
 
 
+def test_an_update_leaves_out_what_slim_newly_lists(world):
+    """A headset installed before a line of slim.txt has the file: its update's version does not, the one in use keeps it."""
+    old = world.sr().current()
+    for rel in ("usr/share/locale/ca/LC_MESSAGES/a.mo", "usr/share/locale/fr/LC_MESSAGES/a.mo"):
+        write(world.root(rel), "words")
+    assert world.make(2) == 0, read(world.tmp + "/log")
+    new = world.sr().get("try")[0]
+    assert os.path.exists(os.path.join(world.sr().path(old), "usr/share/locale/ca/LC_MESSAGES/a.mo"))
+    assert not os.path.exists(os.path.join(world.sr().path(new), "usr/share/locale/ca"))
+    assert read(os.path.join(world.sr().path(new), "usr/share/locale/fr/LC_MESSAGES/a.mo")) == "words"
+
+
 def test_a_repair_makes_every_component_again(world):
     """The PC app's repair (update.py install --again --whole): the same release, all of its components made again and not only those
     that changed (none did), the user's files kept."""

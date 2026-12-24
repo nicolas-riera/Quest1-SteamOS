@@ -140,6 +140,12 @@ Quest 3S:
 
 ## Legal
 
+> [!WARNING]
+> **Use it at your own risk.** SteamOS is by nature an open, unlocked system, and installing it replaces the headset's own.
+> This project comes as it is, without warranty of any kind. Its author and its contributors are not responsible for your
+> headset, as far as the law allows it: not for damage, lost data, a lost warranty or a headset that no longer starts
+> (a "brick").
+
 This project is not affiliated with, endorsed by or sponsored by Meta, Valve or Microsoft.
 Oculus, Quest and Horizon are trademarks of Meta Platforms. Steam, SteamVR, SteamOS and Steam
 Frame are trademarks of Valve Corporation. Windows and Windows Mixed Reality are trademarks of

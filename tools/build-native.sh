@@ -21,6 +21,7 @@
 #   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
+#   /usr/local/bin/fastfetch            the project's own build of it (Holo has no package)
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
@@ -41,6 +42,9 @@ EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_
 EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
 NTFS3G_VER=2022.10.3; NTFS3G=https://download.tuxera.com/opensource/ntfs-3g_ntfsprogs-$NTFS3G_VER.tgz
 NTFS3G_SHA256=f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c
+# fastfetch, for the terminal (the owner, 2026-12-24): MIT, not in Holo's repositories; their arm64 build (glibc), 2.6 MB
+FASTFETCH_VER=2.73.1; FASTFETCH=https://github.com/fastfetch-cli/fastfetch/releases/download/$FASTFETCH_VER/fastfetch-linux-aarch64.tar.gz
+FASTFETCH_SHA256=3bec241616475d39bc98d1e039e6e01ebc5ed108a990f5daedd0f7f35159c9d6
 
 step() { echo "@step {\"step\": \"$1\"}"; echo "== $1"; }
 # Five tries for each download: a fetch from github.com failed now and then on the CI runners (2026-12-18, twice for
@@ -114,7 +118,7 @@ install -d $D/opt/hybris/lib $D/usr/local/bin $D/usr/local/lib/q1splash $D/usr/l
 cc -shared -fPIC -o $D/opt/hybris/lib/libbionictls.so bionictls/bionictls.c bionictls/bionicprops.c -ldl -lpthread
 cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wno-format-truncation \
 	-Imonado/src/xrt/compositor/main/msm -Imonado/src/xrt/compositor/main \
-	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread
+	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
 	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \
@@ -317,6 +321,12 @@ cd $S/ntfs-3g
 make -j$J >/dev/null
 install -Dm755 src/ntfs-3g $D/usr/local/bin/ntfs-3g
 
+step fastfetch
+fetch_tar $FASTFETCH $FASTFETCH_SHA256 $S/fastfetch
+install -Dm755 $S/fastfetch/usr/bin/fastfetch $D/usr/local/bin/fastfetch
+install -Dm644 $S/fastfetch/usr/share/licenses/fastfetch/LICENSE $D/usr/local/share/licenses/fastfetch/LICENSE
+install -Dm644 $S/fastfetch/usr/share/bash-completion/completions/fastfetch $D/usr/local/share/bash-completion/completions/fastfetch
+
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
@@ -329,7 +339,8 @@ cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
  "openvr": "$OPENVR_TAG",
- "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER"}
+ "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER",
+ "fastfetch": "$FASTFETCH_VER"}
 EOF
 mkdir -p "$(dirname "$OUT")"
 tar -C $D --numeric-owner --owner=0 --group=0 -cf - . | zstd -19 -T0 -q -f -o "$OUT"

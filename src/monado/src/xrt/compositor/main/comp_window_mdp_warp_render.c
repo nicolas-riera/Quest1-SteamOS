@@ -107,18 +107,24 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	// Steam Link VR's picture, put under the frame (Q1D_FRAME's stream): one pass with the warp's, which vrcompositor's
 	// distortion pass did before (2026-12-04)
 	const struct q1d_stream *st = &D->latest_frame.stream;
-	struct direct_buf *pic = NULL;
-	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && P->comp[0][0] != VK_NULL_HANDLE) {
-		pic = &D->stream[st->buf];
-		if (pic->ahb == NULL || (pic->image == VK_NULL_HANDLE && !warp_import(t, pic, false))) {
+	struct direct_buf *pics[2] = {NULL, NULL};
+	for (int h = 0; h < 2 && st->buf >= 0 && P->comp[0][0] != VK_NULL_HANDLE; h++) {
+		// (the surroundings of SteamVR's home: a buffer for each half, or none)
+		const int32_t from = st->half[h].own_buf != 0 ? (int32_t)st->half[h].own_buf - 1 : st->buf;
+		if (st->half[h].none || from < 0 || from >= Q1D_STREAM_BUFS) {
+			continue;
+		}
+		struct direct_buf *b = &D->stream[from];
+		if (b->ahb == NULL || (b->image == VK_NULL_HANDLE && !warp_import(t, b, false))) {
 			static int logged;
 			if (logged++ < 4) {
-				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", st->buf);
+				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", from);
 			}
-			pic = NULL;
+			continue;
 		}
+		pics[h] = b;
 	}
-	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
+	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
 	static uint16_t hmask[2][WARP_NV];
@@ -146,6 +152,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
 		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
 		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+		const struct direct_buf *pic = pics[h];
 		if (pic != NULL) {
 			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
 			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
@@ -156,12 +163,17 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static uint16_t list[WARP_GRID * WARP_GRID * 6];
 		static uint8_t imask[WARP_NV];
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
-		V->ninner[h] = 0;
+		V->ninner[h] = V->nfree[h] = 0;
 		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
 			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
 			                                V->ncull[h]);
+			if (!st->empty && sh->ncover <= Q1D_COVERS && P->comp[keyed][3] != VK_NULL_HANDLE) {
+				static uint16_t cmask[WARP_NV];
+				warp_cover_masks(cpu, sh, cmask);
+				V->nfree[h] = q1_cover_split(cmask, fmask, sh->ncover, list, V->ninner[h]);
+			}
 		}
 		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
 	}
@@ -204,7 +216,8 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
-		if (pic != NULL && h == 0) {
+		struct direct_buf *pic = pics[h];
+		if (pic != NULL && (h == 0 || pic != pics[0])) {
 			ib.image = pic->image;
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
@@ -259,10 +272,15 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
 			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
-			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
+			if (V->nfree[h] > 0) { // the cells where the frame holds nothing: the picture alone (q1_cover_split)
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp[keyed][3]);
+				vk->vkCmdDrawIndexed(cmd, V->nfree[h], 1, 0, 0, 0);
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			}
+			if (V->ninner[h] > V->nfree[h]) { // the inner cells next, without the per-pixel tests (warp_split_inner)
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 				                      st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]);
-				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
+				vk->vkCmdDrawIndexed(cmd, V->ninner[h] - V->nfree[h], 1, V->nfree[h], 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
 			if (V->ncull[h] > V->ninner[h]) {

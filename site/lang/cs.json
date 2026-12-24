@@ -50,6 +50,7 @@
  "language": "Jazyk",
  "lead": "SteamOS a SteamVR od Valve přímo na Questu, bez Androidu pod nimi. A hry z vašeho PC přes Steam Link.",
  "legal": "Neoficiální projekt, nespojený s Meta, Valve ani Microsoft a jimi neschválený ani nesponzorovaný. Oculus, Quest a Horizon jsou ochranné známky Meta Platforms. Steam, SteamVR, SteamOS a Steam Frame jsou ochranné známky Valve Corporation. Windows a Windows Mixed Reality jsou ochranné známky skupiny Microsoft.",
+ "liability": "Používejte na vlastní nebezpečí. SteamOS je ze své podstaty otevřený, odemčený systém a tento projekt je poskytován tak, jak je, bez jakékoli záruky. Autor ani přispěvatelé neodpovídají za váš headset: za poškození, ztracená data ani za headset, který se už nespustí (brick).",
  "more": "Vše, co funguje, bod po bodu",
  "n1": "První Oculus Quest",
  "n2": "Odemčený bootloader",

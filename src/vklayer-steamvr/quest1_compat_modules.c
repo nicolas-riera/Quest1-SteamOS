@@ -68,7 +68,7 @@ static bool module_is_keyed(VkShaderModule m)
 	return r;
 }
 
-#define ROOM_MODULES 48
+#define ROOM_MODULES 256
 static struct
 {
 	VkShaderModule m;
@@ -153,11 +153,11 @@ static int distort_layered_version(const VkShaderModuleCreateInfo *ci)
 	return -1;
 }
 
-// SteamVR's room view (the passthrough cameras) is drawn by its tracked_camera_*_ps shaders, which vrcompositor loads
-// from /opt/steamvr/resources/shaders/vulkan: their modules are found by comparing the code with those files
-// (quest1_compat_pipelines.c, qd_room_pipeline).
+// What a draw of vrcompositor's is, by its fragment shader's file in /opt/steamvr/resources/shaders/vulkan, found by comparing the code:
+// the room view (the passthrough cameras: tracked_camera_*_ps, quest1_compat_pipelines.c, qd_room_pipeline) and the surroundings of
+// SteamVR's home (quest1_backdrop.c).
 #include <glob.h>
-#define ROOM_FILES 48
+#define ROOM_FILES 256
 static struct
 {
 	size_t size;
@@ -178,7 +178,7 @@ static uint64_t fnv1a(const void *p, size_t n)
 static void room_files_load(void)
 {
 	glob_t g;
-	if (glob("/opt/steamvr/resources/shaders/vulkan/tracked_camera*_ps.spv", 0, NULL, &g) != 0)
+	if (glob("/opt/steamvr/resources/shaders/vulkan/*_[pv]s.spv", 0, NULL, &g) != 0)
 		return;
 	for (size_t i = 0; i < g.gl_pathc && room_nfiles < ROOM_FILES; i++) {
 		FILE *f = fopen(g.gl_pathv[i], "rb");
@@ -200,7 +200,7 @@ static void room_files_load(void)
 	globfree(&g);
 }
 
-//! The file name of SteamVR's room view shader that ci is, or NULL
+//! The file name of SteamVR's fragment shader that ci is, or NULL
 static const char *room_file_of(const VkShaderModuleCreateInfo *ci)
 {
 	if (strcmp(program_invocation_short_name, "vrcompositor") != 0)
@@ -213,8 +213,8 @@ static const char *room_file_of(const VkShaderModuleCreateInfo *ci)
 	return NULL;
 }
 
-//! The room view shader that module m is, or NULL
-static const char *module_room_name(VkShaderModule m)
+//! The fragment shader of SteamVR's that module m is, or NULL
+static const char *module_file_name(VkShaderModule m)
 {
 	const char *r = NULL;
 	pthread_mutex_lock(&g_lock);

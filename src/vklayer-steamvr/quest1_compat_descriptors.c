@@ -10,6 +10,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBuff
 	if (r == VK_SUCCESS) {
 		rm_note_buffer(*out, ci);
 		su_note_buffer(*out, ci);
+		qbm_note_buffer(*out, ci); // (quest1_backdrop.c)
 	}
 	return r;
 }

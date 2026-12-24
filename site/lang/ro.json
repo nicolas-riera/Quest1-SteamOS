@@ -50,6 +50,7 @@
  "language": "Limbă",
  "lead": "SteamOS și SteamVR de la Valve chiar pe Quest, fără Android dedesubt. Și jocurile de pe PC prin Steam Link.",
  "legal": "Proiect neoficial, fără legătură cu Meta, Valve sau Microsoft și nesusținut sau sponsorizat de ele. Oculus, Quest și Horizon sunt mărci ale Meta Platforms. Steam, SteamVR, SteamOS și Steam Frame sunt mărci ale Valve Corporation. Windows și Windows Mixed Reality sunt mărci ale grupului Microsoft.",
+ "liability": "Folosești pe propria răspundere. SteamOS este prin natura lui un sistem deschis și deblocat, iar acest proiect este oferit ca atare, fără nicio garanție. Autorul și contribuitorii nu răspund de casca ta: nici de daune, nici de date pierdute, nici de o cască ce nu mai pornește (brick).",
  "more": "Tot ce funcționează, pe rând",
  "n1": "Primul Oculus Quest",
  "n2": "Bootloader deblocat",

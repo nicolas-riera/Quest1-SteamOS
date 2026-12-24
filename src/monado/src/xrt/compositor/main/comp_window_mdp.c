@@ -39,6 +39,7 @@
 #include "quest1_frame_queue.h"
 #include "quest1_refresh.h"
 #include "quest1_tick_lead.h"
+#include "quest1_warp_cover.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
@@ -65,6 +66,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/fb.h>
@@ -272,6 +274,7 @@ struct direct_vk
 	//! ncull[h] indices at nidx * (1 + h))
 	uint16_t *iptr;
 	uint32_t ncull[2];
+	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
@@ -966,15 +969,33 @@ target_create_images(struct comp_target *ct,
  *
  */
 
+//! The GPU contexts this thread makes from now on with a high priority go to the top ring (`on`), above everybody's: Meta's own addition to
+//! kgsl (IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY), made for the warp. Vulkan's highest priority that the driver gives (HIGH) is the ring
+//! below, which vrcompositor has since 2026-12-24 (src/vklayer-steamvr/quest1_gpu_ring.h).
+static void
+gpu_top_ring(bool on)
+{
+	const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+	const int32_t tid = on ? (int32_t)syscall(SYS_gettid) : -1;
+	if (fd < 0 || ioctl(fd, _IOW(0x09, 0x57, int32_t), &tid) != 0) {
+		U_LOG_W("mdp: no top GPU ring for the warp (%s): next to vrcompositor", strerror(errno));
+	}
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
 static bool
 target_init_pre_vulkan(struct comp_target *ct)
 {
+	gpu_top_ring(true);
 	return true;
 }
 
 static bool
 target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
 {
+	gpu_top_ring(false);
 	mdpt(ct)->has_init_vulkan = true;
 	return true;
 }

@@ -78,6 +78,10 @@ struct q1d_vsync
 	uint32_t rates[Q1D_RATES];
 };
 
+//! q1d_stream_half::cover
+#define Q1D_COVERS 4
+#define Q1D_COVER_ALL 0xffffffffu
+
 struct q1d_msg
 {
 	uint32_t type;
@@ -122,6 +126,14 @@ struct q1d_msg
 			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
 			float tile[4];   //!< the inset, made smaller, in the buffer
+			//! 1 + the buffer that holds this half's picture, when each half has its own (the surroundings of SteamVR's home,
+			//! src/vklayer-steamvr/quest1_backdrop.c); 0: the one of both, `buf`
+			uint32_t own_buf;
+			uint32_t none;   //!< this half has no picture: its frame is all there is
+			//! the parts of the frame's buffer that something was drawn into (u0, v0, u1, v1): the rest is empty, and
+			//! Monado shows the picture there without reading the frame. Q1D_COVER_ALL: not known
+			uint32_t ncover;
+			float cover[Q1D_COVERS][4];
 		} half[2];
 	} stream;
 	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
@@ -132,4 +144,6 @@ struct q1d_msg
 //! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 //! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 #define Q1D_STREAM_HALF 4
-#define Q1D_STREAM_BUFS 4
+#define Q1D_STREAM_BUFS 8
+//! Of them, Steam Link VR's; the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
+#define Q1D_LINK_BUFS 4

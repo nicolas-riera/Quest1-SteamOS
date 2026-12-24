@@ -50,6 +50,7 @@
  "language": "Idioma",
  "lead": "SteamOS e SteamVR da Valve no próprio Quest, sem Android por baixo. E os jogos do seu PC pelo Steam Link.",
  "legal": "Projeto não oficial, sem vínculo com Meta, Valve ou Microsoft, que não o endossam nem patrocinam. Oculus, Quest e Horizon são marcas da Meta Platforms. Steam, SteamVR, SteamOS e Steam Frame são marcas da Valve Corporation. Windows e Windows Mixed Reality são marcas do grupo Microsoft.",
+ "liability": "Use por sua conta e risco. O SteamOS é, por natureza, um sistema aberto e desbloqueado, e este projeto é fornecido como está, sem nenhuma garantia. O autor e os colaboradores não se responsabilizam pelo seu headset: nem por danos, nem por dados perdidos, nem por um headset que não liga mais (brick).",
  "more": "Tudo o que funciona, item por item",
  "n1": "O primeiro Oculus Quest",
  "n2": "Bootloader desbloqueado",

@@ -50,6 +50,7 @@
  "language": "언어",
  "lead": "Valve의 SteamOS와 SteamVR이 초대 Quest에서 직접 실행됩니다. 밑에 Android는 없습니다. PC 게임은 Steam Link로 즐기세요.",
  "legal": "비공식 프로젝트이며 Meta, Valve, Microsoft와 관계가 없고 이들의 승인이나 후원을 받지 않았습니다. Oculus, Quest, Horizon은 Meta Platforms의 상표입니다. Steam, SteamVR, SteamOS, Steam Frame은 Valve Corporation의 상표입니다. Windows와 Windows Mixed Reality는 Microsoft 그룹의 상표입니다.",
+ "liability": "사용에 따른 책임은 본인에게 있습니다. SteamOS는 본래 개방되고 잠금이 풀린 시스템이며, 이 프로젝트는 어떠한 보증도 없이 있는 그대로 제공됩니다. 제작자와 기여자는 손상, 데이터 손실, 더 이상 켜지지 않는 상태(벽돌)를 포함해 사용자의 헤드셋에 대해 책임지지 않습니다.",
  "more": "작동하는 모든 것, 항목별로 보기",
  "n1": "초대 Oculus Quest",
  "n2": "잠금 해제된 부트로더",

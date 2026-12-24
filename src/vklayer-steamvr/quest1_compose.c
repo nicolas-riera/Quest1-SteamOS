@@ -65,7 +65,7 @@ struct qmc_half_cap
 static struct
 {
 	pthread_mutex_t lock;
-	struct qmc_buf b[Q1D_STREAM_BUFS];
+	struct qmc_buf b[Q1D_LINK_BUFS];
 	unsigned n;
 	bool failed;
 	uint64_t failed_ns; //!< when it failed: tried again QMC_IDLE_NS later
@@ -144,7 +144,7 @@ static void qmc_buf_free(struct device *d, VkDevice device, struct qmc_buf *b)
 //! One more buffer of w x h (render thread). Call with qmc.lock held.
 static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 {
-	if (qmc.n >= Q1D_STREAM_BUFS || !qcs.rp)
+	if (qmc.n >= Q1D_LINK_BUFS || !qcs.rp)
 		return false;
 	struct device *d = sc->d;
 	VkDevice device = sc->device;
@@ -552,6 +552,8 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 	memcpy(st->post, F + 52, sizeof(st->post));
 	st->floor_ = F[56];
 	st->srgb = F[57] != 0.0f;
+	out->own_buf = out->none = 0;
+	out->ncover = Q1D_COVER_ALL; // (quest1_backdrop.c finds it)
 	// the inset over this eye's view (qd_push_insets: per half of the atlas, the top one for the view above 0.5)
 	memset(out->place, 0, sizeof(out->place));
 	memset(out->tile, 0, sizeof(out->tile));
