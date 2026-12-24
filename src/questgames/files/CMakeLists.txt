@@ -188,8 +188,13 @@ foreach(target encore_shared encore-cli encore-engine)
   target_precompile_headers(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<chrono$<ANGLE-R>>
     $<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<format$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<functional$<ANGLE-R>>
     $<$<COMPILE_LANGUAGE:CXX>:<map$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<memory$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<mutex$<ANGLE-R>>
-    $<$<COMPILE_LANGUAGE:CXX>:<string$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<vector$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<nlohmann/json.hpp$<ANGLE-R>>)
+    $<$<COMPILE_LANGUAGE:CXX>:<string$<ANGLE-R>> $<$<COMPILE_LANGUAGE:CXX>:<vector$<ANGLE-R>>)
 endforeach()
+target_precompile_headers(encore_shared PRIVATE $<$<COMPILE_LANGUAGE:CXX>:<nlohmann/json.hpp$<ANGLE-R>>)
+# (errno.h comes with them, and these files give its names to Android's values)
+file(GLOB own_errno CONFIGURE_DEPENDS src/runtime/android/*.cpp src/runtime/hle/libandroid/*.cpp src/runtime/hle/libcamera2ndk/*.cpp
+  src/runtime/hle/libmediandk/*.cpp)
+set_source_files_properties(${own_errno} src/runtime/audio/audio.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 target_link_libraries(encore_shared PUBLIC nlohmann_json::nlohmann_json CURL::libcurl zlibstatic miniz OpenSSL::Crypto Threads::Threads
   OpenXR::headers ${CMAKE_DL_LIBS})
 target_link_libraries(encore-cli PRIVATE encore_shared)

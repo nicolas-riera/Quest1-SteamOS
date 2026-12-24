@@ -12,7 +12,7 @@
 struct Game {
 	std::string id, name, publisher, cover;
 	uint64_t trial = 0; // seconds of play of a free trial, 0: owned
-	bool installed = false, partial = false, checked = false, in_steam = false;
+	bool installed = false, partial = false, checked = false;
 	std::string version;
 	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
 	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
@@ -22,7 +22,7 @@ enum class Page { Start, Engine, SignIn, Library, Game, About };
 
 //! A program to run: main.cpp adds the path. `stop`: end the one that runs.
 struct Command {
-	std::vector<std::string> args; // args[0]: "setup", "cli" or "steam"
+	std::vector<std::string> args; // args[0]: "setup" or "cli"
 	bool stop = false;
 	bool none() const { return args.empty() && !stop; }
 };
@@ -36,10 +36,12 @@ struct Model {
 	uint64_t free = 0;
 	bool listed = false; // Meta answered since the start
 	std::string error;   // of the page: the engine, the account, the library
-	// what runs now: "status", "engine", "sign-in", "sign-out", "library", "details", "install", "remove", "play", "steam"
+	// what runs now: "status", "engine", "sign-in", "sign-out", "library", "details", "install", "remove", "play"
 	std::string busy, busy_id;
 	uint64_t done = 0, total = 0;
 	bool playing = false, stopping = false;
+	bool steam_due = false; // what is installed changed or was just read: Steam's library follows (main.cpp)
+	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
 	Game *game(const std::string &id)
@@ -110,13 +112,6 @@ struct Model {
 		}
 		g->error.clear();
 		return begin("remove", g->id, {"cli", "remove", g->id});
-	}
-	Command to_steam()
-	{
-		auto *g = current();
-		if (!g || !busy.empty() || !g->installed || g->in_steam)
-			return {};
-		return begin("steam", g->id, {"steam", g->id, g->name});
 	}
 	Command cancel()
 	{
@@ -189,6 +184,11 @@ struct Model {
 				merge(i, i["complete"]);
 			if (page == Page::Start || page == Page::Engine)
 				page = Page::Library;
+			steam_due = true;
+			for (size_t i = 0; i < games.size(); i++)
+				if (!show_id.empty() && games[i].id == show_id)
+					chosen = int(i), page = Page::Game, games[i].error = show_error;
+			show_id.clear();
 			return begin("library", "", {"cli", "library"});
 		}
 		if (what == "sign-in") {
@@ -220,7 +220,7 @@ struct Model {
 				g.bytes = uint64_t(i["install"]["bytes"].number);
 				for (auto &o : old)
 					if (o.id == g.id)
-						g.checked = o.checked, g.size = o.size, g.error = o.error, g.in_steam = o.in_steam;
+						g.checked = o.checked, g.size = o.size, g.error = o.error;
 			}
 			listed = true;
 			chosen = -1;
@@ -244,8 +244,8 @@ struct Model {
 			} else if (what == "remove" && ok) {
 				g->installed = g->partial = false;
 				g->bytes = 0;
-			} else if (what == "steam" && ok)
-				g->in_steam = true;
+			}
+			steam_due |= ok && (what == "install" || what == "remove");
 		}
 		return {};
 	}

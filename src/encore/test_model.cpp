@@ -87,12 +87,11 @@ int main()
 	m.install();
 	answer(m, R"({"ok":true,"bytes":901,"version":"2"})");
 	assert(m.current()->installed && !m.current()->partial && m.current()->version == "2");
-	assert(line(m.to_steam()) == "steam 10003 Three");
-	answer(m, R"({"ok":true})");
-	assert(m.current()->in_steam && m.to_steam().none());
+	assert(m.steam_due); // its entry in Steam comes by itself, and goes with it
+	m.steam_due = false;
 	assert(m.remove().none() && m.sure && line(m.remove()) == "cli remove 10003"); // the second press does it
 	answer(m, R"({"ok":true})");
-	assert(!m.current()->installed && m.play().none());
+	assert(!m.current()->installed && m.play().none() && m.steam_due);
 
 	// the library again: the open game stays open, or its page closes when the account has it no more
 	m.refresh();
@@ -106,6 +105,15 @@ int main()
 	m = listed();
 	m.open(0), m.play();
 	assert(answer(m, R"({"error":"signed-out"})") == "" && m.page == Page::SignIn && m.account.empty());
+
+	// started from Steam, it did not run: the window opens on that game and says why, and keeps saying it once Meta answered
+	m = Model();
+	m.show_id = "10001", m.show_error = "not-owned";
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","complete":true}]})");
+	assert(m.page == Page::Game && m.current()->error == "not-owned");
+	answer(m, Library);
+	assert(m.page == Page::Game && m.current()->id == "10001" && m.current()->error == "not-owned");
 
 	// no network at the start: what is installed is still there
 	m = Model();

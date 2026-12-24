@@ -95,9 +95,9 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     assert os.access(engine / "java/jdk/bin/java", os.X_OK)
     assert not (engine / "venture").exists() and not (engine / "venture-runtime").exists() and not (engine / "share").exists()
     assert setup.main(["check"]) == 0
-    # a new version of our programs: put together again, with nothing to download
+    # a new version of our programs: put together again by itself, with nothing to download
     (tmp_path / "lib/encore-cli").write_bytes(b"newer")
-    assert setup.main(["check"]) == 1 and setup.main(["get"]) == 0 and setup.main(["check"]) == 0
+    assert setup.main(["check"]) == 0
     assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
     assert setup.main(["remove"]) == 0 and not engine.exists()
 
@@ -157,11 +157,84 @@ def test_only_metas_pages_are_opened_or_watched(setup):
     assert re.findall(r'ws\.call\("(\w+)\.', source) == ["Page"]
 
 
-def test_a_games_name_makes_one_line_of_its_steam_entry(setup):
+# --- Steam's library
+class Steam:
+    """Steam's functions, as the page answers them; `library`: its entries."""
+
+    def __init__(self, missing=()):
+        self.library, self.next, self.missing, self.art = {}, 3000000000, missing, []
+
+    def __call__(self, **op):
+        if "remove" in op:
+            if "remove" in self.missing:
+                return {"missing": True}
+            self.library.pop(op["remove"], None)
+        elif "art" in op:
+            self.art.append((op["id"], op["type"]))
+        elif "add" in self.missing:
+            return {"missing": True}
+        else:
+            self.next += 1
+            self.library[self.next] = (op["name"], op["args"])
+            return {"id": self.next}
+        return {"ok": True}
+
+
+def test_steams_library_follows_what_is_installed(setup, tmp_path):
+    steam, state, links = Steam(), {}, []
+    picture = tmp_path / "p.jpg"
+    picture.write_bytes(b"jpg")
+
+    def go(want):
+        return list(setup.follow(want, state, steam, lambda *a: ([(0, str(picture))], ""), lambda *a: links.append(a)))
+
+    app, one, two = {"name": "Encore"}, {"name": "One\nof  two"}, {"name": "Two"}
+    go({"app": app, "10001": one})
+    assert sorted(steam.library.values()) == [("Encore", ""), ("One of two", "play 10001")] and len(steam.art) == 2
+    assert go({"app": app, "10001": one}) == []  # nothing to do, nothing added twice
+    go({"app": app, "10002": two})
+    assert sorted(steam.library.values()) == [("Encore", ""), ("Two", "play 10002")]
+    # taken out of Steam by hand: it does not come back
+    steam.library.clear()
+    go({"app": app, "10002": two})
+    assert not steam.library and not links
+    # never an entry of someone else's
+    steam.library[42] = ("Another game", "")
+    go({})
+    assert steam.library == {42: ("Another game", "")} and state == {}
+
+
+def test_a_new_steam_without_these_functions(setup):
+    state, links = {}, []
+    draw, link = (lambda *a: ([], "")), (lambda *a: links.append(a))
+    list(setup.follow({"10001": {"name": "One"}}, state, Steam(missing=("add",)), draw, link))
+    assert links == [("10001", "One")] and state == {"10001": None}  # the older way, once
+    list(setup.follow({}, state, Steam(missing=("add", "remove")), draw, link))
+    assert state == {}
+    state = {"10001": 7}
+    list(setup.follow({}, state, Steam(missing=("remove",)), draw, link))
+    assert state == {"10001": 7}  # tried again later
+
+
+def test_a_games_name_makes_one_line_of_its_entry(setup):
     text = setup.entry_text("12345", "Bad\nExec=rm\tname \\ x")
-    assert text.splitlines()[2] == "Name=Bad Exec=rm name \\\\ x" and text.count("Exec=/usr") == 1
-    assert "\nExec=rm" not in text
-    assert setup.main(["steam", "12345;x", "n"]) == 1
+    assert text.splitlines()[2] == "Name=Bad Exec=rm name \\\\ x" and "\nExec=/usr/local/bin/encore play 12345\n" in text
+    assert "\nExec=rm" not in text and "\nExec=/usr/local/bin/encore\n" in setup.entry_text("app", "Encore")
+
+
+@posix
+@pytest.mark.parametrize("answer, shown", [('{"error":"not-owned","text":"x"}', "10001 not-owned"), ('{"exit":0,"ok":true}', None),
+                                           ('{"error":"cancelled","text":""}', None)])
+def test_a_game_started_from_steam_opens_the_window_only_to_say_why_not(tmp_path, answer, shown):
+    for name, text in (("encore-run", "#!/bin/sh\necho '{\"started\":true}'\necho '%s'\n" % answer),
+                       ("encore-app", "#!/bin/sh\necho \"$ENCORE_SHOW\" >%s/shown\n" % tmp_path), ("encore-setup.py", "")):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    script = (ENCORE / "encore").read_text(encoding="utf-8").replace("L=/usr/local/lib/encore", "L=%s" % tmp_path)
+    subprocess.run(["sh", "-c", script, "encore", "play", "10001"], check=True, timeout=20)
+    assert (tmp_path / "shown").exists() == bool(shown)
+    if shown:
+        assert (tmp_path / "shown").read_text().strip() == shown
 
 
 # --- the words

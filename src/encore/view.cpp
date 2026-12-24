@@ -182,7 +182,8 @@ void View::picture(const Game &g, double x, double y, double w, double h, double
 		color(cr, tones[hash % 6]);
 		cairo_paint(cr);
 		cairo_restore(cr);
-		text(x + w / 2, y + h / 2 - 18, g.name, std::min(26.0, w / 11), Text, w - 32, true, 1, 2);
+		const double size = std::min(w / 14, h / 7);
+		text(x + w / 2, y + h / 2 - size * .7, g.name, size, Text, w - size, true, 1, 2);
 		return;
 	}
 	cairo_restore(cr);
@@ -343,9 +344,8 @@ void View::game(const Model &m)
 		y += 66;
 	} else if (g.installed) {
 		button(x, y, words("play"), Act::Play, 1, rw, idle);
-		button(x, y + 66, words(g.in_steam ? "inSteam" : "addSteam"), Act::ToSteam, 0, rw, idle && !g.in_steam);
-		button(x, y + 132, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
-		y += 198;
+		button(x, y + 66, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
+		y += 132;
 	} else {
 		const bool can = g.error != "no-version" && g.error != "not-owned";
 		button(x, y, words(g.partial ? "resume" : "install"), Act::Install, 1, rw, idle && can);
@@ -393,4 +393,30 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 	cairo_rectangle(cr, 0, 0, W, Head);
 	cairo_fill(cr);
 	head(m);
+}
+
+void View::art(cairo_t *c, double w, double h, const Game *g)
+{
+	cr = c, W = w, H = h;
+	color(cr, Deep);
+	cairo_paint(cr);
+	if (!g) {
+		const double s = std::min(w, h) * .5;
+		mark((w - s) / 2, (h - s) / 2 - (h > w ? h * .06 : 0), s);
+		if (h > w)
+			text(w / 2, h * .72, "Encore", w / 9, Text, 0, true, 1);
+		return;
+	}
+	cairo_surface_t *s = cover ? cover(g->cover) : nullptr;
+	if (!s || w >= h) {
+		picture(*g, 0, 0, w, h, 0);
+		return;
+	}
+	// upright, from a picture that lies: it fills the back, dark, and is whole in the middle
+	picture(*g, 0, 0, w, h, 0);
+	color(cr, Deep, .72);
+	cairo_paint(cr);
+	const double k = w / cairo_image_surface_get_width(s), ph = cairo_image_surface_get_height(s) * k;
+	picture(*g, 0, h * .4 - ph / 2, w, ph, 0);
+	text(w / 2, h * .4 + ph / 2 + 36, g->name, w / 13, Text, w - 60, true, 1, 3);
 }

@@ -5,12 +5,14 @@
   encore-setup.py get              download the part that comes from Venture's own release, and put the engine together
   encore-setup.py browse URL       open Meta's page and give back the oculus:// address it ends on
   encore-setup.py callback URL     (the desktop's handler of oculus:// links) give that address to the one that waits
-  encore-setup.py steam ID NAME    add a game to Steam's library
+  encore-setup.py steam            Steam's library as it should be: Encore and every installed game, and no removed one
+  encore-setup.py steam wait       the same once Steam is up (the first start of the headset)
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
 Venture's release of the same version has: the Java half, the JRE, ANGLE, FFmpeg, SQLite. They are not in our releases: 67 MB
 that only those who use Encore download, checked against the hash below."""
+import base64
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -77,8 +79,15 @@ def stamp(folder):
 
 
 def ready():
+    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs."""
     now = stamp(ENGINE)
-    return len(now) == 2 and now[1] == identity()
+    if len(now) == 2 and now[1] == identity():
+        return True
+    source = os.path.join(DATA, "engine", "venture-" + VERSION)
+    if not os.path.isdir(source):
+        return False
+    assemble(source, ENGINE)
+    return True
 
 
 def assemble(source, target):
@@ -212,10 +221,16 @@ def listen(give):
     threading.Thread(target=serve, daemon=True).start()
 
 
-def steam_pages():
+def qamd():
+    """Our tab's program in Steam's quick menu (src/q1qam): it knows how to speak to Steam's debug port."""
     loader = importlib.machinery.SourceFileLoader("q1qamd", QAMD)
     q = importlib.util.module_from_spec(importlib.util.spec_from_loader("q1qamd", loader))
     loader.exec_module(q)
+    return q
+
+
+def steam_pages():
+    q = qamd()
     pages = json.load(urllib.request.urlopen("http://%s:%d/json" % q.CDP, timeout=5))
     return q, [p for p in pages if p.get("type") == "page" and META.match(p.get("url", ""))]
 
@@ -280,27 +295,147 @@ def callback(url):
         s.sendall(url.encode())
 
 
-# --- Steam
-def entry_text(game, name):
-    """The .desktop file of a game. Its name is Meta's text: no line of it may become another key."""
-    name = " ".join(name.split())
-    return ("[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/encore play %s\nIcon=encore\n"
-            "Categories=Game;\nNoDisplay=true\n" % (name.replace("\\", "\\\\"), game))
+# --- Steam: its library follows what is installed, with nothing to press
+STATE = os.path.join(DATA, "steam.json")  # what was added: {"app" or a game's number: Steam's number}
+APP = "app"
+# Steam's own functions, those that its page "Add a non-Steam game" and Decky's plugins call, in the page that holds them. Each
+# may be gone in a new Steam: then `missing`, and the older way (a file and a steam:// link), which can add but not remove.
+JS = """(async (op) => {
+  const A = window.SteamClient && SteamClient.Apps, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (!A || !A.AddShortcut || !A.RemoveShortcut) return {missing: true};
+  if (op.remove !== undefined) { await A.RemoveShortcut(op.remove); return {ok: true}; }
+  if (op.art) {
+    if (A.SetCustomArtworkForApp) await A.SetCustomArtworkForApp(op.id, op.art, "jpg", op.type);
+    return {ok: true};
+  }
+  const id = await A.AddShortcut(op.name, op.exe, op.dir, op.args);
+  if (typeof id !== "number") return {missing: true};
+  await wait(500);
+  const set = async (f, v) => { if (A[f]) await A[f](id, v); };
+  await set("SetShortcutName", op.name);
+  await set("SetShortcutExe", op.exe);
+  await set("SetShortcutStartDir", op.dir);
+  await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
+  if (op.icon) await set("SetShortcutIcon", op.icon);
+  return {id};
+})(%s)"""
 
 
-def to_steam(game, name):
-    if not re.fullmatch(r"[1-9]\d{4,19}", game):
-        raise Refused("usage", "not the number of a game")
+def steam_library():
+    """ask(op): runs JS above in Steam's own page. ConnectionError when Steam is not up."""
+    q = qamd()
+    page = q.target()
+    if not page:
+        raise ConnectionError("Steam's interface is not up")
+    ws = q.WS(page["webSocketDebuggerUrl"])
+    return lambda **op: q.evaluate(ws, JS % json.dumps(op), wait=30) or {"missing": True}
+
+
+def installed():
+    """What encore-cli says is installed: {number: {"name", "cover"}}. Nothing before the engine is there."""
+    if not stamp(ENGINE):
+        return {}
+    r = subprocess.run([os.path.join(LIB, "encore-run"), "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    for line in reversed(r.stdout.splitlines()):
+        answer = json.loads(line)
+        if answer.get("ok"):
+            return {g["id"]: g for g in answer["installed"] if g.get("complete")}
+        break
+    raise Refused("stopped", "encore-cli did not say what is installed")
+
+
+def pictures(key, name, cover):
+    """The entry's pictures, drawn by encore-app from the store's one: [(Steam's type, file)] and the icon."""
+    folder = os.path.join(DATA, "art", key)
+    os.makedirs(folder, exist_ok=True)
+    image = os.path.join(folder, "cover")
+    if cover.startswith("https://") and not os.path.exists(image):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(cover, headers={"User-Agent": "encore"}), timeout=20) as r:
+                data = r.read(8 << 20)
+            with open(image, "wb") as f:
+                f.write(data)
+        except OSError:
+            pass  # drawn from the name
+    subprocess.run([os.path.join(LIB, "encore-app"), "--art", image if key != APP else "", name, folder], timeout=60,
+                   stdin=subprocess.DEVNULL, check=False)
+    files = [(0, "portrait.jpg"), (1, "hero.jpg"), (3, "wide.jpg")]
+    icon = os.path.join(folder, "icon.png")
+    return ([(t, os.path.join(folder, f)) for t, f in files if os.path.exists(os.path.join(folder, f))],
+            icon if os.path.exists(icon) else "")
+
+
+def follow(want, state, ask, draw, by_link):
+    """Brings Steam's library from `state` (what we added) to `want` ({key: {"name", "cover"}}); `state` is changed as it goes.
+    An entry the user took out of Steam by hand stays out: it is still in `state`. Only our own entries are ever removed."""
+    for key in [k for k in state if k not in want]:
+        if state[key] is not None and ask(remove=state[key]).get("missing"):
+            continue
+        del state[key]
+        shutil.rmtree(os.path.join(DATA, "art", key), ignore_errors=True)
+        yield
+    for key, game in want.items():
+        if key in state:
+            continue
+        name = " ".join(game["name"].split())
+        arts, icon = draw(key, name, game.get("cover", ""))
+        new = ask(name=name, exe='"/usr/local/bin/encore"', dir='"/usr/local/bin"', args="" if key == APP else "play " + key, icon=icon)
+        if new.get("missing"):
+            by_link(key, name)
+            state[key] = None
+            yield
+            continue
+        state[key] = new["id"]
+        yield  # written before the pictures: an entry is never added twice
+        for kind, path in arts:
+            with open(path, "rb") as f:
+                ask(id=new["id"], type=kind, art=base64.b64encode(f.read()).decode())
+
+
+def entry_text(key, name):
+    """The .desktop file of an entry. A game's name is Meta's text: no line of it may become another key."""
+    return ("[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/encore%s\nIcon=encore\nCategories=Game;\nNoDisplay=true\n"
+            % (" ".join(name.split()).replace("\\", "\\\\"), "" if key == APP else " play " + key))
+
+
+def by_link(key, name):
+    """What SteamOS's own "Add to Steam" does: Steam takes a .desktop file, only while a file of that name is in /tmp."""
     folder = os.path.join(DATA, "steam")
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "encore-%s.desktop" % game)
+    path = os.path.join(folder, "encore-%s.desktop" % key)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(entry_text(game, name))
+        f.write(entry_text(key, name))
     os.chmod(path, 0o755)
-    # what SteamOS's own "Add to Steam" does: Steam takes the file only while this one exists
     open("/tmp/addnonsteamgamefile", "w").close()
     subprocess.run(["steam", "steam://addnonsteamgame/" + urllib.parse.quote(path, safe="")], timeout=20, check=True,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)  # it reads the file before the next one comes
+
+
+def steam(wait):
+    import fcntl
+    os.makedirs(DATA, exist_ok=True)
+    with open(os.path.join(DATA, "steam.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time; the second sees what the first did
+        end = time.monotonic() + (600 if wait else 0)
+        while True:
+            try:
+                ask = steam_library()
+                break
+            except Exception as e:  # not up yet, or without its debug port: the next opening of Encore tries again
+                if time.monotonic() >= end:
+                    raise Refused("stopped", "Steam: %s" % e)
+                time.sleep(5)
+        try:
+            with open(STATE, encoding="utf-8") as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            state = {}
+        want = {APP: {"name": "Encore"}, **installed()}
+        for _ in follow(want, state, ask, pictures, by_link):
+            with open(STATE + ".new", "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(STATE + ".new", STATE)
     say(ok=True)
 
 
@@ -317,8 +452,8 @@ def main(argv):
             browse(args[0])
         elif command == "callback" and len(args) == 1:
             callback(args[0])
-        elif command == "steam" and len(args) == 2:
-            to_steam(*args)
+        elif command == "steam" and args in ([], ["wait"]):
+            steam(bool(args))
         elif command == "remove":
             shutil.rmtree(os.path.join(DATA, "engine"), ignore_errors=True)
             say(ok=True)

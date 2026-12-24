@@ -1,0 +1,41 @@
+For a headset with 4 GB: when memory counts as short, and what the Java machine takes.
+
+diff --git a/src/runtime/core/memory_pressure.cpp b/src/runtime/core/memory_pressure.cpp
+--- a/src/runtime/core/memory_pressure.cpp
++++ b/src/runtime/core/memory_pressure.cpp
+@@ -14,8 +14,8 @@
+ 
+ namespace venture::memory_pressure {
+ namespace {
+-constexpr std::uint64_t GiB = 1ull << 30, MiB = 1ull << 20;
+-constexpr std::uint64_t kHysteresis = 512 * MiB;
++constexpr std::uint64_t MiB = 1ull << 20;
++constexpr std::uint64_t kHysteresis = 100 * MiB;
+ 
+ struct Releaser {
+   std::string name;
+@@ -83,7 +83,10 @@ void monitor() {
+ }  // namespace
+ 
+ Level classify(std::uint64_t available, std::uint64_t limit, Level previous) noexcept {
+-  const auto tight = std::max(2 * GiB, limit / 16), critical = std::max(1 * GiB, limit / 32);
++  // Encore: the headset has 4 GB, Steam and SteamVR beside the game. A game that runs well leaves 400 to 700 MB; with
++  // a PC's thresholds (2 GiB and 1 GiB) the caches would be emptied every 5 s for ever.
++  (void)limit;
++  constexpr auto tight = 400 * MiB, critical = 250 * MiB;
+   // A raised level stays until headroom clears its threshold by the hysteresis margin.
+   if (available < critical || (previous == Level::critical && available < critical + kHysteresis)) return Level::critical;
+   if (available < tight || (previous != Level::normal && available < tight + kHysteresis)) return Level::tight;
+diff --git a/src/runtime/java/jvm.cpp b/src/runtime/java/jvm.cpp
+--- a/src/runtime/java/jvm.cpp
++++ b/src/runtime/java/jvm.cpp
+@@ -157,7 +157,8 @@ bool start_jvm(const JvmOptions& options, std::string* error) {
+     // The heap stays above 4 GiB: HotSpot would otherwise place it just below,
+     // where native games reserve fixed windows (a 32-bit game address space at
+     // 0x80000000). Oops stay compressed and zero-based.
+-    std::vector<std::string> values{"-Xss4m", "-XX:+UseG1GC", "-Xms32m", "-Xmx1g", "-XX:HeapBaseMinAddress=4g",
++    // Encore: one collector thread and half the ceiling, for 4 GB in all. Engines hold little in Java: an activity, the sound.
++    std::vector<std::string> values{"-Xss4m", "-XX:+UseSerialGC", "-Xms16m", "-Xmx512m", "-XX:HeapBaseMinAddress=4g",
+                                     "-Djava.awt.headless=true"};
+     if (!options.agent_path.empty()) {
+       const auto agent = paths::from_utf8(options.agent_path);

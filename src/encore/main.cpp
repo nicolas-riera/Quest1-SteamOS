@@ -20,6 +20,7 @@
 
 #include <cstring>
 #include <set>
+#include <tuple>
 
 extern char **environ;
 
@@ -161,22 +162,58 @@ struct Covers {
 	}
 };
 
+//! GDK's own function for this needs GTK.
+static GdkPixbuf *gdk_pixbuf_get_from_surface_rgb(cairo_surface_t *s, int w, int h)
+{
+	cairo_surface_flush(s);
+	GdkPixbuf *p = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+	for (int y = 0; y < h; y++) {
+		auto *from = reinterpret_cast<const uint32_t *>(cairo_image_surface_get_data(s) + y * cairo_image_surface_get_stride(s));
+		unsigned char *to = gdk_pixbuf_get_pixels(p) + y * gdk_pixbuf_get_rowstride(p);
+		for (int x = 0; x < w; x++, to += 3)
+			to[0] = from[x] >> 16 & 255, to[1] = from[x] >> 8 & 255, to[2] = from[x] & 255;
+	}
+	return p;
+}
+
 static std::vector<std::string> program(const std::vector<std::string> &args)
 {
 	std::vector<std::string> v;
 	if (args[0] == "setup")
 		v = {"python3", Lib + "/encore-setup.py"};
-	else if (args[0] == "steam")
-		v = {"python3", Lib + "/encore-setup.py", "steam"};
 	else
 		v = {Lib + "/encore-run"};
 	v.insert(v.end(), args.begin() + 1, args.end());
 	return v;
 }
 
-int main()
+//! --art COVER NAME FOLDER: the pictures of an entry in Steam's library (encore-setup.py). COVER empty: Encore's own.
+static int art(const std::string &file, const std::string &name, const std::string &folder)
+{
+	cairo_surface_t *picture = file.empty() ? nullptr : Covers::load(file);
+	Game g;
+	g.name = name, g.cover = "x";
+	View v;
+	v.cover = [&](const std::string &) { return picture; };
+	for (auto [to, w, h] : {std::tuple{"portrait.jpg", 600, 900}, {"wide.jpg", 920, 430}, {"hero.jpg", 1920, 620}, {"icon.png", 256, 256}}) {
+		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+		cairo_t *cr = cairo_create(s);
+		v.art(cr, w, h, file.empty() ? nullptr : &g);
+		cairo_destroy(cr);
+		GdkPixbuf *p = gdk_pixbuf_get_from_surface_rgb(s, w, h);
+		const bool jpeg = strstr(to, ".jpg");
+		gdk_pixbuf_save(p, (folder + "/" + to).c_str(), jpeg ? "jpeg" : "png", nullptr, jpeg ? "quality" : nullptr, "88", nullptr);
+		g_object_unref(p);
+		cairo_surface_destroy(s);
+	}
+	return 0;
+}
+
+int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
+	if (argc == 5 && !strcmp(argv[1], "--art"))
+		return art(argv[2], argv[3], argv[4]);
 	mkdir(env("XDG_CACHE_HOME", env("HOME", "/tmp") + "/.cache").c_str(), 0700);
 	mkdir(Cache.c_str(), 0700);
 	Display *dpy = XOpenDisplay(nullptr);
@@ -202,7 +239,7 @@ int main()
 	Model m;
 	View v;
 	Covers covers;
-	Child child, browser;
+	Child child, browser, steam;
 	bool again = false;
 	v.cover = [&](const std::string &url) { return covers.get(url); };
 	v.words.load(env("ENCORE_WORDS", "/usr/local/lib/q1lang/lang/en.json"), v.words.words);
@@ -235,7 +272,6 @@ int main()
 		case Act::Install: run(m.install()); break;
 		case Act::Play: run(m.play()); break;
 		case Act::Remove: run(m.remove()); break;
-		case Act::ToSteam: run(m.to_steam()); break;
 		case Act::Cancel: run(m.cancel()); break;
 		case Act::Back: m.back(); break;
 		case Act::About: m.about(); break;
@@ -243,6 +279,8 @@ int main()
 		}
 		dirty = true;
 	};
+	if (const std::string show = env("ENCORE_SHOW", ""); show.find(' ') != show.npos)
+		m.show_id = show.substr(0, show.find(' ')), m.show_error = show.substr(show.find(' ') + 1);
 	run(m.start());
 
 	Hit down{0, 0, 0, 0, Act::Nothing, 0};
@@ -302,11 +340,14 @@ int main()
 			XFlush(dpy);
 			covers.next();
 		}
-		pollfd p[4] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.child.out, POLLIN, 0},
-			       {browser.out, POLLIN, 0}};
+		// Steam's library follows what is installed; nothing here waits for it
+		if (m.steam_due && !steam.pid)
+			m.steam_due = false, steam.start({"python3", Lib + "/encore-setup.py", "steam"});
+		pollfd p[5] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.child.out, POLLIN, 0},
+			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		poll(p, 4, -1);
+		poll(p, 5, -1);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
 				run(m.ended());
@@ -323,6 +364,8 @@ int main()
 				    fprintf(stderr, "encore: encore-cli takes no address\n");
 		    }) && again)
 			again = false, open_page();
+		if (p[4].revents)
+			steam.read_lines([](const std::string &) {});
 		if (p[2].revents && !covers.child.read_lines([](const std::string &) {}))
 			covers.ended(), dirty = true, covers.next();
 	}

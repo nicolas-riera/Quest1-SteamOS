@@ -99,12 +99,12 @@ Json game_line(const meta::Game& g, const library::Install* install) {
 
 int status(const Here& here) {
   Json games = Json::array();
-  std::map<std::string, std::string> names;
-  for (const auto& g : library::load(here.data / "library.json")) names[g.id] = g.name;
+  std::map<std::string, meta::Game> known;
+  for (auto& g : library::load(here.data / "library.json")) known[g.id] = g;
   for (const auto& i : here.installs()) {
-    auto name = names.find(i.plan.app_id);
-    games.push_back({{"id", i.plan.app_id}, {"name", name == names.end() ? i.plan.package : name->second},
-                     {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
+    const auto g = known.find(i.plan.app_id);
+    games.push_back({{"id", i.plan.app_id}, {"name", g == known.end() ? i.plan.package : g->second.name},
+                     {"cover", g == known.end() ? "" : g->second.image}, {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
   }
   Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}};
   if (auto a = here.account())
@@ -259,8 +259,16 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   fs::create_directories(log.parent_path());
   library::rotate_log(log);
   library::rotate_log(console);
-  // the headset is a Quest 1 and says so; it has one screen, no window beside it
-  for (auto [name, value] : {std::pair{"VENTURE_HEADSET", "quest"}, {"VENTURE_MIRROR", "off"}, {"VENTURE_LOG_LEVEL", level.c_str()}})
+  for (auto [name, value] : {
+           // the headset is a Quest 1 and says so; it has one screen, no window beside it
+           std::pair{"VENTURE_HEADSET", "quest"}, {"VENTURE_MIRROR", "off"},
+           // the size of an eye and the rate that Horizon OS gave these games, whatever SteamVR's own are: they were tuned for it
+           {"VENTURE_RESOLUTION", "1216x1344"}, {"VENTURE_FRAME_RATE", "72"},
+           // textures stay as the game has them (ASTC, ETC2: this GPU's own); Venture packs decoded ones as BC7, which it lacks
+           {"VENTURE_TEXTURE_COMPRESSION", "never"},
+           // no sampling of every thread of the game for reports nobody reads
+           {"VENTURE_HOT_SPOTS", "0"},
+           {"VENTURE_LOG_LEVEL", level.c_str()}})
     environment.push_back({name, value});
   download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
   assets.set_account(key);

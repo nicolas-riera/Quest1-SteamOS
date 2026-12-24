@@ -1,11 +1,25 @@
 #!/bin/sh
-# encore: the app. encore play ID: a game's own entry in Steam. encore callback URL: the end of Meta's sign-in page.
+# encore: the app. encore play ID: a game's own entry in Steam's library, without the window. encore callback URL: the end of
+# Meta's sign-in page.
 L=/usr/local/lib/encore
+unset LD_PRELOAD LD_LIBRARY_PATH
 case "$1" in
-play) exec "$L/encore-run" play "$2" ;;
+play)
+	# after an update of SteamOS the engine is put together again, without a download
+	python3 "$L/encore-setup.py" check >/dev/null
+	T=$(mktemp)
+	"$L/encore-run" play "$2" >"$T" &
+	P=$!
+	trap 'kill -TERM $P' TERM INT HUP
+	wait $P
+	while kill -0 $P 2>/dev/null; do wait $P; done
+	WORD=$(sed -n 's/.*"error":"\([a-z-]*\)".*/\1/p' "$T" | tail -n 1)
+	rm -f "$T"
+	# it did not run: the window says why, on that game's page
+	case "$WORD" in '' | cancelled) exit 0 ;; esac
+	export ENCORE_SHOW="$2 $WORD" ;;
 callback) exec python3 "$L/encore-setup.py" callback "$2" ;;
 esac
 ENCORE_WORDS=$(python3 /usr/local/lib/q1lang/q1lang.py file 2>/dev/null)
 export ENCORE_WORDS
-unset LD_PRELOAD LD_LIBRARY_PATH
 exec "$L/encore-app"

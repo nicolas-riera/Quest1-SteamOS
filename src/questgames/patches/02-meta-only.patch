@@ -4,7 +4,7 @@ paid file whose state is unknown is not "entitled".
 diff --git a/src/runtime/core/process.cpp b/src/runtime/core/process.cpp
 --- a/src/runtime/core/process.cpp
 +++ b/src/runtime/core/process.cpp
-@@ -114,10 +114,7 @@ void configure_game(const std::filesystem::path& install,
+@@ -114,10 +114,9 @@ void configure_game(const std::filesystem::path& install,
        throw std::runtime_error("pinned version's folder does not match its plan");
    }
    const auto base = paths::data_dir();
@@ -12,10 +12,37 @@ diff --git a/src/runtime/core/process.cpp b/src/runtime/core/process.cpp
 -  config.mod_folder = mods::override_folder(mod_root);
 -  const auto& overrides = config.mod_folder;
 -  config.apk = mods::override_apk(overrides, config.apk, config.package, config.version_code);
-+  // Encore: the APK is the one Meta delivered, always; no file of the player's takes its place.
++  // Encore: the APK, its libraries and its data are the ones Meta delivered, always; no file of the
++  // player's takes their place, and config.mod_folder stays empty.
++  const std::filesystem::path overrides;
    mz_zip_archive zip{};
    if (!mz_zip_reader_init_file(&zip, paths::utf8(paths::io_path(config.apk)).c_str(), 0)) throw std::runtime_error("cannot open APK ZIP");
    struct End { mz_zip_archive* zip; ~End() { mz_zip_reader_end(zip); } } end{&zip};
+@@ -229,24 +228,11 @@ void configure_game(const std::filesystem::path& install,
+     }
+     obb_names.push_back(paths::utf8(name));
+   }
+-  // Expansion files an earlier Venture used from the mods folder replace the
+-  // installed ones once; that folder is not read for them any more.
+-  try {
+-    if (overrides.empty()) mods::adopt_legacy_obbs(std::filesystem::absolute(install), obb_names, mod_root);
+-  } catch (const std::exception& e) {
+-    log::warn("mods", "Could not move the expansion files from the mods folder: {}", e.what());
+-  }
+   const auto expansion_start = std::chrono::steady_clock::now();
+   log::info("launch", "Preparing {} expansion and asset files", obb_names.size());
+   sync_obb_view(std::filesystem::absolute(install), config.obb_dir, obb_names, overrides);
+   log::info("launch", "Expansion view ready in {:.3f} s",
+             std::chrono::duration<double>(std::chrono::steady_clock::now() - expansion_start).count());
+-  // Installed mods (.qmod) and their loader at the /sdcard paths the loader reads.
+-  try {
+-    mods::sync(mod_root, config.package, config.data_dir);
+-  } catch (const std::exception& e) {
+-    log::warn("mods", "Could not put the mods in place: {}", e.what());
+-  }
+   config.expansion_files = std::move(obb_names);
+   config.properties = {{"ro.build.version.sdk", std::to_string(config.sdk_level)}, {"ro.product.cpu.abi", config.abi},
+       {"ro.product.cpu.abilist", config.abi}};
 diff --git a/src/runtime/hle/ovrplatform/asset_service.cpp b/src/runtime/hle/ovrplatform/asset_service.cpp
 --- a/src/runtime/hle/ovrplatform/asset_service.cpp
 +++ b/src/runtime/hle/ovrplatform/asset_service.cpp

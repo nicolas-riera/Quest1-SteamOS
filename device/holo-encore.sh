@@ -1,7 +1,7 @@
 #!/bin/sh
 # Encore, the app for the Quest games one owns (docs/quest-games.md, issue #168): the app (src/encore), its entry in the
-# desktop's and Steam's list of programs, and the handler of the oculus:// link that Meta's sign-in ends on. Nothing of it runs
-# until it is opened.
+# list of programs behind the dashboard's "+" and in Steam's library, and the handler of the oculus:// link that Meta's
+# sign-in ends on. Nothing of it runs until it is opened.
 # Not called by install-image.sh yet: the engine has to be proven on the headset first.
 # Usage: holo-encore.sh install [FOLDER]     FOLDER: encore-app, encore-engine and encore-cli (default /usr/local/lib/encore,
 #                                            where a release's binaries are)
@@ -13,6 +13,8 @@ case "$1" in
 install) ;;
 uninstall)
 	rm -rf "$L"
+	systemctl disable quest1-encore.service 2>/dev/null || true
+	rm -f /etc/systemd/system/quest1-encore.service
 	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/scalable/apps/encore.svg
 	update-desktop-database -q $A 2>/dev/null || true
 	exit 0 ;;
@@ -42,6 +44,8 @@ cat > $A/encore.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Encore
+GenericName=Quest games
+Keywords=Quest;Meta;Oculus;VR;
 Exec=/usr/local/bin/encore
 Icon=encore
 Categories=Game;
@@ -57,4 +61,24 @@ NoDisplay=true
 MimeType=x-scheme-handler/oculus;
 EOF
 update-desktop-database -q $A 2>/dev/null || true
+# Encore's own entry in Steam's library, once: with the first Steam after the installation. Taken out by hand, it stays out (the file it
+# looks for is there from then on). The games' entries come and go with them, from the app.
+cat > /etc/systemd/system/quest1-encore.service <<'EOF'
+[Unit]
+Description=Encore in Steam's library (once)
+After=steam.service
+ConditionPathExists=!/home/steamos/.local/share/encore/steam.json
+
+[Service]
+Type=oneshot
+User=steamos
+Environment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/bin/python3 /usr/local/lib/encore/encore-setup.py steam wait
+Nice=10
+
+[Install]
+WantedBy=steam.service
+EOF
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable quest1-encore.service
 echo "holo-encore: installed"

@@ -10,7 +10,7 @@
 
 #include "model.h"
 
-enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, ToSteam, Cancel, Back, About, Close };
+enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close };
 
 struct Hit {
 	double x, y, w, h;
@@ -37,6 +37,8 @@ struct View {
 	//! What is under the pointer.
 	Hit at(double x, double y) const;
 	double scroll_max = 0;
+	//! A picture for Steam's library, w x h: the game's cover, or its name; Encore's own without a game.
+	void art(cairo_t *cr, double w, double h, const Game *g);
 
 private:
 	cairo_t *cr = nullptr;
