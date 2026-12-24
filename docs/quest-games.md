@@ -381,6 +381,20 @@ nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours
   pictures of them; the window with made-up pictures, broken and oversized files among them (20 MB resident on a PC) [T]. Not checked: the fields of a signed-in library's answer
   for the portrait and the logo (`cover_portrait_image` seen on the store's page only, the logos' names from memory), and Steam's functions for them on the headset [G].
 
+## A game in SteamVR
+
+2026-12-24, from the logs of the first worn session. Built and tested on the PC [T], **not yet measured on the headset**.
+
+**Its name and pictures.** A game showed as "Venture" with Encore's picture. The name: the engine's first XrInstance is made for the
+own OpenGL ES driver, long before the APK's Java can name the game, with the default name (`patches/16-name.patch` sets the name
+from the account's library first). The picture: Steam's `SteamAppId` of the entry the start came from, Encore's from its window,
+went into the engine, and SteamVR took `steam.app.<that>` for its key. Now `encore-cli` gives the game the number of its own entry
+(`steam.json`), and `encore-setup.py` keeps a manifest of the installed games (`~/.local/share/encore/encore.vrmanifest`: key,
+name, picture, `encore play ID`; an uninstalled game leaves it). Before the engine connects, `vrdash identify` tells SteamVR which of
+them its process is (`encore/helper.h`). SteamVR had also waited 2.1 s for someone to say so ("Timed out waiting for a good app
+key", `xrclient_encore-engine.txt`). The other places that said "Venture" to a user say "Encore": SteamVR's action sets, the sound
+stream, the messages a game may show. Licence notices are as they were.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries

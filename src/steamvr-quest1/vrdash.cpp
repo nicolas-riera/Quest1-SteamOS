@@ -1,5 +1,7 @@
 // vrdash [show|hide] [--wait S]: open or close the SteamVR dashboard without a controller.
 // vrdash steam: open it on Steam's page. vrdash app NAME: on the window of that name (its overlay is q1apps', src/q1desktop).
+// vrdash identify PID KEY MANIFEST: the process PID, which has not connected yet, is the application KEY of that manifest.
+// vrdash manifest PATH: SteamVR reads our manifest again (its entries for Encore's games), or forgets it when it has none.
 // Build: see build.sh / tools/build-native.sh. Run as the SteamVR user with steamvr-q1 (LD_LIBRARY_PATH to
 // libopenvr_api.so).
 //
@@ -14,14 +16,53 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 
 static const char *kSteamMain = "valve.steam.gamepadui.main";
 static constexpr std::chrono::milliseconds kLook{50};
 
+static bool has_apps(const char *manifest)
+{
+	std::ifstream in(manifest);
+	const std::string text{std::istreambuf_iterator<char>(in), {}};
+	return text.find("\"app_key\"") != std::string::npos;
+}
+
+// identify and manifest: a utility's connection, which does not start SteamVR
+static int applications(const char *manifest, const char *key, uint32_t pid)
+{
+	vr::EVRInitError err = vr::VRInitError_None;
+	vr::VR_Init(&err, vr::VRApplication_Utility);
+	if (err != vr::VRInitError_None) {
+		fprintf(stderr, "vrdash: VR_Init: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+		return 1;
+	}
+	vr::IVRApplications *apps = vr::VRApplications();
+	int failed = 0;
+	// SteamVR reads a manifest when it is added: again when this one is new to it or changed
+	if (!key || !apps->IsApplicationInstalled(key)) {
+		apps->RemoveApplicationManifest(manifest);
+		if (has_apps(manifest))
+			failed = apps->AddApplicationManifest(manifest, false) != vr::VRApplicationError_None;
+	}
+	if (key) {
+		const vr::EVRApplicationError e = apps->IdentifyApplication(pid, key);
+		failed = e != vr::VRApplicationError_None;
+		printf("vrdash: process %u is %s: %d\n", pid, key, int(e));
+	}
+	vr::VR_Shutdown();
+	return failed;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 5 && !strcmp(argv[1], "identify"))
+		return applications(argv[4], argv[3], uint32_t(strtoul(argv[2], nullptr, 10)));
+	if (argc == 3 && !strcmp(argv[1], "manifest"))
+		return applications(argv[2], nullptr, 0);
 	bool hide = false, steam = false;
 	const char *app = nullptr;
 	int wait_s = 0;

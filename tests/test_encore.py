@@ -693,3 +693,128 @@ def test_ownership_is_asked_before_each_start():
     assert "token" not in look.replace("no token and no name", "") and "session" not in look and "get_image(url)" in look
     cut = (GAMES / "cut.txt").read_text(encoding="utf-8").split()
     assert "src/common/library/import.cpp" in cut and "src/common/android/adb.cpp" in cut
+
+
+# --- a game in SteamVR: its name, its pictures, the dashboard out of its way, a start without waits
+def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, monkeypatch):
+    calls = []
+    monkeypatch.setattr(setup, "vrdash", lambda *w: calls.append(w))
+    os.makedirs(setup.art("10001")[1])
+    (Path(setup.art("10001")[1]) / "wide.jpg").write_bytes(b"picture")
+    want = {"app": {"name": "Encore"}, "10001": {"name": "One\nof  two"}, "10002": {"name": "Two"}}
+    state = {"app": 3000000001, "10001": 2590261217, "10002": None}  # the second was added the older way: no number
+    setup.register(want, state)
+    apps = {a["app_key"]: a for a in json.loads(Path(setup.VRMANIFEST).read_text(encoding="utf-8"))["applications"]}
+    assert set(apps) == {"steam.app.2590261217", "encore.app.10002"}  # not the app itself
+    one = apps["steam.app.2590261217"]
+    assert one["strings"]["en_us"]["name"] == "One of two" and one["arguments"] == "play 10001"
+    assert one["image_path"].endswith("wide.jpg") and "image_path" not in apps["encore.app.10002"]
+    assert calls == [("manifest", setup.VRMANIFEST)]
+    setup.register(want, state)
+    assert len(calls) == 1  # unchanged: SteamVR is left alone
+    del want["10001"]
+    setup.register(want, state)
+    assert "One of two" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8") and len(calls) == 2
+    assert "Venture" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8")
+
+
+def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
+    exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
+    int main() {
+        std::printf("%s %s %llu", encore::vr_key("10001", 2590261217u).c_str(), encore::vr_key("10001", 0).c_str(),
+                    (unsigned long long)encore::steam_game_id(2590261217u));
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()
+    assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
+
+
+@posix
+def test_the_engine_asks_vrdash_without_what_was_preloaded_into_it(build_native, tmp_path):
+    log = tmp_path / "asked"
+    fake = tmp_path / "vrdash"
+    fake.write_text('#!/bin/sh\necho "$* preload=${LD_PRELOAD-none}" >> "%s"\n' % log)
+    fake.chmod(0o755)
+    exe = build_native('#include "encore/helper.h"\n#include <cstdio>\n' + r"""
+    int main() {
+        using namespace encore;
+        wait_helper(identify_to_steamvr(), std::chrono::seconds(5));
+        std::printf("%d", int(getpid()));
+    }""", lang="c++", flags=["-std=c++20", "-pthread", "-I" + str(GAMES / "files/src")])
+    env = dict(os.environ, ENCORE_VRDASH=str(fake), ENCORE_VR_KEY="steam.app.7", ENCORE_VR_MANIFEST="/m", LD_PRELOAD="libdl.so.2")
+    pid = subprocess.run([exe], env=env, check=True, capture_output=True, text=True, timeout=20).stdout
+    assert log.read_text().splitlines() == ["identify %s steam.app.7 /m preload=none" % pid]
+    # try.sh, and a PC: nothing is asked
+    log.unlink()
+    env.pop("ENCORE_VRDASH")
+    subprocess.run([exe], env=env, check=True, capture_output=True, timeout=20)
+    assert not log.exists()
+
+
+FAKE_OPENVR = r"""
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unistd.h>
+namespace vr {
+enum EVRInitError { VRInitError_None };
+enum EVRApplicationType { VRApplication_Overlay, VRApplication_Utility, VRApplication_Background };
+enum EVRApplicationError { VRApplicationError_None, VRApplicationError_UnknownApplication = 100 };
+enum EVROverlayError { VROverlayError_None, VROverlayError_UnknownOverlay };
+typedef uint64_t VROverlayHandle_t;
+static const VROverlayHandle_t k_ulOverlayHandleInvalid = 0;
+static const uint32_t k_unVROverlayMaxNameLength = 128;
+inline void said(const std::string &s) { FILE *f = fopen(getenv("LOG"), "a"); fprintf(f, "%s\n", s.c_str()); fclose(f); }
+struct IVROverlay {
+    // open until the button was pressed (the file of presses is there)
+    bool IsDashboardVisible() { return getenv("OPEN") && access(getenv("PRESS"), F_OK); }
+    void ShowDashboard(const char *) { said("show"); }
+    EVROverlayError FindOverlay(const char *, VROverlayHandle_t *) { return VROverlayError_UnknownOverlay; }
+    bool GetOverlayName(VROverlayHandle_t, char *, uint32_t) { return false; }
+};
+struct IVRApplications {
+    bool IsApplicationInstalled(const char *) { return getenv("KNOWN") != nullptr; }
+    EVRApplicationError AddApplicationManifest(const char *p, bool) { said(std::string("add ") + p); return VRApplicationError_None; }
+    EVRApplicationError RemoveApplicationManifest(const char *p) { said(std::string("remove ") + p); return VRApplicationError_None; }
+    EVRApplicationError IdentifyApplication(uint32_t pid, const char *k) { said("identify " + std::to_string(pid) + " " + k); return VRApplicationError_None; }
+};
+inline void VR_Init(EVRInitError *e, EVRApplicationType) { *e = VRInitError_None; }
+inline void VR_Shutdown() {}
+inline const char *VR_GetVRInitErrorAsEnglishDescription(EVRInitError) { return ""; }
+inline IVROverlay *VROverlay() { static IVROverlay o; return &o; }
+inline IVRApplications *VRApplications() { static IVRApplications a; return &a; }
+}
+"""
+
+
+@posix
+def test_vrdash_names_a_game(build_native, tmp_path):
+    (tmp_path / "openvr.h").write_text(FAKE_OPENVR)
+    vrdash = Path(ROOT, "src/steamvr-quest1/vrdash.cpp")
+    exe = build_native('#include "%s"\n' % vrdash, lang="c++", flags=["-pthread", "-I" + str(tmp_path)])
+    log = tmp_path / "log"
+
+    def run(*args, **more):
+        log.write_text("")
+        r = subprocess.run([exe, *args], env=dict(os.environ, LOG=str(log), **more), capture_output=True, timeout=20)
+        return r.returncode, log.read_text().splitlines()
+
+    manifest = tmp_path / "m.vrmanifest"
+    manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
+    assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])
+    assert run("identify", "42", "steam.app.7", str(manifest), KNOWN="1") == (0, ["identify 42 steam.app.7"])
+    assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest])
+    manifest.write_text('{"applications": []}')  # the last game was uninstalled
+    assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest])
+
+
+def test_nothing_a_player_sees_is_named_after_the_engines_source():
+    """patches/16-name.patch: SteamVR's names of the program and its actions, the sound's stream, what a game may show."""
+    patch = (GAMES / "patches/16-name.patch").read_text(encoding="utf-8")
+    added = [line for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    assert not [line for line in added if re.search('"[^"]*Venture', line)]
+    for what in ('identity_name(info.applicationName', 'SDL_HINT_APP_NAME, "Encore"', '"Encore eye gaze"', '"Encore: '):
+        assert any(what in line for line in added), what
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    assert '"ENCORE_GAME_NAME", "SDL_APP_NAME"' in cli and 'environment.push_back({"ENCORE_VR_KEY"' in cli
