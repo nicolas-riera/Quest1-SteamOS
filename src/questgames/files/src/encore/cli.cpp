@@ -501,7 +501,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
            // the headset is a Quest 1 and says so; it has one screen, no window beside it
            std::pair{"VENTURE_HEADSET", "quest"}, {"VENTURE_MIRROR", "off"},
            // the size of an eye and the rate that Horizon OS gave these games, whatever SteamVR's own are: they were tuned for it
-           {"VENTURE_RESOLUTION", "1216x1344"}, {"VENTURE_FRAME_RATE", "72"},
+           {"VENTURE_RESOLUTION", "1216x1344"},
            // textures stay as the game has them (ASTC, ETC2: this GPU's own); Venture packs decoded ones as BC7, which it lacks
            {"VENTURE_TEXTURE_COMPRESSION", "never"},
            // no sampling of every thread of the game for reports nobody reads
