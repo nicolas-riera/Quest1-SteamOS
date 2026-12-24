@@ -61,6 +61,13 @@ fi
 
 cmake -S "$work/tree" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release ${TOOLCHAIN:+-DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"} \
 	-DENCORE_JDK="$work/jdk" -DENCORE_FFMPEG_INCLUDE="$work/ffmpeg/include" -DFETCHCONTENT_BASE_DIR="$work/deps"
+# Through ALSA a game goes silent for good as Steam links its sound anew, a few seconds after its start (headset, 2026-12-24)
+for driver in PULSEAUDIO PIPEWIRE; do
+	grep -rqs --include=SDL_build_config.h "define SDL_AUDIO_DRIVER_$driver 1" "$work/deps/sdl3-build" || {
+		echo "build.sh: SDL was configured without $driver: its headers for arm64 are missing" >&2
+		exit 1
+	}
+done
 cmake --build "$work/build" -j "${JOBS:-2}" --target encore-engine encore-cli -- ${NINJAFLAGS:-}
 for program in encore-engine encore-cli; do
 	"${STRIP:-llvm-strip}" -o "$out/$program.new" "$work/build/bin/$program"

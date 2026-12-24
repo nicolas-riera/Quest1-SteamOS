@@ -1,0 +1,16 @@
+A free file was waited for, for ever, once in a while: this CPU's exclusive store may fail without a reason.
+
+diff --git a/src/runtime/hle/libc/stdio.cpp b/src/runtime/hle/libc/stdio.cpp
+--- a/src/runtime/hle/libc/stdio.cpp
++++ b/src/runtime/hle/libc/stdio.cpp
+@@ -63,7 +63,9 @@
+     }
+     for (;;) {
+       unsigned expected = 0;
+-      if (a.compare_exchange_weak(expected, id, std::memory_order_acquire)) {
++      // Encore: not the weak one. On arm64 it fails now and then with nobody holding the file, `expected` stays 0, and the wait
++      // below then lasts for ever (Beat Saber stopped at its start in fseek, headset, 2026-12-24).
++      if (a.compare_exchange_strong(expected, id, std::memory_order_acquire)) {
+         depth_ = 1;
+         return;
+       }
