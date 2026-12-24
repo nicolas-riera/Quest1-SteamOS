@@ -70,7 +70,7 @@ COMPONENTS = {
                                   ("src/vklayer-steamvr/quest1_android.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/quest1_android_hal.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/test_share.c", ["-std=gnu11"])],
-                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "src/vklayer-steamvr/test_keep_view.c",
+                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "tests/test_layer_resets.py", "src/vklayer-steamvr/test_keep_view.c",
                                 "src/vklayer-steamvr/test_hud_rect.c", "src/vklayer-steamvr/test_backdrop.c", "src/vklayer-steamvr/test_eyerect.c",
                                 "src/vklayer-steamvr/test_registry.c", "src/vklayer-steamvr/test_repeat.c",
                                 "src/vklayer-steamvr/test_blackhold.c",
@@ -203,7 +203,7 @@ COMPONENTS = {
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
-    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py"],
+    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_vrsettings.py", "tests/test_panels.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",
                                                       "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py"], headset=None),

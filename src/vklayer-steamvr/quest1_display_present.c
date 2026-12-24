@@ -52,6 +52,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 		sc->hud_of[found] = 0;
 		qmc_reserved((int)found);
 		qbd_reserved((int)found);
+		qpg_reserved((int)found);
 	}
 	sc->next = (found + 1) % sc->count;
 	qd_stats.acquire += now_ns() - t0;

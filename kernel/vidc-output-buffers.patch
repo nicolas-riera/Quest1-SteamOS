@@ -1,0 +1,43 @@
+diff --git a/drivers/media/platform/msm/vidc/msm_vidc_common.c b/drivers/media/platform/msm/vidc/msm_vidc_common.c
+index 658c16a7..7ecbd4f8 100644
+--- a/drivers/media/platform/msm/vidc/msm_vidc_common.c
++++ b/drivers/media/platform/msm/vidc/msm_vidc_common.c
+@@ -3268,10 +3268,11 @@ static int set_output_buffers(struct msm_vidc_inst *inst,
+ 	}
+ 	return rc;
+ fail_set_buffers:
+-	msm_comm_smem_free(inst, handle);
+-err_no_mem:
+ 	kfree(binfo);
+ fail_kzalloc:
++	msm_comm_smem_free(inst, handle);
++err_no_mem:
++	/* not binfo: it is the buffer before this one, which is in the list */
+ 	return rc;
+ }
+ 
+@@ -5153,13 +5154,23 @@ struct msm_smem *msm_comm_smem_alloc(struct msm_vidc_inst *inst,
+ 			enum hal_buffer buffer_type, int map_kernel)
+ {
+ 	struct msm_smem *m = NULL;
++	int i;
+ 
+ 	if (!inst || !inst->core) {
+ 		dprintk(VIDC_ERR, "%s: invalid inst: %pK\n", __func__, inst);
+ 		return NULL;
+ 	}
+-	m = msm_smem_alloc(inst->mem_client, size, align,
++	/*
++	 * The SMMU's page tables are allocated under a spinlock, from what is
++	 * free at that moment: a burst of buffers can find nothing while
++	 * hundreds of megabytes of cache are about to be given back.
++	 */
++	for (i = 0; !m && i < 10; i++) {
++		if (i)
++			msleep(20);
++		m = msm_smem_alloc(inst->mem_client, size, align,
+ 				flags, buffer_type, map_kernel);
++	}
+ 	return m;
+ }
+ 

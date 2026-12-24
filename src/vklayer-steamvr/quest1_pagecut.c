@@ -64,6 +64,9 @@ static struct
 
 static _Atomic bool qpg_is_off; // (read with the others, qbd_off)
 
+//! Something that forbids it was drawn: the panels are drawn whole for a while.
+static void qpg_hold(void) { atomic_store(&qpg.hold_ns, now_ns()); }
+
 // --- which texture a draw reads ---------------------------------------------------------------------------------------
 
 //! Under qpg.lock.
@@ -254,13 +257,19 @@ static bool qpg_panel(const float *u, const float mesh[4], bool curved, struct q
 static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
                     struct q1d_page_half *p)
 {
-	const bool one = s->pg_place == 0 && rect && mesh && !s->pg_none && s->nother <= QPG_OTHERS;
-	bool cut = false;
+	// (not where the eye's own buffer holds SteamVR's surroundings, drawn into the frame while the head moves: opaque, they would lie
+	// over the page, whose inside showed the sky; review, 2026-12-24)
+	const bool over = s->compose || s->bd_mode != QBD_FRAME;
+	const bool one = over && s->pg_place == 0 && !s->pg_would && rect && mesh && !s->pg_none && s->nother <= QPG_OTHERS;
+	bool cut = false, would = false;
 	int place = -1;
 	if (one && !qpg_is_off) {
 		const char *name = qd_pipeline_name((VkPipeline)s->pipe);
-		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS &&
-		    !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p)) {
+		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p))
+			would = true;
+		// held: drawn whole, but what is drawn after it is looked at all the same, or the page went away for a frame each second
+		if (would && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS) {
+			would = false;
 			cut = true;
 			for (unsigned k = 0; k < s->nother && cut; k++)
 				cut = !qpg_behind(p, s->other[k], s->other[k][4]);
@@ -285,6 +294,9 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 		e->pg_place = place + 1;
 		e->pg_half = *p;
 		e->pg_draw = true;
+	} else if (e && would) {
+		e->pg_would = true;
+		e->pg_half = *p;
 	} else if (e && !rect) {
 		e->pg_none = true;
 	} else if (e && e->nother < QPG_OTHERS) {
@@ -295,7 +307,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 	}
 	pthread_mutex_unlock(&qs_cbst_lock);
 	// after the panel, and behind it: it shows through in this frame, and the next ones have the panel drawn
-	if (!cut && s->pg_place && (!rect || qpg_behind(&s->pg_half, rect, depth))) {
+	if (!cut && (s->pg_place || s->pg_would) && (!rect || qpg_behind(&s->pg_half, rect, depth))) {
 		atomic_store(&qpg.hold_ns, now_ns());
 		atomic_fetch_add(&qpg.n_behind, 1);
 	}
@@ -369,6 +381,15 @@ static void qpg_reserved(int idx)
 		return;
 	pthread_mutex_lock(&qpg.lock);
 	memset(&qpg.frame[idx], 0, sizeof(qpg.frame[idx]));
+	pthread_mutex_unlock(&qpg.lock);
+}
+
+//! A new connection to Monado, which mostly gets the old one's number: the textures go again.
+static void qpg_mon_connected(void)
+{
+	pthread_mutex_lock(&qpg.lock);
+	for (int i = 0; i < Q1D_PAGES; i++)
+		qpg.place[i].sent_sock = 0;
 	pthread_mutex_unlock(&qpg.lock);
 }
 
