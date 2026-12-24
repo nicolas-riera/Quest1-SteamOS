@@ -40,7 +40,6 @@
  "enc-installing": "Asennetaan",
  "enc-k1": "Tarvitset Meta-tilin ja pelejä, jotka omistat sillä. Encore ei kierrä mitään suojausta: se kysyy Metalta jokaisella käynnistyksellä, eikä peli, jota tilisi ei omista, käynnisty. Siksi ilman verkkoa ei voi pelata.",
  "enc-k2": "32-bittiset pelit, vanhimpien joukosta, eivät toimi. Peleissä, joissa on satoja lisäosia, kuten kappaleita, ostettuja ei vielä ladata.",
- "enc-k3": "Encore käyttää Metan yksityisiä verkkopalveluja omalla kirjautumisellasi ohjelmasta, joka ei ole Metan. Metan ehdot saattavat kieltää sen, ja Meta voi milloin tahansa saada sen lakkaamaan toimimasta.",
  "enc-meta": "Kirjaudu Metaan",
  "enc-number": "1.1",
  "enc-percent": "57 %",

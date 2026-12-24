@@ -40,7 +40,6 @@
  "enc-installing": "Instalace",
  "enc-k1": "Potřebuješ účet Meta a hry, které na něm vlastníš. Encore neobchází žádnou ochranu: při každém spuštění se ptá Mety a hra, kterou tvůj účet nevlastní, se nespustí. Hrát offline tedy nejde.",
  "enc-k2": "32bitové hry, které patří k nejstarším, neběží. U her se stovkami doplňků, třeba skladeb, se ty koupené zatím nestahují.",
- "enc-k3": "Encore používá soukromé webové služby Mety s tvým vlastním přihlášením, z programu, který od Mety není. Podmínky Mety to možná zakazují a Meta to může kdykoli rozbít.",
  "enc-meta": "Přihlásit se k Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",

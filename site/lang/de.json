@@ -40,7 +40,6 @@
  "enc-installing": "Wird installiert",
  "enc-k1": "Du brauchst ein Meta-Konto und Spiele, die du darauf besitzt. Encore umgeht keinen Schutz: Es fragt Meta bei jedem Start, und ein Spiel, das dein Konto nicht besitzt, startet nicht. Offline spielen gibt es deshalb nicht.",
  "enc-k2": "32-Bit-Spiele, die zu den ältesten gehören, laufen nicht. Bei Spielen mit Hunderten Zusatzinhalten, etwa Songs, werden die gekauften noch nicht heruntergeladen.",
- "enc-k3": "Encore nutzt Metas private Webdienste mit deiner eigenen Anmeldung, aus einem Programm, das nicht von Meta ist. Metas Bedingungen verbieten das womöglich, und Meta kann es jederzeit unbrauchbar machen.",
  "enc-meta": "Bei Meta anmelden",
  "enc-number": "1.1",
  "enc-percent": "57 %",

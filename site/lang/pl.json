@@ -40,7 +40,6 @@
  "enc-installing": "Instalowanie",
  "enc-k1": "Potrzebne są konto Meta i gry, które na nim posiadasz. Encore nie omija żadnego zabezpieczenia: pyta Metę przy każdym uruchomieniu, a gra, której twoje konto nie posiada, nie ruszy. Nie ma więc grania offline.",
  "enc-k2": "Gry 32-bitowe, należące do najstarszych, nie działają. W grach z setkami dodatków, takich jak utwory, kupione nie są jeszcze pobierane.",
- "enc-k3": "Encore korzysta z prywatnych usług sieciowych Mety z twoim własnym logowaniem, z programu, który nie pochodzi od Mety. Regulamin Mety może tego zabraniać, a Meta może to w każdej chwili zepsuć.",
  "enc-meta": "Zaloguj się do Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

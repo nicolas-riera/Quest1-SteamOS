@@ -40,7 +40,6 @@
  "enc-installing": "Bezig met installeren",
  "enc-k1": "Je hebt een Meta-account nodig en games die je daarop bezit. Encore omzeilt geen enkele beveiliging: het vraagt het bij elke start aan Meta, en een game die je account niet bezit, start niet. Offline spelen kan dus niet.",
  "enc-k2": "32-bits games, die tot de oudste behoren, werken niet. Bij games met honderden extra's, zoals nummers, worden de gekochte nog niet gedownload.",
- "enc-k3": "Encore gebruikt Meta's eigen, niet-openbare webdiensten met jouw aanmelding, vanuit een programma dat niet van Meta is. Meta's voorwaarden verbieden dat mogelijk, en Meta kan het op elk moment onbruikbaar maken.",
  "enc-meta": "Inloggen bij Meta",
  "enc-number": "1.1",
  "enc-percent": "57%",

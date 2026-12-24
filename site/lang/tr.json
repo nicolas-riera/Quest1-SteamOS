@@ -40,7 +40,6 @@
  "enc-installing": "Yükleme sürüyor",
  "enc-k1": "Bir Meta hesabı ve o hesapta sahip olduğun oyunlar gerekir. Encore hiçbir korumayı aşmaz: her açılışta Meta'ya sorar ve hesabının sahip olmadığı oyun başlamaz. Bu yüzden çevrimdışı oynanamaz.",
  "enc-k2": "En eskilerden olan 32 bit oyunlar çalışmaz. Şarkılar gibi yüzlerce ek içeriği olan oyunlarda satın aldıkların henüz indirilmez.",
- "enc-k3": "Encore, Meta'ya ait olmayan bir programdan, senin kendi girişinle Meta'nın özel web hizmetlerini kullanır. Meta'nın koşulları bunu yasaklıyor olabilir ve Meta her an bozabilir.",
  "enc-meta": "Meta'da oturum aç",
  "enc-number": "1.1",
  "enc-percent": "%57",

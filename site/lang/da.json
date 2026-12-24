@@ -40,7 +40,6 @@
  "enc-installing": "Installerer",
  "enc-k1": "Du skal have en Meta-konto og spil, du ejer på den. Encore går uden om ingen beskyttelse: det spørger Meta ved hver start, og et spil, din konto ikke ejer, starter ikke. Derfor kan man ikke spille offline.",
  "enc-k2": "32-bit-spil, blandt de ældste, kører ikke. I spil med hundredvis af tilføjelser, som sange, hentes de købte endnu ikke.",
- "enc-k3": "Encore bruger Metas private webtjenester med dit eget login, fra et program, der ikke er Metas. Metas vilkår forbyder det måske, og Meta kan når som helst få det til at holde op med at virke.",
  "enc-meta": "Log ind på Meta",
  "enc-number": "1.1",
  "enc-percent": "57 %",
