@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 pub enum At {
     Android,
     Bootloader,
+    /// Meta's updater, which waits for a package.
+    Updater,
     /// The installer's micro Linux.
     Installer,
     SteamOS,
@@ -29,6 +31,30 @@ pub struct Quest {
     pub tells: bool,
     /// The installer's last job, and its state.
     pub job: (String, &'static str),
+    /// Android's build and when it was made, "" when it does not say it.
+    pub build: (String, String),
+    /// The controllers, as dumpsys writes them.
+    pub pads: String,
+    /// The slot in use.
+    pub slot: &'static str,
+    pub updater: Updater,
+    /// How often adb was asked where it is: a test's clock.
+    pub seen: usize,
+}
+
+/// What Meta's updater does with a package.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Updater {
+    /// Takes it: the other slot, Meta's last system.
+    Takes,
+    /// Takes it, and adb says that it failed all the same.
+    HangsUp,
+    Refuses,
+    /// Cut in the middle, that many times: back in the old system, or out of sight as long as `Out` is not changed.
+    Cut(u32),
+    Pulled,
+    /// The bootloader does not open it.
+    Closed,
 }
 
 type Script = Box<dyn FnMut(&mut Vec<Quest>, usize) + Send>;
@@ -66,6 +92,11 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         done: Vec::new(),
         tells: true,
         job: (String::new(), "idle"),
+        build: Default::default(),
+        pads: String::new(),
+        slot: "a",
+        updater: Updater::Takes,
+        seen: 0,
     });
     *WORLD.lock().unwrap() = Some(World { quests: quests.collect(), ..Default::default() });
     Fake(one)
@@ -113,14 +144,30 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
     let mode = if adb { At::Android } else { At::Bootloader };
     world(Err("nothing is plugged in".into()), |w| {
         if args == ["devices"] {
-            let l = w.quests.iter().filter(|q| q.at == mode).map(|q| format!("{}\t{}\n", q.serial, if adb { "device" } else { "fastboot" }));
-            return Ok(l.collect());
+            if adb && let Some(mut s) = w.script.take() {
+                w.quests.iter_mut().for_each(|q| q.seen += 1);
+                s(&mut w.quests, 0);
+                w.script = Some(s);
+            }
+            let there = |q: &&Quest| q.at == mode;
+            let updaters: String = w.quests.iter().filter(|q| adb && q.at == At::Updater).map(|q| format!("{}\tsideload\n", q.serial)).collect();
+            let l = w.quests.iter().filter(there).map(|q| format!("{}\t{}\n", q.serial, if adb { "device" } else { "fastboot" }));
+            return Ok(updaters + &l.collect::<String>());
         }
         let ["-s", serial, args @ ..] = args else { return Err(format!("{args:?}")) };
         let q = w.quests.iter_mut().find(|q| q.serial == *serial && q.at == mode).ok_or("no such device")?;
         match args {
             ["shell", "getprop", "ro.product.device"] | ["getvar", "product"] => return Ok(if adb { "monterey" } else { "product: monterey" }.into()),
             ["getvar", "unlocked"] => return Ok("unlocked: yes".into()),
+            ["getvar", "current-slot"] => return Ok(format!("current-slot: {}", q.slot)),
+            ["shell", "getprop", "ro.build.fingerprint"] => return Ok(q.build.0.clone()),
+            ["shell", "getprop", "ro.build.date.utc"] => return Ok(q.build.1.clone()),
+            ["shell", "getprop", "sys.boot_completed"] => return Ok("1".into()),
+            ["shell", "dumpsys", "OVRRemoteService"] => return Ok(q.pads.clone()),
+            ["oem", "reboot-sideload"] if q.updater == Updater::Closed => return Err("FAILED (remote: 'unknown command')".into()),
+            ["oem", "reboot-sideload"] => q.at = At::Updater,
+            ["set_active", s] => q.slot = if *s == "b" { "b" } else { "a" },
+            ["shell", "am", ..] => {}
             ["getvar", ..] | ["shell", ..] => return Ok(String::new()),
             ["reboot", "bootloader"] => q.at = At::Bootloader,
             ["reboot"] => starts(q),
@@ -129,6 +176,37 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
         }
         q.done.push(format!("{} {}", args[0], args.get(1).filter(|_| args[0] != "boot").unwrap_or(&"")).trim().to_string());
         Ok(String::new())
+    })
+}
+
+/// adb sideload.
+pub fn sideload(serial: &str, told: impl Fn(u64)) -> Result<(), String> {
+    told(12);
+    world(Err("nobody".into()), |w| {
+        let q = w.quests.iter_mut().find(|q| q.serial == serial && q.at == At::Updater).ok_or("no such device")?;
+        q.done.push("sideload".into());
+        q.at = At::Android;
+        let new = |q: &mut Quest| {
+            q.build = (super::meta::LAST.into(), "1722416542".into());
+            q.slot = if q.slot == "a" { "b" } else { "a" };
+        };
+        match q.updater {
+            Updater::Takes => new(q),
+            Updater::HangsUp => {
+                new(q);
+                return Err("adb: failed to read command: Success".into());
+            }
+            Updater::Refuses | Updater::Closed => {}
+            Updater::Cut(n) => {
+                q.updater = if n > 1 { Updater::Cut(n - 1) } else { Updater::Takes };
+                return Err("adb: failed to read command: No error".into());
+            }
+            Updater::Pulled => {
+                (q.at, q.updater, q.seen) = (At::Out, Updater::Takes, 0);
+                return Err("adb: failed to read command: No error".into());
+            }
+        }
+        Ok(())
     })
 }
 
@@ -185,10 +263,10 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
             let system = if q.steamos { json!("steamos") } else { json!(null) };
             let serial = if q.tells { q.serial.as_str() } else { "" };
             json!({"agent": 2, "serial": serial, "battery": 90, "system": system, "job": q.job.0, "state": q.job.1, "total": 0, "next": 0, "lines": [],
-                "result": {"boot": "x/boot.img", "slot": "a"}})
+                "result": {"boot": "x/boot.img", "slot": q.slot}})
         };
         let said = match what {
-            "GET /parts" => json!({"id": super::backup::ident(&q.serial), "slot": "a", "chunk": 1000, "parts": parts, "mark": "m"}),
+            "GET /parts" => json!({"id": super::backup::ident(&q.serial), "slot": q.slot, "chunk": 1000, "parts": parts, "mark": "m"}),
             w if w.starts_with("GET /chunk") => return (200, q.serial.as_bytes().repeat(200)),
             "GET /boot.img" => return (200, b"ANDROID!".to_vec()),
             w if w.starts_with("GET") => info(q),

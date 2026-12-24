@@ -5,6 +5,7 @@
 //! then an end. A copy that was cut goes on after its last whole piece. `userdata` is encrypted with keys that never leave the
 //! headset, so a backup only makes sense on the headset it came from, and Horizon OS comes back with the very system it had.
 use super::agent::Agent;
+use super::meta::Versions;
 use super::{Event, Fault, Res, Stop, Tell, other, scan, tools};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,7 +32,7 @@ pub const SPEED: u64 = 40_000_000;
 pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     // (its first line only: the window's thread asks)
-    let first = File::open(path).ok().and_then(|mut f| head(&mut f).ok()).map(|h| h.0);
+    let first = first_line(path);
     let used = |data: bool| first.as_ref().map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
     let time = |bytes: u64, speed: u64| (bytes / speed) as f64 + 1.0;
     vec![
@@ -70,9 +71,16 @@ pub struct Head {
     /// The headset's serial number, "" in a backup made before 2026-12-24.
     #[serde(default)]
     pub serial: String,
+    /// What people call that build ("v7"), "" in a backup made before 2026-12-24, or when the headset did not say it.
+    #[serde(default)]
+    pub version: String,
 }
 
 impl Head {
+    /// The system it brings back, as short as it can be told: "v7", else the build's number, "" when nothing of it is known.
+    pub fn meta(&self) -> String {
+        if self.version.is_empty() { super::meta::name(&self.build) } else { self.version.clone() }
+    }
     fn used(&self) -> u64 {
         self.parts.iter().map(|p| p.used).sum()
     }
@@ -161,6 +169,11 @@ fn walk(f: &mut File, from: u64, mut each: impl FnMut(&Record, u64)) -> std::io:
     Ok((false, at))
 }
 
+/// What a backup says of itself in its first line, whole or not: quick enough for the window's thread.
+pub fn first_line(path: &Path) -> Option<Head> {
+    File::open(path).ok().and_then(|mut f| head(&mut f).ok()).map(|h| h.0)
+}
+
 /// What a backup says of itself, without reading all of it.
 pub fn about(path: &Path) -> Res<Head> {
     let mut f = File::open(path)?;
@@ -241,24 +254,26 @@ pub fn found(serial: &str, folder: &Path, last: &[PathBuf]) -> Option<(PathBuf, 
 /// The last backup by what each file says of itself first, to be offered: in `folder`, or `last`. `serial`: "" when the headset cannot
 /// say it (one that runs SteamOS); whose it is and whether it is whole is checked before anything is written (Copy::restore). A place
 /// that does not answer holds nobody for more than 8 s.
-pub fn latest(serial: String, folder: PathBuf, last: Vec<PathBuf>) -> Option<(String, PathBuf)> {
+pub fn latest(serial: String, folder: PathBuf, last: Vec<PathBuf>) -> Option<(Head, PathBuf)> {
     let (tell, told) = std::sync::mpsc::channel();
     let id = ident(&serial);
     for list in [Box::new(move || files(&folder)) as Box<dyn FnOnce() -> Vec<PathBuf> + Send>, Box::new(move || last)] {
         let (tell, id) = (tell.clone(), id.clone());
         std::thread::spawn(move || {
             for p in list() {
-                if let Some((h, _)) = File::open(&p).ok().and_then(|mut f| head(&mut f).ok()).filter(|(h, _)| id.as_ref().is_none_or(|i| *i == h.id)) {
-                    let _ = tell.send((h.made, p));
+                if let Some(h) = first_line(&p).filter(|h| id.as_ref().is_none_or(|i| *i == h.id)) {
+                    let _ = tell.send((h, p));
                 }
             }
         });
     }
     drop(tell);
     let until = Instant::now() + Duration::from_secs(8);
-    let mut best = None;
+    let mut best: Option<(Head, PathBuf)> = None;
     while let Ok(b) = told.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        best = best.max(Some(b));
+        if best.as_ref().is_none_or(|(h, p)| (&h.made, p) < (&b.0.made, &b.1)) {
+            best = Some(b);
+        }
     }
     best
 }
@@ -332,11 +347,12 @@ impl Copy<'_> {
     }
 
     /// The backup, into `folder`. It is read again and checked before it gets its name.
-    pub fn save(&self, folder: &Path, build: &str) -> Res<PathBuf> {
-        self.save_to(folder, build).map_err(|e| away(folder, e))
+    /// `meta`: what Android said of itself, "" and "" without it.
+    pub fn save(&self, folder: &Path, meta: &Versions) -> Res<PathBuf> {
+        self.save_to(folder, meta).map_err(|e| away(folder, e))
     }
 
-    fn save_to(&self, folder: &Path, build: &str) -> Res<PathBuf> {
+    fn save_to(&self, folder: &Path, meta: &Versions) -> Res<PathBuf> {
         std::fs::create_dir_all(folder)?;
         let v = self.agent.get("/parts")?;
         let mut h = Head {
@@ -344,7 +360,8 @@ impl Copy<'_> {
             serial: self.agent.who().into(),
             made: crate::logs::clock()[..10].into(),
             slot: v["slot"].as_str().unwrap_or("a").into(),
-            build: build.into(),
+            build: meta.build.clone(),
+            version: meta.name.clone(),
             chunk: v["chunk"].as_u64().ok_or_else(|| other("no chunk"))?,
             parts: serde_json::from_value(v["parts"].clone()).map_err(other)?,
             mark: v["mark"].as_str().unwrap_or("").into(),
@@ -599,6 +616,7 @@ mod tests {
             parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }],
             mark: String::new(),
             serial: String::new(),
+            version: String::new(),
         };
         let p = dir.join("t.q1backup");
         let mut f = File::create(&p).unwrap();
@@ -715,7 +733,7 @@ mod tests {
         let d = folder("cut-copy");
         let save = |mark: &str| {
             let (agent, asked) = headset(mark);
-            let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save_to(&d, "b");
+            let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save_to(&d, &Versions::default());
             (r, asked.lock().unwrap().len())
         };
         let cut = |bad: bool| {
@@ -776,10 +794,11 @@ mod tests {
         f.script(swap());
         let agent = Agent::of("1PAAAA");
         let copy = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() };
-        let p = copy.save(&d, "b").unwrap();
+        let old = Versions { build: "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys".into(), name: "v7".into(), ..Default::default() };
+        let p = copy.save(&d, &old).unwrap();
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(name, format!("Oculus Quest 1PAAAA {}.q1backup", &crate::logs::clock()[..10]));
-        assert_eq!(about(&p).unwrap().serial, "1PAAAA");
+        assert_eq!((about(&p).unwrap().serial.as_str(), about(&p).unwrap().meta().as_str()), ("1PAAAA", "v7"));
         assert_eq!(holds(&p), HashSet::from([b"1PAAAA".repeat(200)]), "no piece of the other");
         drop(f);
 
@@ -800,14 +819,15 @@ mod tests {
         assert_eq!((done[0].as_str(), done.iter().filter(|x| *x == "put 1PAAAA").count(), done.last().unwrap().as_str()), ("/restore", 5, "/copied"));
         assert!(f.done("1PBBBB").is_empty());
 
-        // one from before, without the number in its name nor in it: found, checked and put back the same
+        // one from before, without the number in its name nor in it, nor the version: found, checked and put back the same
         let old = d.join("Oculus Quest 2026-12-23.q1backup");
         let text = std::fs::read(&p).unwrap();
-        let (a, s) = (MAGIC.len(), b",\"serial\":\"1PAAAA\"");
+        let (a, s) = (MAGIC.len(), b",\"serial\":\"1PAAAA\",\"version\":\"v7\"");
         let at = a + text[a..].windows(s.len()).position(|w| w == s).unwrap();
         std::fs::write(&old, [&text[..at], &text[at + s.len()..]].concat()).unwrap();
         std::fs::remove_file(&p).unwrap();
         assert_eq!(found("1PAAAA", &d, &[]).unwrap().0, old);
+        assert_eq!((about(&old).unwrap().version.as_str(), about(&old).unwrap().meta().as_str()), ("", "v7"), "its build tells");
         assert_eq!(of(&old, "1PBBBB"), Err(Fault::Told("backup-other-headset", Vec::new())));
         copy.restore(&old).unwrap();
         std::fs::remove_dir_all(d).unwrap();
@@ -862,7 +882,7 @@ mod tests {
         });
         let c = Copy { agent: &agent, tell, stop: Stop::default() };
         match std::env::var("Q1_BLOCKS_DO").unwrap().as_str() {
-            "save" => println!("saved {}", c.save(&d, "build").unwrap().display()),
+            "save" => println!("saved {}", c.save(&d, &Versions::default()).unwrap().display()),
             "restore" => {
                 let p = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == EXTENSION)).unwrap();
                 println!("restored {:?}", c.restore(&p).unwrap().slot);

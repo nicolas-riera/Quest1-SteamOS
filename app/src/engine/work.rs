@@ -2,6 +2,7 @@
 //! (installer/update.py in its micro Linux); this side starts it, lends it the internet, follows it, and flashes the boot image.
 use super::agent::{Agent, Tunnels};
 use super::web::{self, Channel};
+use super::meta::{self, Need, Versions};
 use super::{Event, Fault, Res, Stop, Tell, headset, other, scan, tools};
 use crate::lang::{t, tf};
 use crate::sys;
@@ -268,7 +269,7 @@ impl Work {
 
     /// The headset in its bootloader, wherever it is now: Android, SteamOS, there already, or on its way to one of them. Its serial
     /// number: one that runs SteamOS only tells it there.
-    fn bootloader(&self, serial: &str, others: Vec<String>) -> Res<String> {
+    pub(super) fn bootloader(&self, serial: &str, others: Vec<String>) -> Res<String> {
         let mine = |s: &String| mine(serial, &others, s, |s| tools::getvar(s, "product"));
         let end = Instant::now() + Duration::from_secs(180);
         let mut asked: Option<Instant> = None;
@@ -327,7 +328,7 @@ impl Work {
         self.job(&i.agent, "/stock", json!({"wipe": true}))?;
         (self.tell)(Event::Start("restart".into()));
         let serial = self.back_in_bootloader(&i.agent)?;
-        tools::must_fastboot(&serial, &["set_active", "a"], 30)?;
+        tools::must_fastboot(&serial, &["set_active", &active(&serial)], 30)?;
         tools::must_fastboot(&serial, &["reboot"], 30)?;
         (self.tell)(Event::Done("restart".into()));
         Ok(())
@@ -531,16 +532,19 @@ impl Work {
                 if what == Flash::New {
                     todo.extend([c(&["erase", "system_a"]), c(&["erase", "system_b"])]);
                 }
-                todo.push(c(&["set_active", "a"]));
             } else if slot == "a" || slot == "b" {
                 todo = vec![c(&["flash", &format!("boot_{slot}"), &b])];
             }
         } else if what != Flash::Slot {
             return Err(Fault::Other("the headset made no boot image".into()));
         }
-        let n = todo.len() as u64 + 2;
+        let n = todo.len() as u64 + if what == Flash::Slot { 2 } else { 3 };
         tell(Event::Progress("flash".into(), 1, n));
         let serial = self.back_in_bootloader(agent)?;
+        if what != Flash::Slot {
+            // (which also fills up the count of its starts)
+            todo.push(vec!["set_active".into(), active(&serial)]);
+        }
         for (i, a) in todo.iter().enumerate() {
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
             self.log(format!("fastboot {} {}", a[0], a[1]));
@@ -570,6 +574,12 @@ impl Work {
             self.stop.sleep(1500)?;
         }
     }
+}
+
+/// The slot that SteamOS, or Meta's system as new, starts from: the one in use, not always "a". Each slot has a boot chain of its own, and
+/// Meta's updater writes one of them at a time: on a headset that it just updated, the other one's is still the old one's.
+fn active(serial: &str) -> String {
+    tools::slot(serial).unwrap_or("a".into())
 }
 
 /// SteamOS runs on this headset, and not only on another one that is plugged in too.
@@ -671,29 +681,15 @@ pub struct Facts {
     pub unlocked: Option<bool>,
     /// What the panels take, in Hz; empty: not known.
     pub rates: &'static [u32],
-    /// Meta's last system or a later one is on it; None: not known.
-    pub meta: Option<bool>,
+    /// Meta's system and the controllers' firmware; None: not known.
+    pub meta: Option<Versions>,
 }
 
-/// Meta's last system for the Oculus Quest (installer/sources.json, meta_ota), and the time it was made (its own post-timestamp).
-const META: &str = "oculus/vr_monterey/monterey:10/QQ3A.200805.001/49845030443200410:user/release-keys";
-const META_MADE: u64 = 1_722_416_542;
-
-/// Is Meta's software on the headset the last one? Its update is what brings the controllers and the sensors the firmware that Meta's
-/// tracking, which SteamOS uses, expects: with an older one the controllers are dead (docs/controllers-native.md), and SteamOS never
-/// writes any. Only told while Android runs.
-pub fn meta(d: &scan::Device) -> Option<bool> {
-    let get = |name| tools::getprop(&d.serial, name);
-    if d.mode == scan::Mode::Android { meta_of(&get("ro.build.fingerprint"), &get("ro.build.date.utc")) } else { None }
-}
-
-fn meta_of(fingerprint: &str, made: &str) -> Option<bool> {
-    if fingerprint.trim() == META {
-        return Some(true);
+impl Facts {
+    /// What Meta's updater has to do before SteamOS.
+    pub fn need(&self) -> Need {
+        self.meta.as_ref().map_or(Need::Nothing, Versions::need)
     }
-    // (the builds' own numbers do not count up: their dates do. The first Quest is of 2019)
-    let made = made.trim().parse::<u64>().ok().filter(|t| (1_500_000_000..10_000_000_000).contains(t))?;
-    fingerprint.contains("/vr_monterey/").then_some(made >= META_MADE)
 }
 
 pub fn battery(d: &scan::Device) -> Option<u32> {
@@ -747,6 +743,9 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
     use crate::lang::bytes;
     let busy = |id| Check { id, value: String::new(), help: String::new(), ok: None };
     let model = if f.storage > 0 { format!("Oculus Quest, {} {}", f.storage, t("unit-gb")) } else { "Oculus Quest".into() };
+    // Meta's package, on top of what the installation takes
+    let more = if f.need() == Need::System { meta::SIZE } else { 0 };
+    let room = ROOM + more.saturating_sub(meta::package_there());
     let mut l = vec![
         check("model", true, model, String::new()),
         match f.unlocked {
@@ -758,18 +757,27 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
             Some(b) => check("battery", b >= MIN_BATTERY, tf("battery-ok", &[&b.to_string(), &MIN_BATTERY.to_string()]), t("battery-help")),
         },
         match free {
-            Some(n) if n < ROOM => {
+            Some(n) if n < room => {
                 let disk = sys::cache_dir().ancestors().last().map(|p| p.to_string_lossy().trim_end_matches('\\').to_string()).unwrap_or_default();
-                check("room", false, tf("room-low", &[&bytes(n), &bytes(ROOM)]), tf("room-help", &[&disk]))
+                check("room", false, tf("room-low", &[&bytes(n), &bytes(room)]), tf("room-help", &[&disk]))
             }
-            _ => check("room", true, tf("room-ok", &[&bytes(ROOM)]), String::new()),
+            _ => check("room", true, tf("room-ok", &[&bytes(room)]), String::new()),
         },
         match net {
             None => busy("net"),
-            Some(true) => check("net", true, tf("net-ok", &[&bytes(DOWNLOAD)]), String::new()),
+            Some(true) => check("net", true, tf("net-ok", &[&bytes(DOWNLOAD + more)]), String::new()),
             Some(false) => check("net", false, t("net-none"), t("net-help")),
         },
     ];
+    // (an old one is no fault: the app brings the last one, after the backup)
+    if let Some(v) = &f.meta {
+        let value = match v.need() {
+            Need::Nothing => v.name.clone(),
+            Need::Pads => tf("meta-old-pads", &[&v.name]),
+            Need::System => tf("meta-old", &[&v.name]),
+        };
+        l.insert(1, check("meta", true, value, String::new()));
+    }
     if !f.rates.is_empty() {
         let hz: Vec<_> = f.rates.iter().map(u32::to_string).collect();
         l.insert(1, check("rates", true, format!("{} Hz", hz.join(", ")), String::new()));
@@ -967,22 +975,6 @@ mod tests {
     }
 
     #[test]
-    fn metas_software_on_the_headset() {
-        // the last one, as the installer knows it
-        let sources = concat!(env!("CARGO_MANIFEST_DIR"), "/../installer/sources.json");
-        let v: Value = serde_json::from_slice(&std::fs::read(sources).unwrap()).unwrap();
-        assert_eq!(v["meta_ota"]["post_build"], META);
-        let (last, before) = (META_MADE.to_string(), (META_MADE - 1).to_string());
-        assert_eq!(meta_of(&format!("{META}\n"), ""), Some(true), "the same, whatever its date");
-        let old = "oculus/vr_monterey/monterey:7.1.1/NGI77B/256550.6810.0:user/release-keys";
-        assert_eq!((meta_of(old, "1572000000\n"), meta_of(old, &before)), (Some(false), Some(false)));
-        assert_eq!(meta_of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/59845030443200410:user/release-keys", &last), Some(true), "a later one");
-        for (f, d) in [("", ""), (old, ""), (old, "x"), (old, "0"), (old, "99999999999"), ("garbage", &last), ("oculus/hollywood/hollywood:10/x/1:user/release-keys", "1600000000")] {
-            assert_eq!(meta_of(f, d), None, "{f} {d}");
-        }
-    }
-
-    #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
         assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
@@ -992,7 +984,7 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72], meta: Some(true) };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72], meta: None };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));

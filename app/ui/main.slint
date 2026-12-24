@@ -1,12 +1,12 @@
 import { Theme, Ease, Look } from "theme.slint";
-import { App, Page, Headset, Stop, Device, CheckLine, Choice, Known } from "app.slint";
+import { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad } from "app.slint";
 import { Title-bar, Steps, Tabs, Settings } from "bars.slint";
 import { Label, Part } from "widgets.slint";
 import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
-    Backing-up-page, Backup-stopped-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
+    Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
 import { Headsets-page, Headset-page, Update-page, Help-page, Dead-page, Horizon-page } from "headset.slint";
 import { T } from "@strings";
-export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Part, Theme, Look, T }
+export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad, Part, Theme, Look, T }
 
 component View inherits Rectangle {
     in property <Page> page;
@@ -21,6 +21,10 @@ component View inherits Rectangle {
     if page == Page.backup : Backup-page { }
     if page == Page.backing-up : Backing-up-page { }
     if page == Page.backup-stopped : Backup-stopped-page { }
+    if page == Page.meta-offer : Meta-offer-page { }
+    if page == Page.meta-updating : Meta-updating-page { }
+    if page == Page.meta-stopped : Meta-stopped-page { }
+    if page == Page.pads : Pads-page { }
     if page == Page.confirm : Confirm-page { }
     if page == Page.installing : Installing-page { }
     if page == Page.stopped : Stopped-page { }

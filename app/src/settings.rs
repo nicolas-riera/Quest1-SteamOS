@@ -150,6 +150,30 @@ pub struct Running {
     pub begun: bool,
 }
 
+/// Meta's update at work, before an installation (engine/meta.rs): what the app needs to go on with it after its end.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updating {
+    pub serial: String,
+    pub storage: u32,
+    /// The one made before it, which keeps the old version.
+    pub backup: Option<PathBuf>,
+}
+
+pub fn updating() -> Option<Updating> {
+    read("meta-update.json")
+}
+
+/// None: it is done, or nobody wants it any more.
+pub fn set_updating(u: Option<&Updating>) {
+    match u {
+        Some(u) => write("meta-update.json", u, true),
+        None => {
+            let _ = std::fs::remove_file(sys::config_dir().join("meta-update.json"));
+        }
+    }
+}
+
 fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_slice(&std::fs::read(sys::config_dir().join(name)).ok()?).ok()
 }

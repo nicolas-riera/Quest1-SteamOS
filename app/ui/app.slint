@@ -3,7 +3,7 @@ import { Part } from "widgets.slint";
 
 export enum Page {
     none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
-    backup, backing-up, backup-stopped, confirm, installing, stopped, done,
+    backup, backing-up, backup-stopped, meta-offer, meta-updating, meta-stopped, pads, confirm, installing, stopped, done,
     headset, update, help, dead, horizon, operation, headsets
 }
 export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
@@ -11,6 +11,7 @@ export enum Stop { failed, unplugged, crashed }
 
 export struct Device { name: string, detail: string, state: string, ok: bool }
 export struct CheckLine { name: string, value: string, help: string, ok: bool, busy: bool }
+export struct Pad { name: string, state: string, ok: bool }
 export struct Choice { name: string, detail: string }
 export struct Known { name: string, detail: string, state: string, there: bool, backup: string, shown: bool, listed: bool }
 
@@ -60,6 +61,23 @@ export global App {
     in property <bool> backup-unplugged;
     in property <string> backup-why;
     in property <string> backup-help;
+
+    // --- Meta's update, before an installation
+    in property <string> meta-versions;  // "Horizon OS v7 → v50"
+    in property <string> meta-title;
+    in property <string> meta-keeps;     // of the backup, "" without one
+    in property <string> meta-keeps-text;
+    in property <string> meta-size;
+    in property <string> meta-time;
+    in property <bool> meta-asks;        // Android waits for the user's yes to this PC
+    in property <bool> meta-unplugged;
+    in property <string> meta-why;
+    in property <string> meta-help;
+    in property <[Pad]> pads;
+    in property <bool> pads-slow;
+    callback do-meta();
+    callback skip-meta();
+    callback skip-pads();
 
     // --- a long work: installation, backup, repair, return to Horizon OS
     in property <[Part]> parts;

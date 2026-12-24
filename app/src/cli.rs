@@ -1,8 +1,9 @@
 //! The command line, on Linux: `q1steamos install`, `status`... The same engine and the same words as the window.
+use crate::engine::meta::{self, Need, Versions};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, agent, backup, headset, scan, tools, web};
 use crate::lang::{self, bytes, t, tf};
-use crate::settings::{self, Known, Running, Settings};
+use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::{logs, sys};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -95,7 +96,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     o.rest.splice(0..0, words.into_iter().skip(1));
-    if settings::running().is_none() {
+    if settings::running().is_none() && settings::updating().is_none() {
         own_update();
     }
     let mut c = Cli { set, o };
@@ -257,11 +258,10 @@ impl Cli {
         }
     }
 
-    fn checks(&self) -> engine::Res<(scan::Device, Facts, String)> {
+    fn checks(&self) -> engine::Res<(scan::Device, Facts)> {
         let d = self.pick()?;
-        let build = tools::getprop(&d.serial, "ro.build.fingerprint");
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: work::meta(&d), unlocked: None };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -289,7 +289,7 @@ impl Cli {
             }
             if l.iter().all(|c| c.ok == Some(true)) {
                 println!("{}", bold(&t("checks-ok")));
-                return Ok((d, f, build));
+                return Ok((d, f));
             }
             println!("{}", t("checks-wait"));
             std::thread::sleep(Duration::from_secs(5));
@@ -316,7 +316,7 @@ impl Cli {
     // --- installing -----------------------------------------------------------------------------------------------------------------
     fn install(&mut self) -> engine::Res<()> {
         title(1, "part-headset");
-        let (d, f, build) = self.checks()?;
+        let (d, mut f) = self.checks()?;
         title(2, "part-backup");
         println!("{}\n", bold(&t("backup")));
         let size = backup::estimate(&d);
@@ -331,8 +331,13 @@ impl Cli {
         if !self.o.yes && ask(&t("cli-choice")) == "1" {
             let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
             let other = ask(&tf("cli-folder", &[&folder.to_string_lossy()]));
-            kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &build)?);
+            kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &f.meta.clone().unwrap_or_default())?);
         }
+        self.meta(&d.serial, &mut f, kept.clone())?;
+        self.confirm(&d.serial, f.storage, kept)
+    }
+
+    fn confirm(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>) -> engine::Res<()> {
         title(3, "part-confirm");
         println!("{}\n", bad(&t("confirm")));
         let row = |k: &str, v: String| println!("  {:<16} {v}", k);
@@ -346,10 +351,99 @@ impl Cli {
         println!();
         self.erase()?;
         settings::set_running(None);
-        self.go(&d.serial, f.storage, kept)
+        self.go(serial, storage, kept)
+    }
+
+    /// Meta's update before SteamOS, when the headset or its controllers need it: the same steps as the window's (engine/meta.rs).
+    fn meta(&self, serial: &str, f: &mut Facts, kept: Option<PathBuf>) -> engine::Res<()> {
+        if f.need() == Need::System {
+            let from = f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+            println!("\n{}\n\n{}", bold(&t("meta-first")), t("meta-first-text"));
+            println!("  Horizon OS {from} → {}, {}, {}", meta::NAME, bytes(meta::SIZE), tf("minutes", &[&crate::gui::meta_minutes().to_string()]));
+            if kept.is_some() {
+                println!("  {}. {}", good(&tf("meta-keeps", &[&from])), tf("meta-keeps-text", &[&from]));
+            }
+            println!("\n  {}  {}\n  {}  {}\n", bold("1"), t("do-update"), bold("2"), t("meta-skip"));
+            if !self.o.yes && ask(&t("cli-choice")) != "1" {
+                return Ok(());
+            }
+            settings::set_updating(Some(&Updating { serial: serial.into(), storage: f.storage, backup: kept }));
+            self.update_meta(serial, f)?;
+        }
+        if f.need() == Need::Nothing && settings::updating().is_none() {
+            return Ok(());
+        }
+        self.pads(serial)?;
+        settings::set_updating(None);
+        Ok(())
+    }
+
+    fn update_meta(&self, serial: &str, f: &mut Facts) -> engine::Res<()> {
+        let _awake = sys::keep_awake();
+        println!("{} {}\n", warn(&t("do-not-unplug")), t("meta-restarts"));
+        let (w, bar) = self.work(serial, meta::STEPS, step_name);
+        let r = w.update_meta();
+        bar.end(r.is_ok());
+        if let Err(e) = &r {
+            if matches!(e, Fault::Told("err-updater", _)) {
+                println!("{}", t("err-updater-help"));
+            }
+            println!("{}\n{}. {}\n{}", t("meta-stopped-help"), t("meta-by-hand"), t("meta-by-hand-text"), t("cli-try-resume"));
+        }
+        f.meta = Some(r?);
+        Ok(())
+    }
+
+    /// Until Android has updated the controllers, or Enter.
+    fn pads(&self, serial: &str) -> engine::Res<()> {
+        println!("\n{}\n\n  1. {}. {}\n  2. {}. {}\n", bold(&t("pads")), t("pads-1"), t("pads-1-text"), t("pads-2"), t("pads-2-text"));
+        println!("{}\n", t("pads-skip-text"));
+        let tell: Tell = Arc::new(|e| match e {
+            Event::Pads(p) => {
+                for l in crate::gui::pad_lines(&p) {
+                    println!("  {} {:<20} {}", if l.ok { good("✓") } else { warn("…") }, l.name, l.state);
+                }
+                println!();
+            }
+            Event::Lost(true) => println!("{}. {}", warn(&t("unplugged")), t("waiting-headset")),
+            Event::Lost(false) => println!("{}", good(&t("cli-recognised"))),
+            Event::Log(l) => logs::line(&l),
+            _ => {}
+        });
+        let (stop, done) = (Stop::default(), Stop::default());
+        // (nobody can press Enter when nothing is typed there: then it is waited for)
+        if std::io::stdin().is_terminal() {
+            println!("{}\n", t("cli-pads-skip"));
+            let (mine, over) = (stop.clone(), done.clone());
+            std::thread::spawn(move || {
+                // looked at, not read: the next question's answer is not for this one
+                while over.check().is_ok() {
+                    let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+                    if unsafe { libc::poll(&mut p, 1, 200) } > 0 {
+                        ask("");
+                        return mine.stop();
+                    }
+                }
+            });
+        }
+        let _awake = sys::keep_awake();
+        let r = (Work { serial: serial.into(), channel: self.installs(), logs: true, tell, stop }).wait_for_pads();
+        done.stop();
+        match r {
+            Err(Fault::Cancelled) | Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     fn resume(&mut self) -> engine::Res<()> {
+        if let Some(u) = settings::updating() {
+            // it ended in Meta's update: that first, then the question that every installation asks
+            let mut f = Facts { storage: u.storage, ..Default::default() };
+            self.update_meta(&u.serial, &mut f)?;
+            self.pads(&u.serial)?;
+            settings::set_updating(None);
+            return self.confirm(&u.serial, u.storage, u.backup);
+        }
         let r = settings::running().ok_or_else(|| Fault::Told("cli-no-resume", Vec::new()))?;
         self.set.test_versions = r.test;
         self.o.release = !r.dev;
@@ -389,11 +483,11 @@ impl Cli {
     }
 
     // --- backups -------------------------------------------------------------------------------------------------------------------
-    fn save(&mut self, d: &scan::Device, folder: PathBuf, build: &str) -> engine::Res<PathBuf> {
+    fn save(&mut self, d: &scan::Device, folder: PathBuf, meta: &Versions) -> engine::Res<PathBuf> {
         let size = backup::estimate(d).unwrap_or(20_000_000_000);
         let _awake = sys::keep_awake();
         let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", (size / backup::SPEED) as f64), ("check", 40.0)], copy_name);
-        let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, build));
+        let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta));
         bar.end(r.is_ok());
         match r {
             Ok(p) => {
@@ -417,9 +511,8 @@ impl Cli {
 
     fn backup_only(&mut self) -> engine::Res<()> {
         let d = self.pick()?;
-        let build = tools::getprop(&d.serial, "ro.build.fingerprint");
         let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
-        self.save(&d, folder, &build)?;
+        self.save(&d, folder, &meta::versions(&d).unwrap_or_default())?;
         // the headset is still in the installer: back to where it was
         work::leave(&d.serial);
         Ok(())
@@ -608,7 +701,8 @@ impl Cli {
         let serial = self.serial()?;
         if let Some(p) = &from {
             let h = backup::of(p, &serial)?;
-            println!("{}  {}", bold(&t("with-backup")), h.made);
+            let system = h.meta();
+            println!("{}  {}{}", bold(&t("with-backup")), h.made, if system.is_empty() { String::new() } else { format!(", Horizon OS {system}") });
         } else {
             println!("{}", bold(&t("as-new")));
         }
@@ -691,6 +785,7 @@ impl Bar {
             Event::Log(l) => logs::line(l),
             Event::Lost(true) => self.say(&warn(&format!("{}. {}", t("unplugged"), t("waiting-headset")))),
             Event::Lost(false) => self.say(&good(&t("cli-recognised"))),
+            Event::Asks(true) => self.say(&warn(&format!("{}. {}", t("connect-2"), t("connect-2-text")))),
             Event::Away(true) => self.say(&warn(&format!("{}. {}", t("backup-away"), t("backup-away-wait")))),
             e => self.c.lock().unwrap().event(e),
         }

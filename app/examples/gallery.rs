@@ -1,6 +1,7 @@
 //! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [still] [page...]`.
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
+use q1app::engine::meta::{self, Pad, Side, Versions};
 use q1app::engine::work::{self, Course, Facts};
 use q1app::lang::{self, bytes, t, tf};
 use q1app::ui::{App, CheckLine, Choice, Device, Headset, Known, Main, Page, Stop};
@@ -56,21 +57,25 @@ fn main() {
     }
     c.event(&Event::Start("frame".into()));
     c.event(&Event::Progress("frame".into(), 212_000_000, 592_000_000));
-    a.set_parts(model(gui::parts(&c, true)));
+    let (running, value, percent) = (gui::parts(&c, true), c.value() as f32, format!("{} %", (c.value() * 100.0) as u32));
+    let detail = format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6));
+    a.set_parts(model(running.clone()));
     let still = gui::parts(&c, false);
-    a.set_value(c.value() as f32);
-    a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+    a.set_value(value);
+    a.set_percent(percent.clone().into());
     a.set_remains(tf("remains", &["5"]).into());
     a.set_step_name(t("step-frame").into());
-    a.set_step_detail(format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6)).into());
+    a.set_step_detail(detail.clone().into());
     a.set_usb_out(lang::rate(7.1e6).into());
     a.set_usb_in(lang::rate(1.4e5).into());
     a.set_usb_out_on(true);
     a.set_usb_in_on(true);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
-    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 90, 104], meta: Some(true) };
+    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 90, 104], meta: Some(Versions { build: meta::LAST.into(), name: meta::NAME.into(), ..Default::default() }) };
     let bad = Facts { battery: Some(18), ..ok.clone() };
+    let v7 = Versions { build: "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys".into(), name: "v7".into(), ..Default::default() };
+    let old = Facts { meta: Some(v7), ..ok.clone() };
     let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
         work::checks(f, Some(free), Some(net))
             .iter()
@@ -106,7 +111,7 @@ fn main() {
     a.set_update_back(tf("update-keeps", &["1.0"]).into());
     a.set_previous("0.9".into());
     a.set_horizon_choices(model(vec![
-        Choice { name: t("with-backup").into(), detail: format!("Oculus Quest 2026-12-23, {}", bytes(18_200_000_000)).into() },
+        Choice { name: t("with-backup").into(), detail: format!("Horizon OS v7, Oculus Quest 1PEXAMPLE04F2A 2026-12-23, {}", bytes(18_200_000_000)).into() },
         Choice { name: t("as-new").into(), detail: "".into() },
     ]));
 
@@ -132,6 +137,7 @@ fn main() {
     };
     let good = checks(&ok, 1 << 40, true);
     let wrong = checks(&bad, 120_000_000, false);
+    let meta = checks(&old, 1 << 40, true);
     let pages: Vec<(&str, Page, Set)> = vec![
         (
             "app-update",
@@ -177,6 +183,15 @@ fn main() {
                 a.set_checks_ok(false);
             }),
         ),
+        (
+            "checks-meta",
+            Page::Checks,
+            Box::new(move |a| {
+                step(1, 0.7, false, false)(a);
+                a.set_checks(model(meta.clone()));
+                a.set_checks_ok(true);
+            }),
+        ),
         ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
         ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
         (
@@ -184,7 +199,7 @@ fn main() {
             Page::Backup,
             Box::new(move |a| {
                 step(2, 0.1, false, false)(a);
-                a.set_backup_found("Oculus Quest 2026-12-23, 17 Go".into());
+                a.set_backup_found(format!("Horizon OS v7, Oculus Quest 1PEXAMPLE04F2A 2026-12-23, {}", bytes(17_000_000_000)).into());
             }),
         ),
         (
@@ -215,6 +230,81 @@ fn main() {
             }),
         ),
         (
+            "meta-offer",
+            Page::MetaOffer,
+            Box::new(move |a| {
+                step(3, 0.05, false, false)(a);
+                a.set_meta_versions("Horizon OS v7 → v50".into());
+                a.set_meta_title(tf("meta-updating", &[meta::NAME]).into());
+                a.set_meta_size(bytes(meta::SIZE).into());
+                a.set_meta_time(tf("minutes", &[&gui::meta_minutes().to_string()]).into());
+                a.set_meta_keeps(tf("meta-keeps", &["v7"]).into());
+                a.set_meta_keeps_text(tf("meta-keeps-text", &["v7"]).into());
+            }),
+        ),
+        (
+            "meta-updating",
+            Page::MetaUpdating,
+            Box::new(move |a| {
+                step(3, 0.2, true, false)(a);
+                let mut c = Course::new(meta::STEPS);
+                c.event(&Event::Start("send".into()));
+                c.event(&Event::Progress("send".into(), 38, 100));
+                a.set_parts(model(gui::parts(&c, true)));
+                a.set_value(c.value() as f32);
+                a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+                a.set_remains(tf("remains", &["8"]).into());
+                a.set_step_name(t("step-send").into());
+                a.set_step_detail("".into());
+            }),
+        ),
+        ("meta-asks", Page::MetaUpdating, Box::new(|a| a.set_meta_asks(true))),
+        (
+            "meta-stopped",
+            Page::MetaStopped,
+            Box::new(move |a| {
+                a.set_meta_asks(false);
+                step(3, 0.2, false, true)(a);
+                a.set_meta_why(t("meta-refused").into());
+                a.set_meta_help(t("meta-stopped-help").into());
+            }),
+        ),
+        (
+            "meta-closed",
+            Page::MetaStopped,
+            Box::new(move |a| {
+                a.set_meta_why(t("err-updater").into());
+                a.set_meta_help(t("err-updater-help").into());
+            }),
+        ),
+        (
+            "meta-unplugged",
+            Page::MetaStopped,
+            Box::new(|a| {
+                a.set_meta_unplugged(true);
+                a.set_meta_why(t("unplugged").into());
+                a.set_meta_help(t("meta-unplugged-help").into());
+            }),
+        ),
+        (
+            "pads",
+            Page::Pads,
+            Box::new(move |a| {
+                a.set_meta_unplugged(false);
+                step(3, 0.45, true, false)(a);
+                let pad = |side, f| Pad { side, firmware: Some(f) };
+                a.set_pads(model(gui::pad_lines(&[pad(Side::Left, meta::PADS), pad(Side::Right, [1, 12, 1])])));
+            }),
+        ),
+        (
+            "pads-slow",
+            Page::Pads,
+            Box::new(|a| {
+                a.set_pads_slow(true);
+                a.set_pads(model(gui::pad_lines(&[])));
+            }),
+        ),
+        (
             "confirm",
             Page::Confirm,
             Box::new(move |a| {
@@ -233,6 +323,12 @@ fn main() {
             Page::Installing,
             Box::new(move |a| {
                 step(4, 0.45, true, false)(a);
+                a.set_parts(model(running.clone()));
+                a.set_value(value);
+                a.set_percent(percent.clone().into());
+                a.set_remains(tf("remains", &["5"]).into());
+                a.set_step_name(t("step-frame").into());
+                a.set_step_detail(detail.clone().into());
                 a.set_again(false);
                 a.set_local("".into());
                 a.set_installs(0);
@@ -303,7 +399,7 @@ fn main() {
                     detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-number", &[serial])).into(),
                     state: t(state).into(),
                     there,
-                    backup: if day.is_empty() { String::new() } else { tf("last-backup", &[day]) }.into(),
+                    backup: if day.is_empty() { String::new() } else { format!("{}, Horizon OS v7", tf("last-backup", &[day])) }.into(),
                     shown,
                     listed,
                 };
