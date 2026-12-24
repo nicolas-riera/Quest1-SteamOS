@@ -1,0 +1,85 @@
+What the program starts: no Steam API and no mirror window, which are not in it (cut.txt); the check of the OpenGL driver; and nothing
+on another kernel than ours (encore/kernel.h).
+
+diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
+--- a/src/runtime/main.cpp
++++ b/src/runtime/main.cpp
+@@ -1,4 +1,3 @@
+-#include "xr/mirror_process.h"
+ #include "xr/trial_timer.h"
+ #include "xr/eye_scale.h"
+ #include "xr/panel_window.h"
+@@ -36,6 +35,8 @@
+ #include "common/file_ops.h"
+ #include "cpu/portable_cache.h"
+ #include "cpu/pretranslate.h"
++#include "encore/kernel.h"
++#include "gfx/native_gles.h"
+ #include "host_check.h"
+ #include <chrono>
+ #include <condition_variable>
+@@ -49,8 +50,6 @@
+ #include "hle/libandroid/libandroid.h"
+ #include "hle/ovrplatform/hle.h"
+ #include "hle/ovrplatform/microphone.h"
+-#include "hle/steam/library.h"
+-#include "hle/steam/bridge.h"
+ #include "hle/vulkan/vulkan.h"
+ #include "audio/audio.h"
+ #include "core/process_exit.h"
+@@ -77,12 +76,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+     std::shared_ptr<venture::PipeChannel> broker = {}) {
+   venture::AddressSpace::get().initialize(venture::process_config().isa());
+   const auto& config = venture::process_config();
+-  if (config.source == "steam") {
+-    auto plan=venture::steam::parse_plan(venture::paths::read_json(game / "plan.json"));
+-    if (plan.package!=config.package || plan.version_code!=config.version_code)
+-      throw std::runtime_error("Steam launch plan does not match configured APK identity");
+-    venture::steam::register_library(plan, config.apk);
+-  }
+   venture::register_all_hle_libraries();
+   venture::hle::register_libandroid();
+   venture::hle::register_libmediandk();
+@@ -94,7 +87,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+   venture::xr::eye_scale::begin(config.package);
+   venture::hle::openxr::register_library();
+   venture::hle::vrapi::register_libraries();
+-  if (config.source == "steam") { venture::process_image::publish(); return {}; }
+   venture::ovrplatform::AppIdentity identity;
+   identity.package = config.package;
+   identity.version_code = config.version_code;
+@@ -125,7 +117,6 @@ struct Shutdown {
+     venture::audio::shutdown_libraries();
+     venture::shutdown_trace::phase("host-guest-drain");
+     venture::shutdown_guest_threads();
+-    if (venture::process_config().source == "steam") venture::steam::Bridge::get().shutdown();
+     // A failed boot must not run destructors in partially initialized libraries.
+     thread.exit_requested = true;
+     if (venture::java::host_vm()) {
+@@ -404,9 +395,10 @@ int main(int argc, char** argv) {
+   // Venture foveates the game's own passes; the host's layer would foveate only
+   // its copy (common/environment.h). Before any thread or loader (setenv).
+   venture::environment::disable_host_foveation_layer();
+-  // The desktop mirror's window process (xr/mirror_process.h): nothing else
+-  // of the runtime starts in it.
+-  if (argc == 3 && std::string_view(argv[1]) == "--desktop-mirror") return venture::xr::run_mirror_window(argv[2]);
++  if (!encore::on_our_kernel()) {
++    std::cerr << encore::kOtherKernel << std::endl;
++    return 1;
++  }
+   venture::platform::pre_reserve_low_memory();
+   struct ProfileExit { ~ProfileExit() { venture::profile::stop(); } } profile_exit;
+   try {
+@@ -482,6 +474,12 @@ int main(int argc, char** argv) {
+         std::cout << venture::host_check(option == "--host-check") << std::flush;
+         return 0;
+       }
++      else if (option == "--gles-check") {
++        // Encore: whether the headset's own OpenGL ES driver can carry a game (gfx/native_gles.h), step by step, and nothing else
++        const bool own = venture::gfx::native_gles::start_and_check_all();
++        std::cout << (own ? "gles: own driver\n" : "gles: ANGLE\n") << std::flush;
++        std::_Exit(own ? 0 : 1);
++      }
+       else if (option == "--help") {
+         std::cout << "venture-runtime --game <install dir> [--boot-native | "
+                      "--inspect | --prepare] [--package <pkg>] [--log <file>] [--console]\n"

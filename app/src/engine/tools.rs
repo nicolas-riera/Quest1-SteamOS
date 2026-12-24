@@ -52,6 +52,16 @@ fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
         // (never the PC's own: a test must not reach a headset that is plugged in)
         return super::fake::tool(bin.file_stem().is_some_and(|s| s == "adb"), args); // (adb.exe in a build that holds it)
     }
+    let both = run_bytes(bin, args, secs)?;
+    Ok(text(&both))
+}
+
+fn text(both: &[Vec<u8>; 2]) -> String {
+    both.iter().map(|b| String::from_utf8_lossy(b).replace('\r', "")).collect::<String>().trim().to_string()
+}
+
+/// The same, what it wrote and what it said of errors apart. A program that failed: both as text.
+fn run_bytes(bin: &PathBuf, args: &[&str], secs: u64) -> Result<[Vec<u8>; 2], String> {
     use std::process::Stdio;
     let mut c = sys::quiet(bin);
     let mut child = c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {}", bin.display(), super::plain(&e)))?;
@@ -87,8 +97,7 @@ fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
             both[i] = s;
         }
     }
-    let text = both.iter().map(|b| String::from_utf8_lossy(b).replace('\r', "")).collect::<String>().trim().to_string();
-    if status.success() { Ok(text) } else { Err(text) }
+    if status.success() { Ok(both) } else { Err(text(&both)) }
 }
 
 /// Gives a package to the updater that waits for it ("sideload"); `told`: how much of it was read, in percent. A package is read about
@@ -152,6 +161,16 @@ fn sideload_percent(s: &str) -> Option<u64> {
 
 pub fn adb(serial: &str, args: &[&str], secs: u64) -> Result<String, String> {
     run(&tools().adb, &[&["-s", serial], args].concat(), secs)
+}
+
+/// What a command of Android's writes, byte for byte: neither its shell nor Windows changes the ends of lines.
+pub fn adb_bytes(serial: &str, command: &str, secs: u64) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    if true {
+        return super::fake::adb_bytes(serial, command);
+    }
+    let [out, said] = run_bytes(&tools().adb, &["-s", serial, "exec-out", command], secs)?;
+    if out.is_empty() && !said.is_empty() { Err(String::from_utf8_lossy(&said).trim().into()) } else { Ok(out) }
 }
 
 pub fn fastboot(serial: &str, args: &[&str], secs: u64) -> Result<String, String> {

@@ -10,7 +10,7 @@
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
-#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
@@ -137,6 +137,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/panel-90hz.patch"
 	# ... and for 104, on a faster DSI clock that they take as they are powered up (issue #139)
 	git -C kernel apply "$P/kernel/panel-104hz.patch"
+	# AUO's panels can be asked for 60 Hz, as Samsung's in Meta's own device tree
+	git -C kernel apply "$P/kernel/panel-60hz.patch"
 	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
 	LEPTON=/dev/null
 	if [ -n "${Q1_LEPTON:-}" ]; then

@@ -1,0 +1,616 @@
+// encore-cli: the account, the library, the downloads and the start of a game, for the app Encore (src/encore), which has
+// no code of Venture's and speaks to this program: a command, then one JSON object a line on stdout (docs/quest-games.md).
+//
+//   encore-cli status                     the account, the games installed
+//   encore-cli sign-in                    {"url"}: Meta's page; then the oculus:// address it ends on, as a line on stdin
+//   encore-cli sign-out
+//   encore-cli library                    what the account owns, asked of Meta now
+//   encore-cli details ID                 the version for the Quest 1 and its size
+//   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
+//   encore-cli remove ID                  the game's files and pictures; its saves stay
+//   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
+//                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
+//                                         No account is needed, unless Meta's store sells the app
+//   encore-cli art                        fetches pictures: on stdin a line for each game, "ID" (one for the library's page) or
+//                                         "ID all" (every kind); {"art": ID} when one came, {"looked": ID} when done with it
+//   encore-cli play ID [--log-level N]    asks Meta whether the account owns it, starts it, waits; stops it at SIGTERM
+//
+// The last line has "ok": true, or "error" (a word of kErrors, which the app translates) and "text" (English, for the log).
+// The account's token is never printed, never on a command line, and stays in files of mode 0600 (common/secret_store.h).
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <thread>
+#include <tuple>
+
+#include "common/download/asset_files.h"
+#include "common/download/manager.h"
+#include "common/file_ops.h"
+#include "common/http/client.h"
+#include "common/launch_details.h"
+#include "common/library/library.h"
+#include "common/library/trial.h"
+#include "common/log.h"
+#include "common/meta/accounts.h"
+#include "common/meta/auth.h"
+#include "common/meta/store.h"
+#include "common/process.h"
+#include "common/saves_migration.h"
+#include "encore/kernel.h"
+#include "encore/rules.h"
+#include "encore/saves.h"
+#include "encore/sideload.h"
+#include "hle/ovrplatform/broker.h"
+
+namespace {
+using namespace venture;
+
+volatile sig_atomic_t stopping = 0;
+
+struct Failure : std::runtime_error {
+  Failure(const char* code, const std::string& text) : std::runtime_error(text), code(code) {}
+  const char* code;
+};
+
+void say(const Json& line) { std::cout << line.dump(-1, ' ', false, Json::error_handler_t::replace) << std::endl; }
+
+struct Here {
+  fs::path data = paths::data_dir();
+  fs::path games = data / "games";
+  fs::path art = data / "art";  // a folder a game: landscape, hero, square, portrait, logo, icon, as they came
+  mutable meta::AccountVault vault{data};
+
+  std::optional<std::pair<std::string, Session>> account() const {
+    const auto index = vault.index();
+    const auto* a = index.find(index.active);
+    if (!a || !a->signed_in || a->needs_reauth) return std::nullopt;
+    auto session = vault.load(a->key);
+    if (!session || session->access_token.empty()) return std::nullopt;
+    return std::pair{a->key, std::move(*session)};
+  }
+  std::pair<std::string, Session> signed_in() const {
+    if (auto a = account()) return std::move(*a);
+    throw Failure("signed-out", "No account is signed in");
+  }
+  std::vector<library::Install> installs() const {
+    return fs::exists(games) ? library::scan(games) : std::vector<library::Install>{};
+  }
+  std::optional<library::Install> installed(const std::string& id) const {
+    std::optional<library::Install> newest;
+    for (auto& i : installs())
+      if (i.plan.app_id == id && (!newest || (i.complete && !newest->complete) ||
+                                  (i.complete == newest->complete && number(Json(i.plan.version_code)) >
+                                                                         number(Json(newest->plan.version_code)))))
+        newest = i;
+    return newest;
+  }
+};
+
+// The number Steam gave the game's entry (encore-setup.py's steam.json, beside the engine's data); 0: it has none.
+std::uint32_t steam_entry(const Here& here, const std::string& id) {
+  try {
+    const auto state = paths::read_json(here.data.parent_path() / "steam.json");
+    return std::uint32_t(number(field(state, id)));
+  } catch (const std::exception&) {
+    return 0;
+  }
+}
+
+// What went wrong, as a word: a refusal of Meta's, no network, or the rest.
+Failure explain(const std::exception& e, const char* otherwise) {
+  if (const auto* f = dynamic_cast<const Failure*>(&e)) return *f;
+  if (const auto* r = dynamic_cast<const encore::sideload::Refusal*>(&e)) return {r->word, r->what()};
+  if (dynamic_cast<const meta::RequestError*>(&e)) otherwise = "meta";
+  return {encore::error_word(e.what(), otherwise), e.what()};
+}
+
+// The line of an app that was brought as an APK: it has no listing of Meta's.
+Json local_line(const library::Install& i) {
+  return {{"id", i.plan.app_id}, {"name", encore::sideload::label(i.directory, i.plan.package)}, {"local", true},
+          {"install", {{"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}}}};
+}
+
+// Who says whose an APK is: the account's library and its answer for one app, both Meta's, and OculusDB for which app of
+// Meta's store a package name is and what it costs (only the name is sent to it, without an account).
+encore::sideload::Store store_for(const Here& here) {
+  encore::sideload::Store s;
+  const auto account = here.account();
+  const auto token = account ? account->second.access_token : std::string();
+  s.signed_in = account.has_value();
+  s.library = [token](const std::string& package) -> std::optional<std::string> {
+    try {
+      for (const auto& g : meta::Store(token).library().games)
+        if (g.owned && !g.system && !g.trial_seconds && g.package == package) return g.id;
+    } catch (const std::exception& e) {
+      log::warn("encore", "The library did not come: {}", e.what());
+    }
+    return std::nullopt;
+  };
+  s.lookup = [](const std::string& package) {
+    try {
+      const auto r = http::get_oculusdb_package(package);
+      return encore::sideload::listed(r.status, r.body, package);
+    } catch (const std::exception& e) {
+      log::warn("encore", "OculusDB cannot be asked: {}", e.what());
+      return encore::sideload::Listed{};
+    }
+  };
+  s.owns = [token](const std::string& id) {
+    const auto listing = meta::Store(token).owned_listing(id);
+    return !listing.games.empty() && !listing.games.front().trial_seconds ? encore::sideload::Owned::yes : encore::sideload::Owned::no;
+  };
+  return s;
+}
+
+int add(const Here& here, const std::vector<fs::path>& picked) {
+  std::unique_ptr<FileLock> lock;
+  encore::sideload::Hooks hooks;
+  hooks.lock = [&](const std::string& package) {
+    try {
+      lock = std::make_unique<FileLock>(here.data / "locks" / ("game-" + package + ".lock"), false);
+    } catch (const std::exception&) {
+      throw Failure("running", "The app runs");
+    }
+  };
+  auto said = std::chrono::steady_clock::time_point{};
+  hooks.progress = [&](std::uint64_t done, std::uint64_t total) {
+    if (const auto now = std::chrono::steady_clock::now(); done >= total || now - said > std::chrono::milliseconds(250)) {
+      said = now;
+      say({{"done", done}, {"total", total}});
+    }
+    // as for a download: the app closes our stdin to stop
+    pollfd in{STDIN_FILENO, POLLIN, 0};
+    char c;
+    return !stopping && !(poll(&in, 1, 0) > 0 && read(STDIN_FILENO, &c, 1) <= 0);
+  };
+  const auto a = encore::sideload::add(here.data, here.games, picked, store_for(here), hooks);
+  say({{"ok", true}, {"id", a.id}, {"name", a.label}, {"version", a.version}, {"bytes", a.bytes},
+       {"free", fs::space(here.data).available}});
+  return 0;
+}
+
+Json game_line(const meta::Game& g, const library::Install* install) {
+  Json j{{"id", g.id}, {"name", g.name}, {"publisher", g.publisher}};
+  if (g.trial_seconds) j["trial"] = g.trial_seconds;
+  if (install) j["install"] = {{"version", install->plan.version}, {"bytes", install->bytes}, {"complete", install->complete}};
+  return j;
+}
+
+int status(const Here& here) {
+  Json games = Json::array();
+  std::map<std::string, meta::Game> known;
+  for (auto& g : library::load(here.data / "library.json")) known[g.id] = g;
+  for (const auto& i : here.installs()) {
+    if (i.plan.local) {
+      const auto line = local_line(i);
+      games.push_back({{"id", i.plan.app_id}, {"name", line["name"]}, {"local", true}, {"package", i.plan.package},
+                       {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
+      continue;
+    }
+    const auto g = known.find(i.plan.app_id);
+    games.push_back({{"id", i.plan.app_id}, {"name", g == known.end() ? i.plan.package : g->second.name},
+                     {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
+  }
+  Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}, {"art", here.art.string()}};
+  if (auto a = here.account())
+    out["account"] = a->second.display_name.empty() ? a->second.alias : a->second.display_name;
+  say(out);
+  return 0;
+}
+
+int sign_in(const Here& here) {
+  meta::Auth auth;
+  say({{"url", auth.begin()}});
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    const auto callback = meta::find_callback(line);
+    if (callback.empty() || !auth.accepts(callback)) {
+      say({{"refused", true}});  // another address, or one of an earlier sign-in: the page may be tried again
+      continue;
+    }
+    auto session = auth.complete(callback);
+    const auto who = meta::Store(session.access_token).identity();
+    session.account_id = who.account_id;
+    session.alias = who.alias;
+    session.display_name = who.display_name;
+    here.vault.set_active(here.vault.upsert(session));
+    say({{"ok", true}, {"account", who.display_name.empty() ? who.alias : who.display_name}});
+    return 0;
+  }
+  throw Failure("cancelled", "No address came");
+}
+
+int sign_out(const Here& here) {
+  for (const auto& a : here.vault.index().accounts) here.vault.sign_out(a.key);
+  std::error_code ignored;
+  fs::remove(here.data / "library.json", ignored);
+  fs::remove(here.data / "pictures.json", ignored);
+  // the account's pictures go, those of an APK stay with it
+  for (const auto& folder : fs::directory_iterator(here.art, ignored))
+    if (encore::app_id(folder.path().filename().string())) fs::remove_all(folder.path(), ignored);
+  say({{"ok", true}});
+  return 0;
+}
+
+// Which of the account's games have a version for the Quest 1. The library's answer does not say it, and most newer games have none
+// (2026-12-24: their tiles could only end in an error). Each game's page does, asked as this headset: once, then kept for a month,
+// or until the game has a new version. A game that Meta did not answer for stays in the list.
+std::set<std::string> not_for_this_headset(const Here& here, const std::string& token, const std::vector<meta::Game>& games) {
+  const auto file = here.data / "compatible.json";
+  Json known = Json::object();
+  try {
+    if (fs::exists(file)) known = paths::read_json(file);
+  } catch (const std::exception&) {
+  }
+  if (!known.is_object()) known = Json::object();
+  const auto now = std::uint64_t(time(nullptr));
+  Json kept = Json::object();
+  std::vector<const meta::Game*> ask;
+  for (const auto& g : games) {
+    const auto& k = field(known, g.id);
+    if (encore::answer_holds(str(k, "live"), number(k, "at"), g.live_version_code, now)) kept[g.id] = k;
+    else ask.push_back(&g);
+  }
+  std::mutex lock;
+  std::atomic<std::size_t> next{0}, done{0};
+  {
+    std::vector<std::jthread> workers;
+    for (int i = 0; i < 6; ++i)
+      workers.emplace_back([&] {
+        const meta::Store store(token);
+        for (std::size_t n; (n = next++) < ask.size() && !stopping;) {
+          std::optional<bool> has;
+          try {
+            has = store.for_headset(ask[n]->id);
+          } catch (const std::exception& e) {
+            log::warn("encore", "Meta did not say whether {} is for this headset: {}", ask[n]->id, e.what());
+          }
+          std::lock_guard hold(lock);
+          if (has) kept[ask[n]->id] = {{"has", *has}, {"at", now}, {"live", ask[n]->live_version_code}};
+          say({{"done", ++done}, {"total", ask.size()}});
+        }
+      });
+  }
+  if (!ask.empty()) paths::atomic_write(file, kept.dump());
+  std::set<std::string> none;
+  for (const auto& [id, k] : kept.items())
+    if (field(k, "has") == false) none.insert(id);
+  return none;
+}
+
+int list(const Here& here) {
+  const auto [key, session] = here.signed_in();
+  auto snapshot = meta::Store(session.access_token).library();
+  std::erase_if(snapshot.games, [](const meta::Game& g) { return !g.owned || g.system; });
+  std::ranges::sort(snapshot.games, {}, &meta::Game::name);
+  library::save(here.data / "library.json", snapshot.games);
+  const auto installs = here.installs();
+  Json pictures = Json::object();
+  for (const auto& g : snapshot.games) pictures[g.id] = g.pictures;
+  paths::atomic_write(here.data / "pictures.json", pictures.dump());
+  // the pictures of a game that is neither the account's any more nor installed
+  std::error_code none;
+  for (const auto& folder : fs::directory_iterator(here.art, none))
+    if (const auto id = folder.path().filename().string();
+        snapshot.complete && !pictures.contains(id) && std::ranges::none_of(installs, [&](const auto& i) { return i.plan.app_id == id; }))
+      fs::remove_all(folder.path(), none);
+  Json games = Json::array();
+  const auto none_for_it = not_for_this_headset(here, session.access_token, snapshot.games);
+  for (const auto& g : snapshot.games) {
+    auto i = std::ranges::find(installs, g.id, [](const auto& x) { return x.plan.app_id; });
+    if (i == installs.end() && none_for_it.contains(g.id)) continue;
+    games.push_back(game_line(g, i == installs.end() ? nullptr : &*i));
+  }
+  for (const auto& i : installs)
+    if (i.plan.local) games.push_back(local_line(i));
+  say({{"ok", true}, {"games", games}, {"complete", snapshot.complete}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+
+meta::Plan plan_for(const Session& session, const std::string& id) {
+  // Meta answers for this account and for a Quest 1 (main); it refuses here a game that the account does not own
+  // For a game with hundreds of add-ons (Beat Saber's songs) Meta fails to list the files with what each one costs. The plan then has the game
+  // itself, its APK and expansion, and nothing else is ever fetched from it: what may have to be bought is not known (meta::File::base).
+  return meta::Store(session.access_token).owned_plan(id);
+}
+
+int details(const Here& here, const std::string& id) {
+  const auto plan = plan_for(here.signed_in().second, id);
+  say({{"ok", true}, {"version", plan.version}, {"bytes", plan.size()}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+
+int install(const Here& here, const std::string& id) {
+  auto [key, session] = here.signed_in();
+  const auto plan = plan_for(session, id);
+  fs::create_directories(here.games);
+  std::uint64_t have = 0;
+  if (auto partial = here.installed(id)) have = partial->bytes;
+  if (!encore::fits(plan.size(), have, fs::space(here.games).available))
+    throw Failure("space", "Not enough room: the game needs " + std::to_string(plan.size()) + " bytes");
+  std::string name = plan.package;
+  for (const auto& g : library::load(here.data / "library.json"))
+    if (g.id == id) name = g.name;
+  download::Manager manager(here.data, [] {}, {}, false);
+  manager.set_account(key);
+  manager.enqueue(id, name, here.games, session.access_token, key);
+  for (std::uint64_t said = ~0ull;;) {
+    const auto job = download::base_job(manager.snapshot(), id);
+    if (!job) throw Failure("download", "The download is gone");
+    if (job->state == download::State::failed) throw Failure(encore::error_word(job->error, "download"), job->error);
+    if (job->state == download::State::complete) break;
+    if (job->done != said) say({{"done", said = job->done}, {"total", job->total ? job->total : plan.size()}});
+    // the app closes our stdin to stop; what came stays, and the next install goes on from there
+    pollfd in{STDIN_FILENO, POLLIN, 0};
+    char c;
+    if (stopping || (poll(&in, 1, 250) > 0 && read(STDIN_FILENO, &c, 1) <= 0)) {
+      manager.cancel_all();
+      throw Failure("cancelled", "Stopped");
+    }
+  }
+  const auto done = here.installed(id);
+  if (!done || !done->complete) throw Failure("download", "The files are not complete");
+  say({{"ok", true}, {"version", done->plan.version}, {"bytes", done->bytes}, {"package", done->plan.package}});
+  return 0;
+}
+
+int remove(const Here& here, const std::string& id) {
+  bool any = false;
+  for (const auto& i : here.installs())
+    if (i.plan.app_id == id) {
+      FileLock lock(here.data / "locks" / ("game-" + i.plan.package + ".lock"), false);  // not while it runs
+      library::uninstall(here.games, i);
+      any = true;
+    }
+  if (!any) throw Failure("not-installed", "The game is not installed");
+  std::error_code none;
+  fs::remove_all(here.art / id, none);
+  say({{"ok", true}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+
+// One game's pictures. Nothing waits for them, and one that does not come is no error: the next look asks again, a kind that
+// Meta does not have a week later.
+void look(const Here& here, const Json& addresses, const std::string& id, bool all) {
+  const auto folder = here.art / id;
+  fs::create_directories(folder);
+  const auto has = [&](const std::string& kind) { return fs::exists(folder / kind); };
+  const auto given_up = [&](const std::string& kind) {
+    std::error_code none;
+    const auto when = fs::last_write_time(folder / (kind + ".none"), none);
+    return !none && fs::file_time_type::clock::now() - when < std::chrono::days(7);
+  };
+  // no token and no name of the account's goes with these requests (common/http/client.cpp, get_image)
+  const auto fetch = [&](const std::string& kind, const std::string& url) {
+    if (!encore::picture_address(url)) return;
+    try {
+      const auto bytes = http::get_image(url);
+      if (!encore::picture_bytes(bytes)) return;
+      const auto part = folder / (kind + "." + std::to_string(current_process_id()));
+      paths::atomic_write(part, bytes);
+      fs::rename(part, folder / kind);
+      say({{"art", id}, {"kind", kind}});
+    } catch (const std::exception& e) {
+      log::warn("encore", "The {} picture of {} did not come: {}", kind, id, e.what());
+    }
+  };
+  const auto& mine = field(addresses, id);
+  for (const auto& [key, name] : encore::kPictures) {
+    const std::string kind(name);
+    if ((all || kind == "landscape") && !has(kind)) fetch(kind, str(mine, kind));
+  }
+  // The library's answer often lacks the wide ones; the game's public page has them (asked without the account).
+  const bool landscape = !has("landscape") && !given_up("landscape"), hero = all && !has("hero") && !given_up("hero");
+  if (landscape || hero) try {
+      const auto page = http::get_public("https://www.meta.com/experiences/" + id + "/");
+      for (const auto& [wanted, kind, url] : {std::tuple{landscape, "landscape", meta::cover_from_page(page)},
+                                              std::tuple{hero, "hero", encore::page_hero(page)}}) {
+        if (wanted && url.empty()) paths::atomic_write(folder / (std::string(kind) + ".none"), "");
+        if (wanted) fetch(kind, url);
+      }
+    } catch (const std::exception& e) {
+      log::warn("encore", "The store page of {} did not come: {}", id, e.what());
+    }
+  // the page of the library takes what there is
+  for (const std::string kind : {"hero", "square"})
+    if (!all && !has("landscape") && !has("hero") && !has("square")) fetch(kind, str(mine, kind));
+}
+
+int art(const Here& here) {
+  Json addresses = Json::object();
+  if (const auto file = here.data / "pictures.json"; fs::exists(file)) addresses = paths::read_json(file);
+  for (std::string line; !stopping && std::getline(std::cin, line);) {
+    const auto id = line.substr(0, line.find(' '));
+    if (!encore::app_id(id)) {
+      if (encore::sideload::local_id(id)) say({{"looked", id}});  // an APK's pictures are its own
+      continue;
+    }
+    try {
+      look(here, addresses, id, line.ends_with(" all"));
+    } catch (const std::exception& e) {
+      log::warn("encore", "Pictures of {}: {}", id, e.what());
+    }
+    say({{"looked", id}});
+  }
+  say({{"ok", true}});
+  return 0;
+}
+
+int play(const Here& here, const std::string& id, const std::string& level) {
+  // an APK that was brought needs no account, unless Meta's store sells it
+  const bool brought = encore::sideload::local_id(id);
+  const auto account = here.account();
+  if (!brought && !account) throw Failure("signed-out", "No account is signed in");
+  const std::string key = account ? account->first : "local";
+  const auto install = here.installed(id);
+  if (!install || !install->complete) throw Failure("not-installed", "The game is not installed");
+  // Meta is asked twice over the network, at once (2026-12-24): whether the account owns the game, which nothing below goes past
+  // without a yes, and for the game's credentials, which are the account's own and are only handed to the game that starts.
+  // An APK's plan has no number of an app of its own.
+  const ovrplatform::AppIdentity identity{install->plan.local ? std::string() : install->plan.app_id, install->plan.package, install->plan.binary_id,
+                                          std::int64_t(number(Json(install->plan.version_code)))};
+  auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
+                                                                ovrplatform::meta_http_transport());
+  auto prepared = std::async(std::launch::async, [broker] { return broker->prepare(); });
+  // Asked of Meta at each start, whether or not the game itself will ask. An app that is not from the account's library
+  // (plan.local) starts by the rule it was installed by (encore/sideload.h). Without an answer no game of the store starts.
+  if (install->plan.local) {
+    if (const auto* word = encore::sideload::may_start(install->directory, install->plan.package, store_for(here)))
+      throw Failure(word, "This app may not start: " + std::string(word));
+  } else {
+    std::optional<meta::Game> game;
+    auto listing = meta::Store(account->second.access_token).owned_listing(id);
+    if (!listing.games.empty()) game = listing.games.front();
+    if (!game) throw Failure("not-owned", "Meta says that this account does not own this game");
+  }
+  // a trial's time counts as on a headset (common/library/trial.h)
+  Environment environment;
+  const auto library = library::load(here.data / "library.json");
+  if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && g->trial_seconds) {
+    const auto file = library::trial_file(here.data, key, id);
+    if (library::trial_status(*g, library::read_trial(file), std::uint64_t(time(nullptr))).ended)
+      throw Failure("trial", "The trial is over");
+    environment.push_back({"VENTURE_TRIAL_FILE", file.string()});
+    environment.push_back({"VENTURE_TRIAL_SECONDS", std::to_string(g->trial_seconds)});
+  }
+  std::unique_ptr<FileLock> lock;
+  try {
+    lock = std::make_unique<FileLock>(here.data / "locks" / ("game-" + install->plan.package + ".lock"), false);
+  } catch (const std::exception&) {
+    throw Failure("running", "The game runs already");
+  }
+  if (auto error = prepared.get()) throw Failure("meta", error.message);
+  // saves that came from the PC take their place now: the game does not run, and whose it is is known
+  try {
+    if (encore::saves::take(here.data.parent_path(), account_data_dir(here.data, key, install->plan.package), install->plan.package))
+      log::info("encore", "{} has the saves that the PC app put back", install->plan.package);
+  } catch (const std::exception& e) {
+    log::error("encore", "The saves of {} stay where they are: {}", install->plan.package, e.what());
+  }
+
+  const auto log = here.data / "logs" / (install->plan.package + ".log");
+  const auto console = here.data / "logs" / (install->plan.package + ".out");
+  fs::create_directories(log.parent_path());
+  library::rotate_log(log);
+  library::rotate_log(console);
+  for (auto [name, value] : {
+           // the headset is a Quest 1 and says so; it has one screen, no window beside it
+           std::pair{"VENTURE_HEADSET", "quest"}, {"VENTURE_MIRROR", "off"},
+           // the size of an eye that Horizon OS gave these games, whatever SteamVR's own is: they were tuned for it. The rate is SteamVR's
+           {"VENTURE_RESOLUTION", "1216x1344"},
+           // textures stay as the game has them (ASTC, ETC2: this GPU's own); Venture packs decoded ones as BC7, which it lacks
+           {"VENTURE_TEXTURE_COMPRESSION", "never"},
+           // no sampling of every thread of the game for reports nobody reads
+           {"VENTURE_HOT_SPOTS", "0"},
+           {"VENTURE_LOG_LEVEL", level.c_str()}})
+    environment.push_back({name, value});
+  // The game's own name, for SteamVR (encore/helper.h) and for the stream of its sound
+  std::string name = install->plan.package;
+  if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;
+  for (auto variable : {"ENCORE_GAME_NAME", "SDL_APP_NAME", "SDL_AUDIO_DEVICE_APP_NAME"}) environment.push_back({variable, name});
+  // To SteamVR it is the game's entry in Steam's library, not the one the start came from (Encore's, from its window)
+  const auto shortcut = steam_entry(here, id);
+  std::vector<std::string> unset;
+  if (shortcut) {
+    environment.push_back({"SteamAppId", std::to_string(shortcut)});
+    environment.push_back({"SteamGameId", std::to_string(encore::steam_game_id(shortcut))});
+    environment.push_back({"SteamOverlayGameId", std::to_string(encore::steam_game_id(shortcut))});
+  } else {
+    unset = {"SteamAppId", "SteamGameId", "SteamOverlayGameId"};
+  }
+  environment.push_back({"ENCORE_VR_KEY", encore::vr_key(id, shortcut)});
+  environment.push_back({"ENCORE_VR_MANIFEST", (here.data.parent_path() / "encore.vrmanifest").string()});
+  environment.push_back({"ENCORE_VRDASH", "/usr/local/bin/vrdash"});
+  download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
+  if (account) assets.set_account(key);
+  const auto on_demand = download::asset_launcher_handler(assets, here.data, here.games, install->directory, key);
+  Process process;
+  const auto engine = paths::executable().parent_path() / "encore-engine";
+  process.spawn(engine,
+                {"--game", install->directory.string(), "--package", install->plan.package, "--log", log.string(), "--account", key,
+                 "--parent-pid", std::to_string(current_process_id())},
+                console, false,
+                [&](const Json& request) {
+                  const auto op = str(request, "op");
+                  // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
+                  if (op == "asset.download" && (!install->plan.assets_complete || install->plan.local)) return Json{{"ok", false}};
+                  if (op.starts_with("asset.")) return on_demand(request);
+                  if (op == "launch_details") return Json{{"details", launch_details_json(LaunchDetails{})}};  // from the library, as pressed there
+                  if (op == "launch_other_app") return Json{{"success", false}};
+                  return broker->handle(request);
+                },
+                environment, unset);
+  say({{"started", true}, {"log", log.string()}});
+  std::optional<int> exit;
+  for (bool asked = false; !(exit = process.wait(250));)
+    if (stopping && !asked) asked = process.request_stop();
+  const auto tail = runtime_failure_tail(log, console);
+  if (library::refused_entitlement(log)) throw Failure("not-owned", "The game closed: Meta says that this account does not own it");
+  if (*exit && !stopping) throw Failure(encore::error_word(tail, "stopped"), library::runtime_failure(tail, *exit));
+  say({{"ok", true}, {"exit", *exit}});
+  return 0;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  umask(077);
+  signal(SIGPIPE, SIG_IGN);
+  struct sigaction action{};
+  action.sa_handler = [](int) { stopping = 1; };
+  sigaction(SIGTERM, &action, nullptr);
+  sigaction(SIGINT, &action, nullptr);
+  const std::string command = argc > 1 ? argv[1] : "", id = argc > 2 ? argv[2] : "";
+  const bool needs_id = command == "details" || command == "install" || command == "remove" || command == "play";
+  const bool brought = (command == "remove" || command == "play") && encore::sideload::local_id(id);
+  if (needs_id && !encore::app_id(id) && !brought) {
+    say({{"error", "usage"}, {"text", command + " needs the number of a game"}});
+    return 2;
+  }
+  if (!encore::on_our_kernel()) {
+    say({{"error", "kernel"}, {"text", encore::kOtherKernel}});
+    return 1;
+  }
+  const char* otherwise = "meta";
+  try {
+    Here here;
+    fs::create_directories(here.data / "locks");
+    const auto log_file = here.data / "encore-cli.log";  // 1 MB and an older one, as every log here (docs/rootfs-build.md)
+    if (std::error_code none; fs::file_size(log_file, none) > (1u << 20) && !none) library::rotate_log(log_file);
+    log::set_file(log_file.string());
+    // the version made for this headset, not a newer Quest's
+    meta::set_store_headset("MONTEREY");
+    if (command == "status") return status(here);
+    if (command == "sign-in") return sign_in(here);
+    if (command == "sign-out") return sign_out(here);
+    if (command == "library") return list(here);
+    if (command == "art") return art(here);
+    if (command == "details") return details(here, id);
+    if (command == "add" && argc > 2) return otherwise = "bad-apk", add(here, {argv + 2, argv + argc});
+    if (command == "install") return otherwise = "download", install(here, id);
+    if (command == "remove") return otherwise = "remove", remove(here, id);
+    if (command == "play") {
+      otherwise = "stopped";
+      return play(here, id, argc > 4 && std::string(argv[3]) == "--log-level" ? argv[4] : "2");
+    }
+    say({{"error", "usage"}, {"text", "see the head of src/encore/cli.cpp"}});
+    return 2;
+  } catch (const std::exception& e) {
+    const auto f = explain(e, otherwise);
+    log::error("encore", "{}: {}", command, f.what());
+    say({{"error", f.code}, {"text", f.what()}});
+    return 1;
+  }
+}

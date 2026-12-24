@@ -686,6 +686,44 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
 
 
+def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
+    """Every thread of Encore's engine, while it runs; Steam's two groups stay as they are (device/holo-cpuset.sh)."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    ns["CPU_M"] = str(tmp_path)
+    for group in ns["STEAMUI"]:
+        (tmp_path / group).mkdir()
+        (tmp_path / group / "cpu.shares").write_text("1024\n")
+        (tmp_path / group / "tasks").write_text("")
+        (tmp_path / group / "cpu.rt_runtime_us").write_text("0\n")
+    proc = {"/proc": ["10", "19", "20", "self"], "/proc/10/task": ["10"], "/proc/19/task": ["19"], "/proc/20/task": ["20", "21", "22"]}
+    monkeypatch.setattr(ns["os"], "listdir", lambda p: proc[p])
+    ns["comm"] = lambda pid: {"10": "bash", "19": "encore-cli", "20": "encore-engine"}.get(pid)
+    moved = []
+    real = open
+
+    def fake(path, mode="r"):
+        if str(path).endswith("tasks") and mode == "w":
+            return type("F", (), dict(__enter__=lambda f: f, __exit__=lambda f, *a: None,
+                                      write=lambda f, t: moved.append((os.path.basename(os.path.dirname(path)), t))))()
+        return real(path, mode)
+
+    ns["open"] = fake
+    procs = ns["webhelpers"]()
+    ns["steamui"](procs, procs.pop(ns["GAME"], []))
+    assert sorted(moved) == [("game", "19"), ("game", "20"), ("game", "21"), ("game", "22")] and procs == {}
+    assert (tmp_path / "game" / "cpu.shares").read_text() == "4096"
+    # its frame's and its sound's realtime threads are allowed, within a budget; no other group's change
+    assert [(tmp_path / g / "cpu.rt_runtime_us").read_text() for g in ("game", "steamui")] == ["90000", "0\n"]
+    assert (tmp_path / "game" / "cpu.rt_period_us").read_text() == "100000"
+    # it ended: whatever is left goes back to the root group
+    proc["/proc"] = ["10"]
+    (tmp_path / "game" / "tasks").write_text("22\n")
+    moved.clear()
+    ns["steamui"](ns["webhelpers"]())
+    assert moved == [(tmp_path.name, "22")]
+
+
 def test_steams_pages_may_use_the_trackings_cpus():
     """Steam's GPU process waited three times as long as it ran beside a 104 Hz stream, with CPUs 0-3 half idle (2026-12-24): its threads
     go there too, all but the pages' main threads, which keep CPU 7; the tracking keeps 0-3 to itself against everything else."""
@@ -1034,10 +1072,11 @@ def test_what_a_path_unit_starts_has_no_start_limit():
         for m in re.finditer(r"(\S+)\.(path|service) <<\s*'?(\w+)'?\n(.*?)\n\3\n", read(p), re.S):
             name = m[1].rsplit("/", 1)[-1]
             if m[2] == "path":
-                paths.append(name)
+                other = re.search(r"^Unit=(\S+)\.service$", m[4], re.M)
+                paths.append(other[1] if other else name)
             else:
                 units[name] = m[4]
-    assert {"q1-log", "q1-mains", "quest1-update"} <= set(paths)
+    assert {"q1-log", "q1-mains", "quest1-update", "q1-cpuset-quick"} <= set(paths)
     for name in paths:
         assert "\nStartLimitIntervalSec=0\n" in units[name].split("\n[Service]\n")[0], name
 

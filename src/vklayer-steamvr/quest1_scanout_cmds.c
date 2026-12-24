@@ -5,6 +5,8 @@
 #include "quest1_eyerect.c"
 #include "quest1_backdrop.c"
 #include "quest1_pagecut.c"
+#include "quest1_roomview.c"
+#include "quest1_walls.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                                        VkSubpassContents contents)
@@ -54,8 +56,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			idx = qs_reserve(&sc);
 		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
 		// scene mode, and no distortion pass
-		// (an app's own picture is not copied for Monado: the distortion pass)
-		bool compose = streaming && idx >= 0 && qs_streaming() && qmc_want(sc);
+		// (an app's of the headset's own the same way, once its picture is known: quest1_appcopy.c)
+		const bool link = streaming && qs_streaming();
+		bool compose = streaming && idx >= 0 && (link ? qmc_want(sc) : qap_want(sc));
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
@@ -64,6 +67,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 				e->idx = idx;
 				e->stream = streaming && !compose;
 				e->compose = compose;
+				e->own = compose && !link;
 			}
 			// streaming: into vrcompositor's images, for its distortion pass (which then runs into the frame's buffers)
 			e->redirect = e->idx >= 0 && !e->stream;
@@ -77,7 +81,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
 			e->pg_place = 0;
 			e->pg_draw = e->pg_none = e->pg_would = false;
-			e->nother = 0;
+			e->nother = e->pg_nclear = e->pg_nahead = 0;
 		}
 		int started_eye = start ? e->eye : -1;
 		VkImage target = VK_NULL_HANDLE;
@@ -165,8 +169,17 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		}
 	}
 	if (twin && qs_scene_on) { // a distortion pass: its eye is in its gralloc buffer already, or gets copied there
+		// an app's frame with no eye pass (nothing over it): decided here, a stream's is at its copy (qmc_noeye)
+		const bool app = qap_showing();
 		pthread_mutex_lock(&qs_cbst_lock);
-		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, app);
+		const bool fresh = app && e->runs == 0 && !e->noeye;
+		pthread_mutex_unlock(&qs_cbst_lock);
+		const bool want = fresh && half_img && qap_want(qs_direct_scs[0]);
+		pthread_mutex_lock(&qs_cbst_lock);
+		e = qs_cbst_get(cb, false);
+		if (want && e)
+			e->compose = e->noeye = true;
 		bool rendered = e && e->in_run && e->redirect, run = e && e->in_run;
 		const bool noeye = e && e->noeye && e->runs == 0;
 		int eye = e ? e->eye : -1, idx = e ? e->idx : -1;
@@ -203,7 +216,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 					found = (int)i;
 			pthread_mutex_unlock(&qs_twin_lock);
 			// (no picture copied into a stream buffer yet: the last copy is still in vrcompositor's, the pass runs)
-			const bool drop = found >= 0 && qmc_latest() >= 0;
+			// (an app's is copied at the submit)
+			const bool drop = found >= 0 && (app || qmc_latest() >= 0);
 			pthread_mutex_lock(&qs_cbst_lock);
 			e = qs_cbst_get(cb, false);
 			if (e) {
@@ -290,6 +304,20 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 	}
 }
 
+//! The viewport that the driver gets, for quest1_roomview.c
+static void qrv_viewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v)
+{
+	if (first || !n || !qs_scene_w)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e) {
+		e->vp = v[0];
+		e->have_vp = true;
+	}
+	pthread_mutex_unlock(&qs_cbst_lock);
+}
+
 static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v)
 {
 	QS_TRACE_NEXT(PFN_vkCmdSetViewport, "vkCmdSetViewport")
@@ -303,6 +331,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t
 			s[i] = v[i];
 			s[i].x -= QS_PANEL_W;
 		}
+		qrv_viewport(cb, first, n, s);
 		next(cb, first, n, s);
 		return;
 	}
@@ -317,9 +346,11 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t
 			s[i].width = v[i].width * sx;
 			s[i].height = v[i].height * sy;
 		}
+		qrv_viewport(cb, first, n, s);
 		next(cb, first, n, s);
 		return;
 	}
+	qrv_viewport(cb, first, n, v);
 	next(cb, first, n, v);
 }
 
@@ -402,7 +433,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 		return;
 	qh_leave(cb);
 	if (is == QBD_IS_OVER)
-		qbd_covers(cb, vc);
+		qbd_covers(cb, vc, false);
 	rm_draw(cb);
 	if (is == QBD_IS_BACK)
 		qbd_enter(cb); // (a split in rm_draw went back to the eye's buffer)
@@ -420,13 +451,17 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
+	if (qw_draw(cb, n, ic, fi, vo, fin))
+		return; // the play area's walls: with the app's picture
+	if (qrv_draw(cb, n, ic, fi, vo, fin, next))
+		return; // the room view under a keyed stream: into a picture of its own
 	const enum qbd_is is = qbd_before_draw(cb, n); // SteamVR's surroundings: into a buffer of theirs, or not at all
 	if (is == QBD_IS_LEFT_OUT)
 		return;
 	if (!qh_before_draw(cb, n)) { // a head-locked quad: into its own buffer
 		qh_leave(cb);
 		if (is == QBD_IS_OVER)
-			qbd_covers(cb, n);
+			qbd_covers(cb, n, true);
 	}
 	rm_draw(cb);
 	if (is == QBD_IS_BACK)
@@ -434,6 +469,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u, %s\n", (void *)cb, n, ic, fi, qs_drawn_name(cb));
 	qs_ts_draw(cb, n * ic);
+	if (atomic_load(&qs_app_ns) && qap_showing())
+		qap_learn(cb); // (what an app's frame reads: quest1_compose.c)
 	if (qpg_draw(cb, n, ic, fi, vo, fin, next))
 		return;
 	next(cb, n, ic, fi, vo, fin);
@@ -454,8 +491,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && qs_scene_w) {
 		pthread_mutex_lock(&qs_cbst_lock);
 		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-		if (e)
+		if (e) {
 			e->pipe = (uint64_t)p;
+			e->walls = qd_pipeline_walls(p);
+		}
 		pthread_mutex_unlock(&qs_cbst_lock);
 	}
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {

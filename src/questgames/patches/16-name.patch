@@ -1,0 +1,277 @@
+A game has its own name in SteamVR and wherever one is shown, and SteamVR is told which application it is (encore/helper.h).
+
+diff --git a/src/common/platform/posix/secret_store.cpp b/src/common/platform/posix/secret_store.cpp
+--- a/src/common/platform/posix/secret_store.cpp
++++ b/src/common/platform/posix/secret_store.cpp
+@@ -429,7 +429,7 @@
+   if (!l.ok) return Keyring::unreachable;
+   auto location = root(file, key.empty()), slot = slot_of(key);
+   GError *error = nullptr;
+-  bool ok = l.store(&schema, SECRET_COLLECTION_DEFAULT, "Venture Meta session", plain.c_str(),
++  bool ok = l.store(&schema, SECRET_COLLECTION_DEFAULT, "Encore Meta session", plain.c_str(),
+                     nullptr, &error, "root", location.c_str(), "slot", slot.c_str(), nullptr);
+   auto result = outcome(error);
+   return result == Keyring::ok && !ok ? Keyring::failed : result;
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -144,7 +144,7 @@
+   std::vector<std::array<std::uint8_t, 8>> listed;
+   try {
+     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+-    app.pApplicationName = "Venture adapter probe";
++    app.pApplicationName = "Encore adapter probe";
+     app.apiVersion = VK_API_VERSION_1_1;
+     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+     ci.pApplicationInfo = &app;
+@@ -190,7 +190,7 @@
+     if (auto version = vk<PFN_vkEnumerateInstanceVersion>(nullptr, "vkEnumerateInstanceVersion")) version(&loader_version);
+     std::string text = "loader Vulkan " + vulkan_version_text(loader_version);
+     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+-    app.pApplicationName = "Venture adapter probe";
++    app.pApplicationName = "Encore adapter probe";
+     app.apiVersion = VK_API_VERSION_1_0;
+     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+     ci.pApplicationInfo = &app;
+@@ -851,7 +851,7 @@
+ }
+ void create_direct() {
+   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+-  app.pApplicationName = "Venture";
++  app.pApplicationName = "Encore";
+   app.apiVersion = VK_API_VERSION_1_1;
+   VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+   ci.pApplicationInfo = &app;
+diff --git a/src/runtime/hle/egl/egl.cpp b/src/runtime/hle/egl/egl.cpp
+--- a/src/runtime/hle/egl/egl.cpp
++++ b/src/runtime/hle/egl/egl.cpp
+@@ -607,7 +607,7 @@
+   if (!d && name == EGL_EXTENSIONS) return "EGL_EXT_client_extensions";
+   if (!valid_display(d)) return nullptr;
+   if (name == EGL_EXTENSIONS) return extension_string.c_str();
+-  if (name == EGL_VERSION) return "1.5 Venture (ANGLE Vulkan)";
++  if (name == EGL_VERSION) return "1.5 Encore (ANGLE Vulkan)";
+   return host<PFNEGLQUERYSTRINGPROC>("eglQueryString", d, name);
+ }
+ const char* query_string32(EGLDisplay d, EGLint name) {
+diff --git a/src/runtime/hle/ovrplatform/asset_service.cpp b/src/runtime/hle/ovrplatform/asset_service.cpp
+--- a/src/runtime/hle/ovrplatform/asset_service.cpp
++++ b/src/runtime/hle/ovrplatform/asset_service.cpp
+@@ -26,11 +26,11 @@
+ }
+ Error requires_launcher() {
+   return {ErrorCode::unavailable, 0,
+-          "Venture: asset download requires launcher"};
++          "Encore: asset download requires launcher"};
+ }
+ Error unknown_asset() {
+   return {ErrorCode::not_entitled, 0,
+-          "Venture: asset is unknown or unavailable to this account"};
++          "Encore: asset is unknown or unavailable to this account"};
+ }
+ // A language pack serves its exact tag first, else any tag of its language:
+ // packs named for a language ("ko") serve the system's regional tag ("ko-KR").
+diff --git a/src/runtime/hle/ovrplatform/provider.cpp b/src/runtime/hle/ovrplatform/provider.cpp
+--- a/src/runtime/hle/ovrplatform/provider.cpp
++++ b/src/runtime/hle/ovrplatform/provider.cpp
+@@ -531,7 +531,7 @@
+ }  // namespace
+ 
+ Error failure(ErrorCode code) {
+-  const char* text = "Venture: Platform service unavailable";
++  const char* text = "Encore: Platform service unavailable";
+   switch (code) {
+     case ErrorCode::none:
+       return {};
+@@ -539,31 +539,31 @@
+       text = "Not supported on this Platform.";
+       break;
+     case ErrorCode::unauthenticated:
+-      text = "Venture: sign in to Meta again";
++      text = "Encore: sign in to Meta again";
+       break;
+     case ErrorCode::not_entitled:
+-      text = "Venture: no active entitlement for this Quest app";
++      text = "Encore: no active entitlement for this Quest app";
+       break;
+     case ErrorCode::unavailable:
+-      text = "Venture: Meta service or network unavailable";
++      text = "Encore: Meta service or network unavailable";
+       break;
+     case ErrorCode::invalid_response:
+-      text = "Venture: invalid Meta service response";
++      text = "Encore: invalid Meta service response";
+       break;
+     case ErrorCode::identity_mismatch:
+-      text = "Venture: app or account session identity changed or mismatched";
++      text = "Encore: app or account session identity changed or mismatched";
+       break;
+     case ErrorCode::cancelled:
+-      text = "Venture: Platform request cancelled";
++      text = "Encore: Platform request cancelled";
+       break;
+     case ErrorCode::uninitialized:
+-      text = "Venture: Platform is not initialized";
++      text = "Encore: Platform is not initialized";
+       break;
+     case ErrorCode::incomplete:
+-      text = "Venture: incomplete entitlement response; ownership unknown";
++      text = "Encore: incomplete entitlement response; ownership unknown";
+       break;
+     case ErrorCode::invalid_argument:
+-      text = "Venture: invalid Platform argument";
++      text = "Encore: invalid Platform argument";
+       break;
+   }
+   return {code, 0, text};
+diff --git a/src/runtime/hle/vrapi/input.cpp b/src/runtime/hle/vrapi/input.cpp
+--- a/src/runtime/hle/vrapi/input.cpp
++++ b/src/runtime/hle/vrapi/input.cpp
+@@ -85,7 +85,7 @@
+   auto instance = host_xr().instance;
+   XrActionSetCreateInfo sci{XR_TYPE_ACTION_SET_CREATE_INFO};
+   std::strcpy(sci.actionSetName, "vrapi");
+-  std::strcpy(sci.localizedActionSetName, "Venture VrApi");
++  std::strcpy(sci.localizedActionSetName, "Encore VrApi");
+   auto r = ::xrCreateActionSet(instance, &sci, &input.set);
+   if (XR_FAILED(r))
+     return r;
+diff --git a/src/runtime/hle/vrapi/register.cpp b/src/runtime/hle/vrapi/register.cpp
+--- a/src/runtime/hle/vrapi/register.cpp
++++ b/src/runtime/hle/vrapi/register.cpp
+@@ -53,7 +53,7 @@
+ void version_string(CallContext& ctx) {
+   // This identifies Venture's adapter, not the bundled vendor loader. Like
+   // VrApi's version query, it is a borrowed constant available before init.
+-  ctx.return_x(h2g(guest_string("Venture VrApi compatibility 1.1")));
++  ctx.return_x(h2g(guest_string("Encore VrApi compatibility 1.1")));
+ }
+ } // namespace
+ void register_libraries() {
+diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
+--- a/src/runtime/main.cpp
++++ b/src/runtime/main.cpp
+@@ -35,7 +35,9 @@
+ #include "common/file_ops.h"
+ #include "cpu/portable_cache.h"
+ #include "cpu/pretranslate.h"
++#include "encore/helper.h"
+ #include "encore/kernel.h"
++#include "xr/host_xr.h"
+ #include "gfx/native_gles.h"
+ #include "host_check.h"
+ #include <chrono>
+@@ -674,6 +676,11 @@
+     venture::configure_game(game, package,
+                        account_key.empty() ? "local" : account_key);
+     if (!inspect) stop_preparation();
++    // Encore: the game's own name, set before anything asks for the host's XR instance (java/app_runtime.cpp's comes too late
++    // then), and SteamVR told its key while the libraries are looked at
++    if (const char* label = venture::environment::getenv("ENCORE_GAME_NAME"); label && *label)
++      venture::xr::set_application_identity(label, venture::process_config().package, venture::process_config().version_code);
++    const pid_t identified = encore::identify_to_steamvr();
+     // The block cache opens (indexing every record: about a second for a game whose code is all
+     // translated) while the libraries are validated and registered; the first guest thread waits
+     // for it only if it is not done by then.
+@@ -691,6 +698,7 @@
+     venture::freeze_process_isa();
+     if (broker && account_key.empty())
+       throw std::runtime_error("Credential broker requires an account key");
++    encore::wait_helper(identified, std::chrono::seconds(3));
+     auto platform_session = register_libraries(game, broker);
+     if (venture::startup_diagnostics::enabled) {
+       venture::startup_diagnostics::set_sources([platform = platform_session.get()] {
+diff --git a/src/runtime/platform/posix/audio_endpoints.cpp b/src/runtime/platform/posix/audio_endpoints.cpp
+--- a/src/runtime/platform/posix/audio_endpoints.cpp
++++ b/src/runtime/platform/posix/audio_endpoints.cpp
+@@ -118,7 +118,7 @@
+   bool connect_once() {
+     loop = pulse.mainloop_new();
+     if (!loop) return false;
+-    auto* c = pulse.context_new(pulse.mainloop_get_api(loop), "Venture audio endpoints");
++    auto* c = pulse.context_new(pulse.mainloop_get_api(loop), "Encore audio endpoints");
+     bool keep = c != nullptr;
+     if (c) {
+       pulse.context_set_state_callback(c, on_state, this);
+diff --git a/src/runtime/platform/posix/audio_sdl.cpp b/src/runtime/platform/posix/audio_sdl.cpp
+--- a/src/runtime/platform/posix/audio_sdl.cpp
++++ b/src/runtime/platform/posix/audio_sdl.cpp
+@@ -185,7 +185,7 @@
+ }
+ ma_result context_init(ma_context*, const ma_context_config*, ma_backend_callbacks* callbacks) {
+   // The name desktop mixers show for the stream.
+-  if (!SDL_GetHint(SDL_HINT_APP_NAME)) SDL_SetHint(SDL_HINT_APP_NAME, "Venture");
++  if (!SDL_GetHint(SDL_HINT_APP_NAME)) SDL_SetHint(SDL_HINT_APP_NAME, "Encore");
+   // Reference counted by SDL: each context holds the subsystem.
+   if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return MA_NO_BACKEND;
+   callbacks->onContextInit = context_init;
+diff --git a/src/runtime/xr/application_identity.h b/src/runtime/xr/application_identity.h
+--- a/src/runtime/xr/application_identity.h
++++ b/src/runtime/xr/application_identity.h
+@@ -18,9 +18,9 @@
+ inline XrApplicationInfo application_identity(std::string_view label, std::string_view package,
+                                               std::int64_t version) {
+   XrApplicationInfo info{};
+-  identity_name(info.applicationName, !label.empty() ? label : (!package.empty() ? package : "Venture"));
+-  if (!info.applicationName[0]) identity_name(info.applicationName, !package.empty() ? package : "Venture");
+-  identity_name(info.engineName, !package.empty() ? package : "Venture");
++  identity_name(info.applicationName, !label.empty() ? label : (!package.empty() ? package : "Encore"));
++  if (!info.applicationName[0]) identity_name(info.applicationName, !package.empty() ? package : "Encore");
++  identity_name(info.engineName, !package.empty() ? package : "Encore");
+   info.applicationVersion = static_cast<std::uint32_t>(std::clamp<std::int64_t>(version, 0,
+                                   std::numeric_limits<std::uint32_t>::max()));
+   info.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+@@ -36,7 +36,7 @@
+   if (package != "com.rustltd.h3vr2" &&
+       std::string_view(info.applicationName).find_first_of(unsafe) == std::string_view::npos)
+     return info;
+-  if (!package.empty() && package != "Venture") identity_name(info.applicationName, package);
++  if (!package.empty() && package != "Encore") identity_name(info.applicationName, package);
+   for (char& c : info.applicationName)
+     if (unsafe.find(c) != std::string_view::npos) c = '_';
+   return info;
+diff --git a/src/runtime/xr/eye_gaze.cpp b/src/runtime/xr/eye_gaze.cpp
+--- a/src/runtime/xr/eye_gaze.cpp
++++ b/src/runtime/xr/eye_gaze.cpp
+@@ -38,7 +38,7 @@
+   }
+   XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
+   std::strcpy(si.actionSetName, "venture_eye_gaze");
+-  std::strcpy(si.localizedActionSetName, "Venture eye gaze");
++  std::strcpy(si.localizedActionSetName, "Encore eye gaze");
+   if (XR_FAILED(::xrCreateActionSet(instance, &si, &set))) return false;
+   XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
+   std::strcpy(ai.actionName, "gaze");
+diff --git a/src/runtime/xr/menu_chord.cpp b/src/runtime/xr/menu_chord.cpp
+--- a/src/runtime/xr/menu_chord.cpp
++++ b/src/runtime/xr/menu_chord.cpp
+@@ -76,7 +76,7 @@
+   if (chord_set) return XR_SUCCESS;
+   XrActionSetCreateInfo ci{XR_TYPE_ACTION_SET_CREATE_INFO};
+   std::strcpy(ci.actionSetName, "venture_menu_chord");
+-  std::strcpy(ci.localizedActionSetName, "Venture optional menu chord");
++  std::strcpy(ci.localizedActionSetName, "Encore optional menu chord");
+   ci.priority = 0; // Never outrank a game's higher-priority action set.
+   auto result = ::xrCreateActionSet(instance, &ci, &chord_set);
+   if (XR_FAILED(result)) return result;
+diff --git a/src/runtime/xr/panel_xr.cpp b/src/runtime/xr/panel_xr.cpp
+--- a/src/runtime/xr/panel_xr.cpp
++++ b/src/runtime/xr/panel_xr.cpp
+@@ -164,7 +164,7 @@
+       std::vector<const char *> instance_list, device_list;
+       for (auto &n : instance_names) instance_list.push_back(n.c_str());
+       for (auto &n : device_names) device_list.push_back(n.c_str());
+-      VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "Venture 2D panel", 1, "Venture", 1, version};
++      VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "Encore 2D panel", 1, "Encore", 1, version};
+       VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+       ici.pApplicationInfo = &app;
+       ici.enabledExtensionCount = std::uint32_t(instance_list.size());
+@@ -375,7 +375,7 @@
+   auto &h = host_xr();
+   XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+   std::strcpy(set.actionSetName, "venture_panel");
+-  std::strcpy(set.localizedActionSetName, "Venture panel");
++  std::strcpy(set.localizedActionSetName, "Encore panel");
+   if (XR_FAILED(::xrCreateActionSet(h.instance, &set, &set_))) return false;
+   std::array<XrPath, 2> paths{};
+   if (XR_FAILED(::xrStringToPath(h.instance, "/user/hand/left", &paths[0])) ||

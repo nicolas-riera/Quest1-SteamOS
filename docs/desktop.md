@@ -294,8 +294,10 @@ docs/streaming.md "The capture"):
 - Session detection: Steam's stream threads (`CGameStreamVide...`) exist only while a session runs; q1apps looks for
   them once a second. Nothing else runs outside a session (user's rule: active only when used, no cost in the
   headset).
+- (Since 2026-12-24 the picture is drawn straight into the encoder's memory, on a thread and a GPU queue of its own: docs/streaming.md, "The
+  spectator's picture drawn into the encoder's memory". The copies below are the fallback.)
 - While a session runs q1apps creates `/tmp/quest1-spectator`; Monado's warp (comp_window_mdp.c, `spect_tick`)
-  then turns the left eye's undistorted image (scene mode), cropped to 16:10 around the view axis, into a 1280x720
+  then turns the left eye's undistorted image (scene mode), cropped to 16:9 around the view axis, into a 1280x720
   NV12 frame on the GPU every second vsync (36 a second; "30 a second" checked once a vsync gave 24), and a thread of
   its own writes it to `/dev/shm/quest1-spectator` (two frames + a header with a sequence number), 1.6 ms a frame.
   Monado frees all of it 5 s after the file goes away. The copy time is logged every 10 s ("spectator: ...

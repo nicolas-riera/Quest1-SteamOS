@@ -1,0 +1,54 @@
+For a headset with 4 GB of memory and 64 of storage: when memory counts as short, what the Java machine takes, how long a log
+grows.
+
+diff --git a/src/common/log.cpp b/src/common/log.cpp
+--- a/src/common/log.cpp
++++ b/src/common/log.cpp
+@@ -64,7 +64,7 @@ std::condition_variable &g_wake = *new std::condition_variable;
+ bool g_wake_now = false;  // requires g_mutex
+ // A run's log stops taking info and lower lines past the limit, and warnings
+ // and errors past twice it. Requires g_mutex, like the counts below.
+-std::uint64_t g_limit = std::uint64_t(256) << 20;
++std::uint64_t g_limit = std::uint64_t(1) << 20;  // Encore: 256 MiB on a PC; every log of the headset stops at 1
+ std::uint64_t g_buffered = 0;  // bytes taken for the current file
+ std::uint64_t g_capped[2]{};   // info and lower, and warning or error lines left out past the limit
+ std::uint64_t g_dropped = 0;   // lines left out while both buffers were full
+diff --git a/src/runtime/core/memory_pressure.cpp b/src/runtime/core/memory_pressure.cpp
+--- a/src/runtime/core/memory_pressure.cpp
++++ b/src/runtime/core/memory_pressure.cpp
+@@ -14,8 +14,8 @@
+ 
+ namespace venture::memory_pressure {
+ namespace {
+-constexpr std::uint64_t GiB = 1ull << 30, MiB = 1ull << 20;
+-constexpr std::uint64_t kHysteresis = 512 * MiB;
++constexpr std::uint64_t MiB = 1ull << 20;
++constexpr std::uint64_t kHysteresis = 100 * MiB;
+ 
+ struct Releaser {
+   std::string name;
+@@ -83,7 +83,10 @@ void monitor() {
+ }  // namespace
+ 
+ Level classify(std::uint64_t available, std::uint64_t limit, Level previous) noexcept {
+-  const auto tight = std::max(2 * GiB, limit / 16), critical = std::max(1 * GiB, limit / 32);
++  // Encore: the headset has 4 GB, Steam and SteamVR beside the game. A game should leave 400 to 700 MB; with
++  // a PC's thresholds (2 GiB and 1 GiB) the caches would be emptied every 5 s for ever.
++  (void)limit;
++  constexpr auto tight = 400 * MiB, critical = 250 * MiB;
+   // A raised level stays until headroom clears its threshold by the hysteresis margin.
+   if (available < critical || (previous == Level::critical && available < critical + kHysteresis)) return Level::critical;
+   if (available < tight || (previous != Level::normal && available < tight + kHysteresis)) return Level::tight;
+diff --git a/src/runtime/java/jvm.cpp b/src/runtime/java/jvm.cpp
+--- a/src/runtime/java/jvm.cpp
++++ b/src/runtime/java/jvm.cpp
+@@ -157,7 +157,8 @@ bool start_jvm(const JvmOptions& options, std::string* error) {
+     // The heap stays above 4 GiB: HotSpot would otherwise place it just below,
+     // where native games reserve fixed windows (a 32-bit game address space at
+     // 0x80000000). Oops stay compressed and zero-based.
+-    std::vector<std::string> values{"-Xss4m", "-XX:+UseG1GC", "-Xms32m", "-Xmx1g", "-XX:HeapBaseMinAddress=4g",
++    // Encore: one collector thread and half the ceiling, for 4 GB in all. Engines hold little in Java: an activity, the sound.
++    std::vector<std::string> values{"-Xss4m", "-XX:+UseSerialGC", "-Xms16m", "-Xmx512m", "-XX:HeapBaseMinAddress=4g",
+                                     "-Djava.awt.headless=true"};
+     if (!options.agent_path.empty()) {
+       const auto agent = paths::from_utf8(options.agent_path);

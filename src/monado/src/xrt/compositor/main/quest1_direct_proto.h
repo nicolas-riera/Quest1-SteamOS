@@ -21,13 +21,17 @@ enum q1d_msg_type
 	Q1D_BUFFER = 1,
 	//! layer -> Monado: image `index` holds the finished frame `frame`, rendered with `pose`
 	Q1D_FRAME = 2,
-	//! Monado -> layer: Monado no longer reads image `index`
+	//! Monado -> layer: Monado no longer reads image `index`; with half Q1D_STREAM_HALF, stream buffer `index` (a Q1D_PICTURE's)
 	Q1D_RELEASE = 3,
 	//! Monado -> layer: frame `frame` is on the panels (time_ns, CLOCK_MONOTONIC)
 	Q1D_DISPLAYED = 4,
 	//! layer -> Monado: the texture of a panel that Monado is to read itself (struct q1d_page), in place `index` (< Q1D_PAGES):
 	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
 	Q1D_PAGE = 5,
+	//! layer -> Monado: Steam Link VR's newest picture, in stream buffer `index`: where it lies is in `stream`'s `baked` and each half's `uv`, `inside`,
+	//! `place`, `tile` and `clip`. With it comes a sync file (SCM_RIGHTS) when the GPU is still at it. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
+	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
+	Q1D_PICTURE = 6,
 };
 
 //! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -40,9 +44,10 @@ enum q1d_msg_type
 //! just before (quest1_vblank_phase.h)
 #define Q1D_TICK_LEAD_NS 12500000
 
-//! The rate the panels start at, by its name. Samsung's take others (quest1_refresh.h): the list is q1d_vsync::rates
+//! The rate the panels start at, by its name. They take others, AUO's 60, Samsung's more (quest1_refresh.h): the list is
+//! q1d_vsync::rates
 #define Q1D_HZ_BASE 72u
-#define Q1D_RATES 4
+#define Q1D_RATES 5
 //! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any other rate (the DSI PLL
 //! spreads its clock downwards by up to 0.5 %)
 static inline int64_t
@@ -50,11 +55,11 @@ q1d_real_period_ns(uint32_t hz)
 {
 	return 13924000ll * Q1D_HZ_BASE / hz;
 }
-//! A period the panels can have, 104 Hz (9.64 ms) to 72: q1d_vsync::period_ns is anything else before Monado's first vsync
+//! A period the panels can have, 104 Hz (9.64 ms) to 60 (16.71): q1d_vsync::period_ns is anything else before Monado's first vsync
 static inline int
 q1d_period_ok(int64_t period_ns)
 {
-	return period_ns > 9000000 && period_ns < 16000000;
+	return period_ns > 9000000 && period_ns < 18000000;
 }
 //! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
 //! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
@@ -68,6 +73,21 @@ q1d_rate_mhz(uint32_t hz, int64_t period_ns)
 	return (uint32_t)((1000000000000ll + p / 2) / p);
 }
 
+//! q1d_vsync::rates from the lowest to the highest, as SteamVR's buttons and Steam's slider show them: `up`. Returns how many
+static inline uint32_t
+q1d_rates_up(const uint32_t rates[Q1D_RATES], uint32_t up[Q1D_RATES])
+{
+	uint32_t n = 0;
+	for (; n < Q1D_RATES && rates[n] != 0; n++) {
+		uint32_t at = n;
+		for (; at > 0 && up[at - 1] > rates[n]; at--) {
+			up[at] = up[at - 1];
+		}
+		up[at] = rates[n];
+	}
+	return n;
+}
+
 struct q1d_vsync
 {
 	uint32_t seq;      //!< odd while Monado writes: read until two equal even values frame the copy
@@ -76,7 +96,7 @@ struct q1d_vsync
 	int64_t period_ns; //!< the measured period
 	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
 	uint32_t hz;       //!< the rate the panels run at, by its name (0: an older Monado)
-	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
+	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then the others upwards; 0: no more. One that did not hold is
 	//! taken away
 	uint32_t rates[Q1D_RATES];
 	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its
@@ -84,8 +104,9 @@ struct q1d_vsync
 	uint32_t pages[4];
 };
 
-//! q1d_stream_half::cover
-#define Q1D_COVERS 8
+//! q1d_stream_half::cells: squares of Q1D_CELL pixels of the frame's buffer, 64 a row, 2048 x 2048 pixels at most
+#define Q1D_CELL 32
+#define Q1D_CELL_ROWS 64
 #define Q1D_COVER_ALL 0xffffffffu
 
 //! Q1D_PAGE's places
@@ -132,16 +153,22 @@ struct q1d_msg
 		float key_lo, key_hi, key_min;  //!< transparent up to lo, opaque from hi; opacity floor
 		float scale[3], post[3], floor_; //!< scale in linear light, after the sRGB encoding, the encoded floor
 		uint32_t srgb;                  //!< the picture holds sRGB values (else linear)
+		uint32_t baked;                 //!< the key is out of the picture already: premultiplied, its alpha what is left of it
 		uint32_t trivial;               //!< scale and post 1, floor 0: no colour work where only one layer shows
 		//! nothing was drawn into the frame's buffer (vrcompositor ran no eye pass: the dashboard closed and no
 		//! overlay): the picture alone, the buffer left unread
 		uint32_t empty;
+		//! the picture is not this frame's own but the newest that came by itself (Q1D_PICTURE): `world` says where the frame is, the rest of the
+		//! halves' places is the picture's. vrcompositor's frames and the stream's pictures then keep their own pace (quest1_live.c)
+		uint32_t live;
 		//! per half of the display image
 		struct q1d_stream_half
 		{
 			//! the frame buffer's (x, y) in NDC (row 0 at y = +1), as the row (x, y, 1) times h (row-major 3x3), gives
 			//! the picture's view's (x, y, w) clip coordinates (vrcompositor's re-projection of the picture)
 			float h[9];
+			float world[12]; //!< `live`: the frame buffer's (x, y, 1) to the world's (X, Y, Z, W) (quest1_picture.h)
+			float clip[12];  //!< Q1D_PICTURE: the world to the picture's (x, y, w); h is the two together
 			float uv[4];     //!< the view in the stream buffer: u0, v0, u1, v1 (clip -1..1 -> u0..u1, +1..-1 -> v0..v1)
 			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
@@ -150,10 +177,14 @@ struct q1d_msg
 			//! src/vklayer-steamvr/quest1_backdrop.c); 0: the one of both, `buf`
 			uint32_t own_buf;
 			uint32_t none;   //!< this half has no picture: its frame is all there is
-			//! the parts of the frame's buffer that something was drawn into (u0, v0, u1, v1): the rest is empty, and
-			//! Monado shows the picture there without reading the frame. Q1D_COVER_ALL: not known
+			//! 1 + the buffer that holds the room view behind the keyed picture, this half's in the left or right half of it, seen
+			//! as the frame is and half as large (quest1_roomview.c); 0: it is in the frame's buffer, or there is none
+			uint32_t room;
+			//! the cells of the frame's buffer that something was drawn into, a bit each (bit 0 at the left, row 0 at the
+			//! top), and how many: the rest is empty, and Monado shows the picture there without reading the frame.
+			//! Q1D_COVER_ALL: not known, anywhere
 			uint32_t ncover;
-			float cover[Q1D_COVERS][4];
+			uint64_t cells[Q1D_CELL_ROWS];
 		} half[2];
 	} stream;
 	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
@@ -178,6 +209,9 @@ struct q1d_msg
 //! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 //! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 #define Q1D_STREAM_HALF 4
-#define Q1D_STREAM_BUFS 8
-//! Of them, Steam Link VR's; the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
-#define Q1D_LINK_BUFS 4
+#define Q1D_STREAM_BUFS 13
+//! Of them, Steam Link VR's: two that the last warps read, one that waits, the newest, one being copied into (a fifth is made only when
+//! no other is free); the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
+#define Q1D_LINK_BUFS 5
+//! ... and from here on for the room view, one for each of the layer's images (quest1_roomview.c)
+#define Q1D_ROOM_BUFS_AT 9

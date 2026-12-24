@@ -1,0 +1,144 @@
+What SteamVR and its launch ask for: something for the eyes behind a frame of panels alone (xr/backdrop.h), an exit status that says when
+no picture was shown (encore/outcome.h), and the Java tools out of reach of the filter for a game's system calls
+(encore/fixed_addresses.h).
+
+diff --git a/src/runtime/core/thread.cpp b/src/runtime/core/thread.cpp
+--- a/src/runtime/core/thread.cpp
++++ b/src/runtime/core/thread.cpp
+@@ -1,4 +1,5 @@
+ #include "core/capture.h"
++#include "encore/outcome.h"
+ #include "core/pc_trace.h"
+ #include "core/thread_lifetime.h"
+ #include "platform/runtime_child.h"
+@@ -682,6 +683,9 @@ void flush_guest_process_files(int status) {
+   std::lock_guard decision(worker_exit_mutex);
+   if (auto failure = failure_on_exit.load()) record_guest_process_failure(failure);
+   status &= 255;
++  // Encore: a game that was refused a texture and never showed a picture did not end well, whatever it says
++  if (const int told = encore::outcome().status(status); told != std::exchange(status, told))
++    log::error("runtime", "The game ended without a picture shown: one of its textures was refused (above)");
+   // exit_group is terminal. Later teardown requests must not replace the
+   // original status (in particular, killProcess(0) after a fatal guest signal).
+   int expected = -1;
+diff --git a/src/runtime/hle/vrapi/layers.cpp b/src/runtime/hle/vrapi/layers.cpp
+--- a/src/runtime/hle/vrapi/layers.cpp
++++ b/src/runtime/hle/vrapi/layers.cpp
+@@ -1,4 +1,5 @@
+ #include "hle/vrapi/layers.h"
++#include "common/environment.h"
+ #include "common/log.h"
+ #include <algorithm>
+ #include <format>
+@@ -350,7 +351,9 @@ static XrResult translate_native(const LayerHeader &header, const XrView *eyes,
+     dst.projection.views = dst.views;
+     append(dst.projection);
+   } else if (header.type == 3) { // VRAPI_LAYER_TYPE_CYLINDER2
+-    const bool native_cylinder = host_xr().enabled_extensions.contains("XR_KHR_composition_layer_cylinder");
++    // Encore: ENCORE_DRAW_CYLINDERS=1 draws them here as before SteamVR took them, to compare
++    static const bool drawn_here = venture::environment::getenv("ENCORE_DRAW_CYLINDERS") != nullptr;
++    const bool native_cylinder = !drawn_here && host_xr().enabled_extensions.contains("XR_KHR_composition_layer_cylinder");
+ #ifndef __ANDROID__
+     // Desktop has a renderer for the exact geometry.
+     if (!native_cylinder) return unsupported("host lacks XR_KHR_composition_layer_cylinder");
+diff --git a/src/runtime/hle/vrapi/submit.h b/src/runtime/hle/vrapi/submit.h
+--- a/src/runtime/hle/vrapi/submit.h
++++ b/src/runtime/hle/vrapi/submit.h
+@@ -29,6 +29,7 @@
+ #include <vector>
+ 
+ #include "common/log.h"
++#include "encore/crash.h"
+ #include "core/wait.h"
+ #include "hle/vrapi/layers.h"
+ #include "hle/vrapi/state.h"
+@@ -71,6 +72,7 @@ inline std::int32_t rejected(std::int32_t code, const char *why) {
+ template <class Images>
+ std::int32_t submit_frame(Mobile *mobile, const Submit *frame, const FenceMap *fences) {
+   if (!mobile || !frame) return rejected(invalid, "no ovrMobile or frame");
++  const encore::Doing now("vrapi_SubmitFrame2");
+   auto r = ensure_frame(frame->frame_index, mobile);
+   if (XR_FAILED(r)) return result(r, "SubmitFrame2 wait");
+   std::unique_lock lock(state().mutex);
+diff --git a/src/runtime/platform/posix/java_host.cpp b/src/runtime/platform/posix/java_host.cpp
+--- a/src/runtime/platform/posix/java_host.cpp
++++ b/src/runtime/platform/posix/java_host.cpp
+@@ -1,4 +1,5 @@
+ #include "platform/java_host.h"
++#include "encore/fixed_addresses.h"
+ 
+ #include <dlfcn.h>
+ #include <fcntl.h>
+@@ -72,7 +73,11 @@ int run_process(const std::vector<std::string>& args, const std::vector<std::str
+     posix_spawn_file_actions_adddup2(&actions, 1, 2);
+   }
+   pid_t pid;
+-  int error = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
++  int error;
++  {
++    const encore::FixedAddresses outside_the_games;
++    error = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
++  }
+   posix_spawn_file_actions_destroy(&actions);
+   if (error) throw std::system_error(error, std::generic_category(), "posix_spawn(converter)");
+   int status;
+diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
+--- a/src/runtime/xr/session.cpp
++++ b/src/runtime/xr/session.cpp
+@@ -3,6 +3,9 @@
+ #include "xr/grip_toggle.h"
+ #include "xr/system_keyboard.h"
+ #include "xr/stats_overlay.h"
++#include "encore/outcome.h"
++#include "encore/rules.h"
++#include "xr/backdrop.h"
+ #include "common/first_frame_progress.h"
+ #include "common/injected_modules.h"
+ #include "common/startup_progress.h"
+@@ -107,7 +110,7 @@ XrResult display_refresh_rate(XrSession handle, float *out) {
+                                        DisplayTiming::Source::host);
+     }
+   }
+-  *out = session().display_timing.reported_rate();
++  *out = encore::nominal_rate(session().display_timing.reported_rate());
+   return XR_SUCCESS;
+ }
+ 
+@@ -475,6 +478,7 @@ XrResult Session::destroy(SessionOwner requested) {
+   reset_grip_session(handle);
+   keyboard::reset_session(handle);
+   stats_overlay::reset_session(handle);
++  backdrop::reset_session(handle);
+   if (host_waiter) {
+     {
+       std::lock_guard waiter_lock(host_waiter->mutex);
+@@ -1190,6 +1194,12 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+     led_info.displayTime = host_frame.predictedDisplayTime;
+     info = &led_info;
+   }
++  // Encore: something for the eyes behind a frame of panels alone (xr/backdrop.h)
++  std::shared_ptr<const backdrop::Frame> with_backdrop;
++  if (info && (with_backdrop = backdrop::extend(handle, *info, owned))) {
++    info = &with_backdrop->info;
++    if (owned) owned = with_backdrop;
++  }
+   // The system keyboard's panel goes on top of the game's layers, for every
+   // API. The extended End owns the game's owner, so an asynchronous End keeps
+   // both alive; keyboard_frame keeps it for a synchronous one.
+@@ -1213,6 +1223,8 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+   // An asynchronous submission returns success now; a failed host End is the
+   // result of the guest's next wait or End, which take this request. A refused
+   // request leaves `owned` and `completed` to this thread.
++  // Encore: the frame before's End is over, or nearly: with the thread still taken this one would be made here, and hold the game up
++  if (owned && completed && host_waiter) host_waiter->await_end();
+   const bool async = owned && (completed || async_end_ready()) && request_host_end(*info, owned, completed);
+   std::optional<HostQueueLock> queue;
+   XrResult result = XR_SUCCESS;
+@@ -1249,6 +1261,7 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+   if (XR_SUCCEEDED(result) && lead_active() && !async) request_host_wait();
+   if (XR_SUCCEEDED(result)) {
+     ++frame_index;
++    encore::outcome().frames.fetch_add(1, std::memory_order_relaxed);
+     {
+       const auto now = monotonic_ns();
+       const auto period = display_timing.period.load();

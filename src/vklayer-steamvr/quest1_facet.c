@@ -638,14 +638,14 @@ static void fx_mem_req(VkMemoryRequirements *r)
 
 static VKAPI_ATTR void VKAPI_CALL fx_GetPhysicalDeviceMemoryProperties(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties *p)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	((PFN_vkGetPhysicalDeviceMemoryProperties)in->gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties"))(pd, p);
 	fx_mem_patch(p);
 }
 
 static VKAPI_ATTR void VKAPI_CALL fx_GetPhysicalDeviceMemoryProperties2(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties2 *p)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	PFN_vkGetPhysicalDeviceMemoryProperties2 f = (PFN_vkGetPhysicalDeviceMemoryProperties2)in->gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties2");
 	if (!f)
 		f = (PFN_vkGetPhysicalDeviceMemoryProperties2)in->gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties2KHR");

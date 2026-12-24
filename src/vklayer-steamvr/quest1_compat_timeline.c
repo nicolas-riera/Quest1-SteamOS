@@ -258,12 +258,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitSemaphores(VkDevice device, const VkSe
 	}
 }
 
+static void wait_signal_submitted(struct device *d, VkSemaphore s); // quest1_compat_sync.c
+
 static VKAPI_ATTR VkResult VKAPI_CALL GetSemaphoreFdKHR(VkDevice device, const VkSemaphoreGetFdInfoKHR *info, int *fd)
 {
 	struct device *d = device_of(device);
 	struct tsem *t = tsem_get(info->semaphore);
-	if (!t)
+	if (!t) {
+		wait_signal_submitted(d, info->semaphore);
 		return d->GetSemaphoreFdKHR ? d->GetSemaphoreFdKHR(device, info, fd) : VK_ERROR_INVALID_EXTERNAL_HANDLE;
+	}
 	if (info->handleType != VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT) {
 		tsem_put(t);
 		return VK_ERROR_INVALID_EXTERNAL_HANDLE;

@@ -1,0 +1,33 @@
+A game made for newer headsets only has no version for this one, and the library does not say so: its page does.
+
+diff --git a/src/common/meta/store.cpp b/src/common/meta/store.cpp
+--- a/src/common/meta/store.cpp
++++ b/src/common/meta/store.cpp
+@@ -1145,6 +1145,15 @@
+   const auto entitlement = library();
+   return std::ranges::find(entitlement.games, id, &Game::id) != entitlement.games.end();
+ }
++bool Store::for_headset(std::string_view id) const {
++  require_id(id);
++  const auto response = query("6549406941839522", {{"itemId", id}, {"hmdType", store_headset()}});
++  const auto &item = field(field(response, "data"), "item");
++  if (str(item, "id") != id)
++    throw std::runtime_error("Meta did not return the listing of this app.");
++  const auto &live = field(item, "latest_supported_binary");
++  return quest_app(item) && digits(str(live, "id")) && android_build(live);
++}
+ Plan Store::owned_plan(std::string_view id) const {
+   require_id(id);
+   // The live headset release is independent of the upload/version listing.
+diff --git a/src/common/meta/store.h b/src/common/meta/store.h
+--- a/src/common/meta/store.h
++++ b/src/common/meta/store.h
+@@ -204,6 +204,8 @@
+   Snapshot owned_listing(std::string_view id) const;
+   // Whether this account owns the app: its listing's answer, else the library.
+   bool owns(std::string_view id) const;
++  // Encore: whether Meta has a version of the app for the headset this says it is (set_store_headset).
++  bool for_headset(std::string_view id) const;
+   Plan owned_plan(std::string_view id) const;
+   // Installed builds use their own binary's catalog, never a newer build's
+   // files.

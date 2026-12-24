@@ -20,6 +20,8 @@ NATIVE = [
     ("src/steamvr-quest1/test_chaperone_show.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/q1desktop/test_pointer_still.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/q1desktop/test_phys_pointer.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/encore/test_model.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/encore/test_art.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_chaperone_anchor.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_floor_height.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_stereo_sgm.cpp", "c++", ["-std=gnu++17", "-O2"]),
@@ -43,9 +45,10 @@ NATIVE = [
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_decode_said.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_late_start.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_own_pace.c", "c", ["-std=gnu11"]),
     ("src/q1denoise/test_denoise.c", "c", ["-std=gnu11", "-lm"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
-    ("src/v4l2shim/test_head_rate.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/v4l2shim/test_head_line.c", "c", ["-std=gnu11", "-lm"]),
     ("src/v4l2shim/test_encode_clock.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
@@ -59,6 +62,9 @@ NATIVE = [
     ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
     ("src/v4l2shim/test_vrlink_caps.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_appcopy.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/vklayer-steamvr/test_appring.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_walls.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_backdrop.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_eyerect.c", "c", ["-std=gnu11", "-lm"]),
@@ -96,9 +102,16 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_pad.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_draw.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_pace.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_page.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_gpu.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
+    ("src/v4l2shim/test_spect_client.c", "c", ["-std=gnu11", "-lpthread"]),
+    ("src/v4l2shim/test_spect_encode.c", "c", ["-std=gnu11", "-lpthread", "-ldl"]),
+    ("src/vklayer-steamvr/test_page_hud.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
@@ -107,10 +120,12 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_cover.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_warp_soa.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_picture.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_refresh.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_key_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
@@ -124,6 +139,8 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
+    "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
@@ -140,6 +157,9 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
+    "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
+    "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",
     # SO_DOMAIN, SOCK_NONBLOCK; it includes quest1_sdpmtu.c whole
     "src/btsdpmtu/test_hid_output.c": "it replaces glibc's writev in bluetoothd",
     # futexes
@@ -175,7 +195,8 @@ def test_native(source, lang, flags, tmp_path):
                         str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
-    if source in ("src/camtap/test_roomview_gpu.cpp", "src/monado/src/xrt/compositor/main/test_lift_shaders.c"):
+    if source in ("src/camtap/test_roomview_gpu.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
+                  "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
         # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)

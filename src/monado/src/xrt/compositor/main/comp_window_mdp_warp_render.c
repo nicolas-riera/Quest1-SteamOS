@@ -61,7 +61,7 @@ struct warp_job
 	const struct direct_buf *pics[2];
 	const struct q1d_page *pg; //!< NULL: no panel left out
 	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
-	bool keyed;
+	int keyed; //!< enum warp_key
 };
 
 //! One half's vertices and the lists of its cells, into the vertex and index buffers
@@ -73,7 +73,7 @@ warp_half(const struct warp_job *J, int h)
 	const struct warp_pipes *P = J->P;
 	const struct q1d_stream *st = &D->latest_frame.stream;
 	const struct q1d_page *pg = J->pg;
-	const bool keyed = J->keyed;
+	const int keyed = J->keyed;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
 	// write-combined); a set for each half: the two are made at once
@@ -81,7 +81,6 @@ warp_half(const struct warp_job *J, int h)
 	{
 		float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)], made[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 		struct q1_soa at, on; // (each vertex's places as arrays, quest1_warp_soa.h)
-		uint32_t cmask[WARP_NV]; // each vertex against what the frame holds
 		uint16_t fmask[WARP_NV], list[WARP_GRID * WARP_GRID * 6];
 		uint8_t imask[WARP_NV], gmask[WARP_NV];
 	} mem[2];
@@ -97,19 +96,17 @@ warp_half(const struct warp_job *J, int h)
 		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, sizeof(m->made));
 		q1_soa_inner(&m->on, &st->half[h], m->imask, WARP_NV);
 		for (int i = 0; st->empty && i < WARP_NV; i++) { // an empty frame's border: 3 texels inside its buffer
-			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1));
+			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1) * 0x21);
 		}
 	}
 	// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
 	// the split took 6 ms of CPU a warp, 2026-12-04)
 	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
-	V->ninner[h] = V->nfree[h] = 0;
+	V->ninner[h] = V->nfree[h] = V->ncore[h] = V->ncfree[h] = 0;
 	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
 	const uint32_t ncells = V->ncull[h];
-	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover <= Q1D_COVERS;
-	if (covers) {
-		q1_soa_cover(&m->at, (const float(*)[4])st->half[h].cover, st->half[h].ncover, m->cmask, WARP_NV);
-	}
+	const struct q1_cover_grid held = {m->at.u0, m->at.u1, m->at.v0, m->at.v1, (float)D->in_w, (float)D->in_h, st->half[h].cells, m->fmask};
+	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
 	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
 		q1_soa_page_mask(&m->at, pg->half[h].rect, m->gmask, WARP_NV);
 		int from;
@@ -122,7 +119,7 @@ warp_half(const struct warp_job *J, int h)
 		V->ncull[h] = q1_page_split(m->gmask, m->list, ncells, &V->page_edge[h], &V->page_in[h]);
 		if (covers) { // those the frame holds nothing over come first
 			uint16_t *in = m->list + V->ncull[h] + V->page_edge[h];
-			V->page_free[h] = q1_cover_split(m->cmask, m->fmask, st->half[h].ncover, in, V->page_in[h]);
+			V->page_free[h] = q1_cover_split(&held, in, V->page_in[h]);
 		}
 	}
 	if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
@@ -130,7 +127,13 @@ warp_half(const struct warp_job *J, int h)
 		V->ninner[h] = warp_split_inner(m->imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], m->list,
 		                                V->ncull[h]);
 		if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
-			V->nfree[h] = q1_cover_split(m->cmask, m->fmask, sh->ncover, m->list, V->ninner[h]);
+			V->nfree[h] = q1_cover_split(&held, m->list, V->ninner[h]);
+		}
+		if (sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1] && P->comp_core[keyed][0] != VK_NULL_HANDLE &&
+		    P->comp_core[keyed][1] != VK_NULL_HANDLE) {
+			uint16_t *rest = m->list + V->ninner[h];
+			V->ncore[h] = warp_split_core(m->imask, rest, V->ncull[h] - V->ninner[h]);
+			V->ncfree[h] = st->empty ? V->ncore[h] : covers ? q1_cover_split(&held, rest, V->ncore[h]) : 0;
 		}
 	}
 	memcpy(V->iptr + V->nidx * (1 + h), m->list, ncells * sizeof(uint16_t));
@@ -191,7 +194,9 @@ warp_halves(const struct warp_job *job)
 	}
 }
 
-//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass
+//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass. After the
+//! head-locked overlays, whose pass of a frame without a picture draws every cell in their scissor: the layer leaves a panel out only when
+//! none of them lies over it, but a turn of the head can bring the two together for a frame (2026-12-24: Remote Play's watching icon).
 static void
 warp_draw_page(struct mdp_target *t,
                VkCommandBuffer cmd,
@@ -201,18 +206,27 @@ warp_draw_page(struct mdp_target *t,
                const struct q1d_page_half *ph,
                const struct direct_buf *src,
                const struct direct_buf *pic,
+               const struct direct_buf *room,
                const float lift[2])
 {
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
 	const struct q1d_stream *st = &D->latest_frame.stream;
-	VkDescriptorImageInfo ci[3] = {
+	if (V->page_edge[h] + V->page_in[h] == 0) {
+		return;
+	}
+	const VkRect2D whole = {{0, 0}, {MDP_HALF, D->height}};
+	vk->vkCmdSetScissor(cmd, 0, 1, &whole);
+	vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
+	VkDescriptorImageInfo ci[4] = {
 	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {V->comp_sampler, room != NULL ? room->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
-	                          .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
+	                          .descriptorCount = 4, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
 	vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
 	struct warp_page_push pc = {.c = {.scale = {1, 1, 1, 2}, .post = {1, 1, 1, 0}, .fsize = {0, 0, lift[0], lift[1]}}};
 	if (pic != NULL) {
@@ -226,6 +240,7 @@ warp_draw_page(struct mdp_target *t,
 		}
 		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
 		pc.c.post[3] = st->floor_;
+		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u) + (st->baked ? 32u : 0u))}, sizeof(pc.c.key));
 	}
 	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
 	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
@@ -240,10 +255,42 @@ warp_draw_page(struct mdp_target *t,
 	                            [WARP_PAGE_IN] = {in + V->page_free[h], V->page_in[h] - V->page_free[h]}};
 	for (int k = 0; k < 3; k++) {
 		if (run[k][1] > 0) {
-			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic != NULL][k]);
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic == NULL ? 0 : keyed ? 2 : 1][k]);
 			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
 		}
 	}
+}
+
+//! Call with D->lock held, before the warp's submission: whether it has to wait for V->pic_done, the picture's copy on the layer's queue
+static bool
+warp_picture_wait(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	struct direct_vk *V = &D->vk;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	if (D->pic_fence < 0) {
+		return false;
+	}
+	struct pollfd p = {D->pic_fence, POLLIN, 0};
+	if (poll(&p, 1, 0) != 0) {
+		close_fd(&D->pic_fence);
+		return false;
+	}
+	D->stats.pic_gpu_waits++;
+	const VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, .semaphore = V->pic_done,
+	                                       .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+	                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = D->pic_fence};
+	if (V->pic_done != VK_NULL_HANDLE && vk->vkImportSemaphoreFdKHR(vk->device, &ii) == VK_SUCCESS) {
+		D->pic_fence = -1; // (the driver's now)
+		return true;
+	}
+	static int logged;
+	if (logged++ < 2) {
+		U_LOG_W("mdp: warp: a picture's sync file is not taken by the driver: waited for on the CPU");
+	}
+	(void)poll(&p, 1, 5);
+	close_fd(&D->pic_fence);
+	return false;
 }
 
 //! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
@@ -320,7 +367,15 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 		pics[h] = b;
 	}
-	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
+	const int keyed = st->buf < 0 || st->key < 1 || st->key > 6 ? WARP_KEY_NONE : st->baked ? WARP_KEY_BAKED : WARP_KEYED;
+	struct direct_buf *rooms[2] = {NULL, NULL}; // the room view behind the keyed picture, when the layer drew it apart
+	for (int h = 0; h < 2 && keyed; h++) {
+		const uint32_t from = st->half[h].room;
+		struct direct_buf *b = pics[h] != NULL && from > Q1D_ROOM_BUFS_AT && from <= Q1D_STREAM_BUFS ? &D->stream[from - 1] : NULL;
+		if (b != NULL && b->ahb != NULL && (b->image != VK_NULL_HANDLE || warp_import(t, b, false))) {
+			rooms[h] = b;
+		}
+	}
 	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
 	const struct q1d_page *pg = &D->latest_frame.page;
 	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
@@ -398,6 +453,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
+		if (rooms[h] != NULL && (h == 0 || rooms[h] != rooms[0])) {
+			ib.image = rooms[h]->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
 		if (page != NULL && h == 0) { // (written by Steam's browser, another process, at any time: as vrcompositor reads it)
 			ib.image = page->image;
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
@@ -424,24 +484,22 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		// panel it read them in every pixel, and Remote Play's watching icon (a head-locked overlay shown for the whole
 		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
 		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
-		if (V->page_edge[h] + V->page_in[h] > 0) {
-			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
-		}
 		const int cvar = st->empty ? 2 : 0;
 		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
 			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
-			VkDescriptorImageInfo ci[3] = {
+			VkDescriptorImageInfo ci[4] = {
 			    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 			    {V->comp_sampler, pic->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->comp_sampler, rooms[h] != NULL ? rooms[h]->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
 			VkWriteDescriptorSet cw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->comp_set[h],
-			                           .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			                           .descriptorCount = 4, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
 			                           .pImageInfo = ci};
 			vk->vkUpdateDescriptorSets(vk->device, 1, &cw, 0, NULL);
 			const struct q1d_stream_half *sh = &st->half[h];
 			struct warp_compose_push pc = {
-			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
+			    .key = {st->key_lo, st->key_hi, st->key_min, (float)(st->key + (rooms[h] != NULL ? 8u << h : 0u))},
 			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
 			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
 			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), lift[0], lift[1]},
@@ -467,8 +525,20 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h] - V->nfree[h], 1, V->nfree[h], 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
-			if (V->ncull[h] > V->ninner[h]) {
-				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+			if (V->ncore[h] > 0) { // those wholly in the sharp inset: it alone is read
+				if (V->ncfree[h] > 0) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp_core[keyed][1]);
+					vk->vkCmdDrawIndexed(cmd, V->ncfree[h], 1, V->ninner[h], 0, 0);
+				}
+				if (V->ncore[h] > V->ncfree[h]) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp_core[keyed][0]);
+					vk->vkCmdDrawIndexed(cmd, V->ncore[h] - V->ncfree[h], 1, V->ninner[h] + V->ncfree[h], 0, 0);
+				}
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			}
+			const uint32_t outer = V->ninner[h] + V->ncore[h]; // the frame's edge, the picture's view's, the inset's
+			if (V->ncull[h] > outer) {
+				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - outer, 1, outer, 0, 0);
 			}
 			VkRect2D csc;
 			VkPipeline hpipe = P->comp[keyed][1];
@@ -488,6 +558,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 					vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 				}
 			}
+			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
@@ -513,12 +584,19 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 		}
+		warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
 		vk->vkCmdEndRenderPass(cmd);
 	}
 	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V->qp, 1);
 	vk->vkEndCommandBuffer(cmd);
 
 	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+	const VkPipelineStageFlags reads = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+	if (warp_picture_wait(t)) {
+		si.waitSemaphoreCount = 1;
+		si.pWaitSemaphores = &V->pic_done;
+		si.pWaitDstStageMask = &reads;
+	}
 	int64_t tw0 = os_monotonic_get_ns();
 	vk_queue_lock(vk->main_queue);
 	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, V->fence);

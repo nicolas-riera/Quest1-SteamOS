@@ -1,0 +1,665 @@
+# Quest 1 games one owns: Encore
+
+Issue #168. The Quest 1 games of one's own Meta account, played on SteamOS, through a small app of ours. Not in the releases yet:
+`device/holo-encore.sh` is not called by `install-image.sh`. Marks: **[M]** measured on the headset, **[T]** tested on the PC, **[R]** read in the
+source or the binaries, **[G]** guessed.
+
+**The rule**: no copy, no way around a check. A game of Meta's store that the account does not own does not start, whether it
+came from the library or from a file ("An APK file").
+
+## In short
+
+- **Encore** (`src/encore`, MIT, C++) is a window drawn with cairo and pango: sign in on Meta's own page, the library, install, play,
+  uninstall, and the reason when a game does not start. Steam's library follows by itself. Nothing of it runs once it is closed.
+- **Its engine** (`src/questgames`, GPL-3.0-or-later) is made from [Venture](https://github.com/Villagers654/Venture): the game's arm64 code runs on the
+  headset's CPU itself, with no Android under it. Two programs, `encore-engine` (a game) and `encore-cli` (the account, the store, the
+  downloads). The app speaks to them as separate programs.
+- **Its other half**, 67 MB, comes from Venture's own release on the first use: the Java classes, a JRE, ANGLE, FFmpeg.
+
+## What was tried on the headset
+
+| Date | What | Result |
+| --- | --- | --- |
+| 2026-12-24 | Venture 0.3.2.1 as it is, `try.sh check` | [M] arm64 code on the CPU itself, system calls trapped by seccomp, 32-bit code possible, SteamVR's OpenXR 2.19.3 accepts version 1.0 with `XR_KHR_vulkan_enable2` |
+| 2026-12-24 | `try.sh run hello-vk` | [M] refused: our plan.json had a source that the engine does not know. Fixed, to be run again |
+| 2026-12-24 | our engine, `try.sh check`, `gles` (SteamVR stopped) | [M] Qualcomm's EGL 1.5 and OpenGL ES 3.2 (`V@0555.0`) load by libhybris, draw, and have all the extensions looked for: multiview, with samples too, foveation, framebuffer fetch, ASTC. Then ANGLE all the same: `vkGetSemaphoreFdKHR: VkResult -1`. The cause and the fix are below |
+| 2026-12-24 | the same, second build | [M] the sync files work. Vulkan sees black where OpenGL drew, in RGBA8 and sRGB8, one layer or two; a texture of a gralloc buffer can be made, of two layers too. ANGLE again, and at the end `corrupted size vs. prev_size`: Android 10's `libvulkan.so`: an extension named twice makes it write past its own list (`quest1_names.h`; the engine too gives each name once now) |
+| 2026-12-24 | the same, third build, `gles` | [M] **`gles: own driver`.** Shared as a compressed gralloc buffer in every format, one layer or two; memory of Vulkan's own is black or refused, whichever way. Sync files in both directions (Vulkan's there after 0.51 ms at worst), 2.71 ms for a frame drawn four times over and copied, against 3.72 with `glFinish` and a wait. Multiview, with 4 samples too, samples on one layer: right. Vulkan resolves both views, 5 times in 5. Foveation: every stripe there, everywhere |
+| 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR and nothing to see but black**; they were empty, as the next run showed. On ANGLE it dies at its start |
+| 2026-12-24 | the same, fourth build, `dump quake` | [M] foveation works. Not one of Quake's layers reaches SteamVR, for the reason below ("A frame for SteamVR"). 15 to 19 frames a second all the same: not explained yet |
+| 2026-12-24 | the same, fifth build, `dump quake` | [M] **Quake draws**: the dungeon, the menu and the status bar are in the game's texture and, through Vulkan, in the shared memory. SteamVR's image is black: the copy. 1.8 ms of GPU a picture. After about 18 s a crash in a library of the driver's. `hello-gl` is seen on the panels |
+| 2026-12-24 | the same, sixth build, `gles`, `run quake` | [M] 40 s of Quake without a crash, still black. Of the 16 kinds of copy, `vkCmdBlitImage` is wrong in all that turn the picture over |
+| 2026-12-24 | the own pass for the copy, `run quake`, `trace` | [M] **Quake on the panels**, in both eyes, no crash; 25 frames a second, then 43 with SteamVR's end of a frame on its own thread, then **71 with its picture composited by Monado** ("A frame's time") |
+
+On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
+find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
+programs behind it, 14 MB resident of which 2 MB its own. **No game has run with it, nobody has signed in with it.**
+
+`tools/headset-dev/questgames/try.sh` runs Venture's own release, unchanged, with three apps that their authors give away and that ask Meta
+nothing: Khronos' `hello_xr` in Vulkan and in OpenGL ES (Apache-2.0), and QuakeQuest (GPL-2.0, with the shareware episode; VrApi, as the
+first Quest games). First that, then our engine with the same apps (`OURS=FOLDER`), then a small game that the owner bought.
+
+With our engine, as `steamos`, SteamVR running, from the unpacked `encore-try.tar.gz` (folder `encore/`), each step only if the one before went well:
+
+```sh
+export OURS=$PWD/bin
+./try.sh gles               # the own OpenGL ES driver, step by step: a few seconds, no SteamVR, nothing shown
+./try.sh run hello-vk 25    # OpenXR and Vulkan
+./try.sh run hello-gl 25    # OpenXR and OpenGL ES: "Own driver: in use" in what it prints
+./try.sh run quake 40       # VrApi and OpenGL ES
+./try.sh dump quake 45      # the same, with some of its pictures as files, read at three places on their way ("Look" in the log)
+ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitted" and the seconds of CPU beside the run before
+```
+
+## Why Venture, and why not as it is
+
+[lepton-prep.md](lepton-prep.md) (branch `feat/lepton-prep`) compared the ways: a Quest game wants Meta's VR library, Meta's platform library and Android's own;
+Venture answers all three inside an ordinary Linux program. Its lines were counted for the choice between a cut-down derivative and our own:
+
+| Part | Lines | Taken |
+| --- | --- | --- |
+| Translator of ARM code (`src/jit`) | 149,000 | no: this CPU runs the code |
+| Steam's API for Android games (`hle/steam`) | 51,000 | no, see "Later" |
+| Launcher, Android app and game, OpenXR layer | 38,000 | no: Encore, and `encore-cli` (400 lines) on the store code below |
+| Android's Java classes | 56,000 | yes, compiled, from Venture's release |
+| libc, NDK, VrApi, OpenXR, Vulkan, GLES, sound, Java bridge, linker | ~165,000 | yes |
+| Meta's store, the account, the downloads (`src/common`) | 25,000 | most |
+
+Writing the 165,000 lines again would take months and find the same games' oddities one by one. So: **a derivative, cut down**. It is kept as the
+pinned commit, a list of what is deleted, patches and our own files, as Monado is here (`src/monado`): what we changed can be read in
+a few pages, and a newer Venture is a new commit number and the patches that no longer apply. The first version of the owner's request was
+Venture as a separate program; this replaces it.
+
+### What was cut, and what differs
+
+- `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engine that is left
+  (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of Venture's (`library/no_import.cpp`; APKs
+  are installed by our own `encore/sideload.h`).
+- **32-bit games do not run**: they needed the translator. "32-bit games", below, has how many and what to do.
+- **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
+  its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
+  the rest in OpenSSL and the compiler's library, which ask the CPU first [R].
+- **For 4 GB**: memory counts as short under 400 MB, not 2 GB; a Java heap of 512 MB at most with one collector thread; no sampling of the game's threads.
+  An eye of 1216x1344 at 72 Hz, what Horizon OS gave these games, whatever SteamVR's own are. All [G] until measured.
+- The store is asked for the version for the Quest 1 (`MONTEREY`); Venture asks for the Quest 3's.
+
+### What the engine wants, and what is here
+
+| Wanted | Here |
+| --- | --- |
+| OpenGL ES | the headset's own driver ("The game's own driver", below); ANGLE if that one cannot |
+| Vulkan 1.1; ANGLE also `image_format_list` and `provoking_vertex` [R] | the driver's 1.1, and `QUEST1_VKSHIM_EMULATE=1` for the two, as for Chromium |
+| Timeline semaphores, for SteamVR's client | our layer (`QUEST1_STEAMVR_COMPAT=1`) |
+| OpenXR 1.0 with `XR_KHR_vulkan_enable2` | SteamVR [M]; named by `encore-run`, as the system's file leads to Monado |
+| glibc 2.35, 4 KB pages, seccomp by address, memfd | yes [M, R] |
+| `MAP_FIXED_NOREPLACE` (Linux 4.17), pidfd (5.3) | 4.4 ignores the first; the ranges are looked up as free just before [R]. The second has a fallback [R] |
+| 39-bit addresses | planned for in `address_space.cpp`: 128 GB below 512 GB [R] |
+
+## The game's own driver
+
+2026-12-24. The owner's point: these games were made for one GPU and one driver, and both are here; only the software around them differs. So the
+engine gives them that driver, for OpenGL ES (nearly every early Quest game) as for Vulkan.
+
+**OpenGL ES** (`gfx/native_gles.h`, patch 05): `libEGL_adreno.so` and `libGLESv2_adreno.so` of Meta's vendor partition, loaded by libhybris as the Vulkan
+driver is; Android's `libEGL.so` in front of them is left out. The game's calls go to it as they are: its extensions, its own name in `GL_VERSION`, the
+shaders untouched (for ANGLE, Venture rewrites those that only Qualcomm's compiler accepts), ASTC, its program binaries and shader cache.
+
+| | ANGLE over Vulkan | the own driver |
+| --- | --- | --- |
+| compressed eye textures (UBWC) | the driver's | the driver's, if both sides agree (below) |
+| `GL_OVR_multiview*`, multisampled render to texture | made of Vulkan's | the driver's [R] |
+| `GL_QCOM_texture_foveated`, `tiled_rendering`, `shading_rate` | hidden: ANGLE has none | the driver's [R] |
+| from an eye texture to SteamVR, two layers | a copy in OpenGL, then one in Vulkan | one in Vulkan (it also turns the rows) |
+
+What had to be made is the way to SteamVR, which takes Vulkan images: one memory that both see (`gfx/native_gles_share.cpp`). This GPU compresses RGBA8 (UBWC), and each of its two drivers has rules of its own for when.
+With memory of Vulkan's given to OpenGL (`GL_EXT_memory_object_fd`) they disagreed: black [M]; that it is the compression is likely [G], as it was for Steam's pages
+([steam-gpu.md](steam-gpu.md), 2026-12-15). A gralloc buffer says itself how it is laid out, and Android's own swapchains are made of them. Seven ways are tried in this order, each in four formats and with one layer and two, and the first that is right is used,
+for each format: a gralloc buffer, compressed (with and without other view formats); Vulkan's memory, compressed, dedicated to the image or not; a gralloc buffer, plain; Vulkan's memory, plain, or dedicated.
+If only one-layer pictures can be shared, a layered one goes layer by layer. OpenGL's work comes before Vulkan's by a fence's descriptor (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`); the other way see "The crash" below. All the entry
+points used are exported by the two libraries [R]; the driver finds its context by `pthread_getspecific`, which libhybris maps, and not in a thread slot [R].
+
+**The first run failed on that order, and why** (the fence it is about is no longer used). `vkGetSemaphoreFdKHR` was asked for a sync file from the start; this driver has no other. It makes the file as it takes the submission,
+and answers -1 before that (read in `vulkan.msm8998.so`, 0x7c340) [R]. Our own Vulkan layer gives submissions to the driver on a thread of its own, so the engine asked a moment too early. That
+explains the error; the next run confirms it or not. Fixed on both sides: the layer waits for its thread before it passes the question on (`quest1_compat_sync.c`), as Vulkan promises an
+application, and the engine asks again for up to 100 ms, so that it also works with the layer as it is on the headset. Without a descriptor, the CPU waits for the fence; without one of OpenGL's, `glFinish`.
+
+**It checks itself, and ANGLE stays behind it.** At the first start of an engine build, and at each `--gles-check`, it tries what games do, on pictures of an eye's size, and reads the result back through the
+other driver (`gfx/native_gles_check.cpp`): the shared memory in each format, the order each way, what a frame costs each way, multiview, multiview with 4 samples, samples on one layer, foveation (stripes
+a pixel wide: how many are left at the edge), and two views in a pass for Vulkan games. What works is kept in `own-gles.found`, and later starts check one picture only:
+
+| If this fails | then |
+| --- | --- |
+| the sync file | `glFinish` |
+| the pass into SteamVR's image, for one kind of copy | the blit, or OpenGL makes that picture first |
+| multiview or samples into the shared memory | the game draws into OpenGL's own texture, which is copied into the shared one |
+| foveation on the shared memory | the game's request is ignored |
+| every way to share, or anything before it | ANGLE |
+
+A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
+forces one, for comparing.
+
+[T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
+passes, 40 frames of two layers arrive with their rows and colours right, no descriptor is left open. The sync files are played there, with a driver that has none until it was asked three times. **[G] until the headset says so**: that
+Qualcomm's two drivers agree on a picture's layout, and that foveation works on such a texture.
+
+**Foveation works** [M]: 100 % of the stripes in the middle, 0 % at the edge, on the shared texture, two layers of 4 samples. In the run before it had seemed to do nothing: the check drew one triangle, which this driver
+most likely draws straight into memory, without the tiles that foveation makes smaller [G]. It draws as a game does now (depth, both cleared, 40 draws).
+
+**The driver's shader cache** is kept between runs as Android keeps it for an application (`EGL_ANDROID_blob_cache`, the game's `com.android.opengl.shaders_cache`): 3 entries were found again at the second start of `hello-gl` [M]. An entry may
+now be 1 MiB instead of 64 KiB, since this driver keeps a whole program in one.
+
+**Vulkan**: the calls went to the driver already. What it says of itself is now the driver's too: the five extensions that our layer adds for SteamVR and
+ANGLE (timeline semaphores and others) are not shown to a game (patch 06). A game asking for `VK_EXT_fragment_density_map` finds the driver's own; the map that VrApi and
+`XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R]. That is the next thing to do for Vulkan games.
+
+The engine's own test of the driver ("Multiview resolve self-test") read red 0 for the first eye on one run, and on the next that only the first eye is resolved [M]. It clears a picture of 4 samples in a pass that
+draws nothing. Its remedy, keeping every sample and resolving again, costs this kind of GPU much. `gles` now draws such a pass, five times, and that answer is the one used
+(`gfx/multiview_resolve.cpp`, patch 05); it also clears alone, to see whether the first test is the one that is wrong.
+
+**Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images: their memory given to OpenGL, when format and size allow it. Its rows would then be turned by the
+layer's field of view, up and down exchanged, which SteamVR may refuse.
+
+## A frame for SteamVR
+
+2026-12-24, after the third run.
+
+**Black, for two reasons.** The first was ours and hid every application, SteamVR's `helloxr` too: our layer left out vrcompositor's distortion pass when nothing was streamed (`quest1_scanout.c`, fixed). The second: QuakeQuest's
+frames went to SteamVR without a layer, each one [M]. It asks for its field of view as a whole number (`vrapi_GetSystemPropertyInt`, property 7) and Venture knows that property as a float only: the answer was 0, and a projection of
+0 degrees is refused. Meta's runtime has one function behind both getters and converts (`libvrapiimpl.so`, 0x18316c) [R]; so does ours now, for all properties and statuses (`encore/rules.h`). **The 72 fps of the runs before were those of
+empty frames.** Also after Meta's: the refresh rate is told as 72, not 71.83, and "foveation available" (130) is answered yes to an OpenGL ES game when it is.
+
+**The copy.** One `vkCmdBlitImage` turned Quake's picture over, made it smaller and made it sRGB (SteamVR takes no RGBA8 that is not), and what arrived was black. `gles` tried each kind of copy on the headset [M]: a blit whose offsets are the other way round, which is
+how rows are turned over, draws nothing here, whatever else it does (a flipped blit of ANGLE's had left a panel grey, [steam-gpu.md](steam-gpu.md)); and one from an sRGB8 gralloc image takes its bytes for light, so the picture is encoded twice. The rest is right. So the
+engine copies by a pass of its own (`gfx/native_gles_pass.cpp`), as our layer does with pictures: a triangle over all of SteamVR's image, the turning in its texture coordinates, the game's bytes read as RGBA8 and decoded in the shader if they are sRGB. Two layers go in one pass, two separate eyes in
+one submission; SteamVR's images need no barrier, the game's one. An OpenGL ES game on OpenXR takes the same pass, straight from its own texture: the copy in OpenGL before it is gone. The three other ways (the blit; `glBlitFramebuffer` or a draw in OpenGL, then `vkCmdCopyImage`) are still tried after
+it, in this order, and `gles` says which are right and what a frame costs by each. On the own driver a picture is no longer made smaller on its way: the headset's runtime showed it as the game made it.
+
+Nothing waits until the GPU has done the frame any more (Venture does, for ANGLE): the copy is an ordinary submission to SteamVR's queue, as a Vulkan game's.
+
+**The crash**: not explained yet. Two things of the engine's that touched the driver in odd ways are gone: the driver's debug messages and the GPU timer of `dump`, and the fence from Vulkan to OpenGL. The engine asked for its descriptor until it was
+there, while our layer's thread was submitting the same semaphore: against Vulkan's rules [R]. No fence is needed: a game draws into its pictures in turn, and the copies of the frames before are done by then; a picture that is drawn over in every frame is waited for.
+A crash now names the driver's library and function offset, what called it, and what the engine was at (`encore/crash.h`).
+
+**Panels alone.** Venture found on the Steam Frame that SteamVR shows a frame without a picture for the eyes as black, whatever panels are in it, and makes eyes of the layers it draws itself. Since SteamVR 2.19 takes
+`XR_KHR_composition_layer_cylinder`, a game's cylinder is handed over as it is. So the engine puts a black picture for the eyes behind any frame that has none (`xr/backdrop.h`, patch 07), for OpenXR games as well [G here].
+`ENCORE_DRAW_CYLINDERS=1` draws the cylinder into the eyes, as before 2.19, to compare. (It was first taken for the reason of Quake's black: true of QuakeQuest 1.4.11's menu, but the test's version is 1.4.1, which has no cylinder.)
+
+**Which place turns a picture black** is now a question for the log: with `try.sh dump`, a few pictures are read from the game's texture by OpenGL, from the shared memory by Vulkan, and from SteamVR's image before it goes back
+(`gfx/native_gles_look.cpp`), with a verdict in words and a PPM of each; the driver's own complaints (`GL_KHR_debug`) are written too. `gles` checks the copy into such an image, turned over and scaled.
+
+**A game's depth** (`XR_KHR_composition_layer_depth` in OpenGL ES) is a texture of the game's own now, left out of the frame: SteamVR's warp on the headset is a rotation, which needs none. Before, the engine refused the texture and the game ended,
+with status 0. A game that was refused a texture and showed nothing now ends with status 3.
+
+**"verifier process failed, exit 159"**, once: not a system call that was missing in a list. The kernel traps the system calls made from a game's addresses (0x5580000000 to 0x7f80000000), and what the engine starts inherits that. The Java tools' C library
+lies at a random place below 0x7fb8000000 on this kernel, so in some starts inside [R, arm64 `mmap_base` of Linux 4.4]. They are started without the random part now (`encore/fixed_addresses.h`) [T].
+
+## A frame's time
+
+2026-12-24. Quake is on the panels, right way up and in its colours [M]. Its speed:
+
+| | Frames a second |
+| --- | ---: |
+| the end of the frame on the game's thread | 24.5 to 26 [M] |
+| on a thread of its own (patch 07; `ENCORE_END_HERE=1` is the old way) | 26 to 33 [M] |
+| its picture composited by Monado (below), the dashboard open over it | **71** [M], 43 on the same boot without |
+
+**What held it: the GPU had no time for it.** Its share "25 % busy" was `gpu_busy_percentage`, which stands still while the panels are on (the clock is held at its top, and only its governor counts; frame-features.md). The two traces of a frame (`trace`, below) say the opposite [M]:
+vrwebhelper, on the lowest of the GPU's four rings, always had some 65 batches with the driver, and 69 of 81 were done 3 to 5 ms after hello-vk's own work was, which is what one takes. A ring runs when all above it are empty (or for 6 ms after 50 without, kgsl-starve.patch): the GPU was never idle.
+
+One period of hello-vk's, in ms from the start of the trace (the times its submissions are given to the driver, and done):
+
+| | |
+| --- | --- |
+| 640.0 | vrcompositor gives its frame to the driver. vrwebhelper's batch is on the GPU until 642.9 |
+| 640.1 | the app gives an eye's drawing |
+| 653.7 | vrcompositor's frame is done: 10.8 ms after the GPU was free, Monado's warp among them |
+| 654.3 | the app's is done: **0.6 ms of work that waited 13.6** |
+| 654.0 | vrcompositor gives its next frame, and the GPU is gone again until 665.5 |
+| 657.7 | the app's `xrBeginFrame` submits a wait for that frame (SteamVR's: the app's textures are read until then); 665.9: it goes on |
+
+The kernel's own account says the same (exclusive GPU time in each 13.88 ms, kgsl's tracepoints) [M]:
+
+| | busy | vrcompositor | Monado | the app |
+| --- | ---: | ---: | ---: | ---: |
+| SteamVR alone (its home) | 72 % | 7.7 | 2.3 | |
+| Quake, 40 frames a second | 97 % | 8.8 to 9.2 | 2.2 | 1.9 to 2.6 |
+| hello_xr | 100 % | 8.8 | 3.3 | 1.1 |
+
+So the chain is not one of semaphores: they wait for work that is late. vrcompositor's ring goes before the app's and took 11 to 12 ms of each 13.9 with Monado's; an app had 2 to 3 ms a period, and 5 ms of drawing and copies took two to four of them, as `hello_xr` waits for each eye in turn. The threads are not it
+either: 0.05 to 0.6 ms from a signal to who waits for it, 1.6 at worst.
+
+**Why vrcompositor's frame was that long.** For an app it still did what it did for a stream before 2026-12-04. Its passes with Quake in view, in ms (`/tmp/quest1-gputime`) [M]:
+
+| an eye | |
+| --- | ---: |
+| its own image, 1500x1664: cleared, and the first of three meshes of 3456 indices | 0.8 to 0.95 |
+| the two others, a quad, two curved panels | 0.2 |
+| the third curved panel (144 indices, `distort_geom_reflect_ps`), and the end of the pass | 1.35 to 1.6 |
+| the distortion pass, which lays that over the app's picture | 1.7 |
+
+Twice that is 8.4 of the 8.7 (one distortion pass reads 4.3 to 4.6: Monado's warp comes in between). Then Monado read the result again. Now an app's
+picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, and put under the frame by Monado in the pass it runs anyway. The distortion pass goes (3.4 ms) and most of the clearing (1.2 to 1.5), the copy comes, and what vrcompositor draws over the app stays, the dashboard's three curved panels here: 5.5 ms a frame now, Monado 2.7, the engine 3.5, the GPU 85 % busy [M]. Every app of the headset's own has it, OpenXR or OpenVR, Quest game or not.
+
+Which picture is the app's: vrclient fills a ring of three textures an eye, and vrcompositor's vertex shader takes the newest [R, `distort_vs_reproject_layered`]. Which one that is and its pose are written after vrcompositor recorded its frame, so the copy is recorded as the frame is submitted, in a command buffer after vrcompositor's: before the
+submission that gives the textures back to the app. How, and when the old way is taken: [direct-scanout.md](direct-scanout.md), "an app's picture composited by Monado".
+
+### The play area's walls (2026-12-24)
+
+Near an edge of the play area SteamVR draws its walls over the game: 45 meshes an eye, lines of some pixels all over the view, into the eyes'
+images that otherwise stay empty. So vrcompositor fills two pictures, and Monado's warp reads two instead of one. Beat Saber in a song, 72 Hz, GPU ms per
+13.9 ms without what preempts it [M]:
+
+| | vrcompositor | Monado | the game | frames a second |
+| --- | ---: | ---: | ---: | ---: |
+| walls hidden | 0.79 | 2.1 | 6 | 67-71 |
+| walls shown, drawn by vrcompositor | 3.31 | 4.29 | 6.2 a frame | 36 |
+| the same song, one boot, `vrcwalls` | 5.82 | 2.52 | 3.46 | 57 |
+| walls shown, drawn with the game's picture | 1.1 to 1.45 | 2.18 to 2.26 | 5.7 to 6.7 | 57 to 67 |
+| walls hidden, right after | 1.12 | 2.27 | 6.54 | 71.6 |
+
+Seen in snapshots of the panels, both ways: the same lines at the same places [M].
+
+Now they go with the game's picture (`src/vklayer-steamvr/quest1_walls.c`): vrcompositor's draws are noted as it records them and left out, and made again at
+the submit over the copy of the game's picture. The eyes then hold nothing, and the frame is as one without walls.
+
+- **How they look.** Two shaders of ours (`walls.vert`, `walls.frag`) do what SteamVR 2.19.3's do, lines and squares, read from their SPIR-V [R]. They blend into an
+  sRGB view of the buffer, in linear light, as Monado blended vrcompositor's eye over the picture. On a PC's software driver the same meshes drawn with SteamVR's own
+  shaders and composited as Monado does differ by 2 of 255 at the most, in any pixel [M, `test_walls_gpu.c` with SteamVR's folder]. The lines are as wide as they were, whatever the game's resolution.
+- **Where.** From the eye the game drew its picture for, position included, not from the frame's: they lie in the game's world, and Monado turns both together. The walls' room and
+  that of the distortion pass' poses need not be the same: the way from one to the other is taken from frames that agree on it (`quest1_walls.h`, `struct q1w_room`).
+- **What they lie under.** Everything that vrcompositor draws itself: a controller or the dashboard is over the walls, even one behind them. They end where the game's picture ends.
+- **When vrcompositor draws them itself**: SteamVR's shaders are others (known by their code), a pipeline is in another state, the uniforms are not where they were, the game's picture does not go
+  to Monado by itself; and the first eight frames with walls. If a frame's copy does not come, it shows the last picture, which has its walls, and vrcompositor draws them for a second,
+  then two, four, eight. The log of vrcompositor says each reason ("the play area's walls").
+
+The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
+are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
+
+### The wait at a frame's start (2026-12-24)
+
+Beat Saber in a song had 44.8 frames a second at 90 Hz, exactly half, with the CPU and the GPU half idle. In the trace [M]: `xrBeginFrame` came back 5.9 ms after a vsync, the game drew for 12.5 ms, and ended its frame 9.4 ms into
+the next period; SteamVR let the next one begin only 5.9 ms into the one after. It stood still for 7.4 of every 22 ms.
+
+So the engine asks SteamVR for the next frame (its wait and its begin) as soon as one has ended, on a thread of its own, and the game goes on at once with the time that frame will have, a period later (patch 23, `encore/next_frame.h`).
+It meets the answer when it ends the frame, so no more than one is ever on its way. A song at each rate, the walls shown, two windows of 10 s, one run each [M]; late is a frame of over 1.5 periods, the 1 % low is 1000 / the 99th percentile:
+
+| | frames a second | 1 % low | late in 10 s |
+| --- | ---: | ---: | ---: |
+| 72 Hz, in turn | 71.4, 71.5 | 54 | 5, 2 |
+| 72 Hz, beside the wait | 71.8, 71.9 | 60 | 1, 0 |
+| 90 Hz, in turn | 44.8, 44.9 | 36 to 38 | all |
+| 90 Hz, beside the wait | 56.8, 57.6 | 43 | 44 % |
+| 104 Hz, in turn | 51.8, 51.7 | 40 to 41 | all |
+| 104 Hz, beside the wait | 57.9, 57.5 | 47 to 48 | 89 % |
+
+**90 and 104 Hz are out of this CPU's reach in Beat Saber.** From a frame's begin to its end are 13.7 ms beside the wait (11.7 in turn), its main and render threads mostly one after the other: some 70 frames a second at the best. Of the main thread's
+time 63 % is the game's own code, 13 % the engine's, 12 % the kernel's; of the render thread's 41 % is Qualcomm's OpenGL, 19 % the game's, 18 % the engine's; both at 0.3 instructions a cycle, waiting for memory whose clock is at its top [M].
+72 Hz is what Horizon OS ran it at.
+
+So a game goes on beside the wait only when it keeps the rate that way (`Drawing`): not when it draws for longer than a period, and then SteamVR's order gives it every second vsync, evenly, where 57 at 90 Hz were 11 and 22 ms in turn; not when it is
+quick, and has younger poses in turn; not when SteamVR takes long to accept its pictures, the GPU being behind; and not under the dashboard, where the first form had 33.5 frames a second at 104 Hz against 37.9 in turn. That form also never went back
+to the plain order once it had left it, which may be why; no trace was taken there [G]. **The rule is not measured on the headset yet**, nor the spectator's view.
+
+**CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
+a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
+
+### An exception's cost (2026-12-24)
+
+Beat Saber was pressed into the menu in the middle of a song's start, and threw some 30 `NullReferenceException` in each frame from then on: 47 ms a frame, 20 frames a second. Each cost 1.5 ms [M, perf: 47 % of
+the main thread's time in the engine, 15 % in malloc]. A C++ exception, which il2cpp's are, asks `dl_iterate_phdr` once a frame of its stack, and the engine made the whole list again each time: the names of all
+libraries copied, sorted, a mapping made and dropped for the record. The list is now kept until a library comes or goes (patch 22, `Linker::images_epoch`), and the record stays with its thread. A game that
+throws without end is not made right by it, and many throw now and then.
+
+**To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
+then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
+
+## The field of view
+
+A game asks `vrapi_GetSystemProperty...` for it, 7 and 8, and Meta's runtime answers with twice the wider side of the left eye (`libvrapiimpl.so`, 0x183484 and 0x1836e8) [R]. The Quest 1's eye is 52 and 42 degrees to the sides, 47 up and 53 down ([quest1-lens.md](quest1-lens.md)): **104 by 106**.
+The engine works out the same from SteamVR's angles, which are Meta's own here [M: the log's "Host eye FOV"]. Only the very first start of a game had nothing to work with, and was told Venture's nominal 90, for as long as it ran if it asks once: it is told 104 by 106 now (`encore::kSuggestedFov`).
+
+**QuakeQuest's picture in three quarters of the lens' width is the game's own.** While it plays its demo, and in its menu, it draws on a screen of 2 by 1.5 m, 1.5 m away (`SCREEN_COORDS` and `modelScreen` in its v1.4.1 `QuakeQuest_SurfaceView.c`), over a colour of 1 % red: the dark red that reaches the edges of the lens in the snapshots [R].
+A game that is played fills the view.
+
+**The size of an eye is a multiple of what a game is told** (Venture's `eye_scale`): Beat Saber renders 1.206 times as much, so it is told 1008x1114 to render 1216x1344. It shows its start at 1.0 for 15 s. A start that ended in these wrote 1.003 down, the next one was told
+1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only after 90 s now (patch 25,
+`encore/eye_size.h`) [T].
+
+## What Horizon OS did for a game, and what is done here
+
+| Horizon OS on this headset | Here |
+| --- | --- |
+| An eye of 1216x1344, 72 Hz | the same eye, set by `encore-cli` [R]; the rate is the headset's, 72, 90 or 104 Hz. Until 2026-12-24 `encore-cli` held games at 72 whatever the panels did (`VENTURE_FRAME_RATE`) |
+| `vrapi_SetClockLevels`, `XR_EXT_performance_settings`: CPU 0-4 = big cores held at 979, 1344, 1651, 1958, 2304 MHz; GPU 0-5 = 257, 342, 414, 515, 670, 710 MHz (`powerhint.json`) [R] | nothing to raise: while the panels are on, Monado holds the big cores at 1651 MHz at least, and more under load, and the GPU's governor is `performance` ([performance.md](performance.md)). A game that asks for less does not get less: warmer, not slower |
+| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | the threads that wait for and end the display's frames take `SCHED_FIFO` 1 after 72 frames (patch 21), below SteamVR's and the audio's, and the one that waits has CPU 7; the rest is at nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`, whose group keeps a tenth of the time for the others |
+| The game in front: `schedtune` boost of top-app [R] | a cpu cgroup of its own, weight 4096, as Steam's interface has (`q1-cpuset`, new) |
+| Fixed foveation, levels 0 to 4 | the same numbers, read in the last runtime for the Quest 1 (`libvrapiimpl.so`): sharp within 20x26, 17x19 or 13x14 degrees of the lens' middle, then falling to 1/8 or less. OpenGL games, on the own driver only |
+| Dynamic foveation (the level follows the GPU's load) | the level asked for, always |
+| `vrapi_SetExtraLatencyMode` (a frame more of time) | refused by the engine [R]; to be looked at with a game that needs it |
+
+No helper with root was needed: the clocks are Monado's, the groups `q1-cpuset`'s.
+
+## Memory
+
+Android had swap here too, half of the memory: `SwapTotal` 1950172 kB of `MemTotal` 3900352 kB on this very headset [M, 2026-10, recon; that it is zram: G, the size is Android's
+usual one for it]. So zram is no advantage over Android; ours is larger (3 GB) and zstd.
+At its home, Android had 1948 MB available [M]. Here, with Steam and SteamVR idle and the dashboard hidden:
+
+| | MB available |
+| --- | --- |
+| As it is | 887 [M, 2026-12-21] |
+| Steam's and SteamVR's interfaces, unseen, pressed into zram (`q1_webtrim.h`) | 1077 to 1230 [M, 2026-12-21] |
+| With a test program that keeps 800 MB in use, incompressible | 426 [M, 2026-12-21] |
+| Steam's web interface ended while a game runs | about 860 more [M, 2026-12-22, for the ending; not tried with a game] |
+
+So a game has about 1 GB before anything of it is compressed, half of Android's. What follows from the code, **not measured**:
+
+- `encore-run` asks for 1200 MB before the engine starts, and memguard makes them of the interfaces, at once.
+- The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
+- The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
+- Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
+- **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
+  Not done: to be decided with the first game that needs it.
+
+## 32-bit games
+
+**How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
+store passed 100 titles around then, and had 170 in the spring of 2020, 113 of them games ([UploadVR](https://uploadvr.com/oculus-quest-store-stats-2020/)). So: **at most about a hundred, the oldest ones**, less those that moved to 64-bit in an update; no public
+list says which. Venture's compatibility page names 188 games and does not say either. The way to know is to read which `lib/` folder the APKs in an owner's library have.
+
+**How to run them.** This CPU runs 32-bit code, and our kernel has `CONFIG_COMPAT`. But a process is 32-bit or 64-bit, from its start.
+
+| | What it takes | Speed | Against it |
+| --- | --- | --- | --- |
+| **A. The translator back** (Dynarmic, `src/jit`, 149,000 lines of Venture's, plus four files of `cpu/`) | lines out of `cut.txt` and in our CMake file; its caches made to fit 4 GB. The 32-bit side of VrApi, OpenXR, OpenGL ES, the NDK and Java is in our engine already (16,000 lines) [R] | the game's code slower than native, by how much here is unknown; the driver, the engine and SteamVR stay native, 64-bit | memory for translated code; a slow first minute |
+| **B. A 32-bit engine** with Meta's 32-bit driver (`/vendor/lib`) | a 32-bit glibc, JRE, FFmpeg, libhybris and bionic; Meta's 32-bit libraries, which the installer leaves out (`meta-exclude.txt`); an engine written for 64-bit hosts; and SteamVR's client library exists for arm64 only, so a second process and a protocol between them | native | the most work by far, and a second copy of everything in memory |
+| **C. 32-bit code inside the 64-bit engine**, by our kernel | a call that runs a thread in AArch32 with given registers until it makes a system call, faults or gets a signal, and comes back with them (some hundreds of lines, in the arm64 entry code of our 4.4); a CPU back end that uses it in the translator's place. All the rest as in A | native; each call to OpenGL or the system costs two kernel entries, about 1 us [G] | the kernel's most delicate code; only for this headset |
+
+**Recommendation: A first, then C if a game that matters is too slow.** A is known to work with these games on PCs and needs nothing new; C replaces only the translator, keeps all that A brings back, and is what "native speed" means here. B is not worth it. A 32-bit game on Vulkan runs
+with none of them: the engine's 32-bit side has no Vulkan [R].
+
+## Ownership
+
+What Venture does, read for this [R]: the game's own check (`ovr_Entitlement_GetIsViewerEntitled`) becomes a question to Meta about that
+account, without a cache, and "not entitled" goes back to the game (`ovrplatform/provider.cpp`). A download asks first
+(`meta/store.cpp`, `owned_plan`). An attestation that only a real Quest can give is refused. I found nothing that defeats a check.
+
+But it does not see itself as the one that decides, and three things were not taken as they are:
+
+1. **Its Play is "never a launch gate"**: a game that makes no check itself starts without being owned, for instance from an imported APK.
+   `encore-cli play` asks Meta at each start, for every game of the store, and starts nothing without a yes. No answer, no start: **offline play of the
+   store's games does not exist**. There is no import from another headset; an APK file goes by the rule below.
+2. **A paid add-on of unknown state was "entitled"** (when Meta's full list of files is missing). Here it is not. Without that list the game itself is
+   installed, its APK and expansion, and no other file is fetched, not when the game asks for one either. Meta fails to give the list of games with
+   hundreds of add-ons, Beat Saber's songs for one (seen 2026-12-24; until then such a game was not installed at all): songs bought for it do not come yet.
+3. **Mods could replace the bought APK.** Taken out.
+
+A free trial counts its time as on a headset, and ends. `tests/test_encore.py` holds these points.
+
+**Meta's services**: these are Meta's private web services, used with the user's own token by a program that is not
+Meta's, and the engine tells games and Meta's store that the headset is a Quest 1. Meta's terms may forbid it, and Meta can
+break it at any time. The owner decided on 2026-12-24 to publish the source all the same, for this project and this headset alone: `encore-cli` asks
+nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours, `monterey-proteus`, which starts on a Quest 1 alone
+(`encore/kernel.h`; the owner's idea).
+
+## An APK file
+
+2026-12-24 (the owner's request: ALVR, WiVRn, ports of games made for the Quest 1, "not piracy"). `encore-cli add PATH [OBB...]`
+takes an APK, a folder or a ZIP that holds one with its expansion files; the app lists those of the headset's home folder
+(Downloads, what was copied from a PC: [pc-access.md](pc-access.md)) and of USB storage, newest first, and installs the one
+pressed. **No Meta account is needed**, to install, start or remove, unless Meta's store sells the app. Code:
+`src/questgames/files/src/encore/sideload.h` (the installation), `sideload_rules.h` (the decisions), `signature.h`.
+
+- **Read from the APK itself**: package, label, icon, version, minSdk, ABI, `com.oculus.supportedDevices`, what makes it a VR app
+  (`vr_only`, the head-tracking feature, a VR category, VrApi's or OpenXR's library).
+- **Refused**, each with its words: no arm64 code (32-bit, or another processor), minSdk over 29 or a list of devices without the Quest 1,
+  not a VR app, no valid signature, a ZIP with a path that climbs out, several APKs.
+- **Whose it is.** The package name is looked up in [OculusDB](https://oculusdb.rui2015.me) (a community's public database of Meta's
+  store; only the package name is sent, with no account). **Meta itself has no lookup by package name that we know of** [R: Venture uses
+  OculusDB for this too; G that Meta has none]. Sold there (any price that is not clearly nothing, a discounted one too): accepted only if
+  the signed-in account owns it, by its library or by Meta's answer for that app; a trial is not owning. Free or unknown: accepted. No
+  answer: an APK with Meta's platform library (`libovrplatformloader.so`) or a package of Meta's own is refused ("cannot be reached"), any
+  other is accepted and looked up again at its next start. An app that is sold is asked about again at every start.
+  Looked at on 2026-12-24: Beat Saber is there as paid, WiVRn as free, ALVR's and QuakeQuest's packages not at all [T]. The database is
+  a third party's: if it is wrong or gone, so is this check. No list of names is kept here.
+- **Installed** as `games/<package>/<version code>/`, with a plan of Venture's import kind, so the engine, the list, Steam's entry and the
+  uninstall are those of every game. Expansion files (`main.N.<package>.obb`, `patch...`) are taken from the folder, the ZIP, or beside
+  the APK (`<package>/`, `Android/obb/<package>/`), and go beside it. An update needs the same certificate, as on Android (APK Signature
+  Scheme v3 or v2, else the JAR signature, verified); it keeps the expansion files it brings none for. A package installed from the
+  library is not replaced by a file. A lower version is not refused.
+- **Meta's platform calls** are answered by Meta, as for any game: the app declares its own number of an app. Nothing is answered in its place.
+- Not done: data that a port wants in the Android storage (`/sdcard/<folder>`) beside its APK, as some ports of SideQuest do; a port that
+  asks for it must be tried. Nothing of this was run on the headset yet: the installation is tested on the PC with made-up APKs [T].
+
+## Video decoding (MediaCodec): what streaming clients need
+
+Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
+
+- The engine has `AMediaCodec` (`hle/libmediandk/media.cpp`), `AImageReader` (`hle/libmediandk/image_reader.cpp`) and Java's `MediaCodec`
+  (`java/natives/media_bridge.cpp`), all on `media/media.cpp`, which decodes with the FFmpeg of Venture's release through D3D11, Vulkan
+  video, NVDEC or VA-API, else in software. None of these hardware ways exists here, and that FFmpeg is built without V4L2
+  (`--disable-everything`, no `v4l2_m2m` decoder). So **a game's video is decoded by the CPU today**: enough for a short film in a menu,
+  not for a stream (1280x720 is about 100 fps flat out, [streaming.md](streaming.md)).
+- The venus decoder is reached through `libquest1_v4l2.so` (`src/v4l2shim/quest1_vdec.c`), which makes FFmpeg 8's `h264_v4l2m2m` and
+  `hevc_v4l2m2m` work, measured with the system's `ffmpeg`.
+- Missing, in order:
+  1. an FFmpeg with these two decoders: ours built for the engine, or the system's if its ABI is the same (libavcodec 62) (`src/questgames/build.sh`,
+     `encore-setup.py`);
+  2. a patch of `media/media.cpp` (`Decoder::open`, `hardware_decoder`) that takes them for `video/avc` and `video/hevc`, and `encore-run`
+     preloading the shim: some tens of lines, a few days with the tries on the headset. That gives hardware decode with a copy per frame;
+  3. **the frames without a copy**: the NV12 ION buffers imported by the game's GPU API as the `AHardwareBuffer` that `AImageReader` gives
+     out (today: RGBA pictures made by `media/media.cpp` and `media/shaders/yuv_nv12.comp`), so `quest1_vdec.c` has to hand out its buffers'
+     descriptors and `image_reader.cpp` to import them. The large part;
+  4. low latency: no frame held back (the shim does it for vrlink, `quest1_vdec.c`, "DEC_DISPLAY_DELAY"; FFmpeg's way does not ask for it).
+- Size: 1 to 2 weeks to a stream that is worth wearing [G], most of it 3 and the measuring. Whether the current ALVR and WiVRn clients
+  still install on a Quest 1 (their minSdk, their list of devices) is to be tried with their APKs.
+
+## The app
+
+- **Without an account** the app opens on its library, with "Sign in to Meta" and "Install an APK".
+- **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
+  opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
+  version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
+- **The library is scrolled by pulling it**, or with the stick (`pull.h`).
+- `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
+  one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages
+  with made-up contents.
+- **The account**: `encore-cli` alone has the token. It is in a file of mode 0600 (sealed, or in a keyring when there is one), never on a command line, never
+  printed; the game gets answers through a pipe, not the token.
+- **Signing in** happens on Meta's page in a browser; that page ends on an `oculus://` address, which has to come back. Two ways, both listening:
+  the desktop's handler of such links (`encore-sign-in.desktop`: Chromium, Firefox), and Steam's own browser, always there, which has nothing to open
+  them with: its debug port, on this headset alone, tells where the page wants to go. Only the page's navigation is asked for, never what is typed or sent, and only for
+  Meta's pages. Not tried yet [G].
+- **Memory**: a game asks for 1200 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces that nobody sees, at once and
+  up to that much, instead of under 300 MB (`src/memguard/q1_webtrim.h`). The engine counts as an app: when memory runs out it goes first.
+- **Steam's library follows by itself**, with nothing to press: Encore is in it from the first start of Steam (`quest1-encore.service`, once) and behind the
+  dashboard's "+"; each installed game has its entry, with its name and pictures, and loses it when it is uninstalled. Added and removed with Steam's own
+  functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks
+  them, by SteamOS's older way (a `.desktop` file and a `steam://` link), which cannot remove. An entry taken out by hand stays out. Tested against a made-up
+  Steam [T], not on the headset: the names and arguments of Steam's functions are from memory [G].
+- A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
+  reason.
+- Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
+
+### The games' pictures
+
+2026-12-24. They are Meta's own, on Meta's public delivery servers (WebP, addresses signed for some days). What a store page showed that day:
+
+| Kind | Size | Where it goes |
+| --- | --- | --- |
+| landscape | 720x405, 2560x1440 on the game's page | the tiles; Steam's header (920x430) |
+| hero | 2048x614 | Steam's hero (1920x620) |
+| portrait | 360x515 | Steam's capsule (600x900) |
+| square | 720x720 | the next best for the capsule and the icon |
+| icon | | Steam's icon |
+| logo | transparent | Steam's logo, as it is |
+
+- **Each place takes the best kind there is**, then the next one, and at last the name on a colour (`src/encore/art.h`, with its test). A picture of
+  another shape is cropped by a fifth at most; beyond that it is shown whole on a dark copy of itself. Never stretched.
+- **`encore-cli art` fetches them**: the addresses come with the library's answer (`pictures.json`); if that has no landscape or hero, from the game's public store
+  page. Both are asked without the token or anything of the account: Meta's servers see a store page being opened. Only https on `*.oculuscdn.com` and
+  `*.fbcdn.net`, 8 MB and 15 s at most, and only WebP, PNG or JPEG by their first bytes (`encore/rules.h`). A page without one is not asked again for 7 days.
+- **Nothing waits for them**: an entry is in Steam at once with its name drawn, and gets its pictures when they are here; it is given them again only when they change.
+- **They stay on the headset**, in `~/.local/share/encore`, mode 0600, and go with the game, or at the sign-out. None is in the repository: tests and pictures of the app use made-up ones.
+- **Light**: only the tiles on the page are decoded, one at a time, at 400x225, and at most 24 stay in memory. libwebp and libturbojpeg directly: Holo's gdk-pixbuf
+  starts a sandboxed process for each picture.
+- Checked: the arm64 `encore-cli` under qemu, without an account, got the landscape and the hero of one public store page from Meta, and `encore-app --art` made Steam's four
+  pictures of them; the window with made-up pictures, broken and oversized files among them (20 MB resident on a PC) [T]. Not checked: the fields of a signed-in library's answer
+  for the portrait and the logo (`cover_portrait_image` seen on the store's page only, the logos' names from memory), and Steam's functions for them on the headset [G].
+
+## Recentering
+
+2026-12-24, worn, Beat Saber: the right Oculus button held recentred, but did not put the centre where the player was. Meta's contract: a recenter puts LOCAL and
+the floor-level space where the head is, in x, z and yaw, keeps the floor's height, and never moves STAGE.
+
+**The cause** [M, the worn session's log]: at Beat Saber's start the head was 1.70 m above SteamVR's LOCAL, which lies on the floor, so the engine gave the
+game STAGE at a place of its own for LOCAL and the floor level (`xr/reference_spaces.cpp`: `STAGE at [-0.06,1.07,-0.95]`), measured once, the headset not even on yet.
+SteamVR's recenter moves its zero to the head, and the game's spaces stayed 0.95 m, and a turn, from it.
+
+**Now** (`patches/13-recenter.patch`, the arithmetic in `encore/recenter.h`, `tests/test_encore.py`): SteamVR's LOCAL change event is kept from the game until the
+time it names, the head is measured in STAGE, and every LOCAL and floor-level space of the game is made again under it, the game's handle unchanged; then the game gets
+the events. Under the head in STAGE is right whether SteamVR moved STAGE too or not. STAGE is left to SteamVR, which moves it at its own recenter ("Seated and
+Standing"): the engine has nothing fixed to hold it by. The event says nothing of where the old space was (`poseValid` false): SteamVR has its new zero by then.
+A VrApi game's floor-level tracking space was STAGE itself; it is LOCAL_FLOOR now, made again at a recenter with LOCAL, and `RECENTER_COUNT` rises.
+
+The log proves it: `xr: Recenter: the head is at x= z= yaw= in STAGE`, then `xr-space: recentered floor-level space: head x=+0.00 ... z=+0.00 yaw=+0.0`;
+the probe's lines (`after-recenter`, `periodic`) say x, z and yaw too. Not run on the headset yet.
+
+## The saves of the games
+
+2026-12-24. The PC app keeps the saves of the installed games before an installation erases Horizon OS, and Encore's games get them; the same the
+other way. Tested against made-up headsets and folders [T]; **nothing of it has run on a headset**.
+
+### Where a game's save is on Horizon OS, and who can read it
+
+A Quest 1 with Meta's last system (v50, Android 10), as seen by `adb shell` without root (`recon/`: `id.txt`, `mount.txt`, `getprop.txt`, `listings.txt`, `services.txt`):
+
+| Place | What is there | With adb, no root |
+| --- | --- | --- |
+| `/sdcard/Android/data/PKG/files` | Unity's `persistentDataPath`, most games' files | **yes, read and write**: `shell` is in `sdcard_rw`, and `/sdcard` is sdcardfs with `gid=1015,mask=6` [R]. sdcardfs gives what is written there to the game by the folder's name, not by who wrote it [G] |
+| `/sdcard/PKG` | a few older apps | yes, the same |
+| `/sdcard/UE4Game/PROJECT/...` and other folders named by the game | some Unreal games, ports | readable, but nothing says which game's they are: **not taken** |
+| `/sdcard/Android/obb/PKG` | the game's expansion files | readable; no save, not taken |
+| `/data/data/PKG` | `shared_prefs` (Unity's PlayerPrefs), `databases`, `files` | **no** |
+| the same, `run-as PKG` | | only for an app built as debuggable: none of the store's. Not used |
+| the same, `adb backup` | | Android's backup service, `bu` and its question's app are still in v50 [R], but Meta writes that `adb backup` [is not supported](https://developers.meta.com/horizon/documentation/unity/ps-cloud-backup/); each run would need a yes in the headset, and a game can refuse it (`allowBackup`). Not tried, not used |
+
+**Nor from outside of Android.** The app's micro Linux sees the same partition before the wipe, but `userdata` is encrypted file by file
+(`fileencryption=ice` in `fstab.monterey`, `ro.crypto.type=file`), `/sdcard` included (it is `/data/media/0`). The keys are bound to the headset's keymaster and are only there
+once Android has started. A full backup ([app.md](app.md)) holds these files as they are, for that headset and that system alone; no save can be taken out of it.
+
+So what is kept is **the part of the saves that adb can read**. A game that keeps its progress in PlayerPrefs, or a part of it, loses that part, and nothing outside of
+the game tells which games these are. What Meta's cloud keeps stays on Meta's side. The app says "Keep the game saves that can be read", and wherever it names a file made on Horizon OS:
+"Some games also keep progress where Horizon OS lets no PC read it. That part is not in a file made there."
+
+### What is taken
+
+- **Games**: the installed packages that did not come with the system (`pm list packages -3`), without Meta's own (`com.oculus.`, `com.meta.`, `com.facebook.`) and Android's.
+- **Files**: what the game wrote for itself. Left out: caches (`cache`, `UnityCache`), what Unity takes out of the APK (`il2cpp`), mods and libraries, files of a game's own kinds
+  (`apk`, `obb`, `pak`, `assets`, `bundle`...), and any file over 64 MB, which is something downloaded. Nothing that runs, whatever its name: neither ELF, nor DEX, nor scripts.
+- **A game with more than 5000 files or 1 GB left after that** is left out whole: it keeps something else there. The app says how many games and how much before it
+  starts, and writes what was left out to its log.
+- The rules are written twice, `app/src/engine/saves.rs` and `device/quest1-saves.py`, and checked on one list, `tests/saves_cases.json`.
+
+### The file
+
+`Oculus Quest SERIAL 2026-12-24 game saves.q1saves`, in the folder of the backups: a line of JSON (when, which headset, which system, how many files of which game, the hash of the rest), then
+a tar compressed with zstd. It is read again whole once made, and before each use. It is not bound to a headset and can be used as often as one likes. Its members are
+`PKG/data/...`, `PKG/shared/...` and, from Encore only, `PKG/private/...`; a file with anything else in it (a link, `..`, a program, Meta's packages) is refused whole.
+
+From Horizon OS each file is compared with the SHA-256 the headset gives of it. The game is closed first (`am force-stop`).
+
+### In Encore
+
+| Android | The engine's folder (`runtime/hle/libc/vfs.cpp`), under `~/.local/share/encore/data/data/users/ACCOUNT/PKG` |
+| --- | --- |
+| `/sdcard/Android/data/PKG` | `external-data` |
+| `/sdcard/PKG` | `external/PKG` |
+| `/data/data/PKG` | the folder itself: `files`, `shared_prefs`, `databases`, `no_backup` |
+
+After an installation nobody is signed in yet, so the account is not known. `quest1-saves put` (over the cable, as Steam's user) leaves the saves in `~/.local/share/encore/saves/PKG`, and `encore-cli play` moves them to their
+place at the game's next start, once Meta said that the account owns the game and while it does not run (`encore/saves.h`). What the game had there is moved to
+`~/.local/share/encore/saves-kept/PKG-DATE` first; the two last ones of each game stay.
+
+`quest1-saves get` gives the same places back, the private one too: from Encore a save is whole. Of a game that two accounts played, the one played last; saves that no game
+has taken yet count as its own.
+
+### Back on Horizon OS
+
+The page of the way back offers to keep Encore's saves first, while SteamOS still runs. Once the games are installed again and USB debugging is allowed, "Game saves", "Restore" on the headset's page puts them there:
+
+- only to the games that are installed; the others are counted, and the same file can be used again later;
+- what these games have by then goes to a file of its own first (folder `Replaced saves`), and a file that could not be copied is left alone;
+- each file is pushed, then compared by its hash. Files of the old state that the new one does not have are removed, so that two states are not mixed;
+- **the private part cannot be written** without root. Those games are counted as "only in part": a game that keeps everything in PlayerPrefs starts anew there.
+
+## The menu button
+
+2026-12-24. Meta's contract: the left Menu button is the game's, the right Oculus button alone the system's. Our driver gave SteamVR both as `/input/system`. A game's
+`menu/click` SteamVR binds to `/user/hand/left/input/menu`, which the Touch profile did not have [M: `Invalid input type button::click for path
+(/user/hand/left/input/menu)` in `vrserver.txt`]. The left controller has that input now, and while a Quest game runs its presses (a tracked left hand's
+pinch too) go there instead of `/input/system` (`src/steamvr-quest1/quest_game.h`, `test_quest_game.cpp`). Otherwise the left button opens SteamVR's dashboard as before.
+A game runs while the process whose PID `encore-run` leaves in `$XDG_RUNTIME_DIR/encore-game` is `encore-cli`: a crash or a killed launcher leaves nothing
+stuck. The driver looks three times a second. A press goes where it began. Not run on the headset yet.
+
+## WMR controllers
+
+A game is told it has Touch controllers; on SteamVR's side the engine binds what each controller has (`common/controls.h` of Venture's, `kProfiles`). The G2 has the
+Touch's buttons, its own profile (`hp/mixed_reality_controller`). The reference and Samsung controllers (`microsoft/motion_controller`): trigger, grip (a click, so 0 or 1),
+stick and its click, the menu button (SteamVR reads it as `application_menu`, which our driver has), and A/X and B/Y by the trackpad's lower and upper half, as
+Steam Link VR gets them ([wmr-controllers.md](wmr-controllers.md)). Not quite the same: the halves here are SteamVR's `dpad_down` and `dpad_up` (a click outside the
+pad's middle and nearer the top or bottom than a side; no touch), Steam Link's are every point of the half, touched or clicked. A session without one says `Unable to find input profile for
+holographic_controller` [M]; with one connected, whether SteamVR takes the game's bindings or remaps the Touch's (its file puts X and Y on the same halves
+[R]) is to be seen. Not tried with a game.
+
+## A game in SteamVR
+
+2026-12-24, from the logs of the first worn session. Built and tested on the PC [T], **not yet measured on the headset**.
+
+**Its name and pictures.** A game showed as "Venture" with Encore's picture. The name: the engine's first XrInstance is made for the
+own OpenGL ES driver, long before the APK's Java can name the game, with the default name (`patches/16-name.patch` sets the name
+from the account's library first). The picture: Steam's `SteamAppId` of the entry the start came from, Encore's from its window,
+went into the engine, and SteamVR took `steam.app.<that>` for its key. Now `encore-cli` gives the game the number of its own entry
+(`steam.json`), and `encore-setup.py` keeps a manifest of the installed games (`~/.local/share/encore/encore.vrmanifest`: key,
+name, picture, `encore play ID`; an uninstalled game leaves it). Before the engine connects, `vrdash identify` tells SteamVR which of
+them its process is (`encore/helper.h`). SteamVR had also waited 2.1 s for someone to say so ("Timed out waiting for a good app
+key", `xrclient_encore-engine.txt`). The other places that said "Venture" to a user say "Encore": SteamVR's action sets, the sound
+stream, the messages a game may show. Licence notices are as they were.
+
+**The dashboard closes at the game's first frame** (`patches/17-dashboard.patch`, `vrdash close`): left open, the game ran at 7 to
+12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
+is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
+
+**A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
+`additionalFramesToPredict`) [R]. Not tried with a game yet.
+
+## The start of a game
+
+Beat Saber, 17.4 s from the engine's start to its first frame (14.3 s on the run before). Above 100 ms, in seconds from the engine's
+start [M, the engine's log]:
+
+| From | Took | What | Since |
+| ---: | ---: | --- | --- |
+| 0.05 | 0.95 | CRC of the APK's 14 libraries, by miniz's table | by the CPU's CRC instruction (`encore/crc32.h`): under 0.1 s [G] |
+| 1.10 | 2.27 | xrCreateInstance, 2.1 of them the wait for an application key | identified before it: the 2.1 s gone [G] |
+| 3.45 | 1.10 | every check of the own OpenGL ES driver | kept for an engine and a driver, then one picture, about 20 ms; the log says which and why |
+| 4.64 | 1.50 | nothing logged: the launcher's answer, behind the playtime word to Meta on the same pipe [R] | the word goes after the answer |
+| 6.15 | 1.10 | HotSpot | the next line runs meanwhile |
+| 7.35 | 0.92 | the APK's Java found converted, by a JVM of its own | during HotSpot's start and OpenXR's: up to 0.9 s [G] |
+| 8.28 | 3.50 | the game's Java and activity, to `libmain.so` | the game's own |
+| 11.75 | 3.45 | Unity | the game's own |
+| 15.2 | 2.2 | session, first frame | |
+
+Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
+nothing starts without the yes, as before.
+
+## Building
+
+`src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
+(done so on 2026-12-24, WSL). It is not in `build-native.sh` yet. `encore-app`: `g++ -std=c++17 -O2 main.cpp view.cpp picture.cpp` with pangocairo, libwebp,
+libturbojpeg, cairo-xlib and x11 (`libwebp` is in `device/packages.txt`; the others are on the headset).
+
+## Later
+
+- **Android games from Steam in the same app**: Venture has an answer to Steam's API for them (`hle/steam`, cut here), with the Steam client's own
+  answer about the licence. It might do what Lepton does without an Android system beside SteamVR. To be read before Lepton is taken further.

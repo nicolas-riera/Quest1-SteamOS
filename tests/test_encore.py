@@ -1,0 +1,1086 @@
+"""Encore (src/encore) and its engine (src/questgames), docs/quest-games.md: the engine's download and assembly against a made-up
+release, the sign-in address's way back, the words, the refusals, and that the folder of the engine still says what it is made of."""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+ENCORE = Path(ROOT, "src/encore")
+GAMES = Path(ROOT, "src/questgames")
+posix = pytest.mark.skipif(sys.platform != "linux", reason="unix sockets, hard links")
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("ENCORE_LIB", str(tmp_path / "lib"))
+    spec = importlib.util.spec_from_file_location("encore_setup", ENCORE / "encore-setup.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    (tmp_path / "lib").mkdir()
+    for name in m.OURS:
+        (tmp_path / "lib" / name).write_bytes(name.encode())
+    return m
+
+
+FILES = {"java/jdk/lib/server/libjvm.so": b"jvm", "java/jdk/bin/java": b"java", "venture-framework.jar": b"f",
+         "venture-java-bridge.jar": b"b", "libGLESv2.so": b"gl", "libEGL.so": b"egl", "libavcodec.so.62": b"av", "LICENSE": b"gpl",
+         "licenses/angle/LICENSE": b"bsd", "venture": b"their launcher", "venture-runtime": b"their engine", "share/x.svg": b"logo"}
+
+
+def release(m, monkeypatch, tmp_path, files=FILES, extra=()):
+    """A release of Venture's with those files; what the program downloads."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        for name, data in [*(("Venture-linux-arm64/" + n, d) for n, d in files.items()), *extra]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if name.endswith("/java") else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    data = raw.getvalue()
+    archive = tmp_path / "release.tar.gz"
+    archive.write_bytes(data)
+    monkeypatch.setattr(m, "SHA256", hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(m, "SIZE", len(data))
+    asked = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    def urlopen(request, timeout):
+        asked.append(request)
+        start = request.get_header("Range")
+        a = Answer(data[int(start[6:-1]):] if start else data)
+        a.status = 206 if start else 200
+        return a
+
+    monkeypatch.setattr(m.urllib.request, "urlopen", urlopen)
+    # the test's own stdin is empty, which means "stop" to the program
+    hold = threading.Event()
+    monkeypatch.setattr(m.sys, "stdin", type("In", (), {"buffer": type("B", (), {"read": staticmethod(hold.wait)})}))
+    return data, asked
+
+
+def said(capsys):
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+@posix
+def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
+    _, asked = release(setup, monkeypatch, tmp_path)
+    assert setup.main(["check"]) == 1
+    assert said(capsys)[-1]["error"] == "engine"
+    assert setup.main(["get"]) == 0
+    assert said(capsys)[-1] == {"ok": True}
+    engine = Path(setup.ENGINE)
+    assert (engine / "encore-engine").read_bytes() == b"encore-engine" and os.access(engine / "encore-engine", os.X_OK)
+    assert (engine / "java/jdk/lib/server/libjvm.so").read_bytes() == b"jvm" and (engine / "licenses/angle/LICENSE").exists()
+    assert os.access(engine / "java/jdk/bin/java", os.X_OK)
+    assert not (engine / "venture").exists() and not (engine / "venture-runtime").exists() and not (engine / "share").exists()
+    assert setup.main(["check"]) == 0
+    # a new version of our programs: put together again by itself, with nothing to download
+    (tmp_path / "lib/encore-cli").write_bytes(b"newer")
+    assert setup.main(["check"]) == 0
+    assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
+    assert setup.main(["remove"]) == 0 and not engine.exists()
+
+
+@posix
+def test_an_interrupted_download_goes_on_and_a_wrong_file_is_refused(setup, tmp_path, monkeypatch, capsys):
+    data, asked = release(setup, monkeypatch, tmp_path)
+    base = Path(setup.DATA, "engine")
+    base.mkdir(parents=True)
+    (base / "venture.part").write_bytes(data[:100])
+    assert setup.main(["get"]) == 0 and asked[0].get_header("Range") == "bytes=100-"
+    setup.main(["remove"])
+    base.mkdir()
+    (base / "venture.part").write_bytes(b"x" * 100)  # something else's beginning
+    capsys.readouterr()
+    assert setup.main(["get"]) == 1 and said(capsys)[-1]["error"] == "download"
+    assert not (base / "venture.part").exists() and not Path(setup.ENGINE).exists()
+    assert setup.main(["get"]) == 0  # and the next try starts from nothing
+
+
+@posix
+def test_the_archive_writes_nowhere_else(setup, tmp_path, monkeypatch):
+    release(setup, monkeypatch, tmp_path, extra=[("Venture-linux-arm64/java/../../../../out", b"no"), ("/java/abs", b"x")])
+    assert setup.main(["get"]) == 0
+    assert not list(tmp_path.rglob("out"))
+
+
+def test_without_our_programs_nothing_is_downloaded(setup, tmp_path, monkeypatch, capsys):
+    _, asked = release(setup, monkeypatch, tmp_path)
+    (tmp_path / "lib/encore-engine").unlink()
+    assert setup.main(["get"]) == 1 and not asked and said(capsys)[-1]["error"] == "engine"
+
+
+@posix
+def test_the_address_of_the_sign_in_comes_back_by_the_desktop(setup, tmp_path):
+    got, came = [], threading.Event()
+    setup.listen(lambda a: (got.append(a), came.set()))
+    assert os.stat(setup.SOCKET).st_mode & 0o777 == 0o600  # for this user alone: the address opens a session
+    address = "oculus://sso?token=0123456789abcdef&blob=" + "A" * 200000
+    assert setup.main(["callback", address]) == 0
+    assert came.wait(5) and got == [address]
+    assert setup.main(["callback", "https://example.org/"]) == 1
+
+
+def test_only_metas_pages_are_opened_or_watched(setup):
+    for url in ("https://auth.meta.com/native_sso/confirm?a=b", "https://www.oculus.com/", "https://meta.com/x"):
+        assert setup.META.match(url), url
+    for url in ("http://auth.meta.com/", "https://meta.com.example.org/", "https://notmeta.com/", "file:///etc/passwd",
+                "https://example.org/https://meta.com/"):
+        assert not setup.META.match(url), url
+    assert setup.main(["browse", "https://example.org/"]) == 1
+    text = json.dumps({"frameId": "1", "url": "oculus://x?token=a&blob=b%3D", "reason": "scriptInitiated"})
+    got = []
+    assert setup.found(text, got.append) and got == ["oculus://x?token=a&blob=b%3D"]
+    # typed keys and requests are never asked of Steam's debug port: they could hold a password
+    source = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert re.findall(r'ws\.call\("(\w+)\.', source) == ["Page"]
+
+
+def test_the_app_finds_steams_command_when_steam_starts_it():
+    """Steam's own PATH ends at /usr/bin; the `steam` that opens Meta's page is in /usr/local/bin (2026-12-24: no page came)."""
+    sh = (ENCORE / "encore").read_text(encoding="utf-8")
+    assert sh.index('export PATH="/usr/local/bin:$PATH"') < sh.index('case "$1"') < sh.index('exec "$L/encore-app"')
+
+
+def test_the_page_of_the_sign_in_is_shown_then_encore_again(setup, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(setup.subprocess, "Popen", lambda args, **k: calls.append(args[0]))
+    monkeypatch.setattr(setup, "in_front", lambda *w: calls.append(w))
+    monkeypatch.setattr(setup, "watch_steam", lambda give: None)
+    monkeypatch.setattr(setup, "listen", lambda give: give("oculus://x?token=a"))
+    monkeypatch.setattr(setup.sys, "stdin", type("In", (), {"buffer": type("B", (), {"read": staticmethod(lambda: b"")})}))
+    setup.browse("https://auth.meta.com/x")
+    assert calls == ["steam", ("steam",), ("app", "Encore")]
+
+
+# --- Steam's library
+class Steam:
+    """Steam's functions, as the page answers them; `library`: its entries."""
+
+    def __init__(self, missing=()):
+        self.library, self.next, self.missing, self.art, self.icons = {}, 3000000000, missing, [], []
+
+    def __call__(self, **op):
+        if "remove" in op:
+            if "remove" in self.missing:
+                return {"missing": True}
+            self.library.pop(op["remove"], None)
+        elif "art" in op:
+            self.art.append((op["id"], op["type"]))
+        elif "icon" in op:
+            self.icons.append(op["id"])
+        elif "add" in self.missing:
+            return {"missing": True}
+        else:
+            self.next += 1
+            self.library[self.next] = (op["name"], op["args"])
+            return {"id": self.next}
+        return {"ok": True}
+
+
+def test_steams_library_follows_what_is_installed(setup, tmp_path):
+    steam, state, links = Steam(), {}, []
+
+    def go(want):
+        return list(setup.follow(want, state, steam, lambda *a: links.append(a)))
+
+    app, one, two = {"name": "Encore"}, {"name": "One\nof  two"}, {"name": "Two"}
+    go({"app": app, "10001": one})
+    assert sorted(steam.library.values()) == [("Encore", ""), ("One of two", "play 10001")]
+    assert go({"app": app, "10001": one}) == []  # nothing to do, nothing added twice
+    go({"app": app, "10002": two})
+    assert sorted(steam.library.values()) == [("Encore", ""), ("Two", "play 10002")]
+    # taken out of Steam by hand: it does not come back
+    steam.library.clear()
+    go({"app": app, "10002": two})
+    assert not steam.library and not links
+    # never an entry of someone else's
+    steam.library[42] = ("Another game", "")
+    go({})
+    assert steam.library == {42: ("Another game", "")} and state == {}
+
+
+def test_a_new_steam_without_these_functions(setup):
+    state, links = {}, []
+    link = lambda *a: links.append(a)  # noqa: E731
+    list(setup.follow({"10001": {"name": "One"}}, state, Steam(missing=("add",)), link))
+    assert links == [("10001", "One")] and state == {"10001": None}  # the older way, once
+    setup.dress({"10001": {"name": "One"}}, state, None)  # and no picture can be given to it
+    list(setup.follow({}, state, Steam(missing=("add", "remove")), link))
+    assert state == {}
+    state = {"10001": 7}
+    list(setup.follow({}, state, Steam(missing=("remove",)), link))
+    assert state == {"10001": 7}  # tried again later
+
+
+def test_an_entry_gets_its_pictures_when_they_come(setup):
+    steam, want, state = Steam(), {"app": {"name": "Encore"}, "10001": {"name": "One"}}, {"app": 5, "10001": 6}
+    drawn = []
+
+    def draw(key, name):
+        own, to = setup.art(key)
+        os.makedirs(to, exist_ok=True)
+        drawn.append((key, sorted(os.listdir(own)) if os.path.isdir(own) else []))
+        for f in ("portrait.jpg", "hero.jpg", "wide.jpg", "icon.png") + (("logo.png",) if os.path.exists(own + "/logo") else ()):
+            Path(to, f).write_bytes(b"x")
+
+    setup.dress(want, state, steam, draw)
+    assert drawn == [("app", []), ("10001", [])]  # at once, from the name: nothing waits for the network
+    assert sorted(steam.art) == [(5, 0), (5, 1), (5, 3), (6, 0), (6, 1), (6, 3)] and steam.icons == [5, 6]
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 2  # the same pictures are not given twice
+    own = Path(setup.art("10001")[0])
+    own.mkdir(parents=True)
+    (own / "hero").write_bytes(b"a hero")
+    (own / "logo").write_bytes(b"a logo")
+    (own / "square.none").write_bytes(b"")  # Meta has none: not a picture
+    steam.art.clear()
+    setup.dress(want, state, steam, draw)
+    assert drawn[2:] == [("10001", ["hero", "logo", "square.none"])] and sorted(steam.art) == [(6, 0), (6, 1), (6, 2), (6, 3)]
+    # added again under another number (the state was lost): it needs them again
+    state["10001"] = 9
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 4
+
+    def broken(key, name):
+        raise subprocess.CalledProcessError(1, "encore-app")
+
+    (own / "square").write_bytes(b"s")
+    setup.dress(want, state, steam, broken)  # it keeps what it has, and the next time tries again
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 5
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fcntl")
+def test_no_entry_waits_for_a_picture(setup, monkeypatch, capsys):
+    import fcntl
+    steam, order = Steam(), []
+    monkeypatch.setattr(setup, "steam_library", lambda: steam)
+    monkeypatch.setattr(setup, "installed", lambda: {"10001": {"name": "One"}})
+    monkeypatch.setattr(setup, "dress", lambda want, state, ask: order.append("dress %d" % len(steam.library)))
+
+    def fetch(keys):
+        with open(os.path.join(setup.DATA, "steam.lock"), "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free: another pass can go on meanwhile
+        order.append("fetch " + " ".join(keys))
+        raise subprocess.TimeoutExpired("encore-cli", 1)
+
+    monkeypatch.setattr(setup, "fetch", fetch)
+    setup.steam(False)
+    assert order == ["dress 2", "fetch 10001", "dress 2"]
+    assert capsys.readouterr().out.splitlines() == ['{"entries": true}', '{"ok": true}']
+
+
+def test_the_kinds_of_pictures_are_the_same_everywhere(setup):
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    table = rules[rules.index("kPictures[]"):rules.index("}};", rules.index("kPictures[]"))]
+    assert set(re.findall(r'"([a-z]+)"\}', table + "}")) == set(setup.KINDS)
+    slots = (ENCORE / "art.h").read_text(encoding="utf-8")
+    assert {name for _, name in setup.PLACES} <= set(re.findall(r'"([a-z]+\.(?:jpg|png))"', slots)) | {"logo.png"}
+
+
+def test_a_games_name_makes_one_line_of_its_entry(setup):
+    text = setup.entry_text("12345", "Bad\nExec=rm\tname \\ x")
+    assert text.splitlines()[2] == "Name=Bad Exec=rm name \\\\ x" and "\nExec=/usr/local/bin/encore play 12345\n" in text
+    assert "\nExec=rm" not in text and "\nExec=/usr/local/bin/encore\n" in setup.entry_text("app", "Encore")
+
+
+@posix
+@pytest.mark.parametrize("answer, shown", [('{"error":"not-owned","text":"x"}', "10001 not-owned"), ('{"exit":0,"ok":true}', None),
+                                           ('{"error":"cancelled","text":""}', None)])
+def test_a_game_started_from_steam_opens_the_window_only_to_say_why_not(tmp_path, answer, shown):
+    for name, text in (("encore-run", "#!/bin/sh\necho '{\"started\":true}'\necho '%s'\n" % answer),
+                       ("encore-app", "#!/bin/sh\necho \"$ENCORE_SHOW\" >%s/shown\n" % tmp_path), ("encore-setup.py", "")):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    script = (ENCORE / "encore").read_text(encoding="utf-8").replace("L=/usr/local/lib/encore", "L=%s" % tmp_path)
+    subprocess.run(["sh", "-c", script, "encore", "play", "10001"], check=True, timeout=20)
+    assert (tmp_path / "shown").exists() == bool(shown)
+    if shown:
+        assert (tmp_path / "shown").read_text().strip() == shown
+
+
+# --- the words
+def used_words():
+    view = (ENCORE / "view.cpp").read_text(encoding="utf-8")
+    words = set(re.findall(r'words\((?:[^()"]*\? )?"([\w.]+)"', view)) | set(re.findall(r': "(\w+)"[,)]', view))
+    words -= {"Encore"}  # its name, the same in every language
+    words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
+    return {w for w in words if w != "error."}
+
+
+def test_every_word_the_app_shows_exists_and_no_other(root):
+    en = json.loads(Path(root, "src/q1lang/lang/en.json").read_text(encoding="utf-8"))
+    have = {k[len("encore."):] for k in en if k.startswith("encore.")}
+    errors = {k[len("error."):] for k in have if k.startswith("error.")}
+    assert used_words() == {k for k in have if not k.startswith("error.")}
+    # each word an error can be has a sentence; two are never shown
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    kinds = set(re.findall(r'"([\w-]+)"', rules[rules.index("kErrors[]"):rules.index("};")]))
+    assert kinds - {"usage", "cancelled"} == errors - {"engine"}
+    python = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'Refused\("([\w-]+)"', python)) <= errors | {"usage", "cancelled"}
+
+
+# --- the engine's folder
+def test_encore_runs_on_our_kernel_only(root):
+    """Both programs ask for the kernel's name before anything else, and it is the name that our kernel is built with."""
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    main = cli[cli.index("int main("):]
+    assert main.index("on_our_kernel()") < main.index("Here here") < main.index('set_store_headset("MONTEREY")')
+    patch = (GAMES / "patches/01-main.patch").read_text(encoding="utf-8")
+    assert re.search(r"^@@.*int main\(.*\n(?:[ -].*\n)+\+  if \(!encore::on_our_kernel\(\)\) \{\n(?:\+.*\n)\+    return 1;", patch, re.M)
+    name = re.search(r'^CONFIG_LOCALVERSION="(.+)"', Path(root, "kernel/steamos.config").read_text(encoding="utf-8"), re.M)[1]
+    assert 'ends_with("%s")' % name in (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+
+
+def test_the_rules_of_encore_cli(build_native):
+    exe = build_native('#include "encore/rules.h"\n#include "encore/outcome.h"\n#include <cassert>\n#include <string>\n' + r"""
+    int main() {
+        using namespace encore;
+        assert(app_id("2448060205267927") && !app_id("") && !app_id("0123456") && !app_id("12a45") && !app_id("1234"));
+        assert(!app_id("123456789012345678901") && !app_id("12345 "));
+        assert(our_kernel("4.4.205-monterey-proteus") && our_kernel("7.2.0-monterey-proteus"));
+        assert(!our_kernel("") && !our_kernel("4.4.205") && !our_kernel("4.4.205-monterey-proteus-other") && !our_kernel("6.6.87.2-microsoft-standard-WSL2"));
+        const long now = 1'800'000'000, day = 86400;
+        assert(answer_holds("7", now - 29 * day, "7", now) && !answer_holds("7", now - 31 * day, "7", now));
+        assert(!answer_holds("7", now - day, "8", now) && !answer_holds("", 0, "", now) && !answer_holds("7", now + day, "7", now));
+        assert(fits(1'000'000'000, 0, 1'500'000'000) && !fits(1'000'000'000, 0, 1'499'999'999));
+        assert(fits(1'000'000'000, 900'000'000, 600'000'000) && fits(10, 900, 500'000'000)); // what is there counts
+        auto is = [](const char *text, const char *word) { return std::string(error_word(text, "stopped")) == word; };
+        assert(is("Meta says this account does not own this game.", "not-owned"));
+        assert(is("Refresh your library: ownership could not be verified for this download.", "not-owned"));
+        assert(is("No downloadable live Quest release was returned.", "no-version"));
+        assert(is("Could not resolve host: graph.oculus.com", "offline") && is("Not signed in to Meta.", "signed-out"));
+        assert(is("Meta graphql failed (HTTP 500). Try signing in again.", "meta")); // Meta's trouble does not sign one out
+        assert(is("Meta graphql failed (HTTP 400 OAuthException code 190). Try signing in again.", "signed-out"));
+        assert(is("Meta me failed (HTTP 401). Try signing in again.", "signed-out"));
+        assert(is("Network transfer failed (Timeout was reached). Check your connection and retry.", "offline"));
+        assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
+        for (auto word : kErrors) assert(!word.empty());
+        assert(added_by_our_layer("VK_KHR_timeline_semaphore") && !added_by_our_layer("VK_KHR_multiview"));
+        // Vulkan's extensions, each once (Android 10's loader writes past its heap otherwise), in their order
+        const std::string again = "VK_a"; // another pointer to the same name
+        const char* names[] = {"VK_b", "VK_a", again.c_str(), "VK_c", "VK_b"};
+        const auto once = each_once(5, names);
+        assert(once.size() == 3 && once[0] == names[0] && once[1] == names[1] && once[2] == names[3] && each_once(0, nullptr).empty());
+        // panels alone on SteamVR get black behind them; a frame with eyes, an empty one, one over the room and another runtime do not
+        assert(wants_black_behind(true, true, 1, false) && !wants_black_behind(true, true, 2, true));
+        assert(!wants_black_behind(true, true, 0, false) && !wants_black_behind(true, false, 1, false) && !wants_black_behind(false, true, 1, false));
+        // VrApi's properties: the field of view and the rate are floats, and no property is on both sides, which would ask for ever
+        assert(float_property(7) && float_property(8) && float_property(4) && !float_property(5) && !float_property(130));
+        assert(float_status(8) && !float_status(1) && !float_status(13) && !float_status(130));
+        assert(kSuggestedFov[0] == 2 * 52 && kSuggestedFov[1] == 2 * 53);
+        assert(nominal_rate(71.832f) == 72 && nominal_rate(90.2f) == 90 && nominal_rate(103.9f) == 104 && nominal_rate(75) == 75);
+        // the status of a game that says 0 after it was refused a texture and showed nothing
+        Outcome o;
+        assert(o.status(0) == 0 && o.status(7) == 7);
+        o.refused = true;
+        assert(o.status(0) == Outcome::kNoPicture && o.status(7) == 7);
+        o.frames = 1;
+        assert(o.status(0) == 0);
+        // pictures: Meta's delivery servers over https, nothing else
+        for (auto url : {"https://scontent-cdg4-1.oculuscdn.com/v/a.webp?stp=dst-webp&oh=1", "https://scontent.xx.fbcdn.net/x"})
+            assert(picture_address(url));
+        for (auto url : {"http://scontent.oculuscdn.com/a", "https://oculuscdn.com.example.org/a", "https://example.org/.oculuscdn.com",
+                         "https://x" "@scontent.oculuscdn.com/a", "https://scontent.oculuscdn.com:8443/a", "https://notoculuscdn.com/a",
+                         "https://www.meta.com/a", "https://graph.oculus.com/me?access_token=x", "file:///etc/passwd", "",
+                         "https://a.oculuscdn.com/ b"})
+            assert(!picture_address(url));
+        assert(picture_bytes(std::string("RIFF....WEBPVP8 ....", 20)) && picture_bytes("\xff\xd8\xff\xe0"));
+        assert(!picture_bytes("<html>") && !picture_bytes("RIFF....WAVEfmt ....") && !picture_bytes(""));
+        const std::string page = R"(x{"hero_image":{"uri":"https:\/\/scontent-a.oculuscdn.com\/v\/h.webp?a=1\u0026b=2","w":1}})";
+        assert(page_hero(page) == "https://scontent-a.oculuscdn.com/v/h.webp?a=1&b=2");
+        assert(page_hero(R"({"hero_image":{"uri":"https:\/\/example.org\/h"}})").empty() && page_hero("no").empty());
+        assert(page_hero(R"({"hero_image":{"uri":"https:\/\/a.oculuscdn.com\)").empty()); // cut short
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_recenter_puts_the_origin_under_the_head(build_native):
+    """Meta's contract (encore/recenter.h): x, z and yaw of the head, the floor's height kept for the floor-level space."""
+    exe = build_native('#include "encore/recenter.h"\n#include <cassert>\n#include <initializer_list>\n' + r"""
+    struct Q { float x, y, z, w; };
+    struct V { float x, y, z; };
+    struct P { Q orientation; V position; };
+    bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+    int main() {
+        using namespace encore;
+        const float pi = 3.14159265f;
+        // turned a quarter to the left, looking down a little: the heading is the quarter alone
+        const Q yaw{0, std::sin(pi / 4), 0, std::cos(pi / 4)}, down{std::sin(-0.2f), 0, 0, std::cos(-0.2f)};
+        const Q q{yaw.w * down.x, yaw.y * down.w, -yaw.y * down.x, yaw.w * down.w};
+        assert(near(heading(q), pi / 2) && near(heading(yaw), pi / 2) && near(heading(Q{0, 0, 0, 1}), 0));
+        const P head{q, {0.4f, 1.6f, -0.95f}};
+        const P floor = origin_at_head(head, true), local = origin_at_head(head, false);
+        assert(near(floor.position.x, 0.4f) && near(floor.position.y, 0) && near(floor.position.z, -0.95f));
+        assert(near(local.position.y, 1.6f) && near(local.position.z, -0.95f));
+        for (const P& o : {floor, local}) assert(near(o.orientation.x, 0) && near(o.orientation.z, 0) && near(heading(o.orientation), pi / 2));
+    }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_both_of_a_games_apis_follow_a_recenter():
+    """OpenXR's and VrApi's spaces are made again once SteamVR has recentered (patches/13-recenter.patch)."""
+    patch = (GAMES / "patches/13-recenter.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+    assert added.count("venture::xr::note_recenter(") == 2 and added.count("venture::xr::apply_recenter(") >= 2
+    assert "encore::origin_at_head(head, false)" in added
+
+
+def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
+    exe = build_native('#include "gfx/native_gles_rules.h"\n#include <cassert>\n' + r"""
+    int main() {
+        using namespace venture::gfx::native_gles;
+        // a driver that crashed three times is left alone, until the engine is another one
+        assert(read_tries("", "a-1").count == 0 && read_tries("2 a-1", "a-1").count == 2 && read_tries("3 a-0", "a-1").count == 0);
+        assert(read_tries("x a-1", "a-1").count == 0 && read_tries("99999 a-1", "a-1").count == 0 && read_tries("2", "").count == 0);
+        assert(read_tries(write_tries({3}, "a-1"), "a-1").count == kTries);
+        // what the checks found, for the same engine alone
+        Found f;
+        f.sharing = {0, 1, -1, 3, 4, -1, -1, 6};
+        f.drawn_fd = f.single = f.layered = true;
+        f.resolves = Found::one_view;
+        f.copying[copy_kind(true, true, false, false)] = 1;
+        f.copying[copy_kind(true, true, true, true)] = -1;
+        const char* text = "01-34--611102" "000100000000000-" " a-1";
+        assert(write_found(f, "a-1") == text && !read_found(text, "a-2") && !read_found("01-34--611102 a-1", "a-1"));
+        assert(!read_found("", "") && !read_found("01-34--711102000100000000000- a-1", "a-1"));
+        assert(!read_found("01-34--61-102000100000000000- a-1", "a-1") && !read_found("01-34--611102000400000000000- a-1", "a-1"));
+        const auto back = read_found(text, "a-1");
+        assert(back && back->sharing == f.sharing && back->copying == f.copying && back->drawn_fd && back->single && back->layered);
+        assert(!back->foveated && back->resolves == Found::one_view && read_found(write_found({}, "e"), "e")->sharing[0] == -1);
+        // a texel in 8 bits: half floats (1, 0.5, 2, a negative one) and ten bits a channel
+        const std::uint8_t half[8] = {0, 0x3c, 0, 0x38, 0, 0x40, 0, 0xbc}, ten[4] = {0xff, 0x03, 0x00, 0xc0};
+        assert((eight_bits(2, half) == std::array<std::uint8_t, 4>{255, 128, 255, 0}));
+        assert((eight_bits(3, ten) == std::array<std::uint8_t, 4>{255, 0, 0, 255}));
+        // where a picture went black
+        std::uint8_t texels[16 * 16 * 4] = {};
+        const Seen black = look_at(texels, 16, 16), nothing;
+        for (int i = 0; i < 16 * 8; ++i) texels[i * 4 + 1] = 200;
+        const Seen lit = look_at(texels, 16, 16);
+        assert(lit.lit == 50 && lit.points[1][1] == 200 && lit.points[3][1] == 0 && lit.mean > 33 && lit.mean < 34 && black.lit == 0);
+        const auto is = [](const char* a, std::string_view b) { return std::string_view(a).find(b) != std::string_view::npos; };
+        assert(is(verdict(black, black, black), "the game drew it black") && is(verdict(lit, black, black), "Vulkan does not see"));
+        assert(is(verdict(lit, lit, black), "the copy into SteamVR's image is black") && is(verdict(lit, lit, lit), "SteamVR has the picture"));
+        assert(is(verdict(lit, lit, nothing), "as far as it was read") && is(verdict(black, lit, lit), "more than OpenGL"));
+        Seen brighter = lit;
+        brighter.mean += 40;
+        assert(is(verdict(lit, lit, brighter), "another picture") && is(verdict(lit, lit, brighter, true), "SteamVR has the picture"));
+        std::uint8_t row[64 * 4] = {};
+        for (int i = 0; i < 64; ++i) row[i * 4] = i & 1 ? 255 : 0;
+        assert(stripes_left(row, 64) == 100);
+        for (int i = 0; i < 64; ++i) row[i * 4] = 127;
+        assert(stripes_left(row, 64) == 0);
+        // Qualcomm's extensions, but not what reaches other processes' memory or Android's buffers
+        for (auto yes : {"GL_QCOM_texture_foveated", "GL_OVR_multiview2", "GL_EXT_shader_framebuffer_fetch", "GL_QCOM_tiled_rendering",
+                         "GL_KHR_texture_compression_astc_ldr", "GL_OVR_multiview_multisampled_render_to_texture"})
+            assert(extension_shown(yes));
+        for (auto no : {"GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_external_buffer", "GL_EXT_semaphore_fd", "EGL_KHR_image"})
+            assert(!extension_shown(no));
+        for (auto no : {"glImportMemoryFdEXT", "glTexStorageMem2DEXT", "glBufferStorageExternalEXT", "glReleaseTexturesANGLE",
+                        "glCreateMemoryObjectsEXT", "glSignalSemaphoreEXT"})
+            assert(command_blocked(no));
+        for (auto yes : {"glTextureFoveationParametersQCOM", "glStartTilingQCOM", "glFramebufferTextureMultiviewOVR", "glBufferStorageEXT"})
+            assert(!command_blocked(yes));
+        // foveation: sharp in the middle of the lens, which is not the middle of the picture, and less and less around it
+        const std::array<float, 4> left = {-.9f, .7f, .8f, -.9f};
+        float before = 1;
+        for (int level = 1; level <= 3; ++level) {
+            const auto p = focal_point(kFoveation[level], left);
+            assert(p.x > 0 && p.x < .3f && p.y > 0 && p.y < .3f && p.area >= 0);
+            assert(density(p, p.x, p.y) == 1);
+            // the edge of the sharp ellipse: that many degrees from where one looks straight ahead
+            const float edge = p.x + 2 * std::tan(kFoveation[level].x_degrees * 3.14159265f / 180) / (std::tan(.7f) + std::tan(.9f));
+            assert(density(p, edge - .01f, p.y) == 1 && density(p, edge + .05f, p.y) < 1);
+            const float corner = density(p, -1, -1);
+            assert(corner < before && corner < .3f);
+            before = corner;
+        }
+        assert(focal_point(kFoveation[1], {0, 0, 0, 0}).gain_x == 0); // no field of view known: no foveation
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src/runtime")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_game_does_not_see_what_our_vulkan_layer_adds():
+    """Every device extension that the layer's manifest and the shim emulate is in added_by_our_layer (encore/rules.h)."""
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    layer = Path(ROOT) / "src/vklayer-steamvr"
+    ours = [e["name"] for e in json.loads((layer / "VkLayer_quest1_steamvr_compat.json").read_text())["layer"]["device_extensions"]]
+    shim = (layer / "quest1_vkshim.c").read_text(encoding="utf-8")
+    table = shim[shim.index("emu_ext[EMU_COUNT] = {"):]
+    ours += ["VK_" + n.replace("_EXTENSION_NAME", "") for n in re.findall(r"\{VK_(\w+_EXTENSION_NAME)", table[:table.index("};")])]
+    assert len(ours) == 5
+    for name in ours:
+        assert name.upper() in rules.upper(), name
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's OpenGL and Vulkan")
+def test_opengls_pictures_reach_vulkan(tmp_path):
+    """native_gles.cpp itself, on Mesa's software drivers: src/questgames/test."""
+    software = Path("/usr/share/vulkan/icd.d")
+    icd = next((f for f in (software / "lvp_icd.json", software / "lvp_icd.x86_64.json") if f.exists()), None)
+    headers = ["-I" + d for d in os.environ.get("Q1_GL_HEADERS", "").split(":") if d]
+    if icd is None or not (headers or Path("/usr/include/GLES3/gl32.h").exists()):
+        pytest.skip("Mesa's software Vulkan and the headers of OpenGL ES (libgles-dev, libegl-dev, or Q1_GL_HEADERS)")
+    test, runtime = GAMES / "test", GAMES / "files/src/runtime"
+    subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
+    subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, "-I", GAMES / "files/src", *headers, "-o", tmp_path / "x",
+                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp",
+                    runtime / "gfx/native_gles_share.cpp", runtime / "gfx/native_gles_look.cpp",
+                    runtime / "gfx/native_gles_copy.cpp",
+                    runtime / "gfx/native_gles_pass.cpp", "-rdynamic", "-ldl"], check=True)
+    env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
+               EGL_PLATFORM="surfaceless")
+    run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    if run.returncode == 77 and " is missing" in run.stdout:
+        pytest.skip("this Mesa cannot share memory: " + run.stdout.strip().splitlines()[-1])
+    assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
+    # what a game needs: two views in a pass, samples
+    for what in ("multiview, two layers", "a sync file (", "Vulkan, two views in a pass, 4 samples, resolved, drawn"):
+        assert re.search("ok      .*" + re.escape(what), run.stdout), run.stdout
+    assert "NOT ok  foveation" in run.stdout and "foveation off" in run.stdout  # Mesa has none
+    # the next start of the same engine takes what this one found
+    again = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file;" in again.stdout
+    assert "what an earlier start found holds: one picture is tried" in again.stdout
+    # another driver under the same engine: everything is tried again, once
+    (tmp_path / "own-gles.driver").write_text("another")
+    moved = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert "every check: nothing kept for this driver" in moved.stdout and "multiview, two layers" in moved.stdout
+    # with gralloc buffers, played: the best way, and none is left over; every way is right in the end
+    (tmp_path / "own-gles.found").unlink()
+    run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1", VENTURE_XR_DUMP_DIR=str(tmp_path / "dump")),
+                         capture_output=True, text=True, timeout=90)
+    assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
+    assert "shared as: a gralloc buffer, compressed; two layers: a gralloc buffer, compressed" in run.stdout
+    assert "NOT ok" not in run.stdout.replace("NOT ok  foveation", "") and "way 6" in run.stdout
+    # every kind of copy into SteamVR's image, in each way
+    kinds = re.findall(r"^  into SteamVR's picture.*", run.stdout, re.M)
+    assert len(set(kinds)) == 16 and all(k.count(": ok") == 4 for k in kinds) and "RGBA8 made sRGB, turned over, smaller; a pass: ok" in run.stdout
+    # looked at (native_gles_look.cpp): three pictures of two layers, at three places, upright
+    assert run.stdout.count("SteamVR has the picture") == 6 and "WARNING Look" not in run.stdout
+    assert len(list((tmp_path / "dump").iterdir())) == 18
+    pictures = [(tmp_path / "dump" / ("look-10-0-%s.ppm" % n)).read_bytes() for n in ("1-game", "2-shared", "3-steamvr")]
+    assert pictures[0].startswith(b"P6\n32 24\n255\n\0\0\0") and pictures[0] == pictures[1] == pictures[2]
+    # three starts that ended before a picture: each begins a way further, the fourth leaves the driver alone
+    engine = (tmp_path / "own-gles.found").read_text().split(" ", 1)[1]
+    for failed, way in ((1, "a gralloc buffer, compressed, of one format"), (2, "Vulkan's memory, compressed, dedicated")):
+        (tmp_path / "own-gles.tries").write_text("%d %s" % (failed, engine))
+        run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1"), capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0 and "shared as: %s; two" % way in run.stdout, run.stdout + run.stderr
+    (tmp_path / "own-gles.tries").write_text("3 " + engine)
+    run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 77 and "left alone" in run.stdout
+    off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
+    assert off.returncode == 77 and "not asked for" in off.stdout
+
+
+def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
+    """tools/headset-dev/questgames/frames.py: an app's submission held by a semaphore that vrcompositor signals."""
+    app, compositor, engine, pages = [], [], [], []
+    for n in range(4):
+        t = 1000000 + n * 14000000
+        engine += ["%d 7 engine +xr_end_frame 0 0 -" % t, "%d 7 engine -xr_end_frame 0 0 -" % (t + 12000000)]
+        app += ["%d 7 render submit %d 0 vrclient.so+0x10" % (t + 1000, n + 1), "%d 8 q1compat_submit work %d 0 -" % (t + 2000, n + 1),
+                "%d 8 q1compat_submit work-wait 55 %d -" % (t + 3000, n + 9),
+                "%d 8 q1compat_submit work-waited 55 %d -" % (t + 11003000, n + 9),
+                "%d 8 q1compat_submit in-driver %d 0 -" % (t + 11100000, n + 1)]
+        compositor += ["%d 3 done gpu-signal 55 %d x.so+0x1" % (t + 11000000, n + 9)]
+        # a program that draws two pictures for each one the GPU gets to
+        pages += ["%d 5 page submit %d 0 x.so+0x1" % (t + k * 1000, 2 * n + k + 1) for k in (0, 1)]
+        pages += ["%d 6 worker in-driver %d 0 -" % (t + 3000, n + 1), "%d 6 done gpu-done %d 0 -" % (t + 5003000, n + 1)]
+    files = []
+    for name, lines in (("encore-engine-1", app), ("vrcompositor-2", compositor), ("engine-1", engine), ("vrwebhelper-4", pages)):
+        files.append(tmp_path / ("quest1-apptrace-%s.txt" % name))
+        files[-1].write_text("\n".join(lines) + "\n")
+    out = subprocess.run([sys.executable, Path(ROOT) / "tools/headset-dev/questgames/frames.py", *files], check=True, capture_output=True,
+                         text=True).stdout
+    assert re.search(r"xr_end_frame +4 x +mean +12\.00", out) and re.search(r"given to the driver +4 x +mean +11\.10", out), out
+    assert re.search(r"vrwebhelper +\d+ +\d+ +4 +4 x +mean +5\.00", out), out
+    assert re.search(r"55 +work-wait +<- vrcompositor gpu-signal +4 x +mean +11\.00", out), out
+    assert "== 2 frames" in out and out.count("work-waited") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_the_engines_half_of_that_trace(build_native):
+    exe = build_native('#include "encore/crash.h"\n' + r"""
+    #include <thread>
+    int main() {
+        for (int i = 0; i < 230; ++i) {
+            if (i == 5) close(open("/tmp/quest1-apptrace", O_CREAT | O_WRONLY, 0644)), utimensat(AT_FDCWD, "/tmp/quest1-apptrace", nullptr, 0);
+            const encore::Doing now("a b");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    try:
+        run = subprocess.Popen([exe], env=dict(os.environ, ENCORE_TRACE="1"))
+        assert run.wait(timeout=20) == 0
+        lines = Path("/tmp/quest1-apptrace-engine-%d.txt" % run.pid).read_text().splitlines()
+        assert len(lines) > 300 and re.fullmatch(r"\d+ \d+ engine [+-]a_b 0 0 -", lines[0])
+    finally:
+        for f in Path("/tmp").glob("quest1-apptrace*"):
+            f.unlink()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_a_crash_in_a_driver_has_a_name(build_native):
+    exe = build_native('#include "encore/crash.h"\n' + r"""
+    #include <cassert>
+    #include <string>
+    #include <sys/mman.h>
+    int main(int, char** args) {
+        char out[200];
+        // a file mapped as libhybris maps its libraries: at another place, from another page of it
+        const int fd = open(args[0], O_RDONLY);
+        auto* p = static_cast<char*>(mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, fd, 4096));
+        assert(p != MAP_FAILED && encore::mapped_at(std::uintptr_t(p) + 0x123, out, sizeof out));
+        assert(std::string(out).ends_with("+0x1123") && out[0] != '/');
+        auto* none = mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        assert(!encore::mapped_at(std::uintptr_t(none), out, sizeof out) && !encore::mapped_at(1, out, sizeof out));
+        {
+            const encore::Doing a("a");
+            const encore::Doing b("b");
+            assert(std::string(encore::doing) == "b");
+        }
+        assert(!encore::doing);
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_the_javas_tools_start_out_of_the_games_addresses(build_native):
+    """encore/fixed_addresses.h: what is started lies where it lay before, and this process's own setting is put back."""
+    exe = build_native('#include "encore/fixed_addresses.h"\n' + r"""
+    #include <cassert>
+    #include <cstdio>
+    #include <spawn.h>
+    #include <sys/wait.h>
+    extern char** environ;
+    int main(int n, char** args) {
+        if (n > 1) return std::printf("%p %p\n", (void*)&std::printf, (void*)&main) < 0;
+        const int before = personality(0xffffffff);
+        for (int i = 0; i < 4; ++i) {
+            const encore::FixedAddresses fixed;
+            char* child[] = {args[0], (char*)"child", nullptr};
+            pid_t pid;
+            int status = 1;
+            assert(!posix_spawn(&pid, args[0], nullptr, nullptr, child, environ) && waitpid(pid, &status, 0) == pid && !status);
+        }
+        assert(personality(0xffffffff) == before);
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    run = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10)
+    assert len(run.stdout.splitlines()) == 4 and len(set(run.stdout.splitlines())) == 1, run.stdout
+    patch = (GAMES / "patches/07-steamvr.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*FixedAddresses", patch, re.M)
+
+
+def test_the_engine_says_whose_it_is():
+    upstream = (GAMES / "upstream").read_text(encoding="utf-8")
+    version, commit, release_sum = (re.search(r"^%s=(\S+)$" % k, upstream, re.M).group(1)
+                                    for k in ("VERSION", "COMMIT", "RELEASE_SHA256"))
+    notice = (GAMES / "NOTICE.md").read_text(encoding="utf-8")
+    assert version in notice and commit in notice and "GNU General Public License" in notice
+    assert "GNU GENERAL PUBLIC LICENSE" in (GAMES / "LICENSE").read_text(encoding="utf-8")[:200]
+    # the headset takes the same release as the engine is built for
+    setup = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert 'VERSION = "%s"' % version in setup and 'SHA256 = "%s"' % release_sum in setup
+    for f in (GAMES / "files").rglob("*"):
+        if f.is_file():
+            assert "SPDX-License-Identifier: GPL-3.0-or-later" in f.read_text(encoding="utf-8"), f
+    # and nothing of that folder is in the app, which is under the repository's licence
+    for f in ENCORE.iterdir():
+        if f.suffix in (".h", ".cpp"):
+            assert "questgames/" not in "".join(re.findall(r"#include.*", f.read_text(encoding="utf-8")))
+
+
+def test_ownership_is_asked_before_each_start():
+    """The owner's rule: a game that is not owned does not start. The order in play(): no answer, no process."""
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    play = cli[cli.index("int play("):]
+    assert play.index("plan.local") < play.index("owned_listing(id)") < play.index('"not-owned"') < play.index("process.spawn")
+    patch = (GAMES / "patches/02-meta-only.patch").read_text(encoding="utf-8")
+    assert re.search(r"^-.*override_apk", patch, re.M) and re.search(r'^\+.*"not-entitled"', patch, re.M)
+    # the engine ends on details without a type: an empty answer stopped every game of an account after 5 s (2026-12-24)
+    assert 'Json{{"details", launch_details_json(LaunchDetails{})}}' in play
+    # and a picture is asked for without the account: no token near these requests
+    look = cli[cli.index("void look("):cli.index("int art(")]
+    assert "token" not in look.replace("no token and no name", "") and "session" not in look and "get_image(url)" in look
+    cut = (GAMES / "cut.txt").read_text(encoding="utf-8").split()
+    assert "src/common/library/import.cpp" in cut and "src/common/android/adb.cpp" in cut
+
+
+# --- a game in SteamVR: its name, its pictures, the dashboard out of its way, a start without waits
+def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, monkeypatch):
+    calls = []
+    monkeypatch.setattr(setup, "vrdash", lambda *w: calls.append(w))
+    os.makedirs(setup.art("10001")[1])
+    (Path(setup.art("10001")[1]) / "wide.jpg").write_bytes(b"picture")
+    want = {"app": {"name": "Encore"}, "10001": {"name": "One\nof  two"}, "10002": {"name": "Two"}}
+    state = {"app": 3000000001, "10001": 2590261217, "10002": None}  # the second was added the older way: no number
+    setup.register(want, state)
+    apps = {a["app_key"]: a for a in json.loads(Path(setup.VRMANIFEST).read_text(encoding="utf-8"))["applications"]}
+    assert set(apps) == {"steam.app.2590261217", "encore.app.10002"}  # not the app itself
+    one = apps["steam.app.2590261217"]
+    assert one["strings"]["en_us"]["name"] == "One of two" and one["arguments"] == "play 10001"
+    assert one["image_path"].endswith("wide.jpg") and "image_path" not in apps["encore.app.10002"]
+    assert calls == [("manifest", setup.VRMANIFEST)]
+    setup.register(want, state)
+    assert len(calls) == 1  # unchanged: SteamVR is left alone
+    del want["10001"]
+    setup.register(want, state)
+    assert "One of two" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8") and len(calls) == 2
+    assert "Venture" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8")
+
+
+def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
+    exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
+    int main() {
+        std::printf("%s %s %llu", encore::vr_key("10001", 2590261217u).c_str(), encore::vr_key("10001", 0).c_str(),
+                    (unsigned long long)encore::steam_game_id(2590261217u));
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()
+    assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
+
+
+def test_the_libraries_are_checked_with_a_zips_crc(build_native):
+    import random
+    import shutil
+    import zlib
+    data = random.Random(1).randbytes(70001)
+    cases = [data[:n] for n in (0, 1, 7, 8, 9, 65536, 70001)]
+    source = '#include "encore/crc32.h"\n#include <cstdio>\n#include <vector>\n' + r"""
+    int main() {
+        std::vector<unsigned char> all(70001);
+        if (std::fread(all.data(), 1, all.size(), stdin) != all.size()) return 1;
+        for (std::size_t n : {0, 1, 7, 8, 9, 65536, 70001}) std::printf("%u ", encore::crc32(0, all.data(), n));
+        std::printf("%u", encore::crc32(encore::crc32(0, all.data(), 13), all.data() + 13, all.size() - 13));  // in two parts
+    }"""
+    flags = ["-std=c++20", "-I" + str(GAMES / "files/src")]
+    runs = [[build_native(source, lang="c++", flags=flags)]]
+    cross, qemu = shutil.which("aarch64-linux-gnu-g++"), shutil.which("qemu-aarch64-static") or shutil.which("qemu-aarch64")
+    if cross and qemu:  # the CPU's instruction, as the headset runs it
+        src = Path(runs[0][0]).with_name("arm.cpp")
+        src.write_text(source, encoding="utf-8")
+        arm = src.with_suffix("")
+        subprocess.run([cross, "-O2", "-static", "-mcpu=cortex-a73", "-o", arm, src, *flags], check=True)
+        runs.append([qemu, str(arm)])
+    for run in runs:
+        out = subprocess.run(run, input=data, check=True, capture_output=True, timeout=30).stdout.split()
+        assert [int(v) for v in out] == [zlib.crc32(c) for c in cases] + [zlib.crc32(data)]
+
+
+@posix
+def test_the_engine_asks_vrdash_once_and_without_what_was_preloaded_into_it(build_native, tmp_path):
+    log = tmp_path / "asked"
+    fake = tmp_path / "vrdash"
+    fake.write_text('#!/bin/sh\necho "$* preload=${LD_PRELOAD-none}" >> "%s"\n' % log)
+    fake.chmod(0o755)
+    exe = build_native('#include "encore/helper.h"\n#include <cstdio>\n' + r"""
+    int main() {
+        using namespace encore;
+        wait_helper(identify_to_steamvr(), std::chrono::seconds(5));
+        std::printf("%d", int(getpid()));
+        close_dashboard_once();
+        close_dashboard_once();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }""", lang="c++", flags=["-std=c++20", "-pthread", "-I" + str(GAMES / "files/src")])
+    env = dict(os.environ, ENCORE_VRDASH=str(fake), ENCORE_VR_KEY="steam.app.7", ENCORE_VR_MANIFEST="/m", LD_PRELOAD="libdl.so.2")
+    pid = subprocess.run([exe], env=env, check=True, capture_output=True, text=True, timeout=20).stdout
+    assert log.read_text().splitlines() == ["identify %s steam.app.7 /m preload=none" % pid, "close preload=none"]
+    # try.sh, and a PC: nothing is asked
+    log.unlink()
+    env.pop("ENCORE_VRDASH")
+    subprocess.run([exe], env=env, check=True, capture_output=True, timeout=20)
+    assert not log.exists()
+
+
+FAKE_OPENVR = r"""
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unistd.h>
+namespace vr {
+enum EVRInitError { VRInitError_None };
+enum EVRApplicationType { VRApplication_Overlay, VRApplication_Utility, VRApplication_Background };
+enum EVRApplicationError { VRApplicationError_None, VRApplicationError_UnknownApplication = 100 };
+enum EVROverlayError { VROverlayError_None, VROverlayError_UnknownOverlay };
+typedef uint64_t VROverlayHandle_t;
+static const VROverlayHandle_t k_ulOverlayHandleInvalid = 0;
+static const uint32_t k_unVROverlayMaxNameLength = 128;
+inline void said(const std::string &s) { FILE *f = fopen(getenv("LOG"), "a"); fprintf(f, "%s\n", s.c_str()); fclose(f); }
+struct IVROverlay {
+    // open until the button was pressed (the file of presses is there)
+    bool IsDashboardVisible() { return getenv("OPEN") && access(getenv("PRESS"), F_OK); }
+    void ShowDashboard(const char *) { said("show"); }
+    EVROverlayError FindOverlay(const char *, VROverlayHandle_t *) { return VROverlayError_UnknownOverlay; }
+    bool GetOverlayName(VROverlayHandle_t, char *, uint32_t) { return false; }
+};
+struct IVRApplications {
+    bool IsApplicationInstalled(const char *) { return getenv("KNOWN") != nullptr; }
+    EVRApplicationError AddApplicationManifest(const char *p, bool) { said(std::string("add ") + p); return VRApplicationError_None; }
+    EVRApplicationError RemoveApplicationManifest(const char *p) { said(std::string("remove ") + p); return VRApplicationError_None; }
+    EVRApplicationError IdentifyApplication(uint32_t pid, const char *k) { said("identify " + std::to_string(pid) + " " + k); return VRApplicationError_None; }
+};
+inline void VR_Init(EVRInitError *e, EVRApplicationType) { *e = VRInitError_None; }
+inline void VR_Shutdown() {}
+inline const char *VR_GetVRInitErrorAsEnglishDescription(EVRInitError) { return ""; }
+inline IVROverlay *VROverlay() { static IVROverlay o; return &o; }
+inline IVRApplications *VRApplications() { static IVRApplications a; return &a; }
+}
+"""
+
+
+@posix
+def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(build_native, tmp_path):
+    (tmp_path / "openvr.h").write_text(FAKE_OPENVR)
+    press = tmp_path / "press"
+    vrdash = Path(ROOT, "src/steamvr-quest1/vrdash.cpp")
+    exe = build_native('#define Q1_CTRL_PRESS "%s"\n#include "%s"\n' % (press, vrdash), lang="c++", flags=["-pthread", "-I" + str(tmp_path)])
+    log = tmp_path / "log"
+
+    def run(*args, **more):
+        log.write_text("")
+        r = subprocess.run([exe, *args], env=dict(os.environ, LOG=str(log), PRESS=str(press), **more), capture_output=True, timeout=20)
+        return r.returncode, log.read_text().splitlines()
+
+    assert run("close")[0] == 0 and not press.exists()  # closed: the button would open it
+    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right connected 2\nright system 1 0.2\n"
+    manifest = tmp_path / "m.vrmanifest"
+    manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
+    assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])
+    assert run("identify", "42", "steam.app.7", str(manifest), KNOWN="1") == (0, ["identify 42 steam.app.7"])
+    assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest])
+    manifest.write_text('{"applications": []}')  # the last game was uninstalled
+    assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest])
+
+
+def test_nothing_a_player_sees_is_named_after_the_engines_source():
+    """patches/16-name.patch: SteamVR's names of the program and its actions, the sound's stream, what a game may show."""
+    patch = (GAMES / "patches/16-name.patch").read_text(encoding="utf-8")
+    added = [line for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    assert not [line for line in added if re.search('"[^"]*Venture', line)]
+    for what in ('identity_name(info.applicationName', 'SDL_HINT_APP_NAME, "Encore"', '"Encore eye gaze"', '"Encore: '):
+        assert any(what in line for line in added), what
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    assert '"ENCORE_GAME_NAME", "SDL_APP_NAME"' in cli and 'environment.push_back({"ENCORE_VR_KEY"' in cli
+    # ownership is still what a start waits for: the credentials asked meanwhile are only used after it
+    assert cli.index('Failure("not-owned", "Meta says') < cli.index("prepared.get()") < cli.index("process.spawn(engine")
+
+
+def test_the_files_that_can_be_installed(setup, tmp_path):
+    """The home folder (Downloads, what a PC copied) and USB storage, newest first; a ZIP or an APK and nothing else."""
+    home, usb = tmp_path / "home", tmp_path / "media"
+    for i, name in enumerate(["Downloads/old.apk", "Downloads/Port/port.ZIP", "a.apk", "Downloads/notes.txt",
+                              "Downloads/empty.apk", ".local/share/x.apk", "a/b/c/deep.apk"]):
+        p = home / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"" if "empty" in name else b"x" * (i + 1))
+        os.utime(p, (1000 + i, 1000 + i))
+    (usb / "stick").mkdir(parents=True)
+    (usb / "stick/s.apk").write_bytes(b"s")
+    os.utime(usb / "stick/s.apk", (500, 500))
+    found = setup.files([(str(home), 2), (str(usb), 3), (str(tmp_path / "none"), 1)])
+    assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
+    assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
+    assert len(setup.files([(str(home), 2)], most=2)) == 2
+
+
+@posix
+def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(build_native):
+    """encore/frame_thread.h: what that thread starts has every CPU again, the engine's threads and the game's."""
+    if len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("one CPU")
+    exe = build_native('#include "encore/frame_thread.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    static int cpus() { cpu_set_t s; assert(!sched_getaffinity(0, sizeof(s), &s)); return CPU_COUNT(&s); }
+    static void* of_the_game(void* before) { *static_cast<int*>(before) = cpus(); encore::any_cpu(); return reinterpret_cast<void*>(long(cpus())); }
+    int main() {
+        cpu_set_t s;
+        assert(!sched_getaffinity(0, sizeof(s), &s));
+        const int every = CPU_COUNT(&s);
+        int last = CPU_SETSIZE - 1;
+        while (!CPU_ISSET(last, &s)) --last;
+        encore::any_cpu();
+        assert(cpus() == every && !encore::frame_cpu.taken);
+        assert(!encore::take_frame_cpu(CPU_SETSIZE - 1) && cpus() == every);  // no such CPU: nothing changes, and it may be asked again
+        assert(encore::take_frame_cpu(last) && cpus() == 1 && sched_getcpu() == last);
+        std::thread([&] { assert(cpus() == every); assert(!encore::take_frame_cpu(last)); assert(cpus() == every); }).join();
+        pthread_attr_t own;  // a game's thread has attributes of its own: born on this CPU, freed as it starts
+        pthread_attr_init(&own);
+        pthread_attr_setstacksize(&own, 1 << 20);
+        pthread_t t;
+        int before = 0;
+        void* after = nullptr;
+        assert(!pthread_create(&t, &own, of_the_game, &before) && !pthread_join(t, &after));
+        assert(before == 1 && long(after) == every && cpus() == 1);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/21-frame-threads.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(true\);", patch, re.M)
+
+
+@posix
+def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
+    """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: a frame that
+    ends just after that moment took two periods. Beside the drawing it takes one, and only a game that can keep the rate goes that way."""
+    exe = build_native('#include "encore/next_frame.h"\n#include <cassert>\n#include <chrono>\n' + r"""
+    using namespace std::chrono;
+    constexpr auto period = milliseconds(22);  // twice the headset's, for a busy PC
+    static steady_clock::time_point zero;
+    static void sleep_to(steady_clock::time_point t) { std::this_thread::sleep_until(t); }
+    // the host: back at the next multiple of the period
+    static int host_wait() { const auto n = (steady_clock::now() - zero) / period + 1; sleep_to(zero + n * period); return int(n); }
+    int main() {
+        using encore::Drawing;
+        constexpr std::int64_t hz72 = 13'888'889, hz90 = 11'111'111, hz104 = 9'615'385;
+        auto draws = [](Drawing& d, std::int64_t ns, int frames, std::int64_t end = 700'000) { for (int i = 0; i < frames; ++i) d.took(ns), d.ended(end); };
+        Drawing d;
+        assert(!d.goes_on(hz90) && !d.goes_on(0));  // nothing known yet
+        draws(d, 2'000'000, 40);
+        assert(!d.goes_on(hz90));
+        draws(d, 900'000'000, 1), draws(d, 2'000'000, 40);  // a hitch alone wears off
+        assert(!d.goes_on(hz90));
+        // Beat Saber's song, measured: 11.65 ms in turn, 13.7 beside the wait. Every vsync of 72 Hz; of 90 and 104 every second one
+        for (auto period : {hz90, hz104}) { Drawing song; draws(song, 11'650'000, 40); assert(!song.goes_on(period)); }
+        Drawing song;
+        draws(song, 11'650'000, 40);
+        assert(song.goes_on(hz72));
+        draws(song, 13'700'000, 40);
+        assert(song.goes_on(hz72));
+        // a scene that fits in turn and not beside: tried again after ten seconds, not each frame
+        Drawing edge;
+        draws(edge, 10'900'000, 40);
+        assert(edge.goes_on(hz90));
+        draws(edge, 13'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 600);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 200);
+        assert(edge.goes_on(hz90));
+        draws(edge, 4'500'000, 40);
+        assert(edge.goes_on(hz90));  // between the two marks: as before
+        draws(edge, 3'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        // the GPU is behind
+        Drawing gpu;
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40);
+        assert(gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+
+        // back to the plain order: from the frame being drawn, once the host has begun it; never past a frame that is asked for
+        static_assert(!encore::only_ahead(false, false, false) && !encore::only_ahead(true, true, true));
+        static_assert(encore::only_ahead(true, true, false) && encore::only_ahead(true, false, true) && encore::only_ahead(true, false, false));
+
+        encore::NextFrame<int> next;
+        assert(!next.asked() && !next.take() && !next.look());
+        next.drain(), next.cancel();
+        zero = steady_clock::now();
+        auto from = steady_clock::now();
+        for (int i = 0; i < 20; ++i) { host_wait(); std::this_thread::sleep_for(milliseconds(24)); }
+        const auto plain = steady_clock::now() - from;
+        assert(plain > 38 * period);  // two periods each
+        from = steady_clock::now();
+        assert(next.ask(host_wait) && !next.ask(host_wait));
+        for (int i = 0; i < 20; ++i) {
+            std::this_thread::sleep_for(milliseconds(24));
+            const auto n = next.take();
+            assert(n && !next.asked());
+            next.ask(host_wait);
+        }
+        assert(steady_clock::now() - from < 31 * period);
+        // never more than one frame under way: a quick game is held to the host's rate
+        next.drain();
+        assert(!next.asked());
+        int last = 0;
+        for (int i = 0; i < 5; ++i) { next.ask(host_wait); const int n = *next.take(); assert(n > last); last = n; }
+        // whoever waits goes on when the session is lost, and the host's call is waited for before it ends
+        bool back = false;
+        next.ask([&] { std::this_thread::sleep_for(milliseconds(200)); back = true; return 1; });
+        std::thread([&] { std::this_thread::sleep_for(milliseconds(20)); next.cancel(); }).detach();
+        assert(!next.take() && !back);
+        next.drain();
+        assert(back && !next.asked() && next.ask([] { return 7; }) && *next.take() == 7);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True, timeout=60)
+
+
+def added(name):
+    text = (GAMES / "patches" / name).read_text(encoding="utf-8")
+    return "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
+
+
+def test_the_next_frame_is_asked_for_once_and_met_by_its_end():
+    """patches/23: a second wait of the host's for one frame never returns. So it is asked for only when the game has not gone to the
+    host itself, and the end of a frame that was begun ahead takes the answer before SteamVR is given the pictures."""
+    code = added("23-draw-while-waiting.patch")
+    assert "const bool ahead_next = ahead_waited || (!pending_wait && !wait_in_progress && ahead_wanted());" in code
+    assert "if (XR_SUCCEEDED(result) && ahead_next) ask_next_frame(async ? host_waiter : nullptr);" in code
+    assert "next_frame.drain();" in code and "next_frame.cancel();" in code  # a session that ends, or is lost, leaves nobody waiting
+    assert code.index("next_frame.take()") < code.index("ahead_info.displayTime = host->frame.predictedDisplayTime")
+
+
+@posix
+def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
+    """encore/eye_size.h, Beat Saber's own case played back: known by 1.206, started, ended while it showed its start (1008 wide),
+    started again. It must be told some 1008 then and render 1216, not be told 1216 and ask for 1472, which SteamVR had no memory for."""
+    exe = build_native('#include "encore/eye_size.h"\n#include <cassert>\n#include <cmath>\n' + r"""
+    using namespace std::chrono;
+    constexpr double whole = 1216;
+    static std::optional<double> file;  // what is written down
+    static std::mutex reading;
+    static std::optional<double> read() { std::lock_guard l(reading); return file; }
+    struct Start {  // the engine, from a game's start to its end
+        std::optional<double> known = read();
+        double told = std::round(whole / known.value_or(1));
+        encore::EyeSize size;
+        explicit Start(milliseconds patience = milliseconds(300)) : size(patience) {}
+        double renders(double multiple) {
+            const double wide = std::round(told * multiple), learned = wide / told;
+            size.learned(learned, known, [learned] { std::lock_guard l(reading); file = learned; });
+            return wide;
+        }
+    };
+    static bool near(std::optional<double> a, double b) { return a && std::fabs(*a - b) < 0.002; }
+    int main() {
+        { Start first; assert(first.told == 1216 && first.renders(1.0) == 1216); assert(near(read(), 1.0));
+          assert(first.renders(1.206) == 1466 && near(read(), 1.206)); }  // nothing was known: too large, once
+        { Start cut{hours(1)}; assert(cut.told == 1009 && cut.renders(1.0) == 1009); assert(near(read(), 1.206)); }  // its process ends here, its wait with it
+        { Start again; assert(again.told == 1009 && again.renders(1.0) == 1009 && again.renders(1.206) == 1217); }
+        std::this_thread::sleep_for(milliseconds(500));
+        assert(near(read(), 1.206));  // the small picture's turn is over
+        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // a game that has changed
+        assert(near(read(), 1.0));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    assert "size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier)" in added("25-eye-size-of-a-start.patch")
+
+
+def test_games_run_at_the_headsets_own_rate():
+    """72 frames a second at the most, at 90 Hz too, until 2026-12-24."""
+    assert "VENTURE_FRAME_RATE" not in (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")

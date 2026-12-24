@@ -10,7 +10,7 @@
 // seconds, or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
 // average over the last THRASH_S seconds (major faults, less those served by zram: see storage_faults), it kills the biggest app (resident memory, at least
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
-// from Steam's library (their exe under a steamapps/ folder). An app's child processes go first (a Chromium tab is a
+// from Steam's library (their exe under a steamapps/ folder) or from Encore (its engine runs them). An app's child processes go first (a Chromium tab is a
 // process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
 // With no app to end, the last resort is Steam's web UI (2026-12-12), once one of its renderers, the steamwebhelper
 // processes that Chromium itself marks as the ones to end first (oom_score_adj 300 and more), is big enough. Its
@@ -149,7 +149,7 @@ static int is_app(int pid)
 	if (n <= 0)
 		return 0;
 	exe[n] = 0;
-	return !strncmp(exe, "/app/", 5) || strstr(exe, "/steamapps/") != NULL;
+	return !strncmp(exe, "/app/", 5) || strstr(exe, "/steamapps/") != NULL || strstr(exe, "/encore/engine/") != NULL;
 }
 
 static int oom_adj(int pid)
@@ -266,6 +266,8 @@ static void webtrim(double t, long avail_mb)
 	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
+	char asked[16];
+	const long wanted = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? atol(asked) : 0;
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
 		char base[128], path[192], procs[12288], val[64];
@@ -319,7 +321,8 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		const long long high = webtrim_step(hidden, hidden ? t - hidden_since : 0, avail_mb, used, w->keep_mb);
+		const long long high = webtrim_step(hidden, hidden ? t - hidden_since : 0, avail_mb, used, w->keep_mb,
+						   wanted);
 		if ((high >= 0) != trimming[u]) {
 			trimming[u] = high >= 0;
 			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,

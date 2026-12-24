@@ -524,6 +524,27 @@ def target():
     return None
 
 
+def nudge_page(want):
+    """The page named (title and size) one pixel taller for a moment: it ends an image animation that Chromium keeps
+    going where nothing shows it (inject.js, unstickImages; docs/performance.md). No focus or scroll position moves."""
+    pages = json.load(urllib.request.urlopen("http://%s:%d/json" % CDP, timeout=5))
+    for p in pages:
+        if p.get("type") != "page" or p.get("title") != want.get("title"):
+            continue
+        ws = WS(p["webSocketDebuggerUrl"])
+        try:
+            w, h = int(want["width"]), int(want["height"])
+            if evaluate(ws, "innerWidth+'x'+innerHeight", gesture=False) != "%dx%d" % (w, h):
+                continue
+            ws.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h + 1, "deviceScaleFactor": 0, "mobile": False})
+            time.sleep(0.3)
+            ws.call("Emulation.clearDeviceMetricsOverride")  # (also dropped by Chromium when we go)
+            return True
+        finally:
+            ws.s.close()
+    return False
+
+
 def background_idle():
     # Monado can blank the panels even while worn. A spectator can still see the dashboard.
     if not os.path.exists(UNWORN) or not os.path.exists(PANELS_OFF) or os.path.exists(SPECTATOR):
@@ -662,6 +683,9 @@ def inject_loop():
                         paused = evaluate(ws, expr, gesture=False) is True
                     if now >= next_check:
                         next_check = now + 2
+                        want = evaluate(ws, "window.__q1qam?.unstickImages?.()", gesture=False)
+                        if isinstance(want, dict):
+                            log("page nudged:", want, nudge_page(want))
                 # While the background is held, notice put-on before the socket's 5 s timeout.
                 if paused and not ws.buf and not select.select([ws.s], [], [], 0.1)[0]:
                     continue

@@ -80,7 +80,7 @@ static void qs_ts_stamp(VkCommandBuffer cb, int e, const char *label)
 //! Once per displayed frame: arms the instrumentation, then logs the results.
 static void rm_stats(void); // quest1_rpmerge.c
 static void qh_stats(void); // quest1_hud.c
-static void qbd_stats(void); // quest1_backdrop.c
+static void qbd_stats(void); // quest1_backdrop.c, with the walls' (quest1_walls.c)
 
 static void qs_ts_frame(void)
 {

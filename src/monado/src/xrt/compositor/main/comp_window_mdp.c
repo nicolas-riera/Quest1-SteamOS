@@ -42,11 +42,14 @@
 #include "quest1_warp_cover.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
+#include "quest1_picture.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
 #include "quest1_warp_jump.h"
-#include "quest1_spect_spv.h"
 #include "quest1_page.h"
+#include "quest1_spect_gpu.h"
+#include "quest1_spect_pace.h"
+#include "quest1_spect_pool.h"
 #include "quest1_warp_soa.h"
 #include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
@@ -58,6 +61,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/socket.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -142,6 +146,8 @@ android_dlsym(void *handle, const char *symbol);
 //! threads (50) and Meta's pose thread (52). As a normal thread under Steam's load (load average ~10) it woke late
 //! and a frame vrcompositor had finished in time missed the warp: the panels showed the previous one again.
 #define MDP_DIRECT_RT_PRIO 53
+//! The spectator's thread (comp_window_mdp_spect.c): after all of these, before the normal ones
+#define MDP_SPECT_RT_PRIO 1
 //! Exists while the panels are (going) off: an external scanout must not commit then.
 #define MDP_PANELS_OFF "/tmp/quest1-panels-off"
 //! Exists while the proximity sensor says nobody wears the headset (the sensor alone: not standby, not "nothing
@@ -156,6 +162,8 @@ android_dlsym(void *handle, const char *symbol);
 //! SteamVR's layer connects (its first frame replaces that one); our own frames (black, before any app) leave
 //! them alone. Whoever unlinks it, under its flock, owns the panels from then on.
 #define MDP_SPLASH_HOLD "/run/quest1-splash-hold"
+//! The PID of the Quest game that runs, written by encore-run (src/encore)
+#define MDP_QUEST_GAME "/run/user/1000/encore-game"
 //! Exists while the boot animation holds the panels and the headset is not worn: q1splash powers them down, and
 //! up again with its last frame once it is gone.
 #define MDP_SPLASH_OFF "/run/quest1-splash-off"
@@ -211,7 +219,6 @@ struct direct_buf
 	VkImageView view;
 	VkFramebuffer fb;      //!< outputs
 	VkDescriptorSet set;   //!< sources
-	bool transfer_src;     //!< sources: can be blitted from (spect_tick)
 	uint32_t w, h;         //!< stream buffers: their size (the others: the layer's eye size)
 	bool hud;              //!< a buffer of head-locked overlays (sampled with a transparent border)
 	VkDescriptorSet combo; //!< head-locked overlays: theirs and the frame's (warp_render)
@@ -238,14 +245,25 @@ struct warp_pipes
 {
 	VkPipeline warp; //!< the frame alone
 	VkPipeline hud;  //!< head-locked overlays over the re-projected frame (warp_render)
-	//! Steam Link VR's picture under the frame (warp_render), by [chroma key][0, 1 head-locked overlays, 2 an empty
+	//! Steam Link VR's picture under the frame (warp_render), by [enum warp_key][0, 1 head-locked overlays, 2 an empty
 	//! frame, 3 its inner cells (warp_split_inner)]
-	VkPipeline comp[2][4];
-	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
-	//! key][head-locked overlays]
-	VkPipeline comp_inner[2][2];
-	//! cells of a panel read from its own texture (quest1_page_spv.h), by [a picture under it][enum warp_page_pipe]
-	VkPipeline page[2][3];
+	VkPipeline comp[3][4];
+	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [enum
+	//! warp_key][head-locked overlays]
+	VkPipeline comp_inner[3][2];
+	//! the cells wholly in the inset, where it alone shows (warp_split_core), by [enum warp_key][the frame holds nothing there]
+	VkPipeline comp_core[3][2];
+	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture under it][enum
+	//! warp_page_pipe]
+#define WARP_PAGE_PIPES 9
+	VkPipeline page[WARP_PAGE_PIPES / 3][3];
+};
+
+enum warp_key
+{
+	WARP_KEY_NONE = 0,
+	WARP_KEYED = 1,     //!< the picture holds the PC's key colour
+	WARP_KEY_BAKED = 2, //!< ... it was taken out as it was copied: premultiplied, with an alpha (q1d_stream's `baked`)
 };
 
 enum warp_page_pipe
@@ -261,6 +279,7 @@ struct direct_page
 	struct q1d_tex tex; //!< id 0: none
 	uint32_t w, h;
 	int fd;             //!< its memory, until it is imported; -1
+	int spect_fd;       //!< ... and for the spectator's device
 	VkImage image;
 	VkDeviceMemory mem;
 	VkImageView view;
@@ -309,59 +328,110 @@ struct direct_vk
 	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
 	//! last `page_free` where the frame holds nothing
 	uint32_t page_edge[2], page_in[2], page_free[2];
+	uint32_t ncore[2];  //!< after the inner ones: those wholly in the sharp inset (warp_split_core), of them first ncfree where the frame holds nothing
+	uint32_t ncfree[2];
 	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
+	VkSemaphore pic_done; //!< waited for by a warp whose picture the GPU may still be drawing (mdp_direct::pic_fence), or none
 	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 	VkQueryPool qp;
 };
 
-//! Remote Play spectator (see spect_tick): its conversion objects and shared file
+//! A buffer the spectator's picture reads: the thread has a reference on it (comp_window_mdp_spect.c)
+struct spect_ref
+{
+	AHardwareBuffer *ahb; //!< NULL: none
+	uint32_t w, h;
+};
+
+//! What the vsync thread asks the "Quest1 spect" thread to draw
+struct spect_request
+{
+	struct spect_params params;
+	struct spect_ref src[SPECT_SOURCES]; //!< (SPECT_PAGE is the panel below)
+	bool swap_rb;                        //!< the layer's buffers hold B, G, R, A
+	bool keyed, empty;
+	int hud_rect[4];
+	struct q1d_page_half page; //!< a panel left out of the frame, and its texture; page_tex.id 0: none
+	struct q1d_tex page_tex;
+	uint32_t page_w, page_h;
+	int page_fd; //!< its memory, for the first time; -1
+};
+
+//! The images of buffers read before, on the spectator's device: four frames, the pictures under them, the overlays over them, panels
+#define SPECT_CACHED 20
+struct spect_cached
+{
+	AHardwareBuffer *ahb;
+	uint32_t page; //!< or a panel's texture, by its id
+	struct spect_image img;
+	int64_t used_ns;
+};
+
+//! A buffer the video encoder reads
+struct spect_given
+{
+	AHardwareBuffer *ahb;
+	struct spect_image img;
+};
+
+//! The pictures in a file, for who is not the encoder
+struct spect_file
+{
+	struct spect_image target;
+	VkBuffer buf; //!< copied here for the CPU (cached memory)
+	VkDeviceMemory mem;
+	uint8_t *map;
+	bool invalidate; //!< before the CPU reads it
+	uint8_t *shm;
+	size_t size;
+};
+
+struct spect_stats
+{
+	int64_t since, took;
+	double gpu_ms;
+	uint32_t n;
+};
+
+enum spect_state
+{
+	SPECT_IDLE = 0, //!< the request is the vsync thread's to fill in
+	SPECT_ASKED,    //!< the spectator's thread draws it
+};
+
+//! Remote Play spectator (comp_window_mdp_spect.c)
 struct direct_spect
 {
-	bool ready;
+	pthread_t thread;
+	bool running;
+	int wake_fd, listen_fd;
+	// atomic
+	int quit;
+	int state;       //!< enum spect_state
+	int ready;       //!< there is a device, and a buffer for the next picture
+	int hold;        //!< 1 + the layer's image that is read, 0 none: not given back until then
+	int hold_pic;    //!< ... and the stream buffer of a picture that came by itself (mdp_direct::picture)
+	int forget;      //!< the layer is gone: its buffers with it
+	int page_failed; //!< panels cannot be read: vrcompositor draws them while the spectator runs
+	int64_t want_ns; //!< the last vsync that wanted pictures
+
+	struct spect_request req;
+	// the vsync thread's
+	struct spect_pace pace;
+	int64_t woken_ns;
+	// the spectator's thread's
+	struct spect_gpu gpu;
 	int64_t failed_ns; //!< as direct_vk's
-	VkSampler sampler;
-	VkDescriptorSetLayout dsl;
-	VkDescriptorPool dpool;
-	VkDescriptorSet set;
-	VkPipelineLayout playout;
-	//! quest1_spect_spv.h: crop, scale and NV12, by [luma, chroma][with the head-locked overlays][SPECT_PIPE]
-	VkPipeline pipeline[2][2][5];
-	VkImage plane[2]; //!< the NV12 planes, drawn (device memory)
-	VkDeviceMemory plane_mem[2];
-	VkImageView plane_view[2];
-	VkRenderPass rp[2];
-	VkFramebuffer fb[2];
-	VkQueryPool qp;         //!< the pass's GPU time, for the log
-	PFN_vkGetQueryPoolResults get_query;
-	float ts_period;
-	int initing; //!< atomic: spect_init_thread makes the objects
-	VkBuffer buf; //!< the planes copied here for the CPU (cached memory)
-	VkDeviceMemory buf_mem;
-	uint8_t *map;
-	VkBuffer ubuf; //!< struct spect_params, the shader's uniform buffer (host visible, coherent)
-	VkDeviceMemory ubuf_mem;
-	void *umap;
-	VkDevice device;                               //!< for the thread's invalidate
-	PFN_vkInvalidateMappedMemoryRanges invalidate; //!< not in vk_bundle
-	bool noncoherent; //!< buf_mem needs an invalidate before the thread reads it
-	VkCommandPool cpool;
-	VkCommandBuffer cmd;
-	VkFence fence;
-	bool submitted;   //!< a copy is on the GPU
-	int busy;         //!< atomic: from a copy's submit until the thread has published it
-	int64_t last_ns;  //!< last copy submitted
-	int64_t want_ns;  //!< last tick that wanted copies
-	int fd;           //!< the shared file, mapped at shm
-	uint8_t *shm;
-	size_t shm_size;
-	bool thread_running;
-	pthread_mutex_t mtx;
-	pthread_cond_t cond;
-	bool go;
+	int64_t first_ns;  //!< since when pictures are wanted, 0 not
+	struct spect_pool pool;
+	struct spect_given given[SPECT_POOL];
+	struct spect_cached cache[SPECT_CACHED];
+	struct spect_file file;
+	struct spect_stats stats;
 };
 
 struct mdp_direct_stats
@@ -385,6 +455,9 @@ struct mdp_direct_stats
 	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
+	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
+	uint32_t pic_gpu_waits;      //!< warps that waited on the GPU for their picture's copy
+	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
@@ -419,6 +492,26 @@ struct mdp_direct
 	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
 	struct direct_buf stream[Q1D_STREAM_BUFS];
 	struct direct_page page[Q1D_PAGES];
+	//! Steam Link VR's newest picture, that came by itself (Q1D_PICTURE; quest1_picture.h): under every frame that is `live`
+	struct direct_picture
+	{
+		bool valid;
+		bool fresh; //!< not taken by a tick yet
+		uint32_t buf, baked;
+		int fence; //!< its copy's sync file, -1: done
+		int64_t came_ns;
+		struct
+		{
+			float uv[4], inside[4], place[4], tile[4], clip[12];
+		} half[2];
+	} picture;
+	//! The one before it that no tick has shown yet, if there is one: they come close to the tick when the GPU is full, now before it, now after, two in a
+	//! period and none in the next. As vrcompositor's frames (`pend`, quest1_frame_queue.h)
+	struct direct_picture pic_wait;
+	struct q1_frame_queue pic_queue;
+	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
+	int pic_fence;     //!< the copy's of the picture that the warps read now, -1: done
+	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 	//! renders, of its render size, which only the warp (lens mode) can show
@@ -1380,6 +1473,7 @@ factory_create_target(const struct comp_target_factory *ctf, struct comp_composi
 	}
 	*(void **)&t->get_native_handle = get_handle;
 	direct_init(t, nw);
+	spect_start(t);
 
 	// Shown until the sensor says otherwise: its first state comes right after opening.
 	t->worn = true;

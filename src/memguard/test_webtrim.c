@@ -18,13 +18,19 @@ int main(void)
 	const long long mb = 1LL << 20;
 	const long low = WEBTRIM_BELOW_MB - 1;
 	const double long_ago = WEBTRIM_AFTER_S;
-	assert(webtrim_step(0, 0, low, 700 * mb, 300) == -1);                       // shown: never
-	assert(webtrim_step(1, long_ago - 1, low, 700 * mb, 300) == -1);            // just hidden: not yet
-	assert(webtrim_step(1, long_ago, WEBTRIM_BELOW_MB, 700 * mb, 300) == -1);   // enough memory: a stream starts
-	assert(webtrim_step(1, long_ago, low, 700 * mb, 300) == (700 - WEBTRIM_STEP_MB) * mb); // a small step only
-	assert(webtrim_step(1, long_ago, low, 310 * mb, 300) == 300 * mb);          // never under what it keeps
-	assert(webtrim_step(1, long_ago, low, 300 * mb, 300) == -1);
-	assert(webtrim_step(1, long_ago, low, 200 * mb, 0) == -1);                  // the stream's client: never
+	assert(webtrim_step(0, 0, low, 700 * mb, 300, 0) == -1);                       // shown: never
+	assert(webtrim_step(1, long_ago - 1, low, 700 * mb, 300, 0) == -1);            // just hidden: not yet
+	assert(webtrim_step(1, long_ago, WEBTRIM_BELOW_MB, 700 * mb, 300, 0) == -1);   // enough memory: a stream starts
+	assert(webtrim_step(1, long_ago, low, 700 * mb, 300, 0) == (700 - WEBTRIM_STEP_MB) * mb); // a small step only
+	assert(webtrim_step(1, long_ago, low, 310 * mb, 300, 0) == 300 * mb);          // never under what it keeps
+	assert(webtrim_step(1, long_ago, low, 300 * mb, 300, 0) == -1);
+	assert(webtrim_step(1, long_ago, low, 200 * mb, 0, 0) == -1);                  // the stream's client: never
+	// a game wants more: at once, up to what it asked, and never while the dashboard is seen
+	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 900) == (700 - WEBTRIM_STEP_MB) * mb);
+	assert(webtrim_step(1, 0, 900, 700 * mb, 300, 900) == -1);
+	assert(webtrim_step(0, 0, 700, 700 * mb, 300, 900) == -1);
+	assert(webtrim_step(1, 0, WEBTRIM_WANTED_MAX_MB, 700 * mb, 300, 999999) == -1); // a file that says anything
+	assert(webtrim_step(1, 0, low, 700 * mb, 300, -5) == -1);
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
 		assert(!WEBTRIM_UNITS[i].keep_mb || WEBTRIM_UNITS[i].keep_mb >= 128);
 	puts("ok");

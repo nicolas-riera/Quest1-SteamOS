@@ -57,7 +57,7 @@ static VKAPI_ATTR void VKAPI_CALL qd_DestroySurfaceKHR(VkInstance instance, VkSu
 		next(instance, surface, alloc);
 }
 
-#define NEXT_INSTANCE_FN(pd, type, name) ((type)instance_of(pd)->gipa(instance_of(pd)->handle, name))
+#define NEXT_INSTANCE_FN(pd, type, name) ((type)instance_of_pd(pd)->gipa(instance_of_pd(pd)->handle, name))
 
 static VKAPI_ATTR VkResult VKAPI_CALL qd_GetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice pd, uint32_t family,
                                                                           VkSurfaceKHR surface, VkBool32 *supported)

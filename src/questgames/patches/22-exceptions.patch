@@ -1,0 +1,180 @@
+A game's exceptions no longer copy the list of its libraries at each frame of the stack (docs/quest-games.md, "A frame's time").
+
+diff --git a/src/runtime/core/linker.h b/src/runtime/core/linker.h
+--- a/src/runtime/core/linker.h
++++ b/src/runtime/core/linker.h
+@@ -1,6 +1,7 @@
+ // ELF loading and symbol resolution with Android (bionic linker) semantics.
+ #pragma once
+ 
++#include <atomic>
+ #include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+@@ -171,6 +172,8 @@
+   // (an optional probe, which bionic does not log), not a broken library.
+   bool error_is_absent_library() const;
+ 
++  // Encore: changes with what for_each_image() visits, so that its readers may keep what they made of it.
++  static std::atomic<std::uint64_t>& images_epoch() { static std::atomic<std::uint64_t> epoch{1}; return epoch; }
+   // dl_iterate_phdr() data for loaded ELF images and the synthetic unwind image.
+   void for_each_image(const std::function<void(const Library&)>& visit);
+   // Diagnostics must not wait on a guest holding the loader lock.
+diff --git a/src/runtime/core/linker.cpp b/src/runtime/core/linker.cpp
+--- a/src/runtime/core/linker.cpp
++++ b/src/runtime/core/linker.cpp
+@@ -93,6 +93,7 @@
+   auto image = backing(); return image ? image->isa() : process_config().isa();
+ }
+ void HleLibrary::set_backing(std::shared_ptr<elf::Image> image) {
++  struct Changed { ~Changed() { Linker::images_epoch().fetch_add(1); } } changed;  // Encore: once the new one is in
+   std::lock_guard lock(impl_->mutex);
+   if (image) { image->owner = this; image->group_root = group_root; global |= image->global; nodelete |= image->nodelete; }
+   load_bias = image ? image->load_bias : 0;
+@@ -770,6 +771,7 @@
+       s.libraries[i]->global = std::find(initial_globals.begin(), initial_globals.end(), s.libraries[i].get()) != initial_globals.end();
+     }
+     s.libraries.resize(initial_count);
++    images_epoch().fetch_add(1);
+     return nullptr;
+   }
+ }
+diff --git a/src/runtime/core/process_image.cpp b/src/runtime/core/process_image.cpp
+--- a/src/runtime/core/process_image.cpp
++++ b/src/runtime/core/process_image.cpp
+@@ -759,6 +759,8 @@
+ }
+ 
+ void sync(const std::vector<std::shared_ptr<Library>>& libraries) {
++  // Encore: the caller has changed the libraries, and this changes their images: what was made before either is old
++  struct Changed { Changed() { Linker::images_epoch().fetch_add(1); } ~Changed() { Linker::images_epoch().fetch_add(1); } } changed;
+   auto& s = state();
+   std::unique_lock lock(s.mutex);
+   if (!s.published) return;
+diff --git a/src/runtime/hle/libc/libdl.cpp b/src/runtime/hle/libc/libdl.cpp
+--- a/src/runtime/hle/libc/libdl.cpp
++++ b/src/runtime/hle/libc/libdl.cpp
+@@ -12,6 +12,9 @@
+ #include "core/process_image.h"
+ #include "common/log.h"
+ #include "common/paths.h"
++#include <vector>
++#include <new>
++#include <memory>
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
+@@ -128,54 +131,75 @@
+   });
+   return result;
+ }
+-int iterate_fn(CallContext& c, GuestAddr callback, GuestAddr data) {
+-  struct Image {
+-    GuestAddr addr, phdr;
+-    std::uint16_t phnum;
+-    std::uint64_t modid;
+-    std::int64_t offset;
+-    std::string name;
+-    std::uint64_t order;
+-  };
+-  std::vector<Image> images;
++// Encore: a C++ exception (so every il2cpp one) asks for this list once a frame of its stack. Made again each time (names, a sort, a
++// mapping for the record), it was two thirds of the 1.5 ms an exception cost in Beat Saber on the Quest 1, 30 of them a frame.
++struct PhdrImage {
++  GuestAddr addr, name, phdr;
++  std::uint16_t phnum;
++  std::uint64_t modid;
++  std::int64_t offset;
++  std::uint64_t order;
++};
++struct PhdrImages {
++  std::uint64_t epoch = 0, functions = 0;
++  std::vector<PhdrImage> images;
++};
++std::shared_ptr<const PhdrImages> phdr_images() {
++  static std::mutex mutex;
++  static std::shared_ptr<const PhdrImages> kept;
++  const auto epoch = Linker::images_epoch().load();
++  const auto functions = registered_functions_generation();
++  {
++    std::lock_guard lock(mutex);
++    if (kept && kept->epoch == epoch && kept->functions == functions) return kept;
++  }
++  auto made = std::make_shared<PhdrImages>();
++  made->epoch = epoch;
++  made->functions = functions;
+   for (const auto& image : process_image::synthetic_modules())
+-    images.push_back({image.load_bias, image.phdr, image.phnum, 0, 0, image.path, image.order});
++    made->images.push_back({image.load_bias, process_image::module_name(image.path), image.phdr, image.phnum, 0, 0, image.order});
+   Linker::get().for_each_image([&](const Library& l) {
+-    images.push_back({l.load_bias, l.phdr, l.phnum, l.tls_module_id, l.tls_offset, l.path(), guest_load_order(l, l.path())});
++    made->images.push_back({l.load_bias, process_image::module_name(l.path()), l.phdr, l.phnum, l.tls_module_id, l.tls_offset,
++                            guest_load_order(l, l.path())});
+   });
+   // Bionic's solist order: system objects, then app objects as the guest loaded
+   // them (apps check which libraries came before their own, #198).
+-  std::stable_sort(images.begin(), images.end(), [](const Image& a, const Image& b) { return a.order < b.order; });
++  std::stable_sort(made->images.begin(), made->images.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
++  std::lock_guard lock(mutex);
++  // one that changed while it was made carries the number from before: the next call makes it again
++  return kept = std::move(made);
++}
++int iterate_fn(CallContext& c, GuestAddr callback, GuestAddr data) {
++  const auto list = phdr_images();
++  const auto& images = list->images;
+   if (images.empty()) return 0;
+-  // Bionic keeps the record on the stack and the name in the linker.
+-  const auto memory = AddressSpace::get().allocate(sizeof(PhdrInfo), kProtRead | kProtWrite, "[dl_phdr_info]");
+-  if (!memory) {
++  // Bionic keeps the record on the stack and the name in the linker. Here each thread keeps its records, one for each call
++  // within a call.
++  struct Records {
++    std::vector<std::unique_ptr<GuestStorage>> depth;
++    std::size_t used = 0;
++  };
++  auto& records = thread_lifetime::local<Records, struct PhdrRecords>();
++  GuestAddr memory = 0;
++  try {
++    if (records.used == records.depth.size()) records.depth.push_back(std::make_unique<GuestStorage>());
++    memory = records.depth[records.used]->resize(sizeof(PhdrInfo));
++  } catch (const std::bad_alloc&) {
+     c.thread().set_errno(err::enomem);
+     log::error("libdl", "dl_iterate_phdr scratch allocation failed");
+     return -1;
+   }
+-  int result = 0;
+-  try {
+-    for (const auto& l : images) {
+-      auto* p = g2h<PhdrInfo>(memory);
+-      *p = {l.addr,
+-            process_image::module_name(l.name),
+-            l.phdr,
+-            l.phnum,
+-            {},
+-            images.size(),
+-            0,
+-            l.modid,
+-            l.modid ? c.thread().thread_pointer + l.offset : 0};
+-      result = static_cast<int>(c.thread().call(callback, {memory, sizeof(*p), data}));
+-      if (result) break;
+-    }
+-  } catch (...) {
+-    AddressSpace::get().free(memory);
+-    throw;
+-  }
+-  AddressSpace::get().free(memory);
+-  return result;
++  struct Use {
++    std::size_t& used;
++    explicit Use(std::size_t& u) : used(u) { ++used; }
++    ~Use() { --used; }
++  } use(records.used);
++  for (const auto& l : images) {
++    *g2h<PhdrInfo>(memory) = {l.addr, l.name, l.phdr, l.phnum, {}, images.size(), 0, l.modid,
++                             l.modid ? c.thread().thread_pointer + l.offset : 0};
++    if (const auto result = static_cast<int>(c.thread().call(callback, {memory, sizeof(PhdrInfo), data}))) return result;
++  }
++  return 0;
+ }
+ // Linker namespaces (bionic linker_namespaces.h). Venture's linker is flat:
+ // every library is visible to every caller, which is what a namespace linked

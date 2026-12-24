@@ -10,7 +10,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
 		*count = 0;
 		return VK_SUCCESS;
 	}
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	uint32_t n = 0;
 	VkResult r = in->EnumerateDeviceExtensionProperties(pd, layer, &n, NULL);
 	if (r != VK_SUCCESS || layer != NULL)
@@ -127,7 +127,7 @@ static bool is_unknown_struct(VkStructureType t)
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	WITH_UNLINKED(f, in->GetPhysicalDeviceFeatures2(pd, f));
 	fill_fake_features(f);
 }
@@ -146,13 +146,13 @@ static void fake_device_type(VkPhysicalDeviceProperties *p)
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice pd, VkPhysicalDeviceProperties *p)
 {
-	instance_of(pd)->GetPhysicalDeviceProperties(pd, p);
+	instance_of_pd(pd)->GetPhysicalDeviceProperties(pd, p);
 	fake_device_type(p);
 }
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p)
 {
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	WITH_UNLINKED(p, in->GetPhysicalDeviceProperties2(pd, p));
 	fake_device_type(&p->properties);
 	for (VkBaseOutStructure *s = (VkBaseOutStructure *)p->pNext; s; s = s->pNext)
@@ -177,7 +177,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceExternalSemaphoreProperties(
 		    ok ? VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT : 0;
 		return;
 	}
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	VkPhysicalDeviceExternalSemaphoreInfo plain = *info;
 	plain.pNext = NULL;
 	in->GetPhysicalDeviceExternalSemaphoreProperties(pd, &plain, out);

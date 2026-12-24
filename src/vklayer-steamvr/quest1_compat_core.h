@@ -55,6 +55,15 @@ static uint64_t now_ns(void)
 	return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
 }
 
+//! How long ago `t` was stored by whichever thread; 0 for a moment ago. The stored time is read first: `now_ns() - atomic_load(t)` reads the clock first,
+//! and a store between the two gave 2^64 less a little, "long ago", at random (found by review on 2026-12-24: a stream's pictures went back to
+//! vrcompositor's frames for 50 ms that way).
+static inline uint64_t ns_since(const _Atomic uint64_t *t)
+{
+	const uint64_t then = atomic_load(t), now = now_ns();
+	return now > then ? now - then : 0;
+}
+
 // --- advertised extensions ------------------------------------------------------------------------
 
 static char fake_names[16][VK_MAX_EXTENSION_NAME_SIZE];
@@ -147,12 +156,15 @@ struct device
 	PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
 	PFN_vkFreeCommandBuffers FreeCommandBuffers;
 	PFN_vkDestroyCommandPool DestroyCommandPool;
+	PFN_vkResetCommandBuffer ResetCommandBuffer;
+	PFN_vkResetCommandPool ResetCommandPool;
 	PFN_vkBeginCommandBuffer BeginCommandBuffer;
 	VkPhysicalDeviceMemoryProperties memprops; //!< for the vkCmdUpdateBuffer staging (ub_*)
 	void *fx;              //!< Facet emulation state (quest1_facet.c)
 	void *pc;              //!< the pipeline cache on disk (quest1_compat_pcache.c)
 	bool has_q0;           //!< first queue family of vkCreateDevice, for one-shot submissions
 	uint32_t q0_family;
+	bool second_queue;     //!< the family has one more queue than was asked for, the layer's (quest1_live.c)
 
 	// submission worker (all queues of the device, in call order)
 	pthread_mutex_t mutex;
@@ -204,6 +216,20 @@ static struct instance *any_instance(void)
 		r = q1_reg_at(&g_instances, i);
 	pthread_mutex_unlock(&g_lock);
 	return r;
+}
+
+/// The instance of a physical device. When its mark is no instance's we know, the first one's functions, and a line in the log: a Quest
+/// game's engine on ANGLE died here instead at its start (2026-12-24, SIGSEGV in vkEnumerateDeviceExtensionProperties, called by
+/// SteamVR's client), most likely of the heap that Android's loader had spoilt (quest1_names.h).
+static struct instance *instance_of_pd(VkPhysicalDevice pd)
+{
+	struct instance *in = instance_of(pd);
+	static bool said;
+	if (!in && (in = any_instance()) && !said) {
+		said = true;
+		LOG("physical device %p (mark %p) is of no instance recorded: taken for one of the first\n", (void *)pd, key_of(pd));
+	}
+	return in;
 }
 
 static struct device *device_of(const void *dispatchable)

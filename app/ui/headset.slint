@@ -137,6 +137,19 @@ export component Headset-page inherits Body {
             }
         }
     }
+    Card {
+        pad: 20px;
+        FlexboxLayout {
+            spacing: 12px;
+            alignment: space-between;
+            Label { text: T.saves; font-size: 20px; font-weight: 600; color: App.can-saves ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+            HorizontalLayout {
+                spacing: 12px;
+                Button { text: T.restore; enabled: App.can-saves; clicked => { App.go(Page.saves); } }
+                Button { text: T.do-backup; enabled: App.can-saves; clicked => { App.do-saves(); } }
+            }
+        }
+    }
     Filler { }
 }
 
@@ -339,6 +352,23 @@ export component Restore-page inherits Body {
     }
 }
 
+export component Saves-page inherits Body {
+    gap: 16px;
+    Title { text: T.saves; }
+    if App.operation-why != "" : Notice { text: App.operation-why; tint: Theme.bad; }
+    for c[i] in App.saves-choices : Choice-row { choice: c; picked: App.saves-index == i; clicked => { App.saves-index = i; } }
+    if !App.saves-ready : HorizontalLayout { alignment: start; Busy { } }
+    if App.saves-ready && App.saves-choices.length == 0 : Notice { text: T.saves-none; tint: Theme.border; }
+    HorizontalLayout { alignment: start; Button { text: T.pick-saves; clicked => { App.pick-saves(); } } }
+    Notice { text: T.saves-not-all; tint: Theme.warn; }
+    Filler { }
+    HorizontalLayout {
+        alignment: space-between;
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.restore; kind: Kind.primary; enabled: App.can-saves && App.saves-choices.length > 0; clicked => { App.put-saves(); } }
+    }
+}
+
 export component Horizon-page inherits Body {
     property <bool> kept: App.keep-first && App.headset != Headset.horizon;
     property <bool> agreed;
@@ -348,6 +378,7 @@ export component Horizon-page inherits Body {
     for c[i] in App.horizon-choices : Choice-row { choice: c; picked: App.horizon-index == i; clicked => { App.horizon-index = i; } }
     HorizontalLayout { alignment: start; Button { text: T.pick-backup; clicked => { App.pick-backup(); } } }
     if App.headset != Headset.horizon : HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.keep-first-text; checked <=> App.keep-first; } }
+    if App.headset != Headset.horizon && App.saves-text != "" : HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.saves-text; checked <=> App.keep-saves; } }
     if App.headset != Headset.horizon && App.steamos-room != "" : Label { text: App.steamos-room; color: Theme.bad; }
     Notice { title: T.confirm; text: root.kept ? T.horizon-warning-kept : T.horizon-warning; tint: Theme.bad; }
     HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: root.kept ? T.agree : T.agree-lost; checked <=> root.agreed; } }

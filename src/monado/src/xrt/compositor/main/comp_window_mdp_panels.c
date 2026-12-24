@@ -182,6 +182,29 @@ pose_age_tell(double ms)
 	__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
 }
 
+//! What the big cores' floor stands at: the panels are lit, a Quest game runs (set_cpu_floor)
+static struct
+{
+	pthread_mutex_t lock;
+	bool on, game;
+} cpu_floor = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+//! The big cores' lowest clock while the panels show the VR stack, and a Quest game's (quest1_cpu_floor.h)
+static void
+set_cpu_floor(const bool *on, const bool *game)
+{
+	pthread_mutex_lock(&cpu_floor.lock);
+	const bool was_on = cpu_floor.on, had_game = cpu_floor.game;
+	cpu_floor.on = on != NULL ? *on : was_on;
+	cpu_floor.game = game != NULL ? *game : had_game;
+	// the panels' own changes always write: whatever else wrote there meanwhile
+	if ((on != NULL || (cpu_floor.on && cpu_floor.game != had_game)) &&
+	    q1_cpu_floor("/sys/devices/system/cpu", cpu_floor.on, cpu_floor.game) < 0) {
+		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
+	}
+	pthread_mutex_unlock(&cpu_floor.lock);
+}
+
 static void
 mdp_files_poll(void)
 {
@@ -201,6 +224,8 @@ mdp_files_poll(void)
 	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	refresh_poll();
+	const bool game = q1_quest_game(MDP_QUEST_GAME, "/proc");
+	set_cpu_floor(NULL, &game);
 	static unsigned long written;
 	unsigned long seq = __atomic_load_n(&mdp_files.age_seq, __ATOMIC_ACQUIRE);
 	if (seq != written) {
@@ -433,15 +458,6 @@ splash_held_locked(struct mdp_target *t)
 	return false;
 }
 
-//! The big cores' lowest clock while the panels show the VR stack (quest1_cpu_floor.h)
-static void
-set_cpu_floor(bool on)
-{
-	if (q1_cpu_floor("/sys/devices/system/cpu", on) < 0) {
-		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
-	}
-}
-
 static void
 set_panels_locked(struct mdp_target *t, bool on)
 {
@@ -468,7 +484,7 @@ set_panels_locked(struct mdp_target *t, bool on)
 		}
 		close(gov);
 	}
-	set_cpu_floor(on);
+	set_cpu_floor(&on, NULL);
 	// An external scanout (MDP_EXTERNAL_SCANOUT) must not commit while the panels power down: a
 	// commit queued then never completes and wedges mdss (every later FBIOBLANK times out). So
 	// MDP_PANELS_OFF tells it to stop first, and gives its last commit time to complete.

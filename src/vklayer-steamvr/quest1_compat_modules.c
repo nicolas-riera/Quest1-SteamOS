@@ -225,6 +225,16 @@ static const char *module_file_name(VkShaderModule m)
 	return r;
 }
 
+//! Whether module m is a shader of SteamVR's files with this very code
+static bool module_file_is(VkShaderModule m, size_t size, uint64_t fnv)
+{
+	const char *name = module_file_name(m);
+	for (unsigned i = 0; i < room_nfiles && name; i++)
+		if (room_files[i].name == name)
+			return room_files[i].size == size && room_files[i].fnv == fnv;
+	return false;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *ci,
                                                          const VkAllocationCallbacks *alloc, VkShaderModule *out)
 {

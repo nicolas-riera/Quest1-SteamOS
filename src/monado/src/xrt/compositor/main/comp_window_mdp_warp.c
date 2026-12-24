@@ -501,9 +501,9 @@ warp_import(struct mdp_target *t, struct direct_buf *b, bool output)
 	if (output) {
 		return warp_import_usage(t, b, true, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 	}
-	// sources can also be blitted from (the spectator's copy), if the buffer allows it
-	b->transfer_src = warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-	return b->transfer_src || warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT);
+	// (the usage they have always been read with; the spectator's thread imports them the same way, spect_import)
+	return warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+	       warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT);
 }
 
 static bool
@@ -642,7 +642,8 @@ warp_free_page(struct mdp_target *t, uint32_t k)
 		}
 	}
 	close_fd(&p->fd);
-	*p = (struct direct_page){.fd = -1};
+	close_fd(&p->spect_fd);
+	*p = (struct direct_page){.fd = -1, .spect_fd = -1};
 }
 
 //! The panel's image as vrcompositor made it, over the same memory. Its values are read as they are stored (no sRGB decoding: they are
@@ -701,12 +702,13 @@ warp_import_page(struct mdp_target *t, struct direct_page *p)
 }
 
 //! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
-//! (q1d_vsync::pages). None while the spectator's picture is made: it is the frame's, without them.
+//! (q1d_vsync::pages). None while the spectator's picture is made and cannot show them (its device took one, and could not).
 static void
 warp_pages(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
-	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE && !__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED);
+	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE &&
+	                !(__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && __atomic_load_n(&D->spect.page_failed, __ATOMIC_RELAXED));
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		struct direct_page *p = &D->page[k];
 		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
@@ -721,7 +723,7 @@ warp_pages(struct mdp_target *t)
 struct warp_compose_push
 {
 	float inside[4], place[4], tile[4];
-	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
+	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour (8 or 16 more: the room view apart, q1d_stream_half's)
 	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
 	float post[4];  //!< after the encoding; w: the floor
 	float fsize[4]; //!< the frame's buffer: width, height (an empty frame: where its sampler's border shows); the lift of
@@ -795,6 +797,28 @@ warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
 	return lo;
 }
 
+//! Of the cells (idx, n indices) those wholly in the sharp inset, inside of where it blends into the wide view, put first (q1_soa_inner's mask).
+//! Returns how many indices they have.
+static uint32_t
+warp_split_core(const uint8_t *mask, uint16_t *idx, uint32_t n)
+{
+	uint32_t lo = 0, hi = n;
+	while (lo < hi) {
+		uint16_t *q = idx + lo;
+		if (mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]] & 32) {
+			lo += 6;
+			continue;
+		}
+		hi -= 6;
+		for (int k = 0; k < 6; k++) {
+			const uint16_t t = q[k];
+			q[k] = idx[hi + k];
+			idx[hi + k] = t;
+		}
+	}
+	return lo;
+}
+
 //! Call with D->lock held, from warp_init (lens mode): what puts Steam Link VR's picture under the frame
 //! (quest1_compose_spv.h) but the pipelines (warp_compose_pipes). False without it.
 static bool
@@ -803,13 +827,14 @@ warp_compose_init(struct mdp_target *t)
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
-	VkDescriptorSetLayoutBinding b[3] = {
+	VkDescriptorSetLayoutBinding b[4] = {
 	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	};
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-	                                         .bindingCount = 3, .pBindings = b};
+	                                         .bindingCount = 4, .pBindings = b};
 	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct warp_compose_push)};
 	VkSamplerCreateInfo sci = {
 	    .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -876,14 +901,16 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[5] = {{0, 0, sizeof(VkBool32)},
+	VkSpecializationMapEntry me[7] = {{5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {0, 0, sizeof(VkBool32)},
 	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}};
-	for (int k = 0; k < 8; k++) {
-		VkBool32 sv[5] = {(VkBool32)(k / 4), (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3), lift};
-		VkSpecializationInfo si = {5, me, sizeof(sv), sv};
+	for (int k = 0; k < 12; k++) {
+		VkBool32 sv[6] = {k / 4 != WARP_KEY_NONE, (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3), lift,
+		                  k / 4 == WARP_KEY_BAKED};
+		VkSpecializationInfo si = {6, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -897,9 +924,9 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			P->comp[k / 4][k % 4] = VK_NULL_HANDLE;
 		}
 	}
-	for (int k = 0; k < 4; k++) {
-		VkBool32 sv[5] = {(VkBool32)(k / 2), (VkBool32)(k % 2), VK_FALSE, VK_TRUE, lift};
-		VkSpecializationInfo si = {5, me, sizeof(sv), sv};
+	for (int k = 0; k < 6; k++) {
+		VkBool32 sv[6] = {k / 2 != WARP_KEY_NONE, (VkBool32)(k % 2), VK_FALSE, VK_TRUE, lift, k / 2 == WARP_KEY_BAKED};
+		VkSpecializationInfo si = {6, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -913,15 +940,31 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
 		}
 	}
+	me[6] = (VkSpecializationMapEntry){6, 6 * sizeof(VkBool32), sizeof(VkBool32)};
+	for (int k = 0; k < 6; k++) {
+		VkBool32 sv[7] = {k / 2 != WARP_KEY_NONE, VK_FALSE, (VkBool32)(k % 2), VK_TRUE, lift, k / 2 == WARP_KEY_BAKED, VK_TRUE};
+		VkSpecializationInfo si = {7, me, sizeof(sv), sv};
+		VkPipelineShaderStageCreateInfo st[2] = {
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
+		};
+		VkGraphicsPipelineCreateInfo gpci = *base;
+		gpci.pStages = st;
+		gpci.pVertexInputState = &vi;
+		gpci.layout = V->comp_pl;
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_core[k / 2][k % 2]) != VK_SUCCESS) {
+			P->comp_core[k / 2][k % 2] = VK_NULL_HANDLE;
+		}
+	}
 	// the cells of a panel read from its own texture
 	VkShaderModuleCreateInfo gsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
 	                                 .codeSize = sizeof(q1_page_frag_spv), .pCode = q1_page_frag_spv};
 	VkShaderModule gs = VK_NULL_HANDLE;
 	if (V->page_pl != VK_NULL_HANDLE && vk->vkCreateShaderModule(vk->device, &gsci, NULL, &gs) == VK_SUCCESS) {
 		bool all = true;
-		for (int k = 0; k < 6; k++) {
-			VkBool32 sv[4] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3, lift};
-			VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+		for (int k = 0; k < WARP_PAGE_PIPES; k++) { // (nothing under it, a picture, a keyed one)
+			VkBool32 sv[5] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3 > 0, lift, k / 3 > 1};
+			VkSpecializationInfo si = {5, me + 1, sizeof(sv), sv};
 			VkPipelineShaderStageCreateInfo st[2] = {
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, gs, "main", &si},
@@ -936,7 +979,7 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			}
 		}
 		vk->vkDestroyShaderModule(vk->device, gs, NULL);
-		for (int k = 0; k < 6 && !all; k++) { // (all of them or none: warp_pages looks at the first)
+		for (int k = 0; k < WARP_PAGE_PIPES && !all; k++) { // (all of them or none: warp_pages looks at the first)
 			if (P->page[k / 3][k % 3] != VK_NULL_HANDLE) {
 				vk->vkDestroyPipeline(vk->device, P->page[k / 3][k % 3], NULL);
 			}
@@ -1081,17 +1124,20 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 8 + 4 + 6] = {&P->warp, &P->hud};
-	for (int k = 0; k < 8; k++) {
+	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES + 6] = {&P->warp, &P->hud};
+	for (int k = 0; k < 12; k++) {
 		all[2 + k] = &P->comp[k / 4][k % 4];
 	}
-	for (int k = 0; k < 4; k++) {
-		all[10 + k] = &P->comp_inner[k / 2][k % 2];
+	for (int k = 0; k < 6; k++) {
+		all[14 + k] = &P->comp_inner[k / 2][k % 2];
+	}
+	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
+		all[20 + k] = &P->page[k / 3][k % 3];
 	}
 	for (int k = 0; k < 6; k++) {
-		all[14 + k] = &P->page[k / 3][k % 3];
+		all[20 + WARP_PAGE_PIPES + k] = &P->comp_core[k / 2][k % 2];
 	}
-	for (int k = 0; k < 20; k++) {
+	for (int k = 0; k < 26 + WARP_PAGE_PIPES; k++) {
 		if (*all[k] != VK_NULL_HANDLE) {
 			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 		}
@@ -1113,14 +1159,15 @@ warp_lift_ready(struct mdp_target *t)
 	const struct warp_pipes *off = &V->pipes[0];
 	struct warp_pipes *on = &V->pipes[1];
 	bool ok = warp_make_pipes(t, true) && (off->hud == VK_NULL_HANDLE || on->hud != VK_NULL_HANDLE);
-	for (int k = 0; k < 8; k++) {
+	for (int k = 0; k < 12; k++) {
 		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
 	}
-	for (int k = 0; k < 6; k++) {
+	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
 		ok = ok && (off->page[k / 3][k % 3] == VK_NULL_HANDLE || on->page[k / 3][k % 3] != VK_NULL_HANDLE);
 	}
-	for (int k = 0; k < 4; k++) {
+	for (int k = 0; k < 6; k++) {
 		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
+		ok = ok && (off->comp_core[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_core[k / 2][k % 2] != VK_NULL_HANDLE);
 	}
 	V->lift_made = ok;
 	V->lift_failed = !ok;
@@ -1199,7 +1246,7 @@ warp_make(struct mdp_target *t)
 	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render); a set per
 	// stream buffer, and the two of the stream's composition and the two of a panel's cells (three images each)
 	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 3};
+	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 4};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
 	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4,
@@ -1302,6 +1349,10 @@ warp_make(struct mdp_target *t)
 		U_LOG_E("mdp: warp: command pool, fence or queries failed");
 		return false;
 	}
+	const VkSemaphoreCreateInfo seci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+	if (vk->vkImportSemaphoreFdKHR == NULL || vk->vkCreateSemaphore(vk->device, &seci, NULL, &V->pic_done) != VK_SUCCESS) {
+		V->pic_done = VK_NULL_HANDLE; // (waited for on the CPU)
+	}
 	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 	                                    .commandPool = V->cpool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 	                                    .commandBufferCount = 1};
@@ -1356,7 +1407,6 @@ warp_free(struct mdp_target *t)
 	if (!t->has_init_vulkan) {
 		return;
 	}
-	spect_stop(t);
 	warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick)
 	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 		for (int h = 0; h < 2; h++) {
@@ -1406,6 +1456,7 @@ warp_unmake(struct mdp_target *t)
 	if (V->imem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, V->imem, NULL);
 	if (V->qp != VK_NULL_HANDLE) vk->vkDestroyQueryPool(vk->device, V->qp, NULL);
 	if (V->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, V->fence, NULL);
+	if (V->pic_done != VK_NULL_HANDLE) vk->vkDestroySemaphore(vk->device, V->pic_done, NULL);
 	if (V->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, V->cpool, NULL);
 	warp_free_pipes(vk, &V->pipes[0]);
 	warp_free_pipes(vk, &V->pipes[1]);

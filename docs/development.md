@@ -82,7 +82,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [WMR controllers](wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth, tracked by the headset's cameras |
 | [Hand tracking](hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](quest1-lens.md) | Lens distortion, field of view and geometry |
-| [Display path](direct-scanout.md) | From SteamVR's frames to the panels, the re-projection, and the 72, 90 and 104 Hz rates |
+| [Display path](direct-scanout.md) | From SteamVR's frames to the panels, the re-projection, and the rates from 60 to 104 Hz |
 | [Steam Frame mode](frame-mode.md) | Booting into Steam's VR shell like the Steam Frame, the boot logo and animation |
 | [Steam Frame features](frame-features.md) | The Steam Frame's Performance tab in Steam's quick menu, and how each item reaches the Quest |
 | [Languages](headset-languages.md) | What we show on the headset, in the headset's language |
@@ -101,6 +101,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
+| [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |

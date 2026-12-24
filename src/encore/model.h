@@ -1,0 +1,354 @@
+// model.h: what Encore shows and what it does next. No window, no process: main.cpp gives it the lines of the programs and
+// the user's choices, and starts what it asks for; test_model.cpp drives it alone.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "json.h"
+
+struct Game {
+	std::string id, name, publisher;
+	uint64_t trial = 0; // seconds of play of a free trial, 0: owned
+	bool installed = false, partial = false, checked = false;
+	bool local = false; // brought as an APK: known by its package name, no listing of Meta's
+	std::string version;
+	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
+	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
+};
+
+enum class Page { Start, Engine, SignIn, Library, Game, About, Files };
+
+//! An APK or a ZIP on the headset that can be installed (encore-setup.py files)
+struct File {
+	std::string path, name;
+	uint64_t bytes = 0;
+};
+
+//! A program to run: main.cpp adds the path. `stop`: end the one that runs.
+struct Command {
+	std::vector<std::string> args; // args[0]: "setup" or "cli"
+	bool stop = false;
+	bool none() const { return args.empty() && !stop; }
+};
+
+struct Model {
+	Page page = Page::Start, before = Page::Library;
+	bool engine = false;
+	std::string account, url;
+	std::string art; // the folder of the games' pictures, encore-cli's
+	std::vector<Game> games;
+	std::vector<File> files;
+	std::string adding; // the file that is being installed
+	int chosen = -1;
+	uint64_t free = 0;
+	bool listed = false; // Meta answered since the start
+	std::string error;   // of the page: the engine, the account, the library
+	// what runs now: "status", "engine", "sign-in", "sign-out", "library", "details", "install", "remove", "play", "files", "add"
+	std::string busy, busy_id;
+	uint64_t done = 0, total = 0;
+	bool playing = false, stopping = false;
+	bool steam_due = false; // what is installed changed or was just read: Steam's library follows (main.cpp)
+	bool pictures_due = false; // Meta gave new addresses: those that did not come are asked for again
+	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
+	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
+
+	Game *game(const std::string &id)
+	{
+		for (auto &g : games)
+			if (g.id == id)
+				return &g;
+		return nullptr;
+	}
+	Game *current() { return chosen >= 0 && chosen < int(games.size()) ? &games[chosen] : nullptr; }
+
+	Command start() { return begin("setup-check", "", {"setup", "check"}); }
+
+	// --- the user
+	Command get_engine()
+	{
+		error.clear();
+		return begin("engine", "", {"setup", "get"});
+	}
+	Command sign_in()
+	{
+		if (!busy.empty())
+			return {};
+		error.clear();
+		url.clear();
+		page = Page::SignIn;
+		return begin("sign-in", "", {"cli", "sign-in"});
+	}
+	Command sign_out() { return busy.empty() ? begin("sign-out", "", {"cli", "sign-out"}) : Command(); }
+	Command refresh()
+	{
+		error.clear();
+		return busy.empty() && !account.empty() ? begin("library", "", {"cli", "library"}) : Command();
+	}
+	//! The page of the files: with or without an account
+	Command pick()
+	{
+		if (!busy.empty())
+			return {};
+		error.clear();
+		files.clear();
+		page = Page::Files;
+		return begin("files", "", {"setup", "files"});
+	}
+	Command add(int i)
+	{
+		if (!busy.empty() || i < 0 || i >= int(files.size()))
+			return {};
+		error.clear();
+		adding = files[i].name;
+		return begin("add", "", {"cli", "add", files[i].path});
+	}
+	Command open(int i)
+	{
+		if (i < 0 || i >= int(games.size()))
+			return {};
+		chosen = i;
+		sure = false;
+		page = Page::Game;
+		auto &g = games[i];
+		if (!busy.empty() || g.checked || g.installed)
+			return {};
+		return begin("details", g.id, {"cli", "details", g.id});
+	}
+	Command install()
+	{
+		auto *g = current();
+		if (!g || !busy.empty() || g->installed)
+			return {};
+		g->error.clear();
+		return begin("install", g->id, {"cli", "install", g->id});
+	}
+	Command play()
+	{
+		auto *g = current();
+		if (!g || !busy.empty() || !g->installed)
+			return {};
+		g->error.clear();
+		return begin("play", g->id, {"cli", "play", g->id});
+	}
+	Command remove()
+	{
+		auto *g = current();
+		if (!g || !busy.empty() || !(g->installed || g->partial))
+			return {};
+		if (!sure) {
+			sure = true;
+			return {};
+		}
+		g->error.clear();
+		return begin("remove", g->id, {"cli", "remove", g->id});
+	}
+	Command cancel()
+	{
+		if (busy.empty() || stopping ||
+		    !(busy == "engine" || busy == "sign-in" || busy == "install" || busy == "play" || busy == "add"))
+			return {};
+		stopping = true;
+		return {{}, true};
+	}
+	void back()
+	{
+		if (page == Page::About)
+			page = before;
+		else if (page == Page::Game || (page == Page::Files && busy != "add"))
+			page = Page::Library, error.clear();
+	}
+	void about()
+	{
+		if (page != Page::About)
+			before = page;
+		page = Page::About;
+	}
+
+	// --- the programs
+	void line(const Json &j)
+	{
+		if (j.has("free"))
+			free = uint64_t(j["free"].number);
+		if (j.has("url"))
+			url = j["url"].text;
+		if (j.has("total"))
+			done = uint64_t(j["done"].number), total = uint64_t(j["total"].number);
+		if (j.has("started"))
+			playing = true;
+		if (j.has("ok") || j.has("error"))
+			last = j;
+	}
+	//! The program ended. What to run next, if anything.
+	Command ended()
+	{
+		const std::string what = busy, id = busy_id;
+		Json j = last;
+		const bool ok = bool(j["ok"]), stopped = stopping || j["error"].text == "cancelled";
+		const std::string word = ok || stopped ? "" : j["error"].text.empty() ? "stopped" : j["error"].text;
+		busy.clear(), busy_id.clear(), url.clear();
+		done = total = 0;
+		playing = stopping = false;
+		last = Json();
+		if (word == "signed-out" && what != "sign-in" && what != "add") {
+			account.clear();
+			page = Page::Library;
+			chosen = -1, listed = true;
+			error = word;
+			return {};
+		}
+		if (what == "setup-check" || what == "engine") {
+			engine = ok;
+			error = what == "engine" ? word : "";
+			if (!ok) {
+				page = Page::Engine;
+				return {};
+			}
+			return begin("status", "", {"cli", "status"});
+		}
+		if (what == "status") {
+			art = j["art"].text;
+			account = j["account"].text;
+			// what is installed can be seen before Meta answers, and without an account
+			games.clear();
+			chosen = -1;
+			for (auto &i : j["installed"].items)
+				merge(i, i["complete"]);
+			listed = account.empty();
+			if (page == Page::Start || page == Page::Engine)
+				page = Page::Library;
+			steam_due = true;
+			for (size_t i = 0; i < games.size(); i++)
+				if (!show_id.empty() && games[i].id == show_id)
+					chosen = int(i), page = Page::Game, games[i].error = show_error;
+			show_id.clear();
+			return account.empty() ? Command() : begin("library", "", {"cli", "library"});
+		}
+		if (what == "sign-in") {
+			error = word;
+			page = Page::Library;
+			if (!ok)
+				return {};
+			account = j["account"].text;
+			return begin("library", "", {"cli", "library"});
+		}
+		if (what == "sign-out") {
+			account.clear(), games.clear();
+			chosen = -1;
+			page = Page::Library;
+			return begin("status", "", {"cli", "status"}); // what was brought as APKs stays
+		}
+		if (what == "files") {
+			error = word;
+			for (auto &i : j["files"].items)
+				files.push_back({i["path"].text, i["name"].text, uint64_t(i["size"].number)});
+			return {};
+		}
+		if (what == "add") {
+			error = word;
+			if (!ok)
+				return {};
+			const std::string added = j["id"].text;
+			if (!game(added))
+				games.push_back({});
+			Game &g = game(added) ? *game(added) : games.back();
+			g = Game();
+			g.id = added, g.name = j["name"].text, g.version = j["version"].text;
+			g.bytes = uint64_t(j["bytes"].number);
+			g.installed = g.local = true;
+			for (size_t i = 0; i < games.size(); i++)
+				if (games[i].id == added)
+					chosen = int(i), page = Page::Game;
+			steam_due = pictures_due = true;
+			return {};
+		}
+		if (what == "library") {
+			error = word;
+			if (!ok)
+				return {};
+			pictures_due = true;
+			const std::string open = current() ? current()->id : "";
+			std::vector<Game> old;
+			old.swap(games);
+			for (auto &i : j["games"].items) {
+				merge(i, i["install"]["complete"]);
+				auto &g = games.back();
+				g.partial = i.has("install") && !g.installed;
+				g.version = i["install"]["version"].text;
+				g.bytes = uint64_t(i["install"]["bytes"].number);
+				for (auto &o : old)
+					if (o.id == g.id)
+						g.checked = o.checked, g.size = o.size, g.error = o.error;
+			}
+			listed = true;
+			chosen = -1;
+			for (size_t i = 0; i < games.size(); i++)
+				if (games[i].id == open)
+					chosen = int(i);
+			if (chosen < 0 && page == Page::Game)
+				page = Page::Library;
+			return {};
+		}
+		if (auto *g = game(id)) {
+			g->error = word;
+			if (what == "details" && !stopped) {
+				g->checked = true;
+				if (ok)
+					g->size = uint64_t(j["bytes"].number);
+			} else if (what == "install") {
+				g->partial = !ok;
+				if (ok)
+					g->installed = true, g->bytes = uint64_t(j["bytes"].number), g->version = j["version"].text;
+			} else if (what == "remove" && ok) {
+				g->installed = g->partial = false;
+				g->bytes = 0;
+				pictures_due = true; // they went with it; its tile has one again
+				if (g->local) {      // nothing lists it any more
+					games.erase(games.begin() + (g - games.data()));
+					chosen = -1;
+					page = Page::Library;
+					steam_due = true;
+					return {};
+				}
+			}
+			steam_due |= ok && (what == "install" || what == "remove");
+		}
+		return {};
+	}
+
+private:
+	Json last;
+
+	Command begin(const char *what, const std::string &id, std::vector<std::string> args)
+	{
+		busy = what, busy_id = id;
+		done = total = 0;
+		stopping = playing = sure = false;
+		last = Json();
+		return {std::move(args), false};
+	}
+	void merge(const Json &i, const Json &complete)
+	{
+		Game g;
+		g.id = i["id"].text, g.name = i["name"].text, g.publisher = i["publisher"].text;
+		g.trial = uint64_t(i["trial"].number);
+		g.installed = bool(complete);
+		g.local = bool(i["local"]);
+		g.bytes = uint64_t(i["bytes"].number);
+		games.push_back(std::move(g));
+	}
+};
+
+//! As the shops and Steam count, in thousands: the number for "{0} GB", or for "{0} MB" (`big` false).
+inline std::string size_number(uint64_t bytes, bool &big)
+{
+	char b[32];
+	big = bytes >= 1000000000;
+	if (big)
+		snprintf(b, sizeof(b), "%.1f", bytes / 1e9);
+	else
+		snprintf(b, sizeof(b), "%.0f", bytes ? std::max(1.0, bytes / 1e6) : 0.0);
+	return b;
+}

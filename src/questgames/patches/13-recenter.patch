@@ -1,0 +1,363 @@
+A recenter of SteamVR's puts the game's LOCAL and floor-level spaces under the head, in x, z and yaw (encore/recenter.h): a space the engine had placed in STAGE itself stayed where the head was when it was first measured.
+
+diff --git a/src/runtime/xr/reference_spaces.h b/src/runtime/xr/reference_spaces.h
+--- a/src/runtime/xr/reference_spaces.h
++++ b/src/runtime/xr/reference_spaces.h
+@@ -15,6 +15,11 @@
+ // Other types and hosts are returned unchanged.
+ XrReferenceSpaceCreateInfo upright_reference_space(XrSession, XrReferenceSpaceCreateInfo);
+ void forget_reference_spaces(XrSession);
++// SteamVR's recenter (encore/recenter.h): what note_recenter announced is applied once it has happened. From then on
++// upright_reference_space places LOCAL and LOCAL_FLOOR in STAGE under the head, and the caller makes its spaces again.
++void note_recenter(XrSession, XrTime change_time);
++enum class Recenter { none, waiting, applied, given_up };
++Recenter apply_recenter(XrSession);
+ // The yaw-only, upright part of an orientation (its forward axis kept).
+ XrQuaternionf yaw_only(XrQuaternionf);
+ } // namespace venture::xr
+diff --git a/src/runtime/xr/reference_spaces.cpp b/src/runtime/xr/reference_spaces.cpp
+--- a/src/runtime/xr/reference_spaces.cpp
++++ b/src/runtime/xr/reference_spaces.cpp
+@@ -1,5 +1,6 @@
+ #include "xr/reference_spaces.h"
+ #include "common/log.h"
++#include "encore/recenter.h"
+ #include "xr/clock.h"
+ #include "xr/math.h"
+ #include <cmath>
+@@ -19,6 +20,10 @@
+ // LOCAL_FLOOR are used, else the LOCAL origin in STAGE that replaces both (LOCAL_FLOOR
+ // is the floor below it). A session without an entry is measured on its next request.
+ std::map<XrSession, std::optional<XrPosef>> origins;
++// The change time of a recenter the host announced and that is not applied yet.
++std::map<XrSession, XrTime> recenters;
++// Given to SteamVR's client to have the new zero; and how long a head that is not tracked is waited for.
++constexpr XrDuration kRecenterSettle = 100'000'000, kRecenterGiveUp = 3'000'000'000;
+ // What one sample of the host's spaces says. Not settled: it could not tell (no clock,
+ // LOCAL not placed against STAGE, or upright spaces while the head is not tracked, so
+ // LOCAL's height above the floor is unknown). That request gets the host's space and
+@@ -104,8 +109,7 @@
+ }  // namespace
+ 
+ XrQuaternionf yaw_only(XrQuaternionf q) {
+-  const auto forward = rotate(q, {0, 0, -1});
+-  const auto yaw = std::atan2(-forward.x, -forward.z);
++  const auto yaw = encore::heading(q);
+   // Looking straight up or down has no heading; atan2(0, 0) keeps it at zero.
+   return {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+ }
+@@ -131,5 +135,42 @@
+ void forget_reference_spaces(XrSession session) {
+   std::lock_guard lock(mutex);
+   origins.erase(session);
++  recenters.erase(session);
++}
++
++void note_recenter(XrSession session, XrTime change_time) {
++  XrTime now{};
++  std::int64_t monotonic{};
++  if (XR_FAILED(clock_sample(&now, &monotonic))) return;
++  std::lock_guard lock(mutex);
++  recenters[session] = std::max(change_time, now);
++}
++
++Recenter apply_recenter(XrSession session) {
++  std::lock_guard lock(mutex);
++  const auto pending = recenters.find(session);
++  if (pending == recenters.end()) return Recenter::none;
++  XrTime now{};
++  std::int64_t monotonic{};
++  if (XR_FAILED(clock_sample(&now, &monotonic)) || now < pending->second + kRecenterSettle) return Recenter::waiting;
++  const auto stage = create(session, XR_REFERENCE_SPACE_TYPE_STAGE), view = create(session, XR_REFERENCE_SPACE_TYPE_VIEW);
++  XrPosef head{};
++  const bool tracked = locate(view, stage, now,
++                              XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT, head);
++  for (auto s : {stage, view})
++    if (s) xrDestroySpace(s);
++  if (!tracked) {
++    if (now < pending->second + kRecenterGiveUp) return Recenter::waiting;
++    log::warn("xr", "Recenter: the head is not tracked, the game's spaces stay where they were");
++    recenters.erase(pending);
++    return Recenter::given_up;
++  }
++  const auto origin = encore::origin_at_head(head, false);
++  origins[session] = origin;
++  recenters.erase(pending);
++  log::info("xr", "Recenter: the head is at x={:+.2f} y={:+.2f} z={:+.2f} yaw={:+.1f} in STAGE; LOCAL and the floor-level "
++            "space go under it", origin.position.x, origin.position.y, origin.position.z,
++            encore::heading(origin.orientation) * 57.29578f);
++  return Recenter::applied;
+ }
+ } // namespace venture::xr
+diff --git a/src/runtime/hle/openxr/openxr.cpp b/src/runtime/hle/openxr/openxr.cpp
+--- a/src/runtime/hle/openxr/openxr.cpp
++++ b/src/runtime/hle/openxr/openxr.cpp
+@@ -8,6 +8,7 @@
+ #include "xr/menu_chord.h"
+ #include "xr/clock.h"
+ #include "xr/reference_spaces.h"
++#include "encore/recenter.h"
+ #include "xr/display_override.h"
+ #include "xr/desktop_mirror.h"
+ #include "xr/panel_window.h"
+@@ -939,6 +940,7 @@
+   forget_handle(space);
+   controls::destroy_space(space);
+   state().reconnect.references.erase(space);
++  state().reconnect.followed.erase(space);
+   state().reconnect.actions.erase(space);
+   // The host copy stays until no submitted frame uses it (destroy_retired_spaces).
+   if (session().handle) {
+@@ -976,6 +978,7 @@
+     else
+       native = emulated_local_floor(handle, native);
+   }
++  auto asked = native;
+   native = venture::xr::upright_reference_space(handle, native);
+   auto result = ::xrCreateReferenceSpace(handle, &native, out);
+   // A host can negotiate local-floor yet refuse it for this session. Only
+@@ -984,6 +987,7 @@
+   if (result == XR_ERROR_REFERENCE_SPACE_UNSUPPORTED &&
+       native.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR && !native.next) {
+     native = emulated_local_floor(handle, native);
++    asked = native;
+     native = venture::xr::upright_reference_space(handle, native);
+     result = ::xrCreateReferenceSpace(handle, &native, out);
+   }
+@@ -993,6 +997,9 @@
+     // Never retain a pointer into guest memory. A non-empty extension
+     // chain cannot be replayed and leaves this space outside recovery.
+     if (!native.next) state().reconnect.references[*out] = native;
++    if (!native.next && (asked.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL ||
++                         asked.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR))
++      state().reconnect.followed[*out] = asked;
+   }
+   const auto& p = info->poseInReferenceSpace;
+   log::info("xr", "Reference space guest_type={} host_type={} result={} space={} offset=[{:.3f},{:.3f},{:.3f},{:.3f}]/[{:.3f},{:.3f},{:.3f}]",
+@@ -1143,6 +1150,61 @@
+     log::info("xr", "Host focus came back after {:.0f} ms; the game kept focus ({} state changes hidden, {} so far)",
+               dip.ns / 1e6, dip.changes, n + 1);
+ }
++// The head's place in a space just made again, for the log: a recentered one shows x, z and yaw at 0.
++void log_recentered(XrSpace space, const XrReferenceSpaceCreateInfo& asked) {
++  XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO, nullptr, XR_REFERENCE_SPACE_TYPE_VIEW,
++                                  {{0, 0, 0, 1}, {0, 0, 0}}};
++  XrSpace view{};
++  XrTime now{};
++  std::int64_t monotonic{};
++  XrSpaceLocation where{XR_TYPE_SPACE_LOCATION};
++  if (XR_FAILED(::xrCreateReferenceSpace(session().handle, &info, &view))) return;
++  if (XR_SUCCEEDED(venture::xr::clock_sample(&now, &monotonic)) &&
++      XR_SUCCEEDED(::xrLocateSpace(view, space, now, &where))) {
++    const auto& p = where.pose;
++    log::info("xr-space", "recentered {} space: head x={:+.2f} y={:+.2f} z={:+.2f} yaw={:+.1f} flags={:#x}",
++              asked.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL ? "LOCAL" : "floor-level", p.position.x,
++              p.position.y, p.position.z, encore::heading(p.orientation) * 57.29578f, where.locationFlags);
++  }
++  ::xrDestroySpace(view);
++}
++// A LOCAL or floor-level change the host announced: kept from the game until its spaces have moved. The event's
++// poseInPreviousSpace stays unknown (poseValid false): SteamVR has its new zero by the time it tells.
++bool hold_recenter(const XrEventDataBuffer& event) {
++  if (event.type != XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) return false;
++  const auto& change = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
++  if (change.referenceSpaceType != XR_REFERENCE_SPACE_TYPE_LOCAL &&
++      change.referenceSpaceType != XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR) return false;
++  state().reconnect.recentered.push_back(event);
++  venture::xr::note_recenter(session().handle, change.changeTime);
++  return true;
++}
++// Once the host has recentered, every followed space is made again under the head (the game's handle stays), then the
++// game hears of it.
++void follow_recenter() {
++  auto& r = state().reconnect;
++  if (r.recentered.empty()) return;
++  const auto applied = venture::xr::apply_recenter(session().handle);
++  if (applied == venture::xr::Recenter::waiting) return;
++  if (applied == venture::xr::Recenter::applied) {
++    session().finish_host_end();  // an End in flight may still use the old spaces
++    for (const auto& [space, asked] : r.followed) {
++      const auto native = venture::xr::upright_reference_space(session().handle, asked);
++      XrSpace replacement{};
++      if (XR_FAILED(::xrCreateReferenceSpace(session().handle, &native, &replacement))) continue;
++      ::xrDestroySpace(host_space(space));
++      r.spaces[space] = replacement;
++      r.references[space] = native;
++      log_recentered(replacement, asked);
++    }
++  }
++  for (auto& buffer : r.recentered) {
++    auto& change = reinterpret_cast<XrEventDataReferenceSpaceChangePending&>(buffer);
++    change.session = r.guest ? r.guest : session().handle;
++    state().events.push_back(buffer);
++  }
++  r.recentered.clear();
++}
+ }  // namespace
+ XrResult xrPollEvent(XrInstance instance, XrEventDataBuffer *out) {
+   xr_call_trace::Call trace("guest.xrPollEvent");
+@@ -1153,6 +1215,7 @@
+     return XR_ERROR_HANDLE_INVALID;
+   if (!out || out->type != XR_TYPE_EVENT_DATA_BUFFER || out->next)
+     return XR_ERROR_VALIDATION_FAILURE;
++  follow_recenter();
+   if (!state().events.empty()) {
+     *out = state().events.front();
+     state().events.pop_front();
+@@ -1205,8 +1268,12 @@
+       }
+     // The single host instance enables a superset of each guest's extensions.
+     // Never deliver an extension event that the guest did not opt into.
+-    if (metadata && (!*metadata->extension || enabled(metadata->extension)))
+-      break;
++    if (metadata && (!*metadata->extension || enabled(metadata->extension))) {
++      if (!hold_recenter(*out)) break;
++      schedule_space_probe();
++      *out = {XR_TYPE_EVENT_DATA_BUFFER};
++      continue;
++    }
+     log::debug("xr", "Filtered host event type {}", int(out->type));
+   }
+   if (result == XR_SUCCESS && out->type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+@@ -1376,8 +1443,10 @@
+     // The head's up axis (+Y rotated by q) in the base space.
+     const float up_x = 2 * (q.x * q.y - q.w * q.z), up_y = 1 - 2 * (q.x * q.x + q.z * q.z),
+                 up_z = 2 * (q.y * q.z + q.w * q.x);
+-    log::info("xr-space", "{} host_space={} result={} flags={:#x} head_up=[{:+.2f},{:+.2f},{:+.2f}] head_y={:+.2f}",
+-              why, int(type), int(result), location.locationFlags, up_x, up_y, up_z, location.pose.position.y);
++    log::info("xr-space", "{} host_space={} result={} flags={:#x} head_up=[{:+.2f},{:+.2f},{:+.2f}] head_x={:+.2f} "
++              "head_y={:+.2f} head_z={:+.2f} head_yaw={:+.1f}", why, int(type), int(result), location.locationFlags, up_x,
++              up_y, up_z, location.pose.position.x, location.pose.position.y, location.pose.position.z,
++              encore::heading(q) * 57.29578f);
+   }
+ }
+ }  // namespace
+diff --git a/src/runtime/hle/openxr/state.h b/src/runtime/hle/openxr/state.h
+--- a/src/runtime/hle/openxr/state.h
++++ b/src/runtime/hle/openxr/state.h
+@@ -143,6 +143,10 @@
+     XrTime loss_time{};
+     std::int64_t retry_ns = 0;
+     std::map<XrSpace, XrReferenceSpaceCreateInfo> references;
++    // LOCAL and floor-level spaces as the game asked for them (before upright_reference_space), made again at a recenter.
++    std::map<XrSpace, XrReferenceSpaceCreateInfo> followed;
++    // The change events held back until those spaces are in place.
++    std::vector<XrEventDataBuffer> recentered;
+     std::map<XrSpace, XrActionSpaceCreateInfo> actions;
+     std::map<XrSpace, XrSpace> spaces;
+     std::vector<XrActionSet> sets;
+diff --git a/src/runtime/hle/vrapi/vrapi.cpp b/src/runtime/hle/vrapi/vrapi.cpp
+--- a/src/runtime/hle/vrapi/vrapi.cpp
++++ b/src/runtime/hle/vrapi/vrapi.cpp
+@@ -69,6 +69,27 @@
+   XrTime xr = 0;
+   return XR_SUCCEEDED(monotonic_to_time(ns, &xr)) ? xr : 0;
+ }
++namespace {
++// SteamVR recentered: LOCAL and the floor-level space are made again under the head, and the game's tracking transform
++// laid on them again. STAGE is left alone, and the count tells the game (VRAPI_SYS_STATUS_RECENTER_COUNT).
++void follow_recenter() {
++  auto &v = state();
++  if (!v.local) return;
++  session().finish_host_end();  // an End in flight may still use them
++  for (auto [space, type] : {std::pair{&v.local, XR_REFERENCE_SPACE_TYPE_LOCAL},
++                             std::pair{&v.floor, XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR}}) {
++    if (!*space) continue;
++    XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO, nullptr, type, {{0, 0, 0, 1}, {0, 0, 0}}};
++    info = venture::xr::upright_reference_space(session().handle, info);
++    XrSpace replacement{};
++    if (XR_FAILED(::xrCreateReferenceSpace(session().handle, &info, &replacement))) continue;
++    ::xrDestroySpace(*space);
++    *space = replacement;
++  }
++  if (v.mobile) set_app_space(v.transform);
++  ++v.recenter_count;
++}
++}  // namespace
+ XrResult pump_events() {
+   auto &s = session();
+   XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+@@ -88,6 +109,10 @@
+       continue;
+     }
+     s.observe_host_event(event);
++    if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
++      const auto &e = reinterpret_cast<const XrEventDataReferenceSpaceChangePending &>(event);
++      if (e.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) venture::xr::note_recenter(s.handle, e.changeTime);
++    }
+     if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+       const auto &e = reinterpret_cast<const XrEventDataInteractionProfileChanged &>(event);
+       venture::xr::clear_haptic_bindings(e.session);
+@@ -141,6 +166,7 @@
+     }
+     event = {XR_TYPE_EVENT_DATA_BUFFER};
+   }
++  if (venture::xr::apply_recenter(s.handle) == venture::xr::Recenter::applied) follow_recenter();
+   return r == XR_EVENT_UNAVAILABLE ? XR_SUCCESS : r;
+ }
+ void wake_frame_waiters() { session().notify_frame_waiters(); }
+@@ -270,8 +296,8 @@
+ XrResult set_app_space(XrPosef offset) {
+   auto &v = state();
+   XrReferenceSpaceCreateInfo info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+-  info.referenceSpaceType =
+-      v.tracking_space == 0 ? XR_REFERENCE_SPACE_TYPE_LOCAL : XR_REFERENCE_SPACE_TYPE_STAGE;
++  info.referenceSpaceType = v.tracking_space == 0 ? XR_REFERENCE_SPACE_TYPE_LOCAL
++      : v.tracking_space == 1 && v.floor ? XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR : XR_REFERENCE_SPACE_TYPE_STAGE;
+   info.poseInReferenceSpace = offset;
+   info = venture::xr::upright_reference_space(session().handle, info);
+   XrSpace replacement{};
+@@ -378,10 +404,10 @@
+   }
+   destroy_input();
+   auto &v = state();
+-  for (auto space : {v.app, v.local, v.stage, v.view})
++  for (auto space : {v.app, v.local, v.floor, v.stage, v.view})
+     if (space)
+       ::xrDestroySpace(space);
+-  v.app = v.local = v.stage = v.view = {};
++  v.app = v.local = v.floor = v.stage = v.view = {};
+   auto r = session().destroy(SessionOwner::vrapi);
+   if (XR_FAILED(r))
+     failure(std::format("{} destroy", operation).c_str(), r);
+@@ -492,6 +518,7 @@
+     return nullptr;
+   }
+   if (fresh) create(XR_REFERENCE_SPACE_TYPE_STAGE, v.stage);
++  if (fresh && XR_FAILED(create(XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR, v.floor))) v.floor = {};
+   if (XR_FAILED(set_app_space({{0, 0, 0, 1}, {0, 0, 0}})) || (fresh && XR_FAILED(initialize_input())) ||
+       XR_FAILED(pump_events())) {
+     vrapi_LeaveVrMode(v.mobile);
+@@ -646,7 +673,8 @@
+   if (!valid(mobile))
+     return {};
+   XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+-  auto r = ::xrLocateSpace(target == 0 ? state().local : state().stage, state().app,
++  const auto level = state().floor ? state().floor : state().stage;
++  auto r = ::xrLocateSpace(target == 0 ? state().local : target == 1 ? level : state().stage, state().app,
+                            time_from_seconds(0), &loc);
+   if (XR_FAILED(r)) {
+     failure("LocateTrackingSpace", r);
+@@ -671,8 +699,9 @@
+     return {{0, 0, 0, 1}, {0, 0, 0}};
+   if (which == 1)
+     return pose(state().transform);
+-  const auto target = which == 2 ? state().local : state().stage;
+-  const auto base = state().tracking_space == 0 ? state().local : state().stage;
++  const auto level = state().floor ? state().floor : state().stage;
++  const auto target = which == 2 ? state().local : level;
++  const auto base = state().tracking_space == 0 ? state().local : state().tracking_space == 1 ? level : state().stage;
+   if (!target || !base) {
+     failure("GetTrackingTransform", unavailable);
+     return {};
+diff --git a/src/runtime/hle/vrapi/state.h b/src/runtime/hle/vrapi/state.h
+--- a/src/runtime/hle/vrapi/state.h
++++ b/src/runtime/hle/vrapi/state.h
+@@ -75,6 +75,7 @@
+   Mobile *mobile{};
+   std::uintptr_t generation = 0x51500000;
+   XrSpace local{}, stage{}, view{}, app{};
++  XrSpace floor{};  // LOCAL_FLOOR, when the host has it: the floor-level tracking space, recentered with LOCAL
+   std::int32_t tracking_space = 0;
+   XrPosef transform{{0, 0, 0, 1}, {0, 0, 0}};
+   Input input;

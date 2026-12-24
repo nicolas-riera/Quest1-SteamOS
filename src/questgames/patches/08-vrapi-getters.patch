@@ -1,0 +1,81 @@
+VrApi's properties and statuses by either getter, whole number or float, as Meta's runtime answers them (encore/rules.h).
+
+diff --git a/src/runtime/hle/vrapi/properties.cpp b/src/runtime/hle/vrapi/properties.cpp
+--- a/src/runtime/hle/vrapi/properties.cpp
++++ b/src/runtime/hle/vrapi/properties.cpp
+@@ -7,6 +7,8 @@
+ #include "xr/vulkan_extensions.h"
+ #include "xr/display_memory.h"
+ #include "xr/display_override.h"
++#include "encore/rules.h"
++#include "gfx/native_gles.h"
+ #include "platform/thread_priority.h"
+ #include <algorithm>
+ #include <utility>
+@@ -69,6 +71,8 @@ std::int32_t vrapi_SetRemoteEmulation(Mobile *mobile, bool enabled) {
+ }
+ std::int32_t vrapi_GetSystemPropertyInt(const Java *, std::int32_t property) {
+   std::lock_guard lock(state().mutex);
++  // Encore: every property by either getter, as Meta's runtime (encore/rules.h)
++  if (encore::float_property(property)) return std::int32_t(vrapi_GetSystemPropertyFloat(nullptr, property));
+   switch (property) {
+   case 0:
+     if (host::device_type() < 0)
+@@ -116,7 +120,9 @@ std::int32_t vrapi_GetSystemPropertyInt(const Java *, std::int32_t property) {
+     // GL_SRGB8_ALPHA8 as VK_FORMAT_R8G8B8A8_SRGB through compositor submission.
+     return host_xr().available && host::images_available();
+   case 130:
+-    return renderer_capabilities::vrapi_variable_rate_shading;
++    // Encore: VRAPI_SYS_PROP_FOVEATION_AVAILABLE, for OpenGL ES; a Vulkan game would ask for density maps next
++    return renderer_capabilities::vrapi_variable_rate_shading ||
++           (state().init.graphics_api != vulkan_api && gfx::native_gles::foveates());
+   default:
+     failure("GetSystemPropertyInt unknown property", property);
+     return 0;
+@@ -128,7 +134,7 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+     float rate = 0;
+     return XR_SUCCEEDED(venture::xr::display_refresh_rate(session().handle, &rate)) ? rate : 0;
+   }
+-  if ((property == 7 || property == 8) && state().initialized) {
++  if (property == 7 || property == 8) {
+     if (state().mobile) {
+       auto tracking = vrapi_GetPredictedTracking2(state().mobile, 0);
+       auto &p = tracking.eye[0].projection;
+@@ -149,7 +155,7 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+     // EnterVrMode (CryEngine's mobile plugin keeps it for the game camera).
+     // Report the symmetric frustum covering this host's view as a session will;
+     // the last session remembers it. Without one, a nominal 90 degrees: zero
+-    // creates a degenerate camera.
++    // creates a degenerate camera. Encore: this headset's own (encore/rules.h), not a nominal 90.
+     if (const auto fov = venture::xr::remembered_eye_fov()) {
+       const auto &f = (*fov)[0];
+       const float x = std::max(std::abs(f.angleLeft), std::abs(f.angleRight));
+@@ -157,10 +163,9 @@ float vrapi_GetSystemPropertyFloat(const Java *, std::int32_t property) {
+       const float half = gear_vr_era() ? std::max(x, y) : property == 7 ? x : y;
+       return 2 * half * 57.2957795f;
+     }
+-    return 90.f;
++    return gear_vr_era() ? encore::kSuggestedFov[1] : encore::kSuggestedFov[property - 7];
+   }
+-  failure("GetSystemPropertyFloat unavailable property", property);
+-  return 0;
++  return float(vrapi_GetSystemPropertyInt(nullptr, property));
+ }
+ std::int32_t vrapi_GetSystemPropertyFloatArray(const Java *, std::int32_t property, float *out,
+                                                std::int32_t capacity) {
+@@ -176,6 +181,7 @@ std::int32_t vrapi_GetSystemPropertyFloatArray(const Java *, std::int32_t proper
+ }
+ std::int32_t vrapi_GetSystemStatusInt(const Java *, std::int32_t property) {
+   std::lock_guard lock(state().mutex);
++  if (encore::float_status(property)) return std::int32_t(vrapi_GetSystemStatusFloat(nullptr, property));
+   std::lock_guard sl(session().mutex);
+   if (state().mobile)
+     pump_events();
+@@ -215,6 +221,7 @@ float vrapi_GetSystemStatusFloat(const Java *, std::int32_t property) {
+     return float(std::count_if(state().submissions.begin(), state().submissions.end(),
+                                [&](auto t) { return t >= now - 1'000'000'000; }));
+   }
++  if (!encore::float_status(property)) return float(vrapi_GetSystemStatusInt(nullptr, property));
+   // No invented thermal/latency/FPS samples. The public getter has no error code.
+   // Report each unavailable counter once per launch, before formatting or
+   // entering the shared logger, rather than on every OVRPlugin frame poll.

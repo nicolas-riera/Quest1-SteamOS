@@ -376,9 +376,21 @@ static int64_t qd_tick_lead(void)
 	return us > 5000 && us < 13900 ? us * 1000ll : Q1D_TICK_LEAD_NS;
 }
 
+//! Frames in a row with nothing in them over a stream whose pictures go by themselves (quest1_compose.c, qmc_submit)
+static _Atomic unsigned qd_empty_frames;
+static _Atomic uint64_t qd_empty_ns; //!< when the last one was counted: a stream that ends leaves no other word
+
+//! Periods from one vblank to the next
+static int qd_vblank_every(void)
+{
+	return ns_since(&qd_empty_ns) < 100000000ull ? q1_vblank_every(atomic_load(&qd_empty_frames)) : 1;
+}
+
 //! A frame of vrcompositor's was just handed to Monado, rendered.
 static void qd_phase_ready(void)
 {
+	if (qd_vblank_every() > 1)
+		return; // (every other tick has none, as meant)
 	static int64_t shown; // (one thread hands them over)
 	int64_t vs, per;
 	if (qd_real_vsync(&vs, &per))
@@ -398,8 +410,7 @@ static void *qd_vblank_thread(void *arg)
 			// the first vsync of the panels, less the offset, at least half a period after the last tick
 			period = per;
 			vs += atomic_load(&qd_phase_off);
-			int64_t from = last + per / 2;
-			next = vs + (from > vs ? (from - vs + per - 1) / per : 0) * per;
+			next = q1_vblank_next(vs, per, last, qd_vblank_every());
 		} else {
 			period = (int64_t)qd_period_ns();
 			next = last + period;

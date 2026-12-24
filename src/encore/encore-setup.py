@@ -1,0 +1,622 @@
+#!/usr/bin/python3
+"""encore-setup: what the app Encore asks of the system (docs/quest-games.md). One JSON object a line, as encore-cli.
+
+  encore-setup.py check            is the engine there, and this version of it
+  encore-setup.py get              download the part that comes from Venture's own release, and put the engine together
+  encore-setup.py browse URL       open Meta's page and give back the oculus:// address it ends on
+  encore-setup.py callback URL     (the desktop's handler of oculus:// links) give that address to the one that waits
+  encore-setup.py steam            Steam's library as it should be: Encore and every installed game, and no removed one
+  encore-setup.py steam wait       the same once Steam is up (the first start of the headset)
+  encore-setup.py files            the APKs and ZIPs that can be installed, newest first: the home folder (Downloads, what
+                                   was copied from a PC: docs/pc-access.md) and USB storage
+  encore-setup.py remove           delete the engine (the games and the account stay)
+
+The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
+Venture's release of the same version has: the Java half, the JRE, ANGLE, FFmpeg, SQLite. They are not in our releases: 67 MB
+that only those who use Encore download, checked against the hash below."""
+import base64
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+VERSION = "0.3.2.1"
+URL = "https://github.com/Villagers654/Venture/releases/download/v%s/Venture-%s-linux-aarch64.tar.gz" % (VERSION, VERSION)
+SHA256 = "4f956ca160a177ef8f100cf72c16f12187ccb09becdcb5867c0883b7c66df332"
+SIZE = 67427092
+NEEDED = re.compile(r"(java/.+|licenses/.+|LICENSE|venture-(framework|java-bridge)\.jar|lib(EGL|GLESv2)\.so|"
+                    r"lib(avcodec|avformat|avutil|swresample|swscale)\.so\.\d+|libsqlite3\.so\.0)\Z")
+OURS = ("encore-engine", "encore-cli")
+
+LIB = os.environ.get("ENCORE_LIB", "/usr/local/lib/encore")
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "encore")
+ENGINE = os.path.join(DATA, "engine", "current")  # q1-memguard knows the engine's processes by encore/engine/
+SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % (os.getuid() if hasattr(os, "getuid") else 0)),
+                      "encore-sign-in")
+QAMD = "/usr/local/lib/q1qam/q1qamd"
+CALLBACK = re.compile(r"oculus(?:-client)?://[^\s\"'<>`\\]+", re.I)
+META = re.compile(r"https://([a-z0-9-]+\.)*(meta|oculus|facebook)\.com/", re.I)
+
+
+class Refused(Exception):
+    def __init__(self, word, text):
+        super().__init__(text)
+        self.word = word
+
+
+def say(**line):
+    print(json.dumps(line), flush=True)
+
+
+def identity(lib=LIB):
+    """This version of the engine: the release it is made from and our two programs."""
+    h = hashlib.sha256(SHA256.encode())
+    for name in OURS:
+        try:
+            with open(os.path.join(lib, name), "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+        except FileNotFoundError:
+            raise Refused("engine", "%s is not in %s" % (name, lib))
+    return h.hexdigest()
+
+
+def stamp(folder):
+    try:
+        with open(os.path.join(folder, "encore.stamp"), encoding="ascii") as f:
+            return f.read().split()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def ready():
+    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs."""
+    now = stamp(ENGINE)
+    if len(now) == 2 and now[1] == identity():
+        return True
+    source = os.path.join(DATA, "engine", "venture-" + VERSION)
+    if not os.path.isdir(source):
+        return False
+    assemble(source, ENGINE)
+    return True
+
+
+def assemble(source, target):
+    """target: the release's files (source), as links, and our two programs, copied: they find the rest beside themselves."""
+    new = target + ".new"
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.copytree(source, new, copy_function=os.link)
+    for name in OURS:
+        shutil.copy2(os.path.join(LIB, name), os.path.join(new, name))
+        os.chmod(os.path.join(new, name), 0o755)
+    with open(os.path.join(new, "encore.stamp"), "w", encoding="ascii") as f:
+        f.write("%s %s\n" % (VERSION, identity()))
+    shutil.rmtree(target, ignore_errors=True)
+    os.rename(new, target)
+
+
+def download(part, stop):
+    """The release into the file `part`, going on from what an interrupted download left; its hash is checked at the end."""
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if have >= SIZE:
+        have = 0
+    request = urllib.request.Request(URL, headers={"User-Agent": "encore"})
+    if have:
+        request.add_header("Range", "bytes=%d-" % have)
+    with urllib.request.urlopen(request, timeout=30) as r:
+        if have and r.status != 206:
+            have = 0
+        said = 0.0
+        with open(part, "ab" if have else "wb") as f:
+            while True:
+                if stop.is_set():
+                    raise Refused("cancelled", "stopped")
+                block = r.read(1 << 18)
+                if not block:
+                    break
+                f.write(block)
+                have += len(block)
+                if time.monotonic() - said > 0.25:
+                    said = time.monotonic()
+                    say(done=have, total=SIZE)
+    h = hashlib.sha256()
+    with open(part, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    if h.hexdigest() != SHA256:
+        os.unlink(part)
+        raise Refused("download", "the downloaded file is not the one expected")
+
+
+def unpack(archive, folder):
+    """The files of the release that the engine reads, without the release's first folder."""
+    new = folder + ".new"
+    shutil.rmtree(new, ignore_errors=True)
+    os.makedirs(new)
+    with tarfile.open(archive) as tar:
+        for member in tar:
+            name = member.name.partition("/")[2]
+            if not member.isfile() or not NEEDED.match(name) or ".." in name.split("/"):
+                continue
+            path = os.path.join(new, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with tar.extractfile(member) as src, open(path, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+            os.chmod(path, 0o755 if member.mode & 0o100 else 0o644)
+    for name in ("venture-framework.jar", "java/jdk/lib/server/libjvm.so", "libGLESv2.so"):
+        if not os.path.exists(os.path.join(new, name)):
+            raise Refused("download", "%s is missing in the release" % name)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.rename(new, folder)
+
+
+def get():
+    identity()  # without our programs the rest is of no use
+    base = os.path.join(DATA, "engine")
+    os.makedirs(base, exist_ok=True)
+    source = os.path.join(base, "venture-" + VERSION)
+    stop = threading.Event()
+    threading.Thread(target=lambda: (sys.stdin.buffer.read(), stop.set()), daemon=True).start()
+    if not os.path.isdir(source):
+        if shutil.disk_usage(base).free < 3 * SIZE + 500_000_000:
+            raise Refused("space", "not enough room for the engine")
+        part = os.path.join(base, "venture.part")
+        download(part, stop)
+        unpack(part, source)
+        os.unlink(part)
+    assemble(source, ENGINE)
+    for name in os.listdir(base):  # an older release's files
+        if name.startswith("venture-") and name != os.path.basename(source):
+            shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+    say(ok=True)
+
+
+# --- signing in: the page is Meta's, in a browser; the program only waits for the address it ends on
+def found(text, give):
+    m = CALLBACK.search(text)
+    if m:
+        give(m.group(0))
+    return bool(m)
+
+
+def listen(give):
+    """The desktop's way: a browser hands an oculus:// link to our .desktop file, which calls `callback`."""
+    try:
+        os.unlink(SOCKET)
+    except FileNotFoundError:
+        pass
+    s = socket.socket(socket.AF_UNIX)
+    old = os.umask(0o177)
+    try:
+        s.bind(SOCKET)
+    finally:
+        os.umask(old)
+    s.listen(1)
+
+    def serve():
+        while True:
+            c, _ = s.accept()
+            with c:
+                c.settimeout(5)
+                data = b""
+                try:
+                    while len(data) < 3 << 20:
+                        block = c.recv(65536)
+                        if not block:
+                            break
+                        data += block
+                except OSError:
+                    continue
+            found(data.decode("utf-8", "replace"), give)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def qamd():
+    """Our tab's program in Steam's quick menu (src/q1qam): it knows how to speak to Steam's debug port."""
+    loader = importlib.machinery.SourceFileLoader("q1qamd", QAMD)
+    q = importlib.util.module_from_spec(importlib.util.spec_from_loader("q1qamd", loader))
+    loader.exec_module(q)
+    return q
+
+
+def steam_pages():
+    q = qamd()
+    pages = json.load(urllib.request.urlopen("http://%s:%d/json" % q.CDP, timeout=5))
+    return q, [p for p in pages if p.get("type") == "page" and META.match(p.get("url", ""))]
+
+
+def watch_steam(give):
+    """Steam's own browser (the one always there) has nothing to open an oculus:// link with. Its debug port, which Steam
+    opens to this headset alone, tells where a page wants to go. Only the page's navigation is asked for ("Page"), never what is
+    typed or sent, and only of Meta's pages."""
+    seen = {}
+
+    def follow(q, page):
+        try:
+            ws = q.WS(page["webSocketDebuggerUrl"])
+            ws.call("Page.enable")
+            while True:
+                event = ws.recv()
+                if event and event.get("method", "").startswith("Page.") and found(json.dumps(event.get("params", {})), give):
+                    return
+        except Exception:
+            seen.pop(page["id"], None)
+
+    while True:
+        try:
+            q, pages = steam_pages()
+            for page in pages:
+                if page["id"] not in seen:
+                    seen[page["id"]] = threading.Thread(target=follow, args=(q, page), daemon=True)
+                    seen[page["id"]].start()
+        except Exception:
+            pass  # Steam starts again, or has no debug port: the other way stays
+        time.sleep(1)
+
+
+def in_front(*what):
+    """The dashboard shows Steam's page, or a window of ours, by itself: Meta's page opened behind Encore's (2026-12-24)."""
+    vrdash(*what)
+
+
+def vrdash(*what):
+    """Our program on SteamVR (src/steamvr-quest1/vrdash.cpp)."""
+    env = dict(os.environ, LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64")
+    try:
+        subprocess.run(["vrdash", *what], env=env, timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass  # the user can press the tab; SteamVR learns of a game at its start
+
+
+def browse(url):
+    if not META.match(url):
+        raise Refused("usage", "not one of Meta's pages")
+    done, came = threading.Event(), []
+
+    def give(address):
+        if not done.is_set():
+            came.append(True)
+            say(address=address)
+        done.set()
+
+    listen(give)
+    threading.Thread(target=watch_steam, args=(give,), daemon=True).start()
+    subprocess.Popen(["steam", "steam://openurl/" + url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    in_front("steam")
+    threading.Thread(target=lambda: (sys.stdin.buffer.read(), done.set()), daemon=True).start()
+    done.wait(600)  # Meta's page is good for ten minutes
+    if came:
+        in_front("app", "Encore")
+    try:
+        os.unlink(SOCKET)
+    except FileNotFoundError:
+        pass
+
+
+def callback(url):
+    if not CALLBACK.fullmatch(url):
+        raise Refused("usage", "not an address of Meta's sign-in")
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(SOCKET)
+        s.sendall(url.encode())
+
+
+# --- Steam: its library follows what is installed, with nothing to press
+STATE = os.path.join(DATA, "steam.json")  # what was added: {"app" or a game's number: Steam's number}
+APP = "app"
+# Steam's own functions, those that its page "Add a non-Steam game" and Decky's plugins call, in the page that holds them. Each
+# may be gone in a new Steam: then `missing`, and the older way (a file and a steam:// link), which can add but not remove.
+JS = """(async (op) => {
+  const A = window.SteamClient && SteamClient.Apps, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (!A || !A.AddShortcut || !A.RemoveShortcut) return {missing: true};
+  if (op.remove !== undefined) { await A.RemoveShortcut(op.remove); return {ok: true}; }
+  if (op.art) {
+    if (A.SetCustomArtworkForApp) await A.SetCustomArtworkForApp(op.id, op.art, op.kind, op.type);
+    return {ok: true};
+  }
+  if (op.icon) {
+    if (A.SetShortcutIcon) await A.SetShortcutIcon(op.id, op.icon);
+    return {ok: true};
+  }
+  const id = await A.AddShortcut(op.name, op.exe, op.dir, op.args);
+  if (typeof id !== "number") return {missing: true};
+  await wait(500);
+  const set = async (f, v) => { if (A[f]) await A[f](id, v); };
+  await set("SetShortcutName", op.name);
+  await set("SetShortcutExe", op.exe);
+  await set("SetShortcutStartDir", op.dir);
+  await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
+  return {id};
+})(%s)"""
+
+
+def steam_library():
+    """ask(op): runs JS above in Steam's own page. ConnectionError when Steam is not up."""
+    q = qamd()
+    page = q.target()
+    if not page:
+        raise ConnectionError("Steam's interface is not up")
+    ws = q.WS(page["webSocketDebuggerUrl"])
+    return lambda **op: q.evaluate(ws, JS % json.dumps(op), wait=30) or {"missing": True}
+
+
+def installed():
+    """What encore-cli says is installed: {number: {"name"}}. Nothing before the engine is there."""
+    if not stamp(ENGINE):
+        return {}
+    r = subprocess.run([os.path.join(LIB, "encore-run"), "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    for line in reversed(r.stdout.splitlines()):
+        answer = json.loads(line)
+        if answer.get("ok"):
+            return {g["id"]: g for g in answer["installed"] if g.get("complete")}
+        break
+    raise Refused("stopped", "encore-cli did not say what is installed")
+
+
+# Steam's places and what `encore-app --art` draws for each (src/encore/art.h); the numbers are Steam's (its ELibraryAssetType)
+PLACES = ((0, "portrait.jpg"), (1, "hero.jpg"), (2, "logo.png"), (3, "wide.jpg"))
+KINDS = ("landscape", "hero", "square", "portrait", "logo", "icon")  # encore-cli's, the pictures as they came
+DRAWN = 1  # larger when encore-app draws them in another way: every entry gets them again
+
+
+def art(key):
+    """(the game's own pictures, encore-cli's folder; what is drawn from them for Steam)"""
+    return os.path.join(DATA, "data", "art", key), os.path.join(DATA, "art", key)
+
+
+def fingerprint(key):
+    """Which pictures there are now: an entry gets its own again only when that changes."""
+    own = art(key)[0]
+    have = ["%s:%d" % (k, os.path.getsize(os.path.join(own, k))) for k in KINDS if os.path.isfile(os.path.join(own, k))]
+    return " ".join(["%d" % DRAWN] + have)
+
+
+def draw(key, name):
+    own, to = art(key)
+    os.makedirs(to, exist_ok=True)
+    subprocess.run([os.path.join(LIB, "encore-app"), "--art", name, "" if key == APP else own, to], timeout=60, check=True,
+                   stdin=subprocess.DEVNULL)
+
+
+def dress(want, state, ask, draw=draw):
+    """Gives its pictures to each entry that has not those that are here now, from the game's own; from its name while there is
+    none. An entry whose pictures fail keeps what it has."""
+    for key, game in want.items():
+        number, to = state.get(key), art(key)[1]
+        now, given = fingerprint(key), os.path.join(to, "given")
+        try:
+            with open(given, encoding="utf-8") as f:
+                if f.read() == "%s %s" % (number, now):
+                    continue
+        except OSError:
+            pass
+        if number is None:
+            continue  # Steam has no function for it (by_link)
+        try:
+            draw(key, " ".join(game["name"].split()))
+            for kind, name in PLACES:
+                path = os.path.join(to, name)
+                if os.path.exists(path):
+                    with open(path, "rb") as f:
+                        ask(id=number, type=kind, kind=name[-3:], art=base64.b64encode(f.read()).decode())
+            if os.path.exists(os.path.join(to, "icon.png")):
+                ask(id=number, icon=os.path.join(to, "icon.png"))
+            with open(given, "w", encoding="utf-8") as f:
+                f.write("%s %s" % (number, now))
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+
+def fetch(keys):
+    """encore-cli gets the pictures that are missing. It takes the time it takes: every entry is in Steam already."""
+    if keys:
+        subprocess.run([os.path.join(LIB, "encore-run"), "art"], input="".join(k + " all\n" for k in keys), text=True,
+                       stdout=subprocess.DEVNULL, timeout=60 + 60 * len(keys), check=False)
+
+
+# --- SteamVR: a game shows with its own name and picture (encore-cli tells it which entry a game is, src/questgames encore/helper.h)
+VRMANIFEST = os.path.join(DATA, "encore.vrmanifest")
+
+
+def vr_key(key, number):
+    """The game's application key, as encore-cli's (encore/rules.h): its Steam entry's, our own when it has none."""
+    return "steam.app.%d" % number if number else "encore.app.%s" % key
+
+
+def vr_manifest(want, state):
+    """SteamVR's manifest of the installed games; one that was uninstalled is not in it."""
+    apps = []
+    for key, game in want.items():
+        if key == APP:
+            continue
+        app = {"app_key": vr_key(key, state.get(key)), "launch_type": "binary", "binary_path_linux": "/usr/local/bin/encore",
+               "arguments": "play " + key, "strings": {"en_us": {"name": " ".join(game["name"].split())}}}
+        picture = os.path.join(art(key)[1], "wide.jpg")
+        if os.path.exists(picture):
+            app["image_path"] = picture
+        apps.append(app)
+    return json.dumps({"applications": apps}, indent=1) + "\n"
+
+
+def register(want, state):
+    """Writes the manifest and has SteamVR read it again, when it changed. Without a SteamVR up, the next game's start does."""
+    text = vr_manifest(want, state)
+    try:
+        with open(VRMANIFEST, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    with open(VRMANIFEST + ".new", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(VRMANIFEST + ".new", VRMANIFEST)
+    vrdash("manifest", VRMANIFEST)
+
+
+def follow(want, state, ask, by_link):
+    """Brings Steam's library from `state` (what we added) to `want` ({key: {"name"}}); `state` is changed as it goes.
+    An entry the user took out of Steam by hand stays out: it is still in `state`. Only our own entries are ever removed."""
+    for key in [k for k in state if k not in want]:
+        if state[key] is not None and ask(remove=state[key]).get("missing"):
+            continue
+        del state[key]
+        shutil.rmtree(art(key)[1], ignore_errors=True)  # (encore-cli deleted the others with the game)
+        yield
+    for key, game in want.items():
+        if key in state:
+            continue
+        name = " ".join(game["name"].split())
+        new = ask(name=name, exe='"/usr/local/bin/encore"', dir='"/usr/local/bin"', args="" if key == APP else "play " + key)
+        if new.get("missing"):
+            by_link(key, name)
+            state[key] = None
+            yield
+            continue
+        state[key] = new["id"]
+        yield
+
+
+def entry_text(key, name):
+    """The .desktop file of an entry. A game's name is Meta's text: no line of it may become another key."""
+    return ("[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/encore%s\nIcon=encore\nCategories=Game;\nNoDisplay=true\n"
+            % (" ".join(name.split()).replace("\\", "\\\\"), "" if key == APP else " play " + key))
+
+
+def by_link(key, name):
+    """What SteamOS's own "Add to Steam" does: Steam takes a .desktop file, only while a file of that name is in /tmp."""
+    folder = os.path.join(DATA, "steam")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "encore-%s.desktop" % key)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(entry_text(key, name))
+    os.chmod(path, 0o755)
+    open("/tmp/addnonsteamgamefile", "w").close()
+    subprocess.run(["steam", "steam://addnonsteamgame/" + urllib.parse.quote(path, safe="")], timeout=20, check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)  # it reads the file before the next one comes
+
+
+def entries(end):
+    """One pass: Steam's library as it is to be, with the pictures that are here. The games' keys."""
+    import fcntl
+    os.makedirs(DATA, exist_ok=True)
+    with open(os.path.join(DATA, "steam.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time; the second sees what the first did
+        while True:
+            try:
+                ask = steam_library()
+                break
+            except Exception as e:  # not up yet, or without its debug port: the next opening of Encore tries again
+                if time.monotonic() >= end:
+                    raise Refused("stopped", "Steam: %s" % e)
+                time.sleep(5)
+        try:
+            with open(STATE, encoding="utf-8") as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            state = {}
+        want = {APP: {"name": "Encore"}, **installed()}
+        for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice
+            with open(STATE + ".new", "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(STATE + ".new", STATE)
+        dress(want, state, ask)
+        register(want, state)
+    return [k for k in want if k != APP]
+
+
+def steam(wait):
+    keys = entries(time.monotonic() + (600 if wait else 0))
+    say(entries=True)  # from here on the app may end this for a newer list: what follows only makes entries prettier
+    try:
+        fetch(keys)  # without the lock: another pass does not wait for the network
+    except subprocess.TimeoutExpired:
+        pass  # what came is used, the rest at the next opening
+    if keys:
+        entries(time.monotonic())
+    say(ok=True)
+
+
+# Where files are looked for, and how deep: (folder, folders below it). A USB stick is /run/media/USER/NAME or /media/NAME.
+def places():
+    return ((os.path.expanduser("~"), 2), ("/run/media", 4), ("/media", 3))
+
+
+def files(roots, most=100):
+    """The APKs and ZIPs below `roots`, newest first. An APK's expansion files are found beside it by encore-cli: they are not
+    listed. Hidden folders (Steam's, the settings) are not looked into, links to folders are not followed."""
+    found, seen = {}, 0
+    for root, depth in roots:
+        for folder, below, names in os.walk(root):
+            level = 0 if folder == root else os.path.relpath(folder, root).count(os.sep) + 1
+            below[:] = sorted(d for d in below if not d.startswith(".")) if level < depth else []
+            for name in names:
+                seen += 1
+                if name.startswith(".") or not name.lower().endswith((".apk", ".zip")):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if st.st_size:
+                    found[path] = (st.st_mtime, os.path.relpath(path, root).replace(os.sep, "/"), st.st_size)
+            if seen > 20000:
+                break
+    newest = sorted(found.items(), key=lambda f: (-f[1][0], f[1][1]))[:most]
+    return [{"path": path, "name": name, "size": size} for path, (_, name, size) in newest]
+
+
+def main(argv):
+    command, args = (argv or [""])[0], argv[1:]
+    try:
+        if command == "check":
+            if not ready():
+                raise Refused("engine", "the engine is not there")
+            say(ok=True)
+        elif command == "get":
+            get()
+        elif command == "browse" and len(args) == 1:
+            browse(args[0])
+        elif command == "callback" and len(args) == 1:
+            callback(args[0])
+        elif command == "steam" and args in ([], ["wait"]):
+            steam(bool(args))
+        elif command == "files" and not args:
+            say(ok=True, files=files(places()))
+        elif command == "remove":
+            shutil.rmtree(os.path.join(DATA, "engine"), ignore_errors=True)
+            say(ok=True)
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except Refused as e:
+        say(error=e.word, text=str(e))
+        return 1
+    except (OSError, subprocess.SubprocessError) as e:
+        no_net = isinstance(e, OSError) and not getattr(e, "filename", None) and command == "get"
+        say(error="offline" if no_net else "download" if command == "get" else "stopped", text=str(e))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.flush()
+    code = main(sys.argv[1:])
+    sys.stdout.flush()
+    os._exit(code)  # the threads that wait on a socket or on stdin do not hold the end

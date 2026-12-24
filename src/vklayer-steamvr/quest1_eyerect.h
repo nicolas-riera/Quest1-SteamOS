@@ -4,6 +4,7 @@
 
 #include "quest1_hud_rect.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -32,16 +33,47 @@ static inline void qer_add(struct qer_cells *c, struct qhr r, int w, int h)
 		c->row[y] |= bits;
 }
 
-//! ... those of r but not those wholly in `hole` (nothing is drawn there), added to c
-static inline void qer_add_around(struct qer_cells *c, struct qhr r, struct qhr hole, int w, int h)
+//! c without the cells wholly in `hole`: nothing is drawn there
+static inline void qer_out_of(struct qer_cells *c, struct qhr hole, int w, int h)
 {
-	struct qer_cells all = qer_none(), in = qer_none();
-	qer_add(&all, r, w, h);
+	struct qer_cells in = qer_none();
 	const struct qhr k = {(qhr_clamp(hole.x0, 0, w) + 31) / 32 * 32, (qhr_clamp(hole.y0, 0, h) + 31) / 32 * 32,
 	                      qhr_clamp(hole.x1, 0, w) / 32 * 32, qhr_clamp(hole.y1, 0, h) / 32 * 32};
 	qer_add(&in, k, w, h);
 	for (int y = 0; y < QER_ROWS; y++)
-		c->row[y] |= all.row[y] & ~in.row[y];
+		c->row[y] &= ~in.row[y];
+}
+
+//! The cells that the outline of n segments s (x0, y0, x1, y1, in pixels) goes round, and what is within `m` pixels of it, added to c. The
+//! outline is that of a convex shape: in each row it reaches as far as its segments do. A laser across the view is a line of cells, its box a
+//! quarter of the eye (2026-12-24).
+static inline void qer_add_outline(struct qer_cells *c, const float (*s)[4], unsigned n, float m, int w, int h)
+{
+	float x0[QER_ROWS], x1[QER_ROWS];
+	int top = QER_ROWS, end = -1;
+	for (int y = 0; y < QER_ROWS; y++)
+		x0[y] = 1e9f, x1[y] = -1e9f;
+	for (unsigned k = 0; k < n; k++) {
+		const bool down = s[k][1] <= s[k][3];
+		const float ax = s[k][down ? 0 : 2], ay = s[k][down ? 1 : 3], bx = s[k][down ? 2 : 0], by = s[k][down ? 3 : 1];
+		if (!(ay - m < (float)h) || !(by + m > 0) || !(fabsf(ax) < 1e7f) || !(fabsf(bx) < 1e7f) || !(fabsf(ay) < 1e7f) || !(fabsf(by) < 1e7f))
+			continue;
+		const int r0 = ay - m > 0 ? (int)(ay - m) / 32 : 0, r1 = by + m < (float)h ? (int)(by + m) / 32 : (h - 1) / 32;
+		const float slope = by - ay > 1e-3f ? (bx - ax) / (by - ay) : 0;
+		for (int y = r0; y <= r1 && y < QER_ROWS; y++) {
+			const float u = fminf(fmaxf((float)(y * 32) - m, ay), by), v = fminf(fmaxf((float)(y * 32 + 32) + m, ay), by);
+			float p = ax + slope * (u - ay), q = ax + slope * (v - ay);
+			if (!(by - ay > 1e-3f))
+				p = ax, q = bx;
+			x0[y] = fminf(x0[y], fminf(p, q)), x1[y] = fmaxf(x1[y], fmaxf(p, q));
+			top = y < top ? y : top, end = y > end ? y : end;
+		}
+	}
+	for (int y = top; y <= end; y++) {
+		const float a = fmaxf(x0[y] - m, 0), b = fminf(x1[y] + m, (float)w);
+		if (b > a)
+			qer_add(c, (struct qhr){(int)a, y * 32, (int)b + 1, y * 32 + 1}, w, h);
+	}
 }
 
 //! c without the cells of `less`. False: none is left
@@ -83,6 +115,54 @@ static inline unsigned qer_take(struct qer_cells *c, int w, int h, struct qhr *o
 			out[n++] = (struct qhr){a * 32, y * 32, qhr_clamp((a + len) * 32, 0, w), qhr_clamp(e * 32, 0, h)};
 		}
 	}
+	return n;
+}
+
+//! c and the cells next to it: what is drawn has moved a little since
+static inline struct qer_cells qer_grown(const struct qer_cells *c, int w, int h)
+{
+	struct qer_cells g = qer_none(), eye = qer_none();
+	for (int y = 0; y < QER_ROWS; y++) {
+		const uint64_t r = c->row[y], wide = r | r << 1 | r >> 1;
+		g.row[y] |= wide;
+		if (y > 0)
+			g.row[y - 1] |= wide;
+		if (y + 1 < QER_ROWS)
+			g.row[y + 1] |= wide;
+	}
+	qer_add(&eye, (struct qhr){0, 0, w, h}, w, h);
+	for (int y = 0; y < QER_ROWS; y++)
+		g.row[y] &= eye.row[y];
+	return g;
+}
+
+//! c as QER_FEW rectangles of pixels at most, which may hold more than c does and lie over one another: for a clear before anything is drawn.
+//! Each costs the CPU more than the pixels too many cost the GPU (2026-12-24: as exact rectangles, and the depth again before each
+//! draw, vkCmdClearAttachments took 15 % of vrcompositor's render thread, 1.2 ms a frame).
+#define QER_FEW 6
+static inline unsigned qer_few(struct qer_cells c, int w, int h, struct qhr out[QER_FEW])
+{
+	struct qhr r[24];
+	unsigned n = 0;
+	for (unsigned got; (got = qer_take(&c, w, h, r + n, 24 - n)) > 0;) {
+		n += got;
+		const unsigned most = qer_count(&c) ? 12 : QER_FEW; // (more to come: room for it)
+		while (n > most) {
+			unsigned a = 0, b = 1;
+			int64_t least = INT64_MAX;
+			for (unsigned i = 0; i < n; i++)
+				for (unsigned j = i + 1; j < n; j++) {
+					const struct qhr u = qhr_union(r[i], r[j]);
+					const int64_t more = (int64_t)(u.x1 - u.x0) * (u.y1 - u.y0) - (int64_t)(r[i].x1 - r[i].x0) * (r[i].y1 - r[i].y0) -
+					                     (int64_t)(r[j].x1 - r[j].x0) * (r[j].y1 - r[j].y0);
+					if (more < least)
+						least = more, a = i, b = j;
+				}
+			r[a] = qhr_union(r[a], r[b]);
+			r[b] = r[--n];
+		}
+	}
+	memcpy(out, r, n * sizeof(r[0]));
 	return n;
 }
 

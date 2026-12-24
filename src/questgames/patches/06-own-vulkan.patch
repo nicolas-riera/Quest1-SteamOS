@@ -1,0 +1,33 @@
+What a Vulkan game sees of the driver: the driver.
+
+diff --git a/src/runtime/hle/vulkan/vulkan.cpp b/src/runtime/hle/vulkan/vulkan.cpp
+--- a/src/runtime/hle/vulkan/vulkan.cpp
++++ b/src/runtime/hle/vulkan/vulkan.cpp
+@@ -59,6 +59,7 @@
+ #include "xr/vulkan_layers.h"
+ #include "xr/display_override.h"
+ #include "gfx/queue_priority.h"
++#include "encore/rules.h"
+ 
+ namespace venture::vulkan {
+ std::optional<std::pair<std::uint32_t, std::uint32_t>> private_texture_queue(
+@@ -1115,6 +1116,8 @@ VkResult VKAPI_CALL enumerate_device_extensions(VkPhysicalDevice physical, const
+   if (layer) return VK_ERROR_LAYER_NOT_PRESENT;
+   auto f = host<PFN_vkEnumerateDeviceExtensionProperties>(physical, "vkEnumerateDeviceExtensionProperties");
+   auto values = extensions([&](auto n, auto p) { return f(physical, nullptr, n, p); });
++  // Encore: a game for the Quest 1 sees the Quest 1's driver, not what our layer adds to it for SteamVR and ANGLE
++  std::erase_if(values, [](auto& p) { return encore::added_by_our_layer(p.extensionName); });
+   external_extensions(values);
+   sync_fd_extensions(values);
+   hardware_buffer_extensions(values);
+@@ -1184,7 +1187,9 @@ VkResult create_instance_impl(const VkInstanceCreateInfo* info, const VkAllocati
+   std::vector<const char*> names;
+   for (std::uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
+     auto* n = info->ppEnabledExtensionNames[i];
+-    if (!emulated_wsi_extension(n)) names.push_back(n);  // wsi.cpp, without the host
++    if (emulated_wsi_extension(n)) continue;  // wsi.cpp, without the host
++    // Encore: each name once (encore/rules.h, each_once)
++    if (std::ranges::find(names, std::string_view(n)) == names.end()) names.push_back(n);
+   }
+   std::vector<std::string> required;
+   if (!native_xr_extensions(false, xr, required)) return VK_ERROR_INITIALIZATION_FAILED;

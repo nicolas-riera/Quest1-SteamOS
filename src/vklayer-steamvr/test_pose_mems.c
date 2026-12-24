@@ -33,7 +33,20 @@ int main(void)
 		CHECK(q1_pose_mem(&s, m, &fresh) >= 0 && fresh);
 	CHECK(q1_pose_mem(&s, 0x300, &fresh) == -1 && !fresh); // full: left as it is
 	CHECK(q1_pose_mem_map(&s, 0x101) == &bytes[1]);
-	CHECK(!q1_pose_layers(0) && q1_pose_layers(1) && q1_pose_layers(3) && !q1_pose_layers(0x3f800000));
+	// an app that starts has nothing to show; one that drew shows it, also while it stops on the ring's first place for seconds; one that
+	// went has to draw again
+	struct q1_pose_app a = {0};
+	uint64_t t = 5000000000ull;
+	const uint64_t frame = 13900000ull;
+	for (int i = 0; i < 100; i++, t += frame)
+		CHECK(!q1_pose_app_shows(&a, 0, t));
+	CHECK(!q1_pose_app_shows(&a, 0x3f800000, t += frame));
+	for (uint32_t i = 1; i < 30; i++)
+		CHECK(q1_pose_app_shows(&a, i % 3, t += frame));
+	for (int i = 0; i < 300; i++)
+		CHECK(q1_pose_app_shows(&a, 0, t += frame));
+	CHECK(!q1_pose_app_shows(&a, 0, t += 600000000ull));
+	CHECK(q1_pose_app_shows(&a, 2, t += frame));
 	if (!fails)
 		puts("ok");
 	return fails != 0;

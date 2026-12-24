@@ -27,8 +27,8 @@ main(void)
 {
 	static float mesh[8 * N], out[8 * N];
 	static struct q1_soa f, o;
-	static uint32_t cover[N];
 	static uint8_t page[N], inner[N];
+	int core = 0, blend = 0; // places where the inset is alone, and where it may blend
 	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
 	srand(3);
 	for (int i = 0; i < 100000; i++) {
@@ -52,13 +52,7 @@ main(void)
 			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
 			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
 		}
-		sh.ncover = (uint32_t)(rand() % (Q1D_COVERS + 1));
-		for (uint32_t c = 0; c < sh.ncover; c++) {
-			sh.cover[c][0] = rnd(0, 0.8f), sh.cover[c][1] = rnd(0, 0.8f);
-			sh.cover[c][2] = sh.cover[c][0] + rnd(0, 0.4f), sh.cover[c][3] = sh.cover[c][1] + rnd(0, 0.4f);
-		}
 		q1_soa_from(&f, mesh, N);
-		q1_soa_cover(&f, (const float(*)[4])sh.cover, sh.ncover, cover, N);
 		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
 		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
 		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
@@ -67,7 +61,6 @@ main(void)
 		q1_soa_page_mask(&f, p.rect, page, N);
 		q1_soa_page(&p, &f, &o, 0, N);
 		for (int i = 0; i < N; i++) {
-			CHECK(cover[i] == q1_cover_mask(mesh + 8 * i + 2, (const float(*)[4])sh.cover, sh.ncover));
 			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
 			for (int k = 0; k < 3; k++) {
 				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
@@ -93,7 +86,9 @@ main(void)
 		filled += all, left += fill && !all;
 		for (int i = 0; i < N; i++) {
 			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
-			uint8_t in = 0x1f;
+			uint8_t in = 0x3f; // (bit 5: where the sharp inset is alone, 80 % of its half size, the test's margin the code's)
+			const float *q = sh.place, mu = (q[0] + q[2]) / 2, mv = (q[1] + q[3]) / 2, hu = (q[2] - q[0]) * 0.399f, hv = (q[3] - q[1]) * 0.399f;
+			bool edge = false; // on the limit itself, where the last digit decides
 			for (int k = 0; k < 3; k++) {
 				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k], *m = sh.h;
 				float su = -10, sv = -10;
@@ -110,14 +105,20 @@ main(void)
 				const float gu = out[8 * i + 2 + 2 * k], gv = out[8 * i + 3 + 2 * k];
 				CHECK(fabsf(gu - su) < 1e-4f * (1 + fabsf(su)) && fabsf(gv - sv) < 1e-4f * (1 + fabsf(sv)));
 				if (fabsf(gu - sh.inside[0]) >= sh.inside[2] || fabsf(gv - sh.inside[1]) >= sh.inside[3]) {
-					in &= 0x1e;
+					in &= 0x3e;
 				}
-				in &= (uint8_t)(1 | (gu <= sh.place[0]) << 1 | (gu >= sh.place[2]) << 2 | (gv <= sh.place[1]) << 3 | (gv >= sh.place[3]) << 4);
+				if (fabsf(gu - mu) >= hu || fabsf(gv - mv) >= hv) {
+					in &= 0x1f;
+				}
+				edge |= fabsf(fabsf(gu - mu) - hu) < 1e-5f || fabsf(fabsf(gv - mv) - hv) < 1e-5f;
+				in &= (uint8_t)(33 | (gu <= sh.place[0]) << 1 | (gu >= sh.place[2]) << 2 | (gv <= sh.place[1]) << 3 | (gv >= sh.place[3]) << 4);
 			}
-			CHECK(inner[i] == in);
+			CHECK((inner[i] & 31) == (in & 31) && (edge || inner[i] == in));
+			core += inner[i] >> 5, blend += (inner[i] & 0x1e) == 0 && inner[i] < 32;
 		}
 	}
 	CHECK(filled > 5 && left > 5);
+	CHECK(core > 100 && blend > 100);
 	// the rows a panel needs: every cell that is not beside it has its corners in them
 	for (int round = 0; round < 2000; round++) {
 		uint8_t m[41 * 41];

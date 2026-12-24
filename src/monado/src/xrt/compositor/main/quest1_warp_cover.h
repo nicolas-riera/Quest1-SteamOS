@@ -4,8 +4,9 @@
  * @file
  * @brief Which cells of the warp's grid show nothing of the frame, only the picture under it (comp_window_mdp_warp.c).
  *
- * vrcompositor's layer says which parts of the frame's buffer something was drawn into (q1d_stream_half's cover). A cell beside all of
- * them is drawn with the picture alone: both read there cost 4.8 ms of GPU a frame, the picture alone 2.3 (2026-12-24).
+ * vrcompositor's layer says which squares of the frame's buffer something was drawn into (q1d_stream_half's cells). A cell of the warp that
+ * reads none of them is drawn with the picture alone: both read there cost 4.8 ms of GPU a frame, the picture alone 2.3 (2026-12-24). Until
+ * that evening it was eight rectangles: a laser across the view counted as a quarter of the eye.
  *
  * No Monado in here: test_warp_cover.c checks it on the PC (tests/test_native.py).
  */
@@ -23,46 +24,58 @@ q1_least(float a, float b, float c)
 	return m < c ? m : c;
 }
 
-//! Of a vertex, whose three channels lie at uv (u, v each) in the frame's buffer: four bits a part, set when all three are left of it,
-//! right of it, above, below. A cell whose corners share one bit of a part has nothing of that part: its texture coordinates are
-//! interpolated between theirs.
-static inline uint32_t
-q1_cover_mask(const float uv[6], const float cover[Q1D_COVERS][4], uint32_t ncover)
+//! Whether something was drawn into the pixels x0..x1, y0..y1 of the frame's buffer, a texel around them included (bilinear taps)
+static inline bool
+q1_cells_any(const uint64_t cells[Q1D_CELL_ROWS], float x0, float y0, float x1, float y1)
 {
-	// (the channels' extremes first: a pass over 1681 vertices for each warp)
-	const float u0 = q1_least(uv[0], uv[2], uv[4]), u1 = -q1_least(-uv[0], -uv[2], -uv[4]);
-	const float v0 = q1_least(uv[1], uv[3], uv[5]), v1 = -q1_least(-uv[1], -uv[3], -uv[5]);
-	uint32_t m = 0;
-	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
-		const float *r = cover[c];
-		m |= (uint32_t)((u1 <= r[0]) | (u0 >= r[2]) << 1 | (v1 <= r[1]) << 2 | (v0 >= r[3]) << 3) << (4 * c);
+	const float most = Q1D_CELL * 64 - 1;
+	const float a = x0 - 1 > 0 ? x0 - 1 : 0, b = y0 - 1 > 0 ? y0 - 1 : 0, c = x1 + 1 < most ? x1 + 1 : most, d = y1 + 1 < most ? y1 + 1 : most;
+	if (!(c >= a) || !(d >= b)) {
+		return false; // (beside the buffer)
 	}
-	return m;
+	const int l = (int)a / Q1D_CELL, r = (int)c / Q1D_CELL, t = (int)b / Q1D_CELL, e = (int)d / Q1D_CELL;
+	const uint64_t bits = (r - l >= 63 ? ~0ull : (1ull << (r - l + 1)) - 1) << l;
+	uint64_t any = 0;
+	for (int y = t; y <= e; y++) {
+		any |= cells[y];
+	}
+	return (any & bits) != 0;
 }
 
-//! `a`: the masks of a cell's corners, and-ed
-static inline bool
-q1_cover_free(uint32_t a, uint32_t ncover)
+//! The extremes of each vertex's three channels in the frame's buffer (0..1), and that buffer's size
+struct q1_cover_grid
 {
-	for (uint32_t c = 0; c < ncover; c++) {
-		if (c >= Q1D_COVERS || ((a >> (4 * c)) & 0xf) == 0) {
-			return false;
-		}
+	const float *u0, *u1, *v0, *v1;
+	float w, h;
+	const uint64_t *cells;
+	const uint16_t *frame; //!< a vertex's mask whose bit 12 says that its place is well inside the frame's buffer: beyond it there is the
+	                       //!< frame's black border, which is not free
+};
+
+//! Whether the frame holds nothing where a cell of the grid shows it: its texture coordinates are interpolated between its corners' (vertices a,
+//! b, c, d)
+static inline bool
+q1_cover_free(const struct q1_cover_grid *g, unsigned a, unsigned b, unsigned c, unsigned d)
+{
+	if (!(g->frame[a] & g->frame[b] & g->frame[c] & g->frame[d] & (1u << 12))) {
+		return false;
 	}
-	return true;
+	const float u0 = q1_least(g->u0[a], g->u0[b], q1_least(g->u0[c], g->u0[d], g->u0[d]));
+	const float v0 = q1_least(g->v0[a], g->v0[b], q1_least(g->v0[c], g->v0[d], g->v0[d]));
+	const float u1 = -q1_least(-g->u1[a], -g->u1[b], -(g->u1[c] > g->u1[d] ? g->u1[c] : g->u1[d]));
+	const float v1 = -q1_least(-g->v1[a], -g->v1[b], -(g->v1[c] > g->v1[d] ? g->v1[c] : g->v1[d]));
+	return !q1_cells_any(g->cells, u0 * g->w, v0 * g->h, u1 * g->w, v1 * g->h);
 }
 
 //! Of the first n indices of idx (six a cell; its corners are indices 0, 1, 2 and 4), those of the free cells first. Returns how many
-//! indices they have. `frame`: a vertex's mask whose bit 12 says that its place is well inside the frame's buffer: beyond it there is the
-//! frame's black border, which is not free.
+//! indices they have.
 static inline uint32_t
-q1_cover_split(const uint32_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
+q1_cover_split(const struct q1_cover_grid *g, uint16_t *idx, uint32_t n)
 {
 	uint32_t lo = 0, hi = n;
 	while (lo < hi) {
 		uint16_t *q = idx + lo;
-		if ((frame[q[0]] & frame[q[1]] & frame[q[2]] & frame[q[4]] & (1u << 12)) &&
-		    q1_cover_free(mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]], ncover)) {
+		if (q1_cover_free(g, q[0], q[1], q[2], q[4])) {
 			lo += 6;
 			continue;
 		}

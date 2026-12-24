@@ -1,0 +1,255 @@
+A game draws its next frame while SteamVR waits for the panels (encore/next_frame.h).
+
+diff --git a/src/runtime/xr/session.h b/src/runtime/xr/session.h
+--- a/src/runtime/xr/session.h
++++ b/src/runtime/xr/session.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "encore/next_frame.h"
+ #include "xr/api.h"
+ #include "xr/display_timing.h"
+ #include "xr/focus_dips.h"
+@@ -50,6 +51,15 @@
+   std::uint64_t completed_startup_frames = 0;  // empty host frames ended for abandoned guest frames
+   bool profile_eye_seen = false;
+   std::uint64_t end_errors = 0, last_report_frame = 0;
++  // Encore: SteamVR's wait for the next frame beside the guest's work (encore/next_frame.h)
++  struct HostFrame { XrResult result; XrFrameState frame; std::uint64_t generation; };
++  encore::NextFrame<HostFrame> next_frame;
++  encore::Drawing drawing;
++  std::int64_t begun_ns = 0;                      // the guest's last Begin
++  bool ahead_waited = false, ahead_begun = false;  // the pending and the begun frame are the guest's alone, the host's is next_frame's
++  bool ahead_wanted();
++  void ask_next_frame(std::shared_ptr<HostWaiter> ending);
++  bool wait_ahead(XrFrameState* out);
+   std::uint64_t deferred_begins = 0;  // guest Begins whose host Begin followed an in-flight End
+   std::chrono::steady_clock::time_point last_report_time{};
+   FrameHitches hitches;  // per periodic report window
+diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
+--- a/src/runtime/xr/session.cpp
++++ b/src/runtime/xr/session.cpp
+@@ -540,6 +540,9 @@
+   frame = {XR_TYPE_FRAME_STATE};
+   pending_frame = {XR_TYPE_FRAME_STATE};
+   lead.owed = lead.begun_owed = lead.host_valid = false;
++  ahead_waited = ahead_begun = false;
++  begun_ns = 0;
++  drawing.restart();
+   notify_frame_waiters();
+ }
+ bool Session::lead_active() const {
+@@ -604,6 +607,7 @@
+   return host_waiter->result;
+ }
+ void Session::cancel_host_wait() {
++  next_frame.cancel();
+   if (!host_waiter) return;
+   std::lock_guard lock(host_waiter->mutex);
+   if (host_waiter->state == HostWaiter::State::idle) return;
+@@ -611,6 +615,7 @@
+   host_waiter->changed.notify_all();
+ }
+ void Session::drain_host_wait() {
++  next_frame.drain();
+   if (!host_waiter) return;
+   cancel_host_wait();
+   std::unique_lock lock(host_waiter->mutex);
+@@ -626,6 +631,68 @@
+          frame.predictedDisplayTime <= std::numeric_limits<XrTime>::max() - frame.predictedDisplayPeriod;
+ }
+ }  // namespace
++// Encore: the host's wait and begin for the frame after the one that has just ended (`ending`: that End is under way there).
++void Session::ask_next_frame(std::shared_ptr<HostWaiter> ending) {
++  next_frame.ask([target = handle, shared = uses_shared_gpu, generation = run_generation, ending = std::move(ending)] {
++    platform::frame_thread();
++    HostFrame host{XR_SUCCESS, {XR_TYPE_FRAME_STATE}, generation};
++    if (ending) {
++      ending->await_end();
++      host.result = ending->settle_for_wait();
++    }
++    if (XR_SUCCEEDED(host.result)) {
++      vulkan::ScopedHostWait timing("xr_wait_frame");
++      host.result = xrWaitFrame(target, nullptr, &host.frame);
++    }
++    if (XR_SUCCEEDED(host.result)) {
++      HostQueueLock queue(shared);
++      vulkan::ScopedHostWait timing("xr_begin_frame");
++      host.result = queue ? xrBeginFrame(target, nullptr) : XR_ERROR_RUNTIME_FAILURE;
++    }
++    host.frame.next = nullptr;
++    return host;
++  });
++}
++bool Session::ahead_wanted() {
++  static const bool never = std::getenv("ENCORE_BEGIN_HERE") != nullptr;  // to compare
++  return !never && !cap.period_ns && state == XR_SESSION_STATE_FOCUSED &&  // not under the dashboard: SteamVR has the GPU then
++         !lead.begun_owed && !lead_active() && !host_wait_pending() && drawing.goes_on(display_timing.period.load());
++}
++// Encore: answers the guest's wait without the host: its next frame is shown a period after the one before, or when the host has said
++// so already. False: the guest waits for the host itself, as a game does that draws quickly.
++bool Session::wait_ahead(XrFrameState* out) {
++  const bool only = encore::only_ahead(next_frame.asked(), phase == Phase::begun && ahead_begun, next_frame.look().has_value());
++  if (!only && (phase != Phase::begun || !ahead_wanted())) return false;
++  auto told = frame;  // the frame begun, or the last one that was
++  const auto known = next_frame.look();
++  if (known && (XR_FAILED(known->result) || known->generation != run_generation)) {
++    // the End that takes it returns the failure
++  } else if (known && usable_prediction(known->frame)) {
++    told = known->frame;
++  }
++  if (!usable_prediction(told)) {
++    if (!only) return false;
++    XrTime now = 0;  // the host's frame is asked for: this one goes to it whatever its time
++    monotonic_to_time(monotonic_ns(), &now);
++    told.predictedDisplayTime = now;
++    told.predictedDisplayPeriod = display_timing.period.load();
++  }
++  // `known` is the begun frame's own when the guest has begun it, else the one it waits for
++  if (!known || phase == Phase::begun) told.predictedDisplayTime += told.predictedDisplayPeriod;
++  out->predictedDisplayTime = told.predictedDisplayTime;
++  out->predictedDisplayPeriod = told.predictedDisplayPeriod;
++  out->shouldRender = told.shouldRender;
++  pending_frame = *out;
++  pending_frame.next = nullptr;
++  pending_wait = ahead_waited = true;
++  lead.owed = false;
++  lead.pending_start_ns = monotonic_ns();
++  if (phase != Phase::begun) {
++    frame = pending_frame;
++    phase = Phase::waited;
++  }
++  return true;
++}
+ void Session::observe_host_frame(const XrFrameState& host, std::int64_t returned_ns,
+                                  std::int64_t frame_chain_ns, bool led) {
+   constexpr std::int64_t step = 1'000'000, decay = 250'000;
+@@ -820,6 +887,14 @@
+       ++lead.overlapped_waits >= 10) {
+     lead.pipelined = true;
+     lead.lead_ns = 0;
++  }
++  if ((next_frame.asked() || ((!info || !info->next) && !out->next)) && wait_ahead(out)) {
++    trace.frame(out->predictedDisplayTime, out->predictedDisplayPeriod, out->shouldRender);
++    lock.unlock();
++    std::int64_t time;
++    if (auto observer = frame_observer.load(); observer && XR_SUCCEEDED(time_to_monotonic(out->predictedDisplayTime, &time)))
++      observer(time, display_timing.period.load());
++    return XR_SUCCESS;
+   }
+   wait_in_progress = true;
+   const auto generation = run_generation;
+@@ -1014,6 +1089,23 @@
+     notify_frame_waiters();
+     return abandoned ? XR_FRAME_DISCARDED : XR_SUCCESS;
+   }
++  // Encore: the host's frame is begun, or being begun, on another thread; the guest's End meets it
++  if (ahead_waited) {
++    const bool abandoned = phase == Phase::begun;
++    ahead_waited = false;
++    ahead_begun = true;
++    ++deferred_begins;
++    begun_ns = monotonic_ns();
++    frame = pending_frame;
++    pending_wait = false;
++    phase = Phase::begun;
++    render_thread = std::this_thread::get_id();
++    lead.begun_owed = false;
++    lead.frame_start_ns = lead.pending_start_ns;
++    notify_frame_waiters();
++    return abandoned ? XR_FRAME_DISCARDED : XR_SUCCESS;
++  }
++  ahead_begun = false;
+   // The previous frame's asynchronous host End comes first. While it is in
+   // flight (an End alone waits for its GPU work), the waiter begins this host
+   // frame right after it and the guest goes on now. A frame begun over an
+@@ -1027,6 +1119,7 @@
+     }
+     if (waiter && waiter->defer_begin()) {
+       ++deferred_begins;
++      begun_ns = monotonic_ns();
+       frame = pending_frame;
+       pending_wait = false;
+       phase = Phase::begun;
+@@ -1083,6 +1176,7 @@
+     render_thread = std::this_thread::get_id();
+     lead.begun_owed = false;
+     lead.frame_start_ns = lead.pending_start_ns;
++    begun_ns = monotonic_ns();
+     notify_frame_waiters();
+   }
+   return result == XR_SUCCESS && completed_discard ? XR_FRAME_DISCARDED : result;
+@@ -1101,6 +1195,41 @@
+   if (!running) return XR_ERROR_SESSION_NOT_RUNNING;
+   if (phase != Phase::begun)
+     return XR_ERROR_CALL_ORDER_INVALID;
++  if (begun_ns) drawing.took(monotonic_ns() - std::exchange(begun_ns, 0));
++  // Encore: the host's frame that this one goes to, waited for and begun beside the guest's drawing
++  XrFrameEndInfo ahead_info;
++  if (std::exchange(ahead_begun, false)) {
++    if (!next_frame.asked()) ask_next_frame(host_waiter);
++    const auto generation = run_generation;
++    mutex.unlock();
++    const auto wait_start = monotonic_ns();
++    const auto host = next_frame.take();
++    session_timeline::host_wait(monotonic_ns() - wait_start);
++    mutex.lock();
++    auto met = host ? host->result : XR_ERROR_SESSION_NOT_RUNNING;
++    note(met);
++    if (!handle) met = XR_ERROR_HANDLE_INVALID;
++    else if (XR_FAILED(lost)) met = lost;
++    else if (XR_SUCCEEDED(met) && (!running || generation != run_generation || host->generation != generation))
++      met = XR_ERROR_SESSION_NOT_RUNNING;
++    if (XR_FAILED(met)) {
++      if (generation == run_generation) {
++        phase = pending_wait ? Phase::waited : Phase::idle;
++        if (pending_wait) frame = pending_frame;
++        render_thread = {};
++      }
++      ++end_errors;
++      notify_frame_waiters();
++      return met;
++    }
++    observe_display_period(host->frame.predictedDisplayPeriod, DisplayTiming::Source::predicted);
++    frame = host->frame;  // what the guest's next wait counts from
++    if (info) {
++      ahead_info = *info;
++      ahead_info.displayTime = host->frame.predictedDisplayTime;
++      info = &ahead_info;
++    }
++  }
+   // A host Begin deferred to the waiter runs before this End.
+   if (host_waiter && host_waiter->begin_owed()) {
+     const auto waiter = host_waiter;
+@@ -1230,6 +1359,10 @@
+   // request leaves `owned` and `completed` to this thread.
+   // Encore: the frame before's End is over, or nearly: with the thread still taken this one would be made here, and hold the game up
+   if (owned && completed && host_waiter) host_waiter->await_end();
++  // Encore: a guest that was answered ahead has its next host frame made as this one has ended, and so has one that goes on beside the
++  // wait and has not come for it yet. One that waits for the host already, or has, begins that frame itself: a second wait would never end
++  const bool ahead_next = ahead_waited || (!pending_wait && !wait_in_progress && ahead_wanted());
++  if (ahead_next && lead_active()) lead.lead_ns = 0;  // the lead's own wait would be a second one
+   const bool async = owned && (completed || async_end_ready()) && request_host_end(*info, owned, completed);
+   std::optional<HostQueueLock> queue;
+   XrResult result = XR_SUCCESS;
+@@ -1247,6 +1380,7 @@
+     const auto end_start = monotonic_ns();
+     result = [&] { vulkan::ScopedHostWait timing("xr_end_frame"); return xrEndFrame(handle, info); }();
+     end_ns = monotonic_ns() - end_start;
++    drawing.ended(end_ns);
+     dev_dump_frame(info, result);
+     note(result);
+   }
+@@ -1259,11 +1393,12 @@
+     frame = pending_frame;
+   render_thread = {};
+   if (lead.enabled) notify_frame_waiters();
++  if (XR_SUCCEEDED(result) && ahead_next) ask_next_frame(async ? host_waiter : nullptr);
+   // The next host wait is issued as soon as this frame is submitted, never
+   // before: SteamVR maps xrWaitFrame to WaitGetPoses and xrEndFrame to Submit,
+   // and a wait issued between Begin and End attributed each submission to the
+   // following frame, so every frame was presented twice (60 fps at 120 Hz).
+-  if (XR_SUCCEEDED(result) && lead_active() && !async) request_host_wait();
++  if (XR_SUCCEEDED(result) && lead_active() && !async && !ahead_next) request_host_wait();
+   if (XR_SUCCEEDED(result)) {
+     ++frame_index;
+     encore::outcome().frames.fetch_add(1, std::memory_order_relaxed);

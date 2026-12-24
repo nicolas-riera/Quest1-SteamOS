@@ -1,0 +1,172 @@
+// Unit test of model.h and json.h (tests/test_native.py): what Encore does after each answer, with neither window nor account.
+#include <cassert>
+#include <cstdio>
+
+#include "model.h"
+#include "pull.h"
+
+static std::string line(const Command &c)
+{
+	std::string s;
+	for (auto &a : c.args)
+		s += (s.empty() ? "" : " ") + a;
+	return c.stop ? "STOP" : s;
+}
+static std::string answer(Model &m, const char *json)
+{
+	m.line(Json::parse(json));
+	return line(m.ended());
+}
+static const char *Library = R"({"ok":true,"free":5000000000,"games":[
+ {"id":"10001","name":"One","install":{"version":"1.0","bytes":700,"complete":true}},
+ {"id":"10002","name":"Two","install":{"version":"1.0","bytes":70,"complete":false}},
+ {"id":"10003","name":"Three","trial":1800}]})";
+
+static Model listed()
+{
+	Model m;
+	assert(line(m.start()) == "setup check");
+	assert(answer(m, R"({"ok":true})") == "cli status");
+	assert(answer(m, R"({"ok":true,"account":"A","art":"/a","installed":[{"id":"10001","name":"One","complete":true}]})") == "cli library");
+	assert(m.art == "/a" && !m.pictures_due);
+	assert(m.page == Page::Library && m.games.size() == 1 && m.games[0].installed); // before Meta answers
+	assert(answer(m, Library) == "" && m.pictures_due);
+	m.pictures_due = false;
+	return m;
+}
+
+int main()
+{
+	// a page pulled by a laser: a press that trembles is a press, a pull scrolls and presses nothing
+	Pull p;
+	assert(p.move(300, 40, 500) == 40 && !p.release()); // nothing held
+	p.press(300, 40);
+	assert(p.move(308, 40, 500) == 40 && p.release());
+	p.press(300, 40);
+	assert(p.move(280, 40, 500) == 40 && p.move(230, 40, 500) == 90); // it starts where it was, without a jump
+	assert(p.move(900, 90, 500) == 0 && p.move(-900, 0, 500) == 500 && p.move(-900, 0, 0) == 0);
+	assert(!p.release() && p.move(100, 90, 500) == 90);
+	// JSON: what the programs write, and what they do not
+	Json j = Json::parse(R"({"a":[1,2.5,-3],"b":{"c":"é\u00e9\ud83c\udfb2\n\"\\"},"d":true,"e":null})");
+	assert(j["a"].items.size() == 3 && j["a"].items[1].number == 2.5 && j["b"]["c"].text == "éé🎲\n\"\\" && bool(j["d"]) && !bool(j["e"]));
+	assert(!bool(j["none"]["deeper"]));
+	for (const char *bad : {"", "{", "{\"a\":}", "[1,]", "{\"a\":1} x", "\"\\u12\"", "a message of some program", "{\"a\" 1}"})
+		assert(Json::parse(bad).kind == Json::Null);
+	assert(Json::parse(std::string(5000, '[')).kind == Json::Null); // deep: refused, not a crash
+
+	// the first start: engine, then account, then library
+	Model m;
+	m.start();
+	assert(answer(m, R"({"error":"engine"})") == "" && m.page == Page::Engine && m.error.empty());
+	assert(line(m.get_engine()) == "setup get");
+	m.line(Json::parse(R"({"done":5,"total":10})"));
+	assert(m.done == 5 && m.total == 10);
+	assert(line(m.cancel()) == "STOP" && m.cancel().none()); // once
+	assert(line(m.ended()) == "" && m.page == Page::Engine && m.error.empty()); // stopped by the user: no error
+	m.get_engine();
+	assert(answer(m, R"({"error":"offline"})") == "" && m.error == "offline");
+	m.get_engine();
+	assert(answer(m, R"({"ok":true})") == "cli status");
+	assert(answer(m, R"({"ok":true,"installed":[]})") == "" && m.page == Page::Library && m.listed && m.refresh().none());
+	m.sign_in();
+	assert(m.page == Page::SignIn);
+	m.line(Json::parse(R"({"url":"https://auth.meta.com/x"})"));
+	assert(m.url == "https://auth.meta.com/x");
+	assert(answer(m, R"({"ok":true,"account":"B"})") == "cli library" && m.url.empty() && m.account == "B" && m.page == Page::Library);
+
+	// a game that is installed plays; one that is not cannot, and one thing at a time
+	m = listed();
+	assert(m.games[1].partial && !m.games[1].installed && m.games[2].trial == 1800);
+	assert(m.open(0).none() && m.page == Page::Game); // installed: nothing to ask of Meta
+	assert(m.install().none() && line(m.play()) == "cli play 10001");
+	assert(m.remove().none() && m.refresh().none() && m.sign_out().none() && m.play().none());
+	m.line(Json::parse(R"({"started":true})"));
+	assert(m.playing);
+	assert(answer(m, R"({"error":"not-owned"})") == "" && m.current()->error == "not-owned" && m.current()->installed);
+	m.play();
+	assert(m.current()->error.empty()); // the last one's is gone
+	assert(line(m.ended()) == "" && m.current()->error == "stopped"); // it died without a word
+
+	// install, stop, resume, remove
+	m.back();
+	assert(line(m.open(2)) == "cli details 10003");
+	answer(m, R"({"ok":true,"bytes":900})");
+	assert(m.current()->size == 900 && m.play().none());
+	m.back();
+	assert(m.open(2).none()); // asked once
+	m.install();
+	m.cancel();
+	assert(answer(m, R"({"error":"cancelled"})") == "" && m.current()->partial && m.current()->error.empty());
+	m.install();
+	answer(m, R"({"ok":true,"bytes":901,"version":"2"})");
+	assert(m.current()->installed && !m.current()->partial && m.current()->version == "2");
+	assert(m.steam_due); // its entry in Steam comes by itself, and goes with it
+	m.steam_due = false;
+	assert(m.remove().none() && m.sure && line(m.remove()) == "cli remove 10003"); // the second press does it
+	answer(m, R"({"ok":true})");
+	assert(!m.current()->installed && m.play().none() && m.steam_due && m.pictures_due);
+
+	// the library again: the open game stays open, or its page closes when the account has it no more
+	m.refresh();
+	answer(m, Library);
+	assert(m.page == Page::Game && m.current()->id == "10003" && m.current()->checked);
+	m.refresh();
+	answer(m, R"({"ok":true,"games":[]})");
+	assert(m.page == Page::Library && !m.current());
+
+	// Meta no longer takes the token: the sign-in page, whatever was asked
+	m = listed();
+	m.open(0), m.play();
+	assert(answer(m, R"({"error":"signed-out"})") == "" && m.page == Page::Library && m.account.empty() && m.error == "signed-out");
+
+	// started from Steam, it did not run: the window opens on that game and says why, and keeps saying it once Meta answered
+	m = Model();
+	m.show_id = "10001", m.show_error = "not-owned";
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","complete":true}]})");
+	assert(m.page == Page::Game && m.current()->error == "not-owned");
+	answer(m, Library);
+	assert(m.page == Page::Game && m.current()->id == "10001" && m.current()->error == "not-owned");
+
+	// no network at the start: what is installed is still there
+	m = Model();
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","complete":true}]})");
+	answer(m, R"({"error":"offline"})");
+	assert(m.games.size() == 1 && m.error == "offline" && m.page == Page::Library);
+	// an APK, without any account: the list of files, the installation, the app's page, its removal
+	m = Model();
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"installed":[]})");
+	assert(line(m.pick()) == "setup files" && m.page == Page::Files);
+	answer(m, R"({"ok":true,"files":[{"path":"/srv/a.apk","name":"Downloads/a.apk","size":5}]})");
+	assert(m.files.size() == 1 && m.add(1).none() && line(m.add(0)) == "cli add /srv/a.apk");
+	m.line(Json::parse(R"({"done":1,"total":5})"));
+	m.back();
+	assert(m.page == Page::Files && m.done == 1); // not while it installs
+	assert(line(m.cancel()) == "STOP");
+	assert(line(m.ended()) == "" && m.error.empty() && m.page == Page::Files);
+	m.add(0);
+	assert(answer(m, R"({"error":"sign-in-first"})") == "" && m.error == "sign-in-first" && m.page == Page::Files);
+	m.add(0);
+	answer(m, R"({"ok":true,"id":"org.example.port","name":"Port","version":"1","bytes":5})");
+	assert(m.page == Page::Game && m.current()->id == "org.example.port" && m.current()->installed && m.current()->local && m.steam_due);
+	assert(line(m.play()) == "cli play org.example.port");
+	answer(m, R"({"ok":true,"exit":0})");
+	m.remove();
+	assert(line(m.remove()) == "cli remove org.example.port");
+	answer(m, R"({"ok":true})");
+	assert(m.games.empty() && m.page == Page::Library);
+	// signing out keeps what was brought
+	m = listed();
+	assert(line(m.sign_out()) == "cli sign-out");
+	assert(answer(m, R"({"ok":true})") == "cli status");
+	assert(answer(m, R"({"ok":true,"installed":[{"id":"org.example.port","name":"Port","local":true,"complete":true}]})") == "");
+	assert(m.page == Page::Library && m.games.size() == 1 && m.games[0].local && m.account.empty());
+
+	bool big;
+	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);
+	assert(size_number(1430000000, big) == "1.4" && big);
+	puts("ok");
+	return 0;
+}

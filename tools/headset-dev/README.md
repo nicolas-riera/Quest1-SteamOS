@@ -29,12 +29,20 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
   2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
+- `steamweight.py LABEL [SECONDS]`: CPU per process and thread (with wakeups), GPU busy and memory by program, Steam's and
+  SteamVR's Chromium processes apart by kind.
 - `spectbench.sh LABEL [SECONDS]`: the stream's heavy cases with a controller simulated in each hand, as worn: the stream
   alone, the dashboard, the room view, both, then the dashboard toggled; vrcompositor's fps, Monado's warp, the
   spectator's and each GPU context's time. Without the controllers' models, the pointer and the hands, the bench gave
   71 fps where the worn session fell to 25-55 (2026-12-16).
+- `spectcost.py LABEL [off|encode|session]` (`gputrace.sh` beside it, `venctest` in /root): what the spectator's picture costs, in ~25 s: the
+  GPU's time by context a frame and a second, the frame rates, the pictures and their encodes, the CPU of the threads involved. `encode` takes
+  the pictures as Steam's stream does, without a PC.
+- `spect-knobs.patch` (Monado): the spectator's picture on a lower GPU ring, through the file, or without Steam's page, switched live
+  by `/tmp/quest1-spect-knobs` to compare on one boot.
 - `spectgreen.py SECONDS`: the spectator's pictures with the PC's key colour left in (a green flash), from a grid of
-  their chroma; no picture kept.
+  their chroma; no picture kept. Reads the file, which a session with Steam's own encoder no longer fills (docs/streaming.md, 2026-12-24):
+  `copy` in `spect-knobs.patch` brings it back.
 - `stallcatch.py SECONDS [OUTDIR] [MS]`: a flight recorder for the tracking's rare stalls: keeps the last seconds of who
   blocked, the memory reclaim and the storage's requests in a ftrace instance, saved when Meta's sensor HAL reports a
   packet that took MS (15) or more.
@@ -64,9 +72,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `decwait.py [S]`: during a Steam Link VR stream, how long each decoded picture waits before vrlink submits it, and the time between
   submits (docs/streaming.md, 2026-12-22).
 - `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.
-- `hzrates.py [SECONDS [HZ...]]`: the panels alone, SteamVR and Monado stopped, at 72, 90, 104 and 72 Hz again: the vsyncs, the
+- `hzrates.py [SECONDS [HZ...]]`: the panels alone, SteamVR and Monado stopped, at 72, 60, 80, 90, 104 and 72 Hz again: the vsyncs, the
   left panel's own frame signal, underruns, clocks, and a still picture to look at. 72 comes back whatever happens to it
-  (docs/direct-scanout.md, "90 Hz" and "104 Hz").
+  (docs/direct-scanout.md, "90 Hz", "104 Hz" and "60 Hz").
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
@@ -267,13 +275,17 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   recorded head (`/tmp/q1hd/headrec.txt`, from its start each time the flag appears) instead of the head: no one
   wears the headset, Monado is untouched, and runs compare the same motion. Compare settings within one stream session
   only (the PC's horizon changes between sessions, 30-97 ms). predfit also gives how far the pictures' eyes are from the head's
-  at the light, in mm and as a time; `/tmp/q1-eyes-straight` gives vrlink the eyes' speed as measured, to compare
+  at the light, in mm and as a time; `/tmp/q1-head-plain` gives vrlink the head as measured, to compare
   (docs/streaming.md, "The eyes' place while the head turns").
 - `headrec.py record SECONDS FILE` (as root on the headset): q1trackd's head, 500 poses a second with their rates, for
   the replay above; it is the wearer's: keep it local, delete it after. `headrec.py turns FILE` makes one up (turns and nods about
   the neck), and `headrec.py check FILE` compares the linear velocity with the position: how late, what size, of which point.
 - `edgeblack.py N` (as root on the headset, during a stream, with `fake-motion-monado.patch` and `QUEST1_WARP_USAGE=0`): how much
   of each eye a head turn leaves black, in N snapshots, which it deletes.
+- `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
+  `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
+- `walls-trace.patch` (test only, `patch -p1`, never commit it applied): the play area's walls over an app's or a stream's picture, once a second in
+  vrcompositor's log, and "vrcwalls" in `/tmp/quest1-layer` for vrcompositor's own way (docs/quest-games.md, "The play area's walls").
 - `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the
   gate handed it after a cut (docs/streaming.md, "A gate for whole frames"). It finds vrlink 2.19.3's own objects in
   its memory by their vtables (the FEC receiver, the V4L2 codec, the datagram window; read only, through

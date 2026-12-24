@@ -1,0 +1,24 @@
+# The engine of Encore: whose code this is
+
+This folder makes two programs, `encore-engine` and `encore-cli`. They are a **derivative of Venture** and are under its licence,
+the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). The rest of this repository is under the MIT licence
+and has no code of this folder's in it; the two speak to each other as separate programs (a command line, lines of JSON).
+
+- **Source**: [Venture](https://github.com/Villagers654/Venture), "the Meta Quest emulator", by Villagers654 and its contributors.
+  Version 0.3.2.1, commit `5da065b56b2f75c611ae90c720a9495024ccc05d` (2026-12-23), archive SHA-256 in [upstream](upstream).
+- **It is not copied here.** `build.sh` downloads that commit and makes our version of it, so its files keep their copyright
+  lines as their authors wrote them. Venture's own list of the work it is built on (`LICENSES/THIRD_PARTY_NOTICES.md` there:
+  musl, the Android Open Source Project, Dynarmic and others) stays true for what is kept.
+- **What we changed**, 2026-12-24:
+  - `cut.txt`: what is deleted (the ARM translator, the launcher, Steam's API, Windows, Android hosts, the mirror window...);
+  - `patches/`: changes to its files, each with its reason;
+  - `files/`: files of ours, added or put in the place of Venture's, under the same licence;
+  - `files/CMakeLists.txt`: our build, for the headset's CPU alone.
+- **Used unchanged, from Venture's own release of that version**, which the headset downloads from Venture's page: the Java half
+  (`venture-framework.jar`, `venture-java-bridge.jar`, dex2jar, ASM), the Temurin JRE 21, ANGLE, FFmpeg (LGPL) and SQLite. Their licences are in
+  that archive (`licenses/`) and are kept beside them.
+
+Who gets our binaries gets their source here: this folder, and the commit above.
+
+Not affiliated with Venture, Meta or Valve. What of Venture we chose not to take, and why, is in
+[docs/quest-games.md](../../docs/quest-games.md).

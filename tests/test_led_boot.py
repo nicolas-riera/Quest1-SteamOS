@@ -43,8 +43,9 @@ def test_daemon_plays_and_hands_back(tmp_path, build_native):
         assert wait(lambda v: v == white, 5)
         subprocess.run([str(binary), "bootanim"], cwd=tmp_path, check=True, timeout=5)
         # blue on the sound's peak. A plain file is not truncated by a shorter value as sysfs is: red's "0" over "70"
-        # reads "00", and a longer value back over it reads right
-        assert wait(lambda v: v[0] == "00" and v[2] not in ("", "00"), 4)
+        # reads "00", but over "12" it reads "02" (under load the daemon steps less often: 4 failures of 8, 2026-12-24),
+        # so only the first character counts: no other value begins with a 0. A longer value back over it reads right
+        assert wait(lambda v: v[0][:1] == "0" and v[2][:1] not in ("", "0"), 4)
         assert wait(lambda v: v == white, 5)
     finally:
         daemon.terminate()

@@ -43,6 +43,11 @@
 #define WEBTRIM_BELOW_MB 300
 // what one step reclaims, one step a second at most
 #define WEBTRIM_STEP_MB 32
+// A Quest game (src/encore) says here how many MB it wants available, while it runs: 2026-12-24, issue #168. It starts with
+// what is left, and loads for a minute or two: the web UIs nobody sees make room at once and up to that much, instead of
+// when it is nearly too late. The file is /run's, gone at each start of the headset; encore-run takes it away after the game.
+#define WEBTRIM_WANTED "/run/user/1000/encore-wants-mb"
+#define WEBTRIM_WANTED_MAX_MB 1500
 
 struct webtrim_unit {
 	const char *unit;  //!< its cgroup under WEBTRIM_SLICE
@@ -76,11 +81,15 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 }
 
 //! The memory.high (bytes) of the next step, which reclaims down to it, or -1 for none: the dashboard shown or hidden
-//! for too short a time, enough memory available, or a web UI already down to what it keeps.
-static inline long long webtrim_step(int hidden, double hidden_for_s, long avail_mb, long long used, long keep_mb)
+//! for too short a time, enough memory available, or a web UI already down to what it keeps. wanted_mb: what a game asked
+//! for, 0 without one.
+static inline long long webtrim_step(int hidden, double hidden_for_s, long avail_mb, long long used, long keep_mb,
+				     long wanted_mb)
 {
 	const long long keep = (long long)keep_mb << 20, step = (long long)WEBTRIM_STEP_MB << 20;
-	if (!keep || !hidden || hidden_for_s < WEBTRIM_AFTER_S || avail_mb >= WEBTRIM_BELOW_MB || used <= keep)
+	const long wanted = wanted_mb > WEBTRIM_WANTED_MAX_MB ? WEBTRIM_WANTED_MAX_MB : wanted_mb;
+	const long below = wanted > WEBTRIM_BELOW_MB ? wanted : WEBTRIM_BELOW_MB;
+	if (!keep || !hidden || hidden_for_s < (wanted > 0 ? 0 : WEBTRIM_AFTER_S) || avail_mb >= below || used <= keep)
 		return -1;
 	return used - step > keep ? used - step : keep;
 }

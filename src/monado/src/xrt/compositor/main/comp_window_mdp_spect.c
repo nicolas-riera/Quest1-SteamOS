@@ -4,33 +4,35 @@
 // the Remote Play spectator's picture.
 
 /*
- * Remote Play spectator (docs/streaming.md). Remote Play streams Steam's X display :1 from the headset; on the Steam
- * Frame that screen shows what the headset shows. While SPECT_TRIGGER exists (q1apps makes it during a Remote Play
- * session), the left eye's render, cropped to 16:10 around the view's axis and scaled to SPECT_W x SPECT_H, goes to
- * SPECT_FILE every second vsync (36 a second), as NV12 (BT.709 full range) for q1screencast, which hands it to
- * Steam's PipeWire capture as is. Lens mode only (the layer's buffers are the undistorted eye renders). Two small
- * render passes (quest1_spect_spv.h), the luma then the chroma, sample the eye render (crop and bilinear scale, as a
- * blit would), with Steam Link VR's picture under it when the frame carries one (see spect_params), and an image copy
- * moves each into cached host memory: no conversion on the CPU, 1.4 MB read back instead of 3.7. One compute pass did
- * it until 2026-12-16: 3-4 ms of GPU a frame with the stream's picture, ahead of vrcompositor's own work (the tiler
- * shades the same pixels several times faster, and the places read are interpolated). It is a
- * submission of its own after the warp's, never waited for on the vsync thread: a later tick sees its fence and hands
- * the buffer to the "Quest1 spect" thread, which copies it into the file. The file holds two frames after a
- * header that says which one is complete. Nothing of this exists while nobody asks: the objects and the file go 5 s
- * after the last request.
+ * Remote Play spectator (docs/streaming.md, "The spectator's picture drawn into the encoder's memory"). A Remote Play stream from the headset
+ * shows what its wearer sees. While SPECT_TRIGGER exists, the left eye's picture, cropped to 16:9 around the view's axis and scaled to
+ * SPECT_W x SPECT_H, is drawn as NV12 (BT.709 full range) about 30 times a second (quest1_spect_pace.h), from what the warp has just shown: the
+ * frame, re-projected as on the panels, with Steam Link VR's or an app's picture under it, a panel left out of it, and the head-locked
+ * overlays.
+ *
+ * - The vsync thread only notes what to draw (spect_tick, after the warp's commit): a copy of the frame's description and a reference on
+ *   each buffer. Vulkan and everything else is the "Quest1 spect" thread's, on a device of its own (quest1_spect_gpu.h).
+ * - vrcompositor's image that is read stays Monado's until the GPU is done with it (direct_spect::hold): the pass no longer runs before all
+ *   of vrcompositor's work, so nothing else keeps the next frame out of it.
+ * - The picture goes straight into a buffer that the video encoder reads (quest1_spect_proto.h): no copy at all. Until 2026-12-24 it was drawn
+ *   as two planes on the warp's own queue, before everybody's work, copied by the GPU, copied into a file here and out of it in Steam.
+ * - Without that client (another capture, q1screencast's; Monado restarted in the middle of a session) it goes to SPECT_FILE as before,
+ *   two frames after a header that says which one is complete.
+ *
+ * Nothing of this exists while nobody asks: the thread sleeps, and what it made goes SPECT_IDLE_NS after the last request.
  */
-#include "quest1_spect_map.h"
 
 #define SPECT_FILE "/dev/shm/quest1-spectator"
-#define SPECT_W 1280
-#define SPECT_H 720
-// every second vsync at 72 Hz (36 a second), every third at 90 (30): checked once a vsync, 1/30 s took three of them at 72
-// (24 a second), and 1/45 s two of them at 90, half more work for the GPU there than at 72
-#define SPECT_PERIOD_NS (U_TIME_1S_IN_NS / 40)
 #define SPECT_IDLE_NS (5 * (int64_t)U_TIME_1S_IN_NS)
+//! The encoder's connection comes just after the first request: SPECT_FILE only when there is none by then
+#define SPECT_FILE_AFTER_NS ((int64_t)U_TIME_1S_IN_NS)
 #define SPECT_MAGIC 0x32535051u // "QPS2" (NV12; "QPS1" was B,G,R,X)
 #define SPECT_HEADER 4096
 #define SPECT_FRAME_BYTES (SPECT_W * SPECT_H * 3 / 2)
+#define SPECT_USAGE                                                                                                            \
+	(AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY)
+//! gralloc's flag of a buffer in the GPU's own tiles
+#define PRIV_FLAGS_TILE_RENDERED 0x02000000
 
 //! SPECT_FILE's header; frame i (NV12: Y rows of `stride` bytes, then the U,V rows) at SPECT_HEADER + i * frame_bytes
 struct spect_header
@@ -41,533 +43,639 @@ struct spect_header
 };
 
 /*
- * Steam Link VR's picture in the spectator's frame (2026-12-16, issue #101). Since 2026-12-04 Monado's warp composites
- * the picture under the frame's overlays (quest1_compose_spv.h) and vrcompositor's distortion pass no longer draws it
- * into the frame's buffer, so the spectator's copy of that buffer had no picture: the layer sent the picture back to
- * vrcompositor while a spectator session ran (/tmp/quest1-spectator). That cost the headset its frame rate (VRChat
- * streamed, the dashboard opened and closed: vrcompositor 71.6 -> 69.2-69.8 fps, GPU 43 -> 66 % busy) and the
- * spectator showed black runs of up to 0.6 s as the dashboard opened or closed and its popups came and went, already
- * black in this copy. Now the copy composites the picture as the warp does, from the frame's q1d_stream, half 1 (the
- * left eye), and the layer keeps the picture in Monado's path whatever the spectator does.
+ * The thread's buffers.
  */
-//! The shader's uniform buffer (std140): the two maps of quest1_spect_map.h, the head-locked overlays' place, and the
-//! picture's half with the frame's colour work (q1d_stream).
-struct spect_params
-{
-	float frame[3][4], stream[3][4];
-	float crop[4]; //!< the crop's corner and the size of an output pixel, in the frame's buffer
-	float hud[4];  //!< where the head-locked overlays are in their buffer (u1 <= u0: none)
-	float inside[4], place[4], tile[4];
-	float key[4];   //!< key_lo, key_hi, key_min, key colour
-	float scale[4]; //!< w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (trivial)
-	float post[4];  //!< w: the floor
-	float size[4];
-};
 
-//! the pipelines (quest1_spect_spv.h's specialization constants): the frame alone, then the picture under it by
-//! [chroma key] + 2 * [empty frame]
-#define SPECT_PIPE(pic, keyed, empty) ((pic) ? 1 + (keyed) + 2 * (empty) : 0)
-//! the NV12 planes: luma, then U and V at half the size
-static const VkFormat spect_format[2] = {VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM};
-#define SPECT_PLANE_W(k) ((uint32_t)SPECT_W >> (k))
-#define SPECT_PLANE_H(k) ((uint32_t)SPECT_H >> (k))
-
-static void *
-spect_thread(void *arg)
+//! An AHardwareBuffer as an image of the spectator's device: one that is sampled, or with `rows` one to draw into
+static bool
+spect_import(struct direct_spect *S, AHardwareBuffer *ahb, uint32_t w, uint32_t h, bool swap_rb, uint32_t rows, struct spect_image *m)
 {
-	struct direct_spect *S = arg;
-	struct sched_param sp = {0};
-	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-	pthread_setname_np(pthread_self(), "Quest1 spect"); // (15 characters at most)
-	for (;;) {
-		pthread_mutex_lock(&S->mtx);
-		while (!S->go) {
-			pthread_cond_wait(&S->cond, &S->mtx);
-		}
-		S->go = false;
-		pthread_mutex_unlock(&S->mtx);
-		struct spect_header *hd = (struct spect_header *)S->shm;
-		uint32_t i = hd->seq == 0 ? 0 : hd->index ^ 1;
-		int64_t t0 = os_monotonic_get_ns();
-		if (S->noncoherent) {
-			VkMappedMemoryRange r = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
-			                         .memory = S->buf_mem,
-			                         .size = VK_WHOLE_SIZE};
-			S->invalidate(S->device, 1, &r);
-		}
-		memcpy(S->shm + SPECT_HEADER + (size_t)i * hd->frame_bytes, S->map, hd->frame_bytes);
-		uint64_t ts[2];
-		static double gpu_ms;
-		static int64_t since, sum;
-		static uint32_t n;
-		if (S->get_query(S->device, S->qp, 0, 2, sizeof(ts), ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-			gpu_ms += (double)(ts[1] - ts[0]) * S->ts_period * 1e-6;
-		}
-		int64_t t1 = os_monotonic_get_ns();
-		sum += t1 - t0;
-		n++;
-		if (t1 - since > 10 * (int64_t)U_TIME_1S_IN_NS) {
-			if (since != 0) {
-				U_LOG_W("mdp: spectator: %.1f frames/s, gpu %.2f ms, copy %.2f ms each", n * 1e9 / (double)(t1 - since),
-				        gpu_ms / n, (double)sum / n / 1e6);
-			}
-			since = t1;
-			sum = 0;
-			gpu_ms = 0;
-			n = 0;
-		}
-		__atomic_store_n(&hd->index, i, __ATOMIC_RELAXED);
-		__atomic_add_fetch(&hd->seq, 1, __ATOMIC_RELEASE);
-		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE);
+	struct spect_gpu *G = &S->gpu;
+	const struct spect_vk *vk = &G->vk;
+	PFN_vkGetAndroidHardwareBufferPropertiesANDROID get_props =
+	    (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)vk->GetDeviceProcAddr(G->dev, "vkGetAndroidHardwareBufferPropertiesANDROID");
+	VkAndroidHardwareBufferPropertiesANDROID props = {.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+	*m = (struct spect_image){0};
+	if (get_props == NULL || get_props(G->dev, ahb, &props) != VK_SUCCESS || props.memoryTypeBits == 0) {
+		return false;
 	}
-	return NULL;
-}
-
-//! Call with D->lock held, no copy in flight (!submitted, !busy).
-static void
-spect_free(struct mdp_target *t)
-{
-	struct direct_spect *S = &t->direct.spect;
-	struct vk_bundle *vk = &t->base.c->base.vk;
-	if (S->map != NULL) {
-		vk->vkUnmapMemory(vk->device, S->buf_mem);
-	}
-	if (S->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, S->fence, NULL);
-	if (S->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, S->cpool, NULL);
-	if (S->buf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->buf, NULL);
-	if (S->buf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->buf_mem, NULL);
-	if (S->umap != NULL) vk->vkUnmapMemory(vk->device, S->ubuf_mem);
-	if (S->ubuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->ubuf, NULL);
-	if (S->ubuf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->ubuf_mem, NULL);
-	for (int k = 0; k < 20; k++) {
-		VkPipeline *pp = &S->pipeline[k / 10][k / 5 % 2][k % 5];
-		if (*pp != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, *pp, NULL);
-		*pp = VK_NULL_HANDLE;
-	}
-	for (int k = 0; k < 2; k++) {
-		if (S->fb[k] != VK_NULL_HANDLE) vk->vkDestroyFramebuffer(vk->device, S->fb[k], NULL);
-		if (S->rp[k] != VK_NULL_HANDLE) vk->vkDestroyRenderPass(vk->device, S->rp[k], NULL);
-		if (S->plane_view[k] != VK_NULL_HANDLE) vk->vkDestroyImageView(vk->device, S->plane_view[k], NULL);
-		if (S->plane[k] != VK_NULL_HANDLE) vk->vkDestroyImage(vk->device, S->plane[k], NULL);
-		if (S->plane_mem[k] != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->plane_mem[k], NULL);
-		S->fb[k] = VK_NULL_HANDLE;
-		S->rp[k] = VK_NULL_HANDLE;
-		S->plane_view[k] = VK_NULL_HANDLE;
-		S->plane[k] = VK_NULL_HANDLE;
-		S->plane_mem[k] = VK_NULL_HANDLE;
-	}
-	if (S->qp != VK_NULL_HANDLE) vk->vkDestroyQueryPool(vk->device, S->qp, NULL);
-	S->qp = VK_NULL_HANDLE;
-	if (S->playout != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, S->playout, NULL);
-	if (S->dpool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(vk->device, S->dpool, NULL);
-	if (S->dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, S->dsl, NULL);
-	if (S->sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, S->sampler, NULL);
-	if (S->shm != NULL) {
-		munmap(S->shm, S->shm_size);
-		unlink(SPECT_FILE);
-	}
-	if (S->fd >= 0 && S->ready) {
-		close(S->fd);
-	}
-	S->ready = false;
-	S->playout = VK_NULL_HANDLE;
-	S->dpool = VK_NULL_HANDLE;
-	S->set = VK_NULL_HANDLE;
-	S->dsl = VK_NULL_HANDLE;
-	S->sampler = VK_NULL_HANDLE;
-	S->buf_mem = VK_NULL_HANDLE;
-	S->buf = VK_NULL_HANDLE;
-	S->ubuf = VK_NULL_HANDLE;
-	S->ubuf_mem = VK_NULL_HANDLE;
-	S->umap = NULL;
-	S->map = S->shm = NULL;
-	S->cpool = VK_NULL_HANDLE;
-	S->cmd = VK_NULL_HANDLE;
-	S->fence = VK_NULL_HANDLE;
-	S->fd = -1;
-	U_LOG_W("mdp: spectator: stopped");
-}
-
-//! One of the NV12 planes: its image, and the render pass into it (left ready to be copied from).
-static VkResult
-spect_make_plane(struct vk_bundle *vk, struct direct_spect *S, int k)
-{
+	const VkExternalMemoryImageCreateInfo ext = {
+	    .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+	    .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+	};
 	VkImageCreateInfo ici = {
 	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+	    .pNext = &ext,
 	    .imageType = VK_IMAGE_TYPE_2D,
-	    .format = spect_format[k],
-	    .extent = {SPECT_PLANE_W(k), SPECT_PLANE_H(k), 1},
+	    .format = VK_FORMAT_R8G8B8A8_UNORM,
+	    .extent = {w, h, 1},
 	    .mipLevels = 1,
 	    .arrayLayers = 1,
 	    .samples = VK_SAMPLE_COUNT_1_BIT,
 	    .tiling = VK_IMAGE_TILING_OPTIMAL,
-	    .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+	    // (the sources as the warp takes them, warp_import)
+	    .usage = rows > 0 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
 	};
-	VkResult r = vk->vkCreateImage(vk->device, &ici, NULL, &S->plane[k]);
+	VkResult r = vk->CreateImage(G->dev, &ici, NULL, &m->image);
+	if (r != VK_SUCCESS && rows == 0) {
+		ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+		r = vk->CreateImage(G->dev, &ici, NULL, &m->image);
+	}
 	if (r != VK_SUCCESS) {
-		return r;
+		m->image = VK_NULL_HANDLE;
+		return false;
 	}
-	VkMemoryRequirements mr;
-	vk->vkGetImageMemoryRequirements(vk->device, S->plane[k], &mr);
-	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-	                            .allocationSize = mr.size,
-	                            .memoryTypeIndex =
-	                                warp_memory_type(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
-	if (mai.memoryTypeIndex == UINT32_MAX) {
-		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	const VkImportAndroidHardwareBufferInfoANDROID imp = {
+	    .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, .buffer = ahb};
+	const VkMemoryDedicatedAllocateInfo ded = {
+	    .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = m->image};
+	const VkMemoryAllocateInfo mai = {
+	    .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+	    .pNext = &ded,
+	    .allocationSize = props.allocationSize,
+	    .memoryTypeIndex = (uint32_t)__builtin_ctz(props.memoryTypeBits),
+	};
+	if (vk->AllocateMemory(G->dev, &mai, NULL, &m->mem) != VK_SUCCESS) {
+		m->mem = VK_NULL_HANDLE;
 	}
-	r = vk->vkAllocateMemory(vk->device, &mai, NULL, &S->plane_mem[k]);
-	if (r == VK_SUCCESS) r = vk->vkBindImageMemory(vk->device, S->plane[k], S->plane_mem[k], 0);
-	VkImageViewCreateInfo ivci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-	                              .image = S->plane[k],
-	                              .viewType = VK_IMAGE_VIEW_TYPE_2D,
-	                              .format = spect_format[k],
-	                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-	if (r == VK_SUCCESS) r = vk->vkCreateImageView(vk->device, &ivci, NULL, &S->plane_view[k]);
-	VkAttachmentDescription ad = {.format = spect_format[k],
-	                              .samples = VK_SAMPLE_COUNT_1_BIT,
-	                              .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, // every pixel is drawn
-	                              .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-	                              .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-	                              .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-	                              .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-	                              .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
-	VkAttachmentReference ar = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-	VkSubpassDescription sp = {
-	    .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1, .pColorAttachments = &ar};
-	VkSubpassDependency dep = {.srcSubpass = 0,
-	                           .dstSubpass = VK_SUBPASS_EXTERNAL,
-	                           .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-	                           .dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT,
-	                           .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-	                           .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
-	VkRenderPassCreateInfo rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-	                               .attachmentCount = 1,
-	                               .pAttachments = &ad,
-	                               .subpassCount = 1,
-	                               .pSubpasses = &sp,
-	                               .dependencyCount = 1,
-	                               .pDependencies = &dep};
-	if (r == VK_SUCCESS) r = vk->vkCreateRenderPass(vk->device, &rpci, NULL, &S->rp[k]);
-	VkFramebufferCreateInfo fbci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-	                                .renderPass = S->rp[k],
-	                                .attachmentCount = 1,
-	                                .pAttachments = &S->plane_view[k],
-	                                .width = SPECT_PLANE_W(k),
-	                                .height = SPECT_PLANE_H(k),
-	                                .layers = 1};
-	if (r == VK_SUCCESS) r = vk->vkCreateFramebuffer(vk->device, &fbci, NULL, &S->fb[k]);
-	return r;
+	if (m->mem == VK_NULL_HANDLE || vk->BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS ||
+	    !spect_image_view(G, m, VK_FORMAT_R8G8B8A8_UNORM, swap_rb, rows)) {
+		spect_image_free(G, m);
+		return false;
+	}
+	return true;
 }
 
-//! The copy's objects, the shared file and the thread. On a thread of its own (spect_start): it compiles shaders and
-//! takes memory, and on the vsync thread it held the panels 87 ms as a session started (worn, 2026-12-16).
+//! A panel's texture (as warp_import_page): `fd` is the driver's when this is true, else still the caller's
 static bool
-spect_init(struct mdp_target *t)
+spect_import_page(struct direct_spect *S, const struct q1d_tex *tex, uint32_t w, uint32_t h, int fd, struct spect_image *m)
 {
-	struct mdp_direct *D = &t->direct;
-	struct direct_spect *S = &D->spect;
-	struct vk_bundle *vk = &t->base.c->base.vk;
-	S->failed_ns = os_monotonic_get_ns();
-	S->fd = -1;
-	// the passes: the eye render (sampled, linear filter) and the rest in, the NV12 planes out
-	VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-	                           .magFilter = VK_FILTER_LINEAR,
-	                           .minFilter = VK_FILTER_LINEAR,
-	                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-	                           .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-	                           .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-	                           .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-	VkDescriptorSetLayoutBinding dslb[4] = {
-	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
-	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
-	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
-	    {4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	struct spect_gpu *G = &S->gpu;
+	const struct spect_vk *vk = &G->vk;
+	const VkFormat format = tex->format == VK_FORMAT_R8G8B8A8_SRGB   ? VK_FORMAT_R8G8B8A8_UNORM
+	                        : tex->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM
+	                                                                 : VK_FORMAT_UNDEFINED;
+	*m = (struct spect_image){0};
+	const VkExternalMemoryImageCreateInfo ext = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+	                                             .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+	const VkImageCreateInfo ici = {
+	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+	    .pNext = &ext,
+	    .flags = tex->flags,
+	    .imageType = VK_IMAGE_TYPE_2D,
+	    .format = format,
+	    .extent = {w, h, 1},
+	    .mipLevels = tex->mips,
+	    .arrayLayers = 1,
+	    .samples = VK_SAMPLE_COUNT_1_BIT,
+	    .tiling = VK_IMAGE_TILING_OPTIMAL,
+	    .usage = tex->usage,
 	};
-	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-	                                         .bindingCount = 4,
-	                                         .pBindings = dslb};
-	VkDescriptorPoolSize dps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
-	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-	                                   .maxSets = 1,
-	                                   .poolSizeCount = 2,
-	                                   .pPoolSizes = dps};
-	if (vk->vkCreateSampler(vk->device, &sci, NULL, &S->sampler) != VK_SUCCESS ||
-	    vk->vkCreateDescriptorSetLayout(vk->device, &dslci, NULL, &S->dsl) != VK_SUCCESS ||
-	    vk->vkCreateDescriptorPool(vk->device, &dpci, NULL, &S->dpool) != VK_SUCCESS) {
-		goto fail;
+	if (format == VK_FORMAT_UNDEFINED || fd < 0 || vk->CreateImage(G->dev, &ici, NULL, &m->image) != VK_SUCCESS) {
+		m->image = VK_NULL_HANDLE;
+		return false;
 	}
-	VkDescriptorSetAllocateInfo dsai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-	                                    .descriptorPool = S->dpool,
-	                                    .descriptorSetCount = 1,
-	                                    .pSetLayouts = &S->dsl};
-	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-	                                   .setLayoutCount = 1,
-	                                   .pSetLayouts = &S->dsl};
-	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = sizeof(q1_spect_vert_spv),
-	                                 .pCode = q1_spect_vert_spv};
-	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = sizeof(q1_spect_frag_spv),
-	                                 .pCode = q1_spect_frag_spv};
-	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
-	VkResult pr = vk->vkAllocateDescriptorSets(vk->device, &dsai, &S->set);
-	if (pr == VK_SUCCESS) pr = vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &S->playout);
-	if (pr == VK_SUCCESS) pr = vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs);
-	if (pr == VK_SUCCESS) pr = vk->vkCreateShaderModule(vk->device, &fsci, NULL, &fs);
-	for (int k = 0; k < 2 && pr == VK_SUCCESS; k++) {
-		pr = spect_make_plane(vk, S, k);
-	}
-	VkSpecializationMapEntry me[6];
-	for (uint32_t k = 0; k < 6; k++) {
-		me[k] = (VkSpecializationMapEntry){k, k * (uint32_t)sizeof(VkBool32), sizeof(VkBool32)};
-	}
-	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-	VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-	                                             .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-	VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-	                                             .polygonMode = VK_POLYGON_MODE_FILL,
-	                                             .cullMode = VK_CULL_MODE_NONE,
-	                                             .lineWidth = 1.0f};
-	VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-	                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-	VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-	                                                             VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT};
-	VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-	                                          .attachmentCount = 1,
-	                                          .pAttachments = &cba};
-	VkDynamicState dy[1] = {VK_DYNAMIC_STATE_SCISSOR};
-	VkPipelineDynamicStateCreateInfo dsci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-	                                         .dynamicStateCount = 1,
-	                                         .pDynamicStates = dy};
-	for (int n = 0; n < 20 && pr == VK_SUCCESS; n++) {
-		const int plane = n / 10, over = n / 5 % 2, k = n % 5;
-		// PIC, KEYED, EMPTY (SPECT_PIPE), SWAP: the view returns red and blue swapped for linear BGRA inputs unless it
-		// swizzles them back (warp_import_usage: only when the outputs are UBWC); UBWC inputs are RGBA (bgra 0). HUD,
-		// CHROMA
-		VkBool32 sv[6] = {k > 0, k > 0 && ((k - 1) & 1), k > 0 && ((k - 1) & 2), D->bgra && !D->out[0][0].ubwc, over, plane};
-		VkSpecializationInfo spi = {6, me, sizeof(sv), sv};
-		VkPipelineShaderStageCreateInfo st[2] = {
-		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
-		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &spi},
-		};
-		VkViewport vp = {0, 0, (float)SPECT_PLANE_W(plane), (float)SPECT_PLANE_H(plane), 0, 1};
-		VkPipelineViewportStateCreateInfo vps = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-		                                         .viewportCount = 1,
-		                                         .pViewports = &vp,
-		                                         .scissorCount = 1};
-		VkGraphicsPipelineCreateInfo gpci = {
-		    .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-		    .stageCount = 2,
-		    .pStages = st,
-		    .pVertexInputState = &vi,
-		    .pInputAssemblyState = &ia,
-		    .pViewportState = &vps,
-		    .pRasterizationState = &rs,
-		    .pMultisampleState = &ms,
-		    .pColorBlendState = &cb,
-		    .pDynamicState = &dsci,
-		    .layout = S->playout,
-		    .renderPass = S->rp[plane],
-		};
-		pr = vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &S->pipeline[plane][over][k]);
-	}
-	if (vs != VK_NULL_HANDLE) vk->vkDestroyShaderModule(vk->device, vs, NULL);
-	if (fs != VK_NULL_HANDLE) vk->vkDestroyShaderModule(vk->device, fs, NULL);
-	VkQueryPoolCreateInfo qpci = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
-	                              .queryCount = 2};
-	if (pr != VK_SUCCESS || vk->vkCreateQueryPool(vk->device, &qpci, NULL, &S->qp) != VK_SUCCESS) {
-		goto fail;
-	}
-	S->get_query = vk->vkGetQueryPoolResults;
-	S->ts_period = vk->features.timestamp_period;
-	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-	                          .size = SPECT_FRAME_BYTES,
-	                          .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-	                          .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
 	VkMemoryRequirements mr;
-	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->buf) != VK_SUCCESS) {
-		goto fail;
+	vk->GetImageMemoryRequirements(G->dev, m->image, &mr);
+	const VkImportMemoryFdInfoKHR imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+	                                     .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, .fd = fd};
+	const VkMemoryDedicatedAllocateInfo ded = {
+	    .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = m->image};
+	const VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ded, .allocationSize = mr.size,
+	                                  .memoryTypeIndex = tex->memory_type};
+	if (mr.size != tex->memory_size || vk->AllocateMemory(G->dev, &mai, NULL, &m->mem) != VK_SUCCESS) {
+		m->mem = VK_NULL_HANDLE;
+		spect_image_free(G, m);
+		return false;
 	}
-	vk->vkGetBufferMemoryRequirements(vk->device, S->buf, &mr);
-	// the thread reads it: cached memory if there is (uncached reads are several times slower). The Adreno 540
-	// blob's HOST_CACHED|HOST_COHERENT type is write-combined in fact (CPU reads ~220 MB/s, 28 ms a frame here); its
-	// cached non-coherent one reads at ~4 GB/s (docs/performance.md), so that one first, invalidated before each read.
-	mai.allocationSize = mr.size;
-	mai.memoryTypeIndex = UINT32_MAX;
-	S->device = vk->device;
-	S->invalidate = (PFN_vkInvalidateMappedMemoryRanges)vk->vkGetDeviceProcAddr(vk->device,
-	                                                                           "vkInvalidateMappedMemoryRanges");
-	for (uint32_t i = 0; S->invalidate != NULL && i < vk->device_memory_props.memoryTypeCount; i++) {
-		VkMemoryPropertyFlags f = vk->device_memory_props.memoryTypes[i].propertyFlags;
-		if ((mr.memoryTypeBits & (1u << i)) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
-		    (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-			mai.memoryTypeIndex = i;
-			S->noncoherent = true;
+	// (the descriptor is the driver's from here on: a page that fails now is not asked for again)
+	if (vk->BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS || !spect_image_view(G, m, format, false, 0)) {
+		spect_image_free(G, m);
+	}
+	return true;
+}
+
+static void
+spect_forget(struct direct_spect *S, struct spect_cached *c)
+{
+	spect_image_free(&S->gpu, &c->img);
+	if (c->ahb != NULL) {
+		AHardwareBuffer_release(c->ahb);
+	}
+	*c = (struct spect_cached){0};
+}
+
+//! The sources not read for a while go: the layer has others now, and these hold their memory.
+static void
+spect_forget_old(struct direct_spect *S, int64_t now)
+{
+	for (int k = 0; k < SPECT_CACHED; k++) {
+		if ((S->cache[k].ahb != NULL || S->cache[k].page != 0) && now - S->cache[k].used_ns > 2 * (int64_t)U_TIME_1S_IN_NS) {
+			spect_forget(S, &S->cache[k]);
+		}
+	}
+}
+
+//! A free place of the cache, else the one read longest ago
+static struct spect_cached *
+spect_place(struct direct_spect *S)
+{
+	struct spect_cached *old = &S->cache[0];
+	for (int k = 0; k < SPECT_CACHED; k++) {
+		if (S->cache[k].ahb == NULL && S->cache[k].page == 0) {
+			return &S->cache[k];
+		}
+		old = S->cache[k].used_ns < old->used_ns ? &S->cache[k] : old;
+	}
+	spect_forget(S, old);
+	return old;
+}
+
+//! The image of one of the request's buffers. The cache holds a reference on each, so none's address becomes another's.
+static const struct spect_image *
+spect_source(struct direct_spect *S, const struct spect_ref *b, int64_t now)
+{
+	if (b->ahb == NULL) {
+		return NULL;
+	}
+	for (int k = 0; k < SPECT_CACHED; k++) {
+		if (S->cache[k].ahb == b->ahb) {
+			S->cache[k].used_ns = now;
+			return &S->cache[k].img;
+		}
+	}
+	struct spect_cached *c = spect_place(S);
+	if (!spect_import(S, b->ahb, b->w, b->h, S->req.swap_rb, 0, &c->img)) {
+		return NULL;
+	}
+	AHardwareBuffer_acquire(b->ahb);
+	c->ahb = b->ahb;
+	c->used_ns = now;
+	return &c->img;
+}
+
+static const struct spect_image *
+spect_page_source(struct direct_spect *S, int64_t now)
+{
+	struct spect_request *q = &S->req;
+	if (q->page_tex.id == 0) {
+		return NULL;
+	}
+	for (int k = 0; k < SPECT_CACHED; k++) {
+		if (S->cache[k].page == q->page_tex.id) {
+			S->cache[k].used_ns = now;
+			return S->cache[k].img.view != VK_NULL_HANDLE ? &S->cache[k].img : NULL;
+		}
+	}
+	if (q->page_fd < 0) {
+		return NULL; // (forgotten since it was asked for: the next request brings it)
+	}
+	struct spect_cached *c = spect_place(S);
+	if (spect_import_page(S, &q->page_tex, q->page_w, q->page_h, q->page_fd, &c->img)) {
+		q->page_fd = -1;
+	}
+	c->page = q->page_tex.id; // (one that cannot be read is remembered too)
+	c->used_ns = now;
+	if (c->img.view == VK_NULL_HANDLE) {
+		U_LOG_E("mdp: spectator: cannot read a panel's texture: vrcompositor draws the panels while it runs");
+		__atomic_store_n(&S->page_failed, 1, __ATOMIC_RELAXED);
+		return NULL;
+	}
+	return &c->img;
+}
+
+/*
+ * Where the pictures go.
+ */
+
+static void
+spect_file_close(struct direct_spect *S);
+
+//! The client is gone, and its buffers with it (the encoder's own references on them stay until it closes)
+static void
+spect_client_drop(struct direct_spect *S)
+{
+	for (int k = 0; k < SPECT_POOL; k++) {
+		spect_image_free(&S->gpu, &S->given[k].img);
+		if (S->given[k].ahb != NULL) {
+			AHardwareBuffer_release(S->given[k].ahb);
+		}
+		S->given[k] = (struct spect_given){0};
+	}
+	spect_pool_drop(&S->pool);
+}
+
+//! The client said how it wants its frames: buffers of that shape for it
+static void
+spect_client_serve(struct mdp_target *t)
+{
+	struct direct_spect *S = &t->direct.spect;
+	const struct spect_msg *m = &S->pool.shape;
+	const uint32_t rows = m->stride > 0 ? (m->bytes + m->stride - 1) / m->stride : 0;
+	int fds[SPECT_POOL];
+	bool ok = spect_shape_ok(m, SPECT_W, SPECT_H);
+	for (int k = 0; k < SPECT_POOL && ok; k++) {
+		AHardwareBuffer_Desc d = {.width = SPECT_TW, .height = rows, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+		                          .usage = SPECT_USAGE};
+		if (AHardwareBuffer_allocate(&d, &S->given[k].ahb) != 0) {
+			S->given[k].ahb = NULL;
+			ok = false;
 			break;
 		}
+		AHardwareBuffer_describe(S->given[k].ahb, &d);
+		const mdp_native_handle *nh = t->get_native_handle(S->given[k].ahb);
+		fds[k] = nh->data[0];
+		// rows one after the other, as the encoder reads them: not in the GPU's own order
+		ok = d.stride == SPECT_TW && ((uint32_t)nh->data[3] & (PRIV_FLAGS_UBWC_ALIGNED | PRIV_FLAGS_TILE_RENDERED)) == 0;
 	}
-	if (mai.memoryTypeIndex == UINT32_MAX) {
-		S->noncoherent = false;
-		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
-		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-		                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-		                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+	if (spect_pool_give(&S->pool, ok ? fds : NULL)) {
+		U_LOG_W("mdp: spectator: %ux%u NV12 straight into the encoder's memory (%d buffers of %u rows, U and V from row %u)", m->width,
+		        m->height, SPECT_POOL, rows, m->uv_row);
+		spect_file_close(S);
+	} else {
+		U_LOG_E("mdp: spectator: no buffers for the encoder (%ux%u, stride %u, U and V from row %u, %u bytes): through %s", m->width,
+		        m->height, m->stride, m->uv_row, m->bytes, SPECT_FILE);
+		spect_client_drop(S);
 	}
-	if (mai.memoryTypeIndex == UINT32_MAX) {
-		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
-		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+}
+
+static void
+spect_file_close(struct direct_spect *S)
+{
+	struct spect_file *F = &S->file;
+	if (F->map != NULL) {
+		S->gpu.vk.DestroyBuffer(S->gpu.dev, F->buf, NULL);
+		S->gpu.vk.FreeMemory(S->gpu.dev, F->mem, NULL);
 	}
-	void *map = NULL;
-	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->buf_mem) != VK_SUCCESS ||
-	    vk->vkBindBufferMemory(vk->device, S->buf, S->buf_mem, 0) != VK_SUCCESS ||
-	    vk->vkMapMemory(vk->device, S->buf_mem, 0, VK_WHOLE_SIZE, 0, &map) != VK_SUCCESS) {
-		goto fail;
+	spect_image_free(&S->gpu, &F->target);
+	if (F->shm != NULL) {
+		munmap(F->shm, F->size);
+		unlink(SPECT_FILE);
 	}
-	S->map = map;
-	// the picture's parameters, written by the vsync thread before each copy (none is in flight then)
-	bci.size = sizeof(struct spect_params);
-	bci.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->ubuf) != VK_SUCCESS) {
-		goto fail;
+	*F = (struct spect_file){0};
+}
+
+static bool
+spect_file_open(struct direct_spect *S)
+{
+	struct spect_file *F = &S->file;
+	if (F->shm != NULL) {
+		return true;
 	}
-	vk->vkGetBufferMemoryRequirements(vk->device, S->ubuf, &mr);
-	mai.allocationSize = mr.size;
-	mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
-	                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-	void *umap = NULL;
-	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->ubuf_mem) != VK_SUCCESS ||
-	    vk->vkBindBufferMemory(vk->device, S->ubuf, S->ubuf_mem, 0) != VK_SUCCESS ||
-	    vk->vkMapMemory(vk->device, S->ubuf_mem, 0, VK_WHOLE_SIZE, 0, &umap) != VK_SUCCESS) {
-		goto fail;
+	if (!spect_target_make(&S->gpu, SPECT_H * 3 / 2, &F->target) ||
+	    !spect_buffer_make(&S->gpu, SPECT_FRAME_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, &F->buf, &F->mem, &F->map, &F->invalidate)) {
+		spect_file_close(S);
+		return false;
 	}
-	S->umap = umap;
-	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-	                                .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-	                                .queueFamilyIndex = vk->main_queue->family_index};
-	VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-	if (vk->vkCreateCommandPool(vk->device, &cpci, NULL, &S->cpool) != VK_SUCCESS ||
-	    vk->vkCreateFence(vk->device, &fci, NULL, &S->fence) != VK_SUCCESS) {
-		goto fail;
+	F->size = SPECT_HEADER + 2 * (size_t)SPECT_FRAME_BYTES;
+	int fd = open(SPECT_FILE, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	void *p = MAP_FAILED;
+	if (fd >= 0 && fchmod(fd, 0644) == 0 && ftruncate(fd, (off_t)F->size) == 0) {
+		p = mmap(NULL, F->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	}
-	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-	                                    .commandPool = S->cpool,
-	                                    .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-	                                    .commandBufferCount = 1};
-	if (vk->vkAllocateCommandBuffers(vk->device, &cbai, &S->cmd) != VK_SUCCESS) {
-		goto fail;
+	close_fd(&fd);
+	if (p == MAP_FAILED) {
+		spect_file_close(S);
+		return false;
 	}
-	uint32_t frame_bytes = SPECT_FRAME_BYTES;
-	S->shm_size = SPECT_HEADER + 2 * (size_t)frame_bytes;
-	S->fd = open(SPECT_FILE, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-	if (S->fd < 0 || fchmod(S->fd, 0644) != 0 || ftruncate(S->fd, (off_t)S->shm_size) != 0) {
-		goto fail;
-	}
-	S->shm = mmap(NULL, S->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, S->fd, 0);
-	if (S->shm == MAP_FAILED) {
-		S->shm = NULL;
-		goto fail;
-	}
-	struct spect_header *hd = (struct spect_header *)S->shm;
-	*hd = (struct spect_header){SPECT_MAGIC, SPECT_W, SPECT_H, SPECT_W, frame_bytes, 0, 0};
-	if (!S->thread_running) {
-		pthread_mutex_init(&S->mtx, NULL);
-		pthread_cond_init(&S->cond, NULL);
-		pthread_t th;
-		if (pthread_create(&th, NULL, spect_thread, S) != 0) {
-			goto fail;
-		}
-		pthread_detach(th);
-		S->thread_running = true;
-	}
-	S->failed_ns = 0;
-	S->ready = true; // seen by the vsync thread once `initing` falls (spect_init_thread)
+	F->shm = p;
+	*(struct spect_header *)p = (struct spect_header){SPECT_MAGIC, SPECT_W, SPECT_H, SPECT_W, SPECT_FRAME_BYTES, 0, 0};
 	U_LOG_W("mdp: spectator: %ux%u NV12 frames of the left eye to %s (%s host memory)", SPECT_W, SPECT_H, SPECT_FILE,
-	        S->noncoherent ? "cached" : "coherent");
+	        F->invalidate ? "cached" : "coherent");
 	return true;
-fail:
-	U_LOG_E("mdp: spectator: setup failed");
-	S->ready = true; // spect_free frees what was made
-	spect_free(t);
-	S->failed_ns = os_monotonic_get_ns();
-	return false;
+}
+
+//! The picture the GPU has copied to F->buf into the file
+static void
+spect_file_publish(struct direct_spect *S)
+{
+	struct spect_file *F = &S->file;
+	struct spect_header *hd = (struct spect_header *)F->shm;
+	const uint32_t i = hd->seq == 0 ? 0 : hd->index ^ 1;
+	if (F->invalidate) {
+		const VkMappedMemoryRange r = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = F->mem, .size = VK_WHOLE_SIZE};
+		S->gpu.vk.InvalidateMappedMemoryRanges(S->gpu.dev, 1, &r);
+	}
+	memcpy(F->shm + SPECT_HEADER + (size_t)i * hd->frame_bytes, F->map, hd->frame_bytes);
+	__atomic_store_n(&hd->index, i, __ATOMIC_RELAXED);
+	__atomic_add_fetch(&hd->seq, 1, __ATOMIC_RELEASE);
+}
+
+/*
+ * The thread.
+ */
+
+//! The device and all that is on it. The client's buffers stay its own: imported again when the pictures go on.
+static void
+spect_close(struct direct_spect *S)
+{
+	if (S->gpu.dev == VK_NULL_HANDLE) {
+		return;
+	}
+	for (int k = 0; k < SPECT_CACHED; k++) {
+		spect_forget(S, &S->cache[k]);
+	}
+	for (int k = 0; k < SPECT_POOL; k++) {
+		spect_image_free(&S->gpu, &S->given[k].img);
+	}
+	spect_file_close(S);
+	spect_gpu_close(&S->gpu);
+	U_LOG_W("mdp: spectator: stopped");
+}
+
+static void
+spect_open(struct mdp_target *t)
+{
+	struct direct_spect *S = &t->direct.spect;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	const int64_t t0 = os_monotonic_get_ns();
+	struct sched_param sp = {0};
+	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); // (compiles shaders)
+	const bool ok = spect_gpu_open(&S->gpu, vk->vkGetInstanceProcAddr, vk->instance, vk->physical_device);
+	sp.sched_priority = MDP_SPECT_RT_PRIO;
+	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+	S->failed_ns = ok ? 0 : os_monotonic_get_ns();
+	__atomic_store_n(&S->page_failed, 0, __ATOMIC_RELAXED);
+	if (ok) {
+		U_LOG_W("mdp: spectator: ready in %.0f ms, on the GPU %s", (double)(os_monotonic_get_ns() - t0) / 1e6,
+		        S->gpu.high ? "beside vrcompositor" : "below vrcompositor");
+	} else {
+		U_LOG_E("mdp: spectator: setup failed");
+	}
+}
+
+static void
+spect_count(struct direct_spect *S, double gpu_ms, int64_t took, bool direct)
+{
+	struct spect_stats *s = &S->stats;
+	const int64_t now = os_monotonic_get_ns();
+	s->n++;
+	s->gpu_ms += gpu_ms;
+	s->took += took;
+	if (now - s->since > 10 * (int64_t)U_TIME_1S_IN_NS) {
+		if (s->since != 0) {
+			U_LOG_W("mdp: spectator: %.1f frames/s, gpu %.2f ms, copy %.2f ms each (%s)", s->n * 1e9 / (double)(now - s->since),
+			        s->gpu_ms / s->n, (double)s->took / s->n / 1e6, direct ? "the encoder's memory" : "file");
+		}
+		*s = (struct spect_stats){.since = now};
+	}
+}
+
+//! Draws what the vsync thread asked for. The image it reads is given back as soon as the GPU is done with it.
+static void
+spect_run(struct direct_spect *S)
+{
+	const struct spect_request *q = &S->req;
+	const int64_t now = os_monotonic_get_ns();
+	struct spect_draw d = {.params = q->params, .keyed = q->keyed, .empty = q->empty};
+	memcpy(d.hud, q->hud_rect, sizeof(d.hud));
+	d.src[SPECT_FRAME] = spect_source(S, &q->src[SPECT_FRAME], now);
+	d.src[SPECT_HUD] = spect_source(S, &q->src[SPECT_HUD], now);
+	d.src[SPECT_PIC] = spect_source(S, &q->src[SPECT_PIC], now);
+	d.src[SPECT_ROOM] = spect_source(S, &q->src[SPECT_ROOM], now);
+	if (d.src[SPECT_ROOM] == NULL && ((unsigned)d.params.key[3] & 8u)) {
+		d.params.key[3] -= 8.0f; // (its buffer could not be opened: no room behind the picture)
+	}
+	d.src[SPECT_PAGE] = spect_page_source(S, now);
+	d.page = &q->page;
+	if (d.src[SPECT_FRAME] == NULL || (q->src[SPECT_PIC].ahb != NULL && d.src[SPECT_PIC] == NULL)) {
+		static int logged;
+		if (logged++ < 4) {
+			U_LOG_E("mdp: spectator: cannot read a buffer of the layer's");
+		}
+		return;
+	}
+	const int k = spect_pool_take(&S->pool);
+	const bool direct = S->pool.given;
+	const struct spect_image *to = NULL;
+	if (direct && k >= 0) {
+		struct spect_given *g = &S->given[k];
+		const uint32_t rows = (S->pool.shape.bytes + S->pool.shape.stride - 1) / S->pool.shape.stride;
+		if (g->img.image == VK_NULL_HANDLE && !spect_import(S, g->ahb, SPECT_TW, rows, false, rows, &g->img)) {
+			U_LOG_E("mdp: spectator: cannot draw into the encoder's memory: through %s", SPECT_FILE);
+			spect_client_drop(S);
+			return;
+		}
+		to = &g->img;
+	} else if (!direct && spect_file_open(S)) {
+		to = &S->file.target;
+	}
+	if (to == NULL) {
+		return;
+	}
+	double ms = 0;
+	VkResult r = spect_gpu_draw(&S->gpu, &d, to, direct ? S->pool.shape.uv_row : SPECT_H, direct ? VK_NULL_HANDLE : S->file.buf);
+	if (r == VK_SUCCESS) {
+		do { // (however long: it reads vrcompositor's image, which nobody may have meanwhile)
+			r = spect_gpu_wait(&S->gpu, U_TIME_1S_IN_NS, &ms);
+		} while (r == VK_TIMEOUT);
+	}
+	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
+	const int64_t t0 = os_monotonic_get_ns();
+	if (direct) {
+		spect_pool_done(&S->pool, k, r == VK_SUCCESS);
+	} else if (r == VK_SUCCESS) {
+		spect_file_publish(S);
+	}
+	if (r != VK_SUCCESS) { // (the context is gone, or the memory: made anew after MDP_AGAIN_NS)
+		U_LOG_E("mdp: spectator: the GPU: %d", r);
+		spect_close(S);
+		S->failed_ns = os_monotonic_get_ns();
+		return;
+	}
+	spect_count(S, ms, os_monotonic_get_ns() - t0, direct);
+}
+
+//! The request's references go, whatever became of it.
+static void
+spect_request_end(struct direct_spect *S)
+{
+	for (int k = 0; k < SPECT_SOURCES; k++) {
+		if (S->req.src[k].ahb != NULL) {
+			AHardwareBuffer_release(S->req.src[k].ahb);
+		}
+		S->req.src[k].ahb = NULL;
+	}
+	close_fd(&S->req.page_fd);
+	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
+}
+
+//! The client's packets, a new client. One at a time: Steam has one encoder, and the newer one is the one in use.
+static void
+spect_client(struct mdp_target *t, bool new_one)
+{
+	struct direct_spect *S = &t->direct.spect;
+	if (new_one) {
+		const int fd = accept4(S->listen_fd, NULL, NULL, SOCK_CLOEXEC);
+		if (fd >= 0) {
+			spect_client_drop(S);
+			S->pool.sock = fd;
+		}
+	}
+	if (S->pool.sock < 0) {
+		return;
+	}
+	switch (spect_pool_read(&S->pool)) {
+	case SPECT_POOL_HELLO: spect_client_serve(t); break;
+	case SPECT_POOL_GONE:
+		U_LOG_W("mdp: spectator: the encoder left");
+		spect_client_drop(S);
+		break;
+	default: break;
+	}
 }
 
 static void *
-spect_init_thread(void *arg)
+spect_thread(void *arg)
 {
 	struct mdp_target *t = arg;
-	struct sched_param sp = {0};
-	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-	pthread_setname_np(pthread_self(), "Quest1 spect up");
-	spect_init(t);
-	__atomic_store_n(&t->direct.spect.initing, 0, __ATOMIC_RELEASE);
+	struct direct_spect *S = &t->direct.spect;
+	// Its 0.3 ms of CPU a picture come after every other real-time thread's and before the rest: a picture that starts late keeps
+	// vrcompositor's image longer. Not on the Wi-Fi's CPU (device/holo-cpuset.sh).
+	const struct sched_param sp = {.sched_priority = MDP_SPECT_RT_PRIO};
+	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+	pthread_setname_np(pthread_self(), "Quest1 spect"); // (15 characters at most)
+	cpu_set_t big;
+	CPU_ZERO(&big);
+	for (int c = 4; c < 7; c++) {
+		CPU_SET(c, &big);
+	}
+	pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
+	while (!__atomic_load_n(&S->quit, __ATOMIC_ACQUIRE)) {
+		bool asked = false;
+		struct pollfd p[3] = {{S->wake_fd, POLLIN, 0}, {S->listen_fd, POLLIN, 0}, {S->pool.sock, POLLIN, 0}};
+		poll(p, 3, S->gpu.dev != VK_NULL_HANDLE ? 1000 : -1);
+		if (p[0].revents != 0) {
+			uint64_t n;
+			(void)!read(S->wake_fd, &n, sizeof(n));
+		}
+		if (p[1].revents != 0 || p[2].revents != 0) {
+			spect_client(t, p[1].revents != 0);
+		}
+		if (__atomic_load_n(&S->state, __ATOMIC_ACQUIRE) == SPECT_ASKED) {
+			asked = true;
+			if (S->gpu.dev != VK_NULL_HANDLE) {
+				spect_run(S);
+				spect_forget_old(S, os_monotonic_get_ns());
+			}
+			spect_request_end(S);
+		}
+		if (__atomic_exchange_n(&S->forget, 0, __ATOMIC_ACQUIRE)) {
+			for (int k = 0; k < SPECT_CACHED; k++) {
+				spect_forget(S, &S->cache[k]);
+			}
+		}
+		const int64_t now = os_monotonic_get_ns(), want = __atomic_load_n(&S->want_ns, __ATOMIC_RELAXED);
+		if (want == 0 || now - want > SPECT_IDLE_NS) {
+			spect_close(S);
+			S->first_ns = 0;
+		} else {
+			S->first_ns = S->first_ns != 0 ? S->first_ns : now;
+			if (S->gpu.dev == VK_NULL_HANDLE && (S->failed_ns == 0 || now - S->failed_ns > MDP_AGAIN_NS)) {
+				spect_open(t);
+			}
+		}
+		// what the vsync thread may ask for
+		bool room = S->pool.sock < 0 && S->first_ns != 0 && now - S->first_ns > SPECT_FILE_AFTER_NS;
+		for (int k = 0; S->pool.given && k < SPECT_POOL; k++) {
+			room |= S->pool.owner[k] == SPECT_OURS;
+		}
+		__atomic_store_n(&S->ready, S->gpu.dev != VK_NULL_HANDLE && room, __ATOMIC_RELAXED);
+		if (asked) { // (never otherwise: a request may have come since it was looked at)
+			__atomic_store_n(&S->state, SPECT_IDLE, __ATOMIC_RELEASE);
+		}
+	}
+	spect_client_drop(S);
+	spect_close(S);
 	return NULL;
 }
 
-//! Vsync thread, D->lock held, `initing` 0: true when the copy's objects are there, else has them made.
-static bool
+//! As the target is made: the socket and the thread, which sleeps until somebody asks.
+static void
 spect_start(struct mdp_target *t)
 {
 	struct direct_spect *S = &t->direct.spect;
-	if (S->ready || (S->failed_ns != 0 && os_monotonic_get_ns() - S->failed_ns < MDP_AGAIN_NS)) {
-		return S->ready;
+	spect_pool_init(&S->pool);
+	S->req.page_fd = -1;
+	S->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+	S->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	const struct sockaddr_un a = {AF_UNIX, SPECT_SOCKET};
+	unlink(SPECT_SOCKET);
+	if (S->listen_fd >= 0 && (bind(S->listen_fd, (const struct sockaddr *)&a, sizeof(a)) != 0 || listen(S->listen_fd, 1) != 0)) {
+		U_LOG_W("mdp: spectator: cannot listen on %s: %s", SPECT_SOCKET, strerror(errno));
+		close_fd(&S->listen_fd);
 	}
-	__atomic_store_n(&S->initing, 1, __ATOMIC_RELAXED);
-	pthread_t th;
-	if (pthread_create(&th, NULL, spect_init_thread, t) != 0) {
-		__atomic_store_n(&S->initing, 0, __ATOMIC_RELAXED);
-		S->failed_ns = os_monotonic_get_ns();
-		return false;
+	chmod(SPECT_SOCKET, 0777); // Steam runs as another user
+	S->running = S->wake_fd >= 0 && pthread_create(&S->thread, NULL, spect_thread, t) == 0;
+	if (!S->running) {
+		U_LOG_E("mdp: spectator: no thread: Remote Play shows no picture");
 	}
-	pthread_detach(th);
-	return false;
 }
 
-/*!
- * Vsync thread, D->lock held, after a warp's commit: the spectator's copy (see above). Its cost on this thread: a
- * fence status, and every 33 ms the recording and submission of one command buffer.
- */
 static void
-spect_tick(struct mdp_target *t)
+spect_wake(struct direct_spect *S)
+{
+	const uint64_t one = 1;
+	(void)!write(S->wake_fd, &one, sizeof(one));
+}
+
+//! Call with D->lock held. vrcompositor is gone, with 100 MB of buffers that the cache would keep until the next ones: at a time when
+//! SteamVR starts anew, which needs them.
+static void
+spect_layer_gone(struct mdp_target *t)
+{
+	struct direct_spect *S = &t->direct.spect;
+	if (S->running) {
+		__atomic_store_n(&S->forget, 1, __ATOMIC_RELEASE);
+		spect_wake(S);
+	}
+}
+
+static void
+spect_quit(struct mdp_target *t)
+{
+	struct direct_spect *S = &t->direct.spect;
+	if (S->running) {
+		__atomic_store_n(&S->quit, 1, __ATOMIC_RELEASE);
+		spect_wake(S);
+		pthread_join(S->thread, NULL);
+		S->running = false;
+	}
+	close_fd(&S->wake_fd);
+	if (S->listen_fd >= 0) {
+		close_fd(&S->listen_fd);
+		unlink(SPECT_SOCKET);
+	}
+}
+
+/*
+ * The vsync thread.
+ */
+
+static void
+spect_ref(struct direct_spect *S, enum spect_source s, const struct direct_buf *b, uint32_t w, uint32_t h)
+{
+	AHardwareBuffer_acquire(b->ahb);
+	S->req.src[s] = (struct spect_ref){b->ahb, w, h};
+}
+
+//! What the warp has just shown, as a request (`state` is SPECT_IDLE: it is this thread's). Call with D->lock held.
+static bool
+spect_ask(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
 	struct direct_spect *S = &D->spect;
-	struct vk_bundle *vk = &t->base.c->base.vk;
-	int64_t now = os_monotonic_get_ns();
-	if (__atomic_load_n(&S->initing, __ATOMIC_ACQUIRE)) {
-		return;
-	}
-	if (S->submitted && vk->vkGetFenceStatus(vk->device, S->fence) == VK_SUCCESS) {
-		vk->vkResetFences(vk->device, 1, &S->fence);
-		S->submitted = false;
-		pthread_mutex_lock(&S->mtx);
-		S->go = true;
-		pthread_cond_signal(&S->cond);
-		pthread_mutex_unlock(&S->mtx);
-	}
-	bool want = __atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && D->lens && D->latest >= 0;
-	bool busy = __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE);
-	if (!want) {
-		if (S->ready && !S->submitted && !busy && now - S->want_ns > SPECT_IDLE_NS) {
-			spect_free(t);
-		}
-		return;
-	}
-	S->want_ns = now;
-	if (S->submitted || busy || now - S->last_ns < SPECT_PERIOD_NS) {
-		return;
-	}
+	struct spect_request *q = &S->req;
+	const struct direct_frame *f = &D->latest_frame;
 	const struct direct_buf *src = &D->buf[D->latest][1]; // half 1: the left eye's view
-	if (src->image == VK_NULL_HANDLE || src->view == VK_NULL_HANDLE || !spect_start(t)) {
-		return;
+	if (src->ahb == NULL || D->in_w == 0 || D->in_h == 0) {
+		return false;
 	}
-	S->last_ns = now;
-
-	// a 16:10 crop around the view's axis (its tangents: half 1 is view 0), as wide as the render allows
-	float ax = -D->tan_l[1] / (D->tan_r[1] - D->tan_l[1]);
-	float ay = D->tan_u[1] / (D->tan_u[1] - D->tan_d[1]);
+	// a 16:9 crop around the view's axis (its tangents: half 1 is view 0), as wide as the render allows
+	const float ax = -D->tan_l[1] / (D->tan_r[1] - D->tan_l[1]);
+	const float ay = D->tan_u[1] / (D->tan_u[1] - D->tan_d[1]);
 	int32_t cw = (int32_t)D->in_w, ch = (int32_t)((int64_t)D->in_w * SPECT_H / SPECT_W);
 	if (ch > (int32_t)D->in_h) {
 		ch = (int32_t)D->in_h;
@@ -576,176 +684,106 @@ spect_tick(struct mdp_target *t)
 	int32_t cx = (int32_t)(ax * (float)D->in_w) - cw / 2, cy = (int32_t)(ay * (float)D->in_h) - ch / 2;
 	cx = cx < 0 ? 0 : cx + cw > (int32_t)D->in_w ? (int32_t)D->in_w - cw : cx;
 	cy = cy < 0 ? 0 : cy + ch > (int32_t)D->in_h ? (int32_t)D->in_h - ch : cy;
-
-	vk->vkResetCommandPool(vk->device, S->cpool, 0);
-	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-	                               .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-	VkCommandBuffer cmd = S->cmd;
-	// the source as the warp left it (SHADER_READ_ONLY_OPTIMAL, read by shaders): sampled the same way, no barrier.
-	// The set is free: the last pass using it has finished (!submitted).
-	VkDescriptorImageInfo dii = {S->sampler, src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-	// the frame's head-locked overlays, if the warp drew some for this half (its buffer is imported and readable)
-	const struct direct_buf *hud = D->latest_frame.hud >= 0 && (D->latest_frame.hud_halves & 2) ? &D->hud[D->latest_frame.hud][1] : NULL;
-	if (hud != NULL && hud->view == VK_NULL_HANDLE) {
-		hud = NULL;
-	}
-	VkDescriptorImageInfo hii = {S->sampler, hud != NULL ? hud->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-	// Steam Link VR's picture under the frame (see spect_params): the stream buffer the warp just read for this frame
-	// (lens mode: every commit is a warp, which imported it and left it SHADER_READ_ONLY_OPTIMAL)
-	const struct q1d_stream *st = &D->latest_frame.stream;
-	const int32_t from = st->half[1].none ? -1 : st->half[1].own_buf != 0 ? (int32_t)st->half[1].own_buf - 1 : st->buf;
-	const struct direct_buf *pic = st->buf >= 0 && from >= 0 && from < Q1D_STREAM_BUFS ? &D->stream[from] : NULL;
-	if (pic != NULL && pic->view == VK_NULL_HANDLE) {
-		pic = NULL;
-	}
-	struct spect_params u = {
+	q->params = (struct spect_params){
 	    .crop = {(float)cx / (float)D->in_w, (float)cy / (float)D->in_h, (float)cw / (float)D->in_w / SPECT_W,
 	             (float)ch / (float)D->in_h / SPECT_H},
-	    .size = {SPECT_W, SPECT_H},
 	};
-	if (hud != NULL) {
-		memcpy(u.hud, D->latest_frame.hud_rect[1], sizeof(u.hud));
+	q->swap_rb = D->bgra;
+	q->keyed = q->empty = false;
+	spect_ref(S, SPECT_FRAME, src, D->in_w, D->in_h);
+
+	// the frame's head-locked overlays, if the warp drew some for this half
+	memset(q->hud_rect, 0, sizeof(q->hud_rect));
+	if (f->hud >= 0 && (f->hud_halves & 2) && D->hud[f->hud][1].ahb != NULL) {
+		spect_hud_rect(f->hud_rect[1], q->params.crop, q->hud_rect);
+		spect_ref(S, SPECT_HUD, &D->hud[f->hud][1], D->in_w, D->in_h);
 	}
 	// the warp's rotation as a matrix (quat_rotate's): the spectator sees the frame where the panels show it, not with
 	// its prediction error
-	const float *q = D->spect_delta;
-	float x = q[0], y = q[1], z = q[2], w = q[3];
+	const float *r = D->spect_delta;
+	const float x = r[0], y = r[1], z = r[2], w = r[3];
 	const float rot[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
 	                         {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
 	                         {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
 	const float tan[4] = {D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]};
 	struct spect_map fm, sm = {0};
-	spect_map_frame(u.crop, u.crop + 2, tan, rot, &fm);
-	if (pic != NULL) {
-		const struct q1d_stream_half *sh = &st->half[1];
+	spect_map_frame(q->params.crop, q->params.crop + 2, tan, rot, &fm);
+	// Steam Link VR's picture under the frame, an app's, or the surroundings of SteamVR's home: as the warp composites it
+	const struct q1d_stream *st = &f->stream;
+	const struct q1d_stream_half *sh = &st->half[1];
+	const int32_t from = st->buf < 0 || sh->none ? -1 : sh->own_buf != 0 ? (int32_t)sh->own_buf - 1 : st->buf;
+	if (from >= 0 && from < Q1D_STREAM_BUFS && D->stream[from].ahb != NULL) {
+		spect_ref(S, SPECT_PIC, &D->stream[from], D->stream[from].w, D->stream[from].h);
 		spect_map_stream(&fm, sh->h, sh->uv, &sm);
-		memcpy(u.inside, sh->inside, sizeof(u.inside));
-		memcpy(u.place, sh->place, sizeof(u.place));
-		memcpy(u.tile, sh->tile, sizeof(u.tile));
-		memcpy(u.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)st->key}, sizeof(u.key));
-		memcpy(u.scale, (float[4]){st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
-		       sizeof(u.scale));
-		memcpy(u.post, (float[4]){st->post[0], st->post[1], st->post[2], st->floor_}, sizeof(u.post));
+		memcpy(q->params.inside, sh->inside, sizeof(q->params.inside));
+		memcpy(q->params.place, sh->place, sizeof(q->params.place));
+		memcpy(q->params.tile, sh->tile, sizeof(q->params.tile));
+		memcpy(q->params.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)st->key}, sizeof(q->params.key));
+		memcpy(q->params.scale,
+		       (float[4]){st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
+		       sizeof(q->params.scale));
+		memcpy(q->params.post, (float[4]){st->post[0], st->post[1], st->post[2], st->floor_}, sizeof(q->params.post));
+		q->keyed = st->key >= 1 && st->key <= 6;
+		q->params.key[3] += q->keyed && st->baked ? 32.0f : 0.0f;
+		q->empty = st->empty != 0;
+		const uint32_t room = sh->room; // behind the keyed picture, when the layer drew it apart
+		if (q->keyed && room >= 1 && room <= Q1D_STREAM_BUFS && D->stream[room - 1].ahb != NULL) {
+			spect_ref(S, SPECT_ROOM, &D->stream[room - 1], D->stream[room - 1].w, D->stream[room - 1].h);
+			q->params.key[3] += 8.0f;
+		}
 	}
 	for (int i = 0; i < 3; i++) {
-		memcpy(u.frame[i], fm.m[i], sizeof(fm.m[i]));
-		memcpy(u.stream[i], sm.m[i], sizeof(sm.m[i]));
+		memcpy(q->params.frame[i], fm.m[i], sizeof(fm.m[i]));
+		memcpy(q->params.stream[i], sm.m[i], sizeof(sm.m[i]));
 	}
-	memcpy(S->umap, &u, sizeof(u));
-	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
-	const int pipe = SPECT_PIPE(pic != NULL, keyed, st->empty != 0);
-	// the pixels the head-locked overlays can touch, out to even ones (chroma), with two around
-	int hx0 = 0, hy0 = 0, hx1 = 0, hy1 = 0;
-	if (u.hud[2] > u.hud[0] && u.hud[3] > u.hud[1]) {
-		hx0 = (int)(fmaxf((u.hud[0] - u.crop[0]) / u.crop[2] - 2, 0)) & ~1;
-		hy0 = (int)(fmaxf((u.hud[1] - u.crop[1]) / u.crop[3] - 2, 0)) & ~1;
-		hx1 = ((int)(fminf(fmaxf((u.hud[2] - u.crop[0]) / u.crop[2] + 2, 0), SPECT_W)) + 1) & ~1;
-		hy1 = ((int)(fminf(fmaxf((u.hud[3] - u.crop[1]) / u.crop[3] + 2, 0), SPECT_H)) + 1) & ~1;
-	}
-	VkDescriptorImageInfo pii = {S->sampler, pic != NULL ? pic->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-	VkDescriptorBufferInfo ubi = {S->ubuf, 0, VK_WHOLE_SIZE};
-	VkWriteDescriptorSet wds[4] = {
-	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-	     .dstSet = S->set,
-	     .dstBinding = 0,
-	     .descriptorCount = 1,
-	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	     .pImageInfo = &dii},
-	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-	     .dstSet = S->set,
-	     .dstBinding = 2,
-	     .descriptorCount = 1,
-	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	     .pImageInfo = &hii},
-	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-	     .dstSet = S->set,
-	     .dstBinding = 3,
-	     .descriptorCount = 1,
-	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	     .pImageInfo = &pii},
-	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-	     .dstSet = S->set,
-	     .dstBinding = 4,
-	     .descriptorCount = 1,
-	     .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-	     .pBufferInfo = &ubi},
-	};
-	vk->vkUpdateDescriptorSets(vk->device, 4, wds, 0, NULL);
-	vk->vkBeginCommandBuffer(cmd, &bi);
-	vk->vkCmdResetQueryPool(cmd, S->qp, 0, 2);
-	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, S->qp, 0);
-	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, S->playout, 0, 1, &S->set, 0, NULL);
-	for (int k = 0; k < 2; k++) {
-		const VkRect2D all = {{0, 0}, {SPECT_PLANE_W(k), SPECT_PLANE_H(k)}};
-		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-		                              .renderPass = S->rp[k],
-		                              .framebuffer = S->fb[k],
-		                              .renderArea = all};
-		vk->vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-		vk->vkCmdSetScissor(cmd, 0, 1, &all);
-		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, S->pipeline[k][0][pipe]);
-		vk->vkCmdDraw(cmd, 3, 1, 0, 0);
-		if (hx1 > hx0 && hy1 > hy0) {
-			const VkRect2D over = {{hx0 >> k, hy0 >> k}, {(uint32_t)(hx1 - hx0) >> k, (uint32_t)(hy1 - hy0) >> k}};
-			vk->vkCmdSetScissor(cmd, 0, 1, &over);
-			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, S->pipeline[k][1][pipe]);
-			vk->vkCmdDraw(cmd, 3, 1, 0, 0);
+	// a panel left out of the frame (quest1_page.h)
+	q->page_tex.id = 0;
+	const uint32_t place = f->page.place;
+	if (place >= 1 && place <= Q1D_PAGES && D->page[place - 1].tex.id != 0 && f->page.half[1].rect[2] > f->page.half[1].rect[0]) {
+		const struct direct_page *p = &D->page[place - 1];
+		q->page = f->page.half[1];
+		q->page_tex = p->tex;
+		q->page_w = p->w;
+		q->page_h = p->h;
+		bool known = false; // (the thread's cache is this one's to read while it is idle)
+		for (int k = 0; k < SPECT_CACHED; k++) {
+			known |= S->cache[k].page == p->tex.id;
 		}
-		vk->vkCmdEndRenderPass(cmd);
+		q->page_fd = known ? -1 : fcntl(p->spect_fd, F_DUPFD_CLOEXEC, 0);
 	}
-	// to the cached host buffer, for the thread
-	for (int k = 0; k < 2; k++) {
-		VkBufferImageCopy bic = {.bufferOffset = k * (VkDeviceSize)SPECT_W * SPECT_H,
-		                         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-		                         .imageExtent = {SPECT_PLANE_W(k), SPECT_PLANE_H(k), 1}};
-		vk->vkCmdCopyImageToBuffer(cmd, S->plane[k], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, S->buf, 1, &bic);
-	}
-	VkBufferMemoryBarrier bb = {
-	    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-	    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-	    .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
-	    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-	    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-	    .buffer = S->buf,
-	    .size = VK_WHOLE_SIZE,
-	};
-	vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &bb, 0,
-	                         NULL);
-	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, S->qp, 1);
-	vk->vkEndCommandBuffer(cmd);
-	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
-	vk_queue_lock(vk->main_queue);
-	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, S->fence);
-	vk_queue_unlock(vk->main_queue);
-	if (r != VK_SUCCESS) {
-		U_LOG_E("mdp: spectator: vkQueueSubmit: %d", r);
-		return;
-	}
-	S->submitted = true;
-	__atomic_store_n(&S->busy, 1, __ATOMIC_RELEASE);
+	return true;
 }
 
-//! Call with D->lock held, before the warp's objects go: the spectator's, once no copy is in flight.
+/*!
+ * Vsync thread, D->lock held, after a warp's commit: a picture for the spectator, when one is due (see above).
+ */
 static void
-spect_stop(struct mdp_target *t)
+spect_tick(struct mdp_target *t)
 {
-	struct direct_spect *S = &t->direct.spect;
-	struct vk_bundle *vk = &t->base.c->base.vk;
-	for (int i = 0; i < 2000 && __atomic_load_n(&S->initing, __ATOMIC_ACQUIRE); i++) {
-		os_nanosleep(U_TIME_1MS_IN_NS); // spect_init_thread uses the device
-	}
-	if (!S->ready) {
+	struct mdp_direct *D = &t->direct;
+	struct direct_spect *S = &D->spect;
+	if (!S->running || !__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) || !D->lens || D->latest < 0) {
 		return;
 	}
-	if (S->submitted) {
-		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, U_TIME_1S_IN_NS);
-		S->submitted = false;
-		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE); // never handed to the thread
+	const int64_t now = os_monotonic_get_ns();
+	__atomic_store_n(&S->want_ns, now, __ATOMIC_RELAXED);
+	const bool due = spect_due(&S->pace, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED), D->fresh);
+	if (__atomic_load_n(&S->state, __ATOMIC_ACQUIRE) != SPECT_IDLE) {
+		return; // the last one is still drawn
 	}
-	// The thread is copying it out: until it is done, however long (a normal thread, late when the headset swaps). It reads
-	// the mapping that spect_free takes away, and always clears busy.
-	while (__atomic_load_n(&S->busy, __ATOMIC_ACQUIRE)) {
-		os_nanosleep(U_TIME_1MS_IN_NS);
+	if (!__atomic_load_n(&S->ready, __ATOMIC_RELAXED)) {
+		if (now - S->woken_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) { // (it has things to make, or waits for the encoder)
+			S->woken_ns = now;
+			spect_wake(S);
+		}
+		return;
 	}
-	spect_free(t);
+	if (!due || !spect_ask(t)) {
+		return;
+	}
+	spect_made(&S->pace);
+	__atomic_store_n(&S->hold, D->latest + 1, __ATOMIC_RELAXED);
+	__atomic_store_n(&S->hold_pic, D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&S->state, SPECT_ASKED, __ATOMIC_RELEASE);
+	spect_wake(S);
 }

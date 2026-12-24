@@ -36,7 +36,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	PFN_vkGetInstanceProcAddr gipa = chain->u.pLayerInfo->pfnNextGetInstanceProcAddr;
 	PFN_vkGetDeviceProcAddr gdpa = chain->u.pLayerInfo->pfnNextGetDeviceProcAddr;
 	chain->u.pLayerInfo = chain->u.pLayerInfo->pNext;
-	struct instance *in = instance_of(pd);
+	struct instance *in = instance_of_pd(pd);
 	PFN_vkCreateDevice next_create = (PFN_vkCreateDevice)gipa(in->handle, "vkCreateDevice");
 
 	// remove the advertised-only extensions and their feature structures
@@ -147,9 +147,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 		}
 	}
 
+	// vrcompositor's: a second queue, for the stream's pictures (quest1_live.c)
+	static const float two[2] = {1, 1};
+	bool second = prog && !strcmp(prog, "vrcompositor") && ci->queueCreateInfoCount == 1 && queues[0].queueCount == 1 && !queues[0].flags;
+	const VkDeviceQueueCreateInfo one = queues[0];
+	if (second) {
+		queues[0].queueCount = 2;
+		queues[0].pQueuePriorities = two;
+	}
 	VkResult r;
 	uint64_t t0 = now_ns();
+	if (second)
+		qcr_begin(); // (quest1_ctxring.c)
 	WITH_UNLINKED(&copy, r = next_create(pd, &copy, alloc, out));
+	const bool top = second && qcr_end();
+	if (r != VK_SUCCESS && r != VK_ERROR_NOT_PERMITTED_KHR && second) {
+		LOG("no second queue (%d)\n", r);
+		queues[0] = one;
+		second = false;
+		WITH_UNLINKED(&copy, r = next_create(pd, &copy, alloc, out));
+	}
 	if (r == VK_ERROR_NOT_PERMITTED_KHR && high) { // no CAP_SYS_NICE (steamvr-q1 gives it)
 		LOG("GPU priority HIGH refused: the default one\n");
 		for (uint32_t i = 0; i < ci->queueCreateInfoCount; i++)
@@ -169,6 +186,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	if (ci->queueCreateInfoCount) {
 		d->has_q0 = true;
 		d->q0_family = ci->pQueueCreateInfos[0].queueFamilyIndex;
+		d->second_queue = second && top; // (behind vrcompositor's frames it would be worse than in them)
+		if (second)
+			LOG("the second queue %s\n", top ? "has the GPU's top ring: for the stream's pictures" : "has not the GPU's top ring: not used");
 	}
 #define GET(fn) d->fn = (PFN_vk##fn)gdpa(*out, "vk" #fn)
 	GET(DestroyDevice);
@@ -227,6 +247,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	GET(AllocateCommandBuffers);
 	GET(FreeCommandBuffers);
 	GET(DestroyCommandPool);
+	GET(ResetCommandBuffer);
+	GET(ResetCommandPool);
 	GET(BeginCommandBuffer);
 #undef GET
 	((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties"))(pd, &d->memprops);
@@ -262,6 +284,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
 	if (!device)
 		return;
 	struct device *d = device_of(device);
+	ql_device_gone(d); // (quest1_live.c)
 	qr_forget(device, VK_NULL_HANDLE); // (quest1_compat_queryresults.c)
 	drain(d);
 	pc_close(d);

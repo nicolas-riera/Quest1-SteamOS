@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gfx/native_gles.h"
+
+#include <dlfcn.h>
+#include <malloc.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "common/environment.h"
+#include "common/log.h"
+#include "common/paths.h"
+#include "encore/crash.h"
+#include "encore/outcome.h"
+#include "gfx/native_gles_internal.h"
+#include "gfx/native_gles_rules.h"
+
+namespace venture::gfx::native_gles {
+namespace {
+void* egl_library = nullptr;
+void* gles_library = nullptr;
+void* (*bionic_symbol)(void*, const char*) = nullptr;
+PFNEGLGETPROCADDRESSPROC get_proc = nullptr;
+EGLDisplay egl = EGL_NO_DISPLAY;
+bool on = false, remembers = false, all_checks = false;
+Found found;
+std::string steps;
+
+}  // namespace
+void step(const std::string& text) {
+  if (all_checks) {
+    // at once: if a driver ends the process, what was found until then is there, and the heap is looked at after each step
+    std::printf("  %s\n", text.c_str());
+    std::fflush(stdout);
+    malloc_trim(0);
+  }
+  steps += "  " + text + "\n";
+  log::info("gles", "Own driver: {}", text);
+}
+GLenum gl_error() {
+  static const auto get = gl<PFNGLGETERRORPROC>("glGetError");
+  GLenum first = GL_NO_ERROR;
+  for (int i = 0; i < 16; ++i) {
+    const GLenum e = get();
+    if (e == GL_NO_ERROR) break;
+    if (first == GL_NO_ERROR) first = e;
+  }
+  return first;
+}
+void check_gl(const char* what) {
+  if (const auto e = gl_error(); e != GL_NO_ERROR) stop(std::format("{}: GL error {:#x}", what, e));
+}
+void check(VkResult r, const char* what) {
+  if (r != VK_SUCCESS) stop(std::format("{}: VkResult {}", what, int(r)));
+}
+Calls vk;
+Ways ways;
+PFN_vkVoidFunction device_call(const char* name) {
+  auto& gpu = gpu_device_state();
+  const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gpu.get_instance_proc_addr(gpu.instance, "vkGetDeviceProcAddr"));
+  return get ? get(gpu.device, name) : nullptr;
+}
+void Calls::load() {
+#define X(name) \
+  if (!(name = reinterpret_cast<PFN_vk##name>(device_call("vk" #name)))) stop("vk" #name " is missing");
+  ENCORE_DEVICE_CALLS(X)
+#undef X
+  auto& gpu = gpu_device_state();
+  reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      gpu.get_instance_proc_addr(gpu.instance, "vkGetPhysicalDeviceMemoryProperties"))(gpu.physical_device, &memory);
+}
+std::uint32_t Calls::type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
+  for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+    if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+  stop("no memory type fits");
+}
+namespace {
+// The copies on their way, one command buffer each. Eight: two eyes of four pictures.
+struct Slot {
+  VkCommandBuffer command{};
+  VkFence fence{};
+  VkSemaphore drawn{};  // OpenGL's work before it
+  bool pending = false;
+  std::uint64_t number = 0, frame = 0;  // of the submission, and of SteamVR's when it was made
+};
+std::mutex slots_lock;
+std::array<Slot, 8> slots;
+std::size_t next_slot = 0;
+VkCommandPool pool{};
+
+void make_slots() {
+  VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  info.queueFamilyIndex = gpu_device_state().queue_family;
+  const auto device = gpu_device_state().device;
+  check(vk.CreateCommandPool(device, &info, nullptr, &pool), "vkCreateCommandPool");
+  for (auto& s : slots) {
+    VkCommandBufferAllocateInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool,
+                                         VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    check(vk.AllocateCommandBuffers(device, &commands, &s.command), "vkAllocateCommandBuffers");
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    check(vk.CreateFence(device, &fence, nullptr, &s.fence), "vkCreateFence");
+    VkSemaphoreCreateInfo plain{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    check(vk.CreateSemaphore(device, &plain, nullptr, &s.drawn), "vkCreateSemaphore");
+  }
+}
+// Before the device goes: nothing of ours is left in it.
+void free_slots() {
+  const auto device = gpu_device_state().device;
+  if (!device || !pool) return;
+  const auto fence = reinterpret_cast<PFN_vkDestroyFence>(device_call("vkDestroyFence"));
+  const auto semaphore = reinterpret_cast<PFN_vkDestroySemaphore>(device_call("vkDestroySemaphore"));
+  const auto commands = reinterpret_cast<PFN_vkDestroyCommandPool>(device_call("vkDestroyCommandPool"));
+  if (const auto idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(device_call("vkDeviceWaitIdle"))) idle(device);
+  for (auto& s : slots) {
+    if (s.fence) fence(device, s.fence, nullptr);
+    if (s.drawn) semaphore(device, s.drawn, nullptr);
+    s = {};
+  }
+  commands(device, pool, nullptr);
+  pool = {};
+}
+void wait(Slot& s) {
+  if (!s.pending) return;
+  for (int seconds = 0;; ++seconds) {
+    const auto r = vk.WaitForFences(gpu_device_state().device, 1, &s.fence, VK_TRUE, 1'000'000'000);
+    if (r == VK_SUCCESS) break;
+    if (r != VK_TIMEOUT || seconds >= 10) check(r, "vkWaitForFences");
+  }
+  check(vk.ResetFences(gpu_device_state().device, 1, &s.fence), "vkResetFences");
+  s.pending = false;
+}
+// What the current context drew so far, as a descriptor. -1: it is done already.
+int drawn_so_far() {
+  const encore::Doing now("a fence of OpenGL's work");
+  if (ways.drawn_fd) {
+    static const auto create = gl<PFNEGLCREATESYNCKHRPROC>("eglCreateSyncKHR");
+    static const auto destroy = gl<PFNEGLDESTROYSYNCKHRPROC>("eglDestroySyncKHR");
+    static const auto dup = gl<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>("eglDupNativeFenceFDANDROID");
+    static const auto flush = gl<PFNGLFLUSHPROC>("glFlush");
+    if (const auto sync = create(egl, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr); sync != EGL_NO_SYNC_KHR) {
+      flush();  // the descriptor exists from the flush on
+      const int fd = dup(egl, sync);
+      destroy(egl, sync);
+      if (fd >= 0) return fd;
+    }
+  }
+  gl<PFNGLFINISHPROC>("glFinish")();  // no descriptor: then it is done before anybody goes on
+  return -1;
+}
+}  // namespace
+void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels,
+             std::uint32_t layers, std::uint32_t from_family, std::uint32_t to_family, std::uint32_t first_layer) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+  b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+  b.oldLayout = from;
+  b.newLayout = to;
+  b.srcQueueFamilyIndex = from_family;
+  b.dstQueueFamilyIndex = to_family;
+  b.image = image;
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, first_layer, layers};
+  vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+                        nullptr, 1, &b);
+}
+std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool wait_here) {
+  auto& gpu = gpu_device_state();
+  std::lock_guard queue(gpu.queue_lock);  // always before slots_lock: VrApi's callers hold it already
+  std::lock_guard one(slots_lock);
+  auto& s = slots[next_slot++ % slots.size()];
+  wait(s);
+  bool waits = false;
+  if (after_drawing) {
+    const int fd = drawn_so_far();
+    VkImportSemaphoreFdInfoKHR in{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, nullptr, s.drawn,
+                                  VK_SEMAPHORE_IMPORT_TEMPORARY_BIT, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, fd};
+    if (fd >= 0) {
+      if (const auto r = vk.ImportSemaphoreFdKHR(gpu.device, &in); r != VK_SUCCESS) {
+        ::close(fd);
+        check(r, "vkImportSemaphoreFdKHR");
+      }
+      waits = true;
+    }
+  }
+  check(vk.ResetCommandBuffer(s.command, 0), "vkResetCommandBuffer");
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  check(vk.BeginCommandBuffer(s.command, &begin), "vkBeginCommandBuffer");
+  record(s.command);
+  check(vk.EndCommandBuffer(s.command), "vkEndCommandBuffer");
+  const VkPipelineStageFlags everything = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+  VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  info.waitSemaphoreCount = waits;
+  info.pWaitSemaphores = &s.drawn;
+  info.pWaitDstStageMask = &everything;
+  info.commandBufferCount = 1;
+  info.pCommandBuffers = &s.command;
+  check(vk.QueueSubmit(gpu.queue, 1, &info, s.fence), "vkQueueSubmit");
+  s.pending = true;
+  static std::uint64_t numbers = 0;
+  s.number = ++numbers;
+  s.frame = frame_now();
+  if (wait_here) {
+    const encore::Doing now("wait for this copy");
+    wait(s);
+  }
+  return s.number;
+}
+std::uint64_t frame_now() { return encore::outcome().frames.load(std::memory_order_relaxed); }
+void settle(std::uint64_t number) {
+  if (!number) return;
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  std::lock_guard one(slots_lock);
+  const encore::Doing now("wait for a copy");
+  for (auto& s : slots)
+    if (s.number == number) wait(s);
+}
+void settle_older_frames() {
+  const auto now = frame_now();
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  std::lock_guard one(slots_lock);
+  const encore::Doing doing("wait for the frame before's copies");
+  for (auto& s : slots)
+    if (s.frame != now) wait(s);
+}
+namespace {
+// --- the memory of failed starts
+std::filesystem::path tries_file() { return paths::data_dir() / "own-gles.tries"; }
+std::string engine_id() {
+  std::error_code none;
+  const std::filesystem::path self("/proc/self/exe");
+  const auto size = std::filesystem::file_size(self, none);
+  const auto time = std::filesystem::last_write_time(self, none).time_since_epoch().count();
+  return std::format("{:x}-{:x}", size, time);
+}
+int before = 0;      // starts that failed until now
+bool noted = false;  // this one counts as one more, for the time being
+int shown = 0;
+void write_note(int count) {
+  if (count) return paths::atomic_write(tries_file(), write_tries({count}, engine_id()));
+  std::error_code none;
+  std::filesystem::remove(tries_file(), none);
+}
+// While something is done with the driver that might end the game; settled(true): pictures were shown, all is forgotten.
+void note() {
+  if (std::exchange(noted, true)) return;
+  write_note(before + 1);
+}
+void settled(bool shows) {
+  if (!std::exchange(noted, false)) return;
+  if (shows) before = 0;
+  write_note(before);
+}
+void picture_shown() {
+  if (on && noted && ++shown >= 30) settled(true);
+}
+std::string contents(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+std::filesystem::path found_file() { return paths::data_dir() / "own-gles.found"; }
+// the driver that the finds are about: an update of the headset's own system brings another one under the same engine
+std::filesystem::path driver_file() { return paths::data_dir() / "own-gles.driver"; }
+bool may_try() {
+  before = read_tries(contents(tries_file()), engine_id()).count;
+  return before < kTries;
+}
+
+void load_driver() {
+  void* hybris = dlopen("libhybris-common.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (!hybris) stop("no libhybris");
+  const auto open = reinterpret_cast<void* (*)(const char*, int)>(dlsym(hybris, "android_dlopen"));
+  bionic_symbol = reinterpret_cast<void* (*)(void*, const char*)>(dlsym(hybris, "android_dlsym"));
+  const auto error = reinterpret_cast<char* (*)()>(dlsym(hybris, "android_dlerror"));
+  if (!open || !bionic_symbol) stop("libhybris has no android_dlopen");
+  // The vendor's own libraries, not Android's libEGL.so in front of them: that one wants its loader and its thread slots.
+  for (auto [library, name] : {std::pair{&egl_library, "libEGL_adreno.so"}, std::pair{&gles_library, "libGLESv2_adreno.so"}})
+    if (*library = open(name, RTLD_NOW); !*library) {
+      const char* why = error ? error() : nullptr;
+      stop(std::format("{}: {}", name, why ? why : "not loaded"));
+    }
+  get_proc = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(bionic_symbol(egl_library, "eglGetProcAddress"));
+  if (!get_proc) stop("no eglGetProcAddress");
+}
+void open_display() {
+  egl = gl<PFNEGLGETDISPLAYPROC>("eglGetDisplay")(EGL_DEFAULT_DISPLAY);
+  EGLint major = 0, minor = 0;
+  if (egl == EGL_NO_DISPLAY || !gl<PFNEGLINITIALIZEPROC>("eglInitialize")(egl, &major, &minor))
+    stop(std::format("eglInitialize: {:#x}", gl<PFNEGLGETERRORPROC>("eglGetError")()));
+  const char* extensions = gl<PFNEGLQUERYSTRINGPROC>("eglQueryString")(egl, EGL_EXTENSIONS);
+  step(std::format("EGL {}.{}", major, minor));
+  for (auto name : {"EGL_ANDROID_native_fence_sync", "EGL_KHR_fence_sync", "EGL_KHR_wait_sync"})
+    if (!extensions || !has_extension(extensions, name)) stop(std::string(name) + " is missing");
+}
+void try_all() {
+  load_driver();
+  step("libEGL_adreno.so and libGLESv2_adreno.so loaded");
+  std::string why;
+  if (!create_device_for_native_gles(&why)) stop("Vulkan device: " + why);
+  vk.load();
+  make_slots();
+  open_display();
+
+  const EGLint config_wanted[]{EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8,
+                               EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+  EGLConfig config{};
+  EGLint count = 0;
+  if (!gl<PFNEGLCHOOSECONFIGPROC>("eglChooseConfig")(egl, config_wanted, &config, 1, &count) || !count) stop("no EGL config");
+  gl<PFNEGLBINDAPIPROC>("eglBindAPI")(EGL_OPENGL_ES_API);
+  const EGLint version[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, one[]{EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+  const auto context = gl<PFNEGLCREATECONTEXTPROC>("eglCreateContext")(egl, config, EGL_NO_CONTEXT, version);
+  const auto surface = gl<PFNEGLCREATEPBUFFERSURFACEPROC>("eglCreatePbufferSurface")(egl, config, one);
+  const auto make_current = gl<PFNEGLMAKECURRENTPROC>("eglMakeCurrent");
+  struct Leave {
+    PFNEGLMAKECURRENTPROC make_current;
+    EGLContext context;
+    EGLSurface surface;
+    ~Leave() {
+      make_current(egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      if (context) reinterpret_cast<PFNEGLDESTROYCONTEXTPROC>(proc("eglDestroyContext"))(egl, context);
+      if (surface) reinterpret_cast<PFNEGLDESTROYSURFACEPROC>(proc("eglDestroySurface"))(egl, surface);
+    }
+  } leave{make_current, context, surface};
+  if (!context || !surface || !make_current(egl, surface, surface, context)) stop("no OpenGL ES context");
+  const auto text = [](GLenum name) {
+    const auto* s = gl<PFNGLGETSTRINGPROC>("glGetString")(name);
+    return std::string(s ? reinterpret_cast<const char*>(s) : "");
+  };
+  step(std::format("{}, {}", text(GL_RENDERER), text(GL_VERSION)));
+  const auto extensions = text(GL_EXTENSIONS);
+  if (!has_extension(extensions, "GL_EXT_memory_object_fd")) stop("GL_EXT_memory_object_fd is missing");
+  std::string has;
+  for (auto name : {"GL_OVR_multiview2", "GL_OVR_multiview_multisampled_render_to_texture", "GL_EXT_multisampled_render_to_texture",
+                    "GL_QCOM_texture_foveated", "GL_QCOM_framebuffer_foveated", "GL_QCOM_binning_control",
+                    "GL_EXT_shader_framebuffer_fetch", "GL_KHR_texture_compression_astc_ldr"})
+    has += std::format(" {}{}", has_extension(extensions, name) ? "" : "NO ", std::string_view(name).substr(3));
+  step("has" + has);
+  // a start that failed before may have died of a way to share: the next one begins with the way after it
+  const char* first = all_checks ? environment::getenv("ENCORE_GLES_WAY") : nullptr;
+  const std::string driver = text(GL_VERSION);
+  const bool same_driver = contents(driver_file()) == driver;
+  const auto kept = all_checks || before || !same_driver ? std::nullopt : read_found(contents(found_file()), engine_id());
+  // why a start takes the second and a half of every check, or does not
+  step(kept ? "what an earlier start found holds: one picture is tried"
+            : std::format("every check: {}", all_checks      ? "asked for"
+                                              : before       ? "the last start showed no picture"
+                                              : !same_driver ? "nothing kept for this driver"
+                                                             : "nothing kept for this engine"));
+  if (kept && (kept->sharing[0] < 0 || kept->sharing[1] < 0)) stop("no way to share a picture was right, when this engine first looked");
+  if (kept) {
+    found = *kept;
+    sharing = found.sharing;
+    copying = found.copying;
+    ways = {found.drawn_fd};
+    check_shortly();
+  } else {
+    struct Keep {  // also when no way was right: what Vulkan games need was found all the same
+      const std::string& driver;
+      ~Keep() {
+        try {
+          paths::atomic_write(found_file(), write_found(found, engine_id()));
+          paths::atomic_write(driver_file(), driver);
+        } catch (...) {
+        }
+      }
+    } keep{driver};
+    check_everything(found, first ? std::atoi(first) : before, all_checks);
+  }
+  step(std::format("shared as: {}; two layers: {}", kSharings[std::size_t(sharing[0])].name,
+                   sharing[4] < 0 ? "one by one" : kSharings[std::size_t(sharing[4])].name));
+  step(std::format("order kept by {}; a game draws {}; foveation {}", ways.drawn_fd ? "a sync file" : "glFinish",
+                   found.layered && found.single ? "into the shared memory" : found.layered || found.single ? "partly into the shared memory"
+                                                                                                    : "into its own, which is copied",
+                   found.foveated ? "on" : "off"));
+}
+}  // namespace
+
+bool start_and_check_all() {
+  all_checks = true;
+  return start();
+}
+std::optional<bool> resolves_every_view() {
+  if (found.resolves == Found::unknown) return std::nullopt;
+  return found.resolves == Found::every_view;
+}
+bool foveates() { return on && found.foveated; }
+bool drawn_into(std::uint32_t layers) { return layers > 1 ? found.layered : found.single; }
+bool start() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const char* wish = environment::getenv("ENCORE_GLES");
+    const std::string_view wanted(wish ? wish : "");
+    // (what Vulkan games need of it counts in any case)
+    if (const auto kept = read_found(contents(found_file()), engine_id())) found.resolves = kept->resolves;
+    if (wanted == "angle") {
+      step("not asked for (ENCORE_GLES=angle)");
+      return;
+    }
+    remembers = wanted != "native" && !all_checks;
+    if (remembers && !may_try()) {
+      step(std::format("left alone: {} starts with it ended before a picture ({})", kTries, tries_file().string()));
+      return;
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    try {
+      if (remembers) note();
+      try_all();
+      on = true;
+      settled(false);  // a Vulkan game may never use it; one that does is noted again at its first eye texture
+      step(std::format("in use, after {} ms",
+                       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count()));
+    } catch (const std::exception& e) {
+      step(std::string("not used, ANGLE instead: ") + e.what());
+      settled(false);  // it said no, it did not crash: it may be asked again
+      if (egl != EGL_NO_DISPLAY)
+        if (auto end = reinterpret_cast<PFNEGLTERMINATEPROC>(proc("eglTerminate"))) end(egl);
+      egl = EGL_NO_DISPLAY;
+      try {
+        free_slots();
+      } catch (...) {
+      }
+      step("(OpenGL closed)");
+      abandon_native_gles_device();
+      step("(Vulkan closed)");
+    }
+  });
+  return on;
+}
+bool active() { return on; }
+EGLDisplay display() { return egl; }
+std::string report() { return steps; }
+
+void* bionic(const char* library, const char* name) {
+  static const auto open = [] {
+    void* hybris = dlopen("libhybris-common.so.1", RTLD_NOW | RTLD_LOCAL);
+    return hybris ? reinterpret_cast<void* (*)(const char*, int)>(dlsym(hybris, "android_dlopen")) : nullptr;
+  }();
+  void* handle = open && bionic_symbol ? open(library, RTLD_NOW) : nullptr;
+  return handle ? bionic_symbol(handle, name) : nullptr;
+}
+void* proc(const char* name) {
+  if (!name || !egl_library || std::string_view(name).ends_with("ANGLE")) return nullptr;
+  const bool of_egl = std::string_view(name).starts_with("egl");
+  void* p = gles_library || of_egl ? bionic_symbol(of_egl ? egl_library : gles_library, name) : nullptr;
+  if (!p && get_proc) p = reinterpret_cast<void*>(get_proc(name));
+  return p;
+}
+
+std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& shape, std::string* error) {
+  if (on && remembers && !shown) note();
+  try {
+    auto storage = allocate_in(way_for(shape), target, shape);
+    storage->texture = texture;
+    return storage;
+  } catch (const std::exception& e) {
+    if (error) *error = std::format("{}x{}x{}: {}", shape.width, shape.height, shape.layers, e.what());
+    return nullptr;
+  }
+}
+
+bool shares(const Shape& shape) { return way_for(shape) >= 0; }
+bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExtent2D size, std::uint32_t levels, bool bottom_up,
+          std::string* error, std::uint32_t to_layer) {
+  try {
+    const auto& shape = from.shape;
+    auto look = on ? Look::due(from) : nullptr;
+    const bool raw = format == (as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : shape.format);
+    if (look) look->made_srgb = !raw;
+    const int way = copying[copy_kind(!raw, bottom_up, size.width != shape.width || size.height != shape.height, shape.layers > 1)];
+    copy_by(std::max(way, 0), from, as_srgb, {to, format, size, std::clamp(levels, 1u, shape.levels), to_layer}, bottom_up, std::move(look));
+    picture_shown();
+    return true;
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+}
+bool hand_over(std::string* error, const Storage* drawn) {
+  try {
+    const auto look = on && drawn ? Look::due(*drawn) : nullptr;
+    // the semaphore's wait holds back this and all that is submitted to the queue later
+    submit([&](VkCommandBuffer c) {
+      if (!look) return;
+      take(c, *drawn, drawn->image);
+      look->shared(c, drawn->image);
+      give(c, *drawn, drawn->image);
+    });
+    if (look) look->tell(true);
+    picture_shown();
+    return true;
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+}
+void finish() {
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  std::lock_guard one(slots_lock);
+  for (auto& s : slots) wait(s);
+}
+
+namespace {
+std::mutex foveated_lock;
+std::map<GLuint, int> foveated;  // a texture's level now
+}  // namespace
+void forget(GLuint texture) {
+  std::lock_guard lock(foveated_lock);
+  foveated.erase(texture);
+}
+GLenum foveate_now(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes) {
+  const auto& f = kFoveation[level];
+  const GLenum target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+  const auto bind = gl<PFNGLBINDTEXTUREPROC>("glBindTexture");
+  GLint before_it = 0;
+  gl<PFNGLGETINTEGERVPROC>("glGetIntegerv")(layers > 1 ? GL_TEXTURE_BINDING_2D_ARRAY : GL_TEXTURE_BINDING_2D, &before_it);
+  bind(target, texture);
+  if (level) {
+    // it stays on for good once it is; "none" is then a least density of 1
+    gl<PFNGLTEXPARAMETERIPROC>("glTexParameteri")(target, GL_TEXTURE_FOVEATED_FEATURE_BITS_QCOM,
+                                                  GL_FOVEATION_ENABLE_BIT_QCOM | GL_FOVEATION_SCALED_BIN_METHOD_BIT_QCOM);
+    const auto set = gl<PFNGLTEXTUREFOVEATIONPARAMETERSQCOMPROC>("glTextureFoveationParametersQCOM");
+    for (std::uint32_t layer = 0; layer < layers; ++layer) {
+      const auto p = focal_point(f, eyes[layers > 1 ? layer : std::uint32_t(eye)]);
+      set(texture, layer, 0, p.x, p.y, p.gain_x, p.gain_y, p.area);
+    }
+  }
+  gl<PFNGLTEXPARAMETERFPROC>("glTexParameterf")(target, GL_TEXTURE_FOVEATED_MIN_PIXEL_DENSITY_QCOM, f.least);
+  bind(target, GLuint(before_it));
+  return gl_error();
+}
+void foveate(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes) {
+  if (!on || !found.foveated || !texture || layers > 2 || (layers == 1 && (eye < 0 || eye > 1))) return;
+  level = std::clamp(level, 0, int(std::size(kFoveation)) - 1);
+  {
+    std::lock_guard lock(foveated_lock);
+    auto [it, first] = foveated.try_emplace(texture, 0);
+    if (it->second == level) return;
+    it->second = level;
+  }
+  static std::once_flag said;
+  if (const auto e = foveate_now(texture, layers, eye, level, eyes); e != GL_NO_ERROR)
+    log::warn("gles", "Foveation level {} of texture {}: GL error {:#x}", level, texture, e);
+  else
+    std::call_once(said, [&] { log::info("gles", "Foveation level {} on a {}-layer eye texture", level, layers); });
+}
+}  // namespace venture::gfx::native_gles

@@ -1,0 +1,36 @@
+# What of Venture's source is not in our engine: deleted by build.sh before it applies patches/ and files/. One path or
+# pattern a line. The reasons are in docs/quest-games.md, "What was cut".
+src/jit
+src/launcher
+src/quest_layer
+src/android_app
+src/android_game
+src/runtime/layoutlib
+src/runtime/hle/steam
+src/runtime/platform/win32
+src/runtime/cpu/dynarmic_backend.cpp
+src/runtime/cpu/dynarmic_a32_backend.cpp
+src/runtime/cpu/block_list.cpp
+src/runtime/cpu/portable_cache.cpp
+src/runtime/cpu/pretranslate.cpp
+src/runtime/cpu/jit_backend.h
+src/runtime/platform/posix/mirror_process.cpp
+src/runtime/platform/posix/steam_client.cpp
+src/runtime/platform/posix/low_memory_startup.cpp
+src/runtime/xr/desktop_mirror.cpp
+src/runtime/xr/mirror_window.cpp
+src/common/platform/win32
+src/common/platform/android
+src/common/steam_library.cpp
+src/common/steam_art.cpp
+src/common/android/adb.cpp
+src/common/android/apk_rewrite.cpp
+src/common/android/game_adapter.cpp
+src/common/android/headset_games.cpp
+src/common/android/native_host.cpp
+src/common/library/import.cpp
+src/common/library/save_import.cpp
+third_party
+tests
+i18n
+docs

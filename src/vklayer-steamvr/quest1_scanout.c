@@ -25,6 +25,7 @@
 #include <vulkan/vulkan_android.h>
 
 #include "quest1_direct_proto.h"
+#include "quest1_page.h"
 
 #define __user
 #define GC msm_mdp_GC
@@ -268,6 +269,7 @@ static struct
 	bool hud_open;    //!< the open render pass is the one into that buffer (quest1_hud.c, qh_leave goes back)
 	bool drawn;       //!< something was drawn into an eye's own buffer in this recording
 	bool compose;     //!< streaming, Monado puts the picture under the eyes' renders (quest1_compose.c)
+	bool own;         //!< ... an app's of the headset's own (quest1_appcopy.c)
 	bool noeye;       //!< composited with no eye pass in the frame: its buffer left empty (quest1_compose.c)
 	int dist_half;    //!< the half of the dropped distortion pass being recorded
 	uint64_t pipe;    //!< the graphics pipeline bound last
@@ -281,17 +283,28 @@ static struct
 	float u[136];        //!< the last draw uniforms given: model, view, projection, the mesh's transform, the colour...
 	uint64_t set0;       //!< the graphics descriptor set 0 bound
 	VkRect2D scissor;    //!< the scissor set last
+	VkViewport vp;       //!< and the viewport, as the driver got it
+	bool have_vp;
 	// a panel left out of the eye for Monado to read itself (quest1_pagecut.c), of the eye being recorded
 	int pg_place;        //!< 1 + its texture's place, 0: none
-	bool pg_draw;        //!< the next draw is it
+	bool pg_draw;        //!< the next draw is it, or lies behind it: not made inside of its part
 	bool pg_none;        //!< something was drawn that is not known where
 	bool pg_would;       //!< a panel (pg_half) that would have been left out, but for the hold: drawn whole
 	struct q1d_page_half pg_half;
 #define QPG_OTHERS 32
-	unsigned nother;     //!< the frame's other draws: where (u0, v0, u1, v1) and how far in front of the eye
-	float other[QPG_OTHERS][5];
+#define QPG_CLEARS 4
+	unsigned nother; //!< the frame's other draws
+	struct q1_page_other other[QPG_OTHERS];
+	unsigned pg_nclear; //!< the parts of the panel that something behind it was drawn over, transparent again before the next draw
+	float pg_clear[QPG_CLEARS][4];
+	float pg_ahead[4];  //!< the part made transparent before the panel came (qpg_ahead), after the first pg_nahead of `other`
+	unsigned pg_nahead; //!< 0: none
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
+	uint64_t ib;         //!< and the index buffer (quest1_walls.c)
+	VkDeviceSize ib_off;
+	VkIndexType ib_type;
+	uint8_t walls;       //!< the pipeline bound draws the play area's walls: enum q1w_kind
 } qs_cbst[16];
 static pthread_mutex_t qs_cbst_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -325,6 +338,9 @@ static void qs_hud_closed(VkCommandBuffer cb)
 
 // quest1_compose.c: Steam Link VR's picture composited by Monado
 static bool qmc_want(struct qd_swapchain *sc);
+static bool qap_want(struct qd_swapchain *sc);   // ... an app's, whether this frame goes that way
+static bool qap_showing(void);                   // quest1_appcopy.c
+static void qap_learn(VkCommandBuffer cb);
 static void qmc_cb_begin(VkCommandBuffer cb);
 static void qmc_capture(VkCommandBuffer cb);
 static int qmc_latest(void);

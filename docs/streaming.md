@@ -121,7 +121,8 @@ consumer, the spectator trigger made by hand): 35.5 frames a second, the most ev
 asks for 30 steady, no more, for the spectator (more is for the VR/2D streaming later).
 
 Layers per frame now, VR view to encoder: GPU pass + buffer copy (Monado), memcpy into `/dev/shm/quest1-spectator`,
-memcpy into a PipeWire buffer (q1screencast), Steam's copy into the V4L2 buffer, venus.
+memcpy into a PipeWire buffer (q1screencast), Steam's copy into the V4L2 buffer, venus. (Since 2026-12-24 the GPU pass draws into the V4L2
+buffer itself: "The spectator's picture drawn into the encoder's memory", at the end.)
 
 ### The encoder's frame rate: 60 at most (2026-11-10)
 
@@ -2442,6 +2443,32 @@ of GPU a frame near an edge, which the room view with the dashboard open feels. 
 the layer matches SteamVR's bounds shaders again. A new attempt has to show the bounds in a snapshot and worn, at an
 edge of the play area, before anything is measured.
 
+2026-12-24: over an app of the headset's own they go with its picture ([quest-games.md](quest-games.md), "The play area's
+walls"), and the test checks what that leaves alone.
+
+### Over a stream they go with its picture (2026-12-24)
+
+What an app's picture has, a stream's gets now ([quest-games.md](quest-games.md), "The play area's walls", says what is drawn and where; `src/vklayer-steamvr/quest1_walls.c`,
+`quest1_compose.c` `qmc_walls`). What is different:
+
+- **When.** A stream's picture is copied in vrcompositor's own commands. The walls are drawn right after them, in a command buffer of the layer's, into the
+  buffer that Monado reads: into each wide view, and into each sharp inset, larger. Only a new picture gets them. A frame that shows a picture again
+  has them already, turned with it.
+- **Who draws them in a frame** is settled before it is known whether it gets a new picture: they are left out of the eyes when the picture shown last has them
+  and is less than 100 ms old. So the first picture with walls is one of a frame that has vrcompositor's too, for one frame. A stream that waits keeps
+  an old picture, whose walls stand where the head was: vrcompositor draws them over it, where they are now.
+- **The PC's prediction does not matter.** The walls' room and the pictures' are matched by the frame's own eyes (`q1w_way`), not by the picture's pose. That pose says
+  where the picture was drawn from, and only places it. If the PC's is off, the game's things are, the walls are not.
+- **A head that never rests.** A frame's eyes are known twice, by the walls' view matrix and by the distortion pass' pose, and vrcompositor may write the second for
+  another moment: the match is then off by what the head moved in between. The first rule wanted eight frames that agree to 0.1 degree and 2 mm. A moving head
+  reached that late or never, or while it turned evenly, all of them off by the same. Now each frame counts for as much as the head's own motion lets it know (two
+  frames of it), eight in a row have to fit together, and the one in which it moved least is taken. In `test_walls.c`, with a head swinging at up to 110
+  degrees a second and a pose two frames off either way: known within 0.6 s, exact when the two rooms are one.
+- **A keyed picture** (the room view under the stream) carries them when its copy took the key out (`qmc_baked`): it is a layer with an alpha then, and the walls go over it
+  with theirs, over the room view too. While its colour is still the key they stay vrcompositor's: Monado would make the lines transparent, or tint them.
+- **They lie under what vrcompositor draws**: Steam's page, the laser, the controllers, also under a page that is further away than the wall. In exchange a wall no longer
+  goes through Steam's page, which had SteamVR draw it whole.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
@@ -3230,6 +3257,8 @@ SteamVR's own home has 3.4 mm on the sharp turns: its frames are drawn ~45 ms ah
 | now | 7.0 | 3.5 | 1.7 | 0.7 | 0 |
 | now, and the warp moving the picture as if all of it were at 2 m | 5.5 | 2.0 | 0.4 | 0.8 | 1.5 |
 
+(The same day, later: this shook the eyes by 0.4 mm on a real head. "One line for every pose the PC may take", below, replaces it.)
+
 **Now** the shim gives the velocity that takes the eyes, over 65 ms, where the head's turn takes them: about the neck, with the
 gyroscope's acceleration, no further than where the turn stops; the neck goes on at its own speed (`quest1_head_rate.h`,
 `test_head_rate.c`). A constant 65 ms does: with the PC anywhere from 50 to 95 ms ahead it is within 15 % of the best. With
@@ -3288,3 +3317,242 @@ gained as a turn begins is lost as it ends. The 65 ms stay. What is left is the 
    the old Monado and the new one. Expected: several percent of an eye at most before, under 0.5 now. Then the warp's GPU time and
    the late commits in Monado's lines, head still and turning: no more than before.
 4. Worn, last: near things (a table, the hands' surroundings) while turning the head; then a fast turn, looking at the side.
+
+## 2026-12-24: one line for every pose the PC may take
+
+The user, worn, at every refresh rate: near things (a controller lying still) tremble while the head moves, and the PC's own view of it
+trembles a lot. Worked out from a recording of that session (90 Hz, 96 s, the head and each picture's pose; it is not kept in the
+repository).
+
+**The cause.** The PC draws each picture for a steady moment, 21 ms after vrlink submits it (sd under 1.5 ms while the stream is
+steady), from ONE of the poses it was given, carried on in a straight line for h. Which pose that is changes: 51 to 65 ms old at the
+submit, so h goes from 73 to 87 ms from picture to picture. The line was the head's tangent and the head goes in curves: each picture's eyes were wrong by
+another amount than the last one's. The headset turns a picture right, never its place. And the line itself moved: the velocity about
+the neck of the same morning (above) used the gyroscope's slope over 20 ms, and its noise, over 80 ms and 11 cm, is 0.4 mm. It had
+been judged on made-up heads, which have no such noise.
+
+Simulated: that recording replayed with its own poses' ages, mm of the eyes' place at the light (`off`: rms; `shakes`: second difference / 2, rms):
+
+| The head goes at | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| before: off, shakes | 1.2, 0.48 | 3.8, 0.87 | 7.4, 1.37 |
+| the head as measured | 1.2, 0.22 | 5.3, 0.50 | 9.8, 0.79 |
+| the same, were h always 80 ms | 1.2, 0.13 | 4.9, 0.28 | 9.2, 0.54 |
+| **now** | **1.2, 0.21** | **3.6, 0.37** | **6.2, 0.48** |
+| before, ages 6 ms rms more spread (sd 8) | 1.2, 0.56 | 4.0, 1.22 | 7.7, 1.99 |
+| now | 1.3, 0.23 | 3.8, 0.46 | 6.6, 0.62 |
+| before, and one picture in ten missing | 1.3, 0.61 | 3.9, 1.31 | 7.5, 2.03 |
+| now | 1.3, 0.28 | 3.7, 0.60 | 6.4, 0.80 |
+
+The PC's own view (the turn, which only the headset corrects), simulated: off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.59 degrees
+in slow moves and 1.17 -> 0.77 in fast ones, past the head p99 1.1 -> 1.5, behind it 10.0 -> 7.3.
+
+**Now** (`quest1_head_line.h`, `test_head_line.c`; it replaces `quest1_head_rate.h`) the PC is not told the head's tangent but the chord of a curve:
+1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 45 ms, the eyes with it about the neck, the
+   neck by its own velocity and slope. Gains under 1, chosen on that one recording (the error is no larger than before on either half of it, but for 0.02 mm at 0.05
+   to 0.2 m/s in the first half at 104 Hz). A turn that brakes harder than that slope says (28 ms) is held back at once, not past its stop.
+2. *The promise*: the pose for a moment T is the one predicted as T came within reach, and it does not change after. The
+   line given goes through the promises of the two ends of the PC's range (h from 75 to 87 ms). Whichever pose the PC takes, it draws T from the same promise.
+3. *The range is measured.* The PC's horizon has been 55 to 97 ms from session to session, and a wrong one costs what the promise
+   gains (57 ms taken for 80: 2.3 -> 4.3 mm off, 0.29 -> 1.03 of shake). A picture comes back with its pose, and the up direction in it does not
+   depend on the turn about the vertical between the PC's space and ours: the line it was drawn on is found exactly (0.4 millionths of a radian off; the
+   next best 50 to 20,000 times worse), on 80 % of the pictures of a head that moves. No clock of the PC's is needed.
+   vrlink's log says it once a minute: "the PC draws 81 ms ahead of the head's pose it takes".
+4. *A pose that is late keeps the line*, for 100 ms. After 50, vrserver's own pose was passed on, which has no speed: a step in the picture. For a gap of 80 ms,
+   simulated, the step is 6.3 -> 2.7 mm (median), 14 -> 8.5 (p95); from about 130 ms on vrserver's pose is the nearer. In the worn recording: 2 gaps over 50 ms in 97 s, one of
+   them at its start.
+
+What else reads the pose given on the PC: the place told is not the head's now but where the line passes (a few mm from it as the head
+speeds up). The controllers have their own poses and are not placed from it; `keep_picture_pose` compares a picture's poses with each other only.
+
+**Tried and left**, simulated (0.05 to 0.2 m/s, off and shakes; each against the version of the moment):
+- the tangent of the better curve at 80 ms: 3.6, 0.54. The curve is steady, what each new pose changes in it is not;
+- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): shakes 0.35 -> 0.36. The gaps are not the cause;
+- a promise averaged over the last 3 or 5 poses: 0.36, and 0.3 to 0.6 mm further off;
+- the slope over 60 ms: the same trembling, 0.3 mm further off; over 80 ms: 0.29, 0.6 mm further off;
+- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms, is what is kept;
+- the curve itself followed through a gap instead of the last line: no better up to 100 ms;
+- the promise per display period: not needed, the chord does it with no clock to share.
+
+**What it costs**, simulated: on a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) the eyes are 7.7 -> 9.1 mm off while they go
+over 0.2 m/s, 3.0 -> 3.8 at 0.05 to 0.2, and 2.6 -> 4.3 as they come to rest; they shake 1.82 -> 0.80, 1.09 -> 0.53 and 1.10 -> 0.67. Its turns go past their end by 4.1 degrees (p99), 3.8 before. What
+is left of the trembling is the pictures' own time: shown a period late, or missing (0.46 mm of the recording's 0.95).
+
+**In a real stream** (Wi-Fi, the headset still, the recorded head given to the PC with `pred-log-vrlink.patch`, 30 to 40 s a run, old and new in turn), with this rule's first
+gains (slope over 60 ms, the eyes' 0.80 and 0.65). The light is taken 33 ms after the submit. mm, off and shakes, each run:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| 90 Hz, before | 1.0, 0.25 / 1.0, 0.26 | 3.2, 0.67 / 3.2, 0.68 | 5.5, 1.20 / 5.4, 1.25 |
+| 90 Hz, first gains | 1.0, 0.12 / 1.1, 0.12 | 3.5, 0.24 / 3.6, 0.26 | 5.6, 0.39 / 5.6, 0.43 |
+| 104 Hz, before (one run) | 0.8, 0.22 | 3.1, 0.64 | 5.3, 1.51 |
+| 104 Hz, first gains | 0.8, 0.08 / 0.9, 0.11 | 3.6, 0.31 / 3.9, 0.38 | 5.7, 0.48 / 6.1, 0.70 |
+
+The eyes tremble 2 to 3 times less, and were 0.1 to 0.8 mm further off when they move. The gains above were changed for that: simulated at the two horizons of
+these sessions (75 and 71 ms) the error is under the old rule's again with the same trembling. The new gains and sharp turns were measured later, below;
+the line kept through a gap was not. The PC looked 74 ms ahead at 90 Hz (the shim's own measure: 75) and 68 to 74 at 104 (68 to 69).
+
+Two traps of that bench. A gap of 74 ms in the recording made the shim pass the real headset's pose, 11 cm away, for two pictures of each run: it swamped every rms of its group (2.3 mm)
+and looked like the stream's; those 0.25 s are left out above. And the replay read its file once per vrlink, so that runs meant for made-up turns had the recorded head again: the patch
+reads it at each start now.
+
+Worn (the owner, 2026-12-24, first gains): "almost fine when the headset does not lag".
+
+**With the pictures by themselves, at 104 Hz** (the same evening; "the stream's pictures go to Monado by themselves", below). Now the time a picture is lit is known: the tick after vrlink's, its commit
+latched `lead` later, half a period to the middle of the panels, 18 to 21 ms after the submit (worked out in the shim, not read back from Monado: one that misses its tick is not seen).
+103.2 to 103.6 pictures a second, 30 s a run, old and new in turn, twice; mm, off and shakes:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| The recorded head, before | 0.8, 0.30 / 0.8, 0.23 | 3.1, 0.94 / 2.5, 0.79 | 4.0, 1.40 / 3.3, 1.28 |
+| first gains | 0.8, 0.07 / 0.8, 0.06 | 3.1, 0.29 / 3.0, 0.26 | 3.7, 0.39 / 3.6, 0.30 |
+| **now** | 0.7, 0.08 / 0.7, 0.07 | 2.5, 0.28 / 2.6, 0.25 | 3.1, 0.41 / 3.2, 0.32 |
+| Sharp made-up turns, before | 1.0, 0.52 / 1.0, 0.59 | 2.2, 0.66 / 2.2, 0.69 | 4.3, 1.36 / 4.2, 1.38 |
+| first gains | 2.3, 0.30 / 2.4, 0.29 | 2.9, 0.34 / 3.0, 0.39 | 6.6, 0.57 / 6.5, 0.61 |
+| **now** | 2.9, 0.29 / 2.7, 0.32 | 3.2, 0.29 / 3.1, 0.30 | 6.4, 0.75 / 6.3, 0.79 |
+
+- The new gains are measured with that. The sharp turns (up to 397 degrees a second) cost about 2 mm: accepted by the maintainer's session, for the recorded head's sake.
+- The other way for the pictures does not end the trembling by itself: the old rule behind vrcompositor's frames, in the same session, 0.65 and 0.67 mm at 0.05 to 0.2 m/s, 0.94 and 0.79 by
+  themselves. It does cut the error over 0.2 m/s, 5.2 and 5.4 -> 4.0 and 3.3 mm (behind the frames the light is taken 33 ms after the submit).
+- The PC draws for a moment 1.7 ms before the light now (11 to 13 before). Telling it 1.7 ms more brings nothing, simulated: 2.0 -> 2.1 mm, 2.9 -> 3.0, the turn 1.71 -> 1.64 degrees. Nor does the
+  rule with the light's time measured in place of its 12 ms: made for the light alone, the gains under 1 leave the eyes behind.
+
+**Single pictures with another head's pose** (`quest1_hmd_read.h`). In 5 of those pictures (14 runs, all three rules, both ways) the head was where the headset really lay, to 5 mm and 0.1 degree, not where the played one was: vrserver's own
+pose, which `raw_pose` left in place when it had read none of the driver's. Worn, both are the same head at slightly other moments: 1 picture in 3,212 of a turning head, 4 mm off. `raw_pose` keeps the last pose now, for 100 ms.
+Why it read none (caught half written, none there, or too old) was not logged then: vrlink's log counts them, once a minute. **To be read on the headset.**
+
+## 2026-12-24 (evening): the stream's pictures go to Monado by themselves
+
+**Why.** A picture was copied by vrcompositor's commands and went to Monado inside of vrcompositor's frame. With Steam's page over the room view at
+104 Hz that frame and Monado's warp need 10.6 ms of GPU, for 9.64: vrcompositor made 75 frames a second, and so the stream had 75 pictures. The
+copy (1.5 ms) and the warp (5.4) had time for 104. A game must not stutter because a menu is heavy, and a menu at 90 is hardly seen.
+
+**How** (`src/vklayer-steamvr/quest1_live.c`):
+
+1. vrlink submits a picture. The shim publishes its buffer, head pose and views, as it did for the pairing (`quest1_views.h`), and wakes a thread of the layer's.
+2. The thread copies it, on a Vulkan queue of its own: the key colour taken out, the play area's walls over it.
+3. It tells Monado (`Q1D_PICTURE`): the buffer, and how the world goes to the picture (`clip`: the eyes' views from the head pose, their projection).
+4. vrcompositor's frames only say that a stream goes under them (`live`), and how their own buffer goes to the world (`world`). At its tick Monado puts
+   the two together (`quest1_picture.h`) and warps, with the newest picture and the newest frame, whatever the age of each.
+
+The projection, the place of each eye in the head, the key and the walls are learnt from vrcompositor's frames. So a stream begins the old way, for a
+fraction of a second, and goes back to it when anything is not as expected (another size, no pose, Monado gone).
+
+**The GPU's ring decides.** The first run was worse than before: 57 to 94 pictures a second. The second queue was on vrcompositor's ring, where a batch waits for the
+ones before it: 4 to 15 ms in the mean, 78 at most. It has to be on the top one, with Monado's warp. kgsl gives that to a high priority context which
+one thread asks for that it was told of (`IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY`, Meta's, for the same purpose), and Vulkan has one priority for all of
+a device's queues. libhybris lets its user answer for a symbol that Android's libraries are linked to (`hybris_set_hook_callback`): the layer sees the ioctls
+of the driver's library, and tells kgsl of the thread for the second context alone (`quest1_ctxring.c`). The layer's log has "the second queue has the
+GPU's top ring". When it does not, the pictures go with the frames as before.
+
+**A thread that was not real-time.** glibc said that the new thread had its parent's real-time priority, the kernel had given it none (`SCHED_RESET_ON_FORK`),
+and `q1_realtime` left it alone. One copy took 734 ms. Priorities of threads made by vrcompositor's or vrlink's real-time ones are now set by the
+kernel's own call.
+
+**vrlink's pace** (`src/v4l2shim/quest1_own_pace.h`). Its `WaitGetPoses` (it asks for no pose, it only waits) returned with vrcompositor's frames. While the pictures go by
+themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives.
+
+**Ahead of its copy.** At first Monado got a picture when its copy was done, and vrlink took it so that this was 0.8 ms before the tick. With the GPU full it came as often
+just after it: 10 ms from its coming to the tick that showed it, and now and then two in a period. Now Monado gets it as the copy is submitted, with
+the copy's sync file, and the warp waits for that on the GPU, behind it on the same ring. vrlink takes its picture so that the copy ends about when the warp begins,
+0.9 ms after the tick: 1.3 to 2.6 ms from the picture's coming to the tick, in every scene. Should two come in a period all the same, one waits, by the rule there is
+for vrcompositor's frames (`quest1_frame_queue.h`).
+
+**When it will be seen.** SteamVR tells vrlink from vrcompositor's frames, and behind a heavy dashboard the answer jumped by 10 ms from one picture to the next. The PC
+predicts the head for that moment. It is now the vsync of the tick that takes the picture (`q1_seen_own`).
+
+**Checked**: with the head still, a marker drawn by the PC is at the same place as with vrcompositor's own way, 0 px apart in both eyes, one session, the two ways one after the
+other (a test build of the layer that goes back at will).
+
+With the head moving (the recorded one, 77 degrees a second in the mean) the same picture was placed by both ways in each of vrcompositor's frames and compared: 0.18 px apart in the
+mean of 5,600 places, 26 at most in single frames (why was not looked into; it may be a frame of vrcompositor's whose uniforms were another picture's). That compares
+places, not contents.
+
+The figures by scene are in [performance.md](performance.md).
+
+**The right picture in the right place, with the head moving (2026-12-24, 23:35).** Two markers at one place of the world, one drawn by the PC into the stream, one by
+the headset (`pcmarker.py`, `q1marker.cpp`), 104 Hz, real stream, a made-up head motion, 219 snapshots of the panels, both eyes. What lies between the two,
+along the turn (rms), and how late the PC's marker is:
+
+| motion | with vrcompositor's frames | by themselves |
+| --- | --- | --- |
+| still | 0 px | 0 px |
+| yaw, 20 deg/s at most | 0.4 px, 1.6 ms | 0.2 px, 0.7 ms |
+| pitch, 20 deg/s | 0.3 px, 1.1 ms | 0.2 px, 0.6 ms |
+| yaw, 60 deg/s | 1.1 px, 1.5 ms | 0.4 px, 0.4 ms |
+| pitch, 60 deg/s | 0.7 px, 0.8 ms | 0.3 px, 0.4 ms |
+
+No picture was off by more than 0.05 degrees (0.10 before): none came with another one's pose. The layer had the four fixes below.
+
+**What a read of the whole path found (2026-12-24, 23:30)**, that benches of minutes had not shown; each is fixed and has a test off the headset:
+
+- *"No frame shows the stream", at random.* `now - atomic_load(&asked_ns)` with the clock read first: a frame of vrcompositor's that stored its time between
+  the two made the difference 2^64 less a little. The pictures went back to vrcompositor's frames for 50 ms. The same pattern was in the walls' switch, the half
+  rate, the page's hold and "a stream shows"; all go by `ns_since` (quest1_compat_core.h) now, and tests/test_layer_times.py refuses the pattern.
+- *A picture that could not go by itself was black for the frames already recorded.* They have Monado's last picture now, as long as Monado has one (`qmc.pictured`).
+- *The PC changes the stream's size.* The last picture would have stayed until the stream's end: buffers of the old size were taken for "all in use". The pictures
+  go with vrcompositor's frames until the old buffers are freed (10 s). Not tried with a real change of size.
+- *A mesh of the walls freed while the copy draws it* from the list before the newest one: it is waited for too (`ql.drawn`).
+
+## 2026-12-24: The spectator's picture drawn into the encoder's memory
+
+The owner: the PC's view of the headset (Remote Play's spectator) "really makes the headset lag"; vrcompositor has to hold the panels' rate with it,
+104 Hz over a stream and 72 in a Quest game. **Nothing below is measured on the headset yet**: what it was is read in the code and in the
+sections above, what it is was checked on a PC (at the end).
+
+**What it took from a frame**, by reading:
+
+| Step | Thread, CPU | Cost |
+| --- | --- | --- |
+| Two passes (luma 1280x720, chroma 640x360) and two copies from image to buffer | recorded by the vsync thread (FIFO 98) with the warp's lock held; the GPU's **ring 0**, the warp's queue | 1.4-2.0 ms of GPU (2026-12-16), before all of vrcompositor's and a game's work, 35 times a second |
+| A cache invalidate and a copy into `/dev/shm` | `Quest1 spect`, normal, CPUs 4-7 | 1.4 MB a picture |
+| A copy into the encoder's (uncached) buffer | Steam's `CVRStreamThread`, for each frame Steam asks for: 60 a second | 1.4 MB a frame |
+| The encode, the sending | venus, Steam | 60 a second, of 35 pictures |
+
+And two that do not show as the spectator's own:
+
+- **Steam's page over a stream lost what had been won the night before** (docs/performance.md: Monado reads the page's own texture, vrcompositor
+  5.8 -> 2.8 ms a frame). Monado took no page while a session ran, as the spectator's picture did not know them. And the
+  layer left none to it either: any head-locked overlay forbade it, and Remote Play's watching icon is one, there for the whole session.
+- With 104 Hz the picture was made every third vsync by the clock, and at 80 Hz every second or third, as the thread woke.
+
+**Now:**
+
+1. **One pass, into the buffer the encoder reads** (`quest1_spect_gpu.h`). The NV12 frame is seen as an RGBA picture of 320 pixels a row: a pixel is four
+   lumas, or two pairs of U and V. A quarter of the pixels, one target, in the one format that is known to be drawn row by row here (the
+   warp's own, with `QUEST1_WARP_USAGE=0`), and no copy, by the GPU or a CPU.
+2. **The buffers** (`quest1_spect_proto.h`, `quest1_spect_pool.h`, `src/v4l2shim/quest1_spect_client.h`). As Steam sets its encoder up, `quest1_v4l2` asks
+   Monado for four, laid out as venus wants them, and registers them with the driver as raw frames beside Steam's own. A frame of Steam's
+   is then queued as one of those. A buffer is on one side at a time, passed on by a packet: nothing is written while it is encoded, and with
+   nobody taking pictures none is made.
+3. **A Vulkan device and a thread of its own** (`Quest1 spect`, FIFO 1, CPUs 4-6). The vsync thread writes down what to draw and goes on. The queue is on
+   ring 1, vrcompositor's, below the warp's, and the picture is drawn in four bands, between which the GPU can go to the warp.
+   Not on a ring below: the pass reads vrcompositor's image, which is only given back when it is done (`direct_spect::hold`; before, ring
+   0 saw to that by coming first). Of the stream's four buffers one held longer is already one too many (a build capped at three refused a frame
+   3 times a second, 2026-12-04), and a refused frame costs 3 ms.
+4. **In whole vsyncs, and after a frame that came in time** (`quest1_spect_pace.h`): every 2nd at 60, 72 and 80 Hz, every 3rd at 90 and 104. When vrcompositor
+   missed its frame, the picture waits for the next one, two vsyncs at most.
+5. **A panel left out of the frame is drawn from its texture here too** (`quest1_spect_page.h`: cells of 40 pixels, the texture's coordinates
+   at their corners as the warp works them out). So Monado reads the pages during a session as at any time, and the layer lets it unless a
+   head-locked overlay lies over the page, or nearer to it than a turn of the head between two frames (`quest1_page_hud.h`). Its log says so then ("a head-locked
+   overlay ... lies over the panel"), and there vrcompositor draws the page as before.
+6. **An encode for each picture**: a frame of Steam's waits up to 34 ms for the next one. Steam's clock is kept under its limit as before (`quest1_encode_clock.h`).
+
+**When the old way is taken.** Another capture than Steam's own (q1screencast), a Monado that starts again during a session, buffers the
+driver refuses: the picture goes to `/dev/shm/quest1-spectator` as before, by the same pass and one copy, and into the encoder by another. If the
+panel's texture cannot be read by the second device, Monado takes no page while the spectator runs.
+
+**Ruled out:** the display controller's writeback, which has the picture as the lens wants it; its rotator and scaler, which can neither turn a picture to the
+head's new pose nor put the frame over the stream's; a pass at a lower size (the PC's picture would lose what it has).
+
+**One colour changed**, to what the panels show: half transparent edges of overlays over a stream were too dark in the spectator's picture. Its shader multiplied them by their
+opacity once more, as is right only for a keyed picture (found by the test below).
+
+**Checked on a PC**: `test_spect_gpu.c` draws 24 scenes on Mesa's software Vulkan (the frame, a picture under it, keyed, dimmed, alone, a panel, head-locked overlays, each
+turned and straight, laid out as the encoder's frame and as the file's) and compares luma and chroma with the same composition worked out step by step: within 3 of 255.
+`test_spect_page.c`: a bent page's texture is read within 0.4 texels of where the exact ray falls, and none of it is missed. `test_spect_client.c`: both ends of the
+socket, 20,000 random steps, no buffer ever on both sides; Monado gone, buffers refused, a client that lies. `test_spect_pace.c`, `test_page_hud.c`.
+
+**To measure**: `tools/headset-dev/spectcost.py LABEL encode` takes the pictures as Steam does, without a PC (`venctest -M`), and prints the GPU's time by
+context, the frame rates, the pictures and the threads; `spect-knobs.patch` switches the ring, the copies and the pages live. To look at first: whether venus takes
+Monado's buffers ("and Monado's 4" in the library's log line of the raw frames), and the colours and rows of what comes out.

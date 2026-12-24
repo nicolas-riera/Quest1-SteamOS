@@ -35,6 +35,8 @@ static uint32_t qs_mdp_format(const struct qd_swapchain *sc, uint32_t idx, int h
 // Monado (or when it goes away) the layer commits the frames itself.
 
 static void qmc_mon_connected(void); // quest1_compose.c
+static void ql_released(uint32_t i);  // quest1_live.c
+static void ql_image_gone(void);
 
 //! Connect to Monado and hand it the buffers. Returns true when sc->mon_sock is set.
 static bool qs_mon_connect(struct qd_swapchain *sc)
@@ -80,6 +82,7 @@ static bool qs_mon_connect(struct qd_swapchain *sc)
 	sc->hud_sent_sock = 0;
 	qmc_mon_connected();
 	qbd_mon_connected();
+	qrv_mon_connected();
 	qpg_mon_connected();
 	pthread_mutex_unlock(&sc->mutex);
 	qs_wake(sc);
@@ -123,6 +126,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	qmc_frame_locked(sc, idx, &m.stream);
 	if (m.stream.buf < 0) // or the surroundings of SteamVR's home, drawn less often (quest1_backdrop.c)
 		qbd_frame_locked(sc, idx, &m.stream);
+	qrv_frame_locked(sc, idx, &m.stream); // the room view behind it (quest1_roomview.c)
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once
 	qh_release_idle_locked(sc);
 	if (sc->hud_of[idx] && qh_send_locked(sc, sc->mon_sock)) {
@@ -158,13 +162,16 @@ static void qs_mon_read(struct qd_swapchain *sc)
 	for (;;) {
 		ssize_t n = recv(sc->mon_sock, &m, sizeof(m), MSG_DONTWAIT);
 		if (n == (ssize_t)sizeof(m)) {
-			if (m.type == Q1D_RELEASE && m.index < sc->count) {
+			if (m.type == Q1D_RELEASE && m.half == Q1D_STREAM_HALF) {
+				ql_released(m.index);
+			} else if (m.type == Q1D_RELEASE && m.index < sc->count) {
 				sc->driver_owned[m.index] = false;
 				// its stream picture is free too, not only when the image takes a new frame: the image goes back
 				// round-robin, three frames later, and four stream buffers of 16 MB were held where three do
 				// (quest1_compose.c, 2026-12-04)
 				qmc_reserved((int)m.index);
 				qbd_reserved((int)m.index);
+				qrv_reserved((int)m.index);
 			} else if (m.type == Q1D_DISPLAYED)
 				qs_displayed_locked(sc, m.frame);
 			continue;
@@ -347,6 +354,8 @@ static void qs_start(struct qd_swapchain *sc)
 //! After the completer and the fence thread have stopped.
 static void qs_destroy(struct qd_swapchain *sc)
 {
+	qs_twins_forget(sc);
+	ql_image_gone(); // the stream's thread sends its pictures by this swapchain's socket (quest1_live.c): not from here on
 	uint32_t slots = sizeof(sc->retire) / sizeof(sc->retire[0]);
 	for (uint32_t k = sc->retire_head; k != sc->retire_tail; k++)
 		if (sc->retire[k % slots].fd >= 0)
@@ -365,8 +374,10 @@ static void qs_destroy(struct qd_swapchain *sc)
 	pthread_mutex_lock(&qbd.lock);
 	qbd_free_locked(sc);
 	pthread_mutex_unlock(&qbd.lock);
+	pthread_mutex_lock(&qrv.lock);
+	qrv_free_locked(sc);
+	pthread_mutex_unlock(&qrv.lock);
 	qer_reset();
-	qs_twins_forget(sc);
 	for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)
 		for (int h = 0; h < 2; h++)
 			if (sc->half_image[h][k])

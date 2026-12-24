@@ -7,6 +7,7 @@ Installed as /usr/local/lib/q1lang by device/holo-steamvr.sh and device/holo-qam
 
 Usage: q1lang.py lang          the Steam name of the headset's language
        q1lang.py get KEY       one word
+       q1lang.py file          the headset's language's file (for programs that read it themselves: src/encore)
        q1lang.py audio-names   the microphones' names, for PipeWire (device/holo-audio.sh)"""
 import copy
 import json
@@ -139,6 +140,8 @@ def main(argv):
         if text is None:
             return 1
         sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+    elif argv == ["file"]:
+        print(os.path.join(HERE, "lang", STEAM.get(steam_language(), "en") + ".json"))
     elif argv == ["audio-names"]:
         audio_names()
     else:

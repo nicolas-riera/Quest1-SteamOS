@@ -1,0 +1,19 @@
+The dashboard closes at a game's first frame (encore/helper.h).
+
+diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
+--- a/src/runtime/xr/session.cpp
++++ b/src/runtime/xr/session.cpp
+@@ -1,3 +1,4 @@
++#include "encore/helper.h"
+ #include "core/xr_call_trace.h"
+ #include "xr/menu_chord.h"
+ #include "xr/grip_toggle.h"
+@@ -1288,6 +1289,8 @@
+       startup_diagnostics::arm();
+       // Capture tools often inject once the game shows its first frame.
+       injected_modules::log_loaded();
++      // Encore: the dashboard the game was started from, out of its way (once in this process)
++      encore::close_dashboard_once();
+     }
+     startup_diagnostics::note_frame_submitted();
+     if (profile::enabled) {

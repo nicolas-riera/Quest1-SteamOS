@@ -61,6 +61,7 @@
 #include <unistd.h>
 
 #include "quest1_encode_clock.h"
+#include "quest1_spect_client.h"
 #include "quest1_v4l2.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -134,6 +135,9 @@ struct enc {
 	uint64_t frames, keyframes, bytes;
 	uint32_t refused[8];
 	uint64_t t_ret; // when the last bitstream was given to Steam
+	// Monado's pictures, raw frames of their own: b[OUT][sp_at + k], each in the place of Steam's buffer sp_as[k] while it is queued
+	struct q1_spect sp;
+	uint32_t sp_at, sp_as[SPECT_POOL];
 };
 
 // Steam asks for the PC's monitor rate (165 Hz) and feeds the encoder 100 frames a second and more, of a picture that
@@ -238,6 +242,7 @@ static struct enc *adopt(int fd)
 	if (!e)
 		return NULL; // the call goes to the driver as is
 	e->fd = fd;
+	q1_spect_init(&e->sp, q1_sys_poll);
 	e->rdev = st.st_rdev;
 	e->ino = st.st_ino;
 	e->ion = open("/dev/ion", O_RDONLY | O_CLOEXEC);
@@ -286,6 +291,14 @@ static void free_bufs(struct enc *e, int q)
 		close(e->b[q][i].fd);
 	}
 	e->count[q] = 0;
+	if (q == OUT) {
+		for (uint32_t k = 0; k < e->sp.n; k++) {
+			munmap(e->b[OUT][e->sp_at + k].map, e->b[OUT][e->sp_at + k].size);
+			close(e->b[OUT][e->sp_at + k].fd);
+		}
+		q1_spect_leave(&e->sp);
+		q1_spect_init(&e->sp, q1_sys_poll);
+	}
 }
 
 static void forget(struct enc *e)
@@ -486,62 +499,98 @@ static int s_ctrl(struct enc *e, struct v4l2_control *c)
 // --- buffers
 
 static void to_driver(struct enc *e, int q, const struct v4l2_buffer *b, struct v4l2_buffer *d, struct v4l2_plane *p);
+static uint32_t spect_buffers(struct enc *e, struct ionbuf b[SPECT_POOL]);
 
-static int reqbufs(struct enc *e, struct v4l2_requestbuffers *rb)
+//! REQBUFS, with `ns` raw frames of Monado's (sb) beside Steam's: all of them, or an error and none
+static int reqbufs_with(struct enc *e, struct v4l2_requestbuffers *rb, int q, const struct ionbuf *sb, uint32_t ns)
 {
-	int q = qof(rb->type);
-	if (q < 0 || rb->memory != V4L2_MEMORY_MMAP)
-		return sys_ioctl(e->fd, VIDIOC_REQBUFS, rb);
 	struct v4l2_requestbuffers d = *rb;
 	d.memory = V4L2_MEMORY_USERPTR;
-	if (sys_ioctl(e->fd, VIDIOC_REQBUFS, &d) < 0) {
-		int err = errno;
-		logf_("REQBUFS %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", rb->count, strerror(err));
-		errno = err;
-		return -1;
+	d.count += ns;
+	int r = sys_ioctl(e->fd, VIDIOC_REQBUFS, &d), err = errno;
+	const uint32_t all = d.count;
+	if (!ns && r == 0)
+		free_bufs(e, q);
+	if (ns) { // (an encoder that had none: reqbufs) theirs are those after Steam's
+		e->sp_at = r == 0 && all > ns && all <= MAXBUF ? all - ns : 0;
+		memcpy(&e->b[OUT][e->sp_at], sb, ns * sizeof(*sb));
 	}
-	free_bufs(e, q);
-	if (d.count > MAXBUF) {
-		errno = ENOMEM;
-		return -1;
+	if (r < 0) {
+		logf_("REQBUFS %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", rb->count + ns, strerror(err));
+		goto fail;
 	}
+	if (all > MAXBUF || (ns && all <= ns)) {
+		err = ENOMEM;
+		goto fail;
+	}
+	d.count = all - ns;
 	if (q == CAP && !e->cap_size) {
 		struct v4l2_format f = {.type = rb->type};
 		if (sys_ioctl(e->fd, VIDIOC_G_FMT, &f) == 0)
 			e->cap_size = f.fmt.pix_mp.plane_fmt[0].sizeimage;
 	}
 	size_t size = q == CAP ? e->cap_size : e->frame + (e->remap ? e->uv_venus - e->uv_steam : 0);
-	for (uint32_t i = 0; i < d.count; i++)
+	for (uint32_t i = 0; i < d.count; i++) {
 		if (e->ion < 0 || ion_alloc(e, size, &e->b[q][i]) < 0) {
-			int err = errno;
-			logf_("ION buffer of %zu bytes: %s", size, strerror(err));
-			e->count[q] = i;
-			free_bufs(e, q);
-			errno = ENOMEM;
-			return -1;
+			logf_("ION buffer of %zu bytes: %s", size, strerror(errno));
+			err = ENOMEM;
+			goto fail;
 		}
-	e->count[q] = d.count;
-	rb->count = d.count;
+		e->count[q] = i + 1;
+	}
 	// registered with the firmware now, as Android's encoder does: the session's START asserts
 	// (venus_venc_host_driver.c:1754) when its bitstream buffers were not set before it
-	for (uint32_t i = 0; i < d.count; i++) {
+	for (uint32_t i = 0; i < all; i++) {
 		struct v4l2_buffer b = {.index = i, .type = rb->type, .memory = V4L2_MEMORY_MMAP}, db;
 		struct v4l2_plane p;
 		to_driver(e, q, &b, &db, &p);
-		if (sys_ioctl(e->fd, VIDIOC_PREPARE_BUF, &db) < 0)
-			logf_("PREPARE_BUF %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", i, strerror(errno));
+		if (sys_ioctl(e->fd, VIDIOC_PREPARE_BUF, &db) < 0) {
+			err = errno;
+			logf_("PREPARE_BUF %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", i, strerror(err));
+			if (i >= d.count)
+				goto fail;
+		}
 	}
+	rb->count = d.count;
 	if (d.count) {
 		char s[5];
 		if (q == OUT)
-			logf_("raw frames: %s %ux%u, stride %u, %u lines, %u buffers%s", fourcc(e->pix, s), e->w, e->h,
-			      e->stride, e->scan, d.count,
+			logf_("raw frames: %s %ux%u, stride %u, %u lines, %u buffers%s%s", fourcc(e->pix, s), e->w, e->h,
+			      e->stride, e->scan, d.count, ns ? " and Monado's 4" : "",
 			      e->uv_len && e->uv_steam != e->uv_venus ? e->remap ? ", UV plane remapped" : ", UV plane moved"
 			                                              : "");
 		else
 			logf_("bitstream: %s, %u buffers of %zu kB", fourcc(e->codec, s), d.count, size / 1024);
 	}
 	return 0;
+fail:
+	if (r == 0) { // the driver lets go of them first
+		struct v4l2_requestbuffers none = {.type = rb->type, .memory = V4L2_MEMORY_USERPTR};
+		sys_ioctl(e->fd, VIDIOC_REQBUFS, &none);
+	}
+	if (r == 0 || ns)
+		free_bufs(e, q);
+	errno = err;
+	return -1;
+}
+
+static int reqbufs(struct enc *e, struct v4l2_requestbuffers *rb)
+{
+	int q = qof(rb->type);
+	if (q < 0 || rb->memory != V4L2_MEMORY_MMAP)
+		return sys_ioctl(e->fd, VIDIOC_REQBUFS, rb);
+	// Monado's own frames beside Steam's (spect_buffers), in an encoder that has none yet
+	struct ionbuf sb[SPECT_POOL];
+	const uint32_t ns = q == OUT && rb->count && !e->count[OUT] && !e->sp.n ? spect_buffers(e, sb) : 0;
+	if (ns) {
+		struct v4l2_requestbuffers with = *rb;
+		if (reqbufs_with(e, &with, q, sb, ns) == 0) {
+			*rb = with;
+			return 0;
+		}
+		logf_("spectator: the encoder does not take Monado's buffers: its pictures are copied");
+	}
+	return reqbufs_with(e, rb, q, NULL, 0);
 }
 
 static bool mine(struct enc *e, struct v4l2_buffer *b, int *q)
@@ -611,34 +660,69 @@ static void to_driver(struct enc *e, int q, const struct v4l2_buffer *b, struct 
 	p->reserved[1] = 0;
 }
 
-// --- Steam's VR stream (Remote Play spectator in Frame mode): Monado's frames straight into the encoder ---
+// --- Steam's VR stream (Remote Play spectator in Frame mode): Monado's pictures, encoded ---
 //
 // Steam encodes what IVROverlayView gives it (src/rpspectator/quest1_overlayview.c): an OpenGL texture it turns into
-// NV12 on llvmpipe and reads back. The headset's VR view already exists as NV12 (Monado's spectator file, the one
-// q1screencast streamed as is), so while the proxy says the spectator is on, each raw frame Steam queues is
-// replaced here by Monado's latest one, copied into the buffer as venus lays it out (1.4 MB, as q1screencast), and
-// the proxy's texture never changes. Without a new Monado frame for 0.5 s: dark blue (#1b2838), as before.
+// NV12 on llvmpipe and reads back. The headset's VR view already exists as NV12: Monado draws it. So while the proxy says the
+// spectator is on, each raw frame Steam queues is replaced here, and the proxy's texture never changes.
+//
+// Since 2026-12-24 by the very buffer that Monado drew it into (quest1_spect_client.h): as Steam sets the encoder up, Monado's buffers are
+// registered with the driver as raw frames beside Steam's own, and one of those is queued in the place of Steam's. No copy (it was two of
+// 1.4 MB for each frame), and a frame for each new picture: Steam asks for 60 a second and waits here for the next one, where a picture
+// was copied, encoded and sent twice.
+//
+// Without those buffers (an older Monado, or one that started again meanwhile): out of Monado's file, the one q1screencast streams, copied
+// into Steam's buffer as venus lays it out. Without a new picture for 0.5 s: dark blue (#1b2838), as before.
 #define SPECT_FILE "/dev/shm/quest1-spectator"
 #define SPECT_MAGIC 0x32535051u // "QPS2": NV12, BT.709 full range
 #define SPECT_HEADER 4096
+#define SPECT_STALE_MS 500
+#define SPECT_NEXT_MS 34 // the longest wait for the next picture: one of 30 a second
 struct spect_header {
 	uint32_t magic, width, height, stride, frame_bytes;
 	uint32_t index, seq;
 };
-
-static double mono_s(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
 
 static int64_t spect_until_ms; // the proxy's last request + 0.5 s, CLOCK_MONOTONIC
 
 //! Called by the IVROverlayView proxy for each view it serves Steam's VR stream
 EXPORT void quest1_v4l2_spectator(void)
 {
-	__atomic_store_n(&spect_until_ms, (int64_t)(mono_s() * 1000) + 500, __ATOMIC_RELAXED);
+	__atomic_store_n(&spect_until_ms, (int64_t)(now_ns() / 1000000) + SPECT_STALE_MS, __ATOMIC_RELAXED);
+}
+
+//! Monado's buffers for an encoder that is being set up while the spectator is on, into b: how many (0: none, the file then)
+static uint32_t spect_buffers(struct enc *e, struct ionbuf b[SPECT_POOL])
+{
+	int fds[SPECT_POOL];
+	// (Steam asked for a view just before; its encoder can take a while to come)
+	const int64_t until = __atomic_load_n(&spect_until_ms, __ATOMIC_RELAXED);
+	if (!until || (int64_t)(now_ns() / 1000000) > until + 10000 || e->pix != V4L2_PIX_FMT_NV12)
+		return 0;
+	if (!q1_spect_connect(&e->sp, e->w, e->h, e->stride, e->scan, e->frame, fds, 1500)) {
+		logf_("spectator: no buffers of Monado's: its pictures are copied");
+		return 0;
+	}
+	for (uint32_t k = 0; k < SPECT_POOL; k++) {
+		off_t size = lseek(fds[k], 0, SEEK_END); // (a dma-buf's)
+		b[k].fd = fds[k];
+		b[k].size = size > 0 ? (size_t)size : e->frame;
+		// for its address, by which the driver knows a buffer: nothing here reads it
+		b[k].map = b[k].size >= e->frame ? sys_mmap(NULL, b[k].size, PROT_READ, MAP_SHARED, fds[k], 0) : MAP_FAILED;
+		if (b[k].map == MAP_FAILED) {
+			logf_("spectator: a buffer of Monado's of %zu bytes for a frame of %u: %s; its pictures are copied", b[k].size, e->frame,
+			      strerror(errno));
+			for (uint32_t i = 0; i < SPECT_POOL; i++) {
+				if (i < k)
+					munmap(b[i].map, b[i].size);
+				close(fds[i]);
+			}
+			q1_spect_leave(&e->sp);
+			q1_spect_init(&e->sp, q1_sys_poll);
+			return 0;
+		}
+	}
+	return SPECT_POOL;
 }
 
 static struct {
@@ -646,7 +730,7 @@ static struct {
 	size_t size;
 	ino_t ino;
 	uint32_t seq;
-	double fresh; // when seq last changed
+	uint64_t fresh; // when seq last changed
 } spf;
 
 static const struct spect_header *spect_map(void)
@@ -678,20 +762,43 @@ static const struct spect_header *spect_map(void)
 	return spf.map;
 }
 
-//! Fills raw frame buffer i with the spectator's picture; false if this frame is not the spectator's
-static bool spect_fill(struct enc *e, struct ionbuf *b)
+//! The file's picture, a new one if it comes within SPECT_NEXT_MS; NULL: none for a while
+static const struct spect_header *spect_next(void)
 {
-	double now = mono_s();
-	if ((int64_t)(now * 1000) > __atomic_load_n(&spect_until_ms, __ATOMIC_RELAXED) || e->pix != V4L2_PIX_FMT_NV12 || !b->map)
-		return false;
-	uint8_t *y = b->map, *uv = (uint8_t *)b->map + e->uv_venus;
-	const struct spect_header *h = spect_map();
-	uint32_t seq = h ? __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE) : 0;
-	if (seq && seq != spf.seq) {
-		spf.seq = seq;
-		spf.fresh = now;
+	const uint64_t t0 = now_ns();
+	for (;;) {
+		const struct spect_header *h = spect_map();
+		uint32_t seq = h ? __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE) : 0;
+		const uint64_t now = now_ns();
+		const bool new = seq && seq != spf.seq;
+		if (new) {
+			spf.seq = seq;
+			spf.fresh = now;
+		}
+		if (new || !seq || now - t0 >= SPECT_NEXT_MS * 1000000ull)
+			return seq && now - spf.fresh <= SPECT_STALE_MS * 1000000ull ? h : NULL;
+		usleep(2000);
 	}
-	if (h && seq && now - spf.fresh <= 0.5 && h->width == e->w && h->height == e->h) {
+}
+
+//! Whether this raw frame of Steam's is to be the spectator's
+static bool spect_on(const struct enc *e)
+{
+	return (int64_t)(now_ns() / 1000000) <= __atomic_load_n(&spect_until_ms, __ATOMIC_RELAXED) && e->pix == V4L2_PIX_FMT_NV12;
+}
+
+//! Fills a raw frame buffer of Steam's with the spectator's picture: out of the file, the last one of Monado's that the encoder still has, or
+//! dark blue
+static void spect_fill(struct enc *e, struct ionbuf *b)
+{
+	uint8_t *y = b->map, *uv = (uint8_t *)b->map + e->uv_venus;
+	const int cur = e->sp.cur;
+	if (cur >= 0 && e->sp.in_enc[cur] && now_ns() - e->sp.came_ns <= SPECT_STALE_MS * 1000000ull) {
+		memcpy(b->map, e->b[OUT][e->sp_at + (uint32_t)cur].map, (size_t)e->stride * (e->scan + e->h / 2));
+		return;
+	}
+	const struct spect_header *h = e->sp.sock < 0 ? spect_next() : NULL;
+	if (h && h->width == e->w && h->height == e->h) {
 		const uint8_t *f = (const uint8_t *)h + SPECT_HEADER + (size_t)(h->index & 1) * h->frame_bytes;
 		const uint8_t *fuv = f + (size_t)h->stride * h->height;
 		for (uint32_t j = 0; j < e->h; j++)
@@ -708,6 +815,26 @@ static bool spect_fill(struct enc *e, struct ionbuf *b)
 				r[i] = 137, r[i + 1] = 121;
 		}
 	}
+}
+
+//! Queues Monado's picture in the place of Steam's raw frame b. False: none is there, or the driver does not take it
+static bool spect_queue(struct enc *e, const struct v4l2_buffer *b, struct v4l2_buffer *d, struct v4l2_plane *p)
+{
+	const int k = e->sp.n ? q1_spect_take(&e->sp, now_ns, SPECT_NEXT_MS, SPECT_STALE_MS * 1000000ull) : -1;
+	if (k < 0)
+		return false;
+	struct v4l2_buffer m = *b;
+	m.index = e->sp_at + (uint32_t)k;
+	to_driver(e, OUT, &m, d, p);
+	p->bytesused = e->frame;
+	if (sys_ioctl(e->fd, VIDIOC_QBUF, d) < 0) {
+		logf_("spectator: QBUF of Monado's buffer %d: %s; its pictures are copied", k, strerror(errno));
+		q1_spect_leave(&e->sp); // (Monado goes on with the file)
+		e->sp.cur = -1;
+		return false;
+	}
+	q1_spect_queued(&e->sp, k);
+	e->sp_as[k] = b->index;
 	return true;
 }
 
@@ -718,21 +845,24 @@ static int qbuf(struct enc *e, struct v4l2_buffer *b)
 		return sys_ioctl(e->fd, VIDIOC_QBUF, b);
 	struct v4l2_buffer d;
 	struct v4l2_plane p;
-	to_driver(e, q, b, &d, &p);
-	if (q == OUT) {
-		if (spect_fill(e, &e->b[q][b->index]))
-			; // written where venus reads it
-		else if (e->uv_len && e->uv_steam != e->uv_venus && !e->remap)
-			memmove(e->b[q][b->index].map + e->uv_venus, e->b[q][b->index].map + e->uv_steam, e->uv_len);
-		p.bytesused = e->frame;
+	const bool spect = q == OUT && spect_on(e);
+	if (q == OUT)
 		q1_encode_queued(&enc_clock);
-	}
-	int r = sys_ioctl(e->fd, VIDIOC_QBUF, &d);
-	if (r < 0) {
-		int err = errno;
-		logf_("QBUF %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", b->index, strerror(err));
-		errno = err;
-		return r;
+	if (!spect || !spect_queue(e, b, &d, &p)) {
+		to_driver(e, q, b, &d, &p);
+		if (q == OUT) {
+			if (spect)
+				spect_fill(e, &e->b[q][b->index]); // written where venus reads it
+			else if (e->uv_len && e->uv_steam != e->uv_venus && !e->remap)
+				memmove(e->b[q][b->index].map + e->uv_venus, e->b[q][b->index].map + e->uv_steam, e->uv_len);
+			p.bytesused = e->frame;
+		}
+		if (sys_ioctl(e->fd, VIDIOC_QBUF, &d) < 0) {
+			int err = errno;
+			logf_("QBUF %s %u: %s", q == OUT ? "OUTPUT" : "CAPTURE", b->index, strerror(err));
+			errno = err;
+			return -1;
+		}
 	}
 	b->flags = (d.flags & BUF_FLAGS_KEPT) | V4L2_BUF_FLAG_QUEUED;
 	if (q == OUT && e->out_on_pending) {
@@ -798,6 +928,11 @@ static int dqbuf(struct enc *e, struct v4l2_buffer *b)
 		}
 		struct pollfd pf = {.fd = e->fd, .events = POLLIN};
 		q1_sys_poll(&pf, 1, 1000); // a frame follows at once; DQBUF itself waits or says EAGAIN
+	}
+	if (q == OUT && d.index >= e->sp_at && d.index - e->sp_at < e->sp.n) { // Monado's, in the place of Steam's
+		const uint32_t k = d.index - e->sp_at;
+		q1_spect_done(&e->sp, (int)k);
+		d.index = e->sp_as[k];
 	}
 	if (d.index >= e->count[q]) {
 		errno = EINVAL;
@@ -907,6 +1042,9 @@ EXPORT int ioctl(int fd, unsigned long req, ...)
 			logf_("%s: %s", req == VIDIOC_STREAMON ? "STREAMON" : "STREAMOFF", strerror(err));
 			errno = err;
 		}
+		// (the raw frames that were queued are nobody's again)
+		for (uint32_t k = 0; r == 0 && req == VIDIOC_STREAMOFF && *(int *)arg == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE && k < e->sp.n; k++)
+			q1_spect_done(&e->sp, (int)k);
 		return r;
 	}
 	}

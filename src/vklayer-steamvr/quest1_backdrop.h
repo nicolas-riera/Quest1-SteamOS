@@ -165,47 +165,50 @@ static inline bool qbd_rect(const float u[48], const float lo[3], const float hi
 	return true;
 }
 
-//! One more rectangle of what is drawn over the surroundings: at most Q1D_COVERS of them, the two whose union adds the least area joined
-//! when there are more
-static inline void qbd_cover(struct q1d_stream_half *s, const float rect[4])
+//! The outline (qer_add_outline) in a w x h eye of the box lo..hi of a draw's own coordinates, with the draw's uniforms: the box's edges,
+//! 12 at most. 0: some of it is behind the eye, or beside it: its rectangle then (qbd_rect).
+#define QBD_EDGES 12
+static inline unsigned qbd_outline(const float u[48], const float lo[3], const float hi[3], int w, int h, float s[QBD_EDGES][4])
 {
-	float r[Q1D_COVERS + 1][4];
-	unsigned n = s->ncover;
-	if (n > Q1D_COVERS)
-		return; // (Q1D_COVER_ALL)
-	memcpy(r, s->cover, sizeof(s->cover));
-	memcpy(r[n++], rect, sizeof(r[0]));
-	while (n > 1) {
-		unsigned bi = 0, bj = 1;
-		float best = 1e9f, u[4] = {0};
-		for (unsigned i = 0; i < n; i++)
-			for (unsigned j = i + 1; j < n; j++) {
-				const float m[4] = {fminf(r[i][0], r[j][0]), fminf(r[i][1], r[j][1]), fmaxf(r[i][2], r[j][2]), fmaxf(r[i][3], r[j][3])};
-				const float more = (m[2] - m[0]) * (m[3] - m[1]) - (r[i][2] - r[i][0]) * (r[i][3] - r[i][1]) -
-				                   (r[j][2] - r[j][0]) * (r[j][3] - r[j][1]);
-				if (more < best) {
-					best = more, bi = i, bj = j;
-					memcpy(u, m, sizeof(u));
-				}
-			}
-		if (n <= Q1D_COVERS && best > 0) // room for them all, and joining two would only cover more
-			break;
-		memcpy(r[bi], u, sizeof(u));
-		memcpy(r[bj], r[--n], sizeof(u));
+	const float *M = u, *V = u + 16, *P = u + 32;
+	float at[8][2];
+	for (int k = 0; k < 8; k++) {
+		const float p[3] = {k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]};
+		float r[3], e[3], c[4];
+		for (int i = 0; i < 3; i++)
+			r[i] = M[i * 4] * p[0] + M[i * 4 + 1] * p[1] + M[i * 4 + 2] * p[2] + M[i * 4 + 3];
+		for (int i = 0; i < 3; i++)
+			e[i] = V[i * 4] * r[0] + V[i * 4 + 1] * r[1] + V[i * 4 + 2] * r[2] + V[i * 4 + 3];
+		for (int i = 0; i < 4; i++)
+			c[i] = P[i * 4] * e[0] + P[i * 4 + 1] * e[1] + P[i * 4 + 2] * e[2] + P[i * 4 + 3];
+		if (!(c[3] > 0.02f))
+			return 0;
+		at[k][0] = (0.5f + 0.5f * c[0] / c[3]) * (float)w, at[k][1] = (0.5f - 0.5f * c[1] / c[3]) * (float)h;
 	}
-	s->ncover = n;
-	memcpy(s->cover, r, sizeof(s->cover));
+	unsigned n = 0;
+	for (int k = 0; k < 8; k++)
+		for (int axis = 0; axis < 3; axis++)
+			if (!(k & (1 << axis))) {
+				memcpy(s[n], at[k], sizeof(at[k]));
+				memcpy(s[n++] + 2, at[k | (1 << axis)], sizeof(at[k]));
+			}
+	return n;
 }
 
-//! The share of the eye that they cover: 1 when it is not known
-static inline float qbd_cover_area(const struct q1d_stream_half *s)
+//! Cells more of what is drawn over the picture
+static inline void qbd_cover(struct q1d_stream_half *s, const uint64_t cells[Q1D_CELL_ROWS])
 {
-	if (s->ncover > Q1D_COVERS)
-		return 1;
-	float a = 0;
-	for (unsigned i = 0; i < s->ncover; i++)
-		a += (s->cover[i][2] - s->cover[i][0]) * (s->cover[i][3] - s->cover[i][1]);
-	return fminf(1, a);
+	if (s->ncover == Q1D_COVER_ALL)
+		return;
+	s->ncover = 0;
+	for (int y = 0; y < Q1D_CELL_ROWS; y++)
+		s->ncover += (uint32_t)__builtin_popcountll(s->cells[y] |= cells[y]);
+}
+
+//! The share of a w x h eye that they cover: 1 when it is not known
+static inline float qbd_cover_area(const struct q1d_stream_half *s, int w, int h)
+{
+	return s->ncover == Q1D_COVER_ALL ? 1 : (float)s->ncover / (float)(((w + 31) / 32) * ((h + 31) / 32));
 }
 
 //! Too much of the eye is covered for the surroundings to be drawn apart: Monado reads two pictures there, and its pass has a vsync to
