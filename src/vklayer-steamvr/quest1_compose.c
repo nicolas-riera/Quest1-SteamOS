@@ -418,7 +418,7 @@ static void qmc_capture(VkCommandBuffer cb)
 	struct rm_set set;
 	bool known = false;
 	pthread_mutex_lock(&rm_lock);
-	const struct rm_set *pe = rm_set_find(c->slot[0].orig, false);
+	const struct rm_set *pe = rm_set_find(c->slot[0].orig);
 	if (pe && !pe->bad) {
 		set = *pe;
 		known = true;

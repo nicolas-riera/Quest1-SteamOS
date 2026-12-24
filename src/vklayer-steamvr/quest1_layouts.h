@@ -8,6 +8,7 @@
 #ifndef QUEST1_LAYOUTS_H
 #define QUEST1_LAYOUTS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,8 @@ struct ql_layout
 		uint32_t binding, count;
 		int type;
 	} b[QL_BINDINGS];
+	unsigned sets; //!< descriptor sets made with it (quest1_sets.h)
+	bool gone;     //!< the app has destroyed it, they keep it
 	struct ql_layout *next;
 };
 
@@ -48,7 +51,7 @@ static inline struct ql_layout *ql_put(struct ql_table *t, uint64_t l)
 {
 	struct ql_layout *e = ql_find(t, l);
 	if (!e) {
-		e = malloc(sizeof(*e));
+		e = calloc(1, sizeof(*e));
 		if (!e)
 			return NULL;
 		e->next = t->head[ql_hash(l)];
@@ -56,22 +59,32 @@ static inline struct ql_layout *ql_put(struct ql_table *t, uint64_t l)
 		t->count++;
 	}
 	struct ql_layout *next = e->next;
+	const unsigned sets = e->sets;
 	memset(e, 0, sizeof(*e));
 	e->l = l;
 	e->next = next;
+	e->sets = sets;
 	return e;
+}
+
+//! Out of the table, not freed.
+static inline void ql_take(struct ql_table *t, struct ql_layout *e)
+{
+	for (struct ql_layout **p = &t->head[ql_hash(e->l)]; *p; p = &(*p)->next)
+		if (*p == e) {
+			*p = e->next;
+			t->count--;
+			return;
+		}
 }
 
 static inline void ql_del(struct ql_table *t, uint64_t l)
 {
-	for (struct ql_layout **p = &t->head[ql_hash(l)]; *p; p = &(*p)->next)
-		if ((*p)->l == l) {
-			struct ql_layout *e = *p;
-			*p = e->next;
-			free(e);
-			t->count--;
-			return;
-		}
+	struct ql_layout *e = ql_find(t, l);
+	if (!e || e->sets) // (they point to it)
+		return;
+	ql_take(t, e);
+	free(e);
 }
 
 #endif

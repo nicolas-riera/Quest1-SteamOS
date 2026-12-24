@@ -30,8 +30,36 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice device, co
 		next = (PFN_vkAllocateDescriptorSets)device_of(device)->gdpa(device, "vkAllocateDescriptorSets");
 	VkResult r = next(device, ai, out);
 	if (r == VK_SUCCESS)
-		rm_note_sets(ai, out);
+		rm_note_sets(device, ai, out);
 	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL FreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t n,
+                                                         const VkDescriptorSet *sets)
+{
+	static PFN_vkFreeDescriptorSets next;
+	if (!next)
+		next = (PFN_vkFreeDescriptorSets)device_of(device)->gdpa(device, "vkFreeDescriptorSets");
+	rm_forget_sets(device, n, sets);
+	return next(device, pool, n, sets);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL ResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags)
+{
+	static PFN_vkResetDescriptorPool next;
+	if (!next)
+		next = (PFN_vkResetDescriptorPool)device_of(device)->gdpa(device, "vkResetDescriptorPool");
+	rm_forget_pool(device, pool, false);
+	return next(device, pool, flags);
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks *alloc)
+{
+	static PFN_vkDestroyDescriptorPool next;
+	if (!next)
+		next = (PFN_vkDestroyDescriptorPool)device_of(device)->gdpa(device, "vkDestroyDescriptorPool");
+	rm_forget_pool(device, pool, true);
+	next(device, pool, alloc);
 }
 
 static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t nw, const VkWriteDescriptorSet *w,
