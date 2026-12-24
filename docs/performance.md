@@ -23,10 +23,16 @@ found in that page's elements, backgrounds or masks, so the compositor likely ke
 (Steam's start-up is the suspect, not checked). The likely one, read in Steam's web files (the PC client's) and not yet
 checked on the headset: `images/steam_spinner.png`, an APNG of 180 frames at 60 a second that repeats for ever (the
 loading spinner, also preloaded by the start-up movie's page). No such image was in the page's DOM while the thread
-was busy. Ready in `src/q1qam/inject.js` and tested on a made-up page, **switched off until a cure is shown to work on
-the headset** (`IMAGE_CURE`): moving images are told by their bytes, and once the last of them has left the screen one
-of `repaint`, `layer`, `blink`, `unload` or `relayout` is run, once. To do: name the image, see whether it comes back
-after navigating, and only then a fix (hiding the page for a moment may lose the gamepad's focus and the scroll positions).
+was busy.
+
+**On the headset** (the same evening): that spinner shown costs 11-12 % of a core and nothing once removed, and the
+animation is back after some starts of Steam only (2 restarts of 3 and one first start). Tried on a busy page, in this
+order: a repaint, a new layer, the spinner shown off screen and removed, a hidden image's source taken away: nothing.
+**The page one pixel taller for 0.3 s** (`Emulation.setDeviceMetricsOverride`, then cleared): 15.5 % -> 0.0 %, still
+0.0 % 10 s later, gamepad focus and scroll positions as before. `q1qamd` does it once for each new main window, when no
+moving image has been on screen for 30 s (`unstickImages` in src/q1qam/inject.js; the images are told by their bytes,
+nothing is named). Not checked: whether the nudge can be seen with the headset worn, the fix as installed, and the
+figure with the dashboard hidden.
 
 The dashboard hidden was not measured: without a scene application SteamVR's home keeps it open (`vrdash hide`).
 

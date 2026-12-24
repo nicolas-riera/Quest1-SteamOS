@@ -164,68 +164,42 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
-  // moving images that nothing shows: found by their bytes, the cure once each time the last one leaves the screen
+  // the image that moves where nothing shows it: the main page is named for a nudge once, when no spinner has been on
+  // screen for 30 s
   {
     const bytes = (...p) => Uint8Array.from(p.flatMap((x) => typeof x === 'string' ? [...x].map((c) => c.charCodeAt(0)) : x));
     const chunk = (type) => bytes([0, 0, 0, 0], type, [0, 0, 0, 0]);
-    const files = {
-      'a/spinner.png': bytes([0x89], 'PNG', [13, 10, 26, 10], [...chunk('IHDR')], [...chunk('acTL')], [...chunk('IDAT')]),
-      'a/still.png': bytes([0x89], 'PNG', [13, 10, 26, 10], [...chunk('IHDR')], [...chunk('IDAT')]),
-    };
-    let fetched = 0;
-    const win = { g_PopupManager: { GetPopupForVROverlayKey: () => ({ window: page }) } };
-    const image = (src) => {
-      const at = { src };
-      return { tagName: 'IMG', isConnected: true, shown: true, get currentSrc() { return at.src; },
-        getAttribute: () => at.src, setAttribute: (n, v) => { at.src = v; },
-        getClientRects() { return this.shown ? [1] : []; }, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
-    };
-    let watcher;
-    const style = { transform: '', opacity: '', display: '' }, seen = [];
-    const page = {
-      document: { images: [], documentElement: { style }, querySelectorAll: () => [] },
-      getComputedStyle: () => ({ visibility: 'visible' }),
-      IntersectionObserver: class { constructor(f) { this.f = f; seen.push(this); } observe() {} disconnect() {} },
-      MutationObserver: class { constructor(f) { watcher = f; } observe() {} disconnect() {} },
-    };
-    const timers = [];
+    const png = (...types) => bytes([0x89], 'PNG', [13, 10, 26, 10], ...types.map((t) => [...chunk(t)]));
+    const files = { 'a/spinner.png': png('IHDR', 'acTL', 'IDAT'), 'a/still.png': png('IHDR', 'IDAT') };
+    let now = 1000, fetched = 0, page;
+    const win = { __q1qamConfig: { port: 1, token: 't', icon: '' },
+      g_PopupManager: { GetPopupForVROverlayKey: () => ({ window: page }) } };
+    const image = (src) => ({ src, currentSrc: src, width: 100,
+      getBoundingClientRect() { return { width: this.width, height: this.width }; } });
+    const spinner = image('a/spinner.png');
+    const newPage = () => ({ innerWidth: 1280, innerHeight: 720, getComputedStyle: () => ({ visibility: 'visible' }),
+      document: { title: 'main', visibilityState: 'visible', images: [spinner, image('a/still.png'), image('a/photo.jpg')] } });
+    page = newPage();
     await run(all, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }, {
-      window: Object.assign(win, { __q1qamConfig: { port: 1, token: 't', icon: '' } }),
-      setTimeout: (f) => { timers.push(f); return 1; }, clearTimeout: () => {},
-      setInterval: () => { throw new Error('no timer while no cure is chosen'); },
+      window: win, Date: { now: () => now },
       fetch: (u) => { if (!files[u]) return Promise.resolve({ text: () => Promise.resolve(all[u.replace(BASE, '')] || '') });
         fetched++; return Promise.resolve({ arrayBuffer: () => Promise.resolve(files[u].buffer) }); },
     });
-    const look = async (cure) => { const r = win.__q1qam.restImages(cure); await new Promise((d) => setImmediate(d)); return r; };
-    const tick = () => { while (timers.length) timers.shift()(); };
-    const spinner = image('a/spinner.png'), still = image('a/still.png'), photo = image('a/photo.jpg');
-    page.document.images = [spinner, still, photo];
-    check(await look('layer') === 'reading', 'the pictures read first');
-    check(await look('layer') === 'shown' && fetched === 2 && !style.transform, 'a spinner on screen is left alone; no JPEG read');
-    spinner.shown = false;
-    check(await look('layer') === 'waiting' && !style.transform, 'not at once');
-    check(await look('layer') === 'cured: layer' && style.transform === 'translateZ(0)', 'gone for two looks');
-    tick();
-    check(style.transform === '' && await look('layer') === 'nothing', 'put back, and only once');
-    watcher([{ addedNodes: [image('a/spinner.png')] }]);
-    check(await look('layer') === 'waiting' && await look('layer') === 'cured: layer', 'one that came and went between looks');
-    tick();
-    spinner.shown = true;
-    await look('unload');
-    spinner.shown = false;
-    await look('unload');
-    check(await look('unload') === 'cured: unload' && spinner.getAttribute().startsWith('data:image/gif') &&
-      still.getAttribute() === 'a/still.png', 'only the moving one not shown loses its picture');
-    seen[0].f([{ isIntersecting: true }]);
-    check(spinner.getAttribute() === 'a/spinner.png', 'and gets it back as soon as it is shown');
-    spinner.shown = true;
-    await look('unload');
-    spinner.shown = false;
-    await look('unload'); await look('unload');
-    win.__q1qam.deinit();
-    check(spinner.getAttribute() === 'a/spinner.png', 'given back on reinjection');
+    const look = async (later = 0) => { now += later; const r = win.__q1qam.unstickImages();
+      await new Promise((d) => setImmediate(d)); return r; };
+    check(await look() === null && await look(60000) === null && fetched === 2, 'a spinner on screen is waited for; no JPEG read');
+    spinner.width = 0;
+    check(await look(29000) === null, 'not before 30 s without one');
+    page.document.visibilityState = 'hidden';
+    check(await look(2000) === null, 'not while the page draws nothing');
+    page.document.visibilityState = 'visible';
+    const r = await look();
+    check(r && r.title === 'main' && r.width === 1280 && r.height === 720, 'the page to nudge: ' + JSON.stringify(r));
+    check(await look(60000) === null, 'once');
+    page = newPage();
+    check(await look() === null && (await look(31000))?.title === 'main', 'and again for a new window');
     delete win.g_PopupManager;
-    check(win.__q1qam.restImages('layer') === 'no page', 'no window: silent');
+    check(win.__q1qam.unstickImages() === null, 'no window: silent');
   }
 
   // the refresh rate slider, components deep in the Performance tab: our text under it, for the experimental rates only
