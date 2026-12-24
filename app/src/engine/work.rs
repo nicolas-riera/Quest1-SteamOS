@@ -20,6 +20,7 @@ pub const DOWNLOAD: u64 = 2_900_000_000;
 pub const INSTALL: &[(&str, f64)] = &[
     ("files", 5.0),
     ("boot", 45.0),
+    ("prep", 5.0),
     ("holo", 21.0),
     ("pkgs", 120.0),
     ("frame", 80.0),
@@ -224,10 +225,7 @@ impl Work {
             let own = if self.channel == Channel::Local { web::local().map(|l| l.0) } else { None };
             let img = own.clone().unwrap_or_else(|| sys::cache_dir().join("installer.img"));
             if own.is_none() {
-                let man = web::manifest(self.channel)?;
-                let f = &man["files"]["installer.img"];
-                let (size, sum) = (f["size"].as_u64().unwrap_or(0), f["sha256"].as_str().unwrap_or("").to_string());
-                web::download(&(self.channel.base() + "installer.img"), &img, &sum, &self.stop, |n| tell(Event::Progress("files".into(), n, size)))?;
+                web::installer(self.channel, &img, &self.stop, |n, size| tell(Event::Progress("files".into(), n, size)))?;
             }
             let size = std::fs::metadata(&img)?.len();
             tell(Event::Done("files".into()));
@@ -957,7 +955,7 @@ mod tests {
         let mut c = Course::new(INSTALL);
         c.event(&Event::Done("boot".into()));
         c.event(&Event::Start("charge".into()));
-        assert_eq!((c.step(), c.steps[3].0.as_str()), ("charge", "holo"));
+        assert_eq!((c.step(), c.steps[3].0.as_str()), ("charge", "prep"));
     }
 
     #[test]

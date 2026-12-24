@@ -175,9 +175,10 @@ class World:
                  manifest=None, whole=False)
         return types.SimpleNamespace(**dict(d, **kw))
 
-    def make(self, v, fresh=False, valve=1, die=None, whole=False):
+    def make(self, v, fresh=False, valve=1, die=None, whole=False, fail=None):
         """An install or update to release v, in a child process; die: the number of the file operation at which it is
-        killed (as a power cut would, but for what was not on the disk yet). Returns its exit status."""
+        killed (as a power cut would, but for what was not on the disk yet); fail: the component that fails once its files
+        are there. Returns its exit status."""
         import bootimg
         import update
         a = self.args(v, fresh=fresh, whole=whole)
@@ -190,7 +191,7 @@ class World:
                 os.dup2(out, 2)
                 sys.stdout = sys.stderr = os.fdopen(1, "w", buffering=1)
                 bootimg.PARTS = self.parts
-                update.Context = fake_context(self, valve)
+                update.Context = fake_context(self, valve, fail)
                 man = update.local_manifest(a.prebuilt, a.commit)
                 a.manifest = os.path.join(self.tmp, "manifest.json")
                 write(a.manifest, json.dumps(man))
@@ -246,14 +247,23 @@ ls %s/N/var/lib/pacman/local | tr '\\n' ' '; echo
                 f.write(self.boot_image("v%s" % v).ljust(1 << 20, b"\0"))
 
 
-def fake_context(world, valve):
-    """The real Context, with Valve's and Meta's parts made of a few files. valve: the version of those."""
+def fake_context(world, valve, fail=None):
+    """The real Context, with Valve's and Meta's parts made of a few files. valve: the version of those, or {component: its
+    version} (1 for the others)."""
     import parts
+    of = valve if isinstance(valve, dict) else dict.fromkeys(("pkgs", "frame", "meta", "hands"), valve)
+
+    def failing(c, f):
+        def g(self, prog):
+            f(self, prog)
+            if c == fail:
+                raise parts.Error("%s failed" % c)
+        return g
 
     class Fake(parts.Context):
         def keys(self):
             k = super().keys()
-            k.update({c: "%s-%d" % (c, valve) for c in ("pkgs", "frame", "meta", "hands")})
+            k.update({c: "%s-%d" % (c, of.get(c, 1)) for c in ("pkgs", "frame", "meta", "hands")})
             return k
 
         def holo(self, prog):
@@ -268,9 +278,10 @@ def fake_context(world, valve):
 rm -rf /var/lib/pacman/local/pkg-*; mkdir -p /var/lib/pacman/local/pkg-%d; echo x > /var/lib/pacman/local/pkg-%d/desc
 echo "NAME=Holo %d" > /usr/lib/os-release; echo 'lib %d' > /usr/lib/libpkg.so; rm -f /usr/lib/gone-in-2; [ %d != 1 ] || echo x > /usr/lib/gone-in-2
 grep -q "ours v" /etc/daemon.conf && echo SEEN > /usr/share/our-edit-was-there; echo "[General]" > /etc/daemon.conf
-rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d""" % ((valve,) * 7))
+rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d""" % ((of.get("pkgs", 1),) * 7))
 
         def frame(self, prog):
+            valve = of.get("frame", 1)
             p = os.path.join(self.dir, "opt/steamvr/launcher.sh")
             write(p, "valve %d\n" % valve, 0o755)
             files = {"etc/xdg/look%d" % n: "look %d of %d\n" % (n, valve) for n in (1, 2, 3, 4)}
@@ -281,9 +292,15 @@ rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d
             write(self.sr.p("home/steamos/.local/share/Steam/steam.sh"), "steam")
 
         def meta(self, prog):
-            write(os.path.join(self.dir, "usr/lib/quest1/meta/modem.img"), "modem %d" % valve)
+            write(os.path.join(self.dir, "usr/lib/quest1/meta/modem.img"), "modem %d" % of.get("meta", 1))
 
-        hands = meta
+        def hands(self, prog):
+            p = os.path.join(self.dir, "usr/lib/quest1/hands-v72/model")
+            if os.path.exists(p) and "hands" not in self.sr.info(self.vid).get("components", {}):
+                return  # (as hands_there() does)
+            write(p, "hands %d" % of.get("hands", 1))
+    for c in parts.ORDER:
+        setattr(Fake, c, failing(c, getattr(Fake, c)))
     return Fake
 
 
@@ -946,3 +963,341 @@ def test_metas_boot_image_is_never_overwritten(world):
     for s in ("a", "b"):
         assert open(os.path.join(world.parts, "boot_" + s), "rb").read() == b"ANDROID!" + b"\1" * 8192
     assert world.boot().id == "2-a2a2a2a"
+
+
+# --- a release that is replaced while it is installed (issue #171) -----------------------------------------------------
+
+def everything(w, vid):
+    """A version and the folders it shares, to compare two ways to it."""
+    import sysroot
+    d = w.sr().path(vid)
+    return tree(d, results=True), w.sr().info(vid)["components"], w.sr().info(vid)["commit"], w.sr().info(vid)["boot"], \
+        [tree(w.path(n)) for n in sysroot.SHARED], w.slot("a"), w.slot("b")
+
+
+def the_new_one(w):
+    return w.sr().current() if w.fresh else (w.sr().get("try") or [None])[0]
+
+
+def steps(w):
+    """The components made since the last look."""
+    with open(os.path.join(w.tmp, "log")) as f:
+        out = [l.split(" == ")[1].strip() for l in f if " == " in l]
+    os.remove(os.path.join(w.tmp, "log"))
+    return out
+
+
+@pytest.fixture(params=[True, False], ids=["install", "update"])
+def halfway(tmp_path, request):
+    """A headset on which nothing is, or version 1 with a user's things; again() brings it back there."""
+    w, fresh = World(tmp_path), request.param
+    import sysroot
+    w.fresh, start = fresh, {}
+
+    def again():
+        subprocess.run(["umount", "-R", w.path("quest1/update/mnt")], stderr=subprocess.DEVNULL)
+        cur = [] if fresh else [start["id"]]
+        for v in w.sr().versions():
+            if v not in cur:
+                sysroot.rmtree(w.sr().path(v))
+        sysroot.rmtree(w.path("quest1/update"))
+        for x in ("try", "failed", "last", "tried") + (("default",) if fresh else ()):
+            w.sr().unset(x)
+        for n in sysroot.SHARED if fresh else []:
+            sysroot.rmtree(w.path(n))
+        w.flash(1)
+    w.again = again
+    try:
+        w.flash(1)
+        if not fresh:
+            assert w.make(1, fresh=True) == 0, read(w.tmp + "/log")
+            users_things(w)
+            start["id"] = w.sr().current()
+        yield w
+    finally:
+        w.close()
+
+
+# what fails at the first commit; Valve's and Meta's parts there, and at the commit it is started again with; what is then made: by an
+# install, by an update of a system whose parts are all 1
+LATER = [
+    ("ours", 2, 2, ["ours"], ["ours"]),
+    ("hands", 2, 2, ["hands", "ours"], ["hands", "ours"]),
+    ("frame", 2, 2, ["frame", "steam", "meta", "hands", "ours"], ["frame", "meta", "hands", "ours"]),
+    ("pkgs", 2, 2, ["pkgs", "frame", "steam", "meta", "hands", "ours"], ["pkgs", "frame", "meta", "hands", "ours"]),
+    # one is another at the new commit: that one is made again, over what is there
+    ("ours", 2, dict(pkgs=2, frame=3, meta=2, hands=2), ["frame", "ours"], ["frame", "ours"]),
+    ("ours", 2, dict(pkgs=2, frame=2, meta=2, hands=3), ["hands", "ours"], ["hands", "ours"]),
+    ("frame", 2, dict(pkgs=2, frame=3, meta=3, hands=2), ["frame", "steam", "meta", "hands", "ours"], ["frame", "meta", "hands", "ours"]),
+    # ...as the version in use has it: nothing to do for an update, but for what the first attempt brought in
+    ("ours", 2, dict(pkgs=2), ["frame", "meta", "hands", "ours"], ["frame", "meta", "hands", "ours"]),
+    ("frame", dict(frame=2), 1, ["frame", "steam", "meta", "hands", "ours"], ["frame", "ours"]),
+    # the packages are others: from the beginning
+    ("ours", 2, dict(pkgs=3, frame=2, meta=2, hands=2), ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"],
+     ["pkgs", "frame", "meta", "hands", "ours"]),
+    ("frame", 2, 1, ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"], ["ours"]),
+]
+
+
+def test_started_again_with_another_commit(halfway):
+    """What is finished and the same at the new commit is not made again, and the result is the one of an install or update that never
+    saw the first commit."""
+    w, undisturbed = halfway, {}
+    for fail, first, then, install, update in LATER:
+        what = "%s: %s, then %s" % (fail, first, then)
+        if str(then) not in undisturbed:
+            assert w.make(3, fresh=w.fresh, valve=then) == 0, read(w.tmp + "/log")
+            new = the_new_one(w)
+            assert new.endswith("-a3a3a3a")
+            undisturbed[str(then)] = everything(w, new)
+            w.again()
+        assert w.make(2, fresh=w.fresh, valve=first, fail=fail) == 1
+        assert "failed" in read(w.tmp + "/log")
+        steps(w)
+        assert w.make(3, fresh=w.fresh, valve=then) == 0, read(w.tmp + "/log")
+        assert steps(w) == (install if w.fresh else update), what
+        assert the_new_one(w) == new and len(w.sr().versions()) == 2 - w.fresh
+        assert everything(w, new) == undisturbed[str(then)], what
+        w.again()
+
+
+def test_the_new_commit_is_interrupted_too(halfway):
+    """Killed at each of the first changes the second attempt makes, where the half made version gets its new name, and at some later
+    ones; then finished."""
+    w = halfway
+    then = dict(pkgs=2, frame=3, meta=2, hands=3)
+    assert w.make(3, fresh=w.fresh, valve=then) == 0, read(w.tmp + "/log")
+    new = the_new_one(w)
+    want = everything(w, new)
+    w.again()
+    for k in [*range(1, 8), 25, 60]:
+        assert w.make(2, fresh=w.fresh, valve=2, fail="ours") == 1
+        rc = w.make(3, fresh=w.fresh, valve=then, die=k)
+        assert rc in (0, 99), read(w.tmp + "/log")
+        assert w.make(3, fresh=w.fresh, valve=then) == 0 or rc == 0, read(w.tmp + "/log")
+        assert everything(w, new) == want, "killed at %d" % k
+        w.again()
+
+
+def test_our_files_of_two_commits_never_meet(halfway):
+    """The first commit's scripts and binaries are in the version already, its boot image is not: from the beginning. Killed there at
+    several points, up to the end of the version."""
+    w = halfway
+    assert w.make(3, fresh=w.fresh, valve=2) == 0, read(w.tmp + "/log")
+    new = the_new_one(w)
+    want = everything(w, new)
+    w.again()
+    total = operations(w, v=2, fresh=w.fresh, valve=2)
+    w.again()
+    seen = set()
+    for k in range(total - 1, total // 3, -max(total // 14, 1)):
+        rc = w.make(2, fresh=w.fresh, valve=2, die=k)
+        if rc == 99 and not the_new_one(w):  # (else it was finished, only the cleaning was left)
+            with open(w.path("quest1/update/state.json")) as f:
+                seen.add("ours" in json.load(f)["holds"])
+            assert w.make(3, fresh=w.fresh, valve=2) == 0, read(w.tmp + "/log")
+            assert everything(w, new) == want, "killed at %d" % k
+        w.again()
+    assert seen == {True, False}
+
+
+STAND_IN = """
+import sys, types, urllib.request
+sys.path.insert(0, %r)
+import test_update
+Context = test_update.fake_context(types.SimpleNamespace(tmp=%r), 2)
+FRAME = Context.frame
+def asks(self, prog):
+    urllib.request.urlopen(%r + "/frame").read()
+    FRAME(self, prog)
+Context.frame = asks
+
+
+if __name__ == "__main__":
+"""
+
+
+class Published:
+    """The test version on a server, for the installer's own way from its manifest to the end: update.py start(), then the build by the
+    tree it downloaded (whose Valve's and Meta's parts are the made-up ones)."""
+
+    def __init__(self, w, server):
+        self.w, self.s = w, server
+
+    def put(self, v, names=None):
+        """Version v's files take the place of the ones there, or these of them."""
+        import hashlib
+        import zipfile
+        t, pre, commit = self.w.release(v)
+        z = os.path.join(self.w.tmp, "tree%d.zip" % v)
+        if not os.path.exists(z):
+            with zipfile.ZipFile(z, "w") as f:
+                for r, _, files in os.walk(t):
+                    for n in files:
+                        p = os.path.join(r, n)
+                        with open(p, "rb") as g:
+                            data = g.read()
+                        if p.endswith("installer/update.py"):
+                            data = data.replace(b'\nif __name__ == "__main__":\n', (STAND_IN % (
+                                os.path.dirname(os.path.abspath(__file__)), self.w.tmp, self.s.url)).encode())
+                        f.writestr("repo/" + os.path.relpath(p, t), data)
+        files = {}
+        for n, p in (("tree.zip", z), *((n, os.path.join(pre, n)) for n in ("native-arm64.tar.zst", "boot-native-holo.img"))):
+            with open(p, "rb") as f:
+                files[n] = f.read()
+        man = {"commit": commit, "files": {n: {"size": len(b), "sha256": hashlib.sha256(b).hexdigest()} for n, b in files.items()}}
+        files["manifest.json"] = json.dumps(man).encode()
+        self.s.files.update({"/" + n: b for n, b in files.items() if names is None or n in names})
+
+    def install(self, fresh):
+        """Its exit status; the log says the rest."""
+        import bootimg
+        import update
+        pid = os.fork()
+        if pid == 0:
+            rc = 1
+            try:
+                out = os.open(os.path.join(self.w.tmp, "log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+                os.dup2(out, 1)
+                os.dup2(out, 2)
+                sys.stdout = sys.stderr = os.fdopen(1, "w", buffering=1)
+                bootimg.PARTS, update.SETTLE_WAIT = self.w.parts, 0
+                update.start(self.w.args(1, tree=None, prebuilt=None, base=self.s.url, channel=None), fresh=fresh)
+                rc = 0
+            except SystemExit as e:
+                rc = e.code or 0
+            except BaseException:
+                import traceback
+                traceback.print_exc()
+            finally:
+                sys.stdout.flush()
+                os._exit(rc)
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+    def check_whole(self, v):
+        """The new version is v's in all that is ours: its scripts, its binaries, its boot image, its repository."""
+        vid = the_new_one(self.w)
+        d, info = self.w.sr().path(vid), self.w.sr().info(vid)
+        boot = [open(p, "rb").read() for p in (os.path.join(d, "usr/lib/quest1/boot.img"),
+                                               os.path.join(self.w.release(v)[1], "boot-native-holo.img"))]
+        assert vid.endswith(info["commit"][:7]) and info["commit"] == self.w.release(v)[2]
+        assert read(os.path.join(d, "usr/local/sbin/tool")) == "tool v%d\n" % v
+        assert read(os.path.join(d, "usr/local/lib/libours.so")) == "lib v%d" % v
+        assert boot[0] == boot[1]
+        assert "V=%d\n" % v in read(os.path.join(d, "usr/lib/quest1/repo/device/native-setup.sh"))
+
+
+@pytest.fixture
+def published(halfway):
+    from httprange import Server
+    with Server({"/frame": b""}) as s:
+        p = Published(halfway, s)
+        p.put(2)
+        yield p
+
+
+def test_the_release_is_replaced_during_the_long_components(published):
+    """What stopped the install of 2026-12-24, 2 minutes before its end: it finishes with the version it started with."""
+    p, w = published, published.w
+    p.s.before = lambda path: p.put(3) if path == "/frame" else None
+    assert p.install(w.fresh) == 0, read(w.tmp + "/log")
+    p.check_whole(2)
+    asked = [f for f, _ in p.s.log]
+    assert asked.index("/boot-native-holo.img") < asked.index("/frame") > asked.index("/native-arm64.tar.zst")
+    assert asked[-1] == "/frame" and len(asked) == 5  # each once, nothing of ours after
+
+
+@pytest.mark.parametrize("at", ["tree.zip", "native-arm64.tar.zst", "boot-native-holo.img"])
+def test_the_release_is_replaced_under_our_files(published, at):
+    """The manifest of one version, the files of another: read again, and all is of the new one."""
+    p, w = published, published.w
+    p.s.before = lambda path: p.put(3) if path == "/" + at else None
+    assert p.install(w.fresh) == 0, read(w.tmp + "/log")
+    p.check_whole(3)
+    assert "Its manifest is read again" in read(w.tmp + "/log")
+
+
+def test_the_release_is_being_replaced(published):
+    """No manifest for a while (its replacement takes it away first), and the files one after the other."""
+    p, w = published, published.w
+    del p.s.files["/manifest.json"]
+    n = [0]
+
+    def before(path):
+        n[0] += 1
+        if n[0] == 3:
+            p.put(2, ["manifest.json"])  # (an answer from a cache)
+            p.put(3, ["tree.zip"])
+        elif n[0] == 6:
+            p.put(3)
+    p.s.before = before
+    assert p.install(w.fresh) == 0, read(w.tmp + "/log")
+    p.check_whole(3)
+
+
+def test_a_release_that_does_not_come_back(published):
+    """Given up after a few tries; what is there is as it was, and the next try goes on."""
+    p, w = published, published.w
+    old = w.sr().current()
+    p.s.files["/native-arm64.tar.zst"] = b"something else"
+    assert p.install(w.fresh) == 1
+    import update
+    assert [f for f, _ in p.s.log].count("/manifest.json") == update.SETTLE_TRIES
+    assert "native-arm64.tar.zst: sha256" in read(w.tmp + "/log") and w.sr().current() == old
+    p.put(3)
+    assert p.install(w.fresh) == 0, read(w.tmp + "/log")
+    p.check_whole(3)
+
+
+def test_an_install_that_failed_goes_on_with_the_release_of_now(published):
+    """The headset's own way through a failure, a replacement and a retry: Valve's server gave out at the first one."""
+    p, w = published, published.w
+    del p.s.files["/frame"]
+    assert p.install(w.fresh) == 1
+    p.put(3)
+    p.s.files["/frame"] = b""
+    assert p.install(w.fresh) == 0, read(w.tmp + "/log")
+    p.check_whole(3)
+    assert steps(w) == ["frame", *["steam"][:w.fresh], "meta", "hands", "ours"]
+
+
+def test_a_build_begun_by_an_older_installer_takes_its_files_first(halfway, monkeypatch):
+    """start() of an installed version from before 2026-12-24 brings the tree alone: the build of the new one asks for the rest before
+    it changes anything."""
+    import q1net
+    import update
+    w = halfway
+    tree_, pre, commit = w.release(2)
+    man = dict(update.local_manifest(pre, commit), base="http://127.0.0.1:9/")
+    write(os.path.join(w.tmp, "m.json"), json.dumps(man))
+    monkeypatch.setattr(update, "Context", fake_context(w, 1))
+    seen = []
+
+    def gone(url, *a):
+        seen.append(url)
+        raise q1net.Replaced("gone")
+    import parts
+    monkeypatch.setattr(parts, "fetch", gone)
+    before = w.sr().versions()
+    with pytest.raises(q1net.Error, match="gone"):
+        update.build(w.args(2, prebuilt=None, fresh=w.fresh, manifest=os.path.join(w.tmp, "m.json")))
+    assert len(seen) == 1 and w.sr().versions() == before and not os.path.exists(w.path("quest1/update/state.json"))
+
+
+def test_what_a_retry_compares_is_more_than_the_keys(world):
+    """SteamVR's left-out folders are not in the key of `frame`: a retry at a commit that changed them must see it."""
+    import parts
+    t, _, commit = world.release(2)
+    man = {"commit": commit, "files": {"native-arm64.tar.zst": {"sha256": "x"}}}
+
+    def of():
+        c = parts.Context(world.sr(), "9-x", t, man, None, True)
+        return c.keys(), c.made_of()
+    keys, made = of()
+    assert set(made) == set(parts.ORDER) and set(parts.SOURCES) == set(parts.ORDER) - {"ours"}
+    p = os.path.join(t, "installer/sources.json")
+    src = json.loads(read(p))
+    src["steam_frame_ota"]["steamvr_without"].append("x")
+    write(p, json.dumps(src))
+    keys2, made2 = of()
+    assert keys2 == keys and [c for c in made if made[c] != made2[c]] == ["frame"]

@@ -51,7 +51,7 @@ fn main() {
     ui.show().unwrap();
 
     let mut c = Course::new(work::INSTALL);
-    for (n, _) in &work::INSTALL[..4] {
+    for (n, _) in &work::INSTALL[..5] {
         c.event(&Event::Done(n.to_string()));
     }
     c.event(&Event::Start("frame".into()));

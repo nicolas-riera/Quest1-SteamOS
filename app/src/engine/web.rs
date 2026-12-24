@@ -126,8 +126,28 @@ pub fn small(url: &str, most: u64) -> Res<Vec<u8>> {
     r.body_mut().with_config().limit(most).read_to_vec().map_err(|e| Fault::Net(super::plain(&e)))
 }
 
-pub fn manifest(channel: Channel) -> Res<Value> {
-    json(&(channel.base() + "manifest.json"))
+/// The installer's image of a version, by its manifest. The test version is without its manifest for some seconds at each push (6 s on
+/// 2026-12-24, tools/ci/releases.py), and a file may be another version's than the manifest just read: it is read again a few times.
+pub fn installer(channel: Channel, out: &Path, stop: &Stop, told: impl FnMut(u64, u64)) -> Res<()> {
+    installer_at(&channel.base(), channel == Channel::Test, out, stop, told)
+}
+
+fn installer_at(base: &str, exists: bool, out: &Path, stop: &Stop, mut told: impl FnMut(u64, u64)) -> Res<()> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let got = json(&format!("{base}manifest.json")).and_then(|man| {
+            let f = &man["files"]["installer.img"];
+            let size = f["size"].as_u64().unwrap_or(0);
+            download(&format!("{base}installer.img"), out, f["sha256"].as_str().unwrap_or(""), stop, |n| told(n, size))
+        });
+        match got {
+            // (no manifest at all, but on the test channel: nothing was released yet)
+            Err(Fault::Told(k, _)) if tries < 8 && (k == "err-net-files" || k == "err-no-release" && exists) => stop.sleep(5000)?,
+            Err(Fault::Told("err-no-release", _)) if exists => return Err(Fault::Told("err-net-files", vec!["HTTP 404".into()])),
+            got => return got,
+        }
+    }
 }
 
 pub fn sha256(path: &Path) -> std::io::Result<String> {
@@ -348,6 +368,40 @@ mod tests {
         let got = one(&url, &part, &stop, SILENCE, &mut |_| asks.stop());
         assert!(got == Err(Fault::Cancelled) && start.elapsed() < Duration::from_secs(5), "{got:?}");
         std::fs::remove_file(part).unwrap();
+    }
+
+    #[test]
+    fn an_installer_whose_version_is_being_replaced_is_waited_for() {
+        // each answer is one request's: the manifest gone, then the old one with the new image, then both of the new version
+        let hash = |b: &[u8]| hex(&Sha256::digest(b));
+        let man = |b: &[u8]| Some(format!(r#"{{"files": {{"installer.img": {{"size": {}, "sha256": "{}"}}}}}}"#, b.len(), hash(b)).into_bytes());
+        let (old, new) = (b"old image".as_slice(), b"the new image".as_slice());
+        let ask = |exists: bool, answers: Vec<Option<Vec<u8>>>| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}/", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for (n, mut c) in l.incoming().flatten().enumerate() {
+                    let _ = c.read(&mut [0; 4096]);
+                    let a = answers.get(n).unwrap_or(answers.last().unwrap());
+                    let _ = match a {
+                        Some(b) => c
+                            .write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", b.len()).as_bytes())
+                            .and_then(|_| c.write_all(b)),
+                        None => c.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+                    };
+                }
+            });
+            let out = std::env::temp_dir().join(format!("q1-replaced-{}-{}", std::process::id(), base.rsplit(':').next().unwrap().trim_end_matches('/')));
+            let r = installer_at(&base, exists, &out, &Stop::default(), |_, _| {});
+            let got = std::fs::read(&out).ok();
+            let _ = std::fs::remove_file(out);
+            (r, got)
+        };
+        let some = |b: &[u8]| Some(b.to_vec());
+        let (r, got) = ask(true, vec![None, None, man(old), some(new), some(new), man(old), None, man(new), some(new)]);
+        assert_eq!((r, got), (Ok(()), some(new)));
+        assert_eq!(ask(true, vec![None]).0, Err(Fault::Told("err-net-files", vec!["HTTP 404".into()])));
+        assert_eq!(ask(false, vec![None, man(new), some(new)]).0, Err(Fault::Told("err-no-release", Vec::new())), "no release yet");
     }
 
     #[test]

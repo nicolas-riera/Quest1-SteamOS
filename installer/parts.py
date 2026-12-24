@@ -25,6 +25,11 @@ FIRST_ONLY = ("holo", "steam")
 RECIPE = {"holo": 1, "pkgs": 1, "frame": 1, "steam": 1, "meta": 1, "hands": 1, "ours": 1}
 
 
+# what sources.json says of each component (made_of)
+SOURCES = {"holo": "holo_rootfs", "pkgs": "holo_packages", "frame": "steam_frame_ota", "steam": "steam_client",
+           "meta": "meta_ota", "hands": "hands_v72"}
+RELEASE = ("native-arm64.tar.zst", "boot-native-holo.img")  # our own files that a version is made of, beside its source tree
+
 MARGIN = 400 << 20  # room left to the system in use while an update is made
 
 
@@ -254,6 +259,20 @@ class Context:
              "ours": digest(self.man["commit"], self.man["files"]["native-arm64.tar.zst"]["sha256"])}
         return {n: "%s-%d" % (k[n][:32], RECIPE[n]) for n in ORDER}
 
+    def made_of(self):
+        """The keys, for an install or update that goes on with another commit than it began with: they also hold everything
+        sources.json says of the component. A key leaves out what is no reason for installed systems to get it again (SteamVR's
+        folders that are left out), but a version must not come out with one commit's and be called another's."""
+        return {n: digest(k, self.src[SOURCES[n]]) if n in SOURCES else k for n, k in self.keys().items()}
+
+    def forget(self, c):
+        """What the component c of another commit left here, where the component itself would take it for its own."""
+        if c == "hands":  # hands_there()
+            rmtree(os.path.join(self.dir, OWN, "hands-v72"))
+        elif c == "steam":  # (a first install: nobody has used it yet)
+            rmtree(self.sr.p("home/steamos/.local/share/Steam"))
+            rmtree(os.path.join(self.sr.work, "steam-done"))
+
     # --- components ------------------------------------------------------------------------------------------------
     def holo(self, prog):
         s = self.src["holo_rootfs"]
@@ -452,6 +471,12 @@ class Context:
                 etc[rel] = names_back(os.path.join(self.dir, "etc", rel), node, name) or etc[rel]
         return etc
 
+    def from_before(self, f):
+        """The record f (a path in this version) as it is in the version this one was made from."""
+        with open(os.path.join(self.dir, sysroot.CARRY)) as c:
+            old = os.path.join(self.sr.path(json.load(c)["from"]), os.path.relpath(f, self.dir))
+        return json.load(open(old)) if os.path.exists(old) else {}
+
     def place(self, name, files, copy):
         """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
         longer in it are removed. In /etc, only over what it had put there, or our scripts had made of it: anything else is
@@ -462,18 +487,21 @@ class Context:
         ours = {**rec["created"], **rec["modified"]}
 
         before = self.etc_before()
+        prev = self.from_before(f) if before else had  # (had may be this very step's, of an earlier commit)
 
         def free(rel):
             if self.fresh or not rel.startswith("etc/"):
                 return True
             was = before.get(rel[4:])
             if was is None:
-                return rel not in had and rel not in ours  # new, else removed by the user
-            # (changed since this version was made: by an interrupted run of this very step)
-            return was in (had.get(rel), ours.get(rel)) or was != signature(os.path.join(self.dir, rel))
+                return rel not in prev and rel not in ours  # new, else removed by the user
+            # (changed since this version was made: by an earlier run of this very step)
+            return was in (prev.get(rel), ours.get(rel)) or was != signature(os.path.join(self.dir, rel))
         for rel in set(had) - set(files):
             if free(rel):
                 rmtree(os.path.join(self.dir, rel))
+        # before they are there: another commit may go on from here, whose files these are not
+        sysroot.put(f, json.dumps({**dict.fromkeys(files, ""), **had}))
         for rel, what in files.items():
             if free(rel):
                 os.makedirs(os.path.join(self.dir, os.path.dirname(rel)), exist_ok=True)
