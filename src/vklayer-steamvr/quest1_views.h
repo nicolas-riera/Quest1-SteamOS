@@ -54,6 +54,11 @@ struct q1_poses
 	//! Written by the layer: how many new pictures it has copied, and how long after its submit the last one was, us. vrlink takes
 	//! its pictures later by it (quest1_late_start.h). After fd_gen, for the same reason.
 	uint32_t copied, copied_us;
+	//! Written by the layer: not 0 while it gives each picture to Monado by itself (quest1_live.c). vrlink then goes by the panels' vsync instead of
+	//! vrcompositor's frames (src/v4l2shim/quest1_own_pace.h).
+	uint32_t live;
+	//! ... and how long the last picture took from its submit to Monado, us, without the time it waited for other work of the GPU's
+	uint32_t made_us;
 };
 
 // Each submit's views (struct q1_views' eyes, wide and inset), at the index of its entry in q1_poses: the layer draws

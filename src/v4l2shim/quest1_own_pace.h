@@ -1,0 +1,73 @@
+// quest1_own_pace.h: vrlink at the panels' pace while its pictures go to Monado by themselves (2026-12-24, src/vklayer-steamvr/quest1_live.c).
+//
+// vrlink's frame is WaitGetPoses, a look at the time, a picture taken and submitted. WaitGetPoses returns with vrcompositor's frames: under a heavy
+// dashboard, 70 times a second at 104 Hz, and vrlink left the pictures between two of them out. While the layer takes them by itself, vrlink's
+// WaitGetPoses returns at each of Monado's ticks. The real one goes on in a thread of its own, for vrcompositor, which must see an app that lives:
+// one submit reaches it for each that returned there, the others end at the layer.
+//
+// Here: when a frame begins, when its picture is taken, and which submits go on. No vrlink in it: test_own_pace.c.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+//! When the frame after the one that began at `last` (0: none) begins: Monado's next tick, `lead` before a vsync (`vsync` is one of them), one a
+//! period; one just missed is not waited for again.
+static inline int64_t q1_pace_next(int64_t now, int64_t last, int64_t vsync, int64_t period, int64_t lead)
+{
+	int64_t t = vsync - lead;
+	t += (now - t) / period * period;
+	while (t > now) // (a vsync that is to come)
+		t -= period;
+	// t is the last tick there was: this frame's, when the last frame was an earlier one's
+	if (last && t - last < period / 2)
+		t += period;
+	return t;
+}
+
+// When its picture is taken, in the frame. The copy runs on the GPU ring of Monado's warp: submitted while the warp runs it waits for its end (at the tick
+// itself it would come first, and the warp's commit late), and it has to be at Monado before the next tick. How long it takes by itself is measured
+// (q1_poses::made_us): 3 ms. A picture is taken as late as that lets it, for the newest one there is; when the warp is not done by then, taken sooner
+// it would only have waited longer.
+#define Q1_PACE_N 128          //!< pictures looked back on
+#define Q1_PACE_AFTER_US 1500  //!< from the tick to the submit at least: the warp is on its way by then
+#define Q1_PACE_ROOM_US 800    //!< what is left between a picture's coming and the tick, for all but the three slowest
+
+struct q1_keep
+{
+	uint16_t made[Q1_PACE_N];
+	uint32_t n;
+	int32_t keep_us; //!< from the submit to the tick
+};
+
+//! The last picture was at Monado made_us after its submit. How long before the next tick to submit, for a period of period_us.
+static inline int32_t q1_keep_made(struct q1_keep *k, uint32_t made_us, int32_t period_us)
+{
+	const int32_t most = period_us - Q1_PACE_AFTER_US;
+	if (!k->n)
+		k->keep_us = most;
+	k->made[k->n++ % Q1_PACE_N] = (uint16_t)(made_us > 60000 ? 60000 : made_us);
+	const uint32_t n = k->n < Q1_PACE_N ? k->n : Q1_PACE_N;
+	uint32_t slow[4] = {0}; // the four slowest, the slowest first
+	for (uint32_t i = 0; i < n; i++) {
+		uint32_t v = k->made[i];
+		for (int j = 0; j < 4; j++)
+			if (v > slow[j]) {
+				const uint32_t w = slow[j];
+				slow[j] = v, v = w;
+			}
+	}
+	const int32_t want = (int32_t)slow[3] + Q1_PACE_ROOM_US;
+	// sooner at once by much, later by little: the PC follows it (quest1_late_start.h)
+	k->keep_us += want > k->keep_us ? (want - k->keep_us > 200 ? 200 : want - k->keep_us) : (k->keep_us - want > 10 ? -10 : want - k->keep_us);
+	if (k->keep_us > most)
+		k->keep_us = most;
+	return k->keep_us;
+}
+
+//! vrcompositor's side: its WaitGetPoses returned and its submit has not come yet, or it is being waited for
+enum q1_turn
+{
+	Q1_TURN_NONE, //!< the submit was made: its next WaitGetPoses has to be called
+	Q1_TURN_WAIT, //!< ... and is
+	Q1_TURN_OPEN, //!< it returned: a submit goes on to vrcompositor
+};

@@ -50,6 +50,83 @@ direct_release_unused(struct mdp_direct *D)
 	}
 }
 
+//! Call with D->lock held: the stream buffers of pictures that came by themselves (Q1D_PICTURE) and that nothing reads or will read any more.
+static void
+direct_release_pictures(struct mdp_direct *D)
+{
+	const uint32_t spect = (uint32_t)__atomic_load_n(&D->spect.hold_pic, __ATOMIC_ACQUIRE);
+	for (uint32_t i = 0; D->pic_held != 0 && i < Q1D_STREAM_BUFS; i++) {
+		if (!(D->pic_held & (1u << i)) || (D->picture.valid && D->picture.buf == i) || (D->pic_wait.valid && D->pic_wait.buf == i) || D->pic_read[0] == (int)i || D->pic_read[1] == (int)i ||
+		    spect == i + 1) {
+			continue;
+		}
+		D->pic_held &= ~(1u << i);
+		struct q1d_msg m = {.type = Q1D_RELEASE, .index = i, .half = Q1D_STREAM_HALF};
+		direct_send(D, &m);
+	}
+}
+
+/*!
+ * Call with D->lock held, before the tick's warp: a frame whose picture comes by itself gets the newest one there is, where the frame's own place
+ * in the world puts it. True: one that no tick has shown yet.
+ */
+static bool
+direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
+{
+	struct q1d_stream *st = &f->stream;
+	if (st->buf < 0 || !st->live) {
+		// (the last picture goes back to the layer, unless it came just before the first frame that wants it)
+		if (D->picture.valid && now - D->picture.came_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) {
+			D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
+		}
+		if (D->pic_read[0] >= 0) {
+			D->pic_read[1] = D->pic_read[0];
+			D->pic_read[0] = -1;
+		}
+		return false;
+	}
+	if (!D->picture.valid) {
+		st->buf = -1;
+		return false;
+	}
+	if (q1_frame_queue_tick(&D->pic_queue, D->pic_wait.valid)) {
+		D->pic_wait.valid = false; // the newer one now, instead of every picture a period late from here on
+		D->stats.pic_over++;
+	}
+	struct direct_picture *P = D->pic_wait.valid ? &D->pic_wait : &D->picture;
+	st->buf = (int32_t)P->buf;
+	st->baked = P->baked;
+	st->key = st->baked != 0 ? st->baked : st->key;
+	for (int h = 0; h < 2; h++) {
+		struct q1d_stream_half *sh = &st->half[h];
+		memcpy(sh->uv, P->half[h].uv, sizeof(sh->uv));
+		memcpy(sh->inside, P->half[h].inside, sizeof(sh->inside));
+		memcpy(sh->place, P->half[h].place, sizeof(sh->place));
+		memcpy(sh->tile, P->half[h].tile, sizeof(sh->tile));
+		q1p_h(sh->world, P->half[h].clip, sh->h);
+	}
+	if (D->pic_read[0] != st->buf) {
+		D->pic_read[1] = D->pic_read[0];
+		D->pic_read[0] = st->buf;
+	}
+	const bool fresh = P->fresh;
+	if (fresh) {
+		P->fresh = false;
+		D->pic_wait.valid = false; // (the newer one is the next tick's)
+		D->stats.pictures++;
+		D->stats.pic_wait_ms_sum += (double)(now - P->came_ns) / 1e6;
+	}
+	return fresh;
+}
+
+//! Call with D->lock held: no such picture any more (the layer is gone, or it freed the buffer).
+static void
+direct_forget_picture(struct mdp_direct *D)
+{
+	D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
+	D->pic_read[0] = D->pic_read[1] = -1;
+}
+
 //! Call with D->lock held. The panels no longer show (or are about to stop showing) what these commits did.
 static void
 direct_flush_commits(struct mdp_direct *D)
@@ -111,6 +188,8 @@ direct_reset(struct mdp_target *t)
 		}
 		D->stream[k] = (struct direct_buf){0};
 	}
+	direct_forget_picture(D);
+	D->pic_held = 0;
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		warp_free_page(t, k);
 	}
@@ -199,6 +278,33 @@ direct_thread_func(void *ptr)
 			continue;
 		}
 		close_fd(&fd);
+		if (m.type == Q1D_PICTURE && m.index < Q1D_STREAM_BUFS) {
+			const int64_t came = os_monotonic_get_ns(); // (the lock may be the warp's for a while)
+			pthread_mutex_lock(&D->lock);
+			if (D->stream[m.index].ahb != NULL) {
+				if (D->picture.fresh) {
+					D->stats.pic_over += D->pic_wait.valid;
+					D->pic_wait = D->picture;
+				}
+				q1_frame_queue_came(&D->pic_queue);
+				D->picture.valid = D->picture.fresh = true;
+				D->picture.buf = m.index;
+				D->picture.baked = m.stream.baked;
+				D->picture.came_ns = came;
+				for (int h = 0; h < 2; h++) {
+					const struct q1d_stream_half *sh = &m.stream.half[h];
+					memcpy(D->picture.half[h].uv, sh->uv, sizeof(sh->uv));
+					memcpy(D->picture.half[h].inside, sh->inside, sizeof(sh->inside));
+					memcpy(D->picture.half[h].place, sh->place, sizeof(sh->place));
+					memcpy(D->picture.half[h].tile, sh->tile, sizeof(sh->tile));
+					memcpy(D->picture.half[h].clip, sh->clip, sizeof(sh->clip));
+				}
+				D->pic_held |= 1u << m.index;
+			}
+			direct_release_pictures(D);
+			pthread_mutex_unlock(&D->lock);
+			continue;
+		}
 		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 			// freed it: no such overlay for a while), no handle follows
@@ -247,6 +353,10 @@ direct_thread_func(void *ptr)
 					AHardwareBuffer_release(b->ahb);
 				}
 				*b = (struct direct_buf){0};
+				if ((D->picture.valid && D->picture.buf == m.index) || (D->pic_wait.valid && D->pic_wait.buf == m.index)) {
+					direct_forget_picture(D);
+				}
+				D->pic_held &= ~(1u << m.index);
 				pthread_mutex_unlock(&D->lock);
 				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
 				continue;
@@ -349,6 +459,7 @@ direct_init(struct mdp_target *t, void *nw)
 	D->pend = -1;
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
+	direct_forget_picture(D);
 	for (int k = 0; k < Q1D_PAGES; k++) {
 		D->page[k].fd = D->page[k].spect_fd = -1;
 	}

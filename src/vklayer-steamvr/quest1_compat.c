@@ -176,6 +176,12 @@ static void init_fake(void)
 #include "quest1_compat_pipelines.c"
 #include "quest1_compat_descriptors.c"
 #include "quest1_gpu_ring.h"
+#if !Q1_APP_LAYER
+#include "quest1_ctxring.c"
+#else
+static void qcr_begin(void) {}
+static bool qcr_end(void) { return false; }
+#endif
 #include "quest1_compat_device.c"
 #include "quest1_compat_entries.c"
 #include "quest1_compat_instance.c"

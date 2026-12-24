@@ -171,6 +171,7 @@ static void qsp_paired(int kind, float dist)
 
 // --- Which submit of vrlink's the picture is, and its pose (quest1_views.h q1_poses)
 
+static bool ql_live(void); // quest1_live.c
 static bool qsp_poses_fd;  //!< the shim publishes vrlink's frame buffers' fds (fd[] in q1_poses)
 static bool qsp_poses_gen; //!< and counts their changes (fd_gen)
 
@@ -342,6 +343,7 @@ static struct
 	int own;      //!< the layer's fd of its dma-buf, kept while the image lives
 	int frame;    //!< which of vrlink's frame buffers it is, -1 while not known
 	uint32_t gen; //!< the shim's fd_gen it was learnt at
+	uint32_t born; //!< counts the imports
 	uint64_t tried_ns;
 } qsp_imfd[QSP_IMAGES];
 static unsigned qsp_imfd_next;
@@ -390,6 +392,8 @@ static void qsp_image_imported(VkImage image, int fd)
 	qsp_imfd[k].frame = frame;
 	qsp_imfd[k].own = own;
 	qsp_imfd[k].gen = gen;
+	static uint32_t born;
+	qsp_imfd[k].born = ++born;
 	qsp_imfd[k].tried_ns = now_ns();
 	pthread_mutex_unlock(&qsp_imfd_lock);
 	LOG("stream: NV12 image %p imported: vrlink's frame buffer %d\n", (void *)image, frame);
@@ -471,6 +475,23 @@ static int qsp_image_known(VkImage image, uint64_t now)
 	}
 	pthread_mutex_unlock(&qsp_imfd_lock);
 	return r;
+}
+
+//! The image of vrlink's frame buffer `frame`, the last one imported, or none (quest1_live.c).
+static VkImage qsp_image_of(int32_t frame)
+{
+	VkImage im[QSP_IMAGES], out = VK_NULL_HANDLE;
+	uint32_t born[QSP_IMAGES], best = 0, n = 0;
+	const uint64_t now = now_ns();
+	pthread_mutex_lock(&qsp_imfd_lock);
+	for (unsigned k = 0; k < QSP_IMAGES; k++)
+		if (qsp_imfd[k].image)
+			im[n] = qsp_imfd[k].image, born[n++] = qsp_imfd[k].born;
+	pthread_mutex_unlock(&qsp_imfd_lock);
+	for (uint32_t i = 0; i < n; i++)
+		if (born[i] > best && frame >= 0 && qsp_image_known(im[i], now) == frame)
+			best = born[i], out = im[i];
+	return out;
 }
 
 // A new picture whose submit came before the last new picture's: an older picture shown after a newer one, placed
@@ -556,7 +577,8 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 			qsp_older_check(e[pick].t, e[pick].pose, known >= 0 && pick < ne && e[pick].frame == known, t);
 			memcpy(last, e[pick].pose, sizeof(last));
 			have = true;
-			qsp_copied(p, t - e[pick].t);
+			if (!ql_live()) // (else quest1_live.c says it, of the picture that is shown)
+				qsp_copied(p, t - e[pick].t);
 			// its views too, from the same submit (quest1_modifier_copy.c, qcp_set_picture_views)
 			struct q1_views v;
 			qcp_set_picture_views(qsp_views_entry(n, e[pick].k, &v) ? &v : NULL);

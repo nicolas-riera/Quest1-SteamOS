@@ -21,13 +21,17 @@ enum q1d_msg_type
 	Q1D_BUFFER = 1,
 	//! layer -> Monado: image `index` holds the finished frame `frame`, rendered with `pose`
 	Q1D_FRAME = 2,
-	//! Monado -> layer: Monado no longer reads image `index`
+	//! Monado -> layer: Monado no longer reads image `index`; with half Q1D_STREAM_HALF, stream buffer `index` (a Q1D_PICTURE's)
 	Q1D_RELEASE = 3,
 	//! Monado -> layer: frame `frame` is on the panels (time_ns, CLOCK_MONOTONIC)
 	Q1D_DISPLAYED = 4,
 	//! layer -> Monado: the texture of a panel that Monado is to read itself (struct q1d_page), in place `index` (< Q1D_PAGES):
 	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
 	Q1D_PAGE = 5,
+	//! layer -> Monado: Steam Link VR's newest picture, in stream buffer `index`: where it lies is in `stream`'s `baked` and each half's `uv`, `inside`,
+	//! `place`, `tile` and `clip`. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
+	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
+	Q1D_PICTURE = 6,
 };
 
 //! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -138,12 +142,17 @@ struct q1d_msg
 		//! nothing was drawn into the frame's buffer (vrcompositor ran no eye pass: the dashboard closed and no
 		//! overlay): the picture alone, the buffer left unread
 		uint32_t empty;
+		//! the picture is not this frame's own but the newest that came by itself (Q1D_PICTURE): `world` says where the frame is, the rest of the
+		//! halves' places is the picture's. vrcompositor's frames and the stream's pictures then keep their own pace (quest1_live.c)
+		uint32_t live;
 		//! per half of the display image
 		struct q1d_stream_half
 		{
 			//! the frame buffer's (x, y) in NDC (row 0 at y = +1), as the row (x, y, 1) times h (row-major 3x3), gives
 			//! the picture's view's (x, y, w) clip coordinates (vrcompositor's re-projection of the picture)
 			float h[9];
+			float world[12]; //!< `live`: the frame buffer's (x, y, 1) to the world's (X, Y, Z, W) (quest1_picture.h)
+			float clip[12];  //!< Q1D_PICTURE: the world to the picture's (x, y, w); h is the two together
 			float uv[4];     //!< the view in the stream buffer: u0, v0, u1, v1 (clip -1..1 -> u0..u1, +1..-1 -> v0..v1)
 			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)

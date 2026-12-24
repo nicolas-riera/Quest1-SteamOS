@@ -36,6 +36,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <linux/futex.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -49,6 +50,8 @@
 #include "quest1_vrlink_caps.h"
 #include "quest1_vrlink_role.h"
 #include "quest1_vrlink_tick.h"
+#include "quest1_own_pace.h"
+#include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
@@ -2356,6 +2359,7 @@ static void publish_pose(const void *eye, int32_t frame, uint64_t now, const str
 		__atomic_add_fetch(&p->fd_gen, 1, __ATOMIC_RELEASE);
 	__atomic_store_n(&e->seq, n, __ATOMIC_RELEASE);
 	__atomic_store_n(&p->n, n, __ATOMIC_RELEASE);
+	syscall(SYS_futex, &p->n, FUTEX_WAKE, 1, NULL, NULL, 0); // the layer's thread that takes the pictures (quest1_live.c)
 }
 
 // What the user sees as a black flash, logged (journal, "quest1_v4l2: vrlink:") with the time of day, so that a flash
@@ -2839,6 +2843,162 @@ static void head_line_seen(const void *eye_l, uint64_t now)
 	}
 }
 
+// --- vrlink at the panels' pace while the layer gives its pictures to Monado by themselves (quest1_own_pace.h)
+#define SLOT_WAIT_POSES 2 // IVRCompositor_029
+typedef int (*wait_poses_t)(void *self, void *render, uint32_t nrender, void *game, uint32_t ngame);
+static wait_poses_t real_wait_poses;
+static struct
+{
+	pthread_mutex_t lock;
+	pthread_cond_t cond;
+	enum q1_turn turn;
+	void *self;
+	int result; //!< vrcompositor's last answer
+	bool runs;
+	const struct q1d_vsync *page;
+	int64_t last; //!< when vrlink's frame began
+} pace = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER};
+
+//! Whether vrlink goes by itself now; the panels' vsync then.
+static bool pace_own(int64_t *vsync, int64_t *period, int64_t *lead)
+{
+	const struct q1_poses *p = poses_shm;
+	if (!p || !__atomic_load_n(&p->live, __ATOMIC_ACQUIRE))
+		return false;
+	if (!pace.page) {
+		static uint64_t tried;
+		const uint64_t now = vnum_ns();
+		if (now - tried < 1000000000ull)
+			return false;
+		tried = now;
+		const int fd = open(Q1D_VSYNC_FILE, O_RDONLY | O_CLOEXEC);
+		struct stat st;
+		void *m = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(*pace.page)
+		              ? mmap(NULL, sizeof(*pace.page), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+		if (fd >= 0)
+			close(fd);
+		if (m == MAP_FAILED)
+			return false;
+		pace.page = m;
+	}
+	for (int i = 0; i < 100; i++) {
+		const uint32_t s = __atomic_load_n(&pace.page->seq, __ATOMIC_ACQUIRE);
+		*vsync = __atomic_load_n(&pace.page->vsync_ns, __ATOMIC_RELAXED);
+		*period = __atomic_load_n(&pace.page->period_ns, __ATOMIC_RELAXED);
+		const uint32_t us = __atomic_load_n(&pace.page->lead_us, __ATOMIC_RELAXED);
+		*lead = us ? us * 1000ll : Q1D_TICK_LEAD_NS;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (!(s & 1) && s == __atomic_load_n(&pace.page->seq, __ATOMIC_RELAXED))
+			return *vsync > 0 && q1d_period_ok(*period) && (int64_t)vnum_ns() - *vsync < 500000000; // (no vsync: the panels are off)
+		if (i > 10)
+			nanosleep(&(struct timespec){0, 10000}, NULL);
+	}
+	return false;
+}
+
+//! The thread that waits for vrcompositor's frames
+static void *pace_thread(void *arg)
+{
+	(void)arg;
+	pthread_setname_np(pthread_self(), "q1 real frames");
+	const struct sched_param sp = {.sched_priority = 38}; // (vrlink's frame thread's; by the kernel's own call, glibc says it has it)
+	syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &sp);
+	pthread_mutex_lock(&pace.lock);
+	for (;;) {
+		while (pace.turn != Q1_TURN_WAIT)
+			pthread_cond_wait(&pace.cond, &pace.lock);
+		void *self = pace.self;
+		pthread_mutex_unlock(&pace.lock);
+		const int r = real_wait_poses(self, NULL, 0, NULL, 0);
+		if (r)
+			nanosleep(&(struct timespec){0, 5000000}, NULL); // (refused at once: not in a loop)
+		pthread_mutex_lock(&pace.lock);
+		pace.result = r;
+		pace.turn = Q1_TURN_OPEN;
+		pthread_cond_broadcast(&pace.cond);
+	}
+	return NULL;
+}
+
+//! vrlink's WaitGetPoses (its frame thread; it asks for no pose, it only waits)
+static int wait_poses(void *self, void *render, uint32_t nrender, void *game, uint32_t ngame)
+{
+	int64_t vs, per, lead;
+	const bool own = !nrender && !ngame && pace_own(&vs, &per, &lead);
+	static int was = -1;
+	if (was != own) {
+		was = own;
+		fprintf(stderr, "quest1_v4l2: vrlink: its frames go by %s\n", own ? "the panels' vsync" : "vrcompositor's");
+	}
+	pthread_mutex_lock(&pace.lock);
+	pace.self = self;
+	if (!own) {
+		while (pace.turn == Q1_TURN_WAIT) // (it is asked already)
+			pthread_cond_wait(&pace.cond, &pace.lock);
+		const bool there = pace.turn == Q1_TURN_OPEN && pace.last;
+		pace.last = 0;
+		int r = pace.result;
+		pthread_mutex_unlock(&pace.lock);
+		if (!there)
+			r = real_wait_poses(self, render, nrender, game, ngame);
+		pthread_mutex_lock(&pace.lock);
+		pace.result = r;
+		pace.turn = Q1_TURN_OPEN;
+		pthread_mutex_unlock(&pace.lock);
+		return r;
+	}
+	if (!pace.runs) {
+		pthread_t t;
+		pace.runs = pthread_create(&t, NULL, pace_thread, NULL) == 0;
+		if (pace.runs)
+			pthread_detach(t);
+	}
+	if (pace.turn == Q1_TURN_NONE && pace.runs) {
+		pace.turn = Q1_TURN_WAIT;
+		pthread_cond_broadcast(&pace.cond);
+	}
+	const int r = pace.result;
+	const int64_t at = pace.last = q1_pace_next((int64_t)vnum_ns(), pace.last, vs, per, lead);
+	pthread_mutex_unlock(&pace.lock);
+	const struct timespec t = {at / 1000000000, at % 1000000000};
+	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
+	}
+	return r;
+}
+
+//! Whether this submit goes on to vrcompositor
+static bool pace_submits(void)
+{
+	pthread_mutex_lock(&pace.lock);
+	const bool r = !pace.last || pace.turn == Q1_TURN_OPEN;
+	pthread_mutex_unlock(&pace.lock);
+	return r;
+}
+
+//! ... and went
+static void pace_submitted(void)
+{
+	pthread_mutex_lock(&pace.lock);
+	if (pace.turn == Q1_TURN_OPEN)
+		pace.turn = Q1_TURN_NONE;
+	pthread_mutex_unlock(&pace.lock);
+}
+
+static void *compositor_vtable_copy[2 + NSLOTS];
+static void patch_compositor(void *comp)
+{
+	void ***obj = comp;
+	if (*obj == compositor_vtable_copy + 2)
+		return;
+	void **vt = *obj;
+	void **copy = copy_vtable(comp, compositor_vtable_copy, SLOT_WAIT_POSES);
+	if (!copy)
+		return;
+	real_wait_poses = (wait_poses_t)vt[SLOT_WAIT_POSES];
+	copy[SLOT_WAIT_POSES] = (void *)wait_poses;
+	*obj = copy;
+}
+
 static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint64_t *handles, const void *eye_l,
                            const void *eye_r, const void *bounds_l, const void *bounds_r, uint32_t flags,
                            double seconds)
@@ -2903,7 +3063,11 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		head_line_seen(eye_l, now);
 		publish_pose(eye_l, frame, now, have_views ? &vw : NULL);
 	}
-	return real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);
+	if (!pace_submits())
+		return 0; // (the layer has it; vrcompositor is still at its last frame)
+	const uint32_t r = real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);
+	pace_submitted();
+	return r;
 }
 
 // vrlink's HMD pose (quest1_hmd_pose.h). vrlink reads SteamVR's raw driver pose of a device through
@@ -3043,6 +3207,32 @@ static uint64_t seen_at(void *self, uint64_t a, uint64_t b, uint64_t c, uint64_t
 	const uintptr_t ret = __atomic_load_n(&start_ret, __ATOMIC_ACQUIRE);
 	if (!ret || (uintptr_t)__builtin_return_address(0) != ret)
 		return r;
+	const int64_t began = pace.last; // (this thread's: 0, not at the panels' pace)
+	if (began) {
+		static struct q1_keep k;
+		static uint32_t made, at_keep_us = 5500;
+		const struct q1_poses *pp = poses_shm;
+		const uint32_t c = __atomic_load_n(&pp->copied, __ATOMIC_ACQUIRE);
+		const int64_t per = __atomic_load_n(&pace.page->period_ns, __ATOMIC_RELAXED);
+		if (c != made && q1d_period_ok(per)) {
+			made = c;
+			at_keep_us = (uint32_t)q1_keep_made(&k, __atomic_load_n(&pp->made_us, __ATOMIC_RELAXED), (int32_t)(per / 1000));
+		}
+		const int64_t now = (int64_t)vnum_ns(), go = began + per - at_keep_us * 1000ll;
+		if (go > now && go - now < per) {
+			const struct timespec t = {go / 1000000000, go % 1000000000};
+			while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
+			}
+		}
+		const int64_t waited = (int64_t)vnum_ns() - now;
+		__atomic_store_n(&start_waited, (int32_t)(waited / 1000), __ATOMIC_RELAXED);
+		static int64_t told_ns;
+		if (now - told_ns > 60000000000ll) {
+			told_ns = now;
+			fprintf(stderr, "quest1_v4l2: vrlink: takes its pictures %.1f ms before Monado's tick\n", at_keep_us / 1000.);
+		}
+		return r;
+	}
 	static struct q1_start s; // vrlink's frame thread only
 	static uint32_t heard;
 	const struct q1_poses *p = poses_shm;
@@ -3143,6 +3333,8 @@ EXPORT void *VR_GetGenericInterface(const char *version, int *err)
 			patch(p);
 		else if (!strcmp(version, "IVRClientInternal_XXX"))
 			patch_client(p);
+		else if (!strcmp(version, "IVRCompositor_029"))
+			patch_compositor(p);
 		else if (!strcmp(version, "IVRPaths_002"))
 			patch_paths(p);
 		pthread_mutex_unlock(&lock);

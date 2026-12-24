@@ -80,6 +80,51 @@ static int qmc_take(VkFramebuffer *fb);
 static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked);
 static uint32_t qmc_key(struct qcp_key *k);
 static int qmc_latest(void);
+static bool ql_live(void); // quest1_live.c
+
+//! The copy of NV12 image c's frame into `target`, of its size (outside a render pass). For Monado (`keyed`) the key of a keyed one goes here, once a
+//! picture: the colour taken out, 0 none.
+static uint32_t qcp_draw_picture(VkCommandBuffer cb, const struct qnv_copy *c, VkFramebuffer target, bool keyed)
+{
+	static PFN_vkCmdBeginRenderPass begin;
+	static PFN_vkCmdEndRenderPass end;
+	static PFN_vkCmdBindPipeline bind;
+	static PFN_vkCmdBindDescriptorSets sets;
+	static PFN_vkCmdSetViewport viewport;
+	static PFN_vkCmdSetScissor scissor;
+	static PFN_vkCmdPushConstants push;
+	static _Atomic(PFN_vkCmdDraw) draw;
+	if (!atomic_load(&draw)) {
+		struct device *d = device_of(cb);
+		begin = (PFN_vkCmdBeginRenderPass)d->gdpa(d->handle, "vkCmdBeginRenderPass");
+		end = (PFN_vkCmdEndRenderPass)d->gdpa(d->handle, "vkCmdEndRenderPass");
+		bind = (PFN_vkCmdBindPipeline)d->gdpa(d->handle, "vkCmdBindPipeline");
+		sets = (PFN_vkCmdBindDescriptorSets)d->gdpa(d->handle, "vkCmdBindDescriptorSets");
+		viewport = (PFN_vkCmdSetViewport)d->gdpa(d->handle, "vkCmdSetViewport");
+		scissor = (PFN_vkCmdSetScissor)d->gdpa(d->handle, "vkCmdSetScissor");
+		push = (PFN_vkCmdPushConstants)d->gdpa(d->handle, "vkCmdPushConstants");
+		atomic_store(&draw, (PFN_vkCmdDraw)d->gdpa(d->handle, "vkCmdDraw"));
+	}
+	struct qcp_key key;
+	const uint32_t baked = keyed && qcs.pipe_key && qcp_stream_keyed() ? qmc_key(&key) : 0;
+	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pipe_key : qcs.pipe);
+	if (baked)
+		push(cb, qcs.pl_key, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(key), &key);
+	const VkViewport v = {0, 0, (float)c->w, (float)c->h, 0, 1};
+	viewport(cb, 0, 1, &v);
+	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pl_key : qcs.pl, 0, 1, &c->set, 0, NULL);
+	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
+	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24)
+	for (uint32_t y = 0; y < c->h; y += 512) {
+		const VkRect2D area = {{0, (int32_t)y}, {c->w, c->h - y < 512 ? c->h - y : 512}};
+		const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, y ? qcs.rp_more : qcs.rp, target, area, 0, NULL};
+		begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+		scissor(cb, 0, 1, &area);
+		atomic_load(&draw)(cb, 3, 1, 0, 0);
+		end(cb);
+	}
+	return baked;
+}
 
 //! Record the copy of NV12 image k's frame into its RGBA image (outside a render pass).
 static void qcp_record(VkCommandBuffer cb, int k)
@@ -113,6 +158,13 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	pthread_mutex_unlock(&qcs.lock);
 	if (!c.fb && !c.out_fb)
 		return;
+	if (qmc_composes(cb) && ql_live()) { // (the picture is Monado's already, or a newer one: quest1_live.c)
+		static VkImage seen; // (the render thread's)
+		atomic_store(&qs_stream_ns, now_ns());
+		qsp_picture(cb, c.nv12, c.nv12 != seen);
+		seen = c.nv12;
+		return;
+	}
 	if (qcp_hold(c.nv12)) {
 		atomic_store(&qs_stream_ns, now_ns()); // still streaming
 		qsp_picture(cb, c.nv12, false);
@@ -143,25 +195,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	// made smaller here, to 1.5 times its place in the wide view, with four taps: one texel a pixel for vrcompositor's
 	// eye buffers of the time, but 704 texels per unit of tangent for panels that show 943 at the centre, out of 739
 	// to 1223 sent: the sharp centre of every stream lost a quarter of its detail and more (issue #140).
-	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
-	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24)
-	// a keyed one for Monado: the key goes here, once a picture
-	struct qcp_key key;
-	const uint32_t baked = sbuf >= 0 && qcs.pipe_key && qcp_stream_keyed() ? qmc_key(&key) : 0;
-	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pipe_key : qcs.pipe);
-	if (baked)
-		push(cb, qcs.pl_key, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(key), &key);
-	const VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
-	viewport(cb, 0, 1, &v);
-	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pl_key : qcs.pl, 0, 1, &c.set, 0, NULL);
-	for (uint32_t y = 0; y < c.h; y += 512) {
-		const VkRect2D area = {{0, (int32_t)y}, {c.w, c.h - y < 512 ? c.h - y : 512}};
-		const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, y ? qcs.rp_more : qcs.rp, target, area, 0, NULL};
-		begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
-		scissor(cb, 0, 1, &area);
-		draw(cb, 3, 1, 0, 0);
-		end(cb);
-	}
+	const uint32_t baked = qcp_draw_picture(cb, &c, target, sbuf >= 0);
 	if (sbuf >= 0)
 		qmc_copied(cb, sbuf, baked);
 	if (!c.fb) {

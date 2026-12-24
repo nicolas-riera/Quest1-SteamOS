@@ -471,6 +471,7 @@ spect_run(struct direct_spect *S)
 		} while (r == VK_TIMEOUT);
 	}
 	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
 	const int64_t t0 = os_monotonic_get_ns();
 	if (direct) {
 		spect_pool_done(&S->pool, k, r == VK_SUCCESS);
@@ -498,6 +499,7 @@ spect_request_end(struct direct_spect *S)
 	}
 	close_fd(&S->req.page_fd);
 	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
 }
 
 //! The client's packets, a new client. One at a time: Steam has one encoder, and the newer one is the one in use.
@@ -781,6 +783,7 @@ spect_tick(struct mdp_target *t)
 	}
 	spect_made(&S->pace);
 	__atomic_store_n(&S->hold, D->latest + 1, __ATOMIC_RELAXED);
+	__atomic_store_n(&S->hold_pic, D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&S->state, SPECT_ASKED, __ATOMIC_RELEASE);
 	spect_wake(S);
 }

@@ -35,6 +35,7 @@ static uint32_t qs_mdp_format(const struct qd_swapchain *sc, uint32_t idx, int h
 // Monado (or when it goes away) the layer commits the frames itself.
 
 static void qmc_mon_connected(void); // quest1_compose.c
+static void ql_released(uint32_t i);  // quest1_live.c
 
 //! Connect to Monado and hand it the buffers. Returns true when sc->mon_sock is set.
 static bool qs_mon_connect(struct qd_swapchain *sc)
@@ -160,7 +161,9 @@ static void qs_mon_read(struct qd_swapchain *sc)
 	for (;;) {
 		ssize_t n = recv(sc->mon_sock, &m, sizeof(m), MSG_DONTWAIT);
 		if (n == (ssize_t)sizeof(m)) {
-			if (m.type == Q1D_RELEASE && m.index < sc->count) {
+			if (m.type == Q1D_RELEASE && m.half == Q1D_STREAM_HALF) {
+				ql_released(m.index);
+			} else if (m.type == Q1D_RELEASE && m.index < sc->count) {
 				sc->driver_owned[m.index] = false;
 				// its stream picture is free too, not only when the image takes a new frame: the image goes back
 				// round-robin, three frames later, and four stream buffers of 16 MB were held where three do

@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 // quest1_modifier.c: nv12_copy.frag for a keyed picture (the room view on), with the PC's key colour taken out here: the result is
 // premultiplied, sRGB-encoded, its alpha how much of the picture is left, and Monado lays it over the room view as it is.
 //
@@ -26,7 +27,7 @@ void main()
 	mediump vec3 c = texture(nv12, uv).rgb;
 	const mediump vec3 on = mix(vec3(1.0), c, k.mask.rgb), off = mix(c, vec3(0.0), k.mask.rgb);
 	mediump vec3 oo = vec3(min(min(on.r, on.g), on.b), max(max(off.r, off.g), off.b), 0.0);
-	if (oo.x <= oo.y) { // no key at all
+	[[branch]] if (oo.x <= oo.y) { // no key at all
 		color = vec4(c, 1.0);
 		return;
 	}
@@ -35,7 +36,16 @@ void main()
 		oo = dec(oo);
 	float a = 1.0 - clamp((clamp(oo.x - oo.y, 0.0, 1.0) - k.key.x) / (k.key.y - k.key.x), 0.0, 1.0);
 	a += k.key.z * (1.0 - a);
+	// Nearly every texel is all key or none of it: without the powers for those
+	[[branch]] if (a <= 0.0) {
+		color = vec4(0.0);
+		return;
+	}
+	[[branch]] if (a >= 1.0) {
+		color = vec4(c, 1.0);
+		return;
+	}
 	mediump vec3 l = srgb ? dec(c) : c;
 	l = clamp(l - (1.0 - a) * k.mask.rgb, vec3(0.0), vec3(a));
-	color = vec4(a >= 1.0 ? c : srgb ? enc(l) : l, a);
+	color = vec4(srgb ? enc(l) : l, a);
 }

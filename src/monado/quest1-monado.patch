@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..dedf79b
+index 0000000..ceed128
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1516 @@
+@@ -0,0 +1,1538 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -462,6 +462,7 @@ index 0000000..dedf79b
 +#include "quest1_warp_cover.h"
 +#include "quest1_pose_age.h"
 +#include "quest1_direct_proto.h"
++#include "quest1_picture.h"
 +#include "quest1_lens_decenter.h"
 +#include "quest1_warp_edge.h"
 +#include "quest1_warp_jump.h"
@@ -832,6 +833,7 @@ index 0000000..dedf79b
 +	int state;       //!< enum spect_state
 +	int ready;       //!< there is a device, and a buffer for the next picture
 +	int hold;        //!< 1 + the layer's image that is read, 0 none: not given back until then
++	int hold_pic;    //!< ... and the stream buffer of a picture that came by itself (mdp_direct::picture)
 +	int forget;      //!< the layer is gone: its buffers with it
 +	int page_failed; //!< panels cannot be read: vrcompositor draws them while the spectator runs
 +	int64_t want_ns; //!< the last vsync that wanted pictures
@@ -872,6 +874,8 @@ index 0000000..dedf79b
 +	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 +	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 +	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
++	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
++	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
 +	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 +	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 +	//! right after a tick waits a whole period, two in the same period lose the first
@@ -906,6 +910,24 @@ index 0000000..dedf79b
 +	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
 +	struct direct_buf stream[Q1D_STREAM_BUFS];
 +	struct direct_page page[Q1D_PAGES];
++	//! Steam Link VR's newest picture, that came by itself (Q1D_PICTURE; quest1_picture.h): under every frame that is `live`
++	struct direct_picture
++	{
++		bool valid;
++		bool fresh; //!< not taken by a tick yet
++		uint32_t buf, baked;
++		int64_t came_ns;
++		struct
++		{
++			float uv[4], inside[4], place[4], tile[4], clip[12];
++		} half[2];
++	} picture;
++	//! The one before it that no tick has shown yet, if there is one: they come close to the tick when the GPU is full, now before it, now after, two in a
++	//! period and none in the next. As vrcompositor's frames (`pend`, quest1_frame_queue.h)
++	struct direct_picture pic_wait;
++	struct q1_frame_queue pic_queue;
++	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
++	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
 +	uint32_t count, height;
 +	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 +	//! renders, of its render size, which only the warp (lens mode) can show
@@ -1936,10 +1958,10 @@ index 0000000..dedf79b
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..18c250b
+index 0000000..77a4ffa
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,728 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -1990,6 +2012,83 @@ index 0000000..18c250b
 +			direct_send(D, &m);
 +		}
 +	}
++}
++
++//! Call with D->lock held: the stream buffers of pictures that came by themselves (Q1D_PICTURE) and that nothing reads or will read any more.
++static void
++direct_release_pictures(struct mdp_direct *D)
++{
++	const uint32_t spect = (uint32_t)__atomic_load_n(&D->spect.hold_pic, __ATOMIC_ACQUIRE);
++	for (uint32_t i = 0; D->pic_held != 0 && i < Q1D_STREAM_BUFS; i++) {
++		if (!(D->pic_held & (1u << i)) || (D->picture.valid && D->picture.buf == i) || (D->pic_wait.valid && D->pic_wait.buf == i) || D->pic_read[0] == (int)i || D->pic_read[1] == (int)i ||
++		    spect == i + 1) {
++			continue;
++		}
++		D->pic_held &= ~(1u << i);
++		struct q1d_msg m = {.type = Q1D_RELEASE, .index = i, .half = Q1D_STREAM_HALF};
++		direct_send(D, &m);
++	}
++}
++
++/*!
++ * Call with D->lock held, before the tick's warp: a frame whose picture comes by itself gets the newest one there is, where the frame's own place
++ * in the world puts it. True: one that no tick has shown yet.
++ */
++static bool
++direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
++{
++	struct q1d_stream *st = &f->stream;
++	if (st->buf < 0 || !st->live) {
++		// (the last picture goes back to the layer, unless it came just before the first frame that wants it)
++		if (D->picture.valid && now - D->picture.came_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) {
++			D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
++		}
++		if (D->pic_read[0] >= 0) {
++			D->pic_read[1] = D->pic_read[0];
++			D->pic_read[0] = -1;
++		}
++		return false;
++	}
++	if (!D->picture.valid) {
++		st->buf = -1;
++		return false;
++	}
++	if (q1_frame_queue_tick(&D->pic_queue, D->pic_wait.valid)) {
++		D->pic_wait.valid = false; // the newer one now, instead of every picture a period late from here on
++		D->stats.pic_over++;
++	}
++	struct direct_picture *P = D->pic_wait.valid ? &D->pic_wait : &D->picture;
++	st->buf = (int32_t)P->buf;
++	st->baked = P->baked;
++	st->key = st->baked != 0 ? st->baked : st->key;
++	for (int h = 0; h < 2; h++) {
++		struct q1d_stream_half *sh = &st->half[h];
++		memcpy(sh->uv, P->half[h].uv, sizeof(sh->uv));
++		memcpy(sh->inside, P->half[h].inside, sizeof(sh->inside));
++		memcpy(sh->place, P->half[h].place, sizeof(sh->place));
++		memcpy(sh->tile, P->half[h].tile, sizeof(sh->tile));
++		q1p_h(sh->world, P->half[h].clip, sh->h);
++	}
++	if (D->pic_read[0] != st->buf) {
++		D->pic_read[1] = D->pic_read[0];
++		D->pic_read[0] = st->buf;
++	}
++	const bool fresh = P->fresh;
++	if (fresh) {
++		P->fresh = false;
++		D->pic_wait.valid = false; // (the newer one is the next tick's)
++		D->stats.pictures++;
++		D->stats.pic_wait_ms_sum += (double)(now - P->came_ns) / 1e6;
++	}
++	return fresh;
++}
++
++//! Call with D->lock held: no such picture any more (the layer is gone, or it freed the buffer).
++static void
++direct_forget_picture(struct mdp_direct *D)
++{
++	D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
++	D->pic_read[0] = D->pic_read[1] = -1;
 +}
 +
 +//! Call with D->lock held. The panels no longer show (or are about to stop showing) what these commits did.
@@ -2053,6 +2152,8 @@ index 0000000..18c250b
 +		}
 +		D->stream[k] = (struct direct_buf){0};
 +	}
++	direct_forget_picture(D);
++	D->pic_held = 0;
 +	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 +		warp_free_page(t, k);
 +	}
@@ -2141,6 +2242,33 @@ index 0000000..18c250b
 +			continue;
 +		}
 +		close_fd(&fd);
++		if (m.type == Q1D_PICTURE && m.index < Q1D_STREAM_BUFS) {
++			const int64_t came = os_monotonic_get_ns(); // (the lock may be the warp's for a while)
++			pthread_mutex_lock(&D->lock);
++			if (D->stream[m.index].ahb != NULL) {
++				if (D->picture.fresh) {
++					D->stats.pic_over += D->pic_wait.valid;
++					D->pic_wait = D->picture;
++				}
++				q1_frame_queue_came(&D->pic_queue);
++				D->picture.valid = D->picture.fresh = true;
++				D->picture.buf = m.index;
++				D->picture.baked = m.stream.baked;
++				D->picture.came_ns = came;
++				for (int h = 0; h < 2; h++) {
++					const struct q1d_stream_half *sh = &m.stream.half[h];
++					memcpy(D->picture.half[h].uv, sh->uv, sizeof(sh->uv));
++					memcpy(D->picture.half[h].inside, sh->inside, sizeof(sh->inside));
++					memcpy(D->picture.half[h].place, sh->place, sizeof(sh->place));
++					memcpy(D->picture.half[h].tile, sh->tile, sizeof(sh->tile));
++					memcpy(D->picture.half[h].clip, sh->clip, sizeof(sh->clip));
++				}
++				D->pic_held |= 1u << m.index;
++			}
++			direct_release_pictures(D);
++			pthread_mutex_unlock(&D->lock);
++			continue;
++		}
 +		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 +			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 +			// freed it: no such overlay for a while), no handle follows
@@ -2189,6 +2317,10 @@ index 0000000..18c250b
 +					AHardwareBuffer_release(b->ahb);
 +				}
 +				*b = (struct direct_buf){0};
++				if ((D->picture.valid && D->picture.buf == m.index) || (D->pic_wait.valid && D->pic_wait.buf == m.index)) {
++					direct_forget_picture(D);
++				}
++				D->pic_held &= ~(1u << m.index);
 +				pthread_mutex_unlock(&D->lock);
 +				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
 +				continue;
@@ -2291,6 +2423,7 @@ index 0000000..18c250b
 +	D->pend = -1;
 +	D->latest_frame.stream.buf = -1;
 +	D->pend_frame.stream.buf = -1;
++	direct_forget_picture(D);
 +	for (int k = 0; k < Q1D_PAGES; k++) {
 +		D->page[k].fd = D->page[k].spect_fd = -1;
 +	}
@@ -3434,10 +3567,10 @@ index 0000000..ceed67e
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
 new file mode 100644
-index 0000000..ba0cc2b
+index 0000000..67612a4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,789 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_spect.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3911,6 +4044,7 @@ index 0000000..ba0cc2b
 +		} while (r == VK_TIMEOUT);
 +	}
 +	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
++	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
 +	const int64_t t0 = os_monotonic_get_ns();
 +	if (direct) {
 +		spect_pool_done(&S->pool, k, r == VK_SUCCESS);
@@ -3938,6 +4072,7 @@ index 0000000..ba0cc2b
 +	}
 +	close_fd(&S->req.page_fd);
 +	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
++	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
 +}
 +
 +//! The client's packets, a new client. One at a time: Steam has one encoder, and the newer one is the one in use.
@@ -4221,15 +4356,16 @@ index 0000000..ba0cc2b
 +	}
 +	spect_made(&S->pace);
 +	__atomic_store_n(&S->hold, D->latest + 1, __ATOMIC_RELAXED);
++	__atomic_store_n(&S->hold_pic, D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
 +	__atomic_store_n(&S->state, SPECT_ASKED, __ATOMIC_RELEASE);
 +	spect_wake(S);
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..0b17175
+index 0000000..2738cbf
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,477 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4280,6 +4416,7 @@ index 0000000..0b17175
 +		}
 +	}
 +	direct_release_unused(D);
++	direct_release_pictures(D);
 +	pthread_mutex_unlock(&D->lock);
 +}
 +
@@ -4395,6 +4532,9 @@ index 0000000..0b17175
 +			D->latest_frame = D->pend_frame;
 +			D->pend = -1;
 +			D->stats.queued++;
++		}
++		if (direct_take_picture(D, &D->latest_frame, now)) {
++			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 +		}
 +		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
 +		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
@@ -4568,6 +4708,7 @@ index 0000000..0b17175
 +					int64_t t0 = os_monotonic_get_ns();
 +					D->tick_st[0] = t0;
 +					if (o >= 0 && warp_render(t, o, delta_top, delta_bot, &gpu_ms)) {
++						D->pic_read[1] = -1; // (the GPU is done with this warp, so with the one before)
 +						D->tick_st[1] = os_monotonic_get_ns();
 +						warp_snapshot(D, o);
 +						int64_t tc0 = os_monotonic_get_ns();
@@ -4658,6 +4799,7 @@ index 0000000..0b17175
 +		}
 +	}
 +	direct_release_unused(D);
++	direct_release_pictures(D);
 +	if (D->stats.since_ns == 0) {
 +		D->stats.since_ns = now;
 +	} else if (now - D->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
@@ -4687,6 +4829,11 @@ index 0000000..0b17175
 +		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
 +		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 +		        s->perr_over[2], s->perr_n);
++
++		if (s->pictures + s->pic_over > 0) {
++			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick",
++			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0);
++		}
 +
 +		double report;
 +		if (q1_pose_age_slow(&D->pose_age, &report)) {
@@ -11245,10 +11392,10 @@ index 0000000..f4a5d03
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..8698ae8
+index 0000000..27dedef
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,200 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -11272,13 +11419,17 @@ index 0000000..8698ae8
 +	Q1D_BUFFER = 1,
 +	//! layer -> Monado: image `index` holds the finished frame `frame`, rendered with `pose`
 +	Q1D_FRAME = 2,
-+	//! Monado -> layer: Monado no longer reads image `index`
++	//! Monado -> layer: Monado no longer reads image `index`; with half Q1D_STREAM_HALF, stream buffer `index` (a Q1D_PICTURE's)
 +	Q1D_RELEASE = 3,
 +	//! Monado -> layer: frame `frame` is on the panels (time_ns, CLOCK_MONOTONIC)
 +	Q1D_DISPLAYED = 4,
 +	//! layer -> Monado: the texture of a panel that Monado is to read itself (struct q1d_page), in place `index` (< Q1D_PAGES):
 +	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
 +	Q1D_PAGE = 5,
++	//! layer -> Monado: Steam Link VR's newest picture, in stream buffer `index`: where it lies is in `stream`'s `baked` and each half's `uv`, `inside`,
++	//! `place`, `tile` and `clip`. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
++	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
++	Q1D_PICTURE = 6,
 +};
 +
 +//! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -11389,12 +11540,17 @@ index 0000000..8698ae8
 +		//! nothing was drawn into the frame's buffer (vrcompositor ran no eye pass: the dashboard closed and no
 +		//! overlay): the picture alone, the buffer left unread
 +		uint32_t empty;
++		//! the picture is not this frame's own but the newest that came by itself (Q1D_PICTURE): `world` says where the frame is, the rest of the
++		//! halves' places is the picture's. vrcompositor's frames and the stream's pictures then keep their own pace (quest1_live.c)
++		uint32_t live;
 +		//! per half of the display image
 +		struct q1d_stream_half
 +		{
 +			//! the frame buffer's (x, y) in NDC (row 0 at y = +1), as the row (x, y, 1) times h (row-major 3x3), gives
 +			//! the picture's view's (x, y, w) clip coordinates (vrcompositor's re-projection of the picture)
 +			float h[9];
++			float world[12]; //!< `live`: the frame buffer's (x, y, 1) to the world's (X, Y, Z, W) (quest1_picture.h)
++			float clip[12];  //!< Q1D_PICTURE: the world to the picture's (x, y, w); h is the two together
 +			float uv[4];     //!< the view in the stream buffer: u0, v0, u1, v1 (clip -1..1 -> u0..u1, +1..-1 -> v0..v1)
 +			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 +			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
@@ -22401,5 +22557,216 @@ index 0000000..faecb95
 +	fails += spect_page_cells(&p, &m, v, r) != 0;
 +	fails += worst > 1.0f; // of a page of 1280x720 texels
 +	printf("the spectator's cells of a panel: %.2f texels off at most: %s\n", worst, fails ? "FAILED" : "ok");
++	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/quest1_picture.h b/src/xrt/compositor/main/quest1_picture.h
+new file mode 100755
+index 0000000..f1a2dd3
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_picture.h
+@@ -0,0 +1,104 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// quest1_picture.h: Steam Link VR's newest picture under whatever frame of vrcompositor's there is (Q1D_PICTURE, quest1_direct_proto.h).
++//
++// A frame of vrcompositor's says how its buffer's (x, y) go to the world, a picture how the world goes to its own (x, y, w). Each comes when it is
++// ready, and Monado puts the two together at its tick: the picture no longer waits for the frame it was to be in.
++//
++// 4x4 matrices are as vrcompositor's distortion pass reads them (quest1_compose.c): element (row i, column j) at [4 i + j], vectors are rows.
++// No Vulkan in here: test_picture.c checks it on the PC (tests/test_native.py).
++#pragma once
++#include <math.h>
++#include <stdbool.h>
++#include <string.h>
++
++//! r = a * b
++static inline void
++q1p_mul(const float *a, const float *b, float *r)
++{
++	for (int i = 0; i < 4; i++) {
++		for (int j = 0; j < 4; j++) {
++			r[4 * i + j] = a[4 * i] * b[j] + a[4 * i + 1] * b[4 + j] + a[4 * i + 2] * b[8 + j] + a[4 * i + 3] * b[12 + j];
++		}
++	}
++}
++
++//! A frame's (x, y, 1) to the world's (X, Y, Z, W): `to_world` takes its (x, y, z, 1) there, at the depth z.
++static inline void
++q1p_world(const float to_world[16], float z, float out[12])
++{
++	for (int c = 0; c < 4; c++) {
++		out[c] = to_world[c];
++		out[4 + c] = to_world[4 + c];
++		out[8 + c] = z * to_world[8 + c] + to_world[12 + c];
++	}
++}
++
++//! The world to a picture's (x, y, w): its eye's view, then its projection
++static inline void
++q1p_clip(const float view[16], const float proj[16], float out[12])
++{
++	static const int col[3] = {0, 1, 3};
++	float a[16];
++	q1p_mul(view, proj, a);
++	for (int r = 0; r < 4; r++) {
++		for (int c = 0; c < 3; c++) {
++			out[3 * r + c] = a[4 * r + col[c]];
++		}
++	}
++}
++
++//! The two together: q1d_stream_half::h
++static inline void
++q1p_h(const float world[12], const float clip[12], float h[9])
++{
++	for (int r = 0; r < 3; r++) {
++		for (int c = 0; c < 3; c++) {
++			h[3 * r + c] = world[4 * r] * clip[c] + world[4 * r + 1] * clip[3 + c] + world[4 * r + 2] * clip[6 + c] + world[4 * r + 3] * clip[9 + c];
++		}
++	}
++}
++
++//! The view of an eye that sits at `off` in the head's frame and looks as it does; `head`: HmdMatrix34_t, row-major, for column vectors
++static inline void
++q1p_view(const float head[12], const float off[3], float view[16])
++{
++	float at[3];
++	for (int r = 0; r < 3; r++) {
++		at[r] = head[4 * r + 3] + head[4 * r] * off[0] + head[4 * r + 1] * off[1] + head[4 * r + 2] * off[2];
++	}
++	for (int r = 0; r < 3; r++) {
++		for (int c = 0; c < 3; c++) {
++			view[4 * r + c] = head[4 * r + c]; // (rows: the inverse rotation of the columns' one)
++		}
++		view[4 * r + 3] = 0;
++	}
++	for (int c = 0; c < 3; c++) {
++		view[12 + c] = -(at[0] * view[c] + at[1] * view[4 + c] + at[2] * view[8 + c]);
++	}
++	view[15] = 1;
++}
++
++//! Whether `view` is that of an eye of the head pose `head`; where the eye sits then, in `off`
++static inline bool
++q1p_eye_of(const float view[16], const float head[12], float off[3])
++{
++	float d = 0;
++	for (int r = 0; r < 3; r++) {
++		for (int c = 0; c < 3; c++) {
++			const float x = view[4 * r + c] - head[4 * r + c];
++			d += x * x;
++		}
++	}
++	if (!(d < 1e-6f)) {
++		return false;
++	}
++	float at[3]; // the eye's place: view's translation taken back
++	for (int r = 0; r < 3; r++) {
++		at[r] = -(view[12] * view[4 * r] + view[13] * view[4 * r + 1] + view[14] * view[4 * r + 2]) - head[4 * r + 3];
++	}
++	for (int c = 0; c < 3; c++) {
++		off[c] = head[c] * at[0] + head[4 + c] * at[1] + head[8 + c] * at[2];
++	}
++	return off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < 0.01f; // (10 cm: an eye of that head)
++}
+diff --git a/src/xrt/compositor/main/test_picture.c b/src/xrt/compositor/main/test_picture.c
+new file mode 100755
+index 0000000..e523010
+--- /dev/null
++++ b/src/xrt/compositor/main/test_picture.c
+@@ -0,0 +1,95 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_picture.c: quest1_picture.h places a picture as the whole chain of matrices does, and finds the eye that a view is of.
++// Build: gcc -std=gnu11 -O2 test_picture.c -o test_picture -lm
++#include "quest1_picture.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++
++static int fails;
++#define CHECK(c) \
++	do { \
++		if (!(c) && fails++ < 10) \
++			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
++	} while (0)
++
++static float
++rnd(float a, float b)
++{
++	return a + (b - a) * (float)rand() / (float)RAND_MAX;
++}
++
++//! A head somewhere in a room, turned anyhow
++static void
++head_at(float h[12])
++{
++	float q[4], n = 0;
++	for (int i = 0; i < 4; i++) {
++		q[i] = rnd(-1, 1), n += q[i] * q[i];
++	}
++	n = sqrtf(n);
++	const float x = q[0] / n, y = q[1] / n, z = q[2] / n, w = q[3] / n;
++	const float r[12] = {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), rnd(-2, 2),
++	                     2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), rnd(0, 2),
++	                     2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), rnd(-2, 2)};
++	memcpy(h, r, sizeof(r));
++}
++
++int
++main(void)
++{
++	srand(5);
++	int seen = 0;
++	for (int round = 0; round < 3000; round++) {
++		float head[12], other[12], view[16], off[3], got[3];
++		head_at(head), head_at(other);
++		const float eye[3] = {rnd(-0.035f, 0.035f), rnd(-0.01f, 0.01f), rnd(-0.02f, 0.02f)};
++		q1p_view(head, eye, view);
++		// a point of the world before the eye: turned back by the head, from the eye's place
++		const float p[3] = {rnd(-3, 3), rnd(-3, 3), rnd(-3, 3)};
++		for (int c = 0; c < 3; c++) {
++			float want = 0, is = view[12 + c];
++			for (int r = 0; r < 3; r++) {
++				float at = head[4 * r + 3];
++				for (int k = 0; k < 3; k++) {
++					at += head[4 * r + k] * eye[k];
++				}
++				want += head[4 * r + c] * (p[r] - at);
++				is += p[r] * view[4 * r + c];
++			}
++			CHECK(fabsf(want - is) < 1e-4f);
++		}
++		CHECK(q1p_eye_of(view, head, got));
++		CHECK(fabsf(got[0] - eye[0]) < 1e-5f && fabsf(got[1] - eye[1]) < 1e-5f && fabsf(got[2] - eye[2]) < 1e-5f);
++		CHECK(!q1p_eye_of(view, other, off));
++		// a frame's place to the picture's, against the matrices one after the other
++		const float l = rnd(-1.4f, -0.7f), r = rnd(0.7f, 1.4f), t = rnd(0.8f, 1.4f), b = rnd(-1.4f, -0.8f), n = 0.1f, f = 100;
++		const float proj[16] = {2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, (r + l) / (r - l), (t + b) / (t - b), -f / (f - n), -1, 0, 0, -f * n / (f - n), 0};
++		float to_world[16], world[12], clip[12], h[9], a[16], all[16];
++		for (int i = 0; i < 16; i++) {
++			to_world[i] = rnd(-1, 1);
++		}
++		const float z = rnd(0, 1);
++		q1p_world(to_world, z, world);
++		q1p_clip(view, proj, clip);
++		q1p_h(world, clip, h);
++		q1p_mul(to_world, view, a);
++		q1p_mul(a, proj, all);
++		for (int k = 0; k < 8; k++) {
++			const float x = rnd(-1, 1), y = rnd(-1, 1);
++			static const int col[3] = {0, 1, 3};
++			for (int c = 0; c < 3; c++) {
++				const float want = x * all[col[c]] + y * all[4 + col[c]] + z * all[8 + col[c]] + all[12 + col[c]];
++				const float is = x * h[c] + y * h[3 + c] + h[6 + c];
++				CHECK(fabsf(want - is) < 1e-4f * (1 + fabsf(want)));
++				seen++;
++			}
++		}
++	}
++	CHECK(seen > 1000);
++	if (!fails) {
++		printf("test_picture: all checks passed\n");
++	}
 +	return fails != 0;
 +}

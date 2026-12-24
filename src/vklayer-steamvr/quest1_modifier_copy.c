@@ -747,6 +747,7 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 	memset(&qcp[k], 0, sizeof(qcp[k]));
 	atomic_fetch_sub(&qcp_n, 1);
 	pthread_mutex_unlock(&qcs.lock);
+	ql_image_gone(); // (it may be being read; from here on it is not found)
 	qcp_destroy(device_of(device), device, &c);
 }
 
