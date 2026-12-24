@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..ceed128
+index 0000000..a0b7dc6
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1538 @@
+@@ -0,0 +1,1542 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -755,6 +755,7 @@ index 0000000..ceed128
 +	VkCommandPool cpool;
 +	VkCommandBuffer cmd;
 +	VkFence fence;
++	VkSemaphore pic_done; //!< waited for by a warp whose picture the GPU may still be drawing (mdp_direct::pic_fence), or none
 +	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 +	VkQueryPool qp;
 +};
@@ -875,6 +876,7 @@ index 0000000..ceed128
 +	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 +	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 +	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
++	uint32_t pic_gpu_waits;      //!< warps that waited on the GPU for their picture's copy
 +	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
 +	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 +	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
@@ -916,6 +918,7 @@ index 0000000..ceed128
 +		bool valid;
 +		bool fresh; //!< not taken by a tick yet
 +		uint32_t buf, baked;
++		int fence; //!< its copy's sync file, -1: done
 +		int64_t came_ns;
 +		struct
 +		{
@@ -927,6 +930,7 @@ index 0000000..ceed128
 +	struct direct_picture pic_wait;
 +	struct q1_frame_queue pic_queue;
 +	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
++	int pic_fence;     //!< the copy's of the picture that the warps read now, -1: done
 +	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
 +	uint32_t count, height;
 +	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
@@ -1958,10 +1962,10 @@ index 0000000..ceed128
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..77a4ffa
+index 0000000..4571a03
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,728 @@
+@@ -0,0 +1,747 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2014,6 +2018,14 @@ index 0000000..77a4ffa
 +	}
 +}
 +
++//! Call with D->lock held.
++static void
++direct_drop_picture(struct direct_picture *p)
++{
++	close_fd(&p->fence);
++	p->valid = p->fresh = false;
++}
++
 +//! Call with D->lock held: the stream buffers of pictures that came by themselves (Q1D_PICTURE) and that nothing reads or will read any more.
 +static void
 +direct_release_pictures(struct mdp_direct *D)
@@ -2041,7 +2053,8 @@ index 0000000..77a4ffa
 +	if (st->buf < 0 || !st->live) {
 +		// (the last picture goes back to the layer, unless it came just before the first frame that wants it)
 +		if (D->picture.valid && now - D->picture.came_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) {
-+			D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
++			direct_drop_picture(&D->picture);
++			direct_drop_picture(&D->pic_wait);
 +		}
 +		if (D->pic_read[0] >= 0) {
 +			D->pic_read[1] = D->pic_read[0];
@@ -2054,7 +2067,7 @@ index 0000000..77a4ffa
 +		return false;
 +	}
 +	if (q1_frame_queue_tick(&D->pic_queue, D->pic_wait.valid)) {
-+		D->pic_wait.valid = false; // the newer one now, instead of every picture a period late from here on
++		direct_drop_picture(&D->pic_wait); // the newer one now, instead of every picture a period late from here on
 +		D->stats.pic_over++;
 +	}
 +	struct direct_picture *P = D->pic_wait.valid ? &D->pic_wait : &D->picture;
@@ -2077,6 +2090,9 @@ index 0000000..77a4ffa
 +	if (fresh) {
 +		P->fresh = false;
 +		D->pic_wait.valid = false; // (the newer one is the next tick's)
++		close_fd(&D->pic_fence); // (the one before: another buffer's)
++		D->pic_fence = P->fence;
++		P->fence = -1;
 +		D->stats.pictures++;
 +		D->stats.pic_wait_ms_sum += (double)(now - P->came_ns) / 1e6;
 +	}
@@ -2087,7 +2103,9 @@ index 0000000..77a4ffa
 +static void
 +direct_forget_picture(struct mdp_direct *D)
 +{
-+	D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
++	direct_drop_picture(&D->picture);
++	direct_drop_picture(&D->pic_wait);
++	close_fd(&D->pic_fence);
 +	D->pic_read[0] = D->pic_read[1] = -1;
 +}
 +
@@ -2241,17 +2259,19 @@ index 0000000..77a4ffa
 +			        fd >= 0 ? "" : ": gone");
 +			continue;
 +		}
-+		close_fd(&fd);
 +		if (m.type == Q1D_PICTURE && m.index < Q1D_STREAM_BUFS) {
 +			const int64_t came = os_monotonic_get_ns(); // (the lock may be the warp's for a while)
 +			pthread_mutex_lock(&D->lock);
 +			if (D->stream[m.index].ahb != NULL) {
 +				if (D->picture.fresh) {
 +					D->stats.pic_over += D->pic_wait.valid;
++					close_fd(&D->pic_wait.fence);
 +					D->pic_wait = D->picture;
 +				}
 +				q1_frame_queue_came(&D->pic_queue);
 +				D->picture.valid = D->picture.fresh = true;
++				D->picture.fence = fd; // (moved to pic_wait, or taken by a tick, before)
++				fd = -1;
 +				D->picture.buf = m.index;
 +				D->picture.baked = m.stream.baked;
 +				D->picture.came_ns = came;
@@ -2267,8 +2287,10 @@ index 0000000..77a4ffa
 +			}
 +			direct_release_pictures(D);
 +			pthread_mutex_unlock(&D->lock);
++			close_fd(&fd);
 +			continue;
 +		}
++		close_fd(&fd);
 +		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 +			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 +			// freed it: no such overlay for a while), no handle follows
@@ -2423,6 +2445,7 @@ index 0000000..77a4ffa
 +	D->pend = -1;
 +	D->latest_frame.stream.buf = -1;
 +	D->pend_frame.stream.buf = -1;
++	D->picture.fence = D->pic_wait.fence = D->pic_fence = -1;
 +	direct_forget_picture(D);
 +	for (int k = 0; k < Q1D_PAGES; k++) {
 +		D->page[k].fd = D->page[k].spect_fd = -1;
@@ -4362,7 +4385,7 @@ index 0000000..67612a4
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..2738cbf
+index 0000000..0341593
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
 @@ -0,0 +1,477 @@
@@ -4831,8 +4854,8 @@ index 0000000..2738cbf
 +		        s->perr_over[2], s->perr_n);
 +
 +		if (s->pictures + s->pic_over > 0) {
-+			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick",
-+			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0);
++			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick, %.1f/s drawn right behind their copy",
++			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0, s->pic_gpu_waits / el);
 +		}
 +
 +		double report;
@@ -4845,10 +4868,10 @@ index 0000000..2738cbf
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..2fc78ce
+index 0000000..d87993e
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1526 @@
+@@ -0,0 +1,1531 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -6200,6 +6223,10 @@ index 0000000..2fc78ce
 +		U_LOG_E("mdp: warp: command pool, fence or queries failed");
 +		return false;
 +	}
++	const VkSemaphoreCreateInfo seci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
++	if (vk->vkImportSemaphoreFdKHR == NULL || vk->vkCreateSemaphore(vk->device, &seci, NULL, &V->pic_done) != VK_SUCCESS) {
++		V->pic_done = VK_NULL_HANDLE; // (waited for on the CPU)
++	}
 +	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 +	                                    .commandPool = V->cpool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 +	                                    .commandBufferCount = 1};
@@ -6303,6 +6330,7 @@ index 0000000..2fc78ce
 +	if (V->imem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, V->imem, NULL);
 +	if (V->qp != VK_NULL_HANDLE) vk->vkDestroyQueryPool(vk->device, V->qp, NULL);
 +	if (V->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, V->fence, NULL);
++	if (V->pic_done != VK_NULL_HANDLE) vk->vkDestroySemaphore(vk->device, V->pic_done, NULL);
 +	if (V->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, V->cpool, NULL);
 +	warp_free_pipes(vk, &V->pipes[0]);
 +	warp_free_pipes(vk, &V->pipes[1]);
@@ -6377,10 +6405,10 @@ index 0000000..2fc78ce
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..45946cb
+index 0000000..7bfbd8e
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,666 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -6642,6 +6670,38 @@ index 0000000..45946cb
 +			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
 +		}
 +	}
++}
++
++//! Call with D->lock held, before the warp's submission: whether it has to wait for V->pic_done, the picture's copy on the layer's queue
++static bool
++warp_picture_wait(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	struct direct_vk *V = &D->vk;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	if (D->pic_fence < 0) {
++		return false;
++	}
++	struct pollfd p = {D->pic_fence, POLLIN, 0};
++	if (poll(&p, 1, 0) != 0) {
++		close_fd(&D->pic_fence);
++		return false;
++	}
++	D->stats.pic_gpu_waits++;
++	const VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, .semaphore = V->pic_done,
++	                                       .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
++	                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = D->pic_fence};
++	if (V->pic_done != VK_NULL_HANDLE && vk->vkImportSemaphoreFdKHR(vk->device, &ii) == VK_SUCCESS) {
++		D->pic_fence = -1; // (the driver's now)
++		return true;
++	}
++	static int logged;
++	if (logged++ < 2) {
++		U_LOG_W("mdp: warp: a picture's sync file is not taken by the driver: waited for on the CPU");
++	}
++	(void)poll(&p, 1, 5);
++	close_fd(&D->pic_fence);
++	return false;
 +}
 +
 +//! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
@@ -6942,6 +7002,12 @@ index 0000000..45946cb
 +	vk->vkEndCommandBuffer(cmd);
 +
 +	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
++	const VkPipelineStageFlags reads = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
++	if (warp_picture_wait(t)) {
++		si.waitSemaphoreCount = 1;
++		si.pWaitSemaphores = &V->pic_done;
++		si.pWaitDstStageMask = &reads;
++	}
 +	int64_t tw0 = os_monotonic_get_ns();
 +	vk_queue_lock(vk->main_queue);
 +	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, V->fence);
@@ -11392,7 +11458,7 @@ index 0000000..f4a5d03
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..5cc17a8
+index 0000000..5929894
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
 @@ -0,0 +1,201 @@
@@ -11427,7 +11493,7 @@ index 0000000..5cc17a8
 +	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
 +	Q1D_PAGE = 5,
 +	//! layer -> Monado: Steam Link VR's newest picture, in stream buffer `index`: where it lies is in `stream`'s `baked` and each half's `uv`, `inside`,
-+	//! `place`, `tile` and `clip`. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
++	//! `place`, `tile` and `clip`. With it comes a sync file (SCM_RIGHTS) when the GPU is still at it. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
 +	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
 +	Q1D_PICTURE = 6,
 +};

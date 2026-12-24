@@ -335,6 +335,7 @@ struct direct_vk
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
+	VkSemaphore pic_done; //!< waited for by a warp whose picture the GPU may still be drawing (mdp_direct::pic_fence), or none
 	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 	VkQueryPool qp;
 };
@@ -455,6 +456,7 @@ struct mdp_direct_stats
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
+	uint32_t pic_gpu_waits;      //!< warps that waited on the GPU for their picture's copy
 	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
@@ -496,6 +498,7 @@ struct mdp_direct
 		bool valid;
 		bool fresh; //!< not taken by a tick yet
 		uint32_t buf, baked;
+		int fence; //!< its copy's sync file, -1: done
 		int64_t came_ns;
 		struct
 		{
@@ -507,6 +510,7 @@ struct mdp_direct
 	struct direct_picture pic_wait;
 	struct q1_frame_queue pic_queue;
 	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
+	int pic_fence;     //!< the copy's of the picture that the warps read now, -1: done
 	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye

@@ -24,13 +24,13 @@ static inline int64_t q1_pace_next(int64_t now, int64_t last, int64_t vsync, int
 	return t;
 }
 
-// When its picture is taken, in the frame. The copy runs on the GPU ring of Monado's warp: submitted while the warp runs it waits for its end (at the tick
-// itself it would come first, and the warp's commit late), and it has to be at Monado before the next tick. How long it takes by itself is measured
-// (q1_poses::made_us): 3 ms. A picture is taken as late as that lets it, for the newest one there is; when the warp is not done by then, taken sooner
-// it would only have waited longer.
+// When its picture is taken, in the frame. The copy runs on the GPU ring of Monado's warp. Monado knows of the picture as the copy is submitted, and its warp
+// waits for the copy on the GPU. So the copy is to end about when the warp, whose vertices take the CPU 0.9 ms after the tick, wants to begin:
+// sooner, and the picture is older than it has to be, later, and the warp is late. How long it takes by itself is measured (q1_poses::made_us): 3 ms.
 #define Q1_PACE_N 128          //!< pictures looked back on
 #define Q1_PACE_AFTER_US 1500  //!< from the tick to the submit at least: the warp is on its way by then
-#define Q1_PACE_ROOM_US 800    //!< what is left between a picture's coming and the tick, for all but the three slowest
+#define Q1_PACE_ROOM_US (-600)  //!< from the copy's end to the tick, for all but the three slowest: after it
+#define Q1_PACE_LEAST_US 1500  //!< from the submit to the tick at least: Monado has to know of it by then
 
 struct q1_keep
 {
@@ -56,7 +56,7 @@ static inline int32_t q1_keep_made(struct q1_keep *k, uint32_t made_us, int32_t 
 				slow[j] = v, v = w;
 			}
 	}
-	const int32_t want = (int32_t)slow[3] + Q1_PACE_ROOM_US;
+	const int32_t by_copy = (int32_t)slow[3] + Q1_PACE_ROOM_US, want = by_copy > Q1_PACE_LEAST_US ? by_copy : Q1_PACE_LEAST_US;
 	// sooner at once by much, later by little: the PC follows it (quest1_late_start.h)
 	k->keep_us += want > k->keep_us ? (want - k->keep_us > 200 ? 200 : want - k->keep_us) : (k->keep_us - want > 10 ? -10 : want - k->keep_us);
 	if (k->keep_us > most)
