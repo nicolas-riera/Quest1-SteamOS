@@ -50,7 +50,7 @@ struct State {
     net: Option<bool>,
     looking: bool,
     back_by: Option<Instant>, // its bootloader is being read: it leaves, and is not expected before this
-    estimate: Option<u64>,
+    estimate: Option<backup::Size>,
     backup: Option<PathBuf>,
     again: bool, // SteamOS is on the headset, and installed again from the page Help
 
@@ -309,11 +309,14 @@ impl State {
         self.bars();
         self.walls();
         self.tips();
-        if matches!(to, Page::Headset | Page::Update | Page::Help | Page::Headsets) {
+        if matches!(to, Page::Headset | Page::Update | Page::Help) {
             self.asked = None;
             self.headset();
         }
-        if to == Page::Headsets {
+        if to == Page::Backup {
+            self.look_for_room();
+        }
+        if to == Page::Headset {
             self.look_at_backups();
         }
     }
@@ -419,7 +422,7 @@ impl State {
             Page::Stopped if self.unplugged && self.job.is_none() && (self.here() || self.seen.installer) => self.install(),
             // (it was updated by hand, in the headset)
             Page::MetaOffer | Page::MetaStopped if self.job.is_none() => self.look_at_versions(),
-            Page::Headset | Page::Update | Page::Help | Page::Headsets => self.headset(),
+            Page::Headset | Page::Update | Page::Help => self.headset(),
             // (only when that changes: the page can be read with a headset that runs)
             Page::Dead if news && (self.on() || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
                 let to = if self.on() { Page::Headset } else { Page::Help };
@@ -482,6 +485,14 @@ impl State {
         (self.known, self.asked, self.restarting, self.picked_backup) = (None, None, None, None);
         a.set_update_state(0);
         self.show_headset();
+    }
+
+    fn choose_tab(&mut self, i: usize) {
+        let Some((serial, _)) = self.all().into_iter().nth(i) else { return };
+        self.choose(serial.clone());
+        if self.settings.chosen == serial {
+            self.turn(Page::Headset, -1);
+        }
     }
 
     fn arrives(&self) -> bool {
@@ -687,9 +698,9 @@ impl State {
         let ui = self.ui();
         let a = ui.global::<App>();
         let size = self.estimate;
-        a.set_backup_size(size.map_or("…".into(), |n| tf("at-most", &[&bytes(n)])).into());
+        a.set_backup_size(size.map_or("…".into(), |n| tf("at-most", &[&bytes(n.file)])).into());
         // (measured on the cable: see docs/app.md)
-        a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])).into());
+        a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])).into());
         a.set_backup_dir(short(&self.settings.backups).into());
         a.set_backup_made(self.backup.is_some());
         a.set_again(self.again);
@@ -699,8 +710,24 @@ impl State {
         a.set_target(who.filter(others).map_or(String::new(), |s| tf("serial-number", &[&s])).into());
     }
 
+    /// Is there room for it in its folder? Its page says so, before the headset has to restart to find out.
+    fn look_for_room(&self) {
+        self.ui().global::<App>().set_backup_room("".into());
+        let (Some(size), folder) = (self.estimate, self.settings.backups.clone()) else { return };
+        // (a network drive takes its time to answer)
+        std::thread::spawn(move || {
+            let Some(free) = sys::free_space(&folder).filter(|n| *n < size.file) else { return };
+            post(move |s| {
+                if s.settings.backups == folder && s.estimate == Some(size) {
+                    s.ui().global::<App>().set_backup_room(tf("room-low", &[&bytes(free), &bytes(size.file)]).into());
+                }
+            });
+        });
+    }
+
     /// Is there a backup of this headset already? Its page says so.
     fn look_back(&mut self) {
+        self.look_for_room();
         self.found = None;
         self.ui().global::<App>().set_backup_found("".into());
         let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
@@ -725,7 +752,7 @@ impl State {
         let d = self.pick.clone().unwrap_or(any);
         self.start(
             Job::Backup,
-            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
+            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.map_or(500, |n| n.seconds()) as f64), ("check", 40.0)],
         );
         self.ui().global::<App>().set_wall(model(Vec::new()));
         self.turn(Page::BackingUp, 1);
@@ -1498,8 +1525,10 @@ impl State {
         a.set_any_headset(!self.settings.headsets.is_empty());
         let chosen = self.settings.chosen.clone();
         let serial = if all.len() > 1 { chosen.clone() } else { String::new() };
-        a.set_serial_end(serial.get(serial.len().saturating_sub(5)..).filter(|e| !e.is_empty()).map_or(String::new(), |e| format!("…{e}")).into());
+        a.set_serial_end(end_of(&serial).into());
         a.set_serial(serial.into());
+        let about = [if chosen.is_empty() { String::new() } else { tf("serial-number", &[&chosen]) }, self.backup_days.get(&chosen).cloned().unwrap_or_default()];
+        a.set_about(about.iter().filter(|p| !p.is_empty()).map(|p| capital(p)).collect::<Vec<_>>().join(" · ").into());
         let rows = all.iter().map(|(serial, known)| {
             let device = self.seen.devices.iter().find(|d| d.serial == *serial);
             let (state, there) = match device.map(|d| d.mode) {
@@ -1509,29 +1538,22 @@ impl State {
                 Some(_) => ("state-horizon", true),
                 None => ("state-away", false),
             };
-            let storage = device.map(|d| d.storage).filter(|s| *s > 0).or(known.as_ref().map(|k| k.storage)).unwrap_or(0);
-            let parts = [
-                if storage > 0 { format!("{storage} {}", t("unit-gb")) } else { String::new() },
-                if serial.is_empty() { String::new() } else { tf("serial-number", &[serial]) },
-            ];
-            Row {
-                name: "Oculus Quest".into(),
-                detail: parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ").into(),
-                state: t(state).into(),
-                there,
-                backup: self.backup_days.get(serial).cloned().unwrap_or_default().into(),
-                shown: *serial == chosen,
-                listed: known.is_some(),
-            }
+            Row { serial: serial.into(), end: end_of(serial).into(), state: t(state).into(), there, shown: *serial == chosen, listed: known.is_some() }
         });
         let rows: Vec<Row> = rows.collect();
-        // (only when something changed: made again each second, a row would lose the click that is on it)
-        if !a.get_headsets().iter().eq(rows.iter().cloned()) {
-            a.set_headsets(model(rows));
+        // (only what changed, in its place: made again each second, a tab would lose the click that is on it, and the strip its place)
+        let shown = a.get_headsets();
+        if shown.row_count() != rows.len() {
+            return a.set_headsets(model(rows));
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            if shown.row_data(i).as_ref() != Some(&row) {
+                shown.set_row_data(i, row);
+            }
         }
     }
 
-    /// The last backup of each headset of the list, for its page.
+    /// The last backup of each headset, for its page.
     fn look_at_backups(&mut self) {
         let all: Vec<_> = self.all().into_iter().map(|(s, _)| (self.settings.backups_of(&s), s)).filter(|(_, s)| !s.is_empty()).collect();
         let folder = self.settings.backups.clone();
@@ -1682,11 +1704,22 @@ fn told(p: &Path, meta: &str) -> String {
     format!("{system}{}, {}", p.file_stem().unwrap_or_default().to_string_lossy(), bytes(size))
 }
 
-/// The same in the list of the headsets, where its day is enough.
+/// The same on the headset's page, where its day is enough.
 fn last_backup(h: &backup::Head) -> String {
     let meta = h.meta();
     let day = tf("last-backup", &[&h.made]);
     if meta.is_empty() { day } else { format!("{day}, Horizon OS {meta}") }
+}
+
+/// A line's first word: "serial number ..." is written for the middle of a sentence.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The last characters of a serial number: enough to tell two headsets apart.
+fn end_of(serial: &str) -> &str {
+    serial.get(serial.len().saturating_sub(5)..).unwrap_or_default()
 }
 
 /// Both controllers, seen or not: (its name, how it is, whether it is up to date).
@@ -1976,9 +2009,9 @@ fn wire(ui: &Main) {
                 s.look_for_choices();
             }
             let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
-            let way = if p == Page::Backup || p == Page::Headsets {
+            let way = if p == Page::Backup {
                 -1
-            } else if deep(p) || s.page == Page::Headsets {
+            } else if deep(p) {
                 1
             } else if deep(s.page) || s.page == Page::Help {
                 -1
@@ -2118,14 +2151,7 @@ fn wire(ui: &Main) {
         });
     });
     a.on_choose_headset(|i| {
-        with(|s| {
-            if let Some((serial, _)) = s.all().into_iter().nth(i.max(0) as usize) {
-                s.choose(serial.clone());
-                if s.settings.chosen == serial {
-                    s.turn(Page::Headset, 1);
-                }
-            }
-        });
+        with(|s| s.choose_tab(i.max(0) as usize));
     });
     a.on_forget_headset(|i| {
         with(|s| {
@@ -2801,12 +2827,19 @@ mod tests {
         look(&mut sc);
         assert_eq!((chosen(), app.get_headset(), app.get_several()), (("B1".into(), 2), Headset::Usb, true));
         // the other one is picked: B is there, and is not taken for it, whatever is asked
-        with(|s| s.turn(Page::Headsets, 1));
+        with(|s| s.turn(Page::Headset, 1));
         with(|s| s.choose("A1".into()));
         look(&mut sc);
         assert_eq!((app.get_headset(), app.get_serial().as_str(), with(|s| s.who()).unwrap()), (Headset::Away, "A1", "A1".into()));
         let rows: Vec<_> = app.get_headsets().iter().map(|r| (r.shown, r.there, r.listed)).collect();
         assert_eq!(rows, [(true, false, true), (false, true, true)]);
+        // a tab each, that stay the same ones as they change
+        let tabs = app.get_headsets();
+        assert_eq!(tabs.iter().map(|r| r.end.to_string()).collect::<Vec<_>>(), ["A1", "B1"]);
+        with(|s| s.choose_tab(1));
+        assert_eq!((chosen().0.as_str(), page(), app.get_about().contains("B1")), ("B1", Page::Headset, true));
+        assert_eq!(tabs.iter().map(|r| r.shown).collect::<Vec<_>>(), [false, true]);
+        with(|s| s.choose_tab(0));
         // on Help, nothing changes it by itself
         with(|s| s.turn(Page::Help, 1));
         f.change(|q| q[1].at = At::Out);
@@ -2917,6 +2950,8 @@ mod tests {
     fn small_words() {
         assert_eq!(name("1.0.0", "3-abcdef1234"), "1.0.0");
         assert_eq!(name("", "3-abcdef1234"), "abcdef1");
+        assert_eq!((end_of("1PEXAMPLE04F2A"), end_of("A1"), end_of("")), ("04F2A", "A1", ""));
+        assert_eq!((capital("số sê-ri 1"), capital("")), ("Số sê-ri 1".into(), String::new()));
         assert_eq!(shown([70, 70, 70]), [255, 255, 255]);
         assert_eq!(shown([12, 32, 70])[2], 255);
     }

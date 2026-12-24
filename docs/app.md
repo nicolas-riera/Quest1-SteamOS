@@ -37,6 +37,11 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   Its header also says which version of Horizon OS it holds, and every page that names a backup shows it; an older file's is found from its build.
   The same hash finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
 - **What a backup puts back** is [below](#what-a-backup-puts-back-2026-12-24): not every partition.
+- **What a backup will take** is said before it starts, "at most": the storage in use, as Android counts it (`df /data`), whose files are
+  encrypted and do not shrink, and 2.75 GB for Meta's two systems (2026-12-24: 5.2 before; they took 2.0 in a real one). When the folder's
+  drive has less room than that, the page says so. The headset does the rest of the counting once it restarted: a backup that would not
+  fit stops before the first byte. (That real one: 35.9 GB in use, a file of 17.3 GB. Most of it was a disk image of the first port of
+  SteamOS, which shrinks; nothing tells that from outside.)
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
   next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)). Its files
@@ -88,9 +93,10 @@ over Wi-Fi) has a new boot chain in both slots, and the old system would start o
 ## Several headsets (2026-12-24)
 
 - **The list.** A headset that runs SteamOS joins it as it is plugged in; so does one that was just installed. With a second headset, known or
-  plugged in, a tab "Headsets" shows them all: serial number, storage, where it is, the day of its last backup. The one that is picked
-  is the one that every page and every work acts on, and its number stands beside the tabs. With one headset nothing of this shows;
-  the settings lead to the list all the same.
+  plugged in, each has its tab, named by the end of its serial number; the one that is shown has a cross that takes it off the list. It
+  is the one that every page and every work acts on: "Help", which has no tab of its own for each, shows its number at the right. With
+  one headset there is one tab, "Headset", and the settings take it off. The plus installs another one. The headset's page has its whole
+  number and its last backup. (Until the evening before, a page "Headsets" listed them: one click more, and a place to go back from.)
 - **Taken off the list**, a headset is only forgotten: nothing is written to it, its backups stay. It comes back the next time it is
   plugged in. Without any, the app is as at its first start.
 - **The setup ends by itself** when a headset that runs SteamOS is plugged in and the app knows of none, or not of this one: from the
@@ -199,7 +205,7 @@ into a rainbow, and the app's bar with it; another press brings the fade back, a
 
 ### Once SteamOS is on the headset
 
-<img src="app-mockup/headset-usb.webp" width="400" alt="My headset">
+<img src="app-mockup/headset-usb.webp" width="400" alt="Headset">
 <img src="app-mockup/headset-after-a-failed-update.webp" width="400" alt="After an update that did not start">
 <img src="app-mockup/headset-not-connected.webp" width="400" alt="Not connected">
 <img src="app-mockup/headset-asleep.webp" width="400" alt="Asleep">

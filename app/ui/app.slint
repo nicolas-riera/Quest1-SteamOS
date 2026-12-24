@@ -4,7 +4,7 @@ import { Part } from "widgets.slint";
 export enum Page {
     none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
     backup, backing-up, backup-stopped, meta-offer, meta-updating, meta-stopped, pads, confirm, installing, stopped, done,
-    headset, update, help, dead, horizon, operation, headsets
+    headset, update, help, dead, horizon, operation
 }
 export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
 export enum Stop { failed, unplugged, crashed }
@@ -13,7 +13,7 @@ export struct Device { name: string, detail: string, state: string, ok: bool }
 export struct CheckLine { name: string, value: string, help: string, ok: bool, busy: bool }
 export struct Pad { name: string, state: string, ok: bool }
 export struct Choice { name: string, detail: string }
-export struct Known { name: string, detail: string, state: string, there: bool, backup: string, shown: bool, listed: bool }
+export struct Known { serial: string, end: string, state: string, there: bool, shown: bool, listed: bool } // end: its number's last characters
 
 export global App {
     in property <bool> usb-out-on;     // data goes through the cable, to the headset and back
@@ -53,6 +53,7 @@ export global App {
     in property <string> backup-size;
     in property <string> backup-time;
     in property <string> backup-dir;
+    in property <string> backup-room;    // "5 GB free, 14 GB needed", "" when it fits
     in property <bool> backup-made;
     in property <string> local;  // the version built on this PC, "" without one
     in-out property <int> installs;      // what an installation takes: 0 stable, 1 test, 2 the one built here
@@ -114,10 +115,11 @@ export global App {
 
     // --- the headsets this app knows
     in property <[Known]> headsets;
-    in property <bool> several;          // there is a choice: their page has its tab
+    in property <bool> several;          // there is a choice: each has its tab
     in property <bool> any-headset;
     in property <string> serial;         // of the one that is shown, "" when it is the only one
     in property <string> serial-end;     // its last characters, for a narrow window
+    in property <string> about;          // its number and its last backup, on its page
     in property <string> target;         // of the one that is being installed, "" when there is no other
     callback choose-headset(int);
     callback forget-headset(int);

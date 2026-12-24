@@ -96,21 +96,45 @@ export component Steps inherits Rectangle {
     }
 }
 
+// A cross or a plus among the tabs.
+component Small-button inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> size: 12px;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+    background: enabled && touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 150ms; easing: ease-in-out; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    Icon { source: root.icon; width: root.size; height: root.size; tint: touch.has-hover ? Theme.text : Theme.dim; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component Tab inherits Rectangle {
     in property <string> text;
+    in property <string> label: text;
     in property <bool> here;
     in property <bool> enabled: true;
+    in property <bool> closes;       // it has a cross
     callback clicked;
+    callback closed;
     opacity: root.enabled || root.here ? 1 : 0.4;
-    width: name.preferred-width + 8px;
+    width: name.preferred-width + 8px + (root.closes ? 30px : 0px);
     accessible-role: tab;
-    accessible-label: text;
+    accessible-label: label;
     accessible-item-selected: here;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    name := Label { text: root.text; font-weight: 600; wrap: no-wrap; height: 100%; vertical-alignment: center; color: root.here || touch.has-hover ? Theme.text : Theme.dim; animate color { duration: 150ms; easing: ease-in-out; } }
+    name := Label { x: 4px; width: self.preferred-width; text: root.text; font-weight: 600; wrap: no-wrap; height: 100%; vertical-alignment: center; color: root.here || touch.has-hover ? Theme.text : Theme.dim; animate color { duration: 150ms; easing: ease-in-out; } }
     Rectangle { y: parent.height - 3px; height: 3px; background: root.here ? Theme.accent : transparent; animate background { duration: 150ms; easing: ease-in-out; } }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if root.closes : Small-button { x: parent.width - self.width; icon: @image-url("icons/close.svg"); size: 9px; label: T.forget-headset; enabled: root.enabled; clicked => { root.closed(); } }
 }
 
 export component Tabs inherits Rectangle {
@@ -121,12 +145,41 @@ export component Tabs inherits Rectangle {
     HorizontalLayout {
         padding-left: clamp(root.width * 5%, 20px, 64px);
         padding-right: self.padding-left;
-        spacing: 28px;
-        if App.several || root.page == Page.headsets : Tab { text: T.headsets; here: root.page == Page.headsets; enabled: !App.at-work; clicked => { App.go(Page.headsets); } }
-        Tab { text: T.tab-headset; here: !root.help && root.page != Page.headsets; enabled: !App.at-work; clicked => { App.go(Page.headset); } }
+        spacing: 12px;
+        // one for each headset, as soon as there are two. Too many for the window: they scroll, and the one that is shown is in sight
+        strip := Flickable {
+            preferred-width: row.preferred-width;
+            max-width: row.preferred-width;
+            min-width: 0px;
+            horizontal-stretch: 0;
+            content-width: row.preferred-width;
+            content-height: self.height;
+            interactive: self.content-width > self.width + 1px;
+            function reveal(x: length, w: length) {
+                if (x + self.content-x < 0px) { self.content-x = -x; }
+                else if (x + w + self.content-x > self.width) { self.content-x = min(0px, self.width - x - w); }
+            }
+            row := HorizontalLayout {
+                width: self.preferred-width;
+                height: 100%;
+                spacing: 24px;
+                if !App.several : Tab { text: T.tab-headset; here: !root.help; enabled: !App.at-work; clicked => { App.go(Page.headset); } }
+                for h[i] in App.several ? App.headsets : [] : Tab {
+                    text: root.width < 640px && h.end != "" ? h.end : T.tab-headset + " " + h.end;
+                    label: T.tab-headset + " " + h.serial + ", " + h.state;
+                    here: !root.help && h.shown;
+                    closes: self.here && h.listed;
+                    enabled: !App.at-work;
+                    clicked => { App.choose-headset(i); }
+                    closed => { App.forget-headset(i); }
+                    changed here => { if (self.here) { strip.reveal(self.x, self.width); } }
+                }
+            }
+        }
+        VerticalLayout { alignment: center; padding-right: 12px; Small-button { icon: @image-url("icons/plus.svg"); label: T.add-headset; enabled: !App.at-work; clicked => { App.start(); } } }
         Tab { text: T.tab-help; here: root.help; enabled: !App.at-work; clicked => { App.go(Page.help); } }
-        // (the one that everything acts on)
-        Label { text: root.page == Page.headsets ? "" : root.width < 640px ? App.serial-end : App.serial; accessible-label: App.serial; font-size: 14px; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; min-width: 0px; wrap: no-wrap; overflow: elide; }
+        // (the one that "Help" acts on: no tab says it there)
+        Label { text: !root.help ? "" : root.width < 640px ? App.serial-end : App.serial; preferred-width: 0px; accessible-label: App.serial; font-size: 14px; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; min-width: 0px; wrap: no-wrap; overflow: elide; }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hover; }
 }
@@ -201,7 +254,8 @@ export component Settings inherits Rectangle {
                                 Label { text: App.backup-dir; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; overflow: elide; max-width: 200px; }
                                 Button { small: true; text: T.change; clicked => { App.pick-folder(); } }
                             }
-                            if App.any-headset : Row { name: T.headsets; Button { small: true; text: T.change; enabled: !App.at-work; clicked => { App.settings-open = false; App.go(Page.headsets); } } }
+                            // (with several, each tab has its cross)
+                            if App.any-headset && !App.several : Row { name: T.tab-headset; Button { small: true; text: T.forget-headset; enabled: !App.at-work; clicked => { App.settings-open = false; App.forget-headset(0); } } }
                             Row { name: T.app-logs; Check { checked <=> App.logs; toggled(v) => { App.set-logs(v); } } }
                             Row { name: T.first-start; Button { small: true; text: T.see-again; enabled: !App.at-work; clicked => { App.see-first-start(); } } }
                         }

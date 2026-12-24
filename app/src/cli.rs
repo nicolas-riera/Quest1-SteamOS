@@ -324,7 +324,7 @@ impl Cli {
             "  {}  {}   {}",
             bold("1"),
             t("backup-yes"),
-            size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n)]), tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])))
+            size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n.file)]), tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])))
         );
         println!("  {}  {}   {}\n", bold("2"), t("backup-no"), t("cli-everything-lost"));
         let mut kept = None;
@@ -484,9 +484,9 @@ impl Cli {
 
     // --- backups -------------------------------------------------------------------------------------------------------------------
     fn save(&mut self, d: &scan::Device, folder: PathBuf, meta: &Versions) -> engine::Res<PathBuf> {
-        let size = backup::estimate(d).unwrap_or(20_000_000_000);
+        let size = backup::estimate(d).map_or(500, |n| n.seconds());
         let _awake = sys::keep_awake();
-        let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", (size / backup::SPEED) as f64), ("check", 40.0)], copy_name);
+        let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", size as f64), ("check", 40.0)], copy_name);
         let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta));
         bar.end(r.is_ok());
         match r {
