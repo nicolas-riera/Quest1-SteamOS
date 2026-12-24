@@ -39,6 +39,17 @@ int main(void)
 		const int64_t t = q1_pace_next(now, last, vs0, per[r], lead);
 		CHECK(t <= now && now - t < per[r]);
 	}
+	// when it will be seen: the vsync of the tick that takes it and SteamVR's own way to the light, however far vrcompositor is behind
+	for (int i = 0; i < 1000; i++) {
+		const int64_t p = 9640000, light = 3200000, mono = 7000 * ms, raw = mono - 130 * ms, vs = mono - rand() % (int)p, tick = vs + p - 9310000 + p;
+		const int64_t was = raw - rand() % (int)(2 * p);
+		struct q1_seen s = {raw, was, p, was + (2 + rand() % 3) * p + light};
+		CHECK(q1_seen_own(&s, mono, tick, vs - 3 * p, p, 9310000));
+		CHECK(s.now == raw && s.seen - raw == tick + 9310000 - mono + light && s.seen > raw);
+		CHECK(raw - s.vsync == mono - vs && s.period == p);
+	}
+	struct q1_seen odd = {1, 2, 3, 4}, same = odd;
+	CHECK(!q1_seen_own(&odd, 1000, 2000, 0, 9640000, 9310000) && odd.now == same.now && odd.seen == same.seen);
 	// the picture's place in the frame: as late as the copy lets it, after the warp began
 	struct q1_keep k = {.n = 0};
 	int32_t keep = 0;

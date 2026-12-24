@@ -3237,6 +3237,13 @@ static uint64_t seen_at(void *self, uint64_t a, uint64_t b, uint64_t c, uint64_t
 		return r;
 	const int64_t began = pace.last; // (this thread's: 0, not at the panels' pace)
 	if (began) {
+		int64_t vs, vper, lead;
+		if (a && pace_own(&vs, &vper, &lead)) {
+			struct q1_seen s;
+			memcpy(&s, (const void *)(uintptr_t)a, sizeof(s));
+			if (q1_seen_own(&s, (int64_t)vnum_ns(), began + vper, vs, vper, lead))
+				memcpy((void *)(uintptr_t)a, &s, sizeof(s));
+		}
 		static struct q1_keep k;
 		static uint32_t made, at_keep_us = 5500;
 		const struct q1_poses *pp = poses_shm;

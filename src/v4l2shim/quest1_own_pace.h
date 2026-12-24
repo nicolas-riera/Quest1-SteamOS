@@ -64,6 +64,31 @@ static inline int32_t q1_keep_made(struct q1_keep *k, uint32_t made_us, int32_t 
 	return k->keep_us;
 }
 
+//! What SteamVR says of the frame being made (IVRClientInternal_XXX slot 60, 2.19.3), ns of its clock
+struct q1_seen
+{
+	int64_t now, vsync, period, seen; //!< now; the last vsync; the display's period; when the frame will be seen
+};
+
+//! The same for a picture that a tick at `tick` takes, `lead` before the vsync that shows it. SteamVR counts from vrcompositor's own frames: behind a heavy
+//! dashboard its answer jumped by a period or two from one of vrlink's frames to the next, and the PC predicts the head for that moment. What it
+//! adds from a vsync to the light stays its own. `now`, `tick`, `vsync`: CLOCK_MONOTONIC. False: not as known, left alone.
+static inline bool q1_seen_own(struct q1_seen *s, int64_t now, int64_t tick, int64_t vsync, int64_t period, int64_t lead)
+{
+	const int64_t in = s->seen - s->vsync;
+	if (s->period < 5000000 || s->period > 40000000 || in < 0 || in > 200000000 || tick + lead < now || tick + lead - now > 60000000)
+		return false;
+	const int64_t light = in % s->period; // (from a vsync to the light)
+	int64_t last = vsync + (now - vsync) / period * period;
+	if (last > now)
+		last -= period;
+	s->vsync = s->now + (last - now);
+	s->period = period;
+	// (a hair under a whole period is none)
+	s->seen = s->now + (tick + lead - now) + (light > period - 500000 ? 0 : light);
+	return true;
+}
+
 //! vrcompositor's side: its WaitGetPoses returned and its submit has not come yet, or it is being waited for
 enum q1_turn
 {
