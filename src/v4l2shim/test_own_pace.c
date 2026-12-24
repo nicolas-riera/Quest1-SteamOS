@@ -55,16 +55,19 @@ int main(void)
 	int32_t keep = 0;
 	for (int i = 0; i < 3000; i++)
 		keep = q1_keep_made(&k, i % 97 == 0 ? 20000 : 3400 + rand() % 300, 9640); // (a slow one a second: not waited for)
-	CHECK(keep > 4000 && keep < 4600);
+	CHECK(keep > 2800 && keep < 3200);
 	int slower = 0;
 	for (int i = 0; i < 60; i++) { // longer copies all at once, and the pictures sooner within a third of a second
 		keep = q1_keep_made(&k, 6500, 9640);
-		slower += keep >= 7000;
+		slower += keep >= 5800;
 	}
-	CHECK(slower > 30 && keep >= 7100 && keep <= 9640 - Q1_PACE_AFTER_US);
+	CHECK(slower > 30 && keep >= 5900 && keep <= 9640 - Q1_PACE_AFTER_US);
 	for (int i = 0; i < 40; i++)
 		keep = q1_keep_made(&k, 12000, 9640);
 	CHECK(keep == 9640 - Q1_PACE_AFTER_US); // (never before the warp)
+	for (int i = 0; i < 2000; i++)
+		keep = q1_keep_made(&k, 900, 9640);
+	CHECK(keep == Q1_PACE_LEAST_US);
 	if (!fails)
 		printf("test_own_pace: all checks passed\n");
 	return fails != 0;

@@ -261,6 +261,38 @@ warp_draw_page(struct mdp_target *t,
 	}
 }
 
+//! Call with D->lock held, before the warp's submission: whether it has to wait for V->pic_done, the picture's copy on the layer's queue
+static bool
+warp_picture_wait(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	struct direct_vk *V = &D->vk;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	if (D->pic_fence < 0) {
+		return false;
+	}
+	struct pollfd p = {D->pic_fence, POLLIN, 0};
+	if (poll(&p, 1, 0) != 0) {
+		close_fd(&D->pic_fence);
+		return false;
+	}
+	D->stats.pic_gpu_waits++;
+	const VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, .semaphore = V->pic_done,
+	                                       .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+	                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = D->pic_fence};
+	if (V->pic_done != VK_NULL_HANDLE && vk->vkImportSemaphoreFdKHR(vk->device, &ii) == VK_SUCCESS) {
+		D->pic_fence = -1; // (the driver's now)
+		return true;
+	}
+	static int logged;
+	if (logged++ < 2) {
+		U_LOG_W("mdp: warp: a picture's sync file is not taken by the driver: waited for on the CPU");
+	}
+	(void)poll(&p, 1, 5);
+	close_fd(&D->pic_fence);
+	return false;
+}
+
 //! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
 static bool
 warp_render(struct mdp_target *t, int o, const float *delta_top, const float *delta_bot, double *gpu_ms)
@@ -559,6 +591,12 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	vk->vkEndCommandBuffer(cmd);
 
 	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+	const VkPipelineStageFlags reads = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+	if (warp_picture_wait(t)) {
+		si.waitSemaphoreCount = 1;
+		si.pWaitSemaphores = &V->pic_done;
+		si.pWaitDstStageMask = &reads;
+	}
 	int64_t tw0 = os_monotonic_get_ns();
 	vk_queue_lock(vk->main_queue);
 	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, V->fence);

@@ -1349,6 +1349,10 @@ warp_make(struct mdp_target *t)
 		U_LOG_E("mdp: warp: command pool, fence or queries failed");
 		return false;
 	}
+	const VkSemaphoreCreateInfo seci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+	if (vk->vkImportSemaphoreFdKHR == NULL || vk->vkCreateSemaphore(vk->device, &seci, NULL, &V->pic_done) != VK_SUCCESS) {
+		V->pic_done = VK_NULL_HANDLE; // (waited for on the CPU)
+	}
 	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 	                                    .commandPool = V->cpool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 	                                    .commandBufferCount = 1};
@@ -1452,6 +1456,7 @@ warp_unmake(struct mdp_target *t)
 	if (V->imem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, V->imem, NULL);
 	if (V->qp != VK_NULL_HANDLE) vk->vkDestroyQueryPool(vk->device, V->qp, NULL);
 	if (V->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, V->fence, NULL);
+	if (V->pic_done != VK_NULL_HANDLE) vk->vkDestroySemaphore(vk->device, V->pic_done, NULL);
 	if (V->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, V->cpool, NULL);
 	warp_free_pipes(vk, &V->pipes[0]);
 	warp_free_pipes(vk, &V->pipes[1]);

@@ -463,8 +463,8 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->perr_over[2], s->perr_n);
 
 		if (s->pictures + s->pic_over > 0) {
-			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick",
-			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0);
+			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick, %.1f/s drawn right behind their copy",
+			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0, s->pic_gpu_waits / el);
 		}
 
 		double report;

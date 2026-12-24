@@ -29,7 +29,7 @@ enum q1d_msg_type
 	//! `tex` says how its image was made, its memory comes with this packet (SCM_RIGHTS). No descriptor: it is gone
 	Q1D_PAGE = 5,
 	//! layer -> Monado: Steam Link VR's newest picture, in stream buffer `index`: where it lies is in `stream`'s `baked` and each half's `uv`, `inside`,
-	//! `place`, `tile` and `clip`. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
+	//! `place`, `tile` and `clip`. With it comes a sync file (SCM_RIGHTS) when the GPU is still at it. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
 	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
 	Q1D_PICTURE = 6,
 };
