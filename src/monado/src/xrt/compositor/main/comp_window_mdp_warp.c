@@ -427,6 +427,19 @@ warp_memory_type(struct vk_bundle *vk, uint32_t bits, VkMemoryPropertyFlags want
 	return UINT32_MAX;
 }
 
+//! For good: the kernel reset the GPU and gave up this program's context, which need not be the one at fault (kgsl does it when a program
+//! that ends has waited 30 s for its turn; docs/performance.md, 2026-12-24). Every submission failed from there on, or the last one's
+//! fence, and the panels held one picture until somebody restarted Monado. It starts anew, and SteamVR after it: a picture again within 20 s.
+static void
+warp_check_lost(VkResult r)
+{
+	if (r != VK_ERROR_DEVICE_LOST) {
+		return;
+	}
+	U_LOG_E("mdp: the GPU's context is gone: starting anew");
+	_exit(EXIT_FAILURE); // (nothing to end in order: the driver would wait for a GPU that no longer answers)
+}
+
 //! Call with D->lock held: true once the GPU has finished the last warp, waiting `wait_ns` at most. Until then its command
 //! buffer, sets and buffers are still in use: nothing of them may be recorded again, reused or freed.
 static bool
@@ -437,7 +450,9 @@ warp_settle(struct mdp_target *t, int64_t wait_ns)
 	if (!V->pending) {
 		return true;
 	}
-	if (vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, (uint64_t)wait_ns) != VK_SUCCESS) {
+	const VkResult r = vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, (uint64_t)wait_ns);
+	if (r != VK_SUCCESS) {
+		warp_check_lost(r);
 		return false;
 	}
 	vk->vkResetFences(vk->device, 1, &V->fence);

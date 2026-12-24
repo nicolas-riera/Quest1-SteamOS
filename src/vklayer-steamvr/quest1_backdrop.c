@@ -562,6 +562,8 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	pthread_mutex_unlock(lock);
 }
 
+static void qpg_hold(void); // quest1_pagecut.c
+
 //! Before a clear of the app's in an eye's pass: it may be anywhere.
 static void qbd_covers_all(VkCommandBuffer cb)
 {
@@ -575,6 +577,13 @@ static void qbd_covers_all(VkCommandBuffer cb)
 	pthread_mutex_unlock(&qs_cbst_lock);
 	if (!run)
 		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *w = qs_cbst_get(cb, false);
+	if (w)
+		w->pg_none = true; // (it may lie behind a panel that Monado would show: quest1_pagecut.c)
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (s.pg_place || s.pg_would)
+		qpg_hold();
 	if (s.part)
 		qbd_fits(cb, &s, NULL, NULL);
 	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;

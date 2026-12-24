@@ -80,6 +80,7 @@ static bool qs_mon_connect(struct qd_swapchain *sc)
 	sc->hud_sent_sock = 0;
 	qmc_mon_connected();
 	qbd_mon_connected();
+	qpg_mon_connected();
 	pthread_mutex_unlock(&sc->mutex);
 	qs_wake(sc);
 	LOG("direct scanout: Monado commits and re-projects the frames (%s)\n", Q1D_SOCKET);

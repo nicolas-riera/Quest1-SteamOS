@@ -36,6 +36,25 @@ static void qer_reset(void)
 	pthread_mutex_unlock(&qer.lock);
 }
 
+//! A whole picture goes into the buffer that `half` is the image of (the distortion pass over it, or a copy): nothing is known of it until
+//! an eye clears all of it. Kept as known, the next panels over a stream had the old picture around them (review, 2026-12-24).
+static void qer_overwritten(VkImage half)
+{
+	pthread_mutex_lock(&qs_twin_lock);
+	const struct qd_swapchain *sc = qs_direct_scs[0];
+	int idx = -1, eye = 0;
+	for (uint32_t i = 0; sc && i < sc->count && i < QD_MAX_IMAGES && idx < 0; i++)
+		for (int e = 0; e < 2; e++)
+			if (sc->half_image[e][i] == half)
+				idx = (int)i, eye = e;
+	pthread_mutex_unlock(&qs_twin_lock);
+	if (idx < 0)
+		return;
+	pthread_mutex_lock(&qer.lock);
+	qer.buf[idx][eye].known = false;
+	pthread_mutex_unlock(&qer.lock);
+}
+
 //! Swapchain image idx gets a frame. Not `fresh`: it was given out before and its frame never came, whatever was recorded for it.
 static void qer_reserved(int idx, bool fresh)
 {

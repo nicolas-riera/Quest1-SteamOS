@@ -3,6 +3,27 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+
+## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
+
+The headset restarted by itself during a bench, 0.9 s after the log's first complaint (`/sys/fs/pstore/dmesg-ramoops-0`, which survives a panic):
+
+1. `V4L2MediaThread: page allocation failure: order:0`: Steam had just been restarted and the stream started. The decoder's driver maps its output buffers for
+   the SMMU, whose page tables are allocated under a spinlock from what is free at that very moment: nothing, with 430 MB of file cache about to be given back.
+2. `msm_vidc: Failed to allocate output memory`, and the driver's way out (`set_output_buffers`) freed `binfo`. When it is not the first buffer that fails, that
+   is **the buffer before it, still in the list**.
+3. `msm_comm_release_output_buffers` walked the list into freed memory: a kernel fault with the driver's lock held. The kernel's own free
+   lists were spoilt too: two more faults in `kmalloc` within a second, then the watchdog.
+
+It is the driver's fault as Qualcomm wrote it (the function for the scratch buffers next to it has its labels in the right order), and any headset has it.
+`kernel/vidc-output-buffers.patch` puts the labels right, and tries again for up to 0.2 s when there is no memory at that moment, so that the stream
+starts all the same. `tests/test_vidc_buffers.py` plays each failure.
+
+With that kernel on the headset, six streams were started while a program took ~1 GB and read files: up to 20 failed allocations and 6 of the decoder's
+errors in a run, the very lines that came before the panic. No kernel fault, and all six streams started.
+
+After a restart that nobody asked for, look there first: `androidboot.bootreason=kernel_panic` in `/proc/cmdline`, then `/sys/fs/pstore`.
+
 ## 2026-12-24 (night): frames that reached the panels late at 104 Hz, with Steam's pages at work
 
 The section below gave Steam's pages their GPU time, and a first long run showed what it cost: 300 to 880 frames a minute committed after the

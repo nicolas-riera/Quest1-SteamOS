@@ -270,6 +270,7 @@ static struct
 	int pg_place;        //!< 1 + its texture's place, 0: none
 	bool pg_draw;        //!< the next draw is it
 	bool pg_none;        //!< something was drawn that is not known where
+	bool pg_would;       //!< a panel (pg_half) that would have been left out, but for the hold: drawn whole
 	struct q1d_page_half pg_half;
 #define QPG_OTHERS 32
 	unsigned nother;     //!< the frame's other draws: where (u0, v0, u1, v1) and how far in front of the eye
