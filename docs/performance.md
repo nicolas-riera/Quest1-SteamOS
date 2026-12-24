@@ -3,6 +3,110 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
+
+The owner, that night: Steam is "horribly slow" over a stream at 104 Hz, 15 s to the library; it has to be quick **and** the stream at 104 frames
+a second. Measured by what a person does (`SteamUIStore`'s own navigation, wheel events, by CDP), nobody wearing the headset.
+
+**Where the GPU went.** A frame has 9.64 ms. A test layer that left out one draw or one clear at a time (kgsl trace, exclusive times):
+
+| vrcompositor, ms a frame | |
+| --- | ---: |
+| the stream's picture copied (NV12 to RGBA) | 1.5-1.7 |
+| the eyes' depth cleared / their colour | 0.8 / 0.5 |
+| Steam's page drawn into both eyes | 1.3 |
+| the dashboard's bar and its reflections | 1.25 |
+| the rest | 0.3 |
+| and Monado's warp, with the picture and the page | 3.8 |
+
+All of it is memory traffic: with RenderMode=Direct a blended pixel is read and written in memory, and so is a cleared one. The GPU's clock and the
+memory's are at their highest already.
+
+**The page is read by Monado** (`src/vklayer-steamvr/quest1_pagecut.c`, `src/monado/.../quest1_page.h`; the reasons are at their top). vrcompositor
+drew 1920 texels into ~750 pixels of the eye, which the warp spread again over ~1100 of the panel. Now the layer leaves the inside of the page out,
+and Monado, which writes each pixel of the panel anyway, reads the page's own texture there, bent as SteamVR's shader bends it. The rest of the
+frame lies over it as before. What the layer does not know for sure is drawn as SteamVR does. The page is **sharper** too: in snapshots of the
+panels, one beside the other, its smallest texts can be read, which they could not.
+
+**Clears where something is drawn** (`quest1_eyerect.c`): cells of 32 pixels instead of one rectangle around everything. The eye's pass clears
+nothing; the colour goes where the buffer still held something, the depth just before a draw. With the page empty inside, that is 26 % of the
+eye instead of 62-70. On the way: a panel's box left out the mesh's own transform, and the dashboard's bar, 0.13 high, counted as 1
+(`qbd_bend`): Monado read the frame over half of the view for it.
+
+| Steam's page at rest over the stream | Before | Now |
+| --- | ---: | ---: |
+| GPU busy | 98-100 % | 72 % |
+| vrcompositor, ms of GPU a frame | 5.8 | 2.8 |
+| Monado's warp, ms | 3.8 | 4.0 |
+| vrcompositor's frames a second | 98-103 | 103.8 |
+
+**That alone changed nothing for the hand**: the library still took 6 s. CPUs 4-6 were 98 % busy, and Steam's GPU process waited three times as
+long as it ran. Its pages' threads may use the tracking's CPUs now (`device/holo-cpuset.sh`, why it is safe today).
+
+**A link that is gone** took half of a big core: vrlink keeps a thread for each network the PC was seen on, and with the USB cable's network down
+it sent the same datagram again 250,000 times a second. It waits now (`quest1_dead_link.h`). With the cable *in*, the USB controller's own thread
+(`dwc_bh_worker`) takes 69 % of a CPU for the stream's second link: open.
+
+| Over the stream at 104 Hz, no USB network | Evening | Page and clears | and the CPUs |
+| --- | ---: | ---: | ---: |
+| to the library: settled, s | 6.4 (USB) | 3.4 | 2.5-2.6 |
+| to the home: settled, s | 5.5 (USB) | 3.8 | 2.6-2.9 |
+| a long scroll of the library, 32 turns of the wheel, s | 15 (USB) | 12.0 | 8.5 |
+| page frames a second in it | 8 | 11 | 15-17 |
+| vrcompositor, frames a second meanwhile | 101 | 103.4 | 103.6 |
+
+Tried, and no gain:
+- **The depth not stored** at the end of an eye's pass: nothing, as RenderMode=Direct has no tile memory to store from.
+- **The blob's tiled rendering** again, with one pass an eye, part of it, and no depth stored: 7.6-7.8 ms (at 72 Hz's scale) against 6.5.
+- **glibc built for this CPU.** A trace put 0.77 of a core in "atomics the kernel emulates", most of it in libc. It was the end of ordinary
+  system calls (`_raw_spin_unlock_irq`, where a timer's sample lands): the instructions at those places are `svc`. The real ones, 190,000 a second,
+  are ~4 % of a core.
+
+Left: the copy of the picture (Monado could read the decoder's buffer itself, if vrlink's shim held it that long); 1.9 s of Steam's own
+JavaScript as the home opens.
+
+## 2026-12-24: Steam's page over a stream at 104 Hz: half an eye, a vblank answered in time, and a GPU that is shared
+
+A real stream over Wi-Fi at 104 Hz (a light game, nobody wearing the headset, the play area's walls hidden), the headset's own Steam page
+open over it. A frame has 9.64 ms for everything; vrcompositor took 5.7 to 6.2 of them, Monado 3.4.
+
+**The eyes are cleared and stored where something is drawn.** With a picture of Monado's under it (a stream's, or the home's surroundings) an
+eye's buffer holds the panels, the controllers and the laser, on nothing. Skipping every draw changed nothing (4.7 -> 4.9 ms); a
+render area of a quarter of the eye took it to 2.2: the cost was 5 million pixels of colour and depth cleared and stored. Now
+(`src/vklayer-steamvr/quest1_eyerect.c`, rules in `quest1_eyerect.h`, `test_eyerect.c`) an eye's pass covers what the last frame drew, 32 pixels more
+and twice the way its edges moved, and what that buffer still holds from its own last frame, so that everything around is transparent as it
+is. A draw that does not fit makes the pass the whole eye's before it is recorded: the picture is the one SteamVR meant, always. Monado gets the
+places of the draws too, and reads only the stream's picture elsewhere. The same goes for the home.
+
+**A vblank answered in time.** One frame a second was missing whenever the dashboard was over a stream (102.5 of 103.7). vrcompositor's vblank
+thread sleeps 97 % of a period from one vblank to the next: at 104 Hz it comes to wait 0.29 ms before the tick, and now and then just
+after it. Such a wait went to the fence itself, whose empty submission stands in the GPU's queue behind the frame being rendered: 5 to 8 ms, and
+vrcompositor started its next frame a period later. It is answered at once now (`q1_tick_at_once`), or at the next tick when that is nearer.
+
+| 104 Hz, Steam's page over a stream | Before | Now |
+| --- | ---: | ---: |
+| vrcompositor's frames a second, at rest / the wheel | 101.3 / 101.4 | 103.8 / 103.8 |
+| new pictures on the panels a second | 100.6 / 101.7 | 103.6 / 103.2 |
+| from its present to its picture done, ms | 12.1 / 12.8 | 7.7 / 7.7 |
+| GPU busy at rest | 98 % | 83 % |
+| GPU Steam's pages got with the wheel, ms a second | 10 | 158 |
+| the longest of 300 frames, from the tick to the present, ms | 12.8 | 7.4 |
+
+The game alone, the dashboard closed: 103.7 a second, the GPU busy 53 %, vrcompositor 1.2 ms a frame. **The play area's walls** cost ~3 ms a frame
+of vrcompositor's while they show (90 Hz: 1.1 -> 4.4 ms, 45 small draws an eye over all of it): still open (#105). They also spoil a bench:
+`collisionBounds/CollisionBoundsFadeDistance` at 0 hides them.
+
+**The picture froze for good.** The same evening, with SteamVR's home at full load as Steam started: `warp: vkQueueSubmit: -4` at every frame.
+docs/steam-gpu.md (2026-12-15) has the mechanism: kgsl always runs the highest ring that has work, so with Monado and vrcompositor taking all
+of the GPU the rings below get nothing; a program of Steam's that ended then waited 30 s for its last commands
+(`adreno_drawctxt_detach`), kgsl reset the GPU on that timeout, and gave up the context that was running: Monado's, which had done
+nothing. Two answers:
+
+- Monado ends when its context is gone, and systemd starts it anew, and SteamVR after it. Seen with a Monado ended by hand: a picture again
+  after 12 s, everything as before after 18.
+- `kernel/kgsl-starve.patch`: a ring that has waited 50 ms goes before vrcompositor's for 6 ms, never before Monado's. So the wait that
+  led there ends, and Steam's pages move even when SteamVR takes all it can get. **Not run on the headset yet.**
+
 ## 2026-12-24: 104 frames a second with Steam's pages at work: a GPU ring each, and the vblanks that ran round
 
 With the surroundings drawn less often (next section) Steam's pages had their GPU time, and vrcompositor's frames came late: while the page
@@ -1809,7 +1913,7 @@ the tsens zones at 74-85 C (0.1 C units, e.g. 848), load average 13-15, and thre
   (120 of 255) with the screen on, level 2 (255) once a zone reaches its trip (85.0 C for the tsens zones), and its
   1 C hysteresis was not even used (the state followed the current temperature only). With the screen off it stopped
   the fan however hot (panels off when the headset is taken off, SteamVR and the tracking still at work). pwm1 written
-  from userspace is overwritten by the next poll. kernel/fan-curve.patch: from level 1 at 25 C below the trip (60 C)
+  from userspace is overwritten by the next poll. kernel/fan-curve.patch: from level 1 at 25 C below the trip (60 C; since 2026-12-24 from 55 C, and 36 instead of 40 for the battery)
   up to full at the trip, led by the zone closest to its trip, down by 8 per second at most, never below level 1,
   screen on or off (user: the fan must not stop with the panels); a tripped zone keeps full speed until it is back
   below its trip by its hysteresis.
@@ -3081,3 +3185,24 @@ together. Anything else that systemd starts could be hit the same way (a oneshot
 device unit starts them now and nothing waits for them, docs/pc-access.md.)
 Also: `sys-subsystem-net-devices-usb0.device` had `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
 never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.
+
+## 2026-12-24: a hot headset powers off with its fan at full speed
+
+Asked by the owner: cool a hot headset while it shuts down. **Not yet run on the headset.**
+
+**Who drives the fan.** The kernel's driver (`vs1-board.c` with `fan-curve.patch`), alone: no daemon of ours or of Meta's.
+Its poll writes the speed every second, so a speed written to `pwm1` does not stay: it comes down by 8 a second to the
+curve, and with the panels off (as during a shutdown) `pwm1` is ignored. A new attribute, `kernel/fan-full.patch`:
+`/sys/class/hwmon/hwmon*/full`; while it is 1 the fan is at its top level (255), panels on or off, until 0 or the power
+goes. It needs the new boot image; on an older one the script says so and changes nothing.
+
+**When.** `quest1-fan-bye.service` (wanted by `poweroff.target` only: not a restart, not a sleep) runs
+`q1-fan-bye` (`device/q1-fan-bye.sh`) among the first jobs of the shutdown: full speed if a tsens zone reads 65 C or more
+(measured above: idle 54-56 C, streaming 74-85 C) or the battery 38 C or more (2 C under the start of the kernel's
+battery curve; not measured in use). Nothing resident, nothing delayed, always a success. With a charger plugged in the
+shutdown ends in `q1charger`: its exitrd gives the fan back to the curve first, or a headset left charging would run it at
+full for hours.
+
+**Checked.** Off the headset only: `tests/test_fan_bye.py`; the patched driver compiles (the one object, with WSL's
+`aarch64-linux-gnu-gcc`, not the image's compiler). To check on the headset: the fan's speed at `full=1` with the panels
+off, and that it keeps it until the power goes.

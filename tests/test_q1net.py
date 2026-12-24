@@ -70,6 +70,21 @@ def test_a_404_is_not_tried_again(tmp_path):
         assert len(s.log) == 1
 
 
+def test_a_file_that_was_replaced_is_told_from_a_failure(tmp_path, monkeypatch):
+    """What update.py settled() waits for: no such file, or another one. Not a server or a network that fails."""
+    monkeypatch.setattr(q1net, "RETRIES", 1)
+    monkeypatch.setattr(q1net, "SILENCES", 1)
+    with Server({"/f": DATA}) as s:
+        for ask in (lambda: q1net.read_url(s.url + "/gone"), lambda: q1net.fetch(s.url + "/gone", str(tmp_path / "g"), "x"),
+                    lambda: q1net.fetch(s.url + "/f", str(tmp_path / "f"), sha(b"other"), len(DATA))):
+            with pytest.raises(q1net.Replaced):
+                ask()
+        s.cut["/f"] = [10]
+        with pytest.raises(q1net.Error) as e:
+            q1net.fetch(s.url + "/f", str(tmp_path / "f"), sha(DATA), len(DATA))
+        assert not isinstance(e.value, q1net.Replaced)
+
+
 def test_redirect_with_a_body_never_sent(monkeypatch):
     """A 302 that announces a body and closes the connection without it (a package mirror, 2026-12-21) is followed."""
     srv = socket.socket()

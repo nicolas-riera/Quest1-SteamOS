@@ -28,8 +28,7 @@ Wi-Fi are driven natively.
 
 > **Status: in testing.** The installer is not public yet, but it is coming soon. It is a program for the PC: it backs the
 > headset up, installs SteamOS on it in about 8 minutes, and can put Horizon OS back as it was ([installer/](installer/)).
-> The headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update. So far this
-> has run on one headset, a 64 GB model.
+> The headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update.
 
 ## What works
 
@@ -37,19 +36,19 @@ Wi-Fi are driven natively.
 
 | Part | State |
 | --- | --- |
-| Display | Both panels with lens correction and re-projection, brightness from SteamVR ([direct-scanout](docs/direct-scanout.md)) |
-| Refresh rate | 72 Hz; on headsets with Samsung panels, 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings; AUO panels stay at 72 Hz ([direct-scanout](docs/direct-scanout.md)) |
+| Display | Both panels with lens correction and re-projection, brightness from SteamVR, "Reduce black smearing" in its settings ([direct-scanout](docs/direct-scanout.md)) |
+| Refresh rate | 72 Hz; on headsets with Samsung screens, 80 Hz and 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings or the quick menu ([direct-scanout](docs/direct-scanout.md)) |
 | Lenses | The physical IPD slider |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
 | Touch controllers | 6DoF, buttons, sticks, vibration; each one with its charge and serial number, and Forget, in the VR settings |
 | Cameras | Head and controller tracking, hand tracking, the room view (passthrough); mains frequency 50/60 Hz |
-| Speakers and microphone | Speakers, microphone with echo cancellation, volume buttons ([audio](docs/audio.md)) |
+| Speakers and microphone | Speakers, two headphone jacks, microphone with echo cancellation, volume buttons ([audio](docs/audio.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
-| Battery and power | Sleep, shutdown, restart, battery level ([sleep](docs/sleep.md)) |
-| Cooling | CPU scaling and fan curve |
-| Video decoder | Hardware H.264 and HEVC (FFmpeg, VLC, Chromium, Steam Link) |
+| Battery and power | Real sleep with the power button or when the headset is left off, wake by putting it on; battery level and time to full; the charge shown on the screens while it charges switched off ([sleep](docs/sleep.md)) |
+| Cooling | CPU scaling and fan curve; the fan at full while a hot headset powers off |
+| Video decoder | Hardware H.264, HEVC and VP9 (FFmpeg, VLC, Chromium, Steam Link) |
 | Wi-Fi | Yes |
-| Bluetooth | Sound to headphones and speakers, mice and keyboards on the desktop and in apps, the sign-in from Steam's phone app; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
+| Bluetooth | Sound to headphones and speakers, mice, keyboards and gamepads, the sign-in from Steam's phone app ([bluetooth](docs/bluetooth.md)) |
 | USB-C | Charging, network and serial console to a PC, USB drives |
 
 ### Software
@@ -58,29 +57,31 @@ Wi-Fi are driven natively.
 | --- | --- |
 | Boot | SteamOS with systemd, no Android underneath; the Steam Frame's logo and boot animation ([frame-mode](docs/frame-mode.md)) |
 | Steam Frame mode | Steam sees the headset as a Steam Frame; its VR UI is the main panel ([frame-mode](docs/frame-mode.md)) |
-| Hand tracking | Hands, pinch to click, laser, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
+| Hand tracking | Hands, pinch to click, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
-| Playspace | Floor height, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
+| Playspace | Floor height found by itself, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
 | Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
-| Desktop mode | KDE Plasma in VR, apps in their own windows ([desktop](docs/desktop.md)) |
+| Desktop mode | KDE Plasma in VR, apps in their own windows, fastfetch in its terminal ([desktop](docs/desktop.md)) |
 | Spectator | Steam's "share your view" |
-| Access | SSH over USB or Wi-Fi, serial console over USB |
+| Access | SSH over USB or Wi-Fi, serial console over USB; from the PC app, the headset's files as a disk and its terminal |
+| Updates | From Steam's settings, on the headset itself; a version that does not start goes back to the one before ([updates](docs/updates.md)) |
+| Languages | The headset's own settings and menus in Steam's language, 29 of them ([headset-languages](docs/headset-languages.md)) |
 
 ### Bonus
 
 | Part | State |
 | --- | --- |
-| Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
+| Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab; its own animations while the headset starts, restarts and shuts down ([power-led](docs/power-led.md)) |
 | Quest 2 controllers | 6DoF, buttons and thumb rest, with their own model in SteamVR, also over Steam Link; next to the Quest 1's, the last one a button was pressed on is the one in use. ([controllers-native](docs/controllers-native.md)) |
 | Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers over Bluetooth, two at once or next to a Touch controller: 6DoF tracked by the headset's cameras, also over Steam Link ([wmr-controllers](docs/wmr-controllers.md)) |
 
 ## The PC app
 
-One program for Windows, Linux and macOS (macOS still to be tried on a real Mac) that installs SteamOS on the headset and looks after it: a backup of the headset before it is
-erased, its files as a disk of the PC, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
+One program for Windows, Linux and macOS that installs SteamOS on the headset and looks after it: a backup of the headset before it is
+erased, its files as a disk of the PC, its terminal, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
 
 ## For developers
 

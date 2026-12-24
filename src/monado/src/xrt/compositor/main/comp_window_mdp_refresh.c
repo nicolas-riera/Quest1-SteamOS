@@ -1,7 +1,7 @@
 // Copyright 2026, Quest1-SteamOS contributors
 // SPDX-License-Identifier: BSL-1.0
 // comp_window_mdp_refresh.c: part of comp_window_mdp.c (included there, not built alone):
-// the panels' refresh rate, 72 Hz or, on panels that take it, 90 (quest1_refresh.h has the rules).
+// the panels' refresh rate, 72 Hz or, on panels that take them, 80, 90 and 104 (quest1_refresh.h has the rules).
 
 /*
  * vrcompositor's layer says with each frame which rate vrcompositor presents for (q1d_msg::hz, from the display mode
@@ -129,8 +129,8 @@ refresh_init(void)
 	}
 	refresh_offer(r);
 	__atomic_store_n(&mdp_refresh.hz, q1_refresh_hz(r), __ATOMIC_RELAXED);
-	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
-	        r->rates[0], r->rates[1], r->rates[2]);
+	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
+	        r->rates[0], r->rates[1], r->rates[2], r->rates[3]);
 }
 
 //! Ten times a second, on the files thread.

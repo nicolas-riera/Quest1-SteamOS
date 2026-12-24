@@ -3,10 +3,11 @@ import http.server
 import threading
 
 class Server:
-    """files: {path: bytes}. cut: {path: [bytes to send before closing, ...]}, one per request. log: (path, Range)."""
+    """files: {path: bytes}. cut: {path: [bytes to send before closing, ...]}, one per request. log: (path, Range).
+    before: called with a request's path before it is answered (files may be changed there)."""
 
     def __init__(self, files, ranges=True):
-        self.files, self.ranges, self.cut, self.log = files, ranges, {}, []
+        self.files, self.ranges, self.cut, self.log, self.before = files, ranges, {}, [], lambda path: None
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -19,6 +20,7 @@ class Server:
                 r = self.headers.get("Range")
                 path = self.path
                 outer.log.append((path, r))
+                outer.before(path)
                 data = outer.files.get(path)
                 if data is None:
                     self.send_response(404)

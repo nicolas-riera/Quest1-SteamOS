@@ -367,7 +367,9 @@ def test_keep_takes_back_what_was_not_built(w):
 
 # --- the headset's side ----------------------------------------------------------------------------------------------
 @pytest.mark.skipif(sys.platform == "win32", reason="installer/update.py is Linux only")
-def test_which_version_a_headset_asks_for(tmp_path, monkeypatch):
+def test_which_version_a_headset_asks_for(tmp_path, monkeypatch, capsys):
+    import types
+
     import update
     conf, seen = tmp_path / "update.conf", []
     monkeypatch.setattr(update, "CONF", str(conf))
@@ -381,6 +383,10 @@ def test_which_version_a_headset_asks_for(tmp_path, monkeypatch):
     assert update.where()[1] == "test" and update.where(channel="stable")[1] == "v1.2.3"
     conf.write_text("base=http://10.0.0.1/z/\n")
     assert update.where() == ("http://10.0.0.1/z/", None)
+    # Steam's word for the releases once its own client is on a beta: "beta" alone is not one of quest1-update's (#174)
+    conf.write_text("channel=beta\n")
+    update.channel(types.SimpleNamespace(value=None))
+    assert update.where()[1] == "v1.2.3" and capsys.readouterr().out.startswith("stable (")
     conf.write_text("channel=nightly\n")
     with pytest.raises(update.Error, match="nightly"):
         update.where()

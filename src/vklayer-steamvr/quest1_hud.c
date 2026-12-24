@@ -313,6 +313,8 @@ static VkRenderPass qh_load_rp(VkRenderPass rp)
 	return load ? load : rp;
 }
 
+static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qhr *r, const struct qhr *hole, bool color); // quest1_eyerect.c
+
 //! Before a draw (indexed, n indices): when it is a head-locked quad of an eye rendered into Monado's buffers, the
 //! eye's render pass is ended and one into the eye's buffer of head-locked overlays begun, over the quad only
 //! (quest1_hud_rect.h). It stays open: the next draw of the eye's own goes back (qh_leave), and without one the eye's
@@ -325,6 +327,7 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
 	bool run = e && e->in_run && e->idx >= 0 && e->cur_fb && e->app_fb;
 	int eye = run ? e->eye : -1, idx = run ? e->idx : -1;
+	const bool eye_part = run && e->part;
 	VkRenderPass rp = run ? (VkRenderPass)e->cur_rp : VK_NULL_HANDLE;
 	VkFramebuffer app_fb = run ? (VkFramebuffer)e->app_fb : VK_NULL_HANDLE;
 	VkRect2D area = run ? e->area : (VkRect2D){{0, 0}, {0, 0}};
@@ -370,6 +373,10 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 		end = (PFN_vkCmdEndRenderPass)d->gdpa(d->handle, "vkCmdEndRenderPass");
 		begin = (PFN_vkCmdBeginRenderPass)d->gdpa(d->handle, "vkCmdBeginRenderPass");
 		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
+	}
+	if (eye_part) { // (its pass has the eye's depth, which is cleared where something is drawn: quest1_eyerect.c)
+		const struct qhr at = qhr_quad(rect, (int)qs_scene_w, (int)qs_scene_h);
+		qer_draw(cb, idx, eye, &at, NULL, false);
 	}
 	end(cb);
 	struct rm_cb *c = rm_get(cb);

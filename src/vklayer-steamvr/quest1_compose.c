@@ -553,7 +553,7 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 	st->floor_ = F[56];
 	st->srgb = F[57] != 0.0f;
 	out->own_buf = out->none = 0;
-	out->ncover = Q1D_COVER_ALL; // (quest1_backdrop.c finds it)
+	out->ncover = Q1D_COVER_ALL; // (qer_cover says it)
 	// the inset over this eye's view (qd_push_insets: per half of the atlas, the top one for the view above 0.5)
 	memset(out->place, 0, sizeof(out->place));
 	memset(out->tile, 0, sizeof(out->tile));
@@ -577,6 +577,8 @@ static bool qmc_keep_view(int h, struct q1d_stream_half *half, uint32_t *key)
 	pthread_mutex_unlock(&qmc.lock);
 	return kept;
 }
+
+static void qer_cover(int idx, int e, struct q1d_stream_half *out); // quest1_eyerect.c
 
 //! vkQueueSubmit, after the stream pose's snapshots are settled (qsp_submit): the parameters of each composited frame
 //! in these command buffers, for its Q1D_FRAME.
@@ -641,6 +643,8 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 					break;
 				}
 				kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
+				if (!cap.empty)
+					qer_cover(cap.idx, h, &st.half[h]);
 			}
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;

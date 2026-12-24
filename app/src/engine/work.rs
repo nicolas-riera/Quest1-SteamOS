@@ -23,6 +23,7 @@ pub const DOWNLOAD: u64 = 2_900_000_000;
 pub const INSTALL: &[(&str, f64)] = &[
     ("files", 5.0),
     ("boot", 45.0),
+    ("prep", 5.0),
     ("holo", 21.0),
     ("pkgs", 120.0),
     ("frame", 80.0),
@@ -234,10 +235,7 @@ impl Work {
             let own = if self.channel == Channel::Local { web::local().map(|l| l.0) } else { None };
             let img = own.clone().unwrap_or_else(|| sys::cache_dir().join("installer.img"));
             if own.is_none() {
-                let man = web::manifest(self.channel)?;
-                let f = &man["files"]["installer.img"];
-                let (size, sum) = (f["size"].as_u64().unwrap_or(0), f["sha256"].as_str().unwrap_or("").to_string());
-                web::download(&(self.channel.base() + "installer.img"), &img, &sum, &self.stop, |n| tell(Event::Progress("files".into(), n, size)))?;
+                web::installer(self.channel, &img, &self.stop, |n, size| tell(Event::Progress("files".into(), n, size)))?;
             }
             let size = std::fs::metadata(&img)?.len();
             tell(Event::Done("files".into()));
@@ -767,7 +765,7 @@ fn volts(v: u32) -> u32 {
     T.windows(2).find(|w| mv < w[1].0).map_or(100, |w| if mv <= w[0].0 { w[0].1 } else { w[0].1 + (mv - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0) })
 }
 
-/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 90 and 104 Hz too (docs/direct-scanout.md).
+/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 80, 90 and 104 Hz too (docs/direct-scanout.md).
 pub fn rates(d: &scan::Device) -> &'static [u32] {
     if d.mode == scan::Mode::Android { rates_of(&tools::getprop(&d.serial, "ro.boot.panel_type")) } else { &[] }
 }
@@ -775,7 +773,7 @@ pub fn rates(d: &scan::Device) -> &'static [u32] {
 /// Meta's own init.monterey.rc says which is which: "SDC panels" and "AUO panels".
 fn rates_of(panel: &str) -> &'static [u32] {
     match panel.trim() {
-        "1TJ350" => &[72, 90, 104],
+        "1TJ350" => &[72, 80, 90, 104],
         "1HC350" => &[72],
         _ => &[],
     }
@@ -1150,7 +1148,7 @@ mod tests {
         let mut c = Course::new(INSTALL);
         c.event(&Event::Done("boot".into()));
         c.event(&Event::Start("charge".into()));
-        assert_eq!((c.step(), c.steps[3].0.as_str()), ("charge", "holo"));
+        assert_eq!((c.step(), c.steps[3].0.as_str()), ("charge", "prep"));
     }
 
     #[test]
@@ -1162,7 +1160,7 @@ mod tests {
     #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
-        assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
+        assert_eq!(line("1TJ350\n").unwrap().value, "72, 80, 90, 104 Hz");
         assert_eq!(line("1HC350").unwrap().value, "72 Hz");
         assert_eq!(line(""), None); // not known: nothing is said
     }

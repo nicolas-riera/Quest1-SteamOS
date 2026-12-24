@@ -44,6 +44,7 @@
 #include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
 #include "quest1_recv_batch.h"
+#include "quest1_dead_link.h"
 #include "quest1_vrlink_caps.h"
 #include "quest1_vrlink_role.h"
 #include "quest1_vrlink_tick.h"
@@ -1973,6 +1974,17 @@ EXPORT ssize_t recv(int fd, void *buf, size_t len, int flags)
 	}
 }
 
+// (quest1_dead_link.h)
+static void dead_link(ssize_t r)
+{
+	static __thread unsigned refused;
+	const int e = errno;
+	const unsigned us = q1_dead_link_wait(&refused, r, e);
+	if (us)
+		usleep(us);
+	errno = e;
+}
+
 EXPORT ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *to, socklen_t tl)
 {
 	static ssize_t (*real)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
@@ -1984,6 +1996,7 @@ EXPORT ssize_t sendto(int fd, const void *buf, size_t len, int flags, const stru
 		return real(fd, buf, len, flags, to, tl);
 	const void *out = dgram_out(buf, &n, copy, sizeof(copy));
 	ssize_t r = real(fd, out, n, flags, to, tl);
+	dead_link(r);
 	return r == (ssize_t)n ? (ssize_t)len : r; // vrlink sees its own datagram sent
 }
 
@@ -1998,6 +2011,7 @@ EXPORT ssize_t send(int fd, const void *buf, size_t len, int flags)
 		return real(fd, buf, len, flags);
 	const void *out = dgram_out(buf, &n, copy, sizeof(copy));
 	ssize_t r = real(fd, out, n, flags);
+	dead_link(r);
 	return r == (ssize_t)n ? (ssize_t)len : r;
 }
 

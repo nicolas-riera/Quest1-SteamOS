@@ -3,10 +3,10 @@
 #   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
-#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
+#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch + kernel/fan-full.patch
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
-#     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
+#     + kernel/kgsl-map-retry.patch + kernel/kgsl-starve.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
@@ -83,6 +83,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/fan-curve.patch"
 	# the fan stays off while the headset sleeps and the SoC is cool (/sys/class/hwmon/hwmon*/standby)
 	git -C kernel apply "$P/kernel/fan-standby.patch"
+	# a hot headset that powers off holds the fan at full speed (/sys/class/hwmon/hwmon*/full)
+	git -C kernel apply "$P/kernel/fan-full.patch"
 	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
 	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
 	git -C kernel apply "$P/kernel/ion-pool-cap.patch"
@@ -107,6 +109,8 @@ kernel() {
 	# the GPU's page tables come from the atomic reserve: when a burst of allocations has emptied it, reclaim and map
 	# again instead of refusing the memory (vrcompositor died of it, 2026-12-22)
 	git -C kernel apply "$P/kernel/kgsl-map-retry.patch"
+	# the GPU rings below vrcompositor's get 6 ms after 50 without: a program that ended without its turn reset the GPU (docs/performance.md, 2026-12-24)
+	git -C kernel apply "$P/kernel/kgsl-starve.patch"
 	# priority-inheriting locks: Linux 4.4.302's futex_lock_pi and rtmutex.c, without the unlock that spun for up to 50 ms
 	# in SteamVR's real-time thread (docs/performance.md, 2026-12-22)
 	git -C kernel apply "$P/kernel/futex-pi-livelock.patch"

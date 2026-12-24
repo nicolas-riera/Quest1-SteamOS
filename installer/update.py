@@ -25,8 +25,8 @@ import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, s
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bootimg, parts, q1net, sysroot  # noqa: E402
-from parts import FIRST_ONLY, ORDER, Context, set_channel, unzip  # noqa: E402
-from q1net import Error, Progress, Remote, event, fetch, landed, log, read_url  # noqa: E402
+from parts import FIRST_ONLY, ORDER, RELEASE, Context, digest, set_channel, unzip  # noqa: E402
+from q1net import Error, Progress, Remote, Replaced, event, fetch, landed, log, read_url  # noqa: E402
 from sysroot import LEGACY, OWN, Q, SEED, Sysroot, copy_one, put, rmtree, run, signature  # noqa: E402
 
 CONF = "/etc/quest1/update.conf"          # "channel=test", or "base=URL": another place to take the updates from
@@ -38,6 +38,9 @@ UP_TO_DATE = 7                            # the exit status Steam's steamos-upda
 LABEL = "steamos"
 # as tools/ci/image_tests.py checks: nothing Linux 4.4 cannot mount
 MKFS = ["mkfs.ext4", "-q", "-F", "-L", LABEL, "-m", "1", "-O", "^orphan_file,^metadata_csum_seed,^metadata_csum"]
+# How long a version that is being replaced is waited for. The test version is 6 s without its manifest at each push to main (measured
+# 2026-12-24: its manifest goes first and comes back last, tools/ci/releases.py candidate())
+SETTLE_TRIES, SETTLE_WAIT = 8, 5
 BASE_NEED = 600 << 20  # an update's own room: the new version's folders and databases, our files, the margin
 
 
@@ -84,6 +87,18 @@ def get_manifest(base=None, channel=None):
         raise Error("%smanifest.json is not one this installer can use" % base)
     man.update(base=base, release=release, channel=channel)
     return man
+
+
+def settled(fn):
+    """fn(), which reads a manifest and what it names, once more from the manifest while the version is being replaced."""
+    for n in range(1, SETTLE_TRIES + 1):
+        try:
+            return fn()
+        except Replaced as e:
+            if n == SETTLE_TRIES:
+                raise
+            log("%s: is this version being replaced? Its manifest is read again" % e)
+            time.sleep(SETTLE_WAIT)
 
 
 def local_manifest(folder, commit):
@@ -220,21 +235,34 @@ def look(dev):
 
 # --- making a version -----------------------------------------------------------------------------------------------
 
-def get_tree(a, sr, man):
-    """Our source tree at the manifest's commit, checked, unpacked in the work folder."""
-    if a.tree:
+def get_release(a, sr, man, fresh):
+    """All that is ours in a version, checked, in the work folder before anything else is done: our source tree at the manifest's
+    commit, unpacked (returned), and the files that are needed at the end (parts.py ours_file). A push replaces the test version at any
+    time, and these must be of one version; the rest of a version is pinned in the tree (issue #171)."""
+    if a.tree and a.prebuilt:
         return os.path.abspath(a.tree)
-    f = man["files"]["tree.zip"]
-    out = os.path.join(sr.work, "tree")
-    mark = os.path.join(out, ".sha256")
-    if not os.path.exists(mark) or open(mark).read() != f["sha256"]:
+    dl, out = os.path.join(sr.work, "dl"), os.path.join(sr.work, "tree")
+    mark, sha = os.path.join(out, ".sha256"), man["files"].get("tree.zip", {}).get("sha256")
+    there = os.path.exists(mark) and open(mark).read() == sha
+    names = ([] if a.tree or there else ["tree.zip"]) + ([] if a.prebuilt else list(RELEASE))
+    prog = Progress("copy", sum(man["files"][n]["size"] for n in names))
+    if fresh:  # the app's step "Getting ready". An update has it for the copy of the version in use, and is there already
+        event("step", step="copy", status="start")
+    for n in names:
+        f = man["files"][n]
+        fetch(man["base"] + n, os.path.join(dl, n), f["sha256"], f["size"], prog if fresh else None)
+    if "tree.zip" in names:
+        z = os.path.join(dl, "tree.zip")
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(mark)  # first: what is left of a tree is not one
         rmtree(out)
-        z = fetch(man["base"] + "tree.zip", os.path.join(sr.work, "dl", "tree.zip"), f["sha256"], f["size"])
         unzip(z, out, strip=1)
         os.sync()
-        put(mark, f["sha256"])
+        put(mark, sha)
         os.remove(z)
-    return out
+    if fresh:
+        event("step", step="copy", status="done")
+    return os.path.abspath(a.tree) if a.tree else out
 
 
 def check_storage(device):
@@ -250,6 +278,36 @@ def check_storage(device):
     log("storage: %s" % ("errors were corrected" if r.returncode else "no error"))
 
 
+def choose(a, sr, fresh):
+    """(the manifest of the version to make, its tree), all of our own files at hand; None when that version is ready already."""
+    if a.prebuilt:
+        man = local_manifest(a.prebuilt, a.commit)
+    else:
+        man = get_manifest(a.base, a.channel)
+    if not fresh:
+        cur = sr.current()
+        if not cur:
+            raise Error("no SteamOS to update here")
+        if sr.running() not in (None, cur):
+            raise Error("this system runs from another version (%s): restart first" % sr.running())
+        if sr.get("try"):
+            if waiting(sr) and sr.info(sr.get("try")[0]).get("commit") == man["commit"] and not a.again:
+                log("version %s is ready: it starts at the next restart" % sr.get("try")[0])
+                # with its slot: the PC may have been stopped before it wrote the boot image
+                result(sr, sr.get("try")[0], try_slot(sr))
+                return None
+            cancel(sr, a.no_boot)
+        if sr.info(cur).get("commit") == man["commit"] and not a.again:
+            log("up to date (%s)" % man["commit"][:7])
+            sys.exit(UP_TO_DATE)
+    room = sysroot.free_space(sr.top)
+    if room < (BASE_NEED if not State(sr).d.get("derived") else parts.MARGIN):
+        raise Error("not enough free space on the headset: %.1f GB needed at least, %.1f GB free" %
+                    (BASE_NEED / 1e9, room / 1e9))
+    os.makedirs(sr.work, exist_ok=True)
+    return man, get_release(a, sr, man, fresh)
+
+
 def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
@@ -261,32 +319,10 @@ def start(a, fresh):
             # nothing of ours on the headset to go on with (look)
             os.makedirs(sr.work, exist_ok=True)
             State(sr).save(fresh=True)
-        if a.prebuilt:
-            man = local_manifest(a.prebuilt, a.commit)
-        else:
-            man = get_manifest(a.base, a.channel)
-        if not fresh:
-            cur = sr.current()
-            if not cur:
-                raise Error("no SteamOS to update here")
-            if sr.running() not in (None, cur):
-                raise Error("this system runs from another version (%s): restart first" % sr.running())
-            if sr.get("try"):
-                if waiting(sr) and sr.info(sr.get("try")[0]).get("commit") == man["commit"] and not a.again:
-                    log("version %s is ready: it starts at the next restart" % sr.get("try")[0])
-                    # with its slot: the PC may have been stopped before it wrote the boot image
-                    result(sr, sr.get("try")[0], try_slot(sr))
-                    return
-                cancel(sr, a.no_boot)
-            if sr.info(cur).get("commit") == man["commit"] and not a.again:
-                log("up to date (%s)" % man["commit"][:7])
-                sys.exit(UP_TO_DATE)
-        room = sysroot.free_space(sr.top)
-        if room < (BASE_NEED if not State(sr).d.get("derived") else parts.MARGIN):
-            raise Error("not enough free space on the headset: %.1f GB needed at least, %.1f GB free" %
-                        (BASE_NEED / 1e9, room / 1e9))
-        os.makedirs(sr.work, exist_ok=True)
-        tree = get_tree(a, sr, man)
+        got = settled(lambda: choose(a, sr, fresh))
+        if not got:
+            return
+        man, tree = got
         mf = os.path.join(sr.work, "manifest.json")
         put(mf, json.dumps(man))
         # an installed version calls its successors' update.py this way: "build" and these options must stay understood
@@ -314,19 +350,17 @@ def build(a):
     with open(a.manifest) as f:
         man = json.load(f)
     st, cur = State(sr), None if a.fresh else sr.current()
-    want = {"commit": man["commit"], "native": man["files"]["native-arm64.tar.zst"]["sha256"], "fresh": a.fresh,
-            "from": cur, "had": fingerprint(sr, cur) if cur else "", **({"whole": True} if a.whole else {})}
-    if any(st.d.get(k) != v for k, v in want.items()):
-        clean(sr)
-        vid = sr.new_id(man["commit"])
-        st.d = {}
-        st.save(id=vid, done=[], merge=None, **want)
-    vid = st.d["id"]
-    ctx = Context(sr, vid, a.tree, man, Remote(), a.fresh, a.logs, a.prebuilt, a.live)
+    ctx = Context(sr, "", a.tree, man, Remote(), a.fresh, a.logs, a.prebuilt, a.live)
     ctx.whole = a.whole
-    keys = ctx.keys()
+    for n in RELEASE:  # (at hand already, unless an older version's start() began this)
+        ctx.ours_file(n)
+    keys, made = ctx.keys(), ctx.made_of()
+    vid = ctx.vid = begin(sr, st, man, made, {"fresh": a.fresh, "from": cur, "had": fingerprint(sr, cur) if cur else "",
+                                              "whole": a.whole})
+    ctx.dir = sr.path(vid)
     have = sr.info(cur).get("components", {}) if cur else {}
-    todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and (a.whole or have.get(c) != keys[c]))]
+    # (what an attempt at another commit brought in is made again too when the version in use has the right one)
+    todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and (a.whole or have.get(c) != keys[c] or c in st.d["holds"]))]
     if "pkgs" in todo and "ours" not in todo:  # our edits of the packages' files are made again
         todo.append("ours")
     log("version %s%s: %s" % (vid, " from " + cur if cur else "", ", ".join(todo)))
@@ -340,11 +374,43 @@ def build(a):
     except q1net.NoRoom:  # not left there half made, taking the little room there is
         if not a.fresh:
             clean(sr)
+            rmtree(os.path.join(sr.work, "dl"))
         raise
 
 
+def begin(sr, st, man, made, base):
+    """The id of the version to make: the one an interrupted run was making, or a new one.
+
+    That run may have been for another commit (the test version is replaced at each push). What it finished is then kept where it
+    is the same for this one (`made`: Context.made_of) and the rest made again over it, as an update does; st.d["holds"] says what
+    of each component is in the version, whole or not. It begins again from nothing when that cannot be undone in place:
+    - our scripts and binaries are in it: they are the last component and take their predecessors' work apart by the records of a
+      version that was finished;
+    - the packages (or Holo, under them) are others: pacman neither goes down to an older one nor removes what is not asked for."""
+    of, holds = {"commit": man["commit"], "files": digest(man["files"])}, st.d.get("holds")
+    go_on = holds is not None and all(st.d.get(k) == v for k, v in base.items())
+    if go_on and (any(st.d.get(k) != v for k, v in of.items()) or any(made[c] != k for c, k in holds.items())):
+        go_on = "ours" not in holds and all(holds.get(c, made[c]) == made[c] for c in ("holo", "pkgs"))
+        if go_on:
+            old, done = st.d["id"], [c for c in st.d["done"] if holds[c] == made[c]]
+            # (where its folder is: a run that was cut before the renaming below named it anew already)
+            was = old if os.path.isdir(sr.path(old)) else st.d.get("was")
+            log("going on with version %s for %s, with its %s" % (old, man["commit"][:7], ", ".join(done) or "beginning"))
+            st.save(id=sr.id_of(int(old.split("-")[0]), man["commit"]), was=was, done=done, **of)
+    if not go_on:
+        clean(sr)
+        st.d = {}
+        st.save(id=sr.new_id(man["commit"]), done=[], merge=None, holds={}, **base, **of)
+    vid, was = st.d["id"], st.d.get("was")
+    if was and was != vid and os.path.isdir(sr.path(was)):
+        sr.unmount(sr.work)
+        os.rename(sr.path(was), sr.path(vid))
+        sysroot.fsync_dir(os.path.dirname(sr.path(vid)))
+    return vid
+
+
 def make(a, sr, st, ctx, keys, have, todo):
-    vid, cur = ctx.vid, st.d["from"]
+    vid, cur, made = ctx.vid, st.d["from"], ctx.made_of()
     os.makedirs(ctx.dl, exist_ok=True)
     plan = {c: ctx.src["sizes"][c] if a.fresh or have else 1 for c in todo}
     event("plan", steps=plan)
@@ -362,9 +428,14 @@ def make(a, sr, st, ctx, keys, have, todo):
         if st.d["merge"] != c:
             log("==", c)
             t, n, free = time.time(), q1net.METER.n, sysroot.free_space(sr.top)
+            if st.d["holds"].get(c, made[c]) != made[c]:
+                ctx.forget(c)
+            now = {"holds": {**st.d["holds"], c: made[c]}}  # (saved before its first file is in the version)
+            if not layered:
+                st.save(**now)
             getattr(ctx, c)(Progress(c))
             if layered:
-                st.save(merge=c, notes=ctx.notes)
+                st.save(merge=c, notes=ctx.notes, **now)
         if layered:
             sr.commit(vid)
         st.save(done=st.d["done"] + [c], merge=None)
@@ -644,7 +715,7 @@ def rollback(a):
 
 def check(a):
     with mounted(a) as sr:
-        man = get_manifest(a.base, a.channel)
+        man = settled(lambda: get_manifest(a.base, a.channel))
         cur = sr.current()
         have = sr.info(cur).get("commit") if cur else None
         t = sr.get("try")
@@ -665,7 +736,8 @@ def channel(a):
         else:
             set_channel("/", a.value)
     c = conf()
-    print(c.get("base") or c.get("channel") or "stable")
+    name = c.get("channel") or "stable"
+    print(c.get("base") or ('stable ("Beta" in Steam\'s settings: the releases too)' if name == "beta" else name))
 
 
 def boot(a):
