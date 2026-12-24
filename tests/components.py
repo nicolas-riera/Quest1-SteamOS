@@ -110,7 +110,7 @@ COMPONENTS = {
                               ("src/v4l2shim/quest1_streamdrm.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
                      tests=["src/v4l2shim/test_decode_said.c", "src/v4l2shim/test_late_start.c",
-                            "src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_head_rate.c", "src/v4l2shim/test_gate_pool.c",
+                            "src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_head_line.c", "src/v4l2shim/test_gate_pool.c",
                             "src/v4l2shim/test_vrlink_tick.c", "src/v4l2shim/test_vrlink_role.c",
                             "src/v4l2shim/test_vrlink_caps.c",
                             "src/v4l2shim/test_recv_batch.c", "src/v4l2shim/test_encode_clock.c", "src/v4l2shim/test_dead_link.c", "src/v4l2shim/test_strips.c",

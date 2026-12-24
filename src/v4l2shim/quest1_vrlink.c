@@ -42,7 +42,7 @@
 
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
-#include "quest1_head_rate.h"
+#include "quest1_head_line.h"
 #include "quest1_pose_lead.h"
 #include "quest1_recv_batch.h"
 #include "quest1_dead_link.h"
@@ -2814,6 +2814,31 @@ static void log_projection(const void *eye_l, const void *eye_r)
 	        t[0][0], t[0][1], t[0][2], t[0][3], t[1][0], t[1][1], t[1][2], t[1][3]);
 }
 
+// What the PC is told of the head (quest1_head_line.h, raw_pose below), and what its pictures say of it.
+static struct q1_head_line head_line;
+static pthread_mutex_t head_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void head_line_seen(const void *eye_l, uint64_t now)
+{
+	float m[12];
+	memcpy(m, (const char *)eye_l + EYE_POSE, sizeof(m));
+	const double up[3] = {m[4], m[5], m[6]};
+	double h;
+	int64_t t;
+	pthread_mutex_lock(&head_lock);
+	q1_head_line_seen(&head_line, (int64_t)now, up, &h, &t);
+	const double ahead = head_line.ahead * 1e3, half = head_line.half * 1e3;
+	const unsigned seen = head_line.seen;
+	pthread_mutex_unlock(&head_lock);
+	static uint64_t told;
+	static unsigned before;
+	if (seen - before >= 100 && now - told > 60000000000ull) {
+		told = now, before = seen;
+		fprintf(stderr, "quest1_v4l2: vrlink: the PC draws %.0f ms ahead of the head's pose it takes, +-%.0f (%u pictures measured)\n",
+		        ahead, half, seen);
+	}
+}
+
 static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint64_t *handles, const void *eye_l,
                            const void *eye_r, const void *bounds_l, const void *bounds_r, uint32_t flags,
                            double seconds)
@@ -2874,8 +2899,10 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 	}
 	if (picture)
 		keep_picture_pose(frame, eye_l, eye_r);
-	if (picture)
+	if (picture) {
+		head_line_seen(eye_l, now);
 		publish_pose(eye_l, frame, now, have_views ? &vw : NULL);
+	}
 	return real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);
 }
 
@@ -2959,11 +2986,10 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-	pthread_mutex_lock(&lock);
+	pthread_mutex_lock(&head_lock);
 	struct q1_hmd_pose *shm = hmd_pose_open(now), p;
 	if (!shm) {
-		pthread_mutex_unlock(&lock);
+		pthread_mutex_unlock(&head_lock);
 		return r;
 	}
 	__atomic_store_n(&shm->reader_ns, (int64_t)now, __ATOMIC_RELAXED);
@@ -2987,24 +3013,19 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 		double zero = 0;
 		memcpy(o + RAW_TIME, &t, sizeof(t));
 		memcpy(o + RAW_TIME_OFFSET, &zero, sizeof(zero));
-		memcpy(o + RAW_POSITION, p.pos, sizeof(p.pos));
-		memcpy(o + RAW_ROTATION, p.q, sizeof(p.q));
-		// The angular velocity goes as measured. It was low-passed (40 ms) from 2026-11-13 while vrcompositor did not
-		// correct the stream's picture for fast changes of its pose, so the rate's noise, times the PC's ~90 ms
-		// prediction, shook the stream. vrcompositor corrects it exactly since 1efbd78 (2026-11-16), and the low-pass
-		// only delayed the rate: the PC's prediction overshot as the head stopped and the picture "bounced" (user,
-		// 2026-11-17). On the user's recorded head (85 s, 92 ms ahead) the low-pass made the prediction error 4.6 deg
-		// rms against 2.9 without, for 10 % less frame-to-frame shake (docs/streaming.md item 15). It goes as
-		// measured but while the head brakes (quest1_head_rate.h).
-		static struct q1_head_rate rate;
-		double ang[3], vel[3];
-		q1_head_rate_add(&rate, p.time_ns, p.ang);
-		q1_head_rate_braked(&rate, p.time_ns, p.ang, ang);
-		memcpy(o + RAW_ANGULAR, ang, sizeof(ang));
-		q1_head_eyes_velocity(&rate, p.time_ns, p.q, p.ang, p.vel, vel); // (the eyes go round the neck, not straight on)
-		memcpy(o + RAW_VELOCITY, vel, sizeof(vel));
+		// Not the head as it is, but the line its next 80 ms go by, the same whichever pose the PC takes for a picture
+		// (quest1_head_line.h). Before: its place and rates as measured, the angular one low-passed from 2026-11-13 to 17, then
+		// braked as the head stops (2026-11-21), the eyes' speed about the neck (2026-12-24; docs/streaming.md has each).
+		struct q1_head_pose is, line;
+		memcpy(is.q, p.q, sizeof(is.q)), memcpy(is.p, p.pos, sizeof(is.p));
+		memcpy(is.w, p.ang, sizeof(is.w)), memcpy(is.v, p.vel, sizeof(is.v));
+		q1_head_line(&head_line, p.time_ns, &is, &line);
+		memcpy(o + RAW_POSITION, line.p, sizeof(line.p));
+		memcpy(o + RAW_ROTATION, line.q, sizeof(line.q));
+		memcpy(o + RAW_ANGULAR, line.w, sizeof(line.w));
+		memcpy(o + RAW_VELOCITY, line.v, sizeof(line.v));
 	}
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_unlock(&head_lock);
 	return r;
 }
 
