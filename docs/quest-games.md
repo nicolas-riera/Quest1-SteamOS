@@ -399,6 +399,15 @@ A VrApi game's floor-level tracking space was STAGE itself; it is LOCAL_FLOOR no
 The log proves it: `xr: Recenter: the head is at x= z= yaw= in STAGE`, then `xr-space: recentered floor-level space: head x=+0.00 ... z=+0.00 yaw=+0.0`;
 the probe's lines (`after-recenter`, `periodic`) say x, z and yaw too. Not run on the headset yet.
 
+## The menu button
+
+2026-12-24. Meta's contract: the left Menu button is the game's, the right Oculus button alone the system's. Our driver gave SteamVR both as `/input/system`. A game's
+`menu/click` SteamVR binds to `/user/hand/left/input/menu`, which the Touch profile did not have [M: `Invalid input type button::click for path
+(/user/hand/left/input/menu)` in `vrserver.txt`]. The left controller has that input now, and while a Quest game runs its presses (a tracked left hand's
+pinch too) go there instead of `/input/system` (`src/steamvr-quest1/quest_game.h`, `test_quest_game.cpp`). Otherwise the left button opens SteamVR's dashboard as before.
+A game runs while the process whose PID `encore-run` leaves in `$XDG_RUNTIME_DIR/encore-game` is `encore-cli`: a crash or a killed launcher leaves nothing
+stuck. The driver looks three times a second. A press goes where it began. Not run on the headset yet.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries

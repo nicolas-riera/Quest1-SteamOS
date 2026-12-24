@@ -33,6 +33,7 @@
 #include "hand_hold.h"
 #include "hand_pace.h"
 #include "hands.h"
+#include "quest_game.h"
 #include "handviz_shm.h"
 #include "../q1track/q1hands_wake.h"
 #include "../q1track/q1track_shm.h"
@@ -183,6 +184,7 @@ enum Comp
 	C_STICK_CLICK,
 	C_STICK_TOUCH,
 	C_THUMBREST_TOUCH,
+	C_MENU_CLICK, // left only: the menu button while a Quest game has it (quest_game.h)
 	C_COUNT
 };
 
@@ -370,6 +372,9 @@ public:
 		char path[64];
 		in->CreateBooleanComponent(container, "/input/system/click", &comp[C_SYSTEM_CLICK]);
 		in->CreateBooleanComponent(container, "/input/system/touch", &comp[C_SYSTEM_TOUCH]);
+		if (left) // SteamVR binds an OpenXR game's menu/click here (vrserver 2026-12-24: "Invalid input type button::click
+			// for path (/user/hand/left/input/menu)" without it)
+			in->CreateBooleanComponent(container, "/input/menu/click", &comp[C_MENU_CLICK]);
 		snprintf(path, sizeof(path), "/input/%s/click", ab);
 		in->CreateBooleanComponent(container, path, &comp[C_PRIMARY_CLICK]);
 		snprintf(path, sizeof(path), "/input/%s/touch", ab);
@@ -601,7 +606,7 @@ void State::Loop()
 	// calls most of Monado's busiest thread (an IPC client thread, 12.5 %, nearly all socket syscalls). Put on, Monado
 	// removes the file at once and the next tick, at most 0.1 s later, is back at full rate.
 	const auto unwornPeriod = std::max(period, std::chrono::microseconds(100000));
-	double knobsAt = 0, calibAt = 0, pressAt = 0, profileAt = 0;
+	double knobsAt = 0, calibAt = 0, pressAt = 0, profileAt = 0, gameAt = 0;
 	// The hands mode: woken by each new hand sample (2026-12-23, docs/hand-tracking.md "Woken by each sample"; looked for
 	// at 90 Hz here and in q1handsd, a sample was ~11 ms older when used). Without q1handsd's file, or with nobody
 	// counting in it, the loop runs at its own rate: every wait ends when the next update is due.
@@ -627,6 +632,12 @@ void State::Loop()
 		}
 		unworn = access("/tmp/quest1-unworn", F_OK) == 0;
 		double now = MonoSeconds();
+		if (now >= gameAt) { // a file and a line of /proc, a few times a second
+			gameAt = now + 0.3;
+			char path[48];
+			snprintf(path, sizeof(path), "/run/user/%u/encore-game", getuid());
+			questGame = q1game::Runs(path);
+		}
 		if (now >= knobsAt) {
 			knobsAt = now + 1.0;
 			ReadKnobs();
