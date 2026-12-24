@@ -31,6 +31,25 @@ static bool fence_queued(struct device *d, VkFence fence)
 	return false;
 }
 
+// Until no submission that signals s waits for the worker any more. A semaphore's sync file exists once the blob has taken
+// the submission; before that vkGetSemaphoreFdKHR answers VK_ERROR_OUT_OF_HOST_MEMORY (read in the blob: no gsl object yet,
+// 0x7c340). The app may ask as soon as its vkQueueSubmit returned, which here is earlier (2026-12-24, a Quest game's engine).
+static void wait_signal_submitted(struct device *d, VkSemaphore s)
+{
+	pthread_mutex_lock(&d->mutex);
+	for (;;) {
+		bool queued = false;
+		for (struct submit_job *j = d->head; j && !queued; j = j->next)
+			for (uint32_t b = 0; b < j->nbatches && !queued; b++)
+				for (uint32_t i = 0; i < j->batches[b].info.signalSemaphoreCount; i++)
+					queued |= j->batches[b].signal_sems[i] == s;
+		if (!queued)
+			break;
+		pthread_cond_wait(&d->cond, &d->mutex);
+	}
+	pthread_mutex_unlock(&d->mutex);
+}
+
 // The blob returns VK_TIMEOUT at once for a fence it hasn't seen. With an 8 ms timeline wait
 // before submission, a 100 ms wait returned in 2 us and a long wait spun on the CPU for 6.7 ms
 // (Quest 1, 2026-12-20). Wait for just the requested fences to leave the worker. VK_NOT_READY

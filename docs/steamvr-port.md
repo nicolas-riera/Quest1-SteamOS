@@ -496,3 +496,10 @@ The normal single-batch path was checked with four calls per 13.9 ms cycle, empt
 per run, two runs each. Median submit-thread CPU time was 48.8 and 44.6 µs before, 45.6 and 43.1 µs after.
 Wall times and queue drains varied with other work. These tests isolate queue correctness. The running SteamVR
 session kept its installed layer, so they establish no change in frame rate or motion-to-photon latency.
+
+## 12. A semaphore's sync file asked for right after the submission (2026-12-24)
+
+`vkQueueSubmit` returns here before the layer's worker gave the submission to the driver. The driver makes a semaphore's sync file as it takes the
+submission; before that, `vkGetSemaphoreFdKHR` answers -1 (read in the blob, 0x7c340). SteamVR shares timeline semaphores, which the layer emulates, so nothing had asked;
+the engine for Quest games does ([quest-games.md](quest-games.md)), and got -1 on the headset. The layer now waits until no queued submission signals that semaphore
+(`wait_signal_submitted`, `tests/test_layer_syncfd.py`). It compiles; it has not run on the headset yet.
