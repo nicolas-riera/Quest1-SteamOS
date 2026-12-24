@@ -50,6 +50,7 @@
  "language": "言語",
  "lead": "ValveのSteamOSとSteamVRが初代Quest本体で動きます。下にAndroidはありません。PCのゲームはSteam Linkで。",
  "legal": "非公式プロジェクトです。Meta、Valve、Microsoftとは無関係で、各社の承認や後援は受けていません。Oculus、Quest、HorizonはMeta Platformsの商標です。Steam、SteamVR、SteamOS、Steam FrameはValve Corporationの商標です。Windows、Windows Mixed RealityはMicrosoftグループの商標です。",
+ "liability": "ご利用は自己責任でお願いします。SteamOS は本来オープンでロックのかかっていないシステムであり、このプロジェクトは現状のまま、いかなる保証もなく提供されます。破損、データの消失、起動しなくなること (文鎮化) を含め、お使いのヘッドセットについて、作者および貢献者は責任を負いません。",
  "more": "動くものを項目ごとにすべて見る",
  "n1": "初代Oculus Quest",
  "n2": "アンロックしたブートローダー",

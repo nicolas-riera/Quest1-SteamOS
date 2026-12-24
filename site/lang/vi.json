@@ -50,6 +50,7 @@
  "language": "Ngôn ngữ",
  "lead": "SteamOS và SteamVR của Valve chạy ngay trên Quest, không có Android bên dưới. Và game trên PC của bạn qua Steam Link.",
  "legal": "Dự án không chính thức, không liên kết với Meta, Valve hay Microsoft, và không được họ bảo trợ hay tài trợ. Oculus, Quest và Horizon là nhãn hiệu của Meta Platforms. Steam, SteamVR, SteamOS và Steam Frame là nhãn hiệu của Valve Corporation. Windows và Windows Mixed Reality là nhãn hiệu của tập đoàn Microsoft.",
+ "liability": "Bạn tự chịu rủi ro khi sử dụng. SteamOS về bản chất là một hệ thống mở, đã mở khóa, và dự án này được cung cấp nguyên trạng, không kèm bất kỳ bảo đảm nào. Tác giả và những người đóng góp không chịu trách nhiệm về kính của bạn: dù là hư hỏng, mất dữ liệu hay kính không khởi động được nữa (brick).",
  "more": "Mọi thứ đã chạy được, từng phần",
  "n1": "Oculus Quest đời đầu",
  "n2": "Bootloader đã mở khóa",

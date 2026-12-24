@@ -50,6 +50,7 @@
  "language": "Мова",
  "lead": "SteamOS і SteamVR від Valve прямо на Quest, без Android під ними. А ігри з ПК — через Steam Link.",
  "legal": "Неофіційний проєкт, не пов'язаний з Meta, Valve чи Microsoft, не схвалений і не спонсорований ними. Oculus, Quest і Horizon — торгові марки Meta Platforms. Steam, SteamVR, SteamOS і Steam Frame — торгові марки Valve Corporation. Windows і Windows Mixed Reality — торгові марки групи компаній Microsoft.",
+ "liability": "Використовуйте на власний ризик. SteamOS за своєю природою відкрита, розблокована система, а цей проєкт надається як є, без жодних гарантій. Автор і учасники не відповідають за ваш шолом: ні за пошкодження, ні за втрачені дані, ні за шолом, який більше не вмикається (brick).",
  "more": "Усе, що працює, за пунктами",
  "n1": "Перший Oculus Quest",
  "n2": "Розблокований завантажувач",

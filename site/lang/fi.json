@@ -50,6 +50,7 @@
  "language": "Kieli",
  "lead": "Valven SteamOS ja SteamVR itse Questissa, ilman Androidia alla. Ja tietokoneesi pelit Steam Linkillä.",
  "legal": "Epävirallinen projekti, joka ei liity Metaan, Valveen tai Microsoftiin eikä ole niiden tukema tai sponsoroima. Oculus, Quest ja Horizon ovat Meta Platformsin tavaramerkkejä. Steam, SteamVR, SteamOS ja Steam Frame ovat Valve Corporationin tavaramerkkejä. Windows ja Windows Mixed Reality ovat Microsoft-konsernin tavaramerkkejä.",
+ "liability": "Käyttö omalla vastuulla. SteamOS on luonteeltaan avoin järjestelmä, jota ei ole lukittu, ja tämä projekti tarjotaan sellaisenaan ilman mitään takuuta. Tekijä ja avustajat eivät vastaa laseistasi: eivät vaurioista, menetetyistä tiedoista eivätkä laseista, jotka eivät enää käynnisty (brick).",
  "more": "Kaikki toimivat ominaisuudet yksitellen",
  "n1": "Ensimmäinen Oculus Quest",
  "n2": "Avattu käynnistyslataaja",

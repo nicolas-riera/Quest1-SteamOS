@@ -50,6 +50,7 @@
  "language": "Språk",
  "lead": "Valves SteamOS og SteamVR på selve Quest, uten Android under. Og PC-spillene via Steam Link.",
  "legal": "Et uoffisielt prosjekt uten tilknytning til Meta, Valve eller Microsoft, og verken godkjent eller sponset av dem. Oculus, Quest og Horizon er varemerker for Meta Platforms. Steam, SteamVR, SteamOS og Steam Frame er varemerker for Valve Corporation. Windows og Windows Mixed Reality er varemerker for Microsoft-konsernet.",
+ "liability": "Bruk på eget ansvar. SteamOS er av natur et åpent, opplåst system, og prosjektet leveres som det er, uten noen form for garanti. Opphavspersonen og bidragsyterne er ikke ansvarlige for headsettet ditt: verken for skader, tapte data eller et headset som ikke lenger starter (brick).",
  "more": "Alt som virker, del for del",
  "n1": "Den første Oculus Quest",
  "n2": "En opplåst bootloader",

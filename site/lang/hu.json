@@ -50,6 +50,7 @@
  "language": "Nyelv",
  "lead": "A Valve SteamOS-e és SteamVR-je magán a Questen, Android nélkül. A PC-d játékai pedig Steam Linken.",
  "legal": "Nem hivatalos projekt, nem áll kapcsolatban a Metával, a Valve-val vagy a Microsofttal, és azok nem támogatják. Az Oculus, a Quest és a Horizon a Meta Platforms védjegyei. A Steam, a SteamVR, a SteamOS és a Steam Frame a Valve Corporation védjegyei. A Windows és a Windows Mixed Reality a Microsoft-csoport védjegyei.",
+ "liability": "Csak saját felelősségre. A SteamOS természeténél fogva nyitott, feloldott rendszer, ez a projekt pedig a jelenlegi állapotában, mindenféle garancia nélkül érhető el. A szerző és a közreműködők nem felelnek a headsetedért: sem a károkért, sem az elveszett adatokért, sem azért, ha a headset többé nem indul el (brick).",
  "more": "Minden, ami működik, pontról pontra",
  "n1": "Az első Oculus Quest",
  "n2": "Feloldott bootloader",

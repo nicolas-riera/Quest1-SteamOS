@@ -50,6 +50,7 @@
  "language": "Dil",
  "lead": "Valve'ın SteamOS ve SteamVR'ı doğrudan ilk Quest'te, altında Android olmadan. Bilgisayarınızın oyunları da Steam Link ile.",
  "legal": "Meta, Valve veya Microsoft ile bağlantısı olmayan, onlarca onaylanmayan ve desteklenmeyen resmî olmayan bir projedir. Oculus, Quest ve Horizon, Meta Platforms'un; Steam, SteamVR, SteamOS ve Steam Frame, Valve Corporation'ın; Windows ve Windows Mixed Reality, Microsoft grubunun ticari markalarıdır.",
+ "liability": "Kullanım riski size aittir. SteamOS doğası gereği açık ve kilidi açık bir sistemdir; bu proje olduğu gibi, hiçbir garanti verilmeden sunulur. Projenin sahibi ve katkıda bulunanlar başlığınızdan sorumlu değildir: ne hasardan, ne kaybolan verilerden, ne de artık açılmayan bir başlıktan (brick).",
  "more": "Çalışan her şey, tek tek",
  "n1": "İlk Oculus Quest",
  "n2": "Kilidi açılmış önyükleyici",
