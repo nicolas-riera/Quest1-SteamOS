@@ -347,7 +347,45 @@ static void ft(const char *what, int64_t arg); // quest1_display.c (frame trace)
 
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_rpmerge.c (the stream's pose)
 static void su_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_sameupdate.c
+static bool qdb_vrlink(void); // quest1_modifier.c
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at); // quest1_compose.c
+
+//! Whether SteamVR's client library is who calls: `from`, the address the call returns to. Few places call, each is looked up once.
+static bool from_vrclient(const void *from)
+{
+	static struct
+	{
+		const void *_Atomic from;
+		_Atomic bool is;
+	} seen[16];
+	static _Atomic unsigned used;
+	const unsigned n = atomic_load(&used);
+	for (unsigned i = 0; i < n && i < 16; i++)
+		if (atomic_load(&seen[i].from) == from)
+			return atomic_load(&seen[i].is);
+	Dl_info info = {0};
+	const char *lib = dladdr(from, &info) && info.dli_fname ? info.dli_fname : "";
+	const char *name = strrchr(lib, '/');
+	const bool is = !strcmp(name ? name + 1 : lib, "vrclient.so");
+	const unsigned at = n < 16 ? atomic_fetch_add(&used, 1) : 16;
+	if (at < 16) {
+		atomic_store(&seen[at].is, is);
+		atomic_store(&seen[at].from, from);
+	}
+	return is;
+}
+
+//! An app's wait for its next picture's texture, without the frame it need not wait for (quest1_appring.h). Not vrlink's: its pictures'
+//! way to vrcompositor is its own (quest1_modifier_copy.c).
+static void app_ring_waits(struct submit_job *j, const void *from)
+{
+	if (j->nbatches != 1 || j->batches[0].nwaits != 1 || qdb_vrlink())
+		return;
+	struct batch *x = &j->batches[0];
+	const bool lone = !x->info.commandBufferCount && !x->info.waitSemaphoreCount && !x->info.signalSemaphoreCount && !x->nsignals;
+	if (lone)
+		x->waits[0].value = q1_app_ring_wait(x->waits[0].value, lone, x->waits[0].sem->old != NULL, from_vrclient(from));
+}
 
 static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
 {
@@ -375,6 +413,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 		jobs++;
 		at += j->nbatches;
 	} while (at < n);
+	if (jobs == 1)
+		app_ring_waits(first, __builtin_return_address(0));
 	last->app_fence = fence;
 	su_submit(n, submits);
 	qsp_submit(n, submits);

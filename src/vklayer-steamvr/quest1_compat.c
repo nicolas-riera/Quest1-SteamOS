@@ -41,6 +41,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_appring.h"
 #include "quest1_import_twin.h"
 #include "quest1_sets.h"
 #include "quest1_logcap.h"
