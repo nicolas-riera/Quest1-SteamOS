@@ -37,12 +37,22 @@ int main(void)
 	}
 	// the modes: the panels' list, one mode without it, whatever an older Monado left there
 	struct q1_modes m;
-	q1_modes_make(&m, (uint32_t[Q1D_RATES]){72, 80, 90, 104}, 13925000);
-	CHECK(m.n == 4 && m.mhz[0] == 71813 && abs((int)m.mhz[1] - 79798) < 2 && abs((int)m.mhz[2] - 89773) < 2 && abs((int)m.mhz[3] - 103737) < 2);
-	CHECK(q1_modes_hz(&m, 0) == 72 && q1_modes_hz(&m, 1) == 80 && q1_modes_hz(&m, 2) == 90 && q1_modes_hz(&m, 3) == 104);
-	CHECK(q1_modes_hz(&m, 4) == 0 && q1_modes_hz(&m, UINT64_MAX) == 0); // a mode that is not ours
-	CHECK(q1_modes_nearest(&m, 72000) == 0 && q1_modes_nearest(&m, 80000) == 1 && q1_modes_nearest(&m, 90000) == 2 && q1_modes_nearest(&m, 144000) == 3);
-	const uint32_t odd[][Q1D_RATES] = {{0}, {72}, {90}, {90, 104}, {72, 72}, {72, 60}, {72, 240}};
+	q1_modes_make(&m, (uint32_t[Q1D_RATES]){72, 60, 80, 90, 104}, 13925000);
+	CHECK(m.n == 5 && m.mhz[0] == 71813 && abs((int)m.mhz[1] - 59849) < 2 && abs((int)m.mhz[2] - 79798) < 2 && abs((int)m.mhz[3] - 89773) < 2 &&
+	      abs((int)m.mhz[4] - 103737) < 2);
+	CHECK(q1_modes_hz(&m, 0) == 72 && q1_modes_hz(&m, 1) == 60 && q1_modes_hz(&m, 2) == 80 && q1_modes_hz(&m, 3) == 90 && q1_modes_hz(&m, 4) == 104);
+	CHECK(q1_modes_hz(&m, 5) == 0 && q1_modes_hz(&m, UINT64_MAX) == 0); // a mode that is not ours
+	CHECK(q1_modes_nearest(&m, 72000) == 0 && q1_modes_nearest(&m, 60000) == 1 && q1_modes_nearest(&m, 80000) == 2 && q1_modes_nearest(&m, 90000) == 3 &&
+	      q1_modes_nearest(&m, 144000) == 4);
+	// AUO's panels; SteamVR's default, 90, is 72 there
+	q1_modes_make(&m, (uint32_t[Q1D_RATES]){72, 60}, 16708800);
+	CHECK(m.n == 2 && abs((int)m.mhz[0] - 71819) < 2 && m.mhz[1] == 59849 && q1_modes_nearest(&m, 90000) == 0);
+	// Monado's list ends where it is not one any more
+	q1_modes_make(&m, (uint32_t[Q1D_RATES]){72, 80, 90, 104, 3}, 0);
+	CHECK(m.n == 4);
+	q1_modes_make(&m, (uint32_t[Q1D_RATES]){72, 60, 0, 80}, 0);
+	CHECK(m.n == 2);
+	const uint32_t odd[][Q1D_RATES] = {{0}, {72}, {90}, {90, 104}, {72, 72}, {72, 50}, {72, 240}};
 	for (unsigned i = 0; i < sizeof(odd) / sizeof(odd[0]); i++) {
 		q1_modes_make(&m, odd[i], 0);
 		CHECK(m.n == 1 && m.hz[0] == 72 && abs((int)m.mhz[0] - 71819) < 2);

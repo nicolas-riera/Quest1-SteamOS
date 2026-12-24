@@ -179,10 +179,11 @@ else:
 PY
 
 # The refresh rate on SteamVR's Video page (docs/direct-scanout.md, "104 Hz"). With several rates in the driver's list the page
-# shows a button for each (Samsung's panels; with one rate, AUO's, it shows none and neither text nor list). Two edits, each in
+# shows a button for each (with one rate it shows none and neither text nor list). Two edits, each in
 # its place once, and made anew when this runs again:
 #  - under the buttons, for those over 72 Hz, a text of ours: a string of SteamVR's language files, so that it is in the
-#    language SteamVR shows, one for 90 Hz and one for what is over it. Their words are "video.refreshRateExperimental" and
+#    language SteamVR shows, one up to 90 Hz and one for what is over it. 60 Hz has it where it is the only other rate, on AUO's
+#    panels: on Samsung's it is Meta's own (docs/direct-scanout.md, "60 Hz"). Their words are "video.refreshRateExperimental" and
 #    "...VeryExperimental" of src/q1lang/lang (docs/headset-languages.md), or these, in English, where those are not there;
 #  - Steam's quick menu writes the rate it shows, rounded (90): vrcompositor takes one within 0.1 Hz of the list only (89.77), and
 #    did nothing. The page, through which it goes, takes the one of the list that rounds to it.
@@ -197,6 +198,8 @@ TEXTS = {  # SteamVR's string: (ours, English)
 }
 TOKEN, VERY = TEXTS
 MARK = "/*quest1 rates*/"
+TRY = ".filter((q,k,a)=>q>72||q<72&&Math.max(...a)<=72)"  # the experimental ones
+TRY_WAS = ".filter(q=>q>72)"  # until 2026-12-24: a page edited then is brought up to date
 I = r"[\w$]+"
 page = re.compile(r"(" + I + r")\|\|((" + I + r")\.createElement\(" + I + r"\." + I + r",\{name:[^{}]{1,40},onChange:(\w+)=>(" + I + r")\.p\.setRefreshRateValue\(\4\),"
                   r"comparator:[^{}]{1,80},label:(\(0," + I + r"\." + I + r"\))\(\"#Settings_Video_RefreshRate_Label_Hz\"\),"
@@ -234,6 +237,11 @@ def words():
 hits = [p for p in glob.glob(os.path.join(D, "*.js")) if "setRefreshRateValue(" in open(p, encoding="utf-8").read()]
 done = [p for p in hits if MARK in open(p, encoding="utf-8").read()]
 if done:
+    for p in done:
+        s = open(p, encoding="utf-8", newline="").read()
+        if "refreshRatesAvailable.map(Math.round)" + TRY_WAS in s:
+            write(p, s.replace("refreshRatesAvailable.map(Math.round)" + TRY_WAS, "refreshRatesAvailable.map(Math.round)" + TRY))
+            print("edited again:", os.path.basename(p), "(the refresh rates' text)")
     print("already done: the refresh rates' text")
 else:
     for p in hits:
@@ -242,7 +250,7 @@ else:
         if not m or not n:
             continue
         e, react, store, text = m.group(1), m.group(3), m.group(5), m.group(6)
-        rates = "%s.p.refreshRatesAvailable.map(Math.round).filter(q=>q>72)" % store
+        rates = "%s.p.refreshRatesAvailable.map(Math.round)%s" % (store, TRY)
         new = ('%s||%s%s.createElement(%s.Fragment,null,%s,%s.length>0&&%s.createElement("div",{className:"SettingsItem"},'
                '%s.createElement("div",{className:"SettingsItemValueInfo Left"},%s.map(q=>%s(q>90?"#%s":"#%s",q+" Hz")).join(" "))))}'
                % (e, MARK, react, react, m.group(2), rates, react, react, rates, text, VERY, TOKEN))

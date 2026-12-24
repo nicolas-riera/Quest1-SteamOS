@@ -534,7 +534,8 @@ Known, from Meta's kernel (device trees and mdss driver) and from the developmen
   lines: 910 x 1624 x 72 = 106.4 MHz, 638 Mbit/s a lane. Read: `pclk0_clk_src` 106,403,308. The PLL spreads its clock
   downwards by up to 0.5 %, 0.25 on average: that is why the panels run at 71.82 Hz, and it makes 90 Hz 89.77.
 - The kernel changes the rate **live**, with no blank: a write to `fb0/dynamic_fps` is taken after the next commit, in both
-  panels at the same vsync, by the front porch ("dfps_immediate_porch_mode_hfp"). Meta declared 60 Hz that way (a porch of 432).
+  panels at the same vsync, by the front porch ("dfps_immediate_porch_mode_hfp"). Meta declared 60 Hz that way (a porch of 432; offered
+  since "60 Hz" below).
   90 Hz is the same arithmetic the other way: 250 -> **68**, a line of 728 pixel clocks. The DSI clock and the D-PHY timings
   do not change.
 - The display engine's own clock does have to. It is voted for `panel_max_fps`, set once at 72: 176.8 MHz, and it runs at 200.
@@ -559,8 +560,7 @@ the temperature above. Nothing is written to the panel: 72 Hz is one write, or a
 
 ### What changed
 
-- `kernel/panel-90hz.patch`: `max-refresh-rate` 90 on Samsung's node, the vote above, and an input event (any device with multitouch
-  axes, a touchpad or a gamepad's) no longer puts the panels back to their default rate, which would have undone 90 silently.
+- `kernel/panel-90hz.patch`: `max-refresh-rate` 90 on Samsung's node, and the vote above.
 - **Who decides.** SteamVR's own refresh rate setting (Video settings, Steam's quick menu), which shows with more than one rate in
   `Prop_DisplayAvailableFrameRates_Float_Array`. vrcompositor (2.19.3, read) accepts a change while it runs if
   `Prop_DisplaySupportsRuntimeFramerateChange_Bool` is set and the rate is within 0.1 Hz of one in that list; it makes no new
@@ -630,6 +630,58 @@ Measured on the development headset, nobody wearing it, SteamVR's home with the 
 
 A frame has 12.5 ms at 80 Hz, against 13.9 at 72 and 11.1 at 90. Left: somebody to wear it.
 
+## 2026-12-24: 60 Hz, on both makers' panels
+
+**State: written and tested on the PC, not yet run on the headset.** Asked for by a user.
+
+### What the sources say
+
+Read in Meta's kernel (its public source) and in the last update's own files (`installer/sources.json`, `meta_ota`: the 14 device trees
+of its boot image, the bootloader's display driver, `init.monterey.rc`, the display libraries):
+
+| | Samsung's | AUO's |
+| --- | --- | --- |
+| Device tree | `qcom,mdss_dsi_sdc_lightman_video` | three: 960x1600, the same with DSC, 1440x1600 with DSC and SPR |
+| Rate it starts at | 72 | 72, in the bootloader's tables too |
+| Other rates Meta declares | **60 to 72, live, by the horizontal front porch** | **none** |
+| A line at 72: picture, sync, back porch, front porch | 480 + 70 + 110 + 250 = 910 clocks | 480 + 8 + 8 + 16 = 512 (DSC and SPR) |
+| ... at 60 | 1092 | 614 (whole clocks: 60.04 Hz, 59.89 with the clock's spread) |
+| Commands that go with a rate (gamma, light, TE) | none | none |
+
+- **Samsung's: 60 Hz is Meta's own mode**, in the source and in the image it shipped last. It needs nothing of the kernel, and it is not
+  experimental: no trial, and no text. Its way back is that of the others.
+- **AUO's: no source has them at another rate than 72.** Meta's display library reads `dyn_fps_en` from the same file as Monado, and there it is 0. So
+  60 Hz is ours: `kernel/panel-60hz.patch` gives the three device trees the four lines that Samsung's has.
+- Known for AUO's from the sources: the change goes through the same code, for the same SoC and both panels at once; the DSI clock, the
+  D-PHY's timings, the voltages and the display engine's clock stay those of 72 Hz (fewer pixels a second go through); the panel gives
+  a frame signal (TE), so one that stops is seen.
+- **Known only once an AUO headset has run it**: that the panel's controller takes a line that is a fifth longer, its colours
+  and dark greys there, and whether it flickers. So 60 has there all that 90 has here: the trial, the way back, the word "experimental".
+- Why the front porch and not more lines (`..._vfp`): it is what Meta does on Samsung's. The light of such panels is taken to be a share of
+  a frame's lines, and the rows' lighting times (`MDP_SCAN_MS`) are shares of the period: longer lines keep both.
+
+### What it does
+
+- Nothing changes the light: lit for the same share of each frame, so 1.2 times as long, 0.83 times as often. A low-persistence picture flickers
+  more at 60 than at 72; nothing takes that away.
+- The rates are 72, 60, 80, 90 and 104 for Monado and the layer (72 first: what everything starts from), and go to SteamVR in ascending order.
+  The period taken for a real one went up to 16 ms: 60 Hz has 16.71, and vrcompositor's vblanks would have left the panels' (`q1d_period_ok`).
+- The tick is 12.5 ms before the vsync as at 72, 9.5 with a game's picture alone: there is time to spare. The spectator's picture is made at every
+  second vsync, 30 a second.
+- The kernel has code that puts the panels back to 72 at an input event, which `panel-90hz.patch` held off for the higher rates. Nothing calls it in
+  Meta's tree for panels like these (`mdss_mdp_video_early_wake_up`, which the compiler says is unused), so that change is gone rather than extended to 60.
+- **A stream**: the PC's driver takes the rate of the headset's list that is closest to the one its SteamVR asks for (read in `driver_vrlink`,
+  "Best client match"), whatever the order. Its default is 90, which is 72 on AUO's panels as before; 60 comes when it is chosen there.
+- A rate that was chosen and is not offered (another headset's settings, an older version) is 72, at SteamVR's start and while it runs.
+- "60 Hz is experimental" shows only where nothing above 72 is offered: that is how the two pages tell AUO's panels.
+
+### To check on the headset
+
+1. `tools/headset-dev/hzrates.py 5 60`, SteamVR and Monado stopped: 59.85 Hz twice, no underrun, `pclk` 106.4.
+2. From SteamVR's Video page: 60 from 72, 90 and 104 and back.
+3. The cameras (30 frames a second) and the tracking at 60; a stream at 60.
+4. On an AUO headset: 1, then worn.
+
 ## 2026-12-23: 104 Hz (#139), and the word "experimental"
 
 **State: written and tested on the PC, not yet run on the headset.**
@@ -684,7 +736,7 @@ the text is there:
 - SteamVR's Video page, under the buttons, as two strings `device/holo-steamvr.sh` adds to SteamVR's language files;
 - Steam's quick menu, under its slider, by `src/q1qam/inject.js`.
 
-Both say "90 Hz is experimental. 104 Hz is very experimental: display problems may occur." (the user's words after the panels came up wrong out of
+(60 Hz on AUO's panels has the first sentence too since 2026-12-24.) Both say "90 Hz is experimental. 104 Hz is very experimental: display problems may occur." (the user's words after the panels came up wrong out of
 104, below), each sentence for a rate the panels take. The words are `video.refreshRateExperimental` and `video.refreshRateVeryExperimental` of
 `src/q1lang/lang`, in the 29 languages, English where one has none.
 

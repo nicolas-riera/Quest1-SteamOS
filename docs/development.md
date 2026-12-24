@@ -82,7 +82,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [WMR controllers](wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth, tracked by the headset's cameras |
 | [Hand tracking](hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](quest1-lens.md) | Lens distortion, field of view and geometry |
-| [Display path](direct-scanout.md) | From SteamVR's frames to the panels, the re-projection, and the 72, 90 and 104 Hz rates |
+| [Display path](direct-scanout.md) | From SteamVR's frames to the panels, the re-projection, and the rates from 60 to 104 Hz |
 | [Steam Frame mode](frame-mode.md) | Booting into Steam's VR shell like the Steam Frame, the boot logo and animation |
 | [Steam Frame features](frame-features.md) | The Steam Frame's Performance tab in Steam's quick menu, and how each item reaches the Quest |
 | [Languages](headset-languages.md) | What we show on the headset, in the headset's language |

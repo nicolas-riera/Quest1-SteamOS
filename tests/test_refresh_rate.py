@@ -1,4 +1,4 @@
-"""90 and 104 Hz on the panels that take them (issues #57, #139): what the kernel's patches ask of the display, the rate SteamVR
+"""60, 80, 90 and 104 Hz on the panels that take them (issues #57, #139): what the kernel's patches ask of the display, the rate SteamVR
 starts at, and the text on its Video page."""
 import json
 import os
@@ -52,6 +52,14 @@ def test_the_rate_steamvr_starts_at(root, tmp_path):
     assert abs(start(104, both) - 103.738) < 0.001
     assert start(79.798) == 79.798 and abs(start(80.0) - 79.798) < 0.001 and start(79.798, both, trial="80\n") == base
     assert start(120.0, both) == base and start("90") == base
+    # 60, below 72: on Samsung's panels and on AUO's, which take nothing above
+    auo = INFO % (1, 72) + "power_on_fps=0\n"
+    for info in (both, auo):
+        assert start(59.849, info) == 59.849 and abs(start(60.0, info) - 59.849) < 0.001
+        assert start(59.849, info, trial="60\n") == base and start(59.849, info, trial="90\n") == 59.849
+    # chosen on a headset, or with a version, that has it, and not offered here: 72
+    for info in ("", INFO % (0, 72), auo.replace("min_fps=60", "min_fps=72"), auo.replace("min_fps=60", "min_fps=0")):
+        assert start(59.849, info) == base
     # panels that do not take it: AUO's, a kernel without the patches or with the first only
     for info in (INFO % (0, 72) + "power_on_fps=0\n", INFO % (1, 72), ""):
         assert start(89.775, info) == base and start(103.74, info) == base and start(80.0, info) == base
@@ -83,6 +91,24 @@ def test_the_kernel_makes_90_of_the_front_porch(root):
     assert 1440 * 1624 * 72 * 1.05 < 200e6 < 1440 * 1624 * 90
     build = (Path(root) / "tools/build-boot.sh").read_text(encoding="utf-8")
     assert 'git -C kernel apply "$P/kernel/panel-90hz.patch"' in build
+
+
+def test_the_kernel_makes_60_of_the_front_porch(root):
+    """AUO's three device trees get what Samsung's has from Meta: 60 to 72 Hz by the front porch, and no other number changed."""
+    patch = (Path(root) / "kernel/panel-60hz.patch").read_text(encoding="utf-8")
+    parts = re.split(r"(?m)^(?=--- a/)", patch)[1:]
+    trees = [p for p in parts if "/dsi-panel-auo-lightman-" in p]
+    assert len(trees) == 3 and len(parts) == 3
+    for dt in trees:
+        added = [x[1:].strip() for x in dt.split("\n") if x.startswith("+\t\tqcom,")]
+        assert added == ["qcom,mdss-dsi-pan-enable-dynamic-fps;", 'qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_hfp";',
+                         "qcom,mdss-dsi-min-refresh-rate = <60>;", "qcom,mdss-dsi-max-refresh-rate = <72>;"]
+        assert not re.search(r"^-\t", dt, re.M) and "qcom,mdss-dsi-panel-framerate = <72>;" in dt
+    # a line of both kinds, 960 pixels or 1440 compressed three to one: what the kernel adds (whole clocks) is 60 Hz within 0.1 %
+    for line in (960 + 32, 480 + 32, 320 + 32):
+        assert abs(72 * line / (line + line * 12 // 60) - 60) < 0.06
+    build = (Path(root) / "tools/build-boot.sh").read_text(encoding="utf-8")
+    assert build.index('"$P/kernel/panel-104hz.patch"') < build.index('"$P/kernel/panel-60hz.patch"')
 
 
 def test_the_kernel_makes_104_of_a_faster_link(root):
@@ -128,6 +154,7 @@ const text=n=>!n||typeof n!='object'?(typeof n=='string'?n:''):Array.isArray(n)?
 const out={};
 for(const r of [[71.82],[71.82,89.77],[71.82,89.77,103.74]]){v.p=new Q(r);const n=A();
   out[r.length]=r.length>1?text(n):'';for(const x of [72,90,104,89.77])v.p.setRefreshRateValue(x);}
+for(const [k,r] of [['auo',[59.85,71.82]],['samsung',[59.85,71.82,79.8,89.77,103.74]]]){v.p=new Q(r);out[k]=text(A());}
 v.p=new Q(undefined);v.p.setRefreshRateValue(90);
 console.log(JSON.stringify({out,set}));
 """
@@ -168,9 +195,23 @@ def test_the_video_page_says_which_rates_are_experimental(video_page, tmp_path):
     assert r.returncode == 0, r.stderr
     got = json.loads(r.stdout)
     assert got["out"] == {"1": "", "2": "90 Hz is experimental.",
-                          "3": "90 Hz is experimental. 104 Hz is very experimental: display problems may occur."}
+                          "3": "90 Hz is experimental. 104 Hz is very experimental: display problems may occur.",
+                          # 60 Hz is Meta's own on Samsung's panels, and new on AUO's, which take nothing above 72
+                          "auo": "60 Hz is experimental.",
+                          "samsung": "80 Hz is experimental. 90 Hz is experimental. 104 Hz is very experimental: display problems may occur."}
     # a rate by its name is the panels' own, when they have it (Steam's quick menu writes 90)
     assert got["set"] == [71.82, 90, 104, 89.77, 71.82, 89.77, 104, 89.77, 71.82, 89.77, 103.74, 89.77, 90]
+
+
+def test_a_page_edited_before_60_hz_is_brought_up_to_date(video_page):
+    video_page.install()
+    page = video_page.dir / "page.js"
+    now = page.read_text(encoding="utf-8")
+    old = now.replace(".filter((q,k,a)=>q>72||q<72&&Math.max(...a)<=72)", ".filter(q=>q>72)")
+    assert old != now
+    page.write_text(old, encoding="utf-8")
+    assert "edited again" in video_page.install() and page.read_text(encoding="utf-8") == now
+    assert "edited again" not in video_page.install()
 
 
 def test_the_text_in_the_headsets_languages(video_page, tmp_path):
