@@ -2,7 +2,8 @@
 
 2026-12-23, for whoever picks up [#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69) (x86 games) and
 [#94](https://github.com/nicolas-riera/Quest1-SteamOS/issues/94) (Android games), both planned for after the first release.
-**Nothing here ran on the headset.** Each fact is marked:
+**Nothing here ran on the headset.** What came after, with the steps on the headset: [lepton-prep.md](lepton-prep.md) (2026-12-24;
+it corrects two things here: the FUSE change as tried was a way to root, and Lepton needs more than a container that starts). Each fact is marked:
 
 - **[P] proven**: run on the PC, in QEMU, on the headset's kernel source with our patches ("How it was tried", at the end);
 - **[R] read**: in a source, a configuration, a recorded file of the headset or a public project's notes;

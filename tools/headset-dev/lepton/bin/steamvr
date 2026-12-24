@@ -1,0 +1,10 @@
+#!/bin/sh
+# What Lepton asks of the Steam Frame's `steamvr` command, on this headset (device/holo-steamvr.sh, docs/frame-mode.md)
+case "$1" in
+path) d=/opt/steamvr ;;
+logpath) d=/tmp/steamvr/logs ;;
+configpath) d=$HOME/.local/share/Steam/config ;;
+*) echo "usage: steamvr path|logpath|configpath" >&2; exit 2 ;;
+esac
+[ -d "$d" ] || mkdir -p "$d"
+echo "$d"
