@@ -312,6 +312,8 @@
  "err-no-release": "尚未推出穩定版。請在設定中選擇測試版。",
  "err-first-start": "SteamOS 尚未回應。戴上頭戴裝置：若顯示 SteamOS，就一切正常。",
  "err-disk": "無法開啟頭戴裝置的磁碟：{0}",
+ "err-no-smb": "這台電腦上沒有能開啟網路共用的程式。需要安裝：{0}",
+ "err-no-terminal": "這台電腦上找不到終端機。",
  "err-ssh": "頭戴裝置沒有回應：{0}",
  "unit-b": "B",
  "unit-kb": "KB",

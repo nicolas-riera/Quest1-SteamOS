@@ -312,6 +312,8 @@
  "err-no-release": "Es gibt noch keine stabile Version. Wähle in den Einstellungen die Testversionen.",
  "err-first-start": "SteamOS hat noch nicht geantwortet. Setz das Headset auf: Wenn es SteamOS zeigt, ist alles gut.",
  "err-disk": "Der Speicher des Headsets ließ sich nicht öffnen: {0}",
+ "err-no-smb": "Nichts auf diesem PC öffnet Netzwerkfreigaben. Zu installieren: {0}.",
+ "err-no-terminal": "Auf diesem PC wurde kein Terminal gefunden.",
  "err-ssh": "Das Headset hat nicht geantwortet: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

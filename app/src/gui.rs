@@ -1763,7 +1763,9 @@ fn wire(ui: &Main) {
         let who = with(|s| s.who()).unwrap_or_default();
         std::thread::spawn(move || {
             if let Err(e) = headset::open_shell(&who) {
-                post(move |s| s.flash(tf("err-ssh", &[&e.to_string()])));
+                logs::line(&format!("terminal: {}", e.english()));
+                let said = if matches!(e, Fault::Told(..)) { e.to_string() } else { tf("err-ssh", &[&e.to_string()]) };
+                post(move |s| s.flash(said));
             }
         });
     });

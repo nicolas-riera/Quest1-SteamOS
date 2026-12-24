@@ -312,6 +312,8 @@
  "err-no-release": "Aucune version stable n'est encore sortie. Choisis les versions de test dans les réglages.",
  "err-first-start": "SteamOS n'a pas encore répondu. Mets le casque : s'il affiche SteamOS, tout va bien.",
  "err-disk": "Le disque du casque ne s'est pas ouvert : {0}",
+ "err-no-smb": "Rien sur ce PC n'ouvre les partages réseau. À installer : {0}.",
+ "err-no-terminal": "Aucun terminal n'a été trouvé sur ce PC.",
  "err-ssh": "Le casque n'a pas répondu : {0}",
  "unit-b": "o",
  "unit-kb": "ko",

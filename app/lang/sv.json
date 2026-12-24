@@ -312,6 +312,8 @@
  "err-no-release": "Det finns ingen stabil version än. Välj testversionerna i inställningarna.",
  "err-first-start": "SteamOS har inte svarat än. Ta på headsetet: visas SteamOS är allt bra.",
  "err-disk": "Headsetets disk kunde inte öppnas: {0}",
+ "err-no-smb": "Inget på den här datorn öppnar nätverksresurser. Att installera: {0}.",
+ "err-no-terminal": "Ingen terminal hittades på den här datorn.",
  "err-ssh": "Headsetet svarade inte: {0}",
  "unit-b": "B",
  "unit-kb": "kB",

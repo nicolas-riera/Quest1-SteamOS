@@ -312,6 +312,8 @@
  "err-no-release": "Nu există încă o versiune stabilă. Alege versiunile de test în setări.",
  "err-first-start": "SteamOS nu a răspuns încă. Pune-ți casca: dacă apare SteamOS, totul e bine.",
  "err-disk": "Discul căștii nu s-a deschis: {0}",
+ "err-no-smb": "Nimic de pe acest PC nu deschide partajări de rețea. De instalat: {0}.",
+ "err-no-terminal": "Nu s-a găsit niciun terminal pe acest PC.",
  "err-ssh": "Casca nu a răspuns: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

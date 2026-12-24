@@ -312,6 +312,8 @@
  "err-no-release": "Aún no hay una versión estable. Elige las versiones de prueba en la configuración.",
  "err-first-start": "SteamOS aún no responde. Ponte el visor: si muestra SteamOS, todo está bien.",
  "err-disk": "No se abrió el disco del visor: {0}",
+ "err-no-smb": "Nada en esta PC abre recursos compartidos de red. Para instalar: {0}.",
+ "err-no-terminal": "No se encontró ninguna terminal en esta PC.",
  "err-ssh": "El visor no respondió: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

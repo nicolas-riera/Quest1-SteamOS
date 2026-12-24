@@ -312,6 +312,8 @@
  "err-no-release": "Non c'è ancora una versione stabile. Scegli le versioni di prova nelle impostazioni.",
  "err-first-start": "SteamOS non ha ancora risposto. Indossa il visore: se mostra SteamOS, va tutto bene.",
  "err-disk": "Il disco del visore non si è aperto: {0}",
+ "err-no-smb": "Niente su questo PC apre le condivisioni di rete. Da installare: {0}.",
+ "err-no-terminal": "Nessun terminale trovato su questo PC.",
  "err-ssh": "Il visore non ha risposto: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

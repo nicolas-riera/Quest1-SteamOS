@@ -312,6 +312,8 @@
  "err-no-release": "Stabilní verze zatím nevyšla. Zvolte v nastavení testovací verze.",
  "err-first-start": "SteamOS zatím neodpověděl. Nasaďte si headset: pokud ukazuje SteamOS, je vše v pořádku.",
  "err-disk": "Disk headsetu se neotevřel: {0}",
+ "err-no-smb": "Nic na tomto PC neotevírá síťové sdílené složky. K instalaci: {0}.",
+ "err-no-terminal": "Na tomto PC nebyl nalezen žádný terminál.",
  "err-ssh": "Headset neodpověděl: {0}",
  "unit-b": "B",
  "unit-kb": "kB",

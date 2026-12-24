@@ -312,6 +312,8 @@
  "err-no-release": "Det finnes ingen stabil versjon ennå. Velg testversjonene i innstillingene.",
  "err-first-start": "SteamOS har ikke svart ennå. Ta på headsettet: viser det SteamOS, er alt bra.",
  "err-disk": "Headsettets disk kunne ikke åpnes: {0}",
+ "err-no-smb": "Ingenting på denne PC-en åpner delte nettverksmapper. Må installeres: {0}.",
+ "err-no-terminal": "Fant ingen terminal på denne PC-en.",
  "err-ssh": "Headsettet svarte ikke: {0}",
  "unit-b": "B",
  "unit-kb": "kB",

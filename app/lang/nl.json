@@ -312,6 +312,8 @@
  "err-no-release": "Er is nog geen stabiele versie. Kies de testversies in de instellingen.",
  "err-first-start": "SteamOS heeft nog niet gereageerd. Zet de headset op: zie je SteamOS, dan is alles goed.",
  "err-disk": "De schijf van de headset ging niet open: {0}",
+ "err-no-smb": "Niets op deze pc opent netwerkshares. Te installeren: {0}.",
+ "err-no-terminal": "Er is geen terminal gevonden op deze pc.",
  "err-ssh": "De headset reageerde niet: {0}",
  "unit-b": "B",
  "unit-kb": "kB",

@@ -37,7 +37,18 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(program);
     c.stdin(Stdio::null());
     hide(&mut c);
+    own_env(&mut c);
     c
+}
+
+/// Without what an AppImage puts in the environment for itself. (ARGV0 above all: zsh gives it as its name to every program it starts, so a
+/// terminal opened from here would have a shell where nothing works as it should.)
+pub fn own_env(c: &mut Command) {
+    if cfg!(target_os = "linux") {
+        for k in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            c.env_remove(k);
+        }
+    }
 }
 
 /// A shell script that runs this program with these arguments, each taken as it is (macOS' Terminal opens such a file).
@@ -339,7 +350,9 @@ mod os {
     }
 
     pub fn open(what: impl AsRef<std::ffi::OsStr>) {
-        let _ = quiet("xdg-open").arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if let Ok(mut c) = quiet("xdg-open").arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            std::thread::spawn(move || c.wait());
+        }
     }
 
     /// systemd-inhibit holds the PC awake as long as its own command lives, which ends with our end of the pipe.
@@ -524,6 +537,14 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_keeps_its_environment_to_itself() {
+        let mut c = Command::new("x");
+        own_env(&mut c);
+        let gone: Vec<_> = c.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        assert_eq!(gone, if cfg!(target_os = "linux") { vec!["APPDIR", "APPIMAGE", "ARGV0", "OWD"] } else { vec![] });
+    }
 
     #[test]
     fn a_terminal_takes_each_argument_as_it_is() {

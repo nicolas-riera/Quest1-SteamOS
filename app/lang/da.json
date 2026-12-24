@@ -312,6 +312,8 @@
  "err-no-release": "Der er ingen stabil version endnu. Vælg testversionerne i indstillingerne.",
  "err-first-start": "SteamOS har ikke svaret endnu. Tag headsettet på: viser det SteamOS, er alt godt.",
  "err-disk": "Headsettets disk kunne ikke åbnes: {0}",
+ "err-no-smb": "Intet på denne pc åbner netværksdrev. Skal installeres: {0}.",
+ "err-no-terminal": "Der blev ikke fundet en terminal på denne pc.",
  "err-ssh": "Headsettet svarede ikke: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

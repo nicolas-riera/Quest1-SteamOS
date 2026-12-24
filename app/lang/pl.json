@@ -312,6 +312,8 @@
  "err-no-release": "Nie ma jeszcze wersji stabilnej. Wybierz wersje testowe w ustawieniach.",
  "err-first-start": "SteamOS jeszcze nie odpowiedział. Załóż gogle: jeśli widać SteamOS, wszystko gra.",
  "err-disk": "Dysk gogli się nie otworzył: {0}",
+ "err-no-smb": "Nic na tym PC nie otwiera udziałów sieciowych. Do zainstalowania: {0}.",
+ "err-no-terminal": "Na tym PC nie znaleziono terminala.",
  "err-ssh": "Gogle nie odpowiedziały: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

@@ -312,6 +312,8 @@
  "err-no-release": "Még nincs stabil verzió. Válaszd a tesztverziókat a beállításokban.",
  "err-first-start": "A SteamOS még nem válaszolt. Vedd fel a headsetet: ha a SteamOS látszik, minden rendben.",
  "err-disk": "A headset lemeze nem nyílt meg: {0}",
+ "err-no-smb": "Ezen a PC-n semmi sem nyit meg hálózati megosztást. Telepítendő: {0}.",
+ "err-no-terminal": "Ezen a PC-n nem található terminál.",
  "err-ssh": "A headset nem válaszolt: {0}",
  "unit-b": "B",
  "unit-kb": "KB",

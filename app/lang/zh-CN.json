@@ -312,6 +312,8 @@
  "err-no-release": "还没有稳定版。请在设置中选择测试版。",
  "err-first-start": "SteamOS 尚未响应。戴上头显：如果显示 SteamOS，就一切正常。",
  "err-disk": "无法打开头显磁盘：{0}",
+ "err-no-smb": "这台电脑上没有能打开网络共享的程序。需要安装：{0}",
+ "err-no-terminal": "这台电脑上找不到终端。",
  "err-ssh": "头显没有响应：{0}",
  "unit-b": "B",
  "unit-kb": "KB",

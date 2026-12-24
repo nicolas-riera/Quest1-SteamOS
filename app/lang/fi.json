@@ -312,6 +312,8 @@
  "err-no-release": "Vakaata versiota ei ole vielä. Valitse testiversiot asetuksista.",
  "err-first-start": "SteamOS ei ole vielä vastannut. Pue lasit: jos SteamOS näkyy, kaikki on hyvin.",
  "err-disk": "Lasien levy ei avautunut: {0}",
+ "err-no-smb": "Mikään tällä tietokoneella ei avaa verkkojakoja. Asennettava: {0}.",
+ "err-no-terminal": "Tältä tietokoneelta ei löytynyt päätettä.",
  "err-ssh": "Lasit eivät vastanneet: {0}",
  "unit-b": "t",
  "unit-kb": "kt",
