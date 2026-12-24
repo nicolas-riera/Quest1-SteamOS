@@ -30,6 +30,7 @@ static struct
 	VkCommandPool pool;
 	VkCommandBuffer cb;
 	VkFence fence;
+	VkSemaphore done;         //!< the copy's, given to Monado as a sync file, or none: Monado gets the picture when it is done
 	VkQueryPool times;        //!< the GPU's clock before the copy, after it and after the walls, or none
 	_Atomic uint64_t asked_ns; //!< the last frame of vrcompositor's that shows a stream
 	_Atomic bool on;           //!< Monado has a picture of ours on this connection: frames say `live`
@@ -202,6 +203,10 @@ static bool ql_init(void)
 	VkCommandBufferAllocateInfo ca = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, ql.pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
 	if (r == VK_SUCCESS)
 		r = d->AllocateCommandBuffers(device, &ca, &ql.cb);
+	const VkExportSemaphoreCreateInfo ex = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, NULL, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+	const VkSemaphoreCreateInfo se = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ex, 0};
+	if (!d->GetSemaphoreFdKHR || d->CreateSemaphore(device, &se, NULL, &ql.done) != VK_SUCCESS)
+		ql.done = VK_NULL_HANDLE;
 	const VkQueryPoolCreateInfo qc = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, 3, 0};
 	if (((PFN_vkCreateQueryPool)d->gdpa(device, "vkCreateQueryPool"))(device, &qc, NULL, &ql.times) != VK_SUCCESS)
 		ql.times = VK_NULL_HANDLE;
@@ -217,6 +222,47 @@ static uint64_t ql_to_tick(uint64_t now)
 		return 0;
 	const int64_t left = (vs - qd_tick_lead() - (int64_t)now) % per;
 	return (uint64_t)(left < 0 ? left + per : left);
+}
+
+//! Picture m, in buffer s, to Monado; fd: its copy's sync file (closed here), -1: it is done. False: Monado is gone.
+static bool ql_send(struct qd_swapchain *sc, int s, struct q1d_msg *m, uint32_t baked, bool walls, int fd)
+{
+	m->type = Q1D_PICTURE;
+	m->index = (uint32_t)s;
+	m->stream.baked = baked;
+	union
+	{
+		struct cmsghdr h;
+		char b[CMSG_SPACE(sizeof(int))];
+	} c = {{0}};
+	struct iovec io = {m, sizeof(*m)};
+	struct msghdr mh = {.msg_iov = &io, .msg_iovlen = 1};
+	if (fd >= 0) {
+		mh.msg_control = &c;
+		mh.msg_controllen = sizeof(c);
+		c.h = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+		memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
+	}
+	pthread_mutex_lock(&sc->mutex);
+	pthread_mutex_lock(&qmc.lock);
+	const bool sent = sc->mon_sock >= 0 && qmc_send_locked(sc) && sendmsg(sc->mon_sock, &mh, MSG_NOSIGNAL) == (ssize_t)sizeof(*m);
+	if (sent) {
+		qmc.b[s].baked = baked;
+		qmc.newest = s;
+		atomic_store(&ql.walls_ns, walls ? now_ns() : 0);
+		atomic_store(&ql.baked, baked);
+		if (!atomic_load(&ql.on)) {
+			LOG("stream: its pictures go to Monado by themselves from here on (%ux%u%s)\n", qmc.w, qmc.h, fd >= 0 ? ", ahead of their copy" : "");
+			qmc.latest = -1; // (its buffer is free once no frame shows it)
+		}
+		atomic_store(&ql.on, true);
+		ql_tell(true);
+	}
+	pthread_mutex_unlock(&qmc.lock);
+	pthread_mutex_unlock(&sc->mutex);
+	if (fd >= 0)
+		close(fd);
+	return sent;
 }
 
 //! The picture of vrlink's submit `n` (its last one) copied and given to Monado. False: not this one.
@@ -315,12 +361,20 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	if (ql.times)
 		stamp(ql.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ql.times, 2);
 	cb_end(ql.cb);
-	const VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &ql.cb, 0, NULL};
+	const VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &ql.cb, ql.done != VK_NULL_HANDLE, &ql.done};
 	const uint64_t t0 = now_ns();
 	pthread_mutex_lock(&d->queue_mutex); // (the queue is this thread's; vkDeviceWaitIdle is about all of them)
 	VkResult r = d->QueueSubmit(ql.queue, 1, &si, ql.fence);
 	pthread_mutex_unlock(&d->queue_mutex);
-	uint64_t work = t0 - at; // how long all of it takes but the GPU's other work before it
+	// Monado has it at once, with the copy's sync file: its warp comes right behind the copy on the same ring of the GPU, whichever of the two is
+	// later than meant. Told when the copy was done, it often got the picture just after its tick, and showed it a period later.
+	int fd = -1;
+	const VkSemaphoreGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, NULL, ql.done, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+	const bool ahead = r == VK_SUCCESS && ql.done && d->GetSemaphoreFdKHR(d->handle, &gi, &fd) == VK_SUCCESS;
+	if (r == VK_SUCCESS && !ahead)
+		ql.done = VK_NULL_HANDLE; // (its signal is not taken: it cannot be given again)
+	bool sent = ahead && ql_send(sc, s, &m, baked, drawn, fd);
+	uint64_t t1 = now_ns(), work = t0 - at; // work: how long all of it takes but the GPU's other work before it
 	if (r == VK_SUCCESS) {
 		do { // (however long: it reads vrlink's buffer and writes ours)
 			r = d->WaitForFences(d->handle, 1, &ql.fence, VK_TRUE, 1000000000ull);
@@ -333,30 +387,12 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 			work += (uint64_t)((double)(t[2] - t[0]) * 52.0833) + 500000; // (the GPU's start, and this thread's when it is done)
 		}
 	}
-	const uint64_t t1 = now_ns();
-	bool sent = false;
-	if (r == VK_SUCCESS) {
-		m.type = Q1D_PICTURE;
-		m.index = (uint32_t)s;
-		m.stream.baked = baked;
-		pthread_mutex_lock(&sc->mutex);
-		pthread_mutex_lock(&qmc.lock);
-		sent = sc->mon_sock >= 0 && qmc_send_locked(sc) && send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m);
-		if (sent) {
-			qmc.b[s].baked = baked;
-			qmc.newest = s;
-			atomic_store(&ql.walls_ns, drawn ? t1 : 0);
-			atomic_store(&ql.baked, baked);
-			if (!atomic_load(&ql.on)) {
-				LOG("stream: its pictures go to Monado by themselves from here on (%ux%u)\n", c.w, c.h);
-				qmc.latest = -1; // (its buffer is free once no frame shows it)
-			}
-			atomic_store(&ql.on, true);
-			ql_tell(true);
-		}
-		pthread_mutex_unlock(&qmc.lock);
-		pthread_mutex_unlock(&sc->mutex);
-	} else {
+	const uint64_t t2 = now_ns();
+	if (r == VK_SUCCESS && !ahead) {
+		sent = ql_send(sc, s, &m, baked, drawn, -1);
+		t1 = t2;
+		work += 1400000; // (it has to be done well before the tick then)
+	} else if (r != VK_SUCCESS) {
 		static int logged;
 		if (logged++ < 4)
 			LOG("stream: a picture's copy failed (%d)\n", r);
@@ -374,8 +410,8 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	qsp_copied(p, age + ql_to_tick(t1));
 	ql.pictures++;
 	ql.age += age;
-	ql.gpu += t1 - t0;
-	ql.most = t1 - t0 > ql.most ? t1 - t0 : ql.most;
+	ql.gpu += t2 - t0;
+	ql.most = t2 - t0 > ql.most ? t2 - t0 : ql.most;
 	return true;
 }
 
@@ -430,7 +466,7 @@ static void *ql_thread(void *arg)
 		}
 		if (now - ql.log_ns > 10000000000ull) {
 			if (ql.log_ns && ql.pictures)
-				LOG("stream: its own pictures: %.1f a second, at Monado %.2f ms after vrlink's submit, %.2f of them the GPU's (at most %.2f); %u passed over, "
+				LOG("stream: its own pictures: %.1f a second, at Monado %.2f ms after vrlink's submit, their copy done %.2f ms after its own (at most %.2f); %u passed over, "
 				    "%u without a buffer, %u not known; the GPU at the copy %.2f ms, the walls %.2f\n",
 				    ql.pictures / ((now - ql.log_ns) / 1e9), ql.age / 1e6 / ql.pictures, ql.gpu / 1e6 / ql.pictures, ql.most / 1e6, ql.passed, ql.waited, ql.unknown,
 				    ql.t_copy * 52.0833e-6 / ql.pictures, ql.t_walls * 52.0833e-6 / ql.pictures); // (the 540's clock: 19.2 MHz)

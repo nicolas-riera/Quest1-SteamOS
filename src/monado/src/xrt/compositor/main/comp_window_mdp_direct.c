@@ -50,6 +50,14 @@ direct_release_unused(struct mdp_direct *D)
 	}
 }
 
+//! Call with D->lock held.
+static void
+direct_drop_picture(struct direct_picture *p)
+{
+	close_fd(&p->fence);
+	p->valid = p->fresh = false;
+}
+
 //! Call with D->lock held: the stream buffers of pictures that came by themselves (Q1D_PICTURE) and that nothing reads or will read any more.
 static void
 direct_release_pictures(struct mdp_direct *D)
@@ -77,7 +85,8 @@ direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
 	if (st->buf < 0 || !st->live) {
 		// (the last picture goes back to the layer, unless it came just before the first frame that wants it)
 		if (D->picture.valid && now - D->picture.came_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) {
-			D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
+			direct_drop_picture(&D->picture);
+			direct_drop_picture(&D->pic_wait);
 		}
 		if (D->pic_read[0] >= 0) {
 			D->pic_read[1] = D->pic_read[0];
@@ -90,7 +99,7 @@ direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
 		return false;
 	}
 	if (q1_frame_queue_tick(&D->pic_queue, D->pic_wait.valid)) {
-		D->pic_wait.valid = false; // the newer one now, instead of every picture a period late from here on
+		direct_drop_picture(&D->pic_wait); // the newer one now, instead of every picture a period late from here on
 		D->stats.pic_over++;
 	}
 	struct direct_picture *P = D->pic_wait.valid ? &D->pic_wait : &D->picture;
@@ -113,6 +122,9 @@ direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
 	if (fresh) {
 		P->fresh = false;
 		D->pic_wait.valid = false; // (the newer one is the next tick's)
+		close_fd(&D->pic_fence); // (the one before: another buffer's)
+		D->pic_fence = P->fence;
+		P->fence = -1;
 		D->stats.pictures++;
 		D->stats.pic_wait_ms_sum += (double)(now - P->came_ns) / 1e6;
 	}
@@ -123,7 +135,9 @@ direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
 static void
 direct_forget_picture(struct mdp_direct *D)
 {
-	D->picture.valid = D->picture.fresh = D->pic_wait.valid = false;
+	direct_drop_picture(&D->picture);
+	direct_drop_picture(&D->pic_wait);
+	close_fd(&D->pic_fence);
 	D->pic_read[0] = D->pic_read[1] = -1;
 }
 
@@ -277,17 +291,19 @@ direct_thread_func(void *ptr)
 			        fd >= 0 ? "" : ": gone");
 			continue;
 		}
-		close_fd(&fd);
 		if (m.type == Q1D_PICTURE && m.index < Q1D_STREAM_BUFS) {
 			const int64_t came = os_monotonic_get_ns(); // (the lock may be the warp's for a while)
 			pthread_mutex_lock(&D->lock);
 			if (D->stream[m.index].ahb != NULL) {
 				if (D->picture.fresh) {
 					D->stats.pic_over += D->pic_wait.valid;
+					close_fd(&D->pic_wait.fence);
 					D->pic_wait = D->picture;
 				}
 				q1_frame_queue_came(&D->pic_queue);
 				D->picture.valid = D->picture.fresh = true;
+				D->picture.fence = fd; // (moved to pic_wait, or taken by a tick, before)
+				fd = -1;
 				D->picture.buf = m.index;
 				D->picture.baked = m.stream.baked;
 				D->picture.came_ns = came;
@@ -303,8 +319,10 @@ direct_thread_func(void *ptr)
 			}
 			direct_release_pictures(D);
 			pthread_mutex_unlock(&D->lock);
+			close_fd(&fd);
 			continue;
 		}
+		close_fd(&fd);
 		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
 			// freed it: no such overlay for a while), no handle follows
@@ -459,6 +477,7 @@ direct_init(struct mdp_target *t, void *nw)
 	D->pend = -1;
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
+	D->picture.fence = D->pic_wait.fence = D->pic_fence = -1;
 	direct_forget_picture(D);
 	for (int k = 0; k < Q1D_PAGES; k++) {
 		D->page[k].fd = D->page[k].spect_fd = -1;

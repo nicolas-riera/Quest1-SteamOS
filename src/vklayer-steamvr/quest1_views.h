@@ -57,7 +57,8 @@ struct q1_poses
 	//! Written by the layer: not 0 while it gives each picture to Monado by itself (quest1_live.c). vrlink then goes by the panels' vsync instead of
 	//! vrcompositor's frames (src/v4l2shim/quest1_own_pace.h).
 	uint32_t live;
-	//! ... and how long the last picture took from its submit to Monado, us, without the time it waited for other work of the GPU's
+	//! ... and how long the last picture took from its submit until its copy was done, us, without the time it waited for other work of the GPU's. When Monado
+	//! gets it only then: 1.4 ms more
 	uint32_t made_us;
 };
 
