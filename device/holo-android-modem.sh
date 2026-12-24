@@ -1,12 +1,12 @@
 #!/bin/sh
 # Bring up the modem subsystem natively, which hosts the WCN3990 Wi-Fi firmware on MSM8998, and
 # then the qcacld host driver (wlan0). Same daemons Android's init.monterey.rc starts, run from
-# the read-only system_a mount: the modem writes only its usual EFS/RFS data (modemst1/2,
-# /persist/rfs), exactly as under Android.
+# the read-only system_a mount: the modem writes its usual EFS data (modemst1/2), as under Android, and its RFS files
+# (/persist/rfs) in memory.
 # Usage: holo-android-modem prep | rpc | core | wifi | start | stop
 #
 # 2026-12-18: split in stages so the boot critical chain does not wait for the Wi-Fi firmware.
-#   prep  by-name links, /persist and the RFS dirs: android-tracking-setup.service and the rest.
+#   prep  Meta's partitions locked, by-name links, /persist and the RFS dirs: android-tracking-setup.service and the rest.
 #   rpc   QRTR, pd-mapper and remote storage for the ADSP.
 #   core  Subsystem reference and the binder managers that the
 #         tracking stack needs. Was 6.5 s at boot, of which 6 s were fixed sleeps; now each daemon is
@@ -18,20 +18,36 @@ E="env ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.an
 L=/run/android-modem
 V=/system/vendor/bin
 
+# What makes this headset start, and what Meta measured for it alone: nothing here ever writes them (AGENTS.md, section 2), and since
+# 2026-12-24 the kernel refuses it, whoever asks, until the next start. What is written: boot_a/b and the slots' marks (updates),
+# modemst1/2, fsg and fsc (the modem, through rmt_storage), userdata.
+LOCKED="xbl_a xbl_b abl_a abl_b tz_a tz_b rpm_a rpm_b hyp_a hyp_b pmic_a pmic_b keymaster_a keymaster_b cmnlib_a cmnlib_b
+	cmnlib64_a cmnlib64_b devcfg_a devcfg_b ovrtz_a ovrtz_b modem_a modem_b bluetooth_a bluetooth_b apdp msadp cdt ddr dip dpo
+	devinfo sec splash persist private vision"
+locked() { for x in $LOCKED; do [ "$x" = "$1" ] && return 0; done; return 1; }
+
 prep() {
 	[ -e $L/prep ] && { echo "modem prep already done this boot"; return 0; }
 	mkdir -p $L /dev/block/bootdevice/by-name /dev/socket
 	# Android's by-name partition links
 	for u in /sys/class/block/sd*/uevent; do
 		n=$(sed -n 's/^PARTNAME=//p' "$u"); d=$(sed -n 's/^DEVNAME=//p' "$u")
-		[ -n "$n" ] && ln -sf "/dev/$d" "/dev/block/bootdevice/by-name/$n"
+		[ -n "$n" ] || continue
+		ln -sf "/dev/$d" "/dev/block/bootdevice/by-name/$n"
+		! locked "$n" || blockdev --setro "/dev/$d" || echo "android-modem: $n could not be locked" >&2
 	done
-	# /persist = the "private" partition on Oculus devices (fstab.monterey)
+	# /persist = the "private" partition on Oculus devices (fstab.monterey): the headset's calibration. Read only; until 2026-12-24 it
+	# was mounted for writing, as Android does, for the one file of 5 bytes that the modem's tftp_server writes at each start
+	# (rfs/msm/mpss/server_check.txt). That folder is a copy in memory now.
 	mkdir -p /persist
-	mountpoint -q /persist || mount -t ext4 -o nosuid,nodev,barrier=1 /dev/block/bootdevice/by-name/private /persist
+	mountpoint -q /persist || mount -t ext4 -o ro,noload,nosuid,nodev /dev/block/bootdevice/by-name/private /persist
+	if [ -d /persist/rfs ] && ! mountpoint -q /persist/rfs; then
+		cp -a /persist/rfs $L/rfs 2>/dev/null || true # (its SELinux labels cannot be copied)
+		mount --bind $L/rfs /persist/rfs
+	fi
 	# Android 10 path of persist; tftp_server drops root for vendor_rfs (2951) and needs these dirs
 	mkdir -p /mnt/vendor/persist
-	mountpoint -q /mnt/vendor/persist || mount --bind /persist /mnt/vendor/persist
+	mountpoint -q /mnt/vendor/persist || mount --rbind /persist /mnt/vendor/persist
 	mkdir -p /data/vendor/tombstones/rfs/modem /data/vendor/wifi/wpa/sockets /data/vendor/wifi/sockets
 	chown -R 2951:2951 /data/vendor/tombstones/rfs
 	chmod 0771 /data/vendor/tombstones/rfs /data/vendor/tombstones/rfs/modem
