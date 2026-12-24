@@ -71,7 +71,7 @@ diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
 +      else if (option == "--gles-check") {
 +        // Encore: whether the headset's own OpenGL ES driver can carry a game (gfx/native_gles.h), step by step, and nothing else
 +        const bool own = venture::gfx::native_gles::start_and_check_all();
-+        std::cout << venture::gfx::native_gles::report() << (own ? "gles: own driver\n" : "gles: ANGLE\n") << std::flush;
++        std::cout << (own ? "gles: own driver\n" : "gles: ANGLE\n") << std::flush;
 +        std::_Exit(own ? 0 : 1);
 +      }
        else if (option == "--help") {

@@ -42,7 +42,7 @@ void NativeTextures::forget(Key key) {
       ++it;
       continue;
     }
-    gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &it->second.name);
+    for (auto& t : it->second) gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &t.name);
     it = between_.erase(it);
   }
 }
@@ -81,19 +81,25 @@ XrResult NativeTextures::copy(Key key, GLenum target, const ImageDesc& d, VkImag
   const bool encoded = format != d.vk_format;
   const VkExtent2D size = d.scaled() ? VkExtent2D{d.host_width, d.host_height} : VkExtent2D{d.width, d.height};
   std::string error;
-  const native::Storage* from = nullptr;
-  if (auto it = own_.find(key); it != own_.end() && (!encoded || it->second->srgb)) from = it->second.get();
-  if (!from) {
-    auto& between = between_[{key, format}];
-    const auto to_target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
-    if (!between.storage) between = make(to_target, shape(d, layers, levels, format), &error);
-    if (!between.storage) return failed("No texture between OpenGL's and SteamVR's: " + error);
-    copy_layers(key.second, target, d, levels, 0, layers, between.name, to_target);
-    from = between.storage.get();
+  if (auto it = own_.find(key); it != own_.end() && (!encoded || it->second->srgb))
+    return native::copy(*it->second, encoded, image, size, levels, bottom_up, &error)
+               ? XR_SUCCESS
+               : failed("Handing a picture to SteamVR: " + error);
+  auto& between = between_[{key, format}];
+  const bool together = layers > 1 && native::shares(shape(d, layers, levels, format));
+  const std::uint32_t each = together ? layers : 1;
+  const auto to_target = each > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+  while (between.size() * each < layers) {
+    auto t = make(to_target, shape(d, each, levels, format), &error);
+    if (!t.storage) return failed("No texture between OpenGL's and SteamVR's: " + error);
+    between.push_back(std::move(t));
   }
-  return native::copy(*from, encoded && from->srgb, image, size, levels, bottom_up, &error)
-             ? XR_SUCCESS
-             : failed("Handing a picture to SteamVR: " + error);
+  for (std::uint32_t i = 0; i < between.size(); ++i)
+    copy_layers(key.second, target, d, levels, i * each, each, between[i].name, to_target);
+  for (std::uint32_t i = 0; i < between.size(); ++i)
+    if (!native::copy(*between[i].storage, false, image, size, levels, bottom_up, &error, i * each))
+      return failed("Handing a picture to SteamVR: " + error);
+  return XR_SUCCESS;
 }
 
 XrResult NativeTextures::create_staging(const ImageDesc& d, std::uint32_t layers, StagedImage& slot) {

@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "gfx/gpu_device_internal.h"
+#include <vulkan/vulkan_android.h>
 #include "gfx/native_gles.h"
 
 namespace venture::gfx {
@@ -59,8 +61,123 @@ VkResult VKAPI_CALL submit(VkQueue queue, std::uint32_t count, const VkSubmitInf
   const auto r = real_submit(queue, 1, &plain, fence);
   return r ? r : reinterpret_cast<PFN_vkQueueWaitIdle>(real_device_proc(gpu.device, "vkQueueWaitIdle"))(queue);
 }
+// Gralloc, played with GRALLOC=1: a buffer is memory that Vulkan exports, which each side then imports as what it takes for one.
+struct Buffer {
+  std::uint64_t before[2]{};  // (the window buffer is not at the start of the real one either)
+  std::uint32_t mark = 0x5f626672, layers = 0;
+  std::uint32_t width = 0, height = 0, format = 0;
+  bool srgb = false;
+  VkDeviceMemory memory{};
+  VkDeviceSize size = 0;
+  std::uint32_t type = 0;
+  struct {
+    int version = 12, fds = 2, ints = 4, data[6]{-1, -1, 0x676d736d, 0x08000000};
+  } handle;
+};
+int buffers = 0, images = 0;
+PFN_vkCreateImage real_create_image;
+PFN_vkAllocateMemory real_allocate;
+VkFormat vulkan_format(std::uint32_t gralloc) {
+  return gralloc == 1 ? VK_FORMAT_R8G8B8A8_UNORM : gralloc == 0x16 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+}
+VkResult VKAPI_CALL create_image(VkDevice device, const VkImageCreateInfo* info, const VkAllocationCallbacks* a, VkImage* out) {
+  auto external = VkExternalMemoryImageCreateInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
+                                                  VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  auto plain = *info;
+  if (plain.pNext) plain.pNext = &external;
+  return real_create_image(device, &plain, a, out);
+}
+VkResult VKAPI_CALL allocate_memory(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* a, VkDeviceMemory* out) {
+  for (auto* n = static_cast<const VkBaseInStructure*>(info->pNext); n; n = n->pNext)
+    if (n->sType == VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID) {
+      const auto* b = reinterpret_cast<const Buffer*>(reinterpret_cast<const VkImportAndroidHardwareBufferInfoANDROID*>(n)->buffer);
+      CHECK(info->allocationSize == b->size);
+      const VkImportMemoryFdInfoKHR in{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT,
+                                       ::dup(b->handle.data[0])};
+      const VkMemoryAllocateInfo plain{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &in, b->size, b->type};
+      return real_allocate(device, &plain, a, out);
+    }
+  return real_allocate(device, info, a, out);
+}
+VkResult VKAPI_CALL buffer_properties(VkDevice, const AHardwareBuffer* buffer, VkAndroidHardwareBufferPropertiesANDROID* out) {
+  const auto* b = reinterpret_cast<const Buffer*>(buffer);
+  out->allocationSize = b->size;
+  out->memoryTypeBits = 1u << b->type;
+  return VK_SUCCESS;
+}
+template <class T>
+T own_gl(const char* name) {
+  return reinterpret_cast<T>(native_gles::proc(name));
+}
+extern "C" __attribute__((visibility("default"))) int AHardwareBuffer_allocate(const std::uint32_t* wanted, void** out) {
+  auto* b = new Buffer;
+  b->width = wanted[0], b->height = wanted[1], b->layers = wanted[2], b->format = wanted[3];
+  VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
+                                           VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external, 0, VK_IMAGE_TYPE_2D, vulkan_format(b->format),
+                         {b->width, b->height, 1}, 1, b->layers, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+  VkImage image;
+  CHECK(!VK(vkCreateImage)(gpu.device, &info, nullptr, &image));
+  VkMemoryRequirements need;
+  VK(vkGetImageMemoryRequirements)(gpu.device, image, &need);
+  VK(vkDestroyImage)(gpu.device, image, nullptr);
+  b->size = need.size;
+  while (!(need.memoryTypeBits & (1u << b->type))) ++b->type;
+  const VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  const VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &exported, b->size, b->type};
+  CHECK(!real_allocate(gpu.device, &memory, nullptr, &b->memory));
+  const VkMemoryGetFdInfoKHR get{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, b->memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  CHECK(!reinterpret_cast<PFN_vkGetMemoryFdKHR>(real_device_proc(gpu.device, "vkGetMemoryFdKHR"))(gpu.device, &get, &b->handle.data[0]));
+  ++buffers;
+  *out = b;
+  return 0;
+}
+extern "C" __attribute__((visibility("default"))) void AHardwareBuffer_release(void* buffer) {
+  auto* b = static_cast<Buffer*>(buffer);
+  ::close(b->handle.data[0]);
+  VK(vkFreeMemory)(gpu.device, b->memory, nullptr);
+  --buffers;
+  delete b;
+}
+extern "C" __attribute__((visibility("default"))) const void* AHardwareBuffer_getNativeHandle(const void* buffer) {
+  return &static_cast<const Buffer*>(buffer)->handle;
+}
+extern "C" __attribute__((visibility("default"))) void* eglCreateImageKHR(EGLDisplay, EGLContext, EGLenum target, void* native, const EGLint* a) {
+  CHECK(target == EGL_NATIVE_BUFFER_ANDROID);
+  auto* b = reinterpret_cast<Buffer*>(static_cast<char*>(native) - offsetof(Buffer, mark));
+  b->srgb = false;
+  for (; *a != EGL_NONE; a += 2) b->srgb |= a[0] == EGL_GL_COLORSPACE_KHR && a[1] == EGL_GL_COLORSPACE_SRGB_KHR;
+  ++images;
+  return b;
+}
+extern "C" __attribute__((visibility("default"))) EGLBoolean eglDestroyImageKHR(EGLDisplay, void*) { return --images, EGL_TRUE; }
+extern "C" __attribute__((visibility("default"))) void glEGLImageTargetTexture2DOES(GLenum target, void* image) {
+  const auto* b = static_cast<const Buffer*>(image);
+  const GLenum format = b->format == 1 ? (b->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8) : b->format == 0x16 ? GL_RGBA16F : GL_RGB10_A2;
+  GLuint object;
+  own_gl<PFNGLCREATEMEMORYOBJECTSEXTPROC>("glCreateMemoryObjectsEXT")(1, &object);
+  own_gl<PFNGLIMPORTMEMORYFDEXTPROC>("glImportMemoryFdEXT")(object, b->size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, ::dup(b->handle.data[0]));
+  if (target == GL_TEXTURE_2D_ARRAY)
+    own_gl<PFNGLTEXSTORAGEMEM3DEXTPROC>("glTexStorageMem3DEXT")(target, 1, format, GLsizei(b->width), GLsizei(b->height), GLsizei(b->layers), object, 0);
+  else
+    own_gl<PFNGLTEXSTORAGEMEM2DEXTPROC>("glTexStorageMem2DEXT")(target, 1, format, GLsizei(b->width), GLsizei(b->height), object, 0);
+  own_gl<PFNGLDELETEMEMORYOBJECTSEXTPROC>("glDeleteMemoryObjectsEXT")(1, &object);
+}
 PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice device, const char* name) {
   const std::string_view n(name);
+  if (std::getenv("GRALLOC")) {
+    if (n == "vkGetAndroidHardwareBufferPropertiesANDROID") return reinterpret_cast<PFN_vkVoidFunction>(buffer_properties);
+    if (n == "vkCreateImage") {
+      real_create_image = reinterpret_cast<PFN_vkCreateImage>(real_device_proc(device, name));
+      return reinterpret_cast<PFN_vkVoidFunction>(create_image);
+    }
+    if (n == "vkAllocateMemory") {
+      real_allocate = reinterpret_cast<PFN_vkAllocateMemory>(real_device_proc(device, name));
+      return reinterpret_cast<PFN_vkVoidFunction>(allocate_memory);
+    }
+  }
   if (n == "vkImportSemaphoreFdKHR") return reinterpret_cast<PFN_vkVoidFunction>(import_fd);
   if (n == "vkGetSemaphoreFdKHR") return reinterpret_cast<PFN_vkVoidFunction>(get_fd);
   if (n == "vkCreateSemaphore") {
@@ -211,6 +328,8 @@ int run() {
   native_gles::foveate(texture, 2, -1, 2, {{{-.8f, .7f, .8f, -.8f}, {-.7f, .8f, .8f, -.8f}}});  // (Mesa has none: nothing happens)
   CHECK(GL(GLGETERROR, glGetError)() == GL_NO_ERROR);
   native_gles::finish();
+  storage.reset();
+  CHECK(buffers == 0 && images == 0);  // and none of gralloc's
   CHECK(!native_gles::proc("glReleaseTexturesANGLE") && native_gles::proc("glCopyImageSubData"));
   std::printf("OK\n");
   std::fflush(stdout);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <format>
 #include <functional>
 #include <stdexcept>
@@ -42,9 +43,34 @@ struct Calls {
 extern Calls vk;
 PFN_vkVoidFunction device_call(const char* name);  // one that only a check needs; nullptr if there is none
 void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels, std::uint32_t layers,
-             std::uint32_t from_family = VK_QUEUE_FAMILY_IGNORED, std::uint32_t to_family = VK_QUEUE_FAMILY_IGNORED);
+             std::uint32_t from_family = VK_QUEUE_FAMILY_IGNORED, std::uint32_t to_family = VK_QUEUE_FAMILY_IGNORED,
+             std::uint32_t first_layer = 0);
 // `record` between OpenGL's work before (if after_drawing) and its work after (if gl_waits). wait: until it is done.
 void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool gl_waits = true, bool wait = false);
+
+// How a picture is shared (native_gles_share.cpp), the best first.
+struct Sharing {
+  const char* name;
+  bool gralloc;     // a gralloc buffer that both import; else Vulkan's memory, which OpenGL imports
+  bool compressed;  // asked for as such
+  bool any_format;  // gralloc: the Vulkan image may have views of other formats (as those of src/vklayer-steamvr)
+  bool dedicated;   // memory: said to be this image's alone, to both
+};
+inline constexpr Sharing kSharings[] = {
+    {"a gralloc buffer, compressed", true, true, true, true},
+    {"a gralloc buffer, compressed, of one format", true, true, false, true},
+    {"Vulkan's memory, compressed, dedicated", false, true, false, true},
+    {"Vulkan's memory, compressed", false, true, false, false},
+    {"a gralloc buffer, not compressed", true, false, true, true},
+    {"Vulkan's memory, not compressed", false, false, true, false},
+    {"Vulkan's memory, not compressed, dedicated", false, false, true, true},
+};
+extern std::array<int, 8> sharing;  // native_gles_rules.h, Found
+int format_index(VkFormat format);  // -1: one that is not shared
+int way_for(const Shape& shape);    // of `sharing`; -1: none is right
+std::shared_ptr<Storage> allocate_in(int way, GLenum target, const Shape& shape);  // throws
+void take(VkCommandBuffer c, const Storage& s, VkImage image);  // what OpenGL drew, for Vulkan
+void give(VkCommandBuffer c, const Storage& s, VkImage image);  // and back
 
 // How the order between the two is kept, each way: by a fence's descriptor, on the GPU, or by waiting on the CPU.
 struct Ways {
@@ -61,7 +87,8 @@ extern Waited waited;
 
 // What the checks found, kept from one start to the next (native_gles_rules.h, Found).
 struct Found;
-// Everything, with a line for each, or only that pictures arrive in the ways found before. Throws if no way carries a picture.
-void check_everything(Found& found);
+// Everything, with a line for each; or only that pictures arrive in the ways found before. Throws if no way carries a picture.
+// first: the way to share to begin with. all: the others too, once one is right.
+void check_everything(Found& found, int first, bool all);
 void check_shortly();
 }  // namespace venture::gfx::native_gles

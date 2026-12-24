@@ -32,21 +32,33 @@ inline std::string write_tries(Tries t, std::string_view engine) { return std::t
 
 // What the checks found (native_gles_check.cpp), kept beside the note for the next starts of the same engine.
 struct Found {
-  bool drawn_fd = false, done_fd = false;  // the order kept by descriptors, each way (else the CPU waits)
-  bool single = false, layered = false;    // a game may draw into the shared memory itself, as games do (else a copy is made)
+  // The way to share that is right (native_gles_internal.h, kSharings; -1: none) for a picture of one layer, in sRGB8, RGBA8, RGBA16F
+  // and RGB10_A2, and then for one of two layers.
+  std::array<int, 8> sharing{-1, -1, -1, -1, -1, -1, -1, -1};
+  bool drawn_fd = false, done_fd = false;      // the order kept by descriptors, each way (else the CPU waits)
+  bool single = false, layered = false;        // a game may draw into the shared memory itself, as games do (else a copy is made)
   bool foveated = false;
+  enum Resolves { unknown, every_view, one_view } resolves = unknown;  // two views, 4 samples, in one Vulkan pass that draws
 };
 inline std::string write_found(const Found& f, std::string_view engine) {
-  std::string bits;
-  for (bool b : {f.drawn_fd, f.done_fd, f.single, f.layered, f.foveated}) bits += b ? '1' : '0';
-  return bits + ' ' + std::string(engine);
+  std::string text;
+  for (int way : f.sharing) text += way < 0 ? '-' : char('0' + way);
+  for (bool b : {f.drawn_fd, f.done_fd, f.single, f.layered, f.foveated}) text += b ? '1' : '0';
+  text += char('0' + int(f.resolves));
+  return text + ' ' + std::string(engine);
 }
 inline std::optional<Found> read_found(std::string_view text, std::string_view engine) {
-  if (text.size() < 7 || text[5] != ' ' || text.substr(6) != engine) return std::nullopt;
-  for (char c : text.substr(0, 5))
-    if (c != '0' && c != '1') return std::nullopt;
-  const auto on = [&](int i) { return text[std::size_t(i)] == '1'; };
-  return Found{on(0), on(1), on(2), on(3), on(4)};
+  if (text.size() < 16 || text[14] != ' ' || text.substr(15) != engine) return std::nullopt;
+  Found f;
+  for (std::size_t i = 0; i < 14; ++i) {
+    const char c = text[i], most = i < 8 ? '6' : i < 13 ? '1' : '2';
+    if ((c < '0' || c > most) && !(i < 8 && c == '-')) return std::nullopt;
+    if (i < 8) f.sharing[i] = c == '-' ? -1 : c - '0';
+  }
+  f.drawn_fd = text[8] == '1', f.done_fd = text[9] == '1', f.single = text[10] == '1', f.layered = text[11] == '1';
+  f.foveated = text[12] == '1';
+  f.resolves = Found::Resolves(text[13] - '0');
+  return f;
 }
 // Of stripes one pixel wide (RGBA8, n pixels), how many are still there, in percent.
 inline int stripes_left(const std::uint8_t* row, int n) {

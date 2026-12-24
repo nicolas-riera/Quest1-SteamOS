@@ -82,7 +82,27 @@ diff --git a/src/runtime/gfx/dispatch.cpp b/src/runtime/gfx/dispatch.cpp
 diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
 --- a/src/runtime/gfx/gpu_device.cpp
 +++ b/src/runtime/gfx/gpu_device.cpp
-@@ -1073,6 +1073,36 @@ void discard_angle_device() {
+@@ -50,6 +50,7 @@ std::optional<VkResult> device_creation_result;
+ bool device_through_xr = false;
+ PFN_vkGetInstanceProcAddr angle_loader = nullptr;
+ bool unified_image_layouts = false;
++bool gralloc_buffers = false;  // Encore: the device is to take them, where the driver does (create_device_for_native_gles)
+ PFN_vkGetInstanceProcAddr loader() {
+   if (angle_loader) return angle_loader;
+   static auto fn =
+@@ -619,6 +620,11 @@ VkResult create_device(VkPhysicalDevice physical,
+     if (std::ranges::any_of(extensions, [](const auto& e) { return std::strcmp(e.extensionName, shared_image_extension) == 0; }) &&
+         std::ranges::none_of(names, [](const char* n) { return std::strcmp(n, shared_image_extension) == 0; }))
+       names.push_back(shared_image_extension);
++    if (gralloc_buffers)
++      for (const char* name : {"VK_EXT_queue_family_foreign", "VK_ANDROID_external_memory_android_hardware_buffer"})
++        if (std::ranges::any_of(extensions, [&](const auto& e) { return std::strcmp(e.extensionName, name) == 0; }) &&
++            std::ranges::none_of(names, [&](const char* n) { return std::strcmp(n, name) == 0; }))
++          names.push_back(name);
+   }
+   std::vector<std::string> legacy;
+   const bool legacy_ready = xr::host_xr().available &&
+@@ -1073,6 +1079,38 @@ void discard_angle_device() {
    instance_enabled.clear();
    device_enabled.clear();
  }
@@ -96,6 +116,7 @@ diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
 +    return false;
 +  }
 +  device_requirements.insert(device_requirements.end(), std::begin(kExchange), std::end(kExchange));
++  gralloc_buffers = true;
 +  try {
 +    create_direct();
 +  } catch (const std::exception& e) {
@@ -106,6 +127,7 @@ diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
 +}
 +void abandon_native_gles_device() {
 +  std::lock_guard lock(creation_lock);
++  gralloc_buffers = false;
 +  std::erase_if(device_requirements, [](const std::string& n) { return std::ranges::find(kExchange, n) != std::end(kExchange); });
 +  const auto instance = gpu.instance;
 +  const auto device = gpu.device;
@@ -131,6 +153,27 @@ diff --git a/src/runtime/gfx/gpu_device_internal.h b/src/runtime/gfx/gpu_device_
 +bool create_device_for_native_gles(std::string* error);
 +void abandon_native_gles_device();
  }  // namespace venture::gfx
+diff --git a/src/runtime/gfx/multiview_resolve.cpp b/src/runtime/gfx/multiview_resolve.cpp
+--- a/src/runtime/gfx/multiview_resolve.cpp
++++ b/src/runtime/gfx/multiview_resolve.cpp
+@@ -21,6 +21,7 @@
+ #include "common/log.h"
+ #include "common/paths.h"
+ #include "gfx/foveation_vulkan.h"
++#include "gfx/native_gles.h"
+ 
+ namespace venture::gfx::multiview_resolve {
+ namespace {
+@@ -742,6 +743,9 @@ void register_device(VkDevice device, VkPhysicalDevice physical, PFN_vkGetInstan
+     const auto file = probe_file(p);
+     auto outcome = force == "explicit" ? Outcome::view_0_only
+                  : force == "driver"   ? Outcome::every_view
++                 // Encore: found with a pass that draws, five times (native_gles_check.cpp). The test below draws nothing, and read
++                 // another result on each of two runs on the headset; keeping every sample for a second resolve costs a tiler much.
++                 : native_gles::resolves_every_view() ? *native_gles::resolves_every_view() ? Outcome::every_view : Outcome::view_0_only
+                                        : cached(file);
+     const bool known = outcome != Outcome::unavailable;
+     double milliseconds = 0;
 diff --git a/src/runtime/hle/gles/gles.cpp b/src/runtime/hle/gles/gles.cpp
 --- a/src/runtime/hle/gles/gles.cpp
 +++ b/src/runtime/hle/gles/gles.cpp

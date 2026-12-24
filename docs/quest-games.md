@@ -22,6 +22,7 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | Venture 0.3.2.1 as it is, `try.sh check` | [M] arm64 code on the CPU itself, system calls trapped by seccomp, 32-bit code possible, SteamVR's OpenXR 2.19.3 accepts version 1.0 with `XR_KHR_vulkan_enable2` |
 | 2026-12-24 | `try.sh run hello-vk` | [M] refused: our plan.json had a source that the engine does not know. Fixed, to be run again |
 | 2026-12-24 | our engine, `try.sh check`, `gles` (SteamVR stopped) | [M] Qualcomm's EGL 1.5 and OpenGL ES 3.2 (`V@0555.0`) load by libhybris, draw, and have all the extensions looked for: multiview, with samples too, foveation, framebuffer fetch, ASTC. Then ANGLE all the same: `vkGetSemaphoreFdKHR: VkResult -1`. The cause and the fix are below |
+| 2026-12-24 | the same, second build | [M] the sync files work. Vulkan sees black where OpenGL drew, in RGBA8 and sRGB8, one layer or two; a texture of a gralloc buffer can be made, of two layers too. ANGLE again, and at the end `corrupted size vs. prev_size`: cause not known yet |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -96,12 +97,16 @@ shaders untouched (for ANGLE, Venture rewrites those that only Qualcomm's compil
 
 | | ANGLE over Vulkan | the own driver |
 | --- | --- | --- |
+| compressed eye textures (UBWC) | the driver's | the driver's, if both sides agree (below) |
 | `GL_OVR_multiview*`, multisampled render to texture | made of Vulkan's | the driver's [R] |
 | `GL_QCOM_texture_foveated`, `tiled_rendering`, `shading_rate` | hidden: ANGLE has none | the driver's [R] |
 | from an eye texture to SteamVR, two layers | a copy in OpenGL, then one in Vulkan | one in Vulkan (it also turns the rows) |
 
-What had to be made is the way to SteamVR, which takes Vulkan images. Vulkan allocates an eye texture's memory and OpenGL draws in it (`GL_EXT_memory_object_fd`);
-the order of the two is a fence's descriptor in each direction (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`), so the CPU waits for nothing. All the entry
+What had to be made is the way to SteamVR, which takes Vulkan images: one memory that both see (`gfx/native_gles_share.cpp`). This GPU compresses RGBA8 (UBWC), and each of its two drivers has rules of its own for when.
+With memory of Vulkan's given to OpenGL (`GL_EXT_memory_object_fd`) they disagreed: black [M]; that it is the compression is likely [G], as it was for Steam's pages
+([steam-gpu.md](steam-gpu.md), 2026-12-15). A gralloc buffer says itself how it is laid out, and Android's own swapchains are made of them. Seven ways are tried in this order, each in four formats and with one layer and two, and the first that is right is used,
+for each format: a gralloc buffer, compressed (with and without other view formats); Vulkan's memory, compressed, dedicated to the image or not; a gralloc buffer, plain; Vulkan's memory, plain, or dedicated.
+If only one-layer pictures can be shared, a layered one goes layer by layer. The order of the two is a fence's descriptor in each direction (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`), so the CPU waits for nothing. All the entry
 points used are exported by the two libraries [R]; the driver finds its context by `pthread_getspecific`, which libhybris maps, and not in a thread slot [R].
 
 **The first run failed on that order, and why.** `vkGetSemaphoreFdKHR` was asked for a sync file from the start; this driver has no other. It makes the file as it takes the submission,
@@ -118,9 +123,9 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | a sync file, one way or both | the CPU waits there |
 | multiview or samples into the shared memory | the game draws into OpenGL's own texture, which is copied into the shared one |
 | foveation on the shared memory | the game's request is ignored |
-| the shared memory itself, or anything before it | ANGLE; two lines then say whether a gralloc buffer would do |
+| every way to share, or anything before it | ANGLE |
 
-A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown: after three in a row that were not, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
+A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
@@ -131,8 +136,9 @@ Qualcomm's two drivers agree on a picture's layout, and that foveation works on 
 ANGLE (timeline semaphores and others) are not shown to a game (patch 06). A game asking for `VK_EXT_fragment_density_map` finds the driver's own; the map that VrApi and
 `XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R]. That is the next thing to do for Vulkan games.
 
-ANGLE's side said on the headset "Multiview resolve self-test: view 0 read red 0 instead of 255" [M]. That test clears a picture of 4 samples in a pass that draws nothing, and reads what the pass resolved [R]. A pass
-without a draw may well be what this driver leaves out [G]. `gles` now tries it with a triangle and without: if the drawn one is right, no game is concerned.
+The engine's own test of the driver ("Multiview resolve self-test") read red 0 for the first eye on one run, and on the next that only the first eye is resolved [M]. It clears a picture of 4 samples in a pass that
+draws nothing. Its remedy, keeping every sample and resolving again, costs this kind of GPU much. `gles` now draws such a pass, five times, and that answer is the one used
+(`gfx/multiview_resolve.cpp`, patch 05); it also clears alone, to see whether the first test is the one that is wrong.
 
 **Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images; its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.

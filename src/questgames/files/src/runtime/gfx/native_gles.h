@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "gfx/angle.h"
@@ -40,6 +41,8 @@ struct Shape {
   std::uint32_t width = 0, height = 0, layers = 1, levels = 1;
   VkFormat format = VK_FORMAT_UNDEFINED;
 };
+// Whether this driver resolves both views of a multiview pass, if start() has found that out (gfx/multiview_resolve.cpp asks).
+std::optional<bool> resolves_every_view();
 // Whether a game may draw into such storage itself, with multiview and samples; else its texture is OpenGL's own and copied into one.
 bool drawn_into(std::uint32_t layers);
 // The memory of a GL texture, seen as a Vulkan image too.
@@ -47,15 +50,19 @@ struct Storage {
   Shape shape;
   VkImage image{};
   VkImage srgb{};  // the same bytes read as sRGB, for a UNORM texture that holds encoded colours; may be missing
-  VkDeviceMemory memory{};
+  VkDeviceMemory memory{}, srgb_memory{};
+  std::shared_ptr<void> buffer;  // the gralloc buffer, if it is one
+  std::string about;             // for the check's lines
   ~Storage();
 };
 // Gives `texture`, a new name bound to `target` (2D, or 2D array for more than a layer), its storage. nullptr: it has none yet.
 std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& shape, std::string* error);
+// Whether pictures of this format and number of layers can be shared. A layered one that cannot goes layer by layer.
+bool shares(const Shape& shape);
 // What the current context drew so far, then a copy of `from` into `to` (levels from 0, scaled if the size differs), which
 // ends in COLOR_ATTACHMENT_OPTIMAL; the context's next work waits for it, on the GPU.
 bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
-          std::string* error);
+          std::string* error, std::uint32_t to_layer = 0);
 // What is submitted to the shared Vulkan queue from here on waits for what the current context drew.
 bool hand_over(std::string* error);
 // Every copy so far is done.

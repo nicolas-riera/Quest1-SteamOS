@@ -2,10 +2,13 @@
 #include "gfx/native_gles.h"
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -36,6 +39,12 @@ std::string steps;
 
 }  // namespace
 void step(const std::string& text) {
+  if (all_checks) {
+    // at once: if a driver ends the process, what was found until then is there, and the heap is looked at after each step
+    std::printf("  %s\n", text.c_str());
+    std::fflush(stdout);
+    malloc_trim(0);
+  }
   steps += "  " + text + "\n";
   log::info("gles", "Own driver: {}", text);
 }
@@ -78,16 +87,6 @@ std::uint32_t Calls::type(std::uint32_t bits, VkMemoryPropertyFlags wanted) cons
   stop("no memory type fits");
 }
 namespace {
-GLenum gl_format(VkFormat f) {
-  switch (f) {
-    case VK_FORMAT_R8G8B8A8_UNORM: return GL_RGBA8;
-    case VK_FORMAT_R8G8B8A8_SRGB: return GL_SRGB8_ALPHA8;
-    case VK_FORMAT_R16G16B16A16_SFLOAT: return GL_RGBA16F;
-    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return GL_RGB10_A2;
-    default: return 0;
-  }
-}
-
 // The copies on their way, one command buffer each. Eight: two eyes of four pictures.
 struct Slot {
   VkCommandBuffer command{};
@@ -119,6 +118,23 @@ void make_slots() {
     plain.pNext = &out;
     check(vk.CreateSemaphore(device, &plain, nullptr, &s.done), "vkCreateSemaphore (sync fd)");
   }
+}
+// Before the device goes: nothing of ours is left in it.
+void free_slots() {
+  const auto device = gpu_device_state().device;
+  if (!device || !pool) return;
+  const auto fence = reinterpret_cast<PFN_vkDestroyFence>(device_call("vkDestroyFence"));
+  const auto semaphore = reinterpret_cast<PFN_vkDestroySemaphore>(device_call("vkDestroySemaphore"));
+  const auto commands = reinterpret_cast<PFN_vkDestroyCommandPool>(device_call("vkDestroyCommandPool"));
+  if (const auto idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(device_call("vkDeviceWaitIdle"))) idle(device);
+  for (auto& s : slots) {
+    if (s.fence) fence(device, s.fence, nullptr);
+    if (s.drawn) semaphore(device, s.drawn, nullptr);
+    if (s.done) semaphore(device, s.done, nullptr);
+    s = {};
+  }
+  commands(device, pool, nullptr);
+  pool = {};
 }
 void wait(Slot& s) {
   if (!s.pending) return;
@@ -189,7 +205,7 @@ void wait_in_gl(int fd) {
 }
 }  // namespace
 void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels,
-             std::uint32_t layers, std::uint32_t from_family, std::uint32_t to_family) {
+             std::uint32_t layers, std::uint32_t from_family, std::uint32_t to_family, std::uint32_t first_layer) {
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
   b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -198,7 +214,7 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
   b.srcQueueFamilyIndex = from_family;
   b.dstQueueFamilyIndex = to_family;
   b.image = image;
-  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, layers};
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, first_layer, layers};
   vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                         nullptr, 1, &b);
 }
@@ -247,33 +263,6 @@ void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawi
   if (gl_waits || wait_here) wait(s);
 }
 namespace {
-VkImage make_image(const Shape& shape, VkFormat format, VkImageCreateFlags flags) {
-  VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
-                                           VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external};
-  info.flags = flags;
-  info.imageType = VK_IMAGE_TYPE_2D;
-  info.format = format;
-  info.extent = {shape.width, shape.height, 1};
-  info.mipLevels = shape.levels;
-  info.arrayLayers = shape.layers;
-  info.samples = VK_SAMPLE_COUNT_1_BIT;
-  info.tiling = VK_IMAGE_TILING_OPTIMAL;
-  info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-  VkImage image{};
-  check(vk.CreateImage(gpu_device_state().device, &info, nullptr, &image), "vkCreateImage");
-  return image;
-}
-VkMemoryRequirements requirements(VkImage image, bool* dedicated = nullptr) {
-  VkImageMemoryRequirementsInfo2 of{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, image};
-  VkMemoryDedicatedRequirements own{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-  VkMemoryRequirements2 out{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &own};
-  vk.GetImageMemoryRequirements2(gpu_device_state().device, &of, &out);
-  if (dedicated) *dedicated = own.requiresDedicatedAllocation;
-  return out.memoryRequirements;
-}
-
 // --- the memory of failed starts
 std::filesystem::path tries_file() { return paths::data_dir() / "own-gles.tries"; }
 std::string engine_id() {
@@ -382,15 +371,28 @@ void try_all() {
                     "GL_QCOM_texture_foveated", "GL_EXT_shader_framebuffer_fetch", "GL_KHR_texture_compression_astc_ldr"})
     has += std::format(" {}{}", has_extension(extensions, name) ? "" : "NO ", std::string_view(name).substr(3));
   step("has" + has);
-  const auto kept = all_checks ? std::nullopt : read_found(contents(found_file()), engine_id());
+  // a start that failed before may have died of a way to share: the next one begins with the way after it
+  const char* first = all_checks ? environment::getenv("ENCORE_GLES_WAY") : nullptr;
+  const auto kept = all_checks || before ? std::nullopt : read_found(contents(found_file()), engine_id());
+  if (kept && (kept->sharing[0] < 0 || kept->sharing[1] < 0)) stop("no way to share a picture was right, when this engine first looked");
   if (kept) {
     found = *kept;
+    sharing = found.sharing;
     ways = {found.drawn_fd, found.done_fd};
     check_shortly();
   } else {
-    check_everything(found);
-    paths::atomic_write(found_file(), write_found(found, engine_id()));
+    struct Keep {  // also when no way was right: what Vulkan games need was found all the same
+      ~Keep() {
+        try {
+          paths::atomic_write(found_file(), write_found(found, engine_id()));
+        } catch (...) {
+        }
+      }
+    } keep;
+    check_everything(found, first ? std::atoi(first) : before, all_checks);
   }
+  step(std::format("shared as: {}; two layers: {}", kSharings[std::size_t(sharing[0])].name,
+                   sharing[4] < 0 ? "one by one" : kSharings[std::size_t(sharing[4])].name));
   step(std::format("order kept by {} and {}; a game draws {}; foveation {}", ways.drawn_fd ? "a sync file" : "glFinish",
                    ways.done_fd ? "a sync file" : "a CPU wait",
                    found.layered && found.single ? "into the shared memory" : found.layered || found.single ? "partly into the shared memory"
@@ -403,12 +405,18 @@ bool start_and_check_all() {
   all_checks = true;
   return start();
 }
+std::optional<bool> resolves_every_view() {
+  if (found.resolves == Found::unknown) return std::nullopt;
+  return found.resolves == Found::every_view;
+}
 bool drawn_into(std::uint32_t layers) { return layers > 1 ? found.layered : found.single; }
 bool start() {
   static std::once_flag once;
   std::call_once(once, [] {
     const char* wish = environment::getenv("ENCORE_GLES");
     const std::string_view wanted(wish ? wish : "");
+    // (what Vulkan games need of it counts in any case)
+    if (const auto kept = read_found(contents(found_file()), engine_id())) found.resolves = kept->resolves;
     if (wanted == "angle") {
       step("not asked for (ENCORE_GLES=angle)");
       return;
@@ -432,7 +440,13 @@ bool start() {
       if (egl != EGL_NO_DISPLAY)
         if (auto end = reinterpret_cast<PFNEGLTERMINATEPROC>(proc("eglTerminate"))) end(egl);
       egl = EGL_NO_DISPLAY;
+      try {
+        free_slots();
+      } catch (...) {
+      }
+      step("(OpenGL closed)");
       abandon_native_gles_device();
+      step("(Vulkan closed)");
     }
   });
   return on;
@@ -457,98 +471,33 @@ void* proc(const char* name) {
   return p;
 }
 
-Storage::~Storage() {
-  const auto device = gpu_device_state().device;
-  if (!device) return;
-  try {
-    native_gles::finish();
-  } catch (...) {
-  }
-  if (srgb) vk.DestroyImage(device, srgb, nullptr);
-  if (image) vk.DestroyImage(device, image, nullptr);
-  if (memory) vk.FreeMemory(device, memory, nullptr);
-}
-
 std::shared_ptr<Storage> allocate(GLuint, GLenum target, const Shape& shape, std::string* error) {
-  const auto device = gpu_device_state().device;
-  auto out = std::make_shared<Storage>();
-  out->shape = shape;
   if (on && remembers && !shown) note();
-  int fd = -1;
   try {
-    const auto format = gl_format(shape.format);
-    if (!format) stop("a format that the two drivers do not share");
-    const bool pair = shape.format == VK_FORMAT_R8G8B8A8_UNORM;
-    out->image = make_image(shape, shape.format, pair ? VK_IMAGE_CREATE_ALIAS_BIT : 0);
-    bool dedicated = false;
-    const auto need = requirements(out->image, &dedicated);
-    if (pair && !dedicated) {
-      out->srgb = make_image(shape, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_CREATE_ALIAS_BIT);
-      if (requirements(out->srgb).size != need.size) {
-        vk.DestroyImage(device, out->srgb, nullptr);
-        out->srgb = {};
-      }
-    }
-    VkMemoryDedicatedAllocateInfo own{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, out->image, {}};
-    VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, dedicated ? &own : nullptr,
-                                        VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-    VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &exported, need.size,
-                              vk.type(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
-    check(vk.AllocateMemory(device, &info, nullptr, &out->memory), "vkAllocateMemory");
-    for (auto image : {out->image, out->srgb})
-      if (image) check(vk.BindImageMemory(device, image, out->memory, 0), "vkBindImageMemory");
-    const VkMemoryGetFdInfoKHR get{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, out->memory,
-                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-    check(vk.GetMemoryFdKHR(device, &get, &fd), "vkGetMemoryFdKHR");
-    submit([&](VkCommandBuffer c) {
-      for (auto image : {out->image, out->srgb})
-        if (image) barrier(c, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, shape.levels, shape.layers);
-    }, false, true);
-
-    GLuint object = 0;
-    gl_error();
-    gl<PFNGLCREATEMEMORYOBJECTSEXTPROC>("glCreateMemoryObjectsEXT")(1, &object);
-    if (dedicated) {
-      const GLint yes = GL_TRUE;
-      gl<PFNGLMEMORYOBJECTPARAMETERIVEXTPROC>("glMemoryObjectParameterivEXT")(object, GL_DEDICATED_MEMORY_OBJECT_EXT, &yes);
-    }
-    gl<PFNGLIMPORTMEMORYFDEXTPROC>("glImportMemoryFdEXT")(object, need.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
-    fd = -1;  // OpenGL's now
-    check_gl("glImportMemoryFdEXT");
-    gl<PFNGLTEXPARAMETERIPROC>("glTexParameteri")(target, GL_TEXTURE_TILING_EXT, GL_OPTIMAL_TILING_EXT);
-    if (target == GL_TEXTURE_2D_ARRAY)
-      gl<PFNGLTEXSTORAGEMEM3DEXTPROC>("glTexStorageMem3DEXT")(target, GLsizei(shape.levels), format, GLsizei(shape.width),
-                                                              GLsizei(shape.height), GLsizei(shape.layers), object, 0);
-    else
-      gl<PFNGLTEXSTORAGEMEM2DEXTPROC>("glTexStorageMem2DEXT")(target, GLsizei(shape.levels), format, GLsizei(shape.width),
-                                                              GLsizei(shape.height), object, 0);
-    const auto e = gl_error();
-    gl<PFNGLDELETEMEMORYOBJECTSEXTPROC>("glDeleteMemoryObjectsEXT")(1, &object);  // the texture keeps the memory
-    if (e != GL_NO_ERROR) stop(std::format("glTexStorageMem: GL error {:#x}", e));
-    return out;
+    return allocate_in(way_for(shape), target, shape);
   } catch (const std::exception& e) {
-    if (fd >= 0) ::close(fd);
     if (error) *error = std::format("{}x{}x{}: {}", shape.width, shape.height, shape.layers, e.what());
     return nullptr;
   }
 }
 
+bool shares(const Shape& shape) { return way_for(shape) >= 0; }
 bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
-          std::string* error) {
+          std::string* error, std::uint32_t to_layer) {
   try {
     const auto& shape = from.shape;
     const auto source = as_srgb && from.srgb ? from.srgb : from.image;
-    const auto family = gpu_device_state().queue_family;
     levels = std::clamp(levels, 1u, shape.levels);
     submit([&](VkCommandBuffer c) {
-      barrier(c, source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, shape.levels, shape.layers,
-              VK_QUEUE_FAMILY_EXTERNAL, family);
-      barrier(c, to, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, shape.layers);
+      take(c, from, source);
+      barrier(c, to, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, shape.layers,
+              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
       std::vector<VkImageBlit> regions(levels);
       for (std::uint32_t level = 0; level < levels; ++level) {
         const auto side = [&](std::uint32_t n) { return std::int32_t(std::max(1u, n >> level)); };
         auto& r = regions[level];
         r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, shape.layers};
+        r.dstSubresource.baseArrayLayer = to_layer;
         r.srcOffsets[0] = {0, bottom_up ? side(shape.height) : 0, 0};
         r.srcOffsets[1] = {side(shape.width), bottom_up ? 0 : side(shape.height), 1};
         r.dstOffsets[1] = {side(size.width), side(size.height), 1};
@@ -556,9 +505,9 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::u
       const bool scaled = size.width != shape.width || size.height != shape.height;
       vk.CmdBlitImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, regions.data(),
                       scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-      barrier(c, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, levels, shape.layers);
-      barrier(c, source, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, shape.levels, shape.layers, family,
-              VK_QUEUE_FAMILY_EXTERNAL);
+      barrier(c, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, levels, shape.layers,
+              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
+      give(c, from, source);
     });
     picture_shown();
     return true;

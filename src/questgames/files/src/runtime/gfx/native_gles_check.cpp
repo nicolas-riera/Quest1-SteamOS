@@ -51,12 +51,11 @@ void to_host(VkCommandBuffer c) {
   vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
 }
 // Pieces of an image that OpenGL drew in, one after the other, as Vulkan sees them.
-void read(VkImage image, std::uint32_t layers, std::vector<VkBufferImageCopy>& pieces, Buffer& to) {
-  const auto family = gpu_device_state().queue_family;
+void read(const Storage& s, VkImage image, std::vector<VkBufferImageCopy>& pieces, Buffer& to) {
   submit([&](VkCommandBuffer c) {
-    barrier(c, image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, layers, VK_QUEUE_FAMILY_EXTERNAL, family);
+    take(c, s, image);
     vk.CmdCopyImageToBuffer(c, image, VK_IMAGE_LAYOUT_GENERAL, to.buffer, std::uint32_t(pieces.size()), pieces.data());
-    barrier(c, image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, layers, family, VK_QUEUE_FAMILY_EXTERNAL);
+    give(c, s, image);
     to_host(c);
   }, true, true, true);
 }
@@ -64,6 +63,24 @@ void read(VkImage image, std::uint32_t layers, std::vector<VkBufferImageCopy>& p
 // --- the picture: another colour in each quarter of each layer, so that one turned, moved, swapped or read with another tiling shows
 constexpr std::uint8_t kColours[2][4][3] = {{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}},
                                             {{0, 255, 255}, {255, 0, 255}, {255, 255, 255}, {0, 0, 0}}};
+// A texel of one of the four formats as 0 or 255 a channel; anything between as it is, roughly.
+std::array<std::uint8_t, 3> texel_of(VkFormat format, const std::uint8_t* bytes) {
+  if (format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+    std::array<std::uint8_t, 3> out{};
+    for (int i = 0; i < 3; ++i) {
+      std::uint16_t half;
+      std::memcpy(&half, bytes + i * 2, 2);
+      out[std::size_t(i)] = half == 0 ? 0 : half == 0x3c00 ? 255 : 127;
+    }
+    return out;
+  }
+  if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+    std::uint32_t all;
+    std::memcpy(&all, bytes, 4);
+    return {std::uint8_t((all & 1023) >> 2), std::uint8_t((all >> 10 & 1023) >> 2), std::uint8_t((all >> 20 & 1023) >> 2)};
+  }
+  return {bytes[0], bytes[1], bytes[2]};
+}
 void compare(const Storage& storage) {
   const auto layers = storage.shape.layers;
   const int w = int(storage.shape.width) / 2, h = int(storage.shape.height) / 2;
@@ -72,7 +89,7 @@ void compare(const Storage& storage) {
     for (int q = 0; q < 4; ++q)
       for (int corner = 0; corner < 2; ++corner) {
         VkBufferImageCopy r{};
-        r.bufferOffset = places.size() * 4;
+        r.bufferOffset = places.size() * 8;
         r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
         r.imageOffset = {q % 2 * w + (corner ? w - 2 : 1), q / 2 * h + (corner ? h - 2 : 1), 0};
         r.imageExtent = {1, 1, 1};
@@ -80,13 +97,14 @@ void compare(const Storage& storage) {
       }
   for (auto image : {storage.image, storage.srgb}) {  // each of the images that share the bytes
     if (!image) continue;
-    Buffer seen(places.size() * 4);
-    read(image, layers, places, seen);
+    Buffer seen(places.size() * 8);
+    read(storage, image, places, seen);
     int wrong = 0;
     std::string first;
     for (std::size_t i = 0; i < places.size(); ++i) {
-      const auto *texel = seen.bytes + i * 4, *c = kColours[i / 8][i / 2 % 4];
-      if (!std::memcmp(texel, c, 3)) continue;
+      const auto texel = texel_of(storage.shape.format, seen.bytes + i * 8);
+      const auto* c = kColours[i / 8][i / 2 % 4];
+      if (!std::memcmp(texel.data(), c, 3)) continue;
       if (!wrong++)
         first = std::format("layer {} quarter {}: {:02x}{:02x}{:02x} for {:02x}{:02x}{:02x}{}", i / 8, i / 2 % 4, texel[0], texel[1],
                             texel[2], c[0], c[1], c[2], image == storage.srgb ? " (read as sRGB)" : "");
@@ -99,20 +117,19 @@ struct Texture {  // one of the check's own, with its framebuffer, both bound
   GLuint name = 0, framebuffer = 0;
   GLenum target;
   std::shared_ptr<Storage> storage;
-  Texture(std::uint32_t layers, VkFormat format, bool shared = true) : target(layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D) {
+  // way: to share, -1: the one that is right for the format, -2: none, OpenGL's own
+  Texture(std::uint32_t layers, VkFormat format, int way = -1) : target(layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D) {
     gl_error();
     gl<PFNGLGENTEXTURESPROC>("glGenTextures")(1, &name);
     gl<PFNGLBINDTEXTUREPROC>("glBindTexture")(target, name);
     gl<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers")(1, &framebuffer);
     gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, framebuffer);
     gl<PFNGLVIEWPORTPROC>("glViewport")(0, 0, kWidth, kHeight);
-    if (!shared) {
+    if (way == -2) {
       gl<PFNGLTEXSTORAGE3DPROC>("glTexStorage3D")(target, 1, GL_RGBA8, kWidth, kHeight, GLsizei(layers));
       return;
     }
-    std::string why;
-    storage = allocate(name, target, {kWidth, kHeight, layers, 1, format}, &why);
-    if (!storage) stop(why);
+    storage = allocate_in(way < 0 ? way_for({kWidth, kHeight, layers, 1, format}) : way, target, {kWidth, kHeight, layers, 1, format});
   }
   Texture(const Texture&) = delete;
   ~Texture() {
@@ -152,21 +169,22 @@ void clear_quarters(const Texture& t, std::uint32_t layers) {
   gl<PFNGLDISABLEPROC>("glDisable")(GL_SCISSOR_TEST);
   check_gl("clearing it");
 }
-void exchange(VkFormat format, std::uint32_t layers) {
-  Texture t(layers, format);
+std::string exchange(VkFormat format, std::uint32_t layers, int way = -1) {
+  Texture t(layers, format, way);
   clear_quarters(t, layers);
   compare(*t.storage);
+  return t.storage->about;
 }
 // Vulkan clears a texture thirty times, the last time in another colour, and OpenGL reads it at once.
-void other_way() {
-  Texture t(2, VK_FORMAT_R8G8B8A8_UNORM);
-  t.attach(1);
+void other_way(std::uint32_t layers) {
+  Texture t(layers, VK_FORMAT_R8G8B8A8_UNORM);
+  t.attach(layers - 1);
   submit([&](VkCommandBuffer c) {
-    const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 2};
+    const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers};
     for (int i = 0; i < 30; ++i) {
       const VkClearColorValue colour{{i == 29 ? 0.f : 1.f, i == 29 ? 1.f : 0.f, 0, 1}};
       vk.CmdClearColorImage(c, t.storage->image, VK_IMAGE_LAYOUT_GENERAL, &colour, 1, &all);
-      barrier(c, t.storage->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, 2);
+      barrier(c, t.storage->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, layers);
     }
   });
   std::uint8_t texel[4]{};
@@ -255,7 +273,7 @@ void multisampled() {
 }
 // Stripes a pixel wide: where the driver draws fewer pixels they blur. How many are left, in the middle of the lens and at the edge.
 std::string foveated(bool shared) {
-  Texture t(2, VK_FORMAT_R8G8B8A8_UNORM, shared);
+  Texture t(2, VK_FORMAT_R8G8B8A8_UNORM, shared ? -1 : -2);
   const Fov eye{-.785f, .785f, .785f, -.785f};
   if (const auto e = foveate_now(t.name, 2, -1, 3, {eye, eye}); e != GL_NO_ERROR) stop(std::format("GL error {:#x} setting it", e));
   gl<PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC>("glFramebufferTextureMultiviewOVR")(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, t.name,
@@ -269,7 +287,7 @@ std::string foveated(bool shared) {
     pieces[0].imageOffset = {0, kHeight / 2, 0};
     pieces[0].imageExtent = {kWidth, 1, 1};
     Buffer seen(row.size());
-    read(t.storage->image, 2, pieces, seen);
+    read(*t.storage, t.storage->image, pieces, seen);
     std::memcpy(row.data(), seen.bytes, row.size());
   } else {
     gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, 0);
@@ -284,18 +302,27 @@ std::string foveated(bool shared) {
   return text;
 }
 
-// --- a frame's cost: both layers cleared, the copy to SteamVR's image, all of it done
-double frame_ms(VkImage to) {
-  Texture t(2, VK_FORMAT_R8G8B8A8_SRGB);
-  constexpr int kFrames = 40;
+// --- a frame's cost: both layers drawn at once, the copy to SteamVR's image, all of it done
+double frame_ms(VkImage to, int way = -1) {
+  Texture t(2, VK_FORMAT_R8G8B8A8_SRGB, way);
+  gl<PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC>("glFramebufferTextureMultiviewOVR")(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, t.name,
+                                                                                0, 0, 2);
+  t.complete();
+  const GLuint p = program(kMultiviewVertex, kFragment);
+  gl<PFNGLUSEPROGRAMPROC>("glUseProgram")(p);
+  constexpr int kFrames = 30;
   const auto begin = Clock::now();
   for (int i = 0; i < kFrames; ++i) {
-    clear_quarters(t, 2);
+    for (int j = 0; j < 4; ++j) gl<PFNGLDRAWARRAYSPROC>("glDrawArrays")(GL_TRIANGLES, 0, 3);
     std::string why;
     if (!copy(*t.storage, false, to, {kWidth, kHeight}, 1, true, &why)) stop(why);
   }
   finish();
-  return ms_since(begin) / kFrames;
+  const double ms = ms_since(begin) / kFrames;
+  gl<PFNGLUSEPROGRAMPROC>("glUseProgram")(0);
+  gl<PFNGLDELETEPROGRAMPROC>("glDeleteProgram")(p);
+  check_gl("drawing frames");
+  return ms;
 }
 struct Target {  // as SteamVR's
   VkImage image{};
@@ -461,47 +488,6 @@ std::string vulkan_eyes(bool drawn, VkSampleCountFlagBits samples) {
                    right[2], drawn ? "ff0000 and 00ff00" : "0000ff"));
 }
 
-// --- Android's own way, should the memory above not be understood: a gralloc buffer, as an EGLImage and as a Vulkan image. A line of the
-// report, not used yet.
-struct BufferDescription {  // AHardwareBuffer_Desc
-  std::uint32_t width, height, layers, format;
-  std::uint64_t usage;
-  std::uint32_t stride = 0, reserved0 = 0;
-  std::uint64_t reserved1 = 0;
-};
-std::string android_buffer(std::uint32_t layers) {
-  const auto allocate_buffer = reinterpret_cast<int (*)(const BufferDescription*, void**)>(bionic("libnativewindow.so", "AHardwareBuffer_allocate"));
-  const auto release = reinterpret_cast<void (*)(void*)>(bionic("libnativewindow.so", "AHardwareBuffer_release"));
-  if (!allocate_buffer || !release) return "no AHardwareBuffer here";
-  void* buffer = nullptr;
-  constexpr std::uint64_t kSampled = 1ull << 8, kDrawn = 1ull << 9;
-  const BufferDescription wanted{kWidth, kHeight, layers, 1 /* RGBA8 */, kSampled | kDrawn};
-  if (const int e = allocate_buffer(&wanted, &buffer); e || !buffer) return std::format("AHardwareBuffer_allocate: {}", e);
-  std::unique_ptr<void, void (*)(void*)> owner(buffer, release);
-  // What EGL takes is the ANativeWindowBuffer inside: it begins with this mark
-  void* native = nullptr;
-  for (std::size_t at = 0; at < 64 && !native; at += 8) {
-    std::uint32_t mark;
-    std::memcpy(&mark, static_cast<char*>(buffer) + at, 4);
-    if (mark == 0x5f626672) native = static_cast<char*>(buffer) + at;  // "_bfr"
-  }
-  if (!native) return "no ANativeWindowBuffer in it";
-  const EGLint kept[]{EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
-  const auto image = gl<PFNEGLCREATEIMAGEKHRPROC>("eglCreateImageKHR")(display(), EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
-                                                                      static_cast<EGLClientBuffer>(native), kept);
-  if (image == EGL_NO_IMAGE_KHR) return std::format("eglCreateImageKHR: {:#x}", gl<PFNEGLGETERRORPROC>("eglGetError")());
-  gl_error();
-  GLuint name = 0;
-  gl<PFNGLGENTEXTURESPROC>("glGenTextures")(1, &name);
-  const GLenum target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
-  gl<PFNGLBINDTEXTUREPROC>("glBindTexture")(target, name);
-  gl<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>("glEGLImageTargetTexture2DOES")(target, image);
-  const auto e = gl_error();
-  gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &name);
-  gl<PFNEGLDESTROYIMAGEKHRPROC>("eglDestroyImageKHR")(display(), image);
-  return e ? std::format("glEGLImageTargetTexture2DOES: {:#x}", e) : "a texture of it is made";
-}
-
 // A line for a check, whatever becomes of it.
 template <class F>
 bool line(const std::string& what, F&& f) {
@@ -517,48 +503,88 @@ bool line(const std::string& what, F&& f) {
 }
 }  // namespace
 
-void check_shortly() { exchange(VK_FORMAT_R8G8B8A8_SRGB, 2); }
+void check_shortly() { exchange(VK_FORMAT_R8G8B8A8_SRGB, sharing[4] < 0 ? 1 : 2); }
 
-void check_everything(Found& found) {
+namespace {
+constexpr std::pair<VkFormat, const char*> kFormats[] = {{VK_FORMAT_R8G8B8A8_SRGB, "sRGB8"}, {VK_FORMAT_R8G8B8A8_UNORM, "RGBA8"},
+                                                        {VK_FORMAT_R16G16B16A16_SFLOAT, "RGBA16F"}, {VK_FORMAT_A2B10G10R10_UNORM_PACK32, "RGB10_A2"}};
+// The ways to share, each with all formats and one and two layers; for each the first that is right.
+void find_sharing(Found& found, int first, bool all) {
+  ways = {false, false};  // the order that cannot be wrong: what is tried is the memory
+  for (int way = std::max(first, 0); way < int(std::size(kSharings)); ++way) {
+    if (!all && std::ranges::none_of(found.sharing, [](int w) { return w < 0; })) return;
+    step(std::format("way {}: {}", way, kSharings[way].name));
+    for (std::size_t f = 0; f < std::size(kFormats); ++f) {
+      for (std::uint32_t layers : {1u, 2u}) {
+        auto& right = found.sharing[f + (layers > 1 ? 4 : 0)];
+        if (line(std::format("  {}, {}", kFormats[f].second, layers > 1 ? "two layers" : "one layer"),
+                 [&] { return exchange(kFormats[f].first, layers, way); }) &&
+            right < 0)
+          right = way;
+      }
+    }
+    if (!all) continue;
+    line("  a frame drawn, four full pictures over each other, and copied", [&] {
+      Target to(VK_FORMAT_R8G8B8A8_SRGB, kWidth, kHeight, VK_SAMPLE_COUNT_1_BIT,
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+      return std::format("{:.2f} ms", frame_ms(to.image, way));
+    });
+  }
+}
+// Vulkan games: two views in a pass
+void check_vulkan(Found& found, bool all) {
+  // Several times: the engine's own check read another result on each of two runs (headset, 2026-12-24)
+  const auto times = [](bool drawn, VkSampleCountFlagBits samples) {
+    return line(std::format("Vulkan, two views in a pass, {} sample{}, {}, five times", int(samples), samples > 1 ? "s, resolved" : "",
+                            drawn ? "drawn" : "cleared alone"),
+                [&] {
+                  int right = 0;
+                  std::string wrong;
+                  for (int i = 0; i < 5; ++i) try {
+                      vulkan_eyes(drawn, samples);
+                      ++right;
+                    } catch (const std::exception& e) {
+                      wrong = e.what();
+                    }
+                  if (right < 5) stop(std::format("{} of 5 right; {}", right, wrong));
+                  return std::string("both views right");
+                });
+  };
+  found.resolves = times(true, VK_SAMPLE_COUNT_4_BIT) ? Found::every_view : Found::one_view;
+  if (!all) return;
+  times(false, VK_SAMPLE_COUNT_4_BIT);
+  times(true, VK_SAMPLE_COUNT_1_BIT);
+  times(false, VK_SAMPLE_COUNT_1_BIT);
+}
+}  // namespace
+
+void check_everything(Found& found, int first, bool all) {
   const auto none = [](auto&& f) { return [f] { return f(), std::string(); }; };
   found = {};
-  // the memory, in the way that cannot be wrong about the order
-  ways = {false, false};
-  bool all = true;
-  for (auto [format, name] : {std::pair{VK_FORMAT_R8G8B8A8_SRGB, "sRGB"}, std::pair{VK_FORMAT_R8G8B8A8_UNORM, "RGBA8"},
-                              std::pair{VK_FORMAT_R16G16B16A16_SFLOAT, "RGBA16F"}, std::pair{VK_FORMAT_A2B10G10R10_UNORM_PACK32, "RGB10_A2"}})
-    for (std::uint32_t layers : {1u, 2u}) {
-      const bool eight = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_R8G8B8A8_UNORM;
-      const bool ok = line(std::format("memory shared, {}, {} layer{}, glFinish and a CPU wait", name, layers, layers > 1 ? "s" : ""),
-                           [&, format = format] {
-                             if (eight) return exchange(format, layers), std::string();
-                             Texture t(layers, format);  // (made and attached; other texels than four bytes are not read back)
-                             t.attach(layers - 1);
-                             return std::string();
-                           });
-      if (eight) all &= ok;
-    }
-  if (!all) {
-    for (std::uint32_t layers : {1u, 2u})
-      line(std::format("(a gralloc buffer instead, {} layers)", layers), [&] { return android_buffer(layers); });
-    stop("Vulkan and OpenGL do not see the same picture in one memory");
+  check_vulkan(found, all);
+  find_sharing(found, first, all);
+  sharing = found.sharing;
+  if (sharing[0] < 0 || sharing[1] < 0) {
+    // (nothing below can be tried, but for what OpenGL does alone)
+    if (all) line("foveation, high, on OpenGL's own texture", [] { return foveated(false); });
+    stop("Vulkan and OpenGL do not see the same picture in one memory, in any way");
   }
-  line("Vulkan's work before OpenGL's, a CPU wait", none(other_way));
+  const std::uint32_t layers = sharing[4] < 0 || sharing[5] < 0 ? 1 : 2;
+  line("Vulkan's work before OpenGL's, a CPU wait", none([&] { other_way(layers); }));
   // the order, on the GPU
   ways = {true, false};
-  found.drawn_fd = line("OpenGL's work before Vulkan's, a sync file", none([] {
-    exchange(VK_FORMAT_R8G8B8A8_SRGB, 2);
+  found.drawn_fd = line("OpenGL's work before Vulkan's, a sync file", none([&] {
+    exchange(VK_FORMAT_R8G8B8A8_SRGB, layers);
     if (!ways.drawn_fd) stop("no descriptor");
   }));
   ways = {found.drawn_fd, true};
-  found.done_fd = line("Vulkan's work before OpenGL's, a sync file", [] {
+  found.done_fd = line("Vulkan's work before OpenGL's, a sync file", [&] {
     waited = {};
-    for (int i = 0; i < 5; ++i) other_way();
+    for (int i = 0; i < 5; ++i) other_way(layers);
     if (!ways.done_fd) stop("vkGetSemaphoreFdKHR gives none within 100 ms of vkQueueSubmit");
     return std::format("{} had to be asked for again, {:.2f} ms at worst", waited.again, waited.worst_ms);
   });
-  // what a frame costs, each way
-  line("a frame, both eyes cleared and copied to SteamVR's image", [&] {
+  if (all) line("that frame, by the order kept", [&] {
     Target to(VK_FORMAT_R8G8B8A8_SRGB, kWidth, kHeight, VK_SAMPLE_COUNT_1_BIT,
               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     std::string text;
@@ -576,13 +602,8 @@ void check_everything(Found& found) {
   found.layered = line("multiview, two layers", none([] { multiview(0); }));
   found.layered &= line("multiview, two layers, 4 samples rendered to the texture", none([] { multiview(4); }));
   found.single = line("4 samples rendered to a texture of one layer", none(multisampled));
-  line("foveation, high, on OpenGL's own texture", [] { return foveated(false); });
+  if (all) line("foveation, high, on OpenGL's own texture", [] { return foveated(false); });
   found.foveated = line("foveation, high, on the shared one", [] { return foveated(true); });
-  // Vulkan games
-  for (auto samples : {VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_4_BIT})
-    for (bool drawn : {true, false})
-      line(std::format("Vulkan, two views in a pass, {} sample{}, {}", int(samples), samples > 1 ? "s, resolved" : "", drawn ? "drawn" : "cleared alone"),
-           [&] { return vulkan_eyes(drawn, samples); });
   gl_error();
 }
 }  // namespace venture::gfx::native_gles

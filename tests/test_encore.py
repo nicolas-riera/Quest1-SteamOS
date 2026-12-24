@@ -374,11 +374,16 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         assert(read_tries("x a-1", "a-1").count == 0 && read_tries("99999 a-1", "a-1").count == 0 && read_tries("2", "").count == 0);
         assert(read_tries(write_tries({3}, "a-1"), "a-1").count == kTries);
         // what the checks found, for the same engine alone
-        const Found f = {true, false, true, true, false};
-        assert(write_found(f, "a-1") == "10110 a-1" && !read_found("10110 a-1", "a-2") && !read_found("1011 a-1", "a-1"));
-        assert(!read_found("", "") && !read_found("10x10 a-1", "a-1"));
-        const auto back = read_found("10110 a-1", "a-1");
-        assert(back && back->drawn_fd && !back->done_fd && back->single && back->layered && !back->foveated);
+        Found f;
+        f.sharing = {0, 1, -1, 3, 4, -1, -1, 6};
+        f.drawn_fd = f.single = f.layered = true;
+        f.resolves = Found::one_view;
+        const char* text = "01-34--6101102 a-1";
+        assert(write_found(f, "a-1") == text && !read_found(text, "a-2") && !read_found("01-34--610110 a-1", "a-1"));
+        assert(!read_found("", "") && !read_found("01-34--7101102 a-1", "a-1") && !read_found("01-34--61-1102 a-1", "a-1"));
+        const auto back = read_found(text, "a-1");
+        assert(back && back->sharing == f.sharing && back->drawn_fd && !back->done_fd && back->single && back->layered);
+        assert(!back->foveated && back->resolves == Found::one_view && read_found(write_found({}, "e"), "e")->sharing[0] == -1);
         std::uint8_t row[64 * 4] = {};
         for (int i = 0; i < 64; ++i) row[i * 4] = i & 1 ? 255 : 0;
         assert(stripes_left(row, 64) == 100);
@@ -438,7 +443,8 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     test, runtime = GAMES / "test", GAMES / "files/src/runtime"
     subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
     subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, *headers, "-o", tmp_path / "x",
-                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp", "-ldl"], check=True)
+                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp",
+                    runtime / "gfx/native_gles_share.cpp", "-rdynamic", "-ldl"], check=True)
     env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
                EGL_PLATFORM="surfaceless")
     run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
@@ -452,6 +458,21 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     # the next start of the same engine takes what this one found
     again = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
     assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file and a sync file" in again.stdout
+    # with gralloc buffers, played: the best way, and none is left over; every way is right in the end
+    (tmp_path / "own-gles.found").unlink()
+    run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1"), capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
+    assert "shared as: a gralloc buffer, compressed; two layers: a gralloc buffer, compressed" in run.stdout
+    assert "NOT ok" not in run.stdout.replace("NOT ok  foveation", "") and "way 6" in run.stdout
+    # three starts that ended before a picture: each begins a way further, the fourth leaves the driver alone
+    engine = (tmp_path / "own-gles.found").read_text().split(" ", 1)[1]
+    for failed, way in ((1, "a gralloc buffer, compressed, of one format"), (2, "Vulkan's memory, compressed, dedicated")):
+        (tmp_path / "own-gles.tries").write_text("%d %s" % (failed, engine))
+        run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1"), capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0 and "shared as: %s; two" % way in run.stdout, run.stdout + run.stderr
+    (tmp_path / "own-gles.tries").write_text("3 " + engine)
+    run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 77 and "left alone" in run.stdout
     off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
     assert off.returncode == 77 and "not asked for" in off.stdout
 

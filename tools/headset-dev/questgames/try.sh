@@ -90,10 +90,30 @@ run() { # name seconds
 	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
 }
 
+# Every check in one process, a line at a time. If a driver ends it (134, 139), the ways to share after that one are tried in others, and
+# the first again with glibc's own checks of the heap at each step, which say where it was spoilt.
+gles() {
+	local out=$D/logs/gles.out way=0 code=0 first=
+	mkdir -p "$D/data" "$D/logs"
+	while [ "$way" -lt 7 ]; do
+		code=0
+		(environment; export ENCORE_GLES=native ENCORE_GLES_WAY=$way; exec timeout 60 "$E/$RUN" --gles-check) >"$out" 2>&1 || code=$?
+		grep -v "I \[gles\] Own driver" "$out" | cut -c1-300
+		echo "exit $code"
+		[ "$code" -ge 124 ] || break
+		first=${first:-$way}
+		way=$(($(sed -n 's/^ *way \([0-9]\):.*/\1/p' "$out" | tail -1 | grep . || echo 6) + 1))
+	done
+	[ -n "$first" ] || return 0
+	echo "--- with glibc's checks of the heap"
+	(environment; export ENCORE_GLES=native ENCORE_GLES_WAY=$first MALLOC_CHECK_=3 LD_PRELOAD="$LD_PRELOAD /usr/lib/libc_malloc_debug.so"
+		exec timeout 60 "$E/$RUN" --gles-check) 2>&1 | grep -v "I \[gles\] Own driver" | cut -c1-300 || true
+}
+
 case "${1:-}" in
 get) get ;;
 check) (environment; mkdir -p "$D/data"; timeout 60 "$E/$RUN" --host-check) ;;
-gles) (environment; mkdir -p "$D/data"; ENCORE_GLES=native timeout 60 "$E/$RUN" --gles-check) ;;
+gles) gles ;;
 run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
 clean) rm -rf "$D" ;;
 *) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;

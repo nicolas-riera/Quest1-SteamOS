@@ -1,8 +1,10 @@
 // libhybris' three calls, for the PC: "Android's" driver is Mesa's software one. That one has no fences as descriptors without a GPU's
 // kernel driver, so they are played: everything drawn is finished, and a descriptor of nothing says so.
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -39,6 +41,8 @@ static int dup_fence(void *display, void *sync)
 
 void *android_dlopen(const char *name, int flags)
 {
+	if (strstr(name, "nativewindow")) // exchange.cpp plays gralloc, if asked to
+		return getenv("GRALLOC") ? dlopen(NULL, flags) : NULL;
 	return dlopen(strstr(name, "EGL") ? "libEGL.so.1" : "libGLESv2.so.2", flags);
 }
 void *android_dlsym(void *library, const char *name)
@@ -50,6 +54,10 @@ void *android_dlsym(void *library, const char *name)
 	for (size_t i = 0; i < sizeof(played) / sizeof(*played); i++)
 		if (!strcmp(name, played[i].name))
 			return played[i].f;
+	static const char *const with_gralloc[] = {"eglCreateImageKHR", "eglDestroyImageKHR", "glEGLImageTargetTexture2DOES"};
+	for (int i = 0; i < 3 && getenv("GRALLOC"); i++)
+		if (!strcmp(name, with_gralloc[i]))
+			return dlsym(RTLD_DEFAULT, name);
 	return dlsym(library, name);
 }
 char *android_dlerror(void) { return dlerror(); }
