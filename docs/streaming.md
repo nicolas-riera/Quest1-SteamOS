@@ -3405,10 +3405,19 @@ and `q1_realtime` left it alone. One copy took 734 ms. Priorities of threads mad
 kernel's own call.
 
 **vrlink's pace** (`src/v4l2shim/quest1_own_pace.h`). Its `WaitGetPoses` (it asks for no pose, it only waits) returned with vrcompositor's frames. While the pictures go by
-themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives. The picture is taken
-so late in the period that its copy still ends before the next tick: copy, walls and 1.3 ms. The copy then starts as the warp ends. Taken
-sooner it waited for the warp, 7 ms instead of 3, and came now before the tick, now after it: two pictures in a period, none in the next. For when the GPU is full
-all the same, Monado keeps one picture waiting, by the rule it has for vrcompositor's frames (`quest1_frame_queue.h`).
+themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives.
+
+**Ahead of its copy.** At first Monado got a picture when its copy was done, and vrlink took it so that this was 0.8 ms before the tick. With the GPU full it came as often
+just after it: 10 ms from its coming to the tick that showed it, and now and then two in a period. Now Monado gets it as the copy is submitted, with
+the copy's sync file, and the warp waits for that on the GPU, behind it on the same ring. vrlink takes its picture so that the copy ends about when the warp begins,
+0.9 ms after the tick: 1.3 to 2.6 ms from the picture's coming to the tick, in every scene. Should two come in a period all the same, one waits, by the rule there is
+for vrcompositor's frames (`quest1_frame_queue.h`).
+
+**When it will be seen.** SteamVR tells vrlink from vrcompositor's frames, and behind a heavy dashboard the answer jumped by 10 ms from one picture to the next. The PC
+predicts the head for that moment. It is now the vsync of the tick that takes the picture (`q1_seen_own`).
+
+**Checked**: with the head still, a marker drawn by the PC is at the same place as with vrcompositor's own way, 0 px apart in both eyes, one session, the two ways one after the
+other (a test build of the layer that goes back at will).
 
 The figures by scene are in [performance.md](performance.md).
 
