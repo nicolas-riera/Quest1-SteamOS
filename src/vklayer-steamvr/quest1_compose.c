@@ -1018,6 +1018,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				st.baked = st.live ? 0 : qmc.b[st.buf].baked;
 				st.key = st.baked ? st.baked : st.key;
 			}
+			atomic_store(&qd_empty_frames, st.live && st.empty && st.buf >= 0 ? atomic_load(&qd_empty_frames) + 1 : 0);
+			atomic_store(&qd_empty_ns, now_ns());
 			qmc.params[cap.idx] = st;
 			if (cap.app) {
 				qmc.img_buf[cap.idx] = st.buf;
