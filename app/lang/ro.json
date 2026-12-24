@@ -63,7 +63,7 @@
  "waiting-quest": "Se așteaptă un Oculus Quest…",
  "choose": "Ce cască vrei să folosești?",
  "searching": "Se caută alte dispozitive…",
- "serial-end": "număr de serie terminat în {0}",
+ "serial-number": "număr de serie {0}",
  "compatible": "Compatibilă",
  "incompatible": "Incompatibilă",
  "android-device": "Dispozitiv Android",
@@ -312,6 +312,8 @@
  "err-no-release": "Nu există încă o versiune stabilă. Alege versiunile de test în setări.",
  "err-first-start": "SteamOS nu a răspuns încă. Pune-ți casca: dacă apare SteamOS, totul e bine.",
  "err-disk": "Discul căștii nu s-a deschis: {0}",
+ "err-no-smb": "Nimic de pe acest PC nu deschide partajări de rețea. De instalat: {0}.",
+ "err-no-terminal": "Nu s-a găsit niciun terminal pe acest PC.",
  "err-ssh": "Casca nu a răspuns: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Repornești casca acum?",
  "cli-update-now": "Actualizezi acum?",
  "cli-current": "SteamOS este la zi.",
- "cli-made": "Backup: {0}"
+ "cli-made": "Backup: {0}",
+ "headsets": "Căști",
+ "forget-headset": "Elimină din listă",
+ "add-headset": "Adaugă o cască",
+ "last-backup": "Backup din {0}",
+ "other-headset": "Aceasta nu este casca {0}. Las-o conectată doar pe aceea.",
+ "backup-of-headset": "Acest backup este al căștii {0}."
 }

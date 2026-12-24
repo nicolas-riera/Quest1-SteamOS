@@ -63,7 +63,7 @@
  "waiting-quest": "Oculus Quest bekleniyor…",
  "choose": "Hangi başlığı kullanmak istiyorsunuz?",
  "searching": "Başka cihazlar aranıyor…",
- "serial-end": "seri numarasının sonu: {0}",
+ "serial-number": "seri numarası {0}",
  "compatible": "Uyumlu",
  "incompatible": "Uyumsuz",
  "android-device": "Android cihazı",
@@ -312,6 +312,8 @@
  "err-no-release": "Henüz kararlı sürüm yok. Ayarlardan test sürümlerini seçin.",
  "err-first-start": "SteamOS henüz yanıt vermedi. Başlığı takın: SteamOS görünüyorsa her şey yolunda.",
  "err-disk": "Başlığın diski açılmadı: {0}",
+ "err-no-smb": "Bu bilgisayarda ağ paylaşımlarını açan bir şey yok. Kurulacak: {0}.",
+ "err-no-terminal": "Bu bilgisayarda terminal bulunamadı.",
  "err-ssh": "Başlık yanıt vermedi: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Başlık şimdi yeniden başlatılsın mı?",
  "cli-update-now": "Şimdi güncellensin mi?",
  "cli-current": "SteamOS güncel.",
- "cli-made": "Yedek: {0}"
+ "cli-made": "Yedek: {0}",
+ "headsets": "Başlıklar",
+ "forget-headset": "Listeden kaldır",
+ "add-headset": "Başlık ekle",
+ "last-backup": "Yedek: {0}",
+ "other-headset": "Bu, {0} numaralı başlık değil. Yalnızca onu takılı bırakın.",
+ "backup-of-headset": "Bu yedek {0} numaralı başlığa ait."
 }

@@ -63,7 +63,7 @@
  "waiting-quest": "Đang chờ Oculus Quest…",
  "choose": "Bạn muốn dùng kính nào?",
  "searching": "Đang tìm thiết bị khác…",
- "serial-end": "số sê-ri kết thúc bằng {0}",
+ "serial-number": "số sê-ri {0}",
  "compatible": "Tương thích",
  "incompatible": "Không tương thích",
  "android-device": "Thiết bị Android",
@@ -312,6 +312,8 @@
  "err-no-release": "Chưa có bản ổn định. Hãy chọn bản thử nghiệm trong cài đặt.",
  "err-first-start": "SteamOS chưa phản hồi. Hãy đeo kính: nếu thấy SteamOS thì mọi thứ ổn.",
  "err-disk": "Không mở được ổ đĩa của kính: {0}",
+ "err-no-smb": "Không có gì trên PC này mở được thư mục mạng. Cần cài đặt: {0}.",
+ "err-no-terminal": "Không tìm thấy terminal nào trên PC này.",
  "err-ssh": "Kính không phản hồi: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Khởi động lại kính ngay?",
  "cli-update-now": "Cập nhật ngay?",
  "cli-current": "SteamOS đã mới nhất.",
- "cli-made": "Sao lưu: {0}"
+ "cli-made": "Sao lưu: {0}",
+ "headsets": "Kính",
+ "forget-headset": "Xóa khỏi danh sách",
+ "add-headset": "Thêm kính",
+ "last-backup": "Bản sao lưu ngày {0}",
+ "other-headset": "Đây không phải là kính {0}. Chỉ cắm kính đó thôi.",
+ "backup-of-headset": "Bản sao lưu này là của kính {0}."
 }

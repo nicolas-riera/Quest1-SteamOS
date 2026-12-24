@@ -63,7 +63,7 @@
  "waiting-quest": "Menunggu Oculus Quest…",
  "choose": "Headset mana yang ingin kamu pakai?",
  "searching": "Mencari perangkat lain…",
- "serial-end": "nomor seri berakhiran {0}",
+ "serial-number": "nomor seri {0}",
  "compatible": "Kompatibel",
  "incompatible": "Tidak kompatibel",
  "android-device": "Perangkat Android",
@@ -312,6 +312,8 @@
  "err-no-release": "Belum ada versi stabil. Pilih versi uji coba di pengaturan.",
  "err-first-start": "SteamOS belum merespons. Pakai headset: kalau SteamOS tampil, semuanya baik.",
  "err-disk": "Disk headset tidak bisa dibuka: {0}",
+ "err-no-smb": "Tidak ada yang bisa membuka folder jaringan di PC ini. Yang perlu diinstal: {0}.",
+ "err-no-terminal": "Tidak ada terminal yang ditemukan di PC ini.",
  "err-ssh": "Headset tidak merespons: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Mulai ulang headset sekarang?",
  "cli-update-now": "Perbarui sekarang?",
  "cli-current": "SteamOS sudah terbaru.",
- "cli-made": "Cadangan: {0}"
+ "cli-made": "Cadangan: {0}",
+ "headsets": "Headset",
+ "forget-headset": "Hapus dari daftar",
+ "add-headset": "Tambah headset",
+ "last-backup": "Cadangan {0}",
+ "other-headset": "Ini bukan headset {0}. Biarkan hanya headset itu yang tercolok.",
+ "backup-of-headset": "Cadangan ini milik headset {0}."
 }

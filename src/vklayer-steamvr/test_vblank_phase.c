@@ -101,6 +101,25 @@ int main(void)
 	const struct result r = run(&off, 4000, 6.9, 8, 0.3);
 	CHECK(r.late == 0, "one in three sooner: %d late", r.late);
 	CHECK(llabs(off - there) < MS(1), "one in three sooner: the vblanks moved from %.2f to %.2f ms", there / 1e6, off / 1e6);
+	// vrcompositor's vblank thread: from one answer it sleeps 97 % of a period, then waits for the next tick. Its CPU wakes it up to 0.1 ms
+	// late, 1 ms one time in 50, and the ticks move by 0.15 ms now and then: at 104 Hz it comes after the tick at times. It has every tick all
+	// the same
+	seed = 11;
+	double tick = 0, told = 0;
+	int lost = 0;
+	const double per = PER / 1e6;
+	for (int i = 0; i < 20000; i++) {
+		seed = seed * 1103515245 + 12345;
+		const double wake = told + 0.97 * per + (seed >> 16) % ((seed >> 4) % 50 ? 100 : 1000) / 1000.0;
+		tick += per - ((seed >> 8) % 5 == 0 ? 0.15 : 0);
+		if (wake > tick && !q1_tick_at_once(MS(wake - tick), PER)) {
+			tick += per; // the next one
+			lost++;
+		}
+		told = wake > tick ? wake : tick;
+	}
+	CHECK(lost == 0, "%d ticks lost", lost);
+	CHECK(!q1_tick_at_once(MS(6), PER) && q1_tick_at_once(MS(4), PER), "half a period");
 	printf(failed ? "%d failed\n" : "ok\n", failed);
 	return failed != 0;
 }

@@ -34,12 +34,15 @@ class Used:
 
     def __init__(self, path):
         self.f = open(path, "rb", buffering=0)
-        self.groups = None
+        self.groups, self.mark = None, ""
         sb = os.pread(self.f.fileno(), 1024, 1024)
         u32 = lambda o: struct.unpack_from("<I", sb, o)[0]  # noqa: E731
         u16 = lambda o: struct.unpack_from("<H", sb, o)[0]  # noqa: E731
         if len(sb) < 1024 or u16(56) != 0xEF53 or 1024 << u32(24) != BLOCK or u32(20):
             return  # something else (F2FS, nothing): every block counts
+        # Its superblock holds when it was last mounted and written: a copy that was cut only goes on when Android did not run since.
+        # The bytes in use alone do not tell: files can change in the blocks they have.
+        self.mark = hashlib.sha256(sb).hexdigest()[:16]
         incompat, ro = u32(96), u32(100)
         self.dirty = bool(incompat & 4)  # a journal to replay: the bitmaps may be behind
         big = bool(incompat & 0x80)
@@ -121,13 +124,16 @@ class Blocks:
         self.maps, self.lock, self.writable = {}, threading.Lock(), False
         self.serial = serial
 
+    def number(self):
+        """This headset's serial number, "" when the bootloader did not say it."""
+        if self.serial is None:
+            with open("/proc/cmdline") as f:
+                self.serial = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
+        return self.serial
+
     def ident(self):
         """This headset, without its serial number."""
-        s = self.serial
-        if s is None:
-            with open("/proc/cmdline") as f:
-                s = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
-        return hashlib.sha256(b"quest1-backup:" + s.encode()).hexdigest()[:16]
+        return hashlib.sha256(b"quest1-backup:" + self.number().encode()).hexdigest()[:16]
 
     def dev(self, name):
         if name not in READABLE or not self.devs.get(name):
@@ -155,7 +161,8 @@ class Blocks:
                 self.forget()
                 m = self.map(n)
             out.append({"name": n, "size": size, "used": m.used(size) if m else size})
-        return {"id": self.ident(), "slot": bootimg.cmdline_slot() or "a", "chunk": CHUNK, "parts": out}
+        return {"id": self.ident(), "slot": bootimg.cmdline_slot() or "a", "chunk": CHUNK, "parts": out,
+                "mark": self.map("userdata").mark}
 
     def read(self, name, n):
         dev, m = self.dev(name), self.map(name)

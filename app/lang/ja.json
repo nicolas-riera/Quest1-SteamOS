@@ -63,7 +63,7 @@
  "waiting-quest": "Oculus Questを待っています…",
  "choose": "どのヘッドセットを使いますか？",
  "searching": "ほかのデバイスを探しています…",
- "serial-end": "シリアル番号の末尾 {0}",
+ "serial-number": "シリアル番号 {0}",
  "compatible": "対応",
  "incompatible": "非対応",
  "android-device": "Androidデバイス",
@@ -312,6 +312,8 @@
  "err-no-release": "安定版はまだありません。設定でテスト版を選んでください。",
  "err-first-start": "SteamOSの応答がまだありません。ヘッドセットを装着して、SteamOSが表示されていれば問題ありません。",
  "err-disk": "ヘッドセットのディスクを開けませんでした：{0}",
+ "err-no-smb": "このPCにはネットワーク共有を開けるものがありません。インストールするもの：{0}",
+ "err-no-terminal": "このPCにターミナルが見つかりません。",
  "err-ssh": "ヘッドセットが応答しませんでした：{0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "今すぐヘッドセットを再起動しますか？",
  "cli-update-now": "今すぐアップデートしますか？",
  "cli-current": "SteamOSは最新です。",
- "cli-made": "バックアップ： {0}"
+ "cli-made": "バックアップ： {0}",
+ "headsets": "ヘッドセット",
+ "forget-headset": "リストから外す",
+ "add-headset": "ヘッドセットを追加",
+ "last-backup": "{0} のバックアップ",
+ "other-headset": "これはヘッドセット {0} ではありません。{0} だけを接続してください。",
+ "backup-of-headset": "このバックアップはヘッドセット {0} のものです。"
 }

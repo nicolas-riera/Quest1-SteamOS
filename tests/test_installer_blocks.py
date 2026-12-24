@@ -75,6 +75,15 @@ def test_a_copy_put_back_is_the_same(headset, tmp_path):
         assert out.read_bytes() == d, n
 
 
+def test_a_headset_that_ran_since_says_another_mark(headset):
+    parts, _ = headset
+    first = blocks.Blocks(serial="S").parts()
+    assert first["mark"] and blocks.Blocks(serial="S").parts() == first  # the installer started again: nothing changed
+    subprocess.run(["debugfs", "-w", "-R", "ssv mtime 20261224120000", str(parts / "userdata")], check=True, capture_output=True)
+    after = blocks.Blocks(serial="S").parts()
+    assert after["mark"] != first["mark"] and after["parts"] == first["parts"]
+
+
 def test_only_what_an_installation_writes_can_be_written(headset):
     b = blocks.Blocks(serial="SERIAL")
     b.erase()

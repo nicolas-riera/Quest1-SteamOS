@@ -363,6 +363,7 @@ static void qs_destroy(struct qd_swapchain *sc)
 	pthread_mutex_lock(&qbd.lock);
 	qbd_free_locked(sc);
 	pthread_mutex_unlock(&qbd.lock);
+	qer_reset();
 	qs_twins_forget(sc);
 	for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)
 		for (int h = 0; h < 2; h++)

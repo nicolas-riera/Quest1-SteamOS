@@ -133,6 +133,25 @@ StandardError=kmsg
 WantedBy=systemd-poweroff.service
 EOF
 systemctl enable quest1-charge-poweroff.service
+# A hot headset that powers off keeps its fan at full speed until the power goes (q1-fan-bye; not at a restart or a sleep).
+# Nothing runs before: one short job among the first of the shutdown.
+install -Dm755 "$(dirname "$0")/q1-fan-bye.sh" /usr/local/sbin/q1-fan-bye
+cat > /etc/systemd/system/quest1-fan-bye.service <<'EOF'
+[Unit]
+Description=Fan: full speed while a hot headset powers off
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/q1-fan-bye
+TimeoutStartSec=5s
+StandardOutput=kmsg
+StandardError=kmsg
+
+[Install]
+WantedBy=poweroff.target
+EOF
+systemctl enable quest1-fan-bye.service
 # the power LED (src/q1led, built into /usr/local/sbin by tools/build-native.sh)
 cat > /etc/systemd/system/quest1-led.service <<'EOF'
 [Unit]

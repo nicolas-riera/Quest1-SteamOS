@@ -628,6 +628,8 @@ static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0;
 #define draw(...) 0
 #define write_cache(...) ((void)0)
 #define mark_lit() ((void)0)
+#define mark_anim(t) ((void)0)
+#define ANIM_FILE "anim"
 #define hold_last_frame(...) true
 """ + begin + """
 static int play(void) {
@@ -1063,3 +1065,16 @@ def test_metas_partitions_are_locked_and_what_we_write_is_not():
     prep = text[text.index("\nprep() {"):text.index("\nwait_proc() {")]
     assert "blockdev --setro" in prep and prep.index("blockdev --setro") < prep.index("mount -t ext4")
     assert all("-o ro,noload" in l for l in prep.splitlines() if "by-name/private" in l)
+
+
+def test_boot_led_marker():
+    """q1splash says when the movie plays, q1-led reads the same file (docs/power-led.md)."""
+    with open(os.path.join(ROOT, "src", "q1splash", "q1splash.c"), encoding="utf-8") as f:
+        splash = f.read()
+    with open(os.path.join(ROOT, "src", "q1led", "q1led.c"), encoding="utf-8") as f:
+        led = f.read()
+    path = re.search(r'#define ANIM_FILE "([^"]+)"', splash).group(1)
+    assert re.search(r'#define BOOT_ANIM "([^"]+)"', led).group(1) == path
+    # there from the first animated frame to the end of the loop, however it ends
+    start = splash.index("mark_anim(t);")
+    assert splash.index("while (frame && !stop") < start < splash.index("unlink(ANIM_FILE); // the movie is over")

@@ -235,7 +235,8 @@ static struct
 	unsigned runs;         //!< eyes begun in this recording
 	// the eye's latest pass into its gralloc buffer (quest1_hud.c goes out of it and back)
 	uint64_t cur_rp, cur_fb, app_fb; //!< the app's render pass, the twin framebuffer, the app's framebuffer
-	VkRect2D area;
+	VkRect2D area, full; //!< what its passes cover (quest1_eyerect.c), what the app asked for
+	bool part;        //!< the first may be the smaller one
 	bool hud_cleared; //!< the eye's buffer of head-locked overlays was cleared in this run
 	bool hud_open;    //!< the open render pass is the one into that buffer (quest1_hud.c, qh_leave goes back)
 	bool drawn;       //!< something was drawn into an eye's own buffer in this recording

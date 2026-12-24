@@ -35,6 +35,7 @@ struct sim
 	bool dark;               //!< ... or the panel stops
 	int64_t underruns;
 	int wrong;  //!< so many power-ups go wrong: 90 underruns every 100 ms, at any rate, until the next one
+	int no_link; //!< so many power-ups bring no picture: the vsyncs stay as they were, the panel gives no signal
 	int resets;
 	bool no_te; //!< the kernel gives no time for the panel's frame signal
 	int64_t te;
@@ -48,7 +49,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 {
 	const int64_t lit = s->now + 400 * MS; // the panels' first signals come a while after they are lit
 	for (int64_t end = s->now + ns; s->now < end; s->now += 100 * MS) {
-		if (on && !s->stuck && s->now - s->applied_ns >= 100 * MS) {
+		if (on && !s->stuck && s->no_link == 0 && s->now - s->applied_ns >= 100 * MS) {
 			s->panels = s->kernel;
 		}
 		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
@@ -58,7 +59,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 		if (on && s->wrong > 0) {
 			s->underruns += 90;
 		}
-		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
+		if (on && s->no_link == 0 && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 			s->te = s->now - 5 * MS;
 		}
 		const uint32_t before = s->kernel;
@@ -88,6 +89,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 				s->kernel = hz;
 				s->powers++;
 				s->wrong -= s->wrong > 0;
+				s->no_link -= s->no_link > 0;
 				s->resets += (d & Q1_REFRESH_RESET) != 0;
 			}
 			s->applied_ns = s->now;
@@ -259,8 +261,8 @@ test_failures(void)
 		s.bad_hz = hz;
 		s.dark = true;
 		run(&s, 72, true, true, 3000 * MS);
-		run(&s, hz, true, true, 1700 * MS);
-		CHECK(s.failed && s.panels == 72);
+		run(&s, hz, true, true, (i ? 3400 : 1700) * MS); // (104: one more power-up first)
+		CHECK(s.failed && s.panels == 72 && s.resets == i);
 		// where its signal is not to be had, it says nothing
 		s = headset(BOTH);
 		s.no_te = true;
@@ -328,6 +330,18 @@ test_came_up_wrong(void)
 	s.wrong = 1;
 	run(&s, 104, true, true, 3000 * MS);
 	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
+	// the power-up to 104 brings no picture (90 to 104 under a stream, 2026-12-24): the next one does, 104 stays on offer.
+	// One such try for a rate that is new, three for one worn before
+	for (int known = 0; known < 2; known++) {
+		for (int times = 1; times <= 4; times++) {
+			s = headset(BOTH);
+			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 1 | 1u << 2 : 1u << 1);
+			run(&s, 90, true, true, 5000 * MS);
+			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
+			run(&s, 104, true, true, 15000 * MS);
+			CHECK(s.failed == (times > (known ? 3 : 1)) && s.panels == (s.failed ? 72 : 104));
+		}
+	}
 	// it does not help: three times a minute, no more
 	s = headset(BOTH);
 	s.wrong = 1000;

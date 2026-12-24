@@ -224,6 +224,7 @@ def test_exitrd_fallback(tmp_path, action, detach, expected):
     body = script.split('exec >/dev/kmsg 2>&1\n', 1)[1]
     body = body.replace('/bin/busybox', 'fake_busybox').replace('/bin/q1charger', 'fake_charger')
     body = body.replace('/sys/devices/system/cpu/cpufreq/', './')
+    body = body.replace('/sys/class/hwmon/', './')
     assert "/bin/" not in body and "/sys/" not in body
     mocks = """
 fake_busybox() {

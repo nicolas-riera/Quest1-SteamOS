@@ -47,6 +47,11 @@ pub fn tools() -> &'static Tools {
 
 /// Runs a program to its end, at most `secs` seconds; its output, both streams.
 fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
+    #[cfg(test)]
+    if true {
+        // (never the PC's own: a test must not reach a headset that is plugged in)
+        return super::fake::tool(bin.file_stem().is_some_and(|s| s == "adb"), args); // (adb.exe in a build that holds it)
+    }
     use std::process::Stdio;
     let mut c = sys::quiet(bin);
     let mut child = c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {}", bin.display(), super::plain(&e)))?;
@@ -97,6 +102,10 @@ pub fn fastboot(serial: &str, args: &[&str], secs: u64) -> Result<String, String
 /// (serial, state) of what adb sees: "device", "unauthorized", "offline"... Asked of its server, without a new process each time.
 pub fn adb_devices() -> Vec<(String, String)> {
     let ask = || -> std::io::Result<String> {
+        #[cfg(test)]
+        if true {
+            return Ok(format!("OKAY0000{}", super::fake::tool(true, &["devices"]).unwrap_or_default()));
+        }
         let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], 5037).into(), Duration::from_millis(400))?;
         s.set_read_timeout(Some(Duration::from_secs(3)))?;
         s.write_all(b"000chost:devices")?;

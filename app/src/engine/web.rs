@@ -156,7 +156,7 @@ pub fn download(url: &str, out: &Path, want: &str, stop: &Stop, mut told: impl F
         if attempt > 0 {
             stop.sleep(1500 * attempt)?;
         }
-        match one(url, &part, stop, &mut told) {
+        match one(url, &part, stop, SILENCE, &mut told) {
             Ok(got) if got == want => return Ok(std::fs::rename(&part, out)?),
             Ok(got) => {
                 last = Fault::Told("err-net-files", vec![format!("sha256 {got}, {want} expected")]);
@@ -172,21 +172,44 @@ pub fn download(url: &str, out: &Path, want: &str, stop: &Stop, mut told: impl F
     Err(last)
 }
 
-fn one(url: &str, part: &Path, stop: &Stop, told: &mut impl FnMut(u64)) -> Res<String> {
-    let mut r = HTTP.get(url).call().map_err(fault)?;
-    let mut from = r.body_mut().with_config().limit(4 << 30).reader();
+/// A connection without a byte for that long is given up (as installer/q1net.py does).
+const SILENCE: Duration = Duration::from_secs(20);
+
+fn one(url: &str, part: &Path, stop: &Stop, silence: Duration, told: &mut impl FnMut(u64)) -> Res<String> {
+    let r = HTTP.get(url).call().map_err(fault)?;
+    let mut from = r.into_body().into_with_config().limit(4 << 30).reader();
+    // read by a thread of its own: a Wi-Fi that went leaves a read that never ends, and nothing could stop the work any more
+    let (give, take) = std::sync::mpsc::sync_channel(16);
+    std::thread::spawn(move || {
+        loop {
+            let mut b = vec![0; 1 << 17];
+            let r = from.read(&mut b).map(|k| {
+                b.truncate(k);
+                b
+            });
+            let last = r.as_ref().map_or(true, Vec::is_empty);
+            if give.send(r).is_err() || last {
+                return;
+            }
+        }
+    });
     let mut to = std::fs::File::create(part)?;
-    let (mut h, mut b, mut n) = (Sha256::new(), vec![0; 1 << 17], 0u64);
+    let (mut h, mut n, mut heard) = (Sha256::new(), 0u64, std::time::Instant::now());
     loop {
         stop.check()?;
-        let k = from.read(&mut b).map_err(|e| Fault::Net(super::plain(&e)))?;
-        if k == 0 {
+        let b = match take.recv_timeout(Duration::from_millis(200)) {
+            Ok(r) => r.map_err(|e| Fault::Net(super::plain(&e)))?,
+            Err(_) if heard.elapsed() < silence => continue,
+            Err(_) => return Err(Fault::Net(format!("nothing came for {} s", silence.as_secs()))),
+        };
+        if b.is_empty() {
             to.sync_all()?;
             return Ok(hex(&h.finalize()));
         }
-        to.write_all(&b[..k])?;
-        h.update(&b[..k]);
-        n += k as u64;
+        heard = std::time::Instant::now();
+        to.write_all(&b)?;
+        h.update(&b);
+        n += b.len() as u64;
         told(n);
     }
 }
@@ -301,6 +324,30 @@ mod tests {
         assert!(!later("1.0.0", "1.0.0"));
         assert!(!later("test", "1.0.0"));
         assert!(!later("1.0.0", "dev"));
+    }
+
+    #[test]
+    fn a_connection_gone_silent_holds_nobody() {
+        // a server that says 100 bytes, gives 5 and stays there
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0; 4096]);
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n12345");
+                kept.push(c);
+            }
+        });
+        let part = std::env::temp_dir().join(format!("q1-silent-{}", std::process::id()));
+        let start = std::time::Instant::now();
+        let got = one(&url, &part, &Stop::default(), Duration::from_secs(1), &mut |_| {});
+        assert!(matches!(got, Err(Fault::Net(_))) && start.elapsed() >= Duration::from_secs(1), "{got:?}");
+        let (stop, start) = (Stop::default(), std::time::Instant::now());
+        let asks = stop.clone();
+        let got = one(&url, &part, &stop, SILENCE, &mut |_| asks.stop());
+        assert!(got == Err(Fault::Cancelled) && start.elapsed() < Duration::from_secs(5), "{got:?}");
+        std::fs::remove_file(part).unwrap();
     }
 
     #[test]

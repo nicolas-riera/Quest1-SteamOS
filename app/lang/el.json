@@ -63,7 +63,7 @@
  "waiting-quest": "Αναμονή για Oculus Quest…",
  "choose": "Ποιο headset θέλετε να χρησιμοποιήσετε;",
  "searching": "Αναζήτηση άλλων συσκευών…",
- "serial-end": "σειριακός αριθμός που λήγει σε {0}",
+ "serial-number": "σειριακός αριθμός {0}",
  "compatible": "Συμβατό",
  "incompatible": "Μη συμβατό",
  "android-device": "Συσκευή Android",
@@ -312,6 +312,8 @@
  "err-no-release": "Δεν υπάρχει ακόμη σταθερή έκδοση. Επιλέξτε τις δοκιμαστικές στις ρυθμίσεις.",
  "err-first-start": "Το SteamOS δεν έχει απαντήσει ακόμη. Φορέστε το headset: αν δείχνει SteamOS, όλα καλά.",
  "err-disk": "Ο δίσκος του headset δεν άνοιξε: {0}",
+ "err-no-smb": "Τίποτα σε αυτόν τον υπολογιστή δεν ανοίγει κοινόχρηστους φακέλους δικτύου. Προς εγκατάσταση: {0}.",
+ "err-no-terminal": "Δεν βρέθηκε τερματικό σε αυτόν τον υπολογιστή.",
  "err-ssh": "Το headset δεν απάντησε: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "Επανεκκίνηση του headset τώρα;",
  "cli-update-now": "Ενημέρωση τώρα;",
  "cli-current": "Το SteamOS είναι ενημερωμένο.",
- "cli-made": "Αντίγραφο: {0}"
+ "cli-made": "Αντίγραφο: {0}",
+ "headsets": "Headset",
+ "forget-headset": "Αφαίρεση από τη λίστα",
+ "add-headset": "Προσθήκη headset",
+ "last-backup": "Αντίγραφο από {0}",
+ "other-headset": "Αυτό δεν είναι το headset {0}. Αφήστε συνδεδεμένο μόνο εκείνο.",
+ "backup-of-headset": "Αυτό το αντίγραφο είναι του headset {0}."
 }

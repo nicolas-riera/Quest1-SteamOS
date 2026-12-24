@@ -58,8 +58,8 @@ UNITS = tuple(name + ".service" for name in """
     q1-oobe-done q1-pairing q1-perfhud q1-ptprovider q1-qam q1-shmclean q1-steamos-manager q1-steamui-patch q1-trim
     q1-wifikeys q1-wifipower q1-wmr
     quest1-aecgate quest1-apps quest1-battery quest1-bluetooth quest1-bootlogo quest1-bootsplash quest1-carry
-    quest1-charge-poweroff quest1-chargesound quest1-cpufreq quest1-encore quest1-frame-dashboard quest1-io quest1-jack quest1-led
-    quest1-led-bye
+    quest1-charge-poweroff quest1-chargesound quest1-cpufreq quest1-encore quest1-fan-bye quest1-frame-dashboard quest1-io quest1-jack
+    quest1-led quest1-led-bye
     quest1-pair quest1-powerbutton quest1-prefetch quest1-radios quest1-share quest1-steamvr quest1-swapfile quest1-update
     quest1-update-confirm quest1-usb-shell
     quest1-video-nodes quest1-volkeys quest1-vrsession quest1-zram

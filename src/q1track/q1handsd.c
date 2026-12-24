@@ -725,6 +725,7 @@ static int do_serve(double hz)
 	int64_t next = now_ns(), last_policy = 0, last_switch = 0, last_log = 0;
 	int policy = 0, use_ctl = 0;
 	struct q1hands_asked asked = {0, 0, repairs_done()};
+	int64_t left_on = 0;
 	uint32_t last_status[2] = {~0u, ~0u}, last_tracked[2] = {2, 2};
 	int64_t last_sample[2] = {0, 0};
 	int new_samples[2] = {0, 0};
@@ -798,6 +799,8 @@ static int do_serve(double hz)
 								      w.head_valid != 0);
 		if (todo != Q1HANDS_FINE)
 			ask_again(&asked, todo);
+		if (q1hands_left_on(&left_on, t, policy && pref_hands == 0, w.hands_enabled != 0))
+			set_hands_pref(0);
 
 		for (int h = 0; h < 2; h++)
 			if (w.hand[h].status != last_status[h] || w.hand[h].tracked != last_tracked[h]) {

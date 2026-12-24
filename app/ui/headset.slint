@@ -57,6 +57,50 @@ component Picture inherits Image {
     accessible-role: none;
 }
 
+// Those this app knows, and those that are plugged in. Everything acts on the one that is shown.
+export component Headsets-page inherits Body {
+    property <bool> wide: self.inner >= 640px;
+    gap: 16px;
+    Title { text: T.headsets; }
+    for h[i] in App.headsets : Rectangle {
+        vertical-stretch: 0;
+        background: touch.has-hover ? Theme.hover : Theme.panel;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: h.shown ? Theme.accent : Theme.border;
+        animate background, border-color { duration: 150ms; easing: ease-out; }
+        accessible-role: radio-button;
+        accessible-checked: h.shown;
+        accessible-label: h.name + ", " + h.detail + ", " + h.state;
+        accessible-action-default => { App.choose-headset(i); }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { App.choose-headset(i); } }
+        VerticalLayout {
+            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 16px;
+                Dot { on: h.shown; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Label { text: h.name; font-weight: 600; horizontal-stretch: 1; }
+                        Label { text: h.state; color: h.there ? Theme.good : Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
+                    }
+                    Label { text: h.detail; color: Theme.dim; }
+                    if h.backup != "" : Label { text: h.backup; color: Theme.dim; }
+                }
+                if h.listed && root.wide : VerticalLayout { alignment: center; Button { small: true; text: T.forget-headset; clicked => { App.forget-headset(i); } } }
+            }
+            if h.listed && !root.wide : HorizontalLayout { alignment: start; padding-left: 36px; Button { small: true; text: T.forget-headset; clicked => { App.forget-headset(i); } } }
+        }
+    }
+    Filler { }
+    HorizontalLayout { alignment: start; Button { text: T.add-headset; clicked => { App.start(); } } }
+}
+
 export component Headset-page inherits Body {
     property <bool> on: App.headset == Headset.usb || App.headset == Headset.reverted;
     property <bool> wide: self.inner >= 640px;

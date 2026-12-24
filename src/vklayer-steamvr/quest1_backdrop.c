@@ -122,6 +122,7 @@ static struct
 	_Atomic unsigned n_frame, n_draw, n_keep, n_all, n_full;
 } qbd = {PTHREAD_MUTEX_INITIALIZER, .eye = {{.cur = -1}, {.cur = -1}}};
 
+static _Atomic bool qer_is_off;
 static bool qbd_off(void)
 {
 	static _Atomic uint64_t checked;
@@ -136,8 +137,14 @@ static bool qbd_off(void)
 			fclose(f);
 		}
 		off = strstr(b, "nobackdrop") != NULL;
+		qer_is_off = strstr(b, "wholeeye") != NULL;
 	}
 	return off;
+}
+static bool qer_off(void)
+{
+	qbd_off();
+	return qer_is_off;
 }
 
 //! The thread that makes the buffers, once, as qh_make does those of the head-locked overlays
@@ -333,13 +340,14 @@ static bool qbd_enter(VkCommandBuffer cb)
 	VkFramebuffer fb = qs_scene_twin(device_of(cb)->handle, (VkFramebuffer)s.app_fb, qbd.b[s.eye][s.bd_buf].img);
 	if (!fb)
 		return false;
-	qbd_switch(cb, (VkRenderPass)s.cur_rp, fb, s.area, false);
+	qbd_switch(cb, (VkRenderPass)s.cur_rp, fb, s.full, false);
 	if (!s.bd_cleared) {
+		qer_clear_around(cb, s.area); // (the frame's pass cleared its depth there only)
 		static PFN_vkCmdClearAttachments clear;
 		if (!clear)
 			clear = (PFN_vkCmdClearAttachments)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdClearAttachments");
 		VkClearAttachment ca = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 1}}}};
-		VkClearRect cr = {s.area, 0, 1};
+		VkClearRect cr = {s.full, 0, 1};
 		clear(cb, 1, &ca, 1, &cr);
 	}
 	pthread_mutex_lock(&qs_cbst_lock);
@@ -432,13 +440,40 @@ static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 	return QBD_IS_OVER;
 }
 
+//! Before a draw of the frame's own at `rect` (NULL: its place is not known), into the eye's open pass: over the whole eye from here on
+//! when it does not fit in it (quest1_eyerect.c)
+static void qbd_fits(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect)
+{
+	const int w = (int)qs_scene_w, h = (int)qs_scene_h;
+	const struct qhr a = {s->area.offset.x, s->area.offset.y, s->area.offset.x + (int)s->area.extent.width,
+	                      s->area.offset.y + (int)s->area.extent.height};
+	const struct qhr r = rect ? qhr_quad(rect, w, h) : (struct qhr){0, 0, 0, 0};
+	pthread_mutex_lock(&qer.lock);
+	const bool fits = qer_draw(&qer.eye[s->eye], &qer.buf[s->idx][s->eye], rect ? &r : NULL, a, w, h);
+	pthread_mutex_unlock(&qer.lock);
+	if (fits)
+		return;
+	atomic_fetch_add(&qer.n_grown, 1);
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e)
+		e->area = e->full;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	qbd_switch(cb, (VkRenderPass)s->cur_rp, (VkFramebuffer)s->cur_fb, s->full, true);
+	struct rm_cb *c = rm_get(cb);
+	if (c && c->cand)
+		c->area = s->full;
+	qer_clear_around(cb, s->area);
+}
+
 //! After what a draw of the frame's own needed was made ready (it was not a head-locked overlay, drawn apart): the part of the eye it
 //! covers.
 static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	const bool run = e && e->in_run && e->redirect && e->bd_seen && e->idx >= 0 && e->idx < QD_MAX_IMAGES;
+	const bool run = e && e->in_run && e->redirect && (e->bd_seen || e->compose) && e->idx >= 0 && e->idx < QD_MAX_IMAGES &&
+	                 e->eye >= 0 && e->eye <= 1;
 	const typeof(qs_cbst[0]) s = run ? *e : (typeof(qs_cbst[0])){0};
 	pthread_mutex_unlock(&qs_cbst_lock);
 	if (!run)
@@ -469,8 +504,11 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	}
 	if (qs_trace_left > 0 && known && covers)
 		LOG("trace: over the surroundings of eye %d: %.2f %.2f to %.2f %.2f\n", s.eye, rect[0], rect[1], rect[2], rect[3]);
-	pthread_mutex_lock(&qbd.lock);
-	struct q1d_stream_half *h = &qbd.half[s.idx][s.eye];
+	if (s.part && (covers || !known))
+		qbd_fits(cb, &s, known ? rect : NULL);
+	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;
+	pthread_mutex_lock(lock);
+	struct q1d_stream_half *h = s.compose ? &qer.over[s.idx][s.eye] : &qbd.half[s.idx][s.eye];
 	if (!known) {
 		h->ncover = Q1D_COVER_ALL;
 		atomic_fetch_add(&qbd.n_all, 1);
@@ -482,8 +520,30 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n)
 	} else if (covers) {
 		qbd_cover(h, rect);
 	}
-	qbd.eye[s.eye].area = qbd_cover_area(h);
-	pthread_mutex_unlock(&qbd.lock);
+	if (!s.compose)
+		qbd.eye[s.eye].area = qbd_cover_area(h);
+	pthread_mutex_unlock(lock);
+}
+
+//! Before a clear of the app's in an eye's pass: it may be anywhere.
+static void qbd_covers_all(VkCommandBuffer cb)
+{
+	if (!qs_scene_w)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const bool run = e && e->in_run && e->redirect && (e->bd_seen || e->compose) && e->idx >= 0 && e->idx < QD_MAX_IMAGES &&
+	                 e->eye >= 0 && e->eye <= 1;
+	const typeof(qs_cbst[0]) s = run ? *e : (typeof(qs_cbst[0])){0};
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!run)
+		return;
+	if (s.part)
+		qbd_fits(cb, &s, NULL);
+	pthread_mutex_t *lock = s.compose ? &qer.lock : &qbd.lock;
+	pthread_mutex_lock(lock);
+	(s.compose ? &qer.over[s.idx][s.eye] : &qbd.half[s.idx][s.eye])->ncover = Q1D_COVER_ALL;
+	pthread_mutex_unlock(lock);
 }
 
 //! Before a draw whose counts are the GPU's: false when it is not to be made.
@@ -586,6 +646,7 @@ static void qbd_stats(void)
 	last = t;
 	unsigned f = atomic_exchange(&qbd.n_frame, 0), d = atomic_exchange(&qbd.n_draw, 0), k = atomic_exchange(&qbd.n_keep, 0),
 	         a = atomic_exchange(&qbd.n_all, 0), full = atomic_exchange(&qbd.n_full, 0);
+	qer_stats();
 	if (d || k || full)
 		LOG("backdrop: of the eyes of 5 s, %u drew the surroundings apart, %u showed older ones, %u drew them in the frame (%u: too much "
 		    "over them, %.0f %% %.0f %% now); %u draws over them of unknown place\n",

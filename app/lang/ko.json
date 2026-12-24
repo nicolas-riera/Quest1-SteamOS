@@ -63,7 +63,7 @@
  "waiting-quest": "Oculus Quest를 기다리는 중…",
  "choose": "어떤 헤드셋을 사용할까요?",
  "searching": "다른 기기를 찾는 중…",
- "serial-end": "일련번호 끝자리 {0}",
+ "serial-number": "일련번호 {0}",
  "compatible": "호환됨",
  "incompatible": "호환 안 됨",
  "android-device": "Android 기기",
@@ -312,6 +312,8 @@
  "err-no-release": "아직 안정 버전이 없습니다. 설정에서 테스트 버전을 선택하세요.",
  "err-first-start": "SteamOS가 아직 응답하지 않았습니다. 헤드셋을 써서 SteamOS가 보이면 정상입니다.",
  "err-disk": "헤드셋 디스크가 열리지 않았습니다: {0}",
+ "err-no-smb": "이 PC에는 네트워크 공유를 여는 프로그램이 없습니다. 설치할 것: {0}",
+ "err-no-terminal": "이 PC에서 터미널을 찾지 못했습니다.",
  "err-ssh": "헤드셋이 응답하지 않았습니다: {0}",
  "unit-b": "B",
  "unit-kb": "KB",
@@ -368,5 +370,11 @@
  "cli-restart-now": "지금 헤드셋을 다시 시작할까요?",
  "cli-update-now": "지금 업데이트할까요?",
  "cli-current": "SteamOS가 최신 상태입니다.",
- "cli-made": "백업: {0}"
+ "cli-made": "백업: {0}",
+ "headsets": "헤드셋",
+ "forget-headset": "목록에서 빼기",
+ "add-headset": "헤드셋 추가",
+ "last-backup": "{0} 백업",
+ "other-headset": "이 헤드셋은 {0}이(가) 아닙니다. 그 헤드셋만 연결해 두세요.",
+ "backup-of-headset": "이 백업은 헤드셋 {0}의 것입니다."
 }

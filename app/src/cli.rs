@@ -70,7 +70,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 o.dev = c.as_deref() == Some("dev");
                 o.release = !o.dev;
             }
-            "--device" => o.device = it.next(),
+            "--serial" | "--device" => o.device = it.next(),
             "--to" => o.to = it.next().map(Into::into),
             "--backup" => o.backup = it.next().map(Into::into),
             "--json" => o.json = true,
@@ -150,7 +150,7 @@ fn help() {
         }
         println!();
     }
-    println!("{}  --lang CODE   --channel stable|test|dev   --device 4F2A   --json   --help", bold(&t("cli-options")));
+    println!("{}  --lang CODE   --channel stable|test|dev   --serial NUMBER   --json   --help", bold(&t("cli-options")));
 }
 
 /// The program is made the last one before anything else, as the window's; it goes on by itself in the new one.
@@ -238,12 +238,12 @@ impl Cli {
                     println!("\n");
                     for (i, d) in quests.iter().enumerate() {
                         println!(
-                            "  {}  {}   {} {}   …{}   {}",
+                            "  {}  {}   {} {}   {}   {}",
                             bold(&(i + 1).to_string()),
                             bold(&scan::title(d)),
                             d.storage,
                             t("unit-gb"),
-                            &d.serial[d.serial.len().saturating_sub(4)..],
+                            d.serial,
                             good(&t("compatible"))
                         );
                     }
@@ -261,7 +261,7 @@ impl Cli {
         let d = self.pick()?;
         let build = tools::getprop(&d.serial, "ro.build.fingerprint");
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), unlocked: None };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: work::meta(&d), unlocked: None };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -345,6 +345,7 @@ impl Cli {
         });
         println!();
         self.erase()?;
+        settings::set_running(None);
         self.go(&d.serial, f.storage, kept)
     }
 
@@ -358,7 +359,7 @@ impl Cli {
     fn go(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));
-        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept }));
+        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept, begun: false }));
         // Ctrl+C would leave a headset half written: it is told so instead
         unsafe { libc::signal(libc::SIGINT, no_stop as *const () as libc::sighandler_t) };
         let _awake = sys::keep_awake();
@@ -373,9 +374,12 @@ impl Cli {
             println!("{}", t("cli-try-resume"));
             return Err(e);
         }
+        let who = settings::running().map(|r| r.serial).unwrap_or_default();
+        if let Some(b) = settings::running().and_then(|r| r.backup) {
+            self.set.backups_made.insert(who.clone(), b);
+        }
         settings::set_running(None);
-        self.set.installed = true;
-        self.set.headset = Some(Known { storage, seen: work::now(), ..Default::default() });
+        self.set.saw(Known { serial: who, storage, seen: work::now(), ..Default::default() });
         settings::save(&self.set);
         println!("\n{} {} {}", good("✓"), good(&t("done")), t("note-done"));
         for i in 1..=3 {
@@ -394,12 +398,14 @@ impl Cli {
         match r {
             Ok(p) => {
                 println!("{} {}", good("✓"), tf("cli-made", &[&p.to_string_lossy()]));
-                self.set.last_backup = Some(p.clone());
+                self.set.backups_made.insert(d.serial.clone(), p.clone());
                 self.set.backups = folder;
                 settings::save(&self.set);
                 Ok(p)
             }
             Err(e) => {
+                // the headset is still in the installer, where neither adb nor fastboot would find it again
+                work::leave(&d.serial);
                 println!("{}", t("nothing-changed"));
                 if matches!(e, Fault::Room(_)) {
                     println!("{}", t("cli-other-folder"));
@@ -415,8 +421,7 @@ impl Cli {
         let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
         self.save(&d, folder, &build)?;
         // the headset is still in the installer: back to where it was
-        let a = agent::Agent::default();
-        let _ = a.post("/reboot", &serde_json::json!({"target": ""}));
+        work::leave(&d.serial);
         Ok(())
     }
 
@@ -436,10 +441,13 @@ impl Cli {
             }
             std::thread::sleep(Duration::from_secs(1));
         };
-        let quest = seen.devices.iter().find(|d| d.is_quest());
+        let mine = |serial: &str| self.o.device.as_ref().is_none_or(|e| serial.ends_with(e.as_str()));
+        let quest = seen.quests().find(|d| mine(&d.serial));
         let on = seen.steamos == headset::Link::On;
-        let k = if on { Some(headset::state()?) } else { None };
-        let word = match (seen.steamos, quest.map(|d| d.mode)) {
+        let k = if on { Some(headset::state()?).filter(|k| mine(&k.serial)) } else { None };
+        let on = k.is_some();
+        let link = if on || seen.steamos == headset::Link::Starting { seen.steamos } else { headset::Link::Nothing };
+        let word = match (link, quest.map(|d| d.mode)) {
             (headset::Link::On, _) if k.as_ref().is_some_and(|k| k.asleep) => "asleep",
             (headset::Link::On, _) => "usb",
             (headset::Link::Starting, _) => "starting",
@@ -447,19 +455,21 @@ impl Cli {
             (_, Some(_)) => "horizon",
             _ => "away",
         };
-        let last = self.set.headset.clone();
+        let last = self.set.headsets.iter().find(|k| mine(&k.serial)).cloned();
+        let serial = k.as_ref().map(|k| k.serial.clone()).or(quest.map(|d| d.serial.clone())).or(last.as_ref().map(|l| l.serial.clone())).unwrap_or_default();
         if self.o.json {
             let k = k.unwrap_or_default();
             println!(
                 "{}",
-                serde_json::json!({"state": word, "battery": k.battery, "charging": k.charging, "used": k.used, "size": k.size, "version": k.version, "release": k.release, "previous": k.previous})
+                serde_json::json!({"state": word, "serial": serial, "battery": k.battery, "charging": k.charging, "used": k.used, "size": k.size, "version": k.version, "release": k.release, "previous": k.previous})
             );
             return Ok(());
         }
         let storage = k.as_ref().map(|k| scan::model(k.size)).or(quest.map(|d| d.storage)).or(last.as_ref().map(|l| l.storage)).unwrap_or(0);
         let gb = if storage > 0 { format!(", {storage} {}", t("unit-gb")) } else { String::new() };
         let state = t(&format!("state-{word}"));
-        println!("{}{gb}   {}\n", bold("Oculus Quest"), if on { good(&state) } else { warn(&state) });
+        let number = if serial.is_empty() { String::new() } else { format!(", {}", tf("serial-number", &[&serial])) };
+        println!("{}{gb}{number}   {}\n", bold("Oculus Quest"), if on { good(&state) } else { warn(&state) });
         let Some(k) = k else {
             println!(
                 "{}",
@@ -487,13 +497,19 @@ impl Cli {
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
         }
-        self.set.headset = Some(Known { storage, battery: k.battery, used: k.used, version: name, seen: work::now() });
+        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, version: name, seen: work::now() });
         settings::save(&self.set);
         Ok(())
     }
 
-    fn there(&self) -> engine::Res<()> {
-        if headset::link() == headset::Link::On { Ok(()) } else { Err(Fault::Told("cli-no-headset", Vec::new())) }
+    /// The headset that runs SteamOS, by its number ("" when it does not say it): the one that was asked for, or whichever is there.
+    fn there(&self) -> engine::Res<String> {
+        if headset::link() != headset::Link::On {
+            return Err(Fault::Told("cli-no-headset", Vec::new()));
+        }
+        let Some(asked) = &self.o.device else { return Ok(headset::state().map(|k| k.serial).unwrap_or_default()) };
+        let serial = headset::state()?.serial;
+        if serial.ends_with(asked.as_str()) { Ok(serial) } else { Err(Fault::Told("other-headset", vec![asked.clone()])) }
     }
 
     fn files(&self) -> engine::Res<()> {
@@ -502,14 +518,13 @@ impl Cli {
             println!("{} {}", good("✓"), t("cli-closed"));
             return Ok(());
         }
-        self.there()?;
-        headset::open_files()?;
+        headset::open_files(&self.there()?)?;
         println!("{} {}\n{}", good("✓"), t("cli-opened"), t("cli-close"));
         Ok(())
     }
 
     fn shell(&self) -> ExitCode {
-        match self.there().and_then(|()| headset::shell_here(&self.o.rest)) {
+        match self.there().and_then(|who| headset::shell_here(&who, &self.o.rest)) {
             Ok(n) => ExitCode::from(n as u8),
             Err(e) => {
                 eprintln!("{}", bad(&said(&e)));
@@ -519,7 +534,7 @@ impl Cli {
     }
 
     fn update(&self) -> engine::Res<()> {
-        self.there()?;
+        let who = self.there()?;
         let k = headset::state()?;
         // (a version built here only when it is asked for: the headset of someone who builds may well follow the releases)
         let (channel, next) = if self.o.dev {
@@ -541,30 +556,30 @@ impl Cli {
         self.agree(&t("cli-update-now"))?;
         let (w, bar) =
             self.work("", &[("prep", 1.0), ("pkgs", 10.0), ("frame", 6.0), ("meta", 2.0), ("hands", 1.0), ("ours", 3.0), ("finish", 1.0)], copy_name);
-        let r2 = headset::update(channel, w.tell.clone(), Stop::default());
+        let r2 = headset::update(&who, channel, w.tell.clone(), Stop::default());
         bar.end(r2.is_ok());
         r2?;
         println!("{} {} {}", good("✓"), good(&t("update-ready")), tf("update-next", &[&next]));
         if self.agree(&t("cli-restart-now")).is_ok() {
-            headset::restart()?;
+            headset::restart(&who)?;
         }
         Ok(())
     }
 
     fn rollback(&self) -> engine::Res<()> {
-        self.there()?;
+        let who = self.there()?;
         let k = headset::state()?;
         if k.previous.is_empty() {
             return Err(Fault::Other("there is no version before this one".into()));
         }
         self.agree(&tf("rollback-effect", &[&crate::gui::name(&k.previous_release, &k.previous)]))?;
-        headset::rollback()
+        headset::rollback(&who)
     }
 
     fn repair(&self) -> engine::Res<()> {
         println!("{} {}", good(&t("keeps-data")), t("repair-effect"));
+        let serial = self.serial()?;
         self.agree(&t("repair-steamos"))?;
-        let serial = self.serial();
         let _awake = sys::keep_awake();
         let (w, bar) = self.work(&serial, work::REPAIR, copy_name);
         let r = w.repair();
@@ -574,22 +589,31 @@ impl Cli {
         Ok(())
     }
 
-    /// The headset's serial number when it says one now; one that runs SteamOS tells it in its bootloader.
-    fn serial(&self) -> String {
-        scan::Scanner::default().look().devices.into_iter().find(|d| d.is_quest()).map(|d| d.serial).unwrap_or_default()
+    /// The headset to work on, by its number: the one that was asked for, or the one that is plugged in; of several, which one is asked.
+    /// "" when it does not say it yet.
+    fn serial(&self) -> engine::Res<String> {
+        let seen = scan::Scanner::default().look();
+        let steamos = if seen.steamos == headset::Link::On { headset::state().map(|k| k.serial).unwrap_or_default() } else { String::new() };
+        which(seen.plugged(&steamos), self.o.device.as_deref(), |all| {
+            for (i, s) in all.iter().enumerate() {
+                println!("  {}  {}   {s}", bold(&(i + 1).to_string()), bold("Oculus Quest"));
+            }
+            println!("\n{}", t("cli-only-that"));
+            ask(&tf("cli-which", &[&all.len().to_string()]))
+        })
     }
 
     fn stock(&mut self) -> engine::Res<()> {
         let from = self.o.backup.clone();
+        let serial = self.serial()?;
         if let Some(p) = &from {
-            let h = backup::about(p)?;
+            let h = backup::of(p, &serial)?;
             println!("{}  {}", bold(&t("with-backup")), h.made);
         } else {
             println!("{}", bold(&t("as-new")));
         }
         println!("{} {}", bad(&t("confirm")), t("horizon-warning"));
         self.erase()?;
-        let serial = self.serial();
         let _awake = sys::keep_awake();
         let steps = match &from {
             Some(p) => backup::steps(p),
@@ -602,8 +626,8 @@ impl Cli {
         };
         bar.end(r.is_ok());
         r?;
-        self.set.installed = false;
-        self.set.headset = None;
+        let gone = if self.set.lists(&serial) { serial } else { self.set.chosen.clone() };
+        self.set.gone(&gone);
         settings::save(&self.set);
         println!("{} {} {}", good("✓"), good(&t("horizon-back")), t(if from.is_some() { "horizon-back-end" } else { "horizon-new-end" }));
         Ok(())
@@ -614,10 +638,23 @@ impl Cli {
             println!("{}", logs::report(""));
             return Ok(());
         }
-        self.there()?;
-        let p = headset::logs(&self.o.to.clone().unwrap_or(sys::documents()))?;
+        let who = self.there()?;
+        let p = headset::logs(&who, &self.o.to.clone().unwrap_or(sys::documents()))?;
         println!("{} {}", good("✓"), tf("logs-got", &[&p.to_string_lossy()]));
         Ok(())
+    }
+}
+
+/// Of the headsets that are plugged in: the one whose number ends as asked, the only one, or the answer of `ask`.
+fn which(mut all: Vec<String>, asked: Option<&str>, ask: impl Fn(&[String]) -> String) -> engine::Res<String> {
+    if let Some(a) = asked {
+        // (one that has not said its number is not taken for the one that was asked for; its own check comes with the work)
+        all.retain(|s| s.ends_with(a));
+        return all.pop().ok_or_else(|| Fault::Told("other-headset", vec![a.into()]));
+    }
+    match all.len() {
+        0 | 1 => Ok(all.pop().unwrap_or_default()),
+        _ => ask(&all).parse::<usize>().ok().and_then(|i| all.get(i.wrapping_sub(1)).cloned()).ok_or(Fault::Cancelled),
     }
 }
 
@@ -649,6 +686,7 @@ const WIDE: usize = 48;
 impl Bar {
     fn event(&self, e: Event) {
         match &e {
+            Event::Headset(s) => settings::of(s),
             Event::Led(c) => *self.led.lock().unwrap() = *c,
             Event::Log(l) => logs::line(l),
             Event::Lost(true) => self.say(&warn(&format!("{}. {}", t("unplugged"), t("waiting-headset")))),
@@ -718,5 +756,24 @@ impl Bar {
         }
         self.draw(true);
         println!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn which_headset() {
+        let all = || vec!["1PAAAA".to_string(), "1PBBBB".to_string()];
+        let no = |_: &[String]| -> String { panic!("nothing to ask") };
+        assert_eq!(which(all(), Some("BBB"), no), Ok("1PBBBB".into()));
+        assert_eq!(which(all(), Some("C"), no), Err(Fault::Told("other-headset", vec!["C".into()])));
+        assert_eq!(which(vec!["1PAAAA".into()], None, no), Ok("1PAAAA".into()));
+        assert_eq!(which(Vec::new(), None, no), Ok(String::new()), "waited for, as before");
+        assert_eq!(which(all(), None, |_| "2".into()), Ok("1PBBBB".into()));
+        for nothing in ["", "0", "3", "x"] {
+            assert_eq!(which(all(), None, |_| nothing.into()), Err(Fault::Cancelled));
+        }
     }
 }
