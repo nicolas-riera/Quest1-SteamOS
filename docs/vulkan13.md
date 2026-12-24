@@ -35,7 +35,7 @@ for this GPU, `qgl_config.txt` can show it, whether it works is unknown). The pu
 | image_format_list, separate_stencil_usage | 1.2 | hidden | **layer**: hints; the stencil's usage is added to the image's |
 | synchronization2 | 1.3 | no | **Khronos' layer** [V], under ours: old barriers from new ones, a little coarser |
 | dynamic rendering | 1.3 | no | **layer** [V]: a kept render pass and framebuffer. Costs nothing on a tiled GPU: it is a render pass |
-| copy_commands2 | 1.3 | no | **layer** [V]: the same commands |
+| copy_commands2 | 1.3 | hidden | **layer** [V]: the same commands |
 | maintenance4 | 1.3 | no | **layer** [V]: an object is made, asked for its size, destroyed |
 | format_feature_flags2 | 1.3 | no | **layer** [V] |
 | subgroup size control | 1.3 | hidden | **layer**: there is one size (32), so min = max and nothing to choose. `computeFullSubgroups`: **missing** |
@@ -108,7 +108,7 @@ upstream or the driver gives descriptor indexing; 4. the rest of 1.3, for no one
 - `tests/test_vk13.py` runs both (skipped without the headers or lavapipe, which pr-checks.yml does not install today), `src/vk13/test/test_spirv.c` checks the rewritten shaders word by word.
 - Also run by hand, 2026-12-24 [V]: the validation layer *below* ours (what the driver would get: no error but the test's own objects left at the end); the headset's own way of loading
   (`quest1_vkshim.c`, then the layer), alone and with SteamVR's layer below: 19 of 19 each time.
-- **Khronos' conformance tests** (VK-GL-CTS `vulkan-cts-1.3.10.0`, built with its render pass, synchronization, query, imageless framebuffer and API groups only), 2026-12-24 [V],
+- **Khronos' conformance tests** (VK-GL-CTS `vulkan-cts-1.3.10.0`, its render pass, synchronization, query, imageless framebuffer and API groups only: `src/vk13/test/run-cts.sh`), 2026-12-24 [V],
   42,257 cases picked from their list, over the cut-down Mesa driver:
 
   | | Passed | Not supported | Failed |
@@ -122,10 +122,12 @@ upstream or the driver gives descriptor indexing; 4. the rest of 1.3, for no one
 
 ## On the headset
 
-Build with `src/vk13/build.sh` (WSL), copy `out/` to the headset. SteamVR and Steam stopped, through the lock (AGENTS.md, section 5). As root:
+Build with `src/vk13/build.sh` (WSL), copy `out/` to the headset (`scp -r out root@192.168.77.1:/userdata/vk13`). SteamVR and Steam stopped, through the lock (AGENTS.md,
+section 5), nobody wearing it. As root:
 
 ```sh
-timeout 700 bash /userdata/vk13/probe.sh     # ~30 s; log: /userdata/vk13-probe.log
+chmod -R a+rX /userdata/vk13; chmod +x /userdata/vk13/{vk13test,q1vk13,probe.sh}
+timeout 700 bash /userdata/vk13/probe.sh     # about a minute [G]; log: /userdata/vk13-probe.log
 ```
 
 It installs nothing: each step has a private view of `qgl_config.txt` with one more extension shown. A GPU fault is possible in the probes (Qualcomm hid these for a reason); the log names the step.
