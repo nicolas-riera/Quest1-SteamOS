@@ -63,7 +63,7 @@
  "waiting-quest": "Odotetaan Oculus Questia…",
  "choose": "Mitä laseja haluat käyttää?",
  "searching": "Etsitään muita laitteita…",
- "serial-end": "sarjanumeron loppu {0}",
+ "serial-number": "sarjanumero {0}",
  "compatible": "Yhteensopiva",
  "incompatible": "Ei yhteensopiva",
  "android-device": "Android-laite",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Käynnistetäänkö lasit nyt uudelleen?",
  "cli-update-now": "Päivitetäänkö nyt?",
  "cli-current": "SteamOS on ajan tasalla.",
- "cli-made": "Varmuuskopio: {0}"
+ "cli-made": "Varmuuskopio: {0}",
+ "headsets": "Lasit",
+ "forget-headset": "Poista luettelosta",
+ "add-headset": "Lisää lasit",
+ "last-backup": "Varmuuskopio {0}",
+ "other-headset": "Nämä eivät ole lasit {0}. Jätä vain ne kytketyiksi.",
+ "backup-of-headset": "Tämä varmuuskopio on laseista {0}."
 }

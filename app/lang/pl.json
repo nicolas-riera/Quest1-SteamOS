@@ -63,7 +63,7 @@
  "waiting-quest": "Czekanie na Oculus Quest…",
  "choose": "Których gogli chcesz użyć?",
  "searching": "Szukanie innych urządzeń…",
- "serial-end": "numer seryjny kończy się na {0}",
+ "serial-number": "numer seryjny {0}",
  "compatible": "Zgodne",
  "incompatible": "Niezgodne",
  "android-device": "Urządzenie z Androidem",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Uruchomić gogle ponownie teraz?",
  "cli-update-now": "Zaktualizować teraz?",
  "cli-current": "SteamOS jest aktualny.",
- "cli-made": "Kopia: {0}"
+ "cli-made": "Kopia: {0}",
+ "headsets": "Gogle",
+ "forget-headset": "Usuń z listy",
+ "add-headset": "Dodaj gogle",
+ "last-backup": "Kopia z {0}",
+ "other-headset": "To nie są gogle {0}. Zostaw podłączone tylko te.",
+ "backup-of-headset": "Ta kopia pochodzi z gogli {0}."
 }

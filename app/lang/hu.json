@@ -63,7 +63,7 @@
  "waiting-quest": "Várakozás egy Oculus Questre…",
  "choose": "Melyik headsetet szeretnéd használni?",
  "searching": "További eszközök keresése…",
- "serial-end": "sorozatszám vége: {0}",
+ "serial-number": "sorozatszám: {0}",
  "compatible": "Kompatibilis",
  "incompatible": "Nem kompatibilis",
  "android-device": "Androidos eszköz",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Újraindítod most a headsetet?",
  "cli-update-now": "Frissítesz most?",
  "cli-current": "A SteamOS naprakész.",
- "cli-made": "Mentés: {0}"
+ "cli-made": "Mentés: {0}",
+ "headsets": "Headsetek",
+ "forget-headset": "Eltávolítás a listáról",
+ "add-headset": "Headset hozzáadása",
+ "last-backup": "Mentés: {0}",
+ "other-headset": "Ez nem a(z) {0} headset. Csak azt hagyd csatlakoztatva.",
+ "backup-of-headset": "Ez a mentés a(z) {0} headsetről készült."
 }

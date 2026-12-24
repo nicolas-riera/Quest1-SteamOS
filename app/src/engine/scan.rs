@@ -37,18 +37,30 @@ pub struct Seen {
     pub devices: Vec<Device>,
     /// The installer's micro Linux answers.
     pub installer: bool,
+    /// The serial number it says, "" when it does not.
+    pub installer_serial: String,
     /// SteamOS on the USB cable.
     pub steamos: headset::Link,
 }
 
 impl Seen {
-    /// The headset in hand, "" when it does not say its number: one that runs SteamOS or the installer. Another one, plugged in beside it
-    /// under Android, is not the one that is shown.
-    pub fn serial(&self) -> String {
-        if self.installer || self.steamos != headset::Link::Nothing {
-            return String::new();
-        }
-        self.devices.iter().find(|d| d.is_quest()).map(|d| d.serial.clone()).unwrap_or_default()
+    pub fn quests(&self) -> impl Iterator<Item = &Device> {
+        self.devices.iter().filter(|d| d.is_quest())
+    }
+
+    /// The headsets that are plugged in, by their serial numbers. `steamos`: that of the one that runs SteamOS, "" while it is not known.
+    /// Two of them that run SteamOS or the installer have the same address: only one of them is seen.
+    pub fn plugged(&self, steamos: &str) -> Vec<String> {
+        let net = if self.installer { Some(self.installer_serial.as_str()) } else { (self.steamos != headset::Link::Nothing).then_some(steamos) };
+        let mut all: Vec<String> = net.into_iter().map(str::to_string).chain(self.quests().map(|d| d.serial.clone())).collect();
+        all.dedup();
+        all
+    }
+
+    /// The serial number of the headset to work on, "" when there is one that does not say it. `chosen`: the one the page shows, "" when
+    /// there was no choice to make: then the one that runs SteamOS or the installer, whatever is plugged in beside it.
+    pub fn serial(&self, chosen: &str, steamos: &str) -> String {
+        if chosen.is_empty() { self.plugged(steamos).into_iter().next().unwrap_or_default() } else { chosen.into() }
     }
 }
 
@@ -65,6 +77,8 @@ pub fn model(size: u64) -> u32 {
 #[derive(Default)]
 pub struct Scanner {
     known: HashMap<(String, Mode), Device>,
+    /// What the installer that is there said of itself.
+    installer: Option<String>,
 }
 
 impl Scanner {
@@ -90,7 +104,12 @@ impl Scanner {
         self.known.retain(|k, _| devices.iter().any(|d| d.serial == k.0 && d.mode == k.1));
         // a phone in the PC says nothing of the headset's network, so both are always asked
         let installer = agent::answers();
-        Seen { devices, installer, steamos: if installer { headset::Link::Nothing } else { headset::link() } }
+        if !installer {
+            self.installer = None;
+        } else if self.installer.is_none() {
+            self.installer = agent::Agent::default().serial();
+        }
+        Seen { devices, installer, installer_serial: self.installer.clone().unwrap_or_default(), steamos: if installer { headset::Link::Nothing } else { headset::link() } }
     }
 
     fn ask(&mut self, serial: String, mode: Mode) -> Device {
@@ -159,10 +178,19 @@ mod tests {
     fn the_headset_in_hand() {
         let quest = Device { serial: "A".into(), mode: Mode::Android, product: PRODUCT.into(), name: "Quest".into(), storage: 64 };
         let phone = Device { serial: "P".into(), product: "shiba".into(), ..quest.clone() };
-        let seen = |steamos, installer| Seen { devices: vec![phone.clone(), quest.clone()], installer, steamos };
-        assert_eq!(seen(headset::Link::Nothing, false).serial(), "A");
-        assert_eq!(seen(headset::Link::On, false).serial(), "", "the page shows the one with SteamOS: A is not to be erased");
-        assert_eq!(seen(headset::Link::Nothing, true).serial(), "");
+        let seen = |steamos, installer: &str| Seen {
+            devices: vec![phone.clone(), quest.clone()],
+            installer: !installer.is_empty(),
+            installer_serial: installer.into(),
+            steamos,
+        };
+        assert_eq!(seen(headset::Link::Nothing, "").serial("", ""), "A");
+        assert_eq!(seen(headset::Link::On, "").serial("", ""), "", "the page shows the one with SteamOS: A is not to be erased");
+        assert_eq!(seen(headset::Link::On, "").serial("", "B"), "B");
+        assert_eq!(seen(headset::Link::Nothing, "C").serial("", ""), "C");
+        assert_eq!(seen(headset::Link::On, "").serial("A", "B"), "A", "chosen on the page");
+        assert_eq!(seen(headset::Link::On, "").plugged("B"), ["B", "A"]);
+        assert!(Seen::default().plugged("").is_empty());
     }
 
     #[test]

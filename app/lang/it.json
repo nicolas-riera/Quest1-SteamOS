@@ -63,7 +63,7 @@
  "waiting-quest": "In attesa di un Oculus Quest…",
  "choose": "Quale visore vuoi usare?",
  "searching": "Ricerca di altri dispositivi…",
- "serial-end": "numero di serie che termina con {0}",
+ "serial-number": "numero di serie {0}",
  "compatible": "Compatibile",
  "incompatible": "Non compatibile",
  "android-device": "Dispositivo Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Riavviare il visore ora?",
  "cli-update-now": "Aggiornare ora?",
  "cli-current": "SteamOS è aggiornato.",
- "cli-made": "Backup: {0}"
+ "cli-made": "Backup: {0}",
+ "headsets": "Visori",
+ "forget-headset": "Rimuovi dall'elenco",
+ "add-headset": "Aggiungi un visore",
+ "last-backup": "Backup del {0}",
+ "other-headset": "Questo non è il visore {0}. Lascia collegato solo quello.",
+ "backup-of-headset": "Questo backup è del visore {0}."
 }

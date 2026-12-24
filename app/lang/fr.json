@@ -63,7 +63,7 @@
  "waiting-quest": "En attente d'un Oculus Quest…",
  "choose": "Quel casque veux-tu utiliser ?",
  "searching": "Recherche d'autres appareils…",
- "serial-end": "numéro de série terminé par {0}",
+ "serial-number": "numéro de série {0}",
  "compatible": "Compatible",
  "incompatible": "Non compatible",
  "android-device": "Appareil Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Redémarrer le casque maintenant ?",
  "cli-update-now": "Mettre à jour ?",
  "cli-current": "SteamOS est à jour.",
- "cli-made": "Sauvegarde : {0}"
+ "cli-made": "Sauvegarde : {0}",
+ "headsets": "Casques",
+ "forget-headset": "Retirer de la liste",
+ "add-headset": "Ajouter un casque",
+ "last-backup": "Sauvegarde du {0}",
+ "other-headset": "Ce n'est pas le casque {0}. Laisse seulement celui-là branché.",
+ "backup-of-headset": "Cette sauvegarde est celle du casque {0}."
 }

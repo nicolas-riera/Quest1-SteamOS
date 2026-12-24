@@ -63,7 +63,7 @@
  "waiting-quest": "Čekání na Oculus Quest…",
  "choose": "Který headset chcete použít?",
  "searching": "Hledání dalších zařízení…",
- "serial-end": "sériové číslo končí na {0}",
+ "serial-number": "sériové číslo {0}",
  "compatible": "Kompatibilní",
  "incompatible": "Nekompatibilní",
  "android-device": "Zařízení s Androidem",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Restartovat headset teď?",
  "cli-update-now": "Aktualizovat teď?",
  "cli-current": "SteamOS je aktuální.",
- "cli-made": "Záloha: {0}"
+ "cli-made": "Záloha: {0}",
+ "headsets": "Headsety",
+ "forget-headset": "Odebrat ze seznamu",
+ "add-headset": "Přidat headset",
+ "last-backup": "Záloha z {0}",
+ "other-headset": "Tohle není headset {0}. Nechte zapojený jen ten.",
+ "backup-of-headset": "Tato záloha je z headsetu {0}."
 }

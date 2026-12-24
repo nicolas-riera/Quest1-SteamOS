@@ -63,7 +63,7 @@
  "waiting-quest": "Oculus Quest bekleniyor…",
  "choose": "Hangi başlığı kullanmak istiyorsunuz?",
  "searching": "Başka cihazlar aranıyor…",
- "serial-end": "seri numarasının sonu: {0}",
+ "serial-number": "seri numarası {0}",
  "compatible": "Uyumlu",
  "incompatible": "Uyumsuz",
  "android-device": "Android cihazı",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Başlık şimdi yeniden başlatılsın mı?",
  "cli-update-now": "Şimdi güncellensin mi?",
  "cli-current": "SteamOS güncel.",
- "cli-made": "Yedek: {0}"
+ "cli-made": "Yedek: {0}",
+ "headsets": "Başlıklar",
+ "forget-headset": "Listeden kaldır",
+ "add-headset": "Başlık ekle",
+ "last-backup": "Yedek: {0}",
+ "other-headset": "Bu, {0} numaralı başlık değil. Yalnızca onu takılı bırakın.",
+ "backup-of-headset": "Bu yedek {0} numaralı başlığa ait."
 }

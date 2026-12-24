@@ -15,7 +15,7 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAGIC: &[u8] = b"Q1BACKUP1\n";
 /// What an installation writes, and so what a backup must hold. Nothing else is ever restored.
@@ -67,6 +67,9 @@ pub struct Head {
     /// What userdata's file system said of itself (installer/blocks.py): another one after each start of the headset. "" before it did.
     #[serde(default)]
     pub mark: String,
+    /// The headset's serial number, "" in a backup made before 2026-12-24.
+    #[serde(default)]
+    pub serial: String,
 }
 
 impl Head {
@@ -214,13 +217,23 @@ fn patient_piece(path: &Path, f: &Mutex<File>, gone: &AtomicBool, tell: &Tell, s
     }
 }
 
-/// The last whole backup of this headset: in `folder`, or the one made last, wherever it is.
-pub fn found(serial: &str, folder: &Path, last: Option<&Path>) -> Option<(PathBuf, Head)> {
+/// What a backup says of itself when it is one of this headset ("": whichever): the restore asks the headset itself again.
+pub fn of(path: &Path, serial: &str) -> Res<Head> {
+    let h = about(path)?;
+    if ident(serial).is_some_and(|i| i != h.id) { Err(not_its(&h)) } else { Ok(h) }
+}
+
+fn not_its(h: &Head) -> Fault {
+    if h.serial.is_empty() { Fault::Told("backup-other-headset", Vec::new()) } else { Fault::Told("backup-of-headset", vec![h.serial.clone()]) }
+}
+
+/// The last whole backup of this headset: in `folder`, or among the ones made last, wherever they are.
+pub fn found(serial: &str, folder: &Path, last: &[PathBuf]) -> Option<(PathBuf, Head)> {
     let id = ident(serial)?;
     let mine = |p: PathBuf| about(&p).ok().filter(|h| h.id == id).map(|h| (p, h));
     files(folder)
         .into_iter()
-        .chain(last.map(Path::to_path_buf))
+        .chain(last.iter().cloned())
         .filter_map(mine)
         .max_by_key(|(p, h)| (h.made.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()))
 }
@@ -228,10 +241,10 @@ pub fn found(serial: &str, folder: &Path, last: Option<&Path>) -> Option<(PathBu
 /// The last backup by what each file says of itself first, to be offered: in `folder`, or `last`. `serial`: "" when the headset cannot
 /// say it (one that runs SteamOS); whose it is and whether it is whole is checked before anything is written (Copy::restore). A place
 /// that does not answer holds nobody for more than 8 s.
-pub fn latest(serial: String, folder: PathBuf, last: Option<PathBuf>) -> Option<PathBuf> {
+pub fn latest(serial: String, folder: PathBuf, last: Vec<PathBuf>) -> Option<(String, PathBuf)> {
     let (tell, told) = std::sync::mpsc::channel();
     let id = ident(&serial);
-    for list in [Box::new(move || files(&folder)) as Box<dyn FnOnce() -> Vec<PathBuf> + Send>, Box::new(move || last.into_iter().collect())] {
+    for list in [Box::new(move || files(&folder)) as Box<dyn FnOnce() -> Vec<PathBuf> + Send>, Box::new(move || last)] {
         let (tell, id) = (tell.clone(), id.clone());
         std::thread::spawn(move || {
             for p in list() {
@@ -242,12 +255,12 @@ pub fn latest(serial: String, folder: PathBuf, last: Option<PathBuf>) -> Option<
         });
     }
     drop(tell);
-    let until = std::time::Instant::now() + Duration::from_secs(8);
+    let until = Instant::now() + Duration::from_secs(8);
     let mut best = None;
-    while let Ok(b) = told.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+    while let Ok(b) = told.recv_timeout(until.saturating_duration_since(Instant::now())) {
         best = best.max(Some(b));
     }
-    best.map(|b| b.1)
+    best
 }
 
 /// The backups in a folder.
@@ -257,7 +270,7 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Which headset, as its installer says it (installer/blocks.py, ident).
-fn ident(serial: &str) -> Option<String> {
+pub(super) fn ident(serial: &str) -> Option<String> {
     let h = Sha256::digest(format!("quest1-backup:{serial}"));
     (!serial.is_empty()).then(|| h[..8].iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -268,29 +281,50 @@ pub struct Copy<'a> {
     pub stop: Stop,
 }
 
+/// The cable, as the threads of a copy know it together.
+struct Line {
+    lost: AtomicBool,
+    /// The last answer of this very headset.
+    heard: Mutex<Instant>,
+}
+
+impl Default for Line {
+    fn default() -> Self {
+        Line { lost: AtomicBool::new(false), heard: Mutex::new(Instant::now()) }
+    }
+}
+
+/// Nobody exchanges two headsets, both in the installer, in less.
+const SURE: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 1000 });
+
 impl Copy<'_> {
-    /// Asks until it is answered: a cable that was pulled is waited for. An answer that says no, six times in a row, is a no.
-    fn patient<T>(&self, lost: &AtomicBool, f: impl Fn() -> Res<T>) -> Res<T> {
+    /// Asks until it is answered: a cable that was pulled is waited for. A headset that is there and says no, six times in a row, means no.
+    fn patient<T>(&self, line: &Line, f: impl Fn() -> Res<T>) -> Res<T> {
         let (mut tries, mut noes) = (0, 0);
         loop {
             self.stop.check()?;
-            let e = match f() {
+            // after a moment without a word of it: never a piece of another headset, nor into another one
+            let here = tries == 0 && line.heard.lock().unwrap().elapsed() < SURE || self.agent.ours();
+            let said = if here { f() } else { Err(Fault::Other(String::new())) };
+            let e = match said {
                 Ok(v) => {
-                    if lost.swap(false, Ordering::Relaxed) {
+                    *line.heard.lock().unwrap() = Instant::now();
+                    if line.lost.swap(false, Ordering::Relaxed) {
                         (self.tell)(Event::Lost(false));
                     }
                     return Ok(v);
                 }
                 Err(e) => e,
             };
-            tries += 1;
-            if refused(&mut noes, self.agent.get("/info").is_ok()) {
+            if refused(&mut noes, here && tries > 0) {
                 return Err(e);
             }
-            if tries == 3 && !lost.swap(true, Ordering::Relaxed) {
+            tries += 1;
+            if tries == 3 && !line.lost.swap(true, Ordering::Relaxed) {
                 (self.tell)(Event::Lost(true));
             }
-            if tries > 3 && !tools::fastboot_devices().is_empty() {
+            // (another headset in its bootloader says nothing of this one)
+            if tries > 3 && tools::fastboot_devices().iter().any(|s| super::same(self.agent.who(), s)) {
                 return Err(Fault::Told("err-installer", Vec::new()));
             }
             self.stop.sleep(1000)?;
@@ -307,6 +341,7 @@ impl Copy<'_> {
         let v = self.agent.get("/parts")?;
         let mut h = Head {
             id: v["id"].as_str().unwrap_or("").into(),
+            serial: self.agent.who().into(),
             made: crate::logs::clock()[..10].into(),
             slot: v["slot"].as_str().unwrap_or("a").into(),
             build: build.into(),
@@ -350,7 +385,7 @@ impl Copy<'_> {
             return Err(Fault::Room(need - free));
         }
         (self.tell)(Event::Start("copy".into()));
-        let (next, lost, file) = (AtomicUsize::new(0), AtomicBool::new(false), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
+        let (next, line, file) = (AtomicUsize::new(0), Line::default(), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
         let bytes = AtomicU64::new(0);
         let failed: Mutex<Option<Fault>> = Mutex::new(None);
         std::thread::scope(|s| {
@@ -361,7 +396,7 @@ impl Copy<'_> {
                             if failed.lock().unwrap().is_some() {
                                 break;
                             }
-                            let raw = self.patient(&lost, || self.agent.bytes(&format!("/chunk?part={}&n={n}", h.parts[p].name)))?;
+                            let raw = self.patient(&line, || self.agent.bytes(&format!("/chunk?part={}&n={n}", h.parts[p].name)))?;
                             let sha = Sha256::digest(&raw).into();
                             // most of userdata is encrypted and does not shrink: then it is kept as it is
                             let small = zstd::bulk::compress(&raw, 1)?;
@@ -404,7 +439,7 @@ impl Copy<'_> {
         }
         sound?;
         (self.tell)(Event::Done("check".into()));
-        let out = free_name(folder, &h.made);
+        let out = free_name(folder, &h.serial, &h.made);
         std::fs::rename(&part, &out)?;
         Ok(out)
     }
@@ -414,7 +449,7 @@ impl Copy<'_> {
         let h = about(path).map_err(|e| away(path, e))?;
         let v = self.agent.get("/parts")?;
         if v["id"].as_str() != Some(&h.id) {
-            return Err(Fault::Told("backup-other-headset", Vec::new()));
+            return Err(not_its(&h));
         }
         let now: Vec<Part> = serde_json::from_value(v["parts"].clone()).map_err(other)?;
         let same = now.len() == h.parts.len() && now.iter().zip(&h.parts).all(|(a, b)| (&a.name, a.size) == (&b.name, b.size));
@@ -436,7 +471,7 @@ impl Copy<'_> {
 
         // the system first, then the data: two parts of the bar
         let sizes = |data: bool| records.iter().filter(|(r, _)| (h.parts[r.part as usize].name == "userdata") == data).map(|(r, _)| r.raw as u64).sum::<u64>();
-        let (file, lost, gone) = (Mutex::new(f), AtomicBool::new(false), AtomicBool::new(false));
+        let (file, line, gone) = (Mutex::new(f), Line::default(), AtomicBool::new(false));
         for (step, data) in [("system", false), ("data", true)] {
             let total = sizes(data).max(1);
             (self.tell)(Event::Start(step.into()));
@@ -453,7 +488,7 @@ impl Copy<'_> {
                                 }
                                 let raw = patient_piece(path, &file, &gone, &self.tell, &self.stop, (r, *p))?;
                                 let to = format!("/chunk?part={}&n={}", h.parts[r.part as usize].name, r.n);
-                                self.patient(&lost, || self.agent.put(&to, &raw))?;
+                                self.patient(&line, || self.agent.put(&to, &raw))?;
                                 let d = done.fetch_add(raw.len() as u64, Ordering::Relaxed) + raw.len() as u64;
                                 (self.tell)(Event::Progress(step.into(), d, total));
                             }
@@ -470,12 +505,12 @@ impl Copy<'_> {
             }
             (self.tell)(Event::Done(step.into()));
         }
-        self.patient(&lost, || self.agent.post("/copied", &json!({})))?;
+        self.patient(&line, || self.agent.post("/copied", &json!({})))?;
         Ok(h)
     }
 }
 
-/// After a request that failed: is it the headset that says no? `answers`: it is there, and is asked something else.
+/// After a request that failed: is it the headset that says no? `answers`: it was there just before.
 fn refused(noes: &mut u32, answers: bool) -> bool {
     *noes = if answers { *noes + 1 } else { 0 };
     *noes > 5
@@ -533,9 +568,12 @@ pub fn check(path: &Path, stop: &Stop, told: impl Fn(u64, u64) + Sync) -> Res<He
     bad.into_inner().unwrap().map_or(Ok(h), Err)
 }
 
-/// "Oculus Quest 2026-12-23.q1backup", or with a number when there is one already.
-fn free_name(folder: &Path, made: &str) -> PathBuf {
-    let name = |n: u32| folder.join(if n == 1 { format!("Oculus Quest {made}.{EXTENSION}") } else { format!("Oculus Quest {made} ({n}).{EXTENSION}") });
+/// "Oculus Quest 1PABCDE0123456 2026-12-23.q1backup", or with a number when there is one already: a folder sorted by name has each
+/// headset's together, the oldest first.
+fn free_name(folder: &Path, serial: &str, made: &str) -> PathBuf {
+    let serial: String = serial.chars().filter(char::is_ascii_alphanumeric).collect();
+    let what = ["Oculus Quest", &serial, made].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let name = |n: u32| folder.join(if n == 1 { format!("{what}.{EXTENSION}") } else { format!("{what} ({n}).{EXTENSION}") });
     (1..).map(name).find(|p| !p.exists()).unwrap()
 }
 
@@ -560,6 +598,7 @@ mod tests {
             chunk: 4,
             parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }],
             mark: String::new(),
+            serial: String::new(),
         };
         let p = dir.join("t.q1backup");
         let mut f = File::create(&p).unwrap();
@@ -635,13 +674,13 @@ mod tests {
         };
         put("other.q1backup", "another", false);
         put("cut.q1backup", "1ABC", true);
-        assert!(found("1ABC", &d, None).is_none());
+        assert!(found("1ABC", &d, &[]).is_none());
         let p = put("mine.q1backup", "1ABC", false);
-        assert_eq!(found("1ABC", &d, None).unwrap().0, p);
-        assert_eq!(found("1ABC", Path::new("nowhere"), Some(&p)).unwrap().0, p);
-        assert!(found("", &d, Some(&p)).is_none());
+        assert_eq!(found("1ABC", &d, &[]).unwrap().0, p);
+        assert_eq!(found("1ABC", Path::new("nowhere"), std::slice::from_ref(&p)).unwrap().0, p);
+        assert!(found("", &d, std::slice::from_ref(&p)).is_none());
         // to be offered: by its first lines only, and any headset's when this one runs SteamOS, which does not say its serial number
-        let ask = |serial: &str, folder: &Path, last: Option<&Path>| latest(serial.into(), folder.into(), last.map(Path::to_path_buf));
+        let ask = |serial: &str, folder: &Path, last: Option<&Path>| latest(serial.into(), folder.into(), last.map(Path::to_path_buf).into_iter().collect()).map(|b| b.1);
         assert_eq!(ask("1ABC", Path::new("nowhere"), Some(&p)), Some(p.clone()));
         assert!(ask("1ABC", &d, Some(Path::new("moved.q1backup"))).is_some_and(|f| f.starts_with(&d)));
         assert!(ask("", &d, None).is_some() && ask("nobody", &d, None).is_none() && ask("", Path::new("nowhere"), None).is_none());
@@ -705,11 +744,87 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// The pieces of a backup, by what they hold.
+    fn holds(p: &Path) -> HashSet<Vec<u8>> {
+        let mut f = File::open(p).unwrap();
+        let at = head(&mut f).unwrap().1;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        let mut records = Vec::new();
+        walk(&mut f, at, |r, p| records.push((Record { ..*r }, p))).unwrap();
+        records.iter().map(|(r, p)| piece(&mut f, r, *p).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_backup_is_of_one_headset_and_goes_back_to_it() {
+        use crate::engine::fake::{At, plug};
+        let d = folder("whose");
+        let f = plug(&[("1PAAAA", At::Installer), ("1PBBBB", At::Out)]);
+        // for a while the other one is there instead, in its installer too
+        let swap = || {
+            let mut out: Option<Instant> = None;
+            move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
+                if n == 4 {
+                    out = Some(Instant::now());
+                }
+                (q[0].at, q[1].at) = match out.map(|o| o.elapsed().as_millis()) {
+                    None | Some(400..) => (At::Installer, At::Out),
+                    Some(0..100 | 300..400) => (At::Out, At::Out),
+                    Some(_) => (At::Out, At::Installer),
+                };
+            }
+        };
+        f.script(swap());
+        let agent = Agent::of("1PAAAA");
+        let copy = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() };
+        let p = copy.save(&d, "b").unwrap();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name, format!("Oculus Quest 1PAAAA {}.q1backup", &crate::logs::clock()[..10]));
+        assert_eq!(about(&p).unwrap().serial, "1PAAAA");
+        assert_eq!(holds(&p), HashSet::from([b"1PAAAA".repeat(200)]), "no piece of the other");
+        drop(f);
+
+        // put back on the other one: a no, with nothing written
+        let f = plug(&[("1PBBBB", At::Installer)]);
+        let other = Agent::of("1PBBBB");
+        let r = Copy { agent: &other, tell: Arc::new(|_| {}), stop: Stop::default() }.restore(&p);
+        assert_eq!(r, Err(Fault::Told("backup-of-headset", vec!["1PAAAA".into()])));
+        assert_eq!(of(&p, "1PBBBB"), r);
+        assert!(f.done("1PBBBB").is_empty());
+        drop(f);
+
+        // on its own, with the other in its place for a while: all of it, and nothing into the other
+        let f = plug(&[("1PAAAA", At::Installer), ("1PBBBB", At::Out)]);
+        f.script(swap());
+        copy.restore(&p).unwrap();
+        let done = f.done("1PAAAA");
+        assert_eq!((done[0].as_str(), done.iter().filter(|x| *x == "put 1PAAAA").count(), done.last().unwrap().as_str()), ("/restore", 5, "/copied"));
+        assert!(f.done("1PBBBB").is_empty());
+
+        // one from before, without the number in its name nor in it: found, checked and put back the same
+        let old = d.join("Oculus Quest 2026-12-23.q1backup");
+        let text = std::fs::read(&p).unwrap();
+        let (a, s) = (MAGIC.len(), b",\"serial\":\"1PAAAA\"");
+        let at = a + text[a..].windows(s.len()).position(|w| w == s).unwrap();
+        std::fs::write(&old, [&text[..at], &text[at + s.len()..]].concat()).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(found("1PAAAA", &d, &[]).unwrap().0, old);
+        assert_eq!(of(&old, "1PBBBB"), Err(Fault::Told("backup-other-headset", Vec::new())));
+        copy.restore(&old).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn names_that_sort_and_that_every_system_takes() {
+        let n = |serial: &str| free_name(Path::new(""), serial, "2026-12-24").to_string_lossy().into_owned();
+        assert_eq!((n("1PAB").as_str(), n("").as_str()), ("Oculus Quest 1PAB 2026-12-24.q1backup", "Oculus Quest 2026-12-24.q1backup"));
+        assert_eq!(n("1P:/\\*?\"<>|\u{0}"), "Oculus Quest 1P 2026-12-24.q1backup");
+    }
+
     #[test]
     fn a_cable_that_comes_back_is_no_refusal() {
         let mut noes = 0;
         assert!(!(0..20).any(|_| refused(&mut noes, false)), "pulled for a minute");
-        assert!(!refused(&mut noes, true), "it was put back between the request and the question");
+        assert!(!refused(&mut noes, true), "it was just put back");
         assert!(!(0..4).any(|_| refused(&mut noes, true)) && refused(&mut noes, true));
     }
 

@@ -63,7 +63,7 @@
  "waiting-quest": "Se așteaptă un Oculus Quest…",
  "choose": "Ce cască vrei să folosești?",
  "searching": "Se caută alte dispozitive…",
- "serial-end": "număr de serie terminat în {0}",
+ "serial-number": "număr de serie {0}",
  "compatible": "Compatibilă",
  "incompatible": "Incompatibilă",
  "android-device": "Dispozitiv Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Repornești casca acum?",
  "cli-update-now": "Actualizezi acum?",
  "cli-current": "SteamOS este la zi.",
- "cli-made": "Backup: {0}"
+ "cli-made": "Backup: {0}",
+ "headsets": "Căști",
+ "forget-headset": "Elimină din listă",
+ "add-headset": "Adaugă o cască",
+ "last-backup": "Backup din {0}",
+ "other-headset": "Aceasta nu este casca {0}. Las-o conectată doar pe aceea.",
+ "backup-of-headset": "Acest backup este al căștii {0}."
 }

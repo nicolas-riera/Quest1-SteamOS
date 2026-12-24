@@ -120,10 +120,13 @@ export component Tabs inherits Rectangle {
     property <bool> help: page == Page.help || page == Page.dead || page == Page.horizon || page == Page.operation;
     HorizontalLayout {
         padding-left: clamp(root.width * 5%, 20px, 64px);
+        padding-right: self.padding-left;
         spacing: 28px;
-        alignment: start;
-        Tab { text: T.tab-headset; here: !root.help; enabled: !App.at-work; clicked => { App.go(Page.headset); } }
+        if App.several || root.page == Page.headsets : Tab { text: T.headsets; here: root.page == Page.headsets; enabled: !App.at-work; clicked => { App.go(Page.headsets); } }
+        Tab { text: T.tab-headset; here: !root.help && root.page != Page.headsets; enabled: !App.at-work; clicked => { App.go(Page.headset); } }
         Tab { text: T.tab-help; here: root.help; enabled: !App.at-work; clicked => { App.go(Page.help); } }
+        // (the one that everything acts on)
+        Label { text: root.page == Page.headsets ? "" : root.width < 640px ? App.serial-end : App.serial; accessible-label: App.serial; font-size: 14px; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; min-width: 0px; wrap: no-wrap; overflow: elide; }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hover; }
 }
@@ -198,6 +201,7 @@ export component Settings inherits Rectangle {
                                 Label { text: App.backup-dir; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; overflow: elide; max-width: 200px; }
                                 Button { small: true; text: T.change; clicked => { App.pick-folder(); } }
                             }
+                            if App.any-headset : Row { name: T.headsets; Button { small: true; text: T.change; enabled: !App.at-work; clicked => { App.settings-open = false; App.go(Page.headsets); } } }
                             Row { name: T.app-logs; Check { checked <=> App.logs; toggled(v) => { App.set-logs(v); } } }
                             Row { name: T.first-start; Button { small: true; text: T.see-again; enabled: !App.at-work; clicked => { App.see-first-start(); } } }
                         }

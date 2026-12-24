@@ -63,7 +63,7 @@
  "waiting-quest": "Esperando un Oculus Quest…",
  "choose": "¿Qué visor quieres usar?",
  "searching": "Buscando otros dispositivos…",
- "serial-end": "número de serie terminado en {0}",
+ "serial-number": "número de serie {0}",
  "compatible": "Compatible",
  "incompatible": "No compatible",
  "android-device": "Dispositivo Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "¿Reiniciar el visor ahora?",
  "cli-update-now": "¿Actualizar ahora?",
  "cli-current": "SteamOS está actualizado.",
- "cli-made": "Copia: {0}"
+ "cli-made": "Copia: {0}",
+ "headsets": "Visores",
+ "forget-headset": "Quitar de la lista",
+ "add-headset": "Añadir un visor",
+ "last-backup": "Copia del {0}",
+ "other-headset": "Este no es el visor {0}. Deja conectado solo ese.",
+ "backup-of-headset": "Esta copia es del visor {0}."
 }

@@ -29,6 +29,10 @@ fn open(port: u16) -> bool {
 }
 
 pub fn link() -> Link {
+    #[cfg(test)]
+    if true {
+        return super::fake::link();
+    }
     if open(22) {
         Link::On
     } else if open(23) {
@@ -92,21 +96,49 @@ pub fn pair() -> Res<Value> {
     if let Some(e) = v["error"].as_str() {
         return Err(Fault::Other(e.into()));
     }
-    let known: String = v["hostkeys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| format!("quest1 {k}\n")).collect();
-    std::fs::write(dir().join("known_hosts"), known)?;
+    let file = dir().join("known_hosts");
+    let new = v["hostkeys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| format!("quest1 {k}"));
+    std::fs::write(&file, hosts(new.collect(), &std::fs::read_to_string(&file).unwrap_or_default()))?;
     Ok(v)
 }
 
-/// One command in the headset. A PC it does not know yet is paired first.
-pub fn run(command: &str) -> Res<String> {
+/// The keys of the headsets this PC was plugged into, the last one's first: going from one to another asks for no new pairing.
+fn hosts(mut lines: Vec<String>, old: &str) -> String {
+    for l in old.lines() {
+        if lines.len() < 60 && !lines.iter().any(|n| n == l) {
+            lines.push(l.into());
+        }
+    }
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// `command`, for the headset `who` alone ("": any): they all have the same address, and what is asked of one must not be done to another
+/// that was plugged in instead. One whose bootloader does not tell its number is taken at its word.
+fn only(who: &str, command: &str) -> String {
+    let who: String = who.chars().filter(char::is_ascii_alphanumeric).collect();
+    if who.is_empty() {
+        return command.into();
+    }
+    format!("s=$({SERIAL}); [ -z \"$s\" ] || [ \"$s\" = {who} ] || exit {OTHER}; {command}")
+}
+const SERIAL: &str = r"sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline";
+const OTHER: i32 = 78;
+
+/// One command in the headset `who`. A PC it does not know yet is paired first.
+pub fn run(who: &str, command: &str) -> Res<String> {
+    let command = only(who, command);
     let once = || -> Res<String> {
+        #[cfg(test)]
+        if true {
+            return super::fake::ssh(&command).map_err(|(code, e)| failed(who, code, &e));
+        }
         let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
         sys::hide(&mut c);
-        let o = c.arg(command).stdin(Stdio::null()).output().map_err(other)?;
+        let o = c.arg(&command).stdin(Stdio::null()).output().map_err(other)?;
         if o.status.success() {
             Ok(String::from_utf8_lossy(&o.stdout).into_owned())
         } else {
-            Err(Fault::Other(format!("{} {}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim())))
+            Err(failed(who, o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim()))
         }
     };
     match once() {
@@ -119,8 +151,14 @@ pub fn run(command: &str) -> Res<String> {
     }
 }
 
+fn failed(who: &str, code: i32, said: &str) -> Fault {
+    if code == OTHER { Fault::Told("other-headset", vec![who.into()]) } else { Fault::Other(format!("{code} {said}")) }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
+    /// The headset's own number, "" when it does not tell it.
+    pub serial: String,
     pub battery: u32,
     pub charging: bool,
     pub used: u64,
@@ -142,15 +180,18 @@ pub fn look_again(known: Option<&State>) -> Duration {
     Duration::from_secs(if known.is_some_and(|k| k.asleep) { 2 } else { 15 })
 }
 
+/// Of whichever headset answers: it says which one it is.
 pub fn state() -> Res<State> {
-    read_state(&run("quest1-pc state")?)
+    read_state(&run("", &format!("quest1-pc state && {SERIAL}"))?)
 }
 
 fn read_state(s: &str) -> Res<State> {
+    let (s, serial) = s.trim().split_once('\n').unwrap_or((s, ""));
     let v: Value = serde_json::from_str(s).map_err(other)?;
     let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| v[k].as_u64().unwrap_or(0);
     Ok(State {
+        serial: serial.trim().into(),
         battery: n("battery") as u32,
         charging: v["charging"] == true,
         used: n("used"),
@@ -166,8 +207,8 @@ fn read_state(s: &str) -> Res<State> {
 }
 
 /// Its files as a disk of the PC, opened in the file explorer.
-pub fn open_files() -> Res<()> {
-    let v: Value = serde_json::from_str(&run("quest1-pc share open")?).map_err(other)?;
+pub fn open_files(who: &str) -> Res<()> {
+    let v: Value = serde_json::from_str(&run(who, "quest1-pc share open")?).map_err(other)?;
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Told("err-disk", vec![e]))?;
     sys::open(at);
@@ -206,7 +247,7 @@ pub fn close_files() {
     let Ok(at) = std::fs::read_to_string(mounted()) else { return };
     if unmount(at.trim(), link() != Link::On) {
         let _ = std::fs::remove_file(mounted());
-        let _ = run("quest1-pc share close");
+        let _ = run("", "quest1-pc share close");
     }
 }
 
@@ -271,8 +312,8 @@ fn unmount(at: &str, gone: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn open_shell() -> Res<()> {
-    run("true")?;
+pub fn open_shell(who: &str) -> Res<()> {
+    run(who, "true")?;
     sys::terminal(&ssh(&["-t"])).map_err(other)
 }
 
@@ -304,16 +345,16 @@ fn unmount(at: &str, gone: bool) -> bool {
 
 /// A terminal of the PC, in the headset.
 #[cfg(windows)]
-pub fn open_shell() -> Res<()> {
+pub fn open_shell(who: &str) -> Res<()> {
     use std::os::windows::process::CommandExt;
-    run("true")?; // paired, and it answers: the terminal would only show a line and go
+    run(who, "true")?; // paired, and it answers: the terminal would only show a line and go
     ssh(&["-t"]).creation_flags(0x10).spawn().map_err(other)?; // CREATE_NEW_CONSOLE: in the terminal the user chose
     Ok(())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn open_shell() -> Res<()> {
-    run("true")?;
+pub fn open_shell(who: &str) -> Res<()> {
+    run(who, "true")?;
     let c = ssh(&["-t"]);
     const TERMINALS: &[&[&str]] = &[
         &["xdg-terminal-exec"],
@@ -343,8 +384,8 @@ pub fn open_shell() -> Res<()> {
 }
 
 /// The same in the terminal the app itself runs in, or one command there: its exit status.
-pub fn shell_here(command: &[String]) -> Res<i32> {
-    run("true")?;
+pub fn shell_here(who: &str, command: &[String]) -> Res<i32> {
+    run(who, "true")?;
     let mut c = ssh(if command.is_empty() { &["-t"] } else { &["-T"] });
     if !command.is_empty() {
         c.arg(command.join(" "));
@@ -353,44 +394,46 @@ pub fn shell_here(command: &[String]) -> Res<i32> {
 }
 
 /// The new version made beside the one in use, while the headset goes on being used. It starts at the next restart.
-pub fn update(channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
+pub fn update(who: &str, channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
     if channel == Channel::Local {
         let pack = super::web::pack().ok_or(Fault::Other("no version built on this PC".into()))?;
         let files = pack.serve()?;
         // through this very connection, and the headset's channel stays as it is. (--again: also over the same commit)
-        return follow(&format!("quest1-update install --again --base {}", files.base()), Some(files.port), tell, stop);
+        return follow(who, &format!("quest1-update install --again --base {}", files.base()), Some(files.port), tell, stop);
     }
-    follow(&format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), None, tell, stop)
+    follow(who, &format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), None, tell, stop)
 }
 
-pub fn rollback() -> Res<()> {
-    run("quest1-update rollback")?;
-    restart()
+pub fn rollback(who: &str) -> Res<()> {
+    run(who, "quest1-update rollback")?;
+    restart(who)
 }
 
 /// To its bootloader. A system that has no `quest1-pc` (installed before 2026-12-23), or whose ssh does not start, takes it from the
 /// rescue shell of the cable (telnet, root).
-pub fn to_bootloader() {
+pub fn to_bootloader(who: &str) {
     const COMMAND: &str = "systemctl --no-block reboot --reboot-argument=bootloader";
-    if run(COMMAND).is_ok() {
-        return;
+    if !matches!(run(who, COMMAND), Err(Fault::Other(_))) {
+        return; // it goes there, or it is another one
     }
+    let command = only(who, COMMAND);
     if let Ok(mut s) = TcpStream::connect_timeout(&format!("{HOST}:23").parse().unwrap(), Duration::from_secs(3)) {
         std::thread::sleep(Duration::from_millis(500)); // its greeting first: what comes before the shell is lost
-        let _ = s.write_all(format!("{COMMAND}\n").as_bytes());
+        let _ = s.write_all(format!("{command}\n").as_bytes());
         std::thread::sleep(Duration::from_secs(2));
     }
 }
 
-pub fn restart() -> Res<()> {
-    // the answer may not come: it is restarting
-    let _ = run("systemctl --no-block reboot");
-    Ok(())
+pub fn restart(who: &str) -> Res<()> {
+    match run(who, "systemctl --no-block reboot") {
+        Err(e @ Fault::Told(..)) => Err(e),
+        _ => Ok(()), // (the answer may not come: it is restarting)
+    }
 }
 
 /// `port`: one of this PC that the headset reaches as its own while the command runs.
-fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
-    run("true")?;
+fn follow(who: &str, command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
+    run(who, "true")?;
     let lent = port.map(|p| format!("127.0.0.1:{p}:127.0.0.1:{p}"));
     let mut more = vec!["-T", "-o", "BatchMode=yes"];
     if let Some(l) = &lent {
@@ -398,7 +441,7 @@ fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
     }
     let mut c = ssh(&more);
     sys::hide(&mut c);
-    let mut child = c.arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
+    let mut child = c.arg(only(who, command)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
     let mut why = String::new();
     for l in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
         if stop.check().is_err() {
@@ -419,8 +462,8 @@ fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
 }
 
 /// The headset's logs, without personal data (quest1-log report), in a file of `folder`.
-pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
-    run("true")?;
+pub fn logs(who: &str, folder: &std::path::Path) -> Res<PathBuf> {
+    run(who, "true")?;
     let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
     sys::hide(&mut c);
     let o = c.arg("quest1-log report -").stdin(Stdio::null()).output().map_err(other)?;
@@ -436,6 +479,18 @@ pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_right_headset_or_none() {
+        assert_eq!(only("", "x"), "x");
+        assert!(only("A1; rm -rf /", "x").contains("= A1rmrf ]"), "nothing of a number is a command");
+        assert_eq!(failed("A1", 78, ""), Fault::Told("other-headset", vec!["A1".into()]));
+        // the keys of both stay
+        let one = hosts(vec!["quest1 a".into(), "quest1 b".into()], "");
+        assert_eq!(hosts(vec!["quest1 c".into()], &one), "quest1 c\nquest1 a\nquest1 b\n");
+        assert_eq!(hosts(vec!["quest1 a".into(), "quest1 b".into()], &one), one);
+        assert_eq!(read_state("{\"battery\": 5}\n1PABC\n").unwrap().serial, "1PABC");
+    }
 
     #[test]
     fn its_state() {

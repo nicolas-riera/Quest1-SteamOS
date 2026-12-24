@@ -19,7 +19,19 @@ pub struct Meter {
 
 pub static CABLE: Meter = Meter { out: AtomicU64::new(0), back: AtomicU64::new(0) };
 
+fn address() -> SocketAddr {
+    #[cfg(test)]
+    if true {
+        return super::fake::address();
+    }
+    ADDRESS.parse().unwrap()
+}
+
 pub fn answers() -> bool {
+    #[cfg(test)]
+    if true {
+        return super::fake::installer().is_some();
+    }
     TcpStream::connect_timeout(&ADDRESS.parse().unwrap(), Duration::from_millis(300)).is_ok()
 }
 
@@ -27,11 +39,13 @@ pub fn answers() -> bool {
 pub struct Agent {
     address: SocketAddr,
     http: ureq::Agent,
+    /// The serial number of the headset that is meant, "" for any. They all have the same address.
+    who: String,
 }
 
 impl Default for Agent {
     fn default() -> Self {
-        Agent::at(ADDRESS.parse().unwrap())
+        Agent::at(address())
     }
 }
 
@@ -45,7 +59,32 @@ impl Agent {
             .proxy(None) // the cable, whatever the PC goes through for the internet
             .build()
             .into();
-        Agent { address, http }
+        Agent { address, http, who: String::new() }
+    }
+
+    /// The installer of this very headset.
+    pub fn of(serial: &str) -> Agent {
+        Agent { who: serial.into(), ..Agent::default() }
+    }
+
+    #[cfg(test)]
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub fn who(&self) -> &str {
+        &self.who
+    }
+
+    /// The serial number that the installer there says; None when nothing answers, "" from an installer that does not say it.
+    pub fn serial(&self) -> Option<String> {
+        Some(self.get("/info").ok()?["serial"].as_str().unwrap_or("").to_string())
+    }
+
+    /// Is the headset that answers the one that is meant? Asked each time it did not answer for a moment: another one may have been
+    /// plugged in instead.
+    pub fn ours(&self) -> bool {
+        self.serial().is_some_and(|s| super::same(&self.who, &s))
     }
 
     fn url(&self, path: &str) -> String {
@@ -195,6 +234,9 @@ pub fn fake(mut answer: impl FnMut(&str, &[u8]) -> (u16, Vec<u8>) + Send + 'stat
                 if b.len() - at - 4 >= len {
                     let first = String::from_utf8_lossy(&b[..at]).into_owned();
                     let (code, said) = answer(&first.split_whitespace().take(2).collect::<Vec<_>>().join(" "), &b[at + 4..]);
+                    if code == 0 {
+                        break; // nobody is there
+                    }
                     let _ = write!(c, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", said.len());
                     let _ = c.write_all(&said);
                     break;

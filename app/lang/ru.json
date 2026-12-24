@@ -63,7 +63,7 @@
  "waiting-quest": "Ожидание Oculus Quest…",
  "choose": "Какую гарнитуру использовать?",
  "searching": "Поиск других устройств…",
- "serial-end": "серийный номер на {0}",
+ "serial-number": "серийный номер {0}",
  "compatible": "Совместима",
  "incompatible": "Несовместима",
  "android-device": "Устройство Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Перезагрузить гарнитуру сейчас?",
  "cli-update-now": "Обновить сейчас?",
  "cli-current": "SteamOS не требует обновления.",
- "cli-made": "Копия: {0}"
+ "cli-made": "Копия: {0}",
+ "headsets": "Гарнитуры",
+ "forget-headset": "Убрать из списка",
+ "add-headset": "Добавить гарнитуру",
+ "last-backup": "Копия от {0}",
+ "other-headset": "Это не гарнитура {0}. Оставьте подключённой только её.",
+ "backup-of-headset": "Эта копия сделана с гарнитуры {0}."
 }

@@ -3,7 +3,7 @@
 use q1app::engine::Event;
 use q1app::engine::work::{self, Course, Facts};
 use q1app::lang::{self, bytes, t, tf};
-use q1app::ui::{App, CheckLine, Choice, Device, Headset, Main, Page, Stop};
+use q1app::ui::{App, CheckLine, Choice, Device, Headset, Known, Main, Page, Stop};
 use q1app::{film, gui};
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use std::time::Duration;
@@ -85,15 +85,15 @@ fn main() {
     };
     let device = |name: &str, gb: u32, end: &str, ok: bool| Device {
         name: name.into(),
-        detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-end", &[end])).into(),
+        detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-number", &[end])).into(),
         state: t(if ok { "compatible" } else { "incompatible" }).into(),
         ok,
     };
     a.set_devices(model(vec![
-        device("Oculus Quest", 128, "4F2A", true),
-        device("Oculus Quest", 64, "91C7", true),
-        device("Meta Quest 2", 256, "08D3", false),
-        device("Pixel 8", 128, "77B0", false),
+        device("Oculus Quest", 128, "1PEXAMPLE04F2A", true),
+        device("Oculus Quest", 64, "1PEXAMPLE091C7", true),
+        device("Meta Quest 2", 256, "1WEXAMPLE008D3", false),
+        device("Pixel 8", 128, "EXAMPLE77B0", false),
     ]));
     a.set_wrong_name(tf("wrong-text", &["Meta Quest 2"]).into());
     a.set_model(format!("128 {}", t("unit-gb")).into());
@@ -294,6 +294,52 @@ fn main() {
         ("headset-asleep", Page::Headset, home(Headset::Asleep, "state-asleep", t("asleep-help"), "")),
         ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),
         ("headset-horizon", Page::Headset, home(Headset::Horizon, "state-horizon", t("horizon-help"), "")),
+        (
+            "headsets",
+            Page::Headsets,
+            Box::new(|a| {
+                let one = |gb: u32, serial: &str, state: &str, there: bool, day: &str, shown: bool, listed: bool| Known {
+                    name: "Oculus Quest".into(),
+                    detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-number", &[serial])).into(),
+                    state: t(state).into(),
+                    there,
+                    backup: if day.is_empty() { String::new() } else { tf("last-backup", &[day]) }.into(),
+                    shown,
+                    listed,
+                };
+                a.set_step(0);
+                a.set_several(true);
+                a.set_any_headset(true);
+                a.set_serial("1PEXAMPLE04F2A".into());
+                a.set_serial_end("…04F2A".into());
+                a.set_headsets(model(vec![
+                    one(128, "1PEXAMPLE04F2A", "state-usb", true, "2026-12-23", true, true),
+                    one(64, "1PEXAMPLE091C7", "state-away", false, "", false, true),
+                    one(64, "1PEXAMPLE0D3E8", "state-horizon", true, "", false, false),
+                ]));
+            }),
+        ),
+        ("headset-of-several", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
+        ("help-of-several", Page::Help, Box::new(|_| {})),
+        (
+            "confirm-of-several",
+            Page::Confirm,
+            Box::new(|a| {
+                a.set_step(3);
+                a.set_backup_made(true);
+                a.set_target(tf("serial-number", &["1PEXAMPLE04F2A"]).into());
+            }),
+        ),
+        (
+            "alone",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_step(0);
+                a.set_several(false);
+                a.set_serial("".into());
+                a.set_target("".into());
+            }),
+        ),
         ("update", Page::Update, Box::new(|a| a.set_update_title("SteamOS 1.1".into()))),
         (
             "update-built",

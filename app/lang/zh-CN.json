@@ -63,7 +63,7 @@
  "waiting-quest": "正在等待 Oculus Quest…",
  "choose": "要使用哪台头显？",
  "searching": "正在查找其他设备…",
- "serial-end": "序列号尾号 {0}",
+ "serial-number": "序列号 {0}",
  "compatible": "兼容",
  "incompatible": "不兼容",
  "android-device": "Android 设备",
@@ -368,5 +368,11 @@
  "cli-restart-now": "现在重启头显？",
  "cli-update-now": "现在更新？",
  "cli-current": "SteamOS 已是最新。",
- "cli-made": "备份：{0}"
+ "cli-made": "备份：{0}",
+ "headsets": "头显",
+ "forget-headset": "从列表中移除",
+ "add-headset": "添加头显",
+ "last-backup": "{0} 的备份",
+ "other-headset": "这不是头显 {0}。请只连接那一台。",
+ "backup-of-headset": "这个备份属于头显 {0}。"
 }

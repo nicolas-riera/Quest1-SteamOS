@@ -63,7 +63,7 @@
  "waiting-quest": "Изчакване на Oculus Quest…",
  "choose": "Кой хедсет искате да използвате?",
  "searching": "Търсене на други устройства…",
- "serial-end": "сериен номер, завършващ на {0}",
+ "serial-number": "сериен номер {0}",
  "compatible": "Съвместим",
  "incompatible": "Несъвместим",
  "android-device": "Устройство с Android",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Да се рестартира ли хедсетът сега?",
  "cli-update-now": "Да се обнови ли сега?",
  "cli-current": "SteamOS е актуална.",
- "cli-made": "Копие: {0}"
+ "cli-made": "Копие: {0}",
+ "headsets": "Хедсети",
+ "forget-headset": "Премахване от списъка",
+ "add-headset": "Добавяне на хедсет",
+ "last-backup": "Копие от {0}",
+ "other-headset": "Това не е хедсетът {0}. Оставете свързан само него.",
+ "backup-of-headset": "Това копие е на хедсета {0}."
 }

@@ -25,6 +25,8 @@ pub fn cache_dir() -> PathBuf {
 }
 
 fn dir(base: PathBuf) -> PathBuf {
+    // (the tests' own: never the settings or the logs of who runs them)
+    let base = if cfg!(test) { std::env::temp_dir().join(format!("q1app-tests-{}", std::process::id())).join(base.file_name().unwrap_or_default()) } else { base };
     let d = base.join(if cfg!(any(windows, target_os = "macos")) { "Quest1-SteamOS" } else { "quest1-steamos" });
     let _ = std::fs::create_dir_all(&d);
     d

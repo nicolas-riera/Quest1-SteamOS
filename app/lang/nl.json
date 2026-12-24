@@ -63,7 +63,7 @@
  "waiting-quest": "Wachten op een Oculus Quest…",
  "choose": "Welke headset wil je gebruiken?",
  "searching": "Zoeken naar andere apparaten…",
- "serial-end": "serienummer eindigt op {0}",
+ "serial-number": "serienummer {0}",
  "compatible": "Compatibel",
  "incompatible": "Niet compatibel",
  "android-device": "Android-apparaat",
@@ -368,5 +368,11 @@
  "cli-restart-now": "Headset nu herstarten?",
  "cli-update-now": "Nu bijwerken?",
  "cli-current": "SteamOS is up-to-date.",
- "cli-made": "Back-up: {0}"
+ "cli-made": "Back-up: {0}",
+ "headsets": "Headsets",
+ "forget-headset": "Uit de lijst verwijderen",
+ "add-headset": "Headset toevoegen",
+ "last-backup": "Back-up van {0}",
+ "other-headset": "Dit is niet headset {0}. Laat alleen die aangesloten.",
+ "backup-of-headset": "Deze back-up is van headset {0}."
 }

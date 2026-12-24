@@ -63,7 +63,7 @@
  "waiting-quest": "Oculus Quest를 기다리는 중…",
  "choose": "어떤 헤드셋을 사용할까요?",
  "searching": "다른 기기를 찾는 중…",
- "serial-end": "일련번호 끝자리 {0}",
+ "serial-number": "일련번호 {0}",
  "compatible": "호환됨",
  "incompatible": "호환 안 됨",
  "android-device": "Android 기기",
@@ -368,5 +368,11 @@
  "cli-restart-now": "지금 헤드셋을 다시 시작할까요?",
  "cli-update-now": "지금 업데이트할까요?",
  "cli-current": "SteamOS가 최신 상태입니다.",
- "cli-made": "백업: {0}"
+ "cli-made": "백업: {0}",
+ "headsets": "헤드셋",
+ "forget-headset": "목록에서 빼기",
+ "add-headset": "헤드셋 추가",
+ "last-backup": "{0} 백업",
+ "other-headset": "이 헤드셋은 {0}이(가) 아닙니다. 그 헤드셋만 연결해 두세요.",
+ "backup-of-headset": "이 백업은 헤드셋 {0}의 것입니다."
 }
