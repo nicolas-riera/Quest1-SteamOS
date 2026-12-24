@@ -41,6 +41,25 @@ diff --git a/src/runtime/hle/vrapi/layers.cpp b/src/runtime/hle/vrapi/layers.cpp
  #ifndef __ANDROID__
      // Desktop has a renderer for the exact geometry.
      if (!native_cylinder) return unsupported("host lacks XR_KHR_composition_layer_cylinder");
+diff --git a/src/runtime/hle/vrapi/submit.h b/src/runtime/hle/vrapi/submit.h
+--- a/src/runtime/hle/vrapi/submit.h
++++ b/src/runtime/hle/vrapi/submit.h
+@@ -29,6 +29,7 @@
+ #include <vector>
+ 
+ #include "common/log.h"
++#include "encore/crash.h"
+ #include "core/wait.h"
+ #include "hle/vrapi/layers.h"
+ #include "hle/vrapi/state.h"
+@@ -71,6 +72,7 @@ inline std::int32_t rejected(std::int32_t code, const char *why) {
+ template <class Images>
+ std::int32_t submit_frame(Mobile *mobile, const Submit *frame, const FenceMap *fences) {
+   if (!mobile || !frame) return rejected(invalid, "no ovrMobile or frame");
++  const encore::Doing now("vrapi_SubmitFrame2");
+   auto r = ensure_frame(frame->frame_index, mobile);
+   if (XR_FAILED(r)) return result(r, "SubmitFrame2 wait");
+   std::unique_lock lock(state().mutex);
 diff --git a/src/runtime/platform/posix/java_host.cpp b/src/runtime/platform/posix/java_host.cpp
 --- a/src/runtime/platform/posix/java_host.cpp
 +++ b/src/runtime/platform/posix/java_host.cpp
@@ -106,7 +125,16 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
    // The system keyboard's panel goes on top of the game's layers, for every
    // API. The extended End owns the game's owner, so an asynchronous End keeps
    // both alive; keyboard_frame keeps it for a synchronous one.
-@@ -1249,6 +1259,7 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+@@ -1213,6 +1223,8 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+   // An asynchronous submission returns success now; a failed host End is the
+   // result of the guest's next wait or End, which take this request. A refused
+   // request leaves `owned` and `completed` to this thread.
++  // Encore: the frame before's End is over, or nearly: with the thread still taken this one would be made here, and hold the game up
++  if (owned && completed && host_waiter) host_waiter->await_end();
+   const bool async = owned && (completed || async_end_ready()) && request_host_end(*info, owned, completed);
+   std::optional<HostQueueLock> queue;
+   XrResult result = XR_SUCCESS;
+@@ -1249,6 +1261,7 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
    if (XR_SUCCEEDED(result) && lead_active() && !async) request_host_wait();
    if (XR_SUCCEEDED(result)) {
      ++frame_index;

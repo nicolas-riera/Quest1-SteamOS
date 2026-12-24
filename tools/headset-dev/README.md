@@ -274,6 +274,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   the neck), and `headrec.py check FILE` compares the linear velocity with the position: how late, what size, of which point.
 - `edgeblack.py N` (as root on the headset, during a stream, with `fake-motion-monado.patch` and `QUEST1_WARP_USAGE=0`): how much
   of each eye a head turn leaves black, in N snapshots, which it deletes.
+- `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
+  `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
 - `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the
   gate handed it after a cut (docs/streaming.md, "A gate for whole frames"). It finds vrlink 2.19.3's own objects in
   its memory by their vtables (the FEC receiver, the V4L2 codec, the datagram window; read only, through

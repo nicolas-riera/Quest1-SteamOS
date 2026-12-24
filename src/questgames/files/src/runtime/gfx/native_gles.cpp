@@ -213,7 +213,10 @@ std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool af
   static std::uint64_t numbers = 0;
   s.number = ++numbers;
   s.frame = frame_now();
-  if (wait_here) wait(s);
+  if (wait_here) {
+    const encore::Doing now("wait for this copy");
+    wait(s);
+  }
   return s.number;
 }
 std::uint64_t frame_now() { return encore::outcome().frames.load(std::memory_order_relaxed); }
@@ -221,6 +224,7 @@ void settle(std::uint64_t number) {
   if (!number) return;
   std::lock_guard queue(gpu_device_state().queue_lock);
   std::lock_guard one(slots_lock);
+  const encore::Doing now("wait for a copy");
   for (auto& s : slots)
     if (s.number == number) wait(s);
 }
@@ -228,6 +232,7 @@ void settle_older_frames() {
   const auto now = frame_now();
   std::lock_guard queue(gpu_device_state().queue_lock);
   std::lock_guard one(slots_lock);
+  const encore::Doing doing("wait for the frame before's copies");
   for (auto& s : slots)
     if (s.frame != now) wait(s);
 }

@@ -171,7 +171,7 @@ engine copies by a pass of its own (`gfx/native_gles_pass.cpp`), as our layer do
 one submission; SteamVR's images need no barrier, the game's one. An OpenGL ES game on OpenXR takes the same pass, straight from its own texture: the copy in OpenGL before it is gone. The three other ways (the blit; `glBlitFramebuffer` or a draw in OpenGL, then `vkCmdCopyImage`) are still tried after
 it, in this order, and `gles` says which are right and what a frame costs by each. On the own driver a picture is no longer made smaller on its way: the headset's runtime showed it as the game made it.
 
-The CPU no longer waits in `vrapi_SubmitFrame2` until the GPU has done the frame (Venture does, for ANGLE): the copy is an ordinary submission to SteamVR's queue, as a Vulkan game's.
+Nothing waits until the GPU has done the frame any more (Venture does, for ANGLE): the copy is an ordinary submission to SteamVR's queue, as a Vulkan game's.
 
 **The crash**: not explained yet. Two things of the engine's that touched the driver in odd ways are gone: the driver's debug messages and the GPU timer of `dump`, and the fence from Vulkan to OpenGL. The engine asked for its descriptor until it was
 there, while our layer's thread was submitting the same semaphore: against Vulkan's rules [R]. No fence is needed: a game draws into its pictures in turn, and the copies of the frames before are done by then; a picture that is drawn over in every frame is waited for.
@@ -189,6 +189,18 @@ with status 0. A game that was refused a texture and showed nothing now ends wit
 
 **"verifier process failed, exit 159"**, once: not a system call that was missing in a list. The kernel traps the system calls made from a game's addresses (0x5580000000 to 0x7f80000000), and what the engine starts inherits that. The Java tools' C library
 lies at a random place below 0x7fb8000000 on this kernel, so in some starts inside [R, arm64 `mmap_base` of Linux 4.4]. They are started without the random part now (`encore/fixed_addresses.h`) [T].
+
+## A frame's time
+
+2026-12-24. **Quake is on the panels** [M], and ran at 26 frames a second, one in three of the panels' 72: 34.6 ms of each 41 in SteamVR's `xrEndFrame`, the GPU 36 % busy, the CPU at 40 %. SteamVR's own `helloxr` did 60 to 72 through the same call.
+
+What `xrEndFrame` does (`vrclient.so` 2.19.3, `Submit` of both eyes, 0x235130) [R]: it copies each eye into a texture shared with vrcompositor, submits that, and then waits on the CPU until the last submission of the frame *before* is done (a timeline semaphore, 0x23be20). One of a frame's submissions
+waits in turn for vrcompositor's, 11 to 13 ms here [M], which our layer does on its submission thread. So the call takes most of a frame of the panels by itself, and `helloxr` just fits since it has nothing else to do. A game's own time came on top, because the engine made the call on the
+game's thread. That was new: Venture makes it on a thread of its own when there is GPU work to wait for first, and with the own driver there was none any more. Now it always does (patch 07): the game goes on to its next frame, as after the headset's own `vrapi_SubmitFrame2`. `ENCORE_END_HERE=1` is
+the old way, to compare. That it gives 72 is [G].
+
+**To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app and of vrcompositor (our layer built with `tools/headset-dev/app-trace.patch`, test only), and `frames.py` says which semaphore the app waited for, who signalled it and
+after how long, then two frames event by event.
 
 ## What Horizon OS did for a game, and what is done here
 

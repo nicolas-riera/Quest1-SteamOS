@@ -392,15 +392,16 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
 diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapchains.cpp
 --- a/src/runtime/hle/vrapi/swapchains.cpp
 +++ b/src/runtime/hle/vrapi/swapchains.cpp
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  #include <set>
  #include "common/environment.h"
  #include "xr/dev_dump.h"
++#include "encore/crash.h"
 +#include "encore/outcome.h"
  #include "common/log.h"
  #include "core/wait.h"
  #include "gfx/gpu_device.h"
-@@ -27,6 +28,8 @@
+@@ -27,6 +29,8 @@
  #include <utility>
  #if defined(VENTURE_XR_HAS_ANGLE)
  #include "gfx/angle.h"
@@ -409,7 +410,7 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
  #include "hle/gles/gles_state.h"
  #endif
  
-@@ -119,6 +122,23 @@ XrResult apply_gles_sampler(const Ring &ring, const TextureSamplerState &s) {
+@@ -119,6 +123,23 @@ XrResult apply_gles_sampler(const Ring &ring, const TextureSamplerState &s) {
  #endif
    return XR_SUCCESS;
  }
@@ -433,7 +434,7 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
  XrResult apply_host_sampler(HostChain &h, const TextureSamplerState &s) {
    if (h.sampler_current)
      return XR_SUCCESS;
-@@ -159,7 +179,9 @@ static VkExtent2D presentation_size(const Ring &ring, Rect rect, bool projection
+@@ -159,7 +180,9 @@ static VkExtent2D presentation_size(const Ring &ring, Rect rect, bool projection
    const auto reported = venture::xr::reported_eye();
    venture::xr::eye_scale::observe(reported.told, reported.target, eye);
    const auto size = venture::xr::eye_presentation_extent(full, eye, reported.target);
@@ -444,7 +445,26 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
        !gfx::supports_filtered_blit(ring.desc.vk_format))
      return full;
    log::info("vrapi", "eye swapchain {}x{} (eye rect {}x{}) exceeds the eye size {}x{}; presenting "
-@@ -433,6 +455,7 @@ struct Submission {
+@@ -280,13 +303,17 @@ struct Submission {
+       HostQueueLock host_queue(session().uses_shared_gpu);
+       if (!host_queue)
+         return XR_ERROR_RUNTIME_FAILURE;
++      const encore::Doing now("xrAcquireSwapchainImage");
+       r = ::xrAcquireSwapchainImage(h.handle, &ai, &acquired);
+     }
+     if (XR_FAILED(r))
+       return r;
+     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
+     const auto wait_start = vulkan::timing_enabled() ? monotonic_ns() : 0;
+-    r = ::xrWaitSwapchainImage(h.handle, &wi);
++    {
++      const encore::Doing now("xrWaitSwapchainImage");
++      r = ::xrWaitSwapchainImage(h.handle, &wi);
++    }
+     if (wait_start) vulkan::timing_host_wait("xr_image", monotonic_ns() - wait_start);
+     if (XR_FAILED(r))
+       return r;
+@@ -433,6 +460,7 @@ struct Submission {
        if (XR_FAILED(released))
          return released;
        copied.insert(h.handle);
@@ -452,17 +472,23 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
      }
      return XR_SUCCESS;
    }
-@@ -478,6 +501,9 @@ class PcImages {
+@@ -478,6 +506,15 @@ class PcImages {
    // were not seen to.
    XrResult completion(std::function<void()> &out) {
      if (!xr_images()->application_uses_gles()) return XR_SUCCESS;
 +    // Encore: on the own driver the pictures reach SteamVR by an ordinary submission to this queue, which waits for OpenGL's fence, as a
-+    // Vulkan game's do. Waiting here kept the CPU idle until the GPU was done, each frame.
-+    if (gfx::native_gles::active()) return XR_SUCCESS;
++    // Vulkan game's do: nothing to wait for. But a completion there must be: with one, xrEndFrame is made on a thread of its own (session.cpp,
++    // HostWaiter) while the game goes on to its next frame, as after the headset's own vrapi_SubmitFrame2. SteamVR's takes most of a
++    // frame here, and more than two once the game's own time came on top (headset, 2026-12-24: 34.6 ms, 26 frames a second).
++    if (gfx::native_gles::active()) {
++      static const bool together = venture::environment::getenv("ENCORE_END_HERE") != nullptr;  // to compare
++      if (!together) out = [] {};
++      return XR_SUCCESS;
++    }
      try {
        out = [marker = gfx::QueueMarker::submit()] { marker->wait(); };
      } catch (const std::exception &e) {
-@@ -596,6 +622,7 @@ TextureSwapChain *vrapi_CreateTextureSwapChain4(const SwapChainCreate *ci) {
+@@ -596,6 +633,7 @@ TextureSwapChain *vrapi_CreateTextureSwapChain4(const SwapChainCreate *ci) {
    auto r = xr_images()->create_ring(ring->desc, ring->textures);
    if (XR_SUCCEEDED(r)) r = apply_gles_sampler(*ring, ring->sampler);
    if (XR_FAILED(r)) {

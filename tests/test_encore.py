@@ -527,6 +527,49 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert off.returncode == 77 and "not asked for" in off.stdout
 
 
+def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
+    """tools/headset-dev/questgames/frames.py: an app's submission held by a semaphore that vrcompositor signals."""
+    app, compositor, engine = [], [], []
+    for n in range(4):
+        t = 1000000 + n * 14000000
+        engine += ["%d 7 engine +xr_end_frame 0 0 -" % t, "%d 7 engine -xr_end_frame 0 0 -" % (t + 12000000)]
+        app += ["%d 7 render submit %d 0 vrclient.so+0x10" % (t + 1000, n + 1), "%d 8 q1compat_submit work %d 0 -" % (t + 2000, n + 1),
+                "%d 8 q1compat_submit work-wait 55 %d -" % (t + 3000, n + 9),
+                "%d 8 q1compat_submit work-waited 55 %d -" % (t + 11003000, n + 9),
+                "%d 8 q1compat_submit in-driver %d 0 -" % (t + 11100000, n + 1)]
+        compositor += ["%d 3 done gpu-signal 55 %d x.so+0x1" % (t + 11000000, n + 9)]
+    files = []
+    for name, lines in (("encore-engine-1", app), ("vrcompositor-2", compositor), ("engine-1", engine)):
+        files.append(tmp_path / ("quest1-apptrace-%s.txt" % name))
+        files[-1].write_text("\n".join(lines) + "\n")
+    out = subprocess.run([sys.executable, Path(ROOT) / "tools/headset-dev/questgames/frames.py", *files], check=True, capture_output=True,
+                         text=True).stdout
+    assert re.search(r"xr_end_frame +4 x +mean +12\.00", out) and re.search(r"given to the driver +4 x +mean +11\.10", out), out
+    assert re.search(r"55 +work-wait +<- vrcompositor gpu-signal +4 x +mean +11\.00", out), out
+    assert "== 2 frames" in out and out.count("work-waited") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_the_engines_half_of_that_trace(build_native):
+    exe = build_native('#include "encore/crash.h"\n' + r"""
+    #include <thread>
+    int main() {
+        for (int i = 0; i < 230; ++i) {
+            if (i == 5) close(open("/tmp/quest1-apptrace", O_CREAT | O_WRONLY, 0644)), utimensat(AT_FDCWD, "/tmp/quest1-apptrace", nullptr, 0);
+            const encore::Doing now("a b");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    try:
+        run = subprocess.Popen([exe], env=dict(os.environ, ENCORE_TRACE="1"))
+        assert run.wait(timeout=20) == 0
+        lines = Path("/tmp/quest1-apptrace-engine-%d.txt" % run.pid).read_text().splitlines()
+        assert len(lines) > 300 and re.fullmatch(r"\d+ \d+ engine [+-]a_b 0 0 -", lines[0])
+    finally:
+        for f in Path("/tmp").glob("quest1-apptrace*"):
+            f.unlink()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
 def test_a_crash_in_a_driver_has_a_name(build_native):
     exe = build_native('#include "encore/crash.h"\n' + r"""

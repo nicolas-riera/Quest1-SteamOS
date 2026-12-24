@@ -7,6 +7,8 @@
 #   try.sh run APP [SECONDS]      APP: hello-gl, hello-vk (Khronos' hello_xr: OpenXR), quake (QuakeQuest: VrApi)
 #   OURS=FOLDER try.sh dump APP [SECONDS]   the same, and some of its pictures as files, read at each place they pass on their
 #                                 way to SteamVR; ends with the path of an archive of them and the logs
+#   OURS=FOLDER try.sh trace APP  what holds its frames: two seconds of its calls, submissions and waits, and vrcompositor's (needs the
+#                                 Vulkan layer built with ../app-trace.patch; frames.py beside this script)
 #   try.sh clean                  delete all of it
 #   OURS=FOLDER try.sh ...        the same with our own engine (src/questgames): FOLDER holds encore-engine
 #
@@ -111,6 +113,21 @@ dump() { # name seconds
 	ls -la "$to.tar.gz"
 }
 
+trace() { # name
+	local to=$D/trace/$1
+	rm -rf "$to" "$to.tar.gz" /tmp/quest1-apptrace-*.txt 2>/dev/null || true
+	mkdir -p "$to"
+	(sleep "${TRACE_AT:-25}"; touch /tmp/quest1-apptrace) &
+	ENCORE_TRACE=1 run "$1" 35 | grep -E "^exit|Frames submitted|frame-path|timeline" | cut -c1-500 || true
+	wait $! || true
+	cp /tmp/quest1-apptrace-*.txt "$D/logs/$1.log" "$to/"
+	python3 "$(dirname "$0")/frames.py" "$to"/quest1-apptrace-*.txt >"$to/frames.txt" || true
+	tar -C "$D/trace" -czf "$to.tar.gz" "$1"
+	grep -v "^ *[0-9.]* .*quest1" "$to/frames.txt" | cut -c1-200 | head -"${LINES_SHOWN:-150}"
+	rm -f /tmp/quest1-apptrace /tmp/quest1-apptrace-*.txt
+	ls -la "$to.tar.gz"
+}
+
 # Every check in one process, a line at a time. If a driver ends it (134, 139), the ways to share after that one are tried in others, and
 # the first again with glibc's own checks of the heap at each step, which say where it was spoilt.
 gles() {
@@ -137,6 +154,7 @@ check) (environment; mkdir -p "$D/data"; timeout 60 "$E/$RUN" --host-check) ;;
 gles) gles ;;
 run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
 dump) dump "${2:?hello-gl, hello-vk or quake}" "${3:-45}" ;;
+trace) trace "${2:?hello-gl, hello-vk or quake}" ;;
 clean) rm -rf "$D" ;;
-*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

@@ -1,4 +1,4 @@
-How often the engine writes where a game's time goes (encore/report.h).
+How often the engine writes where a game's time goes (encore/report.h), and a frame's timeline (encore/trace.h).
 
 diff --git a/src/runtime/core/frame_path.cpp b/src/runtime/core/frame_path.cpp
 --- a/src/runtime/core/frame_path.cpp
@@ -74,3 +74,50 @@ diff --git a/src/runtime/core/session_timeline.cpp b/src/runtime/core/session_ti
  constexpr std::size_t kTopThreads = 3;
  
  std::atomic<std::uint64_t> frames{0}, long_frames{0};
+diff --git a/src/runtime/core/stall_watch.cpp b/src/runtime/core/stall_watch.cpp
+--- a/src/runtime/core/stall_watch.cpp
++++ b/src/runtime/core/stall_watch.cpp
+@@ -1,4 +1,5 @@
+ #include "core/stall_watch.h"
++#include "encore/trace.h"
+ #include "core/capture.h"
+ #include "core/thread.h"
+ #include "core/thread_lifetime.h"
+@@ -164,6 +165,7 @@ std::int64_t now_ns() noexcept {
+ 
+ Op::Op(Kind kind, const char* name, std::uint64_t object) noexcept
+     : slot_(nullptr), name_(name), start_(now_ns()), depth_(0), kind_(kind) {
++  encore::Trace::get().add(name, true);
+   auto* s = mine();
+   if (!s) return;
+   slot_ = s;
+@@ -180,6 +182,7 @@ Op::Op(Kind kind, const char* name, std::uint64_t object) noexcept
+ void Op::finish(int result) noexcept {
+   if (finished_) return;
+   finished_ = true;
++  encore::Trace::get().add(name_, false);
+   if (kind_ == Kind::xr) xr_ring.add(Event::xr, name_, 0, 0, 0, start_, now_ns() - start_, result);
+   if (capture::enabled()) {
+     const auto* guest = GuestThread::current();
+diff --git a/src/runtime/hle/vulkan/timing.cpp b/src/runtime/hle/vulkan/timing.cpp
+--- a/src/runtime/hle/vulkan/timing.cpp
++++ b/src/runtime/hle/vulkan/timing.cpp
+@@ -1,4 +1,5 @@
+ #include "core/frame_cpu.h"
++#include "encore/trace.h"
+ #include "core/gpu_frames.h"
+ #include "platform/thread_priority.h"
+ #include "common/json.h"
+@@ -655,10 +656,12 @@ void timing_host_wait(const char* what, std::int64_t ns, std::int64_t cpu_ns) tr
+ // Thread cycles, not thread times: Windows thread times advance per scheduler
+ // quantum (~15.6 ms), so a frame-sized span would read zero.
+ ScopedHostWait::ScopedHostWait(const char* what) : what(what) {
++  encore::Trace::get().add(what, true);
+   if (!timing_enabled() || platform::thread_cycles_per_ns() <= 0) return;
+   wall = monotonic_ns(); cpu = platform::thread_cpu_cycles();
+ }
+ ScopedHostWait::~ScopedHostWait() {
++  encore::Trace::get().add(what, false);
+   if (!wall) return;
+   const auto cycles = platform::thread_cpu_cycles();
+   timing_host_wait(what, monotonic_ns() - wall,

@@ -10,13 +10,19 @@
 #include <cstdio>
 #include <cstring>
 
+#include "encore/trace.h"
+
 namespace encore {
 // What the engine is at with the two drivers; nullptr: nothing of its own. String literals only.
 inline std::atomic<const char*> doing{nullptr};
 struct Doing {
-  explicit Doing(const char* what) : before(doing.exchange(what, std::memory_order_relaxed)) {}
-  ~Doing() { doing.store(before, std::memory_order_relaxed); }
+  explicit Doing(const char* what) : now(what), before(doing.exchange(what, std::memory_order_relaxed)) { Trace::get().add(now, true); }
+  ~Doing() {
+    Trace::get().add(now, false);
+    doing.store(before, std::memory_order_relaxed);
+  }
   Doing(const Doing&) = delete;
+  const char* now;
   const char* before;
 };
 
