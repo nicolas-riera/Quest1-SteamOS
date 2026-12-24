@@ -262,6 +262,8 @@ static size_t read_full(int fd, uint8_t *p, size_t n)
 #define CACHE_FILE "/var/cache/q1splash/first.rgba"
 //! Made once q1splash has committed on the panels (q1logo then lets go of them).
 #define LIT_FILE "/run/quest1-splash-lit"
+//! There while the movie plays, with the time of its first frame: q1-led's white and blue follows it (src/q1led/q1led.c).
+#define ANIM_FILE "/run/quest1-boot-anim"
 
 static bool read_cache(uint8_t *buf, size_t size)
 {
@@ -293,6 +295,17 @@ static void mark_lit(void)
 	int fd = open(LIT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
 	if (fd >= 0)
 		close(fd);
+}
+
+static void mark_anim(double t)
+{
+	FILE *f = fopen(ANIM_FILE ".tmp", "w");
+	if (!f)
+		return;
+	bool ok = fprintf(f, "%.3f\n", t) > 0;
+	ok = !fclose(f) && ok;
+	if (!ok || rename(ANIM_FILE ".tmp", ANIM_FILE))
+		unlink(ANIM_FILE ".tmp");
 }
 
 int main(int argc, char **argv)
@@ -385,12 +398,14 @@ int main(int argc, char **argv)
 				if (lock_fd < 0)
 					break;
 			}
+			mark_anim(t);
 			printf("q1splash: first animated frame on the panels\n");
 			fflush(stdout);
 		}
 		frames++;
 		cur ^= 1;
 	}
+	unlink(ANIM_FILE); // the movie is over, whole or not
 	free(cached);
 	printf("q1splash: %d frames shown, %d failed commits, %d late (longest gap %.0f ms, before frame %d)\n", frames, fails,
 	       late, max_gap * 1000, max_at);

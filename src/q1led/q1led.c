@@ -9,6 +9,9 @@
 // twinkle, police, lightning, sunrise, swap, battery gauge, CPU/GPU load, temperature, audio (the sound's level).
 // Above the effect, unless turned off: the low-battery warning (red under 10 % on battery) and standby (`standby`).
 //
+// At boot, while the boot animation plays (q1splash says so in BOOT_ANIM, `q1-led bootanim` to try it), a short white and
+// blue animation goes over all of this and hands back to it (boot_step, docs/power-led.md).
+//
 // Cost: the LED is written only when a channel changes, 50 times a second at most while an effect moves; a static
 // effect sleeps (the config and the battery are checked every 0.25 s and 1 s).
 //
@@ -41,6 +44,8 @@
 #define PSY "/sys/class/power_supply"
 #define STANDBY "/run/quest1-standby"
 #define BYE_PID "/run/q1-led-bye.pid"
+//! While the boot animation plays: the CLOCK_MONOTONIC time of its first frame (src/q1splash/q1splash.c writes and removes it)
+#define BOOT_ANIM "/run/quest1-boot-anim"
 #define STOCK_BRIGHTNESS 0.2745f // Meta's light HAL scales each channel by 70/255
 #define MAX_COLORS 8
 
@@ -553,6 +558,103 @@ static struct rgb render(const struct conf *c, const struct sys *s, struct fx_st
 	return battery_color(s); // unknown effect
 }
 
+// --- the boot animation ---------------------------------------------------------------------------------------------
+// White and blue along the movie (src/q1splash/quest1-boot_450x450.webm, 4.97 s): a soft white breath on the logo, a
+// crossfade to blue while it becomes the ball and the cube, one blue pulse on the sound's peak (2.8 s), then back into
+// whatever the LED shows otherwise. Shaped as the eye sees it (gamma 2.2), and never dimmer than 0.6 of that: under it
+// the 70 steps of the LED's stock top start to show.
+
+#define BOOT_END 4.95 // the hand-over is complete; also the time limit should q1splash die with BOOT_ANIM left behind
+#define BOOT_JOIN 0.35 // fading in from the state before, however late the daemon joins
+#define BOOT_TAIL 3.6  // from here, back into the normal state
+#define BOOT_STOP 0.4  // the movie stopped early: back in this long
+
+struct key
+{
+	float t, v;
+};
+
+//! Eased between the keys, flat outside them
+static float keyed(const struct key *k, int n, float t)
+{
+	if (t <= k[0].t)
+		return k[0].v;
+	for (int i = 1; i < n; i++)
+		if (t < k[i].t)
+			return k[i - 1].v + (k[i].v - k[i - 1].v) * ease((t - k[i - 1].t) / (k[i].t - k[i - 1].t));
+	return k[n - 1].v;
+}
+
+//! The animation's colour t seconds into the movie, as the eye sees it (0..1 each)
+static struct rgb boot_color(float t)
+{
+	static const struct key level[] = {{0, 0.65f},    {0.55f, 0.95f}, {0.95f, 0.8f}, {2.3f, 0.65f},
+	                                   {2.8f, 1.0f}, {3.6f, 0.75f}};
+	static const struct key blue[] = {{0.8f, 0}, {2.2f, 1}};
+	// the blue: (0, 0.45, 1) seen is a duty of (0, 0.17, 1); equal green and blue read as cyan on this LED
+	struct rgb c = mixc((struct rgb){1, 1, 1}, (struct rgb){0, 0.45f, 1}, keyed(blue, 2, t));
+	return scalec(c, keyed(level, sizeof(level) / sizeof(level[0]), t));
+}
+
+//! The LED's duty (0..255 each) from the normal one @p n towards the animation's at @p t, by @p gain, mixed as the eye
+//! sees it. @p top: the animation's highest duty. gain 0 is exactly n.
+static struct rgb boot_mix(struct rgb n, float t, float gain, float top)
+{
+	struct rgb a = boot_color(t);
+	float nv[3] = {n.r, n.g, n.b}, av[3] = {a.r, a.g, a.b}, out[3];
+	for (int i = 0; i < 3; i++) {
+		float seen = powf(nv[i] / 255, 1 / 2.2f), to = av[i] * powf(top / 255, 1 / 2.2f);
+		out[i] = gain <= 0 ? nv[i] : 255 * powf(seen + (to - seen) * gain, 2.2f);
+	}
+	return (struct rgb){out[0], out[1], out[2]};
+}
+
+struct boot_anim
+{
+	bool on;
+	double start, seen, stopped, done; // the movie's start; when we joined; when it went away (0: not); the last one played
+};
+
+//! How much of the animation shows at @p now (0: none), and where in it (@p t). @p start: what BOOT_ANIM says (0: no
+//! file). @p allowed: nothing that must stay as it is (boot_allowed).
+static float boot_step(struct boot_anim *b, double now, double start, bool allowed, float *t)
+{
+	if (!b->on) {
+		if (!allowed || start <= 0 || start == b->done || now < start || now - start >= BOOT_END)
+			return 0;
+		*b = (struct boot_anim){.on = true, .start = start, .seen = now, .done = b->done};
+	}
+	if (b->stopped <= 0 && (start != b->start || !allowed))
+		b->stopped = now;
+	const double at = b->stopped > 0 ? b->stopped : now;
+	const float left = b->stopped > 0 ? 1 - ease((float)((now - b->stopped) / BOOT_STOP)) : 1;
+	*t = (float)(at - b->start);
+	if (*t >= BOOT_END || left <= 0) {
+		b->on = false, b->done = b->start;
+		return 0;
+	}
+	return left * ease((float)((at - b->seen) / BOOT_JOIN)) * (1 - ease((float)((*t - BOOT_TAIL) / (BOOT_END - BOOT_TAIL))));
+}
+
+//! No animation: standby, the low battery, and a LED the user turned off or made black
+static bool boot_allowed(const struct conf *c, const struct sys *s)
+{
+	if (s->standby || (s->level < 10 && !s->full))
+		return false;
+	if (!c->override)
+		return true;
+	bool black = c->ncolors > 0;
+	for (int i = 0; i < c->ncolors; i++)
+		black = black && c->colors[i].r + c->colors[i].g + c->colors[i].b <= 0;
+	return strcmp(c->shown, "off") && c->brightness * 255 >= 1 && !black;
+}
+
+static double boot_start(void)
+{
+	char b[64];
+	return read_str(BOOT_ANIM, b, sizeof(b)) ? atof(b) : 0;
+}
+
 // --- the LED --------------------------------------------------------------------------------------------------------
 
 static int led_fd[3] = {-1, -1, -1};
@@ -650,6 +752,7 @@ static int daemon_main(void)
 	struct sys s = {0};
 	read_battery(&s);
 	struct fx_state fx = {0};
+	struct boot_anim boot = {0};
 	double t0 = now_s(), last = t0, last_conf = t0, last_bat = t0, last_sys = 0;
 	char effect_was[32] = "";
 	fprintf(stderr, "q1-led: effect %s\n", c.shown);
@@ -707,9 +810,15 @@ static int daemon_main(void)
 		} else
 			out = render(&c, &s, &fx, (float)(now - t0), dt);
 		float br = c.override ? c.brightness : STOCK_BRIGHTNESS; // the stock look when the override is off
-		led_set(to255(out.r, br), to255(out.g, br), to255(out.b, br));
+		struct rgb duty = {(float)to255(out.r, br), (float)to255(out.g, br), (float)to255(out.b, br)};
+		float at = 0, gain = boot_step(&boot, now, boot_start(), boot_allowed(&c, &s), &at);
+		if (gain > 0) // no brighter than stock, nor than the user's own setting
+			duty = boot_mix(duty, at, gain, fminf(br, STOCK_BRIGHTNESS) * 255);
+		led_set((int)lrintf(duty.r), (int)lrintf(duty.g), (int)lrintf(duty.b));
 
-		struct timespec sl = {0, moving ? 20000000 : 250000000};
+		// in the boot's first minutes, look for the animation often enough to start with it
+		long wait = boot.on ? 25000000 : now < 180 ? 50000000 : 250000000;
+		struct timespec sl = {0, moving && wait > 20000000 ? 20000000 : wait};
 		nanosleep(&sl, NULL);
 	}
 	audio_stop();
@@ -744,6 +853,17 @@ static _Noreturn void bye_main(void)
 		struct timespec sl = {0, 20000000};
 		nanosleep(&sl, NULL);
 	}
+}
+
+//! `q1-led bootanim`: the boot animation's LED part alone, on a running headset (the daemon plays it)
+static int bootanim_main(void)
+{
+	FILE *f = fopen(BOOT_ANIM, "w");
+	if (!f || fprintf(f, "%.3f\n", now_s()) < 0 || fclose(f)) {
+		perror("q1-led: " BOOT_ANIM);
+		return 1;
+	}
+	return 0;
 }
 
 // --- command line ---------------------------------------------------------------------------------------------------
@@ -781,6 +901,7 @@ static int usage(void)
 	        "       q1-led set key=value...    change " CONF " (the daemon follows)\n"
 	        "       q1-led get                 print it\n"
 	        "       q1-led list                the effects\n"
+	        "       q1-led bootanim            try the boot animation's white and blue (the daemon plays it)\n"
 	        "       q1-led bye                 white, fading in and out, until the power goes (quest1-led-bye.service)\n"
 	        "keys: override (0: battery colours, the effect below is kept), effect, color(s) (RRGGBB or a name, comma-separated), speed (1), brightness (0..1, %.4f as stock),\n"
 	        "      floor (0..1), alerts (1: red under 10 %% on battery), standby (battery | off | effect), source (gpu | cpu)\n",
@@ -865,6 +986,8 @@ int main(int argc, char **argv)
 		return daemon_main();
 	if (argc >= 2 && !strcmp(argv[1], "bye"))
 		bye_main();
+	if (argc == 2 && !strcmp(argv[1], "bootanim"))
+		return bootanim_main();
 	if (argc >= 3 && !strcmp(argv[1], "set"))
 		return set_main(argc - 2, argv + 2);
 	if (argc == 2 && !strcmp(argv[1], "get")) {
