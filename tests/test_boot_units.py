@@ -6,11 +6,13 @@ Wi-Fi stage only gates NetworkManager, not audio/tracking. These tests pin those
 the modem script's staged, polled bring-up. What only the headset can confirm is the real timings and that
 the daemons register before their consumers ask (docs/performance.md, 2026-12-18).
 """
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -658,9 +660,11 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "getpid", lambda: 104)
     ns["target"] = lambda pid: {"101": "tracking", "102": "rest", "104": "tracking"}.get(pid)
     ns["move"] = lambda pid, group: events.append((pid, group))
+    ns["weigh"] = lambda pid: None
     ns["M"] = str(tmp_path)
     (tmp_path / "tracking").mkdir()
     (tmp_path / "rest").mkdir()
+    (tmp_path / "ui").mkdir()
     ns["SYSTEM_SLICE"] = str(tmp_path)
     unit = "android-sensors-hal.service"
     (tmp_path / unit).mkdir()
@@ -680,6 +684,25 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     (tmp_path / "tracking").rmdir()
     assert quick(unit) == [("global", False, 1)]
     assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
+
+
+def test_steams_pages_may_use_the_trackings_cpus():
+    """Steam's GPU process waited three times as long as it ran beside a 104 Hz stream, with CPUs 0-3 half idle (2026-12-24): its threads
+    go there too, all but the pages' main threads, which keep CPU 7; the tracking keeps 0-3 to itself against everything else."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    proc = {"/proc/1/stat": "1 (steamwebhelper) S 0 1 1 0 0 0 0", "/proc/1/cgroup": "0::/system.slice/steam.service",
+            "/proc/2/stat": "2 (vrcompositor) S 0 1 1 0 0 0 0", "/proc/2/cgroup": "0::/system.slice/quest1-steamvr.service",
+            "/proc/3/stat": "3 (tracking (x)) S 0 1 1 0 0 0 0", "/proc/3/cgroup": "0::/system.slice/android-trackingservice.service",
+            "/proc/4/stat": "4 (kworker) S 0 1 1 0 0 2097152", "/proc/4/cgroup": "0::/"}
+    ns["open"] = lambda path, *a: io.StringIO(proc[path])
+    assert [ns["target"](p) for p in "1234"] == ["ui", "rest", "tracking", None]
+    assert ns["SETS"] == {"tracking": "0-3", "rest": "4-7", "ui": "0-7"}
+    # threads: a page's main one, its others as Valve pins them or as this file did, and one that somebody else pinned
+    have = {10: {2, 3, 4, 5, 6}, 11: {4, 5, 6}, 12: {5}, 20: {2, 3, 4, 5, 6}}
+    ns["os"] = types.SimpleNamespace(sched_getaffinity=lambda t: have[t], sched_setaffinity=lambda t, c: have.update({t: c}))
+    ns["widen"]({"10": (True, ["10", "11", "12"]), "20": (False, ["20"])})
+    assert have == {10: {7}, 11: set(range(7)), 12: {5}, 20: set(range(7))}
 
 
 @pytest.mark.parametrize("mode, expected", [("meta", 17), ("imu", 0)])
