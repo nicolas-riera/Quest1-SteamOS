@@ -76,6 +76,9 @@ static void qr_forget(VkDevice device, VkQueryPool pool) {}                     
 static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa) {}                        // quest1_compat_pcache.c
 static void pc_close(struct device *d) {}
 static void ub_drop(struct device *d, VkCommandPool pool, VkCommandBuffer cb) {}             // quest1_compat_cmdbuf.c
+static void qcr_begin(void) {}                                                                // quest1_ctxring.c
+static bool qcr_end(void) { return false; }
+static void ql_device_gone(const struct device *d) {}                                          // quest1_live.c
 static void qnv_prewarm(void) {}                                                              // quest1_modifier.c
 
 // The rest of the layer, in quest1_compat.c's order:
