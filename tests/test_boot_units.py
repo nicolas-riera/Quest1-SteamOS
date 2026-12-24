@@ -1009,3 +1009,13 @@ def test_kernel_has_its_own_name():
     config = re.findall(r'^CONFIG_LOCALVERSION="(.*)"$', read(Path(ROOT) / "kernel/steamos.config"), re.M)
     assert config == ["-monterey-proteus"]
     assert re.search(r"^\s*export LOCALVERSION=$", read(Path(ROOT) / "tools/build-boot.sh"), re.M)   # no "+" at its end
+
+
+def test_metas_partitions_are_locked_and_what_we_write_is_not():
+    text = MODEM.read_text(encoding="utf-8")
+    locked = re.search(r'^LOCKED="([^"]+)"$', text, re.M).group(1).split()
+    assert {"xbl_a", "xbl_b", "abl_a", "abl_b", "tz_a", "tz_b", "persist", "private", "vision", "modem_a", "modem_b"} <= set(locked)
+    assert not {"boot_a", "boot_b", "userdata", "modemst1", "modemst2", "fsg", "fsc", "misc"} & set(locked)
+    prep = text[text.index("\nprep() {"):text.index("\nwait_proc() {")]
+    assert "blockdev --setro" in prep and prep.index("blockdev --setro") < prep.index("mount -t ext4")
+    assert all("-o ro,noload" in l for l in prep.splitlines() if "by-name/private" in l)

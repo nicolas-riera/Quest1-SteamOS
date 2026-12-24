@@ -15,7 +15,8 @@ closed until the app asks over ssh; systemd then listens on usb0 and starts this
 each one an smbd of its own and ends with the last. Its password is made here, for this boot, and lives in memory (/run) only.
 
 At the disk's root: home, system (the running one), storage (the whole userdata partition) and each other partition that holds
-a file system. All of it can be written, on purpose: the headset is its owner's (2026-12-23). One exception: next to an Android that is still
+a file system. All of it can be written, on purpose: the headset is its owner's (2026-12-23). Two exceptions: Meta's firmware and
+calibration partitions, which the kernel keeps read-only (holo-android-modem.sh, 2026-12-24), and, next to an Android that is still
 installed (the development layout, started by `fastboot boot`), that Android's partitions stay read-only.
 """
 import base64
@@ -229,7 +230,7 @@ def unescape(s):
 
 def plan(mounts, partitions):
     """What the disk's root is made of: [(folder, source, how)], in the order to mount it.
-    partitions: [(label, device, device number, type of file system)]. how: "bind", "bind-ro", or mount's type and options."""
+    partitions: [(label, device, device number, type of file system, locked: the kernel lets nobody write it)]. how: "bind", "bind-ro", or mount's type and options."""
     points = {mp: dev for dev, _, mp in mounts}
     out = [("home", "/home", "bind"), ("system", "/", "bind")]
     # the folders all versions share (home, var...) are mounts of their own in the running system; /proc, /sys, /dev and
@@ -241,16 +242,17 @@ def plan(mounts, partitions):
     storage = next((p for p in ("/sysroot", "/userdata") if p in points), None)
     if storage:
         out.append(("storage", storage, "bind"))
-    for label, dev, num, fs in sorted(partitions):
+    for label, dev, num, fs, locked in sorted(partitions):
+        ro = android or locked
         if label == "userdata":
             continue
         at = next((mp for d, sub, mp in mounts if d == num and sub == "/"), None)
         if at:
-            out.append((label, at, "bind-ro" if android else "bind"))
+            out.append((label, at, "bind-ro" if ro else "bind"))
         elif fs == "ext4":
-            out.append((label, dev, "ext4:ro,noload" if android else "ext4:rw,nosuid,nodev"))
+            out.append((label, dev, "ext4:ro,noload" if ro else "ext4:rw,nosuid,nodev"))
         else:
-            out.append((label, dev, fs + (":ro" if android else ":rw") + ",shortname=mixed,utf8"))
+            out.append((label, dev, fs + (":ro" if ro else ":rw") + ",shortname=mixed,utf8"))
     return out
 
 
@@ -264,7 +266,7 @@ def partitions():
         dev = "/dev/" + os.path.basename(d)
         fs = run("blkid", "-p", "-o", "value", "-s", "TYPE", dev).stdout.strip()
         if fs in ("ext4", "vfat"):
-            out.append((label.group(1), dev, read(d + "/dev").strip(), fs))
+            out.append((label.group(1), dev, read(d + "/dev").strip(), fs, read(d + "/ro").strip() == "1"))
     return out
 
 
