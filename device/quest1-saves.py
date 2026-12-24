@@ -13,7 +13,6 @@ tests/saves_cases.json checks both.
 import io
 import json
 import os
-import pwd
 import re
 import shutil
 import sys
@@ -52,12 +51,16 @@ def runs(data):
 
 
 def home():
-    return os.environ.get("ENCORE_HOME") or pwd.getpwnam(USER).pw_dir + "/.local/share/encore"
+    if os.environ.get("ENCORE_HOME"):
+        return os.environ["ENCORE_HOME"]
+    import pwd  # here: the PC's tests of the rest run on Windows too, which has none
+    return pwd.getpwnam(USER).pw_dir + "/.local/share/encore"
 
 
 def become():
     """Steam's user from here on."""
     if os.geteuid() == 0:
+        import pwd
         u = pwd.getpwnam(USER)
         os.initgroups(USER, u.pw_gid)
         os.setgid(u.pw_gid)
