@@ -121,7 +121,8 @@ consumer, the spectator trigger made by hand): 35.5 frames a second, the most ev
 asks for 30 steady, no more, for the spectator (more is for the VR/2D streaming later).
 
 Layers per frame now, VR view to encoder: GPU pass + buffer copy (Monado), memcpy into `/dev/shm/quest1-spectator`,
-memcpy into a PipeWire buffer (q1screencast), Steam's copy into the V4L2 buffer, venus.
+memcpy into a PipeWire buffer (q1screencast), Steam's copy into the V4L2 buffer, venus. (Since 2026-12-24 the GPU pass draws into the V4L2
+buffer itself: "The spectator's picture drawn into the encoder's memory", at the end.)
 
 ### The encoder's frame rate: 60 at most (2026-11-10)
 
@@ -3291,3 +3292,66 @@ gained as a turn begins is lost as it ends. The 65 ms stay. What is left is the 
    the old Monado and the new one. Expected: several percent of an eye at most before, under 0.5 now. Then the warp's GPU time and
    the late commits in Monado's lines, head still and turning: no more than before.
 4. Worn, last: near things (a table, the hands' surroundings) while turning the head; then a fast turn, looking at the side.
+
+## 2026-12-24: The spectator's picture drawn into the encoder's memory
+
+The owner: the PC's view of the headset (Remote Play's spectator) "really makes the headset lag"; vrcompositor has to hold the panels' rate with it,
+104 Hz over a stream and 72 in a Quest game. **Nothing below is measured on the headset yet**: what it was is read in the code and in the
+sections above, what it is was checked on a PC (at the end).
+
+**What it took from a frame**, by reading:
+
+| Step | Thread, CPU | Cost |
+| --- | --- | --- |
+| Two passes (luma 1280x720, chroma 640x360) and two copies from image to buffer | recorded by the vsync thread (FIFO 98) with the warp's lock held; the GPU's **ring 0**, the warp's queue | 1.4-2.0 ms of GPU (2026-12-16), before all of vrcompositor's and a game's work, 35 times a second |
+| A cache invalidate and a copy into `/dev/shm` | `Quest1 spect`, normal, CPUs 4-7 | 1.4 MB a picture |
+| A copy into the encoder's (uncached) buffer | Steam's `CVRStreamThread`, for each frame Steam asks for: 60 a second | 1.4 MB a frame |
+| The encode, the sending | venus, Steam | 60 a second, of 35 pictures |
+
+And two that do not show as the spectator's own:
+
+- **Steam's page over a stream lost what had been won the night before** (docs/performance.md: Monado reads the page's own texture, vrcompositor
+  5.8 -> 2.8 ms a frame). Monado took no page while a session ran, as the spectator's picture did not know them. And the
+  layer left none to it either: any head-locked overlay forbade it, and Remote Play's watching icon is one, there for the whole session.
+- With 104 Hz the picture was made every third vsync by the clock, and at 80 Hz every second or third, as the thread woke.
+
+**Now:**
+
+1. **One pass, into the buffer the encoder reads** (`quest1_spect_gpu.h`). The NV12 frame is seen as an RGBA picture of 320 pixels a row: a pixel is four
+   lumas, or two pairs of U and V. A quarter of the pixels, one target, in the one format that is known to be drawn row by row here (the
+   warp's own, with `QUEST1_WARP_USAGE=0`), and no copy, by the GPU or a CPU.
+2. **The buffers** (`quest1_spect_proto.h`, `quest1_spect_pool.h`, `src/v4l2shim/quest1_spect_client.h`). As Steam sets its encoder up, `quest1_v4l2` asks
+   Monado for four, laid out as venus wants them, and registers them with the driver as raw frames beside Steam's own. A frame of Steam's
+   is then queued as one of those. A buffer is on one side at a time, passed on by a packet: nothing is written while it is encoded, and with
+   nobody taking pictures none is made.
+3. **A Vulkan device and a thread of its own** (`Quest1 spect`, FIFO 1, CPUs 4-6). The vsync thread writes down what to draw and goes on. The queue is on
+   ring 1, vrcompositor's, below the warp's, and the picture is drawn in four bands, between which the GPU can go to the warp.
+   Not on a ring below: the pass reads vrcompositor's image, which is only given back when it is done (`direct_spect::hold`; before, ring
+   0 saw to that by coming first). Of the stream's four buffers one held longer is already one too many (a build capped at three refused a frame
+   3 times a second, 2026-12-04), and a refused frame costs 3 ms.
+4. **In whole vsyncs, and after a frame that came in time** (`quest1_spect_pace.h`): every 2nd at 60, 72 and 80 Hz, every 3rd at 90 and 104. When vrcompositor
+   missed its frame, the picture waits for the next one, two vsyncs at most.
+5. **A panel left out of the frame is drawn from its texture here too** (`quest1_spect_page.h`: cells of 40 pixels, the texture's coordinates
+   at their corners as the warp works them out). So Monado reads the pages during a session as at any time, and the layer lets it unless a
+   head-locked overlay lies over the page, or nearer to it than a turn of the head between two frames (`quest1_page_hud.h`). Its log says so then ("a head-locked
+   overlay ... lies over the panel"), and there vrcompositor draws the page as before.
+6. **An encode for each picture**: a frame of Steam's waits up to 34 ms for the next one. Steam's clock is kept under its limit as before (`quest1_encode_clock.h`).
+
+**When the old way is taken.** Another capture than Steam's own (q1screencast), a Monado that starts again during a session, buffers the
+driver refuses: the picture goes to `/dev/shm/quest1-spectator` as before, by the same pass and one copy, and into the encoder by another. If the
+panel's texture cannot be read by the second device, Monado takes no page while the spectator runs.
+
+**Ruled out:** the display controller's writeback, which has the picture as the lens wants it; its rotator and scaler, which can neither turn a picture to the
+head's new pose nor put the frame over the stream's; a pass at a lower size (the PC's picture would lose what it has).
+
+**One colour changed**, to what the panels show: half transparent edges of overlays over a stream were too dark in the spectator's picture. Its shader multiplied them by their
+opacity once more, as is right only for a keyed picture (found by the test below).
+
+**Checked on a PC**: `test_spect_gpu.c` draws 24 scenes on Mesa's software Vulkan (the frame, a picture under it, keyed, dimmed, alone, a panel, head-locked overlays, each
+turned and straight, laid out as the encoder's frame and as the file's) and compares luma and chroma with the same composition worked out step by step: within 3 of 255.
+`test_spect_page.c`: a bent page's texture is read within 0.4 texels of where the exact ray falls, and none of it is missed. `test_spect_client.c`: both ends of the
+socket, 20,000 random steps, no buffer ever on both sides; Monado gone, buffers refused, a client that lies. `test_spect_pace.c`, `test_page_hud.c`.
+
+**To measure**: `tools/headset-dev/spectcost.py LABEL encode` takes the pictures as Steam does, without a PC (`venctest -M`), and prints the GPU's time by
+context, the frame rates, the pictures and the threads; `spect-knobs.patch` switches the ring, the copies and the pages live. To look at first: whether venus takes
+Monado's buffers ("and Monado's 4" in the library's log line of the raw frames), and the colours and rows of what comes out.

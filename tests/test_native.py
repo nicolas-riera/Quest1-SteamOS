@@ -105,6 +105,12 @@ NATIVE = [
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_pace.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_page.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_gpu.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
+    ("src/v4l2shim/test_spect_client.c", "c", ["-std=gnu11", "-lpthread"]),
+    ("src/v4l2shim/test_spect_encode.c", "c", ["-std=gnu11", "-lpthread", "-ldl"]),
+    ("src/vklayer-steamvr/test_page_hud.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
@@ -146,6 +152,9 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
+    "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
+    "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",
     # SO_DOMAIN, SOCK_NONBLOCK; it includes quest1_sdpmtu.c whole
     "src/btsdpmtu/test_hid_output.c": "it replaces glibc's writev in bluetoothd",
     # futexes
@@ -181,7 +190,8 @@ def test_native(source, lang, flags, tmp_path):
                         str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
-    if source in ("src/camtap/test_roomview_gpu.cpp", "src/monado/src/xrt/compositor/main/test_lift_shaders.c"):
+    if source in ("src/camtap/test_roomview_gpu.cpp", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
+                  "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
         # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)

@@ -191,7 +191,9 @@ warp_halves(const struct warp_job *job)
 	}
 }
 
-//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass
+//! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass. After the
+//! head-locked overlays, whose pass of a frame without a picture draws every cell in their scissor: the layer leaves a panel out only when
+//! none of them lies over it, but a turn of the head can bring the two together for a frame (2026-12-24: Remote Play's watching icon).
 static void
 warp_draw_page(struct mdp_target *t,
                VkCommandBuffer cmd,
@@ -207,6 +209,12 @@ warp_draw_page(struct mdp_target *t,
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
 	const struct q1d_stream *st = &D->latest_frame.stream;
+	if (V->page_edge[h] + V->page_in[h] == 0) {
+		return;
+	}
+	const VkRect2D whole = {{0, 0}, {MDP_HALF, D->height}};
+	vk->vkCmdSetScissor(cmd, 0, 1, &whole);
+	vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
 	VkDescriptorImageInfo ci[3] = {
 	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -424,9 +432,6 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		// panel it read them in every pixel, and Remote Play's watching icon (a head-locked overlay shown for the whole
 		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
 		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
-		if (V->page_edge[h] + V->page_in[h] > 0) {
-			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
-		}
 		const int cvar = st->empty ? 2 : 0;
 		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
@@ -488,6 +493,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 					vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 				}
 			}
+			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
@@ -513,6 +519,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 		}
+		warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
 		vk->vkCmdEndRenderPass(cmd);
 	}
 	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V->qp, 1);

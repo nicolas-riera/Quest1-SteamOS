@@ -501,9 +501,9 @@ warp_import(struct mdp_target *t, struct direct_buf *b, bool output)
 	if (output) {
 		return warp_import_usage(t, b, true, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 	}
-	// sources can also be blitted from (the spectator's copy), if the buffer allows it
-	b->transfer_src = warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-	return b->transfer_src || warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT);
+	// (the usage they have always been read with; the spectator's thread imports them the same way, spect_import)
+	return warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+	       warp_import_usage(t, b, false, VK_IMAGE_USAGE_SAMPLED_BIT);
 }
 
 static bool
@@ -642,7 +642,8 @@ warp_free_page(struct mdp_target *t, uint32_t k)
 		}
 	}
 	close_fd(&p->fd);
-	*p = (struct direct_page){.fd = -1};
+	close_fd(&p->spect_fd);
+	*p = (struct direct_page){.fd = -1, .spect_fd = -1};
 }
 
 //! The panel's image as vrcompositor made it, over the same memory. Its values are read as they are stored (no sRGB decoding: they are
@@ -701,12 +702,13 @@ warp_import_page(struct mdp_target *t, struct direct_page *p)
 }
 
 //! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
-//! (q1d_vsync::pages). None while the spectator's picture is made: it is the frame's, without them.
+//! (q1d_vsync::pages). None while the spectator's picture is made and cannot show them (its device took one, and could not).
 static void
 warp_pages(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
-	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE && !__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED);
+	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE &&
+	                !(__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && __atomic_load_n(&D->spect.page_failed, __ATOMIC_RELAXED));
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		struct direct_page *p = &D->page[k];
 		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
@@ -1356,7 +1358,6 @@ warp_free(struct mdp_target *t)
 	if (!t->has_init_vulkan) {
 		return;
 	}
-	spect_stop(t);
 	warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick)
 	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 		for (int h = 0; h < 2; h++) {
