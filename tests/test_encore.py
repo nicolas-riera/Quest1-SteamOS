@@ -686,6 +686,8 @@ def test_ownership_is_asked_before_each_start():
     assert play.index("plan.local") < play.index("owned_listing(id)") < play.index('"not-owned"') < play.index("process.spawn")
     patch = (GAMES / "patches/02-meta-only.patch").read_text(encoding="utf-8")
     assert re.search(r"^-.*override_apk", patch, re.M) and re.search(r'^\+.*"not-entitled"', patch, re.M)
+    # the engine ends on details without a type: an empty answer stopped every game of an account after 5 s (2026-12-24)
+    assert 'Json{{"details", launch_details_json(LaunchDetails{})}}' in play
     # and a picture is asked for without the account: no token near these requests
     look = cli[cli.index("void look("):cli.index("int art(")]
     assert "token" not in look.replace("no token and no name", "") and "session" not in look and "get_image(url)" in look

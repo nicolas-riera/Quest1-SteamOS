@@ -36,6 +36,7 @@
 #include "common/download/manager.h"
 #include "common/file_ops.h"
 #include "common/http/client.h"
+#include "common/launch_details.h"
 #include "common/library/library.h"
 #include "common/library/trial.h"
 #include "common/log.h"
@@ -416,7 +417,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                   // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
                   if (op == "asset.download" && !install->plan.assets_complete) return Json{{"ok", false}};
                   if (op.starts_with("asset.")) return on_demand(request);
-                  if (op == "launch_details") return Json{{"details", Json::object()}};
+                  if (op == "launch_details") return Json{{"details", launch_details_json(LaunchDetails{})}};  // from the library, as pressed there
                   if (op == "launch_other_app") return Json{{"success", false}};
                   return broker->handle(request);
                 },
