@@ -160,10 +160,15 @@ Every version has its own `/etc`, which starts as a copy of the one in use. The 
 there (`usr/lib/quest1/ours.json`). For each file they write:
 
 - not changed by the user: the new one is taken;
-- changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new`;
+- changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new` (which goes once the file is ours again);
 - removed by the user (`systemctl disable`...): it stays removed;
 - users, groups, `hosts`, `pacman.conf`...: our scripts add to what is there, so their result is taken;
 - a package's configuration file: pacman's own rule (`.pacnew`).
+
+Nothing of ours may write into a file that an install script writes, it would pass for the user's: until 2026-12-24 the
+microphones' names, in a headset set to another language, were put into the three PipeWire files at each start, and what later
+versions had in these came as `.q1new`, unread. They are in a file of their own now, and an update recognises the three with their
+English names back (`installer/parts.py` `MIC_NAMES`).
 
 `quest1-update status` lists the files concerned. What changes in `/etc`, `/usr/local` or `/opt` between the making of the
 version and its first start (a Wi-Fi network added before the restart) is carried over at that start

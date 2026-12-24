@@ -173,22 +173,39 @@ def test_the_quick_menu_gets_them(monkeypatch, tmp_path):
 
 
 def test_the_microphones_names(tmp_path):
-    """On the files as holo-audio.sh writes them."""
+    """On the files as holo-audio.sh writes them, which stay as they are: an update must know them for its own. (PipeWire 1.4.2 on a
+    PC gave its nodes these names, 2026-12-24.)"""
     src = read("device/holo-audio.sh")
-    names = ("50-quest1-audio.conf", "51-quest1-mic-aec.conf", "52-quest1-mic-denoise.conf")
-    for n in names:
+    files = {}
+    for n in ("50-quest1-audio.conf", "51-quest1-mic-aec.conf", "52-quest1-mic-denoise.conf"):
         # PipeWire's file (WirePlumber has one of the same name)
         conf = re.search(r"cat > /etc/pipewire/pipewire\.conf\.d/%s <<'EOF'\n(.*?\n)EOF\n" % n.replace(".", r"\."), src, re.S)[1]
         (tmp_path / n).write_bytes(conf.encode())
-    described = lambda n: re.findall(r'(?:node\.description|media\.name) = "([^"]*)"', (tmp_path / n).read_text(encoding="utf-8"))
-    english = [described(n) for n in names]
-    assert english == [["Quest 1", EN["audio.mic"]], [EN["audio.micEcho"]], [EN["audio.micClean"]] * 3]
-    q1lang.audio_names(q1lang.words("french"), str(tmp_path))
-    fr = load("fr")
-    assert [described(n) for n in names] == [["Quest 1", fr["audio.mic"]], [fr["audio.micEcho"]], [fr["audio.micClean"]] * 3]
-    q1lang.audio_names(EN, str(tmp_path))  # and back, when the language changes
-    assert [described(n) for n in names] == english
-    q1lang.audio_names(EN, str(tmp_path / "none"))  # nothing installed: nothing to do
+        files[n] = conf
+    nodes = re.findall(r'node\.name = "([^"]*)"\s*node\.description = "([^"]*)"', "".join(files.values()))
+    assert dict(nodes) == {"quest1-output": "Quest 1", "quest1-mic": EN["audio.mic"], "quest1-mic-aec": EN["audio.micEcho"],
+                           "quest1-mic-clean": EN["audio.micClean"]}
+    assert 'node.name = "quest1-mic-dn-capture"' in files["52-quest1-mic-denoise.conf"]
+    assert files["52-quest1-mic-denoise.conf"].count('"%s"' % EN["audio.micClean"]) == 3  # both nodes, and what they carry
+
+    names = tmp_path / q1lang.NAMES
+    assert sorted([*files, q1lang.NAMES])[-1] == q1lang.NAMES
+    renamed = lambda: dict(re.findall(r'node\.name = "([^"]*)" \} \]\s*actions = \{ update-props = \{ node\.description = "([^"]*)"',
+                                      names.read_text(encoding="utf-8")))
+    for language, code in (("french", "fr"), ("japanese", "ja")):
+        q1lang.audio_names(q1lang.words(language), str(tmp_path))
+        t = load(code)
+        want = {"quest1-mic": "audio.mic", "quest1-mic-aec": "audio.micEcho", "quest1-mic-clean": "audio.micClean",
+                "quest1-mic-dn-capture": "audio.micClean"}
+        assert renamed() == {node: t[key] for node, key in want.items() if t[key] != EN[key]}  # (the same word: no rule)
+        text = names.read_text(encoding="utf-8")
+        assert text.count('media.name = "%s"' % t["audio.micClean"]) == (2 if t["audio.micClean"] != EN["audio.micClean"] else 0)
+        assert text.count("{") == text.count("}") and text.count("[") == text.count("]")
+    assert len(renamed()) == 4  # the last one
+    assert all((tmp_path / n).read_bytes() == c.encode() for n, c in files.items())
+    q1lang.audio_names({**EN, "audio.mic": 'a "quote"'}, str(tmp_path))  # and back, when the language changes; nothing to escape
+    assert not names.exists()
+    q1lang.audio_names(q1lang.words("french"), str(tmp_path / "none"))  # nothing installed: said, no failure
 
 
 def test_the_desktops_name_and_the_installers():

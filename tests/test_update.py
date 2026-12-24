@@ -80,6 +80,11 @@ cat > /usr/lib/os-release <<X
 NAME=SteamOS v$V
 X
 [ -f /etc/daemon.orig ] || cp /etc/daemon.conf /etc/daemon.orig
+mkdir -p /etc/pipewire/pipewire.conf.d; cd /etc/pipewire/pipewire.conf.d
+printf '{ node.name = "quest1-output"\\n node.description = "Quest 1" }\\n{ node.name = "quest1-mic"\\n node.description = "Quest 1 microphone" v = %s }\\n' $V > 50-quest1-audio.conf
+printf '{ node.name = "quest1-mic-aec"\\n node.description = "Microphone (echo cancelled)" v = %s }\\n' $V > 51-quest1-mic-aec.conf
+printf '{ node.description = "Microphone"\\n media.name = "Microphone"\\n v = %s }\\n' $V > 52-quest1-mic-denoise.conf
+cd /
 echo "ours v$V" >> /etc/daemon.conf
 echo "ours v$V" >> /etc/daemon2.conf
 grep -q edit /etc/xdg/look2 || echo "our edit" >> /etc/xdg/look2
@@ -412,6 +417,41 @@ def test_update_keeps_the_users_things_and_the_old_version(world):
     assert read(r("etc/daemon.conf")) == "[General]\nours v2\n" and read(r("etc/daemon.orig")) == "[General]\n"
 
 
+def test_microphones_named_in_the_headsets_language_are_not_the_users(world):
+    """Until 2026-12-24 `q1lang.py audio-names` wrote the headset's language into three files of ours at each start. An update then
+    took them for the user's, and what was new in them came beside them, as .q1new, at each update from then on."""
+    d = "etc/pipewire/pipewire.conf.d/"
+    files = {"50-quest1-audio.conf": ("Quest 1 microphone", "Microphone du Quest 1"), "51-quest1-mic-aec.conf":
+             ("Microphone (echo cancelled)", "Microphone (\u00e9cho supprim\u00e9)"), "52-quest1-mic-denoise.conf": ("Microphone", "\u30de\u30a4\u30af")}
+
+    def translate():
+        for n, (english, ours) in files.items():
+            with open(world.root(d + n), encoding="utf-8") as f:
+                text = f.read()
+            assert '"%s"' % english in text
+            write(world.root(d + n), text.replace('"%s"' % english, '"%s"' % ours))
+    translate()
+    # one update of before left these already
+    write(world.root(d + "50-quest1-audio.conf.q1new"), "new, unread")
+    # and this one is the user's all the same: a period of their own
+    write(world.root(d + "51-quest1-mic-aec.conf"), read(world.root(d + "51-quest1-mic-aec.conf")) + "mine\n")
+    assert world.make(2) == 0, read(world.tmp + "/log")
+    world.keep(world.boot().id)
+    assert sorted(os.listdir(world.root(d))) == sorted([*files, "51-quest1-mic-aec.conf.q1new"])
+    for n, (english, _) in files.items():
+        text = read(world.root(d + n))
+        assert ("v = 2" in text and '"%s"' % english in text) == (n[:2] != "51"), text
+    assert "mine" in read(world.root(d + "51-quest1-mic-aec.conf")) and "v = 2" in read(world.root(d + "51-quest1-mic-aec.conf.q1new"))
+    assert "Quest 1\"" in read(world.root(d + "50-quest1-audio.conf"))
+    # what the next one compares with is what was written now
+    os.remove(world.root(d + "51-quest1-mic-aec.conf"))
+    os.remove(world.root(d + "51-quest1-mic-aec.conf.q1new"))
+    assert world.make(3) == 0, read(world.tmp + "/log")
+    world.keep(world.boot().id)
+    assert sorted(os.listdir(world.root(d))) == ["50-quest1-audio.conf", "52-quest1-mic-denoise.conf"]
+    assert "v = 3" in read(world.root(d + "50-quest1-audio.conf"))
+
+
 def test_a_repair_makes_every_component_again(world):
     """The PC app's repair (update.py install --again --whole): the same release, all of its components made again and not only those
     that changed (none did), the user's files kept."""
@@ -579,7 +619,8 @@ def test_a_system_of_the_first_installer_is_taken_over(world):
     assert read(world.root("etc/xdg/look1")) == "look 1 of 1\n"
     # a file only gets a copy when it really changed
     old_copies = [n for r, _, fs in os.walk(world.root("etc")) for n in fs if n.endswith(".q1old")]
-    assert sorted(old_copies) == ["daemon.conf.q1old", "daemon2.conf.q1old", "hostname.q1old", "ours.conf.q1old", "usb0.conf.q1old"]
+    assert sorted(old_copies) == ["50-quest1-audio.conf.q1old", "51-quest1-mic-aec.conf.q1old", "52-quest1-mic-denoise.conf.q1old",
+                                  "daemon.conf.q1old", "daemon2.conf.q1old", "hostname.q1old", "ours.conf.q1old", "usb0.conf.q1old"]
     assert "games-of-mine" in world.sr().shared(b.id) and b.packages == ["holo-1", "pkg-1"]
     # the next update removes the first installer's files, and only those
     assert world.make(3) == 0, read(world.tmp + "/log")

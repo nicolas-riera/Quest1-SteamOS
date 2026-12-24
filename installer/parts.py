@@ -159,8 +159,24 @@ def damaged(lines, slim, ours):
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
               "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+# until 2026-12-24 the microphones' names were written into these files of ours in the headset's language, at each start
+# (src/q1lang/q1lang.py audio-names, which has a file of its own now): their node, and its English name as it was
+MIC_NAMES = {"pipewire/pipewire.conf.d/50-quest1-audio.conf": ("quest1-mic", "Quest 1 microphone"),
+             "pipewire/pipewire.conf.d/51-quest1-mic-aec.conf": ("quest1-mic-aec", "Microphone (echo cancelled)"),
+             "pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf": (None, "Microphone")}
 # made once per headset, or chosen at the first install (the logs switch): never removed to be made again
 ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections", "quest1/log.conf")
+
+
+def names_back(path, node, name):
+    """The signature a file of MIC_NAMES has with its English names back; None when it is not there or no text."""
+    before = r'(node\.name = "%s"\s*node\.description = ")' % node if node else r'((?:node\.description|media\.name) = ")'
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            text = re.sub(before + r'[^"\n]*"', lambda m: m.group(1) + name + '"', f.read())
+        return "f%o:%s" % (os.stat(path).st_mode & 0o7777, hashlib.sha256(text.encode()).hexdigest())
+    except (OSError, ValueError):
+        return None
 
 
 class Context:
@@ -393,9 +409,13 @@ class Context:
         this one: what the user can have changed. Empty for a first install."""
         try:
             with open(os.path.join(self.dir, sysroot.CARRY)) as f:
-                return json.load(f)["etc"]
+                etc = json.load(f)["etc"]
         except OSError:
             return {}
+        for rel, (node, name) in MIC_NAMES.items():  # translated by us, not by the user
+            if rel in etc and etc[rel] == signature(os.path.join(self.dir, "etc", rel)):
+                etc[rel] = names_back(os.path.join(self.dir, "etc", rel), node, name) or etc[rel]
+        return etc
 
     def place(self, name, files, copy):
         """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
@@ -563,6 +583,11 @@ class Context:
                 p = os.path.join(m, rel)
                 if os.path.lexists(p) and (not rel.startswith("etc/") or
                                            (signature(p) == sig and not rel[4:].startswith(ETC_ONCE))):
+                    os.remove(p)
+            before = self.etc_before()
+            for rel, sig in known.items():  # what an update left beside a file of the user's that is ours again
+                p = os.path.join(m, rel + ".q1new")
+                if rel.startswith("etc/") and before.get(rel[4:]) == sig and os.path.lexists(p):
                     os.remove(p)
             self.stale = self.originals(m, rec)
             if self.fresh:
