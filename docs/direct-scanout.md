@@ -550,7 +550,8 @@ the temperature above. Nothing is written to the panel: 72 Hz is one write, or a
 - **The way back** (`quest1_refresh.h`). Within 1.5 s the vsyncs must come at the rate asked for; 8 underruns within 10 s, or half a second
   without the left panel's own frame signal, and Monado writes 72 and takes 90 off the offer; the driver puts SteamVR's setting
   back. A panel that shows garbage gives none of these signs: so until the headset has been worn at 90 for 30 s, once, a file
-  says that it is on trial, and SteamVR starts at 72 when it finds it. A black headset is a hold of the power button away from 72.
+  says that it is on trial, and SteamVR starts at 72 when that is the rate chosen (until 2026-12-24 whatever the rate was: 104 tried for a
+  moment put 90 back to 72 at each start). A black headset is a hold of the power button away from 72.
 - **No 72 left** where the real rate belongs: Monado's period, its tick, the rows' lighting times (shares of the period), the layer's
   vblanks and tick lead, the driver's vsync-to-photons time and idle loops. The period estimate follows a change within 3 vsyncs.
   Left at 72 on purpose: the 2D stream client's display in name only (`quest1_streamdrm.c`) and the flat apps' upload cap
