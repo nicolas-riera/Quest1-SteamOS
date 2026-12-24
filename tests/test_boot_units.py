@@ -1072,10 +1072,11 @@ def test_what_a_path_unit_starts_has_no_start_limit():
         for m in re.finditer(r"(\S+)\.(path|service) <<\s*'?(\w+)'?\n(.*?)\n\3\n", read(p), re.S):
             name = m[1].rsplit("/", 1)[-1]
             if m[2] == "path":
-                paths.append(name)
+                other = re.search(r"^Unit=(\S+)\.service$", m[4], re.M)
+                paths.append(other[1] if other else name)
             else:
                 units[name] = m[4]
-    assert {"q1-log", "q1-mains", "quest1-update"} <= set(paths)
+    assert {"q1-log", "q1-mains", "quest1-update", "q1-cpuset-quick"} <= set(paths)
     for name in paths:
         assert "\nStartLimitIntervalSec=0\n" in units[name].split("\n[Service]\n")[0], name
 

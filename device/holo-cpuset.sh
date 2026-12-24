@@ -445,6 +445,7 @@ cat > /etc/systemd/system/q1-cpuset-quick.service <<'EOF'
 [Unit]
 Description=Quest 1 cpusets: put strays back in their set
 After=q1-cpuset.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

@@ -253,6 +253,11 @@ images that otherwise stay empty. So vrcompositor fills two pictures, and Monado
 | --- | ---: | ---: | ---: | ---: |
 | walls hidden | 0.79 | 2.1 | 6 | 67-71 |
 | walls shown, drawn by vrcompositor | 3.31 | 4.29 | 6.2 a frame | 36 |
+| the same song, one boot, `vrcwalls` | 5.82 | 2.52 | 3.46 | 57 |
+| walls shown, drawn with the game's picture | 1.1 to 1.45 | 2.18 to 2.26 | 5.7 to 6.7 | 57 to 67 |
+| walls hidden, right after | 1.12 | 2.27 | 6.54 | 71.6 |
+
+Seen in snapshots of the panels, both ways: the same lines at the same places [M].
 
 Now they go with the game's picture (`src/vklayer-steamvr/quest1_walls.c`): vrcompositor's draws are noted as it records them and left out, and made again at
 the submit over the copy of the game's picture. The eyes then hold nothing, and the frame is as one without walls.
@@ -269,6 +274,13 @@ the submit over the copy of the game's picture. The eyes then hold nothing, and 
 
 The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
 are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
+
+### An exception's cost (2026-12-24)
+
+Beat Saber was pressed into the menu in the middle of a song's start, and threw some 30 `NullReferenceException` in each frame from then on: 47 ms a frame, 20 frames a second. Each cost 1.5 ms [M, perf: 47 % of
+the main thread's time in the engine, 15 % in malloc]. A C++ exception, which il2cpp's are, asks `dl_iterate_phdr` once a frame of its stack, and the engine made the whole list again each time: the names of all
+libraries copied, sorted, a mapping made and dropped for the record. The list is now kept until a library comes or goes (patch 22, `Linker::images_epoch`), and the record stays with its thread. A game that
+throws without end is not made right by it, and many throw now and then.
 
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
@@ -287,7 +299,7 @@ A game that is played fills the view.
 | --- | --- |
 | An eye of 1216x1344, 72 Hz | the same, set by `encore-cli` [R] |
 | `vrapi_SetClockLevels`, `XR_EXT_performance_settings`: CPU 0-4 = big cores held at 979, 1344, 1651, 1958, 2304 MHz; GPU 0-5 = 257, 342, 414, 515, 670, 710 MHz (`powerhint.json`) [R] | nothing to raise: while the panels are on, Monado holds the big cores at 1651 MHz at least, and more under load, and the GPU's governor is `performance` ([performance.md](performance.md)). A game that asks for less does not get less: warmer, not slower |
-| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`. Not realtime: SteamVR's server has normal threads on the same four cores |
+| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | the threads that wait for and end the display's frames take `SCHED_FIFO` 1 after 72 frames (patch 21), below SteamVR's and the audio's; the rest is at nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`, whose group keeps a tenth of the time for the others |
 | The game in front: `schedtune` boost of top-app [R] | a cpu cgroup of its own, weight 4096, as Steam's interface has (`q1-cpuset`, new) |
 | Fixed foveation, levels 0 to 4 | the same numbers, read in the last runtime for the Quest 1 (`libvrapiimpl.so`): sharp within 20x26, 17x19 or 13x14 degrees of the lens' middle, then falling to 1/8 or less. OpenGL games, on the own driver only |
 | Dynamic foveation (the level follows the GPU's load) | the level asked for, always |
