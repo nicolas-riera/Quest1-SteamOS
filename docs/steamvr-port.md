@@ -433,7 +433,7 @@ runs in a row on one vrcompositor: same fds, dma-bufs and GPU memory as the prev
 the growth over the first runs is vrcompositor's, as before), 71.7-71.8 fps, then Steam restarted.
 
 A fourth: the helper thread that reads vrcompositor's GPU timestamps for its next frame (`qr_thread`,
-quest1_compat_sync.c) polls for up to 200 ms outside its lock, on a query pool and a device vrcompositor could
+quest1_compat_queryresults.c) polls for up to 200 ms outside its lock, on a query pool and a device vrcompositor could
 destroy meanwhile (at its exit). `vkDestroyQueryPool` is now intercepted, and it and `vkDestroyDevice` forget the
 slots of that pool or device, stop the helper's read on it and wait for it (`qr_forget`). Checked: the cache still
 serves 629-649 reads in 10 s from the frame before; SteamVR stopped and started again with no core, then Steam.

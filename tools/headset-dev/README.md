@@ -3,6 +3,9 @@
 Not part of the image. Need `/root/cdp.py` (CEF remote debugging client) and `touch /tmp/q1-webdebug` (as steamos)
 before a full `quest1-frame restart` (restarting the dashboard alone loses Steam's bar).
 
+- `lepton/`: Android games through Valve's Lepton (issue #94, docs/lepton-prep.md, which has the steps): `guard.py NAME --minutes N -- COMMAND`
+  runs any risky experiment under a memory limit, a time limit and a watchdog, with a log on /userdata; `lepton-check.sh`, `setup.sh`,
+  `lepton-q1`; `userns-caps.c`: the test of `kernel/fuse-userns.patch`.
 - `dis.py BIN ADDR [BEFORE AFTER]`: objdump around an address, adrp+add string references resolved.
 - `snap.sh OUT.png`: snapshot of the next displayed frame, downscaled (camera image: private, never commit).
 - `rsmon.sh SECONDS`: during a room setup test, logs every 2 s the setup step, Monado/driver rates, GPU load,

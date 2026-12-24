@@ -1031,7 +1031,7 @@ scratch page for the GPU and its pages are freed. Its last CPU write is then ove
 2 s: 4 s), long consumed by the GPU (the take from behind relies on 1 s). Every lazy fault now takes
 `kgsl_lazy_mutex` and the page's reference under it, also for a page that is already backed, so no fault can map a
 page the trim frees (before, a backed page was read without the lock, which raced with the take from behind too). The
-layer (quest1_compat_memory.c) starts one thread, `q1-lazytrim`, in each process where it marked a ring lazy; it calls
+layer (quest1_compat_ring.c) starts one thread, `q1-lazytrim`, in each process where it marked a ring lazy; it calls
 the ioctl once a second (SCHED_OTHER, not the real-time policy of the thread that allocated the ring) and stops if the
 kernel does not know the ioctl.
 

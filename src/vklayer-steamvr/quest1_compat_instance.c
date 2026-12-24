@@ -143,10 +143,12 @@ static PFN_vkVoidFunction instance_intercept(const char *name)
 	I("vkGetPhysicalDeviceProperties2KHR", GetPhysicalDeviceProperties2)
 	I("vkGetPhysicalDeviceExternalSemaphoreProperties", GetPhysicalDeviceExternalSemaphoreProperties)
 	I("vkGetPhysicalDeviceExternalSemaphorePropertiesKHR", GetPhysicalDeviceExternalSemaphoreProperties)
+#if !Q1_APP_LAYER // the dma-buf modifiers (quest1_modifier.c)
 	I("vkGetPhysicalDeviceFormatProperties2", GetPhysicalDeviceFormatProperties2)
 	I("vkGetPhysicalDeviceFormatProperties2KHR", GetPhysicalDeviceFormatProperties2)
 	I("vkGetPhysicalDeviceImageFormatProperties2", GetPhysicalDeviceImageFormatProperties2)
 	I("vkGetPhysicalDeviceImageFormatProperties2KHR", GetPhysicalDeviceImageFormatProperties2)
+#endif
 #undef I
 	return NULL;
 }

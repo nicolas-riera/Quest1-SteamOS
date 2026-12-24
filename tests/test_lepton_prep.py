@@ -1,0 +1,127 @@
+"""tools/headset-dev/lepton and the test kernel of issue #94: when an experiment is ended, what Valve's podman command becomes
+here, and that nothing of it reaches the boot image of a release. The container itself is the headset's (docs/lepton-prep.md)."""
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+HERE = os.path.join("tools", "headset-dev", "lepton")
+
+
+@pytest.fixture
+def guard(root):
+    spec = importlib.util.spec_from_file_location("lepton_guard", os.path.join(root, HERE, "guard.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def looks(guard, values, **kw):
+    """(available MB, storage pages a second) twice a second: the look that ended it, and why."""
+    w, a = guard.Watch(260, 600), dict(battery=None, worn=False)
+    a.update(kw)
+    for i, (avail, faults) in enumerate(values):
+        why = w.look(i / 2, 0.5, avail, faults, a["battery"], a["worn"])
+        if why:
+            return i, why
+    return None, None
+
+
+def test_memory_under_the_floor_twice_ends_it(guard):
+    assert looks(guard, [(800, 0)] * 50) == (None, None)
+    assert looks(guard, [(800, 0), (200, 0), (300, 0), (200, 0), (800, 0)]) == (None, None)
+    i, why = looks(guard, [(800, 0), (250, 0), (240, 0)])
+    assert i == 2 and why.startswith("memory")
+
+
+def test_storage_read_back_ends_it_only_when_memory_is_short(guard):
+    assert looks(guard, [(900, 5000)] * 100) == (None, None)  # a big program that loads
+    i, why = looks(guard, [(300, 5000)] * 100)
+    assert i == 5 and why.startswith("storage")
+
+
+def test_time_battery_and_a_wearer_end_it(guard):
+    i, why = looks(guard, [(900, 0)] * 2000)
+    assert i == 1200 and why.startswith("time")
+    assert looks(guard, [(900, 0)], battery=12)[1].startswith("battery")
+    assert looks(guard, [(900, 0)], battery=13) == (None, None)
+    assert looks(guard, [(900, 0)], worn=True)[1]
+
+
+def run_args(root, net, *args):
+    bash = shutil.which("bash")
+    if not bash or os.name == "nt":
+        pytest.skip("needs a Linux bash")
+    script = 'source "$0"; q1_run_args "$@"; printf "%s\\n" "${Q1_ARGS[@]}"'
+    env = dict(os.environ, Q1_LEPTON_TEST="1", Q1_LEPTON_NET=net)
+    r = subprocess.run([bash, "-euc", script, os.path.join(root, HERE, "liblepton-q1.sh"), *args], env=env, text=True,
+                       capture_output=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.splitlines()
+
+
+PASTA = "--network=pasta:-I,eth0,-a,10.0.2.15,--map-gw,-t,auto,-u,auto,--no-splice,--log-file=/dev/null"
+
+
+def test_podman_arguments(root):
+    given = ["--replace", "--cgroupns=private", "--ulimit", "nice=20:20", "--mount", "type=bind,source=/sys/kernel/debug,destination=/sys/kernel/debug,rw",
+             "--mount", "type=bind,source=/dev/dri/renderD128,destination=/dev/kgsl-3d0,rw", "--mount",
+             "type=bind,source=/dev/kgsl-3d0,destination=/dev/kgsl-3d0,rw", "--ulimit", "nofile=1:1", "--mount",
+             "type=devpts,destination=/dev/pts,mode=644,ptmxmode=666", PASTA, "--rootfs", "/a b:O", "/init"]
+    kept = ["--cgroups=disabled", "--replace", "--cgroupns=host", "--mount", "type=bind,source=/dev/kgsl-3d0,destination=/dev/kgsl-3d0,rw", "--ulimit", "nofile=1:1",
+            "--mount", "type=devpts,destination=/dev/pts,mode=644,ptmxmode=666,newinstance"]
+    assert run_args(root, "none", *given) == kept + ["--network=none", "--rootfs", "/a b:O", "/init"]
+    assert run_args(root, "host", *given)[-4] == "--network=host"
+    net = run_args(root, "pasta", *given)[-4]
+    # the container reaches the network, nobody reaches the container (its adb asks no password)
+    assert net.startswith("--network=pasta:-I,eth0") and net.endswith(",-t,none,-u,none") and "auto" not in net
+
+
+def layer(root, here, **env):
+    """The layer that liblepton-q1.sh picks, or None when it stops."""
+    bash = shutil.which("bash")
+    if not bash or os.name == "nt":
+        pytest.skip("needs a Linux bash")
+    e = dict(os.environ, Q1_LEPTON_TEST="1", Q1_LEPTON_HERE=str(here), **env)
+    r = subprocess.run([bash, "-euc", 'source "$0"; q1_find_layer; echo "$Q1_LAYER"', os.path.join(root, HERE, "liblepton-q1.sh")],
+                       env=e, text=True, capture_output=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def test_the_applications_vulkan_layer(root, tmp_path):
+    ours, other = tmp_path / "libVkLayer_quest1_android.so", tmp_path / "layer.so"
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob") == ""
+    ours.write_text("")
+    other.write_text("")
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob") == str(ours)
+    assert layer(root, tmp_path) == ""  # software: no Meta driver to complete
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob", Q1_LEPTON_LAYER="none") == ""
+    assert layer(root, "/nowhere", Q1_LEPTON_LAYER=str(ours)) == str(ours)
+    # a name Android's loader passes by, a file that is not there: every vkCreateInstance would fail
+    assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(other)) is None
+    assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(tmp_path / "libVkLayer_x.so")) is None
+
+
+def test_a_release_kernel_has_nothing_of_it(root):
+    build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
+    block = re.search(r"\n\tLEPTON=/dev/null\n\tif \[ -n \"\$\{Q1_LEPTON:-\}\" \]; then\n(.*?)\n\tfi\n", build, re.S)
+    assert "fuse-userns.patch" in block.group(1) and "lepton.config" in block.group(1)
+    rest = re.sub(r"(?m)^\s*#.*$", "", build.replace(block.group(0), ""))
+    assert "fuse-userns.patch" not in rest and "lepton.config" not in rest
+    for folder in (".github", os.path.join("tools", "ci"), "installer"):
+        for d, _, files in os.walk(os.path.join(root, folder)):
+            for f in files:
+                with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
+                    assert "Q1_LEPTON" not in h.read(), f
+
+
+def test_fuse_in_a_user_namespace_comes_with_foreign_mounts_as_nosuid(root):
+    patch = open(os.path.join(root, "kernel", "fuse-userns.patch"), encoding="utf-8").read()
+    added = [l for l in patch.splitlines() if l.startswith("+")]
+    assert any("FS_USERNS_MOUNT" in l for l in added)
+    for f in ("fs/exec.c", "security/commoncap.c", "security/selinux/hooks.c"):
+        part = patch.split("diff --git a/%s " % f)[1].split("diff --git")[0]
+        assert re.search(r"^\+.*mnt_may_suid\(bprm->file->f_path\.mnt\)", part, re.M), f
