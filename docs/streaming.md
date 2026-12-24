@@ -3465,7 +3465,8 @@ predicts the head for that moment. It is now the vsync of the tick that takes th
 other (a test build of the layer that goes back at will).
 
 With the head moving (the recorded one, 77 degrees a second in the mean) the same picture was placed by both ways in each of vrcompositor's frames and compared: 0.18 px apart in the
-mean of 5,600 places, 26 at most, in single frames whose uniforms vrcompositor had written for another picture. That compares places, not contents.
+mean of 5,600 places, 26 at most in single frames (why was not looked into; it may be a frame of vrcompositor's whose uniforms were another picture's). That compares
+places, not contents.
 
 The figures by scene are in [performance.md](performance.md).
 
