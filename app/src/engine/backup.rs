@@ -84,6 +84,10 @@ impl Head {
     fn used(&self) -> u64 {
         self.parts.iter().map(|p| p.used).sum()
     }
+    /// What the file takes at most: what is in use in userdata, whose files are encrypted and do not shrink, and half of the systems.
+    fn takes(&self) -> u64 {
+        self.parts.iter().map(|p| if p.name == "userdata" { p.used } else { p.used / 2 }).sum()
+    }
     fn chunks(&self) -> Vec<(usize, u32)> {
         let mut v = Vec::new();
         for (i, p) in self.parts.iter().enumerate() {
@@ -395,7 +399,8 @@ impl Copy<'_> {
         let share = total as f64 / h.chunks().len().max(1) as f64;
         let done = AtomicU64::new((have.len() as f64 * share) as u64);
         // what is left to write must fit, the pieces that are there already do
-        let need = (total - done.load(Ordering::Relaxed)) + (64 << 20);
+        let left = 1.0 - done.load(Ordering::Relaxed) as f64 / total.max(1) as f64;
+        let need = (h.takes() as f64 * left) as u64 + (64 << 20);
         if let Some(free) = crate::sys::free_space(folder)
             && free < need
         {
@@ -594,11 +599,36 @@ fn free_name(folder: &Path, serial: &str, made: &str) -> PathBuf {
     (1..).map(name).find(|p| !p.exists()).unwrap()
 }
 
-/// How big a backup will be at most, asked of Android before anything starts: /data in use, and the system.
-pub fn estimate(d: &scan::Device) -> Option<u64> {
-    let df = tools::adb(&d.serial, &["shell", "df", "-k", "/data"], 8).ok()?;
-    let used: u64 = df.lines().nth(1)?.split_whitespace().nth(2)?.parse().ok()?;
-    Some(used * 1024 + 5_200_000_000) // both systems and both boot images, full
+/// What a backup will be, known before anything starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    /// Bytes on the PC's disk, at most.
+    pub file: u64,
+    /// Bytes that go through the cable.
+    pub sent: u64,
+}
+
+impl Size {
+    /// `used`: the storage in use, as Android counts it. Its files are encrypted: they travel and are kept as they are. Beside them, both
+    /// systems and both boot images: 5.5 GB, which are 3.8 without what is empty in them, and took 2.0 in the file (measured in a real
+    /// backup, 2026-12-24; 5.2 were counted before). Half of the 5.5 are counted, for a system that shrinks less.
+    fn of(used: u64) -> Size {
+        Size { file: used + 2_750_000_000, sent: used + 4_000_000_000 }
+    }
+    pub fn seconds(&self) -> u64 {
+        self.sent / SPEED
+    }
+}
+
+/// Asked of Android.
+pub fn estimate(d: &scan::Device) -> Option<Size> {
+    in_use(&tools::adb(&d.serial, &["shell", "df", "-k", "/data"], 8).ok()?).map(Size::of)
+}
+
+/// The bytes in use, of what `df -k` says of one file system.
+fn in_use(df: &str) -> Option<u64> {
+    let numbers = df.lines().nth(1)?.split_whitespace().nth(2)?;
+    Some(numbers.parse::<u64>().ok()? * 1024)
 }
 
 #[cfg(test)]
@@ -633,6 +663,19 @@ mod tests {
             f.write_all(&Record { kind: 2, part: 0, enc: 0, n: 3, stored: 0, raw: 0, sha: [0; 32] }.write()).unwrap();
         }
         p
+    }
+
+    #[test]
+    fn a_backup_says_what_it_will_take() {
+        let df = "Filesystem     1K-blocks     Used Available Use% Mounted on\n/dev/block/sda16  52403200 12000000  40403200  23% /data\n";
+        let s = Size::of(in_use(df).unwrap());
+        assert_eq!((s.file, s.sent), (12_288_000_000 + 2_750_000_000, 12_288_000_000 + 4_000_000_000));
+        assert_eq!((in_use(""), in_use("df: /data: Permission denied\n")), (None, None));
+        // the copy asks the disk for no more than what was said, with the partitions as they are on a headset
+        let part = |name: &str, used| Part { name: name.into(), size: used, used };
+        let mut h = head(&mut File::open(file(&folder("size"), false)).unwrap()).unwrap().0;
+        h.parts = vec![part("boot_a", 67_108_864), part("boot_b", 67_108_864), part("system_a", 2_684_354_560), part("system_b", 2_684_354_560), part("userdata", 12_288_000_000)];
+        assert!(h.takes().abs_diff(s.file) < 10_000_000 && h.used() > h.takes());
     }
 
     #[test]

@@ -285,7 +285,11 @@ component Yes inherits Card {
         }
         Row {
             Label { text: T.folder; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
-            Label { text: App.backup-dir; horizontal-stretch: 1; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Label { text: App.backup-dir; }
+                if App.backup-room != "" : Label { text: App.backup-room; color: Theme.bad; }
+            }
         }
     }
     FlexboxLayout {

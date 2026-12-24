@@ -102,6 +102,7 @@ fn main() {
     ]));
     a.set_wrong_name(tf("wrong-text", &["Meta Quest 2"]).into());
     a.set_model(format!("128 {}", t("unit-gb")).into());
+    a.set_about(format!("{} · {}, Horizon OS v7", gui::capital(&tf("serial-number", &["1PEXAMPLE04F2A"])), tf("last-backup", &["2026-12-23"])).into());
     a.set_battery(tf("charging", &["82"]).into());
     a.set_battery_value(0.82);
     a.set_storage(tf("of", &[&bytes(41_000_000_000), &format!("128 {}", t("unit-gb"))]).into());
@@ -138,6 +139,7 @@ fn main() {
     let good = checks(&ok, 1 << 40, true);
     let wrong = checks(&bad, 120_000_000, false);
     let meta = checks(&old, 1 << 40, true);
+    let usual = home(Headset::Usb, "state-usb", String::new(), "1.1");
     let pages: Vec<(&str, Page, Set)> = vec![
         (
             "app-update",
@@ -195,10 +197,19 @@ fn main() {
         ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
         ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
         (
+            "backup-room",
+            Page::Backup,
+            Box::new(move |a| {
+                step(2, 0.1, false, false)(a);
+                a.set_backup_room(tf("room-low", &[&bytes(9_100_000_000), &bytes(23_400_000_000)]).into());
+            }),
+        ),
+        (
             "backup-there",
             Page::Backup,
             Box::new(move |a| {
                 step(2, 0.1, false, false)(a);
+                a.set_backup_room("".into());
                 a.set_backup_found(format!("Horizon OS v7, Oculus Quest 1PEXAMPLE04F2A 2026-12-23, {}", bytes(17_000_000_000)).into());
             }),
         ),
@@ -391,15 +402,15 @@ fn main() {
         ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),
         ("headset-horizon", Page::Headset, home(Headset::Horizon, "state-horizon", t("horizon-help"), "")),
         (
-            "headsets",
-            Page::Headsets,
-            Box::new(|a| {
-                let one = |gb: u32, serial: &str, state: &str, there: bool, day: &str, shown: bool, listed: bool| Known {
-                    name: "Oculus Quest".into(),
-                    detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-number", &[serial])).into(),
+            "headset-of-several",
+            Page::Headset,
+            Box::new(move |a| {
+                usual(a);
+                let one = |serial: &str, state: &str, there: bool, shown: bool, listed: bool| Known {
+                    serial: serial.into(),
+                    end: serial[serial.len() - 5..].into(),
                     state: t(state).into(),
                     there,
-                    backup: if day.is_empty() { String::new() } else { format!("{}, Horizon OS v7", tf("last-backup", &[day])) }.into(),
                     shown,
                     listed,
                 };
@@ -407,15 +418,14 @@ fn main() {
                 a.set_several(true);
                 a.set_any_headset(true);
                 a.set_serial("1PEXAMPLE04F2A".into());
-                a.set_serial_end("…04F2A".into());
+                a.set_serial_end("04F2A".into());
                 a.set_headsets(model(vec![
-                    one(128, "1PEXAMPLE04F2A", "state-usb", true, "2026-12-23", true, true),
-                    one(64, "1PEXAMPLE091C7", "state-away", false, "", false, true),
-                    one(64, "1PEXAMPLE0D3E8", "state-horizon", true, "", false, false),
+                    one("1PEXAMPLE04F2A", "state-usb", true, true, true),
+                    one("1PEXAMPLE091C7", "state-away", false, false, true),
+                    one("1PEXAMPLE0D3E8", "state-horizon", true, false, false),
                 ]));
             }),
         ),
-        ("headset-of-several", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
         ("help-of-several", Page::Help, Box::new(|_| {})),
         (
             "confirm-of-several",

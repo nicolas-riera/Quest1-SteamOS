@@ -4,7 +4,7 @@ import { Title-bar, Steps, Tabs, Settings } from "bars.slint";
 import { Label, Part } from "widgets.slint";
 import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
     Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
-import { Headsets-page, Headset-page, Update-page, Help-page, Dead-page, Horizon-page } from "headset.slint";
+import { Headset-page, Update-page, Help-page, Dead-page, Horizon-page } from "headset.slint";
 import { T } from "@strings";
 export { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad, Part, Theme, Look, T }
 
@@ -29,7 +29,6 @@ component View inherits Rectangle {
     if page == Page.installing : Installing-page { }
     if page == Page.stopped : Stopped-page { }
     if page == Page.done : Done-page { }
-    if page == Page.headsets : Headsets-page { }
     if page == Page.headset : Headset-page { }
     if page == Page.update : Update-page { }
     if page == Page.help : Help-page { }
@@ -104,7 +103,7 @@ export component Main inherits Window {
     animate at { duration: 400ms; easing: Ease.soft; }
     animate up { duration: 300ms; easing: Ease.soft; }
     property <Page> now: front-b ? page-b : page-a;
-    property <bool> tabbed: now == Page.headsets || now == Page.headset || now == Page.update || now == Page.help || now == Page.dead || now == Page.horizon || now == Page.operation;
+    property <bool> tabbed: now == Page.headset || now == Page.update || now == Page.help || now == Page.dead || now == Page.horizon || now == Page.operation;
     property <length> top: 44px + (App.step > 0 || tabbed ? 64px : 0px);
     animate top { duration: 300ms; easing: Ease.soft; }
 
