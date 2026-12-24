@@ -74,7 +74,7 @@ COMPONENTS = {
                                 "src/vklayer-steamvr/test_import_twin.c", "src/vklayer-steamvr/test_single.c", "src/vklayer-steamvr/test_logcap.c",
                                 "src/vklayer-steamvr/test_gpu_ring.c", "src/vklayer-steamvr/test_sameupdate.c",
                                 "src/vklayer-steamvr/test_readback_direct.c",
-                                "src/vklayer-steamvr/test_layouts.c", "src/vklayer-steamvr/test_vblank_phase.c", "src/vklayer-steamvr/test_rate.c",
+                                "src/vklayer-steamvr/test_layouts.c", "src/vklayer-steamvr/test_sets.c", "src/vklayer-steamvr/test_vblank_phase.c", "src/vklayer-steamvr/test_rate.c",
                                 "tests/test_layer_bounds.py", "tests/test_boot_investigations.py",
                                 "tests/test_vulkan_submit.py"],
                          headset="vrcompositor's frames, fps, picture placement"),

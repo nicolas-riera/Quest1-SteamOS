@@ -1,9 +1,10 @@
-/* smblinks.c: a link is seen as it is, never followed; everything else as before. */
+/* smblinks.c: a link is seen as it is, never followed; no file system is a read-only one; everything else as before. */
 #include "smblinks.c"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 static int failed;
@@ -34,6 +35,23 @@ int main(void)
 	CHECK("a link to a folder too", fstatat64(d, "dirlink", (struct stat64 *)&st, 0) == -1 && errno == ELOOP);
 	errno = 0;
 	CHECK("what is not there", fstatat(d, "none", &st, 0) == -1 && errno == ENOENT);
+
+	// every file system mounted here, the read-only ones too (statfs is not ours: it says what they are)
+	FILE *mounts = fopen("/proc/self/mounts", "r");
+	char line[4096], at[2048];
+	int seen = 0, ro = 0, wrong = 0;
+	while (mounts && fgets(line, sizeof(line), mounts)) {
+		struct statvfs v;
+		struct statfs s;
+		if (sscanf(line, "%*s %2047s", at) != 1 || statfs(at, &s) || statvfs(at, &v))
+			continue;
+		seen++;
+		ro += (s.f_flags & ST_RDONLY) != 0;
+		wrong += (v.f_flag & ST_RDONLY) || v.f_bsize != (unsigned long)s.f_bsize;
+	}
+	printf("%d file systems, %d read-only\n", seen, ro);
+	CHECK("none is read-only", !wrong);
+	CHECK("one that is not there", statvfs("/none/such", &(struct statvfs){0}) == -1);
 
 	unlinkat(d, "link", 0), unlinkat(d, "dirlink", 0), unlinkat(d, "file", 0), unlinkat(d, "sub", AT_REMOVEDIR);
 	rmdir(dir);

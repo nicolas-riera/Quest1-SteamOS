@@ -147,12 +147,13 @@ FIRST = {
 
 
 PANEL = "/sys/class/graphics/fb0/msm_fb_panel_info"
-TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): the last session ended before a rate had been worn for long
+TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): a session ended before the rate it names had been worn for long
 
 
 def refresh_rate(chosen):
-    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if no
-    new rate ended the last session, else 72."""
+    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if it is
+    not the one that a session ended on trial with, else 72. The file stays until that rate has been worn: until 2026-12-24 it held
+    back every rate, so with 104 tried for a moment, 90 was put back to 72 at each start."""
     try:
         with open(PANEL) as f:
             info = dict(line.strip().split("=", 1) for line in f if "=" in line)
@@ -161,9 +162,16 @@ def refresh_rate(chosen):
             names = [90] * (int(info.get("max_fps", 0)) >= 90) + [104] * (info.get("power_on_fps") == "104")
     except (OSError, ValueError):
         names = []
-    if isinstance(chosen, (int, float)) and not os.path.exists(TRIAL):
+    try:
+        with open(TRIAL) as f:
+            tried = f.read().strip()
+    except FileNotFoundError:
+        tried = None
+    except (OSError, ValueError):
+        tried = ""
+    if isinstance(chosen, (int, float)) and tried != "":  # (empty: cut by the power-off, it may be any)
         for name in names:
-            if abs(chosen - name) < 1:
+            if abs(chosen - name) < 1 and tried != str(name):
                 exact = name * 1000 / (13.924 * 72)  # q1d_real_period_ns: vrcompositor takes a rate within 0.1 Hz of it
                 return chosen if abs(chosen - exact) < 0.09 else round(exact, 3)
     return FRAME["steamvr"]["preferredRefreshRate"]

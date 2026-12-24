@@ -697,6 +697,34 @@ def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
         assert not calls.exists()
 
 
+@pytest.mark.parametrize("hal, left, said", [("active", False, "stopped"), ("failed", False, "stopped"),
+                                             ("inactive", True, "stopped"), ("inactive", False, "idle")])
+def test_a_sleep_brings_back_a_tracking_whose_hal_died(tmp_path, hal, left, said):
+    """The sensors HAL is not started again when it dies. The next sleep and wake do it, as they do for all the rest."""
+    sh = sh_or_skip()
+    text = read(TRACKING)
+    (tmp_path / "tracking").write_text("meta\n")
+    if left:
+        (tmp_path / "sleep-stack").write_text("meta\n")
+    script = """
+SLEEPFILE=./sleep-stack
+systemctl() {
+	case "$1" in
+	is-active) [ "$HAL" = active ] ;;
+	is-failed) [ "$HAL" = failed ] ;;
+	stop) echo stop >> ./did ;;
+	esac
+}
+meta_up() { echo up >> ./did; HAL=active; }
+""" + "".join(shell_func(text, f) for f in ("meta_stop", "meta_sleep", "meta_wake")) + "meta_sleep; meta_wake\n"
+    r = subprocess.run([sh, "-e", "-c", script.replace("/etc/quest1-tracking", "./tracking")], cwd=tmp_path, capture_output=True,
+                       text=True, env=dict(os.environ, HAL=hal), check=True)
+    assert r.stdout.split() == [said]
+    did = (tmp_path / "did").read_text().split() if (tmp_path / "did").exists() else []
+    assert did == (["stop", "up"] if said == "stopped" else [])
+    assert not (tmp_path / "sleep-stack").exists()
+
+
 def test_hand_prep_can_overlap_tracking_but_gates_hands():
     text = read(TRACKING)
     prep = unit_block(text, "android-q1hands-prep.service")
@@ -964,6 +992,22 @@ def test_what_the_picture_needs_is_never_given_up():
             head, service = m.group(1).split("\n[Service]\n")
             assert re.findall(r"^StartLimit\w+=.*$", head, re.M) == ["StartLimitIntervalSec=0"], unit
             assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit
+
+
+def test_what_a_path_unit_starts_has_no_start_limit():
+    """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
+    ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""
+    paths, units = [], {}
+    for p in sorted(DEVICE.glob("*.sh")):
+        for m in re.finditer(r"(\S+)\.(path|service) <<\s*'?(\w+)'?\n(.*?)\n\3\n", read(p), re.S):
+            name = m[1].rsplit("/", 1)[-1]
+            if m[2] == "path":
+                paths.append(name)
+            else:
+                units[name] = m[4]
+    assert {"q1-log", "q1-mains", "quest1-update"} <= set(paths)
+    for name in paths:
+        assert "\nStartLimitIntervalSec=0\n" in units[name].split("\n[Service]\n")[0], name
 
 
 def test_a_boot_oneshot_remains_active():

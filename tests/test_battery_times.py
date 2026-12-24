@@ -10,9 +10,7 @@ import pytest
 from conftest import ROOT
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a script for the headset's shell")
-@pytest.mark.parametrize("runs", [True, False])
-def test_upowers_time_to_full_reaches_steam(tmp_path, runs):
+def battery_script(tmp_path, runs):
     with open(os.path.join(ROOT, "device", "holo-battery.sh"), encoding="utf-8") as f:
         body = re.search(r"q1-battery <<'EOF'\n(.*?)\nEOF\n", f.read(), re.S).group(1)
     for d in ("battery", "usb", "dc"):
@@ -28,7 +26,13 @@ def test_upowers_time_to_full_reaches_steam(tmp_path, runs):
                       .replace("/sys/class/power_supply", str(tmp_path)).replace("/run/vpower", str(tmp_path / "v"))
                       .replace("/run/systemd/units/invocation:upower.service", str(tmp_path / "upower"))
                       .replace("sleep 5", "sleep 0.2"))
-    p = subprocess.Popen(["sh", str(script)])
+    return script
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script for the headset's shell")
+@pytest.mark.parametrize("runs", [True, False])
+def test_upowers_time_to_full_reaches_steam(tmp_path, runs):
+    p = subprocess.Popen(["sh", str(battery_script(tmp_path, runs))])
     try:
         time.sleep(1.5)
         assert p.poll() is None
@@ -37,3 +41,41 @@ def test_upowers_time_to_full_reaches_steam(tmp_path, runs):
         p.wait()
     assert int((tmp_path / "v" / "secs_until_battery_full").read_text()) == (5400 if runs else 0)
     assert int((tmp_path / "v" / "secs_until_shutdown_request").read_text()) == 7200  # 1800 mAh at 900 mA
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script for the headset's shell")
+@pytest.mark.parametrize("name", ["current_now", "charge_full"])
+def test_a_read_that_fails_does_not_end_it(tmp_path, name):
+    """The kernel can refuse one read of the battery's (a suspend on its way): the shell stopped at the division by nothing, and
+    Steam showed the level of that moment until a restart. In bash as on the headset, and in the PC's sh."""
+    script = battery_script(tmp_path, False)
+    value = tmp_path / "battery" / name
+    was = value.read_text()
+    p = subprocess.Popen(["sh", str(script)])
+    said = tmp_path / "v" / "secs_until_shutdown_request"
+    level = tmp_path / "v" / "battery_percent"
+
+    def wait(what):
+        end = time.time() + 10
+        while time.time() < end and not what():
+            time.sleep(0.05)
+        assert what() and p.poll() is None
+    try:
+        wait(lambda: said.exists() and said.read_text() == "7200\n")
+        value.write_text("")  # (a read of nothing fails as one the kernel refuses)
+        (tmp_path / "battery" / "capacity").write_text("49\n")
+        wait(lambda: level.read_text() == "49\n")
+        time.sleep(0.5)
+        assert p.poll() is None and said.read_text() == "7200\n"
+        value.write_text(was)
+        (tmp_path / "battery" / "capacity").write_text("25\n")
+        wait(lambda: said.read_text() == "3600\n")
+    finally:
+        p.terminate()
+        p.wait()
+
+
+def test_it_is_started_again():
+    with open(os.path.join(ROOT, "device", "holo-battery.sh"), encoding="utf-8") as f:
+        unit = re.search(r"quest1-battery\.service <<'EOF'\n(.*?)\nEOF\n", f.read(), re.S).group(1)
+    assert "\nRestart=on-failure\n" in unit

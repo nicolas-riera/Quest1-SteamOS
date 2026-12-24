@@ -7,7 +7,7 @@ Installed as /usr/local/lib/q1lang by device/holo-steamvr.sh and device/holo-qam
 
 Usage: q1lang.py lang          the Steam name of the headset's language
        q1lang.py get KEY       one word
-       q1lang.py audio-names   the microphones' names in PipeWire's configuration (device/holo-audio.sh)"""
+       q1lang.py audio-names   the microphones' names, for PipeWire (device/holo-audio.sh)"""
 import copy
 import json
 import os
@@ -25,6 +25,7 @@ STEAM = {
 }
 REGISTRY = ("~/.steam/registry.vdf", "/home/steamos/.steam/registry.vdf")
 PIPEWIRE = "/etc/pipewire/pipewire.conf.d"
+NAMES = "59-quest1-mic-names.conf"  # after holo-audio.sh's own (50 to 52)
 
 
 def registry_language(text):
@@ -96,27 +97,38 @@ def translate_settings(page, table=None):
 
 
 def audio_names(table=None, folder=PIPEWIRE):
-    """The names of the microphones holo-audio.sh makes, in the headset's language. PipeWire reads them as it starts."""
-    table = words() if table is None else table
-    every = r'((?:node\.description|media\.name) = ")[^"\n]*(")'
-    one = r'(node\.name = "%s"\s*node\.description = ")[^"\n]*(")'
-    for name, pattern, key in (("50-quest1-audio.conf", one % "quest1-mic", "audio.mic"),
-                               ("51-quest1-mic-aec.conf", one % "quest1-mic-aec", "audio.micEcho"),
-                               ("52-quest1-mic-denoise.conf", every, "audio.micClean")):
-        path, text = os.path.join(folder, name), table.get(key, "")
-        if not text or '"' in text or "\\" in text or "\n" in text:
+    """The names of the microphones holo-audio.sh makes, in the headset's language: rules in a file of their own (NAMES), which
+    PipeWire reads as it starts and applies to its nodes; no file in English. Until 2026-12-24 the names were changed in
+    holo-audio.sh's own files: an update took those for the user's from then on and left its new ones beside them."""
+    table, english = words() if table is None else table, _load("en")
+    rules = []
+    for nodes, key in ((("quest1-mic",), "audio.mic"), (("quest1-mic-aec",), "audio.micEcho"),
+                       (("quest1-mic-clean", "quest1-mic-dn-capture"), "audio.micClean")):
+        text = table.get(key, "")
+        if not text or text == english.get(key) or '"' in text or "\\" in text or "\n" in text:
             continue
-        try:
-            with open(path, encoding="utf-8", newline="") as f:
+        # (the noise filter's nodes have the name of the sound they carry too)
+        media = ' media.name = "%s"' % text if key == "audio.micClean" else ""
+        rules += ['  { matches = [ { node.name = "%s" } ]\n    actions = { update-props = { node.description = "%s"%s } } }\n'
+                  % (node, text, media) for node in nodes]
+    path = os.path.join(folder, NAMES)
+    new = "# Quest 1 (q1lang.py audio-names): made again at each start, from Steam's language\nnode.rules = [\n%s]\n" % "".join(rules)
+    try:
+        if not rules:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        old = ""
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", errors="replace", newline="") as f:
                 old = f.read()
-            new = re.sub(pattern, lambda m: m.group(1) + text + m.group(2), old)
-            if new != old:
-                with open(path + ".new", "w", encoding="utf-8", newline="") as f:
-                    f.write(new)
-                os.chmod(path + ".new", 0o644)
-                os.replace(path + ".new", path)
-        except OSError as e:
-            print("q1lang: %s: %s" % (path, e), file=sys.stderr)
+        if new != old:
+            with open(path + ".new", "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+            os.chmod(path + ".new", 0o644)
+            os.replace(path + ".new", path)
+    except OSError as e:
+        print("q1lang: %s: %s" % (path, e), file=sys.stderr)
 
 
 def main(argv):

@@ -17,7 +17,7 @@ unreadable file gives English. No right-to-left language.
 | Its Touch controllers' rows | the schema item carries their words to `touch_controllers.js` | at SteamVR's next start |
 | "Oculus Quest" tab of the quick menu | q1qamd hands the words to `inject.js`, which asks Steam (`SteamClient.Settings.GetCurrentLanguage`, the registry's as fallback) | when Steam reloads its UI |
 | The desktop's overlay name | `steamos-nested-desktop` | at the desktop's next start |
-| The microphones' names | `holo-audio start` writes them into PipeWire's configuration | at the next start of the headset |
+| The microphones' names | `holo-audio start` writes `/etc/pipewire/pipewire.conf.d/59-quest1-mic-names.conf`: PipeWire's `node.rules` give our nodes these names (no file in English) | at the next start of the headset |
 
 **Adding a text**: its key in `en.json` and in the 29 files; `tests/test_headset_languages.py` fails until they are there
 and match what the surface says in English.

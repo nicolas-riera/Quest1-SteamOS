@@ -21,6 +21,9 @@ headset for them while the app does not use them (the user, 2026-12-23).
   Windows 11 refuses a share without one, and wants signed packets: both are its defaults, no setting of the PC is changed.
 - **At its root**, `home`, `system` (the running system), `storage` (the whole `userdata`) and each other partition with a file
   system: `persist`, `private`, `vision`, `modem_a`, `modem_b`, `logfs`. The others (boot images, firmware) hold no files.
+- **Windows must not take it for a read-only disk.** Its root is mounted read-only, so that nothing lands beside the folders, and Samba
+  reported that for the whole disk: Cut, Rename and Delete were missing from the Explorer's menu everywhere, though a program could do all
+  three (the owner, 2026-12-24). `src/smblinks` takes the mark away.
 - **Everything can be written**: the headset is its owner's. A new file belongs to whom its folder belongs, so what is copied into
   `home` is Steam's user's. Not Meta's firmware and calibration (`persist`, `private`, `vision`, `modem_a`, `modem_b`): the kernel keeps
   them read-only since 2026-12-24 (`device/holo-android-modem.sh`), for this share as for everything else. Next to an Android still installed (the development layout) that Android's partitions are read-only.
