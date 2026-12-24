@@ -6,7 +6,7 @@ The headset does the work itself (installer/update.py, on its own storage); the 
 and, at the end, flashes the boot image with fastboot. Nothing is written to userdata before POST /install says the user
 accepted the wipe, or POST /update asks for an update of the SteamOS that is there.
 
-    GET  /info                 {"agent", "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
+    GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
                                 "previous", "job", "state", "rc", "error", "result"}
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
@@ -402,7 +402,7 @@ class H(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         if u.path == "/info":
-            return self.reply(200, {"agent": VERSION, "userdata": size_of(A.userdata), "mem": mem_total(),
+            return self.reply(200, {"agent": VERSION, "serial": B.number() if B else "", "userdata": size_of(A.userdata), "mem": mem_total(),
                                     "battery": battery(), "slot": bootimg.cmdline_slot(), **system, **state})
         if u.path == "/events":
             n = int(parse_qs(u.query).get("from", ["0"])[0])

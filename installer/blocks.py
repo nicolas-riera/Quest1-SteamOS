@@ -124,13 +124,16 @@ class Blocks:
         self.maps, self.lock, self.writable = {}, threading.Lock(), False
         self.serial = serial
 
+    def number(self):
+        """This headset's serial number, "" when the bootloader did not say it."""
+        if self.serial is None:
+            with open("/proc/cmdline") as f:
+                self.serial = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
+        return self.serial
+
     def ident(self):
         """This headset, without its serial number."""
-        s = self.serial
-        if s is None:
-            with open("/proc/cmdline") as f:
-                s = next((w.split("=", 1)[1] for w in f.read().split() if w.startswith("androidboot.serialno=")), "")
-        return hashlib.sha256(b"quest1-backup:" + s.encode()).hexdigest()[:16]
+        return hashlib.sha256(b"quest1-backup:" + self.number().encode()).hexdigest()[:16]
 
     def dev(self, name):
         if name not in READABLE or not self.devs.get(name):
