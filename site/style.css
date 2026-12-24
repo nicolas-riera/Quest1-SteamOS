@@ -197,6 +197,78 @@ html:not(.js) .lang { display: none; }
 .chips li { display: grid; place-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 10px 16px; font-size: 15px; font-weight: 600; }
 .chips small { display: block; font-weight: 400; color: var(--dim); }
 
+/* Encore: its own stage, in the colours of its window (src/encore/view.cpp), dark in both themes, with its sign's arrow
+   going round behind */
+.stage { --deep: #111a26; --panel: #24364b; --hover: #2e4560; --border: #46617f; --accent: #5bb8ff; --text: #e6edf4; --dim: #a7b8ca; --good: #7ed492; --warn: #f2c14e; --bg: #1b2838;
+  position: relative; isolation: isolate; overflow: hidden; padding: clamp(28px, 5vw, 56px) clamp(12px, 4vw, 48px) clamp(16px, 4vw, 48px); border-radius: 6px; background: var(--deep); color: var(--text); text-align: center; }
+.stage h2 { margin: 10px auto 18px; max-width: 760px; }
+.stage .badge { margin-bottom: 24px; }
+.stage .tabs button:focus-visible { outline-color: var(--text); }
+.stage .screens { max-width: 880px; }
+.enc-name { display: flex; justify-content: center; align-items: center; gap: 10px; font-weight: 600; font-size: 20px; color: var(--accent); }
+.enc-mark { width: 34px; height: 34px; flex: none; }
+.enc-mark .arc, .ring .arc { fill: none; stroke: #5bb8ff; stroke-width: 6; stroke-linecap: round; }
+.enc-mark .head, .ring .head { fill: #5bb8ff; }
+.enc-mark .tri { fill: #e6edf4; stroke: #e6edf4; stroke-width: 4; stroke-linejoin: round; }
+.ring { position: absolute; z-index: -1; width: min(1100px, 130%); aspect-ratio: 1; left: 50%; top: 56%; opacity: .09; transform: translate(-50%, -50%) rotate(var(--turn, 0deg)); transition: transform 1s var(--ease); }
+/* the window: drawn in its own units, 1/64 of its width, so that it is the same at any size */
+.win { container-type: inline-size; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #1b2838; text-align: start; }
+.ui { position: relative; aspect-ratio: 16 / 9; font-size: 1.5625cqw; line-height: 1.35; overflow: hidden; color: #e6edf4; }
+.eh { display: flex; align-items: center; gap: .8em; height: 4.4em; padding: 0 2em; background: #111a26; white-space: nowrap; }
+.eh b { font-size: 1.5em; font-weight: 600; }
+.eh .enc-mark { width: 2.4em; height: 2.4em; }
+.eh .gap { flex: 1; }
+.eh .who { color: #a7b8ca; margin-inline-end: .4em; }
+.eb { display: inline-flex; align-items: center; justify-content: center; min-height: 2.6em; padding: .2em 1.2em; border: 1px solid #46617f; border-radius: .4em; background: #24364b; font-weight: 600; text-align: center; white-space: normal; }
+.eb.go { background: #5bb8ff; border-color: #5bb8ff; color: #0c1622; }
+.eb.big { font-size: 1.2em; }
+.eb.wide { width: 100%; }
+.emid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4em; height: calc(100% - 4.4em); }
+.emid .enc-mark { width: 9em; height: 9em; }
+.egrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.2em; padding: 1.2em 2em; }
+.eg { border-radius: .5em; overflow: hidden; background: #24364b; outline: 2px solid transparent; outline-offset: -2px; }
+.eg svg, .egame > svg { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.eg span, .eg small { display: block; padding: 0 .7em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.eg span { padding-top: .5em; font-weight: 600; }
+.eg small { padding-bottom: .6em; font-size: .85em; color: #a7b8ca; }
+.eg small.ok { color: #7ed492; }
+.screen.on .eg { animation: aim 8s steps(1) infinite; }
+.screen.on .eg:nth-child(2) { animation-delay: -6s; }
+.screen.on .eg:nth-child(3) { animation-delay: -4s; }
+.screen.on .eg:nth-child(n+4) { animation: none; }
+.screen.on .eg:nth-child(7) { animation: aim 8s steps(1) -2s infinite; }
+@keyframes aim { 0% { outline-color: #5bb8ff; background: #2e4560; } 25%, 100% { outline-color: transparent; } }
+.egame { display: grid; grid-template-columns: 56% minmax(0, 1fr); gap: 2em; align-items: start; padding: 1.6em 2em; }
+.egame > svg { border-radius: .6em; }
+.ei { display: flex; flex-direction: column; gap: .7em; min-width: 0; }
+.ei b { font-size: 1.6em; font-weight: 600; line-height: 1.15; }
+.ei .pub { color: #a7b8ca; margin-bottom: .6em; }
+.ef { display: flex; justify-content: space-between; gap: 1em; }
+.ef span:first-child { color: #a7b8ca; }
+.ef.strong { margin-top: 1em; font-weight: 600; }
+.ef.strong span:first-child { color: #e6edf4; }
+.ef.run span:first-child { color: #7ed492; }
+.ebar { height: .6em; border-radius: .3em; background: #111a26; overflow: hidden; }
+.ebar i { display: block; width: 57%; height: 100%; border-radius: inherit; background: #5bb8ff; }
+.screen.on .ebar i { animation: fill 4.5s var(--ease) both; }
+@keyframes fill { from { width: 4%; } }
+/* narrow: the window as on a small screen, two games a row, the game's page in one column */
+@container (max-width: 560px) {
+  .ui { aspect-ratio: 4 / 5; font-size: 3.6cqw; }
+  .eh { padding: 0 1em; gap: .5em; }
+  .eh .who, .eh b { display: none; }
+  .egrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8em; padding: 1em; }
+  .eg:nth-child(n+7) { display: none; }
+  .egame { grid-template-columns: minmax(0, 1fr); gap: .8em; padding: 1em; }
+  .egame > svg { aspect-ratio: 2 / 1; }
+  .ei { gap: .4em; }
+  .ef.strong { margin-top: .4em; }
+}
+#encore .tiles { margin-top: 12px; }
+#encore .honest { max-width: 880px; }
+#encore .honest p { margin-top: 6px; }
+#encore .honest p + p { color: var(--dim); font-size: 15px; }
+
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .steps li { background: var(--panel); border-radius: 6px; padding: 24px; }
 .steps li > span { display: block; color: var(--accent); font-size: 40px; font-weight: 600; line-height: 1; margin-bottom: 16px; }
@@ -275,6 +347,7 @@ footer p + p { margin-top: 12px; }
   html { scroll-behavior: auto; }
   *, *::before, *::after, .faq details::details-content { animation: none !important; transition: none !important; }
   .js .reveal, .js .feature .visual { opacity: 1; transform: none; }
+  .ring { transform: translate(-50%, -50%); }
 }
 
 /* Japanese breaks between phrases where the browser knows how */

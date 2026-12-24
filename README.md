@@ -83,6 +83,22 @@ Wi-Fi are driven natively.
 One program for Windows, Linux and macOS that installs SteamOS on the headset and looks after it: a backup of the headset before it is
 erased, its files as a disk of the PC, its terminal, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
 
+## Encore: the Quest games you own
+
+> **In testing, coming soon.** Encore is not in this branch or in the releases yet.
+
+Encore is a small app on the headset for the Quest 1 games of your own Meta account: sign in on Meta's own page, then install,
+play and uninstall them, in SteamVR. A game's code runs on the headset's own processor, with its own graphics driver and no
+Android underneath, and each installed game gets its entry in your Steam library.
+
+- You need a Meta account and games you own on it. Encore goes round no protection: it asks Meta at each start, and a game
+  your account does not own does not start. So there is no offline play.
+- 32-bit games, among the oldest, do not run.
+- It uses Meta's private web services with your own sign-in, from a program that is not Meta's: Meta's terms may forbid it,
+  and Meta can break it at any time.
+- Its game engine is made from [Venture](https://github.com/Villagers654/Venture), by Villagers654 and its contributors, and is
+  under GPL-3.0-or-later like it; the app itself is MIT.
+
 ## For developers
 
 How the system is put together, the repository layout, the engineering notes of each area and how to build:
@@ -174,5 +190,6 @@ from Valve's servers and from Meta's last Quest 1 update image.
 
 ## License
 
-MIT ([LICENSE](LICENSE)), except the kernel changes (`kernel/`), GPL-2.0-only like Linux, and
-the Monado changes (`src/monado/`, `src/qbridge/monado/`), BSL-1.0 like Monado.
+MIT ([LICENSE](LICENSE)), except the kernel changes (`kernel/`), GPL-2.0-only like Linux,
+the Monado changes (`src/monado/`, `src/qbridge/monado/`), BSL-1.0 like Monado, and Encore's game
+engine, GPL-3.0-or-later like Venture, which it is made from.
