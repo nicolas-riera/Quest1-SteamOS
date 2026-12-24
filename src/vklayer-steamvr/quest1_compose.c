@@ -437,8 +437,8 @@ static void qmc_cb_begin(VkCommandBuffer cb)
 //! As vrcompositor draws the walls into a stream's frame: whether the picture shown last has them, and a new one could (quest1_walls.h).
 static bool qmc_walls_carried(void)
 {
-	if (qcp_stream_keyed())
-		return false;
+	if (qcp_stream_keyed() && !qmc_baked(qmc_latest()))
+		return false; // (its colour is the key: a line would be taken for it, or tinted)
 	pthread_mutex_lock(&qmc.lock);
 	const bool r = !qmc.of_app && qmc.latest >= 0 && q1w_carried(qmc.b[qmc.latest].walls_ns, now_ns());
 	pthread_mutex_unlock(&qmc.lock);
@@ -792,7 +792,8 @@ static void qmc_walls(struct device *d, VkCommandBuffer cb, struct q1w_pic pic[2
 	bool drawn = there && qmc.b[s].walls_ns;
 	const uint32_t w = qmc.w, h = qmc.h;
 	pthread_mutex_unlock(&qmc.lock);
-	bool can = there && qwd.ok && over.fb && st->srgb && !st->key && !qcp_stream_keyed();
+	// (a keyed picture holds nothing of the key when the copy took it out: the walls go over it as over a layer with an alpha)
+	bool can = there && qwd.ok && over.fb && st->srgb && (qmc_baked(s) || (!st->key && !qcp_stream_keyed()));
 	for (int k = 0; k < 2 && can && fresh; k++) {
 		const uint32_t n = q1w_link_parts(&over.part[over.n], k, st->half[k].uv, st->half[k].place, st->half[k].tile, w, h);
 		can = n > 0;

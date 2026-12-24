@@ -4,7 +4,7 @@
 # "vrcwalls" in /tmp/quest1-layer (written as steamos): vrcompositor draws them itself, to compare on one boot.
 --- a/src/vklayer-steamvr/quest1_compose.c
 +++ b/src/vklayer-steamvr/quest1_compose.c
-@@ -761,6 +761,10 @@
+@@ -772,6 +772,10 @@
  	if (!atomic_load(&qw_noted))
  		return;
  	const int s = st->buf;
@@ -17,7 +17,7 @@
  	struct qwd_over over = {.fb = there ? qmc.b[s].srgb_fb : VK_NULL_HANDLE};
 --- a/src/vklayer-steamvr/quest1_walls.c
 +++ b/src/vklayer-steamvr/quest1_walls.c
-@@ -38,6 +38,25 @@
+@@ -42,6 +42,25 @@
  static uint8_t qd_pipeline_walls(VkPipeline p); // quest1_compat_pipelines.c
  static bool qmc_walls_carried(void);             // quest1_compose.c
  
@@ -43,7 +43,7 @@
  //! Call with qw.lock held.
  static struct q1w_list *qw_find(VkCommandBuffer cb)
  {
-@@ -172,7 +191,7 @@
+@@ -176,7 +195,7 @@
  			l->cb = (uint64_t)cb;
  			l->ns = t;
  			l->link = link;
@@ -52,7 +52,7 @@
  			atomic_fetch_add(&qw_noted, 1);
  		}
  	}
-@@ -229,6 +248,43 @@
+@@ -233,6 +252,43 @@
  	if (l)
  		qw.unfit = !can ? "no buffer for them" : l->stale ? "a mesh was written again" : !fit ? "the eyes do not agree" : NULL;
  	const bool was = qw.room.known;
@@ -94,9 +94,9 @@
 +		}
 +	}
  	if (l && fit && one >= 0) {
- 		q1w_look(&qw.room, way[one], at, t);
- 		const float *w = qw.room.known ? qw.room.way : way[one];
-@@ -243,7 +299,7 @@
+ 		// (the first frame after some without: nothing to say how the head moves)
+ 		qw.turned = qw.moved = INFINITY;
+@@ -253,7 +309,7 @@
  			qw.unfit = "frames do not agree on their room yet";
  		}
  		// (a stream's first picture with them is one of a frame that has them already)

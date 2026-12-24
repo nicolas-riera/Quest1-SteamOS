@@ -2444,7 +2444,30 @@ the layer matches SteamVR's bounds shaders again. A new attempt has to show the 
 edge of the play area, before anything is measured.
 
 2026-12-24: over an app of the headset's own they go with its picture ([quest-games.md](quest-games.md), "The play area's
-walls"), and the test checks what that leaves alone. Over a stream they are SteamVR's as before.
+walls"), and the test checks what that leaves alone.
+
+### Over a stream they go with its picture (2026-12-24)
+
+What an app's picture has, a stream's gets now ([quest-games.md](quest-games.md), "The play area's walls", says what is drawn and where; `src/vklayer-steamvr/quest1_walls.c`,
+`quest1_compose.c` `qmc_walls`). What is different:
+
+- **When.** A stream's picture is copied in vrcompositor's own commands. The walls are drawn right after them, in a command buffer of the layer's, into the
+  buffer that Monado reads: into each wide view, and into each sharp inset, larger. Only a new picture gets them. A frame that shows a picture again
+  has them already, turned with it.
+- **Who draws them in a frame** is settled before it is known whether it gets a new picture: they are left out of the eyes when the picture shown last has them
+  and is less than 100 ms old. So the first picture with walls is one of a frame that has vrcompositor's too, for one frame. A stream that waits keeps
+  an old picture, whose walls stand where the head was: vrcompositor draws them over it, where they are now.
+- **The PC's prediction does not matter.** The walls' room and the pictures' are matched by the frame's own eyes (`q1w_way`), not by the picture's pose. That pose says
+  where the picture was drawn from, and only places it. If the PC's is off, the game's things are, the walls are not.
+- **A head that never rests.** A frame's eyes are known twice, by the walls' view matrix and by the distortion pass' pose, and vrcompositor may write the second for
+  another moment: the match is then off by what the head moved in between. The first rule wanted eight frames that agree to 0.1 degree and 2 mm. A moving head
+  reached that late or never, or while it turned evenly, all of them off by the same. Now each frame counts for as much as the head's own motion lets it know (two
+  frames of it), eight in a row have to fit together, and the one in which it moved least is taken. In `test_walls.c`, with a head swinging at up to 110
+  degrees a second and a pose two frames off either way: known within 0.6 s, exact when the two rooms are one.
+- **A keyed picture** (the room view under the stream) carries them when its copy took the key out (`qmc_baked`): it is a layer with an alpha then, and the walls go over it
+  with theirs, over the room view too. While its colour is still the key they stay vrcompositor's: Monado would make the lines transparent, or tint them.
+- **They lie under what vrcompositor draws**: Steam's page, the laser, the controllers, also under a page that is further away than the wall. In exchange a wall no longer
+  goes through Steam's page, which had SteamVR draw it whole.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

@@ -11,8 +11,9 @@
 //
 // Steam Link VR's picture the same way (2026-12-24; its frames had the walls' cost too: Monado's warp 5.2 ms of GPU instead of 3.0, and ~3 ms more of
 // vrcompositor's). Its copy is in vrcompositor's own commands (qcp_record), so the walls are drawn right after them, into each wide view and each
-// sharp inset. A frame that shows a picture again has them already: quest1_walls.h, "a stream's pictures". Not over a picture that the PC keys for
-// the room view: Monado takes its colour as the key, and would make the lines transparent, or tint them. Those are vrcompositor's.
+// sharp inset. A frame that shows a picture again has them already: quest1_walls.h, "a stream's pictures". A picture that the PC keys for the room
+// view carries them when its copy took the key out (qmc_baked): it is a layer with an alpha then, and so are the walls over it. While its
+// colour is still the key, Monado would make the lines transparent, or tint them: those are vrcompositor's.
 //
 // The walls keep people from hitting real ones. Twice a replacement of them drew nothing and nobody had looked (docs/streaming.md, "The play
 // area's bounds are SteamVR's again"). So vrcompositor draws them itself as long as anything is not as known: SteamVR's shaders by their code,
@@ -32,6 +33,9 @@ static struct
 	unsigned frames, meshes, own, odd, failed; //!< for the log
 	const char *unfit;                         //!< why the last frame could not have carried them
 	float deg, m;                              //!< how far the last frame's way is from none
+	float view[2][16];                         //!< the eyes' views in the last frame with walls, and when
+	uint64_t view_ns[2];
+	float turned, moved;                       //!< how far the eye went from there to this frame's
 } qw = {PTHREAD_MUTEX_INITIALIZER};
 static _Atomic unsigned qw_noted; //!< lists in use: none almost always
 
@@ -230,7 +234,13 @@ static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p
 		qw.unfit = !can ? "no buffer for them" : l->stale ? "a mesh was written again" : !fit ? "the eyes do not agree" : NULL;
 	const bool was = qw.room.known;
 	if (l && fit && one >= 0) {
-		q1w_look(&qw.room, way[one], at, t);
+		// (the first frame after some without: nothing to say how the head moves)
+		qw.turned = qw.moved = INFINITY;
+		if (t - qw.view_ns[one] < Q1W_OLD_NS)
+			q1w_apart(l->eye[one].view, qw.view[one], at, &qw.turned, &qw.moved);
+		memcpy(qw.view[one], l->eye[one].view, sizeof(qw.view[one]));
+		qw.view_ns[one] = t;
+		q1w_look(&qw.room, way[one], at, qw.turned, qw.moved, t);
 		const float *w = qw.room.known ? qw.room.way : way[one];
 		bool ok = true;
 		for (uint32_t i = 0; i < n && ok; i++)
@@ -287,10 +297,11 @@ static void qw_stats(void)
 	pthread_mutex_lock(&qw.lock);
 	const unsigned f = qw.frames, m = qw.meshes, o = qw.own, odd = qw.odd, bad = qw.failed;
 	const char *unfit = qw.unfit;
-	const float deg = qw.deg, far = qw.m;
+	const float deg = qw.deg, far = qw.m, turned = qw.turned, moved = qw.moved;
 	qw.frames = qw.meshes = qw.own = qw.odd = qw.failed = 0;
 	pthread_mutex_unlock(&qw.lock);
 	if (f || m || o)
 		LOG("the play area's walls in 5 s: %u meshes in the picture of %u frames, %u drawn by vrcompositor (%u not as known), %u frames without; "
-		    "last: %s, their room to the picture's %.2f degrees, %.3f m\n", m, f, o, odd, bad, unfit ? unfit : "as known", deg, far);
+		    "last: %s, their room to the picture's %.2f degrees, %.3f m, the head %.2f and %.3f since the frame before\n",
+		    m, f, o, odd, bad, unfit ? unfit : "as known", deg, far, turned, moved);
 }

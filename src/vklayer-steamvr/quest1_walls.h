@@ -95,30 +95,39 @@ static inline bool q1w_reads(const struct q1w_list *l, uint64_t b)
 
 // --- from the walls' room to the pictures' ------------------------------------------------------------------------------
 //
-// The walls are placed in the space of their own view matrix, the app's picture in that of the distortion pass' poses. The eye of a frame is in
-// both, so its view and its pose give the way from one to the other: nothing, or a fixed step, whatever the head does. But vrcompositor may
-// write that pose later than it drew (the memory is read at the submit): with the head turning, the two are then not of the same moment. So
-// the way is taken from frames that agree on it, and kept.
+// The walls are placed in the space of their own view matrix, the picture in that of the distortion pass' poses. The eye of a frame is in both, so
+// its view and its pose give the way from one to the other: nothing, or a fixed step, whatever the head does. But vrcompositor may write that
+// pose later than it drew (the memory is read at the submit): with the head turning, the two are then not of the same moment, and the way
+// is off by what the head moved in between.
+//
+// So how far off it can be is known: the head's own motion from frame to frame, some of them. One frame proves nothing (another room begins, a
+// pose is not written yet); Q1W_LEARN in a row do whose ways are one, as near as each can tell. The way is then that of the frame in which
+// the head moved least. (Until 2026-12-24 evening frames had to agree to 0.1 degree and 2 mm, moving or not: never known with a head that does not
+// rest, or known wrong while it turned evenly.)
 
 #define Q1W_LEARN 8            //!< frames in a row that agree, before the first one without vrcompositor's walls
-#define Q1W_SAME_DEG 0.1f      //!< they agree: this much apart at most, seen from the eye
+#define Q1W_SAME_DEG 0.1f      //!< they agree: this much apart at most, seen from the eye, the head at rest
 #define Q1W_SAME_M 0.002f
+#define Q1W_BEHIND 2           //!< frames that the pose may be off by
+#define Q1W_FAST_DEG 3.0f      //!< moved more than this since the last frame: it says nothing
+#define Q1W_FAST_M 0.05f
+#define Q1W_SURE_DEG 1.5f      //!< the best of them must be known to this
+#define Q1W_SURE_M 0.03f
 #define Q1W_NOTHING_DEG 0.5f   //!< so near to nothing, it is nothing
 #define Q1W_NOTHING_M 0.01f
-#define Q1W_OFF_DEG 10.0f      //!< no head turns that far in a frame: another room
+#define Q1W_LATE_NS 500000000ull //!< so long off the way that is known: another one
+#define Q1W_OFF_DEG 10.0f      //!< at once when it is this far off, more than any head moved
 #define Q1W_OFF_M 0.3f
-#define Q1W_LATE_DEG 2.0f      //!< nor this far frame after frame
-#define Q1W_LATE_M 0.05f
-#define Q1W_LATE_NS 500000000ull
 #define Q1W_FORGET_NS 10000000000ull //!< a failure counts no more after so long without one
 
 struct q1w_room
 {
 	bool known;
 	float way[16];   //!< the walls' room to the pictures', when known
-	float last[16];
-	unsigned steady; //!< frames in a row that agree with `last`
-	uint64_t late_ns; //!< since when frames are far from `way`, 0: they are not
+	float best[16], deg, m; //!< the way of the frame that knew it best, of those that agree, and how far off it can be
+	float was_deg, was_m;   //!< how far the head went in the frame before
+	unsigned steady; //!< frames in a row that agree with it
+	uint64_t late_ns; //!< since when frames are off `way`, 0: they are not
 	unsigned bad;
 	uint64_t bad_ns, hold_ns;
 };
@@ -159,22 +168,39 @@ static inline bool q1w_within(const float a[16], const float b[16], const float 
 	return deg <= max_deg && m <= max_m; // (not a number: false)
 }
 
-//! A frame with walls whose picture carries them, or would: its `way`, seen from the eye at `at`
-static inline void q1w_look(struct q1w_room *s, const float way[16], const float at[3], uint64_t now)
+//! A frame with walls whose picture carries them, or would: its `way`, seen from the eye at `at`, which moved by so much since the frame before
+static inline void q1w_look(struct q1w_room *s, const float way[16], const float at[3], float moved_deg, float moved_m, uint64_t now)
 {
 	static const float nothing[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-	s->steady = s->steady && q1w_within(way, s->last, at, Q1W_SAME_DEG, Q1W_SAME_M) ? s->steady + 1 : 1;
-	memcpy(s->last, way, sizeof(s->last));
-	if (s->steady >= Q1W_LEARN) {
-		const bool none = q1w_within(way, nothing, at, Q1W_NOTHING_DEG, Q1W_NOTHING_M);
-		memcpy(s->way, none ? nothing : way, sizeof(s->way));
+	float deg, m;
+	q1w_apart(way, nothing, at, &deg, &m);
+	if (!(deg <= 180) || !(m < 1e6f)) { // (not a number)
+		s->steady = 0;
+		return;
+	}
+	const float most_deg = fmaxf(moved_deg, s->was_deg), most_m = fmaxf(moved_m, s->was_m); // (it may just have stopped)
+	s->was_deg = isfinite(moved_deg) ? moved_deg : 0;
+	s->was_m = isfinite(moved_m) ? moved_m : 0;
+	if (!(most_deg <= Q1W_FAST_DEG) || !(most_m <= Q1W_FAST_M))
+		return;
+	const float off_deg = Q1W_SAME_DEG + Q1W_BEHIND * most_deg, off_m = Q1W_SAME_M + Q1W_BEHIND * most_m;
+	const bool agrees = s->steady && q1w_within(way, s->best, at, off_deg + s->deg, off_m + s->m);
+	s->steady = agrees ? s->steady + 1 : 1;
+	if (!agrees || off_deg / Q1W_SURE_DEG + off_m / Q1W_SURE_M < s->deg / Q1W_SURE_DEG + s->m / Q1W_SURE_M) {
+		memcpy(s->best, way, sizeof(s->best));
+		s->deg = off_deg;
+		s->m = off_m;
+	}
+	if (s->steady >= Q1W_LEARN && s->deg <= Q1W_SURE_DEG && s->m <= Q1W_SURE_M) {
+		const bool none = q1w_within(s->best, nothing, at, Q1W_NOTHING_DEG + s->deg, Q1W_NOTHING_M + s->m);
+		memcpy(s->way, none ? nothing : s->best, sizeof(s->way));
 		s->known = true;
 		s->late_ns = 0;
 		return;
 	}
 	if (!s->known)
 		return;
-	if (q1w_within(way, s->way, at, Q1W_LATE_DEG, Q1W_LATE_M)) {
+	if (q1w_within(way, s->way, at, Q1W_NOTHING_DEG + Q1W_SURE_DEG + off_deg, Q1W_NOTHING_M + Q1W_SURE_M + off_m)) {
 		s->late_ns = 0;
 		return;
 	}
