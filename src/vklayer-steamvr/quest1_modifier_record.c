@@ -78,6 +78,7 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh); // quest
 static bool qmc_composes(VkCommandBuffer cb);
 static int qmc_take(VkFramebuffer *fb);
 static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked);
+static uint32_t qmc_key(struct qcp_key *k);
 static int qmc_latest(void);
 
 //! Record the copy of NV12 image k's frame into its RGBA image (outside a render pass).
@@ -144,10 +145,15 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	// to 1223 sent: the sharp centre of every stream lost a quarter of its detail and more (issue #140).
 	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
 	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24)
-	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pipe);
+	// a keyed one for Monado: the key goes here, once a picture
+	struct qcp_key key;
+	const uint32_t baked = sbuf >= 0 && qcs.pipe_key && qcp_stream_keyed() ? qmc_key(&key) : 0;
+	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pipe_key : qcs.pipe);
+	if (baked)
+		push(cb, qcs.pl_key, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(key), &key);
 	const VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
 	viewport(cb, 0, 1, &v);
-	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pl, 0, 1, &c.set, 0, NULL);
+	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pl_key : qcs.pl, 0, 1, &c.set, 0, NULL);
 	for (uint32_t y = 0; y < c.h; y += 512) {
 		const VkRect2D area = {{0, (int32_t)y}, {c.w, c.h - y < 512 ? c.h - y : 512}};
 		const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, y ? qcs.rp_more : qcs.rp, target, area, 0, NULL};
@@ -157,7 +163,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 		end(cb);
 	}
 	if (sbuf >= 0)
-		qmc_copied(cb, sbuf, 0);
+		qmc_copied(cb, sbuf, baked);
 	if (!c.fb) {
 		atomic_store(&qcp_frame_w, c.w); // (the insets' push constants: qd_push_insets)
 		atomic_store(&qcp_frame_h, c.h);

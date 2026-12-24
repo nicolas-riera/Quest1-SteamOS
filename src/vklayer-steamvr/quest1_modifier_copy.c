@@ -57,6 +57,8 @@ static struct
 	VkDescriptorSetLayout dsl2;
 	VkPipelineLayout pl2;
 	VkPipeline pipe2;
+	VkPipelineLayout pl_key;
+	VkPipeline pipe_key; //!< the copy of a keyed picture, the key taken out (nv12_key.frag; null: Monado takes it out)
 	VkRenderPass rp_more; //!< qcs.rp for an image that holds something already
 	VkRenderPass rp_out; //!< the output's render pass: qcs.rp, or its sRGB twin (qcp_srgb_out)
 	VkDescriptorPool pool;
@@ -135,6 +137,12 @@ static bool qcp_inset_in_distortion(void)
 {
 	return !qcp_srgb_out() && distort_is_identity();
 }
+
+//! nv12_key.frag's push constants
+struct qcp_key
+{
+	float key[4], mask[4];
+};
 
 //! nv12_inset.frag's push constants
 struct qcp_inset
@@ -287,6 +295,8 @@ static void qcs_undo(struct device *d, VkDevice device)
 	QCS_DESTROY(DescriptorPool, pool);
 	QCS_DESTROY(Pipeline, pipe2);
 	QCS_DESTROY(Pipeline, pipe);
+	QCS_DESTROY(Pipeline, pipe_key);
+	QCS_DESTROY(PipelineLayout, pl_key);
 	QCS_DESTROY(PipelineLayout, pl2);
 	QCS_DESTROY(PipelineLayout, pl);
 	QCS_DESTROY(DescriptorSetLayout, dsl2);
@@ -418,6 +428,17 @@ static bool qcs_init(struct device *d, VkDevice device)
 	if (fs)
 		dsm(device, fs, NULL);
 	fs = VK_NULL_HANDLE;
+	const VkPushConstantRange kr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct qcp_key)};
+	const VkPipelineLayoutCreateInfo plk = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &qcs.dsl, 1, &kr};
+	const VkShaderModuleCreateInfo mk = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(nv12_key_frag), nv12_key_frag};
+	if (r == VK_SUCCESS && d->CreatePipelineLayout(device, &plk, NULL, &qcs.pl_key) == VK_SUCCESS && csm(device, &mk, NULL, &fs) == VK_SUCCESS) {
+		st[1].module = fs;
+		gp.layout = qcs.pl_key;
+		if (d->CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gp, NULL, &qcs.pipe_key) != VK_SUCCESS)
+			qcs.pipe_key = VK_NULL_HANDLE;
+		dsm(device, fs, NULL);
+		fs = VK_NULL_HANDLE;
+	}
 	// the inset pass (nv12_inset.frag): the copy through a linear sampler with its levels, the inset in push constants
 	VkSamplerCreateInfo sc2 = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
 	sc2.magFilter = sc2.minFilter = VK_FILTER_LINEAR;

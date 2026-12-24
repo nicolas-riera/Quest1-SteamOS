@@ -112,6 +112,8 @@ static struct
 	struct qkv kv; //!< the last view of each half, for the frames that have none (qmc_keep_view)
 	uint64_t log_ns;
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
+	float key[4];     //!< the last frame's key: transparent up to, opaque from, floor; whether its picture holds sRGB values
+	uint32_t colour;  //!< ... and the last key colour there was
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
 
 //! Call with qmc.lock held: a buffer that no frame shows and no new copy goes into, -1 if none.
@@ -376,6 +378,18 @@ static void qmc_source_locked(bool app)
 	qmc.of_app = app;
 	qmc.latest = -1;
 	memset(&qmc.kv, 0, sizeof(qmc.kv));
+}
+
+//! What the copy of a keyed picture takes out of it: the last frame's key, as SteamVR's uniforms had it. Its colour, 0 when none was seen yet.
+static uint32_t qmc_key(struct qcp_key *k)
+{
+	pthread_mutex_lock(&qmc.lock);
+	memcpy(k->key, qmc.key, sizeof(k->key));
+	const uint32_t c = qmc.key[1] > 0 ? qmc.colour ? qmc.colour : 2 : 0; // (green, SteamVR's default: quest1_keep_view.h)
+	pthread_mutex_unlock(&qmc.lock);
+	const float m[4] = {c == 1 || c == 5 || c == 6, c == 2 || c == 4 || c == 6, c == 3 || c == 4 || c == 5, 0};
+	memcpy(k->mask, m, sizeof(m));
+	return c;
 }
 
 //! Whether the picture of buffer s has its key taken out already: premultiplied, with an alpha.
@@ -942,6 +956,13 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;
 			pthread_mutex_lock(&qmc.lock);
+			if (!cap.app && st.buf >= 0) {
+				memcpy(qmc.key, (float[4]){st.key_lo, st.key_hi, st.key_min, st.srgb ? 1.0f : 0.0f}, sizeof(qmc.key));
+				qmc.colour = st.key ? st.key : qmc.colour;
+				// (what was done to the picture counts, whatever this frame's key says: its colour is gone from it)
+				st.baked = qmc.b[st.buf].baked;
+				st.key = st.baked ? st.baked : st.key;
+			}
 			qmc.params[cap.idx] = st;
 			if (cap.app) {
 				qmc.img_buf[cap.idx] = st.buf;
