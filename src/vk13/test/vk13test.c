@@ -1079,6 +1079,9 @@ static bool start(void)
 	for (uint32_t i = 0; i < COUNT(single); i++) {
 		if (!has(single[i].ext) || (core && i != COUNT(single) - 1))
 			continue;
+		// full of "true": a driver leaves a structure it does not know as it was, and a layer must not take that for an answer
+		for (uint32_t k = sizeof(VkBaseOutStructure) / 4; k < sizeof(one[i].room) / 4; k++)
+			((VkBool32 *)&one[i])[k] = VK_TRUE;
 		one[i].s.sType = single[i].t;
 		one[i].s.pNext = f2.pNext;
 		f2.pNext = &one[i].s;

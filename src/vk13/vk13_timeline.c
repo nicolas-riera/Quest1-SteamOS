@@ -717,6 +717,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL tl_EnumerateDeviceExtensionProperties(VkPh
 }
 static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)
 {
+	// The driver leaves a structure it does not know as it was. Khronos' layer reads the answer out of it, and an application that
+	// asks twice, or leaves its memory as it is, made it believe that the driver has synchronization2 (2026-12-24)
+	uint32_t n = 0;
+	bool own;
+	VkExtensionProperties *e = real_extensions(pd, &n, &own);
+	for (VkBaseOutStructure *s = f->pNext; s; s = s->pNext)
+		for (uint32_t i = 0; i < S_COUNT; i++) {
+			bool known = g_structs[i].type != s->sType || g_structs[i].ver == 11;
+			for (uint32_t k = 0; k < n && !known; k++)
+				known = !strcmp(e[k].extensionName, g_structs[i].ext);
+			if (!known)
+				memset(s + 1, 0, g_structs[i].size - sizeof(*s));
+		}
+	free(e);
 	tl_instance_of(pd)->GetPhysicalDeviceFeatures2(pd, f);
 	VkPhysicalDeviceTimelineSemaphoreFeatures *t =
 	    (void *)find_struct(f->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES);
@@ -786,11 +800,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL tl_CreateDevice(VkPhysicalDevice pd, const
 	if (!e || !names || !d)
 		goto fail;
 	VkDeviceCreateInfo c = *ci;
-	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
-		if (!own && !strcmp(ci->ppEnabledExtensionNames[i], TL_EXT))
-			asked = true;
-		else
-			names[m++] = ci->ppEnabledExtensionNames[i];
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+		asked |= !own && !strcmp(ci->ppEnabledExtensionNames[i], TL_EXT);
+		// The driver gets the ones it lists. vk13.c has refused what nobody has; Khronos' layer leaves the name of its own in
+		// when the extension is on without its feature.
+		for (uint32_t k = 0; k < n; k++)
+			if (!strcmp(ci->ppEnabledExtensionNames[i], e[k].extensionName)) {
+				names[m++] = ci->ppEnabledExtensionNames[i];
+				break;
+			}
+	}
 	c.enabledExtensionCount = m;
 	c.ppEnabledExtensionNames = names;
 	// the feature's structure is a copy made by CreateDevice (vk13.c), so it can be taken out for the call

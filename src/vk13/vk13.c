@@ -328,53 +328,53 @@ struct device
 #undef X
 };
 
-#define MAX_OBJECTS 32
+//! Which of our structures a handle belongs to, by its dispatch word (the first one: shared by an instance and its physical
+//! devices, by a device, its queues and its command buffers). Read without a lock; an entry is never freed, only used again.
+struct entry
+{
+	struct entry *next;
+	void *key, *object;
+};
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct instance *g_instances[MAX_OBJECTS];
-static struct device *g_devices[MAX_OBJECTS];
+static struct entry *g_instances, *g_devices;
 static struct below g_below[MAX_BELOW];
 static uint32_t g_nbelow;
 
 #define KEY(handle) (*(void **)(handle))
 
-static struct instance *instance_of(const void *h)
+static void *entry_find(struct entry *const *table, void *key)
 {
-	for (int i = 0; i < MAX_OBJECTS; i++) {
-		struct instance *in = __atomic_load_n(&g_instances[i], __ATOMIC_ACQUIRE);
-		if (in && in->key == KEY(h))
-			return in;
-	}
+	for (const struct entry *e = __atomic_load_n(table, __ATOMIC_ACQUIRE); e; e = e->next)
+		if (__atomic_load_n(&e->key, __ATOMIC_ACQUIRE) == key)
+			return e->object;
 	return NULL;
 }
-static struct device *device_of(const void *h)
+static bool entry_add(struct entry **table, void *key, void *object)
 {
-	for (int i = 0; i < MAX_OBJECTS; i++) {
-		struct device *d = __atomic_load_n(&g_devices[i], __ATOMIC_ACQUIRE);
-		if (d && d->key == KEY(h))
-			return d;
+	pthread_mutex_lock(&g_lock);
+	struct entry *e = *table;
+	while (e && e->key)
+		e = e->next;
+	if (e) {
+		e->object = object;
+		__atomic_store_n(&e->key, key, __ATOMIC_RELEASE);
+	} else if ((e = malloc(sizeof(*e)))) {
+		*e = (struct entry){*table, key, object};
+		__atomic_store_n(table, e, __ATOMIC_RELEASE);
 	}
-	return NULL;
+	pthread_mutex_unlock(&g_lock);
+	return e != NULL;
 }
-#define REGISTER(table, object)                                                                                        \
-	({                                                                                                             \
-		bool ok_ = false;                                                                                      \
-		pthread_mutex_lock(&g_lock);                                                                           \
-		for (int i_ = 0; i_ < MAX_OBJECTS && !ok_; i_++)                                                       \
-			if (!table[i_]) {                                                                              \
-				__atomic_store_n(&table[i_], object, __ATOMIC_RELEASE);                                \
-				ok_ = true;                                                                            \
-			}                                                                                              \
-		pthread_mutex_unlock(&g_lock);                                                                         \
-		ok_;                                                                                                   \
-	})
-#define UNREGISTER(table, object)                                                                                      \
-	do {                                                                                                           \
-		pthread_mutex_lock(&g_lock);                                                                           \
-		for (int i_ = 0; i_ < MAX_OBJECTS; i_++)                                                               \
-			if (table[i_] == (object))                                                                     \
-				__atomic_store_n(&table[i_], NULL, __ATOMIC_RELEASE);                                  \
-		pthread_mutex_unlock(&g_lock);                                                                         \
-	} while (0)
+static void entry_remove(struct entry **table, void *key)
+{
+	pthread_mutex_lock(&g_lock);
+	for (struct entry *e = *table; e; e = e->next)
+		if (e->key == key)
+			__atomic_store_n(&e->key, NULL, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&g_lock);
+}
+static struct instance *instance_of(const void *h) { return entry_find(&g_instances, KEY(h)); }
+static struct device *device_of(const void *h) { return entry_find(&g_devices, KEY(h)); }
 
 //! Whichever of vkX, vkXKHR and vkXEXT is there.
 static PFN_vkVoidFunction any_name(PFN_vkVoidFunction (*get)(void *, const char *), void *h, const char *name)
@@ -478,10 +478,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 #define X(f) in->f = (PFN_vk##f)any_name(get_inst, in, "vk" #f);
 	INSTANCE_FUNCS(X)
 #undef X
-	if (!REGISTER(g_instances, in)) {
+	// Khronos' layer knows the physical devices it has seen enumerated, and crashes on another: a program may take its own from
+	// vkEnumeratePhysicalDeviceGroups (the conformance tests do, 2026-12-24)
+	PFN_vkEnumeratePhysicalDevices devices = (PFN_vkEnumeratePhysicalDevices)next(*out, "vkEnumeratePhysicalDevices");
+	VkPhysicalDevice pds[16];
+	uint32_t npds = COUNT(pds);
+	if (devices)
+		devices(*out, &npds, pds);
+	if (!entry_add(&g_instances, in->key, in)) {
 		in->DestroyInstance(*out, alloc);
 		free(in);
-		return VK_ERROR_TOO_MANY_OBJECTS;
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	}
 	return VK_SUCCESS;
 }
@@ -491,7 +498,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance h, const VkAllocati
 	struct instance *in = h ? instance_of(h) : NULL;
 	if (!in)
 		return;
-	UNREGISTER(g_instances, in);
+	entry_remove(&g_instances, in->key);
 	in->DestroyInstance(h, alloc);
 	for (uint32_t i = 0; i < COUNT(in->caps); i++)
 		if (in->caps[i]) {
@@ -610,6 +617,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 			names[n++] = g_promoted[i].ext;
 	}
 
+	// Khronos' layer gives its functions with the feature only, and the extension alone promises them
+	for (uint32_t k = 0; k < n; k++)
+		if (!strcmp(names[k], "VK_KHR_synchronization2"))
+			want[F_synchronization2] = c->f[F_synchronization2];
+
 	// 3. the chain: copies, without the core structures and ours, then one single structure per group in use
 	size_t used = 0;
 	VkDeviceCreateInfo nci = *ci;
@@ -701,17 +713,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 #define X(f) d->f = (PFN_vk##f)any_name(get_dev, d, "vk" #f);
 	DEVICE_FUNCS(X)
 #undef X
+	// by the extension, not by its feature: its functions have to be there without it too
 #define ASKED(e) asked[our_index(e)]
 	d->copy2 = ASKED("VK_KHR_copy_commands2");
-	d->rendering = ASKED("VK_KHR_dynamic_rendering") && want[F_dynamicRendering];
-	d->imageless = ASKED("VK_KHR_imageless_framebuffer") && want[F_imagelessFramebuffer];
-	d->query_reset = ASKED("VK_EXT_host_query_reset") && want[F_hostQueryReset];
-	d->maintenance4 = ASKED("VK_KHR_maintenance4") && want[F_maintenance4];
+	d->rendering = ASKED("VK_KHR_dynamic_rendering");
+	d->imageless = ASKED("VK_KHR_imageless_framebuffer");
+	d->query_reset = ASKED("VK_EXT_host_query_reset");
+	d->maintenance4 = ASKED("VK_KHR_maintenance4");
 	d->stencil_usage = ASKED("VK_EXT_separate_stencil_usage");
 #undef ASKED
-	if (!REGISTER(g_devices, d)) {
+	if (!entry_add(&g_devices, d->key, d)) {
 		d->DestroyDevice(*out, alloc);
-		r = VK_ERROR_TOO_MANY_OBJECTS;
+		r = VK_ERROR_OUT_OF_HOST_MEMORY;
 		goto fail;
 	}
 	free(names);
@@ -731,7 +744,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice h, const VkAllocationCa
 		return;
 	rendering_done(d);
 	commands_done(d);
-	UNREGISTER(g_devices, d);
+	entry_remove(&g_devices, d->key);
 	d->DestroyDevice(h, alloc);
 	pthread_mutex_destroy(&d->lock);
 	free(d);

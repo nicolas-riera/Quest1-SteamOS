@@ -258,6 +258,14 @@ static void fill_vulkan11(struct instance *in, VkPhysicalDevice pd, VkPhysicalDe
 	v->maxMemoryAllocationSize = m3.maxMemoryAllocationSize;
 }
 
+// Two runs of fields with the same order and types in the core structure and in the extensions' own.
+#define FLOAT_CONTROLS_SIZE                                                                                            \
+	(offsetof(VkPhysicalDeviceVulkan12Properties, maxUpdateAfterBindDescriptorsInAllPools) -                       \
+	 offsetof(VkPhysicalDeviceVulkan12Properties, denormBehaviorIndependence))
+#define DESCRIPTOR_INDEXING_SIZE                                                                                       \
+	(offsetof(VkPhysicalDeviceVulkan12Properties, supportedDepthResolveModes) -                                    \
+	 offsetof(VkPhysicalDeviceVulkan12Properties, maxUpdateAfterBindDescriptorsInAllPools))
+
 static void fill_vulkan12(struct instance *in, const struct caps *c, VkPhysicalDeviceVulkan12Properties *v)
 {
 	VkPhysicalDeviceDriverProperties dr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -288,12 +296,8 @@ static void fill_vulkan12(struct instance *in, const struct caps *c, VkPhysicalD
 	memcpy(v->driverName, dr.driverName, sizeof(v->driverName));
 	memcpy(v->driverInfo, dr.driverInfo, sizeof(v->driverInfo));
 	v->conformanceVersion = dr.conformanceVersion;
-	// two runs of fields with the same order and types in both structures
-	memcpy(&v->denormBehaviorIndependence, &fc.denormBehaviorIndependence,
-	       sizeof(fc) - offsetof(VkPhysicalDeviceFloatControlsProperties, denormBehaviorIndependence));
-	memcpy(&v->maxUpdateAfterBindDescriptorsInAllPools, &di.maxUpdateAfterBindDescriptorsInAllPools,
-	       offsetof(VkPhysicalDeviceVulkan12Properties, supportedDepthResolveModes) -
-	           offsetof(VkPhysicalDeviceVulkan12Properties, maxUpdateAfterBindDescriptorsInAllPools));
+	memcpy(&v->denormBehaviorIndependence, &fc.denormBehaviorIndependence, FLOAT_CONTROLS_SIZE);
+	memcpy(&v->maxUpdateAfterBindDescriptorsInAllPools, &di.maxUpdateAfterBindDescriptorsInAllPools, DESCRIPTOR_INDEXING_SIZE);
 	if (!below_has(c, "VK_EXT_descriptor_indexing")) {
 		// these bound every pipeline layout, with or without the feature: the ordinary limits, not zero
 		const VkPhysicalDeviceLimits *l = &c->props.limits;
@@ -372,6 +376,21 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 				VkPhysicalDeviceDepthStencilResolveProperties *v = (void *)s;
 				v->supportedDepthResolveModes = v->supportedStencilResolveModes = 0;
 				v->independentResolveNone = v->independentResolve = VK_FALSE;
+			}
+			break;
+		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES:
+		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES:
+			// a version of 1.2 has these without their extensions, with the values of the core structure
+			if (profile() > 11) {
+				VkPhysicalDeviceVulkan12Properties v = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+				fill_vulkan12(in, c, &v);
+				VkPhysicalDeviceFloatControlsProperties *fc = (void *)s;
+				VkPhysicalDeviceDescriptorIndexingProperties *di = (void *)s;
+				if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES)
+					memcpy(&fc->denormBehaviorIndependence, &v.denormBehaviorIndependence, FLOAT_CONTROLS_SIZE);
+				else
+					memcpy(&di->maxUpdateAfterBindDescriptorsInAllPools, &v.maxUpdateAfterBindDescriptorsInAllPools,
+					       DESCRIPTOR_INDEXING_SIZE);
 			}
 			break;
 		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES:

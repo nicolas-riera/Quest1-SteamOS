@@ -105,25 +105,30 @@ static bool hidden_function(const char *name)
 	return false;
 }
 
-static VkInstance g_instance;
 static PFN_vkGetInstanceProcAddr g_gipa;
 static PFN_vkGetDeviceProcAddr g_gdpa;
-// looked up once: a program makes and destroys several instances, and the functions are the same for all
-#define NEXT(f)                                                                                                        \
-	({                                                                                                             \
-		static PFN_vk##f fn_;                                                                                  \
-		if (!fn_)                                                                                              \
-			fn_ = (PFN_vk##f)g_gipa(g_instance, "vk" #f);                                                  \
-		fn_;                                                                                                   \
-	})
-static VkDevice g_device; // the last one: tests make them one after the other, and one driver answers for all
-#define NEXT_DEV(f)                                                                                                    \
-	({                                                                                                             \
-		static PFN_vk##f fn_;                                                                                  \
-		if (!fn_)                                                                                              \
-			fn_ = (PFN_vk##f)g_gdpa(g_device, "vk" #f);                                                    \
-		fn_;                                                                                                   \
-	})
+// Looked up with the first instance and the first device: a program makes and destroys several, and Mesa's functions are the same
+// for all.
+#define INSTANCE_FUNCS(X) \
+	X(CreateDevice) \
+	X(EnumerateDeviceExtensionProperties) \
+	X(GetPhysicalDeviceProperties) \
+	X(GetPhysicalDeviceProperties2) \
+	X(GetPhysicalDeviceFeatures) \
+	X(GetPhysicalDeviceFeatures2) \
+	X(GetPhysicalDeviceFormatProperties2)
+#define DEVICE_FUNCS(X) \
+	X(CreateShaderModule) \
+	X(CreateFramebuffer) \
+	X(CreateGraphicsPipelines) \
+	X(CreateSemaphore) \
+	X(WaitForFences)
+#define X(f) static PFN_vk##f next_##f;
+INSTANCE_FUNCS(X)
+DEVICE_FUNCS(X)
+#undef X
+#define NEXT(f) next_##f
+#define NEXT_DEV(f) next_##f
 
 //! The chain without what the driver does not know, for a call; put back after it.
 struct cut
@@ -230,8 +235,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 	if (ci->pApplicationInfo && ci->pApplicationInfo->apiVersion >= VK_API_VERSION_1_2 && getenv("HIDE11_STRICT"))
 		LEAK("an instance of a later version");
 	VkResult r = ((PFN_vkCreateInstance)g_gipa(NULL, "vkCreateInstance"))(ci, a, out);
-	if (r == VK_SUCCESS)
-		g_instance = *out;
+	if (r == VK_SUCCESS && !next_CreateDevice) {
+#define X(f) next_##f = (PFN_vk##f)g_gipa(*out, "vk" #f);
+		INSTANCE_FUNCS(X)
+#undef X
+	}
 	return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
@@ -254,8 +262,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	g_gdpa = l->u.pLayerInfo->pfnNextGetDeviceProcAddr;
 	l->u.pLayerInfo = l->u.pLayerInfo->pNext;
 	VkResult r = NEXT(CreateDevice)(pd, ci, a, out);
-	if (r == VK_SUCCESS)
-		g_device = *out;
+	if (r == VK_SUCCESS && !next_CreateFramebuffer) {
+#define X(f) next_##f = (PFN_vk##f)g_gdpa(*out, "vk" #f);
+		DEVICE_FUNCS(X)
+#undef X
+	}
 	return r;
 }
 
