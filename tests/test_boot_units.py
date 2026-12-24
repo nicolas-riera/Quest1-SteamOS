@@ -682,6 +682,40 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
 
 
+def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
+    """Every thread of Encore's engine, while it runs; Steam's two groups stay as they are (device/holo-cpuset.sh)."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    ns["CPU_M"] = str(tmp_path)
+    for group in ns["STEAMUI"]:
+        (tmp_path / group).mkdir()
+        (tmp_path / group / "cpu.shares").write_text("1024\n")
+        (tmp_path / group / "tasks").write_text("")
+    proc = {"/proc": ["10", "20", "self"], "/proc/10/task": ["10"], "/proc/20/task": ["20", "21", "22"]}
+    monkeypatch.setattr(ns["os"], "listdir", lambda p: proc[p])
+    ns["comm"] = lambda pid: {"10": "bash", "20": "encore-engine"}.get(pid)
+    moved = []
+    real = open
+
+    def fake(path, mode="r"):
+        if str(path).endswith("tasks") and mode == "w":
+            return type("F", (), dict(__enter__=lambda f: f, __exit__=lambda f, *a: None,
+                                      write=lambda f, t: moved.append((os.path.basename(os.path.dirname(path)), t))))()
+        return real(path, mode)
+
+    ns["open"] = fake
+    procs = ns["webhelpers"]()
+    ns["steamui"](procs, procs.pop(ns["GAME"], []))
+    assert sorted(moved) == [("game", "20"), ("game", "21"), ("game", "22")] and procs == {}
+    assert (tmp_path / "game" / "cpu.shares").read_text() == "4096"
+    # it ended: whatever is left goes back to the root group
+    proc["/proc"] = ["10"]
+    (tmp_path / "game" / "tasks").write_text("22\n")
+    moved.clear()
+    ns["steamui"](ns["webhelpers"]())
+    assert moved == [(tmp_path.name, "22")]
+
+
 @pytest.mark.parametrize("mode, expected", [("meta", 17), ("imu", 0)])
 def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
     (tmp_path / "mode").write_text(mode + "\n")

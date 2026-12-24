@@ -83,6 +83,11 @@
 # are recognised by Chromium's names (a renderer has a "Compositor" thread, the GPU process a "VizCompositorTh", the
 # browser has no --type= argument); any other thread found in a group (a thread one of them started inherits it) goes
 # back to the root group, so back to its autogroup.
+#
+# A Quest game's engine (Encore, src/encore) has a third group, "game", with the same weight (2026-12-24, not measured
+# yet): without one, all its threads together weigh as much as one background service. Horizon OS ran a game's marked threads at SCHED_FIFO on the big cores; here
+# the engine gives them nice -10 (steam.service's LimitNICE), which orders them inside the group. Below SteamVR's and Monado's
+# realtime threads, as there. All its threads: engines have as many workers as cores.
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -109,7 +114,8 @@ WIFI_CPU = 7
 # Steam's UI path in two cpu cgroups (see holo-cpuset.sh): where, their weights, the threads besides the main threads,
 # the thread that tells the GPU process
 CPU_M = "/run/q1cpu"
-STEAMUI = {"steamui-main": "4096", "steamui": "4096"}
+STEAMUI = {"steamui-main": "4096", "steamui": "4096", "game": "4096"}
+GAME = "encore-engine"  # a Quest game (src/encore)
 STEAMUI_THREADS = ("Compositor", "VizCompositorTh")
 GPU_THREAD = "VizCompositorTh"
 
@@ -204,7 +210,7 @@ def comm(pid):
 
 
 def webhelpers():
-    """Steam's webhelper processes: {pid: (renderer?, [tids])}."""
+    """Steam's webhelper processes: {pid: (renderer?, [tids])}; a Quest game's engine under GAME, if one runs."""
     out = {}
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
@@ -216,6 +222,8 @@ def webhelpers():
                     os.setpriority(os.PRIO_PROCESS, int(pid), SOFTIRQ[1])
             except OSError:
                 pass
+        if c == GAME:
+            out.setdefault(GAME, []).append(pid)
         if c != WEBHELPER:
             continue
         try:
@@ -244,9 +252,14 @@ def widen(procs):
                 pass  # exited meanwhile
 
 
-def steamui(procs):
-    """Steam's UI path in its two cpu cgroups, nothing else (see holo-cpuset.sh)."""
+def steamui(procs, games=()):
+    """Steam's UI path in its two cpu cgroups and a Quest game in its own, nothing else (see holo-cpuset.sh)."""
     want = {g: set() for g in STEAMUI}
+    for pid in games:
+        try:
+            want["game"].update(os.listdir("/proc/%s/task" % pid))
+        except OSError:
+            pass  # it ended meanwhile
     for pid, (renderer, tids) in procs.items():
         names = {t: comm("%s/task/%s" % (pid, t)) for t in tids}
         try:
@@ -308,8 +321,9 @@ def run(full, passes):
     mount()
     irqs()
     procs = webhelpers()
+    games = procs.pop(GAME, [])
     widen(procs)
-    steamui(procs)
+    steamui(procs, games)
     keep_rt_off()
     total = 0
     for _ in range(passes):
