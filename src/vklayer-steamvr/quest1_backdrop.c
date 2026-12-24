@@ -156,7 +156,9 @@ static struct
 		bool ubwc;
 		struct qbd_cam cam; //!< what it was drawn with
 	} b[2][QBD_BUFS];
-	bool made, failed, running;
+	bool made, running;
+	bool done;                    //!< the thread has nothing more to do that takes the lock
+	uint64_t failed_ns;           //!< when making them failed, 0: not
 	pthread_t thread;
 	int sent_sock;                //!< they were handed to Monado on socket sent_sock - 1
 	uint64_t used_ns;             //!< the last frame that showed one
@@ -237,7 +239,8 @@ static void *qbd_make(void *arg)
 	pthread_mutex_lock(&qbd.lock);
 	qbd.used_ns = now_ns();
 	qbd.made = r == VK_SUCCESS;
-	qbd.failed = r != VK_SUCCESS;
+	qbd.failed_ns = r == VK_SUCCESS ? 0 : now_ns(); // (what was made goes with the next frame: qbd_end)
+	qbd.done = true;
 	pthread_mutex_unlock(&qbd.lock);
 	LOG("backdrop: %d buffers %ux%u for the surroundings (%s): %d\n", 2 * QBD_BUFS, qs_scene_w, qs_scene_h,
 	    qbd.b[0][0].ubwc ? "UBWC" : "linear", r);
@@ -251,9 +254,11 @@ static bool qbd_ready_locked(struct qd_swapchain *sc)
 		qbd.used_ns = now_ns();
 		return true;
 	}
-	if (!qbd.failed && !qbd.running) {
+	// tried again after a while (as QH_AGAIN_NS): the surroundings were drawn anew each frame until SteamVR's next start
+	if (!qbd.running && (!qbd.failed_ns || now_ns() - qbd.failed_ns > QH_AGAIN_NS)) {
+		qbd.done = false;
 		qbd.running = pthread_create(&qbd.thread, NULL, qbd_make, sc) == 0;
-		qbd.failed = !qbd.running;
+		qbd.failed_ns = qbd.running ? 0 : now_ns();
 	}
 	return false;
 }
@@ -263,8 +268,13 @@ static bool qbd_ready_locked(struct qd_swapchain *sc)
 #define QBD_IDLE_NS 10000000000ull
 static void qbd_free_locked(struct qd_swapchain *sc)
 {
-	if (qbd.running)
+	if (qbd.running && !qbd.done) { // it still needs the lock: the swapchain went as they were being made
+		pthread_mutex_unlock(&qbd.lock);
 		pthread_join(qbd.thread, NULL);
+		pthread_mutex_lock(&qbd.lock);
+	} else if (qbd.running) {
+		pthread_join(qbd.thread, NULL);
+	}
 	qbd.running = false;
 	for (int e = 0; e < 2; e++)
 		for (int k = 0; k < QBD_BUFS; k++) {
@@ -290,7 +300,7 @@ static void qbd_free_locked(struct qd_swapchain *sc)
 	memset(qbd.half, 0, sizeof(qbd.half));
 	memset(qbd.eye, 0, sizeof(qbd.eye));
 	qbd.eye[0].cur = qbd.eye[1].cur = -1;
-	qbd.made = qbd.failed = false;
+	qbd.made = false;
 	qbd.sent_sock = 0;
 }
 
@@ -693,6 +703,8 @@ static void qbd_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 			out->half[k] = h[k];
 			out->half[k].none = !h[k].own_buf;
 		}
+	} else if (qbd.failed_ns && qbd.running && qbd.done) {
+		qbd_free_locked(sc);
 	} else if (qbd.made && now_ns() - qbd.used_ns > QBD_IDLE_NS) {
 		bool shown = false;
 		for (int i = 0; i < QD_MAX_IMAGES; i++)

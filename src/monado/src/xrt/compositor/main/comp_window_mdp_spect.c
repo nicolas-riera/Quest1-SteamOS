@@ -268,7 +268,7 @@ spect_init(struct mdp_target *t)
 	struct mdp_direct *D = &t->direct;
 	struct direct_spect *S = &D->spect;
 	struct vk_bundle *vk = &t->base.c->base.vk;
-	S->failed = true;
+	S->failed_ns = os_monotonic_get_ns();
 	S->fd = -1;
 	// the passes: the eye render (sampled, linear filter) and the rest in, the NV12 planes out
 	VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -481,7 +481,7 @@ spect_init(struct mdp_target *t)
 		pthread_detach(th);
 		S->thread_running = true;
 	}
-	S->failed = false;
+	S->failed_ns = 0;
 	S->ready = true; // seen by the vsync thread once `initing` falls (spect_init_thread)
 	U_LOG_W("mdp: spectator: %ux%u NV12 frames of the left eye to %s (%s host memory)", SPECT_W, SPECT_H, SPECT_FILE,
 	        S->noncoherent ? "cached" : "coherent");
@@ -490,7 +490,7 @@ fail:
 	U_LOG_E("mdp: spectator: setup failed");
 	S->ready = true; // spect_free frees what was made
 	spect_free(t);
-	S->failed = true;
+	S->failed_ns = os_monotonic_get_ns();
 	return false;
 }
 
@@ -511,14 +511,14 @@ static bool
 spect_start(struct mdp_target *t)
 {
 	struct direct_spect *S = &t->direct.spect;
-	if (S->ready || S->failed) {
+	if (S->ready || (S->failed_ns != 0 && os_monotonic_get_ns() - S->failed_ns < MDP_AGAIN_NS)) {
 		return S->ready;
 	}
 	__atomic_store_n(&S->initing, 1, __ATOMIC_RELAXED);
 	pthread_t th;
 	if (pthread_create(&th, NULL, spect_init_thread, t) != 0) {
 		__atomic_store_n(&S->initing, 0, __ATOMIC_RELAXED);
-		S->failed = true;
+		S->failed_ns = os_monotonic_get_ns();
 		return false;
 	}
 	pthread_detach(th);

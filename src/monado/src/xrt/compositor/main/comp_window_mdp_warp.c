@@ -1134,18 +1134,38 @@ warp_lift_ready(struct mdp_target *t)
 	return true;
 }
 
+static void
+warp_unmake(struct mdp_target *t);
+static bool
+warp_make(struct mdp_target *t);
+
+//! Call with D->lock held: whether the warp's objects are there. Made when first asked for; when that fails, what was made goes, and it is
+//! tried again later (MDP_AGAIN_NS).
 static bool
 warp_init(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
-	struct vk_bundle *vk = &t->base.c->base.vk;
 	if (D->vk.ready) {
 		return true;
 	}
-	if (D->vk.failed || !t->has_init_vulkan || D->height == 0) {
+	if (!t->has_init_vulkan || D->height == 0 ||
+	    (D->vk.failed_ns != 0 && os_monotonic_get_ns() - D->vk.failed_ns < MDP_AGAIN_NS)) {
 		return false;
 	}
-	D->vk.failed = true;
+	if (warp_make(t)) {
+		D->vk.failed_ns = 0;
+		return true;
+	}
+	warp_unmake(t);
+	D->vk.failed_ns = os_monotonic_get_ns();
+	return false;
+}
+
+static bool
+warp_make(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
 
 	VkAttachmentDescription att = {
@@ -1204,7 +1224,6 @@ warp_init(struct mdp_target *t)
 		U_LOG_E("mdp: warp: pipeline layout failed");
 		return false;
 	}
-	warp_lens_setup(t);
 	if (D->lens) {
 		// the head-locked overlays (lens mode only: they come with the eye renders), with the frame, per channel
 		VkDescriptorSetLayoutBinding hb[2] = {
@@ -1324,7 +1343,6 @@ warp_init(struct mdp_target *t)
 	}
 	U_LOG_W("mdp: warp ready: %d x 2 output buffers %ux%u (%s), %dx%d grid", WARP_OUT_SETS, MDP_HALF, D->height,
 	        D->out[0][0].ubwc ? "UBWC" : "linear", WARP_GRID, WARP_GRID);
-	V->failed = false;
 	V->ready = true;
 	return true;
 }
@@ -1335,7 +1353,6 @@ warp_free(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
-	struct direct_vk *V = &D->vk;
 	if (!t->has_init_vulkan) {
 		return;
 	}
@@ -1357,6 +1374,16 @@ warp_free(struct mdp_target *t)
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		warp_free_page(t, k);
 	}
+	warp_unmake(t);
+}
+
+//! What warp_make made, all of it or the part it came to.
+static void
+warp_unmake(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &D->vk;
 	for (int k = 0; k < WARP_OUT_SETS; k++) {
 		for (int h = 0; h < 2; h++) {
 			struct direct_buf *b = &D->out[k][h];
@@ -1370,7 +1397,7 @@ warp_free(struct mdp_target *t)
 	if (V->vmem != VK_NULL_HANDLE && V->vptr != NULL) {
 		vk->vkUnmapMemory(vk->device, V->vmem);
 	}
-	if (V->imem != VK_NULL_HANDLE) {
+	if (V->imem != VK_NULL_HANDLE && V->iptr != NULL) {
 		vk->vkUnmapMemory(vk->device, V->imem);
 	}
 	if (V->vbuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, V->vbuf, NULL);

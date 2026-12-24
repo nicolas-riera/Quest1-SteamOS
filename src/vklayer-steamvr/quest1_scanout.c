@@ -218,14 +218,29 @@ static void qs_scene_note(VkImage image, const VkImageCreateInfo *ci)
 	    (ci->format != VK_FORMAT_R8G8B8A8_SRGB && ci->format != VK_FORMAT_R8G8B8A8_UNORM) || ci->extent.width < 1024)
 		return;
 	pthread_mutex_lock(&qs_scene_lock);
-	qs_scene_imgs[qs_nscene++ % 32] = (typeof(qs_scene_imgs[0])){(uint64_t)image, ci->extent.width, ci->extent.height};
+	unsigned k = 0; // a free place, else the oldest one's
+	while (k < 32 && qs_scene_imgs[k].image)
+		k++;
+	if (k == 32)
+		k = qs_nscene++ % 32;
+	qs_scene_imgs[k] = (typeof(qs_scene_imgs[0])){(uint64_t)image, ci->extent.width, ci->extent.height};
+	pthread_mutex_unlock(&qs_scene_lock);
+}
+
+//! vkDestroyImage
+static void qs_scene_forget(VkImage image)
+{
+	pthread_mutex_lock(&qs_scene_lock);
+	for (unsigned k = 0; k < 32; k++)
+		if (qs_scene_imgs[k].image == (uint64_t)image)
+			qs_scene_imgs[k].image = 0;
 	pthread_mutex_unlock(&qs_scene_lock);
 }
 
 //! Call with qs_scene_lock held: the size of a noted render target, 0 if it is none.
 static uint32_t qs_scene_img_size(uint64_t image, uint32_t *h)
 {
-	for (unsigned k = 0; k < 32 && k < qs_nscene; k++)
+	for (unsigned k = 0; k < 32 && image; k++)
 		if (qs_scene_imgs[k].image == image) {
 			*h = qs_scene_imgs[k].h;
 			return qs_scene_imgs[k].w;

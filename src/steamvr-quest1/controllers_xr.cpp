@@ -558,7 +558,8 @@ static void PublishViz(int h, const q1hands::Frame *f, const Hand *hd, const Qua
 	if (!m)
 		return;
 	q1handviz_hand &o = m->hand[h];
-	m->seq++;
+	const uint32_t odd = m->seq | 1; // (a vrserver killed in between left it odd: nobody read it any more until the headset restarted)
+	__atomic_store_n(&m->seq, odd, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	o.tracked = f != nullptr;
 	o.palmFacing = hd && hd->palmFacing;
@@ -581,8 +582,7 @@ static void PublishViz(int h, const q1hands::Frame *f, const Hand *hd, const Qua
 			o.button[k] = (float)(0.5 * (f->joints[19][k] + f->joints[20][k]) + 0.025 * f->palmDev[k]);
 	}
 	m->updateNs = MonoNs();
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-	m->seq++;
+	__atomic_store_n(&m->seq, odd + 1, __ATOMIC_RELEASE);
 }
 
 //! Tells the vrlink shim what to send the PC for hand h (docs/hand-tracking.md 16); bones == nullptr: not the device
@@ -599,7 +599,8 @@ static void PublishLink(int h, const vr::VRBoneTransform_t *bones, const Xform &
 	if (!m)
 		return;
 	q1handviz_shm::q1handviz_link &o = m->link[h];
-	m->seq++;
+	const uint32_t odd = m->seq | 1; // (as in PublishViz)
+	__atomic_store_n(&m->seq, odd, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	o.active = bones != nullptr;
 	if (bones) {
@@ -618,8 +619,7 @@ static void PublishLink(int h, const vr::VRBoneTransform_t *bones, const Xform &
 			d[3] = (float)x.r.w, d[4] = (float)x.r.x, d[5] = (float)x.r.y, d[6] = (float)x.r.z;
 		}
 	}
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-	m->seq++;
+	__atomic_store_n(&m->seq, odd + 1, __ATOMIC_RELEASE);
 }
 
 //! The mode q1handsd should put the system in (it follows within ~0.1 s; the cameras then take 1-2 s)

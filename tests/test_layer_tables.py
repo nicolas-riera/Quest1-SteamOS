@@ -1,0 +1,113 @@
+"""The tables of the SteamVR layer after days: what is destroyed gives its place back, what lives keeps its own; and what could not be made
+once, with the memory short, is asked for again (docs/performance.md, 2026-12-24)."""
+import re
+import subprocess
+from pathlib import Path
+
+
+def cut(s, a, b):
+    i = s.index(a)
+    return s[i:s.index(b, i)]
+
+
+C = r"""
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint64_t VkImageView, VkImage;
+typedef struct { VkImage image; int format; struct { uint32_t baseMipLevel; } subresourceRange; } VkImageViewCreateInfo;
+typedef struct { struct { uint32_t width, height; } extent; } VkImageCreateInfo;
+static int qs_scene_w = 1;
+#define QPG_VIEWS 128
+struct qpg_img { uint64_t img; struct { uint32_t format; } tex; };
+static struct { pthread_mutex_t lock; struct { uint64_t view, img; } view[QPG_VIEWS]; unsigned next_view; } qpg = {PTHREAD_MUTEX_INITIALIZER};
+static struct qpg_img *qpg_find(uint64_t i) { static struct qpg_img e; e.img = i; return &e; }
+@VIEWS@
+static pthread_mutex_t qs_scene_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t image; uint32_t w, h; } qs_scene_imgs[32];
+static unsigned qs_nscene;
+static void note(VkImage image, const VkImageCreateInfo *ci)
+{
+@NOTE@
+}
+@EYES@
+static struct { struct { uint64_t dst; char more[32]; } copy[16]; unsigned ncopy; } qmc;
+static void copied(uint64_t dst)
+{
+@COPY@
+}
+static bool copy_known(uint64_t dst)
+{
+	int n = 0;
+	for (unsigned k = 0; k < qmc.ncopy; k++)
+		n += qmc.copy[k].dst == dst;
+	return n == 1;
+}
+#define NEED(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+int main(void)
+{
+	// one page stays open while 1000 others come and go, 20 at a time
+	VkImageViewCreateInfo ci = {.image = 7};
+	qpg_note_view(42, &ci);
+	VkImageCreateInfo eye = {{1440, 1600}}, other = {{1024, 512}};
+	note(9, &eye);
+	uint32_t h;
+	for (uint64_t i = 1000; i < 2000; i++) {
+		ci.image = i;
+		qpg_note_view(i, &ci);
+		note(i, &other);
+		if (i >= 1020) {
+			qpg_forget_view(i - 20);
+			qs_scene_forget(i - 20);
+			NEED(!qs_scene_img_size(i - 20, &h));
+		}
+		bool there = false;
+		for (int k = 0; k < QPG_VIEWS; k++)
+			there |= qpg.view[k].view == 42 && qpg.view[k].img == 7;
+		NEED(there);
+		NEED(qs_scene_img_size(9, &h) == 1440 && h == 1600 && qs_scene_img_size(i, &h) == 1024);
+	}
+	NEED(!qs_scene_img_size(0, &h));
+	// two buffers copied to at each frame, and a new one with each: all are found at the draw
+	for (uint64_t i = 100; i < 200; i++) {
+		copied(1);
+		copied(i);
+		copied(2);
+		NEED(copy_known(1) && copy_known(2) && copy_known(i) && qmc.ncopy <= 16);
+	}
+	return 0;
+}
+"""
+
+
+def test_the_page_the_eyes_and_the_copies_stay_known(root, build_native):
+    def src(n):
+        return (Path(root) / "src/vklayer-steamvr" / n).read_text(encoding="utf-8")
+    eyes = src("quest1_scanout.c")
+    code = C
+    for name, part in (("VIEWS", cut(src("quest1_pagecut.c"), "//! vkDestroyImageView", "//! vkUpdateDescriptorSets")),
+                       ("NOTE", cut(eyes, "	pthread_mutex_lock(&qs_scene_lock);\n	unsigned k = 0; // a free place", "}\n\n")),
+                       ("EYES", cut(eyes, "//! vkDestroyImage\nstatic void qs_scene_forget", "	return 0;\n}") + "	return 0;\n}"),
+                       ("COPY", cut(src("quest1_compose.c"), "	unsigned k = 0;\n	while (k < qmc.ncopy && qmc.copy[k].dst != dst)",
+                                    "	qmc.copy[k].smem"))):
+        code = code.replace("@%s@" % name, part)
+    r = subprocess.run([build_native(code, lang="c", flags=["-pthread"])], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
+    assert "qpg_forget_view(view)" in cut(src("quest1_scanout_twins.c"), "qs_DestroyImageView(VkDevice", "\n}")
+    assert "qs_scene_forget(image)" in cut(src("quest1_modifier_extfmt.c"), "DestroyImage(VkDevice", "\n}")
+
+
+def test_what_failed_once_is_asked_for_again(root):
+    """No latch: a time, and the part that was made goes."""
+    layer, monado = Path(root) / "src/vklayer-steamvr", Path(root) / "src/monado/src/xrt/compositor/main"
+    for f in (layer / "quest1_hud.c", layer / "quest1_backdrop.c", monado / "comp_window_mdp_warp.c", monado / "comp_window_mdp_spect.c"):
+        s = f.read_text(encoding="utf-8")
+        assert not re.search(r"(hud_|qbd\.|vk\.|V->|S->)failed\b", s), f.name
+        assert re.search(r"failed_ns [<>] (MDP|QH)_AGAIN_NS", s), f.name
+    warp = (monado / "comp_window_mdp_warp.c").read_text(encoding="utf-8")
+    init = cut(warp, "\nwarp_init(struct mdp_target *t)", "\n}")
+    assert init.index("warp_make(t)") < init.index("warp_unmake(t)") < init.rindex("failed_ns =")
+    tick = (monado / "comp_window_mdp_tick.c").read_text(encoding="utf-8")
+    assert "commit_raw && !D->lens && direct_commit(" in tick, "the eyes as rendered are never shown as they are"

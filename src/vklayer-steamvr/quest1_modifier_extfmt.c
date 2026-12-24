@@ -75,6 +75,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, c
 	if (image) {
 		qcp_forget(device, image); // (its RGBA copy's view of it goes first)
 		qpg_forget_image(image); // (quest1_pagecut.c)
+		qs_scene_forget(image); // (quest1_scanout.c)
 		qdb_mod_forget(image); // before the driver frees the handle: another thread's new image may get it at once
 	}
 	((PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage"))(device, image, alloc);

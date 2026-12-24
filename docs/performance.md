@@ -3360,3 +3360,13 @@ these was seen on the headset; each follows from the code, and has a test that f
 - **The windows of 2D programs ended with any upload longer than a second** (`q1overlay.h`), and came back 5 s later. They wait now.
 - **The display's short waits went by the wall clock**, which the network may set back: monotonic now.
 - **The LED**: started again after a crash; its effects' time no longer loses precision after a day and a half.
+- **What failed once was never tried again**: the warp's objects in Monado (a failure as SteamVR started left the panels without the lens and
+  the re-projection until its next start), the PC's view of the headset (off until Monado's next start), the head-locked overlays' and the
+  surroundings' own buffers (trembling, or the surroundings drawn anew each frame; what had been made, up to 80 MB, kept). All ask again after
+  3 to 10 s now, and give back what they had made.
+- **The eyes as they were rendered, on the panels**: with no output buffer free, or a warp that failed, Monado fell back to showing
+  vrcompositor's frame as it is, which in our mode has another size than the panels and no lens correction. What is shown stays, now.
+- **Three more tables**: the views of the page (128: a page that stays open lost its own way), the small copies (16: the stream's picture
+  missing from a frame), the eyes' images (32).
+- **The hands' shared file**: a vrserver killed in the middle of a write left its number odd for good, and nobody read it any more.
+- **Monado's frame times** were found one period at a time from the panels' last vsync: 2 million steps a frame after three days unworn.

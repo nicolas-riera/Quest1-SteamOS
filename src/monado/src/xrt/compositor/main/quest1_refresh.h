@@ -372,3 +372,11 @@ q1_refresh_step(struct q1_refresh *r,
 	}
 	return Q1_REFRESH_NOTHING;
 }
+
+//! The first of vsync, vsync + period... that is not before `after`. Counted, not walked: with the panels off their last vsync stays where
+//! it was, and after three days nobody wore the headset each frame walked two million of them (2026-12-24, by reading).
+static inline int64_t
+q1_vsync_from(int64_t vsync, int64_t period, int64_t after)
+{
+	return vsync >= after ? vsync : vsync + (after - vsync + period - 1) / period * period;
+}
