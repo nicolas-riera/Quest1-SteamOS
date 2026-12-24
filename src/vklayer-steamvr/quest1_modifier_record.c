@@ -77,7 +77,7 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh); // quest
 // quest1_compose.c: the picture composited by Monado
 static bool qmc_composes(VkCommandBuffer cb);
 static int qmc_take(VkFramebuffer *fb);
-static void qmc_copied(VkCommandBuffer cb, int s);
+static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked);
 static int qmc_latest(void);
 
 //! Record the copy of NV12 image k's frame into its RGBA image (outside a render pass).
@@ -157,7 +157,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 		end(cb);
 	}
 	if (sbuf >= 0)
-		qmc_copied(cb, sbuf);
+		qmc_copied(cb, sbuf, 0);
 	if (!c.fb) {
 		atomic_store(&qcp_frame_w, c.w); // (the insets' push constants: qd_push_insets)
 		atomic_store(&qcp_frame_h, c.h);

@@ -421,6 +421,7 @@ static void submitted(void)
 }
 static void again(void) { qw.room.hold_ns = 0; }
 
+static uint32_t baked; //!< the key colour that a new picture's copy took out of it
 //! A stream's frame, up to its end: with a new picture in it or not, keyed or not. How many meshes were drawn over the picture
 static unsigned streamed(float head, bool fresh, uint32_t key, int *shown)
 {
@@ -432,7 +433,7 @@ static unsigned streamed(float head, bool fresh, uint32_t key, int *shown)
         VkFramebuffer fb;
         const int s = qmc_take(&fb);
         assert(s >= 0);
-        qmc_copied(cb, s);
+        qmc_copied(cb, s, baked);
     }
     for (int e = 0; e < 2; e++) { // the wide views of the PC's atlas
         float bd[16] = {0};
@@ -477,7 +478,8 @@ static int streams(void)
     int a, b;
     // vrcompositor's until the way is known, whatever is new; then a picture gets them that is shown with vrcompositor's still
     unsigned n = 0;
-    for (int i = 0; i < Q1W_LEARN - 1; i++) {
+    memset(qw.view_ns, 0, sizeof(qw.view_ns));
+    for (int i = 0; i < Q1W_LEARN; i++) {
         n += streamed(.3f, i % 2, 0, &a);
         assert(out == 0);
     }
@@ -519,8 +521,14 @@ static int streams(void)
     again();
     for (int i = 0; i < 5; i++)
         assert(streamed(.3f, i % 2, 2, &a) == 0 && out == 0);
-    // no longer
-    assert(streamed(.3f, true, 0, &a) == 4 * MESHES);
+    // its copy takes the key out: over it again, from the frame after the first such picture
+    baked = 2;
+    assert(streamed(.3f, true, 2, &a) == 4 * MESHES && out == 0 && qmc_baked(a));
+    for (int i = 0; i < 6; i++)
+        assert(streamed(.3f, i % 2, 2, &a) == (i % 2 ? 4 * MESHES : 0) && out == 2 * MESHES);
+    // no longer keyed
+    baked = 0;
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES && out == 2 * MESHES && !qmc_baked(a));
     // an app's picture has none of a stream's
     for (int i = 0; i < 2 * Q1W_LEARN; i++)
         streamed(.3f, true, 0, &a);
@@ -619,7 +627,7 @@ int main(void)
     rm_note_buffer(ub, &bc);
 
     // vrcompositor's own in the first frames, looked at; then none in its eyes, all over the picture
-    for (int i = 0; i < Q1W_LEARN; i++) {
+    for (int i = 0; i < Q1W_LEARN + 1; i++) { // (the first one only says where the head is)
         record(.3f);
         assert(out == 0);
         submitted();
@@ -632,7 +640,7 @@ int main(void)
         assert(drawn == 2 * MESHES);
     }
     // where the distortion pass puts what vrcompositor drew there, for what is far away
-    const struct q1d_stream *st = &qmc.params[(Q1W_LEARN + 19) % 4];
+    const struct q1d_stream *st = &qmc.params[(Q1W_LEARN + 20) % 4];
     assert(st->buf >= 0);
     for (int h = 0; h < 2; h++) {
         const float yaw = .3f + 1.9f, far[3] = {-900 * sinf(yaw - .1f), 1.6f + 90, -900 * cosf(yaw - .1f)}; // (a point of the first mesh)

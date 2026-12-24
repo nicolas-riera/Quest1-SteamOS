@@ -53,6 +53,7 @@ struct qmc_buf
 	VkImageView srgb_view; //!< for the walls over its picture (quest1_walls_draw.c), or none
 	VkFramebuffer srgb_fb;
 	uint64_t walls_ns;     //!< a stream's: when its picture got them, 0: it has none
+	uint32_t baked;        //!< a stream's: the key colour taken out of its picture as it was copied (nv12_key.frag), 0: none
 	int fd;
 	uint32_t stride_px;
 	bool ubwc;
@@ -377,11 +378,21 @@ static void qmc_source_locked(bool app)
 	memset(&qmc.kv, 0, sizeof(qmc.kv));
 }
 
+//! Whether the picture of buffer s has its key taken out already: premultiplied, with an alpha.
+static bool qmc_baked(int s)
+{
+	pthread_mutex_lock(&qmc.lock);
+	const bool r = s >= 0 && (unsigned)s < qmc.n && qmc.b[s].baked;
+	pthread_mutex_unlock(&qmc.lock);
+	return r;
+}
+
 //! The copy of the frame's picture into buffer s is recorded in cb: frames from now on show it.
-static void qmc_copied(VkCommandBuffer cb, int s)
+static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked)
 {
 	pthread_mutex_lock(&qmc.lock);
 	qmc_source_locked(false);
+	qmc.b[s].baked = baked;
 	qmc.latest = s;
 	qmc.b[s].walls_ns = 0;
 	qmc.fresh_cb = cb;
@@ -412,8 +423,8 @@ static void qmc_cb_begin(VkCommandBuffer cb)
 //! As vrcompositor draws the walls into a stream's frame: whether the picture shown last has them, and a new one could (quest1_walls.h).
 static bool qmc_walls_carried(void)
 {
-	if (qcp_stream_keyed())
-		return false;
+	if (qcp_stream_keyed() && !qmc_baked(qmc_latest()))
+		return false; // (its colour is the key: a line would be taken for it, or tinted)
 	pthread_mutex_lock(&qmc.lock);
 	const bool r = !qmc.of_app && qmc.latest >= 0 && q1w_carried(qmc.b[qmc.latest].walls_ns, now_ns());
 	pthread_mutex_unlock(&qmc.lock);
@@ -767,7 +778,8 @@ static void qmc_walls(struct device *d, VkCommandBuffer cb, struct q1w_pic pic[2
 	bool drawn = there && qmc.b[s].walls_ns;
 	const uint32_t w = qmc.w, h = qmc.h;
 	pthread_mutex_unlock(&qmc.lock);
-	bool can = there && qwd.ok && over.fb && st->srgb && !st->key && !qcp_stream_keyed();
+	// (a keyed picture holds nothing of the key when the copy took it out: the walls go over it as over a layer with an alpha)
+	bool can = there && qwd.ok && over.fb && st->srgb && (qmc_baked(s) || (!st->key && !qcp_stream_keyed()));
 	for (int k = 0; k < 2 && can && fresh; k++) {
 		const uint32_t n = q1w_link_parts(&over.part[over.n], k, st->half[k].uv, st->half[k].place, st->half[k].tile, w, h);
 		can = n > 0;

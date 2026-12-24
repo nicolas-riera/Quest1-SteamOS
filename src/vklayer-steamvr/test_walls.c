@@ -215,58 +215,122 @@ static void meshes(void)
 	CHECK(q1w_reads(&l, 7) && q1w_reads(&l, 9) && !q1w_reads(&l, 11) && !q1w_reads(&l, 5));
 }
 
+//! A frame of a head at yaw `now`, whose pose was written for `then` (radians): its way, in a room `room` away from the walls'
+static void frame_way(float out[16], const float room[16], float now, float then, float x, float at[3])
+{
+	float drawn[16], written[16], view[16], p[16];
+	pose(drawn, now, .1f * now, 0, x + .1f * now, 1.6f, 0);
+	pose(written, then, .1f * then, 0, x + .1f * then, 1.6f, 0);
+	for (int i = 0; i < 3; i++)
+		at[i] = drawn[4 * i + 3];
+	inverse(drawn, view);
+	mul(room, written, written); // the eye, in the pictures' room
+	turned(written, p);
+	q1w_way(out, p, view);
+}
+
 static void rooms(void)
 {
-	const uint64_t ms = 1000000, frame = 14 * ms;
-	const float at[3] = {.5f, 1.6f, -.3f};
+	const uint64_t ms = 1000000, frame = 10 * ms;
+	const float at[3] = {.5f, 1.6f, -.3f}, rad = 3.14159265f / 180;
 	uint64_t t = 1000000 * ms;
-	float a[16], b[16];
+	float a[16], b[16], none[16], far[16], eye[3];
+	pose(none, 0, 0, 0, 0, 0, 0);
+	pose(far, 1.2f, 0, 0, 1, 0, -2);
+	// the head at rest: known after a few frames, and nothing when it is next to nothing
 	struct q1w_room r = {0};
-	// the head still, or its two poses of one moment: known after a few frames, and nothing when it is next to nothing
 	pose(a, .002f, 0, 0, 0, .003f, 0);
+	q1w_look(&r, a, at, INFINITY, INFINITY, t); // (the first one says nothing: how the head moves is not known)
+	CHECK(!r.steady);
 	for (int i = 0; i < Q1W_LEARN; i++, t += frame) {
 		CHECK(!q1w_ready(&r, t));
-		q1w_look(&r, a, at, t);
+		q1w_look(&r, a, at, 0, 0, t);
 	}
 	CHECK(q1w_ready(&r, t) && r.way[0] == 1 && r.way[7] == 0);
-	// the head turning, the pose written later than the walls were drawn: what is known holds
-	for (int i = 0; i < 200; i++, t += frame) {
-		pose(a, .02f * sinf(i * .3f), 0, 0, 0, 0, 0);
-		q1w_look(&r, a, at, t);
-		CHECK(q1w_ready(&r, t) && r.way[0] == 1 && r.way[2] == 0);
+
+	// a head that never rests, its pose written up to two frames late or early: known within a quarter of a second, in either room, and
+	// never moved about by it
+	for (int k = 0; k < 2; k++) {
+		const float *room = k ? far : none;
+		for (int late = -2; late <= 2; late++)
+			for (float speed = 10; speed < 120; speed += 25) { // degrees a second
+				struct q1w_room m = {0};
+				int known = 0;
+				float worst = 0, before = 0;
+				for (int i = 0; i < 400; i++, t += frame) {
+					// to and fro, and a tremor
+#define YAW(n) (rad * speed * (.5f * sinf((n) * .01f / .5f) + .002f * sinf((n) * .5f)))
+					const float now = YAW(i);
+					frame_way(a, room, now, YAW(i + late), .4f, eye);
+					q1w_look(&m, a, eye, i ? fabsf(now - before) / rad * 1.02f : INFINITY, i ? .11f * fabsf(now - before) : INFINITY, t);
+					before = now;
+					if (!q1w_ready(&m, t)) {
+						CHECK(!known);
+						continue;
+					}
+					known += !known ? i + 1 : 0;
+					float deg, off;
+					q1w_apart(m.way, room, eye, &deg, &off);
+					worst = fmaxf(worst, deg);
+				}
+				CHECK(known && known <= 60);
+				CHECK(worst <= Q1W_SURE_DEG + .01f);
+				if (!k)
+					CHECK(q1w_within(m.way, none, eye, 1e-3f, 1e-6f));
+				float deg, off;
+				q1w_apart(m.way, room, eye, &deg, &off);
+				if (!(deg < .4f && off < .02f) || known > 60 || worst > Q1W_SURE_DEG)
+					printf("room %d, %.0f degrees a second, %d frames late: known after %d, %.2f degrees at the worst, %.2f and %.3f at the end\n", k, speed, late, known, worst, deg, off);
+				CHECK(deg < .4f && off < .02f); // (as the head turned back, it was at rest for a moment)
+			}
 	}
-	// and is never learnt from such frames
+	// a head that turns evenly makes no room of its own
+	struct q1w_room e = {0};
+	for (int i = 0; i < 60; i++, t += frame) {
+		frame_way(a, none, .01f * i, .01f * (i - 1), 0, eye); // 57 degrees a second, a frame late
+		q1w_look(&e, a, eye, .576f, .001f, t);
+	}
+	CHECK(q1w_ready(&e, t) && q1w_within(e.way, none, eye, 1e-3f, 1e-6f));
+	// too fast to tell anything: nothing is learnt, and what is known stays
 	struct q1w_room m = {0};
+	for (int i = 0; i < 60; i++, t += frame) {
+		frame_way(a, none, .07f * i, .07f * (i - 1), 0, eye);
+		q1w_look(&m, a, at, 4, 0, t);
+		q1w_look(&e, a, at, 4, 0, t);
+		CHECK(!q1w_ready(&m, t) && q1w_ready(&e, t));
+	}
+	// ways that are not one: never
 	for (int i = 0; i < 200; i++, t += frame) {
-		pose(a, .05f * sinf(i * .3f) + .01f * (i % 2), 0, 0, 0, 0, 0);
-		q1w_look(&m, a, at, t);
+		pose(a, .05f * (float)(i % 5), 0, 0, 0, 0, 0);
+		q1w_look(&m, a, at, .1f, .001f, t);
 		CHECK(!q1w_ready(&m, t));
 	}
 	// a frame that does not carry them starts it over
-	pose(a, 0, 0, 0, 0, 0, 0);
 	for (int i = 0; i < 3 * Q1W_LEARN; i++, t += frame) {
 		if (i % (Q1W_LEARN - 1) == 0)
 			q1w_unfit(&m);
 		else
-			q1w_look(&m, a, at, t);
+			q1w_look(&m, none, at, 0, 0, t);
 		CHECK(!q1w_ready(&m, t));
 	}
 	// another room at once: vrcompositor's until frames agree on it
-	pose(b, 1.2f, 0, 0, 1, 0, -2);
-	q1w_look(&r, b, at, t);
+	q1w_look(&r, far, at, 0, 0, t);
 	CHECK(!q1w_ready(&r, t));
 	for (int i = 0; i < Q1W_LEARN; i++, t += frame)
-		q1w_look(&r, b, at, t);
-	CHECK(q1w_ready(&r, t) && q1w_within(r.way, b, at, .01f, 1e-4f));
+		q1w_look(&r, far, at, 0, 0, t);
+	CHECK(q1w_ready(&r, t) && q1w_within(r.way, far, at, .01f, 1e-4f));
 	// moved a little, and frames never agree: not for long
 	for (int i = 0; i < 60; i++, t += frame) {
-		pose(a, 1.2f + .09f + .004f * (i % 2), 0, 0, 1, 0, -2);
-		q1w_look(&r, a, at, t);
+		pose(a, 1.2f + .09f + .006f * (i % 2), 0, 0, 1, 0, -2);
+		q1w_look(&r, a, at, 0, 0, t);
 		CHECK(q1w_ready(&r, t) == (i * frame <= Q1W_LATE_NS));
 	}
+	// moved a little, and they agree: there
+	pose(b, 1.23f, 0, 0, 1, 0, -2);
+	for (int i = 0; i < 2 * Q1W_LEARN; i++, t += frame)
+		q1w_look(&r, b, at, 0, 0, t);
+	CHECK(q1w_ready(&r, t) && q1w_within(r.way, b, at, .01f, 1e-4f));
 	// a picture that did not come: a second, two, four, eight, eight
-	for (int i = 0; i < Q1W_LEARN; i++, t += frame)
-		q1w_look(&r, b, at, t);
 	for (int f = 0; f < 6; f++) {
 		CHECK(q1w_ready(&r, t));
 		q1w_failed(&r, t);
@@ -282,7 +346,7 @@ static void rooms(void)
 	for (int i = 0; i < 16; i++)
 		a[i] = NAN;
 	for (int i = 0; i < 2 * Q1W_LEARN; i++)
-		q1w_look(&n, a, at, t);
+		q1w_look(&n, a, at, 0, 0, t);
 	CHECK(!q1w_ready(&n, t));
 }
 
