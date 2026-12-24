@@ -109,6 +109,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
+    ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
