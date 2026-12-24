@@ -141,5 +141,19 @@
  "encore.error.engine": "A játékmotor hiányzik a SteamOS ezen verziójából",
  "encore.removeSure": "Nyomd meg újra az eltávolításhoz",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "APK telepítése",
+ "encore.noFiles": "Nem található APK- vagy ZIP-fájl",
+ "encore.error.bad-apk": "Ez a fájl nem olvasható APK",
+ "encore.error.bad-archive": "Ez a ZIP-fájl nem használható",
+ "encore.error.no-apk": "Ebben a fájlban nincs APK",
+ "encore.error.several-apks": "Egynél több APK van benne",
+ "encore.error.not-vr": "Ez nem VR-alkalmazás",
+ "encore.error.newer-quest": "Ez az alkalmazás újabb headsetre készült",
+ "encore.error.32-bit": "A 32 bites alkalmazások nem futnak",
+ "encore.error.cpu": "Ez az alkalmazás másik processzorra készült",
+ "encore.error.signature": "Az APK aláírása hiányzik vagy hibás",
+ "encore.error.certificate": "A telepített alkalmazást más írta alá: előbb távolítsd el",
+ "encore.error.from-library": "Ez az alkalmazás már telepítve van a könyvtáradból",
+ "encore.error.sign-in-first": "Ezt az alkalmazást a Meta áruháza árulja: jelentkezz be abba a Meta-fiókba, amelyik birtokolja"
 }

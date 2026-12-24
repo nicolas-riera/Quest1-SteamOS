@@ -695,9 +695,10 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
         (tmp_path / group).mkdir()
         (tmp_path / group / "cpu.shares").write_text("1024\n")
         (tmp_path / group / "tasks").write_text("")
-    proc = {"/proc": ["10", "20", "self"], "/proc/10/task": ["10"], "/proc/20/task": ["20", "21", "22"]}
+        (tmp_path / group / "cpu.rt_runtime_us").write_text("0\n")
+    proc = {"/proc": ["10", "19", "20", "self"], "/proc/10/task": ["10"], "/proc/19/task": ["19"], "/proc/20/task": ["20", "21", "22"]}
     monkeypatch.setattr(ns["os"], "listdir", lambda p: proc[p])
-    ns["comm"] = lambda pid: {"10": "bash", "20": "encore-engine"}.get(pid)
+    ns["comm"] = lambda pid: {"10": "bash", "19": "encore-cli", "20": "encore-engine"}.get(pid)
     moved = []
     real = open
 
@@ -710,8 +711,11 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
     ns["open"] = fake
     procs = ns["webhelpers"]()
     ns["steamui"](procs, procs.pop(ns["GAME"], []))
-    assert sorted(moved) == [("game", "20"), ("game", "21"), ("game", "22")] and procs == {}
+    assert sorted(moved) == [("game", "19"), ("game", "20"), ("game", "21"), ("game", "22")] and procs == {}
     assert (tmp_path / "game" / "cpu.shares").read_text() == "4096"
+    # its frame's and its sound's realtime threads are allowed, within a budget; no other group's change
+    assert [(tmp_path / g / "cpu.rt_runtime_us").read_text() for g in ("game", "steamui")] == ["90000", "0\n"]
+    assert (tmp_path / "game" / "cpu.rt_period_us").read_text() == "100000"
     # it ended: whatever is left goes back to the root group
     proc["/proc"] = ["10"]
     (tmp_path / "game" / "tasks").write_text("22\n")

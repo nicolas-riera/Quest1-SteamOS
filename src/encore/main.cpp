@@ -278,6 +278,7 @@ int main(int argc, char **argv)
 
 	Model m;
 	View v;
+	double library_scroll = 0;
 	Covers covers;
 	Child child, browser, steam;
 	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
@@ -313,7 +314,17 @@ int main(int argc, char **argv)
 		case Act::Play: run(m.play()); break;
 		case Act::Remove: run(m.remove()); break;
 		case Act::Cancel: run(m.cancel()); break;
-		case Act::Back: m.back(); break;
+		case Act::Back:
+			if (m.page == Page::Files)
+				v.scroll = library_scroll;
+			m.back();
+			break;
+		case Act::AddApk:
+			if (m.page == Page::Library)
+				library_scroll = v.scroll, v.scroll = 0;
+			run(m.pick());
+			break;
+		case Act::Pick: run(m.add(hit.arg)); break;
 		case Act::About: m.about(); break;
 		default: return;
 		}

@@ -217,26 +217,35 @@ void View::picture(const Game &g, double x, double y, double w, double h, double
 void View::head(const Model &m)
 {
 	double x = Margin;
-	if (m.page == Page::Game || m.page == Page::About) {
+	if (m.page == Page::Game || m.page == Page::About || (m.page == Page::Files && m.busy != "add")) {
 		x += button(x, 18, words("back"), Act::Back) + 24;
 	} else {
 		mark(x, 20, 48);
 		x += 64;
 	}
-	text(x, 23, m.page == Page::About ? words("about") : m.page == Page::Game ? "" : "Encore", 30, Text, 0, true);
-	if (m.page == Page::About)
+	const std::string title = m.page == Page::About ? words("about") : m.page == Page::Files ? words("add")
+				  : m.page == Page::Game ? "" : "Encore";
+	text(x, 23, title, 30, Text, 0, true);
+	if (m.page == Page::About || m.page == Page::Files)
 		return;
 	double right = W - Margin;
 	const std::string label = words("about");
 	right -= text_width(label, 20, true) + 48;
 	button(right, 18, label, Act::About);
-	if (m.page == Page::Library) {
-		const std::string again = m.busy == "library" ? words("loading") : words("refresh");
-		right -= text_width(again, 20, true) + 48 + 16;
-		button(right, 18, again, Act::Refresh, 0, 0, m.busy.empty());
+	if (m.page != Page::Library || (m.account.empty() && m.games.empty()))
+		return; // signed out with nothing installed: both ways in are in the middle
+	const bool in = !m.account.empty();
+	const std::string again = !in ? words("signIn") : m.busy == "library" ? words("loading") : words("refresh");
+	right -= text_width(again, 20, true) + 48 + 16;
+	button(right, 18, again, in ? Act::Refresh : Act::SignIn, 0, 0, m.busy.empty());
+	const std::string add = words("add");
+	right -= text_width(add, 20, true) + 48 + 16;
+	button(right, 18, add, Act::AddApk, 0, 0, m.busy.empty());
+	if (in) { // in what is left beside the name "Encore"
+		const double room = right - 24 - (Margin + 64 + text_width("Encore", 30, true) + 24);
+		if (room > 60)
+			text(right - 24, 31, m.account, 20, Dim, std::min(280.0, room), false, 2);
 	}
-	if (!m.account.empty() && m.page == Page::Library)
-		text(right - 24, 31, m.account, 20, Dim, 280, false, 2);
 }
 
 //! The pages with one thing to do: the engine, the account
@@ -285,6 +294,14 @@ void View::library(const Model &m)
 		const std::string again = words("retry");
 		button(W - Margin - text_width(again, 20, true) - 48, y0, again, Act::Refresh, 0, 0, m.busy.empty());
 		y0 += 76;
+	}
+	if (m.games.empty() && m.account.empty()) {
+		mark(W / 2 - 60, H / 2 - 190, 120);
+		const std::string in = words("signIn"), add = words("add");
+		const double wi = text_width(in, 20, true) + 48, wa = text_width(add, 20, true) + 48, all = wi + 16 + wa;
+		button(W / 2 - all / 2, H / 2 - 20, in, Act::SignIn, 1, 0, m.busy.empty());
+		button(W / 2 - all / 2 + wi + 16, H / 2 - 20, add, Act::AddApk, 0, 0, m.busy.empty());
+		return;
 	}
 	if (m.games.empty()) {
 		text(W / 2, H / 2 - 20, words(m.listed ? "empty" : "loading"), 24, Dim, W - 2 * Margin, false, 1);
@@ -386,6 +403,50 @@ void View::game(const Model &m)
 		text(x, y + 6, words("error." + g.error), 20, Bad, rw, false, 0, 3);
 }
 
+//! The APKs and ZIPs that are on the headset, newest first: one press installs
+void View::files(const Model &m)
+{
+	const double x = Margin, w = W - 2 * Margin;
+	double y0 = Head + 16;
+	if (m.busy == "add") {
+		const double cx = W / 2;
+		text(cx, H / 2 - 90, m.adding, 24, Text, w, true, 1, 2);
+		text(cx, H / 2 - 20, words("installing") + "  " + percent(m.done, m.total), 20, Dim, 0, false, 1);
+		bar(cx - 260, H / 2 + 20, 520, m.total ? double(m.done) / m.total : 0);
+		const std::string c = words("cancel");
+		button(cx - (text_width(c, 20, true) + 48) / 2, H / 2 + 60, c, Act::Cancel, 0, 0, !m.stopping);
+		return;
+	}
+	if (!m.error.empty())
+		y0 += text(x, y0 + 6, words("error." + m.error), 20, Bad, w, false, 0, 3) + 24;
+	if (m.files.empty()) {
+		text(W / 2, H / 2 - 20, words(m.busy == "files" ? "loading" : "noFiles"), 24, Dim, w, false, 1, 2);
+		return;
+	}
+	const double h = 64, gap = 10;
+	scroll_max = std::max(0.0, y0 + m.files.size() * (h + gap) - gap + Margin - H);
+	scroll = std::clamp(scroll, 0.0, scroll_max);
+	cairo_save(cr);
+	cairo_rectangle(cr, 0, y0 - 2, W, H - y0 + 2);
+	cairo_clip(cr);
+	for (int i = 0; i < int(m.files.size()); i++) {
+		const auto &f = m.files[i];
+		const double y = y0 + i * (h + gap) - scroll;
+		if (y > H || y + h < y0)
+			continue;
+		const bool over = py >= y0 && px >= x && px < x + w && py >= y && py < y + h;
+		box(x, y, w, h, 10, over ? Hover : Panel);
+		bool big;
+		const std::string n = size_number(f.bytes, big), size = words(big ? "gb" : "mb", n);
+		text(x + 20, y + 18, f.name, 20, Text, w - 220, true);
+		text(x + w - 20, y + 18, size, 20, Dim, 0, false, 2);
+		const double from = std::max(y, y0);
+		if (y + h > from)
+			hits.push_back({x, from, w, y + h - from, Act::Pick, i});
+	}
+	cairo_restore(cr);
+}
+
 void View::about(const Model &m)
 {
 	double y = H / 2 - 230;
@@ -413,6 +474,7 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 	case Page::Library: library(m); break;
 	case Page::Game: game(m); break;
 	case Page::About: about(m); break;
+	case Page::Files: files(m); break;
 	default: middle(m);
 	}
 	// over the library's top row, which scrolls under it

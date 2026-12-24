@@ -141,5 +141,19 @@
  "encore.error.engine": "SteamOS เวอร์ชันนี้ไม่มีเอนจินเกม",
  "encore.removeSure": "กดอีกครั้งเพื่อถอนการติดตั้ง",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "ติดตั้ง APK",
+ "encore.noFiles": "ไม่พบไฟล์ APK หรือ ZIP",
+ "encore.error.bad-apk": "ไฟล์นี้ไม่ใช่ APK ที่อ่านได้",
+ "encore.error.bad-archive": "ใช้ไฟล์ ZIP นี้ไม่ได้",
+ "encore.error.no-apk": "ไม่มี APK ในไฟล์นี้",
+ "encore.error.several-apks": "มี APK มากกว่าหนึ่งไฟล์",
+ "encore.error.not-vr": "แอปนี้ไม่ใช่แอป VR",
+ "encore.error.newer-quest": "แอปนี้ทำมาสำหรับแว่นรุ่นใหม่กว่า",
+ "encore.error.32-bit": "แอป 32 บิตทำงานไม่ได้",
+ "encore.error.cpu": "แอปนี้ทำมาสำหรับหน่วยประมวลผลอื่น",
+ "encore.error.signature": "ลายเซ็นของ APK หายไปหรือไม่ถูกต้อง",
+ "encore.error.certificate": "แอปที่ติดตั้งอยู่ลงนามโดยผู้อื่น: ถอนการติดตั้งก่อน",
+ "encore.error.from-library": "แอปนี้ติดตั้งจากคลังของคุณอยู่แล้ว",
+ "encore.error.sign-in-first": "ร้านค้า Meta ขายแอปนี้: ลงชื่อเข้าใช้บัญชี Meta ที่เป็นเจ้าของ"
 }

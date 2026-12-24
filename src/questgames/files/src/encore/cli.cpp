@@ -8,6 +8,9 @@
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
 //   encore-cli remove ID                  the game's files and pictures; its saves stay
+//   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
+//                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
+//                                         No account is needed, unless Meta's store sells the app
 //   encore-cli art                        fetches pictures: on stdin a line for each game, "ID" (one for the library's page) or
 //                                         "ID all" (every kind); {"art": ID} when one came, {"looked": ID} when done with it
 //   encore-cli play ID [--log-level N]    asks Meta whether the account owns it, starts it, waits; stops it at SIGTERM
@@ -47,6 +50,7 @@
 #include "common/process.h"
 #include "encore/kernel.h"
 #include "encore/rules.h"
+#include "encore/sideload.h"
 #include "hle/ovrplatform/broker.h"
 
 namespace {
@@ -106,8 +110,74 @@ std::uint32_t steam_entry(const Here& here, const std::string& id) {
 // What went wrong, as a word: a refusal of Meta's, no network, or the rest.
 Failure explain(const std::exception& e, const char* otherwise) {
   if (const auto* f = dynamic_cast<const Failure*>(&e)) return *f;
+  if (const auto* r = dynamic_cast<const encore::sideload::Refusal*>(&e)) return {r->word, r->what()};
   if (dynamic_cast<const meta::RequestError*>(&e)) otherwise = "meta";
   return {encore::error_word(e.what(), otherwise), e.what()};
+}
+
+// The line of an app that was brought as an APK: it has no listing of Meta's.
+Json local_line(const library::Install& i) {
+  return {{"id", i.plan.app_id}, {"name", encore::sideload::label(i.directory, i.plan.package)}, {"local", true},
+          {"install", {{"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}}}};
+}
+
+// Who says whose an APK is: the account's library and its answer for one app, both Meta's, and OculusDB for which app of
+// Meta's store a package name is and what it costs (only the name is sent to it, without an account).
+encore::sideload::Store store_for(const Here& here) {
+  encore::sideload::Store s;
+  const auto account = here.account();
+  const auto token = account ? account->second.access_token : std::string();
+  s.signed_in = account.has_value();
+  s.library = [token](const std::string& package) -> std::optional<std::string> {
+    try {
+      for (const auto& g : meta::Store(token).library().games)
+        if (g.owned && !g.system && !g.trial_seconds && g.package == package) return g.id;
+    } catch (const std::exception& e) {
+      log::warn("encore", "The library did not come: {}", e.what());
+    }
+    return std::nullopt;
+  };
+  s.lookup = [](const std::string& package) {
+    try {
+      const auto r = http::get_oculusdb_package(package);
+      return encore::sideload::listed(r.status, r.body, package);
+    } catch (const std::exception& e) {
+      log::warn("encore", "OculusDB cannot be asked: {}", e.what());
+      return encore::sideload::Listed{};
+    }
+  };
+  s.owns = [token](const std::string& id) {
+    const auto listing = meta::Store(token).owned_listing(id);
+    return !listing.games.empty() && !listing.games.front().trial_seconds ? encore::sideload::Owned::yes : encore::sideload::Owned::no;
+  };
+  return s;
+}
+
+int add(const Here& here, const std::vector<fs::path>& picked) {
+  std::unique_ptr<FileLock> lock;
+  encore::sideload::Hooks hooks;
+  hooks.lock = [&](const std::string& package) {
+    try {
+      lock = std::make_unique<FileLock>(here.data / "locks" / ("game-" + package + ".lock"), false);
+    } catch (const std::exception&) {
+      throw Failure("running", "The app runs");
+    }
+  };
+  auto said = std::chrono::steady_clock::time_point{};
+  hooks.progress = [&](std::uint64_t done, std::uint64_t total) {
+    if (const auto now = std::chrono::steady_clock::now(); done >= total || now - said > std::chrono::milliseconds(250)) {
+      said = now;
+      say({{"done", done}, {"total", total}});
+    }
+    // as for a download: the app closes our stdin to stop
+    pollfd in{STDIN_FILENO, POLLIN, 0};
+    char c;
+    return !stopping && !(poll(&in, 1, 0) > 0 && read(STDIN_FILENO, &c, 1) <= 0);
+  };
+  const auto a = encore::sideload::add(here.data, here.games, picked, store_for(here), hooks);
+  say({{"ok", true}, {"id", a.id}, {"name", a.label}, {"version", a.version}, {"bytes", a.bytes},
+       {"free", fs::space(here.data).available}});
+  return 0;
 }
 
 Json game_line(const meta::Game& g, const library::Install* install) {
@@ -122,6 +192,12 @@ int status(const Here& here) {
   std::map<std::string, meta::Game> known;
   for (auto& g : library::load(here.data / "library.json")) known[g.id] = g;
   for (const auto& i : here.installs()) {
+    if (i.plan.local) {
+      const auto line = local_line(i);
+      games.push_back({{"id", i.plan.app_id}, {"name", line["name"]}, {"local", true}, {"package", i.plan.package},
+                       {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
+      continue;
+    }
     const auto g = known.find(i.plan.app_id);
     games.push_back({{"id", i.plan.app_id}, {"name", g == known.end() ? i.plan.package : g->second.name},
                      {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
@@ -160,7 +236,9 @@ int sign_out(const Here& here) {
   std::error_code ignored;
   fs::remove(here.data / "library.json", ignored);
   fs::remove(here.data / "pictures.json", ignored);
-  fs::remove_all(here.art, ignored);
+  // the account's pictures go, those of an APK stay with it
+  for (const auto& folder : fs::directory_iterator(here.art, ignored))
+    if (encore::app_id(folder.path().filename().string())) fs::remove_all(folder.path(), ignored);
   say({{"ok", true}});
   return 0;
 }
@@ -234,6 +312,8 @@ int list(const Here& here) {
     if (i == installs.end() && none_for_it.contains(g.id)) continue;
     games.push_back(game_line(g, i == installs.end() ? nullptr : &*i));
   }
+  for (const auto& i : installs)
+    if (i.plan.local) games.push_back(local_line(i));
   say({{"ok", true}, {"games", games}, {"complete", snapshot.complete}, {"free", fs::space(here.data).available}});
   return 0;
 }
@@ -352,7 +432,10 @@ int art(const Here& here) {
   if (const auto file = here.data / "pictures.json"; fs::exists(file)) addresses = paths::read_json(file);
   for (std::string line; !stopping && std::getline(std::cin, line);) {
     const auto id = line.substr(0, line.find(' '));
-    if (!encore::app_id(id)) continue;
+    if (!encore::app_id(id)) {
+      if (encore::sideload::local_id(id)) say({{"looked", id}});  // an APK's pictures are its own
+      continue;
+    }
     try {
       look(here, addresses, id, line.ends_with(" all"));
     } catch (const std::exception& e) {
@@ -365,24 +448,32 @@ int art(const Here& here) {
 }
 
 int play(const Here& here, const std::string& id, const std::string& level) {
-  const auto [key, session] = here.signed_in();
+  // an APK that was brought needs no account, unless Meta's store sells it
+  const bool brought = encore::sideload::local_id(id);
+  const auto account = here.account();
+  if (!brought && !account) throw Failure("signed-out", "No account is signed in");
+  const std::string key = account ? account->first : "local";
   const auto install = here.installed(id);
   if (!install || !install->complete) throw Failure("not-installed", "The game is not installed");
   // Meta is asked twice over the network, at once (2026-12-24): whether the account owns the game, which nothing below goes past
   // without a yes, and for the game's credentials, which are the account's own and are only handed to the game that starts.
-  const ovrplatform::AppIdentity identity{install->plan.app_id, install->plan.package, install->plan.binary_id,
+  // An APK's plan has no number of an app of its own.
+  const ovrplatform::AppIdentity identity{install->plan.local ? std::string() : install->plan.app_id, install->plan.package, install->plan.binary_id,
                                           std::int64_t(number(Json(install->plan.version_code)))};
   auto broker = std::make_shared<ovrplatform::CredentialBroker>(identity, key, ovrplatform::runtime_secret_store(key),
                                                                 ovrplatform::meta_http_transport());
   auto prepared = std::async(std::launch::async, [broker] { return broker->prepare(); });
   // Asked of Meta at each start, whether or not the game itself will ask. An app that is not from the account's library
-  // (plan.local) never starts from here. Without an answer nothing starts either.
-  std::optional<meta::Game> game;
-  if (!install->plan.local) {
-    auto listing = meta::Store(session.access_token).owned_listing(id);
+  // (plan.local) starts by the rule it was installed by (encore/sideload.h). Without an answer no game of the store starts.
+  if (install->plan.local) {
+    if (const auto* word = encore::sideload::may_start(install->directory, install->plan.package, store_for(here)))
+      throw Failure(word, "This app may not start: " + std::string(word));
+  } else {
+    std::optional<meta::Game> game;
+    auto listing = meta::Store(account->second.access_token).owned_listing(id);
     if (!listing.games.empty()) game = listing.games.front();
+    if (!game) throw Failure("not-owned", "Meta says that this account does not own this game");
   }
-  if (!game) throw Failure("not-owned", "Meta says that this account does not own this game");
   // a trial's time counts as on a headset (common/library/trial.h)
   Environment environment;
   const auto library = library::load(here.data / "library.json");
@@ -435,7 +526,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   environment.push_back({"ENCORE_VR_MANIFEST", (here.data.parent_path() / "encore.vrmanifest").string()});
   environment.push_back({"ENCORE_VRDASH", "/usr/local/bin/vrdash"});
   download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
-  assets.set_account(key);
+  if (account) assets.set_account(key);
   const auto on_demand = download::asset_launcher_handler(assets, here.data, here.games, install->directory, key);
   Process process;
   const auto engine = paths::executable().parent_path() / "encore-engine";
@@ -446,7 +537,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                 [&](const Json& request) {
                   const auto op = str(request, "op");
                   // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
-                  if (op == "asset.download" && !install->plan.assets_complete) return Json{{"ok", false}};
+                  if (op == "asset.download" && (!install->plan.assets_complete || install->plan.local)) return Json{{"ok", false}};
                   if (op.starts_with("asset.")) return on_demand(request);
                   if (op == "launch_details") return Json{{"details", launch_details_json(LaunchDetails{})}};  // from the library, as pressed there
                   if (op == "launch_other_app") return Json{{"success", false}};
@@ -474,7 +565,8 @@ int main(int argc, char** argv) {
   sigaction(SIGINT, &action, nullptr);
   const std::string command = argc > 1 ? argv[1] : "", id = argc > 2 ? argv[2] : "";
   const bool needs_id = command == "details" || command == "install" || command == "remove" || command == "play";
-  if (needs_id && !encore::app_id(id)) {
+  const bool brought = (command == "remove" || command == "play") && encore::sideload::local_id(id);
+  if (needs_id && !encore::app_id(id) && !brought) {
     say({{"error", "usage"}, {"text", command + " needs the number of a game"}});
     return 2;
   }
@@ -497,6 +589,7 @@ int main(int argc, char** argv) {
     if (command == "library") return list(here);
     if (command == "art") return art(here);
     if (command == "details") return details(here, id);
+    if (command == "add" && argc > 2) return otherwise = "bad-apk", add(here, {argv + 2, argv + argc});
     if (command == "install") return otherwise = "download", install(here, id);
     if (command == "remove") return otherwise = "remove", remove(here, id);
     if (command == "play") {

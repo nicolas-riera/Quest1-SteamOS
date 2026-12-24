@@ -141,5 +141,19 @@
  "encore.error.engine": "Pelimoottori puuttuu tästä SteamOS-versiosta",
  "encore.removeSure": "Poista painamalla uudelleen",
  "encore.gb": "{0} Gt",
- "encore.mb": "{0} Mt"
+ "encore.mb": "{0} Mt",
+ "encore.add": "Asenna APK",
+ "encore.noFiles": "APK- tai ZIP-tiedostoja ei löytynyt",
+ "encore.error.bad-apk": "Tämä tiedosto ei ole luettava APK",
+ "encore.error.bad-archive": "Tätä ZIP-tiedostoa ei voi käyttää",
+ "encore.error.no-apk": "Tiedostossa ei ole APK-pakettia",
+ "encore.error.several-apks": "APK-paketteja on useampi kuin yksi",
+ "encore.error.not-vr": "Tämä sovellus ei ole VR-sovellus",
+ "encore.error.newer-quest": "Tämä sovellus on tehty uudemmille laseille",
+ "encore.error.32-bit": "32-bittiset sovellukset eivät toimi",
+ "encore.error.cpu": "Tämä sovellus on tehty toiselle suorittimelle",
+ "encore.error.signature": "APK:n allekirjoitus puuttuu tai on virheellinen",
+ "encore.error.certificate": "Asennetun sovelluksen on allekirjoittanut joku muu: poista se ensin",
+ "encore.error.from-library": "Tämä sovellus on jo asennettu kirjastostasi",
+ "encore.error.sign-in-first": "Metan kauppa myy tätä sovellusta: kirjaudu Meta-tilille, joka omistaa sen"
 }

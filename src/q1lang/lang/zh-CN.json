@@ -141,5 +141,19 @@
  "encore.error.engine": "此版本的 SteamOS 缺少游戏引擎",
  "encore.removeSure": "再按一次即可卸载",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "安装 APK",
+ "encore.noFiles": "未找到 APK 或 ZIP 文件",
+ "encore.error.bad-apk": "此文件不是可读取的 APK",
+ "encore.error.bad-archive": "无法使用此 ZIP 文件",
+ "encore.error.no-apk": "此文件中没有 APK",
+ "encore.error.several-apks": "包含多个 APK",
+ "encore.error.not-vr": "此应用不是 VR 应用",
+ "encore.error.newer-quest": "此应用面向更新的头显",
+ "encore.error.32-bit": "无法运行 32 位应用",
+ "encore.error.cpu": "此应用面向其他处理器",
+ "encore.error.signature": "APK 签名缺失或错误",
+ "encore.error.certificate": "已安装的应用由他人签名：请先卸载",
+ "encore.error.from-library": "此应用已从你的库中安装",
+ "encore.error.sign-in-first": "此应用在 Meta 商店销售：请登录拥有它的 Meta 账户"
 }

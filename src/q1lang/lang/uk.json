@@ -141,5 +141,19 @@
  "encore.error.engine": "У цій версії SteamOS немає ігрового рушія",
  "encore.removeSure": "Натисніть ще раз, щоб видалити",
  "encore.gb": "{0} ГБ",
- "encore.mb": "{0} МБ"
+ "encore.mb": "{0} МБ",
+ "encore.add": "Встановити APK",
+ "encore.noFiles": "Файлів APK або ZIP не знайдено",
+ "encore.error.bad-apk": "Цей файл не є читабельним APK",
+ "encore.error.bad-archive": "Цей ZIP-файл не можна використати",
+ "encore.error.no-apk": "У цьому файлі немає APK",
+ "encore.error.several-apks": "Тут більше одного APK",
+ "encore.error.not-vr": "Це не VR-застосунок",
+ "encore.error.newer-quest": "Цей застосунок зроблено для новішої гарнітури",
+ "encore.error.32-bit": "32-бітні застосунки не працюють",
+ "encore.error.cpu": "Цей застосунок зроблено для іншого процесора",
+ "encore.error.signature": "Підпис APK відсутній або неправильний",
+ "encore.error.certificate": "Встановлений застосунок підписаний кимось іншим: спершу видаліть його",
+ "encore.error.from-library": "Цей застосунок уже встановлено з вашої бібліотеки",
+ "encore.error.sign-in-first": "Цей застосунок продається в крамниці Meta: увійдіть в обліковий запис Meta, якому він належить"
 }

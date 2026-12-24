@@ -7,6 +7,8 @@
   encore-setup.py callback URL     (the desktop's handler of oculus:// links) give that address to the one that waits
   encore-setup.py steam            Steam's library as it should be: Encore and every installed game, and no removed one
   encore-setup.py steam wait       the same once Steam is up (the first start of the headset)
+  encore-setup.py files            the APKs and ZIPs that can be installed, newest first: the home folder (Downloads, what
+                                   was copied from a PC: docs/pc-access.md) and USB storage
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
@@ -550,6 +552,36 @@ def steam(wait):
     say(ok=True)
 
 
+# Where files are looked for, and how deep: (folder, folders below it). A USB stick is /run/media/USER/NAME or /media/NAME.
+def places():
+    return ((os.path.expanduser("~"), 2), ("/run/media", 4), ("/media", 3))
+
+
+def files(roots, most=100):
+    """The APKs and ZIPs below `roots`, newest first. An APK's expansion files are found beside it by encore-cli: they are not
+    listed. Hidden folders (Steam's, the settings) are not looked into, links to folders are not followed."""
+    found, seen = {}, 0
+    for root, depth in roots:
+        for folder, below, names in os.walk(root):
+            level = 0 if folder == root else os.path.relpath(folder, root).count(os.sep) + 1
+            below[:] = sorted(d for d in below if not d.startswith(".")) if level < depth else []
+            for name in names:
+                seen += 1
+                if name.startswith(".") or not name.lower().endswith((".apk", ".zip")):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if st.st_size:
+                    found[path] = (st.st_mtime, os.path.relpath(path, root).replace(os.sep, "/"), st.st_size)
+            if seen > 20000:
+                break
+    newest = sorted(found.items(), key=lambda f: (-f[1][0], f[1][1]))[:most]
+    return [{"path": path, "name": name, "size": size} for path, (_, name, size) in newest]
+
+
 def main(argv):
     command, args = (argv or [""])[0], argv[1:]
     try:
@@ -565,6 +597,8 @@ def main(argv):
             callback(args[0])
         elif command == "steam" and args in ([], ["wait"]):
             steam(bool(args))
+        elif command == "files" and not args:
+            say(ok=True, files=files(places()))
         elif command == "remove":
             shutil.rmtree(os.path.join(DATA, "engine"), ignore_errors=True)
             say(ok=True)

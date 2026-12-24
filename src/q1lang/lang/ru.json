@@ -141,5 +141,19 @@
  "encore.error.engine": "В этой версии SteamOS нет игрового движка",
  "encore.removeSure": "Нажмите ещё раз, чтобы удалить",
  "encore.gb": "{0} ГБ",
- "encore.mb": "{0} МБ"
+ "encore.mb": "{0} МБ",
+ "encore.add": "Установить APK",
+ "encore.noFiles": "Файлы APK или ZIP не найдены",
+ "encore.error.bad-apk": "Этот файл не является читаемым APK",
+ "encore.error.bad-archive": "Этот ZIP-файл нельзя использовать",
+ "encore.error.no-apk": "В этом файле нет APK",
+ "encore.error.several-apks": "Здесь больше одного APK",
+ "encore.error.not-vr": "Это не VR-приложение",
+ "encore.error.newer-quest": "Это приложение сделано для более новой гарнитуры",
+ "encore.error.32-bit": "32-битные приложения не работают",
+ "encore.error.cpu": "Это приложение сделано для другого процессора",
+ "encore.error.signature": "Подпись APK отсутствует или неверна",
+ "encore.error.certificate": "Установленное приложение подписано кем-то другим: сначала удалите его",
+ "encore.error.from-library": "Это приложение уже установлено из вашей библиотеки",
+ "encore.error.sign-in-first": "Это приложение продаётся в магазине Meta: войдите в учётную запись Meta, которой оно принадлежит"
 }

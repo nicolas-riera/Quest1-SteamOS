@@ -141,5 +141,19 @@
  "encore.error.engine": "Phiên bản SteamOS này thiếu công cụ chạy game",
  "encore.removeSure": "Nhấn lần nữa để gỡ cài đặt",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Cài đặt APK",
+ "encore.noFiles": "Không tìm thấy tệp APK hoặc ZIP",
+ "encore.error.bad-apk": "Tệp này không phải APK đọc được",
+ "encore.error.bad-archive": "Không thể dùng tệp ZIP này",
+ "encore.error.no-apk": "Không có APK trong tệp này",
+ "encore.error.several-apks": "Có nhiều hơn một APK",
+ "encore.error.not-vr": "Ứng dụng này không phải ứng dụng VR",
+ "encore.error.newer-quest": "Ứng dụng này dành cho kính đời mới hơn",
+ "encore.error.32-bit": "Ứng dụng 32 bit không chạy được",
+ "encore.error.cpu": "Ứng dụng này dành cho bộ xử lý khác",
+ "encore.error.signature": "Chữ ký APK bị thiếu hoặc sai",
+ "encore.error.certificate": "Ứng dụng đã cài được người khác ký: hãy gỡ cài đặt trước",
+ "encore.error.from-library": "Ứng dụng này đã được cài từ thư viện của bạn",
+ "encore.error.sign-in-first": "Cửa hàng Meta bán ứng dụng này: hãy đăng nhập tài khoản Meta đang sở hữu nó"
 }

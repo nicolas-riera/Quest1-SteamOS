@@ -141,5 +141,19 @@
  "encore.error.engine": "Spillmotoren mangler i denne versjonen av SteamOS",
  "encore.removeSure": "Trykk igjen for å avinstallere",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Installer en APK",
+ "encore.noFiles": "Fant ingen APK- eller ZIP-fil",
+ "encore.error.bad-apk": "Denne filen er ikke en lesbar APK",
+ "encore.error.bad-archive": "Denne ZIP-filen kan ikke brukes",
+ "encore.error.no-apk": "Det er ingen APK i denne filen",
+ "encore.error.several-apks": "Det er mer enn én APK",
+ "encore.error.not-vr": "Denne appen er ikke en VR-app",
+ "encore.error.newer-quest": "Denne appen er laget for et nyere headset",
+ "encore.error.32-bit": "32-bits apper kjører ikke",
+ "encore.error.cpu": "Denne appen er laget for en annen prosessor",
+ "encore.error.signature": "APK-ens signatur mangler eller er feil",
+ "encore.error.certificate": "Den installerte appen er signert av noen andre: avinstaller den først",
+ "encore.error.from-library": "Denne appen er allerede installert fra biblioteket ditt",
+ "encore.error.sign-in-first": "Metas butikk selger denne appen: logg på Meta-kontoen som eier den"
 }

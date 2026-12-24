@@ -141,5 +141,19 @@
  "encore.error.engine": "이 SteamOS 버전에는 게임 엔진이 없습니다",
  "encore.removeSure": "다시 누르면 제거됩니다",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "APK 설치",
+ "encore.noFiles": "APK 또는 ZIP 파일이 없습니다",
+ "encore.error.bad-apk": "읽을 수 있는 APK 파일이 아닙니다",
+ "encore.error.bad-archive": "이 ZIP 파일은 사용할 수 없습니다",
+ "encore.error.no-apk": "이 파일에 APK가 없습니다",
+ "encore.error.several-apks": "APK가 두 개 이상입니다",
+ "encore.error.not-vr": "VR 앱이 아닙니다",
+ "encore.error.newer-quest": "더 새로운 헤드셋용 앱입니다",
+ "encore.error.32-bit": "32비트 앱은 실행되지 않습니다",
+ "encore.error.cpu": "다른 프로세서용 앱입니다",
+ "encore.error.signature": "APK 서명이 없거나 잘못되었습니다",
+ "encore.error.certificate": "설치된 앱은 다른 사람이 서명했습니다. 먼저 삭제하세요",
+ "encore.error.from-library": "라이브러리에서 이미 설치한 앱입니다",
+ "encore.error.sign-in-first": "Meta 스토어에서 판매하는 앱입니다. 이 앱을 소유한 Meta 계정으로 로그인하세요"
 }

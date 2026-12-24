@@ -141,5 +141,19 @@
  "encore.error.engine": "W tej wersji SteamOS brakuje silnika gier",
  "encore.removeSure": "Naciśnij ponownie, aby odinstalować",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Zainstaluj APK",
+ "encore.noFiles": "Nie znaleziono plików APK ani ZIP",
+ "encore.error.bad-apk": "Ten plik nie jest czytelnym plikiem APK",
+ "encore.error.bad-archive": "Nie można użyć tego pliku ZIP",
+ "encore.error.no-apk": "W tym pliku nie ma APK",
+ "encore.error.several-apks": "Jest więcej niż jeden plik APK",
+ "encore.error.not-vr": "To nie jest aplikacja VR",
+ "encore.error.newer-quest": "Ta aplikacja jest przeznaczona dla nowszych gogli",
+ "encore.error.32-bit": "Aplikacje 32-bitowe nie działają",
+ "encore.error.cpu": "Ta aplikacja jest przeznaczona dla innego procesora",
+ "encore.error.signature": "Brak podpisu APK lub jest on błędny",
+ "encore.error.certificate": "Zainstalowaną aplikację podpisał ktoś inny: najpierw ją odinstaluj",
+ "encore.error.from-library": "Ta aplikacja jest już zainstalowana z twojej biblioteki",
+ "encore.error.sign-in-first": "Ta aplikacja jest sprzedawana w sklepie Meta: zaloguj się na konto Meta, które ją posiada"
 }

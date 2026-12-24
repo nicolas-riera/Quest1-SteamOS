@@ -889,3 +889,21 @@ def test_nothing_a_player_sees_is_named_after_the_engines_source():
     assert '"ENCORE_GAME_NAME", "SDL_APP_NAME"' in cli and 'environment.push_back({"ENCORE_VR_KEY"' in cli
     # ownership is still what a start waits for: the credentials asked meanwhile are only used after it
     assert cli.index('Failure("not-owned", "Meta says') < cli.index("prepared.get()") < cli.index("process.spawn(engine")
+
+
+def test_the_files_that_can_be_installed(setup, tmp_path):
+    """The home folder (Downloads, what a PC copied) and USB storage, newest first; a ZIP or an APK and nothing else."""
+    home, usb = tmp_path / "home", tmp_path / "media"
+    for i, name in enumerate(["Downloads/old.apk", "Downloads/Port/port.ZIP", "a.apk", "Downloads/notes.txt",
+                              "Downloads/empty.apk", ".local/share/x.apk", "a/b/c/deep.apk"]):
+        p = home / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"" if "empty" in name else b"x" * (i + 1))
+        os.utime(p, (1000 + i, 1000 + i))
+    (usb / "stick").mkdir(parents=True)
+    (usb / "stick/s.apk").write_bytes(b"s")
+    os.utime(usb / "stick/s.apk", (500, 500))
+    found = setup.files([(str(home), 2), (str(usb), 3), (str(tmp_path / "none"), 1)])
+    assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
+    assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
+    assert len(setup.files([(str(home), 2)], most=2)) == 2

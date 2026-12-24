@@ -141,5 +141,19 @@
  "encore.error.engine": "Bu SteamOS sürümünde oyun motoru yok",
  "encore.removeSure": "Kaldırmak için yeniden basın",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "APK yükle",
+ "encore.noFiles": "APK veya ZIP dosyası bulunamadı",
+ "encore.error.bad-apk": "Bu dosya okunabilir bir APK değil",
+ "encore.error.bad-archive": "Bu ZIP dosyası kullanılamıyor",
+ "encore.error.no-apk": "Bu dosyada APK yok",
+ "encore.error.several-apks": "Birden fazla APK var",
+ "encore.error.not-vr": "Bu uygulama bir VR uygulaması değil",
+ "encore.error.newer-quest": "Bu uygulama daha yeni bir başlık için yapılmış",
+ "encore.error.32-bit": "32 bit uygulamalar çalışmaz",
+ "encore.error.cpu": "Bu uygulama başka bir işlemci için yapılmış",
+ "encore.error.signature": "APK imzası eksik veya hatalı",
+ "encore.error.certificate": "Yüklü uygulama başkası tarafından imzalanmış: önce onu kaldırın",
+ "encore.error.from-library": "Bu uygulama kitaplığınızdan zaten yüklü",
+ "encore.error.sign-in-first": "Bu uygulama Meta mağazasında satılıyor: ona sahip olan Meta hesabıyla oturum açın"
 }

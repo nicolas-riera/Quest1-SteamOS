@@ -141,5 +141,19 @@
  "encore.error.engine": "Motorul de joc lipsește din această versiune de SteamOS",
  "encore.removeSure": "Apasă din nou pentru a dezinstala",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Instalează un APK",
+ "encore.noFiles": "Nu s-a găsit niciun fișier APK sau ZIP",
+ "encore.error.bad-apk": "Acest fișier nu este un APK care poate fi citit",
+ "encore.error.bad-archive": "Acest fișier ZIP nu poate fi folosit",
+ "encore.error.no-apk": "Nu există niciun APK în acest fișier",
+ "encore.error.several-apks": "Există mai multe APK-uri",
+ "encore.error.not-vr": "Această aplicație nu este o aplicație VR",
+ "encore.error.newer-quest": "Această aplicație este făcută pentru o cască mai nouă",
+ "encore.error.32-bit": "Aplicațiile pe 32 de biți nu funcționează",
+ "encore.error.cpu": "Această aplicație este făcută pentru alt procesor",
+ "encore.error.signature": "Semnătura APK-ului lipsește sau este greșită",
+ "encore.error.certificate": "Aplicația instalată este semnată de altcineva: dezinstaleaz-o mai întâi",
+ "encore.error.from-library": "Această aplicație este deja instalată din biblioteca ta",
+ "encore.error.sign-in-first": "Magazinul Meta vinde această aplicație: conectează-te la contul Meta care o deține"
 }

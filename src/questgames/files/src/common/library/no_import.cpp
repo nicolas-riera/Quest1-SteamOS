@@ -1,5 +1,5 @@
-// Encore installs from the account's own library and from nowhere else: no APK is brought in from a file or from another
-// headset. The download manager has a path for such imports; here it ends at once.
+// Venture's import (a file or another headset, queued in the download manager) is not built: an APK the user brings is
+// installed by encore/sideload.h, with its own rules. The download manager's path for such imports ends at once.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "common/library/import.h"
 

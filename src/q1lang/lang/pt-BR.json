@@ -141,5 +141,19 @@
  "encore.error.engine": "O motor de jogo não está nesta versão do SteamOS",
  "encore.removeSure": "Pressione de novo para desinstalar",
  "encore.gb": "{0} GB",
- "encore.mb": "{0} MB"
+ "encore.mb": "{0} MB",
+ "encore.add": "Instalar um APK",
+ "encore.noFiles": "Nenhum arquivo APK ou ZIP encontrado",
+ "encore.error.bad-apk": "Este arquivo não é um APK legível",
+ "encore.error.bad-archive": "Este arquivo ZIP não pode ser usado",
+ "encore.error.no-apk": "Não há APK neste arquivo",
+ "encore.error.several-apks": "Há mais de um APK",
+ "encore.error.not-vr": "Este app não é um app de RV",
+ "encore.error.newer-quest": "Este app foi feito para um headset mais novo",
+ "encore.error.32-bit": "Apps de 32 bits não funcionam",
+ "encore.error.cpu": "Este app foi feito para outro processador",
+ "encore.error.signature": "A assinatura do APK está ausente ou incorreta",
+ "encore.error.certificate": "O app instalado é assinado por outra pessoa: desinstale-o primeiro",
+ "encore.error.from-library": "Este app já está instalado pela sua biblioteca",
+ "encore.error.sign-in-first": "A loja da Meta vende este app: entre na conta Meta que o possui"
 }
