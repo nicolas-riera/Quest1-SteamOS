@@ -127,10 +127,12 @@ SteamVR's own `helloxr` is the test of both, native, no download:
 with Gear Lever from Discover; it takes the place of the Frame's desktop there (its README calls it experimental) [R]. It is an OpenVR or OpenXR overlay and a
 Wayland compositor of its own (`--session`): no compositor of ours needed.
 
-**It cannot start here [R]**: `wgui/src/gfx/raw.rs`, in the release and on `main`, takes no GPU under Vulkan 1.3, with dynamic rendering and
-descriptor indexing (sampled images updated after bind). The Adreno 540's driver is at 1.1, and descriptor indexing is switched off in it for this GPU
-([adreno-vk-extensions.md](adreno-vk-extensions.md)). Dynamic rendering our layer has; the rest would mean telling programs of a version we do not
-have, and emulating a descriptor model. Upstream would have to keep a path for Vulkan 1.1. What it gives, windows in VR, `q1apps` does here.
+**It cannot start on the driver alone [R]**: `wgui/src/gfx/raw.rs` (v26.12.0, lines 443-463, and `main`) takes no GPU under Vulkan 1.3, with dynamic
+rendering and descriptor indexing (sampled images updated after bind). The Adreno 540's driver is at 1.1, and descriptor indexing is switched off in it for
+this GPU ([adreno-vk-extensions.md](adreno-vk-extensions.md)). **Since 2026-12-24 the verdict depends on the Vulkan 1.3 layer for applications** (branch
+`feat/vk13`, over the 1.1 driver): what WayVR then really uses of 1.3 is little, `vkCmdBeginRendering` with one colour attachment and
+no resolve, and the update-after-bind flags on sets of its own pools; its barriers and submissions are Vulkan 1.0's. To be tried once that layer
+runs. Until then, `q1apps` shows windows in VR here.
 
 ### WiVRn
 
