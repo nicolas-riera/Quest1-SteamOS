@@ -200,6 +200,7 @@ warp_draw_page(struct mdp_target *t,
                const struct q1d_page_half *ph,
                const struct direct_buf *src,
                const struct direct_buf *pic,
+               const struct direct_buf *room,
                const float lift[2])
 {
 	struct mdp_direct *D = &t->direct;
@@ -212,12 +213,14 @@ warp_draw_page(struct mdp_target *t,
 	const VkRect2D whole = {{0, 0}, {MDP_HALF, D->height}};
 	vk->vkCmdSetScissor(cmd, 0, 1, &whole);
 	vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
-	VkDescriptorImageInfo ci[3] = {
+	VkDescriptorImageInfo ci[4] = {
 	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {V->comp_sampler, room != NULL ? room->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
-	                          .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
+	                          .descriptorCount = 4, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = ci};
 	vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
 	struct warp_page_push pc = {.c = {.scale = {1, 1, 1, 2}, .post = {1, 1, 1, 0}, .fsize = {0, 0, lift[0], lift[1]}}};
 	if (pic != NULL) {
@@ -231,6 +234,7 @@ warp_draw_page(struct mdp_target *t,
 		}
 		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
 		pc.c.post[3] = st->floor_;
+		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u))}, sizeof(pc.c.key));
 	}
 	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
 	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
@@ -245,7 +249,7 @@ warp_draw_page(struct mdp_target *t,
 	                            [WARP_PAGE_IN] = {in + V->page_free[h], V->page_in[h] - V->page_free[h]}};
 	for (int k = 0; k < 3; k++) {
 		if (run[k][1] > 0) {
-			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic != NULL][k]);
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic == NULL ? 0 : keyed ? 2 : 1][k]);
 			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
 		}
 	}
@@ -504,7 +508,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 					vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 				}
 			}
-			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
+			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
@@ -530,7 +534,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 		}
-		warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, lift);
+		warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
 		vk->vkCmdEndRenderPass(cmd);
 	}
 	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V->qp, 1);

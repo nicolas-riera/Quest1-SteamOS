@@ -809,7 +809,7 @@ warp_compose_init(struct mdp_target *t)
 	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
-	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}, // (the panels' cells: not read)
+	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	};
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 	                                         .bindingCount = 4, .pBindings = b};
@@ -922,9 +922,9 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 	VkShaderModule gs = VK_NULL_HANDLE;
 	if (V->page_pl != VK_NULL_HANDLE && vk->vkCreateShaderModule(vk->device, &gsci, NULL, &gs) == VK_SUCCESS) {
 		bool all = true;
-		for (int k = 0; k < 6; k++) {
-			VkBool32 sv[4] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3, lift};
-			VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+		for (int k = 0; k < WARP_PAGE_PIPES; k++) { // (nothing under it, a picture, a keyed one)
+			VkBool32 sv[5] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3 > 0, lift, k / 3 > 1};
+			VkSpecializationInfo si = {5, me, sizeof(sv), sv};
 			VkPipelineShaderStageCreateInfo st[2] = {
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, gs, "main", &si},
@@ -939,7 +939,7 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			}
 		}
 		vk->vkDestroyShaderModule(vk->device, gs, NULL);
-		for (int k = 0; k < 6 && !all; k++) { // (all of them or none: warp_pages looks at the first)
+		for (int k = 0; k < WARP_PAGE_PIPES && !all; k++) { // (all of them or none: warp_pages looks at the first)
 			if (P->page[k / 3][k % 3] != VK_NULL_HANDLE) {
 				vk->vkDestroyPipeline(vk->device, P->page[k / 3][k % 3], NULL);
 			}
@@ -1084,17 +1084,17 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 8 + 4 + 6] = {&P->warp, &P->hud};
+	VkPipeline *all[2 + 8 + 4 + WARP_PAGE_PIPES] = {&P->warp, &P->hud};
 	for (int k = 0; k < 8; k++) {
 		all[2 + k] = &P->comp[k / 4][k % 4];
 	}
 	for (int k = 0; k < 4; k++) {
 		all[10 + k] = &P->comp_inner[k / 2][k % 2];
 	}
-	for (int k = 0; k < 6; k++) {
+	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
 		all[14 + k] = &P->page[k / 3][k % 3];
 	}
-	for (int k = 0; k < 20; k++) {
+	for (int k = 0; k < 14 + WARP_PAGE_PIPES; k++) {
 		if (*all[k] != VK_NULL_HANDLE) {
 			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 		}
@@ -1119,7 +1119,7 @@ warp_lift_ready(struct mdp_target *t)
 	for (int k = 0; k < 8; k++) {
 		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
 	}
-	for (int k = 0; k < 6; k++) {
+	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
 		ok = ok && (off->page[k / 3][k % 3] == VK_NULL_HANDLE || on->page[k / 3][k % 3] != VK_NULL_HANDLE);
 	}
 	for (int k = 0; k < 4; k++) {
