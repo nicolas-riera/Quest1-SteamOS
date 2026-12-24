@@ -120,6 +120,16 @@ int main(void)
 	}
 	CHECK(lost == 0, "%d ticks lost", lost);
 	CHECK(!q1_tick_at_once(MS(6), PER) && q1_tick_at_once(MS(4), PER), "half a period");
+	// every vblank, or every other one while its frames are empty: on the panels' grid, wherever it last was, and all of them again at once
+	for (int k = 0; k < 2000; k++) {
+		seed = seed * 1103515245 + 12345;
+		const int64_t base = MS(5000) + (seed >> 8) % PER, last = base + (int64_t)((seed >> 12) % 40) * PER + (int64_t)((seed >> 5) % 200001) - 100000;
+		for (int every = 1; every <= 2; every++) {
+			const int64_t next = q1_vblank_next(base, PER, last, every);
+			CHECK((next - base) % PER == 0 && llabs(next - last - every * PER) <= 100000, "%d: %lld after the last", every, (long long)(next - last));
+		}
+	}
+	CHECK(q1_vblank_every(0) == 1 && q1_vblank_every(Q1_REST_AFTER - 1) == 1 && q1_vblank_every(Q1_REST_AFTER) == 2, "after a second of them");
 	printf(failed ? "%d failed\n" : "ok\n", failed);
 	return failed != 0;
 }

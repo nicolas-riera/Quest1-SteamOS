@@ -14,15 +14,20 @@ three "ok" were of a room view that was never on.
 
 At 104 Hz a frame has 9.64 ms of GPU, for Monado's warp and vrcompositor's frame together.
 
-| Pictures a second (104 Hz, walls shown) | 17:00 | One picture for the room | The key taken out at the copy, walls in the picture | The inset alone where it is | By themselves |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Menu closed | 103.7 | 103.7 | 103.7 | 103.7 | 102.6 |
-| Steam's page | 66 | 68 | 68, then 99 to 103.7 | | 103.7 |
-| Its tabs | 92 | 92 | | | 103.4 |
-| Opened and closed | 87 | 87 | 88 | | 96 |
-| Room view, menu closed | 55 | | 77 to 83 | 103.8 | 103.2 |
-| Room view, Steam's page | 40 | | 52 | 75 | 78 |
-| Room view, tabs | 63 | | 61 | 90 | 91 |
+| Stream pictures a second (104 Hz, walls shown) | 17:00 | Before the last step | Now | Now, with a spectator |
+| --- | ---: | ---: | ---: | ---: |
+| Menu closed | 103.7 | 103.7 | 103.5 | 103.7 |
+| Steam's page, just opened | 66 | 68 | 103.7 | 103.7 |
+| Its tabs | 92 | 92 | 103.4 | 103.6 |
+| The dashboard opened and closed, over and over | 87 | 88 | 103.0 | 100.5 |
+| Room view, menu closed | 55 | 103.8 | 103.7 | 103.4 |
+| Room view, Steam's page | 40 | 75 | 103.3 | 101.2 |
+| Room view, its tabs | 63 | 90 | 103.2 | 102.0 |
+
+Four seconds a scene. vrcompositor's own frames (the dashboard, the laser, the controllers), which had the stream's rate until then, are 91 a second in the last but
+one, 75 in the last, and **50 with a spectator**: its picture is composed a second time, 6.8 ms of GPU, on vrcompositor's ring. An earlier note of the day that
+a spectator costs next to nothing was wrong: the bench's client could not start (`/root` is closed to other users), and nothing said so. A bench that lacks a part of
+its scene now fails.
 
 What each step was:
 
@@ -33,7 +38,8 @@ What each step was:
 - **The walls into the stream's picture** (docs/streaming.md, "Over a stream they go with its picture").
 - **The cells wholly in the sharp inset read it alone** (`CORE` in quest1_compose_spv.h, bit 5 of `q1_soa_inner`): the wide picture and the inset were read
   and mixed wherever the inset is, though it is alone up to 80 % of its half size. The warp with the room view: 5.4 -> 4.3 ms.
-- **The pictures by themselves**: next section.
+- **The stream's pictures by themselves**, whatever vrcompositor does (docs/streaming.md, "the stream's pictures go to Monado by themselves").
+- **The spectator's picture in smaller bands**: the warp waited 1 to 1.5 ms for the end of one.
 
 ## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
 
