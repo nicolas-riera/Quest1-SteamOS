@@ -38,7 +38,7 @@
 	X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(QueueSubmit)        \
 	X(QueueWaitIdle) X(DeviceWaitIdle) X(CreateFence) X(WaitForFences) X(CreateSemaphore) X(DestroySemaphore)      \
 	X(CreateDescriptorSetLayout) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets)         \
-	X(CreateSampler) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(CmdWriteTimestamp) X(CmdResetQueryPool) \
+	X(CreateSampler) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(CmdWriteTimestamp) X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) \
 	X(CreateRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass)       \
 	X(CmdBindPipeline) X(CmdPushConstants) X(CmdBindDescriptorSets) X(CmdDraw) X(CmdDispatch) X(CmdSetViewport)    \
 	X(CmdSetScissor) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CmdExecuteCommands) X(CmdFillBuffer)          \
@@ -636,6 +636,67 @@ static int t_query_reset(void)
 	return 0;
 }
 
+//! Queries used again after vkResetQueryPool, read once they are submitted, as ANGLE and SteamVR do: is the answer the new one? For
+//! the driver's own reset, run it without the layer (docs/vulkan13.md, "The two dead extensions that everyone is shown").
+static int t_query_reuse(void)
+{
+	NEED(ResetQueryPool);
+	VkAttachmentDescription ad = {0, RGBA, 1, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+	                              VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED, TARGET};
+	VkAttachmentReference ar = {0, TARGET};
+	VkSubpassDescription sp = {.colorAttachmentCount = 1, .pColorAttachments = &ar};
+	VkRenderPassCreateInfo ri = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, NULL, 0, 1, &ad, 1, &sp, 0, NULL};
+	VkRenderPass rp;
+	OK(CreateRenderPass(dev, &ri, NULL, &rp));
+	struct img im = image(RGBA, 1, COLOR);
+	VkFramebufferCreateInfo fi = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, rp, 1, &im.v, SIZE, SIZE, 1};
+	VkFramebuffer fb;
+	OK(CreateFramebuffer(dev, &fi, NULL, &fb));
+	VkPipeline p = graphics(MODULE(color_frag), rp, RGBA, 0, 1, 1, (VkDynamicState[]){VK_DYNAMIC_STATE_SCISSOR});
+	CHECK(p, "no pipeline");
+	VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 1};
+	VkQueryPool occ, ts;
+	OK(CreateQueryPool(dev, &ci, NULL, &occ));
+	ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	OK(CreateQueryPool(dev, &ci, NULL, &ts));
+	uint64_t last = 0;
+	for (int round = 0; round < 40; round++) {
+		ResetQueryPool(dev, occ, 0, 1);
+		ResetQueryPool(dev, ts, 0, 1);
+		const bool drawn = round % 3 != 0;
+		VkCommandBuffer cb = begin();
+		VkClearValue cv = {.color.float32 = {0, 0, 0, 1}};
+		VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, rp, fb, {{0, 0}, {SIZE, SIZE}}, 1, &cv};
+		CmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+		CmdSetScissor(cb, 0, 1, &(VkRect2D){{0, 0}, {drawn ? SIZE : 0, SIZE}}); // empty: nothing passes
+		CmdBeginQuery(cb, occ, 0, 0);
+		draw(cb, p, 1, 1, 1, 0);
+		CmdEndQuery(cb, occ, 0);
+		CmdEndRenderPass(cb);
+		CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ts, 0);
+		OK(EndCommandBuffer(cb));
+		VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+		OK(QueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+		uint64_t n = NOT_WRITTEN, t = NOT_WRITTEN;
+		VkResult r1, r2;
+		int looks = 0;
+		do // from right after the submission, without waiting: "not ready" is right, an old answer is not
+			r1 = GetQueryPoolResults(dev, ts, 0, 1, 8, &t, 8, VK_QUERY_RESULT_64_BIT);
+		while (r1 == VK_NOT_READY && ++looks < 100000);
+		do
+			r2 = GetQueryPoolResults(dev, occ, 0, 1, 8, &n, 8, VK_QUERY_RESULT_64_BIT);
+		while (r2 == VK_NOT_READY && ++looks < 200000);
+		OK(QueueWaitIdle(queue));
+		CHECK(r1 == VK_SUCCESS && r2 == VK_SUCCESS, "round %d: %d %d", round, r1, r2);
+		CHECK(t > last, "round %d: the time of the round before", round);
+		CHECK(!!n == drawn, "round %d: %llu samples, %s drawn", round, (unsigned long long)n, drawn ? "something was" : "nothing was");
+		last = t;
+	}
+	DestroyQueryPool(dev, occ, NULL);
+	DestroyQueryPool(dev, ts, NULL);
+	return 0;
+}
+
 // --- copy_commands2 -----------------------------------------------------------------------------------------------------------------
 
 static int t_copy2(void)
@@ -1058,7 +1119,7 @@ static const struct test
 #define T(f) {#f, t_##f},
     T(rendering_clear_draw) T(rendering_depth) T(rendering_resolve) T(rendering_suspend) T(rendering_secondary) T(rendering_views_go)
     T(sync2) T(timeline_order) T(timeline_wait_before_signal) T(timeline_early_value) T(timeline_wait_mixed) T(timeline_host_threads)
-    T(queries_plain) T(query_reset) T(copy2) T(imageless) T(maintenance4) T(format_flags2) T(shader_later) T(shader_terminate)
+    T(queries_plain) T(query_reset) T(query_reuse) T(copy2) T(imageless) T(maintenance4) T(format_flags2) T(shader_later) T(shader_terminate)
     T(probe_demote) T(probe_dynamic_state) T(probe_update_after_bind) T(probe_nonuniform) T(probe_buffer_address)
     T(probe_scalar_layout) T(probe_float16_int8) T(probe_indexing_list) T(unsafe_set_moments)
 #undef T

@@ -175,6 +175,13 @@ eating the headset (measurements: docs/performance.md, 2026-11-08 night):
 - `--force-gpu-mem-available-mb=384` (was 192): Skia keeps its scratch textures instead of allocating new 12 MB ones
   every frame.
 
+## Programs linked with the shim (2026-12-24)
+
+SteamVR's `helloxr`, started with our environment, ended with "undefined symbol: vkGetPhysicalDeviceQueueFamilyProperties". Steam, Chromium and vrcompositor open `libvulkan.so.1` and ask it for each function; a program
+linked with `-lvulkan` wants them as symbols, and the shim had eight. It has every one of Khronos' loader's now (`quest1_exports.c`): the list, `quest1_exports.inc`, is made from Khronos' registry by `gen_exports.py`, never by hand.
+A symbol calls what the shim's own `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr` gives, from a table per instance and device filled at the first such call: 9.2 ns a call against 7.9 by pointer on the PC. The programs that ask by name do not
+go through it. A function that the driver lacks answers an error and says its name on stderr. `tests/test_vkshim_exports.py` compares the symbols with the registry and Khronos' loader, and runs a linked program on Mesa. Not tried on the headset yet.
+
 ## Adreno 512.555 blob workarounds (ANGLE features)
 
 - `supportsExtendedDynamicState` **off**: with `useVertexInputBindingStrideDynamicState`

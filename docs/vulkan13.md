@@ -10,11 +10,11 @@ framebuffers are the layer's own now. `VK_EXT_shader_demote_to_helper_invocation
 
 ## In short
 
-- **A conformant Vulkan 1.3 is not possible here.** 14 of its requirements are missing with the driver as it is, 13 with the
-  extensions it hides and that work. Of the hidden ones four work, three are dead, one is still to be tried.
+- **A conformant Vulkan 1.3 is not possible here.** 14 of its requirements are missing with the driver as it is, 12 with the
+  extensions it hides and that work. Of the hidden ones tried, five work and three are dead.
 - **A good half of it is, and is cheap**: dynamic rendering, synchronization2, timeline semaphores, copy_commands2, imageless framebuffers,
   host query reset, maintenance4, 64-bit format flags, zeroed shared memory, SPIR-V up to 1.6. All of it is in the layer, and works on
-  Qualcomm's driver [H], but for the layer's own query reset, which has only run on the PC [V].
+  Qualcomm's driver [H].
 - **Few programs need it.** Of those looked at, 1.1 is enough for all but WayVR and today's DXVK, Zink and gamescope. The layer opens none of these
   four; WayVR is one untrue answer away ("WayVR", below). So the limit of standalone use here is not the version number: it is the memory, the
   missing BC textures and geometry shaders, and for SteamVR's clients the shared semaphores, which we have.
@@ -34,7 +34,7 @@ for this GPU, `qgl_config.txt` can show it, whether it works is unknown). The pu
 | private data, pipeline cache control, creation feedback | 1.3 | yes | the driver's |
 | timeline semaphores | 1.2 | hidden, and dead: the kernel has no timelines | **layer** [H]: `vk13_timeline.c`. One empty submission per GPU wait, no thread |
 | imageless framebuffers | 1.2 | hidden, **dead** [H]: it crashes | **layer** [H]: the framebuffer is made at the first use, then kept |
-| host query reset | 1.2 | hidden, **dead** [H]: just after the reset it calls the queries available | **layer** [V], not yet run on the headset: the reset goes in front of the next submission |
+| host query reset | 1.2 | hidden, **dead** [H]: just after the reset it calls the queries available | **layer** [H]: the reset goes in front of the next submission |
 | image_format_list, separate_stencil_usage | 1.2 | hidden | **layer**: hints; the stencil's usage is added to the image's |
 | synchronization2 | 1.3 | no | **Khronos' layer** [H], under ours: old barriers from new ones, a little coarser |
 | dynamic rendering | 1.3 | no | **layer** [H]: a kept render pass and framebuffer. Costs nothing on a tiled GPU: it is a render pass |
@@ -49,7 +49,7 @@ for this GPU, `qgl_config.txt` can show it, whether it works is unknown). The pu
 | uniform buffer standard layout | 1.2 | hidden | **missing**; probably only a rule the driver does not check [G] |
 | subgroup extended types, broadcast with a dynamic id | 1.2 | hidden; no | **missing**; rewriting possible, no program asks |
 | depth/stencil resolve | 1.2 | hidden | **missing**: listed, because dynamic rendering depends on its name, with no mode in its properties |
-| demote to helper invocation | 1.3 | hidden, to be tried | **missing** until the next probe; rewriting possible (a flag, then a kill at the end), wrong for derivatives of written memory |
+| demote to helper invocation | 1.3 | hidden, **works** [H] | the driver's, for a program started by `q1vk13` |
 | buffer device address | 1.3 | hidden, **works** [H] | the driver's, for a program started by `q1vk13` |
 | Vulkan memory model | 1.3 | hidden | **missing**; rewriting possible in most cases, delicate |
 | robust image access | 1.3 | no | **missing**; the GPU likely does it, nothing says so |
@@ -95,8 +95,9 @@ Who can use it now: a program of one's own, or one that asks for extensions and 
 
 ### WayVR
 
-Update after bind means: a set written again *after* it was bound shows its new contents to commands already recorded. On this driver those read the old contents [H]. **A copy of
-the set at the bind in the layer would not do**: the driver already behaves as if it made one, and that is what is wrong. To do it right the layer would have to
+Update after bind means: a set written again *after* it was bound shows its new contents to commands already recorded. On this driver a draw or a
+dispatch takes the contents when it is recorded: written between the bind and the dispatch, the new ones are read; written after the dispatch, the old ones [H]. **A copy of
+the set in the layer would not do**: the driver already behaves as if it made one, and that is what is wrong. To do it right the layer would have to
 keep each command buffer and record it at the submission: a driver's worth of code.
 
 But by its source (v26.12.0, `capture.rs` `render_screen`, `pass.rs`) WayVR never needs that: for each picture it writes the set, *then* records the bind and the draw. The earlier
@@ -112,8 +113,8 @@ rule of this layer is to give none; it could only be an option named for what it
   refused, and the list of what is missing goes to stderr once. A program that uses something without asking gets a NULL function.
 - The chain is made inside the layer, because our shim loads a single one: ours, Khronos' synchronization2, (SteamVR's with `--steamvr`), the timeline semaphores, the driver. With SteamVR's layer below,
   the extensions that it only pretends to have are taken off the list again.
-- `q1vk13` shows the program, and it alone, the driver's hidden extensions that work: scalar layout, float16 and int8, descriptor indexing, buffer addresses. bwrap gives it
-  its own view of `qgl_config.txt`; the system's file is not touched, and the key of timeline semaphores is never in it. `Q1VK13_HIDDEN=0` leaves them hidden. The bwrap part has run on the PC only [V].
+- `q1vk13` shows the program, and it alone, the driver's hidden extensions that work: scalar layout, float16 and int8, descriptor indexing, buffer addresses, demote. bwrap gives it
+  its own view of `qgl_config.txt`; the system's file is not touched, and the key of timeline semaphores is never in it. `Q1VK13_HIDDEN=0` leaves them hidden.
 - When `qgl_config.txt` shows one of the driver's own, the layer steps aside for it, **except for the three dead ones on this GPU**, which it takes off the list: the installed `qgl_config.txt` shows two of
   them to every program. Update after bind is answered "no" whatever the driver says.
 - Its limits: at most 8 distinct queues in one submission's waits; a host query reset on a device with several queues waits for the GPU; pipeline layouts destroyed by a program are kept until the
@@ -155,23 +156,45 @@ First run, 2026-12-24, version 1 of the layer, SteamVR and Steam stopped, `probe
 
 No GPU fault came from it; the ones in the log were one of Steam's from hours before, printed at each step (the script shows new ones only now).
 
-Second run, to do. Build with `src/vk13/build.sh` (WSL), copy `out/` to the headset as `/userdata/vk13`, SteamVR and Steam stopped, through the lock (AGENTS.md, section 5), nobody wearing it. As root:
+Second run, the same day, b01d60d, started by `q1vk13`: **25 passed, none failed**, 3 skipped as they should be, as Vulkan 1.1 and as 1.3. The layer's own query reset works, bwrap's private file is read, demote
+works with the driver's key (it has joined the others in `q1vk13` since), and the driver is right about queries reset by a command.
+
+To run it again: build with `src/vk13/build.sh` (WSL), copy `out/` to the headset as `/userdata/vk13`, SteamVR and Steam stopped, through the lock (AGENTS.md, section 5), nobody wearing it. As root:
 
 ```sh
 chmod -R a+rX /userdata/vk13; chmod +x /userdata/vk13/{vk13test,q1vk13,probe.sh}
 timeout 200 bash /userdata/vk13/probe.sh     # four steps, seconds each; log: /userdata/vk13-probe.log
 ```
 
-| Step | Expected, and what it decides |
-| --- | --- |
-| the layer, `ext` then `1.3`, started by `q1vk13` | 25 `ok`, `probe_demote`, `probe_dynamic_state` and `probe_update_after_bind` skipped. The four `probe_` that work show that bwrap's private file is read. `queries_plain` failing means that the driver is wrong about queries in plain Vulkan 1.0 too: then `query_reset` can fail after "reset, and submitted" for the same reason |
-| demote | `ok`: its key joins the others in `q1vk13` |
-| when a set's contents are taken | three lines, no failure: at the bind, at the draw or at the end |
+## The two dead extensions that everyone is shown
+
+The installed `qgl_config.txt` shows extended dynamic state and host query reset to every program that sees that file. Who uses them, by source (2026-12-24):
+
+| | Extended dynamic state | Host query reset |
+| --- | --- | --- |
+| vrcompositor (2.19's binary) | **needs the name**: in its list of 18 with the timeline semaphores. Its use of the functions was not looked at again (steamvr-port.md: not on the default path) | **needs the name**, and calls it for its GPU times |
+| SteamVR's client in programs | not in its list | in its list with dynamic rendering, for a newer renderer |
+| Steam's pages (CEF 126.0.6478.183, ANGLE 5d4df51d) | ANGLE would turn it on: no check of Qualcomm's. `steam-webhelper-gpu` turns it off since 2026-11 (nothing was drawn) | **used**: the only condition is the feature |
+| Chromium's Flatpak (157, ANGLE c56e2a4a) | the same, and turned off in its flags | the same condition; but its sandbox does not have `/data/vendor`, so the driver hides both there |
+| vrwebhelper | draws on the CPU | the same |
+| Any other program on our shim (now that linked ones start) | gets the dead one | gets the dead one |
+
+- **Extended dynamic state can only hurt.** Nothing is wrong today: the two that would use it have it turned off by a flag. Proposed: the shim leaves it out for every program but vrcompositor (the list, the feature, the functions as NULL).
+  Then a new program is safe without a flag. To measure: Steam's dashboard and SteamVR as before, and `vk13test probe_dynamic_state` without the layer must say `skip`.
+- **Host query reset is perhaps not dead where it counts.** What fails is a read *between* the reset and the next submission. ANGLE and SteamVR read after the submission, and there the driver
+  says "not ready" as it should: our layer counted 629-649 such reads in 10 s from vrcompositor (steamvr-port.md), which has only the driver's reset. ANGLE without the extension waits for the submission to end instead. So hiding it could cost
+  something, and should wait for one test, the driver's own reset with queries used again:
+
+  ```sh
+  runuser -u steamos -- env QUEST1_VKSHIM_LAYER=none LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hybris/lib \
+      LD_PRELOAD=/opt/hybris/lib/libbionictls.so timeout 40 /userdata/vk13/vk13test query_reuse
+  ```
+
+  `ok`: leave it. `FAIL`: hide it in the shim too, and give vrcompositor the reset of `quest1_facet.c` (`fx_ResetQueryPool`), which is there and off; to measure then, vrcompositor's frame rate and its `query results` line.
 
 ## Next, and not
 
-Worth it: the second probe (minutes). Then the installed `qgl_config.txt`: it shows every program two extensions that do not work, and ANGLE (Chromium, Steam's
-pages) turns both on when it finds them, cull mode and depth test included [R, its `vk_renderer.cpp`]; SteamVR may ask for them by name, so that is a change to test by itself. If the layer is wanted in Lepton, the NDK build (no glibc-only call that I know of; not tried [G]). A place in `tools/build-native.sh` and an
+Worth it: the one test above, then extended dynamic state hidden in the shim. If the layer is wanted in Lepton, the NDK build (no glibc-only call that I know of; not tried [G]). A place in `tools/build-native.sh` and an
 installed `q1vk13` once a program uses it.
 
 Not worth it: emulating dynamic state, the memory model, inline blocks or dot products for a "complete" 1.3 that no program here would use; anything for DXVK 2.x, Direct3D 12 or Zink; announcing 1.3 to every program, which switches the
