@@ -420,10 +420,11 @@ public:
 	{
 		float hz[Q1D_RATES];
 		std::string names;
-		const uint32_t n = rate.Count();
+		uint32_t up[Q1D_RATES];
+		const uint32_t n = q1d_rates_up(rate.rates, up);
 		for (uint32_t i = 0; i < n; i++) {
-			hz[i] = rate.Hz(rate.rates[i]);
-			names += " " + std::to_string(rate.rates[i]);
+			hz[i] = rate.Hz(up[i]);
+			names += " " + std::to_string(up[i]);
 		}
 		Log("quest1: display frequency %.3f Hz, offered:%s\n", rate.Hz(rate.hz), names.c_str());
 		VRProperties()->SetProperty(c, Prop_DisplayAvailableFrameRates_Float_Array, hz, n * sizeof(float), k_unFloatPropertyTag);

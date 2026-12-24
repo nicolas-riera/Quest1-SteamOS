@@ -29,18 +29,3 @@
  	pinfo->panel_max_vtotal = mdss_panel_get_vtotal(pinfo);
  
  	rc = mdss_dsi_parse_gpio_params(ctrl_pdev, ctrl_pdata);
---- a/drivers/video/fbdev/msm/mdss_mdp_intf_video.c
-+++ b/drivers/video/fbdev/msm/mdss_mdp_intf_video.c
-@@ -2531,7 +2531,11 @@
- 
- 	ATRACE_BEGIN(__func__);
- 
--	if (dfps == pinfo->mipi.frame_rate) {
-+	/*
-+	 * quest1: an input event (anything with multitouch axes: a touchpad, a gamepad's) wakes a panel from a lower
-+	 * idle rate. It does not take one down from a higher rate somebody chose.
-+	 */
-+	if (dfps <= pinfo->mipi.frame_rate) {
- 		pr_debug("%s: FPS is already %d\n",
- 			__func__, dfps);
- 		goto exit;

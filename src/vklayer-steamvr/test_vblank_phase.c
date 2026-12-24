@@ -101,6 +101,17 @@ int main(void)
 	const struct result r = run(&off, 4000, 6.9, 8, 0.3);
 	CHECK(r.late == 0, "one in three sooner: %d late", r.late);
 	CHECK(llabs(off - there) < MS(1), "one in three sooner: the vblanks moved from %.2f to %.2f ms", there / 1e6, off / 1e6);
+	// at 60 Hz, light frames and heavy ones: ready before their tick
+	PER = 16708800;
+	quick = 0;
+	for (int work = 2; work <= 14; work += 4) {
+		off = 0;
+		run(&off, 3000, 12.5, work, 0.3);
+		const struct result slow = run(&off, 3000, 12.5, work, 0.3);
+		CHECK(slow.late == 0, "60 Hz, %d ms: %d late", work, slow.late);
+	}
+	PER = 9639600;
+	quick = 5.8;
 	// vrcompositor's vblank thread: from one answer it sleeps 97 % of a period, then waits for the next tick. Its CPU wakes it up to 0.1 ms
 	// late, 1 ms one time in 50, and the ticks move by 0.15 ms now and then: at 104 Hz it comes after the tick at times. It has every tick all
 	// the same

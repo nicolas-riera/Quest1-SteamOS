@@ -20,7 +20,7 @@ def tool(root):
 
 def test_rate_and_phase_from_polled_timestamps(tool):
     rnd = random.Random(1)
-    for hz in (72, 80, 90, 104):
+    for hz in (72, 60, 80, 90, 104):
         real = 13924000 * 72 // hz
         vsync = [5 * 10**9 + i * real + rnd.randint(-20000, 20000) for i in range(900)]
         te = [v + 3000000 for v in vsync]
@@ -32,14 +32,15 @@ def test_rate_and_phase_from_polled_timestamps(tool):
         assert tool.right(hz, got, tool.periods(te), 0)
         assert not tool.right(hz, got, tool.periods(te), 1)  # an underrun
         assert not tool.right(hz, got, None, 0)  # the panel gives no signal
-        assert not tool.right({72: 80, 80: 90, 90: 104, 104: 72}[hz], got, tool.periods(te), 0)
+        assert not tool.right({72: 80, 80: 90, 90: 104, 104: 60, 60: 72}[hz], got, tool.periods(te), 0)
     assert tool.periods([7] * 1000) is None  # a signal that stopped
     assert tool.phase([0], vsync, real) is None
 
 
 def test_the_rates_as_monado_reads_them(tool):
-    assert tool.rates(INFO % (1, 90) + "power_on_fps=104\n") == [72, 80, 90, 104]
-    assert tool.rates(INFO % (1, 90)) == [72, 80, 90]
+    assert tool.rates(INFO % (1, 90) + "power_on_fps=104\n") == [72, 60, 80, 90, 104]
+    assert tool.rates(INFO % (1, 90)) == [72, 60, 80, 90]
+    assert tool.rates(INFO % (1, 72) + "power_on_fps=0\n") == [72, 60]  # AUO's
     assert tool.rates(INFO % (0, 72) + "power_on_fps=0\n") == [72]
     assert tool.rates("") == [72]
 

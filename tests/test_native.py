@@ -102,7 +102,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_pad.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_draw.cpp", "c++", ["-std=c++17"]),
-    *([("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"])] if os.name != "nt" else []),  # mkdtemp
+    ("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
@@ -139,6 +139,8 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
+    "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)

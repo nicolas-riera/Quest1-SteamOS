@@ -44,9 +44,10 @@ enum q1d_msg_type
 //! just before (quest1_vblank_phase.h)
 #define Q1D_TICK_LEAD_NS 12500000
 
-//! The rate the panels start at, by its name. Samsung's take others (quest1_refresh.h): the list is q1d_vsync::rates
+//! The rate the panels start at, by its name. They take others, AUO's 60, Samsung's more (quest1_refresh.h): the list is
+//! q1d_vsync::rates
 #define Q1D_HZ_BASE 72u
-#define Q1D_RATES 4
+#define Q1D_RATES 5
 //! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any other rate (the DSI PLL
 //! spreads its clock downwards by up to 0.5 %)
 static inline int64_t
@@ -54,11 +55,11 @@ q1d_real_period_ns(uint32_t hz)
 {
 	return 13924000ll * Q1D_HZ_BASE / hz;
 }
-//! A period the panels can have, 104 Hz (9.64 ms) to 72: q1d_vsync::period_ns is anything else before Monado's first vsync
+//! A period the panels can have, 104 Hz (9.64 ms) to 60 (16.71): q1d_vsync::period_ns is anything else before Monado's first vsync
 static inline int
 q1d_period_ok(int64_t period_ns)
 {
-	return period_ns > 9000000 && period_ns < 16000000;
+	return period_ns > 9000000 && period_ns < 18000000;
 }
 //! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
 //! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
@@ -72,6 +73,21 @@ q1d_rate_mhz(uint32_t hz, int64_t period_ns)
 	return (uint32_t)((1000000000000ll + p / 2) / p);
 }
 
+//! q1d_vsync::rates from the lowest to the highest, as SteamVR's buttons and Steam's slider show them: `up`. Returns how many
+static inline uint32_t
+q1d_rates_up(const uint32_t rates[Q1D_RATES], uint32_t up[Q1D_RATES])
+{
+	uint32_t n = 0;
+	for (; n < Q1D_RATES && rates[n] != 0; n++) {
+		uint32_t at = n;
+		for (; at > 0 && up[at - 1] > rates[n]; at--) {
+			up[at] = up[at - 1];
+		}
+		up[at] = rates[n];
+	}
+	return n;
+}
+
 struct q1d_vsync
 {
 	uint32_t seq;      //!< odd while Monado writes: read until two equal even values frame the copy
@@ -80,7 +96,7 @@ struct q1d_vsync
 	int64_t period_ns; //!< the measured period
 	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
 	uint32_t hz;       //!< the rate the panels run at, by its name (0: an older Monado)
-	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
+	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then the others upwards; 0: no more. One that did not hold is
 	//! taken away
 	uint32_t rates[Q1D_RATES];
 	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its

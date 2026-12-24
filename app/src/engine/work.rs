@@ -788,7 +788,7 @@ fn volts(v: u32) -> u32 {
     T.windows(2).find(|w| mv < w[1].0).map_or(100, |w| if mv <= w[0].0 { w[0].1 } else { w[0].1 + (mv - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0) })
 }
 
-/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 80, 90 and 104 Hz too (docs/direct-scanout.md).
+/// What the panels take, in Hz, told while Android runs; empty: not known. 60 and 72 Hz, and 80, 90 and 104 on Samsung's (docs/direct-scanout.md).
 pub fn rates(d: &scan::Device) -> &'static [u32] {
     if d.mode == scan::Mode::Android { rates_of(&tools::getprop(&d.serial, "ro.boot.panel_type")) } else { &[] }
 }
@@ -796,8 +796,8 @@ pub fn rates(d: &scan::Device) -> &'static [u32] {
 /// Meta's own init.monterey.rc says which is which: "SDC panels" and "AUO panels".
 fn rates_of(panel: &str) -> &'static [u32] {
     match panel.trim() {
-        "1TJ350" => &[72, 80, 90, 104],
-        "1HC350" => &[72],
+        "1TJ350" => &[60, 72, 80, 90, 104],
+        "1HC350" => &[60, 72],
         _ => &[],
     }
 }
@@ -1228,14 +1228,14 @@ mod tests {
     #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
-        assert_eq!(line("1TJ350\n").unwrap().value, "72, 80, 90, 104 Hz");
-        assert_eq!(line("1HC350").unwrap().value, "72 Hz");
+        assert_eq!(line("1TJ350\n").unwrap().value, "60, 72, 80, 90, 104 Hz");
+        assert_eq!(line("1HC350").unwrap().value, "60, 72 Hz");
         assert_eq!(line(""), None); // not known: nothing is said
     }
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72], meta: None };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));

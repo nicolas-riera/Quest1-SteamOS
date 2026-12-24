@@ -164,7 +164,7 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
-  // the refresh rate slider, components deep in the Performance tab: our text under it, for rates over 72 only
+  // the refresh rate slider, components deep in the Performance tab: our text under it, for the experimental rates only
   const rateSrc = qamSrc + [
     'function Deck(e){return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:o})}',
     'function J$n(e){let t=eL(sk)??{},i=t?.display_refresh_rates_available?.map(e=>e);return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:i})}',
@@ -200,6 +200,9 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   check(await quickMenu([72, 90], {}) === '90 Hz is experimental.', 'a language without the words, and 90 alone');
   check(await quickMenu([72, 90, 104]) === '90 Hz is experimental. 104 Hz is very experimental: display problems may occur.', 'no words at all');
   check(await quickMenu([72]) === undefined, 'panels that take 72 only: no text');
+  check(await quickMenu([60, 72, 80, 90, 104]) === '80 Hz is experimental. 90 Hz is experimental. 104 Hz is very experimental: display problems may occur.',
+    "60 on Samsung's panels is Meta's own");
+  check(await quickMenu([60, 72]) === '60 Hz is experimental.', "60 on AUO's");
 
   // Section local to the module, Row from a factory: they must resolve, or the script says which is missing
   const noRow = qamSrc.replace('var iC=due(o_t);', 'var iC=zz;');

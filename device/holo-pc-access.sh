@@ -14,6 +14,7 @@ D=$(cd "$(dirname "$0")" && pwd)
 U=/etc/systemd/system
 pacman -Q samba >/dev/null 2>&1 || pacman -S --needed --noconfirm samba
 install -Dm755 "$D/quest1-pc.py" /usr/local/sbin/quest1-pc
+install -Dm755 "$D/quest1-saves.py" /usr/local/sbin/quest1-saves  # the saves of Encore's games, there and back
 
 # --- the disk ------------------------------------------------------------------------------------------------------
 cat > $U/quest1-share.socket <<'E'
