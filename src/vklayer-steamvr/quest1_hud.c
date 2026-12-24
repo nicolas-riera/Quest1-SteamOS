@@ -23,6 +23,8 @@
 // head is still both are the same and a quad keeps what it was.
 // "nohud" in /tmp/quest1-layer turns it off (read once a second).
 
+#include "quest1_eyerect.h"
+
 #include <math.h>
 
 #define QH_UBO_SIZE 624
@@ -326,7 +328,7 @@ static VkRenderPass qh_load_rp(VkRenderPass rp)
 	return load ? load : rp;
 }
 
-static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qhr *r, const struct qhr *hole, bool color); // quest1_eyerect.c
+static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qer_cells *at, bool color); // quest1_eyerect.c
 
 //! Before a draw (indexed, n indices): when it is a head-locked quad of an eye rendered into Monado's buffers, the
 //! eye's render pass is ended and one into the eye's buffer of head-locked overlays begun, over the quad only
@@ -388,8 +390,9 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
 	}
 	if (eye_part) { // (its pass has the eye's depth, which is cleared where something is drawn: quest1_eyerect.c)
-		const struct qhr at = qhr_quad(rect, (int)qs_scene_w, (int)qs_scene_h);
-		qer_draw(cb, idx, eye, &at, NULL, false);
+		struct qer_cells at = qer_none();
+		qer_add(&at, qhr_quad(rect, (int)qs_scene_w, (int)qs_scene_h), (int)qs_scene_w, (int)qs_scene_h);
+		qer_draw(cb, idx, eye, &at, false);
 	}
 	end(cb);
 	struct rm_cb *c = rm_get(cb);

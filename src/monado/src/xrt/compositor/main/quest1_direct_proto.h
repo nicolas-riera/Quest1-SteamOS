@@ -84,8 +84,9 @@ struct q1d_vsync
 	uint32_t pages[4];
 };
 
-//! q1d_stream_half::cover
-#define Q1D_COVERS 8
+//! q1d_stream_half::cells: squares of Q1D_CELL pixels of the frame's buffer, 64 a row, 2048 x 2048 pixels at most
+#define Q1D_CELL 32
+#define Q1D_CELL_ROWS 64
 #define Q1D_COVER_ALL 0xffffffffu
 
 //! Q1D_PAGE's places
@@ -150,10 +151,11 @@ struct q1d_msg
 			//! src/vklayer-steamvr/quest1_backdrop.c); 0: the one of both, `buf`
 			uint32_t own_buf;
 			uint32_t none;   //!< this half has no picture: its frame is all there is
-			//! the parts of the frame's buffer that something was drawn into (u0, v0, u1, v1): the rest is empty, and
-			//! Monado shows the picture there without reading the frame. Q1D_COVER_ALL: not known
+			//! the cells of the frame's buffer that something was drawn into, a bit each (bit 0 at the left, row 0 at the
+			//! top), and how many: the rest is empty, and Monado shows the picture there without reading the frame.
+			//! Q1D_COVER_ALL: not known, anywhere
 			uint32_t ncover;
-			float cover[Q1D_COVERS][4];
+			uint64_t cells[Q1D_CELL_ROWS];
 		} half[2];
 	} stream;
 	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say

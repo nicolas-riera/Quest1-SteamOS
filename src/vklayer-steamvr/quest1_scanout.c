@@ -295,6 +295,8 @@ static struct
 	struct q1_page_other other[QPG_OTHERS];
 	unsigned pg_nclear; //!< the parts of the panel that something behind it was drawn over, transparent again before the next draw
 	float pg_clear[QPG_CLEARS][4];
+	float pg_ahead[4];  //!< the part made transparent before the panel came (qpg_ahead), after the first pg_nahead of `other`
+	unsigned pg_nahead; //!< 0: none
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
 	uint64_t ib;         //!< and the index buffer (quest1_walls.c)

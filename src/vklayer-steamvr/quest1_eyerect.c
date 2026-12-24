@@ -21,7 +21,7 @@ static struct
 	pthread_mutex_t lock;
 	struct qer_buf buf[QD_MAX_IMAGES][2]; //!< each image's two eyes
 	bool fresh[QD_MAX_IMAGES][2];         //!< no eye was begun in it since the image was reserved
-	struct q1d_stream_half over[QD_MAX_IMAGES][2]; //!< with a stream's picture: where the frame's draws are (cover, ncover)
+	struct q1d_stream_half over[QD_MAX_IMAGES][2]; //!< with a stream's picture: where the frame's draws are (cells, ncover)
 	VkClearValue depth;                   //!< what vrcompositor clears its depth to
 	_Atomic unsigned n_part, n_whole;
 	_Atomic unsigned long long n_color, n_depth; //!< cells cleared
@@ -134,19 +134,14 @@ static void qer_begun(VkCommandBuffer cb, int idx, int e)
 	qer_clear(cb, held, false);
 }
 
-//! Before a draw at the pixels r (NULL: not known where), but for those in `hole` (NULL: none), into the eye's open pass: the depth is
-//! cleared where it goes, and the buffer holds something there from now on. `color` false: it is not drawn into the eye's buffer, only
-//! against its depth.
-static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qhr *r, const struct qhr *hole, bool color)
+//! Before a draw into the cells `at` (NULL: not known where) of the eye's open pass: the depth is cleared where it goes, and the buffer holds
+//! something there from now on. `color` false: it is not drawn into the eye's buffer, only against its depth.
+static void qer_draw(VkCommandBuffer cb, int idx, int e, const struct qer_cells *at, bool color)
 {
 	const int w = (int)qs_scene_w, h = (int)qs_scene_h;
-	struct qer_cells c = qer_none();
-	if (!r)
+	struct qer_cells c = at ? *at : qer_none();
+	if (!at)
 		qer_add(&c, (struct qhr){0, 0, w, h}, w, h);
-	else if (hole)
-		qer_add_around(&c, *r, *hole, w, h);
-	else
-		qer_add(&c, *r, w, h);
 	pthread_mutex_lock(&qer.lock);
 	struct qer_buf *b = &qer.buf[idx][e];
 	if (color)
@@ -166,7 +161,7 @@ static void qer_cover(int idx, int e, struct q1d_stream_half *out)
 		return;
 	pthread_mutex_lock(&qer.lock);
 	out->ncover = qer.over[idx][e].ncover;
-	memcpy(out->cover, qer.over[idx][e].cover, sizeof(out->cover));
+	memcpy(out->cells, qer.over[idx][e].cells, sizeof(out->cells));
 	pthread_mutex_unlock(&qer.lock);
 }
 

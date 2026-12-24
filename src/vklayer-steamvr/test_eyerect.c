@@ -36,8 +36,60 @@ static unsigned paint(struct qer_cells c, unsigned char b[H][W], int v)
 	return total;
 }
 
+static void add_around(struct qer_cells *c, struct qhr r, struct qhr hole, int ew, int eh)
+{
+	struct qer_cells a = qer_none();
+	qer_add(&a, r, ew, eh);
+	qer_out_of(&a, hole, ew, eh);
+	qer_or(c, &a);
+}
+
+static float rnd(float a, float b) { return a + (b - a) * (float)rand() / (float)RAND_MAX; }
+
+//! Every point of a triangle, of a line, near the eye or off it, lies in the outline's cells; a thin one is far less than its box
+static void outlines(void)
+{
+	double thin = 0, box = 0;
+	for (int t = 0; t < 4000; t++) {
+		float p[4][2], s[6][4];
+		const int n = t % 2 ? 4 : 2;
+		p[0][0] = rnd(-400, 1900), p[0][1] = rnd(-400, 2000);
+		for (int k = 1; k < 4; k++)
+			p[k][0] = rnd(-400, 1900), p[k][1] = t % 7 ? rnd(-400, 2000) : p[0][1];
+		unsigned ns = 0;
+		for (int a = 0; a < n; a++) // (all the pairs: the outline's sides are among them)
+			for (int b = a + 1; b < n; b++, ns++)
+				memcpy(s[ns], p[a], sizeof(p[a])), memcpy(s[ns] + 2, p[b], sizeof(p[b]));
+		struct qer_cells c = qer_none(), r = qer_none();
+		qer_add_outline(&c, (const float(*)[4])s, ns, 4, w, h);
+		float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+		for (int k = 0; k < n; k++)
+			for (int i = 0; i < 2; i++)
+				lo[i] = fminf(lo[i], p[k][i]), hi[i] = fmaxf(hi[i], p[k][i]);
+		for (int k = 0; k < 40; k++) {
+			float a[4], sum = 0, x = rnd(-3, 3), y = rnd(-3, 3);
+			for (int i = 0; i < n; i++)
+				sum += a[i] = k % 3 ? rnd(0, 1) : (float)(rand() % 2) + 1e-3f;
+			for (int i = 0; i < n; i++)
+				x += a[i] / sum * p[i][0], y += a[i] / sum * p[i][1];
+			if (x >= 0 && x < w && y >= 0 && y < h)
+				CHECK((c.row[(int)y / 32] >> ((int)x / 32)) & 1);
+		}
+		qer_add(&r, (struct qhr){(int)floorf(lo[0]) - 5, (int)floorf(lo[1]) - 5, (int)hi[0] + 6, (int)hi[1] + 6}, w, h);
+		struct qer_cells more = c;
+		CHECK(!qer_sub(&more, &r)); // (never beyond the box)
+		if (n == 2)
+			thin += qer_count(&c), box += qer_count(&r);
+	}
+	CHECK(thin < 0.25 * box);
+	struct qer_cells c = qer_none();
+	const float bad[2][4] = {{0.0f / 0.0f, 0, 100, 100}, {-1e30f, -1e30f, 1e30f, 1e30f}};
+	qer_add_outline(&c, bad, 2, 4, w, h); // (no crash; quest1_backdrop.h gives none)
+}
+
 int main(void)
 {
+	outlines();
 	static unsigned char color[4][H][W], meant[H][W], depth[H][W], all[H][W];
 	struct qer_buf b[4];
 	memset(b, 0, sizeof(b));
@@ -46,10 +98,10 @@ int main(void)
 	qer_add(&c, (struct qhr){-50, -50, 5000, 5000}, w, h);
 	CHECK(qer_count(&c) == W * H && paint(c, all, 1) == 1);
 	c = qer_none();
-	qer_add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){330, 330, 630, 630}, w, h);
+	add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){330, 330, 630, 630}, w, h);
 	CHECK(qer_count(&c) == 100 - 64 && paint(c, all, 1) == 4);
 	c = qer_none();
-	qer_add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){400, 400, 410, 410}, w, h);
+	add_around(&c, (struct qhr){320, 320, 640, 640}, (struct qhr){400, 400, 410, 410}, w, h);
 	CHECK(qer_count(&c) == 100);
 	qer_add(&c, (struct qhr){10, 10, 10, 700}, w, h); // nothing
 	CHECK(qer_count(&c) == 100);
@@ -88,7 +140,7 @@ int main(void)
 			if (unknown)
 				qer_add(&c, (struct qhr){0, 0, w, h}, w, h);
 			else if (holed)
-				qer_add_around(&c, r, hole, w, h);
+				add_around(&c, r, hole, w, h);
 			else
 				qer_add(&c, r, w, h);
 			struct qer_cells need = c;
