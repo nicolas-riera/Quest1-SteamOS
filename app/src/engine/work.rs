@@ -1009,10 +1009,10 @@ mod tests {
         let f = plug(&[("A1", At::Installer)]);
         f.change(|q| q[0].steamos = true);
         // out for a while, once in each work
-        let pull = || {
+        let pull = |every: usize| {
             let mut out: Option<Instant> = None;
             move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
-                if n > 0 && q[0].at == At::Installer && out.is_none() && n % 7 == 6 {
+                if n > 0 && q[0].at == At::Installer && out.is_none() && n % every == every - 1 {
                     out = Some(Instant::now());
                     q[0].at = At::Out;
                 } else if q[0].at == At::Out && out.is_some_and(|o| o.elapsed() > Duration::from_millis(400)) {
@@ -1029,12 +1029,19 @@ mod tests {
         });
         let agent = Agent::of("A1");
         let w = Work { tell, ..work("A1") };
-        f.script(pull());
+        f.script(pull(7));
         let p = w.keep(&agent, &d).unwrap();
         assert_eq!(*lost.lock().unwrap(), [true, false]);
-        f.script(pull());
+        f.script(pull(7));
         w.copy(&agent).restore(&p, System::SteamOS).unwrap();
         assert_eq!(*lost.lock().unwrap(), [true, false, true, false]);
+        // the same at the first questions, of what there is and to erase it
+        for every in 1..5 {
+            f.script(pull(every));
+            w.copy(&agent).save(&d, &Versions::default()).unwrap();
+            f.script(pull(every));
+            w.copy(&agent).restore(&p, System::SteamOS).unwrap();
+        }
         let mut wrote = Vec::new();
         f.change(|q| wrote = q[0].wrote.clone());
         wrote.sort();

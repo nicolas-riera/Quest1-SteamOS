@@ -9,6 +9,10 @@
 #include <errno.h>
 #include <sys/types.h>
 
+#ifndef EHOSTDOWN // (Windows, where the test runs too)
+#define EHOSTDOWN 112
+#endif
+
 //! After a send that gave r (errno e): how long to wait, us. *refused: the thread's refusals in a row
 static inline unsigned q1_dead_link_wait(unsigned *refused, ssize_t r, int e)
 {

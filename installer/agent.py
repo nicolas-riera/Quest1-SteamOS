@@ -43,7 +43,7 @@ VERSION = 2
 A = None
 B = None  # the partitions, for a backup (installer/blocks.py)
 state = {"job": None, "state": "idle", "rc": None}
-lines, lock = [], threading.Lock()
+lines, lock, erasing = [], threading.Lock(), threading.Lock()
 
 
 def userdata_dev():
@@ -468,7 +468,8 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "a job is running"})
             copy_job("restore")
             try:
-                B.erase()
+                with erasing:  # (asked twice when the cable was pulled during the first)
+                    B.erase()
             except (OSError, B.Error) as e:
                 return self.reply(500, {"error": str(e)})
             return self.reply(200, {"ok": True})

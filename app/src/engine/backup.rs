@@ -430,14 +430,15 @@ impl Copy<'_> {
 
     fn save_to(&self, folder: &Path, meta: &Versions) -> Res<PathBuf> {
         std::fs::create_dir_all(folder)?;
-        let info = self.agent.get("/info")?;
+        let line = Line::default();
+        let info = self.patient(&line, || self.agent.get("/info"))?;
         let (system, build, version) = match info["system"].as_str() {
             Some("steamos") => (System::SteamOS, info["version"].as_str().unwrap_or("").into(), steamos_version(&info)),
             // (as Horizon OS it would be offered for the way back)
             Some("partial") => return Err(Fault::Told("backup-no-system", Vec::new())),
             _ => (System::Horizon, meta.build.clone(), meta.name.clone()),
         };
-        let v = self.agent.get("/parts")?;
+        let v = self.patient(&line, || self.agent.get("/parts"))?;
         let mut h = Head {
             id: v["id"].as_str().unwrap_or("").into(),
             serial: self.agent.who().into(),
@@ -489,7 +490,7 @@ impl Copy<'_> {
             return Err(Fault::Room(need - free));
         }
         (self.tell)(Event::Start("copy".into()));
-        let (next, line, file) = (AtomicUsize::new(0), Line::default(), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
+        let (next, file) = (AtomicUsize::new(0), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
         let bytes = AtomicU64::new(0);
         let failed: Mutex<Option<Fault>> = Mutex::new(None);
         std::thread::scope(|s| {
@@ -554,7 +555,8 @@ impl Copy<'_> {
         if !h.whole() {
             return Err(damaged("parts"));
         }
-        let v = self.agent.get("/parts")?;
+        let line = Line::default();
+        let v = self.patient(&line, || self.agent.get("/parts"))?;
         if v["id"].as_str() != Some(&h.id) {
             return Err(not_its(&h));
         }
@@ -581,12 +583,13 @@ impl Copy<'_> {
         f.seek(SeekFrom::Start(at))?;
         walk(&mut f, at, |r, p| records.push((Record { ..*r }, p)))?;
         (self.tell)(Event::Start("erase".into()));
-        self.agent.post("/restore", &json!({"wipe": true}))?;
+        // (asked again after a cable pulled meanwhile, it erases again: nothing was written yet)
+        self.patient(&line, || self.agent.post("/restore", &json!({"wipe": true})))?;
         (self.tell)(Event::Done("erase".into()));
 
         // the system first, then the data: two parts of the bar
         let sizes = |data: bool| records.iter().filter(|(r, _)| (h.parts[r.part as usize].name == "userdata") == data).map(|(r, _)| r.raw as u64).sum::<u64>();
-        let (file, line, gone) = (Mutex::new(f), Line::default(), AtomicBool::new(false));
+        let (file, gone) = (Mutex::new(f), AtomicBool::new(false));
         for (step, data) in [(h.system.step(), false), ("data", true)] {
             let total = sizes(data).max(1);
             (self.tell)(Event::Start(step.into()));
