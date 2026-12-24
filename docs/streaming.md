@@ -3470,6 +3470,16 @@ places, not contents.
 
 The figures by scene are in [performance.md](performance.md).
 
+**What a read of the whole path found (2026-12-24, 23:30)**, that benches of minutes had not shown; each is fixed and has a test off the headset:
+
+- *"No frame shows the stream", at random.* `now - atomic_load(&asked_ns)` with the clock read first: a frame of vrcompositor's that stored its time between
+  the two made the difference 2^64 less a little. The pictures went back to vrcompositor's frames for 50 ms. The same pattern was in the walls' switch, the half
+  rate, the page's hold and "a stream shows"; all go by `ns_since` (quest1_compat_core.h) now, and tests/test_layer_times.py refuses the pattern.
+- *A picture that could not go by itself was black for the frames already recorded.* They have Monado's last picture now, as long as Monado has one (`qmc.pictured`).
+- *The PC changes the stream's size.* The last picture would have stayed until the stream's end: buffers of the old size were taken for "all in use". The pictures
+  go with vrcompositor's frames until the old buffers are freed (10 s). Not tried with a real change of size.
+- *A mesh of the walls freed while the copy draws it* from the list before the newest one: it is waited for too (`ql.drawn`).
+
 ## 2026-12-24: The spectator's picture drawn into the encoder's memory
 
 The owner: the PC's view of the headset (Remote Play's spectator) "really makes the headset lag"; vrcompositor has to hold the panels' rate with it,

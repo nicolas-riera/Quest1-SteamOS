@@ -41,6 +41,7 @@ static struct
 		float proj[16], off[3], more[2]; //!< more: vrcompositor's half size of the view, over the view's own
 	} eye[2];
 	struct ql_walls walls;            //!< the last frame's
+	struct ql_walls drawn;            //!< those the thread draws, or drew last; written under both locks, read by the thread with `use` alone
 	_Atomic uint64_t walls_ns;        //!< when the newest picture got them, 0: it has none
 	_Atomic uint32_t baked;           //!< the key colour taken out of the newest picture
 	// of the last minute, the thread's own
@@ -68,7 +69,11 @@ static void ql_off_locked(void)
 }
 
 //! Whether the newest picture has the play area's walls
-static bool ql_walls_shown(void) { return q1w_carried(atomic_load(&ql.walls_ns), now_ns()); }
+static bool ql_walls_shown(void)
+{
+	const uint64_t since = atomic_load(&ql.walls_ns); // (read before the clock: ns_since)
+	return q1w_carried(since, now_ns());
+}
 
 //! Whether the newest picture still has the PC's key colour in it, which the walls' lines would be taken for
 static bool ql_keyed(void) { return qcp_stream_keyed() && !atomic_load(&ql.baked); }
@@ -102,6 +107,7 @@ static void ql_buffer_gone(VkBuffer b)
 		ql.walls.l.ns = 0;
 		wait = true; // (the thread may have taken them just before)
 	}
+	wait = wait || (ql.drawn.l.ns && q1w_reads(&ql.drawn.l, (uint64_t)b)); // (a newer frame's may have come since it took its own)
 	pthread_mutex_unlock(&ql.lock);
 	if (wait)
 		ql_image_gone();
@@ -249,6 +255,7 @@ static bool ql_send(struct qd_swapchain *sc, int s, struct q1d_msg *m, uint32_t 
 	if (sent) {
 		qmc.b[s].baked = baked;
 		qmc.newest = s;
+		qmc.pictured = true;
 		atomic_store(&ql.walls_ns, walls ? now_ns() : 0);
 		atomic_store(&ql.baked, baked);
 		if (!atomic_load(&ql.on)) {
@@ -300,7 +307,15 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	// a buffer that Monado does not read
 	pthread_mutex_lock(&qmc.lock);
 	int s = -1;
-	if (!qmc.failed && (!qmc.n || (qmc.w == c.w && qmc.h == c.h))) {
+	if (qmc.n && (qmc.w != c.w || qmc.h != c.h)) {
+		// The PC changed the stream's size: with vrcompositor's frames until the old buffers go (qmc_want_size, told the new size here, no longer
+		// asks for them). Taken for "Monado has them all", the last picture stayed for as long as the stream went on.
+		pthread_mutex_unlock(&qmc.lock);
+		atomic_store(&qcp_frame_w, c.w);
+		atomic_store(&qcp_frame_h, c.h);
+		return false;
+	}
+	if (!qmc.failed) {
 		s = qmc_free_locked();
 		if (s < 0 && qmc_make_locked(sc, c.w, c.h))
 			s = (int)qmc.n - 1;
@@ -336,26 +351,26 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	if (ql.times)
 		stamp(ql.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ql.times, 1);
 	// the walls of vrcompositor's last frame, where they lie in this picture
-	static struct ql_walls walls; // (the thread's own)
+	const struct ql_walls *const walls = &ql.drawn;
 	bool drawn = false;
 	if (over.fb && qwd.ok && srgb && (baked || !qcp_stream_keyed())) {
 		pthread_mutex_lock(&ql.lock);
 		const bool have = q1w_carried(ql.walls.l.ns, now_ns());
 		if (have)
-			walls = ql.walls;
+			ql.drawn = ql.walls;
 		pthread_mutex_unlock(&ql.lock);
 		drawn = have;
 		for (int h = 0; h < 2 && drawn; h++) {
 			const struct q1d_stream_half *sh = &m.stream.half[h];
 			const uint32_t parts = q1w_link_parts(&over.part[over.n], h, sh->uv, sh->place, sh->tile, c.w, c.h);
 			drawn = parts > 0;
-			for (uint32_t i = over.n; i < over.n + parts && drawn && walls.l.n[h]; i++)
-				drawn = q1w_view_from(&over.part[i], &pic[h], walls.way, walls.l.px[h]);
+			for (uint32_t i = over.n; i < over.n + parts && drawn && walls->l.n[h]; i++)
+				drawn = q1w_view_from(&over.part[i], &pic[h], walls->way, walls->l.px[h]);
 			over.n += parts;
 		}
-		over.l = &walls.l;
+		over.l = &walls->l;
 		for (uint32_t i = 0; i < over.n && drawn; i++)
-			if (walls.l.n[over.part[i].half])
+			if (walls->l.n[over.part[i].half])
 				qwd_record(d, ql.cb, &over, &over.part[i]);
 	}
 	if (ql.times)
@@ -388,6 +403,9 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 		}
 	}
 	const uint64_t t2 = now_ns();
+	pthread_mutex_lock(&ql.lock);
+	ql.drawn.l.ns = 0; // (the GPU is done with them)
+	pthread_mutex_unlock(&ql.lock);
 	if (r == VK_SUCCESS && !ahead) {
 		sent = ql_send(sc, s, &m, baked, drawn, -1);
 		t1 = t2;
@@ -429,7 +447,7 @@ static void *ql_thread(void *arg)
 	for (;;) {
 		const struct q1_poses *p = qsp_poses();
 		const uint64_t now = now_ns();
-		if (!p || now - atomic_load(&ql.asked_ns) > QL_OLD_NS) {
+		if (!p || ns_since(&ql.asked_ns) > QL_OLD_NS) {
 			if (ql_live()) {
 				pthread_mutex_lock(&qmc.lock);
 				ql_off_locked();

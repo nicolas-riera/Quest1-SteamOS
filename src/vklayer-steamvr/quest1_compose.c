@@ -116,6 +116,7 @@ static struct
 	unsigned frames, nopic, noview, made_log;
 	struct qkv kv; //!< the last view of each half, for the frames that have none (qmc_keep_view)
 	uint64_t log_ns;
+	bool pictured;    //!< Monado has a picture that came by itself, on this connection and in these buffers
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
 	float key[4];     //!< the last frame's key: transparent up to, opaque from, floor; whether its picture holds sRGB values
 	uint32_t colour;  //!< ... and the last key colour there was
@@ -149,6 +150,7 @@ static void qmc_mon_connected(void)
 	qmc.sent_sock = 0;
 	qmc.sent = 0;
 	qmc.lent = 0; // (the last Monado's)
+	qmc.pictured = false;
 	ql_off_locked();
 	pthread_mutex_unlock(&qmc.lock);
 }
@@ -267,6 +269,7 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 	qmc.latest = -1;
 	qmc.lent = 0;
 	qmc.taken = 0;
+	qmc.pictured = false;
 	ql_off_locked();
 	qmc.failed = false; // (another size can be made then)
 	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
@@ -377,11 +380,11 @@ static bool qmc_composes(VkCommandBuffer cb)
 }
 
 //! qcp_record, a composited frame's new picture: the buffer it is copied into (its framebuffer for the copy pass), -1
-//! if none (cannot happen: qmc_want kept one free).
-static int qmc_take(VkFramebuffer *fb)
+//! if none (another size than the frame before's: qmc_want kept one free).
+static int qmc_take(VkFramebuffer *fb, uint32_t w, uint32_t h)
 {
 	pthread_mutex_lock(&qmc.lock);
-	int s = qmc_free_locked();
+	int s = qmc.w == w && qmc.h == h ? qmc_free_locked() : -1; // (the first picture of a new size: vrcompositor's own copy)
 	if (s >= 0)
 		*fb = qmc.b[s].fb;
 	qmc.taken = s + 1;
@@ -1079,8 +1082,10 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
 		if (qmc_send_locked(sc))
 			*out = qmc.params[idx];
-		if (out->buf >= 0 && out->live && !ql_live())
-			out->buf = -1; // (no picture of its own, and Monado has none any more)
+		// (no picture of its own. One that was recorded before the pictures went back to the frames still has Monado's last one: without it, it was
+		// black for each picture that could not go by itself, until 2026-12-24)
+		if (out->buf >= 0 && out->live && !qmc.pictured)
+			out->buf = -1;
 	}
 	pthread_mutex_unlock(&qmc.lock);
 }

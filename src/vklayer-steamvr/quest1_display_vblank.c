@@ -383,7 +383,7 @@ static _Atomic uint64_t qd_empty_ns; //!< when the last one was counted: a strea
 //! Periods from one vblank to the next
 static int qd_vblank_every(void)
 {
-	return now_ns() - atomic_load(&qd_empty_ns) < 100000000ull ? q1_vblank_every(atomic_load(&qd_empty_frames)) : 1;
+	return ns_since(&qd_empty_ns) < 100000000ull ? q1_vblank_every(atomic_load(&qd_empty_frames)) : 1;
 }
 
 //! A frame of vrcompositor's was just handed to Monado, rendered.

@@ -55,6 +55,15 @@ static uint64_t now_ns(void)
 	return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
 }
 
+//! How long ago `t` was stored by whichever thread; 0 for a moment ago. The stored time is read first: `now_ns() - atomic_load(t)` reads the clock first,
+//! and a store between the two gave 2^64 less a little, "long ago", at random (found by review on 2026-12-24: a stream's pictures went back to
+//! vrcompositor's frames for 50 ms that way).
+static inline uint64_t ns_since(const _Atomic uint64_t *t)
+{
+	const uint64_t then = atomic_load(t), now = now_ns();
+	return now > then ? now - then : 0;
+}
+
 // --- advertised extensions ------------------------------------------------------------------------
 
 static char fake_names[16][VK_MAX_EXTENSION_NAME_SIZE];

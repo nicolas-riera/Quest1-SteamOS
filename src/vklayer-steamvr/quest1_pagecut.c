@@ -398,10 +398,10 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 			if (qpg_hud_over(s->eye, p->rect))
 				qpg_hold();
 		}
-		if (would && now_ns() - atomic_load(&qpg.hold_ns) <= QPG_HOLD_NS)
+		if (would && ns_since(&qpg.hold_ns) <= QPG_HOLD_NS)
 			atomic_fetch_add(&qpg.n_held, 1);
 		// held: drawn whole, but what is drawn after it is looked at all the same, or the page went away for a frame each second
-		if (would && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS) {
+		if (would && ns_since(&qpg.hold_ns) > QPG_HOLD_NS) {
 			would = false;
 			float part[4];
 			const unsigned na = s->pg_nahead;
