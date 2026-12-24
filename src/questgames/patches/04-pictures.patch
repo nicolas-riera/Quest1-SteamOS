@@ -1,0 +1,47 @@
+The games' pictures: all those that Meta's answer has, not one of them, and a smaller limit for each.
+
+diff --git a/src/common/http/client.cpp b/src/common/http/client.cpp
+--- a/src/common/http/client.cpp
++++ b/src/common/http/client.cpp
+@@ -631,7 +631,8 @@ std::string get_image(std::string url, std::stop_token stop) {
+   for (int i = 0; i < 8; ++i) {
+     if (!allowed_delivery(url))
+       throw std::runtime_error("Artwork URL is outside Meta delivery domains.");
+-    auto r = memory(url, nullptr, 20 * 1024 * 1024, stop);
++    // Encore: what is wanted, 8 MB at most and 15 s (an own Accept header sets it); no token goes with it, as before.
++    auto r = memory(url, nullptr, 8 * 1024 * 1024, stop, {{"Accept", "image/webp,image/png,image/jpeg"}});
+     if (redirected(r.status)) {
+       url = redirect(url, r);
+       continue;
+diff --git a/src/common/meta/store.cpp b/src/common/meta/store.cpp
+--- a/src/common/meta/store.cpp
++++ b/src/common/meta/store.cpp
+@@ -1,4 +1,5 @@
+ #include "common/meta/store.h"
++#include "encore/rules.h"
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+@@ -160,6 +161,9 @@ Game card(const Json &j) {
+     if (!g.icon.empty())
+       break;
+   }
++  for (const auto &[key, kind] : encore::kPictures)
++    if (auto uri = str(field(j, key), "uri"); encore::picture_address(uri))
++      g.pictures.try_emplace(std::string(kind), std::move(uri));
+   g.platform = platform(j);
+   // Quest OS components and home environments are entitlements too, but not
+   // games: first-party packages the store never offers, and environments.
+diff --git a/src/common/meta/store.h b/src/common/meta/store.h
+--- a/src/common/meta/store.h
++++ b/src/common/meta/store.h
+@@ -8,6 +8,9 @@ struct Game {
+       ownership_account;
+   std::string package;  // Android package of the live build; empty when unknown
+   std::string icon;     // the listing's square app icon; not cached in library.json
++  // Encore: every picture the answer has, by what it is for (encore/rules.h, kPictures): their addresses on Meta's
++  // delivery servers, signed and good for some days.
++  std::map<std::string, std::string> pictures;
+   // The listing's latest build (binary id, version code), which the library
+   // compares with the installed build to show an update without asking for
+   // every game's details. The details' Quest 3 build wins once fetched.

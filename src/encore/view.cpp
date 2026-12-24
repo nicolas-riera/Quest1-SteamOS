@@ -1,6 +1,8 @@
 // view.cpp: see view.h.
 #include "view.h"
 
+#include "art.h"
+
 #include <pango/pangocairo.h>
 
 #include <algorithm>
@@ -161,18 +163,41 @@ void View::mark(double x, double y, double s)
 	cairo_restore(cr);
 }
 
+//! `s` in the place, as art.h says. What it leaves free has the same picture behind, large and dark.
+void View::placed(cairo_surface_t *s, double x, double y, double w, double h)
+{
+	const double iw = cairo_image_surface_get_width(s), ih = cairo_image_surface_get_height(s);
+	const Place p = place(iw, ih, w, h), all = place(iw, ih, w, h, 1);
+	auto paint = [&](const Place &at) {
+		cairo_save(cr);
+		cairo_translate(cr, x + at.x, y + at.y);
+		cairo_scale(cr, at.w / iw, at.h / ih);
+		cairo_set_source_surface(cr, s, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	};
+	cairo_save(cr);
+	cairo_rectangle(cr, x, y, w, h);
+	cairo_clip(cr);
+	color(cr, Deep);
+	cairo_paint(cr);
+	if (p.whole) {
+		paint(all);
+		color(cr, Deep, .75);
+		cairo_paint(cr);
+	}
+	paint(p);
+	cairo_restore(cr);
+}
+
 void View::picture(const Game &g, double x, double y, double w, double h, double r)
 {
 	cairo_save(cr);
 	rounded(cr, x, y, w, h, r);
 	cairo_clip(cr);
-	cairo_surface_t *s = cover && !g.cover.empty() ? cover(g.cover) : nullptr;
+	cairo_surface_t *s = cover ? cover(g, w) : nullptr;
 	if (s) {
-		const double iw = cairo_image_surface_get_width(s), ih = cairo_image_surface_get_height(s), k = std::max(w / iw, h / ih);
-		cairo_translate(cr, x + (w - iw * k) / 2, y + (h - ih * k) / 2);
-		cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, s, 0, 0);
-		cairo_paint(cr);
+		placed(s, x, y, w, h);
 	} else {
 		// no picture: a colour of the game's own, and its name
 		unsigned hash = 2166136261u;
@@ -395,28 +420,24 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 	head(m);
 }
 
-void View::art(cairo_t *c, double w, double h, const Game *g)
+void View::art(cairo_t *c, double w, double h, const Game *g, cairo_surface_t *s, bool titled)
 {
 	cr = c, W = w, H = h;
 	color(cr, Deep);
 	cairo_paint(cr);
 	if (!g) {
-		const double s = std::min(w, h) * .5;
-		mark((w - s) / 2, (h - s) / 2 - (h > w ? h * .06 : 0), s);
+		const double size = std::min(w, h) * .5;
+		mark((w - size) / 2, (h - size) / 2 - (h > w ? h * .06 : 0), size);
 		if (h > w)
 			text(w / 2, h * .72, "Encore", w / 9, Text, 0, true, 1);
 		return;
 	}
-	cairo_surface_t *s = cover ? cover(g->cover) : nullptr;
-	if (!s || w >= h) {
+	if (!s) {
+		cover = nullptr;
 		picture(*g, 0, 0, w, h, 0);
 		return;
 	}
-	// upright, from a picture that lies: it fills the back, dark, and is whole in the middle
-	picture(*g, 0, 0, w, h, 0);
-	color(cr, Deep, .72);
-	cairo_paint(cr);
-	const double k = w / cairo_image_surface_get_width(s), ph = cairo_image_surface_get_height(s) * k;
-	picture(*g, 0, h * .4 - ph / 2, w, ph, 0);
-	text(w / 2, h * .4 + ph / 2 + 36, g->name, w / 13, Text, w - 60, true, 1, 3);
+	placed(s, 0, 0, w, h);
+	if (!titled && h > w)
+		text(w / 2, h * .74, g->name, w / 13, Text, w - 60, true, 1, 3);
 }

@@ -147,7 +147,7 @@ COMPONENTS = {
                      tests=["src/btsdpmtu/test_sdpmtu.c", "src/btsdpmtu/test_hid_output.c"],
                      headset="pairing a WMR controller (it works without being turned off and on, and stays while Steam's "
                              "Bluetooth page looks for devices)"),
-    "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "tests/test_encore.py"],
+    "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py"],
                    headset="the window in the dashboard, Meta's sign-in page, a game's entry in Steam"),
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)
     "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py"],

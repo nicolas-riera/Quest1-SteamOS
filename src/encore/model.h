@@ -10,7 +10,7 @@
 #include "json.h"
 
 struct Game {
-	std::string id, name, publisher, cover;
+	std::string id, name, publisher;
 	uint64_t trial = 0; // seconds of play of a free trial, 0: owned
 	bool installed = false, partial = false, checked = false;
 	std::string version;
@@ -31,6 +31,7 @@ struct Model {
 	Page page = Page::Start, before = Page::Library;
 	bool engine = false;
 	std::string account, url;
+	std::string art; // the folder of the games' pictures, encore-cli's
 	std::vector<Game> games;
 	int chosen = -1;
 	uint64_t free = 0;
@@ -41,6 +42,7 @@ struct Model {
 	uint64_t done = 0, total = 0;
 	bool playing = false, stopping = false;
 	bool steam_due = false; // what is installed changed or was just read: Steam's library follows (main.cpp)
+	bool pictures_due = false; // Meta gave new addresses: those that did not come are asked for again
 	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
@@ -174,6 +176,7 @@ struct Model {
 			return begin("status", "", {"cli", "status"});
 		}
 		if (what == "status") {
+			art = j["art"].text;
 			account = j["account"].text;
 			if (account.empty()) {
 				page = Page::SignIn;
@@ -209,6 +212,7 @@ struct Model {
 			error = word;
 			if (!ok)
 				return {};
+			pictures_due = true;
 			const std::string open = current() ? current()->id : "";
 			std::vector<Game> old;
 			old.swap(games);
@@ -244,6 +248,7 @@ struct Model {
 			} else if (what == "remove" && ok) {
 				g->installed = g->partial = false;
 				g->bytes = 0;
+				pictures_due = true; // they went with it; its tile has one again
 			}
 			steam_due |= ok && (what == "install" || what == "remove");
 		}
@@ -264,7 +269,7 @@ private:
 	void merge(const Json &i, const Json &complete)
 	{
 		Game g;
-		g.id = i["id"].text, g.name = i["name"].text, g.publisher = i["publisher"].text, g.cover = i["cover"].text;
+		g.id = i["id"].text, g.name = i["name"].text, g.publisher = i["publisher"].text;
 		g.trial = uint64_t(i["trial"].number);
 		g.installed = bool(complete);
 		g.bytes = uint64_t(i["bytes"].number);

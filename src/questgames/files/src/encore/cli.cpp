@@ -7,7 +7,9 @@
 //   encore-cli library                    what the account owns, asked of Meta now
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
-//   encore-cli remove ID                  the game's files; its saves stay
+//   encore-cli remove ID                  the game's files and pictures; its saves stay
+//   encore-cli art                        fetches pictures: on stdin a line for each game, "ID" (one for the library's page) or
+//                                         "ID all" (every kind); {"art": ID} when one came, {"looked": ID} when done with it
 //   encore-cli play ID [--log-level N]    asks Meta whether the account owns it, starts it, waits; stops it at SIGTERM
 //
 // The last line has "ok": true, or "error" (a word of kErrors, which the app translates) and "text" (English, for the log).
@@ -25,10 +27,12 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include "common/download/asset_files.h"
 #include "common/download/manager.h"
 #include "common/file_ops.h"
+#include "common/http/client.h"
 #include "common/library/library.h"
 #include "common/library/trial.h"
 #include "common/log.h"
@@ -54,6 +58,7 @@ void say(const Json& line) { std::cout << line.dump(-1, ' ', false, Json::error_
 struct Here {
   fs::path data = paths::data_dir();
   fs::path games = data / "games";
+  fs::path art = data / "art";  // a folder a game: landscape, hero, square, portrait, logo, icon, as they came
   mutable meta::AccountVault vault{data};
 
   std::optional<std::pair<std::string, Session>> account() const {
@@ -90,7 +95,7 @@ Failure explain(const std::exception& e, const char* otherwise) {
 }
 
 Json game_line(const meta::Game& g, const library::Install* install) {
-  Json j{{"id", g.id}, {"name", g.name}, {"publisher", g.publisher}, {"cover", g.image}, {"icon", g.icon}};
+  Json j{{"id", g.id}, {"name", g.name}, {"publisher", g.publisher}};
   if (g.trial_seconds) j["trial"] = g.trial_seconds;
   if (install) j["install"] = {{"version", install->plan.version}, {"bytes", install->bytes}, {"complete", install->complete}};
   return j;
@@ -103,9 +108,9 @@ int status(const Here& here) {
   for (const auto& i : here.installs()) {
     const auto g = known.find(i.plan.app_id);
     games.push_back({{"id", i.plan.app_id}, {"name", g == known.end() ? i.plan.package : g->second.name},
-                     {"cover", g == known.end() ? "" : g->second.image}, {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
+                     {"package", i.plan.package}, {"version", i.plan.version}, {"bytes", i.bytes}, {"complete", i.complete}});
   }
-  Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}};
+  Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}, {"art", here.art.string()}};
   if (auto a = here.account())
     out["account"] = a->second.display_name.empty() ? a->second.alias : a->second.display_name;
   say(out);
@@ -138,6 +143,8 @@ int sign_out(const Here& here) {
   for (const auto& a : here.vault.index().accounts) here.vault.sign_out(a.key);
   std::error_code ignored;
   fs::remove(here.data / "library.json", ignored);
+  fs::remove(here.data / "pictures.json", ignored);
+  fs::remove_all(here.art, ignored);
   say({{"ok", true}});
   return 0;
 }
@@ -149,6 +156,15 @@ int list(const Here& here) {
   std::ranges::sort(snapshot.games, {}, &meta::Game::name);
   library::save(here.data / "library.json", snapshot.games);
   const auto installs = here.installs();
+  Json pictures = Json::object();
+  for (const auto& g : snapshot.games) pictures[g.id] = g.pictures;
+  paths::atomic_write(here.data / "pictures.json", pictures.dump());
+  // the pictures of a game that is neither the account's any more nor installed
+  std::error_code none;
+  for (const auto& folder : fs::directory_iterator(here.art, none))
+    if (const auto id = folder.path().filename().string();
+        snapshot.complete && !pictures.contains(id) && std::ranges::none_of(installs, [&](const auto& i) { return i.plan.app_id == id; }))
+      fs::remove_all(folder.path(), none);
   Json games = Json::array();
   for (const auto& g : snapshot.games) {
     auto i = std::ranges::find(installs, g.id, [](const auto& x) { return x.plan.app_id; });
@@ -215,7 +231,73 @@ int remove(const Here& here, const std::string& id) {
       any = true;
     }
   if (!any) throw Failure("not-installed", "The game is not installed");
+  std::error_code none;
+  fs::remove_all(here.art / id, none);
   say({{"ok", true}, {"free", fs::space(here.data).available}});
+  return 0;
+}
+
+// One game's pictures. Nothing waits for them, and one that does not come is no error: the next look asks again, a kind that
+// Meta does not have a week later.
+void look(const Here& here, const Json& addresses, const std::string& id, bool all) {
+  const auto folder = here.art / id;
+  fs::create_directories(folder);
+  const auto has = [&](const std::string& kind) { return fs::exists(folder / kind); };
+  const auto given_up = [&](const std::string& kind) {
+    std::error_code none;
+    const auto when = fs::last_write_time(folder / (kind + ".none"), none);
+    return !none && fs::file_time_type::clock::now() - when < std::chrono::days(7);
+  };
+  // no token and no name of the account's goes with these requests (common/http/client.cpp, get_image)
+  const auto fetch = [&](const std::string& kind, const std::string& url) {
+    if (!encore::picture_address(url)) return;
+    try {
+      const auto bytes = http::get_image(url);
+      if (!encore::picture_bytes(bytes)) return;
+      const auto part = folder / (kind + "." + std::to_string(current_process_id()));
+      paths::atomic_write(part, bytes);
+      fs::rename(part, folder / kind);
+      say({{"art", id}, {"kind", kind}});
+    } catch (const std::exception& e) {
+      log::warn("encore", "The {} picture of {} did not come: {}", kind, id, e.what());
+    }
+  };
+  const auto& mine = field(addresses, id);
+  for (const auto& [key, name] : encore::kPictures) {
+    const std::string kind(name);
+    if ((all || kind == "landscape") && !has(kind)) fetch(kind, str(mine, kind));
+  }
+  // The library's answer often lacks the wide ones; the game's public page has them (asked without the account).
+  const bool landscape = !has("landscape") && !given_up("landscape"), hero = all && !has("hero") && !given_up("hero");
+  if (landscape || hero) try {
+      const auto page = http::get_public("https://www.meta.com/experiences/" + id + "/");
+      for (const auto& [wanted, kind, url] : {std::tuple{landscape, "landscape", meta::cover_from_page(page)},
+                                              std::tuple{hero, "hero", encore::page_hero(page)}}) {
+        if (wanted && url.empty()) paths::atomic_write(folder / (std::string(kind) + ".none"), "");
+        if (wanted) fetch(kind, url);
+      }
+    } catch (const std::exception& e) {
+      log::warn("encore", "The store page of {} did not come: {}", id, e.what());
+    }
+  // the page of the library takes what there is
+  for (const std::string kind : {"hero", "square"})
+    if (!all && !has("landscape") && !has("hero") && !has("square")) fetch(kind, str(mine, kind));
+}
+
+int art(const Here& here) {
+  Json addresses = Json::object();
+  if (const auto file = here.data / "pictures.json"; fs::exists(file)) addresses = paths::read_json(file);
+  for (std::string line; !stopping && std::getline(std::cin, line);) {
+    const auto id = line.substr(0, line.find(' '));
+    if (!encore::app_id(id)) continue;
+    try {
+      look(here, addresses, id, line.ends_with(" all"));
+    } catch (const std::exception& e) {
+      log::warn("encore", "Pictures of {}: {}", id, e.what());
+    }
+    say({{"looked", id}});
+  }
+  say({{"ok", true}});
   return 0;
 }
 
@@ -324,6 +406,7 @@ int main(int argc, char** argv) {
     if (command == "sign-in") return sign_in(here);
     if (command == "sign-out") return sign_out(here);
     if (command == "library") return list(here);
+    if (command == "art") return art(here);
     if (command == "details") return details(here, id);
     if (command == "install") return otherwise = "download", install(here, id);
     if (command == "remove") return otherwise = "remove", remove(here, id);

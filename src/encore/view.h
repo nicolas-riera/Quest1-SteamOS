@@ -30,15 +30,17 @@ struct View {
 	Words words;
 	double px = -1, py = -1, scroll = 0; // the pointer; the library's scroll
 	bool pressed = false;
-	std::function<cairo_surface_t *(const std::string &url)> cover; // its picture, or null while it is not there
+	//! A game's picture for a place that wide, or null while it is not there
+	std::function<cairo_surface_t *(const Game &g, double w)> cover;
 	std::vector<Hit> hits;
 
 	void draw(cairo_t *cr, double w, double h, const Model &m);
 	//! What is under the pointer.
 	Hit at(double x, double y) const;
 	double scroll_max = 0;
-	//! A picture for Steam's library, w x h: the game's cover, or its name; Encore's own without a game.
-	void art(cairo_t *cr, double w, double h, const Game *g);
+	//! A picture for Steam's library, w x h: from `s`, one of the game's (art.h); its name without one; Encore's own without a
+	//! game. `titled`: covers have the title in them, the hero has not.
+	void art(cairo_t *cr, double w, double h, const Game *g, cairo_surface_t *s, bool titled);
 
 private:
 	cairo_t *cr = nullptr;
@@ -53,6 +55,7 @@ private:
 	void bar(double x, double y, double w, double part);
 	void mark(double x, double y, double size);
 	void picture(const Game &g, double x, double y, double w, double h, double r);
+	void placed(cairo_surface_t *s, double x, double y, double w, double h);
 	void head(const Model &m);
 	void middle(const Model &m);
 	void library(const Model &m);

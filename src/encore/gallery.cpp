@@ -2,6 +2,7 @@
 //   gallery FOLDER WORDS.json [WIDTHxHEIGHT] [page...]
 #include <cairo.h>
 
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -22,6 +23,36 @@ static Model with(std::vector<const char *> lines, std::function<Command(Model &
 	if (then)
 		then(m);
 	return m;
+}
+
+//! Covers of games that do not exist: hills under a sun, in colours of the name's.
+static cairo_surface_t *made_up(const Game &g)
+{
+	static std::map<std::string, cairo_surface_t *> kept;
+	auto &s = kept[g.id];
+	if (s || g.id == "10005") // one without any picture
+		return s;
+	unsigned n = 7;
+	for (unsigned char c : g.name)
+		n = n * 31 + c;
+	s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 800, 450);
+	cairo_t *cr = cairo_create(s);
+	const double hue = n % 97 / 97.0;
+	auto paint = [&](double k, double dark) {
+		cairo_set_source_rgb(cr, dark * (.5 + .5 * std::cos(6.28 * (hue + k))), dark * (.5 + .5 * std::cos(6.28 * (hue + k + .33))),
+				     dark * (.5 + .5 * std::cos(6.28 * (hue + k + .67))));
+	};
+	paint(0, .95), cairo_paint(cr);
+	paint(.15, 1), cairo_arc(cr, 200 + n % 400, 150, 70, 0, 6.29), cairo_fill(cr);
+	for (int hill = 0; hill < 3; hill++) {
+		paint(.35 + hill * .1, .75 - hill * .2);
+		cairo_move_to(cr, 0, 450);
+		for (int x = 0; x <= 800; x += 10)
+			cairo_line_to(cr, x, 240 + hill * 60 + 40 * std::sin(x / (90.0 - hill * 20) + n % 13 + hill * 2));
+		cairo_line_to(cr, 800, 450), cairo_fill(cr);
+	}
+	cairo_destroy(cr);
+	return s;
 }
 
 int main(int argc, char **argv)
@@ -110,6 +141,7 @@ int main(int argc, char **argv)
 		if (!wanted)
 			continue;
 		View v;
+		v.cover = [](const Game &g, double) { return made_up(g); };
 		v.words.load(argv[2], v.words.words);
 		if (name == "5-library")
 			v.px = 420, v.py = 300; // the pointer over a game

@@ -26,9 +26,11 @@ static Model listed()
 	Model m;
 	assert(line(m.start()) == "setup check");
 	assert(answer(m, R"({"ok":true})") == "cli status");
-	assert(answer(m, R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","complete":true}]})") == "cli library");
+	assert(answer(m, R"({"ok":true,"account":"A","art":"/a","installed":[{"id":"10001","name":"One","complete":true}]})") == "cli library");
+	assert(m.art == "/a" && !m.pictures_due);
 	assert(m.page == Page::Library && m.games.size() == 1 && m.games[0].installed); // before Meta answers
-	assert(answer(m, Library) == "");
+	assert(answer(m, Library) == "" && m.pictures_due);
+	m.pictures_due = false;
 	return m;
 }
 
@@ -91,7 +93,7 @@ int main()
 	m.steam_due = false;
 	assert(m.remove().none() && m.sure && line(m.remove()) == "cli remove 10003"); // the second press does it
 	answer(m, R"({"ok":true})");
-	assert(!m.current()->installed && m.play().none() && m.steam_due);
+	assert(!m.current()->installed && m.play().none() && m.steam_due && m.pictures_due);
 
 	// the library again: the open game stays open, or its page closes when the account has it no more
 	m.refresh();

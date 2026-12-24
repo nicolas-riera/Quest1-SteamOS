@@ -3,7 +3,9 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace encore {
 // Every word that "error" can be; the app has a sentence for each, in every language.
@@ -53,5 +55,55 @@ constexpr const char* error_word(std::string_view text, const char* otherwise) {
   for (const auto& r : rules)
     if (text.find(r.part) != std::string_view::npos) return r.word;
   return otherwise;
+}
+
+// --- the games' pictures
+// The fields of a game in Meta's answers that hold a picture ({"uri": ...}), the best of a kind first. Seen: the first five in
+// Venture's store code (card()), cover_portrait_image and hero_image in the store's public page (2026-12-24: 720x405, 720x720,
+// 360x515, 2048x614). The logos' names are Meta's own as others have published them: taken if they are there.
+inline constexpr std::pair<std::string_view, std::string_view> kPictures[] = {
+    {"cover_landscape_image", "landscape"}, {"medium_landscape_image", "landscape"}, {"hero", "hero"},
+    {"cover_square_image", "square"},       {"icon_image", "icon"},                  {"cover_portrait_image", "portrait"},
+    {"hero_image", "hero"},                 {"logo_transparent_image", "logo"},      {"logo_image", "logo"}};
+
+// A picture comes from Meta's public delivery servers, over https, and from nowhere else.
+constexpr bool picture_address(std::string_view url) {
+  constexpr std::string_view https = "https://";
+  if (!url.starts_with(https) || url.size() > 4096) return false;
+  for (char c : url)
+    if (c <= ' ' || c == '"' || c == '\\' || c > '~') return false;
+  const auto host = url.substr(https.size(), url.find_first_of("/?#", https.size()) - https.size());
+  if (host.find_first_of("@:") != host.npos) return false;
+  for (std::string_view of : {std::string_view(".oculuscdn.com"), std::string_view(".fbcdn.net")})
+    if (host.size() > of.size() && host.ends_with(of)) return true;
+  return false;
+}
+
+// What a file starts with when it is one of the pictures the app reads.
+constexpr bool picture_bytes(std::string_view b) {
+  return (b.size() > 16 && b.starts_with("RIFF") && b.substr(8, 4) == "WEBP") || b.starts_with("\x89PNG\r\n") ||
+         b.starts_with("\xff\xd8\xff");
+}
+
+// The address of the wide picture in a game's public store page: "hero_image":{"uri":"..."}, a JSON string.
+inline std::string page_hero(std::string_view page) {
+  constexpr std::string_view mark = R"("hero_image":{"uri":")";
+  auto at = page.find(mark);
+  if (at == page.npos) return {};
+  std::string out;
+  for (at += mark.size(); at < page.size() && page[at] != '"' && out.size() < 4096; ++at) {
+    if (page[at] != '\\') {
+      out += page[at];
+      continue;
+    }
+    if (++at >= page.size()) return {};
+    if (page[at] == 'u' && page.substr(at, 5) == "u0026")
+      out += '&', at += 4;
+    else if (page[at] == '/')
+      out += '/';
+    else
+      return {};
+  }
+  return picture_address(out) ? out : std::string();
 }
 }  // namespace encore

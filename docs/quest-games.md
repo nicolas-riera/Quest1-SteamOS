@@ -115,11 +115,37 @@ break it at any time.
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
 
+### The games' pictures
+
+2026-12-24. They are Meta's own, on Meta's public delivery servers (WebP, addresses signed for some days). What a store page showed that day:
+
+| Kind | Size | Where it goes |
+| --- | --- | --- |
+| landscape | 720x405, 2560x1440 on the game's page | the tiles; Steam's header (920x430) |
+| hero | 2048x614 | Steam's hero (1920x620) |
+| portrait | 360x515 | Steam's capsule (600x900) |
+| square | 720x720 | the next best for the capsule and the icon |
+| icon | | Steam's icon |
+| logo | transparent | Steam's logo, as it is |
+
+- **Each place takes the best kind there is**, then the next one, and at last the name on a colour (`src/encore/art.h`, with its test). A picture of
+  another shape is cropped by a fifth at most; beyond that it is shown whole on a dark copy of itself. Never stretched.
+- **`encore-cli art` fetches them**: the addresses come with the library's answer (`pictures.json`); if that has no landscape or hero, from the game's public store
+  page. Both are asked without the token or anything of the account: Meta's servers see a store page being opened. Only https on `*.oculuscdn.com` and
+  `*.fbcdn.net`, 8 MB and 15 s at most, and only WebP, PNG or JPEG by their first bytes (`encore/rules.h`). A page without one is not asked again for 7 days.
+- **Nothing waits for them**: an entry is in Steam at once with its name drawn, and gets its pictures when they are here; it is given them again only when they change.
+- **They stay on the headset**, in `~/.local/share/encore`, mode 0600, and go with the game, or at the sign-out. None is in the repository: tests and pictures of the app use made-up ones.
+- **Light**: only the tiles on the page are decoded, one at a time, at 400x225, and at most 24 stay in memory. libwebp and libturbojpeg directly: Holo's gdk-pixbuf
+  starts a sandboxed process for each picture.
+- Checked: the arm64 `encore-cli` under qemu, without an account, got the landscape and the hero of one public store page from Meta, and `encore-app --art` made Steam's four
+  pictures of them; the window with made-up pictures, broken and oversized files among them (20 MB resident on a PC) [T]. Not checked: the fields of a signed-in library's answer
+  for the portrait and the logo (`cover_portrait_image` seen on the store's page only, the logos' names from memory), and Steam's functions for them on the headset [G].
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
-(done so on 2026-12-24, WSL). It is not in `build-native.sh` yet. `encore-app`: `g++ -std=c++17 -O2 main.cpp view.cpp` with pangocairo, gdk-pixbuf, cairo-xlib
-and x11, all on the headset.
+(done so on 2026-12-24, WSL). It is not in `build-native.sh` yet. `encore-app`: `g++ -std=c++17 -O2 main.cpp view.cpp picture.cpp` with pangocairo, libwebp,
+libturbojpeg, cairo-xlib and x11 (`libwebp` is in `device/packages.txt`; the others are on the headset).
 
 ## Later
 

@@ -1,6 +1,8 @@
 // encore: the app for the Quest games one owns (docs/quest-games.md). A window on Steam's X display, which q1apps shows in VR;
 // drawn only when something changes. It holds no account and speaks to no server: encore-cli does (src/questgames, a program
 // of its own under the GPL), a process per question, and this one reads its lines. Closed, nothing of it runs.
+#include "art.h"
+#include "picture.h"
 #include "view.h" // before Xlib, whose Bool and None are macros
 
 #include <X11/Xatom.h>
@@ -8,7 +10,6 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <cairo-xlib.h>
-#include <gdk-pixbuf/gdk-pixbuf.h>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -18,9 +19,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstring>
 #include <set>
-#include <tuple>
 
 extern char **environ;
 
@@ -30,7 +31,6 @@ static std::string env(const char *name, const std::string &otherwise)
 	return v && *v ? v : otherwise;
 }
 static const std::string Lib = env("ENCORE_LIB", "/usr/local/lib/encore");
-static const std::string Cache = env("XDG_CACHE_HOME", env("HOME", "/tmp") + "/.cache") + "/encore";
 
 //! One program: its lines come through `out`, `in` closed means "stop" to it.
 struct Child {
@@ -95,86 +95,99 @@ struct Child {
 	}
 };
 
-//! The games' pictures: asked for once, one at a time, kept on the storage; small copies in memory.
+//! The games' pictures. Only those on the page are read, a small copy each, one at a time between two drawings; those that were not
+//! drawn lately leave the memory. encore-cli fetches what is missing, for as long as something is: then it is gone.
 struct Covers {
-	std::map<std::string, cairo_surface_t *> pictures; // null: none to be had
-	std::set<std::string> wanted;
-	Child child;
-	std::string now;
+	struct One {
+		cairo_surface_t *s = nullptr;
+		bool read = false; // from the storage: there may have been none
+		unsigned drawn = 0;
+	};
+	static const size_t Kept = 24;
+	std::map<std::pair<std::string, bool>, One> all; // a game, for its page (large) or a tile
+	std::vector<std::pair<std::string, bool>> wanted;
+	std::set<std::string> asked;
+	std::vector<std::string> asks;
+	std::string folder;
+	unsigned now = 0, waiting = 0;
+	Child cli;
 
-	static std::string file(const std::string &url)
+	void begin() { now++, wanted.clear(); }
+	cairo_surface_t *get(const Game &g, double w)
 	{
-		uint64_t h = 14695981039346656037ull;
-		for (unsigned char c : url.substr(0, url.find('?'))) // what follows is a signature that changes
-			h = (h ^ c) * 1099511628211ull;
-		char b[32];
-		snprintf(b, sizeof(b), "/%016llx", (unsigned long long)h);
-		return Cache + b;
+		const auto key = std::make_pair(g.id, w > 460);
+		auto &one = all[key];
+		one.drawn = now;
+		if (!one.read && !folder.empty())
+			wanted.push_back(key);
+		if (!one.s && key.second) // the tile's meanwhile
+			if (auto i = all.find({g.id, false}); i != all.end())
+				return i->second.s;
+		return one.s;
 	}
-	static cairo_surface_t *load(const std::string &name)
+	//! After a drawing: reads one, asks for one. True when the page is to be drawn again.
+	bool next()
 	{
-		GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(name.c_str(), 720, 720, TRUE, nullptr);
-		if (!p)
-			return nullptr;
-		const int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), n = gdk_pixbuf_get_n_channels(p),
-			  from = gdk_pixbuf_get_rowstride(p);
-		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
-		const unsigned char *a = gdk_pixbuf_read_pixels(p);
-		unsigned char *b = cairo_image_surface_get_data(s);
-		const int to = cairo_image_surface_get_stride(s);
-		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++) {
-				const unsigned char *q = a + y * from + x * n;
-				reinterpret_cast<uint32_t *>(b + y * to)[x] = q[0] << 16 | q[1] << 8 | q[2];
-			}
-		cairo_surface_mark_dirty(s);
-		g_object_unref(p);
-		return s;
-	}
-	cairo_surface_t *get(const std::string &url)
-	{
-		auto i = pictures.find(url);
-		if (i != pictures.end())
-			return i->second;
-		if (access(file(url).c_str(), R_OK) == 0)
-			return pictures[url] = load(file(url));
-		if (url.rfind("https://", 0) == 0)
-			wanted.insert(url);
-		return nullptr;
-	}
-	void next()
-	{
-		if (child.pid || wanted.empty())
-			return;
-		now = *wanted.begin();
+		while (all.size() > Kept) {
+			auto old = std::min_element(all.begin(), all.end(), [](auto &a, auto &b) { return a.second.drawn < b.second.drawn; });
+			if (old->second.drawn == now)
+				break;
+			cairo_surface_destroy(old->second.s);
+			all.erase(old);
+		}
+		if (wanted.empty())
+			return false;
+		const auto key = wanted.front();
 		wanted.erase(wanted.begin());
-		// the picture's address is public; nothing of the account goes with it
-		if (!child.start({"curl", "-fsS", "--proto", "=https", "--max-time", "20", "--max-filesize", "4000000", "-o", file(now) + ".part", now}))
-			pictures[now] = nullptr;
+		auto &one = all[key];
+		one.read = true;
+		cairo_surface_destroy(one.s), one.s = nullptr;
+		for (auto kind : tile_kinds())
+			if ((one.s = picture_load(folder + "/" + key.first + "/" + kind, key.second ? 800 : 400, key.second ? 450 : 225)))
+				break;
+		if ((!one.s || access((folder + "/" + key.first + "/" + tile_kinds()[0]).c_str(), R_OK)) && asked.insert(key.first).second)
+			ask(key.first);
+		return one.s || !wanted.empty();
+	}
+	void ask(const std::string &id)
+	{
+		asks.push_back(id);
+		if (cli.pid && cli.in < 0)
+			return; // the last one is ending: ended() goes on
+		if (!cli.pid && !cli.start({Lib + "/encore-run", "art"}))
+			return asks.clear();
+		for (auto &a : asks) {
+			const std::string line = a + "\n";
+			if (write(cli.in, line.data(), line.size()) > 0)
+				waiting++;
+		}
+		asks.clear();
 	}
 	void ended()
 	{
-		const std::string f = file(now);
-		if (rename((f + ".part").c_str(), f.c_str()) == 0)
-			pictures[now] = load(f);
-		else
-			pictures[now] = nullptr;
+		waiting = 0;
+		if (!asks.empty()) {
+			const std::string last = asks.back();
+			asks.pop_back(), ask(last);
+		}
+	}
+	bool line(const Json &j)
+	{
+		if (j.has("looked") && waiting && !--waiting && cli.in >= 0)
+			close(cli.in), cli.in = -1; // nothing more to fetch: it ends
+		if (!j.has("art"))
+			return false;
+		again(j["art"].text);
+		return true;
+	}
+	//! From the storage once more, the picture it has meanwhile.
+	void again(const std::string &id)
+	{
+		for (bool large : {false, true})
+			if (auto i = all.find({id, large}); i != all.end())
+				i->second.read = false;
 	}
 };
-
-//! GDK's own function for this needs GTK.
-static GdkPixbuf *gdk_pixbuf_get_from_surface_rgb(cairo_surface_t *s, int w, int h)
-{
-	cairo_surface_flush(s);
-	GdkPixbuf *p = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
-	for (int y = 0; y < h; y++) {
-		auto *from = reinterpret_cast<const uint32_t *>(cairo_image_surface_get_data(s) + y * cairo_image_surface_get_stride(s));
-		unsigned char *to = gdk_pixbuf_get_pixels(p) + y * gdk_pixbuf_get_rowstride(p);
-		for (int x = 0; x < w; x++, to += 3)
-			to[0] = from[x] >> 16 & 255, to[1] = from[x] >> 8 & 255, to[2] = from[x] & 255;
-	}
-	return p;
-}
 
 static std::vector<std::string> program(const std::vector<std::string> &args)
 {
@@ -187,23 +200,36 @@ static std::vector<std::string> program(const std::vector<std::string> &args)
 	return v;
 }
 
-//! --art COVER NAME FOLDER: the pictures of an entry in Steam's library (encore-setup.py). COVER empty: Encore's own.
-static int art(const std::string &file, const std::string &name, const std::string &folder)
+//! --art NAME FROM TO: the pictures of an entry in Steam's library (encore-setup.py), in the folder TO, from the game's own in FROM;
+//! FROM empty: Encore's.
+static int art(const std::string &name, const std::string &from, const std::string &to)
 {
-	cairo_surface_t *picture = file.empty() ? nullptr : Covers::load(file);
 	Game g;
-	g.name = name, g.cover = "x";
+	g.name = name;
 	View v;
-	v.cover = [&](const std::string &) { return picture; };
-	for (auto [to, w, h] : {std::tuple{"portrait.jpg", 600, 900}, {"wide.jpg", 920, 430}, {"hero.jpg", 1920, 620}, {"icon.png", 256, 256}}) {
-		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+	for (auto &slot : steam_slots()) {
+		cairo_surface_t *picture = nullptr;
+		bool titled = true;
+		for (auto kind : slot.from)
+			if (!from.empty() && (picture = picture_load(from + "/" + kind, slot.w, slot.h))) {
+				titled = strcmp(kind, "hero") != 0;
+				break;
+			}
+		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, slot.w, slot.h);
 		cairo_t *cr = cairo_create(s);
-		v.art(cr, w, h, file.empty() ? nullptr : &g);
+		v.art(cr, slot.w, slot.h, from.empty() ? nullptr : &g, picture, titled);
 		cairo_destroy(cr);
-		GdkPixbuf *p = gdk_pixbuf_get_from_surface_rgb(s, w, h);
-		const bool jpeg = strstr(to, ".jpg");
-		gdk_pixbuf_save(p, (folder + "/" + to).c_str(), jpeg ? "jpeg" : "png", nullptr, jpeg ? "quality" : nullptr, "88", nullptr);
-		g_object_unref(p);
+		const std::string file = to + "/" + slot.file;
+		if (strstr(slot.file, ".jpg") ? !picture_save_jpeg(s, file) : cairo_surface_write_to_png(s, file.c_str()) != CAIRO_STATUS_SUCCESS)
+			return 1;
+		cairo_surface_destroy(s);
+		cairo_surface_destroy(picture);
+	}
+	// the logo as it is, with what is transparent in it; without one, Steam writes the name
+	const std::string file = to + "/logo.png";
+	unlink(file.c_str());
+	if (cairo_surface_t *s = from.empty() ? nullptr : picture_load(from + "/logo", 640, 360)) {
+		cairo_surface_write_to_png(s, file.c_str());
 		cairo_surface_destroy(s);
 	}
 	return 0;
@@ -214,8 +240,6 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	if (argc == 5 && !strcmp(argv[1], "--art"))
 		return art(argv[2], argv[3], argv[4]);
-	mkdir(env("XDG_CACHE_HOME", env("HOME", "/tmp") + "/.cache").c_str(), 0700);
-	mkdir(Cache.c_str(), 0700);
 	Display *dpy = XOpenDisplay(nullptr);
 	if (!dpy) {
 		fprintf(stderr, "encore: no display\n");
@@ -240,8 +264,8 @@ int main(int argc, char **argv)
 	View v;
 	Covers covers;
 	Child child, browser, steam;
-	bool again = false;
-	v.cover = [&](const std::string &url) { return covers.get(url); };
+	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
+	v.cover = [&](const Game &g, double w) { return covers.get(g, w); };
 	v.words.load(env("ENCORE_WORDS", "/usr/local/lib/q1lang/lang/en.json"), v.words.words);
 	v.words.load("/usr/local/lib/q1lang/lang/en.json", v.words.english);
 	bool dirty = true, quit = false;
@@ -330,6 +354,10 @@ int main(int argc, char **argv)
 		}
 		if (dirty) {
 			dirty = false;
+			covers.folder = m.art;
+			if (m.pictures_due)
+				m.pictures_due = false, covers.asked.clear();
+			covers.begin();
 			cairo_t *cr = cairo_create(screen);
 			cairo_push_group(cr); // at once, without a flicker
 			v.draw(cr, w, h, m);
@@ -338,16 +366,18 @@ int main(int argc, char **argv)
 			cairo_destroy(cr);
 			cairo_surface_flush(screen);
 			XFlush(dpy);
-			covers.next();
+			dirty = covers.next();
 		}
 		// Steam's library follows what is installed; nothing here waits for it
 		if (m.steam_due && !steam.pid)
-			m.steam_due = false, steam.start({"python3", Lib + "/encore-setup.py", "steam"});
-		pollfd p[5] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.child.out, POLLIN, 0},
+			m.steam_due = steam_free = false, steam.start({"python3", Lib + "/encore-setup.py", "steam"});
+		else if (m.steam_due && steam_free && steam.in >= 0)
+			steam.stop(); // a game came or went: its entry does not wait for the others' pictures
+		pollfd p[5] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},
 			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		poll(p, 5, -1);
+		poll(p, 5, dirty ? 0 : -1);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
 				run(m.ended());
@@ -365,13 +395,14 @@ int main(int argc, char **argv)
 		    }) && again)
 			again = false, open_page();
 		if (p[4].revents)
-			steam.read_lines([](const std::string &) {});
-		if (p[2].revents && !covers.child.read_lines([](const std::string &) {}))
-			covers.ended(), dirty = true, covers.next();
+			steam.read_lines([&](const std::string &s) { steam_free |= bool(Json::parse(s)["entries"]); });
+		if (p[2].revents && !covers.cli.read_lines([&](const std::string &s) { dirty |= covers.line(Json::parse(s)); }))
+			covers.ended();
 	}
 	// a download goes on at the next start from what it has; a game that runs goes on
 	if (m.busy != "play")
 		child.stop();
 	browser.stop();
+	covers.cli.stop();
 	return 0;
 }

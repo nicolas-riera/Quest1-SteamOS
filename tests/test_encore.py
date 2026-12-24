@@ -162,7 +162,7 @@ class Steam:
     """Steam's functions, as the page answers them; `library`: its entries."""
 
     def __init__(self, missing=()):
-        self.library, self.next, self.missing, self.art = {}, 3000000000, missing, []
+        self.library, self.next, self.missing, self.art, self.icons = {}, 3000000000, missing, [], []
 
     def __call__(self, **op):
         if "remove" in op:
@@ -171,6 +171,8 @@ class Steam:
             self.library.pop(op["remove"], None)
         elif "art" in op:
             self.art.append((op["id"], op["type"]))
+        elif "icon" in op:
+            self.icons.append(op["id"])
         elif "add" in self.missing:
             return {"missing": True}
         else:
@@ -182,15 +184,13 @@ class Steam:
 
 def test_steams_library_follows_what_is_installed(setup, tmp_path):
     steam, state, links = Steam(), {}, []
-    picture = tmp_path / "p.jpg"
-    picture.write_bytes(b"jpg")
 
     def go(want):
-        return list(setup.follow(want, state, steam, lambda *a: ([(0, str(picture))], ""), lambda *a: links.append(a)))
+        return list(setup.follow(want, state, steam, lambda *a: links.append(a)))
 
     app, one, two = {"name": "Encore"}, {"name": "One\nof  two"}, {"name": "Two"}
     go({"app": app, "10001": one})
-    assert sorted(steam.library.values()) == [("Encore", ""), ("One of two", "play 10001")] and len(steam.art) == 2
+    assert sorted(steam.library.values()) == [("Encore", ""), ("One of two", "play 10001")]
     assert go({"app": app, "10001": one}) == []  # nothing to do, nothing added twice
     go({"app": app, "10002": two})
     assert sorted(steam.library.values()) == [("Encore", ""), ("Two", "play 10002")]
@@ -206,14 +206,81 @@ def test_steams_library_follows_what_is_installed(setup, tmp_path):
 
 def test_a_new_steam_without_these_functions(setup):
     state, links = {}, []
-    draw, link = (lambda *a: ([], "")), (lambda *a: links.append(a))
-    list(setup.follow({"10001": {"name": "One"}}, state, Steam(missing=("add",)), draw, link))
+    link = lambda *a: links.append(a)  # noqa: E731
+    list(setup.follow({"10001": {"name": "One"}}, state, Steam(missing=("add",)), link))
     assert links == [("10001", "One")] and state == {"10001": None}  # the older way, once
-    list(setup.follow({}, state, Steam(missing=("add", "remove")), draw, link))
+    setup.dress({"10001": {"name": "One"}}, state, None)  # and no picture can be given to it
+    list(setup.follow({}, state, Steam(missing=("add", "remove")), link))
     assert state == {}
     state = {"10001": 7}
-    list(setup.follow({}, state, Steam(missing=("remove",)), draw, link))
+    list(setup.follow({}, state, Steam(missing=("remove",)), link))
     assert state == {"10001": 7}  # tried again later
+
+
+def test_an_entry_gets_its_pictures_when_they_come(setup):
+    steam, want, state = Steam(), {"app": {"name": "Encore"}, "10001": {"name": "One"}}, {"app": 5, "10001": 6}
+    drawn = []
+
+    def draw(key, name):
+        own, to = setup.art(key)
+        os.makedirs(to, exist_ok=True)
+        drawn.append((key, sorted(os.listdir(own)) if os.path.isdir(own) else []))
+        for f in ("portrait.jpg", "hero.jpg", "wide.jpg", "icon.png") + (("logo.png",) if os.path.exists(own + "/logo") else ()):
+            Path(to, f).write_bytes(b"x")
+
+    setup.dress(want, state, steam, draw)
+    assert drawn == [("app", []), ("10001", [])]  # at once, from the name: nothing waits for the network
+    assert sorted(steam.art) == [(5, 0), (5, 1), (5, 3), (6, 0), (6, 1), (6, 3)] and steam.icons == [5, 6]
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 2  # the same pictures are not given twice
+    own = Path(setup.art("10001")[0])
+    own.mkdir(parents=True)
+    (own / "hero").write_bytes(b"a hero")
+    (own / "logo").write_bytes(b"a logo")
+    (own / "square.none").write_bytes(b"")  # Meta has none: not a picture
+    steam.art.clear()
+    setup.dress(want, state, steam, draw)
+    assert drawn[2:] == [("10001", ["hero", "logo", "square.none"])] and sorted(steam.art) == [(6, 0), (6, 1), (6, 2), (6, 3)]
+    # added again under another number (the state was lost): it needs them again
+    state["10001"] = 9
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 4
+
+    def broken(key, name):
+        raise subprocess.CalledProcessError(1, "encore-app")
+
+    (own / "square").write_bytes(b"s")
+    setup.dress(want, state, steam, broken)  # it keeps what it has, and the next time tries again
+    setup.dress(want, state, steam, draw)
+    assert len(drawn) == 5
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fcntl")
+def test_no_entry_waits_for_a_picture(setup, monkeypatch, capsys):
+    import fcntl
+    steam, order = Steam(), []
+    monkeypatch.setattr(setup, "steam_library", lambda: steam)
+    monkeypatch.setattr(setup, "installed", lambda: {"10001": {"name": "One"}})
+    monkeypatch.setattr(setup, "dress", lambda want, state, ask: order.append("dress %d" % len(steam.library)))
+
+    def fetch(keys):
+        with open(os.path.join(setup.DATA, "steam.lock"), "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free: another pass can go on meanwhile
+        order.append("fetch " + " ".join(keys))
+        raise subprocess.TimeoutExpired("encore-cli", 1)
+
+    monkeypatch.setattr(setup, "fetch", fetch)
+    setup.steam(False)
+    assert order == ["dress 2", "fetch 10001", "dress 2"]
+    assert capsys.readouterr().out.splitlines() == ['{"entries": true}', '{"ok": true}']
+
+
+def test_the_kinds_of_pictures_are_the_same_everywhere(setup):
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    table = rules[rules.index("kPictures[]"):rules.index("}};", rules.index("kPictures[]"))]
+    assert set(re.findall(r'"([a-z]+)"\}', table + "}")) == set(setup.KINDS)
+    slots = (ENCORE / "art.h").read_text(encoding="utf-8")
+    assert {name for _, name in setup.PLACES} <= set(re.findall(r'"([a-z]+\.(?:jpg|png))"', slots)) | {"logo.png"}
 
 
 def test_a_games_name_makes_one_line_of_its_entry(setup):
@@ -279,6 +346,20 @@ def test_the_rules_of_encore_cli(build_native):
         assert(is("Network transfer failed (Timeout was reached). Check your connection and retry.", "offline"));
         assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
         for (auto word : kErrors) assert(!word.empty());
+        // pictures: Meta's delivery servers over https, nothing else
+        for (auto url : {"https://scontent-cdg4-1.oculuscdn.com/v/a.webp?stp=dst-webp&oh=1", "https://scontent.xx.fbcdn.net/x"})
+            assert(picture_address(url));
+        for (auto url : {"http://scontent.oculuscdn.com/a", "https://oculuscdn.com.example.org/a", "https://example.org/.oculuscdn.com",
+                         "https://x@scontent.oculuscdn.com/a", "https://scontent.oculuscdn.com:8443/a", "https://notoculuscdn.com/a",
+                         "https://www.meta.com/a", "https://graph.oculus.com/me?access_token=x", "file:///etc/passwd", "",
+                         "https://a.oculuscdn.com/ b"})
+            assert(!picture_address(url));
+        assert(picture_bytes(std::string("RIFF....WEBPVP8 ....", 20)) && picture_bytes("\xff\xd8\xff\xe0"));
+        assert(!picture_bytes("<html>") && !picture_bytes("RIFF....WAVEfmt ....") && !picture_bytes(""));
+        const std::string page = R"(x{"hero_image":{"uri":"https:\/\/scontent-a.oculuscdn.com\/v\/h.webp?a=1\u0026b=2","w":1}})";
+        assert(page_hero(page) == "https://scontent-a.oculuscdn.com/v/h.webp?a=1&b=2");
+        assert(page_hero(R"({"hero_image":{"uri":"https:\/\/example.org\/h"}})").empty() && page_hero("no").empty());
+        assert(page_hero(R"({"hero_image":{"uri":"https:\/\/a.oculuscdn.com\)").empty()); // cut short
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=10)
 
@@ -309,5 +390,8 @@ def test_ownership_is_asked_before_each_start():
     assert play.index("plan.local") < play.index("owned_listing(id)") < play.index('"not-owned"') < play.index("process.spawn")
     patch = (GAMES / "patches/02-meta-only.patch").read_text(encoding="utf-8")
     assert re.search(r"^-.*override_apk", patch, re.M) and re.search(r'^\+.*"not-entitled"', patch, re.M)
+    # and a picture is asked for without the account: no token near these requests
+    look = cli[cli.index("void look("):cli.index("int art(")]
+    assert "token" not in look.replace("no token and no name", "") and "session" not in look and "get_image(url)" in look
     cut = (GAMES / "cut.txt").read_text(encoding="utf-8").split()
     assert "src/common/library/import.cpp" in cut and "src/common/android/adb.cpp" in cut

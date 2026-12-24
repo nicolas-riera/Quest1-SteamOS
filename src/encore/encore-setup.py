@@ -305,7 +305,11 @@ JS = """(async (op) => {
   if (!A || !A.AddShortcut || !A.RemoveShortcut) return {missing: true};
   if (op.remove !== undefined) { await A.RemoveShortcut(op.remove); return {ok: true}; }
   if (op.art) {
-    if (A.SetCustomArtworkForApp) await A.SetCustomArtworkForApp(op.id, op.art, "jpg", op.type);
+    if (A.SetCustomArtworkForApp) await A.SetCustomArtworkForApp(op.id, op.art, op.kind, op.type);
+    return {ok: true};
+  }
+  if (op.icon) {
+    if (A.SetShortcutIcon) await A.SetShortcutIcon(op.id, op.icon);
     return {ok: true};
   }
   const id = await A.AddShortcut(op.name, op.exe, op.dir, op.args);
@@ -316,7 +320,6 @@ JS = """(async (op) => {
   await set("SetShortcutExe", op.exe);
   await set("SetShortcutStartDir", op.dir);
   await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
-  if (op.icon) await set("SetShortcutIcon", op.icon);
   return {id};
 })(%s)"""
 
@@ -332,7 +335,7 @@ def steam_library():
 
 
 def installed():
-    """What encore-cli says is installed: {number: {"name", "cover"}}. Nothing before the engine is there."""
+    """What encore-cli says is installed: {number: {"name"}}. Nothing before the engine is there."""
     if not stamp(ENGINE):
         return {}
     r = subprocess.run([os.path.join(LIB, "encore-run"), "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
@@ -344,52 +347,88 @@ def installed():
     raise Refused("stopped", "encore-cli did not say what is installed")
 
 
-def pictures(key, name, cover):
-    """The entry's pictures, drawn by encore-app from the store's one: [(Steam's type, file)] and the icon."""
-    folder = os.path.join(DATA, "art", key)
-    os.makedirs(folder, exist_ok=True)
-    image = os.path.join(folder, "cover")
-    if cover.startswith("https://") and not os.path.exists(image):
+# Steam's places and what `encore-app --art` draws for each (src/encore/art.h); the numbers are Steam's (its ELibraryAssetType)
+PLACES = ((0, "portrait.jpg"), (1, "hero.jpg"), (2, "logo.png"), (3, "wide.jpg"))
+KINDS = ("landscape", "hero", "square", "portrait", "logo", "icon")  # encore-cli's, the pictures as they came
+DRAWN = 1  # larger when encore-app draws them in another way: every entry gets them again
+
+
+def art(key):
+    """(the game's own pictures, encore-cli's folder; what is drawn from them for Steam)"""
+    return os.path.join(DATA, "data", "art", key), os.path.join(DATA, "art", key)
+
+
+def fingerprint(key):
+    """Which pictures there are now: an entry gets its own again only when that changes."""
+    own = art(key)[0]
+    have = ["%s:%d" % (k, os.path.getsize(os.path.join(own, k))) for k in KINDS if os.path.isfile(os.path.join(own, k))]
+    return " ".join(["%d" % DRAWN] + have)
+
+
+def draw(key, name):
+    own, to = art(key)
+    os.makedirs(to, exist_ok=True)
+    subprocess.run([os.path.join(LIB, "encore-app"), "--art", name, "" if key == APP else own, to], timeout=60, check=True,
+                   stdin=subprocess.DEVNULL)
+
+
+def dress(want, state, ask, draw=draw):
+    """Gives its pictures to each entry that has not those that are here now, from the game's own; from its name while there is
+    none. An entry whose pictures fail keeps what it has."""
+    for key, game in want.items():
+        number, to = state.get(key), art(key)[1]
+        now, given = fingerprint(key), os.path.join(to, "given")
         try:
-            with urllib.request.urlopen(urllib.request.Request(cover, headers={"User-Agent": "encore"}), timeout=20) as r:
-                data = r.read(8 << 20)
-            with open(image, "wb") as f:
-                f.write(data)
+            with open(given, encoding="utf-8") as f:
+                if f.read() == "%s %s" % (number, now):
+                    continue
         except OSError:
-            pass  # drawn from the name
-    subprocess.run([os.path.join(LIB, "encore-app"), "--art", image if key != APP else "", name, folder], timeout=60,
-                   stdin=subprocess.DEVNULL, check=False)
-    files = [(0, "portrait.jpg"), (1, "hero.jpg"), (3, "wide.jpg")]
-    icon = os.path.join(folder, "icon.png")
-    return ([(t, os.path.join(folder, f)) for t, f in files if os.path.exists(os.path.join(folder, f))],
-            icon if os.path.exists(icon) else "")
+            pass
+        if number is None:
+            continue  # Steam has no function for it (by_link)
+        try:
+            draw(key, " ".join(game["name"].split()))
+            for kind, name in PLACES:
+                path = os.path.join(to, name)
+                if os.path.exists(path):
+                    with open(path, "rb") as f:
+                        ask(id=number, type=kind, kind=name[-3:], art=base64.b64encode(f.read()).decode())
+            if os.path.exists(os.path.join(to, "icon.png")):
+                ask(id=number, icon=os.path.join(to, "icon.png"))
+            with open(given, "w", encoding="utf-8") as f:
+                f.write("%s %s" % (number, now))
+        except (OSError, subprocess.SubprocessError):
+            continue
 
 
-def follow(want, state, ask, draw, by_link):
-    """Brings Steam's library from `state` (what we added) to `want` ({key: {"name", "cover"}}); `state` is changed as it goes.
+def fetch(keys):
+    """encore-cli gets the pictures that are missing. It takes the time it takes: every entry is in Steam already."""
+    if keys:
+        subprocess.run([os.path.join(LIB, "encore-run"), "art"], input="".join(k + " all\n" for k in keys), text=True,
+                       stdout=subprocess.DEVNULL, timeout=60 + 60 * len(keys), check=False)
+
+
+def follow(want, state, ask, by_link):
+    """Brings Steam's library from `state` (what we added) to `want` ({key: {"name"}}); `state` is changed as it goes.
     An entry the user took out of Steam by hand stays out: it is still in `state`. Only our own entries are ever removed."""
     for key in [k for k in state if k not in want]:
         if state[key] is not None and ask(remove=state[key]).get("missing"):
             continue
         del state[key]
-        shutil.rmtree(os.path.join(DATA, "art", key), ignore_errors=True)
+        shutil.rmtree(art(key)[1], ignore_errors=True)  # (encore-cli deleted the others with the game)
         yield
     for key, game in want.items():
         if key in state:
             continue
         name = " ".join(game["name"].split())
-        arts, icon = draw(key, name, game.get("cover", ""))
-        new = ask(name=name, exe='"/usr/local/bin/encore"', dir='"/usr/local/bin"', args="" if key == APP else "play " + key, icon=icon)
+        new = ask(name=name, exe='"/usr/local/bin/encore"', dir='"/usr/local/bin"', args="" if key == APP else "play " + key)
         if new.get("missing"):
             by_link(key, name)
             state[key] = None
             yield
             continue
         state[key] = new["id"]
-        yield  # written before the pictures: an entry is never added twice
-        for kind, path in arts:
-            with open(path, "rb") as f:
-                ask(id=new["id"], type=kind, art=base64.b64encode(f.read()).decode())
+        yield
 
 
 def entry_text(key, name):
@@ -412,12 +451,12 @@ def by_link(key, name):
     time.sleep(2)  # it reads the file before the next one comes
 
 
-def steam(wait):
+def entries(end):
+    """One pass: Steam's library as it is to be, with the pictures that are here. The games' keys."""
     import fcntl
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, "steam.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time; the second sees what the first did
-        end = time.monotonic() + (600 if wait else 0)
         while True:
             try:
                 ask = steam_library()
@@ -432,10 +471,23 @@ def steam(wait):
         except (OSError, ValueError):
             state = {}
         want = {APP: {"name": "Encore"}, **installed()}
-        for _ in follow(want, state, ask, pictures, by_link):
+        for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice
             with open(STATE + ".new", "w", encoding="utf-8") as f:
                 json.dump(state, f)
             os.replace(STATE + ".new", STATE)
+        dress(want, state, ask)
+    return [k for k in want if k != APP]
+
+
+def steam(wait):
+    keys = entries(time.monotonic() + (600 if wait else 0))
+    say(entries=True)  # from here on the app may end this for a newer list: what follows only makes entries prettier
+    try:
+        fetch(keys)  # without the lock: another pass does not wait for the network
+    except subprocess.TimeoutExpired:
+        pass  # what came is used, the rest at the next opening
+    if keys:
+        entries(time.monotonic())
     say(ok=True)
 
 
