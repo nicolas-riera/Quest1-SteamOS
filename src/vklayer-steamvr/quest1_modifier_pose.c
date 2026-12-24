@@ -39,11 +39,12 @@
 // as for 2.17.
 enum { QSP_BYTES = 2800 };
 
+#include "quest1_pose_mems.h"
+
 static struct
 {
 	pthread_mutex_t lock;
-	VkDeviceMemory host; //!< the memory vrcompositor writes the pose into
-	const uint8_t *map;  //!< the layer's mapping of it, NULL when it could not map it
+	struct q1_pose_mems mems; //!< the memories vrcompositor writes the pose into
 	unsigned copies, other; //!< sets bound with a snapshot, sets that read the memory but could not be copied
 	unsigned bind, submit, moved, neither, unknown; //!< where each snapshot found its picture's pose (qsp_paired)
 	double moved_deg, neither_deg;                  //!< how far off those not found were, summed
@@ -69,8 +70,8 @@ static bool qsp_off(void)
 	return off;
 }
 
-//! vkCmdCopyBuffer (quest1_compat.c) in vrcompositor: a copy of `size` bytes out of memory `smem`.
-static void qsp_note_copy(VkDevice device, VkDeviceMemory smem, VkDeviceSize size)
+//! vkCmdCopyBuffer (quest1_compat.c) in vrcompositor: a copy of `size` bytes out of memory `smem`, from `off`.
+static void qsp_note_copy(VkDevice device, VkDeviceMemory smem, VkDeviceSize off, VkDeviceSize size)
 {
 	static int vrc = -1;
 	if (vrc < 0)
@@ -78,39 +79,47 @@ static void qsp_note_copy(VkDevice device, VkDeviceMemory smem, VkDeviceSize siz
 	if (!vrc || size != QSP_BYTES || !smem)
 		return;
 	pthread_mutex_lock(&qsp.lock);
-	if (qsp.host != smem) {
+	bool fresh;
+	const int k = q1_pose_mem(&qsp.mems, (uint64_t)smem, &fresh);
+	if (fresh) {
 		void *p = NULL;
 		if (device_of(device)->MapMemory(device, smem, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS)
 			p = NULL;
-		qsp.host = smem;
-		qsp.map = p;
-		LOG("stream: vrcompositor's distortion reads the stream's pose from memory %p: %s\n", (void *)smem,
+		qsp.mems.m[k].map = p;
+		LOG("stream: vrcompositor's distortion reads the picture's pose from memory %p: %s\n", (void *)smem,
 		    p ? "each frame gets a copy of its own" : "it cannot be mapped, left as it is");
 	}
+	const uint8_t *map = k >= 0 ? qsp.mems.m[k].map : NULL;
 	pthread_mutex_unlock(&qsp.lock);
+	uint32_t layers = 0; // how many the pass draws, as written for the last frame
+	if (map)
+		memcpy(&layers, map + off, sizeof(layers));
+	if (q1_pose_layers(layers))
+		atomic_store(&qs_app_ns, now_ns()); // (quest1_scanout.c, qs_pictured)
+	static uint32_t was = ~0u;
+	static int logged;
+	if (layers != was && logged++ < 40)
+		LOG("the distortion pass draws %u layers of an app or a stream\n", layers);
+	was = layers;
 }
 
 //! vkFreeMemory: the mapping goes with the memory.
 static void qsp_free_memory(VkDeviceMemory m)
 {
 	pthread_mutex_lock(&qsp.lock);
-	if (qsp.host == m) {
-		qsp.host = VK_NULL_HANDLE;
-		qsp.map = NULL;
-	}
+	q1_pose_mem_forget(&qsp.mems, (uint64_t)m);
 	pthread_mutex_unlock(&qsp.lock);
 }
 
-//! For quest1_rpmerge.c's qsp_bind: the pose's memory and the layer's mapping of it, false when off or not found.
-static bool qsp_host(VkDeviceMemory *mem, const uint8_t **map)
+//! For quest1_rpmerge.c and quest1_compose.c: the layer's mapping of `mem` when the pose is in it, NULL when it is not or this is off.
+static const uint8_t *qsp_host(uint64_t mem)
 {
-	if (qsp_off())
-		return false;
+	if (!mem || qsp_off())
+		return NULL;
 	pthread_mutex_lock(&qsp.lock);
-	*mem = qsp.host;
-	*map = qsp.map;
+	const uint8_t *map = q1_pose_mem_map(&qsp.mems, mem);
 	pthread_mutex_unlock(&qsp.lock);
-	return *mem && *map;
+	return map;
 }
 
 //! qsp_bind's count, logged once a minute while it acts.

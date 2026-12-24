@@ -47,6 +47,7 @@
 #include "quest1_registry.h"
 #include "quest1_blackhold.h"
 #include "quest1_repeat.h"
+#include "quest1_names.h"
 
 #define LAYER_NAME "VK_LAYER_QUEST1_steamvr_compat"
 #define EXPORT __attribute__((visibility("default")))

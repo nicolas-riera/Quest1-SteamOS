@@ -1,0 +1,18 @@
+#version 460
+#extension GL_EXT_null_initializer : require
+#extension GL_EXT_debug_printf : require
+// what SPIR-V 1.4 to 1.6 brought and a compiler writes without being asked
+layout(local_size_x_id = 0) in;
+layout(constant_id = 1) const uint bias = 0;
+layout(set = 0, binding = 0) buffer B { uint o[]; };
+shared uint zeroed[256] = {};
+void main()
+{
+	uint before = zeroed[gl_LocalInvocationID.x];
+	barrier();
+	zeroed[gl_LocalInvocationID.x] = 77;
+	uvec2 a = gl_GlobalInvocationID.x % 2 == 0 ? uvec2(3, 4) : uvec2(5, 6);
+	if (gl_GlobalInvocationID.x == 100000)
+		debugPrintfEXT("never %d", a.x);
+	o[gl_GlobalInvocationID.x] = before * 1000 + a.x * 10 + a.y + bias + gl_WorkGroupSize.x * 10000;
+}

@@ -10,10 +10,10 @@ is() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else no "
 
 if [ "${1:-}" = blobs ]; then
 	O=$H/.local/share/lepton-q1/blobs.txt; u mkdir -p "${O%/*}"
-	# what a program that draws holds of /vendor right now: vrcompositor when it runs, else a vulkaninfo of ours
+	# what a program that draws holds of /vendor (/system/vendor on an installed SteamOS) right now: vrcompositor when it runs, else a vulkaninfo of ours
 	P=$(pgrep -x vrcompositor | head -1)
 	[ -n "$P" ] || { echo "start SteamVR first: the list is read in vrcompositor's maps"; exit 1; }
-	awk '$6 ~ "^/vendor/lib64/" && $6 !~ "/hw/" {sub("^/vendor/lib64/", "", $6); print $6}' "/proc/$P/maps" | sort -u > "$O"
+	awk '$6 ~ "^(/system)?/vendor/lib64/" && $6 !~ "/hw/" {sub("^(/system)?/vendor/lib64/", "", $6); print $6}' "/proc/$P/maps" | sort -u > "$O"
 	echo "$(wc -l < "$O") libraries in $O"; exit
 fi
 

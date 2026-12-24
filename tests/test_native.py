@@ -67,6 +67,8 @@ NATIVE = [
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_import_twin.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_single.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_names.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_pose_mems.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_logcap.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_q1hidl.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
@@ -116,6 +118,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
+    ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).

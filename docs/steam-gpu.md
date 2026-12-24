@@ -11,6 +11,19 @@ GL implementation parts: (gl=egl-angle,angle=vulkan)
 GL_RENDERER: ANGLE (Qualcomm, Vulkan 1.1.128 (Adreno (TM) 540 (0x05040001)), Qualcomm Technologies Inc. Adreno Vulkan Driver-512.555.0)
 ```
 
+
+## 2026-12-24: an extension named twice, and the heap written past its end
+
+The first Quest game's engine tried on the headset died as it made its Vulkan instance: "malloc(): smallbin double linked list corrupted", another
+place each time. With glibc's checks (`libc_malloc_debug.so`, `MALLOC_CHECK_=3`) the bad block was the one that Android's own loader frees at the end of
+`vkCreateInstance`: Meta's `/system/lib64/libvulkan.so` (Android 10, `CreateInfoWrapper`) makes room for as many extension names as the
+smaller of two counts, those asked for and those the driver has, and then writes every name it finds in the driver's list. Vulkan allows a name
+to be given twice, and this engine joins its own list with the OpenXR runtime's: the names past the driver's count went over the next block.
+
+A program that does this need not die there: it may do so minutes later, somewhere else. Our two ways to the driver, the shim (`quest1_vkshim.c`, which
+Steam's pages, Chromium and the other programs load) and the layer, pass each name once now (`quest1_names.h`, `test_names.c`); the layer's log says
+when an instance named some twice. With it the same engine starts and submits its frames.
+
 ## 2026-12-23: a page's frame read back straight into its buffer: 13.8 -> 11.3 ms of GPU
 
 While SteamVR runs, each frame of Steam's page is read back by the GPU process for the browser. Since 2026-12-03 the shim did it
@@ -161,6 +174,13 @@ eating the headset (measurements: docs/performance.md, 2026-11-08 night):
   the real cached (non-coherent) type, so ANGLE reads each frame back from cached memory (~36 -> a few ms of CPU).
 - `--force-gpu-mem-available-mb=384` (was 192): Skia keeps its scratch textures instead of allocating new 12 MB ones
   every frame.
+
+## Programs linked with the shim (2026-12-24)
+
+SteamVR's `helloxr`, started with our environment, ended with "undefined symbol: vkGetPhysicalDeviceQueueFamilyProperties". Steam, Chromium and vrcompositor open `libvulkan.so.1` and ask it for each function; a program
+linked with `-lvulkan` wants them as symbols, and the shim had eight. It has every one of Khronos' loader's now (`quest1_exports.c`): the list, `quest1_exports.inc`, is made from Khronos' registry by `gen_exports.py`, never by hand.
+A symbol calls what the shim's own `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr` gives, from a table per instance and device filled at the first such call: 9.2 ns a call against 7.9 by pointer on the PC. The programs that ask by name do not
+go through it. A function that the driver lacks answers an error and says its name on stderr. `tests/test_vkshim_exports.py` compares the symbols with the registry and Khronos' loader, and runs a linked program on Mesa. Not tried on the headset yet.
 
 ## Adreno 512.555 blob workarounds (ANGLE features)
 
