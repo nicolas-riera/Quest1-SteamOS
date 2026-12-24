@@ -49,12 +49,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		pthread_mutex_unlock(&qs_cbst_lock);
 		// the frame's swapchain index, known before vrcompositor acquires it: the eyes render into its buffers, and the
 		// head-locked overlays into its set (quest1_hud.c), also while streaming
-		bool streaming = start && e->runs == 0 && qs_streaming();
+		bool streaming = start && e->runs == 0 && qs_pictured();
 		if (start && e->runs == 0)
 			idx = qs_reserve(&sc);
 		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
 		// scene mode, and no distortion pass
-		bool compose = streaming && idx >= 0 && qmc_want(sc);
+		// (an app's own picture is not copied for Monado: the distortion pass)
+		bool compose = streaming && idx >= 0 && qs_streaming() && qmc_want(sc);
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
@@ -223,7 +224,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			if (logged++ < 4)
 				LOG("stream: a frame with no eye pass not composited (image %d, picture %d)\n", found, qmc_latest());
 		}
-		if (half_img && stream_fb && qs_streaming()) { // vrlink's frame: the pass runs, stretched over the buffer
+		if (half_img && stream_fb && qs_pictured()) { // vrlink's frame, or an app's: the pass runs, stretched over the buffer
 			rm_flush(cb);
 			pthread_mutex_lock(&qs_cbst_lock);
 			e = qs_cbst_get(cb, false);
@@ -238,7 +239,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			qs_set_scaled(cb, h ? QS_PANEL_W : 0);
 			static int logged;
 			if (!logged++)
-				LOG("direct scanout: scene mode: Steam Link VR's frames, the distortion pass runs over the %ux%u buffers\n",
+				LOG("direct scanout: scene mode: a stream's or an app's frames, the distortion pass runs over the %ux%u buffers\n",
 				    qs_scene_w, qs_scene_h);
 			return;
 		}

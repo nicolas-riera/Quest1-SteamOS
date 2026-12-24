@@ -521,7 +521,8 @@ struct rm_cb
 	struct
 	{
 		uint8_t *dst;        //!< the snapshot, in the command buffer's staging
-		VkDeviceSize at, sz; //!< where in vrcompositor's pose memory it was taken
+		const uint8_t *at;   //!< where in vrcompositor's pose memory it was taken
+		VkDeviceSize sz;
 	} qsp[RM_QSP];           //!< the stream pose's snapshots (qsp_bind), settled at the submit (qsp_submit)
 	unsigned nqsp;
 	bool pic_known;     //!< the picture this command buffer draws is a known submit of vrlink's (qsp_picture)
@@ -903,7 +904,7 @@ static bool rm_redirect(struct rm_cb *c, unsigned i)
 	return true;
 }
 
-static bool qsp_host(VkDeviceMemory *mem, const uint8_t **map); // quest1_modifier.c
+static const uint8_t *qsp_host(uint64_t mem); // quest1_modifier.c
 static void qsp_count(bool copied);
 static void qsp_paired(int kind, float dist);
 static float qsp_rot_dist(const uint8_t *snap, const float head[12]);
@@ -916,9 +917,7 @@ static bool u32_buf_mem(VkBuffer b, uint64_t *mem, uint64_t *off); // quest1_com
 static void qsp_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout pl, uint32_t first, uint32_t n,
                      const VkDescriptorSet *sets, uint32_t nd)
 {
-	VkDeviceMemory hm;
-	const uint8_t *map;
-	if (bp != VK_PIPELINE_BIND_POINT_GRAPHICS || !qsp_host(&hm, &map))
+	if (bp != VK_PIPELINE_BIND_POINT_GRAPHICS)
 		return;
 	struct rm_cb *c = rm_get(cb);
 	if (!c)
@@ -943,11 +942,12 @@ static void qsp_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayou
 		if (!known)
 			continue;
 		uint32_t hit[RM_SET_BUFS], nhit = 0;
-		VkDeviceSize at[RM_SET_BUFS], size[RM_SET_BUFS];
+		VkDeviceSize size[RM_SET_BUFS];
+		const uint8_t *at[RM_SET_BUFS], *map;
 		for (uint32_t k = 0; k < e.nbuf; k++) {
 			uint64_t m, o;
 			if (e.buf[k].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && u32_buf_mem(e.buf[k].b, &m, &o) &&
-			    m == (uint64_t)hm) {
+			    (map = qsp_host(m)) != NULL) {
 				VkDeviceSize sz = e.buf[k].range;
 				if (sz == VK_WHOLE_SIZE) { // the rest of the buffer
 					pthread_mutex_lock(&rm_lock);
@@ -957,7 +957,7 @@ static void qsp_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayou
 				}
 				hit[nhit] = k;
 				size[nhit] = sz;
-				at[nhit++] = o + e.buf[k].off;
+				at[nhit++] = map + o + e.buf[k].off;
 			}
 		}
 		if (!nhit)
@@ -1007,7 +1007,7 @@ static void qsp_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayou
 				why = "no staging";
 				break;
 			}
-			memcpy(p, map + at[h], sz); // the pose vrcompositor wrote last (2.19: for the frame before, see qsp_submit)
+			memcpy(p, at[h], sz); // the pose vrcompositor wrote last (2.19: for the frame before, see qsp_submit)
 			if (c->nqsp < RM_QSP)
 				c->qsp[c->nqsp++] = (__typeof__(c->qsp[0])){p, at[h], sz};
 			bi[h] = (VkDescriptorBufferInfo){sb, soff, sz};
@@ -1040,21 +1040,20 @@ static void rm_picture(VkCommandBuffer cb, const float *pose)
 //! vkQueueSubmit, on the caller's thread: each snapshot of the stream's pose in these command buffers is settled to
 //! the pose of the picture the command buffer draws (quest1_modifier_pose.c "SteamVR 2.19"): the snapshot (the memory
 //! at the bind) when it is that pose, else the memory now when that is, else one of them moved to that pose
-//! (qsp_repose). Without a known picture the bind's stays.
+//! (qsp_repose). Without a known picture the bind's stays in a stream, and an app's is the memory now.
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits)
 {
-	VkDeviceMemory hm;
-	const uint8_t *map;
-	if (!qsp_host(&hm, &map))
-		return;
+	const bool stream = qs_streaming();
 	for (uint32_t s = 0; s < n; s++)
 		for (uint32_t k = 0; k < submits[s].commandBufferCount; k++) {
 			struct rm_cb *c = rm_get(submits[s].pCommandBuffers[k]);
 			for (unsigned i = 0; c && i < c->nqsp; i++) {
 				uint8_t *dst = c->qsp[i].dst;
-				const uint8_t *now = map + c->qsp[i].at;
+				const uint8_t *now = c->qsp[i].at;
 				VkDeviceSize sz = c->qsp[i].sz;
 				if (!c->pic_known || sz < 220 * sizeof(float)) { // (both eyes' poses: floats 44-219)
+					if (!stream)
+						memcpy(dst, now, sz); // an app's: written since the bind, with the pose of the picture it shows
 					qsp_paired(-1, 0);
 					continue;
 				}

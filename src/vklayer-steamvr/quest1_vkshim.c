@@ -6,7 +6,7 @@
 // SteamVR only, this library takes the place of libvulkan.so.1 (directory first on
 // LD_LIBRARY_PATH) and chains: application -> quest1 compat layer -> hybris libvulkan.
 // vrcompositor and vrserver dlopen libvulkan.so.1 and resolve everything through
-// vkGetInstanceProcAddr / vkGetDeviceProcAddr, which is all this exports besides the global commands.
+// vkGetInstanceProcAddr / vkGetDeviceProcAddr; for programs linked with it, quest1_exports.c has every function as a symbol.
 //
 // It also lets X11 clients present (quest1_wsi_x11.c, QUEST1_VKSHIM_WSI=1): the Android loader only
 // knows Android/Wayland surfaces, the Steam webhelper's ANGLE Vulkan backend needs VK_KHR_xcb_surface.
@@ -34,6 +34,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "quest1_names.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -94,6 +96,11 @@ static void load(void)
 // (SteamVR processes create a single instance)
 static VkInstance last_instance;
 
+// the library's functions as symbols (quest1_exports.c, at the end)
+struct x_table;
+static struct x_table *x_instances, *x_devices;
+static void x_created(struct x_table **list, void *handle);
+
 // the layer may register dispatchable objects it creates itself; the Android loader below already
 // owns their dispatch word, so there is nothing to set
 static VKAPI_ATTR VkResult VKAPI_CALL set_instance_data(VkInstance i, void *o) { return VK_SUCCESS; }
@@ -113,14 +120,14 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	READY();
 	if (!next_gipa)
 		return VK_ERROR_INITIALIZATION_FAILED;
-	// the X11 surface extensions are implemented here: do not pass them down
+	// the X11 surface extensions are implemented here: do not pass them down; the others once (quest1_names.h)
 	VkInstanceCreateInfo filtered = *ci;
 	const char *names[128];
-	if (wsi_enabled() && ci->enabledExtensionCount <= 128) {
+	if (ci->enabledExtensionCount <= 128) {
 		uint32_t n = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
-			if (!is_wsi_ext(ci->ppEnabledExtensionNames[i]))
-				names[n++] = ci->ppEnabledExtensionNames[i];
+			if (!wsi_enabled() || !is_wsi_ext(ci->ppEnabledExtensionNames[i]))
+				q1_name_add(names, &n, ci->ppEnabledExtensionNames[i]);
 		filtered.enabledExtensionCount = n;
 		filtered.ppEnabledExtensionNames = names;
 		ci = &filtered;
@@ -139,6 +146,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 		VkResult r = create(&copy, alloc, out);
 		if (r == VK_SUCCESS) {
 			last_instance = *out;
+			x_created(&x_instances, *out);
 			wsi_instance_created(*out);
 		}
 		return r;
@@ -146,6 +154,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	VkResult r = create(&copy, alloc, out);
 	if (r == VK_SUCCESS) {
 		last_instance = *out;
+		x_created(&x_instances, *out);
 		wsi_instance_created(*out);
 	}
 	if (getenv("QUEST1_VKSHIM_DEBUG"))
@@ -216,6 +225,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 		if (r != VK_SUCCESS && have) // never refused, LOW needs no privilege; but keep the device either way
 			r = ((PFN_vkCreateDevice)next_gipa(inst, "vkCreateDevice"))(pd, ci, alloc, out);
 	}
+	if (r == VK_SUCCESS)
+		x_created(&x_devices, *out);
 	if (r == VK_SUCCESS && wsi_enabled())
 		wsi_device_created(inst, pd, ci, *out, down_gdpa);
 	return r;
@@ -1292,12 +1303,12 @@ static PFN_vkVoidFunction emu_proc(const char *name, PFN_vkVoidFunction next)
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                              const VkAllocationCallbacks *alloc, VkDevice *out)
 {
-	// the emulated extensions are not the driver's to enable, nor their feature structure
+	// the emulated extensions are not the driver's to enable, nor their feature structure; the others once (quest1_names.h)
 	if (emu_enabled())
 		emu_query(pd);
 	VkDeviceCreateInfo c;
 	const char *names[128];
-	if ((emu_on(EMU_FORMAT_LIST) || emu_on(EMU_PROVOKING_VERTEX)) && ci->enabledExtensionCount <= 128) {
+	if (ci->enabledExtensionCount <= 128) {
 		c = *ci;
 		c.enabledExtensionCount = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
@@ -1305,7 +1316,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 			for (int k = 0; k < EMU_COUNT; k++)
 				ours |= emu_on(k) && !strcmp(ci->ppEnabledExtensionNames[i], emu_ext[k].name);
 			if (!ours)
-				names[c.enabledExtensionCount++] = ci->ppEnabledExtensionNames[i];
+				q1_name_add(names, &c.enabledExtensionCount, ci->ppEnabledExtensionNames[i]);
 		}
 		c.ppEnabledExtensionNames = names;
 		ci = &c;
@@ -1437,14 +1448,4 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 	return c ? c : next;
 }
 
-EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *alloc)
-{
-	((PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance, "vkDestroyInstance"))(instance, alloc);
-}
-
-EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count,
-                                                                 VkPhysicalDevice *pds)
-{
-	return ((PFN_vkEnumeratePhysicalDevices)vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"))(instance,
-	                                                                                                       count, pds);
-}
+#include "quest1_exports.c"

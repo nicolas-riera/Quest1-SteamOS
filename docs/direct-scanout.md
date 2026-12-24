@@ -3,6 +3,25 @@
 How SteamVR's frames reach the Quest 1 panels, and the plan for smooth head motion when vrcompositor
 renders below 72 fps.
 
+
+## 2026-12-24: the VR apps that run on the headset itself were black
+
+Found with the first Quest game's engine, then with SteamVR's own OpenXR test (`helloxr`): 72 frames a second, no error, and nothing but black
+around the dashboard. vrcompositor draws an app's picture in its **distortion pass** only, and scene mode drops that pass, since
+Monado's warp has the lens. Steam Link VR had the same fault on 2026-11-11 and got its way out; nothing else on the headset was a scene
+app then, so nobody saw that the way out was the stream's alone.
+
+The pass's uniforms (2800 bytes, `quest1_modifier_pose.c`) begin with how many layers it draws. Since a frame drew at least one, `qs_pictured`
+is true for half a second, and the frames go as a stream's not composited by Monado: the eyes into vrcompositor's own images, its distortion
+pass stretched over the eye's buffer. An app's frames read their pose from two memories in turn, where the layer kept one
+(`quest1_pose_mems.h`, `test_pose_mems.c`), and the pose is taken at the submit: vrcompositor writes it after the bind.
+
+Checked in snapshots of the panels: helloxr's surroundings show, the dashboard over them, 71.6 frames a second. A real stream at 104 Hz as before (103.7 at
+rest, 0 to 2.4 late frames a minute with Steam's pages at work).
+
+Left: the distortion pass costs an app what it cost the stream before 2026-12-04, ~4 ms of GPU a frame. Monado could read an app's picture itself,
+as it reads the stream's: its buffers are shared by file descriptor already.
+
 ## Current state (2026-11-01)
 
 `/etc/quest1-direct-scanout` = 1 enables it (read by `/usr/local/bin/steamvr-q1`, which exports

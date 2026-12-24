@@ -83,6 +83,7 @@ static void qnv_prewarm(void) {}                                                
 #include "quest1_compat_sync.c"
 #include "quest1_compat_ring.c"
 #include "quest1_gpu_ring.h"
+#include "quest1_names.h"
 #include "quest1_compat_device.c"
 
 static void ft(const char *what, int64_t arg) {}

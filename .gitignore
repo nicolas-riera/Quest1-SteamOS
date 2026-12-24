@@ -49,3 +49,4 @@ src/q1handviz/q1-handviz
 tools/headset-dev/vrlink
 .pytest_cache/
 src/camtap/floor_eval
+src/vk13/out/

@@ -1,0 +1,6 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430) buffer R { uint v[]; };
+layout(push_constant) uniform P { R src; R dst; } p;
+void main() { p.dst.v[0] = p.src.v[1] + 1; }
