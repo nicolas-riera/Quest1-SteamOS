@@ -108,7 +108,14 @@ static bool hidden_function(const char *name)
 static VkInstance g_instance;
 static PFN_vkGetInstanceProcAddr g_gipa;
 static PFN_vkGetDeviceProcAddr g_gdpa;
-#define NEXT(f) ((PFN_vk##f)g_gipa(g_instance, "vk" #f))
+// looked up once: a program makes and destroys several instances, and the functions are the same for all
+#define NEXT(f)                                                                                                        \
+	({                                                                                                             \
+		static PFN_vk##f fn_;                                                                                  \
+		if (!fn_)                                                                                              \
+			fn_ = (PFN_vk##f)g_gipa(g_instance, "vk" #f);                                                  \
+		fn_;                                                                                                   \
+	})
 static VkDevice g_device; // the last one: tests make them one after the other, and one driver answers for all
 #define NEXT_DEV(f)                                                                                                    \
 	({                                                                                                             \
@@ -244,10 +251,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 		l = (void *)l->pNext;
 	if (!l)
 		return VK_ERROR_INITIALIZATION_FAILED;
-	PFN_vkGetInstanceProcAddr gipa = l->u.pLayerInfo->pfnNextGetInstanceProcAddr;
 	g_gdpa = l->u.pLayerInfo->pfnNextGetDeviceProcAddr;
 	l->u.pLayerInfo = l->u.pLayerInfo->pNext;
-	VkResult r = ((PFN_vkCreateDevice)gipa(g_instance, "vkCreateDevice"))(pd, ci, a, out);
+	VkResult r = NEXT(CreateDevice)(pd, ci, a, out);
 	if (r == VK_SUCCESS)
 		g_device = *out;
 	return r;

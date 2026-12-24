@@ -60,6 +60,6 @@ FLAGS="-std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-ini
 	$RUN $CC $FLAGS -o "$OUT/vk13test" test/vk13test.c -ldl -lpthread
 	[ "$ARCH" != native ] || $RUN $CC $FLAGS -fPIC -shared -fvisibility=hidden -o "$OUT/libVkLayer_quest1_hide11.so" test/hide11.c
 }
-cp VkLayer_quest1_vulkan13.json "$OUT/"
+cp VkLayer_quest1_vulkan13.json q1vk13 test/probe.sh "$OUT/"
 [ "$ARCH" != native ] || cp test/VkLayer_quest1_hide11.json "$OUT/"
 ls -la "$OUT"

@@ -65,6 +65,29 @@ static void report(const struct caps *c)
 	say("%u gaps. A program that uses one of them fails or draws wrong (docs/vulkan13.md)", missing);
 }
 
+//! SteamVR's layer lists a few extensions by name only, for vrcompositor (quest1_compat.c, default_fake). Under this layer they
+//! are taken off the list again, unless the driver has them.
+static void drop_pretended(struct caps *c)
+{
+	static const char *const pretended[] = {"VK_EXT_shader_viewport_index_layer", "VK_EXT_extended_dynamic_state3",
+	                                        "VK_KHR_present_id", "VK_KHR_present_wait", "VK_EXT_display_control"};
+	uint32_t nreal = 0, m = 0;
+	bool own;
+	VkExtensionProperties *real = real_extensions(c->pd, &nreal, &own);
+	for (uint32_t i = 0; i < c->nbelow && real; i++) {
+		bool keep = true;
+		for (uint32_t k = 0; k < COUNT(pretended) && keep; k++)
+			keep = strcmp(c->below[i].extensionName, pretended[k]) != 0;
+		for (uint32_t k = 0; k < nreal && !keep; k++)
+			keep = !strcmp(c->below[i].extensionName, real[k].extensionName);
+		if (keep)
+			c->below[m++] = c->below[i];
+	}
+	if (real)
+		c->nbelow = m;
+	free(real);
+}
+
 static const struct caps *caps_of(struct instance *in, VkPhysicalDevice pd)
 {
 	pthread_mutex_lock(&g_lock);
@@ -84,6 +107,7 @@ static const struct caps *caps_of(struct instance *in, VkPhysicalDevice pd)
 	    in->EnumerateDeviceExtensionProperties(pd, NULL, &c->nbelow, c->below) != VK_SUCCESS)
 		goto fail;
 	c->pd = pd;
+	drop_pretended(c);
 	in->GetPhysicalDeviceProperties(pd, &c->props);
 	for (uint32_t i = 0; i < COUNT(g_ours); i++)
 		c->ours[i] = !below_has(c, g_ours[i].ext);

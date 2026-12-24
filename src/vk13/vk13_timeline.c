@@ -92,7 +92,24 @@ struct tl_device
 
 static PFN_vkGetInstanceProcAddr g_real_gipa;
 static PFN_vkGetDeviceProcAddr g_real_gdpa;
-static VkInstance g_last_instance;
+//! The driver's functions for one instance (its physical devices have the same dispatch word). A program may have several:
+//! SteamVR's client makes one beside the application's.
+struct tl_instance
+{
+	struct tl_instance *next;
+	void *key;
+#define TL_INSTANCE_FUNCS(X)                                                                                           \
+	X(DestroyInstance)                                                                                             \
+	X(CreateDevice)                                                                                                \
+	X(EnumerateDeviceExtensionProperties)                                                                          \
+	X(GetPhysicalDeviceFeatures2)                                                                                  \
+	X(GetPhysicalDeviceProperties2)                                                                                \
+	X(GetPhysicalDeviceExternalSemaphoreProperties)
+#define X(f) PFN_vk##f f;
+	TL_INSTANCE_FUNCS(X)
+#undef X
+};
+static struct tl_instance *g_tl_instances;
 static struct tl_device *g_tl_devices;
 static pthread_mutex_t g_tl_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -101,6 +118,13 @@ static struct tl_device *tl_of(const void *h)
 	for (struct tl_device *d = __atomic_load_n(&g_tl_devices, __ATOMIC_ACQUIRE); d; d = d->next)
 		if (__atomic_load_n(&d->key, __ATOMIC_RELAXED) == KEY(h))
 			return d;
+	return NULL;
+}
+static struct tl_instance *tl_instance_of(const void *h)
+{
+	for (struct tl_instance *i = __atomic_load_n(&g_tl_instances, __ATOMIC_ACQUIRE); i; i = i->next)
+		if (__atomic_load_n(&i->key, __ATOMIC_RELAXED) == KEY(h))
+			return i;
 	return NULL;
 }
 static uint64_t now_ns(void)
@@ -660,8 +684,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL tl_WaitSemaphores(VkDevice h, const VkSema
 //! The driver's extensions; *own: whether it has timeline semaphores.
 static VkExtensionProperties *real_extensions(VkPhysicalDevice pd, uint32_t *n, bool *own)
 {
-	PFN_vkEnumerateDeviceExtensionProperties list =
-	    (PFN_vkEnumerateDeviceExtensionProperties)g_real_gipa(g_last_instance, "vkEnumerateDeviceExtensionProperties");
+	PFN_vkEnumerateDeviceExtensionProperties list = tl_instance_of(pd)->EnumerateDeviceExtensionProperties;
 	*n = 0;
 	*own = false;
 	list(pd, NULL, n, NULL);
@@ -694,7 +717,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL tl_EnumerateDeviceExtensionProperties(VkPh
 }
 static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)
 {
-	((PFN_vkGetPhysicalDeviceFeatures2)g_real_gipa(g_last_instance, "vkGetPhysicalDeviceFeatures2"))(pd, f);
+	tl_instance_of(pd)->GetPhysicalDeviceFeatures2(pd, f);
 	VkPhysicalDeviceTimelineSemaphoreFeatures *t =
 	    (void *)find_struct(f->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES);
 	if (t)
@@ -702,7 +725,7 @@ static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceFeatures2(VkPhysicalDevice
 }
 static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p)
 {
-	((PFN_vkGetPhysicalDeviceProperties2)g_real_gipa(g_last_instance, "vkGetPhysicalDeviceProperties2"))(pd, p);
+	tl_instance_of(pd)->GetPhysicalDeviceProperties2(pd, p);
 	VkPhysicalDeviceTimelineSemaphoreProperties *t =
 	    (void *)find_struct(p->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES);
 	if (t)
@@ -711,8 +734,7 @@ static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceProperties2(VkPhysicalDevi
 static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceExternalSemaphoreProperties(
     VkPhysicalDevice pd, const VkPhysicalDeviceExternalSemaphoreInfo *i, VkExternalSemaphoreProperties *p)
 {
-	((PFN_vkGetPhysicalDeviceExternalSemaphoreProperties)g_real_gipa(
-	    g_last_instance, "vkGetPhysicalDeviceExternalSemaphoreProperties"))(pd, i, p);
+	tl_instance_of(pd)->GetPhysicalDeviceExternalSemaphoreProperties(pd, i, p);
 	const VkSemaphoreTypeCreateInfo *t = find_struct(i->pNext, VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO);
 	if (!t || t->semaphoreType != VK_SEMAPHORE_TYPE_TIMELINE)
 		return;
@@ -721,6 +743,35 @@ static VKAPI_ATTR void VKAPI_CALL tl_GetPhysicalDeviceExternalSemaphorePropertie
 	free(real_extensions(pd, &n, &own));
 	if (!own)
 		p->exportFromImportedHandleTypes = p->compatibleHandleTypes = p->externalSemaphoreFeatures = 0;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL tl_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc,
+                                                        VkInstance *out)
+{
+	struct tl_instance *i = calloc(1, sizeof(*i));
+	PFN_vkCreateInstance create = (PFN_vkCreateInstance)g_real_gipa(VK_NULL_HANDLE, "vkCreateInstance");
+	VkResult r = !i ? VK_ERROR_OUT_OF_HOST_MEMORY : create ? create(ci, alloc, out) : VK_ERROR_INITIALIZATION_FAILED;
+	if (r != VK_SUCCESS) {
+		free(i);
+		return r;
+	}
+	i->key = KEY(*out);
+#define X(f) i->f = (PFN_vk##f)g_real_gipa(*out, "vk" #f);
+	TL_INSTANCE_FUNCS(X)
+#undef X
+	pthread_mutex_lock(&g_tl_lock);
+	i->next = g_tl_instances;
+	__atomic_store_n(&g_tl_instances, i, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&g_tl_lock);
+	return r;
+}
+static VKAPI_ATTR void VKAPI_CALL tl_DestroyInstance(VkInstance h, const VkAllocationCallbacks *alloc)
+{
+	struct tl_instance *i = h ? tl_instance_of(h) : NULL;
+	if (!i)
+		return;
+	__atomic_store_n(&i->key, NULL, __ATOMIC_RELAXED); // (the entry stays, as in tl_DestroyDevice)
+	i->DestroyInstance(h, alloc);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL tl_CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
@@ -752,7 +803,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL tl_CreateDevice(VkPhysicalDevice pd, const
 			s->pNext = s->pNext->pNext;
 			break;
 		}
-	r = ((PFN_vkCreateDevice)g_real_gipa(g_last_instance, "vkCreateDevice"))(pd, &c, alloc, out);
+	r = tl_instance_of(pd)->CreateDevice(pd, &c, alloc, out);
 	if (before)
 		before->pNext = (VkBaseOutStructure *)was;
 	if (r != VK_SUCCESS)
@@ -822,9 +873,10 @@ static VKAPI_ATTR void VKAPI_CALL tl_DestroyDevice(VkDevice h, const VkAllocatio
 		}
 		free(q);
 	}
-	d->DestroyDevice(h, alloc);
-	// the entry stays, empty: another thread may be walking the list (tl_of). A program makes a few devices in its life
+	// the entry stays, empty: another thread may be walking the list (tl_of). A program makes a few devices in its life.
+	// Before the driver frees it: the next device may get the same dispatch word at once
 	__atomic_store_n(&d->key, NULL, __ATOMIC_RELAXED);
+	d->DestroyDevice(h, alloc);
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL tail_gdpa(VkDevice h, const char *name)
@@ -857,6 +909,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL tail_gdpa(VkDevice h, const char
 //! (Khronos' layers may ask without an instance, which Android's loader does not answer for these.)
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL tail_gipa(VkInstance in, const char *name)
 {
+	T(CreateInstance)
+	T(DestroyInstance)
 	T(CreateDevice)
 	T(EnumerateDeviceExtensionProperties)
 	T2(GetPhysicalDeviceFeatures2)

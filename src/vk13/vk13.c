@@ -473,7 +473,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 	if (!in)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	in->key = KEY(*out);
-	in->handle = g_last_instance = *out;
+	in->handle = *out;
 	in->gipa = next;
 #define X(f) in->f = (PFN_vk##f)any_name(get_inst, in, "vk" #f);
 	INSTANCE_FUNCS(X)
