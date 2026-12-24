@@ -144,3 +144,39 @@ with the cable in: the owner saw it fade until the PC lost the USB device; in ps
 still remounts `/` read-only, and `reboot: Restarting system` follows 0.08 s after that; no journal recovery at the next start.
 Pending: a power off, unplugged and plugged.
 
+
+## 2026-12-24: white and blue with the boot animation
+
+**What.** While the boot animation plays, the LED does a short animation of its own, then goes back to what it shows
+otherwise: the battery colours, or the user's effect (the user). **Not yet run on the headset.**
+
+| Time in the movie | Movie | LED |
+| --- | --- | --- |
+| 0 to 0.8 s | the logo, erased into the ball (click) | fades in from the state before, a soft white breath |
+| 0.8 to 2.2 s | the ball and the turning cube | white crossfades to blue, a little dimmer |
+| 2.3 to 2.8 s | the Steam logo forms (loudest sound) | one blue pulse, at its top at 2.8 s |
+| 2.8 to 3.6 s | the blue arcs | the pulse relaxes |
+| 3.6 to 4.95 s | the Steam logo alone, the sound fading | eases into the normal state |
+
+(The movie's own logo is blue, not white: the white opening is the LED's design.)
+
+**How.** `q1splash` writes `/run/quest1-boot-anim` (the CLOCK_MONOTONIC time of the first animated frame) and removes it
+when playback ends. The `q1-led` daemon draws the animation over its normal output (`boot_color`, `boot_mix`,
+`boot_step` in `src/q1led/q1led.c`): no new process. Colours are mixed as the eye sees them (gamma 2.2) and never go
+under 0.6 of the top, where the LED's 70 steps would start to show. Never brighter than stock, nor than the user's own
+brightness. Updated every 25 ms, written only when a channel changes (under 600 writes in all).
+
+- Joins late (daemon or movie): fades in over 0.35 s, ends with the movie.
+- Movie stopped early, or standby comes: back to normal in 0.4 s.
+- `q1splash` killed: the animation ends 4.95 s after the first frame whatever the file says.
+- None at all: standby, battery under 10 %, override on with `effect=off`, brightness 0 or black colours. Charger mode
+  runs no `q1splash` nor `q1-led` daemon. SteamVR restarts and wakes don't run `q1splash`.
+
+**Try it** on a running headset, as root: `q1-led bootanim` (the LED only, no movie).
+
+**Cost.** The daemon looks for the file every 50 ms during the first 3 minutes of a boot (every 250 ms after, as
+before). `quest1-led.service` runs at nice 5, under the movie's real-time priority.
+
+**Checked.** Off the headset only: `test_q1led_conf.c` (start and end states, steps, crossfade, duration, hand-over
+rules) and `tests/test_led_boot.py` (the daemon against fake LED files). Not checked: how it looks, the PWM's real
+resolution at low values, what a sysfs write costs, the movie's late frames with it running.
