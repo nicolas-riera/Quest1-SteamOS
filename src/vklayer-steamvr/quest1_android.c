@@ -33,6 +33,7 @@ struct AHardwareBuffer;
 #include <sys/ioctl.h>
 #include <time.h>
 
+#include "quest1_appring.h"
 #include "quest1_bionic.h"
 #include "quest1_registry.h"
 
@@ -69,6 +70,7 @@ static void qd_events_device_gone(struct device *d) {}
 static void su_submit(uint32_t n, const VkSubmitInfo *submits);                               // quest1_sameupdate.c
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits);                              // quest1_rpmerge.c
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at);       // quest1_compose.c
+static bool qdb_vrlink(void);                                                                // quest1_modifier.c
 static void qrw_submitted(VkQueue queue, uint32_t n, const VkSubmitInfo *submits) {}          // quest1_ringwrap.c
 static void qr_forget(VkDevice device, VkQueryPool pool) {}                                   // quest1_compat_queryresults.c
 static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa) {}                        // quest1_compat_pcache.c
@@ -90,6 +92,7 @@ static void ft(const char *what, int64_t arg) {}
 static void su_submit(uint32_t n, const VkSubmitInfo *submits) {}
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits) {}
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at) { return VK_NULL_HANDLE; }
+static bool qdb_vrlink(void) { return false; }
 
 // --- an application's own ----------------------------------------------------------------------------
 
