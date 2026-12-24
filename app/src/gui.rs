@@ -668,7 +668,8 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
-                if meta.is_some() {
+                // (read before an update that ran meanwhile, it would bring the old versions back)
+                if meta.is_some() && s.job.is_none() && s.page != Page::Confirm {
                     s.facts.meta = meta;
                 }
                 if !rates.is_empty() {
@@ -3117,7 +3118,7 @@ mod tests {
         drop(f);
 
         // installed again from Help while Horizon OS is on it: with the checks and the backup, not at the last question at once
-        let f = plug(&[("A1", At::Android)]);
+        let f = plug(&[("C1", At::Android)]); // (its own number: what is read of it may come after the next part has begun)
         let mut sc = open(Page::Help);
         look(&mut sc);
         app.invoke_reinstall();
