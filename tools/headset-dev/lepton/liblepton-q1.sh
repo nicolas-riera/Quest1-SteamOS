@@ -56,6 +56,14 @@ q1_run_args() {
 	done
 }
 
+# Meta's driver opened by our small library (src/vklayer-steamvr/quest1_android_hal.c), which gives it the graphics memory module it
+# expects: with Lepton's, everything that asked for Vulkan died, Android's own gpuservice too (2026-12-24). So, not without it.
+q1_find_hal() {
+	Q1_HAL=${Q1_LEPTON_HERE:-/nowhere}/libquest1_vkhal.so
+	[[ "$Q1_GPU" == blob ]] || return 0
+	[[ -r "$Q1_HAL" ]] || { echo "lepton-q1: Q1_LEPTON_GPU=blob needs $Q1_HAL (src/vklayer-steamvr/build_android.sh)" >&2; return 1; }
+}
+
 [[ -n "${Q1_LEPTON_TEST:-}" ]] && return 0
 export LEPTON_FORCE_SOFTWARE=true
 source "$(dirname -- "${BASH_SOURCE[0]}")/liblepton.valve.sh"
@@ -129,12 +137,14 @@ if q1_wrap setup_podman_mounts; then
 	}
 fi
 
-# Meta's driver at the name Lepton's property asks for (ro.hardware.vulkan=adreno), bound read-only from the headset's own
-# /vendor; and the libraries it needs (blobs.txt, lepton-check.sh writes it), only those the image has not itself: a library
+# Our library at the name Lepton's property asks for (ro.hardware.vulkan=adreno), Meta's driver beside it under its own, where ours looks
+# for it, bound read-only from the headset's /vendor; and the libraries it needs (blobs.txt, lepton-check.sh writes it), only those the image has not itself: a library
 # of Android 11 is never replaced by Android 10's.
 q1_blob_mounts() {
 	local v=/vendor/lib64 root=${LEPTON_DIR}/../images/rootfs f
-	podman_mount_entry "$v/hw/vulkan.msm8998.so" /vendor/lib64/hw/vulkan.adreno.so ro
+	q1_find_hal || exit 1
+	podman_mount_entry "$Q1_HAL" /vendor/lib64/hw/vulkan.adreno.so ro
+	podman_mount_entry "$v/hw/vulkan.msm8998.so" /vendor/lib64/hw/vulkan.msm8998.so ro
 	# the driver's own switches, as SteamVR has them here (device/qgl_config.txt: the extensions it hides otherwise)
 	podman_mount_entry_optional /data/vendor/gpu/qgl_config.txt /data/vendor/gpu/qgl_config.txt ro
 	while read -r f; do

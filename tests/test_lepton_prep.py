@@ -107,6 +107,19 @@ def test_the_applications_vulkan_layer(root, tmp_path):
     assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(tmp_path / "libVkLayer_x.so")) is None
 
 
+def test_metas_driver_never_without_its_door(root, tmp_path):
+    bash = shutil.which("bash")
+    if not bash or os.name == "nt":
+        pytest.skip("needs a Linux bash")
+
+    def go(gpu):
+        e = dict(os.environ, Q1_LEPTON_TEST="1", Q1_LEPTON_HERE=str(tmp_path), Q1_LEPTON_GPU=gpu)
+        return subprocess.run([bash, "-euc", 'source "$0"; q1_find_hal', os.path.join(root, HERE, "liblepton-q1.sh")], env=e).returncode
+    assert go("blob") != 0 and go("software") == 0
+    (tmp_path / "libquest1_vkhal.so").write_text("")
+    assert go("blob") == 0
+
+
 def test_a_dead_compositors_socket_is_not_taken_for_a_live_one(root, tmp_path):
     """The file stays when the guard kills weston: Android's display service then never comes up, nor Android."""
     if os.name == "nt" or not shutil.which("bash") or not hasattr(socket, "AF_UNIX"):

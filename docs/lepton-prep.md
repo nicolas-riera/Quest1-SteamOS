@@ -16,6 +16,7 @@ headset's kernel, ARMv8.0), **[R]** read in a source, **[G]** guessed.
 | `tools/headset-dev/lepton/lepton-check.sh` | what the headset has and lacks: read only, seconds |
 | `tools/headset-dev/lepton/lepton-q1`, `liblepton-q1.sh` | Valve's Lepton with this headset's differences, Valve's files untouched |
 | `src/vklayer-steamvr/quest1_android.c`, `build_android.sh` | our Vulkan layer for an Android application: SteamVR's shared semaphores on Meta's driver |
+| `src/vklayer-steamvr/quest1_android_hal.c` | what opens Meta's driver in Lepton: it gives it the graphics memory module it expects |
 | `src/vklayer-steamvr/test_share.c`, `test_share_apk.sh` | two processes that share semaphores and an image through it, one of them in Android |
 | `tools/headset-dev/lepton/userns-caps.c` | proves that the kernel patch gives nobody the real root |
 
@@ -133,7 +134,7 @@ would give the driver a semaphore nobody signals yet; those calls wait until the
 
 ```sh
 export ANDROID_NDK=... ANDROID_SDK=... VULKAN_HEADERS=.../Vulkan-Headers/include      # NDK r23 or later; the SDK for the .apk only
-sh src/vklayer-steamvr/build_android.sh   $PWD/out/lepton/libVkLayer_quest1_android.so
+sh src/vklayer-steamvr/build_android.sh   $PWD/out/lepton      # the layer and libquest1_vkhal.so
 sh src/vklayer-steamvr/test_share_apk.sh  $PWD/out/lepton/test_share.apk
 aarch64-linux-gnu-gcc -std=gnu11 -O2 -I$VULKAN_HEADERS -o out/lepton/test_share src/vklayer-steamvr/test_share.c -lpthread -ldl
 ```
@@ -141,8 +142,8 @@ aarch64-linux-gnu-gcc -std=gnu11 -O2 -I$VULKAN_HEADERS -o out/lepton/test_share 
 ## Steps on the headset
 
 Copy `tools/headset-dev/lepton` to `D=/usr/local/lib/lepton-q1` first (`chmod -R a+rX $D; chmod +x $D/guard.py $D/lepton-q1 $D/bin/steamvr`; not in `/root`, which
-steamos can't read), with `userns-caps` built (its first lines), and from `out/lepton` the four files of steps 6 to 8: `libVkLayer_quest1_android.so` (this name, beside the scripts:
-`lepton-q1` then uses it by itself), `test_share`, `test_share.apk`, and Khronos' `hello_xr-Vulkan-release-1.1.65.apk` ([its release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.65),
+steamos can't read), with `userns-caps` built (its first lines), and from `out/lepton` the five files of steps 5 to 8: `libVkLayer_quest1_android.so` and `libquest1_vkhal.so` (these names, beside the scripts:
+`lepton-q1` uses them by itself, and refuses `blob` without the second), `test_share`, `test_share.apk`, and Khronos' `hello_xr-Vulkan-release-1.1.65.apk` ([its release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.65),
 SHA-256 `80eaa7105fdefda2936fc74622ac91fec7cf60a9940090b6bb58d92e0a73c2ab`). Everything as root; each experiment ends by itself, and its log is in
 `/userdata/lepton-prep/` (`guard.log` is written at once: read it first after a freeze). `G=$D/guard.py`, `L=$D/lepton-q1`; "as steamos" is
 `runuser -u steamos -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000`.
@@ -175,7 +176,8 @@ What a failure of 6 to 8 says:
 
 **Steps 5 to 7 in one go**: Steam and SteamVR stopped, `bash $D/blob-try.sh` as root, under 4 minutes. It runs the test on SteamOS alone, then Android with
 Meta's driver and the test in it, then the same as Steam would start it; or, when Android does not start, once in software to tell whose fault it is. Everything goes to one
-file, `/userdata/lepton-prep/blob-try-DATE.txt`, whose last lines are the result.
+file, `/userdata/lepton-prep/blob-try-DATE.txt`, whose last lines are the result. **Step 8** likewise: `bash $D/hello-try.sh`, with SteamVR running, Steam stopped and
+the panels on at the lowest brightness (AGENTS.md, section 6; the script changes neither); `Q1_SNAP="command"` runs a command while the application draws.
 
 ### On the headset, 2026-12-24
 
@@ -184,8 +186,26 @@ file, `/userdata/lepton-prep/blob-try-DATE.txt`, whose last lines are the result
 - **5 stopped, and it was not the driver**: with `Q1_LEPTON_GPU=blob` Android never came up, 60 processes and 518 MB that did not move. Its log has no error of Vulkan, the driver or
   the linker. It has "hwcomposer: failed to open wayland connection" every 5 s: no display service, so SurfaceFlinger waits for it and all the rest for SurfaceFlinger. `lepton-q1`
   looked whether the file of the Wayland socket was there, and the file stays when the guard ends an experiment and weston with it: the most likely cause [G], as the start after
-  step 4 found it. It now asks the socket for an answer, starts weston when there is none, and stops with weston's own words when that fails (`tests/test_lepton_prep.py`).
+  step 4 found it (confirmed the same day: "Connection refused", and Android up in 18 s with weston started again). It now asks the socket for an answer, starts weston when there is none, and stops with weston's own words when that fails (`tests/test_lepton_prep.py`).
 - Android itself draws in software in both modes (the log: "Google SwiftShader"); only an application that asks for Vulkan gets Meta's driver. That stays so.
+- **6 good**: `test_share` twice on SteamOS, 300 rounds with an image, 0.43 ms each. **7 failed, at the driver's very first call**: Android's loader took our layer, Meta's
+  driver read its `qgl_config.txt`, and `vkEnumerateInstanceVersion` died in `gralloc_free` of `gralloc.default.so`; so did `gpuservice` for `vkjson`, by the same path.
+
+### Meta's driver and Android's graphics memory module
+
+The driver asks Android for its "gralloc" module and opens it. Without looking at its version it takes the function at 128 bytes of the device: in the second
+generation of modules, the one Meta's belongs to, `getFunction`; in the first, Lepton's `gralloc.default.so` for drawing in software, `free`. It calls that with 0x1000 (Qualcomm's
+PERFORM), and dies [R, its code at 0xa78dc]. Without any module it refuses to start.
+
+`quest1_android_hal.c` is installed in the container under the driver's name, `vulkan.adreno.so`, and has the driver as its first dependency, so Android's loader finds the driver's
+entry through it. Its own `hw_get_module` comes before `libhardware.so`'s for whatever it brings in: the driver alone gets a module from us, with a PERFORM that knows no
+buffer; Android keeps its own. Nothing of Meta's or Valve's is changed.
+
+[P], with Meta's own driver, linker and C library from the OTA's `system.img`, in qemu, over a small stand-in for `/dev/kgsl-3d0`: through our library `vkCreateInstance` and `vkCreateDevice`
+succeed ("Adreno (TM) 540", 46 extensions, the same with Android 10's and 11's API level); without it and without Meta's module, `vkCreateInstance` fails.
+
+What it does not give: an application's **Android window** drawn with Vulkan. Those buffers come from Android's module, in memory this GPU does not know; the driver now refuses them.
+A VR application draws into SteamVR's images. If Unity insists on its window, the way is Meta's own module for all of Android, with its display service.
 
 Stop at the first step that does not give what is expected; 1 to 7 need no one in the headset. With the Quest 2 port's numbers (Open Brush at
 72 fps on an Adreno 650), 72 on this GPU is not promised.

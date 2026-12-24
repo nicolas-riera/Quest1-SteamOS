@@ -87,7 +87,7 @@ def test_androids_loader_gets_what_it_looks_for(root):
     name = re.search(r'#define LAYER_NAME "(\w+)"', src).group(1)
     wrapper = open(os.path.join(root, "tools/headset-dev/lepton/liblepton-q1.sh"), encoding="utf-8").read()
     assert "ENABLED_VULKAN_LAYER_IDS+=(%s)" % name in wrapper
-    assert re.search(r"OUT=\$\{1:-libVkLayer_\w+\$ABI\.so\}", open(os.path.join(root, LAYER, "build_android.sh")).read())
+    assert '"$OUT/libVkLayer_quest1_android.so"' in open(os.path.join(root, LAYER, "build_android.sh"), encoding="utf-8").read()
 
 
 def test_an_application_gets_no_more_than_the_semaphores(root):
@@ -96,3 +96,37 @@ def test_an_application_gets_no_more_than_the_semaphores(root):
     assert set(re.findall(r'^#include "(quest1_\w+\.c)"', src, re.M)) == {
         "quest1_compat_timeline.c", "quest1_compat_submit.c", "quest1_compat_physdev.c", "quest1_compat_sync.c", "quest1_compat_ring.c",
         "quest1_compat_device.c", "quest1_compat_instance.c"}
+
+
+DRIVER = r"""
+// what Meta's driver does in its first call, by its code: no look at the module's version, the function at 128 bytes of the device,
+// asked for 0x1000, and that one kept for later
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+int hw_get_module(const char *id, void **out);
+int main(void)
+{
+    char *module, *device;
+    assert(hw_get_module("gralloc", (void **)&module) == 0 && module);
+    int (*open)(void *, const char *, void **);
+    memcpy(&open, *(char **)(module + 32), 8);
+    assert(open(module, "gralloc", (void **)&device) == 0 && device);
+    void *(*get_function)(void *, int);
+    memcpy(&get_function, device + 128, 8);
+    int (*perform)(void *, int, ...) = (int (*)(void *, int, ...))get_function(device, 0x1000);
+    int out = 7;
+    assert(perform && perform(device, 6, "a buffer", &out) != 0 && out == 7);
+    assert(!get_function(device, 1));
+    void *other;
+    assert(hw_get_module("camera", &other) != 0);
+    return 0;
+}
+"""
+
+
+def test_metas_driver_gets_a_module_it_can_use(root, build_native):
+    if os.name == "nt" or sys.maxsize < 2**32:
+        pytest.skip("needs a 64-bit Unix")
+    exe = build_native(DRIVER, lang="c", flags=[os.path.join(root, LAYER, "quest1_android_hal.c"), "-ldl"])
+    assert subprocess.run([exe]).returncode == 0
