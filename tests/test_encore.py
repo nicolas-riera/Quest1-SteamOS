@@ -623,7 +623,7 @@ def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
     assert "== 2 frames" in out and out.count("work-waited") == 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_the_engines_half_of_that_trace(build_native):
     exe = build_native('#include "encore/crash.h"\n' + r"""
     #include <thread>
@@ -644,7 +644,7 @@ def test_the_engines_half_of_that_trace(build_native):
             f.unlink()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_a_crash_in_a_driver_has_a_name(build_native):
     exe = build_native('#include "encore/crash.h"\n' + r"""
     #include <cassert>
@@ -669,7 +669,7 @@ def test_a_crash_in_a_driver_has_a_name(build_native):
     subprocess.run([exe], check=True, timeout=10)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_the_javas_tools_start_out_of_the_games_addresses(build_native):
     """encore/fixed_addresses.h: what is started lies where it lay before, and this process's own setting is put back."""
     exe = build_native('#include "encore/fixed_addresses.h"\n' + r"""
@@ -771,7 +771,14 @@ def test_the_libraries_are_checked_with_a_zips_crc(build_native):
     data = random.Random(1).randbytes(70001)
     cases = [data[:n] for n in (0, 1, 7, 8, 9, 65536, 70001)]
     source = '#include "encore/crc32.h"\n#include <cstdio>\n#include <vector>\n' + r"""
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
     int main() {
+#ifdef _WIN32
+        _setmode(0, _O_BINARY);  // (its standard input ends at a byte 26)
+#endif
         std::vector<unsigned char> all(70001);
         if (std::fread(all.data(), 1, all.size(), stdin) != all.size()) return 1;
         for (std::size_t n : {0, 1, 7, 8, 9, 65536, 70001}) std::printf("%u ", encore::crc32(0, all.data(), n));
