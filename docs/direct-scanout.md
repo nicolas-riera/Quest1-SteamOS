@@ -21,7 +21,16 @@ rest, 0 to 2.4 late frames a minute with Steam's pages at work).
 
 The distortion pass cost an app what it cost the stream before 2026-12-04, ~4 ms of GPU a frame, and the eyes' own passes 3 more, on a ring that goes
 before the app's. Since the same day an app's picture goes to Monado as the stream's does (`quest1_appcopy.c`; quest-games.md, "A frame's time", has why
-and how). **Not run on the headset yet.** "drawapp" in `/tmp/quest1-layer` is the old way.
+and how). **Not run on the headset yet.** The layer built with `tools/headset-dev/app-trace.patch`
+takes "drawapp" in `/tmp/quest1-layer` for the old way, to compare on one boot.
+
+- **A copy, not the app's own texture** (issue #175). vrclient writes a texture again once vrcompositor's frame is done with it, and Monado warps
+  the same frame again after that, for as long as no newer one comes. The copy runs before the submission that gives the textures back, so
+  nothing about that changes; read in place, each would need a release of Monado's that vrclient has no place for. It is 3.3 million pixels for
+  two eyes of 1230x1327, and up to four buffers of 13 MB, freed 10 s after the last use.
+- **An app slower than the panels**: its newest picture is copied for each of vrcompositor's frames, with the pose it was drawn for. One that
+  stops or dies: no picture after half a second, as before. Another size: the old way until the old buffers are freed (10 s). A frame whose
+  picture is not found: once without it, then the old way for 1 s, 2 s, 4 s, then for good. The dashboard is drawn over it by Monado, as over a stream.
 
 What was called "how many layers the pass draws" here is which picture of the ring of three is the newest, 0 to 2, read in the vertex shader:
 `qs_pictured` holds because an app that draws goes round. One that stops on 0 for more than half a second (loading) is black until its next frame. Open.

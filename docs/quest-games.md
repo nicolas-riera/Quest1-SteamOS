@@ -214,6 +214,14 @@ One period of hello-vk's, in ms from the start of the trace (the times its submi
 | 654.0 | vrcompositor gives its next frame, and the GPU is gone again until 665.5 |
 | 657.7 | the app's `xrBeginFrame` submits a wait for that frame (SteamVR's: the app's textures are read until then); 665.9: it goes on |
 
+The kernel's own account says the same (exclusive GPU time in each 13.88 ms, kgsl's tracepoints) [M]:
+
+| | busy | vrcompositor | Monado | the app |
+| --- | ---: | ---: | ---: | ---: |
+| SteamVR alone (its home) | 72 % | 7.7 | 2.3 | |
+| Quake, 40 frames a second | 97 % | 8.8 to 9.2 | 2.2 | 1.9 to 2.6 |
+| hello_xr | 100 % | 8.8 | 3.3 | 1.1 |
+
 So the chain is not one of semaphores: they wait for work that is late. vrcompositor's ring goes before the app's and took 11 to 12 ms of each 13.9 with Monado's; an app had 2 to 3 ms a period, and 5 ms of drawing and copies took two to four of them, as `hello_xr` waits for each eye in turn. The threads are not it
 either: 0.05 to 0.6 ms from a signal to who waits for it, 1.6 at worst.
 

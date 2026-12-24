@@ -179,7 +179,7 @@ static struct
 	_Atomic unsigned n_frame, n_draw, n_keep, n_all, n_full;
 } qbd = {PTHREAD_MUTEX_INITIALIZER, .eye = {{.cur = -1}, {.cur = -1}}};
 
-static _Atomic bool qer_is_off, qpg_is_off, qap_is_off;
+static _Atomic bool qer_is_off, qpg_is_off;
 struct q1d_page_half;
 static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
                     struct q1d_page_half *p); // quest1_pagecut.c
@@ -202,7 +202,6 @@ static bool qbd_off(void)
 		off = strstr(b, "nobackdrop") != NULL;
 		qer_is_off = strstr(b, "wholeeye") != NULL;
 		qpg_is_off = strstr(b, "drawpage") != NULL;
-		qap_is_off = strstr(b, "drawapp") != NULL; // (quest1_appcopy.c)
 	}
 	return off;
 }

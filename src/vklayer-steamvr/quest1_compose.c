@@ -272,9 +272,6 @@ static bool qmc_want(struct qd_swapchain *sc)
 static bool qap_want(struct qd_swapchain *sc)
 {
 	uint32_t eye[2], buf[2];
-	qbd_off(); // (reads the switches)
-	if (qap_is_off)
-		return false;
 	pthread_mutex_lock(&qap.lock);
 	const bool ready = qap_showing() && q1_app_ready(&qap.app, now_ns());
 	q1_app_size(qap.app.w, qap.app.h, qs_scene_w, qs_scene_h, eye, buf);

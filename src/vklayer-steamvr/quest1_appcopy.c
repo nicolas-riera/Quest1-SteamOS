@@ -12,7 +12,7 @@
 //   submit, in a command buffer of the layer's, run right after vrcompositor's: before the submission that tells the app that the frame is
 //   done with its textures.
 // Nothing of it is taken for granted: a few of the app's frames go the old way first, and what the copy needs is looked up in them. An app
-// whose frames do not have it stays there ("the old way" in the log). "drawapp" in /tmp/quest1-layer turns it off.
+// whose frames do not have it stays there ("the old way" in the log).
 
 #include "quest1_app_spv.h"
 #include "quest1_appcopy.h"
