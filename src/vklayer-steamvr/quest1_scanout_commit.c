@@ -80,6 +80,7 @@ static bool qs_mon_connect(struct qd_swapchain *sc)
 	sc->hud_sent_sock = 0;
 	qmc_mon_connected();
 	qbd_mon_connected();
+	qrv_mon_connected();
 	qpg_mon_connected();
 	pthread_mutex_unlock(&sc->mutex);
 	qs_wake(sc);
@@ -123,6 +124,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	qmc_frame_locked(sc, idx, &m.stream);
 	if (m.stream.buf < 0) // or the surroundings of SteamVR's home, drawn less often (quest1_backdrop.c)
 		qbd_frame_locked(sc, idx, &m.stream);
+	qrv_frame_locked(sc, idx, &m.stream); // the room view behind it (quest1_roomview.c)
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once
 	qh_release_idle_locked(sc);
 	if (sc->hud_of[idx] && qh_send_locked(sc, sc->mon_sock)) {
@@ -165,6 +167,7 @@ static void qs_mon_read(struct qd_swapchain *sc)
 				// (quest1_compose.c, 2026-12-04)
 				qmc_reserved((int)m.index);
 				qbd_reserved((int)m.index);
+				qrv_reserved((int)m.index);
 			} else if (m.type == Q1D_DISPLAYED)
 				qs_displayed_locked(sc, m.frame);
 			continue;
@@ -365,6 +368,9 @@ static void qs_destroy(struct qd_swapchain *sc)
 	pthread_mutex_lock(&qbd.lock);
 	qbd_free_locked(sc);
 	pthread_mutex_unlock(&qbd.lock);
+	pthread_mutex_lock(&qrv.lock);
+	qrv_free_locked(sc);
+	pthread_mutex_unlock(&qrv.lock);
 	qer_reset();
 	qs_twins_forget(sc);
 	for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)

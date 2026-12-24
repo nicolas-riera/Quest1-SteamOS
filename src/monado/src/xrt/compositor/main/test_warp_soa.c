@@ -27,7 +27,6 @@ main(void)
 {
 	static float mesh[8 * N], out[8 * N];
 	static struct q1_soa f, o;
-	static uint32_t cover[N];
 	static uint8_t page[N], inner[N];
 	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
 	srand(3);
@@ -52,13 +51,7 @@ main(void)
 			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
 			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
 		}
-		sh.ncover = (uint32_t)(rand() % (Q1D_COVERS + 1));
-		for (uint32_t c = 0; c < sh.ncover; c++) {
-			sh.cover[c][0] = rnd(0, 0.8f), sh.cover[c][1] = rnd(0, 0.8f);
-			sh.cover[c][2] = sh.cover[c][0] + rnd(0, 0.4f), sh.cover[c][3] = sh.cover[c][1] + rnd(0, 0.4f);
-		}
 		q1_soa_from(&f, mesh, N);
-		q1_soa_cover(&f, (const float(*)[4])sh.cover, sh.ncover, cover, N);
 		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
 		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
 		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
@@ -67,7 +60,6 @@ main(void)
 		q1_soa_page_mask(&f, p.rect, page, N);
 		q1_soa_page(&p, &f, &o, 0, N);
 		for (int i = 0; i < N; i++) {
-			CHECK(cover[i] == q1_cover_mask(mesh + 8 * i + 2, (const float(*)[4])sh.cover, sh.ncover));
 			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
 			for (int k = 0; k < 3; k++) {
 				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];

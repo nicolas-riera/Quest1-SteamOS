@@ -16,7 +16,8 @@
 //   dashboard opened or a tab changed: 67 frames a second of 90, and the stream shook while the head turned.
 // - The texture is the image vrcompositor made and gave Steam's browser to draw into; Monado makes the same image over the same memory.
 //   Who writes it and when is as before: vrcompositor's draw read it at any time too.
-// - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a keyed stream, a head-locked overlay over the page,
+// - The room view (the PC's picture keyed) is behind everything: no other case than the one above.
+// - Whatever is not known (another mesh, a colour or opacity of its own, a page turned, a head-locked overlay over the page,
 //   an older Monado) is drawn as SteamVR does. A head-locked overlay elsewhere is in nobody's way: Remote Play's watching icon is one, for
 //   the whole of a session, and had every page drawn by SteamVR meanwhile (2026-12-24; quest1_page_hud.h).
 // "drawpage" in /tmp/quest1-layer turns it off.
@@ -30,7 +31,6 @@
 #define QPG_PIXELS (1280u * 720u) //!< a smaller panel is not worth it
 #define QPG_HOLD_NS 1000000000ull
 
-static bool qcp_stream_keyed(void); // quest1_modifier_copy.c
 static uint32_t qd_page_shown(uint32_t place); // quest1_display_vblank.c
 
 static struct
@@ -64,9 +64,15 @@ static struct
 	uint32_t next_id;
 	struct q1d_page frame[QD_MAX_IMAGES]; //!< each image's frame's
 	_Atomic uint64_t hold_ns;             //!< something that forbids it was seen
+	struct
+	{
+		uint64_t ns;    //!< when, 0: never
+		float u[136], mesh[4];
+		bool curved;
+	} last[2];                            //!< by eye, the last panel left out, as it was drawn
 	float hud[2][4];                      //!< where the last frame had head-locked overlays, by eye (u0, v0, u1, v1)
 	uint64_t hud_ns;                      //!< when
-	_Atomic unsigned n_cut, n_whole, n_behind;
+	_Atomic unsigned n_cut, n_whole, n_behind, n_held;
 } qpg = {PTHREAD_MUTEX_INITIALIZER};
 
 static _Atomic bool qpg_is_off; // (read with the others, qbd_off)
@@ -283,10 +289,99 @@ static bool qpg_hud_over(int eye, const float rect[4])
 	return over;
 }
 
+//! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge
+static struct qhr qpg_hole(const struct q1d_page_half *p)
+{
+	const float w = (float)qs_scene_w, h = (float)qs_scene_h;
+	return (struct qhr){(int)ceilf(p->rect[0] * w) + 2, (int)ceilf(p->rect[1] * h) + 2, (int)floorf(p->rect[2] * w) - 2,
+	                    (int)floorf(p->rect[3] * h) - 2};
+}
+
+//! In the open pass over `area` of the eye: what was drawn behind the panel goes, inside of the part that Monado shows
+static void qpg_clear(VkCommandBuffer cb, const struct qhr *o, VkRect2D area, const float (*part)[4], unsigned n)
+{
+	struct device *d = device_of(cb);
+	static PFN_vkCmdClearAttachments clear;
+	if (!clear)
+		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
+	const int ax1 = area.offset.x + (int)area.extent.width, ay1 = area.offset.y + (int)area.extent.height;
+	VkClearRect r[QPG_CLEARS];
+	uint32_t nr = 0;
+	for (unsigned k = 0; k < n && k < QPG_CLEARS; k++) {
+		// (not a pixel more: what lies in front of the panel may be right beside it)
+		const float w = (float)qs_scene_w, h = (float)qs_scene_h;
+		const struct qhr q = {(int)(part[k][0] * w), (int)(part[k][1] * h), (int)ceilf(part[k][2] * w), (int)ceilf(part[k][3] * h)};
+		const int x0 = q.x0 > o->x0 ? q.x0 : o->x0, y0 = q.y0 > o->y0 ? q.y0 : o->y0;
+		const int x1 = q.x1 < o->x1 ? q.x1 : o->x1, y1 = q.y1 < o->y1 ? q.y1 : o->y1;
+		const int l = x0 > area.offset.x ? x0 : area.offset.x, t = y0 > area.offset.y ? y0 : area.offset.y;
+		const int e = x1 < ax1 ? x1 : ax1, b = y1 < ay1 ? y1 : ay1;
+		if (e > l && b > t)
+			r[nr++] = (VkClearRect){{{l, t}, {(uint32_t)(e - l), (uint32_t)(b - t)}}, 0, 1};
+	}
+	const VkClearAttachment none = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 0}}}};
+	if (nr)
+		clear(cb, 1, &none, nr, r);
+}
+
+//! The whole cells that it empties, added to `gone`
+static void qpg_gone(const struct qhr *hole, const float (*part)[4], unsigned n, struct qer_cells *gone)
+{
+	const int w = (int)qs_scene_w, h = (int)qs_scene_h;
+	for (unsigned k = 0; k < n; k++) {
+		const int x0 = (int)ceilf(part[k][0] * (float)w), y0 = (int)ceilf(part[k][1] * (float)h);
+		const int x1 = (int)(part[k][2] * (float)w), y1 = (int)(part[k][3] * (float)h);
+		const struct qhr r = {((x0 > hole->x0 ? x0 : hole->x0) + 31) / 32 * 32, ((y0 > hole->y0 ? y0 : hole->y0) + 31) / 32 * 32,
+		                      (x1 < hole->x1 ? x1 : hole->x1) / 32 * 32, (y1 < hole->y1 ? y1 : hole->y1) / 32 * 32};
+		qer_add(gone, r, w, h);
+	}
+}
+
+//! Before a draw `o` (NULL: not known where) with the uniforms of s, in an eye that holds things already: the panel is not there yet, but it was
+//! in the last frame, and it stays where it is in the room. When all there is so far lies behind it, its part is made transparent now, and what
+//! comes in front of it stays (2026-12-24: the room view is behind everything, and any controller over the page had it drawn whole).
+static void qpg_ahead(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, struct qer_cells *gone)
+{
+	if (!o || !s->have_u || !s->nother || s->nother > QPG_OTHERS || s->pg_nahead || s->pg_none || s->pg_place || s->pg_would || qpg_is_off)
+		return;
+	float u[136], mesh[4];
+	pthread_mutex_lock(&qpg.lock);
+	const typeof(qpg.last[0]) *was = &qpg.last[s->eye & 1];
+	const bool lately = was->ns && now_ns() - was->ns < 100000000ull, curved = was->curved;
+	memcpy(u, was->u, sizeof(u));
+	memcpy(mesh, was->mesh, sizeof(mesh));
+	pthread_mutex_unlock(&qpg.lock);
+	struct q1d_page_half p;
+	memcpy(u + 16, s->u + 16, 32 * sizeof(float)); // (this frame's view and projection)
+	if (!lately || !qpg_panel(u, mesh, curved, &p))
+		return;
+	float part[4], clear[QPG_CLEARS][4];
+	unsigned n = 0;
+	if (q1_page_other_is(&p, o, part) == Q1_PAGE_OVER_HIDDEN || !q1_page_fits(&p, s->other, s->nother, clear, QPG_CLEARS, &n) || !n)
+		return; // (one more behind it, or nothing to clear)
+	const struct qhr hole = qpg_hole(&p);
+	qpg_clear(cb, &hole, s->area, (const float(*)[4])clear, n);
+	qpg_gone(&hole, (const float(*)[4])clear, n, gone);
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e) {
+		memcpy(e->pg_ahead, p.rect, sizeof(e->pg_ahead));
+		e->pg_nahead = s->nother;
+	}
+	pthread_mutex_unlock(&qs_cbst_lock);
+}
+
+//! The panel's part no larger than what was made transparent ahead: around it, it is drawn. False: too little is left
+static bool qpg_within(struct q1d_page_half *p, const float r[4])
+{
+	p->rect[0] = fmaxf(p->rect[0], r[0]), p->rect[1] = fmaxf(p->rect[1], r[1]);
+	p->rect[2] = fminf(p->rect[2], r[2]), p->rect[3] = fminf(p->rect[3], r[3]);
+	return (p->rect[2] - p->rect[0]) * (float)qs_scene_w >= 200 && (p->rect[3] - p->rect[1]) * (float)qs_scene_h >= 120;
+}
+
 //! A draw of the frame's own, `o` (NULL: not known where), in the eye's passes that Monado puts over another picture. True: it is a panel
 //! left out inside of p->rect, or something that such a panel hides there; qpg_draw, which comes next, draws what is around.
 static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, bool indexed, const float *mesh, bool curved,
-                    struct q1d_page_half *p)
+                    struct q1d_page_half *p, struct qer_cells *gone)
 {
 	// (not where the eye's own buffer holds SteamVR's surroundings, drawn into the frame while the head moves: opaque, they would lie
 	// over the page, whose inside showed the sky; review, 2026-12-24)
@@ -298,15 +393,22 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 	int place = -1;
 	if (one && !qpg_is_off) {
 		const char *name = qd_pipeline_name((VkPipeline)s->pipe);
-		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && !qcp_stream_keyed() && qpg_panel(s->u, mesh, curved, p)) {
+		if (name && strcmp(name, "distort_geom_ps.spv") == 0 && qpg_panel(s->u, mesh, curved, p)) {
 			would = true;
 			if (qpg_hud_over(s->eye, p->rect))
 				qpg_hold();
 		}
+		if (would && now_ns() - atomic_load(&qpg.hold_ns) <= QPG_HOLD_NS)
+			atomic_fetch_add(&qpg.n_held, 1);
 		// held: drawn whole, but what is drawn after it is looked at all the same, or the page went away for a frame each second
 		if (would && now_ns() - atomic_load(&qpg.hold_ns) > QPG_HOLD_NS) {
 			would = false;
-			cut = q1_page_fits(p, s->other, s->nother, clear, QPG_CLEARS, &nclear);
+			float part[4];
+			const unsigned na = s->pg_nahead;
+			cut = !na || qpg_within(p, s->pg_ahead);
+			for (unsigned k = 0; k < na && cut; k++) // (behind it still, and gone from there)
+				cut = q1_page_other_is(p, &s->other[k], part) != Q1_PAGE_OVER_MIXED;
+			cut = cut && q1_page_fits(p, s->other + na, s->nother - na, clear, QPG_CLEARS, &nclear);
 			if (!cut)
 				atomic_fetch_add(&qpg.n_behind, 1);
 			pthread_mutex_lock(&qpg.lock);
@@ -315,6 +417,11 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 			struct q1d_page *f = &qpg.frame[s->idx];
 			cut = place >= 0 && (f->place == 0 || f->place == (uint32_t)place + 1);
 			if (cut) {
+				typeof(qpg.last[0]) *was = &qpg.last[s->eye & 1];
+				was->ns = now_ns();
+				was->curved = curved;
+				memcpy(was->u, s->u, sizeof(was->u));
+				memcpy(was->mesh, mesh, sizeof(was->mesh));
 				f->place = (uint32_t)place + 1;
 				f->half[s->eye] = *p;
 			}
@@ -329,6 +436,8 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 		e->pg_half = *p;
 		e->pg_draw = true;
 		e->pg_nclear = nclear;
+		const struct qhr hole = qpg_hole(p);
+		qpg_gone(&hole, (const float(*)[4])clear, nclear, gone);
 		memcpy(e->pg_clear, clear, sizeof(e->pg_clear));
 	} else if (e && would) {
 		e->pg_would = true;
@@ -362,38 +471,6 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 		atomic_fetch_add(&qpg.n_behind, 1);
 	}
 	return false;
-}
-
-//! The page's part that is not drawn, in pixels: two inside of its rectangle, for the taps at its edge
-static struct qhr qpg_hole(const struct q1d_page_half *p)
-{
-	const float w = (float)qs_scene_w, h = (float)qs_scene_h;
-	return (struct qhr){(int)ceilf(p->rect[0] * w) + 2, (int)ceilf(p->rect[1] * h) + 2, (int)floorf(p->rect[2] * w) - 2,
-	                    (int)floorf(p->rect[3] * h) - 2};
-}
-
-//! In the open pass over `area` of the eye: what was drawn behind the panel goes, inside of the part that Monado shows
-static void qpg_clear(VkCommandBuffer cb, const struct qhr *o, VkRect2D area, const float (*part)[4], unsigned n)
-{
-	struct device *d = device_of(cb);
-	static PFN_vkCmdClearAttachments clear;
-	if (!clear)
-		clear = (PFN_vkCmdClearAttachments)d->gdpa(d->handle, "vkCmdClearAttachments");
-	const int ax1 = area.offset.x + (int)area.extent.width, ay1 = area.offset.y + (int)area.extent.height;
-	VkClearRect r[QPG_CLEARS];
-	uint32_t nr = 0;
-	for (unsigned k = 0; k < n && k < QPG_CLEARS; k++) {
-		const struct qhr q = qhr_quad(part[k], (int)qs_scene_w, (int)qs_scene_h);
-		const int x0 = q.x0 > o->x0 ? q.x0 : o->x0, y0 = q.y0 > o->y0 ? q.y0 : o->y0;
-		const int x1 = q.x1 < o->x1 ? q.x1 : o->x1, y1 = q.y1 < o->y1 ? q.y1 : o->y1;
-		const int l = x0 > area.offset.x ? x0 : area.offset.x, t = y0 > area.offset.y ? y0 : area.offset.y;
-		const int e = x1 < ax1 ? x1 : ax1, b = y1 < ay1 ? y1 : ay1;
-		if (e > l && b > t)
-			r[nr++] = (VkClearRect){{{l, t}, {(uint32_t)(e - l), (uint32_t)(b - t)}}, 0, 1};
-	}
-	const VkClearAttachment none = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 0}}}};
-	if (nr)
-		clear(cb, 1, &none, nr, r);
 }
 
 //! The panel's draw, or that of something behind it, around the part that Monado shows. False: not one.
@@ -441,18 +518,6 @@ static bool qpg_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, i
 	}
 	scissor(cb, 0, 1, &all);
 	return true;
-}
-
-//! What of a panel at `rect` is still drawn, for the places Monado reads the frame at (q1d_stream_half::cover)
-static void qpg_cover(struct q1d_stream_half *h, const float rect[4], const struct q1d_page_half *p)
-{
-	const float mx = 3.0f / (float)qs_scene_w, my = 3.0f / (float)qs_scene_h;
-	const float r[4] = {p->rect[0] + mx, p->rect[1] + my, p->rect[2] - mx, p->rect[3] - my};
-	const float s[4][4] = {{rect[0], rect[1], rect[2], r[1]}, {rect[0], r[3], rect[2], rect[3]},
-	                       {rect[0], r[1], r[0], r[3]}, {r[2], r[1], rect[2], r[3]}};
-	for (int k = 0; k < 4; k++)
-		if (s[k][2] > s[k][0] && s[k][3] > s[k][1])
-			qbd_cover(h, s[k]);
 }
 
 // --- to Monado --------------------------------------------------------------------------------------------------------
@@ -546,6 +611,7 @@ static void qpg_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_m
 static void qpg_stats(void)
 {
 	const unsigned c = atomic_exchange(&qpg.n_cut, 0), w = atomic_exchange(&qpg.n_whole, 0), b = atomic_exchange(&qpg.n_behind, 0);
-	if (c || w)
-		LOG("page: of the eyes of 5 s, %u left it to Monado, %u had it drawn (%u: something behind it)\n", c, w, b);
+	const unsigned h = atomic_exchange(&qpg.n_held, 0);
+	if (c || w || h)
+		LOG("page: of the eyes of 5 s, %u left it to Monado, %u had it drawn, %u more for a second after (%u: something through it)\n", c, w, h, b);
 }

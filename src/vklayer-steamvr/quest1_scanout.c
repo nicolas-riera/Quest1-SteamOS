@@ -283,6 +283,8 @@ static struct
 	float u[136];        //!< the last draw uniforms given: model, view, projection, the mesh's transform, the colour...
 	uint64_t set0;       //!< the graphics descriptor set 0 bound
 	VkRect2D scissor;    //!< the scissor set last
+	VkViewport vp;       //!< and the viewport, as the driver got it
+	bool have_vp;
 	// a panel left out of the eye for Monado to read itself (quest1_pagecut.c), of the eye being recorded
 	int pg_place;        //!< 1 + its texture's place, 0: none
 	bool pg_draw;        //!< the next draw is it, or lies behind it: not made inside of its part
@@ -295,6 +297,8 @@ static struct
 	struct q1_page_other other[QPG_OTHERS];
 	unsigned pg_nclear; //!< the parts of the panel that something behind it was drawn over, transparent again before the next draw
 	float pg_clear[QPG_CLEARS][4];
+	float pg_ahead[4];  //!< the part made transparent before the panel came (qpg_ahead), after the first pg_nahead of `other`
+	unsigned pg_nahead; //!< 0: none
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
 	uint64_t ib;         //!< and the index buffer (quest1_walls.c)

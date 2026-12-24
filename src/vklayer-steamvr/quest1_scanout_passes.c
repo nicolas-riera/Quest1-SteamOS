@@ -88,6 +88,7 @@ static VkRenderPass qs_rp_load_variant(VkRenderPass rp)
 #define QS_RESERVE_WAIT_NS 60000000ull
 static void qmc_reserved(int idx); // quest1_compose.c
 static void qbd_reserved(int idx); // quest1_backdrop.c
+static void qrv_reserved(int idx); // quest1_roomview.c
 static void qer_reserved(int idx, bool fresh); // quest1_eyerect.c
 static void qpg_reserved(int idx); // quest1_pagecut.c
 
@@ -129,6 +130,7 @@ static int qs_reserve(struct qd_swapchain **out)
 	if (fresh) {
 		qmc_reserved(r); // (and its picture, quest1_compose.c)
 		qbd_reserved(r); // (and its surroundings, quest1_backdrop.c)
+		qrv_reserved(r); // (and its room view, quest1_roomview.c)
 	}
 	return r;
 }

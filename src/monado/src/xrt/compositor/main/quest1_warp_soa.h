@@ -235,21 +235,6 @@ q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *f, struct q1_soa
 	}
 }
 
-//! q1_cover_mask of each vertex
-static inline void
-q1_soa_cover(const struct q1_soa *f, const float cover[Q1D_COVERS][4], uint32_t ncover, uint32_t *restrict mask, int n)
-{
-	memset(mask, 0, (size_t)n * sizeof(mask[0]));
-	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
-	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
-		const float a = cover[c][0], b = cover[c][1], d = cover[c][2], e = cover[c][3];
-		const uint32_t one = 1u << (4 * c), two = 2u << (4 * c), four = 4u << (4 * c), eight = 8u << (4 * c);
-		for (int i = 0; i < n; i++) {
-			mask[i] |= (u1[i] <= a ? one : 0u) | (u0[i] >= d ? two : 0u) | (v1[i] <= b ? four : 0u) | (v0[i] >= e ? eight : 0u);
-		}
-	}
-}
-
 //! q1_page_mask of each vertex
 static inline void
 q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)

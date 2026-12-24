@@ -227,6 +227,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	GET(AllocateCommandBuffers);
 	GET(FreeCommandBuffers);
 	GET(DestroyCommandPool);
+	GET(ResetCommandBuffer);
+	GET(ResetCommandPool);
 	GET(BeginCommandBuffer);
 #undef GET
 	((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties"))(pd, &d->memprops);

@@ -295,6 +295,29 @@ static VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandP
 	d->FreeCommandBuffers(device, pool, n, cbs);
 }
 
+//! vkResetCommandBuffer, vkResetCommandPool: vrcompositor's command buffers keep their memory from one frame to the next, whatever it asks. It
+//! records the same ones each frame, and giving the memory back only to ask for it again is work for its render thread.
+static VkFlags cb_reset_flags(VkFlags flags, const char *what)
+{
+	static _Atomic int said;
+	static int vrc = -1;
+	if (vrc < 0)
+		vrc = strcmp(program_invocation_short_name, "vrcompositor") == 0;
+	if (vrc && flags && !atomic_fetch_add(&said, 1))
+		LOG("%s: %x asked, the memory kept\n", what, flags);
+	return vrc ? 0 : flags;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb, VkCommandBufferResetFlags flags)
+{
+	return device_of(cb)->ResetCommandBuffer(cb, cb_reset_flags(flags, "vkResetCommandBuffer"));
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
+{
+	return device_of(device)->ResetCommandPool(device, pool, cb_reset_flags(flags, "vkResetCommandPool"));
+}
+
 static VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *alloc)
 {
 	struct device *d = device_of(device);

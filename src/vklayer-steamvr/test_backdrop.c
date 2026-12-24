@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "quest1_backdrop.h"
+#include "quest1_eyerect.h"
 
 static int failed;
 #define CHECK(c) \
@@ -70,6 +71,7 @@ static bool inside(const float r[4], float u, float v)
 
 int main(void)
 {
+	int outlined = 0;
 	CHECK(qbd_is_backdrop("distort_geom_aurora_sky_ps.spv") && qbd_is_backdrop("distort_geom_fresnel_ps.spv"));
 	CHECK(!qbd_is_backdrop("distort_geom_ps.spv") && !qbd_is_backdrop("distort_geom_grid_ps.spv") && !qbd_is_backdrop(NULL));
 
@@ -131,29 +133,37 @@ int main(void)
 			CHECK(seen && inside(rect, .5f + .5f * c[0] / c[3], .5f - .5f * c[1] / c[3]));
 		}
 
-		// rectangles, as many as they may be: each stays covered, by four at most
+		// the same box by its outline: every point of it lies in the cells
+		struct qer_cells cells = qer_none();
+		float edge[QBD_EDGES][4];
+		const unsigned ne = qbd_outline(ua, lo, hi, 1500, 1664, edge);
+		CHECK(ne == 0 || ne == QBD_EDGES);
+		qer_add_outline(&cells, (const float(*)[4])edge, ne, 1, 1500, 1664);
+		for (int k = 0; k < 20 && ne; k++) {
+			const float q[3] = {rnd(lo[0], hi[0]), rnd(lo[1], hi[1]), rnd(lo[2], hi[2])};
+			float c[4];
+			project(ua, q, c);
+			CHECK(c[3] > 0.0199f);
+			const float x = (.5f + .5f * c[0] / c[3]) * 1500, y = (.5f - .5f * c[1] / c[3]) * 1664;
+			if (x >= 0 && x < 1500 && y >= 0 && y < 1664)
+				CHECK((cells.row[(int)y / 32] >> ((int)x / 32)) & 1);
+		}
+		outlined += ne != 0;
+
+		// what is drawn adds up
 		struct q1d_stream_half s = {0};
-		float all[12][4];
-		const int n = rand() % 12 + 1;
-		for (int i = 0; i < n; i++) {
-			all[i][0] = rnd(0, .9f), all[i][1] = rnd(0, .9f);
-			all[i][2] = rnd(all[i][0], 1), all[i][3] = rnd(all[i][1], 1);
-			qbd_cover(&s, all[i]);
-		}
-		CHECK(s.ncover >= 1 && s.ncover <= Q1D_COVERS);
-		float area = 0;
-		for (int i = 0; i < n; i++) {
-			bool in = false;
-			for (unsigned k = 0; k < s.ncover; k++)
-				in |= inside(s.cover[k], all[i][0], all[i][1]) && inside(s.cover[k], all[i][2], all[i][3]);
-			CHECK(in);
-			area = fmaxf(area, (all[i][2] - all[i][0]) * (all[i][3] - all[i][1]));
-		}
-		CHECK(qbd_cover_area(&s) >= area - 1e-3f && qbd_cover_area(&s) <= 1);
+		CHECK(qbd_cover_area(&s, 1500, 1664) == 0);
+		qbd_cover(&s, cells.row);
+		CHECK(s.ncover == qer_count(&cells));
+		cells = qer_none();
+		qer_add(&cells, (struct qhr){0, 0, 1500, 832}, 1500, 1664);
+		qbd_cover(&s, cells.row);
+		CHECK(s.ncover >= 47 * 26 && (s.cells[3] & 1) && qbd_cover_area(&s, 1500, 1664) >= 0.5f && qbd_cover_area(&s, 1500, 1664) <= 1);
 		s.ncover = Q1D_COVER_ALL;
-		qbd_cover(&s, all[0]);
-		CHECK(s.ncover == Q1D_COVER_ALL && qbd_cover_area(&s) == 1);
+		qbd_cover(&s, cells.row);
+		CHECK(s.ncover == Q1D_COVER_ALL && qbd_cover_area(&s, 1500, 1664) == 1);
 	}
+	CHECK(outlined > 100);
 	float bad[48];
 	const float o[3] = {0, 1, 0};
 	uniforms(bad, o, 0, 0, 0);

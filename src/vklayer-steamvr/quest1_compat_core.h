@@ -147,6 +147,8 @@ struct device
 	PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
 	PFN_vkFreeCommandBuffers FreeCommandBuffers;
 	PFN_vkDestroyCommandPool DestroyCommandPool;
+	PFN_vkResetCommandBuffer ResetCommandBuffer;
+	PFN_vkResetCommandPool ResetCommandPool;
 	PFN_vkBeginCommandBuffer BeginCommandBuffer;
 	VkPhysicalDeviceMemoryProperties memprops; //!< for the vkCmdUpdateBuffer staging (ub_*)
 	void *fx;              //!< Facet emulation state (quest1_facet.c)

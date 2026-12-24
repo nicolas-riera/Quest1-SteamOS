@@ -63,7 +63,7 @@ struct spect_params
 	float frame[3][4], stream[3][4]; //!< the two maps of quest1_spect_map.h
 	float crop[4];                   //!< the crop's corner and the size of an output pixel, in the frame's buffer
 	float inside[4], place[4], tile[4];
-	float key[4];   //!< key_lo, key_hi, key_min, key colour
+	float key[4];   //!< key_lo, key_hi, key_min, key colour (8 more: SPECT_ROOM holds the room view)
 	float scale[4]; //!< w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (trivial)
 	float post[4];  //!< w: the floor
 	float page[4];  //!< the panel's rectangle in the frame's buffer
@@ -77,7 +77,8 @@ enum spect_source
 	SPECT_PAGE = 1,
 	SPECT_HUD = 2,
 	SPECT_PIC = 3,
-	SPECT_SOURCES = 4,
+	SPECT_ROOM = 4, //!< the room view behind a keyed picture, both eyes side by side, when it is not in the frame
+	SPECT_SOURCES = 5,
 };
 
 //! A picture that is read, or drawn: an image over some memory

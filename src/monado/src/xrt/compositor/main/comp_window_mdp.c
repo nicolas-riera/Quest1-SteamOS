@@ -250,8 +250,10 @@ struct warp_pipes
 	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
 	//! key][head-locked overlays]
 	VkPipeline comp_inner[2][2];
-	//! cells of a panel read from its own texture (quest1_page_spv.h), by [a picture under it][enum warp_page_pipe]
-	VkPipeline page[2][3];
+	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture under it][enum
+	//! warp_page_pipe]
+#define WARP_PAGE_PIPES 9
+	VkPipeline page[WARP_PAGE_PIPES / 3][3];
 };
 
 enum warp_page_pipe

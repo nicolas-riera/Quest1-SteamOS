@@ -3234,6 +3234,8 @@ SteamVR's own home has 3.4 mm on the sharp turns: its frames are drawn ~45 ms ah
 | now | 7.0 | 3.5 | 1.7 | 0.7 | 0 |
 | now, and the warp moving the picture as if all of it were at 2 m | 5.5 | 2.0 | 0.4 | 0.8 | 1.5 |
 
+(The same day, later: this shook the eyes by 0.4 mm on a real head. "One line for every pose the PC may take", below, replaces it.)
+
 **Now** the shim gives the velocity that takes the eyes, over 65 ms, where the head's turn takes them: about the neck, with the
 gyroscope's acceleration, no further than where the turn stops; the neck goes on at its own speed (`quest1_head_rate.h`,
 `test_head_rate.c`). A constant 65 ms does: with the PC anywhere from 50 to 95 ms ahead it is within 15 % of the best. With
@@ -3292,6 +3294,64 @@ gained as a turn begins is lost as it ends. The 65 ms stay. What is left is the 
    the old Monado and the new one. Expected: several percent of an eye at most before, under 0.5 now. Then the warp's GPU time and
    the late commits in Monado's lines, head still and turning: no more than before.
 4. Worn, last: near things (a table, the hands' surroundings) while turning the head; then a fast turn, looking at the side.
+
+## 2026-12-24: one line for every pose the PC may take
+
+The user, worn, at every refresh rate: near things (a controller lying still) tremble while the head moves, and the PC's own view of it
+trembles a lot. Worked out from a recording of that session (90 Hz, 96 s, the head and each picture's pose; it is not kept in the
+repository).
+
+**The cause.** The PC draws each picture for a steady moment, 21 ms after vrlink submits it (sd under 1.5 ms while the stream is
+steady), from ONE of the poses it was given, carried on in a straight line for h. Which pose that is changes: 51 to 65 ms old at the
+submit, so h goes from 73 to 87 ms from picture to picture. The line was the head's tangent and the head goes in curves: each picture's eyes were wrong by
+another amount than the last one's. The headset turns a picture right, never its place. And the line itself moved: the velocity about
+the neck of the same morning (above) used the gyroscope's slope over 20 ms, and its noise, over 80 ms and 11 cm, is 0.4 mm. It had
+been judged on made-up heads, which have no such noise.
+
+mm of the eyes' place at the light, that recording replayed with its own poses' ages (`off`: rms; `shakes`: second difference / 2, rms):
+
+| The head goes at | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| before: off, shakes | 1.2, 0.48 | 3.8, 0.87 | 7.4, 1.37 |
+| the head as measured | 1.2, 0.22 | 5.3, 0.50 | 9.8, 0.79 |
+| the same, were h always 80 ms | 1.2, 0.13 | 4.9, 0.28 | 9.2, 0.54 |
+| **now** | **1.2, 0.18** | **3.9, 0.35** | **6.5, 0.47** |
+| before, ages 6 ms rms more spread (sd 8) | 1.2, 0.56 | 4.0, 1.22 | 7.7, 1.99 |
+| now | 1.3, 0.19 | 4.3, 0.45 | 7.0, 0.55 |
+| before, and one picture in ten missing | 1.3, 0.61 | 3.9, 1.31 | 7.5, 2.03 |
+| now | 1.3, 0.26 | 4.1, 0.57 | 6.9, 0.72 |
+
+The PC's own view (the turn, which only the headset corrects): off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.58 degrees in slow
+moves and 1.17 -> 0.82 in fast ones, past the head p99 1.1 -> 1.3, behind it 10.0 -> 7.6.
+
+**Now** (`quest1_head_line.h`, `test_head_line.c`; it replaces `quest1_head_rate.h`) the PC is not told the head's tangent but the chord of a curve:
+1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 60 ms, the eyes with it about the neck, the
+   neck by its own velocity and slope. Gains under 1, near what a fit gives on either half of the recording. A turn that brakes harder than that slope
+   says (28 ms) is held back at once, not past its stop.
+2. *The promise*: the pose for a moment T is the one predicted as T came within reach, and it does not change after. The
+   line given goes through the promises of the two ends of the PC's range (h from 75 to 87 ms). Whichever pose the PC takes, it draws T from the same promise.
+3. *The range is measured.* The PC's horizon has been 55 to 97 ms from session to session, and a wrong one costs what the promise
+   gains (57 ms taken for 80: 2.5 -> 4.6 mm off, 0.27 -> 0.93 of shake). A picture comes back with its pose, and the up direction in it does not
+   depend on the turn about the vertical between the PC's space and ours: the line it was drawn on is found exactly (0.4 millionths of a radian off; the
+   next best 50 to 20,000 times worse), on 80 % of the pictures of a head that moves. No clock of the PC's is needed.
+   vrlink's log says it once a minute: "the PC draws 81 ms ahead of the head's pose it takes".
+
+What else reads the pose given on the PC: the place told is not the head's now but where the line passes (a few mm from it as the head
+speeds up). The controllers have their own poses and are not placed from it; `keep_picture_pose` compares a picture's poses with each other only.
+
+**Tried and left** (0.05 to 0.2 m/s, off and shakes):
+- the tangent of the better curve at 80 ms: 3.6, 0.54. The curve is steady, what each new pose changes in it is not;
+- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): 0.35 -> 0.36. The gaps are not the cause;
+- a promise averaged over the last 3 or 5 poses: 0.36, and 0.3 to 0.6 mm further off;
+- the slope over 20, 40, 80 ms: 0.47 at 40, 0.29 at 80 with 0.3 mm more off;
+- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms: 0.35;
+- the promise per display period: not needed, the chord does it with no clock to share.
+
+**What costs**: a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) has its eyes 7.7 -> 9.6 mm off while they go
+over 0.2 m/s, 3.0 -> 3.7 at 0.05 to 0.2; they shake 1.82 -> 0.75 and 1.09 -> 0.55. Its turns go past their end by 2.7 degrees (p99), 3.8 before. What
+is left of the trembling is the pictures' own time: shown a period late, or missing (0.46 mm of the recording's 0.95).
+
+@@HEADSET@@
 
 ## 2026-12-24: The spectator's picture drawn into the encoder's memory
 

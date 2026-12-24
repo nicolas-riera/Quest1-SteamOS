@@ -377,10 +377,12 @@ static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache
 #define QD_ROOM_PIPES 128
 static struct
 {
-	VkPipeline pipe, under;
+	VkPipeline pipe, under, small; //!< small: into a picture of its own (quest1_roomview.c), or none
 	const char *name;
 } qd_room_pipes[QD_ROOM_PIPES];
 static _Atomic unsigned qd_room_count;
+
+static VkRenderPass qrv_pass(struct device *d, VkDevice device); // quest1_roomview.c
 
 static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *ci,
                          const VkAllocationCallbacks *alloc, VkPipeline p)
@@ -425,6 +427,22 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 		LOG("room view: its twin without alpha refused: %d\n", r);
 		return;
 	}
+	// ... and one into a picture of its own (quest1_roomview.c): a colour alone, opaque, its viewport set there
+	VkPipeline small = VK_NULL_HANDLE;
+	const VkPipelineDepthStencilStateCreateInfo nodepth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+	                                                       .depthCompareOp = VK_COMPARE_OP_ALWAYS, .maxDepthBounds = 1};
+	const VkDynamicState dynamic[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+	const VkPipelineDynamicStateCreateInfo dyn = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dynamic};
+	const VkPipelineViewportStateCreateInfo vps = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+	att[0] = (VkPipelineColorBlendAttachmentState){.colorWriteMask = 0xf};
+	vcb.attachmentCount = 1;
+	v.pDepthStencilState = &nodepth;
+	v.pDynamicState = &dyn;
+	v.pViewportState = &vps;
+	v.renderPass = qrv_pass(device_of(device), device);
+	v.subpass = 0;
+	if (!v.renderPass || create_graphics_pipelines(device, cache, 1, &v, alloc, &small) != VK_SUCCESS)
+		small = VK_NULL_HANDLE;
 	pthread_mutex_lock(&g_lock);
 	unsigned i = 0;
 	while (i < QD_ROOM_PIPES && qd_room_pipes[i].pipe)
@@ -432,6 +450,7 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	if (i < QD_ROOM_PIPES) {
 		qd_room_pipes[i].pipe = p;
 		qd_room_pipes[i].under = under;
+		qd_room_pipes[i].small = small;
 		qd_room_pipes[i].name = name;
 		atomic_fetch_add(&qd_room_count, 1);
 	}
@@ -439,23 +458,40 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	if (i == QD_ROOM_PIPES) {
 		LOG("room view: more than %d pipelines: the newer ones stay over the stream\n", QD_ROOM_PIPES);
 		device_of(device)->DestroyPipeline(device, under, alloc);
+		if (small)
+			device_of(device)->DestroyPipeline(device, small, alloc);
 	}
 }
 
 //! vkDestroyPipeline: a room view pipeline's twin goes with it
 static void qd_room_forget(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
 {
-	VkPipeline under = VK_NULL_HANDLE;
+	VkPipeline under = VK_NULL_HANDLE, small = VK_NULL_HANDLE;
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < QD_ROOM_PIPES && !under; i++)
 		if (p && qd_room_pipes[i].pipe == p) {
 			under = qd_room_pipes[i].under;
-			qd_room_pipes[i].pipe = qd_room_pipes[i].under = VK_NULL_HANDLE;
+			small = qd_room_pipes[i].small;
+			qd_room_pipes[i].pipe = qd_room_pipes[i].under = qd_room_pipes[i].small = VK_NULL_HANDLE;
 			atomic_fetch_sub(&qd_room_count, 1);
 		}
 	pthread_mutex_unlock(&g_lock);
 	if (under)
 		device_of(device)->DestroyPipeline(device, under, alloc);
+	if (small)
+		device_of(device)->DestroyPipeline(device, small, alloc);
+}
+
+//! The twin of a room view's pipeline that draws into a picture of its own, none: NULL
+static VkPipeline qd_room_small(VkPipeline p)
+{
+	VkPipeline r = VK_NULL_HANDLE;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_ROOM_PIPES && !r; i++)
+		if (p && qd_room_pipes[i].pipe == p)
+			r = qd_room_pipes[i].small;
+	pthread_mutex_unlock(&g_lock);
+	return r;
 }
 
 //! vkCmdBindPipeline (quest1_scanout_cmds.c): the pipeline to bind instead of p, a room view's twin while keyed
