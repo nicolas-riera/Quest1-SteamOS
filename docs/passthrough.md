@@ -1112,6 +1112,41 @@ wider one by keeping every (width / 256)-th column of its first 256 x step only:
 upright, 480x1280) showed one camera cropped and stretched (user, 2026-11-17). Works (user, 2026-11-17); the panel
 lags while the test runs (docs/todo.md).
 
+## GPU page faults at the driver's coarse depth, and dark room frames: found so far (2026-12-24, open)
+
+Seen with the room view on: about one look at the panels in sixteen with the room black or much darker, and the kernel logging GPU page faults of
+`q1-ptprovider`. Two things were looked for, and neither is fixed.
+
+**What the faults are.** Each program has one address, the same in all its processes: `878000` in q1-ptprovider, `39E3000` and `39F8000` in vrcompositor,
+`5CA000` in Encore's engine; always the first 256 bytes of a page, read and written. With the upper half that every buffer of theirs has (`0x5` above
+the 32 bits), the first two lie in a small image buffer that the driver made for itself (kgsl's table of the process):
+
+| Program, its depth image | The driver's buffer | The fault, in it | 16 bits for each 8 x 8 pixels |
+| --- | --- | --- | --- |
+| q1-ptprovider, 640 x 480 | 0x4000 bytes at 0x500875000 | 0x3000, its last page | 9600 bytes, rounded up to 0x3000 |
+| vrcompositor, 1500 x 1664, one for each eye | 0x15000 bytes at 0x5039CF000 and 0x5039E4000 | 0x14000, its last page | about 78200 bytes, rounded up to 0x14000 |
+
+That is the shape of the coarse depth (LRZ) with the marks of its fast clear behind it: the GPU goes there with the upper half of the address 0. The
+Vulkan driver knows both words ("Falling back from LRZ fast clear to fill"). Which register it is, and who leaves it at 0, is not proven.
+
+**When.** Not at a bad start of the provider: in the log of 18:15 to 21:07, 39 of its 45 starts never faulted, and the other six ran for 17 s to 5 min
+before the first fault. It comes over several programs within a minute or so, stays (the kernel hid up to 13600 lines a minute), and most often ended
+as Monado and SteamVR were restarted. Not needed for it: a stream (over 50 minutes of it without a fault, the worst minutes without one), a change of the refresh rate.
+Not brought about by: the dashboard and the room view opened and closed, a GPU trace, a second program that fills any of the rings or starts and
+ends on all of them (170 s), one with the coarse depth given up, two restarts of SteamVR, one of Steam. The provider's drawing code alone, interrupted from
+vrcompositor's ring, did not fault in 1540 frames, with tiles, without (`RenderMode=Direct`), or with any of kgsl's three preemption styles.
+`5CF978A00` in Steam's web helpers is another matter (docs/steam-gpu.md).
+
+**The dark frames.** One minute with the room view on, no stream and no fault: 1434 frame sets of the headset's exposure, none of another one or of another
+brightness, nothing dark in what the provider published, and one of 149 looks at the panels black, 1.6 s after the first. The cameras had stood still until then (Monado
+and SteamVR had just been restarted): their first new frame set came 14 ms after that look. The provider's numbers for the minute have one frame that was 33 s
+old when it was published, and no gap over 334 ms between two frames, so that old one went out right about then. vrcompositor drops a frame that old
+and shows black ("Turning on: an old frame, then black", above): likely the cause of this one, not proven. So the controllers' short
+exposure was not what darkened it there, and whether the faults do is open: no fault came while the panels were looked at.
+
+Next: in a session where such faults have begun, the provider as it is against one whose depth image is a little larger than what it draws (its clear is then not of the
+whole image) and against one that turns its depth test round once (the driver then says it gives the coarse depth up), with the other programs' faults as the control.
+
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
