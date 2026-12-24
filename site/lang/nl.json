@@ -1,7 +1,7 @@
 {
  "a1": "Nog niet. Het komt binnenkort.",
  "a2": "Ja. De app zet je back-up terug, of installeert Horizon OS als nieuw. Ze kan ook SteamOS bewaren, zodat je ernaar terug kunt.",
- "a3": "Nee. Installeren wist ze. Wat Meta online bewaart, blijft in je account.",
+ "a3": "De installatie wist ze. De app bewaart de voortgang die leesbaar is, en in Encore pakt elke game de zijne weer op.",
  "a4": "Nee. De installer downloadt die bij jou, van de servers van Valve en uit Meta's laatste Quest 1-update.",
  "a5": "Het is ‘gevibecoded’: geschreven door een AI, aangestuurd door een mens en getest op echte hardware.",
  "a6": "Open een issue op GitHub. Zonder serienummers, accountnamen of wifigegevens.",
@@ -13,6 +13,7 @@
  "c3": "Werkt hem bij en repareert hem",
  "c4": "Zet Horizon OS terug",
  "c5": "Maakt een back-up van SteamOS en zet die terug",
+ "c6": "Bewaart de voortgang van je Quest-games",
  "contrib-t": "Bijdragers",
  "covers": "Gamehoezen worden van Steam geladen en zijn van hun uitgevers. Geen cookies, geen tracking.",
  "d-cast": "De toeschouwersmodus van Steam, voor wie om je heen staat.",

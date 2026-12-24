@@ -1,7 +1,7 @@
 {
  "a1": "Chưa. Sắp ra mắt.",
  "a2": "Được. Ứng dụng khôi phục bản sao lưu, hoặc cài Horizon OS như mới. Ứng dụng cũng có thể lưu SteamOS để bạn quay lại.",
- "a3": "Không. Cài đặt sẽ xóa chúng. Những gì Meta lưu trực tuyến vẫn ở tài khoản của bạn.",
+ "a3": "Việc cài đặt sẽ xóa chúng. Ứng dụng giữ những bản lưu đọc được, và mỗi game lấy lại bản của mình trong Encore.",
  "a4": "Không. Trình cài đặt tải chúng về máy bạn, từ máy chủ Valve và bản cập nhật Quest 1 cuối cùng của Meta.",
  "a5": "Dự án được vibe coding: AI viết, con người định hướng, và đã thử trên phần cứng thật.",
  "a6": "Mở một issue trên GitHub. Đừng ghi số sê-ri, tên tài khoản hay thông tin Wi-Fi.",
@@ -13,6 +13,7 @@
  "c3": "Cập nhật và sửa chữa",
  "c4": "Đưa Horizon OS trở lại",
  "c5": "Sao lưu và khôi phục SteamOS",
+ "c6": "Giữ bản lưu của các game Quest",
  "contrib-t": "Người đóng góp",
  "covers": "Ảnh bìa game được tải từ Steam và thuộc về nhà phát hành. Không cookie, không theo dõi.",
  "d-cast": "Chế độ khán giả của Steam, cho người xung quanh.",

@@ -1,7 +1,7 @@
 {
  "a1": "Noch nicht. Es kommt bald.",
  "a2": "Ja. Die App spielt deine Sicherung zurück oder installiert Horizon OS wie neu. Sie kann auch SteamOS sichern, damit du dahin zurückkannst.",
- "a3": "Nein. Die Installation löscht sie. Was Meta online speichert, bleibt in deinem Konto.",
+ "a3": "Die Installation löscht sie. Die App bewahrt die lesbaren Spielstände auf, und in Encore übernimmt jedes Spiel seinen wieder.",
  "a4": "Nein. Der Installer lädt sie bei dir herunter, von Valves Servern und aus Metas letztem Quest-1-Update.",
  "a5": "Es wurde „vibecodet“: von einer KI geschrieben, von einem Menschen gelenkt und auf echter Hardware getestet.",
  "a6": "Eröffne ein Issue auf GitHub. Ohne Seriennummern, Kontonamen oder WLAN-Angaben.",
@@ -13,6 +13,7 @@
  "c3": "Aktualisiert und repariert es",
  "c4": "Holt Horizon OS zurück",
  "c5": "Sichert SteamOS und stellt es wieder her",
+ "c6": "Bewahrt die Spielstände deiner Quest-Spiele auf",
  "contrib-t": "Mitwirkende",
  "covers": "Spielecover werden von Steam geladen und gehören ihren Herausgebern. Keine Cookies, kein Tracking.",
  "d-cast": "Der Zuschauermodus von Steam, für alle um dich herum.",

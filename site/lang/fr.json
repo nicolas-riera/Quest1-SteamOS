@@ -1,7 +1,7 @@
 {
  "a1": "Pas encore. Il arrive bientôt.",
  "a2": "Oui. L'appli remet ta sauvegarde, ou installe Horizon OS comme neuf. Elle peut aussi garder SteamOS, pour y revenir ensuite.",
- "a3": "Non. L'installation les efface. Ce que Meta garde en ligne reste sur ton compte.",
+ "a3": "L'installation les efface. L'appli garde les sauvegardes qu'on peut lire, et chaque jeu reprend la sienne dans Encore.",
  "a4": "Non. L'installateur les télécharge chez toi, depuis les serveurs de Valve et la dernière mise à jour Quest 1 de Meta.",
  "a5": "Il a été vibecodé : écrit par une IA, dirigé par un humain, et testé sur du vrai matériel.",
  "a6": "Ouvre une issue sur GitHub. N'y mets ni numéro de série, ni nom de compte, ni détail Wi-Fi.",
@@ -13,6 +13,7 @@
  "c3": "Le met à jour et le répare",
  "c4": "Ramène Horizon OS",
  "c5": "Sauvegarde et restaure SteamOS",
+ "c6": "Garde les sauvegardes de tes jeux Quest",
  "contrib-t": "Contributeurs",
  "covers": "Les jaquettes des jeux sont chargées depuis Steam et appartiennent à leurs éditeurs. Aucun cookie, aucun suivi.",
  "d-cast": "Le mode spectateur de Steam, pour ceux qui t'entourent.",

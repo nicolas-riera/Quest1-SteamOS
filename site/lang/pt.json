@@ -1,7 +1,7 @@
 {
  "a1": "Ainda não. Chega em breve.",
  "a2": "Sim. A app repõe a tua cópia, ou instala o Horizon OS como novo. Também pode guardar o SteamOS, para voltares a ele.",
- "a3": "Não. A instalação apaga-os. O que a Meta guarda online continua na tua conta.",
+ "a3": "A instalação apaga-os. A app guarda o progresso que se consegue ler, e cada jogo recupera o seu no Encore.",
  "a4": "Não. O instalador descarrega-o no teu computador, dos servidores da Valve e da última atualização do Quest 1 da Meta.",
  "a5": "Foi “vibecodado”: escrito por uma IA, dirigido por uma pessoa e testado em hardware real.",
  "a6": "Abre uma issue no GitHub. Sem números de série, nomes de conta ou dados do Wi-Fi.",
@@ -13,6 +13,7 @@
  "c3": "Atualiza-o e repara-o",
  "c4": "Repõe o Horizon OS",
  "c5": "Copia e repõe o SteamOS",
+ "c6": "Guarda o progresso dos teus jogos Quest",
  "contrib-t": "Colaboradores",
  "covers": "As capas dos jogos são carregadas do Steam e pertencem às editoras. Sem cookies, sem rastreio.",
  "d-cast": "O modo de espectador do Steam, para quem está à tua volta.",
