@@ -418,6 +418,37 @@ def test_the_rules_of_encore_cli(build_native):
     subprocess.run([exe], check=True, timeout=10)
 
 
+def test_a_recenter_puts_the_origin_under_the_head(build_native):
+    """Meta's contract (encore/recenter.h): x, z and yaw of the head, the floor's height kept for the floor-level space."""
+    exe = build_native('#include "encore/recenter.h"\n#include <cassert>\n#include <initializer_list>\n' + r"""
+    struct Q { float x, y, z, w; };
+    struct V { float x, y, z; };
+    struct P { Q orientation; V position; };
+    bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+    int main() {
+        using namespace encore;
+        const float pi = 3.14159265f;
+        // turned a quarter to the left, looking down a little: the heading is the quarter alone
+        const Q yaw{0, std::sin(pi / 4), 0, std::cos(pi / 4)}, down{std::sin(-0.2f), 0, 0, std::cos(-0.2f)};
+        const Q q{yaw.w * down.x, yaw.y * down.w, -yaw.y * down.x, yaw.w * down.w};
+        assert(near(heading(q), pi / 2) && near(heading(yaw), pi / 2) && near(heading(Q{0, 0, 0, 1}), 0));
+        const P head{q, {0.4f, 1.6f, -0.95f}};
+        const P floor = origin_at_head(head, true), local = origin_at_head(head, false);
+        assert(near(floor.position.x, 0.4f) && near(floor.position.y, 0) && near(floor.position.z, -0.95f));
+        assert(near(local.position.y, 1.6f) && near(local.position.z, -0.95f));
+        for (const P& o : {floor, local}) assert(near(o.orientation.x, 0) && near(o.orientation.z, 0) && near(heading(o.orientation), pi / 2));
+    }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_both_of_a_games_apis_follow_a_recenter():
+    """OpenXR's and VrApi's spaces are made again once SteamVR has recentered (patches/13-recenter.patch)."""
+    patch = (GAMES / "patches/13-recenter.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+    assert added.count("venture::xr::note_recenter(") == 2 and added.count("venture::xr::apply_recenter(") >= 2
+    assert "encore::origin_at_head(head, false)" in added
+
+
 def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
     exe = build_native('#include "gfx/native_gles_rules.h"\n#include <cassert>\n' + r"""
     int main() {

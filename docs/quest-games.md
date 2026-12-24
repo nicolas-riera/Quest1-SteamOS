@@ -381,6 +381,24 @@ nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours
   pictures of them; the window with made-up pictures, broken and oversized files among them (20 MB resident on a PC) [T]. Not checked: the fields of a signed-in library's answer
   for the portrait and the logo (`cover_portrait_image` seen on the store's page only, the logos' names from memory), and Steam's functions for them on the headset [G].
 
+## Recentering
+
+2026-12-24, worn, Beat Saber: the right Oculus button held recentred, but did not put the centre where the player was. Meta's contract: a recenter puts LOCAL and
+the floor-level space where the head is, in x, z and yaw, keeps the floor's height, and never moves STAGE.
+
+**The cause** [M, the worn session's log]: at Beat Saber's start the head was 1.70 m above SteamVR's LOCAL, which lies on the floor, so the engine gave the
+game STAGE at a place of its own for LOCAL and the floor level (`xr/reference_spaces.cpp`: `STAGE at [-0.06,1.07,-0.95]`), measured once, the headset not even on yet.
+SteamVR's recenter moves its zero to the head, and the game's spaces stayed 0.95 m, and a turn, from it.
+
+**Now** (`patches/13-recenter.patch`, the arithmetic in `encore/recenter.h`, `tests/test_encore.py`): SteamVR's LOCAL change event is kept from the game until the
+time it names, the head is measured in STAGE, and every LOCAL and floor-level space of the game is made again under it, the game's handle unchanged; then the game gets
+the events. Under the head in STAGE is right whether SteamVR moved STAGE too or not. STAGE is left to SteamVR, which moves it at its own recenter ("Seated and
+Standing"): the engine has nothing fixed to hold it by. The event says nothing of where the old space was (`poseValid` false): SteamVR has its new zero by then.
+A VrApi game's floor-level tracking space was STAGE itself; it is LOCAL_FLOOR now, made again at a recenter with LOCAL, and `RECENTER_COUNT` rises.
+
+The log proves it: `xr: Recenter: the head is at x= z= yaw= in STAGE`, then `xr-space: recentered floor-level space: head x=+0.00 ... z=+0.00 yaw=+0.0`;
+the probe's lines (`after-recenter`, `periodic`) say x, z and yaw too. Not run on the headset yet.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
