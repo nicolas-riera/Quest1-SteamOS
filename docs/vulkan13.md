@@ -108,9 +108,17 @@ upstream or the driver gives descriptor indexing; 4. the rest of 1.3, for no one
 - `tests/test_vk13.py` runs both (skipped without the headers or lavapipe, which pr-checks.yml does not install today), `src/vk13/test/test_spirv.c` checks the rewritten shaders word by word.
 - Also run by hand, 2026-12-24 [V]: the validation layer *below* ours (what the driver would get: no error but the test's own objects left at the end); the headset's own way of loading
   (`quest1_vkshim.c`, then the layer), alone and with SteamVR's layer below: 19 of 19 each time.
-- Khronos' conformance tests: see below.
+- **Khronos' conformance tests** (VK-GL-CTS `vulkan-cts-1.3.10.0`, built with its render pass, synchronization, query, imageless framebuffer and API groups only), 2026-12-24 [V],
+  42,257 cases picked from their list, over the cut-down Mesa driver:
 
-(not run yet)
+  | | Passed | Not supported | Failed |
+  | --- | --- | --- | --- |
+  | `ext` | 15,087 | 27,162 | 6: three also fail on Mesa alone, three come from `hide11` hiding what Mesa has (BC textures, dma-buf) |
+  | `1.3` | 15,090 | 27,156 | the same 6; `robustImageAccess`, a gap of the table; functions given under their old KHR name without its extension; one structure left unfilled, fixed since. A smaller list of 9,353 also has the inline blocks' limits and the functions of the missing dynamic states and buffer addresses: gaps of the table |
+
+  Among them 2,239 of dynamic rendering, 2,795 of timeline semaphores, 2,432 of ordinary render passes, all passed. "Not supported" is mostly geometry and tessellation shaders, several queue families, and extensions
+  newer than 1.3. The tests found five faults of the first version (git log), two of them in how Khronos' layer reacts to ordinary programs.
+  Not covered: windows (`wsi`), shaders beyond the ones above, and everything that Qualcomm's compiler and driver do in their own way.
 
 ## On the headset
 

@@ -312,6 +312,7 @@ struct device
 	PFN_vkSetDeviceLoaderData set_loader_data;
 	// what is ours on this device: enabled by the application and missing below
 	bool copy2, rendering, imageless, query_reset, maintenance4, stencil_usage;
+	bool swapchain; //!< VK_KHR_swapchain is on (Khronos' layer gives its functions in any case)
 	pthread_mutex_t lock;
 	struct node *nodes[NODES];
 	struct target **targets; //!< the framebuffers made here
@@ -618,9 +619,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	}
 
 	// Khronos' layer gives its functions with the feature only, and the extension alone promises them
-	for (uint32_t k = 0; k < n; k++)
+	for (uint32_t k = 0; k < n; k++) {
 		if (!strcmp(names[k], "VK_KHR_synchronization2"))
 			want[F_synchronization2] = c->f[F_synchronization2];
+		d->swapchain |= !strcmp(names[k], "VK_KHR_swapchain");
+	}
 
 	// 3. the chain: copies, without the core structures and ours, then one single structure per group in use
 	size_t used = 0;
@@ -826,7 +829,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice h, co
 	struct device *d = device_of(h);
 	if (!d)
 		return NULL;
-	if ((strstr(name, "Swapchain") && !d->CreateSwapchainKHR) || (is_name(name, "vkQueueSubmit2") && !d->QueueSubmit2))
+	if ((strstr(name, "Swapchain") && !d->swapchain) || (is_name(name, "vkQueueSubmit2") && !d->QueueSubmit2))
 		return NULL; // hooked, but its extension is not on
 #define HOOK(f, on)                                                                                                    \
 	if ((on) && is_name(name, "vk" #f))                                                                            \

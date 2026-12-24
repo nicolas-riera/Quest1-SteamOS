@@ -393,6 +393,14 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 					       DESCRIPTOR_INDEXING_SIZE);
 			}
 			break;
+		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES:
+			if (!below_has(c, "VK_KHR_shader_integer_dot_product")) // absent: nothing is accelerated
+				memset(s + 1, 0, sizeof(VkPhysicalDeviceShaderIntegerDotProductProperties) - sizeof(*s));
+			break;
+		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_PROPERTIES:
+			if (!below_has(c, "VK_EXT_inline_uniform_block"))
+				memset(s + 1, 0, sizeof(VkPhysicalDeviceInlineUniformBlockProperties) - sizeof(*s));
+			break;
 		case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES:
 			if (!below_has(c, "VK_EXT_texel_buffer_alignment")) {
 				VkPhysicalDeviceTexelBufferAlignmentProperties *v = (void *)s;
