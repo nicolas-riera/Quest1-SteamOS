@@ -6,7 +6,7 @@
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch + kernel/fan-full.patch
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
-#     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
+#     + kernel/kgsl-map-retry.patch + kernel/kgsl-starve.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
@@ -109,6 +109,8 @@ kernel() {
 	# the GPU's page tables come from the atomic reserve: when a burst of allocations has emptied it, reclaim and map
 	# again instead of refusing the memory (vrcompositor died of it, 2026-12-22)
 	git -C kernel apply "$P/kernel/kgsl-map-retry.patch"
+	# the GPU rings below vrcompositor's get 6 ms after 50 without: a program that ended without its turn reset the GPU (docs/performance.md, 2026-12-24)
+	git -C kernel apply "$P/kernel/kgsl-starve.patch"
 	# priority-inheriting locks: Linux 4.4.302's futex_lock_pi and rtmutex.c, without the unlock that spun for up to 50 ms
 	# in SteamVR's real-time thread (docs/performance.md, 2026-12-22)
 	git -C kernel apply "$P/kernel/futex-pi-livelock.patch"
