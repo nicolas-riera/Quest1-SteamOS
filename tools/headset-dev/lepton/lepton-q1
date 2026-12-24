@@ -25,10 +25,14 @@ if [ "$(cat "$tool/.stamp" 2>/dev/null || true)" != "$stamp" ]; then
 fi
 # the Frame's own command `steamvr path|logpath|configpath`, where it is missing
 command -v steamvr >/dev/null || export PATH="$PATH:$here/bin"
-# Lepton's display service wants a Wayland compositor even for a VR app: a headless one of its own
-if [[ "${1:-}" == start || "${1:-}" == waitforexitandrun ]] && [ ! -S "$XDG_RUNTIME_DIR/wayland-lepton" ]; then
-	weston --backend=headless --renderer=pixman --socket=wayland-lepton --idle-time=0 >/tmp/weston-lepton.log 2>&1 &
-	for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-lepton" ] && break; sleep 0.2; done
+# Lepton's display service wants a Wayland compositor even for a VR app: a headless one of its own. Asked, not looked at: the socket's
+# file outlives a compositor that was killed (guard.py ends all of an experiment), and Android then waited for ever for its display
+# service, 60 processes that did nothing (2026-12-24: "hwcomposer: failed to open wayland connection", taken for the GPU driver's fault)
+answers() { python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$XDG_RUNTIME_DIR/wayland-lepton" 2>/dev/null; }
+if [[ "${1:-}" == start || "${1:-}" == waitforexitandrun ]] && ! answers; then
+	weston --backend=headless --renderer=pixman --socket=wayland-lepton --idle-time=0 >"$XDG_RUNTIME_DIR/weston-lepton.log" 2>&1 &
+	for _ in $(seq 50); do answers && break; sleep 0.2; done
+	answers || { echo "lepton-q1: weston does not answer:" >&2; tail -n 5 "$XDG_RUNTIME_DIR/weston-lepton.log" >&2; exit 1; }
 fi
 export GAMESCOPE_WAYLAND_DISPLAY=wayland-lepton Q1_LEPTON_HERE=$here
 # not exec: Valve's script moves itself to a process group of its own, which the first process of a systemd unit may not

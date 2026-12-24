@@ -14,8 +14,10 @@ headset's kernel, ARMv8.0), **[R]** read in a source, **[G]** guessed.
 | `tools/headset-dev/lepton/guard.py` | runs one experiment under a memory limit, a time limit and a watchdog, with its log on `/userdata` |
 | `tools/headset-dev/lepton/setup.sh install\|remove` | podman and what it needs, and all of it gone again |
 | `tools/headset-dev/lepton/lepton-check.sh` | what the headset has and lacks: read only, seconds |
+| `tools/headset-dev/lepton/blob-try.sh`, `hello-try.sh`, `appwatch.py` | steps 5 to 8 as scripts, and where a program waits |
 | `tools/headset-dev/lepton/lepton-q1`, `liblepton-q1.sh` | Valve's Lepton with this headset's differences, Valve's files untouched |
 | `src/vklayer-steamvr/quest1_android.c`, `build_android.sh` | our Vulkan layer for an Android application: SteamVR's shared semaphores on Meta's driver |
+| `src/vklayer-steamvr/quest1_android_hal.c` | what opens Meta's driver in Lepton: it gives it the graphics memory module it expects |
 | `src/vklayer-steamvr/test_share.c`, `test_share_apk.sh` | two processes that share semaphores and an image through it, one of them in Android |
 | `tools/headset-dev/lepton/userns-caps.c` | proves that the kernel patch gives nobody the real root |
 
@@ -84,7 +86,7 @@ news: no OpenGL ES needed. It asks for Quest 2 and newer; nothing enforces that 
 
 2026-12-24. `src/vklayer-steamvr/quest1_android.c` is the layer that vrcompositor runs with, less all that is vrcompositor's, Steam's or
 Monado's: the same files for the semaphores, the submissions, the fences, the instance and the device, so that both sides of a
-semaphore can't drift apart. 91 KB, needs `liblog`, `libdl` and `libc`, Android 10 and up. It adds `VK_KHR_timeline_semaphore` and nothing else.
+semaphore can't drift apart. 91 KB, needs `liblog`, `libdl` and `libc`, Android 10 and up. It adds `VK_KHR_timeline_semaphore`, and `VK_EXT_debug_utils` with functions that do nothing (below, "On the headset").
 
 ### What crosses over
 
@@ -133,7 +135,7 @@ would give the driver a semaphore nobody signals yet; those calls wait until the
 
 ```sh
 export ANDROID_NDK=... ANDROID_SDK=... VULKAN_HEADERS=.../Vulkan-Headers/include      # NDK r23 or later; the SDK for the .apk only
-sh src/vklayer-steamvr/build_android.sh   $PWD/out/lepton/libVkLayer_quest1_android.so
+sh src/vklayer-steamvr/build_android.sh   $PWD/out/lepton      # the layer and libquest1_vkhal.so
 sh src/vklayer-steamvr/test_share_apk.sh  $PWD/out/lepton/test_share.apk
 aarch64-linux-gnu-gcc -std=gnu11 -O2 -I$VULKAN_HEADERS -o out/lepton/test_share src/vklayer-steamvr/test_share.c -lpthread -ldl
 ```
@@ -141,8 +143,8 @@ aarch64-linux-gnu-gcc -std=gnu11 -O2 -I$VULKAN_HEADERS -o out/lepton/test_share 
 ## Steps on the headset
 
 Copy `tools/headset-dev/lepton` to `D=/usr/local/lib/lepton-q1` first (`chmod -R a+rX $D; chmod +x $D/guard.py $D/lepton-q1 $D/bin/steamvr`; not in `/root`, which
-steamos can't read), with `userns-caps` built (its first lines), and from `out/lepton` the four files of steps 6 to 8: `libVkLayer_quest1_android.so` (this name, beside the scripts:
-`lepton-q1` then uses it by itself), `test_share`, `test_share.apk`, and Khronos' `hello_xr-Vulkan-release-1.1.65.apk` ([its release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.65),
+steamos can't read), with `userns-caps` built (its first lines), and from `out/lepton` the five files of steps 5 to 8: `libVkLayer_quest1_android.so` and `libquest1_vkhal.so` (these names, beside the scripts:
+`lepton-q1` uses them by itself, and refuses `blob` without the second), `test_share`, `test_share.apk`, and Khronos' `hello_xr-Vulkan-release-1.1.65.apk` ([its release](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/tag/release-1.1.65),
 SHA-256 `80eaa7105fdefda2936fc74622ac91fec7cf60a9940090b6bb58d92e0a73c2ab`). Everything as root; each experiment ends by itself, and its log is in
 `/userdata/lepton-prep/` (`guard.log` is written at once: read it first after a freeze). `G=$D/guard.py`, `L=$D/lepton-q1`; "as steamos" is
 `runuser -u steamos -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000`.
@@ -154,10 +156,10 @@ SteamVR and Steam are stopped and started through the lock (AGENTS.md, section 5
 | 2 | `fastboot boot boot-lepton.img` (the headset on USB) | SteamVR, tracking, controllers, Wi-Fi and Bluetooth as before; step 1 again: the kernel lines are all `ok` | Meta's tracking may want one of the two options turned off. A restart undoes it | 5 min |
 | 3 | `bash $D/setup.sh install`, then `userns-caps` as steamos | step 1 all `ok`; "refused, as it should be" | packages from Holo's own repository (~45 MB); `setup.sh remove` undoes it | 4 min |
 | 4 | Steam and SteamVR stopped: `$G android --minutes 6 --max-mb 900 --floor-mb 400 -- $L start dev` | `out.log`: "Boot complete!"; `guard.log`: what an idle Android takes. Again with `--env Q1_LEPTON_NET=pasta` | memory, bounded three ways | 2 × 6 min |
-| 5 | SteamVR started: `bash $D/lepton-check.sh blobs`; stopped again: step 4 with `--env Q1_LEPTON_GPU=blob`, and from a second shell, as steamos, `$L exec dev /system/bin/cmd gpu vkjson` | the JSON names "Adreno (TM) 540" | first use of the GPU from there: a GPU hang, so SteamVR stays stopped; a missing library is more likely, `$L logcat dev` names it | 10 min |
+| 5 | step 4 with `--env Q1_LEPTON_GPU=blob`, and from a second shell, as steamos, `$L exec dev /system/bin/cmd gpu vkjson` | the JSON names "Adreno (TM) 540" | first use of the GPU from there: a GPU hang, so SteamVR stays stopped; a missing library is more likely, `$L logcat dev` names it | 10 min |
 | 6 | No container, SteamVR stopped, two shells as steamos. `V="env QUEST1_STEAMVR_COMPAT=1 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hybris/lib LD_PRELOAD=/opt/hybris/lib/libbionictls.so"`, then `$V $D/test_share gpu @q1share compositor 300` and `$V $D/test_share gpu @q1share app 300` | both: "Adreno (TM) 540", "4 of the 4 extensions", "300 rounds with an image", "OK" | a new program on the GPU; a hang resets it | 1 min |
 | 7 | The first command of 6 again, and in the other shell as root `$G share --minutes 5 --max-mb 900 --floor-mb 400 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/test_share.apk`. The compositor's side waits 10 minutes for the application, the application 1 minute for it. Again without a new start of Android: `$L exec test_share.apk /system/bin/cmd activity start -S -n org.quest1steamos.share/android.app.NativeActivity` | the same lines from `test_share`; `$L exec test_share.apk /system/bin/logcat -d \| grep -E "q1share\|quest1_compat\|vulkan"`: "added global layer 'VK_LAYER_QUEST1_steamvr_compat'", "app: 300 rounds with an image", "app: OK" | as 5 | 5 min |
-| 8 | SteamVR started, Steam stopped: `$G hello --minutes 5 --max-mb 900 --floor-mb 260 --need-mb 1000 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/hello_xr-Vulkan-release-1.1.65.apk` (its defaults: Vulkan, stereo, opaque). Its log: `$L exec hello_xr-Vulkan-release-1.1.65.apk /system/bin/logcat -d` | cubes in the headset, at the controllers and around; logcat: "emulating VK_KHR_timeline_semaphore", then every 5 s "timeline waits in 5 s" | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
+| 8 | SteamVR started, Steam stopped: `$G hello --minutes 5 --max-mb 900 --floor-mb 260 --need-mb 1000 --env Q1_LEPTON_NET=host --env Q1_LEPTON_GPU=blob -- $L start $D/hello_xr-Vulkan-release-1.1.65.apk` (its defaults: Vulkan, stereo, opaque). Its log: `$L exec hello_xr-Vulkan-release-1.1.65.apk /system/bin/logcat -d` | cubes in the headset, at the controllers and around, but only with Steam running ("Why it draws and is not seen"); logcat: "emulating VK_KHR_timeline_semaphore", then every 5 s "timeline waits in 5 s" | the memory beside SteamVR, for the first time; the GPU shared with vrcompositor | 5 min |
 | 9 | the same with `--max-mb 1000 --need-mb 1100` and `$L start "Open Brush"` | the app is installed, starts, finds SteamVR, and draws | as 8 | 5 min |
 
 What a failure of 6 to 8 says:
@@ -172,6 +174,90 @@ What a failure of 6 to 8 says:
 | SLOW, 8 ms a round or more | the wake-ups do not cross: the futex words are not the same page |
 | `SIGSYS` in logcat | the filter: the line has the call's number |
 | `hello_xr` stops at `xrCreateInstance` or a "timed out contacting vrserver" | SteamVR's sockets, not this layer: `Q1_LEPTON_NET=host`? |
+
+**Steps 5 to 7 in one go**: Steam and SteamVR stopped, `bash $D/blob-try.sh` as root, under 4 minutes. It runs the test on SteamOS alone, then Android with
+Meta's driver and the test in it, then the same as Steam would start it; or, when Android does not start, once in software to tell whose fault it is. Everything goes to one
+file, `/userdata/lepton-prep/blob-try-DATE.txt`, whose last lines are the result. **Step 8** likewise: `bash $D/hello-try.sh`, with SteamVR running, Steam stopped and
+the panels on at the lowest brightness (AGENTS.md, section 6; the script changes neither); `Q1_SNAP="command"` runs a command while the application draws.
+
+### On the headset, 2026-12-24
+
+- **1 to 4 as expected**, Lepton 3.3.11: the test kernel with tracking, Wi-Fi, Steam and SteamVR as before; "refused, as it should be"; Android up in ~30 s, 520 to 600 MB
+  in the unit, 2269 MB still available.
+- **5 stopped, and it was not the driver**: with `Q1_LEPTON_GPU=blob` Android never came up, 60 processes and 518 MB that did not move. Its log has no error of Vulkan, the driver or
+  the linker. It has "hwcomposer: failed to open wayland connection" every 5 s: no display service, so SurfaceFlinger waits for it and all the rest for SurfaceFlinger. `lepton-q1`
+  looked whether the file of the Wayland socket was there, and the file stays when the guard ends an experiment and weston with it: the most likely cause [G], as the start after
+  step 4 found it (confirmed the same day: "Connection refused", and Android up in 18 s with weston started again). It now asks the socket for an answer, starts weston when there is none, and stops with weston's own words when that fails (`tests/test_lepton_prep.py`).
+- Android itself draws in software in both modes (the log: "Google SwiftShader"); only an application that asks for Vulkan gets Meta's driver. That stays so.
+- **6 good**: `test_share` twice on SteamOS, 300 rounds with an image, 0.43 ms each. **7 failed, at the driver's very first call**: Android's loader took our layer, Meta's
+  driver read its `qgl_config.txt`, and `vkEnumerateInstanceVersion` died in `gralloc_free` of `gralloc.default.so`; so did `gpuservice` for `vkjson`, by the same path.
+
+- **5 to 7 good with that** (`quest1_android_hal.c`, below), the second run: Android up beside nothing else, `test_share` between SteamOS and the container with the image, and
+  the same started as Steam starts a game. 47 s for all.
+- **8, first run: SteamVR answers, `hello_xr` stops before it draws.** Android up in 29 s beside SteamVR, which stayed at 71.8 fps. The OpenXR runtime 2.19.3 loaded, connected to
+  vrserver from the container (its process number put right by itself), gave its sizes. Then `vkCreateInstance` failed with -7, before our layer: **Meta's driver lists `VK_EXT_debug_utils`
+  until it has opened the GPU once, and never after** [P, the driver in qemu: 6 instance extensions, then 5]. The application sees it listed, SteamVR's client makes an instance to look
+  at the GPU, and Android's loader refuses the application's. The layer now names the extension as its own (it did nothing with it already, and never passes it on), so the
+  loader accepts it. `test_share` now does the same three steps. The layer also says what each application asks for when it makes its instance and device.
+
+- **8, second run: a session, SteamVR's images in the application, and a crash in its first pipeline.** With that extension `hello_xr` got its instance, its device and its
+  session; vrcompositor made six images for it (1496x1664, colour and depth), which it imported. Then the driver aborted in `vkCreateGraphicsPipelines`: its shader compiler,
+  `libllvm-qgl.so`, is opened with the first shader only, and was not in the container. The list of libraries had been read from what vrcompositor had open, and its
+  shaders come from the cache on disk. The list is now fixed, four libraries, in `liblepton-q1.sh`. [P], the driver in qemu with `hello_xr`'s own shaders and
+  pipeline: made with these four, the same abort without the last.
+
+- **8, third run: it draws, and SteamVR shows its waiting room**, taking the application for one that does not answer. How slow it is was not measured: "timeline waits in 5 s: 3 on the
+  CPU" counts only the submissions that found the semaphore not yet signalled, not the frames; it comes with the first submission after 5 s, up to 0.23 s late, so they were
+  rare all the same. vrcompositor's pictures took 30 ms to be drawn meanwhile, 5 ms after. SteamVR's events between processes are futexes in shared memory, with no process
+  number in them [R, 2.17.10's `IPC::SharedObjectEvent`]: the container does not break those. Suspected, not proven: all of Android shares one low priority with the application.
+  `hello-try.sh` now measures it three ways (as it is; the application at a normal priority; Android's own pictures stopped), then runs SteamVR's own `helloxr` without Android.
+  `appwatch.py` says for each thread how long it ran, waited for a CPU and slept, in which system call, and the functions it is in; our layer says every 5 s how many
+  submissions there were, the longest pause, and what was waited for.
+
+- **8, fourth run: nothing ran, so nothing was measured.** "The application is gone" was wrong: it was never installed. The script was started from `/root`, which `steamos` may
+  not enter, and `podman exec` refused every command ("cannot chdir to /root"). The scripts now go to `/` first, and say "NOT INSTALLED" when that is what happened [P, against
+  stand-ins]. SteamVR's own `helloxr` stopped at `CreateVulkanInstanceKHR` in the same run. It was started without our Vulkan, which `steamvr-q1` gives to vrcompositor alone;
+  the script now gives it, which is not tried yet.
+
+- **8, fifth and sixth runs: it draws to the end** (10 and 11 times 5 s, SteamVR beside it unharmed) **and SteamVR's waiting scene covers it**: next section.
+
+### Why it draws and is not seen: Steam is stopped
+
+**SteamVR's dashboard covers every VR application while it waits for Steam**, and the bench stops Steam to save memory. Nothing is lost in the container, and it is not the speed, which was the first reading.
+
+- `systemui.js`, the dashboard's page [R, 2.19.3]: with `dashboard.expectSteam` on (`device/holo-frame-mode.sh` sets it, so that the dashboard waits for Steam instead of showing SteamVR's own) and Steam's VR
+  page not ready (`valve.steam.gamepadui.main`, its overlay flag 32768), it shows the Steam logo and asks vrcompositor for three things: `construct-alpha-override` 1, the room view, and the anti-aliasing of its own scene.
+- vrcompositor [R, 0x12e1ec to 0x12e6b0]: with that override, the grid's strength is the page's number, whatever the application does. The same page does it for a locked Steam, Steam's first setup and the recovery session.
+- So `FadeGrid` cannot end it: `seen-try.sh` sent the message, SteamVR took it ("0 0"), the grid stayed at 1.00 and the second picture showed the waiting scene [M].
+- **It makes the application slow too.** `seen-try.sh`, one second of the GPU, 100 % busy [M]: vrcompositor 8.8 ms of its own in each 13.9, Monado's warp 3.3, the application 1.1, on a ring below both. SteamVR's own
+  `helloxr` without Android is as slow (111 and 64 ms between frames in its two turns, against 67 and 43): nothing of the speed is Android's.
+
+**What ends it**: Steam's page being there, as on a headset in use; or `expectSteam` off while Steam is stopped on purpose. That takes away the grid, the forced room view and the anti-aliasing together [R; not tried,
+nor whether the page follows the setting without a new dashboard]. It should not stay off: SteamVR's own bar would come back while Steam starts.
+
+**So a bench that wants to see its application needs Steam running, or that setting off.** The same will happen to a game when Steam is ended to give it memory, and when Steam dies under it.
+
+What had been read before the cause was known, and holds [R, 0x1615a8 to 0x162a7c, 0x1589fc]: without an override, vrcompositor uncovers a new application the first time two of its own frames running had a new one each, and calls it hung after 10 without
+one (139 ms at 72 Hz). It was not what hid `hello_xr`: 1 to 13 of its frames a second stayed for one period only, so there were such pairs [M].
+
+vrcompositor's count at an application's end tells whether it was ever uncovered: "Startup" equal to "Total" means never (3665 of 3665; Steam Link, seen, 399 of 18023). New frames a second are "presents" less "reprojected"; the number of waits for a
+fence, "17 to 20", was not that. "GPU 26 %" in the runs above means nothing: `gpu_busy_percentage` stands still while the panels are on (frame-features.md). `appwatch.py` reads `gpu_clock_stats` now.
+
+### Meta's driver and Android's graphics memory module
+
+The driver asks Android for its "gralloc" module and opens it. Without looking at its version it takes the function at 128 bytes of the device: in the second
+generation of modules, the one Meta's belongs to, `getFunction`; in the first, Lepton's `gralloc.default.so` for drawing in software, `free`. It calls that with 0x1000 (Qualcomm's
+PERFORM), and dies [R, its code at 0xa78dc]. Without any module it refuses to start.
+
+`quest1_android_hal.c` is installed in the container under the driver's name, `vulkan.adreno.so`, and has the driver as its first dependency, so Android's loader finds the driver's
+entry through it. Its own `hw_get_module` comes before `libhardware.so`'s for whatever it brings in: the driver alone gets a module from us, with a PERFORM that knows no
+buffer; Android keeps its own. Nothing of Meta's or Valve's is changed.
+
+[P], with Meta's own driver, linker and C library from the OTA's `system.img`, in qemu, over a small stand-in for `/dev/kgsl-3d0`: through our library `vkCreateInstance` and `vkCreateDevice`
+succeed ("Adreno (TM) 540", 46 extensions, the same with Android 10's and 11's API level); without it and without Meta's module, `vkCreateInstance` fails.
+
+What it does not give: an application's **Android window** drawn with Vulkan. Those buffers come from Android's module, in memory this GPU does not know; the driver now refuses them.
+A VR application draws into SteamVR's images. If Unity insists on its window, the way is Meta's own module for all of Android, with its display service.
 
 Stop at the first step that does not give what is expected; 1 to 7 need no one in the headset. With the Quest 2 port's numbers (Open Brush at
 72 fps on an Adreno 650), 72 on this GPU is not promised.

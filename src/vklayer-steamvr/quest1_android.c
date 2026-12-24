@@ -99,7 +99,131 @@ static VKAPI_ATTR VkResult VKAPI_CALL app_AllocateMemory(VkDevice device, const 
 {
 	if (ai->allocationSize >= LAZY_MIN_SIZE && called_from_vrclient())
 		lazy_hint(ai->allocationSize);
-	return device_of(device)->AllocateMemory(device, ai, alloc, out);
+	VkResult r = device_of(device)->AllocateMemory(device, ai, alloc, out);
+	if (r != VK_SUCCESS)
+		LOG("vkAllocateMemory of %llu bytes, type %u%s: %d\n", (unsigned long long)ai->allocationSize, ai->memoryTypeIndex,
+		    find_struct(ai->pNext, VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) ? ", shared by SteamVR" : "", r);
+	return r;
+}
+
+// Where an application's time goes, in one line every 5 s: how often it submits and its longest pause, how long its own threads wait for
+// semaphores, fences and the queue, how long the GPU takes (what the completion thread waits for each submission)
+enum { T_SEMAPHORE, T_FENCE, T_IDLE, T_GPU, T_KINDS };
+static struct
+{
+	_Atomic uint64_t n, ns, longest;
+} spent[T_KINDS];
+static _Atomic uint64_t submits, last_submit, longest_pause, told;
+
+static void raise_to(_Atomic uint64_t *most, uint64_t v)
+{
+	uint64_t was = atomic_load(most);
+	while (was < v && !atomic_compare_exchange_weak(most, &was, v))
+		;
+}
+static void spend(int kind, uint64_t since)
+{
+	uint64_t ns = now_ns() - since;
+	atomic_fetch_add(&spent[kind].n, 1);
+	atomic_fetch_add(&spent[kind].ns, ns);
+	raise_to(&spent[kind].longest, ns);
+}
+static void tell(uint64_t now)
+{
+	uint64_t since = atomic_load(&told);
+	if (!since) {
+		atomic_compare_exchange_strong(&told, &since, now);
+		return;
+	}
+	if (now - since < 5000000000ull || !atomic_compare_exchange_strong(&told, &since, now))
+		return;
+	char all[400] = "";
+	size_t len = 0;
+	static const char *const names[T_KINDS] = {"semaphores", "fences", "queue idle", "the GPU"};
+	for (int k = 0; k < T_KINDS; k++) {
+		uint64_t n = atomic_exchange(&spent[k].n, 0), ns = atomic_exchange(&spent[k].ns, 0), most = atomic_exchange(&spent[k].longest, 0);
+		len += (size_t)snprintf(all + len, sizeof(all) - len, "; %s %llu x %.1f ms (longest %.0f)", names[k], (unsigned long long)n,
+		                        n ? ns / 1e6 / (double)n : 0.0, most / 1e6);
+	}
+	LOG("%llu submissions in %.1f s, longest pause %.0f ms; waited for%s\n", (unsigned long long)atomic_exchange(&submits, 0),
+	    (now - since) / 1e9, atomic_exchange(&longest_pause, 0) / 1e6, all + 1);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL app_QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits_, VkFence fence)
+{
+	uint64_t now = now_ns(), last = atomic_exchange(&last_submit, now);
+	atomic_fetch_add(&submits, 1);
+	if (last)
+		raise_to(&longest_pause, now - last);
+	tell(now);
+	return QueueSubmit(queue, n, submits_, fence);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL app_WaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout)
+{
+	uint64_t t = now_ns();
+	VkResult r = WaitSemaphores(device, info, timeout);
+	spend(T_SEMAPHORE, t);
+	return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL app_QueueWaitIdle(VkQueue queue)
+{
+	uint64_t t = now_ns();
+	VkResult r = QueueWaitIdle(queue);
+	spend(T_IDLE, t);
+	return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL app_DeviceWaitIdle(VkDevice device)
+{
+	uint64_t t = now_ns();
+	VkResult r = DeviceWaitIdle(device);
+	spend(T_IDLE, t);
+	return r;
+}
+// (the fences are timed here, under WaitForFences: that one looks at who calls it, quest1_compat_sync.c)
+static PFN_vkWaitForFences driver_wait;
+static VKAPI_ATTR VkResult VKAPI_CALL timed_driver_wait(VkDevice device, uint32_t n, const VkFence *fences, VkBool32 all, uint64_t timeout)
+{
+	char name[16] = "";
+	pthread_getname_np(pthread_self(), name, sizeof(name));
+	uint64_t t = now_ns();
+	VkResult r = driver_wait(device, n, fences, all, timeout);
+	bool ours = !strcmp(name, "q1compat done");
+	if (!ours || r != VK_TIMEOUT)
+		spend(ours ? T_GPU : T_FENCE, t);
+	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc, VkInstance *out);
+
+// What an application asks for, and what became of it: the first thing to read when one does not start
+static void say_names(const char *what, uint32_t n, const char *const *names)
+{
+	char all[1024] = "";
+	size_t len = 0;
+	for (uint32_t i = 0; i < n && len < sizeof(all); i++)
+		len += (size_t)snprintf(all + len, sizeof(all) - len, " %s", names[i]);
+	LOG("%s:%s\n", what, all);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL app_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc, VkInstance *out)
+{
+	say_names("vkCreateInstance with", ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
+	return CreateInstance(ci, alloc, out);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL app_CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *alloc,
+                                                       VkDevice *out)
+{
+	say_names("vkCreateDevice with", ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
+	VkResult r = CreateDevice(pd, ci, alloc, out);
+	if (r != VK_SUCCESS)
+		LOG("vkCreateDevice: %d\n", r);
+	struct device *d = r == VK_SUCCESS ? device_of(*out) : NULL;
+	if (d && d->WaitForFences) {
+		driver_wait = d->WaitForFences;
+		d->WaitForFences = timed_driver_wait;
+	}
+	return r;
 }
 
 // vkQueueSubmit returns before the driver has the work (quest1_compat_submit.c). What gives the driver a binary semaphore or a
@@ -174,16 +298,16 @@ static PFN_vkVoidFunction device_intercept(const char *name)
 	I("vkGetSemaphoreCounterValueKHR", GetSemaphoreCounterValue)
 	I("vkSignalSemaphore", SignalSemaphore)
 	I("vkSignalSemaphoreKHR", SignalSemaphore)
-	I("vkWaitSemaphores", WaitSemaphores)
-	I("vkWaitSemaphoresKHR", WaitSemaphores)
+	I("vkWaitSemaphores", app_WaitSemaphores)
+	I("vkWaitSemaphoresKHR", app_WaitSemaphores)
 	I("vkGetSemaphoreFdKHR", app_GetSemaphoreFdKHR)
 	I("vkImportSemaphoreFdKHR", ImportSemaphoreFdKHR)
-	I("vkQueueSubmit", QueueSubmit)
+	I("vkQueueSubmit", app_QueueSubmit)
 	I("vkQueueBindSparse", app_QueueBindSparse)
 	I("vkQueuePresentKHR", app_QueuePresentKHR)
 	I("vkGetFenceFdKHR", app_GetFenceFdKHR)
-	I("vkQueueWaitIdle", QueueWaitIdle)
-	I("vkDeviceWaitIdle", DeviceWaitIdle)
+	I("vkQueueWaitIdle", app_QueueWaitIdle)
+	I("vkDeviceWaitIdle", app_DeviceWaitIdle)
 	I("vkWaitForFences", WaitForFences)
 	I("vkAllocateMemory", app_AllocateMemory)
 #undef I
@@ -220,7 +344,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceLayerProperties(VkPhysica
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count,
                                                                              VkExtensionProperties *props)
 {
-	return give(0, "", 0, count, props);
+	// Meta's driver lists VK_EXT_debug_utils until it has opened the GPU once and never after, refusing it even then, and the loader compares with the list of the moment:
+	// SteamVR's client makes an instance to look at the GPU, then the application's, which had seen the extension and asks for it: -7
+	// (hello_xr, 2026-12-24). It is the layer's own, then: its functions do nothing (quest1_compat_physdev.c), the driver never sees it.
+	static const VkExtensionProperties utils = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_SPEC_VERSION};
+	return give(1, &utils, sizeof(utils), count, props);
 }
 
 //! Of the layer itself, without a device: what the loader adds to the driver's list and accepts in vkCreateDevice
@@ -235,6 +363,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhy
 
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
 {
+	if (!strcmp(name, "vkCreateInstance"))
+		return (PFN_vkVoidFunction)app_CreateInstance;
+	if (!strcmp(name, "vkCreateDevice"))
+		return (PFN_vkVoidFunction)app_CreateDevice;
 	return GetInstanceProcAddr(instance, name);
 }
 
