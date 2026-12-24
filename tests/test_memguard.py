@@ -54,6 +54,8 @@ def test_memguard_one_scan(root, tmp_path, build_native):
     check(12, 450, parents=6)
     add(7, "game", 200, "/library/steamapps/common/game")
     check(7, 200)
+    add(15, "encore-engine", 250, "/home/steamos/.local/share/encore/engine/1/encore-engine")
+    check(15, 250)
     add(8, "browser", 300, "/app/browser")
     check(8, 300)
     add(9, "tab", 120, "/app/browser", parent=8)
