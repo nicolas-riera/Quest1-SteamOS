@@ -273,6 +273,10 @@ def test_the_rules_of_encore_cli(build_native):
         assert(is("Refresh your library: ownership could not be verified for this download.", "not-owned"));
         assert(is("No downloadable live Quest release was returned.", "no-version"));
         assert(is("Could not resolve host: graph.oculus.com", "offline") && is("Not signed in to Meta.", "signed-out"));
+        assert(is("Meta graphql failed (HTTP 500). Try signing in again.", "meta")); // Meta's trouble does not sign one out
+        assert(is("Meta graphql failed (HTTP 400 OAuthException code 190). Try signing in again.", "signed-out"));
+        assert(is("Meta me failed (HTTP 401). Try signing in again.", "signed-out"));
+        assert(is("Network transfer failed (Timeout was reached). Check your connection and retry.", "offline"));
         assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
         for (auto word : kErrors) assert(!word.empty());
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])

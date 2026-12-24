@@ -24,4 +24,8 @@ wait $P
 code=$?
 while kill -0 $P 2>/dev/null; do wait $P; code=$?; done
 rm -f "$W"
+# quest1-log off: what the engine wrote to find why a game stopped has served, and is not kept (device/q1-log.py)
+if grep -Eqs '^[[:space:]]*log[[:space:]]*=[[:space:]]*off[[:space:]]*$' /etc/quest1/log.conf; then
+	rm -f "$E"/data/logs/*.log "$E"/data/logs/*.out "$E/data/encore-cli.log" "$E/data/encore-cli.prev.log"
+fi
 exit $code

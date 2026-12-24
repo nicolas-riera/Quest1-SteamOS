@@ -34,7 +34,10 @@ constexpr const char* error_word(std::string_view text, const char* otherwise) {
       {"ownership could not be verified", "not-owned"},
       {"No downloadable live Quest release", "no-version"},
       {"Not signed in", "signed-out"},
-      {"Try signing in again", "signed-out"},
+      // every refusal of Meta's ends with "Try signing in again."; the account is only at fault with these two
+      {"HTTP 401", "signed-out"},
+      {"code 190", "signed-out"},
+      {"failed (HTTP ", "meta"},
       {"resolve host", "offline"},
       {"connect to server", "offline"},
       {"onnection", "offline"},

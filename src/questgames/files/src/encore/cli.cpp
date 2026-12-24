@@ -85,8 +85,7 @@ struct Here {
 // What went wrong, as a word: a refusal of Meta's, no network, or the rest.
 Failure explain(const std::exception& e, const char* otherwise) {
   if (const auto* f = dynamic_cast<const Failure*>(&e)) return *f;
-  if (const auto* r = dynamic_cast<const meta::RequestError*>(&e))
-    return {r->status == 401 || r->status == 403 ? "signed-out" : r->status == 0 ? "offline" : "meta", e.what()};
+  if (dynamic_cast<const meta::RequestError*>(&e)) otherwise = "meta";
   return {encore::error_word(e.what(), otherwise), e.what()};
 }
 
@@ -316,7 +315,9 @@ int main(int argc, char** argv) {
   try {
     Here here;
     fs::create_directories(here.data / "locks");
-    log::set_file((here.data / "encore-cli.log").string());
+    const auto log_file = here.data / "encore-cli.log";  // 1 MB and an older one, as every log here (docs/rootfs-build.md)
+    if (std::error_code none; fs::file_size(log_file, none) > (1u << 20) && !none) library::rotate_log(log_file);
+    log::set_file(log_file.string());
     // the version made for this headset, not a newer Quest's
     meta::set_store_headset("MONTEREY");
     if (command == "status") return status(here);
