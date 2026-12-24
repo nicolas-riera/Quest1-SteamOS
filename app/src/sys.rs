@@ -94,7 +94,7 @@ mod os {
     use std::os::windows::{ffi::OsStrExt, process::CommandExt};
     use windows_sys::Win32::{
         Globalization::GetUserDefaultLocaleName,
-        Storage::FileSystem::GetDiskFreeSpaceExW,
+        Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW},
         System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
         UI::Shell::ShellExecuteW,
     };
@@ -152,6 +152,17 @@ mod os {
         let p = wide(existing(path));
         let ok = unsafe { GetDiskFreeSpaceExW(p.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
         (ok != 0).then_some(free)
+    }
+
+    /// The largest file that the drive of this folder takes, when it has such a limit: FAT32, as most USB sticks come.
+    pub fn file_limit(path: &Path) -> Option<u64> {
+        let (p, mut root, mut name) = (wide(existing(path)), [0u16; 1024], [0u16; 32]);
+        use std::ptr::null_mut as nul;
+        let ok = unsafe {
+            GetVolumePathNameW(p.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0
+                && GetVolumeInformationW(root.as_ptr(), nul(), 0, nul(), nul(), nul(), name.as_mut_ptr(), name.len() as u32) != 0
+        };
+        (ok && String::from_utf16_lossy(&name).starts_with("FAT")).then_some(u32::MAX as u64)
     }
 
     pub fn hide(c: &mut Command) {
@@ -300,6 +311,19 @@ mod unix {
         // (the two are not of the same width on every system)
         #[allow(clippy::unnecessary_cast)]
         (unsafe { libc::statvfs(p.as_ptr(), &mut s) } == 0).then_some(s.f_bavail as u64 * s.f_frsize as u64)
+    }
+
+    /// The largest file that the drive of this folder takes, when it has such a limit: FAT32, as most USB sticks come.
+    pub fn file_limit(path: &Path) -> Option<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let p = std::ffi::CString::new(existing(path).as_os_str().as_bytes()).ok()?;
+        let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+        let ok = unsafe { libc::statfs(p.as_ptr(), &mut s) } == 0;
+        #[cfg(target_os = "macos")]
+        let fat = s.f_fstypename.iter().zip(b"msdos").all(|(a, b)| *a as u8 == *b);
+        #[cfg(not(target_os = "macos"))]
+        let fat = s.f_type as i64 == 0x4d44; // MSDOS_SUPER_MAGIC: exFAT has another one
+        (ok && fat).then_some(u32::MAX as u64)
     }
 
     pub fn hide(_: &mut Command) {}

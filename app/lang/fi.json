@@ -105,6 +105,7 @@
  "backup-there": "Sinulla on jo näiden lasien varmuuskopio",
  "backup-use": "Jatka tällä",
  "backup-away": "Varmuuskopion kansio ei vastaa",
+ "backup-fat": "Tämä asema ei ota yli 4 Gt:n tiedostoja (FAT32)",
  "backup-away-wait": "Se on asemalla tai verkkojaossa, joka on kadonnut. Työ jatkuu itsestään, kun se palaa.",
  "backup-away-help": "Palauta asema tai verkkojako ja yritä uudelleen, tai valitse toinen kansio: siellä jo oleva säilyy.",
  "backup-yes": "Kyllä, kopioi ensin",

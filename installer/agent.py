@@ -32,7 +32,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
-import argparse, colorsys, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, threading, time
+import argparse, colorsys, contextlib, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -373,8 +373,24 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def foreign(self):
+        """A web page open in the PC's browser, which could start a wipe, take a tunnel or hold the work up: told so. A browser names the
+        page in Origin, not for a plain GET; the languages it always says, and our programs never. A page whose own name was made to lead
+        here (DNS rebinding) asks for that name: the app asks for an address, or for "headset" (its tunnels)."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if not any(self.headers.get(h) for h in ("Origin", "Referer", "Sec-Fetch-Site", "Accept-Language")) \
+                and re.fullmatch(r"[0-9.]*|localhost|headset|\[[0-9a-fA-F:.]+\]", host):
+            return False
+        self.close_connection = True
+        with contextlib.suppress(OSError, ValueError):  # (closed with something unread, Windows drops the answer too)
+            self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 16))
+        self.reply(403, {"error": "not for web pages"})
+        return True
+
     def do_GET(self):
         import bootimg
+        if self.foreign():
+            return
         u = urlparse(self.path)
         if u.path == "/led":
             return self.reply(200, {"rgb": led_now})
@@ -425,8 +441,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         """A piece of a backup, back to where it was read (POST /restore came first: the user's yes)."""
-        if self.headers.get("Origin"):
-            return self.reply(403, {"error": "not for web pages"})
+        if self.foreign():
+            return
         u, n = urlparse(self.path), int(self.headers.get("Content-Length") or 0)
         if u.path != "/chunk" or n > (5 << 20):
             self.close_connection = True
@@ -454,8 +470,8 @@ class H(BaseHTTPRequestHandler):
                 return f.read()
 
     def do_POST(self):
-        if self.headers.get("Origin"):  # a web page open on the PC: it could start a wipe. Our programs send none
-            return self.reply(403, {"error": "not for web pages"})
+        if self.foreign():
+            return
         u = urlparse(self.path)
         b = self.body()
         t = b.get("time")
@@ -467,6 +483,8 @@ class H(BaseHTTPRequestHandler):
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
             copy_job("restore")
+            system.clear()  # from here on nothing on it starts, and there is nothing left to keep, whatever happens
+            system["system"] = "partial"
             try:
                 with erasing:  # (asked twice when the cable was pulled during the first)
                     B.erase()

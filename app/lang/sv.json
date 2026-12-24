@@ -105,6 +105,7 @@
  "backup-there": "Du har redan en säkerhetskopia av headsetet",
  "backup-use": "Fortsätt med den",
  "backup-away": "Säkerhetskopians mapp svarar inte",
+ "backup-fat": "Den här enheten tar inte filer över 4 GB (FAT32)",
  "backup-away-wait": "Den ligger på en enhet eller nätverksmapp som är borta. Det fortsätter av sig självt när den är tillbaka.",
  "backup-away-help": "Anslut enheten eller nätverksmappen igen och försök på nytt, eller välj en annan mapp: det som redan finns där sparas.",
  "backup-yes": "Ja, säkerhetskopiera först",

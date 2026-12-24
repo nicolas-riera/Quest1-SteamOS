@@ -42,7 +42,21 @@ def tell(slot, good):
         log("the bootloader's count of slot %s stays as it is: %s" % (slot, e))
 
 
-def runs_well(slot):
+def whole(slot, started):
+    """Whether what starts this slot is known to be whole: it has started this system (`started`), or the system before it said so. A slot
+    holds a bootloader of its own, and one that Meta's updater was writing when its cable was pulled holds half of it: the updater leaves
+    it marked as not to be started, and with that mark gone the bootloader takes it as soon as the other slot has run out."""
+    if slot in started:
+        return True
+    if slot not in ("a", "b") or PARTS and not os.path.exists(_disk()[0]):
+        return False
+    try:
+        return bool((gpt.slot_flags(slot, _disk()) or 0) & gpt.GOOD)
+    except (Error, OSError):
+        return False
+
+
+def runs_well(slot, started=()):
     """Said at each start that is no trial: written once, then there is nothing to change."""
     if slot not in ("a", "b") or PARTS and not os.path.exists(_disk()[0]):
         return
@@ -57,7 +71,7 @@ def runs_well(slot):
     if not flags[slot] & gpt.GOOD and ours and is_ours(read(ours, 64 << 20)):
         tell(slot, True)
     other = "b" if slot == "a" else "a"
-    if not flags[other] & gpt.GOOD and (flags[other] & gpt.UNBOOTABLE or not gpt.starts(flags[other])):
+    if other in started and not flags[other] & gpt.GOOD and (flags[other] & gpt.UNBOOTABLE or not gpt.starts(flags[other])):
         tell(other, False)  # the bootloader gave it up; it holds an image that works again (confirm). A count that only ran is left
 
 

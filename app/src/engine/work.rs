@@ -327,11 +327,17 @@ impl Work {
         Ok(p)
     }
 
-    /// The same before something that erases it, when the user wants it: if it fails, nothing is erased and SteamOS starts again.
+    /// The same before something that erases it, when the user wants it: if it fails, nothing is erased and SteamOS starts again. After a
+    /// restore that was cut there is none to keep, and what is there must not be started.
     fn keep_first(&self, agent: &Agent, folder: Option<&Path>) -> Res<()> {
         let Some(folder) = folder else { return Ok(()) };
+        let there = agent.get("/info")?["system"].clone();
+        if there == "partial" {
+            self.log("there is no whole SteamOS to keep");
+            return Ok(());
+        }
         let kept = self.keep(agent, folder).map(|_| ());
-        if kept.is_err() {
+        if kept.is_err() && there == "steamos" {
             let _ = agent.post("/reboot", &json!({"target": ""}));
         }
         kept
@@ -364,7 +370,7 @@ impl Work {
         (self.tell)(Event::Start("restart".into()));
         let serial = self.back_in_bootloader(&i.agent)?;
         // Horizon OS goes back to the slot of its own boot chain. SteamOS takes the one in use (active), where backup.rs put its image
-        let slot = if system == System::SteamOS { active(&serial) } else { if head.slot == "b" { "b" } else { "a" }.into() };
+        let slot = if system == System::SteamOS { self.active(&serial)? } else { if head.slot == "b" { "b" } else { "a" }.into() };
         tools::must_fastboot(&serial, &["set_active", &slot], 30)?;
         tools::must_fastboot(&serial, &["reboot"], 30)?;
         (self.tell)(Event::Done("restart".into()));
@@ -381,7 +387,7 @@ impl Work {
         self.job(&i.agent, "/stock", json!({"wipe": true}))?;
         (self.tell)(Event::Start("restart".into()));
         let serial = self.back_in_bootloader(&i.agent)?;
-        tools::must_fastboot(&serial, &["set_active", &active(&serial)], 30)?;
+        tools::must_fastboot(&serial, &["set_active", &self.active(&serial)?], 30)?;
         tools::must_fastboot(&serial, &["reboot"], 30)?;
         (self.tell)(Event::Done("restart".into()));
         Ok(())
@@ -596,7 +602,7 @@ impl Work {
         let serial = self.back_in_bootloader(agent)?;
         if what != Flash::Slot {
             // (which also fills up the count of its starts)
-            todo.push(vec!["set_active".into(), active(&serial)]);
+            todo.push(vec!["set_active".into(), self.active(&serial)?]);
         }
         for (i, a) in todo.iter().enumerate() {
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -608,6 +614,21 @@ impl Work {
         tell(Event::Done("flash".into()));
         let _ = std::fs::remove_file(&boot);
         Ok(())
+    }
+
+    /// The slot that SteamOS, or Meta's system as new, starts from: the one in use, not always "a". Each slot has a boot chain of its own, and
+    /// Meta's updater writes one of them at a time: on a headset that it just updated, the other one's is still the old one's, or half of
+    /// one. So never a guess when the bootloader does not say it.
+    fn active(&self, serial: &str) -> Res<String> {
+        for n in 0..5 {
+            if n > 0 {
+                self.stop.sleep(1000)?;
+            }
+            if let Some(s) = tools::slot(serial) {
+                return Ok(s);
+            }
+        }
+        Err(Fault::Told("bootloader-lost", Vec::new()))
     }
 
     /// The headset said it itself: SteamOS runs.
@@ -627,12 +648,6 @@ impl Work {
             self.stop.sleep(1500)?;
         }
     }
-}
-
-/// The slot that SteamOS, or Meta's system as new, starts from: the one in use, not always "a". Each slot has a boot chain of its own, and
-/// Meta's updater writes one of them at a time: on a headset that it just updated, the other one's is still the old one's.
-fn active(serial: &str) -> String {
-    tools::slot(serial).unwrap_or("a".into())
 }
 
 /// SteamOS runs on this headset, and not only on another one that is plugged in too.
@@ -715,6 +730,14 @@ pub fn leave_idle() -> bool {
     }
     ONE.store(false, Ordering::Relaxed);
     unfinished(&info)
+}
+
+/// The app closes. `copying`: the headset it was backing up, which can be left in the middle, and goes on another time.
+pub fn closing(copying: Option<&str>) {
+    match copying {
+        Some(who) => leave(who),
+        None => _ = leave_idle(),
+    }
 }
 
 /// (a copy that another program makes says "copying")
@@ -981,6 +1004,44 @@ mod tests {
         assert_eq!(wrote, [own("boot_a", "boot_a"), own("boot_b", "boot_b"), own("userdata", "userdata")]);
         drop(f);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_restore_that_was_cut_is_made_again() {
+        let d = folder("cut-restore");
+        let f = plug(&[("A1", At::SteamOS)]);
+        let w = work("A1");
+        let p = w.back_up(&d).unwrap();
+        // cut in the middle: nothing whole is there. "Keep SteamOS first" is still ticked
+        let cut = |q: &mut Vec<crate::engine::fake::Quest>| {
+            (q[0].at, q[0].steamos, q[0].job) = (At::Installer, false, ("restore".into(), "done"));
+            q[0].done.clear();
+        };
+        f.change(cut);
+        // the app closes: the headset does not start what is half there
+        closing(None);
+        assert_eq!(f.at("A1"), At::Installer);
+        assert_eq!(w.restore(&p, System::SteamOS, Some(&d)), Ok(()));
+        assert_eq!(f.at("A1"), At::SteamOS);
+        // a backup that the app was making is left, though
+        f.change(|q| (q[0].at, q[0].job) = (At::Installer, ("backup".into(), "copying")));
+        closing(None);
+        assert_eq!(f.at("A1"), At::Installer, "another program's, for all it knows");
+        closing(Some("A1"));
+        assert_eq!(f.at("A1"), At::SteamOS);
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_slot_that_is_not_known_is_never_guessed() {
+        for (name, run) in [ALL[0], ALL[3]] {
+            let f = plug(&[("A1", At::Android)]);
+            f.change(|q| q[0].slot = "");
+            assert_eq!(run(&work("A1")), Err(Fault::Told("bootloader-lost", Vec::new())), "{name}");
+            let done = f.done("A1");
+            assert!(!done.iter().any(|c| c.starts_with("set_active") || c.starts_with("flash")), "{name}: {done:?}");
+        }
     }
 
     #[test]

@@ -105,6 +105,7 @@
  "backup-there": "Hai già un backup di questo visore",
  "backup-use": "Continua con questo",
  "backup-away": "La cartella del backup non risponde",
+ "backup-fat": "Questa unità non accetta file oltre i 4 GB (FAT32)",
  "backup-away-wait": "Si trova su un'unità o una cartella di rete che non c'è più. Riprende da solo appena torna.",
  "backup-away-help": "Ricollega l'unità o la rete e riprova, oppure scegli un'altra cartella: ciò che è già lì viene conservato.",
  "backup-yes": "Sì, fai prima il backup",

@@ -105,6 +105,7 @@
  "backup-there": "Du har allerede en backup av dette headsettet",
  "backup-use": "Fortsett med denne",
  "backup-away": "Mappen med kopien svarer ikke",
+ "backup-fat": "Denne disken tar ikke filer over 4 GB (FAT32)",
  "backup-away-wait": "Den ligger på en disk eller nettverksmappe som er borte. Det fortsetter av seg selv når den er tilbake.",
  "backup-away-help": "Koble til disken eller nettverksmappen igjen og prøv på nytt, eller velg en annen mappe: det som alt er der, beholdes.",
  "backup-yes": "Ja, ta backup først",

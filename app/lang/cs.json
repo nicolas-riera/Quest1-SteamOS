@@ -105,6 +105,7 @@
  "backup-there": "Zálohu tohoto headsetu už máte",
  "backup-use": "Pokračovat s ní",
  "backup-away": "Složka se zálohou neodpovídá",
+ "backup-fat": "Tento disk nebere soubory nad 4 GB (FAT32)",
  "backup-away-wait": "Je na disku nebo síťové složce, které nejsou dostupné. Po jejich návratu se bude pokračovat samo.",
  "backup-away-help": "Připojte znovu disk nebo síťovou složku a zkuste to znovu, nebo vyberte jinou složku: co už tam je, zůstane.",
  "backup-yes": "Ano, nejdřív zálohovat",

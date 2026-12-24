@@ -27,6 +27,15 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
   An installation that had ended without the app seeing it (a first start that took too long, a PC that went off) is not made again:
   "Resume" finds SteamOS running, or on the headset, and only does what was left (`work.rs`, `made`).
+- **An installation that stopped does not hold the window** (2026-12-24): beside "Resume", "Help" leads to the ways out that go on with
+  nothing (a new installation, Horizon OS, a backup), and the tabs are free from there. The app comes back to that page at its next start as long as
+  the headset holds nothing whole: Horizon OS or a backup put back ends that installation too, in the window and in the terminal
+  (`settings::whole`). Before, "Resume" was still offered afterwards, and would have erased what had just been put back.
+- **"Install again" on a headset where Horizon OS is** goes through the checks and the backup, like a first one.
+- **The slot is asked, never guessed** (`Work::active`): each has a boot chain of its own, and the one not in use may hold an old one, or half
+  of one. A bootloader that does not say it is asked five times, then the work stops before anything is flashed.
+- **A headset that waits in the installer when the app closes** restarts only if it holds something whole: after a restore that was
+  cut, it stays there, and the restore can be made again ("Keep SteamOS first" still ticked: there is none any more, it goes on without).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
@@ -39,7 +48,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **What a backup puts back** is [below](#what-a-backup-puts-back-2026-12-24): not every partition.
 - **What a backup will take** is said before it starts, "at most": the storage in use, as Android counts it (`df /data`), whose files are
   encrypted and do not shrink, and 2.75 GB for Meta's two systems (2026-12-24: 5.2 before; they took 2.0 in a real one). When the folder's
-  drive has less room than that, the page says so. The headset does the rest of the counting once it restarted: a backup that would not
+  drive has less room than that, the page says so, and so it does of a drive in FAT32, which takes no file over 4 GB (most USB sticks as
+  they come; 2026-12-24). The headset does the rest of the counting once it restarted: a backup that would not
   fit stops before the first byte. (That real one: 35.9 GB in use, a file of 17.3 GB. Most of it was a disk image of the first port of
   SteamOS, which shrinks; nothing tells that from outside.)
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the

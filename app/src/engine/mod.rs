@@ -93,7 +93,11 @@ pub fn plain<E: std::fmt::Display + 'static>(e: &E) -> String {
 
 impl From<std::io::Error> for Fault {
     fn from(e: std::io::Error) -> Self {
-        if e.kind() == std::io::ErrorKind::StorageFull { Fault::Room(0) } else { other(e) }
+        match e.kind() {
+            std::io::ErrorKind::StorageFull => Fault::Room(0),
+            std::io::ErrorKind::FileTooLarge => Fault::Told("backup-fat", Vec::new()),
+            _ => other(e),
+        }
     }
 }
 
