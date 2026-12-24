@@ -150,6 +150,8 @@ int main(void) { pthread_t t; pthread_create(&t, 0, frame_loop, 0); pthread_setn
 
 @pytest.fixture
 def appwatch(root):
+    if os.name == "nt":
+        pytest.skip("reads Linux' /proc")
     spec = importlib.util.spec_from_file_location("appwatch", os.path.join(root, HERE, "appwatch.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
