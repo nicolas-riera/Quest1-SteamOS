@@ -35,6 +35,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_names.h"
+
 #define EXPORT __attribute__((visibility("default")))
 
 static PFN_vkGetInstanceProcAddr next_gipa;
@@ -113,14 +115,14 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	READY();
 	if (!next_gipa)
 		return VK_ERROR_INITIALIZATION_FAILED;
-	// the X11 surface extensions are implemented here: do not pass them down
+	// the X11 surface extensions are implemented here: do not pass them down; the others once (quest1_names.h)
 	VkInstanceCreateInfo filtered = *ci;
 	const char *names[128];
-	if (wsi_enabled() && ci->enabledExtensionCount <= 128) {
+	if (ci->enabledExtensionCount <= 128) {
 		uint32_t n = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
-			if (!is_wsi_ext(ci->ppEnabledExtensionNames[i]))
-				names[n++] = ci->ppEnabledExtensionNames[i];
+			if (!wsi_enabled() || !is_wsi_ext(ci->ppEnabledExtensionNames[i]))
+				q1_name_add(names, &n, ci->ppEnabledExtensionNames[i]);
 		filtered.enabledExtensionCount = n;
 		filtered.ppEnabledExtensionNames = names;
 		ci = &filtered;
@@ -1292,12 +1294,12 @@ static PFN_vkVoidFunction emu_proc(const char *name, PFN_vkVoidFunction next)
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                              const VkAllocationCallbacks *alloc, VkDevice *out)
 {
-	// the emulated extensions are not the driver's to enable, nor their feature structure
+	// the emulated extensions are not the driver's to enable, nor their feature structure; the others once (quest1_names.h)
 	if (emu_enabled())
 		emu_query(pd);
 	VkDeviceCreateInfo c;
 	const char *names[128];
-	if ((emu_on(EMU_FORMAT_LIST) || emu_on(EMU_PROVOKING_VERTEX)) && ci->enabledExtensionCount <= 128) {
+	if (ci->enabledExtensionCount <= 128) {
 		c = *ci;
 		c.enabledExtensionCount = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
@@ -1305,7 +1307,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 			for (int k = 0; k < EMU_COUNT; k++)
 				ours |= emu_on(k) && !strcmp(ci->ppEnabledExtensionNames[i], emu_ext[k].name);
 			if (!ours)
-				names[c.enabledExtensionCount++] = ci->ppEnabledExtensionNames[i];
+				q1_name_add(names, &c.enabledExtensionCount, ci->ppEnabledExtensionNames[i]);
 		}
 		c.ppEnabledExtensionNames = names;
 		ci = &c;

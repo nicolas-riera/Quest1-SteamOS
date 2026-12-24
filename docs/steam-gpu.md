@@ -11,6 +11,19 @@ GL implementation parts: (gl=egl-angle,angle=vulkan)
 GL_RENDERER: ANGLE (Qualcomm, Vulkan 1.1.128 (Adreno (TM) 540 (0x05040001)), Qualcomm Technologies Inc. Adreno Vulkan Driver-512.555.0)
 ```
 
+
+## 2026-12-24: an extension named twice, and the heap written past its end
+
+The first Quest game's engine tried on the headset died as it made its Vulkan instance: "malloc(): smallbin double linked list corrupted", another
+place each time. With glibc's checks (`libc_malloc_debug.so`, `MALLOC_CHECK_=3`) the bad block was the one that Android's own loader frees at the end of
+`vkCreateInstance`: Meta's `/system/lib64/libvulkan.so` (Android 10, `CreateInfoWrapper`) makes room for as many extension names as the
+smaller of two counts, those asked for and those the driver has, and then writes every name it finds in the driver's list. Vulkan allows a name
+to be given twice, and this engine joins its own list with the OpenXR runtime's: the names past the driver's count went over the next block.
+
+A program that does this need not die there: it may do so minutes later, somewhere else. Our two ways to the driver, the shim (`quest1_vkshim.c`, which
+Steam's pages, Chromium and the other programs load) and the layer, pass each name once now (`quest1_names.h`, `test_names.c`); the layer's log says
+when an instance named some twice. With it the same engine starts and submits its frames.
+
 ## 2026-12-23: a page's frame read back straight into its buffer: 13.8 -> 11.3 ms of GPU
 
 While SteamVR runs, each frame of Steam's page is read back by the GPU process for the browser. Since 2026-12-03 the shim did it

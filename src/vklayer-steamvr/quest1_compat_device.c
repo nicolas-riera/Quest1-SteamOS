@@ -50,7 +50,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 		if (is_fake(e))
 			LOG("emulating %s\n", e);
 		else
-			exts[ne++] = e;
+			q1_name_add(exts, &ne, e); // (once: quest1_names.h)
 	}
 	// direct scanout imports gralloc buffers (quest1_scanout.c), and so does a dma-buf import (quest1_dmabuf.c). Not in an
 	// Android application, which has neither (quest1_android.c)

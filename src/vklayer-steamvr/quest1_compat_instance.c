@@ -21,10 +21,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 	// The Android loader lists VK_EXT_debug_utils but fails vkCreateInstance with it
 	// (VK_ERROR_EXTENSION_NOT_PRESENT): drop it, its entry points become no-ops (debug_utils_stub)
 	const char **exts = calloc(ci->enabledExtensionCount + 1, sizeof(char *));
-	uint32_t ne = 0;
+	uint32_t ne = 0, twice = 0;
 	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
 		if (strcmp(ci->ppEnabledExtensionNames[i], VK_EXT_DEBUG_UTILS_EXTENSION_NAME) != 0)
-			exts[ne++] = ci->ppEnabledExtensionNames[i];
+			twice += !q1_name_add(exts, &ne, ci->ppEnabledExtensionNames[i]);
+	if (twice)
+		LOG("%u instance extensions were asked for twice\n", twice);
 	VkInstanceCreateInfo copy = *ci;
 	copy.enabledExtensionCount = ne;
 	copy.ppEnabledExtensionNames = exts;
