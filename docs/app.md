@@ -14,7 +14,7 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   started for.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
   so the headset restarts there for a moment. Every Meta build is accepted.
-- **The refresh rates** the panels take are one of the checks' lines, "72, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
+- **The refresh rates** the panels take are one of the checks' lines, "72, 80, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
   panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
   `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
@@ -144,7 +144,7 @@ The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`
 The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
 under it shows the data that really goes through. The person's own Steam games scroll in the background.
 
-Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 27 of them (`tip-1`... in
+Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 33 of them (`tip-1`... in
 `app/lang`), in a random order, each there as long as it takes to read (`src/tips.rs`). The block is as tall as the longest, so that
 nothing moves, and a window too low for the whole page goes without it. Each tip says only what the pages of `docs/` show working:
 when a feature changes, so does its tip.
