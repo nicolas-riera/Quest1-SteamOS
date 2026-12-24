@@ -347,7 +347,11 @@ class Sysroot:
 
     def new_id(self, commit):
         last = [int(v.split("-")[0]) for v in self.versions() if v != LEGACY]
-        return "%d-%s" % (max(last + [0]) + 1, re.sub("[^0-9a-z]", "", commit.lower())[:7] or "local")
+        return self.id_of(max(last + [0]) + 1, commit)
+
+    @staticmethod
+    def id_of(n, commit):
+        return "%d-%s" % (n, re.sub("[^0-9a-z]", "", commit.lower())[:7] or "local")
 
     def shared(self, vid):
         try:
