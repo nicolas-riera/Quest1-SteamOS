@@ -57,7 +57,7 @@ struct qmc_half_cap
 {
 	bool have;
 	float frame[76];      //!< binding 4 (and 0): the frame's (2.19 layout, quest1's distort_layered_identity.frag)
-	VkDeviceSize layers;  //!< binding 2: where in the stream pose's host memory
+	const uint8_t *layers; //!< binding 2: where in the stream pose's host memory
 	uint64_t b3mem;       //!< binding 3: the host memory its copy came from, and where
 	VkDeviceSize b3off;
 };
@@ -428,9 +428,6 @@ static void qmc_capture(VkCommandBuffer cb)
 		return;
 	struct qmc_half_cap h = {0};
 	bool frame = false, layers = false, b3 = false;
-	VkDeviceMemory hm = VK_NULL_HANDLE;
-	const uint8_t *hmap = NULL;
-	qsp_host(&hm, &hmap);
 	for (uint32_t k = 0; k < set.nbuf; k++) {
 		uint64_t m = 0, o = 0;
 		u32_buf_mem(set.buf[k].b, &m, &o);
@@ -441,8 +438,8 @@ static void qmc_capture(VkCommandBuffer cb)
 			if (frame)
 				memcpy(h.frame, r->shadow + set.buf[k].off, sizeof(h.frame));
 			pthread_mutex_unlock(&rm_lock);
-		} else if (set.buf[k].binding == 2 && hm && m == (uint64_t)hm) {
-			h.layers = o + set.buf[k].off;
+		} else if (set.buf[k].binding == 2 && qsp_host(m)) {
+			h.layers = qsp_host(m) + o + set.buf[k].off;
 			layers = true;
 		} else if (set.buf[k].binding == 3) {
 			pthread_mutex_lock(&qmc.lock);
@@ -586,9 +583,6 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 {
 	if (!atomic_load(&qmc_219))
 		return;
-	VkDeviceMemory hm = VK_NULL_HANDLE;
-	const uint8_t *hmap = NULL;
-	qsp_host(&hm, &hmap);
 	for (uint32_t s = 0; s < n; s++)
 		for (uint32_t k = 0; k < submits[s].commandBufferCount; k++) {
 			VkCommandBuffer cb = submits[s].pCommandBuffers[k];
@@ -623,8 +617,8 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 				for (unsigned q = 0; c && q < c->nqsp && !L; q++)
 					if (c->qsp[q].at == hc->layers && c->qsp[q].sz >= 2800)
 						L = c->qsp[q].dst;
-				if (!L && hmap)
-					L = hmap + hc->layers;
+				if (!L)
+					L = hc->layers;
 				pthread_mutex_lock(&qmc.lock);
 				const uint8_t *bm = qmc_map_locked(device_of(cb), device_of(cb)->handle, hc->b3mem);
 				float B[100];

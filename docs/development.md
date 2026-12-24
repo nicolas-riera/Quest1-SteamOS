@@ -37,7 +37,6 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/camtap/` | Camera frames from Meta's tracking service for the room view (passthrough): the provider, depth, the camera test |
 | `src/q1grid/` | A full-screen calibration grid for the lens distortion |
 | `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`; `quest1_android.c` takes some of them for Android applications in Lepton, [lepton-prep.md](lepton-prep.md)) |
-| `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`) |
 | `src/vk13/` | A Vulkan layer that gives a program parts of Vulkan 1.2 and 1.3 (docs/vulkan13.md); off, and not in the releases |
 | `src/v4l2shim/` | The video decoder (venus) for Steam's clients and Steam Link VR (vrlink's frames, poses, controls) |
 | `src/vaapi/`, `src/chromium-hwvideo/` | VA-API on the video decoder, with the GBM and DRI3 that Chromium needs for it on X11; YouTube kept on H.264 |

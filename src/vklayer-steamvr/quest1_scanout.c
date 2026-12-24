@@ -111,6 +111,18 @@ static bool qs_streaming(void)
 	return (t && now - t < 1000000000ull) || (alive && now - alive < 2500000000ull);
 }
 
+// A VR app that runs on the headset itself is drawn in the distortion pass only, too, and scene mode dropped it: SteamVR's own OpenXR
+// test, and the first Quest games, ran at 72 frames a second behind a black view (2026-12-24). The pass's uniforms say how many
+// layers it draws (quest1_modifier_pose.c, qsp_note_copy).
+static _Atomic uint64_t qs_app_ns;
+
+//! Whether vrcompositor's distortion pass draws a picture of its own under the eyes': a stream's, or an app's.
+static bool qs_pictured(void)
+{
+	const uint64_t t = atomic_load(&qs_app_ns);
+	return (t && now_ns() - t < 500000000ull) || qs_streaming();
+}
+
 // Told to Monado while streaming (comp_window_mdp.c, MDP_STREAMING): the file's time is refreshed once a second. With
 // the panels off (nobody wearing the headset) Monado acknowledged frames ten times a second, so vrcompositor and vrlink
 // ran at ~9 fps and the PC paced, sized and predicted for that; it now keeps 72 while a stream runs.

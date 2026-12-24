@@ -395,11 +395,12 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 		         sp && r[k].size % 4 == 0 && u32_shaped((const uint16_t *)(sp + r[k].srcOffset), r[k].size / 2));
 	const uint8_t *vp = sp && n == 1 ? (const uint8_t *)sp + r[0].srcOffset : NULL;
 	const uint64_t smem = bi >= 0 && n == 1 && r[0].size == QSP_BYTES ? u32_bufs[bi].mem : 0;
+	const VkDeviceSize soff = smem ? u32_bufs[bi].off + r[0].srcOffset : 0;
 	pthread_mutex_unlock(&u32_lock);
 	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
 	qbm_write(dst, n ? r[0].dstOffset : 0, n ? r[0].size : 0, vp); // (quest1_backdrop.c)
 	if (smem) // the stream's pose (quest1_modifier.c)
-		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, r[0].size);
+		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, soff, r[0].size);
 	qrw_copy(cb, src, n, r); // an upload from vrcompositor's transfer ring (quest1_ringwrap.c)
 	device_of(cb)->CmdCopyBuffer(cb, src, dst, n, r);
 }
