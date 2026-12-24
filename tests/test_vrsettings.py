@@ -43,6 +43,20 @@ def test_paints_and_latency():
     assert [round(x) for x in got] == [140, 120]  # none after the last input
 
 
+def test_clicks_and_their_pictures():
+    paints = [(1.02, 10.0), (1.10, 30.0), (1.20, 10.0), (1.60, 10.0), (2.05, 5.0)]
+    got = vrsettings.answers([1.0, 2.0, 3.0], paints)
+    # the paint at 1.60 came after a pause: something else's; the last click had none
+    assert [(round(a), round(b)) for a, b in got] == [(30, 210), (55, 55)]
+    assert vrsettings.answers([1.0, 1.05], paints)[0][1] == pytest.approx(30)  # the next click ends it
+
+
+def test_paints_of_both_ways_of_drawing():
+    events = [{"name": "CefRenderWidgetHostViewOSR::OnAcceleratedPaint", "ph": "X", "ts": 1_000_000, "dur": 2_000},
+              {"name": "CefRenderWidgetHostViewOSR::OnPaint", "ph": "X", "ts": 2_000_000, "dur": 1_000}]
+    assert vrsettings.durations(events, vrsettings.PAINTS) == [(1.0, 2.0), (2.0, 1.0)]
+
+
 def test_roles_and_cpu():
     assert vrsettings.role("vrwebhelper", {"VizCompositorTh"}) == "compositor"
     assert vrsettings.role("vrwebhelper", {"Compositor", "Media"}) == "renderer"
