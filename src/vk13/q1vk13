@@ -33,6 +33,7 @@ if [ "${Q1VK13_HIDDEN:-1}" != 0 ] && [ -r $QGL ]; then
 		CONFIG=$(grep -v -i '^[[:space:]]*\(0x4c45e5a6\|VK_KHR_timeline_semaphore\)' $QGL
 			echo "0x3e27af97=1   ; VK_EXT_scalar_block_layout"
 			echo "0x0aac4878=1   ; VK_KHR_shader_float16_int8"
+			echo "0xab54791a=1   ; VK_EXT_shader_demote_to_helper_invocation"
 			echo "0xc9bad40c=1   ; VK_EXT_descriptor_indexing"
 			echo "0x2b612c64=1   ; VK_KHR_buffer_device_address")
 		exec 9<<EOF

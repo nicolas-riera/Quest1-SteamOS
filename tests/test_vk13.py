@@ -17,7 +17,7 @@ from conftest import ROOT, find_compiler
 VK13 = os.path.join(ROOT, "src", "vk13")
 OURS = ["rendering_clear_draw", "rendering_depth", "rendering_resolve", "rendering_suspend", "rendering_secondary",
         "rendering_views_go", "timeline_order", "timeline_wait_before_signal", "timeline_early_value", "timeline_wait_mixed",
-        "timeline_host_threads", "queries_plain", "query_reset", "copy2", "imageless", "maintenance4", "format_flags2", "shader_later",
+        "timeline_host_threads", "queries_plain", "query_reset", "query_reuse", "copy2", "imageless", "maintenance4", "format_flags2", "shader_later",
         "shader_terminate"]
 
 
