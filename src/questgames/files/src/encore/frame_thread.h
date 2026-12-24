@@ -3,6 +3,7 @@
 // A game's frame threads run SCHED_FIFO on CPUs 4 to 6, with SteamVR's, Monado's, the tracking's and the audio's: those were 86 % busy
 // in a song of Beat Saber at 90 Hz, CPU 7 was at 33 %, and the game's main thread stood ready without a CPU for 5 to 14 % of the time
 // (2026-12-24). q1-cpuset keeps realtime threads off CPU 7, the Wi-Fi's, but leaves one that has no other: 0.2 % there.
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <pthread.h>
 #include <sched.h>
