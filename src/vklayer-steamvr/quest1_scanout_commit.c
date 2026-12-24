@@ -36,6 +36,7 @@ static uint32_t qs_mdp_format(const struct qd_swapchain *sc, uint32_t idx, int h
 
 static void qmc_mon_connected(void); // quest1_compose.c
 static void ql_released(uint32_t i);  // quest1_live.c
+static void ql_image_gone(void);
 
 //! Connect to Monado and hand it the buffers. Returns true when sc->mon_sock is set.
 static bool qs_mon_connect(struct qd_swapchain *sc)
@@ -353,6 +354,8 @@ static void qs_start(struct qd_swapchain *sc)
 //! After the completer and the fence thread have stopped.
 static void qs_destroy(struct qd_swapchain *sc)
 {
+	qs_twins_forget(sc);
+	ql_image_gone(); // the stream's thread sends its pictures by this swapchain's socket (quest1_live.c): not from here on
 	uint32_t slots = sizeof(sc->retire) / sizeof(sc->retire[0]);
 	for (uint32_t k = sc->retire_head; k != sc->retire_tail; k++)
 		if (sc->retire[k % slots].fd >= 0)
@@ -375,7 +378,6 @@ static void qs_destroy(struct qd_swapchain *sc)
 	qrv_free_locked(sc);
 	pthread_mutex_unlock(&qrv.lock);
 	qer_reset();
-	qs_twins_forget(sc);
 	for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)
 		for (int h = 0; h < 2; h++)
 			if (sc->half_image[h][k])
