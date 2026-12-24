@@ -160,6 +160,8 @@ Description=Quest 1 power LED and its effects (q1-led, /etc/quest1/led.conf)
 [Service]
 ExecStart=/usr/local/sbin/q1-led daemon
 Nice=5
+Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

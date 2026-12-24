@@ -47,6 +47,29 @@ static struct qbm *qbm_find(uint64_t b)
 	return NULL;
 }
 
+//! vkDestroyBuffer. Those put after it move up, so that they are still found. Until 2026-12-24 a destroyed one kept its place: after 512 of
+//! them no new one was known any more, and each draw counted as covering everything (slower with the dashboard) until SteamVR restarted.
+static void qbm_forget(uint64_t b)
+{
+	pthread_mutex_lock(&qbm_lock);
+	struct qbm *m = b ? qbm_find(b) : NULL;
+	if (m) {
+		unsigned free_at = (unsigned)(m - qbm_bufs), i = free_at;
+		for (unsigned k = 1; k < QBM_BUFS; k++) {
+			i = (i + 1) % QBM_BUFS;
+			if (!qbm_bufs[i].b)
+				break;
+			const unsigned home = (unsigned)((qbm_bufs[i].b >> 4) * 2654435761u) % QBM_BUFS;
+			if ((i - home) % QBM_BUFS >= (i - free_at) % QBM_BUFS) {
+				qbm_bufs[free_at] = qbm_bufs[i];
+				free_at = i;
+			}
+		}
+		qbm_bufs[free_at].b = 0;
+	}
+	pthread_mutex_unlock(&qbm_lock);
+}
+
 //! vkCreateBuffer
 static void qbm_note_buffer(VkBuffer b, const VkBufferCreateInfo *ci)
 {
@@ -56,7 +79,7 @@ static void qbm_note_buffer(VkBuffer b, const VkBufferCreateInfo *ci)
 	unsigned i = (unsigned)(((uint64_t)b >> 4) * 2654435761u) % QBM_BUFS, k = 0;
 	while (k < QBM_BUFS && qbm_bufs[i].b && qbm_bufs[i].b != (uint64_t)b)
 		i = (i + 1) % QBM_BUFS, k++;
-	if (k < QBM_BUFS) // (a destroyed one keeps its place, for those put after it)
+	if (k < QBM_BUFS)
 		qbm_bufs[i] = (struct qbm){.b = (uint64_t)b, .size = ci->size};
 	pthread_mutex_unlock(&qbm_lock);
 }

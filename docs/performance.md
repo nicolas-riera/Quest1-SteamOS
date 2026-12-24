@@ -3341,3 +3341,22 @@ full for hours.
 **Checked.** Off the headset only: `tests/test_fan_bye.py`; the patched driver compiles (the one object, with WSL's
 `aarch64-linux-gnu-gcc`, not the image's compiler). To check on the headset: the fan's speed at `full=1` with the panels
 off, and that it keeps it until the power goes.
+
+## 2026-12-24: what would have shown after days
+
+A reading of our code for one question: what goes wrong only with time or repetition, on a headset that stays on for days? None of
+these was seen on the headset; each follows from the code, and has a test that fails without its fix.
+
+- **vrcompositor held for ever by an app that died** (`quest1_compat_timeline.c`, `submit_wait`). A timeline value is written by the
+  process that signals it, once its GPU work is done, where a real driver would have the GPU write it. An app killed in between never writes
+  it, and the layer's submit thread waited for it without an end: a frozen picture, until SteamVR was killed. It gives up after 2 s now
+  (the longest stall seen with the memory full), once per semaphore: what waits for the same one next is not held up again.
+- **Tables that destroyed buffers filled.** The vertex buffers whose box is known (512, `quest1_backdrop.c`): once full, each new buffer
+  counted as covering the whole picture, and the gains of the page's own way and of the surroundings were gone until SteamVR restarted. The
+  buffers and their memory (4096, `quest1_compat_cmdbuf.c`): the dead ones took the places of the living, the stream's pose buffer among
+  them, whose loss is the stream's trembling of 2026-11-16. Both let go of a buffer that is destroyed now.
+- **Pipeline layouts in a ring of 1024** (`quest1_layoutbind.h`): ~17 streams later an old one was not known any more, which counts as "it
+  has everything"; a pipeline made late with it would have been refused, and vrcompositor would have crashed. They stay until destroyed.
+- **The windows of 2D programs ended with any upload longer than a second** (`q1overlay.h`), and came back 5 s later. They wait now.
+- **The display's short waits went by the wall clock**, which the network may set back: monotonic now.
+- **The LED**: started again after a crash; its effects' time no longer loses precision after a day and a half.

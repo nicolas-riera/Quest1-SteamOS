@@ -102,7 +102,7 @@ static int qs_reserve(struct qd_swapchain **out)
 	pthread_mutex_lock(&sc->mutex);
 	int r = sc->reserved1 ? (int)sc->reserved1 - 1 : -1;
 	struct timespec end;
-	clock_gettime(CLOCK_REALTIME, &end); // (the condition's clock)
+	clock_gettime(CLOCK_MONOTONIC, &end);
 	const uint64_t ns = (uint64_t)end.tv_nsec + QS_RESERVE_WAIT_NS;
 	end.tv_sec += (time_t)(ns / 1000000000ull);
 	end.tv_nsec = (long)(ns % 1000000000ull);
@@ -114,7 +114,7 @@ static int qs_reserve(struct qd_swapchain **out)
 		}
 		if (r < 0) {
 			const uint64_t t0 = now_ns();
-			waited = pthread_cond_timedwait(&sc->cond, &sc->mutex, &end) == ETIMEDOUT;
+			waited = pthread_cond_clockwait(&sc->cond, &sc->mutex, CLOCK_MONOTONIC, &end) == ETIMEDOUT;
 			qd_stats.acquire += now_ns() - t0;
 		}
 	}

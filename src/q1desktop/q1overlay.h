@@ -174,6 +174,16 @@ static uint32_t mem_type(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyF
 
 #define VKCHECK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { fprintf(stderr, "%s: %s = %d\n", g_prog, #x, r_); exit(1); } } while (0)
 
+//! As long as it takes: with the memory full the GPU has been seen to take 2 s, and a second's limit ended the program, all the
+//! windows with it (2026-12-24, by reading). In steps: the driver returns at once for a wait without an end.
+static VkResult fence_wait(VkDevice d, VkFence f)
+{
+	VkResult r;
+	while ((r = vkWaitForFences(d, 1, &f, VK_TRUE, 1000000000ull)) == VK_TIMEOUT)
+		fprintf(stderr, "%s: the GPU has not finished an upload after a second\n", g_prog);
+	return r;
+}
+
 static void gfx_init(Gfx &g, VkDeviceSize staging_bytes)
 {
 	char buf[4096];
@@ -403,7 +413,7 @@ static bool upload(Gfx &g, Surface &s, const uint8_t *pixels, uint32_t stride, u
 	si.commandBufferCount = 1;
 	si.pCommandBuffers = &g.cmd;
 	VKCHECK(vkQueueSubmit(g.queue, 1, &si, g.fence));
-	VKCHECK(vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, 1000000000ull));
+	VKCHECK(fence_wait(g.device, g.fence));
 	VKCHECK(vkResetFences(g.device, 1, &g.fence));
 	s.first = false;
 	return true;
@@ -462,7 +472,7 @@ static bool direct_wait(Gfx &g)
 {
 	if (!g.dbusy)
 		return false;
-	VKCHECK(vkWaitForFences(g.device, 1, &g.dfence, VK_TRUE, 1000000000ull));
+	VKCHECK(fence_wait(g.device, g.dfence));
 	VKCHECK(vkResetFences(g.device, 1, &g.dfence));
 	g.dbusy = false;
 	return true;

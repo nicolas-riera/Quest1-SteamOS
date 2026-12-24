@@ -15,12 +15,13 @@ def test_submit_progress(root, build_native):
     mdp = src / "monado/src/xrt/compositor/main"
     flags = ["-I" + str(d) for d in (sdk, src / "vklayer-steamvr", mdp, mdp / "msm")]
     exe = build_native(DRIVER, lang="c", flags=[*flags, "-pthread", "-ldl", "-lm"])
-    for case in ("timeline", "many", "empty"):
+    for case in ("timeline", "many", "empty", "dead"):
         r = subprocess.run([exe, case], capture_output=True, text=True, timeout=10)
         assert r.returncode == 0, case + ": " + r.stderr
 
 
 DRIVER = r"""
+#define Q1_LOST_NS 300000000ull
 #include "quest1_compat.c"
 #include <assert.h>
 
@@ -69,8 +70,45 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f)
     return VK_SUCCESS;
 }
 
+// Another process was to signal a value, and died: what is submitted after goes on all the same, and is held up once
+static int dead(void)
+{
+    static VkCommandBuffer cmds[4] = {(VkCommandBuffer)1, (VkCommandBuffer)2, (VkCommandBuffer)3, (VkCommandBuffer)4};
+    struct shared_counter sh = {0};
+    struct tsem t = {.handle = (VkSemaphore)3, .refs = 1, .sh = &sh};
+    g_sems = &t;
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    uint64_t v[4] = {5, 5, 6, 7};
+    VkTimelineSemaphoreSubmitInfo b[4];
+    VkSubmitInfo s[4];
+    expected = 4;
+    struct device d = {.mutex = PTHREAD_MUTEX_INITIALIZER, .queue_mutex = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER,
+                       .QueueSubmit = submit, .CreateSemaphore = make_bin, .CreateFence = no_fence, .QueueWaitIdle = idle};
+    assert(q1_reg_add(&g_devices, &d) == 0);
+    for (int i = 0; i < 4; i++) {
+        b[i] = (VkTimelineSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 1, .pWaitSemaphoreValues = &v[i]};
+        s[i] = (VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &b[i], .commandBufferCount = 1, .pCommandBuffers = &cmds[i],
+                              .waitSemaphoreCount = 1, .pWaitSemaphores = &t.handle, .pWaitDstStageMask = &stage};
+        assert(QueueSubmit((VkQueue)&d.key, 1, &s[i], i == 3 ? app : VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+    d.stop = true;
+    uint64_t t0 = now_ns();
+    worker_main(&d);
+    uint64_t ms = (now_ns() - t0) / 1000000;
+    assert(seen == 4 && fenced == 1 && ms >= 290 && ms < 550);
+    completer_main(&d);
+    // the value moves: whoever signals it is alive, and is waited for again
+    counter_signal(&sh, 8);
+    t0 = now_ns();
+    assert(!submit_wait(&t, &sh, 9) && now_ns() - t0 > 290000000ull);
+    free(g_devices.slot);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (!strcmp(argv[1], "dead"))
+        return dead();
     expected = !strcmp(argv[1], "timeline") ? 2 : !strcmp(argv[1], "many") ? 129 : 0;
     VkSubmitInfo s[129];
     VkCommandBuffer cmds[129];

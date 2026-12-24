@@ -9,7 +9,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 {
 	qd_trace("acquire");
 	struct timespec deadline;
-	clock_gettime(CLOCK_REALTIME, &deadline);
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
 	if (timeout != UINT64_MAX) {
 		uint64_t ns = deadline.tv_nsec + timeout % 1000000000ull;
 		deadline.tv_sec += timeout / 1000000000ull + ns / 1000000000ull;
@@ -34,7 +34,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 		if (found >= 0 || timeout == 0)
 			break;
 		int e = timeout == UINT64_MAX ? pthread_cond_wait(&sc->cond, &sc->mutex)
-		                              : pthread_cond_timedwait(&sc->cond, &sc->mutex, &deadline);
+		                              : pthread_cond_clockwait(&sc->cond, &sc->mutex, CLOCK_MONOTONIC, &deadline);
 		if (e == ETIMEDOUT)
 			break;
 	}
@@ -185,14 +185,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const Vk
 					m.frame = frame;
 					if (send(sc->sock, &m, sizeof(m), MSG_NOSIGNAL) == sizeof(m)) {
 						struct timespec dl;
-						clock_gettime(CLOCK_REALTIME, &dl);
+						clock_gettime(CLOCK_MONOTONIC, &dl);
 						dl.tv_nsec += QD_POSE_WAIT_NS;
 						if (dl.tv_nsec >= 1000000000) {
 							dl.tv_sec++;
 							dl.tv_nsec -= 1000000000;
 						}
 						while (sc->posed_frame < frame && sc->sock >= 0 &&
-						       pthread_cond_timedwait(&sc->cond, &sc->mutex, &dl) != ETIMEDOUT)
+						       pthread_cond_clockwait(&sc->cond, &sc->mutex, CLOCK_MONOTONIC, &dl) != ETIMEDOUT)
 							;
 						if (sc->posed_frame < frame)
 							qd_stats.pose_timeouts++;
@@ -235,14 +235,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const Vk
 					// the driver publishes the pose of the next frame, which vrcompositor
 					// must only read once we return: wait for it (bounded)
 					struct timespec dl;
-					clock_gettime(CLOCK_REALTIME, &dl);
+					clock_gettime(CLOCK_MONOTONIC, &dl);
 					dl.tv_nsec += QD_POSE_WAIT_NS;
 					if (dl.tv_nsec >= 1000000000) {
 						dl.tv_sec++;
 						dl.tv_nsec -= 1000000000;
 					}
 					while (sc->posed_frame < m.frame && sc->sock >= 0 &&
-					       pthread_cond_timedwait(&sc->cond, &sc->mutex, &dl) != ETIMEDOUT)
+					       pthread_cond_clockwait(&sc->cond, &sc->mutex, CLOCK_MONOTONIC, &dl) != ETIMEDOUT)
 						;
 				}
 			}

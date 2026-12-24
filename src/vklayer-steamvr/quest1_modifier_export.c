@@ -40,7 +40,7 @@ static AHardwareBuffer *qnv_pool_take(unsigned w, unsigned h)
 	AHardwareBuffer *b = NULL, *old[QNV_POOL];
 	unsigned n_old = 0;
 	struct timespec until;
-	clock_gettime(CLOCK_REALTIME, &until);
+	clock_gettime(CLOCK_MONOTONIC, &until);
 	until.tv_nsec += 300000000;
 	if (until.tv_nsec >= 1000000000) {
 		until.tv_sec++;
@@ -64,7 +64,7 @@ static AHardwareBuffer *qnv_pool_take(unsigned w, unsigned h)
 			}
 		}
 		if (b || !qnv_prewarming || w != QNV_PREWARM_W || h != QNV_PREWARM_H ||
-		    pthread_cond_timedwait(&qnv_pool_cond, &qdb_lock, &until) != 0)
+		    pthread_cond_clockwait(&qnv_pool_cond, &qdb_lock, CLOCK_MONOTONIC, &until) != 0)
 			break;
 	}
 	pthread_mutex_unlock(&qdb_lock);
