@@ -84,6 +84,7 @@ def test_charger_holds_the_fade(tmp_path, pid):
     body = script.split('exec >/dev/kmsg 2>&1\n', 1)[1]
     body = body.replace('/bin/busybox', 'fake_busybox').replace('/bin/q1charger', 'fake_charger')
     body = body.replace('/sys/devices/system/cpu/cpufreq/', './').replace('/run/q1-led-bye.pid', './bye.pid')
+    body = body.replace('/sys/class/hwmon/', './')
     assert "/bin/" not in body and "/sys/" not in body and "/run/" not in body
     mocks = """
 fake_busybox() { echo "$*" >> calls; case "$1" in poweroff) exit 0 ;; esac; }
