@@ -704,6 +704,15 @@ warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint1
 	}
 }
 
+//! Per vertex, where it lies against each part of the frame that something was drawn into (quest1_warp_cover.h)
+static void
+warp_cover_masks(const float *mesh, const struct q1d_stream_half *sh, uint16_t *mask)
+{
+	for (int i = 0; i < WARP_NV; i++) {
+		mask[i] = q1_cover_mask(mesh + WARP_VTX_FLOATS * i + 2, sh->cover, sh->ncover);
+	}
+}
+
 //! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
 //! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 //! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its

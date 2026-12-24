@@ -87,6 +87,7 @@ static VkRenderPass qs_rp_load_variant(VkRenderPass rp)
 //! frame copied, 25 frames a second and three quarters of a core in the kernel (2026-12-23).
 #define QS_RESERVE_WAIT_NS 60000000ull
 static void qmc_reserved(int idx); // quest1_compose.c
+static void qbd_reserved(int idx); // quest1_backdrop.c
 
 static int qs_reserve(struct qd_swapchain **out)
 {
@@ -121,8 +122,10 @@ static int qs_reserve(struct qd_swapchain **out)
 	if (r >= 0)
 		sc->reserved1 = (uint32_t)r + 1;
 	pthread_mutex_unlock(&sc->mutex);
-	if (fresh)
+	if (fresh) {
 		qmc_reserved(r); // (and its picture, quest1_compose.c)
+		qbd_reserved(r); // (and its surroundings, quest1_backdrop.c)
+	}
 	return r;
 }
 

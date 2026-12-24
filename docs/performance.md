@@ -3,6 +3,57 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-24: the surroundings of SteamVR's home drawn every other frame
+
+At 104 Hz with the dashboard open the GPU had nothing left: 98-99 % busy, vrcompositor 7.2 ms of the 9.6 ms of each frame, Monado's
+warp 2.3, and Steam's pages, which come last, got 18 to 50 ms of GPU a second (about 290 at 72 Hz). They moved in jerks while
+vrcompositor held its 103 frames a second.
+
+By fragment shader, 4.6 ms of vrcompositor's frame are the surroundings: sky, aurora, floor. They are drawn first in each eye, by
+shaders of their own, write no depth, and from one frame to the next change by the head's turn, which Monado's warp corrects
+anyway, and by the aurora's slow drift.
+
+**Now** (`src/vklayer-steamvr/quest1_backdrop.c`, rules in `quest1_backdrop.h`) each eye's are drawn into a buffer of their own and shown
+for two frames: the left eye's in one frame, the right eye's in the next. The frame's buffer holds what is drawn over them, on nothing,
+and Monado puts the two together in the pass it runs anyway, as it does with Steam Link VR's picture. Nothing is drawn at a lower
+resolution, and nothing is sampled twice.
+
+- **Where they lie.** The older picture is turned to the new frame's camera exactly. What the head *moved* since shows on the floor under it
+  by 1.5 pixels at most: beyond that they are drawn again, and into the frame as before when the head moves fast (more than 1.5 pixels or
+  2 degrees a frame).
+- **What Monado reads.** The layer works out which parts of each eye the rest covers (each draw's box through its uniforms, at most four
+  rectangles). A cell of the warp beside them reads the surroundings alone (`quest1_warp_cover.h`).
+- **When too much is covered**, over 80 % of an eye, the surroundings are drawn into the frame again. The first version did not do that, and
+  its owner felt it while scrolling: with the play area's walls over the whole view, both pictures were read everywhere, the warp took 5 to 6 ms
+  and missed the vsync. Measured by calling every draw a full cover: 6.4 ms, 65 late commits a second, 69 fps. Opaque things cost
+  little: the shader does not read what lies under them.
+- **Every other frame, not every third.** With three frames at 104 Hz (one eye, the other, none) the frames' lengths differed by 2 ms and
+  one in ten missed the time Monado takes them at. Alternating, 196 of 207 arrive within the same 2 ms.
+
+| 104 Hz, same boot, dashboard in view, nobody wearing it | Before | Now |
+| --- | ---: | ---: |
+| At rest: GPU busy | 98 % | 92 % |
+| vrcompositor, ms of GPU a frame | 7.2 | 5.7 |
+| Monado's warp, ms | 2.27 | 3.20 |
+| from vrcompositor's present to its picture done, ms | 11.0 | 8.9 |
+| new frames a second at rest | 103.5 | 103.7 |
+| The pointer over the tiles: moves Steam's page took in 9 s | 58 | 138 |
+| ... GPU its pages got, ms a second | under 5 | 179 |
+| ... new frames a second | 101.6 | 99.5 |
+| The wheel: GPU the pages got, ms a second | 18 | 150 |
+| ... new frames a second | 101.7 | 96.5 |
+
+The frames lost with the page at work are the price of the GPU time it now gets: its batches are preempted only at their end. The warp still
+runs at each vsync, with no late commit.
+
+Checked: pictures of the panels with and without it, side by side and at SteamVR's start; a head turning by `fake-motion-monado.patch`, with
+the surroundings frozen on purpose for the whole run: over a turn of 131 pixels they lie within one pixel of SteamVR's own, but at the
+view's edge, where the turn uncovers what the older picture does not hold (with two frames instead of a run, a fraction of a degree);
+fast and slow turns, no late commit. `test_backdrop.c` and `test_warp_cover.c` check the rules on the PC. "nobackdrop" in
+`/tmp/quest1-layer` turns it off, to compare. Not judged worn yet.
+
+A larger margin before Monado takes a frame (3.3 and 4.2 ms for 2.5) changed nothing beyond the runs' spread. Not kept.
+
 ## 2026-12-23: Steam's VR UI timed action by action; two scheduler leads closed
 
 Measured from the input to the frames that show it, as uploaded into the page's overlay (`tools/headset-dev/uibench.py`), panels on
