@@ -2,6 +2,7 @@
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
 use q1app::engine::meta::{self, Pad, Side, Versions};
+use q1app::engine::saves::{Back, Sum};
 use q1app::engine::work::{self, Course, Facts};
 use q1app::lang::{self, bytes, t, tf};
 use q1app::ui::{App, CheckLine, Choice, Device, Headset, Known, Main, Page, Stop};
@@ -534,6 +535,57 @@ fn main() {
                 a.set_operation_done(true);
             }),
         ),
+        // --- the games' saves
+        ("backup-saves", Page::Backup, Box::new(move |a| {
+            step(2, 0.1, false, false)(a);
+            a.set_backup_room("".into());
+            a.set_backup_found("".into());
+            a.set_saves_text(tf("saves-keep", &[&sum(12, 340_000_000).text()]).into());
+        })),
+        ("backing-up-saves", Page::BackingUp, Box::new(move |a| {
+            step(2, 0.2, true, false)(a);
+            let mut c = Course::new(&[("saves", 40.0)]);
+            c.event(&Event::Start("saves".into()));
+            c.event(&Event::Progress("saves".into(), 120_000_000, 340_000_000));
+            a.set_parts(model(gui::parts(&c, true)));
+            a.set_value(c.value() as f32);
+            a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+            a.set_remains(t("remains-one").into());
+            a.set_step_name(t("saves").into());
+            a.set_step_detail(tf("of", &[&bytes(c.done), &bytes(c.total)]).into());
+            a.set_saves_only(true);
+        })),
+        ("confirm-saves", Page::Confirm, Box::new(move |a| {
+            step(3, 0.6, false, false)(a);
+            a.set_steamos_found("".into());
+            a.set_saves_made(format!("{}\n{}", gui::capital(&sum(12, 340_000_000).text()), t("saves-not-all")).into());
+        })),
+        ("done-saves", Page::Done, Box::new(move |a| {
+            step(4, 1.0, false, false)(a);
+            a.set_saves_back(gui::back_text(&Back { encore: true, partial: true, games: 12, ..Default::default() }).into());
+        })),
+        ("done-saves-failed", Page::Done, Box::new(|a| {
+            a.set_saves_failed(true);
+            a.set_saves_back(tf("saves-failed", &[&t("unplugged")]).into());
+        })),
+        ("headset-saves", Page::Headset, Box::new(|a| {
+            a.set_step(0);
+            a.set_can_saves(true);
+        })),
+        ("saves", Page::Saves, Box::new(|a| {
+            let one = |of: &str, day: &str, n, size| Choice { name: format!("{of}, {day}").into(), detail: sum(n, size).text().into() };
+            a.set_saves_choices(model(vec![one("SteamOS 1.1", "2026-12-24 15:02", 3, 12_000_000), one("Horizon OS v50", "2026-12-20 21:40", 12, 340_000_000)]));
+        })),
+        ("saves-none", Page::Saves, Box::new(|a| a.set_saves_choices(model(Vec::new())))),
+        ("horizon-saves", Page::Horizon, Box::new(|a| a.set_saves_text(tf("saves-keep", &[&sum(3, 12_000_000).text()]).into()))),
+        ("saves-back", Page::Operation, Box::new(|a| {
+            a.set_operation_title(t("saves-back").into());
+            let two = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+            a.set_operation_end(gui::back_text(&Back { games: 9, partly: two(4), missing: two(3), replaced: Some("x".into()), ..Default::default() }).into());
+            a.set_operation_button(t("to-headset").into());
+            a.set_operation_done(true);
+            a.set_operation_folder(true);
+        })),
         ("settings", Page::Headset, Box::new(|a| a.set_settings_open(true))),
     ];
     let weak = ui.as_weak();
@@ -572,6 +624,10 @@ fn main() {
 }
 
 thread_local!(static WAIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+fn sum(games: usize, bytes: u64) -> Sum {
+    Sum { games, bytes }
+}
 
 /// Plain tiles in place of covers.
 fn tiles(column: u32) -> Image {

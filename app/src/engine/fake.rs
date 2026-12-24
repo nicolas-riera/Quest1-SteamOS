@@ -40,9 +40,17 @@ pub struct Quest {
     /// The slot in use.
     pub slot: &'static str,
     pub updater: Updater,
+    /// What was installed on Android, its storage (path: contents and time), and the saves that Encore has ("PACKAGE/data/files/x").
+    pub packages: Vec<&'static str>,
+    pub sdcard: Files,
+    pub encore: Files,
+    /// Its SteamOS is from before the games' saves.
+    pub old: bool,
     /// How often adb was asked where it is: a test's clock.
     pub seen: usize,
 }
+
+pub type Files = std::collections::BTreeMap<String, (Vec<u8>, u64)>;
 
 /// What Meta's updater does with a package.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,6 +107,10 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         pads: String::new(),
         slot: "a",
         updater: Updater::Takes,
+        packages: Vec::new(),
+        sdcard: Files::new(),
+        encore: Files::new(),
+        old: false,
         seen: 0,
     });
     *WORLD.lock().unwrap() = Some(World { quests: quests.collect(), ..Default::default() });
@@ -166,6 +178,22 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
             ["shell", "getprop", "ro.build.fingerprint"] => return Ok(q.build.0.clone()),
             ["shell", "getprop", "ro.build.date.utc"] => return Ok(q.build.1.clone()),
             ["shell", "getprop", "sys.boot_completed"] => return Ok("1".into()),
+            ["shell", c] if c.contains("sys.boot_completed") => return Ok("ready".into()),
+            ["shell", "pm list packages -3"] => return Ok(q.packages.iter().map(|p| format!("package:{p}\n")).collect()),
+            ["shell", c] if c.contains("find ") => return Ok(find(&q.sdcard, c)),
+            ["shell", c] if c.starts_with("sha256sum ") => return Ok(sums(&q.sdcard, c)),
+            ["shell", c] if c.starts_with("rm -f ") => {
+                words(c).iter().for_each(|f| _ = q.sdcard.remove(f));
+                q.done.push(c.to_string());
+                return Ok(String::new());
+            }
+            ["shell", c] if c.starts_with("am force-stop") => return Ok(String::new()),
+            ["push", from, to] => {
+                let time = std::fs::metadata(from).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                q.sdcard.insert(to.to_string(), (std::fs::read(from).unwrap(), time));
+                q.done.push(format!("push {to}"));
+                return Ok(String::new());
+            }
             ["shell", "dumpsys", "OVRRemoteService"] => return Ok(q.pads.clone()),
             ["oem", "reboot-sideload"] if q.updater == Updater::Closed => return Err("FAILED (remote: 'unknown command')".into()),
             ["oem", "reboot-sideload"] => q.at = At::Updater,
@@ -184,6 +212,79 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
         }
         q.done.push(format!("{} {}", args[0], args.get(1).filter(|_| args[0] != "boot").unwrap_or(&"")).trim().to_string());
         Ok(String::new())
+    })
+}
+
+/// The words between quotes of a shell's command.
+fn words(c: &str) -> Vec<String> {
+    let (mut all, mut word, mut inside, mut chars) = (Vec::new(), None::<String>, false, c.chars());
+    while let Some(x) = chars.next() {
+        match x {
+            '\'' => {
+                inside = !inside;
+                word.get_or_insert_default();
+            }
+            '\\' if !inside => word.get_or_insert_default().extend(chars.next()),
+            ' ' if !inside => all.extend(word.take()),
+            x if inside => word.get_or_insert_default().push(x),
+            _ => {}
+        }
+    }
+    all.extend(word);
+    all
+}
+
+fn find(files: &Files, c: &str) -> String {
+    let at = c.split(' ').nth(1).unwrap();
+    let names = words(c.split(" -type").next().unwrap());
+    let of = |n: &String| files.iter().filter_map(|(p, (d, t))| p.strip_prefix(&format!("{at}/{n}/")).map(|r| format!("{} {t} {n}/{r}\n", d.len()))).collect::<String>();
+    names.iter().map(of).collect()
+}
+
+fn sums(files: &Files, c: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hex = |d: &[u8]| Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    words(c).iter().filter_map(|f| Some(format!("{}  {f}\n", hex(&files.get(f)?.0)))).collect()
+}
+
+/// adb exec-out.
+pub fn adb_bytes(serial: &str, command: &str) -> Result<Vec<u8>, String> {
+    world(Err("nothing is plugged in".into()), |w| {
+        let q = w.quests.iter_mut().find(|q| q.serial == serial && q.at == At::Android).ok_or("no such device")?;
+        assert!(command.starts_with("cat "), "{command}");
+        Ok(words(command).iter().filter_map(|f| q.sdcard.get(f)).flat_map(|f| f.0.clone()).collect())
+    })
+}
+
+/// ssh with something to read: quest1-saves, as device/quest1-saves.py answers.
+pub fn pipe(command: &str, given: &[u8]) -> Result<Vec<u8>, (i32, String)> {
+    world(Err((255, "nobody".into())), |w| {
+        let q = w.quests.iter_mut().find(|q| q.at == At::SteamOS).ok_or((255, "nobody".to_string()))?;
+        if q.old {
+            return Err((79, String::new()));
+        }
+        q.done.push(command.rsplit("; ").next().unwrap().into());
+        if command.ends_with("quest1-saves put") {
+            let mut tar = tar::Archive::new(given);
+            let mut games = std::collections::BTreeSet::new();
+            for e in tar.entries().unwrap() {
+                let mut e = e.unwrap();
+                let name = String::from_utf8(e.path_bytes().into_owned()).unwrap();
+                games.insert(name.split('/').next().unwrap().to_string());
+                let (mut data, time) = (Vec::new(), e.header().mtime().unwrap());
+                std::io::Read::read_to_end(&mut e, &mut data).unwrap();
+                q.encore.insert(name, (data, time));
+            }
+            return Ok(json!({"games": games.len()}).to_string().into_bytes());
+        }
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, (data, time)) in &q.encore {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mtime(*time);
+            tar.append_data(&mut h, name, data.as_slice()).unwrap();
+        }
+        Ok(tar.into_inner().unwrap())
     })
 }
 
@@ -229,6 +330,18 @@ pub fn ssh(command: &str) -> Result<String, (i32, String)> {
         let command = command.rsplit("|| exit 78; ").next().unwrap();
         if command.starts_with("quest1-pc state") {
             return Ok(format!("{{\"battery\": 80, \"used\": 20000000000, \"size\": 56000000000, \"version\": \"1-abcdef0\"}}\n{}\nswap 4294967296\n", q.serial));
+        }
+        if command.ends_with("quest1-saves list") {
+            if q.old {
+                return Err((79, String::new()));
+            }
+            let mut games = std::collections::BTreeMap::<_, (usize, usize)>::new();
+            for (name, (data, _)) in &q.encore {
+                let g = games.entry(name.split('/').next().unwrap()).or_default();
+                *g = (g.0 + 1, g.1 + data.len());
+            }
+            let games: Vec<_> = games.iter().map(|(p, (n, b))| json!({"package": p, "files": n, "bytes": b})).collect();
+            return Ok(json!({ "games": games }).to_string());
         }
         if command != "true" {
             q.done.push(command.into());

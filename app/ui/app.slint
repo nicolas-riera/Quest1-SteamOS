@@ -4,7 +4,7 @@ import { Part } from "widgets.slint";
 export enum Page {
     none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
     backup, backing-up, backup-stopped, meta-offer, meta-updating, meta-stopped, pads, confirm, installing, stopped, done,
-    headset, update, help, dead, horizon, keep, restore, operation
+    headset, update, help, dead, horizon, keep, restore, saves, operation
 }
 export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
 export enum Stop { failed, unplugged, crashed }
@@ -62,6 +62,21 @@ export global App {
     in property <bool> backup-unplugged;
     in property <string> backup-why;
     in property <string> backup-help;
+
+    // --- the games' saves
+    in property <string> saves-text;     // what is on the headset, "" when there is nothing to keep
+    in-out property <bool> keep-saves: true;
+    in property <string> saves-made;     // those of this installation: "games: 12, 340 MB"
+    in property <bool> saves-only;       // the work is about them alone
+    in property <string> saves-back;     // how they came to the headset, once it is installed
+    in property <bool> saves-failed;
+    in property <bool> can-saves;        // the headset can be asked for its own
+    in property <[Choice]> saves-choices;
+    in property <bool> saves-ready: true;
+    in-out property <int> saves-index;
+    callback do-saves();
+    callback pick-saves();
+    callback put-saves();
 
     // --- Meta's update, before an installation
     in property <string> meta-versions;  // "Horizon OS v7 → v50"
