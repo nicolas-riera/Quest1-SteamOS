@@ -697,6 +697,34 @@ def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
         assert not calls.exists()
 
 
+@pytest.mark.parametrize("hal, left, said", [("active", False, "stopped"), ("failed", False, "stopped"),
+                                             ("inactive", True, "stopped"), ("inactive", False, "idle")])
+def test_a_sleep_brings_back_a_tracking_whose_hal_died(tmp_path, hal, left, said):
+    """The sensors HAL is not started again when it dies. The next sleep and wake do it, as they do for all the rest."""
+    sh = sh_or_skip()
+    text = read(TRACKING)
+    (tmp_path / "tracking").write_text("meta\n")
+    if left:
+        (tmp_path / "sleep-stack").write_text("meta\n")
+    script = """
+SLEEPFILE=./sleep-stack
+systemctl() {
+	case "$1" in
+	is-active) [ "$HAL" = active ] ;;
+	is-failed) [ "$HAL" = failed ] ;;
+	stop) echo stop >> ./did ;;
+	esac
+}
+meta_up() { echo up >> ./did; HAL=active; }
+""" + "".join(shell_func(text, f) for f in ("meta_stop", "meta_sleep", "meta_wake")) + "meta_sleep; meta_wake\n"
+    r = subprocess.run([sh, "-e", "-c", script.replace("/etc/quest1-tracking", "./tracking")], cwd=tmp_path, capture_output=True,
+                       text=True, env=dict(os.environ, HAL=hal), check=True)
+    assert r.stdout.split() == [said]
+    did = (tmp_path / "did").read_text().split() if (tmp_path / "did").exists() else []
+    assert did == (["stop", "up"] if said == "stopped" else [])
+    assert not (tmp_path / "sleep-stack").exists()
+
+
 def test_hand_prep_can_overlap_tracking_but_gates_hands():
     text = read(TRACKING)
     prep = unit_block(text, "android-q1hands-prep.service")

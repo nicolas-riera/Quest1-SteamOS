@@ -588,8 +588,10 @@ SLEEPFILE=/run/quest1-sleep-stack
 meta_sleep() {
 	if [ "$(cat /etc/quest1-tracking 2>/dev/null)" != meta ]; then
 		echo none
-	elif systemctl is-active -q android-sensors-hal || [ -e $SLEEPFILE ]; then
-		# also when the last wake did not bring the stack up (SLEEPFILE kept): stop what it left, wake again after
+	elif systemctl is-active -q android-sensors-hal || systemctl is-failed -q android-sensors-hal || [ -e $SLEEPFILE ]; then
+		# also when the last wake did not bring the stack up (SLEEPFILE kept): stop what it left, wake again after.
+		# And when the sensors HAL ended by itself, which its unit does not start again (Restart=no): that was "idle"
+		# until 2026-12-24, and no sleep brought the tracking back
 		echo meta > $SLEEPFILE # before the stop: a wake must follow whatever happens to it
 		meta_stop
 		echo stopped

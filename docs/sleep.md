@@ -107,6 +107,10 @@ for "Asserting MCU reset" (the last close puts the MCU in reset; the wake gpio i
   the HAL inactive, said "idle" and suspended with a half-started stack, and nothing started it again. `SLEEPFILE` now
   stays until the sensors HAL and trackingservice are both active (the wake reports a failure otherwise), and a sleep
   with `SLEEPFILE` still there stops whatever is left, so the next wake tries again.
+- (2026-12-24) The same "idle" was said of a sensors HAL that had died. Its unit does not start it again (`Restart=no`: it owns
+  SyncBoss); only trackingservice, should it end too, brings it along. Left without it, no sleep brought the tracking back. A
+  sleep now takes a failed HAL for a stack to stop, and the wake starts it all again (`tests/test_boot_units.py`; not tried on the
+  headset with a HAL that died, nor is it known what trackingservice does then).
 - `/run/quest1-standby-wake` (the time the standby let go of the wake press) was written but read by nothing:
   `quest1-powerbutton` now skips a press that comes within 1 s of it, on top of the flag it already watched.
 - The tests ran only on Linux (`CLOCK_BOOTTIME`, `O_NONBLOCK`, `fcntl`): they replace those now and pass on macOS and
