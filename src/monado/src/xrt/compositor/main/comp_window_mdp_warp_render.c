@@ -154,7 +154,8 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 		const struct direct_buf *pic = pics[h];
 		if (pic != NULL) {
-			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
+			// (not a keyed picture: the room shows beyond it; nor the surroundings of SteamVR's home, own_buf)
+			warp_build_stream_mesh(&st->half[h], cpu, !keyed && st->half[h].own_buf == 0, pcpu);
 			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
 		}
 		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,

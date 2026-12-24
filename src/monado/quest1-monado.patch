@@ -4484,7 +4484,7 @@ new file mode 100644
 index 0000000..09da5c4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1349 @@
+@@ -0,0 +1,1354 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5110,10 +5110,12 @@ index 0000000..09da5c4
 +//! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
 +//! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
 +//! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
++//! fill: what a head turn uncovers beyond the picture takes its edge (quest1_warp_edge.h).
 +static void
-+warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
++warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, bool fill, float *out)
 +{
 +	const float *m = sh->h;
++	const float texel = 1.0f / 1024; // of a view: 704 to 1344 across, 1024 rows
 +	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
 +		const float *f = frame + WARP_VTX_FLOATS * i;
 +		float *o = out + WARP_VTX_FLOATS * i;
@@ -5126,6 +5128,9 @@ index 0000000..09da5c4
 +				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
 +				if (cw > 1e-6f) {
 +					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
++					const bool in = fill && u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f;
++					fx = q1_warp_picture_fill(fx, texel, in);
++					fy = q1_warp_picture_fill(fy, texel, in);
 +					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
 +					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
 +				}
@@ -5839,7 +5844,7 @@ new file mode 100644
 index 0000000..fcdd8dc
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,412 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5996,7 +6001,8 @@ index 0000000..fcdd8dc
 +		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 +		const struct direct_buf *pic = pics[h];
 +		if (pic != NULL) {
-+			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
++			// (not a keyed picture: the room shows beyond it; nor the surroundings of SteamVR's home, own_buf)
++			warp_build_stream_mesh(&st->half[h], cpu, !keyed && st->half[h].own_buf == 0, pcpu);
 +			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
 +		}
 +		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
@@ -11841,7 +11847,7 @@ new file mode 100644
 index 0000000..ed4f8f6
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_edge.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,62 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11880,6 +11886,29 @@ index 0000000..ed4f8f6
 +		return t;
 +	}
 +	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
++}
++
++/*!
++ * Steam Link VR's picture has an edge of its own, inside a frame that has none to show: the PC draws it for where the head
++ * will be 50 to 80 ms later, and what the head turns more or less than that is black at the side. On sharp turns that is
++ * 9 to 13 degrees (p99, simulated at 65 and 80 ms; docs/streaming.md, "The eyes' place while the head turns"), against the
++ * 6 to 13 of the frames above in a minute of quick turns. Same answer: with the head where the PC drew it for, the
++ * picture covers the whole frame (its projection is the headset's, to 1e-4), so a place within the frame and beyond the
++ * picture is one the turn uncovered: it takes the picture's edge. Up to a quarter of the view, which holds those turns: a
++ * picture held for longer (a cut in the stream) with the head well away from it still shows where it ends, instead of its
++ * edge drawn over half the view. The frame's border and what lies behind the eye stay as they are.
++ *
++ * t: the place along one axis of the picture's view (0..1 of it), `in_frame`: the vertex shows a part of the frame. The
++ * edge is taken a texel inside (`texel`, of the view): next to a view in the atlas is another one.
++ */
++#define Q1_WARP_PICTURE_FILL 0.25f
++static inline float
++q1_warp_picture_fill(float t, float texel, bool in_frame)
++{
++	if (!in_frame || t < -Q1_WARP_PICTURE_FILL || t > 1.0f + Q1_WARP_PICTURE_FILL) {
++		return t;
++	}
++	return t < texel ? texel : t > 1.0f - texel ? 1.0f - texel : t;
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_jump.h b/src/xrt/compositor/main/quest1_warp_jump.h
 new file mode 100644
@@ -13748,7 +13777,7 @@ new file mode 100644
 index 0000000..0dfca78
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_edge.c
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,59 @@
 +// Unit test of quest1_warp_edge.h: on a turn, the places of vertices the panel shows unturned stay within the render
 +// (its edge stretched), and the others keep their place (the panel's corners stay black).
 +// Build: gcc -std=gnu11 -O2 test_warp_edge.c -o test_warp_edge
@@ -13789,6 +13818,17 @@ index 0000000..0dfca78
 +	CHECK(q1_warp_edge_fill(1.25f, false) == 1.25f);
 +	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
 +	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
++
++	// Steam Link VR's picture: what a turn uncovers beyond it takes its edge, a texel inside, up to a quarter of the view
++	const float x = 1.0f / 1024;
++	CHECK(q1_warp_picture_fill(0.5f, x, true) == 0.5f);
++	CHECK(q1_warp_picture_fill(1.19f, x, true) == 1.0f - x); // 13.5 degrees beyond, at the edge of a 50 degree half view
++	CHECK(q1_warp_picture_fill(-0.19f, x, true) == x);
++	CHECK(q1_warp_picture_fill(1.0f, x, true) == 1.0f - x); // the edge itself: no step as the head begins to turn
++	CHECK(q1_warp_picture_fill(1.0f + x, x, true) == 1.0f - x);
++	CHECK(q1_warp_picture_fill(1.3f, x, true) == 1.3f);   // a picture held, the head well away: its end shows
++	CHECK(q1_warp_picture_fill(-10.0f, x, true) == -10.0f);
++	CHECK(q1_warp_picture_fill(1.19f, x, false) == 1.19f); // beyond the frame: black, as before
 +
 +	if (fails) {
 +		fprintf(stderr, "warp edge: %d checks failed\n", fails);

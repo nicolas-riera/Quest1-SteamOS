@@ -39,6 +39,17 @@ main(void)
 	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
 	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
 
+	// Steam Link VR's picture: what a turn uncovers beyond it takes its edge, a texel inside, up to a quarter of the view
+	const float x = 1.0f / 1024;
+	CHECK(q1_warp_picture_fill(0.5f, x, true) == 0.5f);
+	CHECK(q1_warp_picture_fill(1.19f, x, true) == 1.0f - x); // 13.5 degrees beyond, at the edge of a 50 degree half view
+	CHECK(q1_warp_picture_fill(-0.19f, x, true) == x);
+	CHECK(q1_warp_picture_fill(1.0f, x, true) == 1.0f - x); // the edge itself: no step as the head begins to turn
+	CHECK(q1_warp_picture_fill(1.0f + x, x, true) == 1.0f - x);
+	CHECK(q1_warp_picture_fill(1.3f, x, true) == 1.3f);   // a picture held, the head well away: its end shows
+	CHECK(q1_warp_picture_fill(-10.0f, x, true) == -10.0f);
+	CHECK(q1_warp_picture_fill(1.19f, x, false) == 1.19f); // beyond the frame: black, as before
+
 	if (fails) {
 		fprintf(stderr, "warp edge: %d checks failed\n", fails);
 		return 1;

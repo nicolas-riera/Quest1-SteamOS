@@ -623,10 +623,12 @@ struct warp_compose_push
 //! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
 //! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
 //! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
+//! fill: what a head turn uncovers beyond the picture takes its edge (quest1_warp_edge.h).
 static void
-warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
+warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, bool fill, float *out)
 {
 	const float *m = sh->h;
+	const float texel = 1.0f / 1024; // of a view: 704 to 1344 across, 1024 rows
 	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
 		const float *f = frame + WARP_VTX_FLOATS * i;
 		float *o = out + WARP_VTX_FLOATS * i;
@@ -639,6 +641,9 @@ warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, flo
 				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
 				if (cw > 1e-6f) {
 					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
+					const bool in = fill && u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f;
+					fx = q1_warp_picture_fill(fx, texel, in);
+					fy = q1_warp_picture_fill(fy, texel, in);
 					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
 					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
 				}
