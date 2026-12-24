@@ -80,6 +80,31 @@ def test_podman_arguments(root):
     assert net.startswith("--network=pasta:-I,eth0") and net.endswith(",-t,none,-u,none") and "auto" not in net
 
 
+def layer(root, here, **env):
+    """The layer that liblepton-q1.sh picks, or None when it stops."""
+    bash = shutil.which("bash")
+    if not bash or os.name == "nt":
+        pytest.skip("needs a Linux bash")
+    e = dict(os.environ, Q1_LEPTON_TEST="1", Q1_LEPTON_HERE=str(here), **env)
+    r = subprocess.run([bash, "-euc", 'source "$0"; q1_find_layer; echo "$Q1_LAYER"', os.path.join(root, HERE, "liblepton-q1.sh")],
+                       env=e, text=True, capture_output=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def test_the_applications_vulkan_layer(root, tmp_path):
+    ours, other = tmp_path / "libVkLayer_quest1_android.so", tmp_path / "layer.so"
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob") == ""
+    ours.write_text("")
+    other.write_text("")
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob") == str(ours)
+    assert layer(root, tmp_path) == ""  # software: no Meta driver to complete
+    assert layer(root, tmp_path, Q1_LEPTON_GPU="blob", Q1_LEPTON_LAYER="none") == ""
+    assert layer(root, "/nowhere", Q1_LEPTON_LAYER=str(ours)) == str(ours)
+    # a name Android's loader passes by, a file that is not there: every vkCreateInstance would fail
+    assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(other)) is None
+    assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(tmp_path / "libVkLayer_x.so")) is None
+
+
 def test_a_release_kernel_has_nothing_of_it(root):
     build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
     block = re.search(r"\n\tLEPTON=/dev/null\n\tif \[ -n \"\$\{Q1_LEPTON:-\}\" \]; then\n(.*?)\n\tfi\n", build, re.S)

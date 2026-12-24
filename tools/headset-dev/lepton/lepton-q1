@@ -30,6 +30,6 @@ if [[ "${1:-}" == start || "${1:-}" == waitforexitandrun ]] && [ ! -S "$XDG_RUNT
 	weston --backend=headless --renderer=pixman --socket=wayland-lepton --idle-time=0 >/tmp/weston-lepton.log 2>&1 &
 	for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-lepton" ] && break; sleep 0.2; done
 fi
-export GAMESCOPE_WAYLAND_DISPLAY=wayland-lepton
+export GAMESCOPE_WAYLAND_DISPLAY=wayland-lepton Q1_LEPTON_HERE=$here
 # not exec: Valve's script moves itself to a process group of its own, which the first process of a systemd unit may not
 "$tool/lepton" "$@"

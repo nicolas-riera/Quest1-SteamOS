@@ -47,4 +47,5 @@ is "installed by Steam in $L" test -x "$L/lepton"
 [ -x "$L/lepton" ] && echo "  $(cat "$L/version.txt" 2>/dev/null), image $(cat "$L/images/version.txt" 2>/dev/null), $(sed -n 's/^ro.build.version.sdk=//p' "$L/images/rootfs/system/build.prop" 2>/dev/null) = its Android API, $(du -sh "$L" | cut -f1)"
 is "Open Brush's Android build" sh -c "ls '$H/.local/share/Steam/steamapps/common/Open Brush/'*.apk"
 is "SteamVR's client for Android" test -e /opt/steamvr/bin/androidarm64/vrclient.so
+is "our Vulkan layer for Android, beside this script (src/vklayer-steamvr/build_android.sh)" u test -r "$(dirname "$(readlink -f "$0")")/libVkLayer_quest1_android.so"
 echo "memory: $(awk '/^MemAvail/{print int($2/1024)}' /proc/meminfo) MB available, $(awk '/^SwapFree/{print int($2/1024)}' /proc/meminfo) MB of swap free"

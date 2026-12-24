@@ -6,9 +6,25 @@
 #   Q1_LEPTON_GPU=software|blob     software (default): Android draws in software, Vulkan included. blob: Meta's Vulkan driver
 #                                   for the app, read-only; Android's own display stays in software, so that no graphics
 #                                   memory of the app's goes through Android's allocator (a VR app shows nothing there)
-#   Q1_LEPTON_LAYER=FILE            a Vulkan layer built for Android, for the app (our shared semaphores)
+#   Q1_LEPTON_LAYER=FILE|none       our Vulkan layer built for Android (src/vklayer-steamvr/build_android.sh: SteamVR's shared semaphores), for
+#                                   the app; without it, with blob, libVkLayer_quest1_android.so beside these scripts when it is there
 Q1_NET=${Q1_LEPTON_NET:-none}
 Q1_GPU=${Q1_LEPTON_GPU:-software}
+
+# The layer to use, into Q1_LAYER (empty: none). Android's loader takes only files called libVkLayer*.so; and once a layer is in the
+# settings, an app without its file gets VK_ERROR_LAYER_NOT_PRESENT (-6) for every instance: better stop here
+q1_find_layer() {
+	Q1_LAYER=${Q1_LEPTON_LAYER:-}
+	if [[ -z "$Q1_LAYER" && "$Q1_GPU" == blob && -e "${Q1_LEPTON_HERE:-/nowhere}/libVkLayer_quest1_android.so" ]]; then
+		Q1_LAYER=$Q1_LEPTON_HERE/libVkLayer_quest1_android.so
+	fi
+	[[ "$Q1_LAYER" != none ]] || Q1_LAYER=
+	[[ -n "$Q1_LAYER" ]] || return 0
+	if [[ ! -r "$Q1_LAYER" || "$Q1_LAYER" != /* || "${Q1_LAYER##*/}" != libVkLayer*.so ]]; then
+		echo "lepton-q1: Q1_LEPTON_LAYER wants the full path of a readable file called libVkLayer*.so, not $Q1_LAYER" >&2
+		return 1
+	fi
+}
 
 # The arguments of `podman run` for this headset, into Q1_ARGS (tests/test_lepton_prep.py)
 q1_run_args() {
@@ -139,9 +155,14 @@ fi
 # The Frame's own layers (Fossilize, for its driver's shader cache) are not here, and Lepton stops without them
 if q1_wrap enable_vulkan_layers; then
 	enable_vulkan_layers() {
-		if [[ -n "${Q1_LEPTON_LAYER:-}" ]]; then
-			ENABLED_VULKAN_LAYER_PATHS+=("$Q1_LEPTON_LAYER")
+		q1_find_layer || exit 1
+		if [[ -n "$Q1_LAYER" ]]; then
+			# From here on Valve's code does it: the file bound into the app's own library folder, where Android looks, and
+			# gpu_debug_app, gpu_debug_layers and enable_gpu_debug_layers written before the app starts.
+			# Ours alone, or the last: it takes the loader's links out of what it hands on (quest1_compat_physdev.c)
+			ENABLED_VULKAN_LAYER_PATHS+=("$Q1_LAYER")
 			ENABLED_VULKAN_LAYER_IDS+=(VK_LAYER_QUEST1_steamvr_compat)
+			echo "lepton-q1: Vulkan layer $Q1_LAYER"
 		fi
 	}
 fi
