@@ -4,6 +4,7 @@
 // --- device creation -----------------------------------------------------------------------------------
 
 static PFN_vkVoidFunction device_intercept(const char *name);
+static void qwc_device_gone(struct device *d); // quest1_webcopy.c
 
 //! Steam's browser process: steamwebhelper without a --type= argument (its children all have one).
 static bool steam_browser_process(void)
@@ -287,6 +288,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
 	ql_device_gone(d); // (quest1_live.c)
 	qr_forget(device, VK_NULL_HANDLE); // (quest1_compat_queryresults.c)
 	drain(d);
+	qwc_device_gone(d); // (quest1_webcopy.c)
 	pc_close(d);
 	fx_destroy(d);
 	ub_drop(d, VK_NULL_HANDLE, NULL);

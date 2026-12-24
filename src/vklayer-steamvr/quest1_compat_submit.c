@@ -349,6 +349,7 @@ static void qsp_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_rpmer
 static void su_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_sameupdate.c
 static bool qdb_vrlink(void); // quest1_modifier.c
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at); // quest1_compose.c
+static uint32_t qwc_submit(VkQueue queue, struct submit_job **last, uint32_t n, const VkSubmitInfo *submits); // quest1_webcopy.c
 
 //! Whether SteamVR's client library is who calls: `from`, the address the call returns to. Few places call, each is looked up once.
 static bool from_vrclient(const void *from)
@@ -416,6 +417,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 	if (jobs == 1)
 		app_ring_waits(first, __builtin_return_address(0));
 	last->app_fence = fence;
+	jobs += qwc_submit(queue, &last, n, submits);
 	su_submit(n, submits);
 	qsp_submit(n, submits);
 	uint32_t with = 0;

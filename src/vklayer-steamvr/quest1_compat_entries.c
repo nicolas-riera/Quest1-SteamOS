@@ -26,6 +26,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice devic
 static PFN_vkVoidFunction device_intercept(const char *name)
 {
 	PFN_vkVoidFunction fxf = fx_proc(name);
+	if (!fxf)
+		fxf = qwc_proc(name); // SteamVR's web helper (quest1_webcopy.c)
 	if (fxf)
 		return fxf;
 #define I(n, fn)                                                                                                       \

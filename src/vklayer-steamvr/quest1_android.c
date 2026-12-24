@@ -93,6 +93,8 @@ static void qnv_prewarm(void) {}                                                
 
 static void ft(const char *what, int64_t arg) {}
 static void su_submit(uint32_t n, const VkSubmitInfo *submits) {}
+static uint32_t qwc_submit(VkQueue queue, struct submit_job **last, uint32_t n, const VkSubmitInfo *submits) { return 0; }
+static void qwc_device_gone(struct device *d) {}
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits) {}
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at) { return VK_NULL_HANDLE; }
 static bool qdb_vrlink(void) { return false; }

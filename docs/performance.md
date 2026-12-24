@@ -4,6 +4,41 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-24 (evening): SteamVR's settings: one copy of 4 ms for each of their pictures
+
+"VR settings" made the whole headset lag (issue #34; the section of 2026-12-23 below had only read the code). Measured with `vrsettings.py tour`
+beside vrcompositor's and Monado's own figures: 104 Hz, panels lit and nobody wearing it, no stream, 6 s a page, one run each and two for the scroll.
+
+| | vrcompositor, fps | Monado's late commits in 6 s | GPU busy | The page's pictures a second | SteamVR's web UI, % of a core |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The settings open, nothing moves | 100.9 | 9 | 93 % | 0 | 20 |
+| Another page every 1.5 s (its picture 219 ms after the click) | 103.7 | 4 | 92 % | 0.5 | 40 |
+| Scrolling | 86.2, 85.8 | 206, 183 | 99 % | 21.7, 20.3 | 145, 162 |
+| The pointer over the items | 96.1 | 29 | 97 % | 2.8 | 64 |
+| Camera test | 91.1 | 190 | 97 % | 9.0 | 164 |
+| Test Controller, a stick and a trigger moving | 78.9 | 63 | 99 % | 1.7 | 116 |
+
+**The cause.** For each picture of a page vrwebhelper has the whole page, 1860x2048, copied on the GPU into the texture shared with vrcompositor, in one
+batch of 4.09 ms (kgsl's trace), whatever changed. The GPU gives way between two batches, not within one, and Monado's warp has no 4 ms to spare at
+104 Hz. The camera test shows it best: 9 of these a second, 37 ms of GPU in all, and 190 late commits in 6 s. It is what Steam's page did before its
+copy was cut in strips (above), with twice the pixels.
+
+The page's own work is large too, but it runs on CPUs that vrcompositor and Monado's real-time threads get first (they waited for one 0 to 2 % of the
+time): in the camera test 71 % of a core goes to Chromium's software compositor, 79 ms a picture, which redraws the dimmed page behind it. In Test
+Controller the messages come 38 to 50 times a second, with 42 to 44 % of their values unchanged.
+
+**Tried and left:**
+
+- **SteamVR's own switch for drawing these pages on the GPU**, `steamvr.forceCEFMode` = "gpu" (vrclient reads it; without it Linux gets "cpu"). The
+  figures were splendid, 103.6 fps and no late commit on every page, because there was no page: Chromium's GPU process came up on the Adreno, but
+  not one picture reached the overlay (0 paints, no GPU work of vrwebhelper's). Its program expects its Chromium to hand over a GPU buffer behind a
+  mark in the picture's memory (0xcafeb33f, a process id and a file descriptor), and this `libcef.so` does not hold that mark. The same with the GBM
+  stand-in of the Flatpak browser (`src/vaapi/quest1_gbm.c`). A bench without a look at the picture would have shipped a blank panel.
+- **Pictures at every other vblank** (vrwebhelper asks Chromium for one at each: `IVROverlay::WaitFrameSync`, then an external begin frame). Scrolling:
+  90.4 fps for 86.2, 142 late commits for 206, and 18.7 pictures a second for 21.7: as much less lag as less page. At rest it saved 5 % of a core.
+- **The CPUs 0 to 6 for vrwebhelper**, as Steam's pages have them since today: 15.2 pictures a second for 20.3 and 80.5 fps for 85.8. Its compositor
+  thread waited longer, not less (23.6 % of the time for 14.0).
+
 ## 2026-12-24 (evening): 104 pictures a second with the play area's walls, the room view and Steam's page
 
 Worn at 104 Hz, a stream lagged nearly all the time, and with the room view on it was "10 fps". The bench had said 104. It had the walls of the
@@ -322,7 +357,7 @@ the 30 ms of delay built into those, and left nothing behind.
   profile may be out of date: `jsprof.py` again before any work on it.
 - An audio context kept open for the click sound: it would keep PipeWire running all the time.
 
-## 2026-12-23: SteamVR's settings slow, most on Test Controller and the camera test (read, not yet measured)
+## 2026-12-23: SteamVR's settings slow, most on Test Controller and the camera test (read; measured since, at the top)
 
 User: VR Settings are slow for such a simple page, and lag on "Test Controller" and on the camera test. Read in the
 page's code (dashboard `chunk~8012d0c89.js` of SteamVR; the snippets named here are the same in the headset's 2.19.3)
@@ -330,8 +365,8 @@ and in the running processes. Nothing was benchmarked: the headset was in use.
 
 **The page is drawn on the CPU.** `vrwebhelper` runs with `-forceOnPaint=cpu` (vrclient starts it so) and its
 compositor process (the one with `VizCompositorThread`) maps no GPU library and no KGSL memory: raster and composite
-are software. The browser process then copies each painted frame into a Vulkan image for the overlay
-(`CCefClientVk`, `vkCmdCopyBufferToImage`). Steam's GL swizzle fix (below, 2026-12-03) does not apply to it. So every
+are software. The browser process then writes what changed into a linear Vulkan image (`CCefClientVk`, a memcpy a row), which
+vrclient copies whole for the overlay. Steam's GL swizzle fix (below, 2026-12-03) does not apply to it. So every
 repaint costs CPU, and what repaints often lags. Not checked: why the GPU is off (`disable-gpu` is a switch the
 binary can add itself), which `vrsettings.py page` prints as the GPU feature status.
 
