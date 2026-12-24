@@ -110,7 +110,7 @@ break it at any time.
   dashboard's "+"; each installed game has its entry, with its name and pictures, and loses it when it is uninstalled. Added and removed with Steam's own
   functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks
   them, by SteamOS's older way (a `.desktop` file and a `steam://` link), which cannot remove. An entry taken out by hand stays out. Tested against a made-up
-  Steam [T], not on the headset.
+  Steam [T], not on the headset: the names and arguments of Steam's functions are from memory [G].
 - A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
