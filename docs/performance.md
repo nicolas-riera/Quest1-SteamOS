@@ -48,6 +48,10 @@ vrcompositor's, 103.7 pictures of the stream's, and its process takes 36 % of a 
 **A second run of all scenes** (22:30, the head rule of docs/streaming.md in it): 101.1 to 103.7 in all 14, twelve of them over 101.7. The weakest are the dashboard opened and closed over
 and over (101.2) and Steam's page as it comes over the room view (101.1).
 
+**On an installed system, with the binaries made on GitHub** (2026-12-25, 00:35, version a5a85f3 taken by an update from Steam's settings, walls, recorded head):
+102.5 to 103.8 in all 15 scenes, the spectator's included. The very first seconds of a stream are lower (100.7, 45 commits late): measured again
+once it ran, 103.6 and none late.
+
 **During a stream the PC's refresh rate decides**, not the headset's setting: with the PC's SteamVR at 104 Hz, a start at 90 goes to 104 as the stream begins.
 
 ## 2026-12-24 (evening): what Steam weighs at rest; an image that moves where nothing shows it
