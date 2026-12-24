@@ -5,6 +5,7 @@
 #include "quest1_eyerect.c"
 #include "quest1_backdrop.c"
 #include "quest1_pagecut.c"
+#include "quest1_roomview.c"
 #include "quest1_walls.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
@@ -303,6 +304,20 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 	}
 }
 
+//! The viewport that the driver gets, for quest1_roomview.c
+static void qrv_viewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v)
+{
+	if (first || !n || !qs_scene_w)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e) {
+		e->vp = v[0];
+		e->have_vp = true;
+	}
+	pthread_mutex_unlock(&qs_cbst_lock);
+}
+
 static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport *v)
 {
 	QS_TRACE_NEXT(PFN_vkCmdSetViewport, "vkCmdSetViewport")
@@ -316,6 +331,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t
 			s[i] = v[i];
 			s[i].x -= QS_PANEL_W;
 		}
+		qrv_viewport(cb, first, n, s);
 		next(cb, first, n, s);
 		return;
 	}
@@ -330,9 +346,11 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdSetViewport(VkCommandBuffer cb, uint32_t
 			s[i].width = v[i].width * sx;
 			s[i].height = v[i].height * sy;
 		}
+		qrv_viewport(cb, first, n, s);
 		next(cb, first, n, s);
 		return;
 	}
+	qrv_viewport(cb, first, n, v);
 	next(cb, first, n, v);
 }
 
@@ -435,6 +453,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	}
 	if (qw_draw(cb, n, ic, fi, vo, fin))
 		return; // the play area's walls: with the app's picture
+	if (qrv_draw(cb, n, ic, fi, vo, fin, next))
+		return; // the room view under a keyed stream: into a picture of its own
 	const enum qbd_is is = qbd_before_draw(cb, n); // SteamVR's surroundings: into a buffer of theirs, or not at all
 	if (is == QBD_IS_LEFT_OUT)
 		return;

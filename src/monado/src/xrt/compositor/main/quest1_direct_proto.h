@@ -151,6 +151,9 @@ struct q1d_msg
 			//! src/vklayer-steamvr/quest1_backdrop.c); 0: the one of both, `buf`
 			uint32_t own_buf;
 			uint32_t none;   //!< this half has no picture: its frame is all there is
+			//! 1 + the buffer that holds the room view behind the keyed picture, this half's in the left or right half of it, seen
+			//! as the frame is and half as large (quest1_roomview.c); 0: it is in the frame's buffer, or there is none
+			uint32_t room;
 			//! the cells of the frame's buffer that something was drawn into, a bit each (bit 0 at the left, row 0 at the
 			//! top), and how many: the rest is empty, and Monado shows the picture there without reading the frame.
 			//! Q1D_COVER_ALL: not known, anywhere
@@ -180,6 +183,8 @@ struct q1d_msg
 //! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 //! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 #define Q1D_STREAM_HALF 4
-#define Q1D_STREAM_BUFS 8
+#define Q1D_STREAM_BUFS 12
 //! Of them, Steam Link VR's; the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
 #define Q1D_LINK_BUFS 4
+//! ... and from here on for the room view, one for each of the layer's images (quest1_roomview.c)
+#define Q1D_ROOM_BUFS_AT 8

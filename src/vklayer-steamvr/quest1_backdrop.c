@@ -187,6 +187,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 static void qpg_depth(const float *u, const float lo[3], const float hi[3], struct q1_page_other *o);
 static void qpg_stats(void);
 static void qw_stats(void); // quest1_walls.c
+static _Atomic bool qrv_is_off; // quest1_roomview.c
 static bool qbd_off(void)
 {
 	static _Atomic uint64_t checked;
@@ -203,6 +204,7 @@ static bool qbd_off(void)
 		off = strstr(b, "nobackdrop") != NULL;
 		qer_is_off = strstr(b, "wholeeye") != NULL;
 		qpg_is_off = strstr(b, "drawpage") != NULL;
+		qrv_is_off = strstr(b, "fullroom") != NULL;
 	}
 	return off;
 }

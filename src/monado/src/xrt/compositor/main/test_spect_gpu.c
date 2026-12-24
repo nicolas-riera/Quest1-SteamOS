@@ -122,7 +122,7 @@ static float enc(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(
 struct scene
 {
 	const char *what;
-	const struct tex *frame, *pic, *hud, *page;
+	const struct tex *frame, *pic, *hud, *page, *room;
 	bool keyed, empty, trivial;
 	float hud_rect[4];
 	struct q1d_page_half panel;
@@ -144,6 +144,13 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 	if (q[2] > 0.05f && u >= 0 && u <= 1 && v >= 0 && v <= 1) {
 		if (!s->empty) {
 			at(s->frame, u, v, o);
+		}
+		if (s->room) { // the right eye's half of it, under the overlays
+			float r[4];
+			at(s->room, fmaxf(0.5f + 0.5f * u, 0.5f + 0.5f / (float)s->room->w), v, r);
+			for (int k = 0; k < 3; k++) {
+				o[k] += r[k] * (1 - o[3]);
+			}
 		}
 		const struct q1d_page_half *pg = &s->panel;
 		const bool in_page = s->page && u >= pg->rect[0] && u <= pg->rect[2] && v >= pg->rect[1] && v <= pg->rect[3] &&
@@ -193,7 +200,7 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 				const float below = in_page ? dec(g[k]) + under[k] * (1 - g[3]) : under[k];
 				rgb[k] = below * cover + dec(o[k]) * (s->keyed ? 1 - cover * a : 1);
 				rgb[k] = s->pic ? fmaxf(enc(rgb[k] * p->scale[k]) * p->post[k], p->post[3]) : enc(rgb[k]);
-				if (s->keyed && a <= 0) {
+				if (s->keyed && s->trivial && a <= 0) {
 					rgb[k] = o[k];
 				}
 			}
@@ -253,7 +260,7 @@ main(void)
 	}
 	copy_to_image = (PFN_vkCmdCopyBufferToImage)G.vk.GetDeviceProcAddr(G.dev, "vkCmdCopyBufferToImage");
 	struct tex opaque = texture(FW, FH, 0), over = texture(FW, FH, 1), pic = texture(PW, PH, 2), hud = texture(FW, FH, 3),
-	           page = texture(640, 360, 4), green = texture(PW, PH, 5);
+	           page = texture(640, 360, 4), green = texture(PW, PH, 5), cams = texture(FW, FH / 2, 6);
 	// the encoder's shape (rows it pads between luma and chroma), and the file's
 	struct spect_image to[2];
 	const uint32_t uv_row[2] = {736, 720};
@@ -277,6 +284,9 @@ main(void)
 	    {"a picture alone", &over, &pic, .empty = true, .trivial = true},
 	    {"a keyed picture", &over, &green, .keyed = true, .trivial = true},
 	    {"a keyed picture alone", &over, &green, .keyed = true, .empty = true, .trivial = true},
+	    {"a keyed picture, the room apart", &over, &green, .room = &cams, .keyed = true, .trivial = true},
+	    {"a keyed picture alone, the room apart", &over, &green, .room = &cams, .keyed = true, .empty = true, .trivial = true},
+	    {"a keyed picture, the room apart, dimmed", &over, &green, .room = &cams, .keyed = true},
 	    {"the frame, head-locked overlays", &opaque, NULL, &hud, .hud_rect = {0.61f, 0.62f, 0.72f, 0.68f}},
 	    {"a picture, head-locked overlays", &over, &pic, &hud, .trivial = true, .hud_rect = {0.61f, 0.62f, 0.72f, 0.68f}},
 	    {"a panel in the frame", &over, NULL, NULL, &page},
@@ -292,7 +302,7 @@ main(void)
 		struct spect_params *p = &s->d.params;
 		*p = (struct spect_params){.crop = {0.02f, 0.18f, 0.96f / SPECT_W, 0.96f * 1500 / 1664 * 9 / 16 / SPECT_H},
 		                           .inside = {0.5f, 0.5f, 0.48f, 0.47f}, .place = {0.4f, 0.4f, 0.62f, 0.65f},
-		                           .tile = {0.1f, 0.1f, 0.5f, 0.5f}, .key = {0.1f, 0.3f, 0, s->keyed ? 2 : 0},
+		                           .tile = {0.1f, 0.1f, 0.5f, 0.5f}, .key = {0.1f, 0.3f, 0, (float)((s->keyed ? 2 : 0) + (s->room ? 8 : 0))},
 		                           .scale = {1, 1, 1, 2}, .post = {1, 1, 1, 0}};
 		if (!s->trivial) {
 			memcpy(p->scale, (float[4]){0.8f, 0.7f, 0.9f, 1}, sizeof(p->scale));
@@ -307,6 +317,7 @@ main(void)
 		}
 		s->d.src[SPECT_FRAME] = &s->frame->img;
 		s->d.src[SPECT_PIC] = s->pic ? &s->pic->img : NULL;
+		s->d.src[SPECT_ROOM] = s->room ? &s->room->img : NULL;
 		s->d.src[SPECT_HUD] = s->hud ? &s->hud->img : NULL;
 		s->d.src[SPECT_PAGE] = s->page ? &s->page->img : NULL;
 		s->d.keyed = s->keyed, s->d.empty = s->empty;

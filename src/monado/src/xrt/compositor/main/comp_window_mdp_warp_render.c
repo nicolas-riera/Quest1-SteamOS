@@ -326,6 +326,14 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		pics[h] = b;
 	}
 	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
+	struct direct_buf *rooms[2] = {NULL, NULL}; // the room view behind the keyed picture, when the layer drew it apart
+	for (int h = 0; h < 2 && keyed; h++) {
+		const uint32_t from = st->half[h].room;
+		struct direct_buf *b = pics[h] != NULL && from > Q1D_ROOM_BUFS_AT && from <= Q1D_STREAM_BUFS ? &D->stream[from - 1] : NULL;
+		if (b != NULL && b->ahb != NULL && (b->image != VK_NULL_HANDLE || warp_import(t, b, false))) {
+			rooms[h] = b;
+		}
+	}
 	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
 	const struct q1d_page *pg = &D->latest_frame.page;
 	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
@@ -403,6 +411,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
+		if (rooms[h] != NULL && (h == 0 || rooms[h] != rooms[0])) {
+			ib.image = rooms[h]->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
 		if (page != NULL && h == 0) { // (written by Steam's browser, another process, at any time: as vrcompositor reads it)
 			ib.image = page->image;
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
@@ -433,17 +446,18 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
 			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
-			VkDescriptorImageInfo ci[3] = {
+			VkDescriptorImageInfo ci[4] = {
 			    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 			    {V->comp_sampler, pic->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->comp_sampler, rooms[h] != NULL ? rooms[h]->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
 			VkWriteDescriptorSet cw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->comp_set[h],
-			                           .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			                           .descriptorCount = 4, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
 			                           .pImageInfo = ci};
 			vk->vkUpdateDescriptorSets(vk->device, 1, &cw, 0, NULL);
 			const struct q1d_stream_half *sh = &st->half[h];
 			struct warp_compose_push pc = {
-			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
+			    .key = {st->key_lo, st->key_hi, st->key_min, (float)(st->key + (rooms[h] != NULL ? 8u << h : 0u))},
 			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
 			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
 			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), lift[0], lift[1]},

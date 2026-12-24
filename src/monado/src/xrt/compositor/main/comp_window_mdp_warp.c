@@ -723,7 +723,7 @@ warp_pages(struct mdp_target *t)
 struct warp_compose_push
 {
 	float inside[4], place[4], tile[4];
-	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
+	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour (8 or 16 more: the room view apart, q1d_stream_half's)
 	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
 	float post[4];  //!< after the encoding; w: the floor
 	float fsize[4]; //!< the frame's buffer: width, height (an empty frame: where its sampler's border shows); the lift of
@@ -805,13 +805,14 @@ warp_compose_init(struct mdp_target *t)
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
-	VkDescriptorSetLayoutBinding b[3] = {
+	VkDescriptorSetLayoutBinding b[4] = {
 	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
 	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL}, // (the panels' cells: not read)
 	};
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-	                                         .bindingCount = 3, .pBindings = b};
+	                                         .bindingCount = 4, .pBindings = b};
 	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct warp_compose_push)};
 	VkSamplerCreateInfo sci = {
 	    .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -1201,7 +1202,7 @@ warp_make(struct mdp_target *t)
 	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render); a set per
 	// stream buffer, and the two of the stream's composition and the two of a panel's cells (three images each)
 	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 3};
+	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 4};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
 	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4,
