@@ -61,7 +61,7 @@ struct warp_job
 	const struct direct_buf *pics[2];
 	const struct q1d_page *pg; //!< NULL: no panel left out
 	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
-	bool keyed;
+	int keyed; //!< enum warp_key
 };
 
 //! One half's vertices and the lists of its cells, into the vertex and index buffers
@@ -73,7 +73,7 @@ warp_half(const struct warp_job *J, int h)
 	const struct warp_pipes *P = J->P;
 	const struct q1d_stream *st = &D->latest_frame.stream;
 	const struct q1d_page *pg = J->pg;
-	const bool keyed = J->keyed;
+	const int keyed = J->keyed;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
 	// write-combined); a set for each half: the two are made at once
@@ -234,7 +234,7 @@ warp_draw_page(struct mdp_target *t,
 		}
 		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
 		pc.c.post[3] = st->floor_;
-		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u))}, sizeof(pc.c.key));
+		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u) + (st->baked ? 32u : 0u))}, sizeof(pc.c.key));
 	}
 	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
 	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
@@ -329,7 +329,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 		pics[h] = b;
 	}
-	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
+	const int keyed = st->buf < 0 || st->key < 1 || st->key > 6 ? WARP_KEY_NONE : st->baked ? WARP_KEY_BAKED : WARP_KEYED;
 	struct direct_buf *rooms[2] = {NULL, NULL}; // the room view behind the keyed picture, when the layer drew it apart
 	for (int h = 0; h < 2 && keyed; h++) {
 		const uint32_t from = st->half[h].room;

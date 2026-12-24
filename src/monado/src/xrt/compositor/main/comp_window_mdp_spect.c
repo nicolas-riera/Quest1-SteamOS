@@ -433,7 +433,7 @@ spect_run(struct direct_spect *S)
 	d.src[SPECT_HUD] = spect_source(S, &q->src[SPECT_HUD], now);
 	d.src[SPECT_PIC] = spect_source(S, &q->src[SPECT_PIC], now);
 	d.src[SPECT_ROOM] = spect_source(S, &q->src[SPECT_ROOM], now);
-	if (d.src[SPECT_ROOM] == NULL && d.params.key[3] >= 8.0f) {
+	if (d.src[SPECT_ROOM] == NULL && ((unsigned)d.params.key[3] & 8u)) {
 		d.params.key[3] -= 8.0f; // (its buffer could not be opened: no room behind the picture)
 	}
 	d.src[SPECT_PAGE] = spect_page_source(S, now);
@@ -722,6 +722,7 @@ spect_ask(struct mdp_target *t)
 		       sizeof(q->params.scale));
 		memcpy(q->params.post, (float[4]){st->post[0], st->post[1], st->post[2], st->floor_}, sizeof(q->params.post));
 		q->keyed = st->key >= 1 && st->key <= 6;
+		q->params.key[3] += q->keyed && st->baked ? 32.0f : 0.0f;
 		q->empty = st->empty != 0;
 		const uint32_t room = sh->room; // behind the keyed picture, when the layer drew it apart
 		if (q->keyed && room >= 1 && room <= Q1D_STREAM_BUFS && D->stream[room - 1].ahb != NULL) {
