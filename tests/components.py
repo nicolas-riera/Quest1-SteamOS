@@ -71,7 +71,7 @@ COMPONENTS = {
                                   ("src/vklayer-steamvr/quest1_android.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/quest1_android_hal.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/test_share.c", ["-std=gnu11"])],
-                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "tests/test_layer_syncfd.py", "tests/test_layer_tables.py", "tests/test_layer_resets.py", "tests/test_app_picture.py", "src/vklayer-steamvr/test_appcopy.c", "src/vklayer-steamvr/test_appring.c", "src/vklayer-steamvr/test_keep_view.c",
+                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "tests/test_layer_syncfd.py", "tests/test_layer_tables.py", "tests/test_layer_resets.py", "tests/test_app_picture.py", "src/vklayer-steamvr/test_appcopy.c", "src/vklayer-steamvr/test_appring.c", "src/vklayer-steamvr/test_walls.c", "src/vklayer-steamvr/test_keep_view.c",
                                 "src/vklayer-steamvr/test_hud_rect.c", "src/vklayer-steamvr/test_backdrop.c", "src/vklayer-steamvr/test_eyerect.c",
                                 "src/vklayer-steamvr/test_registry.c", "src/vklayer-steamvr/test_repeat.c",
                                 "src/vklayer-steamvr/test_blackhold.c",

@@ -63,6 +63,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_appcopy.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_appring.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_walls.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_backdrop.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_eyerect.c", "c", ["-std=gnu11", "-lm"]),

@@ -166,7 +166,7 @@ int main(void)
 		const VkFramebufferCreateInfo fc = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, rp, 1, &ov, buf[0], buf[1], 1};
 		VkFramebuffer fb;
 		OK(vkCreateFramebuffer(dev, &fc, NULL, &fb));
-		const VkCommandBuffer copy = qap_record(&d, fb, buf[0], buf[1], eye, two, f == 1);
+		const VkCommandBuffer copy = qap_record(&d, fb, buf[0], buf[1], eye, two, f == 1, NULL);
 		if (!copy)
 			return printf("not recorded\n"), 1;
 		OK(vkBeginCommandBuffer(cb[1], &bi));

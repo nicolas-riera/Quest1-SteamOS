@@ -2442,6 +2442,9 @@ of GPU a frame near an edge, which the room view with the dashboard open feels. 
 the layer matches SteamVR's bounds shaders again. A new attempt has to show the bounds in a snapshot and worn, at an
 edge of the play area, before anything is measured.
 
+2026-12-24: over an app of the headset's own they go with its picture ([quest-games.md](quest-games.md), "The play area's
+walls"), and the test checks what that leaves alone. Over a stream they are SteamVR's as before.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

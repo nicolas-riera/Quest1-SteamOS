@@ -1,0 +1,301 @@
+// quest1_walls.h: the play area's bounds ("walls") of SteamVR drawn with an app's picture (quest1_walls.c, quest1_walls_draw.c): which
+// draws they are, what each needs, where it lies in the picture, and when it is sure enough to take them out of vrcompositor's own pass.
+// No Vulkan in here: test_walls.c checks it on the PC (tests/test_native.py).
+//
+// Matrices are 4x4, row-major, for column vectors (clip = projection * view * model * position), as quest1_backdrop.h has them. Those of the
+// distortion pass' uniforms are the other way round (quest1_compose.c, qmc_mul).
+#pragma once
+
+#include "quest1_appcopy.h"
+#include "quest1_backdrop.h"
+
+//! What SteamVR 2.19.3 draws them with, by its two shaders' code (size, FNV-1a). Another version's are not known: SteamVR draws them itself.
+enum q1w_kind
+{
+	Q1W_NONE,
+	Q1W_LINES,   //!< distort_geom_hard_bounds_aa_lines_ps
+	Q1W_SQUARES, //!< distort_geom_hard_bounds_aa_squares_ps
+};
+#define Q1W_VS_SIZE 2900 // (both have the same vertex shader)
+#define Q1W_VS_FNV 0x2df3915781a4dde3ull
+#define Q1W_LINES_SIZE 3760
+#define Q1W_LINES_FNV 0x0aeaf7891671867full
+#define Q1W_SQUARES_SIZE 4264
+#define Q1W_SQUARES_FNV 0x248c51c45f8b1526ull
+
+#define Q1W_UNIFORMS 136 // floats of the draw's uniforms that are read: up to the ends and the turn of its texture coordinates
+
+//! What a mesh needs of the uniforms
+struct q1w_mesh
+{
+	float model[12];  //!< to the room
+	float colour[4];
+	float uv[6];      //!< u' = uv[0] u + uv[1] v + uv[4], v' = uv[2] u + uv[3] v + uv[5]
+};
+
+//! From the uniforms that the vertex shader reads (`vs`) and the fragment shader (`fs`: the same buffer in 2.19.3). False: not as known.
+static inline bool q1w_mesh_from(struct q1w_mesh *m, const float vs[Q1W_UNIFORMS], const float fs[Q1W_UNIFORMS])
+{
+	for (int i = 0; i < 4; i++)
+		if (!(fabsf(vs[12 + i] - (i == 3)) < 1e-4f) || !isfinite(fs[96 + i]))
+			return false;
+	memcpy(m->model, vs, sizeof(m->model));
+	memcpy(m->colour, fs + 96, sizeof(m->colour));
+	const float *a = vs + 104, *b = vs + 106, turn = vs[125]; // the texture coordinates' two ends, or their turn around the middle
+	if (turn != 0) {
+		const float c = cosf(turn), s = sinf(turn);
+		const float t[6] = {c, -s, s, c, 0.5f - 0.5f * c + 0.5f * s, 0.5f - 0.5f * s - 0.5f * c};
+		memcpy(m->uv, t, sizeof(t));
+	} else {
+		const float t[6] = {b[0] - a[0], 0, 0, b[1] - a[1], a[0], a[1]};
+		memcpy(m->uv, t, sizeof(t));
+	}
+	for (int i = 0; i < 12; i++)
+		if (!isfinite(m->model[i]) || (i < 6 && !isfinite(m->uv[i])))
+			return false;
+	return true;
+}
+
+//! One draw, kept from vrcompositor's recording to the submit (handles as integers)
+struct q1w_draw
+{
+	struct q1w_mesh m;
+	uint64_t vb, ib, vb_off, ib_off;
+	uint32_t index_type, n, first;
+	int32_t base;
+	uint8_t kind;
+	bool boxed;        //!< lo..hi is the box of its vertices
+	float lo[3], hi[3];
+};
+
+#define Q1W_DRAWS 96 // an eye (2.19.3: 45 or 46)
+struct q1w_list
+{
+	uint64_t cb;       //!< the command buffer they were recorded in, 0: free
+	uint64_t ns;
+	bool take;         //!< they are not in it: they go with the app's picture
+	bool stale;        //!< one of their buffers was written again after it was drawn from
+	bool cam[2];
+	struct qbd_cam eye[2]; //!< the eye's camera, when `cam`
+	float px[2];       //!< pixels over one unit of x / z, in vrcompositor's render
+	uint32_t n[2];
+	struct q1w_draw d[2][Q1W_DRAWS];
+};
+
+//! Buffer b is written in the list's command buffer: whether something noted reads it
+static inline bool q1w_reads(const struct q1w_list *l, uint64_t b)
+{
+	for (int e = 0; e < 2; e++)
+		for (uint32_t i = 0; i < l->n[e]; i++)
+			if (l->d[e][i].vb == b || l->d[e][i].ib == b)
+				return true;
+	return false;
+}
+
+// --- from the walls' room to the pictures' ------------------------------------------------------------------------------
+//
+// The walls are placed in the space of their own view matrix, the app's picture in that of the distortion pass' poses. The eye of a frame is in
+// both, so its view and its pose give the way from one to the other: nothing, or a fixed step, whatever the head does. But vrcompositor may
+// write that pose later than it drew (the memory is read at the submit): with the head turning, the two are then not of the same moment. So
+// the way is taken from frames that agree on it, and kept.
+
+#define Q1W_LEARN 8            //!< frames in a row that agree, before the first one without vrcompositor's walls
+#define Q1W_SAME_DEG 0.1f      //!< they agree: this much apart at most, seen from the eye
+#define Q1W_SAME_M 0.002f
+#define Q1W_NOTHING_DEG 0.5f   //!< so near to nothing, it is nothing
+#define Q1W_NOTHING_M 0.01f
+#define Q1W_OFF_DEG 10.0f      //!< no head turns that far in a frame: another room
+#define Q1W_OFF_M 0.3f
+#define Q1W_LATE_DEG 2.0f      //!< nor this far frame after frame
+#define Q1W_LATE_M 0.05f
+#define Q1W_LATE_NS 500000000ull
+#define Q1W_FORGET_NS 10000000000ull //!< a failure counts no more after so long without one
+
+struct q1w_room
+{
+	bool known;
+	float way[16];   //!< the walls' room to the pictures', when known
+	float last[16];
+	unsigned steady; //!< frames in a row that agree with `last`
+	uint64_t late_ns; //!< since when frames are far from `way`, 0: they are not
+	unsigned bad;
+	uint64_t bad_ns, hold_ns;
+};
+
+//! `view`: the walls' (their room to the eye); `pose`: the distortion pass' (row vectors: the eye to the pictures' room)
+static inline void q1w_way(float out[16], const float pose[16], const float view[16])
+{
+	for (int r = 0; r < 4; r++)
+		for (int c = 0; c < 4; c++) {
+			out[4 * r + c] = 0;
+			for (int k = 0; k < 4; k++)
+				out[4 * r + c] += pose[4 * k + r] * view[4 * k + c];
+		}
+}
+
+//! How far apart two ways are: the angle, and the distance at the point `at`
+static inline void q1w_apart(const float a[16], const float b[16], const float at[3], float *deg, float *m)
+{
+	float turn = 0, d = 0;
+	for (int r = 0; r < 3; r++) {
+		float s = a[4 * r + 3] - b[4 * r + 3];
+		for (int c = 0; c < 3; c++) {
+			const float x = a[4 * r + c] - b[4 * r + c];
+			turn += x * x;
+			s += x * at[c];
+		}
+		d += s * s;
+	}
+	const float chord = sqrtf(turn / 8); // (|A - B| = 2 sqrt 2 sin(angle / 2))
+	*deg = 2 * asinf(chord < 1 ? chord : 1) * 57.29578f;
+	*m = sqrtf(d);
+}
+
+static inline bool q1w_within(const float a[16], const float b[16], const float at[3], float max_deg, float max_m)
+{
+	float deg, m;
+	q1w_apart(a, b, at, &deg, &m);
+	return deg <= max_deg && m <= max_m; // (not a number: false)
+}
+
+//! A frame with walls whose picture was copied, as one that carries them would be: its `way`, seen from the eye at `at`
+static inline void q1w_look(struct q1w_room *s, const float way[16], const float at[3], uint64_t now)
+{
+	static const float nothing[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+	s->steady = s->steady && q1w_within(way, s->last, at, Q1W_SAME_DEG, Q1W_SAME_M) ? s->steady + 1 : 1;
+	memcpy(s->last, way, sizeof(s->last));
+	if (s->steady >= Q1W_LEARN) {
+		const bool none = q1w_within(way, nothing, at, Q1W_NOTHING_DEG, Q1W_NOTHING_M);
+		memcpy(s->way, none ? nothing : way, sizeof(s->way));
+		s->known = true;
+		s->late_ns = 0;
+		return;
+	}
+	if (!s->known)
+		return;
+	if (q1w_within(way, s->way, at, Q1W_LATE_DEG, Q1W_LATE_M)) {
+		s->late_ns = 0;
+		return;
+	}
+	if (!s->late_ns)
+		s->late_ns = now;
+	if (now - s->late_ns > Q1W_LATE_NS || !q1w_within(way, s->way, at, Q1W_OFF_DEG, Q1W_OFF_M))
+		s->known = false; // (moved, or never what it was taken for: vrcompositor draws them until frames agree again)
+}
+
+//! A frame with walls that could not carry them
+static inline void q1w_unfit(struct q1w_room *s) { s->steady = 0; }
+
+//! Whether the next frame's walls go with the app's picture
+static inline bool q1w_ready(const struct q1w_room *s, uint64_t now) { return s->known && now >= s->hold_ns; }
+
+//! They were taken out of a frame, and its picture did not come: vrcompositor draws them for a second, then two, four, eight.
+static inline void q1w_failed(struct q1w_room *s, uint64_t now)
+{
+	if (now - s->bad_ns > Q1W_FORGET_NS + (1000000000ull << s->bad))
+		s->bad = 0;
+	s->hold_ns = now + (1000000000ull << s->bad);
+	s->bad_ns = now;
+	s->bad += s->bad < 3;
+	s->steady = 0;
+}
+
+// --- where they lie in the picture ----------------------------------------------------------------------------------------
+
+//! A half's picture, as the distortion pass places it: its eye's projection and view (row vectors), the part of the texture it is in
+struct q1w_pic
+{
+	bool have;
+	float proj[16], view[16], pose[16]; //!< pose: the frame's own eye's
+	float uv[4];
+};
+
+struct q1w_view
+{
+	float eye[3];  //!< the picture's eye, in the walls' room
+	float at[9];   //!< a direction from there to the picture's x, y, w (as Vulkan has them, row 0 at y = -w)
+	float px;      //!< the picture's pixels to one of vrcompositor's render: the lines are as wide as they were there
+};
+
+//! `way`: q1w_way's; eye_w x eye_h: the picture in the buffer, with Q1_APP_EDGE rows more on both sides, which is what the viewport covers;
+//! `px`: q1w_list's. False: the uniforms are not what they should be.
+static inline bool q1w_view_from(struct q1w_view *v, const struct q1w_pic *p, const float way[16], uint32_t eye_w, uint32_t eye_h, float px)
+{
+	const float *P = p->proj, *W = p->view;
+	for (int i = 0; i < 16; i++)
+		if (!isfinite(P[i]) || !isfinite(W[i]) || !isfinite(way[i]))
+			return false;
+	for (int i = 0; i < 4; i++) // an affine view, w = -z
+		if (fabsf(W[4 * i + 3] - (i == 3)) > 1e-3f || fabsf(P[4 * i + 3] + (i == 2)) > 1e-3f)
+			return false;
+	if (fabsf(P[0]) < 0.01f || fabsf(P[5]) < 0.01f || fabsf(P[12]) > 1e-3f || fabsf(P[13]) > 1e-3f || !eye_w || !eye_h || !(px > 0))
+		return false;
+	float V[16], C[12]; // the walls' room to the picture's eye, and to x, y, w
+	for (int r = 0; r < 4; r++)
+		for (int c = 0; c < 4; c++)
+			V[4 * r + c] = W[r] * way[c] + W[4 + r] * way[4 + c] + W[8 + r] * way[8 + c] + W[12 + r] * way[12 + c];
+	static const int row[3] = {0, 1, 3};
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 4; c++)
+			C[4 * r + c] = P[row[r]] * V[c] + P[4 + row[r]] * V[4 + c] + P[8 + row[r]] * V[8 + c] + (c == 3 ? P[12 + row[r]] : 0);
+	// where the eye is: the only point with x = y = w = 0
+	const float *a = C, *b = C + 4, *c = C + 8;
+	const float bc[3] = {b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]};
+	const float ca[3] = {c[1] * a[2] - c[2] * a[1], c[2] * a[0] - c[0] * a[2], c[0] * a[1] - c[1] * a[0]};
+	const float ab[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+	const float det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
+	if (!(fabsf(det) > 1e-6f))
+		return false;
+	for (int i = 0; i < 3; i++)
+		v->eye[i] = -(bc[i] * a[3] + ca[i] * b[3] + ab[i] * c[3]) / det;
+	// the picture's clip coordinates to its texture's (y up there, v from uv[1] to uv[3]), and those to the viewport, some rows higher
+	const float du = p->uv[2] - p->uv[0], dv = p->uv[3] - p->uv[1], grow = (float)eye_h / (float)(eye_h + 2 * Q1_APP_EDGE);
+	if (!(fabsf(du) > 0.01f) || !(fabsf(dv) > 0.01f))
+		return false;
+	for (int i = 0; i < 3; i++) {
+		v->at[i] = du * a[i] + (p->uv[0] + p->uv[2] - 1) * c[i];
+		v->at[3 + i] = grow * (-dv * b[i] + (p->uv[1] + p->uv[3] - 1) * c[i]);
+		v->at[6 + i] = c[i];
+	}
+	// (not under 0.7: a line's soft edges would be less than a pixel and a half)
+	v->px = fminf(1.5f, fmaxf(0.7f, fabsf(P[0] * du) * 0.5f * (float)eye_w / px));
+	return isfinite(v->eye[0]) && isfinite(v->eye[1]) && isfinite(v->eye[2]);
+}
+
+//! What the shaders get for a mesh (walls.vert, walls.frag)
+struct q1w_push
+{
+	float model[12]; //!< its vertices to the room, from the picture's eye
+	float at[9];     //!< q1w_view's
+	float uv[6];     //!< q1w_mesh's
+	float px;
+	float colour[4];
+};
+_Static_assert(sizeof(struct q1w_push) == 128, "what every driver has room for");
+
+static inline void q1w_push_from(struct q1w_push *p, const struct q1w_mesh *m, const struct q1w_view *v)
+{
+	memcpy(p->model, m->model, sizeof(p->model));
+	for (int r = 0; r < 3; r++)
+		p->model[4 * r + 3] -= v->eye[r];
+	memcpy(p->at, v->at, sizeof(p->at));
+	memcpy(p->uv, m->uv, sizeof(p->uv));
+	p->px = v->px;
+	memcpy(p->colour, m->colour, sizeof(p->colour));
+}
+
+//! Whether something of the box lo..hi may be in the picture
+static inline bool q1w_seen(const struct q1w_push *p, const float lo[3], const float hi[3])
+{
+	unsigned out = 0x1f; // the sides that all corners are beyond
+	for (int k = 0; k < 8 && out; k++) {
+		const float c[3] = {k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]};
+		float d[3], s[3];
+		for (int r = 0; r < 3; r++)
+			d[r] = p->model[4 * r] * c[0] + p->model[4 * r + 1] * c[1] + p->model[4 * r + 2] * c[2] + p->model[4 * r + 3];
+		for (int r = 0; r < 3; r++)
+			s[r] = p->at[3 * r] * d[0] + p->at[3 * r + 1] * d[1] + p->at[3 * r + 2] * d[2];
+		out &= (s[0] < -s[2]) | (s[0] > s[2]) << 1 | (s[1] < -s[2]) << 2 | (s[1] > s[2]) << 3 | (s[2] <= 0) << 4;
+	}
+	return !out;
+}

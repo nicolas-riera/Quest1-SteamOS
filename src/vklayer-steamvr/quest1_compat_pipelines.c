@@ -645,10 +645,11 @@ static struct
 	const char *name;
 	uint32_t stride; //!< its vertices', when their position comes first as three floats (0: not so)
 	bool curved;     //!< its vertex shader bends the mesh
+	uint8_t walls;   //!< enum q1w_kind
 } qd_named_pipes[QD_NAMED_PIPES];
 static pthread_mutex_t qd_named_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool curved)
+static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool curved, uint8_t walls)
 {
 	if (!p)
 		return;
@@ -661,8 +662,50 @@ static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool c
 		qd_named_pipes[i].name = name;
 		qd_named_pipes[i].stride = stride;
 		qd_named_pipes[i].curved = curved;
+		qd_named_pipes[i].walls = walls;
 	}
 	pthread_mutex_unlock(&qd_named_lock);
+}
+
+//! Whether ci draws the play area's walls as quest1_walls.c knows them: SteamVR 2.19.3's two shaders, by their code, and all that says how
+//! their result gets into the eye. Another state: SteamVR's own way, with a line in the log.
+static uint8_t qd_walls_kind(const VkGraphicsPipelineCreateInfo *ci)
+{
+	bool vs = false;
+	uint8_t kind = Q1W_NONE;
+	for (uint32_t s = 0; s < ci->stageCount; s++) {
+		const VkShaderModule m = ci->pStages[s].module;
+		vs |= module_file_is(m, Q1W_VS_SIZE, Q1W_VS_FNV);
+		kind = module_file_is(m, Q1W_LINES_SIZE, Q1W_LINES_FNV) ? Q1W_LINES : module_file_is(m, Q1W_SQUARES_SIZE, Q1W_SQUARES_FNV) ? Q1W_SQUARES : kind;
+	}
+	if (!kind)
+		return Q1W_NONE;
+	const VkPipelineVertexInputStateCreateInfo *v = ci->pVertexInputState;
+	const VkPipelineInputAssemblyStateCreateInfo *a = ci->pInputAssemblyState;
+	const VkPipelineRasterizationStateCreateInfo *r = ci->pRasterizationState;
+	const VkPipelineColorBlendStateCreateInfo *c = ci->pColorBlendState;
+	const VkPipelineColorBlendAttachmentState *b = c && c->attachmentCount == 1 ? c->pAttachments : NULL;
+	bool mesh = v && a && a->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && v->vertexBindingDescriptionCount == 1 &&
+	            v->vertexAttributeDescriptionCount == 2 && v->pVertexBindingDescriptions[0].binding == 0 &&
+	            v->pVertexBindingDescriptions[0].stride == 20 && v->pVertexBindingDescriptions[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX;
+	for (int i = 0; i < 2 && mesh; i++) {
+		const VkVertexInputAttributeDescription *t = &v->pVertexAttributeDescriptions[i];
+		mesh = t->binding == 0 && ((t->location == 0 && t->offset == 0 && t->format == VK_FORMAT_R32G32B32_SFLOAT) ||
+		                           (t->location == 1 && t->offset == 12 && t->format == VK_FORMAT_R32G32_SFLOAT));
+	}
+	const bool over = b && b->blendEnable && b->srcColorBlendFactor == VK_BLEND_FACTOR_ONE &&
+	                  b->dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA && b->colorBlendOp == VK_BLEND_OP_ADD &&
+	                  b->srcAlphaBlendFactor == VK_BLEND_FACTOR_ONE && b->dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA &&
+	                  b->alphaBlendOp == VK_BLEND_OP_ADD && b->colorWriteMask == 0xf;
+	const bool plain = r && r->cullMode == VK_CULL_MODE_NONE && r->polygonMode == VK_POLYGON_MODE_FILL && !r->rasterizerDiscardEnable;
+	const bool ok = vs && ci->stageCount == 2 && mesh && over && plain;
+	static _Atomic int logged;
+	if (!ok && atomic_fetch_add(&logged, 1) < 8)
+		LOG("the play area's walls: a pipeline not as known (vertex shader %d, mesh %d, cull %d, blend %d: %d %d / %d %d, mask 0x%x): "
+		    "vrcompositor draws it\n", vs, mesh, r ? (int)r->cullMode : -1, b ? (int)b->blendEnable : -1, b ? (int)b->srcColorBlendFactor : 0,
+		    b ? (int)b->dstColorBlendFactor : 0, b ? (int)b->srcAlphaBlendFactor : 0, b ? (int)b->dstAlphaBlendFactor : 0,
+		    b ? b->colorWriteMask : 0);
+	return ok ? kind : Q1W_NONE;
 }
 
 static void qd_named_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
@@ -678,7 +721,7 @@ static void qd_named_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 	const uint32_t stride = first && vs && v->vertexBindingDescriptionCount == 1 && v->pVertexBindingDescriptions[0].binding == 0
 	                            ? v->pVertexBindingDescriptions[0].stride
 	                            : 0;
-	qd_named_put(p, fs, stride, vs && strstr(vs, "curved"));
+	qd_named_put(p, fs, stride, vs && strstr(vs, "curved"), qd_walls_kind(ci));
 }
 
 //! The file of the fragment shader of pipeline p, NULL when it is not one of SteamVR's
@@ -690,6 +733,21 @@ static const char *qd_pipeline_name(VkPipeline p)
 	for (unsigned k = 0; k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && !r; k++, i = (i + 1) % QD_NAMED_PIPES)
 		if (qd_named_pipes[i].pipe == p) {
 			r = qd_named_pipes[i].name;
+			break;
+		}
+	pthread_mutex_unlock(&qd_named_lock);
+	return r;
+}
+
+//! What of the play area's walls pipeline p draws: enum q1w_kind
+static uint8_t qd_pipeline_walls(VkPipeline p)
+{
+	uint8_t r = Q1W_NONE;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES;
+	for (unsigned k = 0; k < QD_NAMED_PIPES && qd_named_pipes[i].pipe; k++, i = (i + 1) % QD_NAMED_PIPES)
+		if (qd_named_pipes[i].pipe == p) {
+			r = qd_named_pipes[i].walls;
 			break;
 		}
 	pthread_mutex_unlock(&qd_named_lock);
@@ -731,7 +789,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p,
 	if (plain)
 		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
-	qd_named_put(p, NULL, 0, false);
+	qd_named_put(p, NULL, 0, false, Q1W_NONE);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 

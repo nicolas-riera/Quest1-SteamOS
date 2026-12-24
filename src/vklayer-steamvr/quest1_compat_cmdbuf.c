@@ -314,6 +314,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, con
 	}
 	rm_cb_begin(device_of(cb), cb);
 	qs_scene_cb_begin(cb);
+	qw_cb_begin(cb);
 	qrw_forget(cb); // (quest1_ringwrap.c)
 	return device_of(cb)->BeginCommandBuffer(cb, bi);
 }
@@ -375,6 +376,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdUpdateBuffer(VkCommandBuffer cb, VkBuffer b
 	if (su_same(cb, b, off, size, data))
 		return; // the buffer holds it already (quest1_sameupdate.c)
 	qbm_write(b, off, size, data); // (quest1_backdrop.c)
+	qw_written(cb, b); // (quest1_walls.c)
 	if (rm_update(cb, b, off, size, data))
 		return; // absorbed into a merged render pass (quest1_rpmerge.c)
 	bool u32 = size % 4 == 0 && u32_shaped(data, size / 2);
@@ -408,6 +410,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 	pthread_mutex_unlock(&u32_lock);
 	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
 	qbm_write(dst, n ? r[0].dstOffset : 0, n ? r[0].size : 0, vp); // (quest1_backdrop.c)
+	qw_written(cb, dst); // (quest1_walls.c)
 	if (smem) // the stream's pose (quest1_modifier.c)
 		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, soff, r[0].size);
 	qrw_copy(cb, src, n, r); // an upload from vrcompositor's transfer ring (quest1_ringwrap.c)
@@ -431,6 +434,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffe
 			}
 		pthread_mutex_unlock(&u32_lock);
 	}
+	qw_index(cb, b, off, t); // (quest1_walls.c)
 	device_of(cb)->CmdBindIndexBuffer(cb, b, off, t);
 }
 

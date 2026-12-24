@@ -243,6 +243,33 @@ picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, 
 Which picture is the app's: vrclient fills a ring of three textures an eye, and vrcompositor's vertex shader takes the newest [R, `distort_vs_reproject_layered`]. Which one that is and its pose are written after vrcompositor recorded its frame, so the copy is recorded as the frame is submitted, in a command buffer after vrcompositor's: before the
 submission that gives the textures back to the app. How, and when the old way is taken: [direct-scanout.md](direct-scanout.md), "an app's picture composited by Monado".
 
+### The play area's walls (2026-12-24)
+
+Near an edge of the play area SteamVR draws its walls over the game: 45 meshes an eye, lines of some pixels all over the view, into the eyes'
+images that otherwise stay empty. So vrcompositor fills two pictures, and Monado's warp reads two instead of one. Beat Saber in a song, 72 Hz, GPU ms per
+13.9 ms without what preempts it [M]:
+
+| | vrcompositor | Monado | the game | frames a second |
+| --- | ---: | ---: | ---: | ---: |
+| walls hidden | 0.79 | 2.1 | 6 | 67-71 |
+| walls shown, drawn by vrcompositor | 3.31 | 4.29 | 6.2 a frame | 36 |
+
+Now they go with the game's picture (`src/vklayer-steamvr/quest1_walls.c`): vrcompositor's draws are noted as it records them and left out, and made again at
+the submit over the copy of the game's picture. The eyes then hold nothing, and the frame is as one without walls.
+
+- **How they look.** Two shaders of ours (`walls.vert`, `walls.frag`) do what SteamVR 2.19.3's do, lines and squares, read from their SPIR-V [R]. They blend into an
+  sRGB view of the buffer, in linear light, as Monado blended vrcompositor's eye over the picture. On a PC's software driver the same meshes drawn with SteamVR's own
+  shaders and composited as Monado does differ by 2 of 255 at the most, in any pixel [M, `test_walls_gpu.c` with SteamVR's folder]. The lines are as wide as they were, whatever the game's resolution.
+- **Where.** From the eye the game drew its picture for, position included, not from the frame's: they lie in the game's world, and Monado turns both together. The walls' room and
+  that of the distortion pass' poses need not be the same: the way from one to the other is taken from frames that agree on it (`quest1_walls.h`, `struct q1w_room`).
+- **What they lie under.** Everything that vrcompositor draws itself: a controller or the dashboard is over the walls, even one behind them. They end where the game's picture ends.
+- **When vrcompositor draws them itself**: SteamVR's shaders are others (known by their code), a pipeline is in another state, the uniforms are not where they were, the game's picture does not go
+  to Monado by itself; and the first eight frames with walls. If a frame's copy does not come, it shows the last picture, which has its walls, and vrcompositor draws them for a second,
+  then two, four, eight. The log of vrcompositor says each reason ("the play area's walls").
+
+The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
+are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
+
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
 

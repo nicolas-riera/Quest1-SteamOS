@@ -186,6 +186,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float
 static float qpg_depth(const float *u, const float lo[3], const float hi[3]);
 static void qpg_cover(struct q1d_stream_half *h, const float rect[4], const struct q1d_page_half *p);
 static void qpg_stats(void);
+static void qw_stats(void); // quest1_walls.c
 static bool qbd_off(void)
 {
 	static _Atomic uint64_t checked;
@@ -729,6 +730,7 @@ static void qbd_stats(void)
 	         a = atomic_exchange(&qbd.n_all, 0), full = atomic_exchange(&qbd.n_full, 0);
 	qer_stats();
 	qpg_stats();
+	qw_stats();
 	if (d || k || full)
 		LOG("backdrop: of the eyes of 5 s, %u drew the surroundings apart, %u showed older ones, %u drew them in the frame (%u: too much "
 		    "over them, %.0f %% %.0f %% now); %u draws over them of unknown place\n",

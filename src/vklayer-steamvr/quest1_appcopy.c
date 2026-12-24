@@ -16,6 +16,7 @@
 
 #include "quest1_app_spv.h"
 #include "quest1_appcopy.h"
+#include "quest1_walls_draw.c"
 
 #define QAP_FRAMES 8 // copies recorded in turn: twice as many as frames can be on their way
 
@@ -249,6 +250,8 @@ static bool qap_init(struct device *d, VkDevice device)
 	if (r == VK_SUCCESS)
 		r = d->AllocateCommandBuffers(device, &ca, qap.cb);
 	qap.ok = r == VK_SUCCESS;
+	if (qap.ok)
+		qwd_init(d, device);
 	if (!qap.ok) // (what was made stays: not tried again)
 		LOG("an app's picture: its copy cannot be made (%d): the old way\n", r);
 	return qap.ok;
@@ -263,10 +266,10 @@ static VkRenderPass qap_pass(struct device *d, VkDevice device)
 	return rp;
 }
 
-//! The copy of an app's two eyes (t, by half) into framebuffer fb of w x h: the command buffer to run after vrcompositor's,
-//! VK_NULL_HANDLE when it cannot be recorded.
+//! The copy of an app's two eyes (t, by half) into framebuffer fb of w x h, and what `over` draws on them (NULL: nothing): the command buffer
+//! to run after vrcompositor's, VK_NULL_HANDLE when it cannot be recorded.
 static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w, uint32_t h, const uint32_t eye[2],
-                                  const struct qap_tex t[2], bool linear)
+                                  const struct qap_tex t[2], bool linear, const struct qwd_over *over)
 {
 	const VkDevice device = d->handle;
 	pthread_mutex_lock(&qap.lock);
@@ -327,6 +330,10 @@ static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w
 			draw(cb, 3, 1, 0, 0);
 			end(cb);
 			first = false;
+		}
+		if (over && over->l->n[k]) {
+			qwd_record(d, cb, over, k, w, eye);
+			bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qap.pipe[linear]);
 		}
 	}
 	return cb_end(cb) == VK_SUCCESS ? cb : VK_NULL_HANDLE;

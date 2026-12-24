@@ -1,0 +1,263 @@
+// test_walls.c: quest1_walls.h, SteamVR's play area bounds over an app's picture: where they lie in it, and when they are taken out of
+// vrcompositor's eyes. Exits 0 when every check passes. Built and run by tests/test_native.py.
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "quest1_walls.h"
+
+static int failed;
+#define CHECK(c) \
+	do { \
+		if (!(c)) { \
+			printf("FAIL line %d: %s\n", __LINE__, #c); \
+			failed = 1; \
+		} \
+	} while (0)
+
+static float rnd(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
+
+//! A turn by yaw, pitch, roll and a place: row-major, for column vectors
+static void pose(float m[16], float yaw, float pitch, float roll, float x, float y, float z)
+{
+	const float a = cosf(yaw), b = sinf(yaw), c = cosf(pitch), d = sinf(pitch), e = cosf(roll), f = sinf(roll);
+	const float t[16] = {a * e + b * d * f, -a * f + b * d * e, b * c, x, c * f, c * e, -d, y, -b * e + a * d * f, b * f + a * d * e, a * c, z, 0, 0, 0, 1};
+	memcpy(m, t, sizeof(t));
+}
+static void mul(const float a[16], const float b[16], float r[16])
+{
+	float t[16];
+	for (int i = 0; i < 4; i++)
+		for (int j = 0; j < 4; j++)
+			t[4 * i + j] = a[4 * i] * b[j] + a[4 * i + 1] * b[4 + j] + a[4 * i + 2] * b[8 + j] + a[4 * i + 3] * b[12 + j];
+	memcpy(r, t, sizeof(t));
+}
+static void inverse(const float m[16], float r[16]) // of a pose
+{
+	float t[16] = {0};
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 3; j++) {
+			t[4 * i + j] = m[4 * j + i];
+			t[4 * i + 3] -= m[4 * j + i] * m[4 * j + 3];
+		}
+	}
+	t[15] = 1;
+	memcpy(r, t, sizeof(t));
+}
+static void turned(const float m[16], float r[16]) // the other way round, as the distortion pass' uniforms are
+{
+	float t[16];
+	for (int i = 0; i < 16; i++)
+		t[i] = m[4 * (i % 4) + i / 4];
+	memcpy(r, t, sizeof(t));
+}
+static void apply(const float m[16], const float p[4], float r[4])
+{
+	for (int i = 0; i < 4; i++)
+		r[i] = m[4 * i] * p[0] + m[4 * i + 1] * p[1] + m[4 * i + 2] * p[2] + m[4 * i + 3] * p[3];
+}
+static const float projection[16] = {1.1f, 0, -.12f, 0, 0, .95f, .06f, 0, 0, 0, -1.01f, -.1f, 0, 0, -1, 0};
+
+//! Points of a room anywhere: the shader's place for them is where the picture's own eye saw them
+static void places(void)
+{
+	for (int round = 0; round < 200; round++) {
+		float frame[16], app[16], way[16], view[16], app_view[16], P[16], got[16], u[Q1W_UNIFORMS] = {0};
+		pose(frame, rnd(-3, 3), rnd(-1, 1), rnd(-.4f, .4f), rnd(-2, 2), rnd(.5f, 2), rnd(-2, 2)); // the frame's eye, in the pictures' room
+		if (round & 1)
+			pose(way, rnd(-3, 3), 0, 0, rnd(-2, 2), rnd(-1, 1), rnd(-2, 2)); // the walls' room to the pictures'
+		else
+			pose(way, 0, 0, 0, 0, 0, 0);
+		float step[16];
+		pose(step, rnd(-.1f, .1f), rnd(-.1f, .1f), rnd(-.1f, .1f), rnd(-.05f, .05f), rnd(-.05f, .05f), rnd(-.05f, .05f));
+		mul(frame, step, app); // the app's, a little before
+		inverse(frame, view);
+		mul(view, way, view);
+		inverse(app, app_view);
+		memcpy(P, projection, sizeof(P));
+		P[0] = rnd(.7f, 1.4f), P[2] = rnd(-.2f, .2f), P[6] = rnd(-.2f, .2f);
+
+		struct q1w_pic pic = {.have = true, .uv = {0, 0, 1, 1}};
+		turned(P, pic.proj);
+		turned(app_view, pic.view);
+		turned(frame, pic.pose);
+		if (round % 3 == 1)
+			pic.uv[1] = 1, pic.uv[3] = 0; // a picture whose first row is its last
+		if (round % 3 == 2)
+			pic.uv[0] = .1f, pic.uv[2] = .8f;
+		q1w_way(got, pic.pose, view);
+		const float at[3] = {rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)};
+		CHECK(q1w_within(got, way, at, .05f, 1e-4f));
+
+		pose(u, rnd(-3, 3), rnd(-1, 1), 0, rnd(-2, 2), rnd(0, 2), rnd(-2, 2));
+		u[106] = u[107] = 1; // the texture coordinates as they are
+		struct q1w_mesh mesh;
+		struct q1w_view v;
+		struct q1w_push push;
+		const uint32_t w = 1216, h = 1344;
+		CHECK(q1w_mesh_from(&mesh, u, u) && q1w_view_from(&v, &pic, got, w, h, 800));
+		q1w_push_from(&push, &mesh, &v);
+		for (int k = 0; k < 50; k++) {
+			const float p[4] = {rnd(-3, 3), rnd(-2, 2), rnd(-3, 3), 1};
+			float in_room[4], there[4], eye[4], clip[4], d[3], s[3];
+			apply(u, p, in_room);
+			apply(way, in_room, there);
+			apply(app_view, there, eye);
+			apply(P, eye, clip);
+			for (int r = 0; r < 3; r++)
+				d[r] = push.model[4 * r] * p[0] + push.model[4 * r + 1] * p[1] + push.model[4 * r + 2] * p[2] + push.model[4 * r + 3];
+			for (int r = 0; r < 3; r++)
+				s[r] = push.at[3 * r] * d[0] + push.at[3 * r + 1] * d[1] + push.at[3 * r + 2] * d[2];
+			CHECK(fabsf(s[2] - clip[3]) < 1e-4f);
+			CHECK(fabsf(sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - sqrtf(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2])) < 1e-4f);
+			if (clip[3] < .2f)
+				continue;
+			// the texture's place of it, as the distortion pass has it, then the copy's row
+			const float tu = pic.uv[0] + (.5f + .5f * clip[0] / clip[3]) * (pic.uv[2] - pic.uv[0]);
+			const float tv = pic.uv[1] + (.5f - .5f * clip[1] / clip[3]) * (pic.uv[3] - pic.uv[1]);
+			const float x = (.5f + .5f * s[0] / s[2]) * w, y = (.5f + .5f * s[1] / s[2]) * (h + 2 * Q1_APP_EDGE) - Q1_APP_EDGE;
+			const float room = 0.01f + 1e-5f * (fabsf(x) + fabsf(y));
+			CHECK(fabsf(x - tu * w) < room && fabsf(y - tv * h) < room);
+			const float lo[3] = {p[0] - .02f, p[1] - .02f, p[2] - .02f}, hi[3] = {p[0] + .02f, p[1] + .02f, p[2] + .02f};
+			if (tu > 0 && tu < 1 && tv > 0 && tv < 1)
+				CHECK(q1w_seen(&push, lo, hi));
+		}
+		// what is behind the picture's eye, and far beside it, is not drawn
+		float back[4], from[16];
+		inverse(way, from);
+		mul(from, app, from);
+		float m[16];
+		inverse(u, m);
+		mul(m, from, m);
+		for (int k = 0; k < 2; k++) {
+			const float away[4] = {k ? 5.f : 0, 0, k ? -1.f : 1.f, 1};
+			apply(m, away, back);
+			const float lo[3] = {back[0] - .1f, back[1] - .1f, back[2] - .1f}, hi[3] = {back[0] + .1f, back[1] + .1f, back[2] + .1f};
+			CHECK(!q1w_seen(&push, lo, hi));
+		}
+	}
+}
+
+static void meshes(void)
+{
+	float u[Q1W_UNIFORMS] = {0};
+	struct q1w_mesh m;
+	pose(u, .3f, 0, 0, 1, 2, 3);
+	u[96] = .1f, u[97] = .2f, u[98] = .3f, u[99] = .4f;
+	u[104] = .25f, u[105] = .5f, u[106] = 1.25f, u[107] = 2;
+	CHECK(q1w_mesh_from(&m, u, u) && m.colour[3] == .4f && m.model[3] == 1);
+	CHECK(fabsf(m.uv[0] * .5f + m.uv[4] - .75f) < 1e-6f && fabsf(m.uv[3] * .5f + m.uv[5] - 1.25f) < 1e-6f && !m.uv[1] && !m.uv[2]);
+	u[125] = .7f; // turned around the middle
+	CHECK(q1w_mesh_from(&m, u, u));
+	const float x = .9f, y = .2f, c = cosf(.7f), s = sinf(.7f);
+	CHECK(fabsf(m.uv[0] * x + m.uv[1] * y + m.uv[4] - ((x - .5f) * c - (y - .5f) * s + .5f)) < 1e-6f);
+	CHECK(fabsf(m.uv[2] * x + m.uv[3] * y + m.uv[5] - ((x - .5f) * s + (y - .5f) * c + .5f)) < 1e-6f);
+	u[13] = .5f; // no place in a room
+	CHECK(!q1w_mesh_from(&m, u, u));
+	u[13] = 0, u[7] = NAN;
+	CHECK(!q1w_mesh_from(&m, u, u));
+
+	// a picture that is not one: SteamVR's uniforms before an app's first, or another layout
+	struct q1w_view v;
+	struct q1w_pic p = {.have = true, .uv = {0, 0, 1, 1}};
+	float one[16];
+	pose(one, 0, 0, 0, 0, 0, 0);
+	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	turned(projection, p.proj);
+	turned(one, p.view);
+	CHECK(q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 0));
+	p.uv[2] = 0;
+	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	p.uv[2] = 1;
+	memcpy(p.proj, projection, sizeof(projection)); // (the other way round)
+	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	turned(projection, p.proj);
+	p.view[0] = NAN;
+	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+
+	static struct q1w_list l;
+	l.n[1] = 2;
+	l.d[1][1].vb = 7, l.d[1][0].ib = 9, l.d[1][2].vb = 11;
+	CHECK(q1w_reads(&l, 7) && q1w_reads(&l, 9) && !q1w_reads(&l, 11) && !q1w_reads(&l, 5));
+}
+
+static void rooms(void)
+{
+	const uint64_t ms = 1000000, frame = 14 * ms;
+	const float at[3] = {.5f, 1.6f, -.3f};
+	uint64_t t = 1000000 * ms;
+	float a[16], b[16];
+	struct q1w_room r = {0};
+	// the head still, or its two poses of one moment: known after a few frames, and nothing when it is next to nothing
+	pose(a, .002f, 0, 0, 0, .003f, 0);
+	for (int i = 0; i < Q1W_LEARN; i++, t += frame) {
+		CHECK(!q1w_ready(&r, t));
+		q1w_look(&r, a, at, t);
+	}
+	CHECK(q1w_ready(&r, t) && r.way[0] == 1 && r.way[7] == 0);
+	// the head turning, the pose written later than the walls were drawn: what is known holds
+	for (int i = 0; i < 200; i++, t += frame) {
+		pose(a, .02f * sinf(i * .3f), 0, 0, 0, 0, 0);
+		q1w_look(&r, a, at, t);
+		CHECK(q1w_ready(&r, t) && r.way[0] == 1 && r.way[2] == 0);
+	}
+	// and is never learnt from such frames
+	struct q1w_room m = {0};
+	for (int i = 0; i < 200; i++, t += frame) {
+		pose(a, .05f * sinf(i * .3f) + .01f * (i % 2), 0, 0, 0, 0, 0);
+		q1w_look(&m, a, at, t);
+		CHECK(!q1w_ready(&m, t));
+	}
+	// a frame that does not carry them starts it over
+	pose(a, 0, 0, 0, 0, 0, 0);
+	for (int i = 0; i < 3 * Q1W_LEARN; i++, t += frame) {
+		if (i % (Q1W_LEARN - 1) == 0)
+			q1w_unfit(&m);
+		else
+			q1w_look(&m, a, at, t);
+		CHECK(!q1w_ready(&m, t));
+	}
+	// another room at once: vrcompositor's until frames agree on it
+	pose(b, 1.2f, 0, 0, 1, 0, -2);
+	q1w_look(&r, b, at, t);
+	CHECK(!q1w_ready(&r, t));
+	for (int i = 0; i < Q1W_LEARN; i++, t += frame)
+		q1w_look(&r, b, at, t);
+	CHECK(q1w_ready(&r, t) && q1w_within(r.way, b, at, .01f, 1e-4f));
+	// moved a little, and frames never agree: not for long
+	for (int i = 0; i < 60; i++, t += frame) {
+		pose(a, 1.2f + .09f + .004f * (i % 2), 0, 0, 1, 0, -2);
+		q1w_look(&r, a, at, t);
+		CHECK(q1w_ready(&r, t) == (i * frame <= Q1W_LATE_NS));
+	}
+	// a picture that did not come: a second, two, four, eight, eight
+	for (int i = 0; i < Q1W_LEARN; i++, t += frame)
+		q1w_look(&r, b, at, t);
+	for (int f = 0; f < 6; f++) {
+		CHECK(q1w_ready(&r, t));
+		q1w_failed(&r, t);
+		const uint64_t hold = (uint64_t)1000 * ms << (f < 3 ? f : 3);
+		CHECK(!q1w_ready(&r, t + hold - 1) && q1w_ready(&r, t + hold));
+		t += hold;
+	}
+	t += 60000 * ms;
+	q1w_failed(&r, t);
+	CHECK(q1w_ready(&r, t + 1000 * ms)); // (long ago)
+	// not a number is no way
+	struct q1w_room n = {0};
+	for (int i = 0; i < 16; i++)
+		a[i] = NAN;
+	for (int i = 0; i < 2 * Q1W_LEARN; i++)
+		q1w_look(&n, a, at, t);
+	CHECK(!q1w_ready(&n, t));
+}
+
+int main(void)
+{
+	places();
+	meshes();
+	rooms();
+	if (!failed)
+		printf("ok\n");
+	return failed;
+}

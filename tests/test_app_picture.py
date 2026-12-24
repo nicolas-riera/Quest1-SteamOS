@@ -19,13 +19,14 @@ def headers(root):
     return ["-I" + str(d) for d in (sdk, src / "vklayer-steamvr", mdp, mdp / "msm")]
 
 
-def test_the_copy(root, build_native, headers):
+@pytest.mark.parametrize("program", ["test_appcopy_gpu.c", "test_walls_gpu.c"])
+def test_the_copy(root, build_native, headers, program):
     icd = sorted(glob.glob("/usr/share/vulkan/icd.d/lvp_icd*.json"))
     loader = sorted(glob.glob("/usr/lib/*/libvulkan.so.1"))
     if not icd or not loader:
         pytest.skip("needs a Vulkan loader and Mesa's lavapipe (mesa-vulkan-drivers)")
-    code = (Path(root) / "src/vklayer-steamvr/test_appcopy_gpu.c").read_text(encoding="utf-8")
-    exe = build_native(code, lang="c", flags=[*headers, "-DQD_MAX_IMAGES=4", loader[0]])
+    code = (Path(root) / "src/vklayer-steamvr" / program).read_text(encoding="utf-8")
+    exe = build_native(code, lang="c", flags=[*headers, "-DQD_MAX_IMAGES=4", loader[0], "-lm"])
     r = subprocess.run([exe], capture_output=True, text=True, timeout=120,
                        env=dict(os.environ, VK_DRIVER_FILES=icd[0], VK_ICD_FILENAMES=icd[0], LP_NUM_THREADS="2"))
     if r.returncode == 77:
@@ -35,6 +36,13 @@ def test_the_copy(root, build_native, headers):
 
 def test_the_frames_submission(build_native, headers):
     exe = build_native(FRAME, lang="c", flags=[*headers, "-pthread", "-ldl", "-lm"])
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=20, env=dict(os.environ, QUEST1_DIRECT_SCANOUT="1"))
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_the_play_areas_walls(build_native, headers):
+    """SteamVR's walls go from vrcompositor's eye to the app's picture, and back to vrcompositor whenever something is not as known."""
+    exe = build_native(FRAME.split("int main(void)")[0] + WALLS, lang="c", flags=[*headers, "-pthread", "-ldl", "-lm"])
     r = subprocess.run([exe], capture_output=True, text=True, timeout=20, env=dict(os.environ, QUEST1_DIRECT_SCANOUT="1"))
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
 
@@ -296,6 +304,301 @@ int main(void)
     drain(d);
     assert(runs[3] == 1 && qmc.params[0].buf == shown && !q1_app_ready(&qap.app, now_ns()) && qap.app.bad == 1);
     assert(qmc.params[0].half[0].uv[2] == 1 && qmc.params[0].half[0].inside[2] > 0 && qmc.params[0].trivial);
+    printf("ok\n");
+    return 0;
+}
+"""
+
+
+WALLS = r"""
+static unsigned drawn;
+static struct q1w_push pushed[256];
+static void draw_indexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin)
+{
+    assert(n == 60 && ic == 1);
+    drawn++;
+}
+static void push(VkCommandBuffer cb, VkPipelineLayout pl, VkShaderStageFlags st, uint32_t off, uint32_t size, const void *v)
+{
+    if (size == sizeof(struct q1w_push))
+        memcpy(&pushed[drawn], v, size);
+}
+static PFN_vkVoidFunction some(VkDevice d, const char *name)
+{
+    return !strcmp(name, "vkCmdDrawIndexed") ? (PFN_vkVoidFunction)draw_indexed : !strcmp(name, "vkCmdPushConstants") ? (PFN_vkVoidFunction)push :
+           (PFN_vkVoidFunction)nothing;
+}
+static void turned(const float *m, float r[16])
+{
+    for (int i = 0; i < 16; i++)
+        r[i] = m[4 * (i % 4) + i / 4];
+}
+//! An eye at x, 1.6, 0 looking to `yaw`: to the room (`pose`) and from it (`view`), row-major, for column vectors
+static void eye_at(float x, float yaw, float pose[16], float view[16])
+{
+    const float c = cosf(yaw), s = sinf(yaw);
+    const float p[16] = {c, 0, s, x, 0, 1, 0, 1.6f, -s, 0, c, 0, 0, 0, 0, 1};
+    const float v[16] = {c, 0, -s, -c * x, 0, 1, 0, -1.6f, s, 0, c, -s * x, 0, 0, 0, 1};
+    memcpy(pose, p, sizeof(p));
+    memcpy(view, v, sizeof(v));
+}
+
+enum { MESHES = 45 };
+static VkCommandBuffer cb;
+static VkQueue queue;
+static struct device *dv;
+static const VkBuffer ub = (VkBuffer)0x7000;
+static float P[16] = {1, 0, .1f, 0, 0, .9f, -.05f, 0, 0, 0, -1, -.1f, 0, 0, -1, 0}, APP[16] = {.8f, 0, 0, 0, 0, .85f, 0, 0, 0, 0, -1, -.1f, 0, 0, -1, 0};
+static float u[2][156];
+static unsigned out; //!< meshes left out of vrcompositor's eyes, in the frame recorded last
+
+//! A frame of vrcompositor's with the walls, up to its submit. `head`: where it looks; the app's picture is a little older
+static void record(float head)
+{
+    memset(L + 16, 0, 928);
+    picture(0, 7, 1);
+    put(0, 0);
+    rm_cb_begin(dv, cb);
+    qs_scene_cb_begin(cb);
+    qw_cb_begin(cb);
+    const VkDescriptorSet set = (VkDescriptorSet)0x4000;
+    const VkDescriptorBufferInfo bi = {ub, 0, 624};
+    const VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi},
+                                       {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi}};
+    rm_note_writes(2, w, 0, NULL);
+    rm_bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, VK_NULL_HANDLE, 0, 1, &set, 0);
+    out = 0;
+    for (int h = 0; h < 2; h++) {
+        float pose[16], view[16], m[16];
+        eye_at(h ? .03f : -.03f, head, pose, view);
+        memset(u[h], 0, sizeof(u[h]));
+        u[h][0] = u[h][5] = u[h][10] = u[h][15] = 1;
+        memcpy(u[h] + 16, view, sizeof(view));
+        memcpy(u[h] + 32, P, sizeof(P));
+        u[h][99] = u[h][106] = u[h][107] = 1;
+        turned(pose, B[h]);
+        const float inv[16] = {1 / P[0], 0, 0, P[2] / P[0], 0, 1 / P[5], 0, P[6] / P[5], 0, 0, 0, -1, 0, 0, 1 / P[11], P[10] / P[11]};
+        turned(inv, B[h] + 64);
+        B[h][98] = 1 - .1f / 1000; // (a kilometre away)
+        eye_at(h ? .03f : -.03f, head - .02f, pose, view);
+        turned(APP, m);
+        memcpy(L + 16 + 32 + h * 448, m, sizeof(m));
+        turned(view, m);
+        memcpy(L + 16 + 32 + h * 448 + 256, m, sizeof(m));
+        pthread_mutex_lock(&qs_cbst_lock);
+        typeof(qs_cbst[0]) *e = qs_cbst_get(cb, true);
+        e->in_run = e->redirect = e->compose = e->own = true;
+        e->eye = h;
+        e->walls = Q1W_LINES;
+        pthread_mutex_unlock(&qs_cbst_lock);
+        for (int i = 0; i < MESHES; i++) {
+            u[h][3] = (float)i; // (each mesh in its place)
+            rm_update(cb, ub, 0, 624, u[h]);
+            const VkBuffer vb = (VkBuffer)(uintptr_t)(0xa000 + 16 * i);
+            const VkDeviceSize zero = 0;
+            pthread_mutex_lock(&qs_cbst_lock);
+            qs_cbst_get(cb, true)->vb = (uint64_t)vb;
+            qs_cbst_get(cb, true)->vb_off = zero;
+            pthread_mutex_unlock(&qs_cbst_lock);
+            qw_index(cb, (VkBuffer)(uintptr_t)(0xb000 + 16 * i), 0, VK_INDEX_TYPE_UINT16);
+            out += qw_draw(cb, 60, 1, 0, 0, 0);
+        }
+    }
+}
+static void submitted(void)
+{
+    const VkSubmitInfo s = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    static int idx;
+    drawn = 0;
+    frame(cb, idx++ % 4);
+    assert(QueueSubmit(queue, 1, &s, VK_NULL_HANDLE) == VK_SUCCESS);
+    drain(dv);
+    memset(runs, 0, sizeof(runs));
+    atomic_store(&calls, 0);
+    assert(!atomic_load(&qw_noted));
+}
+static void again(void) { qw.room.hold_ns = 0; }
+
+static uint8_t kind_of(uint64_t vs, uint64_t fs, VkBlendFactor src, uint32_t stride)
+{
+    static const char *const names[2] = {"a_vs.spv", "a_ps.spv"};
+    room_nfiles = 2;
+    for (int i = 0; i < 2; i++)
+        snprintf(room_files[i].name, sizeof(room_files[i].name), "%s", names[i]);
+    room_files[0].size = Q1W_VS_SIZE, room_files[0].fnv = vs;
+    room_files[1].size = fs == Q1W_SQUARES_FNV ? Q1W_SQUARES_SIZE : Q1W_LINES_SIZE, room_files[1].fnv = fs;
+    room_modules[0].m = (VkShaderModule)1, room_modules[0].name = room_files[0].name;
+    room_modules[1].m = (VkShaderModule)2, room_modules[1].name = room_files[1].name;
+    const VkPipelineShaderStageCreateInfo st[2] = {{.stage = VK_SHADER_STAGE_VERTEX_BIT, .module = (VkShaderModule)1},
+                                                   {.stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = (VkShaderModule)2}};
+    const VkVertexInputBindingDescription b = {0, stride, VK_VERTEX_INPUT_RATE_VERTEX};
+    const VkVertexInputAttributeDescription a[2] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 12}};
+    const VkPipelineVertexInputStateCreateInfo vi = {.vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &b,
+                                                     .vertexAttributeDescriptionCount = 2, .pVertexAttributeDescriptions = a};
+    const VkPipelineInputAssemblyStateCreateInfo ia = {.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    const VkPipelineRasterizationStateCreateInfo rs = {.cullMode = VK_CULL_MODE_NONE};
+    const VkPipelineColorBlendAttachmentState ba = {VK_TRUE, src, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ONE,
+                                                    VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0xf};
+    const VkPipelineColorBlendStateCreateInfo bs = {.attachmentCount = 1, .pAttachments = &ba};
+    const VkGraphicsPipelineCreateInfo gp = {.stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+                                             .pRasterizationState = &rs, .pColorBlendState = &bs};
+    qd_named_note(&gp, (VkPipeline)0x640);
+    return qd_pipeline_walls((VkPipeline)0x640);
+}
+
+int main(void)
+{
+    // SteamVR's two shaders by their code, in the state they are known in, and nothing else
+    const VkBlendFactor one = VK_BLEND_FACTOR_ONE;
+    assert(kind_of(Q1W_VS_FNV, Q1W_LINES_FNV, one, 20) == Q1W_LINES && kind_of(Q1W_VS_FNV, Q1W_SQUARES_FNV, one, 20) == Q1W_SQUARES);
+    assert(!kind_of(Q1W_VS_FNV + 1, Q1W_LINES_FNV, one, 20) && !kind_of(Q1W_VS_FNV, Q1W_LINES_FNV + 1, one, 20));
+    assert(!kind_of(Q1W_VS_FNV, Q1W_LINES_FNV, VK_BLEND_FACTOR_SRC_ALPHA, 20) && !kind_of(Q1W_VS_FNV, Q1W_LINES_FNV, one, 32));
+
+    struct device *d = dv = calloc(1, sizeof(*d));
+    assert(q1_reg_add(&g_devices, d) == 0);
+    d->gdpa = some;
+    d->QueueSubmit = submit;
+    d->MapMemory = map;
+    pthread_mutex_init(&d->mutex, NULL);
+    pthread_mutex_init(&d->queue_mutex, NULL);
+    pthread_cond_init(&d->cond, NULL);
+    struct { void *key; } q = {d->key}, c1 = {d->key};
+    cb = (VkCommandBuffer)&c1;
+    queue = (VkQueue)&q;
+    pthread_create(&d->worker, NULL, worker_main, d);
+    pthread_create(&d->completer, NULL, completer_main, d);
+    qs_scene_w = 1500, qs_scene_h = 1664;
+    atomic_store(&qmc_219, 1);
+    qap.tried = qap.ok = qwd.tried = qwd.ok = true;
+    qap.device = d->handle;
+    for (int i = 0; i < QAP_FRAMES; i++)
+        qap.cb[i] = (VkCommandBuffer)(uintptr_t)(100 + i);
+    uint32_t buf[2];
+    q1_app_size(1000, 1200, 1500, 1664, qap.eye, buf);
+    qmc.w = buf[0], qmc.h = buf[1], qmc.n = 4, qmc.of_app = true;
+    for (int i = 0; i < 4; i++) {
+        qmc.b[i].fb = (VkFramebuffer)(uintptr_t)(i + 1);
+        qmc.b[i].srgb_fb = (VkFramebuffer)(uintptr_t)(i + 11);
+    }
+    for (int h = 0; h < 2; h++) {
+        uint32_t e = h, own = 0, its = 7;
+        memcpy(&F[h][72], &e, 4);
+        F[h][48] = F[h][49] = F[h][50] = F[h][52] = F[h][53] = F[h][54] = 1;
+        memcpy(&B[h][96], &own, 4);
+        memcpy(&B[h][97], &its, 4);
+    }
+    VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .extent = {1000, 1200, 1}};
+    VkImageViewCreateInfo vc = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .viewType = VK_IMAGE_VIEW_TYPE_2D, .image = (VkImage)0x200000};
+    qap_note_image(vc.image, &ic);
+    VkDescriptorImageInfo ii[3];
+    for (int k = 0; k < 3; k++) {
+        ii[k] = (VkDescriptorImageInfo){VK_NULL_HANDLE, (VkImageView)(uintptr_t)(16 * (k + 1)), VK_IMAGE_LAYOUT_GENERAL};
+        qap_note_view(ii[k].imageView, &vc);
+    }
+    make_set(sets[0], 7, false, ii);
+    make_set(sets[1], 7, false, ii);
+    make_set((VkDescriptorSet)0x4000, 1, false, ii);
+    const VkBufferCreateInfo bc = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 624,
+                                   .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    rm_note_buffer(ub, &bc);
+
+    // vrcompositor's own in the first frames, looked at; then none in its eyes, all over the picture
+    for (int i = 0; i < Q1W_LEARN; i++) {
+        record(.3f);
+        assert(out == 0);
+        submitted();
+        assert(drawn == 0);
+    }
+    for (int i = 0; i < 20; i++) {
+        record(.3f + .1f * (float)i); // (the head turns)
+        assert(out == 2 * MESHES);
+        submitted();
+        assert(drawn == 2 * MESHES);
+    }
+    // where the distortion pass puts what vrcompositor drew there, for what is far away
+    const struct q1d_stream *st = &qmc.params[(Q1W_LEARN + 19) % 4];
+    assert(st->buf >= 0);
+    for (int h = 0; h < 2; h++) {
+        const float yaw = .3f + 1.9f, far[3] = {-900 * sinf(yaw - .1f), 1.6f + 90, -900 * cosf(yaw - .1f)}; // (a point of the first mesh)
+        const float *V = u[h] + 16, *H = st->half[h].h;
+        float e[3], c[3], t[3], r[3];
+        for (int i = 0; i < 3; i++)
+            e[i] = V[4 * i] * far[0] + V[4 * i + 1] * far[1] + V[4 * i + 2] * far[2] + V[4 * i + 3];
+        const float x = (P[0] * e[0] + P[2] * e[2]) / -e[2], y = (P[5] * e[1] + P[6] * e[2]) / -e[2];
+        assert(fabsf(x) < 1 && fabsf(y) < 1);
+        for (int i = 0; i < 3; i++)
+            c[i] = x * H[i] + y * H[3 + i] + H[6 + i];
+        const float *uv = st->half[h].uv, tu = uv[0] + (.5f + .5f * c[0] / c[2]) * (uv[2] - uv[0]), tv = uv[1] + (.5f - .5f * c[1] / c[2]) * (uv[3] - uv[1]);
+        const struct q1w_push *p = &pushed[h * MESHES];
+        for (int i = 0; i < 3; i++)
+            t[i] = p->model[4 * i] * far[0] + p->model[4 * i + 1] * far[1] + p->model[4 * i + 2] * far[2] + p->model[4 * i + 3];
+        for (int i = 0; i < 3; i++)
+            r[i] = p->at[3 * i] * t[0] + p->at[3 * i + 1] * t[1] + p->at[3 * i + 2] * t[2];
+        const float px = (.5f + .5f * r[0] / r[2]) * 1000, top = (float)(h * (1200 + 2 * Q1_APP_EDGE)), py = top + (.5f + .5f * r[1] / r[2]) * (1200 + 2 * Q1_APP_EDGE);
+        if (!(fabsf(px - tu * 1000) < .5f && fabsf(py - tv * qmc.h) < .5f)) {
+            printf("eye %d: %.1f %.1f, not %.1f %.1f\n", h, px, py, tu * 1000, tv * qmc.h);
+            return 1;
+        }
+    }
+
+    // a mesh written again in the frame it was drawn in: nothing of it is drawn, and vrcompositor has them for a while
+    record(.3f);
+    assert(out == 2 * MESHES);
+    qw_written(cb, (VkBuffer)0x9000);
+    qw_written(cb, (VkBuffer)(uintptr_t)(0xb000 + 16 * 3));
+    submitted();
+    assert(drawn == 0);
+    record(.3f);
+    assert(out == 0);
+    submitted();
+    again();
+    record(.3f);
+    assert(out == 2 * MESHES);
+    submitted();
+    assert(drawn == 2 * MESHES);
+
+    // no view of the picture in this frame: the last one is shown, walls and all, and the next frames are vrcompositor's
+    record(.3f);
+    assert(out == 2 * MESHES);
+    memset(L + 16, 0, 928);
+    put(16 + 8, 7);
+    submitted();
+    assert(drawn == 0);
+    record(.3f);
+    assert(out == 0);
+    submitted();
+    again();
+
+    // a frame that vrcompositor composites itself, a stream's, more meshes than there is room for
+    record(.3f);
+    qs_cbst_get(cb, true)->own = false;
+    assert(!qw_draw(cb, 60, 1, 0, 0, 0));
+    qs_cbst_get(cb, true)->own = true;
+    qs_cbst_get(cb, true)->compose = false;
+    assert(!qw_draw(cb, 60, 1, 0, 0, 0));
+    qs_cbst_get(cb, true)->compose = true;
+    assert(!qw_draw(cb, 60, 2, 0, 0, 0)); // (instances)
+    for (int i = MESHES; i < Q1W_DRAWS; i++)
+        assert(qw_draw(cb, 60, 1, 0, 0, 0));
+    assert(!qw_draw(cb, 60, 1, 0, 0, 0));
+    submitted();
+    // uniforms that the layer did not see
+    record(.3f);
+    rm_buf_unknown(ub, 64, 4);
+    assert(!qw_draw(cb, 60, 1, 0, 0, 0));
+    submitted();
+    assert(drawn == 2 * MESHES);
+    // recorded and never submitted: nothing stays
+    record(.3f);
+    qw_cb_begin(cb);
+    assert(!atomic_load(&qw_noted));
+    // a buffer without its sRGB view
+    qmc.b[0].srgb_fb = qmc.b[1].srgb_fb = qmc.b[2].srgb_fb = qmc.b[3].srgb_fb = VK_NULL_HANDLE;
+    record(.3f);
+    submitted();
+    assert(drawn == 0);
+    record(.3f);
+    assert(out == 0);
     printf("ok\n");
     return 0;
 }

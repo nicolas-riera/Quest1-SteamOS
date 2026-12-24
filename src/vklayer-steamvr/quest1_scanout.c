@@ -268,6 +268,7 @@ static struct
 	bool hud_open;    //!< the open render pass is the one into that buffer (quest1_hud.c, qh_leave goes back)
 	bool drawn;       //!< something was drawn into an eye's own buffer in this recording
 	bool compose;     //!< streaming, Monado puts the picture under the eyes' renders (quest1_compose.c)
+	bool own;         //!< ... an app's of the headset's own (quest1_appcopy.c)
 	bool noeye;       //!< composited with no eye pass in the frame: its buffer left empty (quest1_compose.c)
 	int dist_half;    //!< the half of the dropped distortion pass being recorded
 	uint64_t pipe;    //!< the graphics pipeline bound last
@@ -292,6 +293,10 @@ static struct
 	float other[QPG_OTHERS][5];
 	uint64_t vb;         //!< the vertex buffer bound, and where in it
 	VkDeviceSize vb_off;
+	uint64_t ib;         //!< and the index buffer (quest1_walls.c)
+	VkDeviceSize ib_off;
+	VkIndexType ib_type;
+	uint8_t walls;       //!< the pipeline bound draws the play area's walls: enum q1w_kind
 } qs_cbst[16];
 static pthread_mutex_t qs_cbst_lock = PTHREAD_MUTEX_INITIALIZER;
 

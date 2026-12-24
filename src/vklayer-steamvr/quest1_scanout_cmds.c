@@ -5,6 +5,7 @@
 #include "quest1_eyerect.c"
 #include "quest1_backdrop.c"
 #include "quest1_pagecut.c"
+#include "quest1_walls.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                                        VkSubpassContents contents)
@@ -55,7 +56,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
 		// scene mode, and no distortion pass
 		// (an app's of the headset's own the same way, once its picture is known: quest1_appcopy.c)
-		bool compose = streaming && idx >= 0 && (qs_streaming() ? qmc_want(sc) : qap_want(sc));
+		const bool link = streaming && qs_streaming();
+		bool compose = streaming && idx >= 0 && (link ? qmc_want(sc) : qap_want(sc));
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
@@ -64,6 +66,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 				e->idx = idx;
 				e->stream = streaming && !compose;
 				e->compose = compose;
+				e->own = compose && !link;
 			}
 			// streaming: into vrcompositor's images, for its distortion pass (which then runs into the frame's buffers)
 			e->redirect = e->idx >= 0 && !e->stream;
@@ -430,6 +433,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
+	if (qw_draw(cb, n, ic, fi, vo, fin))
+		return; // the play area's walls: with the app's picture
 	const enum qbd_is is = qbd_before_draw(cb, n); // SteamVR's surroundings: into a buffer of theirs, or not at all
 	if (is == QBD_IS_LEFT_OUT)
 		return;
@@ -466,8 +471,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && qs_scene_w) {
 		pthread_mutex_lock(&qs_cbst_lock);
 		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-		if (e)
+		if (e) {
 			e->pipe = (uint64_t)p;
+			e->walls = qd_pipeline_walls(p);
+		}
 		pthread_mutex_unlock(&qs_cbst_lock);
 	}
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
