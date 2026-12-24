@@ -99,7 +99,39 @@ static VKAPI_ATTR VkResult VKAPI_CALL app_AllocateMemory(VkDevice device, const 
 {
 	if (ai->allocationSize >= LAZY_MIN_SIZE && called_from_vrclient())
 		lazy_hint(ai->allocationSize);
-	return device_of(device)->AllocateMemory(device, ai, alloc, out);
+	VkResult r = device_of(device)->AllocateMemory(device, ai, alloc, out);
+	if (r != VK_SUCCESS)
+		LOG("vkAllocateMemory of %llu bytes, type %u%s: %d\n", (unsigned long long)ai->allocationSize, ai->memoryTypeIndex,
+		    find_struct(ai->pNext, VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR) ? ", shared by SteamVR" : "", r);
+	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc, VkInstance *out);
+
+// What an application asks for, and what became of it: the first thing to read when one does not start
+static void say_names(const char *what, uint32_t n, const char *const *names)
+{
+	char all[1024] = "";
+	size_t len = 0;
+	for (uint32_t i = 0; i < n && len < sizeof(all); i++)
+		len += (size_t)snprintf(all + len, sizeof(all) - len, " %s", names[i]);
+	LOG("%s:%s\n", what, all);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL app_CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc, VkInstance *out)
+{
+	say_names("vkCreateInstance with", ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
+	return CreateInstance(ci, alloc, out);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL app_CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *alloc,
+                                                       VkDevice *out)
+{
+	say_names("vkCreateDevice with", ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
+	VkResult r = CreateDevice(pd, ci, alloc, out);
+	if (r != VK_SUCCESS)
+		LOG("vkCreateDevice: %d\n", r);
+	return r;
 }
 
 // vkQueueSubmit returns before the driver has the work (quest1_compat_submit.c). What gives the driver a binary semaphore or a
@@ -220,7 +252,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceLayerProperties(VkPhysica
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count,
                                                                              VkExtensionProperties *props)
 {
-	return give(0, "", 0, count, props);
+	// Meta's driver lists VK_EXT_debug_utils until it has opened the GPU once and never after, refusing it even then, and the loader compares with the list of the moment:
+	// SteamVR's client makes an instance to look at the GPU, then the application's, which had seen the extension and asks for it: -7
+	// (hello_xr, 2026-12-24). It is the layer's own, then: its functions do nothing (quest1_compat_physdev.c), the driver never sees it.
+	static const VkExtensionProperties utils = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_SPEC_VERSION};
+	return give(1, &utils, sizeof(utils), count, props);
 }
 
 //! Of the layer itself, without a device: what the loader adds to the driver's list and accepts in vkCreateDevice
@@ -235,6 +271,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhy
 
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
 {
+	if (!strcmp(name, "vkCreateInstance"))
+		return (PFN_vkVoidFunction)app_CreateInstance;
+	if (!strcmp(name, "vkCreateDevice"))
+		return (PFN_vkVoidFunction)app_CreateDevice;
 	return GetInstanceProcAddr(instance, name);
 }
 

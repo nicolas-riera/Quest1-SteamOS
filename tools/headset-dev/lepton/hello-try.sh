@@ -34,18 +34,20 @@ if start_android 90 dev "${BLOB[@]}"; then
 		drew=$(X /system/bin/logcat -d -s quest1_compat | grep -c "timeline waits in 5 s")
 		if [ "$drew" -ge 1 ] && [ -n "${Q1_SNAP:-}" ]; then say "a picture: $Q1_SNAP"; timeout 25 bash -c "$Q1_SNAP"; Q1_SNAP=; fi
 		[ "$drew" -lt 4 ] || break
+		if X /system/bin/logcat -d -s hello_xr | grep -q '\[Error'; then say "the application stopped with an error"; break; fi
 		X /system/bin/pidof "$PKG" >/dev/null || dead=$((dead + 1))
 		[ $dead -lt 2 ] || { say "the application is gone"; break; }
 	done
 	say "the application: $drew times 5 s of drawing"
-	X /system/bin/logcat -d -v threadtime | grep -a -E "hello_xr|quest1_compat|quest1_hal|[Oo]pen[Xx][Rr]" | tail -n 150
+	X /system/bin/logcat -d -v threadtime |
+		grep -a -E "hello_xr:|quest1_compat|quest1_hal|OpenXR-Loader: (Error|Warning)|DEBUG  |libc  .*Fatal" | tail -n 250
 fi
 say "vrcompositor meanwhile"; tail -c +"$((from + 1))" "$L" | tail -n 60 | cut -c1-220
 android_said "beside SteamVR"
 say "SteamVR's logs"
 find $R /home/steamos/.local/share/Steam/logs -newer /run/q1try-since -type f -size -4M 2>/dev/null
 for f in $(find $R -newer /run/q1try-since -type f \( -name "vrserver*" -o -name "vrcompositor*" -o -name "vrclient*" -o -name "*xr*" \)); do
-	echo "--- $f"; tail -n 120 "$f" | cut -c1-300
+	echo "--- $f"; tail -n "$(case $f in *xrclient*) echo 400 ;; *) echo 80 ;; esac)" "$f" | cut -c1-300
 done
 rm -f /run/q1try-since
 stop_android

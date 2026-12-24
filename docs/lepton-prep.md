@@ -85,7 +85,7 @@ news: no OpenGL ES needed. It asks for Quest 2 and newer; nothing enforces that 
 
 2026-12-24. `src/vklayer-steamvr/quest1_android.c` is the layer that vrcompositor runs with, less all that is vrcompositor's, Steam's or
 Monado's: the same files for the semaphores, the submissions, the fences, the instance and the device, so that both sides of a
-semaphore can't drift apart. 91 KB, needs `liblog`, `libdl` and `libc`, Android 10 and up. It adds `VK_KHR_timeline_semaphore` and nothing else.
+semaphore can't drift apart. 91 KB, needs `liblog`, `libdl` and `libc`, Android 10 and up. It adds `VK_KHR_timeline_semaphore`, and `VK_EXT_debug_utils` with functions that do nothing (below, "On the headset").
 
 ### What crosses over
 
@@ -190,6 +190,14 @@ the panels on at the lowest brightness (AGENTS.md, section 6; the script changes
 - Android itself draws in software in both modes (the log: "Google SwiftShader"); only an application that asks for Vulkan gets Meta's driver. That stays so.
 - **6 good**: `test_share` twice on SteamOS, 300 rounds with an image, 0.43 ms each. **7 failed, at the driver's very first call**: Android's loader took our layer, Meta's
   driver read its `qgl_config.txt`, and `vkEnumerateInstanceVersion` died in `gralloc_free` of `gralloc.default.so`; so did `gpuservice` for `vkjson`, by the same path.
+
+- **5 to 7 good with that** (`quest1_android_hal.c`, below), the second run: Android up beside nothing else, `test_share` between SteamOS and the container with the image, and
+  the same started as Steam starts a game. 47 s for all.
+- **8, first run: SteamVR answers, `hello_xr` stops before it draws.** Android up in 29 s beside SteamVR, which stayed at 71.8 fps. The OpenXR runtime 2.19.3 loaded, connected to
+  vrserver from the container (its process number put right by itself), gave its sizes. Then `vkCreateInstance` failed with -7, before our layer: **Meta's driver lists `VK_EXT_debug_utils`
+  until it has opened the GPU once, and never after** [P, the driver in qemu: 6 instance extensions, then 5]. The application sees it listed, SteamVR's client makes an instance to look
+  at the GPU, and Android's loader refuses the application's. The layer now names the extension as its own (it did nothing with it already, and never passes it on), so the
+  loader accepts it. `test_share` now does the same three steps. The layer also says what each application asks for when it makes its instance and device.
 
 ### Meta's driver and Android's graphics memory module
 
