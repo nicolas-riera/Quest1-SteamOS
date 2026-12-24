@@ -43,8 +43,8 @@ FRAME = r"""
 #include "quest1_compat.c"
 #include <assert.h>
 
-static unsigned runs[8];
-static uintptr_t ran[8][4];
+static unsigned runs[64];
+static uintptr_t ran[64][4];
 static atomic_uint calls;
 static int nothing(void) { return 0; }
 static PFN_vkVoidFunction any(VkDevice d, const char *name) { return (PFN_vkVoidFunction)nothing; }
@@ -84,6 +84,7 @@ static void picture(int k, uint32_t its, float u1)
 }
 static void frame(VkCommandBuffer cb, int idx)
 {
+    qmc_reserved(idx); // (its image gets a new frame)
     pthread_mutex_lock(&qmc.lock);
     memset(&qmc.cap[0], 0, sizeof(qmc.cap[0]));
     qmc.cap[0].cb = cb;
@@ -99,6 +100,30 @@ static void frame(VkCommandBuffer cb, int idx)
         c->set = sets[h];
     }
     pthread_mutex_unlock(&qmc.lock);
+}
+
+//! A set of the distortion pass with the places in `has`, written as vrcompositor does; `array`: one binding for all of them
+static void make_set(VkDescriptorSet set, unsigned has, bool array, const VkDescriptorImageInfo ii[3])
+{
+    static uintptr_t handle = 0x99;
+    VkDescriptorSetLayoutBinding b[12];
+    VkWriteDescriptorSet w[3];
+    uint32_t nb = 0, nw = 0;
+    for (uint32_t i = 0; i < 8; i++)
+        b[nb++] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL};
+    for (uint32_t k = 0; k < (array ? 1 : 3); k++)
+        if (has >> k & 1) {
+            b[nb++] = (VkDescriptorSetLayoutBinding){9 + k, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, array ? 3 : 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+            w[nw++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 9 + k, 0, array ? 3 : 1,
+                                             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ii[k]};
+        }
+    b[nb++] = (VkDescriptorSetLayoutBinding){25, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+    VkDescriptorSetLayoutCreateInfo lc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, nb, b};
+    VkDescriptorSetLayout l = (VkDescriptorSetLayout)++handle;
+    rm_note_layout(l, &lc);
+    VkDescriptorSetAllocateInfo sa = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, (VkDescriptorPool)0x77, 1, &l};
+    rm_note_sets((VkDevice)0, &sa, &set);
+    rm_note_writes(nw, w, 0, NULL);
 }
 
 int main(void)
@@ -139,15 +164,9 @@ int main(void)
     picture(2, 7, .5f);
     put(0, 2); // the newest
 
-    // what vrcompositor makes and writes: the three pictures of an eye in one write, or one by one, each with images and views of any
-    // number before them
+    // what vrcompositor makes and writes: a binding for each picture, 9 to 11, as many as the pipeline was made for (read on the headset),
+    // with images and views of any number before them
     assert(qs_enabled());
-    VkDescriptorSetLayoutBinding lb = {9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
-    VkDescriptorSetLayoutCreateInfo lc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &lb};
-    VkDescriptorSetLayout ls[2] = {(VkDescriptorSetLayout)0x99, (VkDescriptorSetLayout)0x99};
-    rm_note_layout(ls[0], &lc);
-    VkDescriptorSetAllocateInfo sa = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, (VkDescriptorPool)0x77, 2, ls};
-    rm_note_sets((VkDevice)&q, &sa, sets);
     VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .extent = {1000, 1200, 1}};
     VkImageViewCreateInfo vc = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .viewType = VK_IMAGE_VIEW_TYPE_2D};
     for (uintptr_t i = 0; i < 1000; i++) {
@@ -163,11 +182,19 @@ int main(void)
             qap_note_image(vc.image, &ic);
             qap_note_view(ii[h][k].imageView, &vc);
         }
-    for (uint32_t k = 0; k < 4; k++) {
-        VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[k == 3], 9, k % 3, k == 3 ? 3 : 1,
-                                  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k == 3 ? ii[1] : &ii[0][k]};
-        rm_note_writes(1, &w, 0, NULL);
+    for (int h = 0; h < 2; h++)
+        make_set(sets[h], 7, false, ii[h]);
+    // a layout with some of the places has those, and one whose places are one array has them all
+    for (unsigned has = 1; has < 8; has++) {
+        VkDescriptorSet s = (VkDescriptorSet)(uintptr_t)(0x8000 + 0x100 * has);
+        make_set(s, has, false, ii[0]);
+        for (uint32_t k = 0; k < 4; k++)
+            assert(qap_of_set(s, k).view == (k < 3 && (has >> k & 1) ? ii[0][k].imageView : VK_NULL_HANDLE));
+        assert(qap_of_set(s, 0).w == (has & 1 ? 1000u : 0u));
     }
+    make_set((VkDescriptorSet)0x7000, 7, true, ii[1]);
+    for (uint32_t k = 0; k < 3; k++)
+        assert(qap_of_set((VkDescriptorSet)0x7000, k).view == ii[1][k].imageView);
 
     // eight frames of vrcompositor's own first, looked at as ours: the layer says no before, and yes after
     memset(&qap.app, 0, sizeof(qap.app));
@@ -225,13 +252,50 @@ int main(void)
     assert(runs[2] == 1 && qmc.params[3].buf == second && qmc.params[3].half[1].uv[2] == 1);
     assert(q1_app_ready(&qap.app, now_ns()));
 
-    // a texture that is not known: vrcompositor draws the next ones
+    // SteamVR's placeholder in the app's place, as it loads and ends: copied like a picture, and no reason to give up
     picture(0, 7, 1);
+    vc.image = (VkImage)0x300000;
+    ic.extent = (VkExtent3D){1, 1, 1};
+    qap_note_image(vc.image, &ic);
+    qap_note_view((VkImageView)0x300001, &vc);
+    const VkDescriptorImageInfo none = {VK_NULL_HANDLE, (VkImageView)0x300001, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet pw[2];
+    for (int h = 0; h < 2; h++)
+        pw[h] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[h], 9, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &none};
+    rm_note_writes(2, pw, 0, NULL);
+    for (int i = 0; i < 2 * Q1_APP_TRIES; i++) {
+        frame(cb, i % 4);
+        assert(QueueSubmit((VkQueue)&q, 1, &s[1], VK_NULL_HANDLE) == VK_SUCCESS);
+        assert(qmc.params[i % 4].buf >= 0 && qmc.params[i % 4].half[0].uv[2] == 1);
+        assert(q1_app_ready(&qap.app, now_ns()) && !qap.app.bad && qap.app.w == 1000);
+    }
+    drain(d);
+    assert(runs[3] == 2); // (a copy of it)
+    // nor does it make one ready that was not
+    qap.app.good = 0;
+    for (int i = 0; i < 2 * Q1_APP_LEARN; i++) {
+        frame(cb, 0);
+        qmc.cap[0].look = true;
+        assert(QueueSubmit((VkQueue)&q, 1, &s[1], VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+    drain(d);
+    assert(qap.app.good == 0 && !qap.app.bad);
+    qap.app.good = Q1_APP_LEARN;
+    qap.app.seen_ns = now_ns();
+    for (int h = 0; h < 2; h++)
+        pw[h].pImageInfo = &ii[h][0];
+    rm_note_writes(2, pw, 0, NULL);
+    memset(runs, 0, sizeof(runs));
+    atomic_store(&calls, 3);
+    const int shown = qmc.latest;
+
+    // a texture that is not known: this frame shows the last picture where it was, and vrcompositor draws the next ones
     frame(cb, 0);
     qap_forget_view((VkImageView)(uintptr_t)(16 * 1 + 1));
     assert(QueueSubmit((VkQueue)&q, 1, &s[1], VK_NULL_HANDLE) == VK_SUCCESS);
     drain(d);
-    assert(runs[3] == 1 && qmc.params[0].buf == -1 && !q1_app_ready(&qap.app, now_ns()));
+    assert(runs[3] == 1 && qmc.params[0].buf == shown && !q1_app_ready(&qap.app, now_ns()) && qap.app.bad == 1);
+    assert(qmc.params[0].half[0].uv[2] == 1 && qmc.params[0].half[0].inside[2] > 0 && qmc.params[0].trivial);
     printf("ok\n");
     return 0;
 }

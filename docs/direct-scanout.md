@@ -11,29 +11,51 @@ around the dashboard. vrcompositor draws an app's picture in its **distortion pa
 Monado's warp has the lens. Steam Link VR had the same fault on 2026-11-11 and got its way out; nothing else on the headset was a scene
 app then, so nobody saw that the way out was the stream's alone.
 
-The pass's uniforms (2800 bytes, `quest1_modifier_pose.c`) begin with how many layers it draws. Since a frame drew at least one, `qs_pictured`
-is true for half a second, and the frames go as a stream's not composited by Monado: the eyes into vrcompositor's own images, its distortion
+The pass's uniforms (2800 bytes, `quest1_modifier_pose.c`) begin with a number that is not 0 when it draws a picture (which of three it is:
+next section). Since a frame drew one, `qs_pictured` is true for half a second, and the frames go as a stream's not composited by Monado: the eyes into vrcompositor's own images, its distortion
 pass stretched over the eye's buffer. An app's frames read their pose from two memories in turn, where the layer kept one
 (`quest1_pose_mems.h`, `test_pose_mems.c`), and the pose is taken at the submit: vrcompositor writes it after the bind.
 
 Checked in snapshots of the panels: helloxr's surroundings show, the dashboard over them, 71.6 frames a second. A real stream at 104 Hz as before (103.7 at
 rest, 0 to 2.4 late frames a minute with Steam's pages at work).
 
-The distortion pass cost an app what it cost the stream before 2026-12-04, ~4 ms of GPU a frame, and the eyes' own passes 3 more, on a ring that goes
-before the app's. Since the same day an app's picture goes to Monado as the stream's does (`quest1_appcopy.c`; quest-games.md, "A frame's time", has why
-and how). **Not run on the headset yet.** The layer built with `tools/headset-dev/app-trace.patch`
-takes "drawapp" in `/tmp/quest1-layer` for the old way, to compare on one boot.
+## 2026-12-24: an app's picture composited by Monado (issue #175)
 
-- **A copy, not the app's own texture** (issue #175). vrclient writes a texture again once vrcompositor's frame is done with it, and Monado warps
-  the same frame again after that, for as long as no newer one comes. The copy runs before the submission that gives the textures back, so
-  nothing about that changes; read in place, each would need a release of Monado's that vrclient has no place for. It is 3.3 million pixels for
-  two eyes of 1230x1327, and up to four buffers of 13 MB, freed 10 s after the last use.
-- **An app slower than the panels**: its newest picture is copied for each of vrcompositor's frames, with the pose it was drawn for. One that
-  stops or dies: no picture after half a second, as before. Another size: the old way until the old buffers are freed (10 s). A frame whose
-  picture is not found: once without it, then the old way for 1 s, 2 s, 4 s, then for good. The dashboard is drawn over it by Monado, as over a stream.
+That pass cost an app what it cost the stream before 2026-12-04, and more: the GPU's rings give vrcompositor's work before the app's. Per
+frame at 72 Hz, with Quake: the distortion pass 3.4 ms, the eyes' images cleared 1.2 to 1.5. Now an app's picture goes the stream's way
+(`src/vklayer-steamvr/quest1_appcopy.c`, rules in `quest1_appcopy.h`): copied into a stream buffer, and put under the frame by Monado in the
+warp it runs anyway. Nothing changes in Monado.
 
-What was called "how many layers the pass draws" here is which picture of the ring of three is the newest, 0 to 2, read in the vertex shader:
-`qs_pictured` holds because an app that draws goes round. One that stops on 0 for more than half a second (loading) is black until its next frame. Open.
+| 72 Hz, the same boot, QuakeQuest, SteamVR's dashboard open over it | Before | Now |
+| --- | ---: | ---: |
+| the game's frames a second | 43 | 71 |
+| GPU busy | 97 % | 85 % |
+| vrcompositor, ms of GPU a frame | 8.8 | 5.5 |
+| Monado's warp, ms | 2.2 | 2.7 |
+
+What is left of vrcompositor's is mostly the dashboard's three panels. In snapshots the picture is where it was, in the same colours, in both eyes.
+
+- **Which picture.** vrclient fills a ring of three textures an eye. vrcompositor's vertex shader takes the newest when it is of the right eye,
+  else the frame's own (`q1_app_slot`). They are bindings 9, 10 and 11 of the pass's descriptor set, one picture each, as many as the pipeline
+  was made for; the shader has them as one array at 9. Reading the array's elements only, the layer knew the first of the three and let go at
+  each try.
+- **When.** vrcompositor writes which is the newest, and its pose, after it recorded the frame. So the copy is recorded at the submit, in a
+  command buffer of the layer's that runs right after vrcompositor's, in the same batch.
+- **A copy, not the app's own texture.** vrclient writes a texture again once vrcompositor's frame is done with it, and Monado warps the same
+  frame again after that, for as long as no newer one comes. The copy runs before the submission that gives the textures back, so nothing about
+  that changes; read in place, each would need a release of Monado's that vrclient has no place for. Up to four buffers of 16 MB for
+  textures of 1444x1444, freed 10 s after the last use.
+- **When the old way is taken**: the first eight frames of an app, looked up at their submit as for a copy; while the picture has another size
+  than the buffers (10 s); and for 1 s, 2 s, 4 s, then for good, when a picture is not known, which should not happen. That one frame shows the
+  last picture where it was. From one way to the other nothing moves: the same uniforms place the picture. It is a little sharper the new way,
+  resampled once instead of twice.
+- **An app that loads, stops or ends.** SteamVR puts a picture of one pixel in the place of those that are not there: it is copied as any other,
+  as vrcompositor's pass would draw it, and says nothing about the app. An app slower than the panels has its newest picture shown again
+  with its own pose.
+- **An app that stops for more than half a second** went black when it stood at the first picture of the ring: that number was taken for a count of
+  layers, 0 for none. An app that drew is now shown until vrcompositor no longer runs the pass (`q1_pose_app_shows`).
+
+The layer built with `tools/headset-dev/app-trace.patch` takes "drawapp" in `/tmp/quest1-layer` for the old way, to compare on one boot.
 
 ## Current state (2026-11-01)
 

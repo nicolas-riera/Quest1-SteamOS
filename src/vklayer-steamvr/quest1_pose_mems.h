@@ -54,5 +54,22 @@ static inline void q1_pose_mem_forget(struct q1_pose_mems *s, uint64_t mem)
 			s->m[k].mem = 0, s->m[k].map = NULL;
 }
 
-//! Whether the pass draws a picture under the eyes': its uniforms begin with how many layers it has, three at most.
-static inline bool q1_pose_layers(uint32_t layers) { return layers >= 1 && layers <= 3; }
+//! Whether the pass draws a picture under the eyes'. Its uniforms begin with which of an app's three pictures is the newest, 0 to 2, written
+//! for each frame while there is an app (read in its vertex shader, 2026-12-24; taken for a count of layers before). It begins at 0 with
+//! nothing yet; one that has gone on from there shows a picture whichever it stands at: a game that stopped at 0 to load something for more than
+//! half a second went black.
+struct q1_pose_app
+{
+	uint64_t last_ns;
+	bool shows;
+};
+
+static inline bool q1_pose_app_shows(struct q1_pose_app *a, uint32_t newest, uint64_t now)
+{
+	if (now - a->last_ns > 500000000ull) // (no frame of the pass: the app went)
+		a->shows = false;
+	a->last_ns = now;
+	if (newest >= 1 && newest <= 3)
+		a->shows = true;
+	return a->shows;
+}

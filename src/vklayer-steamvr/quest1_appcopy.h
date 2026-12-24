@@ -85,6 +85,10 @@ static inline void q1_sizes_del(struct q1_sizes *m, uint64_t h)
 	}
 }
 
+//! SteamVR's own picture of one pixel, in the place of an app's that is not there yet or no more. It is copied as any other, so that the
+//! frame looks as vrcompositor's would, but says nothing of the app's.
+static inline bool q1_app_placeholder(uint32_t w, uint32_t h) { return w < 64 || h < 64; }
+
 struct q1_app
 {
 	uint32_t w, h;     //!< an eye's picture, as the app made it

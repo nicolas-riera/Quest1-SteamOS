@@ -7,7 +7,7 @@
 // (2026-12-24, docs/quest-games.md "A frame's time"). A stream has no such rival on the headset, its game runs on the PC.
 //
 // So the app's picture goes the stream's way: copied into a stream buffer, under the frame, by Monado. What differs is where it comes from:
-// - each eye has a texture of its own, one of a ring of three that vrclient fills in the app (binding 9 of the pass's descriptor set);
+// - each eye has a texture of its own, one of a ring of three that vrclient fills in the app (bindings 9 to 11 of the pass's descriptor set);
 // - vrcompositor writes which one is the newest, and its pose, after it recorded the frame (qsp_submit). So the copy is recorded at the
 //   submit, in a command buffer of the layer's, run right after vrcompositor's: before the submission that tells the app that the frame is
 //   done with its textures.
@@ -92,7 +92,7 @@ static void qap_forget_view(VkImageView view)
 	pthread_mutex_unlock(&qap.lock);
 }
 
-//! The picture that a set of the pass has in place `slot` of its three (rm_set's app); no view when it is not known, or a placeholder.
+//! The picture that a set of the pass has in place `slot` of its three (rm_set's app); no view when it is not known.
 static struct qap_tex qap_of_set(VkDescriptorSet set, uint32_t slot)
 {
 	struct qap_tex t = {0};
@@ -106,11 +106,7 @@ static struct qap_tex qap_of_set(VkDescriptorSet set, uint32_t slot)
 	pthread_mutex_lock(&qap.lock);
 	const bool known = q1_sizes_get(&qap.view, (uint64_t)t.view, &t.w, &t.h);
 	pthread_mutex_unlock(&qap.lock);
-	if (!known)
-		t.w = t.h = 0;
-	if (t.w < 64 || t.h < 64)
-		t.view = VK_NULL_HANDLE;
-	return t;
+	return known ? t : (struct qap_tex){0};
 }
 
 //! What a set has in its three places, for the log
@@ -141,6 +137,8 @@ static bool qap_showing(void) { return atomic_load(&qs_app_ns) && qs_pictured() 
 static void qap_looked(const struct qap_tex t[2])
 {
 	const bool found = t[0].view && t[1].view && t[0].w == t[1].w && t[0].h == t[1].h;
+	if (t[0].view && t[1].view && (q1_app_placeholder(t[0].w, t[0].h) || q1_app_placeholder(t[1].w, t[1].h)))
+		return;
 	pthread_mutex_lock(&qap.lock);
 	const bool was = q1_app_ready(&qap.app, now_ns());
 	q1_app_look(&qap.app, found, t[0].w, t[0].h, now_ns());

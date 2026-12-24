@@ -60,6 +60,8 @@ int main(void)
 	CHECK(q1_app_ready(&a, t));
 	CHECK(!q1_app_ready(&a, t + 2000 * ms)); // (gone)
 
+	CHECK(q1_app_placeholder(1, 1) && !q1_app_placeholder(1444, 1444));
+
 	// sizes by handle: thousands at once, and none lost as others go
 	struct q1_sizes m = {0};
 	uint32_t w, h;

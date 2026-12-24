@@ -91,15 +91,16 @@ static void qsp_note_copy(VkDevice device, VkDeviceMemory smem, VkDeviceSize off
 	}
 	const uint8_t *map = k >= 0 ? qsp.mems.m[k].map : NULL;
 	pthread_mutex_unlock(&qsp.lock);
-	uint32_t layers = 0; // how many the pass draws, as written for the last frame
+	uint32_t layers = 0; // which of the app's pictures is the newest, as written for the last frame
 	if (map)
 		memcpy(&layers, map + off, sizeof(layers));
-	if (q1_pose_layers(layers))
+	static struct q1_pose_app app; // (the render thread's)
+	if (map && q1_pose_app_shows(&app, layers, now_ns()))
 		atomic_store(&qs_app_ns, now_ns()); // (quest1_scanout.c, qs_pictured)
 	static uint32_t was = ~0u;
 	static int logged;
-	if (layers != was && logged++ < 40)
-		LOG("the distortion pass draws %u layers of an app or a stream\n", layers);
+	if (layers != was && logged++ < 4)
+		LOG("the distortion pass draws picture %u of an app or a stream\n", layers);
 	was = layers;
 }
 

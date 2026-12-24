@@ -691,6 +691,20 @@ static bool qap_submit(struct device *d, const struct qap_tex tex[2], const bool
 	return true;
 }
 
+//! A frame of an app whose picture was not found: made one of the last picture, with no view of it (qmc_keep_view has the last).
+static void qmc_last(struct q1d_stream *st)
+{
+	const uint32_t empty = st->empty;
+	memset(st, 0, sizeof(*st));
+	pthread_mutex_lock(&qmc.lock);
+	st->buf = qmc.latest;
+	pthread_mutex_unlock(&qmc.lock);
+	st->empty = empty;
+	st->srgb = 1;
+	for (int c = 0; c < 3; c++)
+		st->scale[c] = st->post[c] = 1.0f;
+}
+
 //! vkQueueSubmit, after the stream pose's snapshots are settled (qsp_submit): the parameters of each composited frame
 //! in these command buffers, for its Q1D_FRAME. An app's picture is copied by a command buffer to run after submits[*at]'s: returned.
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at)
@@ -777,12 +791,15 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			}
 			if (cap.app) {
 				VkCommandBuffer cbx = VK_NULL_HANDLE;
-				const bool ok = st.buf >= 0 && !extra && qap_submit(device_of(cb), tex, have_app, &st, &cbx);
+				const bool uniforms = st.buf >= 0;
+				const bool ok = uniforms && !extra && qap_submit(device_of(cb), tex, have_app, &st, &cbx);
+				if (!ok) // (the last picture, from where it was last seen, rather than none)
+					qmc_last(&st);
 				if (ok && cbx) {
 					extra = cbx;
 					*at = s;
 				}
-				for (int h = 0; h < 2 && ok; h++) {
+				for (int h = 0; h < 2; h++) {
 					kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
 					if (!cap.empty)
 						qer_cover(cap.idx, h, &st.half[h]); // (this frame's, not the kept view's)
@@ -792,13 +809,13 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					q1_app_failed(&qap.app, now_ns());
 					if (qap.said++ < 40)
 						LOG("an app's picture was not found at the submit (uniforms %d, textures %d %d): the old way for a while\n",
-						    st.buf >= 0, tex[0].view != 0, tex[1].view != 0);
+						    uniforms, tex[0].view != 0, tex[1].view != 0);
+				} else if (cbx && (q1_app_placeholder(tex[0].w, tex[0].h) || q1_app_placeholder(tex[1].w, tex[1].h))) {
+					q1_app_given(&qap.app, qap.app.w, qap.app.h, now_ns());
 				} else if (cbx && !q1_app_given(&qap.app, tex[0].w, tex[0].h, now_ns()) && qap.said++ < 40) {
 					LOG("an app's picture is %ux%u an eye now: the old way for a while\n", tex[0].w, tex[0].h);
 				}
 				pthread_mutex_unlock(&qap.lock);
-				if (!ok)
-					st.buf = -1;
 			}
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;
