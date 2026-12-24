@@ -96,13 +96,13 @@ warp_half(const struct warp_job *J, int h)
 		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, sizeof(m->made));
 		q1_soa_inner(&m->on, &st->half[h], m->imask, WARP_NV);
 		for (int i = 0; st->empty && i < WARP_NV; i++) { // an empty frame's border: 3 texels inside its buffer
-			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1));
+			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1) * 0x21);
 		}
 	}
 	// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
 	// the split took 6 ms of CPU a warp, 2026-12-04)
 	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
-	V->ninner[h] = V->nfree[h] = 0;
+	V->ninner[h] = V->nfree[h] = V->ncore[h] = V->ncfree[h] = 0;
 	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
 	const uint32_t ncells = V->ncull[h];
 	const struct q1_cover_grid held = {m->at.u0, m->at.u1, m->at.v0, m->at.v1, (float)D->in_w, (float)D->in_h, st->half[h].cells, m->fmask};
@@ -128,6 +128,12 @@ warp_half(const struct warp_job *J, int h)
 		                                V->ncull[h]);
 		if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
 			V->nfree[h] = q1_cover_split(&held, m->list, V->ninner[h]);
+		}
+		if (sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1] && P->comp_core[keyed][0] != VK_NULL_HANDLE &&
+		    P->comp_core[keyed][1] != VK_NULL_HANDLE) {
+			uint16_t *rest = m->list + V->ninner[h];
+			V->ncore[h] = warp_split_core(m->imask, rest, V->ncull[h] - V->ninner[h]);
+			V->ncfree[h] = st->empty ? V->ncore[h] : covers ? q1_cover_split(&held, rest, V->ncore[h]) : 0;
 		}
 	}
 	memcpy(V->iptr + V->nidx * (1 + h), m->list, ncells * sizeof(uint16_t));
@@ -487,8 +493,20 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h] - V->nfree[h], 1, V->nfree[h], 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
-			if (V->ncull[h] > V->ninner[h]) {
-				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+			if (V->ncore[h] > 0) { // those wholly in the sharp inset: it alone is read
+				if (V->ncfree[h] > 0) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp_core[keyed][1]);
+					vk->vkCmdDrawIndexed(cmd, V->ncfree[h], 1, V->ninner[h], 0, 0);
+				}
+				if (V->ncore[h] > V->ncfree[h]) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp_core[keyed][0]);
+					vk->vkCmdDrawIndexed(cmd, V->ncore[h] - V->ncfree[h], 1, V->ninner[h] + V->ncfree[h], 0, 0);
+				}
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			}
+			const uint32_t outer = V->ninner[h] + V->ncore[h]; // the frame's edge, the picture's view's, the inset's
+			if (V->ncull[h] > outer) {
+				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - outer, 1, outer, 0, 0);
 			}
 			VkRect2D csc;
 			VkPipeline hpipe = P->comp[keyed][1];

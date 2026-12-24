@@ -389,6 +389,13 @@ static uint32_t qmc_key(struct qcp_key *k)
 	pthread_mutex_unlock(&qmc.lock);
 	const float m[4] = {c == 1 || c == 5 || c == 6, c == 2 || c == 4 || c == 6, c == 3 || c == 4 || c == 5, 0};
 	memcpy(k->mask, m, sizeof(m));
+	static float said[4]; // (the render thread's)
+	static uint32_t said_c;
+	if (c && (c != said_c || memcmp(said, k->key, sizeof(said)))) {
+		LOG("stream: the key colour %u taken out as the picture is copied: gone from %.2f, opaque under %.2f, floor %.2f, %s\n", c, k->key[1], k->key[0],
+		    k->key[2], k->key[3] > 0 ? "sRGB" : "linear");
+		memcpy(said, k->key, sizeof(said)), said_c = c;
+	}
 	return c;
 }
 

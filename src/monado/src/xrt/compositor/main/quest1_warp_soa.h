@@ -257,10 +257,14 @@ q1_soa_inner(const struct q1_soa *f, const struct q1d_stream_half *sh, uint8_t *
 	const float a = sh->inside[0] - sh->inside[2], d = sh->inside[0] + sh->inside[2], b = sh->inside[1] - sh->inside[3],
 	            e = sh->inside[1] + sh->inside[3];
 	const float p0 = sh->place[0], p1 = sh->place[1], p2 = sh->place[2], p3 = sh->place[3];
+	// inside of where the inset blends (it is alone up to 80 % of its half size: inset_w in quest1_compose_spv.h), a little less
+	const float mu = (p0 + p2) * 0.5f, mv = (p1 + p3) * 0.5f, hu = (p2 - p0) * 0.399f, hv = (p3 - p1) * 0.399f;
+	const float c0 = mu - hu, c1 = mv - hv, c2 = mu + hu, c3 = mv + hv;
 	for (int i = 0; i < n; i++) {
+		const uint32_t core = (u0[i] > c0) & (u1[i] < c2) & (v0[i] > c1) & (v1[i] < c3);
 		const uint32_t in = (u0[i] > a) & (u1[i] < d) & (v0[i] > b) & (v1[i] < e);
 		mask[i] = (uint8_t)((in ? 1u : 0u) | (u1[i] <= p0 ? 2u : 0u) | (u0[i] >= p2 ? 4u : 0u) | (v1[i] <= p1 ? 8u : 0u) |
-		                    (v0[i] >= p3 ? 16u : 0u));
+		                    (v0[i] >= p3 ? 16u : 0u) | (core ? 32u : 0u));
 	}
 }
 
