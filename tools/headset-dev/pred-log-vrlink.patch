@@ -2,13 +2,13 @@
 # /tmp/q1-shimreplay: the head of /tmp/q1hd/headrec.txt (tools/headset-dev/headrec.py: lines "t_ns qx qy qz qw wx wy wz px py pz
 # vx vy vz", the angular rate in the head's frame, no place in an older file; a recorded one is the wearer's: keep it local, delete
 # it after) replaces the head given to vrlink, from its start each time the flag appears, looped. /tmp/q1-predlog: each vrlink
-# submit's pose (/tmp/q1pred-sub.txt) and the head, as the driver gave it and as the PC was told it (/tmp/q1pred-head.txt).
+# submit's pose and when it is lit (/tmp/q1pred-sub.txt) and the head, as the driver gave it and as the PC was told it (/tmp/q1pred-head.txt).
 # /tmp/q1-head-plain: the PC is told the head as measured, not its line (quest1_head_line.h), to compare the two in one stream.
 # Analysis: tools/headset-dev/predfit.py (tools/headset-dev/README.md).
 # Compare settings within one stream session only: the PC's prediction horizon changes between sessions (30-97 ms).
 --- a/src/v4l2shim/quest1_vrlink.c
 +++ b/src/v4l2shim/quest1_vrlink.c
-@@ -2890,6 +2890,28 @@
+@@ -3077,6 +3077,30 @@
  	} else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < EMPTY_PASS_NS) {
  		return 0; // VRCompositorError_None
  	}
@@ -31,13 +31,15 @@
 +			fprintf(lf, "%llu", (unsigned long long)now);
 +			for (int i = 0; i < 12; i++)
 +				fprintf(lf, " %.6f", m[i]);
-+			fprintf(lf, "\n");
++			// when it is lit, at the middle of the panels, while vrlink goes by their vsync: the next tick takes it (0: not known)
++			int64_t vs, per, lead;
++			fprintf(lf, " %lld\n", pace.last && pace_own(&vs, &per, &lead) ? (long long)(pace.last + per + lead + per / 2) : 0ll);
 +		}
 +	}
  	flash_watch(frame, picture, !picture && !eye_l && !eye_r && !count, now);
  	if (picture) {
  		rec_add('S', (uint32_t)frame, 0, 0, 0, 0);
-@@ -2976,6 +2998,72 @@
+@@ -3168,6 +3192,72 @@
  	memcpy(o + RAW_DFH_TRANSLATION, t, sizeof(t));
  }
  
@@ -110,7 +112,7 @@
  static uint64_t raw_pose(void *self, uint32_t dev, void *out)
  {
  	uint64_t r = real_raw_pose(self, dev, out);
-@@ -3004,6 +3092,7 @@
+@@ -3196,6 +3286,7 @@
  		memcpy(&p, shm, sizeof(p));
  		__atomic_thread_fence(__ATOMIC_ACQUIRE);
  	} while (((seq & 1) || seq != __atomic_load_n(&shm->seq, __ATOMIC_RELAXED)) && ++tries < 100);
@@ -118,7 +120,7 @@
  	double q[4];
  	memcpy(q, o + RAW_ROTATION, sizeof(q));
  	double qn = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-@@ -3020,6 +3109,34 @@
+@@ -3212,6 +3303,34 @@
  		memcpy(is.q, p.q, sizeof(is.q)), memcpy(is.p, p.pos, sizeof(is.p));
  		memcpy(is.w, p.ang, sizeof(is.w)), memcpy(is.v, p.vel, sizeof(is.v));
  		q1_head_line(&head_line, p.time_ns, &is, &line);
