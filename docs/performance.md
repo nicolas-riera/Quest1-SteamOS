@@ -407,6 +407,14 @@ Only a restart of SteamVR brought it back. `quest1_layouts.h` keeps every layout
 known set was made with even longer: a set may outlive its layout, its copy needs one (`test_layouts.c`). Seven streams in
 a row, then three with little memory left: 242 layouts, 0 splits, 70-72 fps.
 
+**The sets had the same fault, later** (2026-12-24, found by reading, not seen on the headset). Their table had 4096 entries, 16
+places for each, and none was ever taken out: sets of streams long over filled it until a new one took the place of one that every
+frame uses, and its draws then split their pass. In a model with 25 sets a stream that comes after 70 to 130 streams, with 100
+after 20 to 40. Those sets also kept their layouts alive, ~18 more after each stream. `quest1_sets.h`: the table grows, and a set
+leaves it with `vkFreeDescriptorSets` or its pool's reset or end, its layout too when it was the last one that kept it
+(`test_sets.c`). To check on the headset: "render pass merge" still says 0 splits and as many copies, before, during and after a
+stream.
+
 ## 2026-12-22: what the controllers cost, and other closed leads
 
 - **The two controllers drawn cost 0.7-0.8 ms of GPU a vsync**, not the ~2 ms noted before (issue #56): both held
