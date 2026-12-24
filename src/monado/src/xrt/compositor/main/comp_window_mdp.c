@@ -47,6 +47,7 @@
 #include "quest1_warp_jump.h"
 #include "quest1_spect_spv.h"
 #include "quest1_page.h"
+#include "quest1_warp_soa.h"
 #include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
 #include "quest1_compose_spv.h"
@@ -55,6 +56,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
 #include <sys/stat.h>

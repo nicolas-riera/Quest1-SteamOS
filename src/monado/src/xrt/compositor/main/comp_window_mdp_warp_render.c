@@ -51,6 +51,145 @@ warp_hud_scissor(const struct mdp_direct *D, const float *mesh, const float *rec
 	return true;
 }
 
+//! What the two halves' lists and meshes of a warp are made from (warp_half)
+struct warp_job
+{
+	const struct mdp_direct *D;
+	struct direct_vk *V;
+	const struct warp_pipes *P;
+	const float *delta_top, *delta_bot;
+	const struct direct_buf *pics[2];
+	const struct q1d_page *pg; //!< NULL: no panel left out
+	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
+	bool keyed;
+};
+
+//! One half's vertices and the lists of its cells, into the vertex and index buffers
+static void
+warp_half(const struct warp_job *J, int h)
+{
+	const struct mdp_direct *D = J->D;
+	struct direct_vk *V = J->V;
+	const struct warp_pipes *P = J->P;
+	const struct q1d_stream *st = &D->latest_frame.stream;
+	const struct q1d_page *pg = J->pg;
+	const bool keyed = J->keyed;
+	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
+	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
+	// write-combined); a set for each half: the two are made at once
+	static struct warp_half_mem
+	{
+		float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)], made[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+		struct q1_soa at, on; // (each vertex's places as arrays, quest1_warp_soa.h)
+		uint32_t cmask[WARP_NV]; // each vertex against what the frame holds
+		uint16_t fmask[WARP_NV], list[WARP_GRID * WARP_GRID * 6];
+		uint8_t imask[WARP_NV], gmask[WARP_NV];
+	} mem[2];
+	struct warp_half_mem *m = &mem[h];
+	warp_build_mesh(D, h, J->delta_top, J->delta_bot, m->cpu, m->fmask);
+	memcpy(V->vptr + h * mesh_floats, m->cpu, sizeof(m->cpu));
+	q1_soa_from(&m->at, m->cpu, WARP_NV);
+	const struct direct_buf *pic = J->pics[h];
+	if (pic != NULL) {
+		q1_soa_picture(&st->half[h], &m->at, &m->on, WARP_NV);
+		q1_soa_to(&m->on, m->cpu, m->made, 0, WARP_NV);
+		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, sizeof(m->made));
+		q1_soa_inner(&m->on, &st->half[h], m->imask, WARP_NV);
+		for (int i = 0; st->empty && i < WARP_NV; i++) { // an empty frame's border: 3 texels inside its buffer
+			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1));
+		}
+	}
+	// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
+	// the split took 6 ms of CPU a warp, 2026-12-04)
+	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
+	V->ninner[h] = V->nfree[h] = 0;
+	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
+	const uint32_t ncells = V->ncull[h];
+	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover <= Q1D_COVERS;
+	if (covers) {
+		q1_soa_cover(&m->at, (const float(*)[4])st->half[h].cover, st->half[h].ncover, m->cmask, WARP_NV);
+	}
+	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
+		q1_soa_page_mask(&m->at, pg->half[h].rect, m->gmask, WARP_NV);
+		int from;
+		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
+		from *= WARP_GRID + 1;
+		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
+		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
+		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
+		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
+		V->ncull[h] = q1_page_split(m->gmask, m->list, ncells, &V->page_edge[h], &V->page_in[h]);
+		if (covers) { // those the frame holds nothing over come first
+			uint16_t *in = m->list + V->ncull[h] + V->page_edge[h];
+			V->page_free[h] = q1_cover_split(m->cmask, m->fmask, st->half[h].ncover, in, V->page_in[h]);
+		}
+	}
+	if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
+		const struct q1d_stream_half *sh = &st->half[h];
+		V->ninner[h] = warp_split_inner(m->imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], m->list,
+		                                V->ncull[h]);
+		if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
+			V->nfree[h] = q1_cover_split(m->cmask, m->fmask, sh->ncover, m->list, V->ninner[h]);
+		}
+	}
+	memcpy(V->iptr + V->nidx * (1 + h), m->list, ncells * sizeof(uint16_t));
+}
+
+//! The left half is made by a thread of its own while the vsync thread makes the right one: at 104 Hz a warp has 6 ms from its tick to its
+//! commit, the GPU needs 4 to 5 of them, and the meshes one after the other 1.3 (2026-12-24)
+static struct
+{
+	pthread_t thread;
+	sem_t go, done;
+	int state; //!< 0 not made yet, 1 runs, -1 cannot
+	const struct warp_job *job;
+} warp_helper;
+
+static void *
+warp_helper_func(void *ptr)
+{
+	(void)ptr;
+	pthread_setname_np(pthread_self(), "Quest1 warp 2");
+	struct sched_param sp = {.sched_priority = MDP_VSYNC_RT_PRIO};
+	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+	cpu_set_t big;
+	CPU_ZERO(&big);
+	for (int c = 4; c < 8; c++) {
+		CPU_SET(c, &big);
+	}
+	pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
+	for (;;) {
+		while (sem_wait(&warp_helper.go) != 0) {
+		}
+		warp_half(warp_helper.job, 1);
+		sem_post(&warp_helper.done);
+	}
+	return NULL;
+}
+
+static void
+warp_halves(const struct warp_job *job)
+{
+	if (warp_helper.state == 0) {
+		lens_inverse_init(); // (a table of both)
+		warp_helper.state = sem_init(&warp_helper.go, 0, 0) == 0 && sem_init(&warp_helper.done, 0, 0) == 0 &&
+		                            pthread_create(&warp_helper.thread, NULL, warp_helper_func, NULL) == 0
+		                        ? 1
+		                        : -1;
+	}
+	warp_helper.job = job;
+	if (warp_helper.state == 1) {
+		sem_post(&warp_helper.go);
+	}
+	warp_half(job, 0);
+	if (warp_helper.state == 1) {
+		while (sem_wait(&warp_helper.done) != 0) {
+		}
+	} else {
+		warp_half(job, 1);
+	}
+}
+
 //! The cells of half h that show a panel read from its own texture (`pic`: the picture under it, or NULL), in the open pass
 static void
 warp_draw_page(struct mdp_target *t,
@@ -206,55 +345,13 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 	}
 	int64_t tm0 = os_monotonic_get_ns();
-	for (int h = 0; h < 2; h++) {
-		// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
-		// write-combined)
-		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-		static uint16_t fmask[WARP_NV];
-		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
-		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
-		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-		const struct direct_buf *pic = pics[h];
-		if (pic != NULL) {
-			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
-			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
-		}
-		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
-		// the split took 6 ms of CPU a warp, 2026-12-04)
-		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
-		static uint16_t list[WARP_GRID * WARP_GRID * 6];
-		static uint8_t imask[WARP_NV];
-		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
-		V->ninner[h] = V->nfree[h] = 0;
-		V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
-		const uint32_t ncells = V->ncull[h];
-		static uint32_t cmask[WARP_NV]; // each vertex against what the frame holds: made once
-		const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover <= Q1D_COVERS;
-		if (covers) {
-			warp_cover_masks(cpu, &st->half[h], cmask);
-		}
-		if (page != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
-			static float gcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-			static uint8_t gmask[WARP_NV];
-			warp_build_page_mesh(&pg->half[h], cpu, gcpu, gmask);
-			memcpy(V->vptr + (6 + h) * mesh_floats, gcpu, sizeof(gcpu));
-			V->ncull[h] = q1_page_split(gmask, list, ncells, &V->page_edge[h], &V->page_in[h]);
-			if (covers) { // those the frame holds nothing over come first
-				uint16_t *in = list + V->ncull[h] + V->page_edge[h];
-				V->page_free[h] = q1_cover_split(cmask, fmask, st->half[h].ncover, in, V->page_in[h]);
-			}
-		}
-		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
-			const struct q1d_stream_half *sh = &st->half[h];
-			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
-			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
-			                                V->ncull[h]);
-			if (covers && P->comp[keyed][3] != VK_NULL_HANDLE) {
-				V->nfree[h] = q1_cover_split(cmask, fmask, sh->ncover, list, V->ninner[h]);
-			}
-		}
-		memcpy(V->iptr + V->nidx * (1 + h), list, ncells * sizeof(uint16_t));
-	}
+	const struct warp_job job = {
+	    .D = D, .V = V, .P = P, .delta_top = delta_top, .delta_bot = delta_bot, .pics = {pics[0], pics[1]},
+	    .pg = page != NULL ? pg : NULL,
+	    .hmask = {hud != NULL && (hud_halves & 1u) ? hmask[0] : NULL, hud != NULL && (hud_halves & 2u) ? hmask[1] : NULL},
+	    .keyed = keyed,
+	};
+	warp_halves(&job);
 	static int inner_logged;
 	if (V->ninner[0] > 0 && !inner_logged++) {
 		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,

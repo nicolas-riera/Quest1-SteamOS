@@ -23,6 +23,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "quest1_strips.h"
+
 #define EXPORT __attribute__((visibility("default")))
 
 static void *angle;
@@ -293,6 +295,28 @@ static void q1_trace_glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1, int d
 		        sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter, rd, dr, before, after);
 }
 
+// The same copy, in strips that each go to the GPU by themselves (quest1_strips.h)
+#define GL_COLOR_BUFFER_BIT 0x4000
+static void q1_glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, unsigned int mask,
+                                 unsigned int filter)
+{
+	static void (*blit)(int, int, int, int, int, int, int, int, unsigned int, unsigned int);
+	static void (*flush)(void);
+	if (!blit) {
+		*(void **)&flush = gl("glFlush");
+		*(void **)&blit = gl("glBlitFramebuffer");
+	}
+	int a0, a1, b0, b1, i = 0;
+	const int sw = sx1 > sx0 ? sx1 - sx0 : sx0 - sx1, dw = dx1 > dx0 ? dx1 - dx0 : dx0 - dx1;
+	if (mask == GL_COLOR_BUFFER_BIT && sw == dw && sw >= 1024 && flush)
+		for (; i < Q1_STRIPS && q1_strip(sy0, sy1, dy0, dy1, i, &a0, &a1, &b0, &b1); i++) {
+			blit(sx0, a0, sx1, a1, dx0, b0, dx1, b1, mask, filter);
+			flush();
+		}
+	if (!i)
+		blit(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter);
+}
+
 // --- the decoder's frames, with no copy
 //
 // The client shows a decoded frame through an SDL NV12 texture (two OpenGL textures: Y, and UV sampled as .rg)
@@ -534,6 +558,34 @@ static void q1_glTexImage2D_bgra(unsigned int target, int level, int ifmt, int w
 	p(target, level, ifmt, w, h, border, fmt, type, px);
 }
 
+// ... and each frame's pixels go in in strips too (quest1_strips.h): the 8 MB at once held the GPU as long as the copy after it.
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+static void q1_glTexSubImage2D(unsigned int target, int level, int x, int y, int w, int h, unsigned int fmt, unsigned int type,
+                               const void *px)
+{
+	static void (*p)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void *);
+	static void (*get)(unsigned int, int *);
+	static void (*flush)(void);
+	if (!p) {
+		*(void **)&get = gl("glGetIntegerv");
+		*(void **)&flush = gl("glFlush");
+		if (!(*(void **)&p = gl("glTexSubImage2D")))
+			return;
+	}
+	int i = 0;
+	if (target == GL_TEXTURE_2D && w >= 1024 && type == GL_UNSIGNED_BYTE && (fmt == GL_RGBA || fmt == GL_BGRA_EXT) && px && get && flush) {
+		int row = 0, a0, a1, b0, b1;
+		get(GL_UNPACK_ROW_LENGTH, &row);
+		const size_t stride = (size_t)(row > 0 ? row : w) * 4;
+		for (; i < Q1_STRIPS && q1_strip(0, h, y, y + h, i, &a0, &a1, &b0, &b1); i++) {
+			p(target, level, x, b0, w, b1 - b0, fmt, type, (const char *)px + (size_t)a0 * stride);
+			flush();
+		}
+	}
+	if (!i)
+		p(target, level, x, y, w, h, fmt, type, px);
+}
+
 // vrclient imports the texture it shares with vrcompositor (vrcompositor allocates it and exports its memory as an
 // OPAQUE_FD) with glTexStorageMem2DEXT. Two things are changed there.
 //
@@ -614,6 +666,8 @@ EXPORT void *eglGetProcAddress(const char *name)
 	}
 	if (!strcmp(name, "glTexImage2D"))
 		return tex_image_lookup(name);
+	if (!strcmp(name, "glTexSubImage2D") && getenv("QUEST1_ANGLE_BGRA_TEX") && gl(name))
+		return (void *)q1_glTexSubImage2D;
 	if (!strcmp(name, "glTexStorageMem2DEXT"))
 		return (void *)q1_glTexStorageMem2DEXT;
 	// vrclient asks for "pglFramebufferRenderbuffer" (its own name for the pointer): the function meant
@@ -638,6 +692,8 @@ EXPORT void *eglGetProcAddress(const char *name)
 	void *p = !strcmp(name, "glRenderbufferStorage") ? (void *)q1_glRenderbufferStorage : gl(name);
 	if (p && trace > 0 && !strcmp(name, "glBlitFramebuffer"))
 		p = (void *)q1_trace_glBlitFramebuffer;
+	else if (p && !strcmp(name, "glBlitFramebuffer"))
+		p = (void *)q1_glBlitFramebuffer;
 	if (!p && !strcmp(name, "glCheckNamedFramebufferStatus"))
 		p = (void *)q1_glCheckNamedFramebufferStatus;
 	// desktop OpenGL's ARB names of what OpenGL ES has in core (the client's frame import asks for

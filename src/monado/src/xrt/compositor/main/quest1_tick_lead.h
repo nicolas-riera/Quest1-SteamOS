@@ -12,7 +12,9 @@
  * notification, and it is 12.5 again at the next vsync; back to 9.5 after a second without.
  *
  * At 90 Hz a period (11.1 ms) is shorter than that: the tick then comes Q1_TICK_AFTER_VSYNC_NS after the vsync before, about
- * where 12.5 ms put it at 72, and the warp has what is left (docs/direct-scanout.md, "90 Hz").
+ * where 12.5 ms put it at 72, and the warp has what is left (docs/direct-scanout.md, "90 Hz"). At 104 Hz (9.6 ms) that left 4.9 ms until
+ * the commit, too little with Steam at work over a stream: with something over the picture it comes Q1_TICK_AFTER_VSYNC_BUSY_NS after it
+ * (2026-12-24, docs/performance.md); a game alone keeps the pose that is fresher.
  *
  * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
  */
@@ -26,13 +28,15 @@
 #define Q1_TICK_LEAD_STREAM_NS 9500000
 #define Q1_TICK_LEAD_ALONE 72u
 #define Q1_TICK_AFTER_VSYNC_NS 1200000
+#define Q1_TICK_AFTER_VSYNC_BUSY_NS 300000
 
 //! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them. `period`: a vsync's.
 static inline int64_t
 q1_tick_lead(uint32_t *n, bool alone, int64_t period)
 {
 	*n = alone ? (*n < Q1_TICK_LEAD_ALONE ? *n + 1 : *n) : 0;
-	const int64_t lead = *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
-	const int64_t most = period - Q1_TICK_AFTER_VSYNC_NS;
+	const bool long_alone = *n >= Q1_TICK_LEAD_ALONE;
+	const int64_t lead = long_alone ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
+	const int64_t most = period - (long_alone ? Q1_TICK_AFTER_VSYNC_NS : Q1_TICK_AFTER_VSYNC_BUSY_NS);
 	return lead < most ? lead : most;
 }

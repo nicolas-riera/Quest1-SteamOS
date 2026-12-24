@@ -720,61 +720,6 @@ struct warp_page_push
 	float rect[4];
 };
 
-//! The panel's texture coordinates for half buffer `frame`'s mesh (as warp_build_stream_mesh), where a cell of it may show the panel
-//! (quest1_page.h), and each vertex's q1_page_mask
-static void
-warp_build_page_mesh(const struct q1d_page_half *ph, const float *frame, float *out, uint8_t *mask)
-{
-	const float m = 0.1f; // of the buffer: more than a cell
-	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
-		const float *f = frame + WARP_VTX_FLOATS * i;
-		float *o = out + WARP_VTX_FLOATS * i;
-		mask[i] = q1_page_mask(f + 2, ph->rect);
-		o[0] = f[0];
-		o[1] = f[1];
-		const bool near = f[4] > ph->rect[0] - m && f[4] < ph->rect[2] + m && f[5] > ph->rect[1] - m && f[5] < ph->rect[3] + m;
-		for (int k = 0; k < 3; k++) {
-			float uv[2] = {0, 0};
-			if (near) {
-				q1_page_uv(ph, f[2 + 2 * k], f[3 + 2 * k], uv, NULL);
-			}
-			o[2 + 2 * k] = uv[0];
-			o[3 + 2 * k] = uv[1];
-		}
-	}
-}
-
-//! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
-//! plain memory): each channel's place in the frame's buffer taken through vrcompositor's re-projection of the picture
-//! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
-//! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
-//! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
-static void
-warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
-{
-	const float *m = sh->h;
-	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
-		const float *f = frame + WARP_VTX_FLOATS * i;
-		float *o = out + WARP_VTX_FLOATS * i;
-		o[0] = f[0];
-		o[1] = f[1];
-		for (int k = 0; k < 3; k++) {
-			float u = f[2 + 2 * k], v = f[3 + 2 * k], su = -10.0f, sv = -10.0f; // -10: black (behind the eye)
-			if (u > -5.0f) {
-				float x = 2.0f * u - 1.0f, y = 1.0f - 2.0f * v;
-				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
-				if (cw > 1e-6f) {
-					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
-					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
-					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
-				}
-			}
-			o[2 + 2 * k] = su;
-			o[3 + 2 * k] = sv;
-		}
-	}
-}
-
 #define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
 
 //! Whether a cell whose corners' masks (warp_vertex_mask) AND to a shows nothing: for every channel, its four corners
@@ -809,40 +754,10 @@ warp_cull(const struct mdp_direct *D, const uint16_t *frame, const uint16_t *hud
 	return n;
 }
 
-//! Per vertex, for warp_split_inner: bit 0 when every channel's place is inside the picture's view and, in an empty
-//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_mask; NULL: a frame with something drawn, whose
-//! buffer is read anyway); bits 1-4 when all three lie left of, right of, above, below the inset.
-static void
-warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
-{
-	for (int i = 0; i < WARP_NV; i++) {
-		const float *v = pic + WARP_VTX_FLOATS * i + 2;
-		uint8_t m = frame == NULL || ((frame[i] >> 12) & 1) ? 0x1f : 0x1e;
-		for (int k = 0; k < 3; k++) {
-			const float u = v[2 * k], w = v[2 * k + 1];
-			if (fabsf(u - sh->inside[0]) >= sh->inside[2] || fabsf(w - sh->inside[1]) >= sh->inside[3]) {
-				m &= (uint8_t)~1u;
-			}
-			m &= (uint8_t)(1u | (u <= sh->place[0]) << 1 | (u >= sh->place[2]) << 2 | (w <= sh->place[1]) << 3 |
-			               (w >= sh->place[3]) << 4);
-		}
-		mask[i] = m;
-	}
-}
-
-//! Per vertex, where it lies against each part of the frame that something was drawn into (quest1_warp_cover.h)
-static void
-warp_cover_masks(const float *mesh, const struct q1d_stream_half *sh, uint32_t *mask)
-{
-	for (int i = 0; i < WARP_NV; i++) {
-		mask[i] = q1_cover_mask(mesh + WARP_VTX_FLOATS * i + 2, sh->cover, sh->ncover);
-	}
-}
-
 //! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
 //! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 //! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
-//! corners decide (masks: warp_inner_masks). Returns how many indices the first run has. Tested per pixel, the border,
+//! corners decide (masks: q1_soa_inner). Returns how many indices the first run has. Tested per pixel, the border,
 //! the view and the inset cost ~0.45 ms of the 3.4 a vsync (2026-12-04).
 static uint32_t
 warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)

@@ -1,0 +1,129 @@
+// Copyright 2026, Quest1-SteamOS contributors
+// SPDX-License-Identifier: BSL-1.0
+// test_warp_soa.c: quest1_warp_soa.h gives what the functions for one vertex give (quest1_page.h, quest1_warp_cover.h), and what
+// comp_window_mdp_warp.c did for the picture and its inner cells until 2026-12-24.
+// Build: gcc -std=gnu11 -O2 test_warp_soa.c -o test_warp_soa -lm
+#include "quest1_warp_soa.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static int fails;
+#define CHECK(c) \
+	do { \
+		if (!(c) && fails++ < 10) \
+			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
+	} while (0)
+#define N 1681
+
+static float
+rnd(float a, float b)
+{
+	return a + (b - a) * (float)rand() / (float)RAND_MAX;
+}
+
+int
+main(void)
+{
+	static float mesh[8 * N], out[8 * N];
+	static struct q1_soa f, o;
+	static uint32_t cover[N];
+	static uint8_t page[N], inner[N];
+	srand(3);
+	for (int i = 0; i < 100000; i++) {
+		const float y = rnd(-2, 2), x = rnd(-2, 2);
+		CHECK(fabsf(q1_atan2(y, x) - atan2f(y, x)) < 2e-6f);
+	}
+	CHECK(q1_atan2(0, 1) == 0 && fabsf(q1_atan2(1, 0) - 1.5707963f) < 1e-6f);
+	for (int round = 0; round < 60; round++) {
+		for (int i = 0; i < N; i++) {
+			float *m = mesh + 8 * i;
+			m[0] = rnd(-1, 1), m[1] = rnd(-1, 1);
+			const float u = rnd(-0.2f, 1.2f), v = rnd(-0.2f, 1.2f);
+			const int behind = rand() % 40 == 0;
+			for (int k = 0; k < 3; k++) {
+				m[2 + 2 * k] = behind ? -10 : u + rnd(-0.01f, 0.01f);
+				m[3 + 2 * k] = behind ? -10 : v + rnd(-0.01f, 0.01f);
+			}
+		}
+		struct q1d_stream_half sh = {.uv = {0, 0.25f, 1, 0.5f}, .inside = {0.5f, 0.375f, 0.5f, 0.12f}, .place = {0.3f, 0.3f, 0.7f, 0.45f}};
+		for (int k = 0; k < 9; k++) {
+			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-0.2f, 0.2f);
+		}
+		sh.ncover = (uint32_t)(rand() % (Q1D_COVERS + 1));
+		for (uint32_t c = 0; c < sh.ncover; c++) {
+			sh.cover[c][0] = rnd(0, 0.8f), sh.cover[c][1] = rnd(0, 0.8f);
+			sh.cover[c][2] = sh.cover[c][0] + rnd(0, 0.4f), sh.cover[c][3] = sh.cover[c][1] + rnd(0, 0.4f);
+		}
+		q1_soa_from(&f, mesh, N);
+		q1_soa_cover(&f, (const float(*)[4])sh.cover, sh.ncover, cover, N);
+		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
+		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
+		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
+		                                {rnd(-0.2f, 0.2f), rnd(-0.2f, 0.2f), -1}},
+		                          .radius = round & 1 ? rnd(1.2f, 3) : 0, .s = {0.5f, rnd(0.5f, 1.5f)}, .t = {0.5f, rnd(-2, -1)}};
+		q1_soa_page_mask(&f, p.rect, page, N);
+		q1_soa_page(&p, &f, &o, 0, N);
+		for (int i = 0; i < N; i++) {
+			CHECK(cover[i] == q1_cover_mask(mesh + 8 * i + 2, (const float(*)[4])sh.cover, sh.ncover));
+			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
+			for (int k = 0; k < 3; k++) {
+				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
+				float uv[2];
+				if (u > -5 && q1_page_uv(&p, u, v, uv, NULL)) {
+					CHECK(fabsf(uv[0] - o.u[k][i]) < 1e-4f * (1 + fabsf(uv[0])) && fabsf(uv[1] - o.v[k][i]) < 1e-4f * (1 + fabsf(uv[1])));
+				}
+			}
+		}
+		q1_soa_picture(&sh, &f, &o, N);
+		q1_soa_inner(&o, &sh, inner, N);
+		q1_soa_to(&o, mesh, out, 0, N);
+		for (int i = 0; i < N; i++) {
+			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
+			uint8_t in = 0x1f;
+			for (int k = 0; k < 3; k++) {
+				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k], *m = sh.h;
+				float su = -10, sv = -10;
+				const float x = 2 * u - 1, y = 1 - 2 * v;
+				const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
+				if (u > -5 && cw > 1e-6f) {
+					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * (0.5f + 0.5f * cx / cw);
+					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * (0.5f - 0.5f * cy / cw);
+				}
+				const float gu = out[8 * i + 2 + 2 * k], gv = out[8 * i + 3 + 2 * k];
+				CHECK(fabsf(gu - su) < 1e-4f * (1 + fabsf(su)) && fabsf(gv - sv) < 1e-4f * (1 + fabsf(sv)));
+				if (fabsf(gu - sh.inside[0]) >= sh.inside[2] || fabsf(gv - sh.inside[1]) >= sh.inside[3]) {
+					in &= 0x1e;
+				}
+				in &= (uint8_t)(1 | (gu <= sh.place[0]) << 1 | (gu >= sh.place[2]) << 2 | (gv <= sh.place[1]) << 3 | (gv >= sh.place[3]) << 4);
+			}
+			CHECK(inner[i] == in);
+		}
+	}
+	// the rows a panel needs: every cell that is not beside it has its corners in them
+	for (int round = 0; round < 2000; round++) {
+		uint8_t m[41 * 41];
+		const float a = rnd(-0.2f, 1), b = a + rnd(0, 0.5f), tilt = rnd(-0.1f, 0.1f);
+		for (int j = 0; j < 41; j++) {
+			for (int i = 0; i < 41; i++) {
+				const float v = (float)j / 40 + tilt * (float)i / 40;
+				m[j * 41 + i] = (uint8_t)((v <= a) << 2 | (v >= b) << 3 | (i < 5) | (i > 30) << 1);
+			}
+		}
+		int from;
+		const int n = q1_soa_rows(m, 41, 41, &from);
+		CHECK(from >= 0 && from + n <= 41);
+		for (int j = 0; j < 40; j++) {
+			for (int i = 0; i < 40; i++) {
+				const int k = j * 41 + i;
+				if (((m[k] & m[k + 1] & m[k + 41] & m[k + 42]) & 0xf) == 0) {
+					CHECK(j >= from && j + 2 <= from + n);
+				}
+			}
+		}
+	}
+	if (!fails) {
+		printf("test_warp_soa: all checks passed\n");
+	}
+	return fails != 0;
+}

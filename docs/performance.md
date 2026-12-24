@@ -3,6 +3,34 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-24 (night): frames that reached the panels late at 104 Hz, with Steam's pages at work
+
+The section below gave Steam's pages their GPU time, and a first long run showed what it cost: 300 to 880 frames a minute committed after the
+panels had started to read them (Monado's `late`), while vrcompositor's own count said 103.7. Each is a picture shown a vsync late. Even
+without the page there had been ~13 a minute.
+
+At 104 Hz the display wants its commit 6.8 ms after the vsync. Monado's part went: 1.2 ms of waiting after the vsync, 1.9 ms making the meshes
+on the CPU, up to 2.8 ms until the GPU left another program's work, 4 ms of warp. The GPU stops a lower ring's work **between two draws or
+passes, never inside one**. By ring, the delay from Monado's submit to its start (kgsl trace): 2.8 ms behind Steam's browser process, 1.8 behind
+vrcompositor's copy of the stream's picture, 0.3 to 0.7 behind the rest.
+
+| Change | Before | Now |
+| --- | ---: | ---: |
+| Steam's browser copies a page in 6 strips (`src/v4l2shim/quest1_strips.h`), delay behind it, ms | 2.8 | 0.75 at most |
+| the stream's picture copied in passes of 512 rows (`quest1_modifier_record.c`), delay behind it, ms | 1.8 | 0.75 at most |
+| the warp's meshes: four vertices at a time (`quest1_warp_soa.h`), and an eye on each of two threads, ms | 1.9 | 1.0 |
+| the tick after the vsync when the GPU is shared (`quest1_tick_lead.h`), ms; a game alone keeps 1.2 | 1.2 | 0.3 |
+
+And the page's shader leaves early where a pixel is wholly the page's, or not at all. Measured over the stream at 104 Hz with the
+home, the library, long scrolls and the quick settings one after the other for 50 s: **no late frame**, at rest nor at work (before: 300 to 880 a
+minute, ~13 without the page), the warp 4.05 ms.
+
+Two things to know:
+- The vertex buffer is write-combined memory: single floats written straight into it were slower than the old code. The rows are made in
+  plain memory and copied whole.
+- `QUEST1_WARP_USAGE=0`, which snapshots of the panels need, takes the compression off the warp's target: 6 ms instead of 4, and 1,400 late frames a
+  minute. Take it out again before measuring anything.
+
 ## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
 
 The owner, that night: Steam is "horribly slow" over a stream at 104 Hz, 15 s to the library; it has to be quick **and** the stream at 104 frames

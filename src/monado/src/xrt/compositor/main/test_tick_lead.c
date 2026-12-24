@@ -16,6 +16,7 @@ static int fails;
 
 #define P72 13888888
 #define P90 11111111
+#define P104 9639692
 
 int
 main(void)
@@ -41,11 +42,14 @@ main(void)
 	// at 90 Hz the tick stays after the vsync before, and the picture alone still waits longer than the rest, if by less
 	n = 0;
 	const int64_t lead90 = q1_tick_lead(&n, false, P90);
-	CHECK(lead90 == P90 - Q1_TICK_AFTER_VSYNC_NS && lead90 > 0);
+	CHECK(lead90 == P90 - Q1_TICK_AFTER_VSYNC_BUSY_NS && lead90 > 0);
 	for (unsigned i = 0; i < Q1_TICK_LEAD_ALONE; i++) {
 		q1_tick_lead(&n, true, P90);
 	}
 	CHECK(q1_tick_lead(&n, true, P90) <= lead90);
+	// at 104 it gives the warp 5.8 ms until the commit with something over the picture, and a game alone the pose it had
+	CHECK(q1_tick_lead(&n, true, P104) == P104 - Q1_TICK_AFTER_VSYNC_NS);
+	CHECK(q1_tick_lead(&n, false, P104) == P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS);
 	if (fails == 0) {
 		printf("ok\n");
 	}

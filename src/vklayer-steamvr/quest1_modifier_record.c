@@ -142,16 +142,20 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	// made smaller here, to 1.5 times its place in the wide view, with four taps: one texel a pixel for vrcompositor's
 	// eye buffers of the time, but 704 texels per unit of tangent for panels that show 943 at the centre, out of 739
 	// to 1223 sent: the sharp centre of every stream lost a quarter of its detail and more (issue #140).
-	VkRect2D area = {{0, 0}, {c.w, c.h}};
-	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qcs.rp, target, area, 0, NULL};
-	begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
+	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24)
 	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pipe);
-	VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
+	const VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
 	viewport(cb, 0, 1, &v);
-	scissor(cb, 0, 1, &area);
 	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pl, 0, 1, &c.set, 0, NULL);
-	draw(cb, 3, 1, 0, 0);
-	end(cb);
+	for (uint32_t y = 0; y < c.h; y += 512) {
+		const VkRect2D area = {{0, (int32_t)y}, {c.w, c.h - y < 512 ? c.h - y : 512}};
+		const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, y ? qcs.rp_more : qcs.rp, target, area, 0, NULL};
+		begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+		scissor(cb, 0, 1, &area);
+		draw(cb, 3, 1, 0, 0);
+		end(cb);
+	}
 	if (sbuf >= 0)
 		qmc_copied(sbuf);
 	if (!c.fb) {
