@@ -907,3 +907,36 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
     assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
     assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
     assert len(setup.files([(str(home), 2)], most=2)) == 2
+
+
+@posix
+def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(build_native):
+    """encore/frame_thread.h: what that thread starts has every CPU again, the engine's threads and the game's."""
+    if len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("one CPU")
+    exe = build_native('#include "encore/frame_thread.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    static int cpus() { cpu_set_t s; assert(!sched_getaffinity(0, sizeof(s), &s)); return CPU_COUNT(&s); }
+    static void* of_the_game(void* before) { *static_cast<int*>(before) = cpus(); encore::any_cpu(); return reinterpret_cast<void*>(long(cpus())); }
+    int main() {
+        cpu_set_t s;
+        assert(!sched_getaffinity(0, sizeof(s), &s));
+        const int every = CPU_COUNT(&s);
+        int last = CPU_SETSIZE - 1;
+        while (!CPU_ISSET(last, &s)) --last;
+        encore::any_cpu();
+        assert(cpus() == every && !encore::frame_cpu.taken);
+        assert(!encore::take_frame_cpu(CPU_SETSIZE - 1) && cpus() == every);  // no such CPU: nothing changes, and it may be asked again
+        assert(encore::take_frame_cpu(last) && cpus() == 1 && sched_getcpu() == last);
+        std::thread([&] { assert(cpus() == every); assert(!encore::take_frame_cpu(last)); assert(cpus() == every); }).join();
+        pthread_attr_t own;  // a game's thread has attributes of its own: born on this CPU, freed as it starts
+        pthread_attr_init(&own);
+        pthread_attr_setstacksize(&own, 1 << 20);
+        pthread_t t;
+        int before = 0;
+        void* after = nullptr;
+        assert(!pthread_create(&t, &own, of_the_game, &before) && !pthread_join(t, &after));
+        assert(before == 1 && long(after) == every && cpus() == 1);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/21-frame-threads.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(true\);", patch, re.M)
