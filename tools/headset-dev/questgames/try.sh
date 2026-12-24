@@ -31,17 +31,20 @@ get() {
 		fi
 	done <<<"$FILES"
 	[ -x "$E/venture-runtime" ] || tar -xzf "$D/dl/engine.tar.gz" -C "$D/engine"
-	app hello-gl org.khronos.openxr.hello_xr.opengles
-	app hello-vk org.khronos.openxr.hello_xr.vulkan
-	app quake com.drbeef.quakequest
+	app hello-gl org.khronos.openxr.hello_xr.opengles 1.1.65 1065
+	app hello-vk org.khronos.openxr.hello_xr.vulkan 1.1.65 1065
+	app quake com.drbeef.quakequest 1.4.1 10
 	du -sh "$D"
 }
 
-app() { # name package: what the engine reads of an installed game
+# What the engine reads of an installed app: the file Venture's own import writes (common/meta/store.cpp, Plan::json). "import"
+# means that it does not come from Meta's store and has no number there; without a number, any other source is refused
+# ("Platform launch plan does not match the APK", ovrplatform/provider.cpp:600).
+app() { # name package version versionCode
 	mkdir -p "$D/apps/$1"
-	ln -sf "$D/dl/$1.apk" "$D/apps/$1/base.apk"
-	printf '{"package":"%s","version":"1","versionCode":1,"source":"local","files":[{"name":"base.apk","kind":"apk"}]}\n' \
-		"$2" >"$D/apps/$1/plan.json"
+	ln -f "$D/dl/$1.apk" "$D/apps/$1/$2.apk"
+	printf '{"appId":"","binaryId":"","package":"%s","version":"%s","versionCode":%d,"source":"import","installedAddons":[],"files":[{"id":"","name":"%s.apk","size":%d,"kind":"apk","required":true,"asset_type":"","metadata":"","language":null,"iap_item":null}]}\n' \
+		"$2" "$3" "$4" "$2" "$(stat -c %s "$D/dl/$1.apk")" >"$D/apps/$1/plan.json"
 }
 
 # the environment of SteamVR's own clients here (device/holo-desktop.sh, q1apps), SteamVR as the OpenXR runtime, and the
