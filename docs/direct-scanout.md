@@ -940,3 +940,17 @@ a running SteamVR, and what a PC watching by Remote Play clicks or types does no
 own correction of a 72 written by something else. It was not Steam's performance manager, as first thought: its log (`systemperfmanager.txt`) ends at Steam's start, 5 minutes before. Steam's client and its pages have the
 setting's name nowhere; they reach it only through SteamVR's dashboard page, by the quick menu's slider and its "reset" (which gives SteamVR's default, 90). None of our programs writes it. So an
 input to that slider is the likeliest, and is not shown.
+
+**On the headset, 2026-12-25, 19:12 to 19:17** (main 3e80a2b, unworn, panels lit, the dashboard; `SteamVR` is what vrcompositor was asked for):
+
+- The 20 changes from each of 60, 72, 80, 90 and 104 to each other: each at the right rate by its vsyncs (59.85, 71.82, 79.80, 89.77, 103.74 Hz), one request each. Between the four live
+  rates nothing dark in five or more pictures taken while it changed; to and from 104 one dark moment of 607 to 651 ms.
+- 72, 60 and 104 written into SteamVR's setting with nobody wearing it: 90 again each time, also after SteamVR's restart.
+- A Quest game at 90: SteamVR went to 72 and 12 s after its end back to 90, the panels were not touched.
+- Streams begun at 80 and at 104: the PC asked for 104 both times. After the first the panels went back to 80 (by 72: one dark moment of 611 ms).
+- Not measured: a sleep, a stream at a rate below 104, the look of a change to somebody who wears it.
+
+**Seven power-ups to 104 as streams started, the same evening** (a Monado that also recorded each vsync): five right, two followed by a second one. One was the fault of
+"into 104 Hz, and no vsync at all" above (the kernel's "timeout (0) enabling timegen", 1001 ms; 2.4 s without a picture in all; #181). The other was Monado's mistake: the panels
+showed 10 to 11 new pictures in each 0.1 s, but 104 was never measured, so after 1.5 s they were powered down and up again. The rate is now also taken from nine vsyncs that
+lie on its grid (`q1_vsync_fits`), however unevenly they are seen. **Checked by `test_refresh.c` only.**

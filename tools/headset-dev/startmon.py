@@ -239,6 +239,10 @@ def one(hz, real, out, csv):
         near = shares(s.rows, s.names, a - 0.12, a + 0.12)
         print("%d;%+.1f;%d;%d;%s;%s;%s" % (hz, a - press, n1[i], n2[i], ",".join("%s %.0f" % x for x in near[:5]), ",".join("%s %.0f" % x for x in c.most_common(4)),
                                           ",".join(n for t, n in ev if a <= t < a + STEP)), file=csv, flush=True)
+    # each power-up's vsyncs as they came, ms after the last one before it: the rate that Monado had (hz), the time since the vsync before
+    for (a, *_x), b in zip(ticks, ticks[1:]):
+        if b[0] - a > 0.3:
+            print("%d;power-up at %+.2f;%s" % (hz, b[0] - press, " ".join("%d:%.2f" % (y[4], (y[0] - x[0]) * 1000) for x, y in zip(ticks, ticks[1:]) if b[0] <= x[0] < b[0] + 2)), file=csv, flush=True)
     subprocess.run(["sh", "/root/b/vrstream.sh", "stop"])
     return press, new, ticks
 
