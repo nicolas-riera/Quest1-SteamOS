@@ -440,7 +440,14 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
 	qs_ts_draw(cb, vc * ic);
-	next(cb, vc, ic, fv, fi);
+	VkRect2D whole = {0};
+	pthread_mutex_lock(&qs_cbst_lock);
+	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e && !e->in_run)
+		whole = e->scissor;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!rm_strips(cb, &whole, vc, ic, fv, fi, next))
+		next(cb, vc, ic, fv, fi);
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo,
