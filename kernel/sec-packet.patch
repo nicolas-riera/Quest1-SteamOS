@@ -4,8 +4,6 @@ Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has the
 namespace). The first one is the base of the second.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
-  b2cf86e1563e 44deffb6b -
-    Willem de Bruijn: packet: in recvmsg msg_name return at least sizeof sockaddr_ll
   c700525fcc06 b63f1369c CVE-2022-20368, CVE-2022-48839
     Eric Dumazet: net/packet: fix slab-out-of-bounds access in packet_recvmsg()
   01d3c8417b9c ac25767cc CVE-2025-38617
@@ -15,11 +13,13 @@ Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   50aff80475ab 161cbad7a CVE-2026-68338
     David Lee: net/packet: avoid fanout hook re-registration after unregister
 
+In Linux 4.4.302 already (kernel/stable-4.4.302.sha256), so no longer here: b2cf86e1563e.
+
 diff --git a/net/packet/af_packet.c b/net/packet/af_packet.c
-index 0dd9fc3f57e8..f8bda82449de 100644
+index 9208bc1793..3a8b1618ea 100644
 --- a/net/packet/af_packet.c
 +++ b/net/packet/af_packet.c
-@@ -2185,8 +2185,11 @@ static int tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
+@@ -2193,8 +2193,11 @@ static int tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
  					copy_skb = skb_get(skb);
  					skb_head = skb->data;
  				}
@@ -32,7 +32,7 @@ index 0dd9fc3f57e8..f8bda82449de 100644
  			}
  			snaplen = po->rx_ring.frame_size - macoff;
  			if ((int)snaplen < 0)
-@@ -2909,6 +2912,7 @@ static int packet_release(struct socket *sock)
+@@ -2917,6 +2920,7 @@ static int packet_release(struct socket *sock)
  
  	spin_lock(&po->bind_lock);
  	unregister_prot_hook(sk, false);
@@ -40,45 +40,27 @@ index 0dd9fc3f57e8..f8bda82449de 100644
  	packet_cached_dev_reset(po);
  
  	if (po->prot_hook.dev) {
-@@ -3308,20 +3312,35 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
+@@ -3317,6 +3321,8 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
  	sock_recv_ts_and_drops(msg, sk, skb);
  
  	if (msg->msg_name) {
 +		const size_t max_len = min(sizeof(skb->cb),
 +					   sizeof(struct sockaddr_storage));
-+		int copy_len;
-+
- 		/* If the address length field is there to be filled
- 		 * in, we fill it in now.
- 		 */
- 		if (sock->type == SOCK_PACKET) {
- 			__sockaddr_check_size(sizeof(struct sockaddr_pkt));
- 			msg->msg_namelen = sizeof(struct sockaddr_pkt);
-+			copy_len = msg->msg_namelen;
- 		} else {
- 			struct sockaddr_ll *sll = &PACKET_SKB_CB(skb)->sa.ll;
+ 		int copy_len;
  
- 			msg->msg_namelen = sll->sll_halen +
- 				offsetof(struct sockaddr_ll, sll_addr);
-+			copy_len = msg->msg_namelen;
-+			if (msg->msg_namelen < sizeof(struct sockaddr_ll)) {
-+				memset(msg->msg_name +
-+				       offsetof(struct sockaddr_ll, sll_addr),
-+				       0, sizeof(sll->sll_addr));
-+				msg->msg_namelen = sizeof(struct sockaddr_ll);
-+			}
+ 		/* If the address length field is there to be filled
+@@ -3339,6 +3345,10 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
+ 				msg->msg_namelen = sizeof(struct sockaddr_ll);
+ 			}
  		}
--		memcpy(msg->msg_name, &PACKET_SKB_CB(skb)->sa,
--		       msg->msg_namelen);
 +		if (WARN_ON_ONCE(copy_len > max_len)) {
 +			copy_len = max_len;
 +			msg->msg_namelen = copy_len;
 +		}
-+		memcpy(msg->msg_name, &PACKET_SKB_CB(skb)->sa, copy_len);
+ 		memcpy(msg->msg_name, &PACKET_SKB_CB(skb)->sa, copy_len);
  	}
  
- 	if (pkt_sk(sk)->auxdata) {
-@@ -4264,10 +4283,10 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
+@@ -4282,10 +4292,10 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
  	spin_lock(&po->bind_lock);
  	was_running = po->running;
  	num = po->num;
@@ -92,7 +74,7 @@ index 0dd9fc3f57e8..f8bda82449de 100644
  	spin_unlock(&po->bind_lock);
  
  	synchronize_net();
-@@ -4297,10 +4316,14 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
+@@ -4315,10 +4325,14 @@ static int packet_set_ring(struct sock *sk, union tpacket_req_u *req_u,
  	mutex_unlock(&po->pg_vec_lock);
  
  	spin_lock(&po->bind_lock);

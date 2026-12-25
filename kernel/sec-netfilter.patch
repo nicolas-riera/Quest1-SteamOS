@@ -4,30 +4,15 @@ Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has the
 namespace) through 32-bit system calls. Adapted: compat_mtw_from_user() takes a non-const pointer in this tree (context only).
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
-  175e476b8cdf 9bc6c1246 CVE-2020-36694, CVE-2021-29650
-    Mark Tomlinson: netfilter: x_tables: Use correct memory barriers.
-  b29c457a6511 b0d98b219 CVE-2021-0937, CVE-2021-22555
-    Florian Westphal: netfilter: x_tables: fix compat match/target pad out-of-bound write
   f438d1786d65 256118ee4 CVE-2026-52927
     Florian Westphal: netfilter: ebtables: fix OOB read in compat_mtw_from_user
   a622d2e9608c ca4e334bb CVE-2026-64411
     Xiang Mei: netfilter: ebtables: terminate table name before find_table_lock()
 
-diff --git a/include/linux/netfilter/x_tables.h b/include/linux/netfilter/x_tables.h
-index 6923e4049de3..304b60b49526 100644
---- a/include/linux/netfilter/x_tables.h
-+++ b/include/linux/netfilter/x_tables.h
-@@ -327,7 +327,7 @@ static inline unsigned int xt_write_recseq_begin(void)
- 	 * since addend is most likely 1
- 	 */
- 	__this_cpu_add(xt_recseq.sequence, addend);
--	smp_wmb();
-+	smp_mb();
- 
- 	return addend;
- }
+In Linux 4.4.302 already (kernel/stable-4.4.302.sha256), so no longer here: 175e476b8cdf, b29c457a6511.
+
 diff --git a/net/bridge/netfilter/ebtables.c b/net/bridge/netfilter/ebtables.c
-index d9471e3ef216..d1a9c538f3d6 100644
+index e7c170949b..82b288da59 100644
 --- a/net/bridge/netfilter/ebtables.c
 +++ b/net/bridge/netfilter/ebtables.c
 @@ -1349,6 +1349,8 @@ static int update_counters(struct net *net, const void __user *user,
@@ -62,10 +47,10 @@ index d9471e3ef216..d1a9c538f3d6 100644
 +	return tgt_size >= csize;
 +}
 +
- static int compat_mtw_from_user(struct compat_ebt_entry_mwt *mwt,
+ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
  				enum compat_mwt compat_mwt,
  				struct ebt_entries_buf_state *state,
-@@ -1941,6 +1962,11 @@ static int compat_mtw_from_user(struct compat_ebt_entry_mwt *mwt,
+@@ -1941,6 +1962,11 @@ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
  		if (IS_ERR(match))
  			return PTR_ERR(match);
  
@@ -77,7 +62,7 @@ index d9471e3ef216..d1a9c538f3d6 100644
  		off = ebt_compat_match_offset(match, match_size);
  		if (dst) {
  			if (match->compat_from_user)
-@@ -1959,6 +1985,12 @@ static int compat_mtw_from_user(struct compat_ebt_entry_mwt *mwt,
+@@ -1959,6 +1985,12 @@ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
  		wt = xt_request_find_target(NFPROTO_BRIDGE, name, 0);
  		if (IS_ERR(wt))
  			return PTR_ERR(wt);
@@ -90,7 +75,7 @@ index d9471e3ef216..d1a9c538f3d6 100644
  		off = xt_compat_target_offset(wt);
  
  		if (dst) {
-@@ -2206,6 +2238,8 @@ static int compat_copy_ebt_replace_from_user(struct ebt_replace *repl,
+@@ -2207,6 +2239,8 @@ static int compat_copy_ebt_replace_from_user(struct ebt_replace *repl,
  
  	memcpy(repl, &tmp, offsetof(struct ebt_replace, hook_entry));
  
@@ -99,7 +84,7 @@ index d9471e3ef216..d1a9c538f3d6 100644
  	/* starting with hook_entry, 32 vs. 64 bit structures are different */
  	for (i = 0; i < NF_BR_NUMHOOKS; i++)
  		repl->hook_entry[i] = compat_ptr(tmp.hook_entry[i]);
-@@ -2324,6 +2358,8 @@ static int compat_update_counters(struct net *net, void __user *user,
+@@ -2325,6 +2359,8 @@ static int compat_update_counters(struct net *net, void __user *user,
  	if (copy_from_user(&hlp, user, sizeof(hlp)))
  		return -EFAULT;
  
@@ -108,94 +93,3 @@ index d9471e3ef216..d1a9c538f3d6 100644
  	/* try real handler in case userland supplied needed padding */
  	if (len != sizeof(hlp) + hlp.num_counters * sizeof(struct ebt_counter))
  		return update_counters(net, user, len);
-diff --git a/net/ipv4/netfilter/arp_tables.c b/net/ipv4/netfilter/arp_tables.c
-index cbe630aab44a..0d5804f81c00 100644
---- a/net/ipv4/netfilter/arp_tables.c
-+++ b/net/ipv4/netfilter/arp_tables.c
-@@ -1344,6 +1344,8 @@ static int translate_compat_table(struct xt_table_info **pinfo,
- 	if (!newinfo)
- 		goto out_unlock;
- 
-+	memset(newinfo->entries, 0, size);
-+
- 	newinfo->number = compatr->num_entries;
- 	for (i = 0; i < NF_ARP_NUMHOOKS; i++) {
- 		newinfo->hook_entry[i] = compatr->hook_entry[i];
-diff --git a/net/ipv4/netfilter/ip_tables.c b/net/ipv4/netfilter/ip_tables.c
-index 53d664a7774c..684003063174 100644
---- a/net/ipv4/netfilter/ip_tables.c
-+++ b/net/ipv4/netfilter/ip_tables.c
-@@ -1610,6 +1610,8 @@ translate_compat_table(struct net *net,
- 	if (!newinfo)
- 		goto out_unlock;
- 
-+	memset(newinfo->entries, 0, size);
-+
- 	newinfo->number = compatr->num_entries;
- 	for (i = 0; i < NF_INET_NUMHOOKS; i++) {
- 		newinfo->hook_entry[i] = compatr->hook_entry[i];
-diff --git a/net/ipv6/netfilter/ip6_tables.c b/net/ipv6/netfilter/ip6_tables.c
-index 2393e1e09d69..4d1d5ab789d1 100644
---- a/net/ipv6/netfilter/ip6_tables.c
-+++ b/net/ipv6/netfilter/ip6_tables.c
-@@ -1621,6 +1621,8 @@ translate_compat_table(struct net *net,
- 	if (!newinfo)
- 		goto out_unlock;
- 
-+	memset(newinfo->entries, 0, size);
-+
- 	newinfo->number = compatr->num_entries;
- 	for (i = 0; i < NF_INET_NUMHOOKS; i++) {
- 		newinfo->hook_entry[i] = compatr->hook_entry[i];
-diff --git a/net/netfilter/x_tables.c b/net/netfilter/x_tables.c
-index cdafbd38a456..97f566e55216 100644
---- a/net/netfilter/x_tables.c
-+++ b/net/netfilter/x_tables.c
-@@ -566,7 +566,7 @@ void xt_compat_match_from_user(struct xt_entry_match *m, void **dstptr,
- {
- 	const struct xt_match *match = m->u.kernel.match;
- 	struct compat_xt_entry_match *cm = (struct compat_xt_entry_match *)m;
--	int pad, off = xt_compat_match_offset(match);
-+	int off = xt_compat_match_offset(match);
- 	u_int16_t msize = cm->u.user.match_size;
- 	char name[sizeof(m->u.user.name)];
- 
-@@ -576,9 +576,6 @@ void xt_compat_match_from_user(struct xt_entry_match *m, void **dstptr,
- 		match->compat_from_user(m->data, cm->data);
- 	else
- 		memcpy(m->data, cm->data, msize - sizeof(*cm));
--	pad = XT_ALIGN(match->matchsize) - match->matchsize;
--	if (pad > 0)
--		memset(m->data + match->matchsize, 0, pad);
- 
- 	msize += off;
- 	m->u.user.match_size = msize;
-@@ -924,7 +921,7 @@ void xt_compat_target_from_user(struct xt_entry_target *t, void **dstptr,
- {
- 	const struct xt_target *target = t->u.kernel.target;
- 	struct compat_xt_entry_target *ct = (struct compat_xt_entry_target *)t;
--	int pad, off = xt_compat_target_offset(target);
-+	int off = xt_compat_target_offset(target);
- 	u_int16_t tsize = ct->u.user.target_size;
- 	char name[sizeof(t->u.user.name)];
- 
-@@ -934,9 +931,6 @@ void xt_compat_target_from_user(struct xt_entry_target *t, void **dstptr,
- 		target->compat_from_user(t->data, ct->data);
- 	else
- 		memcpy(t->data, ct->data, tsize - sizeof(*ct));
--	pad = XT_ALIGN(target->targetsize) - target->targetsize;
--	if (pad > 0)
--		memset(t->data + target->targetsize, 0, pad);
- 
- 	tsize += off;
- 	t->u.user.target_size = tsize;
-@@ -1144,6 +1138,9 @@ xt_replace_table(struct xt_table *table,
- 	smp_wmb();
- 	table->private = newinfo;
- 
-+	/* make sure all cpus see new ->private value */
-+	smp_mb();
-+
- 	/*
- 	 * Even though table entries have now been swapped, other CPU's
- 	 * may still be using the old entries. This is okay, because

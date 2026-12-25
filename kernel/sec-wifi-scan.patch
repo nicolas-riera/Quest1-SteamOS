@@ -3,13 +3,13 @@ cfg80211: hidden-network scan entries
 Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: Wi-Fi access points in range.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
-  010bfbe768f7 5c7888013 -
-    Johannes Berg: cfg80211: scan: drop entry from hidden_list on overflow
   068843ed0902 978518c90 CVE-2026-98340
     Johannes Berg: wifi: cfg80211: only group hidden BSSes with beacon entries
 
+In Linux 4.4.302 already (kernel/stable-4.4.302.sha256), so no longer here: 010bfbe768f7.
+
 diff --git a/net/wireless/scan.c b/net/wireless/scan.c
-index a6451bf9a717..4b121d4d9244 100644
+index c420f2eb43..06a82a1b9b 100644
 --- a/net/wireless/scan.c
 +++ b/net/wireless/scan.c
 @@ -931,6 +931,13 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
@@ -26,12 +26,3 @@ index a6451bf9a717..4b121d4d9244 100644
  			if (hidden) {
  				new->pub.hidden_beacon_bss = &hidden->pub;
  				list_add(&new->hidden_list,
-@@ -954,6 +961,8 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
- 
- 		if (rdev->bss_entries >= bss_entries_limit &&
- 		    !cfg80211_bss_expire_oldest(rdev)) {
-+			if (!list_empty(&new->hidden_list))
-+				list_del(&new->hidden_list);
- 			kfree(new);
- 			goto drop;
- 		}
