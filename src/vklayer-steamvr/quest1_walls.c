@@ -42,6 +42,7 @@ static _Atomic unsigned qw_noted; //!< lists in use: none almost always
 static uint8_t qd_pipeline_walls(VkPipeline p); // quest1_compat_pipelines.c
 static bool qmc_walls_carried(void);             // quest1_compose.c
 static void ql_buffer_gone(VkBuffer b);           // quest1_live.c
+static void qkd_gone(uint64_t handle);            // quest1_ctrls_draw.c
 
 //! Call with qw.lock held.
 static struct q1w_list *qw_find(VkCommandBuffer cb)
@@ -75,6 +76,7 @@ static void qw_cb_begin(VkCommandBuffer cb)
 static void qw_written(VkCommandBuffer cb, VkBuffer b)
 {
 	ql_buffer_gone(b);
+	qkd_gone((uint64_t)b);
 	if (!atomic_load(&qw_noted))
 		return;
 	pthread_mutex_lock(&qw.lock);

@@ -246,6 +246,16 @@ static struct qpg_img *qpg_of_set(uint64_t set)
 	return NULL;
 }
 
+//! The texture that `set` has at binding 9 (a controller's: quest1_ctrls.c), 0: not known
+static uint64_t qpg_view_of(uint64_t set)
+{
+	uint32_t lo, hi;
+	pthread_mutex_lock(&qpg.lock);
+	const bool have = set && q1_sizes_get(&qpg.set, set, &lo, &hi);
+	pthread_mutex_unlock(&qpg.lock);
+	return have ? (uint64_t)hi << 32 | lo : 0;
+}
+
 //! Under qpg.lock: the place of an image Monado has and can read, -1 (and it is given one, for a later frame).
 static int qpg_place(const struct qpg_img *e)
 {

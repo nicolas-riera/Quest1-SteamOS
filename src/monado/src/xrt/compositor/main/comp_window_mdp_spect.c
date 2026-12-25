@@ -398,6 +398,7 @@ spect_cache_key(struct vk_bundle *vk)
 	uint64_t h = spect_cache_hash(0, p.pipelineCacheUUID, sizeof(p.pipelineCacheUUID));
 	h = spect_cache_hash(h, &p.driverVersion, sizeof(p.driverVersion));
 	h = spect_cache_hash(h, q1_spect_vert_spv, sizeof(q1_spect_vert_spv));
+	h = spect_cache_hash(h, q1_spect_ctrls_frag_spv, sizeof(q1_spect_ctrls_frag_spv));
 	return spect_cache_hash(h, q1_spect_frag_spv, sizeof(q1_spect_frag_spv));
 }
 
@@ -477,6 +478,10 @@ spect_run(struct direct_spect *S)
 		d.params.key[3] -= 8.0f; // (its buffer could not be opened: no room behind the picture)
 	}
 	d.src[SPECT_PAGE] = spect_page_source(S, now);
+	d.ctrls = spect_source(S, &q->ctrls, now);
+	memcpy(d.ctrls_map, q->ctrls_map, sizeof(d.ctrls_map));
+	memcpy(d.ctrls_rows, q->ctrls_rows, sizeof(d.ctrls_rows));
+	memcpy(d.ctrls_rect, q->ctrls_rect, sizeof(d.ctrls_rect));
 	d.page = &q->page;
 	if (d.src[SPECT_FRAME] == NULL || (q->src[SPECT_PIC].ahb != NULL && d.src[SPECT_PIC] == NULL)) {
 		static int logged;
@@ -512,6 +517,7 @@ spect_run(struct direct_spect *S)
 	}
 	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_ctrls, 0, __ATOMIC_RELEASE);
 	const int64_t t0 = os_monotonic_get_ns();
 	if (direct) {
 		spect_pool_done(&S->pool, k, r == VK_SUCCESS);
@@ -537,9 +543,14 @@ spect_request_end(struct direct_spect *S)
 		}
 		S->req.src[k].ahb = NULL;
 	}
+	if (S->req.ctrls.ahb != NULL) {
+		AHardwareBuffer_release(S->req.ctrls.ahb);
+	}
+	S->req.ctrls.ahb = NULL;
 	close_fd(&S->req.page_fd);
 	__atomic_store_n(&S->hold, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&S->hold_pic, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&S->hold_ctrls, 0, __ATOMIC_RELEASE);
 }
 
 //! The client's packets, a new client. One at a time: Steam has one encoder, and the newer one is the one in use.
@@ -784,6 +795,25 @@ spect_ask(struct mdp_target *t)
 		memcpy(q->params.frame[i], fm.m[i], sizeof(fm.m[i]));
 		memcpy(q->params.stream[i], sm.m[i], sizeof(sm.m[i]));
 	}
+	// the controllers, left out of it (quest1_ctrls.h)
+	if (D->ctrls_show && D->stream[D->ctrls.buf].ahb != NULL) {
+		const struct direct_buf *b = &D->stream[D->ctrls.buf];
+		const float to[4] = {0, 0.5f, 1, 1}; // (half 1's part)
+		float h[9], used[4];
+		struct spect_map cm;
+		q1_ctrls_h(f->q, D->ctrls.q, tan, h);
+		spect_map_stream(&fm, h, to, &cm);
+		for (int i = 0; i < 3; i++) {
+			memcpy(q->ctrls_map[i], cm.m[i], sizeof(cm.m[i]));
+		}
+		q->ctrls_rows[0] = 0.5f + 0.5f / (float)b->h;
+		q->ctrls_rows[1] = 1.0f - 0.5f / (float)b->h;
+		if (q1_ctrls_bounds(D->ctrls.cells[1], (float)D->in_w, (float)D->in_h, used)) {
+			spect_hud_rect(used, q->params.crop, q->ctrls_rect); // (drawn for the head of this very picture, or nearly)
+			AHardwareBuffer_acquire(b->ahb);
+			q->ctrls = (struct spect_ref){b->ahb, b->w, b->h};
+		}
+	}
 	// a panel left out of the frame (quest1_page.h)
 	q->page_tex.id = 0;
 	const uint32_t place = f->page.place;
@@ -834,6 +864,7 @@ spect_tick(struct mdp_target *t)
 	spect_made(&S->pace);
 	__atomic_store_n(&S->hold, D->latest + 1, __ATOMIC_RELAXED);
 	__atomic_store_n(&S->hold_pic, live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&S->hold_ctrls, S->req.ctrls.ahb != NULL ? (int)D->ctrls.buf + 1 : 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&S->state, SPECT_ASKED, __ATOMIC_RELEASE);
 	spect_wake(S);
 }

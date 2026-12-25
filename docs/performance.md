@@ -44,6 +44,26 @@ Scenes measured each from another part of the recording gave 86 to 92 for the sa
 
 **Tried, not kept: the desktop's panel read by Monado.** It is opaque and said nothing of its alpha, so the layer drew it itself. With it left to Monado: 95, 84 and 80 frames a second for 89, 92 and 86. No gain shown.
 
+## 2026-12-25 (night): the walls over a stream cost their pixels, not their pass
+
+With the room view and Steam's page, the stream's copy has the play area's walls drawn over it in 0.4 to 1.65 ms of GPU, 104 times a second, on the ring that Monado's warp needs.
+The guess was that the pass loads and stores the whole picture, 1024x4096, whatever the walls touch. A probe in the layer, by turns of 4.5 s over a simulated stream (`tools/headset-dev/streamsim.cpp`):
+
+| The walls' pass | Windows of 1 s | GPU, ms |
+| --- | ---: | ---: |
+| As it is | 25 | 0.74 (0.40 to 1.24) |
+| Begun and ended, nothing drawn | 5 | 0.00 |
+| All meshes, each with one pixel at most | 5 | 0.06 |
+| Over no more than what the walls touch | 10 | 0.52 (0.28 to 0.77); as it is, right beside: 0.41 to 0.88 |
+
+So it is the pixels. SteamVR's lines are bands of some pixels in the middle of wider quads, and `walls.frag` throws the others away one by one.
+
+**Tried, not kept: strips only as wide as the bands** (2026-12-26, branch perf/walls-strips), made in a vertex shader from the same meshes, one quad an instance; on a PC's software driver the picture was the same to 1 of 255, and a snapshot of the panels had the
+walls. By turns of 4 s over a simulated stream they gained nothing that shows: 0.82 ms with strips and 0.78 with whole quads while 59 meshes were in view, 1.00 and 1.13 with 78. A quad is 4 cm wide, 12 pixels at 2 m, and 6 to 7 of these are kept: what costs is the pixels that are drawn.
+
+Found on the way, why the bands of 2026-12-16 drew nothing ([streaming.md](streaming.md), "The play area's bounds are SteamVR's again"): they took corners 0 and 1 of a quad for one end of a line. In SteamVR's meshes 0 and 2 are (276 of 276 in the largest, read on the headset),
+so their shader divided by nothing.
+
 ## 2026-12-25 (evening): Steam's page at 1280x720
 
 The owner, worn: Steam is too slow "above all while the headset does something else". Over a stream at 104 Hz with Steam's page in use the GPU is full: Monado's warp, the stream's copy
@@ -85,6 +105,43 @@ without, 5.2 and 5.5 with. No proven gain, and whether the pass was left out at 
 Still at a scale of 1.5: the bar (1200x80 CSS pixels), its popups (300x1024), the frame's menu (300x800), the notifications (340x80), the keyboard (854x279), the footer (600x40), tooltips (400x40), the volume (250x100).
 In texels, all of them together 2.4 times the page's at 1280x720; the bar and the frame's menu, which are open beside it, 0.8. What they cost the GPU was not measured: they are
 drawn when they change.
+
+## 2026-12-25 (evening): the controllers and their laser at the panels' rate over a stream
+
+**Worn, 13:09 to 13:39, on a system whose bench said "104 holds".** The owner saw stutter as soon as a menu was open over a stream, more so with the room view or the spectator. They
+had no counter and went by how smoothly the controllers moved. The logs agree: at 90 Hz the stream's pictures held 89 a second and vrcompositor made 30, one frame every three
+vblanks, rendered 15 to 57 ms after its present. The stream's pictures, Steam's page and the walls go to Monado by themselves; what was left in vrcompositor's frames is what somebody in a menu
+moves and looks at: the controllers, the laser and its dot. `accept.py` printed that rate and did not judge it.
+
+**Why trimming alone does not do it.** The GPU's trace with Steam's page in use at 104 Hz (100 % busy): Monado's warp 42 % of it, the stream's copy with its walls 23, Steam 17 to 20, vrcompositor 13.
+That is 135 ms a second for 34.6 frames, 3.9 ms each; 104 of them would take 400, and some 150 were left to share with Steam. With the room view the warp alone is 50 %.
+(Looked for in the same traces and not there: `kernel/kgsl-starve.patch` taking 6 ms from vrcompositor. Lower rings ran inside its jobs for 12, 3 and 0 ms of three traced seconds, 2.8 ms at most.)
+
+**Now the layer draws them itself, at each vsync, with the newest pose** (`src/vklayer-steamvr/quest1_ctrls.c` says when, `quest1_ctrls_draw.c` how, `quest1_ctrls_fit.h` where):
+
+1. vrcompositor's draws of them are noted as it records them, and left out of the eyes. The controllers' models are known by their texture's mip bias, which SteamVR gives to nothing else; the
+   laser is one of these, a cylinder as long as the way to the panel; its dot is the small quad that lies where the laser ends.
+2. driver_quest1 writes each pose it gives SteamVR into a page of shared memory, and each frame's head pose (`src/steamvr-quest1/quest1_ctrl_pose.h`). From these the layer works out where a part
+   sits in the hand: exactly while the hand is still, and it keeps the frame that knew it best. The poses are now made just before they are looked at: 90 a second, by a clock of their own, had
+   left one picture in eight of 104 without a new one.
+3. A thread draws the parts before each of Monado's ticks, for the moment the panels will show them, with the same meshes, textures and size of the eyes. The laser is as long as it is from there, and the
+   dot is where it ends. Only the squares they cover are cleared, drawn and blended. Nothing is drawn when none is in view.
+4. Monado puts that picture over everything else in the warp's own pass (`quest1_ctrls.h`), turned from the head it was drawn for, and into the spectator's.
+
+vrcompositor draws them as before whenever something is not as known (another shader, no pose, an older Monado), and when a panel lies in front of a controller: a picture over the whole
+frame cannot be hidden by it. Tracked hands are an overlay of ours and stay in vrcompositor's frames.
+
+**Measured over a real stream** (2026-12-26, Wi-Fi, 104 Hz, walls shown, the recorded head, two hands that move, Steam's page used, 15 s a window, the layer's and vrcompositor's by turns in one stream, nobody wearing it):
+
+| | The stream, mean (least of 2 s) | The controllers, mean (worst 5 s) |
+| --- | ---: | ---: |
+| The layer's | 102.7 (101.3), 102.2 (99.3), 102.0 (95.8) | **101.8 (98.4), 103.4 (103.2), 102.0 (100.1)** |
+| vrcompositor's | 102.8 (101.7), 103.7 (103.2), 103.0 (102.2) | 35.3 (34.6), 52.3 (51.7), 34.6 (34.6) |
+| The layer's, room view | 95.1 (93.1), 95.8 (91.8) | 25.4 (24.4), 25.6 (24.7) |
+| vrcompositor's, room view | 98.0 (90.8), 96.0 (94.8) | 28.9 (25.4), 26.5 (25.6) |
+
+So a menu over a stream has them at the panels' rate, for 0.9 of the stream's 103 pictures. **With the room view they gain nothing**: the GPU is full there, the layer finds no room for them and gives them back, and its looking for some
+costs a picture a second or two. Over a simulated stream the same: 83 with, 82 without, three turns each.
 
 ## 2026-12-25 (noon): SteamVR's settings scrolled over a stream at 104 Hz
 

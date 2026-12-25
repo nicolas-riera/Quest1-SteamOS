@@ -336,6 +336,26 @@ static uint32_t qd_page_shown(uint32_t place)
 	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->pages[place], __ATOMIC_RELAXED) : 0;
 }
 
+//! Whether Monado can put the controllers' own picture over a frame (Q1D_CTRLS)
+static bool qd_ctrls_shown(void)
+{
+	return qd_vsync_mapped() && __atomic_load_n(&qd_vsync_page->ctrls, __ATOMIC_RELAXED) == 1;
+}
+
+//! Monado's warp: the GPU's time for the last one, and its late commits so far
+static void qd_warp_said(uint32_t *us, uint32_t *late)
+{
+	const bool there = qd_vsync_mapped();
+	*us = there ? __atomic_load_n(&qd_vsync_page->warp_us, __ATOMIC_RELAXED) : 0;
+	*late = there ? __atomic_load_n(&qd_vsync_page->late, __ATOMIC_RELAXED) : 0;
+}
+
+//! How long after a vsync the panels light what was committed in the period before it, in their middle row, ns
+static int64_t qd_shown_after(void)
+{
+	return qd_vsync_mapped() ? (int64_t)__atomic_load_n(&qd_vsync_page->shown_us, __ATOMIC_RELAXED) * 1000 : 0;
+}
+
 //! What the panels' rate `hz` really is, in mHz. 0 when there is no page of Monado's.
 static uint32_t qd_rate_mhz(uint32_t hz)
 {

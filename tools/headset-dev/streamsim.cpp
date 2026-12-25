@@ -12,17 +12,25 @@
 //     key while the room view is on).
 // The binary must be named vrlink: the layer (dma-buf extensions) and the shim (the set's order, the insets' places and
 // the poses for vrcompositor, quest1_views.h) act for that name only. Run as steamos, SteamVR running, no real stream:
-//   LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so ./vrlink stream.265 [seconds] [keyed]
+//   LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so ./vrlink stream.265 [seconds] [keyed] [own]
+// "own" (2026-12-25): as vrlink since the layer gives its pictures to Monado by themselves: it asks WaitGetPoses for no pose, so that the shim lets it go
+// by the panels' vsync (quest1_own_pace.h) whatever vrcompositor's rate, and sends one packet a frame: the stream has the panels' rate, any of them. Its
+// thread is then named as vrlink's, which accept.py looks for.
 // Make a stream on the PC (NVENC, as the PC encodes; any content, e.g. a test pattern with noise at ~75 Mbit/s):
 //   ffmpeg -f lavfi -i "testsrc2=s=1024x1024:r=72:d=10,noise=alls=12:allf=t+u,split=4[a][b][c][d];[b]hue=h=90[b2];
 //     [c]hflip[c2];[d]hue=h=200,vflip[d2];[a][b2][c2][d2]vstack=inputs=4,format=p010le" -c:v hevc_nvenc
 //     -profile:v main10 -tune ull -rc cbr -b:v 75M -bf 0 -g 72 -forced-idr 1 -f hevc stream.265
+// For "keyed", one that holds the PC's key, green (all of it but its dashboard, with the room view on):
+//   ffmpeg -f lavfi -i "color=0x00FF00:s=1024x4096:r=72:d=2,format=yuv420p10le" -c:v libx265 -x265-params bframes=0:keyint=-1 -f hevc keyed.265
 // The stream loops (it must start with an IDR and its parameter sets). The head pose of each submit is the one
 // WaitGetPoses gave for the frame (the PC's prediction is not simulated). Build: streamsim.sh.
 #include <openvr.h>
 
+#include "../../src/steamvr-quest1/quest1_hmd_pose.h"
+
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <linux/videodev2.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
@@ -130,11 +138,15 @@ constexpr unsigned SLOT_SUBMIT_SET = 40;
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: vrlink stream.265 [seconds] [keyed]\n");
+		fprintf(stderr, "usage: vrlink stream.265 [seconds] [keyed] [own]\n");
 		return 2;
 	}
 	const double secs = argc > 2 ? atof(argv[2]) : 60;
-	const bool keyed = argc > 3 && !strcmp(argv[3], "keyed");
+	bool keyed = false, own = false;
+	for (int i = 3; i < argc; i++) {
+		keyed |= !strcmp(argv[i], "keyed");
+		own |= !strcmp(argv[i], "own");
+	}
 	const uint32_t flags = keyed ? 0x98018 : 0x18018;
 	int sf = open(argv[1], O_RDONLY);
 	struct stat st;
@@ -222,6 +234,8 @@ int main(int argc, char **argv)
 	SharedTextureHandle_t handles[NCAP] = {};
 	unsigned ncap = 0;
 	std::deque<unsigned> held; // decoded frame buffers, oldest first; the newest is shown
+	if (own)
+		pthread_setname_np(pthread_self(), "vrlinkrunthread");
 	const double t0 = now_s();
 	double fps = 72;
 	uint64_t sent = 0, decoded = 0, submits = 0, stalls = 0, frames_shown = 0;
@@ -233,11 +247,29 @@ int main(int argc, char **argv)
 		memcpy(eye[k].inset, INSET[k], sizeof(eye[k].inset));
 		memcpy(eye[k].extra, EXTRA[k], sizeof(eye[k].extra));
 	}
+	// driver_quest1 writes the head's pose there while vrlink reads it; the layer draws the controllers from it. (The first bench with "own" had none:
+	// nobody read, 2026-12-25)
+	const int hf = own ? open(Q1_HMD_POSE_PATH, O_RDWR | O_CLOEXEC) : -1;
+	void *hm = hf >= 0 ? mmap(nullptr, sizeof(q1_hmd_pose), PROT_READ | PROT_WRITE, MAP_SHARED, hf, 0) : MAP_FAILED;
+	auto *head = hm == MAP_FAILED ? nullptr : (q1_hmd_pose *)hm;
+	if (own)
+		printf("streamsim: the head's pose from driver_quest1: %s\n", head ? "asked for" : "none");
 	while (now_s() - t0 < secs) {
-		VRCompositor()->WaitGetPoses(poses, k_unMaxTrackedDeviceCount, nullptr, 0);
+		if (head) {
+			timespec m;
+			clock_gettime(CLOCK_MONOTONIC, &m);
+			__atomic_store_n(&head->reader_ns, m.tv_sec * 1000000000ll + m.tv_nsec, __ATOMIC_RELAXED);
+		}
+		if (own) {
+			VRCompositor()->WaitGetPoses(nullptr, 0, nullptr, 0);
+			VRSystem()->GetDeviceToAbsoluteTrackingPose(VRCompositor()->GetTrackingSpace(), 0.03f, poses, k_unMaxTrackedDeviceCount);
+		} else {
+			VRCompositor()->WaitGetPoses(poses, k_unMaxTrackedDeviceCount, nullptr, 0);
+		}
 		const double t = now_s() - t0;
 		// packets due by now, at the stream's rate, looping
-		while ((double)sent <= t * fps) {
+		const uint64_t due = own ? sent + 1 : (uint64_t)(t * fps) + 1; // (own: one a frame)
+		while (sent < due) {
 			unsigned i = 0;
 			while (i < rb.count && !infree[i])
 				i++;

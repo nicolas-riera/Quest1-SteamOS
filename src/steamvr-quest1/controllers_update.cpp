@@ -287,7 +287,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
 	loc.next = &vel;
 	const bool valid = XR_SUCCEEDED(cxrLocateSpace(grip[h], xr.local, xr.now(), &loc)) &&
-	                   (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+	                   (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+	                   now >= movingUntil[h]; // (a bench's moving hand, whatever a controller that lies about says)
 	// The controller Meta's service has for this hand may be the one we make up for a WMR controller (q1vtouch_model.h): never a
 	// Touch controller of the user's, neither here nor for the few updates it stays after it went.
 	const int64_t nowNs = MonoNs();
@@ -1052,11 +1053,24 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		// (along the room's axes until 2026-12-16: from one session to the next its model was out of sight or filled
 		// the view, 3 ms of GPU a frame, and the benches did not compare)
 		const Quat face{headPose.orientation.w, headPose.orientation.x, headPose.orientation.y, headPose.orientation.z};
-		const Vec at = Rotate(face, {h ? 0.2 : -0.2, -0.25, -0.45});
+		Vec in{h ? 0.2 : -0.2, -0.25, -0.45};
+		Quat held = face;
+		if (now < movingUntil[h]) {
+			// 6 cm to the sides and 4 up and down, 12 degrees of a turn of the wrist, with the velocities SteamVR would get for it
+			const double w = 2 * M_PI * 0.7 * movingSpeed[h], a = w * now + h, vs = VelocityScale();
+			in.x += 0.06 * sin(a);
+			in.y += 0.04 * sin(1.3 * a);
+			const Vec v = Rotate(face, {0.06 * w * cos(a), 0.04 * 1.3 * w * cos(1.3 * a), 0});
+			const double turn = 0.21 * sin(0.9 * a);
+			held = Mul(face, Quat{cos(turn / 2), 0, sin(turn / 2), 0});
+			p.vecVelocity[0] = v.x * vs, p.vecVelocity[1] = v.y * vs, p.vecVelocity[2] = v.z * vs;
+			p.vecAngularVelocity[1] = 0.21 * 0.9 * w * cos(0.9 * a) * vs;
+		}
+		const Vec at = Rotate(face, in);
 		p.vecPosition[0] = headPose.position.x + at.x;
 		p.vecPosition[1] = headPose.position.y + at.y;
 		p.vecPosition[2] = headPose.position.z + at.z;
-		p.qRotation = {face.w, face.x, face.y, face.z};
+		p.qRotation = {held.w, held.x, held.y, held.z};
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
 	} else {

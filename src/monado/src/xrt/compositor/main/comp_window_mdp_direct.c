@@ -63,8 +63,10 @@ static void
 direct_release_pictures(struct mdp_direct *D)
 {
 	const uint32_t spect = (uint32_t)__atomic_load_n(&D->spect.hold_pic, __ATOMIC_ACQUIRE);
+	const uint32_t spect2 = (uint32_t)__atomic_load_n(&D->spect.hold_ctrls, __ATOMIC_ACQUIRE);
 	for (uint32_t i = 0; D->pic_held != 0 && i < Q1D_STREAM_BUFS; i++) {
 		if (!(D->pic_held & (1u << i)) || (D->picture.valid && D->picture.buf == i) || (D->pic_wait.valid && D->pic_wait.buf == i) || D->pic_read[0] == (int)i || D->pic_read[1] == (int)i ||
+		    (D->ctrls.valid && D->ctrls.buf == i) || D->ctrls_read[0] == (int)i || D->ctrls_read[1] == (int)i || spect2 == i + 1 ||
 		    spect == i + 1) {
 			continue;
 		}
@@ -128,6 +130,44 @@ direct_take_picture(struct mdp_direct *D, struct direct_frame *f, int64_t now)
 		D->stats.pictures++;
 		D->stats.pic_wait_ms_sum += (double)(now - P->came_ns) / 1e6;
 	}
+	return fresh;
+}
+
+//! Call with D->lock held: no picture of the controllers any more.
+static void
+direct_forget_ctrls(struct mdp_direct *D)
+{
+	close_fd(&D->ctrls.fence);
+	D->ctrls.valid = D->ctrls.fresh = false;
+	D->ctrls_show = false;
+}
+
+/*!
+ * Call with D->lock held, before the tick's warp: whether the controllers' newest picture goes over this frame, in D->ctrls_show. True: one that
+ * no tick has shown yet.
+ */
+static bool
+direct_take_ctrls(struct mdp_direct *D, const struct direct_frame *f, int64_t now)
+{
+	D->ctrls_show = f->ctrls && f->pose_valid && D->ctrls.valid;
+	const int read = D->ctrls_show ? (int)D->ctrls.buf : -1;
+	if (D->ctrls_read[0] != read) {
+		D->ctrls_read[1] = D->ctrls_read[0];
+		D->ctrls_read[0] = read;
+	}
+	if (!D->ctrls_show) {
+		// (kept for a moment: it may come just before the first frame that leaves them out)
+		if (D->ctrls.valid && now - D->ctrls.came_ns > 100 * (int64_t)U_TIME_1MS_IN_NS) {
+			direct_forget_ctrls(D);
+		}
+		return false;
+	}
+	const bool fresh = D->ctrls.fresh;
+	D->ctrls.fresh = false;
+	D->stats.ctrls += fresh;
+	D->stats.ctrls_moved += fresh && D->ctrls.moved;
+	D->stats.ctrls_old += !fresh;
+	D->stats.ctrls_wait_ms_sum += fresh ? (double)(now - D->ctrls.came_ns) / 1e6 : 0;
 	return fresh;
 }
 
@@ -203,6 +243,8 @@ direct_reset(struct mdp_target *t)
 		D->stream[k] = (struct direct_buf){0};
 	}
 	direct_forget_picture(D);
+	direct_forget_ctrls(D);
+	D->ctrls_read[0] = D->ctrls_read[1] = -1;
 	D->pic_held = 0;
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		warp_free_page(t, k);
@@ -210,6 +252,7 @@ direct_reset(struct mdp_target *t)
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
 	D->latest_frame.page.place = D->pend_frame.page.place = 0;
+	D->latest_frame.ctrls = D->pend_frame.ctrls = false;
 	D->count = 0;
 	D->latest = -1;
 	D->pend = -1;
@@ -322,6 +365,29 @@ direct_thread_func(void *ptr)
 			close_fd(&fd);
 			continue;
 		}
+		if (m.type == Q1D_CTRLS && m.index < Q1D_STREAM_BUFS) {
+			const int64_t came = os_monotonic_get_ns();
+			pthread_mutex_lock(&D->lock);
+			if (D->stream[m.index].ahb != NULL) {
+				D->stats.ctrls_over += D->ctrls.fresh;
+				close_fd(&D->ctrls.fence);
+				D->ctrls.valid = D->ctrls.fresh = true;
+				D->ctrls.moved = m.count != 0;
+				D->ctrls.buf = m.index;
+				D->ctrls.fence = fd;
+				fd = -1;
+				D->ctrls.came_ns = came;
+				memcpy(D->ctrls.q, m.pose, sizeof(m.pose));
+				for (int h = 0; h < 2; h++) {
+					memcpy(D->ctrls.cells[h], m.stream.half[h].cells, sizeof(D->ctrls.cells[h]));
+				}
+				D->pic_held |= 1u << m.index;
+			}
+			direct_release_pictures(D);
+			pthread_mutex_unlock(&D->lock);
+			close_fd(&fd);
+			continue;
+		}
 		close_fd(&fd);
 		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
 			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
@@ -374,6 +440,9 @@ direct_thread_func(void *ptr)
 				if ((D->picture.valid && D->picture.buf == m.index) || (D->pic_wait.valid && D->pic_wait.buf == m.index)) {
 					direct_forget_picture(D);
 				}
+				if (D->ctrls.valid && D->ctrls.buf == m.index) {
+					direct_forget_ctrls(D);
+				}
 				D->pic_held &= ~(1u << m.index);
 				pthread_mutex_unlock(&D->lock);
 				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
@@ -395,7 +464,8 @@ direct_thread_func(void *ptr)
 				AHardwareBuffer_release(b->ahb);
 			}
 			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc,
-			                         .w = m.width, .h = m.height};
+			                         .w = m.width, .h = m.height,
+			                         .hud = m.index >= Q1D_CTRLS_BUFS_AT}; // (nothing beyond its edge)
 			pthread_mutex_unlock(&D->lock);
 			U_LOG_W("mdp: stream buffer %u (%ux%u) from the layer", m.index, m.width, m.height);
 		} else if (m.type == Q1D_BUFFER && m.index < Q1D_MAX_IMAGES && m.half < 2) {
@@ -457,6 +527,7 @@ direct_thread_func(void *ptr)
 			if (m.page.place > Q1D_PAGES) {
 				D->latest_frame.page.place = 0;
 			}
+			D->latest_frame.ctrls = m.ctrls != 0;
 			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
 			D->stats.hud += D->latest_frame.hud >= 0;
 			D->fresh = true;
@@ -477,7 +548,8 @@ direct_init(struct mdp_target *t, void *nw)
 	D->pend = -1;
 	D->latest_frame.stream.buf = -1;
 	D->pend_frame.stream.buf = -1;
-	D->picture.fence = D->pic_wait.fence = D->pic_fence = -1;
+	D->picture.fence = D->pic_wait.fence = D->pic_fence = D->ctrls.fence = -1;
+	D->ctrls_read[0] = D->ctrls_read[1] = -1;
 	direct_forget_picture(D);
 	for (int k = 0; k < Q1D_PAGES; k++) {
 		D->page[k].fd = D->page[k].spect_fd = -1;

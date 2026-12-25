@@ -56,6 +56,9 @@ static struct
 static void qmc_mon_connected(void); // quest1_compose.c
 static void ql_released(uint32_t i);  // quest1_live.c
 static void ql_image_gone(void);
+static void qkd_swapchain_gone(const struct qd_swapchain *sc); // quest1_ctrls_draw.c
+static void qkd_mon_connected(void);
+static void qkd_released(uint32_t i);
 
 //! Connect to Monado and hand it the buffers. Returns true when sc->mon_sock is set.
 static bool qs_mon_connect(struct qd_swapchain *sc)
@@ -103,6 +106,7 @@ static bool qs_mon_connect(struct qd_swapchain *sc)
 	qbd_mon_connected();
 	qrv_mon_connected();
 	qpg_mon_connected();
+	qkd_mon_connected();
 	pthread_mutex_unlock(&sc->mutex);
 	qs_wake(sc);
 	LOG("direct scanout: Monado commits and re-projects the frames (%s)\n", Q1D_SOCKET);
@@ -155,6 +159,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 		m.hud = sc->hud_of[idx];
 		memcpy(m.hud_rect, sc->hud_rect[idx], sizeof(m.hud_rect));
 	}
+	m.ctrls = q1k_over(qk_left_out(idx), m.stream.buf, m.stream.live, m.stream.half[0].own_buf || m.stream.half[1].own_buf); // the controllers, which the layer draws (quest1_ctrls.c)
 	qpg_frame_locked(sc, idx, &m); // a panel left out of the frame, for Monado to read itself (quest1_pagecut.c)
 	sc->app_owned[idx] = false;
 	sc->driver_owned[idx] = true; // until Monado's Q1D_RELEASE
@@ -184,7 +189,9 @@ static void qs_mon_read(struct qd_swapchain *sc)
 	for (;;) {
 		ssize_t n = recv(sc->mon_sock, &m, sizeof(m), MSG_DONTWAIT);
 		if (n == (ssize_t)sizeof(m)) {
-			if (m.type == Q1D_RELEASE && m.half == Q1D_STREAM_HALF) {
+			if (m.type == Q1D_RELEASE && m.half == Q1D_STREAM_HALF && m.index >= Q1D_CTRLS_BUFS_AT) {
+				qkd_released(m.index - Q1D_CTRLS_BUFS_AT);
+			} else if (m.type == Q1D_RELEASE && m.half == Q1D_STREAM_HALF) {
 				ql_released(m.index);
 			} else if (m.type == Q1D_RELEASE && m.index < sc->count) {
 				sc->driver_owned[m.index] = false;
@@ -381,6 +388,7 @@ static void qs_destroy(struct qd_swapchain *sc)
 {
 	qs_twins_forget(sc);
 	ql_image_gone(); // the stream's thread sends its pictures by this swapchain's socket (quest1_live.c): not from here on
+	qkd_swapchain_gone(sc); // (nor the controllers' thread, quest1_ctrls_draw.c)
 	uint32_t slots = sizeof(sc->retire) / sizeof(sc->retire[0]);
 	for (uint32_t k = sc->retire_head; k != sc->retire_tail; k++)
 		if (sc->retire[k % slots].fd >= 0)

@@ -122,8 +122,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   GPU's busy share and vrcompositor's rate, about half a minute for two rounds. No probe and no restart (Steam's debugging port is on
   in every installation), all undone at the end, with a time limit. Copy it, `cdplib.py` and `vrsettings.py` into one folder.
 - `accept.py [SECONDS] [SCENE...]` (as root, `cdplib.py` and `vrsettings.py` beside it): a stream as somebody uses it: the menu closed, the dashboard with the PC's
-  page, Steam's page used, SteamVR's settings scrolled, the room view behind each, and all again with a spectator. "ok" or "FAIL" a scene against the panels' rate. What it needs
-  running first is at its top. No worn check before it passes. docs/performance.md, 2026-12-25.
+  page, Steam's page used, SteamVR's settings scrolled, the room view behind each, and all again with a spectator. "ok" or "FAIL" a scene against the panels' rate: the stream's
+  pictures, and with a menu open the controllers too, which it keeps moving (97 % of the rate at least; the worst 5 s are printed). What it needs running first is at its top. No worn check before it passes. docs/performance.md, 2026-12-25.
   `accept.py alone [SECONDS] [SCENE...]`: the headset by itself, no stream and no PC: the menu closed, Steam's page still and used, SteamVR's settings, the room view behind
   each, the desktop still and with a terminal that never stops.
 - `soak.py MINUTES [LOG]` (as root, `accept.py` beside it): the same stream used for an hour and more, a line a minute; at the end what grew by the hour (files,
@@ -153,6 +153,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   Steam's tree, no real stream running. Measured 2026-12-03 (GPU at 710 MHz, panels off): vrcompositor 11.9-12.1
   ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate. Its stream holds no
   key colour, so `keyed` does not run Monado's keyed composite: measure that with a real stream (2026-12-05).
+  With `own` it goes at the panels' pace as vrlink does since 2026-12-24, at any rate they have; and a stream that holds the
+  key can be made (both in the file's head, 2026-12-25).
 - `latepics.py SECONDS [STEP]` (with `horizon.py`): during a stream, its latency as the PC times it and its late pictures with how
   long each lasted, together: what any change to the stream's timing is judged by (2026-12-23). `decwait.py` cannot tell a wait
   from the same wait and one period more: not to be used for that.

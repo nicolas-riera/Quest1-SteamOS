@@ -49,6 +49,8 @@ static struct
 	unsigned pictures, passed, unknown, waited;
 	uint64_t age, gpu, most, log_ns;
 	uint64_t t_copy, t_walls; //!< the GPU's ticks at them
+	float gpu_ms;             //!< the GPU at a picture and its walls, averaged
+	float lead_ms;            //!< how long before Monado's tick a picture is submitted, lately (quest1_ctrls_draw.c)
 } ql = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER};
 
 static bool ql_live(void) { return atomic_load(&ql.on); }
@@ -380,6 +382,9 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	cb_end(ql.cb);
 	const VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &ql.cb, ql.done != VK_NULL_HANDLE, &ql.done};
 	const uint64_t t0 = now_ns();
+	const float lead_ms = (float)ql_to_tick(t0) * 1e-6f;
+	if (lead_ms < 4.0f) // (else it is one that comes after a tick)
+		ql.lead_ms += (lead_ms - ql.lead_ms) / 16;
 	pthread_mutex_lock(&d->queue_mutex); // (the queue is this thread's; vkDeviceWaitIdle is about all of them)
 	VkResult r = d->QueueSubmit(ql.queue, 1, &si, ql.fence);
 	pthread_mutex_unlock(&d->queue_mutex);
@@ -401,6 +406,7 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 		if (ql.times && d->GetQueryPoolResults(d->handle, ql.times, 0, 3, sizeof(t), t, sizeof(t[0]), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
 			ql.t_copy += t[1] - t[0];
 			ql.t_walls += t[2] - t[1];
+			ql.gpu_ms += ((float)(t[2] - t[0]) * 52.0833e-6f - ql.gpu_ms) / 16;
 			work += (uint64_t)((double)(t[2] - t[0]) * 52.0833) + 500000; // (the GPU's start, and this thread's when it is done)
 		}
 	}

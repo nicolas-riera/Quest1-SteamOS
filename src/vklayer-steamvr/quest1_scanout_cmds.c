@@ -7,6 +7,7 @@
 #include "quest1_pagecut.c"
 #include "quest1_roomview.c"
 #include "quest1_walls.c"
+#include "quest1_ctrls.c"
 #include "quest1_screenlight.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
@@ -464,6 +465,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		return; // the light of a 2D stream's screen: another frame's part of it
 	if (qw_draw(cb, n, ic, fi, vo, fin))
 		return; // the play area's walls: with the app's picture
+	if (qk_draw(cb, n, ic, fi, vo, fin))
+		return; // the controllers over a stream: in a picture of the layer's own, at the panels' rate
+	qk_note(cb);
 	if (qrv_draw(cb, n, ic, fi, vo, fin, next))
 		return; // the room view under a keyed stream: into a picture of its own
 	const enum qbd_is is = qbd_before_draw(cb, n); // SteamVR's surroundings: into a buffer of theirs, or not at all

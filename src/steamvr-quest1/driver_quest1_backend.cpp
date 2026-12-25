@@ -696,6 +696,15 @@ void XrBackend::RecordFramePose(uint64_t frame, const XrPosef &pose)
 {
 	std::lock_guard<std::mutex> lock(poseRingMutex);
 	poseRing[frame % 64] = {frame, pose, lastWhenNs};
+	if (q1_ctrl_poses *t = Quest1SharedPoses()) { // for the layer (quest1_ctrl_pose.h)
+		q1_frame_pose p{};
+		p.frame = frame;
+		p.at_ns = lastWhenNs;
+		const XrQuaternionf &q = pose.orientation;
+		p.q[0] = q.w, p.q[1] = q.x, p.q[2] = q.y, p.q[3] = q.z;
+		p.pos[0] = pose.position.x, p.pos[1] = pose.position.y, p.pos[2] = pose.position.z;
+		q1_frame_put(t, &p);
+	}
 }
 
 bool XrBackend::PoseForFrame(uint64_t frame, XrPosef *pose, int64_t *whenNs)

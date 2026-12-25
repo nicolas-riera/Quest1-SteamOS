@@ -31,3 +31,6 @@ public:
 	//! Request files from src/q1pairing, checked from RunFrame.
 	void PollRequests();
 };
+
+//! The page in which the layer in vrcompositor reads the controllers' and the head's poses (quest1_ctrl_pose.h); nullptr when it cannot be made
+struct q1_ctrl_poses *Quest1SharedPoses();

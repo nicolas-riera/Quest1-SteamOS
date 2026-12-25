@@ -168,7 +168,10 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		if (direct_take_picture(D, &D->latest_frame, now)) {
 			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 		}
-		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
+		if (direct_take_ctrls(D, &D->latest_frame, now)) {
+			D->need_refresh = true;
+		}
+		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0 && !D->ctrls_show;
 		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = D->tick_took_ns = 0;
 		memset(D->tick_st, 0, sizeof(D->tick_st));
 		D->tick_gpu_ms = 0;
@@ -340,7 +343,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 					int64_t t0 = os_monotonic_get_ns();
 					D->tick_st[0] = t0;
 					if (o >= 0 && warp_render(t, o, delta_top, delta_bot, &gpu_ms)) {
-						D->pic_read[1] = -1; // (the GPU is done with this warp, so with the one before)
+						D->pic_read[1] = D->ctrls_read[1] = -1; // (the GPU is done with this warp, so with the one before)
 						D->tick_st[1] = os_monotonic_get_ns();
 						warp_snapshot(D, o);
 						int64_t tc0 = os_monotonic_get_ns();
@@ -355,6 +358,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 							memcpy(D->held_delta, delta, sizeof(delta[0]) * 4);
 							D->stats.warp_commits++;
 							D->stats.gpu_ms_sum += gpu_ms;
+							__atomic_store_n(&mdp_warp_us, (uint32_t)(gpu_ms * 1e3), __ATOMIC_RELAXED);
 							D->stats.gpu_ms_max = gpu_ms > D->stats.gpu_ms_max ? gpu_ms : D->stats.gpu_ms_max;
 							D->stats.cpu_ms_sum += (double)(os_monotonic_get_ns() - t0) / 1e6;
 							if (D->fresh) {
@@ -410,6 +414,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		}
 		if (committed && done > period) {
 			D->stats.late++;
+			__atomic_add_fetch(&mdp_late, 1, __ATOMIC_RELAXED);
 			// each one is a frame shown a vsync late (a jump while the head moves): where its time went
 			static int64_t log_since;
 			static unsigned logged;
@@ -469,6 +474,11 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		if (s->pictures + s->pic_over > 0) {
 			U_LOG_W("mdp: direct: the stream's pictures by themselves: %.1f/s shown, %.1f/s replaced before they were, %.2f ms from their coming to the tick, %.1f/s drawn right behind their copy",
 			        s->pictures / el, s->pic_over / el, s->pictures ? s->pic_wait_ms_sum / s->pictures : 0.0, s->pic_gpu_waits / el);
+		}
+
+		if (s->ctrls + s->ctrls_old > 0) {
+			U_LOG_W("mdp: direct: the controllers by themselves: %.1f/s new (%.1f/s with a hand moved), %.1f/s shown again, %.1f/s never shown, %.2f ms from their coming to the tick",
+			        s->ctrls / el, s->ctrls_moved / el, s->ctrls_old / el, s->ctrls_over / el, s->ctrls ? s->ctrls_wait_ms_sum / s->ctrls : 0.0);
 		}
 
 		double report;

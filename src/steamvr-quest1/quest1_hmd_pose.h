@@ -28,4 +28,13 @@ struct q1_hmd_pose
 	//! orientation (the PC then predicted a nod as a roll, and the view leaned as the headset was lifted, 2026-11-12;
 	//! the PC's poses fitted the head's turns with a cosine of 0.99 this way, against ~0 taken as the driver's space)
 	double ang[3];
+	int64_t layer_ns; //!< as reader_ns, by the layer in vrcompositor, which draws the controllers for where the head is at each vsync (quest1_ctrls_draw.c).
+	                  //!< Apart: reader_ns also says that a stream runs
 };
+
+//! Whether the driver is to write the pose now: one of the two read it within the last second
+static inline int q1_hmd_pose_wanted(const struct q1_hmd_pose *p, int64_t now)
+{
+	const int64_t a = __atomic_load_n(&p->reader_ns, __ATOMIC_RELAXED), b = __atomic_load_n(&p->layer_ns, __ATOMIC_RELAXED);
+	return now - (a > b ? a : b) <= 1000000000ll;
+}

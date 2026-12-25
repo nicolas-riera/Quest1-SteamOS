@@ -948,6 +948,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			if (i == 16) {
 				pthread_mutex_unlock(&qmc.lock);
 				qw_done(cb, false);
+				if (!qs_streaming())
+					qk_submit(device_of(cb), cb); // (SteamVR's home, a menu over it: the controllers it had)
 				continue;
 			}
 			typeof(qmc.cap[0]) cap = qmc.cap[i];
@@ -1031,6 +1033,7 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				if (!extra)
 					qmc_walls(device_of(cb), cb, pic, &st, &cbx);
 				qw_done(cb, false); // (nothing, after it)
+				qk_submit(device_of(cb), cb); // the controllers it had (quest1_ctrls.c)
 				if (cbx) {
 					extra = cbx;
 					*at = s;
@@ -1152,3 +1155,4 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 }
 
 #include "quest1_live.c"
+#include "quest1_ctrls_draw.c"

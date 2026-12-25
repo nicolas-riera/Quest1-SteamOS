@@ -3485,6 +3485,9 @@ the copy's sync file, and the warp waits for that on the GPU, behind it on the s
 0.9 ms after the tick: 1.3 to 2.6 ms from the picture's coming to the tick, in every scene. Should two come in a period all the same, one waits, by the rule there is
 for vrcompositor's frames (`quest1_frame_queue.h`).
 
+**The controllers and their laser** go the same way since 2026-12-25, in a picture of their own over the frame, at the panels' rate:
+[performance.md](performance.md), "the controllers and their laser at the panels' rate over a stream".
+
 **When it will be seen.** SteamVR tells vrlink from vrcompositor's frames, and behind a heavy dashboard the answer jumped by 10 ms from one picture to the next. The PC
 predicts the head for that moment. It is now the vsync of the tick that takes the picture (`q1_seen_own`).
 

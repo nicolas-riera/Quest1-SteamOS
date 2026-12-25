@@ -128,8 +128,9 @@ struct scene
 	bool keyed, empty, trivial, baked;
 	float hud_rect[4];
 	struct q1d_page_half panel;
+	const struct tex *ctrls; //!< both eyes', half 0 above half 1
 	struct spect_draw d;
-	struct spect_map fm, sm;
+	struct spect_map fm, sm, cm;
 };
 
 //! The colour of the luma place (x, y): everything in linear light, from the bottom up
@@ -217,6 +218,19 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 			rgb[k] = o[k] + rgb[k] * (1 - o[3]);
 		}
 	}
+	if (s->ctrls) { // over all of it, blended as the warp does, between sRGB values
+		for (int k = 0; k < 3; k++) {
+			q[k] = s->cm.m[0][k] + x * s->cm.m[1][k] + y * s->cm.m[2][k];
+		}
+		const float cu = q[0] / q[2], cv = q[1] / q[2];
+		if (q[2] > 0 && cu >= 0 && cu <= 1 && cv >= s->d.ctrls_rows[0] && cv <= s->d.ctrls_rows[1]) {
+			at(s->ctrls, cu, cv, o);
+			const float soft = o[3] > 0.99f ? 1 : powf(o[3], 0.25f);
+			for (int k = 0; k < 3; k++) {
+				rgb[k] = o[k] * soft + rgb[k] * (1 - o[3]);
+			}
+		}
+	}
 }
 
 //! Steam's page as vrcompositor draws it, bent and in front of the eye
@@ -274,7 +288,7 @@ main(void)
 	}
 	copy_to_image = (PFN_vkCmdCopyBufferToImage)G.vk.GetDeviceProcAddr(G.dev, "vkCmdCopyBufferToImage");
 	struct tex opaque = texture(FW, FH, 0), over = texture(FW, FH, 1), pic = texture(PW, PH, 2), hud = texture(FW, FH, 3),
-	           page = texture(640, 360, 4), green = texture(PW, PH, 5), cut = texture(PW, PH, 7), cams = texture(FW, FH / 2, 6);
+	           page = texture(640, 360, 4), green = texture(PW, PH, 5), cut = texture(PW, PH, 7), cams = texture(FW, FH / 2, 6), both = texture(FW, 2 * FH, 1);
 	// the encoder's shape (rows it pads between luma and chroma), and the file's
 	struct spect_image to[2];
 	const uint32_t uv_row[2] = {736, 720};
@@ -315,6 +329,8 @@ main(void)
 	    {"a panel, its key taken out, the room apart, dimmed", &over, &cut, .page = &page, .room = &cams, .keyed = true, .baked = true},
 	    {"a panel over a picture, dimmed", &over, &pic, NULL, &page},
 	    {"a panel over a picture, an icon beside it", &over, &pic, &hud, &page, .trivial = true, .hud_rect = {0.8f, 0.7f, 0.9f, 0.76f}},
+	    {"the controllers over a picture", &over, &pic, .trivial = true, .ctrls = &both},
+	    {"the controllers over a panel, an icon beside it", &over, &pic, &hud, &page, .trivial = true, .hud_rect = {0.8f, 0.7f, 0.9f, 0.76f}, .ctrls = &both},
 	};
 	for (unsigned i = 0; i < 2 * sizeof(sc) / sizeof(sc[0]); i++) {
 		struct scene *s = &sc[i / 2];
@@ -342,6 +358,16 @@ main(void)
 		s->d.src[SPECT_ROOM] = s->room ? &s->room->img : NULL;
 		s->d.src[SPECT_HUD] = s->hud ? &s->hud->img : NULL;
 		s->d.src[SPECT_PAGE] = s->page ? &s->page->img : NULL;
+		s->d.ctrls = s->ctrls ? &s->ctrls->img : NULL;
+		if (s->ctrls) { // (drawn for a head turned a little otherwise; the left eye's are below)
+			const float ch[9] = {1.01f, -0.02f, 0.01f, 0.03f, 0.99f, 0.02f, -0.03f, 0.02f, 1}, below[4] = {0, 0.5f, 1, 1};
+			spect_map_stream(&s->fm, ch, below, &s->cm);
+			for (int k = 0; k < 3; k++) {
+				memcpy(s->d.ctrls_map[k], s->cm.m[k], sizeof(s->cm.m[k]));
+			}
+			s->d.ctrls_rows[0] = 0.5f + 0.25f / FH, s->d.ctrls_rows[1] = 1 - 0.25f / FH;
+			memcpy(s->d.ctrls_rect, (int[4]){0, 0, SPECT_W, SPECT_H}, sizeof(s->d.ctrls_rect));
+		}
 		s->d.keyed = s->keyed, s->d.baked = s->baked, s->d.empty = s->empty;
 		s->panel = bent;
 		s->d.page = s->page ? &s->panel : NULL;
@@ -387,8 +413,8 @@ main(void)
 			fails++;
 		}
 	}
-	const struct tex *all[] = {&opaque, &over, &pic, &hud, &page, &green, &cut, &cams};
-	for (int k = 0; k < 8; k++) {
+	const struct tex *all[] = {&opaque, &over, &pic, &hud, &page, &green, &cut, &cams, &both};
+	for (int k = 0; k < 9; k++) {
 		struct spect_image m = all[k]->img;
 		spect_image_free(&G, &m);
 	}

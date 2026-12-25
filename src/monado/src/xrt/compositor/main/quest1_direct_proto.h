@@ -32,6 +32,10 @@ enum q1d_msg_type
 	//! `place`, `tile` and `clip`. With it comes a sync file (SCM_RIGHTS) when the GPU is still at it. It goes under every frame whose `stream` is `live`, from the next tick on. Monado gives the buffer back with a
 	//! Q1D_RELEASE whose half is Q1D_STREAM_HALF.
 	Q1D_PICTURE = 6,
+	//! layer -> Monado: the controllers and their laser, drawn by the layer for the next tick into stream buffer `index` (from Q1D_CTRLS_BUFS_AT), the
+	//! head turned as `pose` says; each half's `cells` are where something was drawn. A sync file comes with it as with a Q1D_PICTURE, and
+	//! the buffer goes back the same way. `count` 1: a hand has moved since the last one. They go over every frame that says `ctrls` (quest1_ctrls.h)
+	Q1D_CTRLS = 7,
 };
 
 //! The panels' real vsync, published by Monado's vsync thread at each one in a shared page (Q1D_VSYNC_FILE, mapped
@@ -100,6 +104,11 @@ struct q1d_vsync
 	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its
 	//! texture is there; none while the spectator's picture is made, which does not know them
 	uint32_t pages[4];
+	//! how long after a vsync the panels light, in their middle row, what was committed in the period before it (MDP_DISPLAY_DELAY_DEFAULT_MS)
+	uint32_t shown_us;
+	uint32_t warp_us; //!< the GPU's time for the last warp, and
+	uint32_t late;    //!< ... the commits that came too late for their vsync since Monado started: what the layer's own pictures leave room for
+	uint32_t ctrls; //!< 1: Monado can put the controllers' own picture over a frame (Q1D_CTRLS); a frame leaves them out only then
 };
 
 //! q1d_stream_half::cells: squares of Q1D_CELL pixels of the frame's buffer, 64 a row, 2048 x 2048 pixels at most
@@ -202,15 +211,21 @@ struct q1d_msg
 		uint32_t format, mips, usage, flags, memory_type;
 		uint64_t memory_size;
 	} tex;
+	//! Q1D_FRAME: the controllers and their laser are not in it: the newest Q1D_CTRLS goes over it, whatever the age of the two
+	uint32_t ctrls;
 };
 
 //! Q1D_BUFFER's half for a stream buffer (index < Q1D_STREAM_BUFS): width x height, R8G8B8A8 holding the copy of a
 //! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 //! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 #define Q1D_STREAM_HALF 4
-#define Q1D_STREAM_BUFS 13
+#define Q1D_STREAM_BUFS 16
 //! Of them, Steam Link VR's: two that the last warps read, one that waits, the newest, one being copied into (a fifth is made only when
 //! no other is free); the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
 #define Q1D_LINK_BUFS 5
 //! ... and from here on for the room view, one for each of the layer's images (quest1_roomview.c)
 #define Q1D_ROOM_BUFS_AT 9
+//! ... and from here on for the controllers and their laser (Q1D_CTRLS): one that shows, one that is drawn, a third when the spectator's picture
+//! holds one. Both eyes, half 0 above half 1, each as large as the frame's buffer
+#define Q1D_CTRLS_BUFS_AT 13
+#define Q1D_CTRLS_BUFS 3

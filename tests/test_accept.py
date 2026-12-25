@@ -40,6 +40,31 @@ def test_a_page_that_stands_still_was_not_scrolled(accept):
     assert not accept.moved(3, 9) and not accept.moved(0, 9) and accept.moved(18, 9)
 
 
+CTRLS = "direct: the controllers by themselves: %.1f/s new (%.1f/s with a hand moved), %.1f/s shown again, 0.0/s never shown, 3.10 ms"
+
+
+def test_controllers_in_vrcompositors_frames_have_their_rate(accept):
+    """Worn, 2026-12-25: 89 pictures of the stream's a second and the controllers at 30 with a menu open. Every scene of the bench said "ok"."""
+    r = accept.read_rates("\n".join(x for own in (60, 29.9, 30.4) for x in (WARP % (89.8, own, 4.4, 5.0, 0), PICS % 89.8)))
+    assert accept.holds(r["new"], 89.8) and r["ctrls"] == [29.9, 30.4]
+    assert not accept.ctrls_hold(r["ctrls"], 89.8)
+
+
+def test_controllers_with_a_picture_of_their_own(accept):
+    """What counts is a hand somewhere new: a picture made again with the pose of the last one is none, nor is one shown twice."""
+    lines = []
+    for new, moved, again in ((50, 50, 0), (103.7, 103.7, 0.1), (103.5, 90.0, 0.2), (52.0, 52.0, 0)):
+        lines += [WARP % (103.8, 34.0, 4.4, 5.0, 0), PICS % 103.7, CTRLS % (new, moved, again)]
+    rates = accept.read_rates("\n".join(lines))["ctrls"]
+    assert rates[0] == pytest.approx(103.7, abs=0.1) and rates[1] == pytest.approx(90, abs=0.1)
+    assert rates[2] == pytest.approx(52 + 34 * (1 - 52 / 103.8), abs=0.1)  # (half of the time they were vrcompositor's)
+    assert not accept.ctrls_hold(rates, 103.8) and accept.ctrls_hold([103.7, 101.2, 100.9], 103.8) and not accept.ctrls_hold([], 103.8)
+
+
+def test_the_worst_five_seconds(accept):
+    assert accept.worst([90, 90, 30, 30, 30, 90]) == 30 and accept.worst([90, 60]) == 75 and accept.worst([]) == 0
+
+
 def test_the_spectator_leaves_nothing_behind(accept, tmp_path, monkeypatch):
     left = tmp_path / "quest1-spectator"
     left.write_text("1280x720 34\n")

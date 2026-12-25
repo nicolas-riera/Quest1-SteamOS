@@ -1011,6 +1011,42 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 
 //! Call with D->lock held: the warp's pipelines into V->pipes[lift], `lift`: with the darkest levels lifted
 //! (quest1_black_lift.h; lens mode only). False without the frame's own; the others may be missing (null).
+//! The controllers' picture over what the panel shows already, in the same pass (quest1_ctrls.h)
+static bool
+warp_ctrls_pipe(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base, bool lift, struct warp_pipes *P)
+{
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	const VkShaderModuleCreateInfo ci[2] = {{.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_warp_vert_spv), .pCode = q1_warp_vert_spv},
+	                                        {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_ctrls_frag_spv), .pCode = q1_ctrls_frag_spv}};
+	VkShaderModule m[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+	const VkBool32 lift_value = lift;
+	const VkSpecializationMapEntry me = {4, 0, sizeof(VkBool32)}; // LIFT
+	const VkSpecializationInfo si = {1, &me, sizeof(lift_value), &lift_value};
+	const VkPipelineColorBlendAttachmentState over = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+	                                                  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0xf};
+	const VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &over};
+	VkResult r = vk->vkCreateShaderModule(vk->device, &ci[0], NULL, &m[0]);
+	r = r == VK_SUCCESS ? vk->vkCreateShaderModule(vk->device, &ci[1], NULL, &m[1]) : r;
+	if (r == VK_SUCCESS) {
+		const VkPipelineShaderStageCreateInfo st[2] = {
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, m[0], "main", NULL},
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, m[1], "main", &si},
+		};
+		VkGraphicsPipelineCreateInfo gp = *base;
+		gp.pStages = st;
+		gp.pColorBlendState = &cb;
+		gp.layout = t->direct.vk.ctrls_pl;
+		r = vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gp, NULL, &P->ctrls);
+	}
+	P->ctrls = r == VK_SUCCESS ? P->ctrls : VK_NULL_HANDLE;
+	for (int k = 0; k < 2; k++) {
+		if (m[k] != VK_NULL_HANDLE) {
+			vk->vkDestroyShaderModule(vk->device, m[k], NULL);
+		}
+	}
+	return r == VK_SUCCESS;
+}
+
 static bool
 warp_make_pipes(struct mdp_target *t, bool lift)
 {
@@ -1134,13 +1170,17 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 	if (V->comp_pl != VK_NULL_HANDLE) {
 		warp_compose_pipes(t, &gpci, lift, P);
 	}
+	if (V->ctrls_pl != VK_NULL_HANDLE && !warp_ctrls_pipe(t, &gpci, lift, P)) {
+		U_LOG_E("mdp: warp: no pipeline for the controllers' picture");
+	}
 	return true;
 }
 
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES + 6] = {&P->warp, &P->hud};
+	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES + 6 + 1] = {&P->warp, &P->hud};
+	all[26 + WARP_PAGE_PIPES] = &P->ctrls;
 	for (int k = 0; k < 12; k++) {
 		all[2 + k] = &P->comp[k / 4][k % 4];
 	}
@@ -1153,7 +1193,7 @@ warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 	for (int k = 0; k < 6; k++) {
 		all[20 + WARP_PAGE_PIPES + k] = &P->comp_core[k / 2][k % 2];
 	}
-	for (int k = 0; k < 26 + WARP_PAGE_PIPES; k++) {
+	for (int k = 0; k < 27 + WARP_PAGE_PIPES; k++) {
 		if (*all[k] != VK_NULL_HANDLE) {
 			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 		}
@@ -1301,6 +1341,13 @@ warp_make(struct mdp_target *t)
 				V->hud_pl = VK_NULL_HANDLE;
 			}
 		}
+		const VkPushConstantRange cr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4 * sizeof(float)};
+		VkPipelineLayoutCreateInfo cplci = plci;
+		cplci.pSetLayouts = &V->dsl;
+		cplci.pPushConstantRanges = &cr;
+		if (vk->vkCreatePipelineLayout(vk->device, &cplci, NULL, &V->ctrls_pl) != VK_SUCCESS) {
+			V->ctrls_pl = VK_NULL_HANDLE;
+		}
 		if (!warp_compose_init(t)) {
 			U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (layout, descriptors)");
 		}
@@ -1311,12 +1358,12 @@ warp_make(struct mdp_target *t)
 
 	// vertices (host visible): the two halves' meshes, rewritten for every warp, then the two of the head-locked
 	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it) and
-	// the two of a panel read from its own texture (the same); indices
-	const uint32_t nverts = 8 * (WARP_GRID + 1) * (WARP_GRID + 1);
+	// the two of a panel read from its own texture (the same) and the two of the controllers' picture; indices
+	const uint32_t nverts = 10 * (WARP_GRID + 1) * (WARP_GRID + 1);
 	V->nidx = WARP_GRID * WARP_GRID * 6;
 	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 3 * V->nidx * sizeof(uint16_t),
+	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 5 * V->nidx * sizeof(uint16_t),
 	                          .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
 	VkBuffer *bufs[2] = {&V->vbuf, &V->ibuf};
 	VkDeviceMemory *mems[2] = {&V->vmem, &V->imem};
@@ -1369,6 +1416,9 @@ warp_make(struct mdp_target *t)
 	if (vk->vkImportSemaphoreFdKHR == NULL || vk->vkCreateSemaphore(vk->device, &seci, NULL, &V->pic_done) != VK_SUCCESS) {
 		V->pic_done = VK_NULL_HANDLE; // (waited for on the CPU)
 	}
+	if (vk->vkImportSemaphoreFdKHR == NULL || vk->vkCreateSemaphore(vk->device, &seci, NULL, &V->ctrls_done) != VK_SUCCESS) {
+		V->ctrls_done = VK_NULL_HANDLE;
+	}
 	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 	                                    .commandPool = V->cpool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 	                                    .commandBufferCount = 1};
@@ -1410,6 +1460,7 @@ warp_make(struct mdp_target *t)
 	}
 	U_LOG_W("mdp: warp ready: %d x 2 output buffers %ux%u (%s), %dx%d grid", WARP_OUT_SETS, MDP_HALF, D->height,
 	        D->out[0][0].ubwc ? "UBWC" : "linear", WARP_GRID, WARP_GRID);
+	__atomic_store_n(&mdp_ctrls, V->pipes[0].ctrls != VK_NULL_HANDLE && D->lens, __ATOMIC_RELAXED);
 	V->ready = true;
 	return true;
 }
@@ -1447,6 +1498,7 @@ warp_free(struct mdp_target *t)
 static void
 warp_unmake(struct mdp_target *t)
 {
+	__atomic_store_n(&mdp_ctrls, 0, __ATOMIC_RELAXED);
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
@@ -1477,6 +1529,8 @@ warp_unmake(struct mdp_target *t)
 	warp_free_pipes(vk, &V->pipes[0]);
 	warp_free_pipes(vk, &V->pipes[1]);
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
+	if (V->ctrls_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->ctrls_pl, NULL);
+	if (V->ctrls_done != VK_NULL_HANDLE) vk->vkDestroySemaphore(vk->device, V->ctrls_done, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
 	if (V->page_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->page_pl, NULL);

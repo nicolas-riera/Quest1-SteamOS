@@ -286,6 +286,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
 		return;
 	struct device *d = device_of(device);
 	ql_device_gone(d); // (quest1_live.c)
+	qkd_device_gone(d); // (quest1_ctrls_draw.c)
 	qr_forget(device, VK_NULL_HANDLE); // (quest1_compat_queryresults.c)
 	drain(d);
 	qwc_device_gone(d); // (quest1_webcopy.c)

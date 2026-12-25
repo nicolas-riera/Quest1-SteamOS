@@ -682,10 +682,12 @@ static struct
 	uint32_t stride; //!< its vertices', when their position comes first as three floats (0: not so)
 	bool curved;     //!< its vertex shader bends the mesh
 	uint8_t walls;   //!< enum q1w_kind
+	bool ctrls;      //!< it can draw a controller as quest1_ctrls.c knows them, as `look` says
+	struct qk_look look;
 } qd_named_pipes[QD_NAMED_PIPES];
 static pthread_mutex_t qd_named_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool curved, uint8_t walls)
+static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool curved, uint8_t walls, const struct qk_look *look)
 {
 	if (!p)
 		return;
@@ -699,6 +701,9 @@ static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool c
 		qd_named_pipes[i].stride = stride;
 		qd_named_pipes[i].curved = curved;
 		qd_named_pipes[i].walls = walls;
+		qd_named_pipes[i].ctrls = look != NULL;
+		if (look)
+			qd_named_pipes[i].look = *look;
 	}
 	pthread_mutex_unlock(&qd_named_lock);
 }
@@ -744,6 +749,46 @@ static uint8_t qd_walls_kind(const VkGraphicsPipelineCreateInfo *ci)
 	return ok ? kind : Q1W_NONE;
 }
 
+//! What the layer's own pipeline needs to draw as ci does (quest1_ctrls_draw.c). False: there is something in it that it does not know
+static bool qd_ctrls_look_of(const VkGraphicsPipelineCreateInfo *ci, uint32_t stride, struct qk_look *l)
+{
+	memset(l, 0, sizeof(*l)); // (they are compared as bytes)
+	const VkPipelineVertexInputStateCreateInfo *v = ci->pVertexInputState;
+	const VkPipelineInputAssemblyStateCreateInfo *a = ci->pInputAssemblyState;
+	const VkPipelineRasterizationStateCreateInfo *r = ci->pRasterizationState;
+	const VkPipelineDepthStencilStateCreateInfo *z = ci->pDepthStencilState;
+	const VkPipelineColorBlendStateCreateInfo *c = ci->pColorBlendState;
+	if (!v || !a || a->topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || !r || r->polygonMode != VK_POLYGON_MODE_FILL || r->rasterizerDiscardEnable || r->depthBiasEnable || !z ||
+	    z->stencilTestEnable || !c || c->attachmentCount != 1)
+		return false;
+	const VkPipelineColorBlendAttachmentState *b = c->pAttachments;
+	if (b->colorWriteMask != 0xf || (b->blendEnable && (b->colorBlendOp != VK_BLEND_OP_ADD || b->alphaBlendOp != VK_BLEND_OP_ADD || b->srcColorBlendFactor > VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA ||
+	                                                    b->dstColorBlendFactor > VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA)))
+		return false;
+	bool uv = false;
+	for (uint32_t i = 0; i < v->vertexAttributeDescriptionCount; i++) {
+		const VkVertexInputAttributeDescription *t = &v->pVertexAttributeDescriptions[i];
+		if (t->format != VK_FORMAT_R32G32_SFLOAT || t->binding != 0)
+			continue;
+		if (uv) // (two of them: which?)
+			return false;
+		uv = true;
+		l->uv_at = (uint8_t)t->offset;
+	}
+	l->stride = (uint8_t)stride;
+	l->cull = (uint8_t)r->cullMode;
+	l->front = (uint8_t)r->frontFace;
+	l->z_test = z->depthTestEnable != 0;
+	l->z_write = z->depthWriteEnable != 0;
+	l->z_op = (uint8_t)z->depthCompareOp;
+	if (b->blendEnable) {
+		l->blend = 1;
+		l->src = (uint8_t)b->srcColorBlendFactor, l->dst = (uint8_t)b->dstColorBlendFactor;
+		l->src_a = (uint8_t)b->srcAlphaBlendFactor, l->dst_a = (uint8_t)b->dstAlphaBlendFactor;
+	}
+	return uv;
+}
+
 static void qd_named_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 {
 	const char *fs = NULL, *vs = NULL;
@@ -757,7 +802,12 @@ static void qd_named_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 	const uint32_t stride = first && vs && v->vertexBindingDescriptionCount == 1 && v->pVertexBindingDescriptions[0].binding == 0
 	                            ? v->pVertexBindingDescriptions[0].stride
 	                            : 0;
-	qd_named_put(p, fs, stride, vs && strstr(vs, "curved"), qd_walls_kind(ci));
+	struct qk_look look;
+	const bool fades = fs && strcmp(fs, "distort_geom_syntheticalpha_ps.spv") == 0;
+	const bool ctrls = vs && fs && (fades || strcmp(fs, "distort_geom_ps.spv") == 0) && (!strstr(vs, "curved") || !fades) && (stride == 20 || stride == 32) && qd_ctrls_look_of(ci, stride, &look);
+	look.fades = fades;
+	look.bent = ctrls && strstr(vs, "curved") != NULL;
+	qd_named_put(p, fs, stride, vs && strstr(vs, "curved"), qd_walls_kind(ci), ctrls ? &look : NULL);
 }
 
 //! The file of the fragment shader of pipeline p, NULL when it is not one of SteamVR's
@@ -808,6 +858,22 @@ static bool qd_pipeline_mesh(VkPipeline p, uint32_t *stride, bool *curved)
 	return ok;
 }
 
+//! How pipeline p draws, when it is one that a controller's model may be drawn with
+static bool qd_ctrls_look(VkPipeline p, struct qk_look *look)
+{
+	bool ok = false;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES;
+	for (unsigned k = 0; k < QD_NAMED_PIPES && qd_named_pipes[i].pipe; k++, i = (i + 1) % QD_NAMED_PIPES)
+		if (qd_named_pipes[i].pipe == p) {
+			ok = qd_named_pipes[i].ctrls;
+			*look = qd_named_pipes[i].look;
+			break;
+		}
+	pthread_mutex_unlock(&qd_named_lock);
+	return ok;
+}
+
 //! vkDestroyPipeline: a distortion pipeline is forgotten (its handle may come back as another pipeline's)
 static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
 {
@@ -825,7 +891,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p,
 	if (plain)
 		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
-	qd_named_put(p, NULL, 0, false, Q1W_NONE);
+	qd_named_put(p, NULL, 0, false, Q1W_NONE, NULL);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 

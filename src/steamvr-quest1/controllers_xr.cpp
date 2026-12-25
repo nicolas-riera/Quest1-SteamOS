@@ -164,7 +164,8 @@ struct State
 	std::atomic<bool> debug{false};
 	time_t calMtime = 0;
 	// debug: simulated presses from /tmp/quest1-ctrl-press, one per line: "<left|right> <control> [value] [hold s]
-	// [delay s]", or "<left|right> connected <s>" (docs/controllers-native.md). The hand counts as connected from the
+	// [delay s]", "<left|right> connected <s>", or "<left|right> moving <s> [speed]": connected, and swung in front of the head as a
+	// hand does, or held still there with a speed of 0 (docs/controllers-native.md). The hand counts as connected from the
 	// file's write to the press's end (or for the given time), so a sleeping controller can be tested (Steam Link VR's
 	// buttons: tools/headset-dev/vrlink-buttons.py)
 	struct timespec pressMtime = {};
@@ -175,7 +176,7 @@ struct State
 		float value = 0;
 		double from = 0, until = 0;
 	} press[2][C_COUNT];
-	double connectedUntil[2] = {0, 0};
+	double connectedUntil[2] = {0, 0}, movingUntil[2] = {0, 0}, movingSpeed[2] = {1, 1};
 	bool Simulated(int h, double now) const
 	{
 		for (const SimPress &p : press[h])
@@ -414,7 +415,8 @@ void State::PollPress()
 	while (fgets(line, sizeof(line), f)) {
 		char side[16] = "", what[24] = "";
 		float value = 1, hold = 0.15f, delay = 0;
-		if (sscanf(line, "%15s %23s %f %f %f", side, what, &value, &hold, &delay) < 2)
+		const int fields = sscanf(line, "%15s %23s %f %f %f", side, what, &value, &hold, &delay);
+		if (fields < 2)
 			continue;
 		int h = !strcmp(side, "right") ? 1 : 0;
 		double now = MonoSeconds();
@@ -422,6 +424,12 @@ void State::PollPress()
 			// the hand kept connected that long (value: seconds; 0 ends it)
 			connectedUntil[h] = now + std::max(0.f, value);
 			CLog("quest1: simulated %s controller connected for %.0f s\n", h ? "right" : "left", value);
+			continue;
+		}
+		if (!strcmp(what, "moving")) {
+			connectedUntil[h] = movingUntil[h] = now + std::max(0.f, value);
+			movingSpeed[h] = fields > 3 ? hold : 1;
+			CLog("quest1: simulated %s controller moving for %.0f s\n", h ? "right" : "left", value);
 			continue;
 		}
 		int c = -1;

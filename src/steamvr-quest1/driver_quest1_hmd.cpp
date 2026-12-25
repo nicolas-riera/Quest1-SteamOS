@@ -208,9 +208,8 @@ public:
 		timespec ts;
 		clock_gettime(CLOCK_MONOTONIC, &ts);
 		int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
-		int64_t reader = __atomic_load_n(&hmdPose->reader_ns, __ATOMIC_RELAXED);
-		if (now - reader > 1000000000ll)
-			return; // vrlink does not run
+		if (!q1_hmd_pose_wanted(hmdPose, now))
+			return; // vrlink does not run, and no controllers are drawn
 		q1_hmd_pose p{};
 		bool ok = xr.LocateNow(p);
 		uint32_t seq = __atomic_load_n(&hmdPose->seq, __ATOMIC_RELAXED);

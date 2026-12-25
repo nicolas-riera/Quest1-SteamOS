@@ -39,6 +39,7 @@
 #include "../q1track/q1track_shm.h"
 #include "../q1wmr/q1vtouch_hal_shm.h"
 #include "../q1wmr/q1vtouch_model.h"
+#include "quest1_ctrl_pose.h"
 #include "quest1_hmd_pose.h"
 #include "wmr.h"
 #include "wmr_mode.h"
@@ -73,6 +74,24 @@ static void CLog(const char *fmt, ...)
 	vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
 	VRDriverLog()->Log(buf);
+}
+
+q1_ctrl_poses *Quest1SharedPoses()
+{
+	static q1_ctrl_poses *const page = [] {
+		const int fd = open(Q1_CTRL_POSE_PATH, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+		void *m = fd >= 0 && ftruncate(fd, sizeof(q1_ctrl_poses)) == 0
+		              ? mmap(nullptr, sizeof(q1_ctrl_poses), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+		              : MAP_FAILED;
+		if (fd >= 0)
+			close(fd);
+		if (m == MAP_FAILED)
+			return (q1_ctrl_poses *)nullptr; // (vrcompositor then draws the controllers itself)
+		q1_ctrl_poses *t = (q1_ctrl_poses *)m;
+		__atomic_store_n(&t->version, Q1_CTRL_POSE_VERSION, __ATOMIC_RELEASE);
+		return t;
+	}();
+	return page;
 }
 
 namespace {
@@ -556,10 +575,33 @@ public:
 			std::lock_guard<std::mutex> lock(poseMutex);
 			lastPose = p;
 		}
+		SharePose(p);
 		// id read once: Deactivate (another thread) sets it invalid after clearing `activated` (2026-12-12 review)
 		const uint32_t dev = id.load();
 		if (activated && dev != k_unTrackedDeviceIndexInvalid)
 			VRServerDriverHost()->TrackedDevicePoseUpdated(dev, p, sizeof(p));
+	}
+
+	//! ... and to the layer in vrcompositor (quest1_ctrl_pose.h)
+	void SharePose(const DriverPose_t &p)
+	{
+		q1_ctrl_poses *t = Quest1SharedPoses();
+		if (!t)
+			return;
+		q1_ctrl_pose s{};
+		s.at_ns = (int64_t)((MonoSeconds() + p.poseTimeOffset) * 1e9);
+		s.valid = p.poseIsValid && p.deviceIsConnected;
+		const HmdQuaternion_t &q = p.qRotation, &d = p.qDriverFromHeadRotation;
+		const float qf[4] = {(float)q.w, (float)q.x, (float)q.y, (float)q.z}, df[4] = {(float)d.w, (float)d.x, (float)d.y, (float)d.z};
+		memcpy(s.q, qf, sizeof(qf));
+		memcpy(s.dq, df, sizeof(df));
+		for (int i = 0; i < 3; i++) {
+			s.pos[i] = (float)p.vecPosition[i];
+			s.vel[i] = (float)p.vecVelocity[i];
+			s.ang[i] = (float)p.vecAngularVelocity[i];
+			s.dt[i] = (float)p.vecDriverFromHeadTranslation[i];
+		}
+		q1_ctrl_put(t, left ? 0 : 1, &s);
 	}
 
 	const bool left;
@@ -628,7 +670,10 @@ void State::Loop()
 			samples = __atomic_load_n(&wake->samples, __ATOMIC_ACQUIRE);
 			pace.Ran(MonoSeconds(), woken);
 		} else {
-			std::this_thread::sleep_for(unworn ? unwornPeriod : period);
+			// (a new pose just before the layer draws the controllers for a vsync: at 90 a second of its own, one picture in eight of 104 had
+			// none, and the others poses of any age up to 11 ms: quest1_ctrl_pose.h)
+			const int64_t at = MonoNs(), next = q1_ctrl_next(Quest1SharedPoses(), at, period.count() * 1000ll);
+			std::this_thread::sleep_for(unworn ? std::chrono::nanoseconds(unwornPeriod) : std::chrono::nanoseconds(next - at));
 		}
 		unworn = access("/tmp/quest1-unworn", F_OK) == 0;
 		double now = MonoSeconds();

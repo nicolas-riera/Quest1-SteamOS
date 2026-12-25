@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include "quest1_ctrls_spv.h"
 #include "quest1_spect_page.h"
 #include "quest1_spect_spv.h"
 
@@ -49,7 +50,7 @@
 	X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(CreateFence) X(DestroyFence) X(ResetFences)          \
 	X(WaitForFences) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(QueueSubmit) X(DeviceWaitIdle)            \
 	X(CmdResetQueryPool) X(CmdWriteTimestamp) X(CmdPipelineBarrier) X(CmdBindDescriptorSets) X(CmdBindPipeline)                \
-	X(CmdBindVertexBuffers) X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(CmdBeginRenderPass) X(CmdEndRenderPass)            \
+	X(CmdBindVertexBuffers) X(CmdPushConstants) X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(CmdBeginRenderPass) X(CmdEndRenderPass)            \
 	X(CmdCopyImageToBuffer)
 
 struct spect_vk
@@ -109,6 +110,10 @@ struct spect_draw
 	bool keyed, baked, empty;         //!< baked: with keyed
 	int hud[4];                       //!< the pixels the head-locked overlays may be in: x0, y0, x1, y1
 	const struct q1d_page_half *page; //!< the panel left out of the frame (SPECT_PAGE its texture), or NULL
+	const struct spect_image *ctrls;  //!< the controllers' picture, over all the rest (quest1_ctrls.h), or NULL
+	float ctrls_map[3][4];            //!< where an output pixel is in it, as params.frame
+	float ctrls_rows[2];              //!< this eye's first and last row in it
+	int ctrls_rect[4];                //!< the pixels it can touch
 };
 
 struct spect_gpu
@@ -131,6 +136,10 @@ struct spect_gpu
 	VkPipeline pipe[2][SPECT_PIPES]; //!< by [with the head-locked overlays]
 	VkPipeline page[4];              //!< the cells of a panel, by [nothing under it, or a picture: chroma key none, on, taken out]
 	VkPipeline yuv[2];               //!< luma, chroma
+	VkDescriptorSetLayout ctrls_dsl;
+	VkDescriptorSet ctrls_set;
+	VkPipelineLayout ctrls_layout;
+	VkPipeline ctrls;                //!< the controllers' picture
 	struct spect_image rgb;          //!< the picture composed
 	VkPipelineCache cache;              //!< what all of them were compiled to (spect_gpu_compiled)
 	VkBuffer buf;                       //!< the parameters, then the cells' vertices (host visible, coherent)
@@ -276,6 +285,8 @@ spect_gpu_close(struct spect_gpu *G)
 		for (int k = 0; k < 2; k++) {
 			if (G->yuv[k] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->yuv[k], NULL);
 		}
+		if (G->ctrls != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->ctrls, NULL);
+		if (G->ctrls_layout != VK_NULL_HANDLE) vk->DestroyPipelineLayout(G->dev, G->ctrls_layout, NULL);
 		if (G->cache != VK_NULL_HANDLE) vk->DestroyPipelineCache(G->dev, G->cache, NULL);
 		if (G->qp != VK_NULL_HANDLE) vk->DestroyQueryPool(G->dev, G->qp, NULL);
 		if (G->fence != VK_NULL_HANDLE) vk->DestroyFence(G->dev, G->fence, NULL);
@@ -285,6 +296,7 @@ spect_gpu_close(struct spect_gpu *G)
 		if (G->layout != VK_NULL_HANDLE) vk->DestroyPipelineLayout(G->dev, G->layout, NULL);
 		if (G->dpool != VK_NULL_HANDLE) vk->DestroyDescriptorPool(G->dev, G->dpool, NULL);
 		if (G->dsl != VK_NULL_HANDLE) vk->DestroyDescriptorSetLayout(G->dev, G->dsl, NULL);
+		if (G->ctrls_dsl != VK_NULL_HANDLE) vk->DestroyDescriptorSetLayout(G->dev, G->ctrls_dsl, NULL);
 		if (G->sampler != VK_NULL_HANDLE) vk->DestroySampler(G->dev, G->sampler, NULL);
 		if (G->rp != VK_NULL_HANDLE) vk->DestroyRenderPass(G->dev, G->rp, NULL);
 		vk->DestroyDevice(G->dev, NULL);
@@ -386,7 +398,7 @@ spect_gpu_device(struct spect_gpu *G, PFN_vkGetInstanceProcAddr gipa, VkInstance
 //! One pipeline: `cells` a panel's, else the whole picture's in its scissor. The constants: PIC, KEYED, EMPTY, PAGE, HUD, BAKED, CELLS; for the
 //! second pair of shaders the first is CHROMA.
 static VkResult
-spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32 sv[7], VkPipeline *out)
+spect_make_pipe_in(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32 sv[7], VkPipelineLayout layout, bool over, VkPipeline *out)
 {
 	VkSpecializationMapEntry me[7];
 	for (uint32_t k = 0; k < 7; k++) {
@@ -411,7 +423,9 @@ spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32
 	                                                   .lineWidth = 1.0f};
 	const VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 	                                                 .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-	const VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = 0xf};
+	// (`over`: premultiplied, over what is there)
+	const VkPipelineColorBlendAttachmentState cba = {over, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+	                                                 VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0xf};
 	const VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 	                                                .attachmentCount = 1, .pAttachments = &cba};
 	const VkDynamicState dy[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
@@ -428,12 +442,47 @@ spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32
 	    .pMultisampleState = &ms,
 	    .pColorBlendState = &cb,
 	    .pDynamicState = &ds,
-	    .layout = G->layout,
+	    .layout = layout,
 	    .renderPass = G->rp,
 	};
 	const VkResult r = G->vk.CreateGraphicsPipelines(G->dev, G->cache, 1, &ci, NULL, out);
 	if (r != VK_SUCCESS) {
 		*out = VK_NULL_HANDLE;
+	}
+	return r;
+}
+
+static VkResult
+spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32 sv[7], VkPipeline *out)
+{
+	return spect_make_pipe_in(G, mod, sv, G->layout, false, out);
+}
+
+//! What the controllers' picture is drawn with: one texture, its places as push constants
+static VkResult
+spect_ctrls_objects(struct spect_gpu *G)
+{
+	const struct spect_vk *vk = &G->vk;
+	const VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+	const VkDescriptorSetLayoutCreateInfo dc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+	VkResult r = vk->CreateDescriptorSetLayout(G->dev, &dc, NULL, &G->ctrls_dsl);
+	const VkDescriptorSetAllocateInfo da = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = G->dpool,
+	                                        .descriptorSetCount = 1, .pSetLayouts = &G->ctrls_dsl};
+	if (r == VK_SUCCESS) r = vk->AllocateDescriptorSets(G->dev, &da, &G->ctrls_set);
+	const VkPushConstantRange pr = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 * sizeof(float)};
+	const VkPipelineLayoutCreateInfo pc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &G->ctrls_dsl,
+	                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pr};
+	if (r == VK_SUCCESS) r = vk->CreatePipelineLayout(G->dev, &pc, NULL, &G->ctrls_layout);
+	const VkShaderModuleCreateInfo mc[2] = {
+	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_spect_ctrls_vert_spv), .pCode = q1_spect_ctrls_vert_spv},
+	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_spect_ctrls_frag_spv), .pCode = q1_spect_ctrls_frag_spv}};
+	VkShaderModule mod[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+	for (int k = 0; k < 2 && r == VK_SUCCESS; k++) {
+		r = vk->CreateShaderModule(G->dev, &mc[k], NULL, &mod[k]);
+	}
+	if (r == VK_SUCCESS) r = spect_make_pipe_in(G, mod, (const VkBool32[7]){0}, G->ctrls_layout, true, &G->ctrls);
+	for (int k = 0; k < 2; k++) {
+		if (mod[k] != VK_NULL_HANDLE) vk->DestroyShaderModule(G->dev, mod[k], NULL);
 	}
 	return r;
 }
@@ -464,9 +513,9 @@ spect_gpu_objects(struct spect_gpu *G, const void *compiled, size_t size)
 	                                                  VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
 	const VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 	                                               .bindingCount = SPECT_SOURCES + 1, .pBindings = b};
-	const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * SPECT_SOURCES},
+	const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * SPECT_SOURCES + 1},
 	                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}};
-	const VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2,
+	const VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 3,
 	                                         .poolSizeCount = 2, .pPoolSizes = ps};
 	VkResult r = vk->CreateSampler(G->dev, &sci, NULL, &G->sampler);
 	if (r == VK_SUCCESS) r = vk->CreateDescriptorSetLayout(G->dev, &dslci, NULL, &G->dsl);
@@ -515,6 +564,9 @@ spect_gpu_objects(struct spect_gpu *G, const void *compiled, size_t size)
 	}
 	for (int k = 0; k < 4; k++) {
 		if (mod[k] != VK_NULL_HANDLE) vk->DestroyShaderModule(G->dev, mod[k], NULL);
+	}
+	if (r == VK_SUCCESS) {
+		r = spect_ctrls_objects(G);
 	}
 	if (r == VK_SUCCESS && !spect_target_make(G, SPECT_W, SPECT_H, VK_IMAGE_USAGE_SAMPLED_BIT, &G->rgb)) {
 		r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -622,6 +674,12 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 		                              .pImageInfo = &ii[k]};
 	}
 	vk->UpdateDescriptorSets(G->dev, SPECT_SOURCES, w, 0, NULL);
+	if (d->ctrls != NULL) {
+		const VkDescriptorImageInfo ci = {G->sampler, d->ctrls->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+		const VkWriteDescriptorSet cw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = G->ctrls_set, .descriptorCount = 1,
+		                                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ci};
+		vk->UpdateDescriptorSets(G->dev, 1, &cw, 0, NULL);
+	}
 	struct spect_params p = d->params;
 	p.size[0] = SPECT_W, p.size[1] = SPECT_H;
 	int cells[4] = {0, 0, 0, 0};
@@ -647,10 +705,11 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 	vk->CmdResetQueryPool(cmd, G->qp, 0, 2);
 	vk->CmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, G->qp, 0);
 	// the sources: written by other programs (as the warp takes them)
-	VkImageMemoryBarrier ib[SPECT_SOURCES];
+	VkImageMemoryBarrier ib[SPECT_SOURCES + 1];
 	uint32_t nb = 0;
-	for (uint32_t k = 0; k < SPECT_SOURCES; k++) {
-		if (d->src[k] != NULL) {
+	for (uint32_t k = 0; k <= SPECT_SOURCES; k++) {
+		const struct spect_image *from = k < SPECT_SOURCES ? d->src[k] : d->ctrls;
+		if (from != NULL) {
 			ib[nb++] = (VkImageMemoryBarrier){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 			                                  .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
 			                                  .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
@@ -658,7 +717,7 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 			                                  .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 			                                  .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 			                                  .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			                                  .image = d->src[k]->image,
+			                                  .image = from->image,
 			                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
 		}
 	}
@@ -704,6 +763,17 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->page[pic ? 1 + (d->keyed ? 1 + d->baked : 0) : 0]);
 			vk->CmdSetScissor(cmd, 0, 1, &sc);
 			vk->CmdDraw(cmd, ncells, 1, 0, 0);
+		}
+		if (d->ctrls != NULL && spect_scissor(d->ctrls_rect, band, &sc)) { // over all of it, as the warp has them
+			float pc[16];
+			memcpy(pc, d->ctrls_map, 12 * sizeof(float));
+			pc[12] = d->ctrls_rows[0], pc[13] = d->ctrls_rows[1], pc[14] = SPECT_W, pc[15] = SPECT_H;
+			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->ctrls);
+			vk->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->ctrls_layout, 0, 1, &G->ctrls_set, 0, NULL);
+			vk->CmdPushConstants(cmd, G->ctrls_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), pc);
+			vk->CmdSetScissor(cmd, 0, 1, &sc);
+			vk->CmdDraw(cmd, 3, 1, 0, 0);
+			vk->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->layout, 0, 1, &G->set, 0, NULL);
 		}
 		vk->CmdEndRenderPass(cmd);
 	}

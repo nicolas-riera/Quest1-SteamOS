@@ -338,6 +338,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, con
 	rm_cb_begin(device_of(cb), cb);
 	qs_scene_cb_begin(cb);
 	qw_cb_begin(cb);
+	qk_cb_begin(cb);
 	qrw_forget(cb); // (quest1_ringwrap.c)
 	return device_of(cb)->BeginCommandBuffer(cb, bi);
 }

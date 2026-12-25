@@ -79,6 +79,7 @@ static void ub_drop(struct device *d, VkCommandPool pool, VkCommandBuffer cb) {}
 static void qcr_begin(void) {}                                                                // quest1_ctxring.c
 static bool qcr_end(void) { return false; }
 static void ql_device_gone(const struct device *d) {}                                          // quest1_live.c
+static void qkd_device_gone(const struct device *d) {}                                         // quest1_ctrls_draw.c
 static void qnv_prewarm(void) {}                                                              // quest1_modifier.c
 
 // The rest of the layer, in quest1_compat.c's order:

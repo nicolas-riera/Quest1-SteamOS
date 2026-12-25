@@ -52,6 +52,7 @@
 #include "quest1_spect_pace.h"
 #include "quest1_spect_pool.h"
 #include "quest1_warp_soa.h"
+#include "quest1_ctrls.h"
 #include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
 #include "quest1_compose_spv.h"
@@ -258,6 +259,7 @@ struct warp_pipes
 	//! under it][enum warp_page_pipe]
 #define WARP_PAGE_PIPES 12
 	VkPipeline page[WARP_PAGE_PIPES / 3][3];
+	VkPipeline ctrls; //!< the controllers and their laser over all of it (quest1_ctrls.h)
 };
 
 enum warp_key
@@ -338,6 +340,9 @@ struct direct_vk
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
+	VkPipelineLayout ctrls_pl;
+	uint32_t nctrls[2];     //!< the cells that show some of the controllers, from nidx * (3 + h) in the index buffer
+	VkSemaphore ctrls_done; //!< as pic_done, for the controllers' picture (mdp_direct::ctrls)
 	VkSemaphore pic_done; //!< waited for by a warp whose picture the GPU may still be drawing (mdp_direct::pic_fence), or none
 	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 	VkQueryPool qp;
@@ -362,10 +367,14 @@ struct spect_request
 	struct q1d_tex page_tex;
 	uint32_t page_w, page_h;
 	int page_fd; //!< its memory, for the first time; -1
+	struct spect_ref ctrls;    //!< the controllers' picture over all of it
+	float ctrls_map[3][4];     //!< an output pixel's place in it, and its rows of this eye (spect_draw)
+	float ctrls_rows[2];
+	int ctrls_rect[4];
 };
 
 //! The images of buffers read before, on the spectator's device: four frames, the pictures under them, the overlays over them, panels
-#define SPECT_CACHED 20
+#define SPECT_CACHED 23
 struct spect_cached
 {
 	AHardwareBuffer *ahb;
@@ -417,6 +426,7 @@ struct direct_spect
 	int state;       //!< enum spect_state
 	int ready;       //!< there is a device, and a buffer for the next picture
 	int hold;        //!< 1 + the layer's image that is read, 0 none: not given back until then
+	int hold_ctrls;  //!< ... and the one of the controllers' picture (mdp_direct::ctrls)
 	int hold_pic;    //!< ... and the stream buffer of a picture that came by itself (mdp_direct::picture)
 	int forget;      //!< the layer is gone: its buffers with it
 	int page_failed; //!< panels cannot be read: vrcompositor draws them while the spectator runs
@@ -461,6 +471,9 @@ struct mdp_direct_stats
 	uint32_t pictures, pic_over; //!< Steam Link VR's pictures that came by themselves (Q1D_PICTURE) and were shown; those a newer one replaced before
 	uint32_t pic_gpu_waits;      //!< warps that waited on the GPU for their picture's copy
 	double pic_wait_ms_sum;      //!< from their coming to the tick that took them
+	uint32_t ctrls, ctrls_old, ctrls_over; //!< the controllers' pictures: new ones shown, ticks that showed one again, never shown
+	uint32_t ctrls_moved;        //!< of the new ones, those with a hand elsewhere than in the one before
+	double ctrls_wait_ms_sum;    //!< as pic_wait_ms_sum
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
@@ -515,6 +528,20 @@ struct mdp_direct
 	uint32_t pic_held; //!< the stream buffers that such pictures came in and that the layer has not got back, a bit each
 	int pic_fence;     //!< the copy's of the picture that the warps read now, -1: done
 	int pic_read[2];   //!< those the last two warps read, -1 none: the GPU may not be done with them
+	//! The newest picture of the controllers and their laser (Q1D_CTRLS; quest1_ctrls.h), over every frame that leaves them out
+	struct direct_ctrls
+	{
+		bool valid;
+		bool fresh; //!< not taken by a tick yet
+		bool moved; //!< a hand is elsewhere than in the one before
+		uint32_t buf;
+		int fence; //!< its sync file, -1: done
+		int64_t came_ns;
+		float q[4]; //!< how the head was turned that they were drawn for (LOCAL)
+		uint64_t cells[2][Q1D_CELL_ROWS];
+	} ctrls;
+	bool ctrls_show;   //!< this tick's frame has them over it
+	int ctrls_read[2]; //!< the buffers that the last two warps read them from, -1 none
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 	//! renders, of its render size, which only the warp (lens mode) can show
@@ -534,6 +561,7 @@ struct mdp_direct
 		float hud_rect[2][4]; //!< where in each half's buffer (u0, v0, u1, v1)
 		struct q1d_stream stream; //!< Steam Link VR's picture under the frame (buf -1: none)
 		struct q1d_page page;     //!< the panel left out of it (place 0: none)
+		bool ctrls;               //!< the controllers are left out of it
 	} latest_frame;
 	bool fresh;        //!< `latest` was not on the panels yet
 	bool need_refresh; //!< the panels came back on: show the latest frame again
@@ -704,6 +732,10 @@ close_fd(int *fd)
 
 //! The panels' textures the warp can read (q1d_vsync::pages), set by warp_pages
 static uint32_t mdp_pages[Q1D_PAGES];
+//! The warp can show the controllers' picture (q1d_vsync::ctrls)
+static uint32_t mdp_ctrls;
+//! q1d_vsync::warp_us and late
+static uint32_t mdp_warp_us, mdp_late;
 
 #include "comp_window_mdp_refresh.c"
 #include "comp_window_mdp_panels.c"
@@ -737,6 +769,10 @@ vsync_page_rates(struct vsync_pub *v)
 	for (int i = 0; i < Q1D_PAGES; i++) {
 		__atomic_store_n(&v->page->pages[i], __atomic_load_n(&mdp_pages[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
 	}
+	__atomic_store_n(&v->page->shown_us, (uint32_t)(mdp_of_period(MDP_DISPLAY_DELAY_DEFAULT_MS) * 1e3f), __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->warp_us, __atomic_load_n(&mdp_warp_us, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->late, __atomic_load_n(&mdp_late, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->ctrls, __atomic_load_n(&mdp_ctrls, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
 	for (int i = 0; i < Q1D_RATES; i++) {
 		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
 	}

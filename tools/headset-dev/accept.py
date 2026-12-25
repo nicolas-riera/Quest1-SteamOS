@@ -7,15 +7,18 @@ Each of: the menu closed, the dashboard with the PC's page, with Steam's page us
 closed, SteamVR's settings scrolled; then the same with the room view, and all of it again with a spectator (the hardware encoder at work).
 SCENE keeps the scenes whose name has it ("_" for a space): accept.py 7 passthrough,_Steam_used spect
 
-Before: a stream runs (vrstream), the panels lit (AGENTS.md, section 6), the head moving (headrec.py turns, headplay), two controllers there
-(`/tmp/quest1-ctrl-press`, "connected"), `/tmp/q1-webdebug` made before SteamVR started, the play area's walls as the owner has them.
+Before: a stream runs (vrstream), the panels lit (AGENTS.md, section 6), the head moving (headrec.py turns, headplay), `/tmp/q1-webdebug` made before SteamVR started, the play area's walls as the owner has them.
 `cdplib.py` and `vrsettings.py` beside it; the spectator needs src/v4l2shim/venctest.c built as /usr/local/bin/q1-venctest-bench.
 
 accept.py alone [SECONDS] [SCENE...]: the headset by itself, no stream and no PC: vrcompositor's own frames, with the menu closed, Steam's page still
 and used, SteamVR's settings, the room view, the desktop (Plasma) still, with a terminal that never stops, and closed. Before: the same but the stream.
 
 A line each: new pictures a second (mean, least of 2 s), late commits, the warp's GPU time, page faults of the GPU, vrcompositor's own rate, the
-spectator's. FAIL: more than 2 under the panels' rate, or 8 in some 2 s, or the scene could not be set up: it is then not measured."""
+spectator's. FAIL: more than 2 under the panels' rate, or 8 in some 2 s, or the scene could not be set up: it is then not measured.
+
+And the controllers' own rate, with a menu open (closed, a stream has the PC's): how often a second the panels show them, and their laser, somewhere
+new. They are made to move all along. Under 97 % of the panels' rate is a FAIL. Until 2026-12-25 this was not looked at: a menu over a
+stream, worn, had them at 30 of 90 while each scene here said "ok", as the stream's pictures held 89."""
 import json
 import math
 import os
@@ -45,11 +48,38 @@ def read_rates(journal):
     pics = re.findall(r"pictures by themselves: ([\d.]+)/s shown", journal)[1:]
     new = [float(x[1]) for x in w]
     r = dict(new=new, late=sum(int(x[4]) for x in w), warp=mean([float(x[2]) for x in w]), warp_max=max([float(x[3]) for x in w] or [0]),
-             own=None, spectator=[(float(a), float(b)) for a, b in re.findall(r"spectator: ([\d.]+) frames/s, gpu ([\d.]+)", journal)])
+             own=None, ctrls=ctrl_rates(journal, new), spectator=[(float(a), float(b)) for a, b in re.findall(r"spectator: ([\d.]+) frames/s, gpu ([\d.]+)", journal)])
     # a stream's pictures, when they go to Monado by themselves, are what must hold the rate; vrcompositor's frames are said beside
     if pics and len(pics) >= len(w) - 1:
         r["own"], r["new"] = mean(new), [float(x) for x in pics]
     return r
+
+
+def ctrl_rates(journal, frames):
+    """How often a second the panels showed the controllers somewhere new, for each report of 2 s: pictures of their own (the layer's) with a hand that has
+    moved, and for the ticks that had none of these, vrcompositor's frames, which they are in then (`frames`: new ones a second)."""
+    reports, own = [], None
+    for line in journal.splitlines():
+        m = re.search(r"direct: ([\d.]+)/s warped", line)
+        if m:
+            reports.append([float(m[1]), None])
+        m = re.search(r"controllers by themselves: ([\d.]+)/s new \(([\d.]+)/s with a hand moved\), ([\d.]+)/s shown again", line)
+        if m and reports:
+            reports[-1][1] = [float(x) for x in m.groups()]
+    out = []
+    for (ticks, own), frame in zip(reports[1:], frames):
+        new, moved, again = own or (0, 0, 0)
+        out.append(moved + frame * max(0.0, 1 - (new + again) / ticks) if ticks else 0.0)
+    return out
+
+
+def ctrls_hold(rates, rate):
+    return bool(rates) and mean(rates) >= 0.97 * rate
+
+
+def worst(rates, reports=3):
+    """the least of 5 s or so in a row (reports are 2 s each)"""
+    return min(mean(rates[i:i + reports]) for i in range(max(1, len(rates) - reports + 1))) if rates else 0.0
 
 
 def holds(new, rate):
@@ -67,13 +97,21 @@ def as_user(script):
     sh(*USER, "sh", "-c", script)
 
 
+# (each hand connected, and moving where the driver knows how: one before 2026-12-25 takes the first word of the two)
+HANDS = r"left connected 900\nleft moving 900\nright connected 900\nright moving 900\n"
+
+
+def hands():
+    as_user('printf "%s" > /tmp/quest1-ctrl-press' % HANDS)
+
+
 def press():
-    as_user(r'printf "left connected 2\nleft system 1 0.12\n" > /tmp/quest1-ctrl-press')
+    as_user(r'printf "%sleft system 1 0.12\n" > /tmp/quest1-ctrl-press' % HANDS)
 
 
 def press_twice():
     # from one shell: two spawns under load came 0.6 s apart, and SteamVR saw two presses (2026-12-24)
-    as_user(r'P="left connected 2\nleft system 1 0.1\n"; printf "$P" > /tmp/quest1-ctrl-press; sleep .2; printf "$P" > /tmp/quest1-ctrl-press')
+    as_user(r'P="%sleft system 1 0.1\n"; printf "$P" > /tmp/quest1-ctrl-press; sleep .2; printf "$P" > /tmp/quest1-ctrl-press' % HANDS)
 
 
 def room_on():
@@ -275,6 +313,11 @@ class Bench:
             cleared = re.findall(r"of the former (\d+) %", f.read())
         ok = holds(r["new"], self.rate)
         more = "" if r["own"] is None else " | vrcompositor %.1f" % r["own"]
+        if "menu closed" not in what:
+            more += " | controllers %.1f, worst 5 s %.1f" % (mean(r["ctrls"]), worst(r["ctrls"]))
+            if not ctrls_hold(r["ctrls"], self.rate):
+                more += " (FAIL)"
+                ok = False
         if os.path.exists(VRLINK):
             more += " | room off %d x" % (len(re.findall("Room view disabled", open(VRLINK, errors="replace").read())) - off)
         if r["spectator"]:
@@ -382,6 +425,8 @@ def main():
         walls = re.findall(r'CollisionBoundsFadeDistance"\s*:\s*([\d.]+)', f.read())
     with open("/sys/class/power_supply/battery/capacity") as f:
         print("the panels at %.1f Hz, walls %s, battery %s" % (b.rate, "/".join(walls) or "as SteamVR has them", f.read().strip()), flush=True)
+    hands()
+    time.sleep(2)
     if alone:
         b.alone()
     else:

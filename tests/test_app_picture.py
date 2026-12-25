@@ -34,6 +34,22 @@ def test_the_copy(root, build_native, headers, program):
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
 
 
+def test_the_controllers(root, build_native, headers):
+    """A hand, its laser and the dot on a panel: from vrcompositor's draws to the layer's own picture of them, for another pose of the hand and the head,
+    against what a ray from the eye meets at each pixel."""
+    icd = sorted(glob.glob("/usr/share/vulkan/icd.d/lvp_icd*.json"))
+    loader = sorted(glob.glob("/usr/lib/*/libvulkan.so.1"))
+    if not icd or not loader:
+        pytest.skip("needs a Vulkan loader and Mesa's lavapipe (mesa-vulkan-drivers)")
+    code = (Path(root) / "src/vklayer-steamvr/test_ctrls_gpu.c").read_text(encoding="utf-8")
+    exe = build_native(code, lang="c", flags=[*headers, loader[0], "-pthread", "-ldl", "-lm"])
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, VK_DRIVER_FILES=icd[0], VK_ICD_FILENAMES=icd[0], LP_NUM_THREADS="2"))
+    if r.returncode == 77:
+        pytest.skip("no Vulkan device, or a headset's own files in /dev/shm")
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
 def test_the_frames_submission(build_native, headers):
     exe = build_native(FRAME, lang="c", flags=[*headers, "-pthread", "-ldl", "-lm"])
     r = subprocess.run([exe], capture_output=True, text=True, timeout=20, env=dict(os.environ, QUEST1_DIRECT_SCANOUT="1"))

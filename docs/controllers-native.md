@@ -376,7 +376,8 @@ vector, aim heading/pitch and positions once a second). Debug: `echo "left syste
 `system-touch`. From the file's write to the press's end the hand counts as connected, held still below and in front of
 the head when its controller sleeps, so the buttons can be tested with no one wearing the headset (Steam Link VR's:
 `tools/headset-dev/vrlink-buttons.py`). One line each; a line `<left|right> connected <s>` keeps that hand connected
-for that long (0 ends it), across later presses. Each hand's controls hold their presses separately (2026-12-06): a
+for that long (0 ends it), across later presses; `<left|right> moving <s> [speed]` does so and swings it in front of the head, 6 cm to the
+sides with a turn of the wrist, whatever the real controller does, for benches of what moves with a hand (2026-12-25; with a speed of 0 it is held still there). Each hand's controls hold their presses separately (2026-12-06): a
 file with only `right b` leaves a `right stick-x -1 600` written before held, so a stick can stay pushed while a button
 is pressed again and again (the stream stall test with a game's menu opened and closed while turning).
 

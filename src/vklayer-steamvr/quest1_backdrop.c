@@ -189,6 +189,9 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 static void qpg_depth(const float *u, const float lo[3], const float hi[3], struct q1_page_other *o);
 static void qpg_stats(void);
 static void qw_stats(void); // quest1_walls.c
+static void qk_stats(void); // quest1_ctrls.c
+static _Atomic bool qk_is_off;  // (the same)
+static void qk_other(VkCommandBuffer cb, int eye, const float rect[4], float near, VkPipeline pipe);
 static _Atomic bool qrv_is_off; // quest1_roomview.c
 static bool qbd_off(void)
 {
@@ -207,6 +210,7 @@ static bool qbd_off(void)
 		qer_is_off = strstr(b, "wholeeye") != NULL;
 		qpg_is_off = strstr(b, "drawpage") != NULL;
 		qrv_is_off = strstr(b, "fullroom") != NULL;
+		qk_is_off = strstr(b, "drawctrls") != NULL;
 		qsl_is_off = strstr(b, "wholelight") != NULL;
 	}
 	return off;
@@ -606,6 +610,8 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n, bool indexed)
 			o.mid = o.near = 1e6f;
 		else
 			qpg_depth(s.u, lo, hi, &o);
+		if (s.compose && !s.own && !room)
+			qk_other(cb, s.eye, rect, o.near, (VkPipeline)s.pipe);
 	}
 	// a panel that Monado reads itself, but for its edges; or what is behind it, but for what the panel hides
 	typeof(qs_cbst[0]) ahead = s;
@@ -790,6 +796,7 @@ static void qbd_stats(void)
 	qpg_stats();
 	qsl_stats();
 	qw_stats();
+	qk_stats();
 	if (d || k || full)
 		LOG("backdrop: of the eyes of 5 s, %u drew the surroundings apart, %u showed older ones, %u drew them in the frame (%u: too much "
 		    "over them, %.0f %% %.0f %% now); %u draws over them of unknown place\n",

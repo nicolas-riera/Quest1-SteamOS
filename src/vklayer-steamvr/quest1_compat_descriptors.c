@@ -18,6 +18,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBuff
 static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer b, const VkAllocationCallbacks *alloc)
 {
 	ql_buffer_gone(b); // (quest1_live.c)
+	qkd_gone((uint64_t)b); // (quest1_ctrls_draw.c)
 	rm_forget_buffer(b);
 	su_forget_buffer(b);
 	u32_forget_buffer(b);

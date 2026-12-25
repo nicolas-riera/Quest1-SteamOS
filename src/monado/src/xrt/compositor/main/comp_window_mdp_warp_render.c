@@ -60,6 +60,7 @@ struct warp_job
 	const float *delta_top, *delta_bot;
 	const struct direct_buf *pics[2];
 	const struct q1d_page *pg; //!< NULL: no panel left out
+	const struct direct_ctrls *ctrls; //!< NULL: no picture of the controllers over the frame
 	const struct direct_page *page; //!< its texture, or NULL
 	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
 	int keyed; //!< enum warp_key
@@ -141,6 +142,20 @@ warp_half(const struct warp_job *J, int h)
 		}
 	}
 	memcpy(V->iptr + V->nidx * (1 + h), m->list, ncells * sizeof(uint16_t));
+	V->nctrls[h] = 0;
+	if (J->ctrls != NULL) {
+		const float tan[4] = {D->tan_l[h], D->tan_r[h], D->tan_u[h], D->tan_d[h]};
+		struct q1d_stream_half where = {.uv = {0, 0, 1, 1}};
+		q1_ctrls_h(D->latest_frame.q, J->ctrls->q, tan, where.h);
+		q1_soa_picture(&where, &m->at, &m->on, false, WARP_NV);
+		V->nctrls[h] = q1_ctrls_cells(&m->on, J->ctrls->cells[h], (float)D->in_w, (float)D->in_h, WARP_GRID, m->list);
+		if (V->nctrls[h] > 0) {
+			q1_ctrls_half(&m->on, h, WARP_NV);
+			q1_soa_to(&m->on, m->cpu, m->made, 0, WARP_NV);
+			memcpy(V->vptr + (8 + h) * mesh_floats, m->made, sizeof(m->made));
+			memcpy(V->iptr + V->nidx * (3 + h), m->list, V->nctrls[h] * sizeof(uint16_t));
+		}
+	}
 }
 
 //! The left half is made by a thread of its own while the vsync thread makes the right one: at 104 Hz a warp has 6 ms from its tick to its
@@ -265,27 +280,49 @@ warp_draw_page(struct mdp_target *t,
 	}
 }
 
-//! Call with D->lock held, before the warp's submission: whether it has to wait for V->pic_done, the picture's copy on the layer's queue
-static bool
-warp_picture_wait(struct mdp_target *t)
+//! The controllers' picture over half h, in the open pass, after everything else
+static void
+warp_draw_ctrls(struct mdp_target *t, VkCommandBuffer cmd, int h, const struct warp_pipes *P, const struct direct_buf *b, const float lift[2])
 {
 	struct mdp_direct *D = &t->direct;
-	struct direct_vk *V = &D->vk;
 	struct vk_bundle *vk = &t->base.c->base.vk;
-	if (D->pic_fence < 0) {
+	struct direct_vk *V = &D->vk;
+	if (b == NULL || V->nctrls[h] == 0) {
+		return;
+	}
+	const VkRect2D whole = {{0, 0}, {MDP_HALF, D->height}};
+	const float half = 0.5f / (float)b->h; // (half a texel inside: the other eye's rows are next to them)
+	const float pc[4] = {lift[0], lift[1], 0.5f * (float)h + half, 0.5f * (float)(h + 1) - half};
+	const VkDeviceSize off = (VkDeviceSize)(8 + h) * WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
+	vk->vkCmdSetScissor(cmd, 0, 1, &whole);
+	vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->ctrls);
+	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->ctrls_pl, 0, 1, &b->set, 0, NULL);
+	vk->vkCmdPushConstants(cmd, V->ctrls_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), pc);
+	vk->vkCmdBindVertexBuffers(cmd, 0, 1, &V->vbuf, &off);
+	vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (3 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
+	vk->vkCmdDrawIndexed(cmd, V->nctrls[h], 1, 0, 0, 0);
+}
+
+//! Call with D->lock held, before the warp's submission: whether it has to wait for `done`, which gets the sync file `*fence` of something the
+//! layer's queue still draws (the picture's copy, the controllers)
+static bool
+warp_fence_wait(struct mdp_target *t, int *fence, VkSemaphore done, uint32_t *count)
+{
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	if (*fence < 0) {
 		return false;
 	}
-	struct pollfd p = {D->pic_fence, POLLIN, 0};
+	struct pollfd p = {*fence, POLLIN, 0};
 	if (poll(&p, 1, 0) != 0) {
-		close_fd(&D->pic_fence);
+		close_fd(fence);
 		return false;
 	}
-	D->stats.pic_gpu_waits++;
-	const VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, .semaphore = V->pic_done,
+	*count += 1;
+	const VkImportSemaphoreFdInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, .semaphore = done,
 	                                       .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
-	                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = D->pic_fence};
-	if (V->pic_done != VK_NULL_HANDLE && vk->vkImportSemaphoreFdKHR(vk->device, &ii) == VK_SUCCESS) {
-		D->pic_fence = -1; // (the driver's now)
+	                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, .fd = *fence};
+	if (done != VK_NULL_HANDLE && vk->vkImportSemaphoreFdKHR(vk->device, &ii) == VK_SUCCESS) {
+		*fence = -1; // (the driver's now)
 		return true;
 	}
 	static int logged;
@@ -293,7 +330,7 @@ warp_picture_wait(struct mdp_target *t)
 		U_LOG_W("mdp: warp: a picture's sync file is not taken by the driver: waited for on the CPU");
 	}
 	(void)poll(&p, 1, 5);
-	close_fd(&D->pic_fence);
+	close_fd(fence);
 	return false;
 }
 
@@ -386,6 +423,15 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	                                         D->page[pg->place - 1].view[0] != VK_NULL_HANDLE
 	                                     ? &D->page[pg->place - 1]
 	                                     : NULL;
+	// the controllers and their laser, left out of the frame
+	struct direct_buf *ctrls = D->ctrls_show && P->ctrls != VK_NULL_HANDLE && D->lens ? &D->stream[D->ctrls.buf] : NULL;
+	if (ctrls != NULL && (ctrls->ahb == NULL || (ctrls->image == VK_NULL_HANDLE && !warp_import(t, ctrls, false)))) {
+		static int logged;
+		if (logged++ < 4) {
+			U_LOG_E("mdp: warp: cannot read the controllers' picture");
+		}
+		ctrls = NULL;
+	}
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
 	static uint16_t hmask[2][WARP_NV];
@@ -408,6 +454,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	const struct warp_job job = {
 	    .D = D, .V = V, .P = P, .delta_top = delta_top, .delta_bot = delta_bot, .pics = {pics[0], pics[1]},
 	    .pg = page != NULL ? pg : NULL, .page = page,
+	    .ctrls = ctrls != NULL ? &D->ctrls : NULL,
 	    .hmask = {hud != NULL && (hud_halves & 1u) ? hmask[0] : NULL, hud != NULL && (hud_halves & 2u) ? hmask[1] : NULL},
 	    .keyed = keyed,
 	};
@@ -468,6 +515,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 		if (rooms[h] != NULL && (h == 0 || rooms[h] != rooms[0])) {
 			ib.image = rooms[h]->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
+		if (ctrls != NULL && h == 0) {
+			ib.image = ctrls->image;
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
@@ -572,6 +624,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 				}
 			}
 			warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
+			warp_draw_ctrls(t, cmd, h, P, ctrls, lift);
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
@@ -598,18 +651,24 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 		}
 		warp_draw_page(t, cmd, h, P, page, &pg->half[h], src, pic, rooms[h], lift);
+		warp_draw_ctrls(t, cmd, h, P, ctrls, lift);
 		vk->vkCmdEndRenderPass(cmd);
 	}
 	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V->qp, 1);
 	vk->vkEndCommandBuffer(cmd);
 
 	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
-	const VkPipelineStageFlags reads = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-	if (warp_picture_wait(t)) {
-		si.waitSemaphoreCount = 1;
-		si.pWaitSemaphores = &V->pic_done;
-		si.pWaitDstStageMask = &reads;
+	const VkPipelineStageFlags reads[2] = {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
+	VkSemaphore waits[2];
+	uint32_t uncounted = 0;
+	if (warp_fence_wait(t, &D->pic_fence, V->pic_done, &D->stats.pic_gpu_waits)) {
+		waits[si.waitSemaphoreCount++] = V->pic_done;
 	}
+	if (ctrls != NULL && warp_fence_wait(t, &D->ctrls.fence, V->ctrls_done, &uncounted)) {
+		waits[si.waitSemaphoreCount++] = V->ctrls_done;
+	}
+	si.pWaitSemaphores = waits;
+	si.pWaitDstStageMask = reads;
 	int64_t tw0 = os_monotonic_get_ns();
 	vk_queue_lock(vk->main_queue);
 	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, V->fence);
