@@ -227,6 +227,12 @@ public:
 		__atomic_store_n(&hmdPose->seq, (seq | 1) + 1, __ATOMIC_RELEASE);
 	}
 	q1_hmd_pose *hmdPose = nullptr;
+	bool VrlinkRuns() const
+	{
+		timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		return hmdPose && (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec - __atomic_load_n(&hmdPose->reader_ns, __ATOMIC_RELAXED) < 3000000000ll;
+	}
 
 	//! The pose display frame `frame` will be rendered with.
 	void PublishFramePose(uint64_t frame)
@@ -412,6 +418,11 @@ public:
 		if (rate.Count() > 1) {
 			VRProperties()->SetBoolProperty(c, Prop_DisplaySupportsMultipleFramerates_Bool, true);
 			VRProperties()->SetBoolProperty(c, Prop_DisplaySupportsRuntimeFramerateChange_Bool, true);
+			// 2099, Prop_Hmd_BlankOnFramerateChange_Bool (not in the public headers; its name is in vrcompositor's own table, between
+			// DisplayMinUIAnalogGain and IpdUIRangeMin). Unless a driver says no, vrcompositor (2.19.3, 0x63f38) fades to black and back for
+			// every change of a tenth of a Hz of the rate it presents at, whether the panels change or not: at a Quest game's start and end too. Ours
+			// go from 60 to 90 without a blank, and to 104 with one of their own (2026-12-25)
+			VRProperties()->SetBoolProperty(c, (ETrackedDeviceProperty)2099, false);
 		}
 		SetPhotonTime(c);
 	}
@@ -477,7 +488,7 @@ public:
 	}
 
 	//! SteamVR's refresh rate setting, held to the panels' rates. A rate by its name (90, as Steam's quick menu writes it) is
-	//! made the panels' own (89.77): vrcompositor takes one within 0.1 Hz of the list only. One the panels no longer take is 72.
+	//! made the panels' own (89.77): vrcompositor takes one within 0.1 Hz of the list only. What nobody chose is put back (rate_choice.h).
 	//! Steam Link VR has a setting of its own (vrlink.client), which its first stream writes and no page of the headset shows:
 	//! it follows SteamVR's, so that a stream does not take the panels to another rate than the one chosen. Not while one runs:
 	//! the PC makes its pictures for the rate it was told at the start.
@@ -487,8 +498,13 @@ public:
 		float hz = VRSettings()->GetFloat("steamvr", "preferredRefreshRate", &err);
 		if (err != VRSettingsError_None)
 			return;
-		const uint32_t meant = rate.Meant(hz);
-		const float exact = rate.Hz(meant ? meant : Q1D_HZ_BASE);
+		const uint32_t meant = rate.Meant(hz), was = choice.chosen;
+		const uint32_t is = choice.Read(meant, rate.Takes(was), access("/tmp/quest1-unworn", F_OK) != 0, MonotonicSeconds(), Q1D_HZ_BASE);
+		if (is != meant)
+			Log("quest1: refresh rate: SteamVR's setting says %.2f Hz, which nobody chose or the panels do not take: %u\n", hz, is);
+		else if (is != was)
+			Log("quest1: refresh rate: %u Hz chosen\n", is);
+		const float exact = rate.Hz(is);
 		if (fabsf(hz - exact) > 0.09f) {
 			VRSettings()->SetFloat("steamvr", "preferredRefreshRate", exact, &err);
 			hz = exact;
@@ -521,7 +537,8 @@ public:
 		}
 		if (was.Count() > 1) {
 			struct stat st;
-			const bool streams = stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3;
+			// (vrlink reads the head's pose before its first picture is shown: the PC has said its rate by then)
+			const bool streams = (stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3) || VrlinkRuns();
 			FollowRate(streams);
 			FollowGame(c, streams);
 		}
@@ -540,6 +557,7 @@ private:
 	bool locked = false; //!< vrcompositor has a Quest game's vblanks
 	int64_t gameRan = 0; //!< when a Quest game last ran (q1_lock_holds)
 	PanelRate rate; //!< as last read (`rates`: still offered)
+	q1rate::Choice choice;
 	VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle; //!< /proximity (worn)
 	int proximitySent = -1;
 	std::mutex poseMutex;

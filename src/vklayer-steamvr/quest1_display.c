@@ -127,7 +127,7 @@ static void qd_init(void)
 	const char *s = getenv("QUEST1_DISPLAY_SIZE");
 	if (s)
 		sscanf(s, "%ux%u", &qd_width, &qd_height);
-	// The display mode's rate is the panels' measured one (71.82 Hz), not their nominal 72 (2026-12-04). vrcompositor
+	// The display mode's rate is the panels' real one (71.82 Hz), not their nominal 72 (2026-12-04). vrcompositor
 	// takes its rate from this mode: Steam Link VR's PC asked vrlink every second for the 71.82 Hz driver_quest1
 	// announces, vrcompositor tried to switch to it ("Request to change refresh to 71.819168Hz (hmdsupport:0
 	// graphicsdevicesupport:1)") and stayed at this mode's 72.00, so vrlink answered "still at 72.00 Hz" and the
