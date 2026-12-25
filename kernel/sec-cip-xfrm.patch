@@ -1,0 +1,291 @@
+xfrm: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  4a388f08d878 2e3d10c1c CVE-2022-49345
+    Masahiro Yamada: net: xfrm: unexport __init-annotated xfrm4_protocol_init()
+  f85daf0e7253 ae8471b0b CVE-2022-36879
+    Hangyu Hua: xfrm: xfrm_policy: fix a possible double xfrm_pols_put() in xfrm_bundle_lookup()
+  9c9cb23e00dd 4d5886246 CVE-2022-50007
+    Xin Xiong: xfrm: fix refcount leak in __xfrm_policy_check()
+  8a04d2fc700f 183c60e31 CVE-2022-50569
+    Khalid Masum: xfrm: Update ipcomp_scratches with NULL when freed
+  dfa73c17d55b f5973308e CVE-2023-39194
+    Lin Ma: net: xfrm: Fix xfrm_address_filter OOB read
+  00374d9b6d9f 813abdcb8 CVE-2023-3772, CVE-2023-53147
+    Lin Ma: xfrm: add NULL check in xfrm_update_ae_params
+  3f0ab59e6537 6681620a3 CVE-2024-50142
+    Sabrina Dubroca: xfrm: validate new SA's prefixlen using SA family when sel.family is unset
+  d10119968d0e 7e5b6916d CVE-2026-31671
+    Greg Kroah-Hartman: xfrm_user: fix info leak in build_report()
+  1beb76b2053b 2d50e2b36 CVE-2026-43089
+    Greg Kroah-Hartman: xfrm_user: fix info leak in build_mapping()
+  71a98248c63c 058ba871d CVE-2026-31664
+    Yasuaki Torimaru: xfrm: clear trailing padding in build_polexpire()
+  40f0b1047918 c7db8f5d7 CVE-2026-72450
+    Eric Dumazet: xfrm: validate selector family and prefixlen during match
+  14acf9652e56 12015197e CVE-2026-46116
+    Michal Kosiorek: xfrm: defensively unhash xfrm_state lists in __xfrm_state_delete
+  c283e9ada7fc 080a73720 CVE-2026-64581
+    Xiang Mei (Microsoft): xfrm: fix sk_dst_cache double-free in xfrm_user_policy()
+  c12cbf56320f 13944572b CVE-2026-80843
+    Zihan Xi: xfrm: fix xfrm_state_construct() auth-trunc leak
+  6973a21ee73c cad0ee463 CVE-2026-98241
+    Zhiling Zou: ipv6: xfrm: use full sockets in local error paths
+  5d9e3bf34fec e4630fde8 CVE-2026-89783
+    Xiang Mei: xfrm6: fix out-of-bounds write in xfrm6_input_addr() when secpath is full
+
+diff --git a/include/net/xfrm.h b/include/net/xfrm.h
+index 2a63f7e305..c9a07c7680 100644
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -830,6 +830,9 @@ static inline bool addr_match(const void *token1, const void *token2,
+ 	int pdw;
+ 	int pbi;
+ 
++	if (prefixlen > 128)
++		return false;
++
+ 	pdw = prefixlen >> 5;	  /* num of whole u32 in prefix */
+ 	pbi = prefixlen &  0x1f;  /* num of bits in incomplete u32 in prefix */
+ 
+@@ -854,6 +857,10 @@ static inline bool addr4_match(__be32 a1, __be32 a2, u8 prefixlen)
+ 	/* C99 6.5.7 (3): u32 << 32 is undefined behaviour */
+ 	if (prefixlen == 0)
+ 		return true;
++
++	if (prefixlen > 32)
++		return false;
++
+ 	return !((a1 ^ a2) & htonl(0xFFFFFFFFu << (32 - prefixlen)));
+ }
+ 
+diff --git a/net/ipv4/xfrm4_protocol.c b/net/ipv4/xfrm4_protocol.c
+index dccefa9d84..5a4b19834f 100644
+--- a/net/ipv4/xfrm4_protocol.c
++++ b/net/ipv4/xfrm4_protocol.c
+@@ -298,4 +298,3 @@ void __init xfrm4_protocol_init(void)
+ {
+ 	xfrm_input_register_afinfo(&xfrm4_input_afinfo);
+ }
+-EXPORT_SYMBOL(xfrm4_protocol_init);
+diff --git a/net/ipv6/xfrm6_input.c b/net/ipv6/xfrm6_input.c
+index b5789562ad..7c3a38d802 100644
+--- a/net/ipv6/xfrm6_input.c
++++ b/net/ipv6/xfrm6_input.c
+@@ -83,7 +83,7 @@ int xfrm6_input_addr(struct sk_buff *skb, xfrm_address_t *daddr,
+ 		skb->sp = sp;
+ 	}
+ 
+-	if (1 + skb->sp->len == XFRM_MAX_DEPTH) {
++	if (skb->sp->len >= XFRM_MAX_DEPTH) {
+ 		XFRM_INC_STATS(net, LINUX_MIB_XFRMINBUFFERERROR);
+ 		goto drop;
+ 	}
+diff --git a/net/ipv6/xfrm6_output.c b/net/ipv6/xfrm6_output.c
+index ef6cc9eb0e..e5bae66112 100644
+--- a/net/ipv6/xfrm6_output.c
++++ b/net/ipv6/xfrm6_output.c
+@@ -47,7 +47,10 @@ static int xfrm6_local_dontfrag(struct sk_buff *skb)
+ static void xfrm6_local_rxpmtu(struct sk_buff *skb, u32 mtu)
+ {
+ 	struct flowi6 fl6;
+-	struct sock *sk = skb->sk;
++	struct sock *sk = skb_to_full_sk(skb);
++
++	if (!sk)
++		return;
+ 
+ 	fl6.flowi6_oif = sk->sk_bound_dev_if;
+ 	fl6.daddr = ipv6_hdr(skb)->daddr;
+@@ -59,7 +62,10 @@ void xfrm6_local_error(struct sk_buff *skb, u32 mtu)
+ {
+ 	struct flowi6 fl6;
+ 	const struct ipv6hdr *hdr;
+-	struct sock *sk = skb->sk;
++	struct sock *sk = skb_to_full_sk(skb);
++
++	if (!sk)
++		return;
+ 
+ 	hdr = skb->encapsulation ? inner_ipv6_hdr(skb) : ipv6_hdr(skb);
+ 	fl6.fl6_dport = inet_sk(sk)->inet_dport;
+diff --git a/net/xfrm/xfrm_ipcomp.c b/net/xfrm/xfrm_ipcomp.c
+index a00ec715aa..32aed1d0f6 100644
+--- a/net/xfrm/xfrm_ipcomp.c
++++ b/net/xfrm/xfrm_ipcomp.c
+@@ -216,6 +216,7 @@ static void ipcomp_free_scratches(void)
+ 		vfree(*per_cpu_ptr(scratches, i));
+ 
+ 	free_percpu(scratches);
++	ipcomp_scratches = NULL;
+ }
+ 
+ static void * __percpu *ipcomp_alloc_scratches(void)
+diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
+index 2c34636218..84dce93207 100644
+--- a/net/xfrm/xfrm_policy.c
++++ b/net/xfrm/xfrm_policy.c
+@@ -88,6 +88,9 @@ __xfrm6_selector_match(const struct xfrm_selector *sel, const struct flowi *fl)
+ bool xfrm_selector_match(const struct xfrm_selector *sel, const struct flowi *fl,
+ 			 unsigned short family)
+ {
++	if (family != sel->family && sel->family != AF_UNSPEC)
++		return false;
++
+ 	switch (family) {
+ 	case AF_INET:
+ 		return __xfrm4_selector_match(sel, fl);
+@@ -1796,8 +1799,10 @@ static int xfrm_expand_policies(const struct flowi *fl, u16 family,
+ 		*num_xfrms = 0;
+ 		return 0;
+ 	}
+-	if (IS_ERR(pols[0]))
++	if (IS_ERR(pols[0])) {
++		*num_pols = 0;
+ 		return PTR_ERR(pols[0]);
++	}
+ 
+ 	*num_xfrms = pols[0]->xfrm_nr;
+ 
+@@ -1811,6 +1816,7 @@ static int xfrm_expand_policies(const struct flowi *fl, u16 family,
+ 		if (pols[1]) {
+ 			if (IS_ERR(pols[1])) {
+ 				xfrm_pols_put(pols, *num_pols);
++				*num_pols = 0;
+ 				return PTR_ERR(pols[1]);
+ 			}
+ 			(*num_pols)++;
+@@ -2512,6 +2518,7 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
+ 		if (pols[1]) {
+ 			if (IS_ERR(pols[1])) {
+ 				XFRM_INC_STATS(net, LINUX_MIB_XFRMINPOLERROR);
++				xfrm_pol_put(pols[0]);
+ 				return 0;
+ 			}
+ 			pols[1]->curlft.use_time = get_seconds();
+diff --git a/net/xfrm/xfrm_state.c b/net/xfrm/xfrm_state.c
+index 6a50b89c30..20b3ad4014 100644
+--- a/net/xfrm/xfrm_state.c
++++ b/net/xfrm/xfrm_state.c
+@@ -521,10 +521,11 @@ int __xfrm_state_delete(struct xfrm_state *x)
+ 		x->km.state = XFRM_STATE_DEAD;
+ 		spin_lock(&net->xfrm.xfrm_state_lock);
+ 		list_del(&x->km.all);
+-		hlist_del(&x->bydst);
+-		hlist_del(&x->bysrc);
+-		if (x->id.spi)
+-			hlist_del(&x->byspi);
++		hlist_del_init(&x->bydst);
++		hlist_del_init(&x->bysrc);
++
++		if (!hlist_unhashed(&x->byspi))
++			hlist_del_init(&x->byspi);
+ 		net->xfrm.state_num--;
+ 		spin_unlock(&net->xfrm.xfrm_state_lock);
+ 
+@@ -1866,7 +1867,7 @@ int xfrm_user_policy(struct sock *sk, int optname, u8 __user *optval, int optlen
+ 	if (!optval && !optlen) {
+ 		xfrm_sk_policy_insert(sk, XFRM_POLICY_IN, NULL);
+ 		xfrm_sk_policy_insert(sk, XFRM_POLICY_OUT, NULL);
+-		__sk_dst_reset(sk);
++		sk_dst_reset(sk);
+ 		return 0;
+ 	}
+ 
+@@ -1894,7 +1895,7 @@ int xfrm_user_policy(struct sock *sk, int optname, u8 __user *optval, int optlen
+ 	if (err >= 0) {
+ 		xfrm_sk_policy_insert(sk, err, pol);
+ 		xfrm_pol_put(pol);
+-		__sk_dst_reset(sk);
++		sk_dst_reset(sk);
+ 		err = 0;
+ 	}
+ 
+diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
+index 518f7db5dc..f6db1757e4 100644
+--- a/net/xfrm/xfrm_user.c
++++ b/net/xfrm/xfrm_user.c
+@@ -148,6 +148,7 @@ static int verify_newsa_info(struct xfrm_usersa_info *p,
+ 			     struct nlattr **attrs)
+ {
+ 	int err;
++	u16 family = p->sel.family;
+ 
+ 	err = -EINVAL;
+ 	switch (p->family) {
+@@ -166,7 +167,10 @@ static int verify_newsa_info(struct xfrm_usersa_info *p,
+ 		goto out;
+ 	}
+ 
+-	switch (p->sel.family) {
++	if (!family && !(p->flags & XFRM_STATE_AF_UNSPEC))
++		family = p->family;
++
++	switch (family) {
+ 	case AF_UNSPEC:
+ 		break;
+ 
+@@ -521,7 +525,7 @@ static void xfrm_update_ae_params(struct xfrm_state *x, struct nlattr **attrs,
+ 	struct nlattr *et = attrs[XFRMA_ETIMER_THRESH];
+ 	struct nlattr *rt = attrs[XFRMA_REPLAY_THRESH];
+ 
+-	if (re) {
++	if (re && x->replay_esn && x->preplay_esn) {
+ 		struct xfrm_replay_state_esn *replay_esn;
+ 		replay_esn = nla_data(re);
+ 		memcpy(x->replay_esn, replay_esn,
+@@ -588,7 +592,7 @@ static struct xfrm_state *xfrm_state_construct(struct net *net,
+ 	if ((err = attach_auth_trunc(&x->aalg, &x->props.aalgo,
+ 				     attrs[XFRMA_ALG_AUTH_TRUNC])))
+ 		goto error;
+-	if (!x->props.aalgo) {
++	if (!x->aalg) {
+ 		if ((err = attach_auth(&x->aalg, &x->props.aalgo,
+ 				       attrs[XFRMA_ALG_AUTH])))
+ 			goto error;
+@@ -970,6 +974,15 @@ static int xfrm_dump_sa(struct sk_buff *skb, struct netlink_callback *cb)
+ 					 sizeof(*filter), GFP_KERNEL);
+ 			if (filter == NULL)
+ 				return -ENOMEM;
++
++			/* see addr_match(), (prefix length >> 5) << 2
++			 * will be used to compare xfrm_address_t
++			 */
++			if (filter->splen > (sizeof(xfrm_address_t) << 3) ||
++			    filter->dplen > (sizeof(xfrm_address_t) << 3)) {
++				kfree(filter);
++				return -EINVAL;
++			}
+ 		}
+ 
+ 		if (attrs[XFRMA_PROTO])
+@@ -2950,6 +2963,8 @@ static int build_polexpire(struct sk_buff *skb, struct xfrm_policy *xp,
+ 		return err;
+ 	}
+ 	upe->hard = !!hard;
++	/* clear the padding bytes */
++	memset(&upe->hard + 1, 0, sizeof(*upe) - offsetofend(typeof(*upe), hard));
+ 
+ 	nlmsg_end(skb, nlh);
+ 	return 0;
+@@ -3106,6 +3121,7 @@ static int build_report(struct sk_buff *skb, u8 proto,
+ 		return -EMSGSIZE;
+ 
+ 	ur = nlmsg_data(nlh);
++	memset(ur, 0, sizeof(*ur));
+ 	ur->proto = proto;
+ 	memcpy(&ur->sel, sel, sizeof(ur->sel));
+ 
+@@ -3152,6 +3168,7 @@ static int build_mapping(struct sk_buff *skb, struct xfrm_state *x,
+ 
+ 	um = nlmsg_data(nlh);
+ 
++	memset(&um->id, 0, sizeof(um->id));
+ 	memcpy(&um->id.daddr, &x->id.daddr, sizeof(um->id.daddr));
+ 	um->id.spi = x->id.spi;
+ 	um->id.family = x->props.family;

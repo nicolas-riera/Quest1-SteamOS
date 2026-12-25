@@ -1,0 +1,264 @@
+security: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  32e62025e5e5 5df18176c CVE-2023-53373
+    Herbert Xu: crypto: seqiv - Handle EBUSY correctly
+  2fe209d0ad2e 40ade4973 CVE-2024-47659
+    Casey Schaufler: smack: tcp: ipv4, fix incorrect labeling
+  23e4099bdc3c 4e6894550 CVE-2024-42229
+    Hailey Mothershead: crypto: aead,cipher - zeroize key buffer after use
+  4a74da044ec9 35ecfdcc8 CVE-2024-50301
+    Chen Ridong: security/keys: fix slab-out-of-bounds in key_task_permission
+  900f83cf376b 11b57e938 CVE-2024-57931
+    Thiébaud Weksteen: selinux: ignore unknown extended permissions
+  df0845cf447a e23e588e1 CVE-2025-68724
+    Thorsten Blum: crypto: asymmetric_keys - prevent overflow in asymmetric_key_generate_id
+  50fdb78b7c0b cf2644aaa CVE-2025-71131
+    Herbert Xu: crypto: seqiv - Do not use req->iv after crypto_aead_encrypt
+  2397e9264676 227c7752c CVE-2026-23060
+    Taeyang Lee: crypto: authencesn - reject too-short AAD (assoclen<8) to match ESP/ESN spec
+  5db6ef984771 347a6c423 CVE-2026-46033
+    Yucheng Lu: crypto: authencesn - reject short ahash digests during instance creation
+  39a31ad9e2a5 bb5a6bbf6 CVE-2026-64306
+    Eric Biggers: crypto: drbg - Fix returning success on failure in CTR_DRBG
+  9a82dcd98b6e d3d11c9c5 CVE-2026-80757
+    Bryam Vargas: selinux: reject a class permission count below its inherited common
+
+diff --git a/crypto/aead.c b/crypto/aead.c
+index 9b18a1e40d..455c5545bd 100644
+--- a/crypto/aead.c
++++ b/crypto/aead.c
+@@ -44,8 +44,7 @@ static int setkey_unaligned(struct crypto_aead *tfm, const u8 *key,
+ 	alignbuffer = (u8 *)ALIGN((unsigned long)buffer, alignmask + 1);
+ 	memcpy(alignbuffer, key, keylen);
+ 	ret = crypto_aead_alg(tfm)->setkey(tfm, alignbuffer, keylen);
+-	memset(alignbuffer, 0, keylen);
+-	kfree(buffer);
++	kzfree(buffer);
+ 	return ret;
+ }
+ 
+diff --git a/crypto/asymmetric_keys/asymmetric_type.c b/crypto/asymmetric_keys/asymmetric_type.c
+index 9f2165b27d..bd0d5cabad 100644
+--- a/crypto/asymmetric_keys/asymmetric_type.c
++++ b/crypto/asymmetric_keys/asymmetric_type.c
+@@ -15,6 +15,7 @@
+ #include <crypto/public_key.h>
+ #include <linux/seq_file.h>
+ #include <linux/module.h>
++#include <linux/overflow.h>
+ #include <linux/slab.h>
+ #include <linux/ctype.h>
+ #include "asymmetric_keys.h"
+@@ -49,12 +50,17 @@ struct asymmetric_key_id *asymmetric_key_generate_id(const void *val_1,
+ 						     size_t len_2)
+ {
+ 	struct asymmetric_key_id *kid;
+-
+-	kid = kmalloc(sizeof(struct asymmetric_key_id) + len_1 + len_2,
+-		      GFP_KERNEL);
++	size_t kid_sz;
++	size_t len;
++
++	if (check_add_overflow(len_1, len_2, &len))
++		return ERR_PTR(-EOVERFLOW);
++	if (check_add_overflow(sizeof(struct asymmetric_key_id), len, &kid_sz))
++		return ERR_PTR(-EOVERFLOW);
++	kid = kmalloc(kid_sz, GFP_KERNEL);
+ 	if (!kid)
+ 		return ERR_PTR(-ENOMEM);
+-	kid->len = len_1 + len_2;
++	kid->len = len;
+ 	memcpy(kid->data, val_1, len_1);
+ 	memcpy(kid->data + len_1, val_2, len_2);
+ 	return kid;
+diff --git a/crypto/authencesn.c b/crypto/authencesn.c
+index 5fdf3e5323..fe7cf672c8 100644
+--- a/crypto/authencesn.c
++++ b/crypto/authencesn.c
+@@ -203,6 +203,9 @@ static int crypto_authenc_esn_encrypt(struct aead_request *req)
+ 	struct scatterlist *src, *dst;
+ 	int err;
+ 
++	if (assoclen < 8)
++		return -EINVAL;
++
+ 	sg_init_table(areq_ctx->src, 2);
+ 	src = scatterwalk_ffwd(areq_ctx->src, req->src, assoclen);
+ 	dst = src;
+@@ -296,6 +299,9 @@ static int crypto_authenc_esn_decrypt(struct aead_request *req)
+ 	u32 tmp[2];
+ 	int err;
+ 
++	if (assoclen < 8)
++		return -EINVAL;
++
+ 	cryptlen -= authsize;
+ 
+ 	if (req->src != dst) {
+@@ -425,6 +431,11 @@ static int crypto_authenc_esn_create(struct crypto_template *tmpl,
+ 
+ 	auth_base = &auth->base;
+ 
++	if (auth->digestsize > 0 && auth->digestsize < 4) {
++		err = -EINVAL;
++		goto out_put_auth;
++	}
++
+ 	enc_name = crypto_attr_alg_name(tb[2]);
+ 	err = PTR_ERR(enc_name);
+ 	if (IS_ERR(enc_name))
+diff --git a/crypto/cipher.c b/crypto/cipher.c
+index 39541e0e53..907bed6417 100644
+--- a/crypto/cipher.c
++++ b/crypto/cipher.c
+@@ -37,8 +37,7 @@ static int setkey_unaligned(struct crypto_tfm *tfm, const u8 *key,
+ 	alignbuffer = (u8 *)ALIGN((unsigned long)buffer, alignmask + 1);
+ 	memcpy(alignbuffer, key, keylen);
+ 	ret = cia->cia_setkey(tfm, alignbuffer, keylen);
+-	memset(alignbuffer, 0, keylen);
+-	kfree(buffer);
++	kzfree(buffer);
+ 	return ret;
+ 
+ }
+diff --git a/crypto/drbg.c b/crypto/drbg.c
+index a7c23146b8..ab86cbb6bf 100644
+--- a/crypto/drbg.c
++++ b/crypto/drbg.c
+@@ -587,7 +587,7 @@ static int drbg_ctr_generate(struct drbg_state *drbg,
+ 	if (addtl && !list_empty(addtl)) {
+ 		ret = drbg_ctr_update(drbg, addtl, 2);
+ 		if (ret)
+-			return 0;
++			return ret;
+ 	}
+ 
+ 	/* 10.2.1.5.2 step 4.1 */
+diff --git a/crypto/seqiv.c b/crypto/seqiv.c
+index 15a749a5ca..29dc6c53a0 100644
+--- a/crypto/seqiv.c
++++ b/crypto/seqiv.c
+@@ -63,7 +63,7 @@ static void seqiv_aead_encrypt_complete2(struct aead_request *req, int err)
+ 	struct aead_request *subreq = aead_request_ctx(req);
+ 	struct crypto_aead *geniv;
+ 
+-	if (err == -EINPROGRESS)
++	if (err == -EINPROGRESS || err == -EBUSY)
+ 		return;
+ 
+ 	if (err)
+@@ -150,6 +150,7 @@ static int seqiv_aead_encrypt(struct aead_request *req)
+ 	struct aead_geniv_ctx *ctx = crypto_aead_ctx(geniv);
+ 	struct aead_request *subreq = aead_request_ctx(req);
+ 	crypto_completion_t compl;
++	bool unaligned_info;
+ 	void *data;
+ 	u8 *info;
+ 	unsigned int ivsize = 8;
+@@ -175,8 +176,9 @@ static int seqiv_aead_encrypt(struct aead_request *req)
+ 			return err;
+ 	}
+ 
+-	if (unlikely(!IS_ALIGNED((unsigned long)info,
+-				 crypto_aead_alignmask(geniv) + 1))) {
++	unaligned_info = !IS_ALIGNED((unsigned long)info,
++				     crypto_aead_alignmask(geniv) + 1);
++	if (unlikely(unaligned_info)) {
+ 		info = kmalloc(ivsize, req->base.flags &
+ 				       CRYPTO_TFM_REQ_MAY_SLEEP ? GFP_KERNEL:
+ 								  GFP_ATOMIC);
+@@ -197,7 +199,7 @@ static int seqiv_aead_encrypt(struct aead_request *req)
+ 	scatterwalk_map_and_copy(info, req->dst, req->assoclen, ivsize, 1);
+ 
+ 	err = crypto_aead_encrypt(subreq);
+-	if (unlikely(info != req->iv))
++	if (unlikely(unaligned_info))
+ 		seqiv_aead_encrypt_complete2(req, err);
+ 	return err;
+ }
+diff --git a/security/keys/keyring.c b/security/keys/keyring.c
+index 737e60b3d4..2445ec0b21 100644
+--- a/security/keys/keyring.c
++++ b/security/keys/keyring.c
+@@ -715,8 +715,11 @@ ascend_to_node:
+ 	for (; slot < ASSOC_ARRAY_FAN_OUT; slot++) {
+ 		ptr = ACCESS_ONCE(node->slots[slot]);
+ 
+-		if (assoc_array_ptr_is_meta(ptr) && node->back_pointer)
+-			goto descend_to_node;
++		if (assoc_array_ptr_is_meta(ptr)) {
++			if (node->back_pointer ||
++			    assoc_array_ptr_is_shortcut(ptr))
++				goto descend_to_node;
++		}
+ 
+ 		if (!keyring_ptr_is_keyring(ptr))
+ 			continue;
+diff --git a/security/selinux/ss/policydb.c b/security/selinux/ss/policydb.c
+index c5b2940f4d..d92dd2c2de 100644
+--- a/security/selinux/ss/policydb.c
++++ b/security/selinux/ss/policydb.c
+@@ -1358,6 +1358,18 @@ static int class_read(struct policydb *p, struct hashtab *h, void *fp)
+ 			printk(KERN_ERR "SELinux:  unknown common %s\n", cladatum->comkey);
+ 			goto bad;
+ 		}
++
++		/*
++		 * security_get_permissions() maps the common's permissions
++		 * into an array sized by this class's nprim, so a class must
++		 * declare at least as many as the common it inherits.
++		 */
++		if (cladatum->permissions.nprim <
++		    cladatum->comdatum->permissions.nprim) {
++			pr_err("SELinux:  class %s has fewer permissions than common %s\n",
++			       key, cladatum->comkey);
++			goto bad;
++		}
+ 	}
+ 	for (i = 0; i < nel; i++) {
+ 		rc = perm_read(p, cladatum->permissions.table, fp);
+diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
+index b615627d1a..137f83de46 100644
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -954,7 +954,10 @@ void services_compute_xperms_decision(struct extended_perms_decision *xpermd,
+ 					xpermd->driver))
+ 			return;
+ 	} else {
+-		BUG();
++		pr_warn_once(
++			"SELinux: unknown extended permission (%u) will be ignored\n",
++			node->datum.u.xperms->specified);
++		return;
+ 	}
+ 
+ 	if (node->key.specified == AVTAB_XPERMS_ALLOWED) {
+@@ -991,7 +994,8 @@ void services_compute_xperms_decision(struct extended_perms_decision *xpermd,
+ 					node->datum.u.xperms->perms.p[i];
+ 		}
+ 	} else {
+-		BUG();
++		pr_warn_once("SELinux: unknown specified key (%u)\n",
++			     node->key.specified);
+ 	}
+ }
+ 
+diff --git a/security/smack/smack_lsm.c b/security/smack/smack_lsm.c
+index d37c1963e8..3cf3158754 100644
+--- a/security/smack/smack_lsm.c
++++ b/security/smack/smack_lsm.c
+@@ -4228,7 +4228,7 @@ access_check:
+ 	rcu_read_unlock();
+ 
+ 	if (hskp == NULL)
+-		rc = netlbl_req_setattr(req, &skp->smk_netlabel);
++		rc = netlbl_req_setattr(req, &ssp->smk_out->smk_netlabel);
+ 	else
+ 		netlbl_req_delattr(req);
+ 
