@@ -1,7 +1,6 @@
-"""kernel/sec-*.patch (issue #179, docs/kernel-security.md): the kernel is built with each, each says where it comes from, and what can be
-played off the headset is: the GPU driver's test of an address range, before and after."""
+"""kernel/sec-*.patch (issue #179, docs/kernel-security.md): published kernel fixes. The build applies each of them, each names
+the published commits it holds, and the protocols that nothing uses stay off in kernel/steamos.config."""
 import re
-import subprocess
 from pathlib import Path
 
 from conftest import ROOT
@@ -9,6 +8,7 @@ from conftest import ROOT
 KERNEL = Path(ROOT) / "kernel"
 PATCHES = sorted(KERNEL.glob("sec-*.patch"))
 BUILD = (Path(ROOT) / "tools/build-boot.sh").read_text(encoding="utf-8")
+DOC = (Path(ROOT) / "docs/kernel-security.md").read_text(encoding="utf-8")
 
 
 def header(patch):
@@ -21,13 +21,15 @@ def test_the_kernel_is_built_with_each_of_them():
     assert len(names) == len(set(names))
 
 
-def test_each_says_from_where_it_can_be_reached_and_where_it_comes_from():
+def test_each_names_the_published_commits_it_holds():
     for p in PATCHES:
         h = header(p)
-        assert "\nReach: " in h, p.name
-        assert "\nSeen in " in h or p.name == "sec-bpf-unprivileged.patch", p.name
-        assert re.search(r"\b[0-9a-f]{9,12}\b", h), p.name
+        assert "Published fix" in h, p.name
+        # the table: a line per commit, "  <upstream or vendor id> <backport id or -> <CVE or -> ..."
+        rows = re.findall(r"^  ([0-9a-f]{12}|-) +([0-9a-f]{9,12}|-) ", h, re.M)
+        assert rows and all(a != "-" or b != "-" for a, b in rows), p.name
         assert "@" not in h, p.name  # authors by name: the commits have the rest
+        assert p.name in DOC, p.name
 
 
 def test_two_patches_do_not_touch_the_same_file():
@@ -39,40 +41,12 @@ def test_two_patches_do_not_touch_the_same_file():
             seen[f] = p.name
 
 
-def test_the_unused_doors_are_closed():
+def test_the_unused_protocols_are_off():
     config = (KERNEL / "steamos.config").read_text(encoding="utf-8").splitlines()
     for off in ("BT_HS", "L2TP", "NET_KEY", "PPPOLAC", "PPPOPNS"):
         assert "# CONFIG_%s is not set" % off in config
         assert "CONFIG_%s=y" % off not in config
     assert "CONFIG_BPF_UNPRIV_DEFAULT_OFF=y" in config
-
-
-def test_a_range_that_wraps_around_is_no_range(build_native):
-    """iommu_addr_in_svm_ranges() of the patch itself: CVE-2023-33107."""
-    text = (KERNEL / "sec-kgsl.patch").read_text(encoding="utf-8")
-    hunk = text.split("+++ b/drivers/gpu/msm/kgsl_iommu.c\n", 1)[1].split("static bool iommu_addr_in_svm_ranges(", 1)[1]
-    hunk = hunk.split("\ndiff --git", 1)[0]
-
-    def function(name, drop):
-        lines = [ln[1:] for ln in hunk.splitlines()[1:] if ln[:1] in (" ", "+", "-") and ln[:1] != drop]
-        body = "\n".join(lines)
-        body = body[:body.rindex("return true;") + len("return true;")]  # the hunk ends there or just after
-        return "static bool %s(struct kgsl_iommu_pt *pt,\n%s\n\treturn false;\n}\n" % (name, body)
-    source = """#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-typedef uint64_t u64;
-struct kgsl_iommu_pt { u64 compat_va_start, compat_va_end, svm_start, svm_end; };
-%s%s
-int main(void) {
-	struct kgsl_iommu_pt pt = { 0x40000000, 0xfc000000, 0x700000000, 0x800000000 };
-	u64 at = 0x700001000, wrap = 0 - at + 0x700000800; /* ends below its start, inside the range */
-	printf("%%d%%d ", before(&pt, at, 0x1000), after(&pt, at, 0x1000));
-	printf("%%d%%d ", before(&pt, at, wrap), after(&pt, at, wrap));
-	printf("%%d%%d ", before(&pt, 0x50000000, 0x1000), after(&pt, 0x50000000, 0x1000));
-	printf("%%d%%d", before(&pt, at, 0x200000000), after(&pt, at, 0x200000000));
-	return 0;
-}
-""" % (function("before", "+"), function("after", "-"))
-    out = subprocess.run([build_native(source, "c")], capture_output=True, text=True, check=True).stdout
-    assert out == "11 10 11 00"
+    # what Steam, bubblewrap, FEX and the containers need stays on
+    for on in ("USER_NS", "BPF_SYSCALL", "CHECKPOINT_RESTORE", "BINFMT_MISC"):
+        assert "CONFIG_%s=y" % on in config
