@@ -7,8 +7,14 @@ unset LD_PRELOAD LD_LIBRARY_PATH
 export PATH="/usr/local/bin:$PATH"
 case "$1" in
 play)
-	# after an update of SteamOS the engine is put together again, without a download
-	python3 "$L/encore-setup.py" check >/dev/null
+	# after an update of SteamOS the engine is put together again, without a download. Looked at only when its programs are not the ones
+	# in use: it takes a second, and SteamVR shows "Up next" only after it
+	E=${XDG_DATA_HOME:-$HOME/.local/share}/encore/engine/current
+	for b in encore-engine encore-cli; do
+		[ "$(stat -c %s.%Y "$E/$b" 2>/dev/null)" = "$(stat -c %s.%Y "$L/$b" 2>/dev/null)" ] && continue
+		python3 "$L/encore-setup.py" check >/dev/null
+		break
+	done
 	T=$(mktemp)
 	"$L/encore-run" play "$2" >"$T" &
 	P=$!

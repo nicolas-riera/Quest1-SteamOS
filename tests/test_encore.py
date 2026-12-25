@@ -894,6 +894,7 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
     one = apps["steam.app.1234567890"]
     assert one["strings"]["en_us"]["name"] == "One of two" and one["arguments"] == "play 10001"
     assert one["image_path"].endswith("wide.jpg") and "image_path" not in apps["encore.app.10002"]
+    assert one["binary_path_linux_arm"] == one["binary_path_linux"] == "/usr/local/bin/encore"  # without it SteamVR leaves the game out
     assert calls == [("manifest", setup.VRMANIFEST)]
     setup.register(want, state)
     assert len(calls) == 1  # unchanged: SteamVR is left alone
@@ -901,6 +902,17 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
     setup.register(want, state)
     assert "One of two" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8") and len(calls) == 2
     assert "Venture" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8")
+    # one of an older Encore is brought up to date before a game starts, and otherwise left alone
+    new = Path(setup.VRMANIFEST).read_text(encoding="utf-8")
+    old = json.loads(new)
+    del old["applications"][0]["binary_path_linux_arm"]
+    Path(setup.VRMANIFEST).write_text(json.dumps(old))
+    setup.renew_manifest()
+    assert json.loads(Path(setup.VRMANIFEST).read_text(encoding="utf-8")) == json.loads(new)
+    monkeypatch.setattr(setup, "write_manifest", None)
+    setup.renew_manifest()
+    Path(setup.VRMANIFEST).unlink()
+    setup.renew_manifest()
 
 
 def test_an_uninstalled_games_rate_leaves_steamvrs_settings(setup, tmp_path, monkeypatch):
@@ -966,7 +978,9 @@ def test_a_running_games_key_for_the_driver(setup, tmp_path, monkeypatch, capsys
     (tmp_path / "steam.json").write_text("[")
     assert setup.vr_key_of("10001") == "encore.app.10001"
     run = open(root + "/src/encore/encore-run", encoding="utf-8").read()
-    assert 'vrkey "$2" > "$G-key.new"' in run and 'rm -f "$W" "$G" "$G-key"' in run
+    assert 'vrkey "$2" > "$G-key.new"' in run
+    # gone with the game, once vrdash has read it (test_encore_ending.py runs the script)
+    assert run.index('rm -f "$W" "$G"\n') < run.index("wait $K $OVER\n") < run.index('rm -f "$G-key"\n')
 
 
 def test_the_libraries_are_checked_with_a_zips_crc(build_native):
@@ -1038,7 +1052,10 @@ FAKE_OPENVR = r"""
 namespace vr {
 enum EVRInitError { VRInitError_None };
 enum EVRApplicationType { VRApplication_Overlay, VRApplication_Utility, VRApplication_Background };
-enum EVRApplicationError { VRApplicationError_None, VRApplicationError_UnknownApplication = 100 };
+enum EVRApplicationError { VRApplicationError_None, VRApplicationError_UnknownApplication = 104,
+    VRApplicationError_ApplicationAlreadyRunning = 106, VRApplicationError_OldApplicationQuitting = 112 };
+enum EVRSceneApplicationState { EVRSceneApplicationState_None, EVRSceneApplicationState_Starting, EVRSceneApplicationState_Quitting,
+    EVRSceneApplicationState_Running, EVRSceneApplicationState_Waiting };
 enum EVROverlayError { VROverlayError_None, VROverlayError_UnknownOverlay };
 typedef uint64_t VROverlayHandle_t;
 static const VROverlayHandle_t k_ulOverlayHandleInvalid = 0;
@@ -1056,7 +1073,24 @@ struct IVRApplications {
     EVRApplicationError AddApplicationManifest(const char *p, bool) { said(std::string("add ") + p); return VRApplicationError_None; }
     EVRApplicationError RemoveApplicationManifest(const char *p) { said(std::string("remove ") + p); return VRApplicationError_None; }
     EVRApplicationError IdentifyApplication(uint32_t pid, const char *k) { said("identify " + std::to_string(pid) + " " + k); return VRApplicationError_None; }
+    // the application that is there answers BUSY questions with that it ends
+    int asked = 0;
+    EVRApplicationError PerformApplicationPrelaunchCheck(const char *k) {
+        said(std::string("launch ") + k + (getenv("SteamAppId") ? " as Steam's" : ""));
+        return getenv("BUSY") && asked++ < atoi(getenv("BUSY")) ? EVRApplicationError(atoi(getenv("WHY"))) : VRApplicationError_None;
+    }
+    EVRApplicationError CancelApplicationLaunch(const char *k) { said(std::string("cancel ") + k); return VRApplicationError_None; }
+    // SCENE: the states it goes through, one a question
+    EVRSceneApplicationState GetSceneApplicationState() {
+        const std::string s = getenv("SCENE") ? getenv("SCENE") : "0";
+        return EVRSceneApplicationState(s[size_t(asked) < s.size() - 1 ? asked++ : s.size() - 1] - '0');
+    }
+    const char *GetApplicationsErrorNameFromEnum(EVRApplicationError) { return ""; }
 };
+enum EVREventType { VREvent_Quit = 700 };
+struct VREvent_t { uint32_t eventType; };
+struct IVRSystem { bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; } };
+inline IVRSystem *VRSystem() { static IVRSystem s; return &s; }
 enum EVRSettingsError { VRSettingsError_None };
 struct IVRSettings {
     void RemoveKeyInSection(const char *s, const char *k, EVRSettingsError *e) { said(std::string("unset ") + s + "/" + k); *e = VRSettingsError_None; }
@@ -1094,6 +1128,26 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
     manifest.write_text('{"applications": []}')  # the last game was uninstalled
     assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest])
     assert run("forget", "steam.app.7") == (0, ["unset steam.app.7/preferredRefreshRate"])
+    # a game starts: SteamVR is told so until the application before it has ended; it is not Steam's program that asks (2.1 s each time)
+    manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
+    assert run("launch", "steam.app.7", str(manifest), SteamAppId="7") == (0, ["remove %s" % manifest, "add %s" % manifest, "launch steam.app.7"])
+    assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="3", WHY="112") == (0, ["launch steam.app.7"] * 4)
+    assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="1", WHY="106") == (0, ["launch steam.app.7"] * 2)
+    assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="9", WHY="104") == (1, ["launch steam.app.7"])
+    # said again as long as SteamVR takes the application for started and it has no picture; not for a start that is gone, nor to a
+    # SteamVR that ends or that does not hold it
+    me = str(os.getpid())
+    assert run("hold", "steam.app.7", me, SCENE="3") == (0, [])
+    assert run("hold", "steam.app.7", me, SCENE="1100013") == (0, ["launch steam.app.7"] * 3)
+    assert run("hold", "steam.app.7", me, SCENE="0") == (0, ["launch steam.app.7"] * 5)
+    assert run("hold", "steam.app.7", me, SCENE="1", QUIT="1") == (0, [])
+    assert run("hold", "steam.app.7", "999999999") == (0, [])
+    assert run("hold", "steam.app.7", me, SCENE="0", BUSY="9", WHY="104") == (0, ["launch steam.app.7"])
+    # it is over: the dashboard comes back, but not over the next application, nor when it is there
+    assert run("end", "steam.app.7", SCENE="3320") == (0, ["cancel steam.app.7", "show"])
+    assert run("end", "steam.app.7", SCENE="31") == (0, ["cancel steam.app.7"])
+    press.unlink()
+    assert run("end", "steam.app.7", OPEN="1") == (0, ["cancel steam.app.7"])
 
 
 def test_nothing_a_player_sees_is_named_after_the_engines_source():
