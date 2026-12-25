@@ -2464,7 +2464,8 @@ display path, both fixed, and a third that is Steam's own:
 
 What is left is Steam's VR overlay path: while Steam works, SteamVR drops to 59-69 fps (Monado then re-projects the
 rotation only: moving objects and the controllers judder) and Steam itself shows a few frames a second, seconds behind.
-Its VR UI pages are 1920x1080 textures (fixed in Steam's code: 1280x720 CSS pixels at device scale 1.5, no setting)
+Its VR UI pages are 1920x1080 textures (1280x720 CSS pixels at device scale 1.5, no setting; since 2026-12-25 the dashboard's page is opened
+without that scale, see "Steam's page at 1280x720")
 and each frame goes through the CPU: the GPU process reads it back (VizCompositorThread), the browser uploads it into
 an OpenGL texture on Mesa llvmpipe, vrclient's GL fallback reads it back (`MESA_EXTENSION_OVERRIDE` hides
 GL_EXT_memory_object, since llvmpipe can't import the Adreno's memory) into its 256 MB ring ("Ring Buffer Wrapped!"
@@ -2803,7 +2804,8 @@ left moved to the GitHub issues on 2026-12-15.
   ~24 ms of GPU per Steam frame in the gaps vrcompositor leaves, for the full composite of the 1920x1080 page, its
   capture and readback. Find what costs that much (backdrop-filter blurs? the capture copy? ANGLE on this blob), or
   avoid the readback: frames from the GPU process to vrcompositor without the CPU (CEF OSR has no shared texture
-  path in Steam on Linux: only CChromePainterSharedBuffer). A lower device scale is visible (user's call). UBWC images and a memory cache in
+  path in Steam on Linux: only CChromePainterSharedBuffer). A lower device scale is visible (user's call; it was never measured, and vrcompositor drew the page then. Decided and done on
+  2026-12-25, for the dashboard's page). UBWC images and a memory cache in
   the Vulkan shim took a page animation from 11.5 to 20 fps (docs/steam-gpu.md), but both are off again (corrupted
   UI worn): find which images ANGLE needs mutable and keep the rest compressed. Not
   RenderMode=Direct for Steam: it froze the headset (2026-11-08). Must leave room for streaming later (user).

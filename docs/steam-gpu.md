@@ -510,7 +510,8 @@ browser on ANGLE, each of Steam's SDL windows gets an EGL window surface, so a s
 - **Where it goes**: a page frame is ~15 ms of GPU alone, ~45-50 ms of wall time on Steam's ring (it gets about a
   quarter of the GPU next to vrcompositor), then the readback and the browser's upload. A change waits for the frame in
   flight, then is drawn in the next one.
-- **The page's resolution is not ours to change.** Steam's VR views are 1280x720 CSS pixels at a device scale of 1.5
+- **The page's resolution is not ours to change** (wrong, 2026-12-25: Steam's scripts choose it, with a flag they give the window as they open
+  it; docs/performance.md, "Steam's page at 1280x720"). Steam's VR views are 1280x720 CSS pixels at a device scale of 1.5
   (1920x1080 frames), probably more than the panel resolves at the dashboard's size, and the frame's GPU cost follows
   its pixels. The scale is not Steam's Display Scaling setting (`flCurrentDisplayScaleFactor`, 0.95 here for the
   1280x720 X screen) nor CEF's forced scale (Valve's CEF exports `cef_set_force_device_scale_factor`; Steam does not
