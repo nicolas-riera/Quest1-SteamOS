@@ -137,7 +137,13 @@ impl Course {
                 (self.real, self.quiet) = (0.0, 0.0);
                 if let Some(i) = self.place(n) {
                     // (crept into before it started, or said to start twice)
-                    let lead = if i == next { self.lead } else if i == self.at && self.part < 1.0 { self.part } else { 0.0 };
+                    let lead = if i == next {
+                        self.lead
+                    } else if i == self.at && self.part < 1.0 {
+                        self.part
+                    } else {
+                        0.0
+                    };
                     (self.at, self.part, self.done, self.total) = (i, lead, 0, 0);
                 } else {
                     // one that is not always there (the battery's charge): it takes its place before the next one
@@ -1260,8 +1266,9 @@ mod tests {
         assert!(seen.windows(2).all(|w| w[1] >= w[0]), "it never goes back");
         // every two seconds (ten ticks) it moved, to the very end of three minutes
         assert!(seen.windows(11).all(|w| w[10] > w[0]));
-        // fast at first and ever slower: more in the first half minute than in the two and a half that follow
-        assert!(seen[150] - seen[0] > seen[900] - seen[150]);
+        // fast at first and ever slower: each half minute brings less than the one before
+        let gains: Vec<f64> = (0..6).map(|i| seen[(i + 1) * 150] - seen[i * 150]).collect();
+        assert!(gains.windows(2).all(|w| w[1] < w[0]), "{gains:?}");
         assert!(c.part > 0.7 && c.part < NOT_YET, "{}", c.part);
     }
 

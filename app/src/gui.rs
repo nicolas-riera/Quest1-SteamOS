@@ -2250,10 +2250,49 @@ fn step_key(n: &str) -> String {
     .into()
 }
 
-/// The LED's colour, given to the window.
+/// The LED's colour, given to the window: one for each theme (ui/setup.slint takes the one of the theme that is on).
 pub fn led_colours(a: &App, c: [u8; 3]) {
-    let [r, g, b] = shown(c);
-    a.set_led(slint::Color::from_rgb_u8(r, g, b));
+    let of = |dark| {
+        let [r, g, b] = bar_colour(c, dark);
+        slint::Color::from_rgb_u8(r, g, b)
+    };
+    a.set_led(of(true));
+    a.set_led_light(of(false));
+}
+
+/// The bar's colour while the headset's LED is `c`. On the dark theme the LED's own. On the light one it could not be seen: the
+/// white of the fade, the yellow and the green were as light as the page (2026-12-25). There white becomes a slate blue, so that
+/// the fade still goes from grey to blue with the LED, and whatever is too light is darkened, its hue kept, until it stands
+/// 3:1 from the bar's track and more from the page.
+pub fn bar_colour(c: [u8; 3], dark: bool) -> [u8; 3] {
+    let c = shown(c);
+    if dark {
+        return c;
+    }
+    const SLATE: [u8; 3] = [0x4d, 0x6f, 0x96];
+    // (how white it is: 0 for a pure colour)
+    let white = *c.iter().min().unwrap() as f32 / (*c.iter().max().unwrap()).max(1) as f32;
+    let mixed: [f32; 3] = std::array::from_fn(|i| linear(c[i]) * (1.0 - white) + linear(SLATE[i]) * white);
+    let less = (LIGHT_MOST / luminance(mixed)).min(1.0);
+    // (rounded down: never above)
+    mixed.map(|v| {
+        let v = v * less;
+        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (s * 255.0) as u8
+    })
+}
+
+/// The light theme's track is 0.566: 3:1 from it is 0.155 at most.
+const LIGHT_MOST: f32 = 0.15;
+
+/// sRGB to light, and its brightness as the eye has it (WCAG's).
+fn linear(v: u8) -> f32 {
+    let s = v as f32 / 255.0;
+    if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+}
+
+fn luminance(l: [f32; 3]) -> f32 {
+    0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
 }
 
 /// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
@@ -3248,6 +3287,38 @@ fn update_first(first: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_is_seen_in_every_colour_of_the_led() {
+        // the page's own colours, from the theme
+        let theme = include_str!("../ui/theme.slint");
+        let of = |name: &str, dark: bool| {
+            let line = theme.lines().find(|l| l.contains(&format!("> {name}: dark ?"))).unwrap();
+            let hex = line.split('#').nth(if dark { 1 } else { 2 }).unwrap();
+            let v = u32::from_str_radix(&hex[..6], 16).unwrap();
+            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+        };
+        let contrast = |a: [u8; 3], b: [u8; 3]| {
+            let (a, b) = (luminance(a.map(linear)), luminance(b.map(linear)));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        // the installer's LED (installer/agent.py): from white to blue at 70, the rainbow, and green or red at the end
+        let mut leds: Vec<[u8; 3]> = (0..=100u32).map(|k| [(70 * (100 - k) / 100) as u8, (70 - 50 * k / 100) as u8, 70]).collect();
+        for x in 0..=70 {
+            leds.extend([[70, x, 0], [70 - x, 70, 0], [0, 70, x], [0, 70 - x, 70], [x, 0, 70], [70, 0, 70 - x]]);
+        }
+        for c in leds {
+            assert_eq!(bar_colour(c, true), shown(c), "the dark theme is as it was");
+            let light = bar_colour(c, false);
+            for page in ["track", "panel", "bg"] {
+                let k = contrast(light, of(page, false));
+                assert!(k >= 3.0, "{c:?} shows as {light:?}: {k:.2} from {page}");
+            }
+        }
+        // the fade keeps its two ends apart: a grey and a blue
+        let (white, blue) = (bar_colour([70, 70, 70], false), bar_colour([0, 20, 70], false));
+        assert!(blue[2] as i32 - blue[0] as i32 > white[2] as i32 - white[0] as i32 + 80, "{white:?} {blue:?}");
+    }
 
     #[test]
     fn the_version_it_runs_is_no_update() {

@@ -47,6 +47,11 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   figure the step creeps by itself, three quarters of it in its usual time, ever slower, never its end (97 %); between two steps,
   the beginning of the next. What the headset says later is spread over what is left of the step, so the bar neither goes back nor
   waits. A headset that is lost or a step that fails stops it at once. The steps' widths were measured again (`work::INSTALL`).
+- **On the light theme the bar's colour is the LED's made dark enough to be seen** (2026-12-25, `bar_colour`, `src/gui.rs`). The
+  LED's own could not: at the fade's white the filled part was lost in the white card, and yellow and green were hardly there. White
+  becomes a slate blue, so the fade still goes from grey to blue with the LED, and a colour that is too light is darkened, its hue
+  kept, to 3:1 from the bar's track (a test goes over the fade and the whole rainbow). The dark theme shows the LED's colour, as
+  before. Looked at in the gallery's pictures, both themes, not yet with a headset's LED.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
