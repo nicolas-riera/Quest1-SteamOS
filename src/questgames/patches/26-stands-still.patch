@@ -104,7 +104,7 @@ diff --git a/src/runtime/java/app_runtime.cpp b/src/runtime/java/app_runtime.cpp
 +      if (still.poll(stall_now, startup_diagnostics::frames_submitted(), stall_excluded || closing, signals::guest_places)) {
 +        log::error("launch", "The game stands still in its own collector: ending it after {} s", stall_now);
 +        log::flush();
-+        std::_Exit(encore::Outcome::kStandsStill);
++        platform::terminate_runtime_process(encore::Outcome::kStandsStill);
 +      }
        stall_records.poll(std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count(),
                           startup_diagnostics::frames_submitted(), stall_excluded || closing);

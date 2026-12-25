@@ -10,22 +10,41 @@ diff --git a/src/runtime/xr/eye_scale.cpp b/src/runtime/xr/eye_scale.cpp
  #include "common/json.h"
  #include "common/log.h"
  #include "common/paths.h"
-@@ -26,6 +27,8 @@
+@@ -25,6 +26,26 @@
+ Process& process() {
    static Process p;
    return p;
- }
++}
 +std::mutex storing;  // after `mutex`, if both
 +void store(const Record& record);
++// How many starts in a row stayed under what is known of the package, beside its record; written when `starts` is one. A record that is
++// written again starts from none.
++int less(int starts) {
++  auto& p = process();
++  std::lock_guard lock(storing);
++  const auto file = db::user_file(paths::data_dir());
++  try {
++    if (!fs::exists(file)) return 0;
++    auto all = paths::read_json(file);
++    if (!all.is_object() || !all.contains(p.package) || !all[p.package].is_object()) return 0;
++    if (!starts) return all[p.package].value("less", 0);
++    all[p.package]["less"] = starts;
++    paths::atomic_write(file, all.dump(2) + "\n");
++  } catch (const std::exception& e) {
++    log::warn("eye-scale", "Cannot count the starts with a smaller eye: {}", e.what());
++  }
++  return starts;
+ }
  } // namespace
  
- Mode parse_mode(std::string_view value) { return value == "off" ? Mode::off : Mode::automatic; }
-@@ -66,6 +69,15 @@
+@@ -66,6 +87,16 @@
    log::info("eye-scale", "{}: eye {}x{} told {}x{} target {}x{}: multiplier {:.3f}, {}", p.package, rendered.width,
              rendered.height, told.width, told.height, target.width, target.height, record.multiplier,
              state_name(record.state));
 +  // Encore: not at once when it is less than what is known: the game may only be starting
 +  static encore::EyeSize size;
-+  size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier) : std::nullopt, [record] { store(record); });
++  size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier) : std::nullopt, less(0),
++               [record] { store(record); }, [](int starts) { less(starts); });
 +}
 +
 +namespace {
@@ -35,7 +54,7 @@ diff --git a/src/runtime/xr/eye_scale.cpp b/src/runtime/xr/eye_scale.cpp
    if (p.written && db::record_json(*p.written) == db::record_json(record)) return;
    const auto file = db::user_file(paths::data_dir());
    try {
-@@ -79,6 +91,7 @@
+@@ -79,6 +110,7 @@
      log::warn("eye-scale", "Cannot record the eye size: {}", e.what());
    }
  }

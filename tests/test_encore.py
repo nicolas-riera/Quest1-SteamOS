@@ -1061,15 +1061,18 @@ def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
     constexpr double whole = 1216;
     static std::optional<double> file;  // what is written down
     static std::mutex reading;
+    static int under = 0;  // starts in a row that stayed under it
     static std::optional<double> read() { std::lock_guard l(reading); return file; }
     struct Start {  // the engine, from a game's start to its end
         std::optional<double> known = read();
+        int less = under;
         double told = std::round(whole / known.value_or(1));
         encore::EyeSize size;
         explicit Start(milliseconds patience = milliseconds(300)) : size(patience) {}
         double renders(double multiple) {
             const double wide = std::round(told * multiple), learned = wide / told;
-            size.learned(learned, known, [learned] { std::lock_guard l(reading); file = learned; });
+            size.learned(learned, known, less, [learned] { std::lock_guard l(reading); file = learned; under = 0; },
+                         [](int starts) { std::lock_guard l(reading); under = starts; });
             return wide;
         }
     };
@@ -1081,7 +1084,11 @@ def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
         { Start again; assert(again.told == 1009 && again.renders(1.0) == 1009 && again.renders(1.206) == 1217); }
         std::this_thread::sleep_for(milliseconds(500));
         assert(near(read(), 1.206));  // the small picture's turn is over
-        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // a game that has changed
+        // left standing at its start, with nobody to press on: once, twice, and played in between
+        for (int i = 0; i < 2; ++i) { Start left; left.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); assert(near(read(), 1.206)); }
+        { Start played; assert(played.renders(1.0) == 1008 && played.renders(1.206) == 1216); }
+        for (int i = 0; i < 2; ++i) { Start left; left.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); assert(near(read(), 1.206)); }
+        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // the third in a row: the game has changed
         assert(near(read(), 1.0));
     }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
     subprocess.run([exe], check=True)
