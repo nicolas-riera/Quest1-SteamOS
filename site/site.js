@@ -263,7 +263,7 @@
   }
   function show(list) {
     folk = q1People(list);
-    if (!folk.length) return;
+    if (!folk.length || typeof q1Place !== 'function') return; // (people.js can still be the browser's old one, for some minutes after an update)
     board.textContent = '';
     folk.forEach(function (c) {
       var li = document.createElement('li'), a = document.createElement('a'), img = new Image(), name = document.createElement('span');
