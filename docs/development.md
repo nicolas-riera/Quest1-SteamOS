@@ -127,5 +127,12 @@ The parts that run on the headset (Monado, the SteamVR driver, the Vulkan layer)
 on the headset or cross-built in WSL. Their `build.sh` scripts and the `device/` scripts
 show how.
 
+The PC app is built for the system it runs on (Windows, in Git Bash, Linux or macOS); what it needs and how to run it
+while working on it are in [app/README.md](../app/README.md#build):
+
+```sh
+app/build.sh
+```
+
 Installing the whole system, from public downloads only, also into a file without a headset, is described in
 [installer/README.md](../installer/README.md) ("By hand").
