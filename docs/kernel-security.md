@@ -74,9 +74,24 @@ change of the merge and of CIP to code this phone chip probes was read again for
 - not changed by the merge or by CIP at all: UFS PHY, MDSS/DSI, kgsl (but our two Qualcomm fixes) and its IOMMU, icnss, the smb2
   charger and usb-pd, PON, spi/i2c-msm, the cameras (msm_cam), venus, ADSP/glink/pil, the SyncBoss driver, fan and haptics.
 
+### Measured on the headset (2026-12-25)
+
+All of this page's fixes together (4.4.302 and those published after it), started from RAM, against the 4.4.205 the headset had:
+
+| | 4.4.205 | 4.4.302 with all fixes |
+| --- | --- | --- |
+| `accept.py`, a stream at 104 Hz: menu, dashboard, room view, SteamVR's settings, the spectator | 14 of 14 scenes held, 101.7 to 103.7 frames a second | 14 of 14, 102.7 to 103.8 |
+| one hour of such a stream (`soak.py`) | not run that long | 102.2 on average, no kernel complaint, memory level, 38 degrees |
+| exchanges with the SyncBoss missed, 1000 a second (its driver's `stats`), 100 s after the start; then | 51; 2 in 20 s | 72 (at 108 s); 304 after 70 minutes |
+| head poses of Meta's tracking | 500 of 500 in 10 s | the same |
+| sleep, the cable switched off by software, woken by the clock (docs/sleep.md) | 10 of 10 (2026-12-23) | 3 of 3, the SoC in its lowest mode in each |
+
+Also there: Wi-Fi (WPA2, 866 Mbit/s link), the USB network and charging, SteamVR and Steam, `bwrap` with a user namespace, no unit failed. **Not tried yet**: a
+controller over Bluetooth (they need a person to turn them on; two are paired) and WPA3 with this kernel.
+
 ### What 4.4.206 to 4.4.302 changes in paths measured here
 
-To know before measuring on the headset. Nothing in arm64 entry, Spectre or KPTI code (only a Cortex-A55 erratum, not this CPU).
+Nothing in arm64 entry, Spectre or KPTI code (only a Cortex-A55 erratum, not this CPU).
 
 - `random32` (09f5820cfd, 40713057d1): `prandom_u32()` becomes SipHash based, and the timer tick feeds it: a little more per
   call (network ports, some hashing) and per tick.
