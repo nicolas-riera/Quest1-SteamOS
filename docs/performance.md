@@ -23,15 +23,22 @@ late it may be that much for each period one of them took.
 
 **The play area's walls** go with the surroundings too: they stand still in the room as those do, and as something "over" them they could cover all of an eye, which put the surroundings back into the frame. No gain of it by itself was shown.
 
-Measured by turns, twice each, 8 s a scene, each scene from the same second of the recorded head, one boot, nobody wearing it. **The layer measured here allowed 3 pixels, and read opaque panels in Monado; what is
-in the code allows 1.5 and does not.** The bench's head is 0.6 m above the floor, where the floor moves twice as fast as for somebody who sits, and the 3 pixels do most there. The code as it is was built and passes `test_backdrop.c`; on the headset it is still to be measured, with the head at 1.2 m.
+Measured on the headset at 104 Hz with the head at 1.2 m (sitting), without a stream: installed, new, new, installed, 8 s a scene, each scene from the same second of the recorded head, SteamVR and Steam started anew before each
+turn, nobody wearing it. This is the code as it is, 1.5 pixels, with Monado unchanged:
 
-| New frames a second at 104 Hz: mean (least of 2 s) | Before | That layer |
-| --- | ---: | ---: |
-| Menu closed | 100.7 (98.3) | 103.7 (103.5) |
-| Steam's page, still | 100.7 (94.1) | 102.6 (97.3) |
-| Steam's page, used | 96.0 (82.2) | 100.1 (95.3) |
-| SteamVR's settings, scrolled | 86.5 (78.9) | 94.9 (91.3) |
+| New frames a second: mean (least of 2 s) | Before, 1 | Before, 2 | Now, 1 | Now, 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Menu closed | 103.7 (103.4) | 103.8 (103.7) | 103.7 (103.7) | 103.7 (103.7) |
+| Steam's page, still | 101.0 (97.6) | 102.7 (101.7) | 102.6 (100.3) | 103.0 (101.7) |
+| Steam's page, used | 99.6 (94.8) | 101.9 (98.8) | 101.6 (96.2) | 101.5 (97.3) |
+| ... again | 99.4 (82.7) | 88.2 (76.8) | 100.4 (88.8) | 98.3 (80.8) |
+| SteamVR's settings, scrolled | 79.3 (73.4) | 77.8 (73.4) | **88.3 (83.8)** | **83.0 (78.8)** |
+| ... again | 79.7 (73.3) | 74.7 (63.4) | **87.3 (81.8)** | **84.3 (77.3)** |
+
+SteamVR's settings gain 8 frames a second on average, and none of the four runs with the change is below one without it. Steam's page in use is 97 before and 100 now, but its runs overlap: no loss, and a gain that is not shown. **The settings are
+still far under the rate**, and Steam's page in use falls to 81 in its worst 2 s.
+
+An earlier bench of the evening gave more (settings 86.5 and 94.9): its layer allowed 3 pixels and read opaque panels in Monado, and its head was 0.6 m above the floor, where the floor moves twice as fast. It is not the code here.
 
 Scenes measured each from another part of the recording gave 86 to 92 for the same layer: a comparison starts each of them at the same second.
 
