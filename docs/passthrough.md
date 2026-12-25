@@ -1094,6 +1094,28 @@ less proof in this one (no difference). The top pair for the top cameras at ever
 degree off instead of 0.19, nothing else changed, the surface 15 % dearer). No margin at all within reach: the best on the real room, but
 the depth misses fingers that move, and only the margin covers them.
 
+## Half the triangles for the same picture (2026-12-25)
+
+Over a 104 Hz stream the room view was the scene that did not hold (98.6 and 100.5 of 104 with Steam's page or SteamVR's settings in use,
+93.5 with a spectator): the provider's picture is 8 ms of GPU, 30 times a second. Where they go, `test_roomview_gpu 60` on the headset at
+710 MHz with parts left out (mean of a bare room and one with a plate):
+
+| | ms a picture, both eyes |
+|---|---|
+| all of it | 8.1 to 8.9 |
+| the same triangles, nothing but a corner of 8 x 8 pixels drawn | 5.2 to 5.6 |
+| the cameras' pictures not copied | 7.2 |
+| no depth pass | 7.7 |
+
+So the triangles cost more than the pixels: 7256 a camera, each drawn 16 times (four passes an eye), in rows of 80, so that the GPU no
+longer had the vertices of the row above and computed each one twice. Now a camera's triangles are sorted once by what it gives there (all, all
+in places, some, nothing), known from their corners, and each pass has only those that can change the picture: the second time round none that
+was covered wholly the first time (5932 of 7256), in the depth pass none that can't cover, and the first camera's middle in one pass
+instead of two. In strips of 8. Each triangle is drawn 8 times instead of 16.
+
+Every pixel of the test's ten pictures is the same as before (Mesa's software driver). On the headset, four rounds by turns: **6.4 ms a picture
+instead of 8.1**, and each camera's share, which the Adreno's coarse depth once spoilt, is right there too.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
