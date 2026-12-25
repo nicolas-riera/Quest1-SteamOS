@@ -100,7 +100,7 @@ impl Head {
     }
     /// What it holds, as people read it.
     pub fn told(&self) -> String {
-        let sum = crate::gui::capital(&Sum::of(self).text());
+        let sum = crate::words::capital(&Sum::of(self).text());
         if self.partial() { format!("{sum}\n{}", crate::lang::t("saves-not-all")) } else { sum }
     }
     pub fn bytes(&self) -> u64 {

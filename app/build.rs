@@ -39,13 +39,18 @@ fn main() {
     used.sort();
     used.dedup();
     let mut global = String::from("export global T {\n");
-    list += "pub fn fill(t: &crate::ui::T, s: impl Fn(&str) -> String) {\n";
+    #[cfg(feature = "window")]
+    {
+        list += "pub fn fill(t: &crate::ui::T, s: impl Fn(&str) -> String) {\n";
+        for k in &used {
+            list += &format!("    t.set_{}(s({k:?}).into());\n", k.replace('-', "_"));
+        }
+        list += "}\n";
+    }
     for k in &used {
         global += &format!("    in property <string> {k}: {:?};\n", en[k]);
-        list += &format!("    t.set_{}(s({k:?}).into());\n", k.replace('-', "_"));
     }
     global += "}\n";
-    list += "}\n";
     let strings = out.join("strings.slint");
     write_if_new(&strings, &global);
     write_if_new(&out.join("lang.rs"), &list);
@@ -85,8 +90,11 @@ fn main() {
             .unwrap();
     }
 
-    let config = slint_build::CompilerConfiguration::new().with_library_paths([("strings".to_string(), strings)].into()).with_style("fluent".into());
-    slint_build::compile_with_config("ui/main.slint", config).unwrap();
+    #[cfg(feature = "window")]
+    {
+        let config = slint_build::CompilerConfiguration::new().with_library_paths([("strings".to_string(), strings)].into()).with_style("fluent".into());
+        slint_build::compile_with_config("ui/main.slint", config).unwrap();
+    }
 }
 
 fn write_if_new(p: &std::path::Path, s: &str) {

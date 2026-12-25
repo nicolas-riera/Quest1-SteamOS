@@ -3,5 +3,6 @@ licences.txt
 target/
 *.exe
 *.AppImage
+/q1steamos
 *.zip
 *.dmg

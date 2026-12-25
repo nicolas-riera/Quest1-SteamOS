@@ -1,13 +1,25 @@
 // no console behind the window
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use q1app::{WINDOW, gui, lang, logs, settings, sys, update};
-use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant};
+use std::process::ExitCode;
+#[cfg(feature = "window")]
+use {
+    q1app::{WINDOW, gui, lang, logs, settings, sys, update},
+    std::process::Command,
+    std::time::{Duration, Instant},
+};
+
+/// The command line alone (q1steamos).
+#[cfg(not(feature = "window"))]
+fn main() -> ExitCode {
+    q1app::cli::run(&std::env::args().skip(1).collect::<Vec<_>>())
+}
 
 /// The window drawn without the graphics card.
+#[cfg(feature = "window")]
 const PLAIN: &str = "--plain";
 
+#[cfg(feature = "window")]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(WINDOW) {
@@ -32,6 +44,7 @@ fn main() -> ExitCode {
 
 /// This small process only waits for the one with the window. If that one ends by a crash in the middle of an installation, it is
 /// started again and says so; the installation goes on from where it was.
+#[cfg(feature = "window")]
 fn watch() -> ExitCode {
     // one at a time: two of them would write the same headset. A second start brings the first one's window to the front
     let Ok(lock) = std::fs::File::create(sys::cache_dir().join("open.lock")) else { return ExitCode::FAILURE };

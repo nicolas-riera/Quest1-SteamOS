@@ -1,14 +1,15 @@
 //! The graphical app: takes what the engine says to the pages, and what the pages ask to the engine. Everything here runs on the
 //! window's thread; the works run on their own and come back through `post`.
 use crate::engine::backup::System;
-use crate::engine::meta::{self, Need, Side, Versions};
+use crate::engine::meta::{self, Need, Versions};
 use crate::engine::saves::{self, Back, Sum};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Known as Row, Look, Main, Pad, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, flow, logs, sound, sys, tips};
+pub use crate::words::{back_text, capital, meta_minutes, name, shown, step_key, step_name};
+use crate::{covers, film, flow, logs, sound, sys, tips, words};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
@@ -2161,49 +2162,14 @@ fn some(r: engine::Res<PathBuf>) -> engine::Res<Option<PathBuf>> {
     }
 }
 
-/// What came of saves that were put back, as people read it.
-pub fn back_text(b: &Back) -> String {
-    let games = |key: &str, n: usize| (n > 0).then(|| tf(key, &[&tf("saves-games", &[&n.to_string()])]));
-    let first = if b.encore { games("saves-wait", b.games) } else { Some(format!("{}.", capital(&tf("saves-games", &[&b.games.to_string()])))) };
-    let old = b.replaced.is_some().then(|| t("saves-replaced"));
-    let part = b.partial.then(|| t("saves-not-all"));
-    [first, games("saves-partly", b.partly.len()), games("saves-missing", b.missing.len()), part, old].into_iter().flatten().collect::<Vec<_>>().join("\n")
-}
-
 /// The same on the headset's page, where its day is enough.
 fn last_backup(h: &backup::Head) -> String {
     format!("{}, {}", tf("last-backup", &[h.day()]), h.title())
 }
 
-/// A line's first word: "serial number ..." is written for the middle of a sentence.
-pub fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 /// The last characters of a serial number: enough to tell two headsets apart.
 fn end_of(serial: &str) -> &str {
     serial.get(serial.len().saturating_sub(5)..).unwrap_or_default()
-}
-
-/// Both controllers, seen or not: (its name, how it is, whether it is up to date).
-pub fn pad_lines(pads: &[meta::Pad]) -> Vec<Pad> {
-    let line = |(side, name)| {
-        // (of two on the same side, the one that is not done)
-        let p = pads.iter().filter(|p| p.side == side).min_by_key(|p| p.fits());
-        let state = match p {
-            Some(p) if p.fits() => t("up-to-date"),
-            Some(p) if p.old() => tf("pad-old", &[&p.version()]),
-            _ => t("pad-unseen"),
-        };
-        Pad { name: t(name).into(), state: state.into(), ok: p.is_some_and(|p| p.fits()) }
-    };
-    [(Side::Left, "pad-left"), (Side::Right, "pad-right")].into_iter().map(line).collect()
-}
-
-/// What Meta's update takes, in minutes.
-pub fn meta_minutes() -> u32 {
-    (meta::STEPS.iter().map(|s| s.1).sum::<f64>() / 60.0).ceil() as u32 + 3 // (and the controllers)
 }
 
 fn row(d: &scan::Device) -> Device {
@@ -2216,38 +2182,14 @@ fn row(d: &scan::Device) -> Device {
     }
 }
 
-/// A version as people know it: its release's number, else the short name of what it was built from.
-pub fn name(release: &str, version: &str) -> String {
-    if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
+/// Both controllers, as the page's lines.
+pub fn pad_lines(pads: &[meta::Pad]) -> Vec<Pad> {
+    words::pad_lines(pads).into_iter().map(|(name, state, ok)| Pad { name: name.into(), state: state.into(), ok }).collect()
 }
 
 /// Whether the headset's version is this commit, as short as everywhere: "3-a52196b" is a52196b.
 fn runs(version: &str, commit: &str) -> bool {
     !commit.is_empty() && name("", version) == commit
-}
-
-pub fn step_name(n: &str) -> String {
-    t(&step_key(n))
-}
-
-/// Its string.
-fn step_key(n: &str) -> String {
-    let own = format!("step-{n}");
-    if t(&own) != own {
-        return own;
-    }
-    match n {
-        "saves" => "saves",
-        "copy" => "backup-copy",
-        "check" => "backup-check",
-        "erase" => "op-erase",
-        "system" => "op-system",
-        "sysfiles" => "op-system-files",
-        "stock" => "op-stock",
-        "data" => "op-data",
-        _ => "op-restart",
-    }
-    .into()
 }
 
 /// The LED's colour, given to the window: one for each theme (ui/setup.slint takes the one of the theme that is on).
@@ -2293,12 +2235,6 @@ fn linear(v: u8) -> f32 {
 
 fn luminance(l: [f32; 3]) -> f32 {
     0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
-}
-
-/// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
-pub fn shown(c: [u8; 3]) -> [u8; 3] {
-    let top = *c.iter().max().unwrap() as f32;
-    if top < 1.0 { [0x24, 0x36, 0x4b] } else { c.map(|v| (v as f32 * 255.0 / top) as u8) }
 }
 
 /// A folder as people read it: "Documents\Quest1-SteamOS", or the whole of it when it is somewhere else.
