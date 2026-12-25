@@ -1,8 +1,8 @@
-bpf: a switch in the configuration for BPF without rights, off
+bpf: CONFIG_BPF_UNPRIV_DEFAULT_OFF, set in kernel/steamos.config
 
-Reach: any local process. Linux 4.4 lets everyone load BPF programs, past a verifier of 2016 with only part of the later fixes. Nothing here needs it:
-seccomp's filters are the older kind and are not concerned, systemd runs as root. CONFIG_BPF_UNPRIV_DEFAULT_OFF=y in kernel/steamos.config;
-an administrator may turn it on again (sysctl kernel.unprivileged_bpf_disabled=0).
+Published fix (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has it. The bpf() system call for programs without
+CAP_SYS_ADMIN is off at boot; root may turn it on again with sysctl kernel.unprivileged_bpf_disabled=0. Seccomp filters
+(classic BPF, through prctl/seccomp) and socket filters (SO_ATTACH_FILTER) do not go through bpf() and are not concerned.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   08389d888287 6d46b2a0c -

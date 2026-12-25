@@ -1,8 +1,6 @@
-cfg80211: scan results of hidden networks
+cfg80211: hidden-network scan entries
 
-Reach: the air, any access point in range, no connection needed: beacons and probe responses fill this list.
-
-Seen in Meta's code: both lines were missing. Applied as in CIP's 4.4.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: Wi-Fi access points in range.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   010bfbe768f7 5c7888013 -

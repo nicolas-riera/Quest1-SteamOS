@@ -1,9 +1,7 @@
-mm: an anon_vma used again too early, and stale translations of driver mappings
+mm: anon_vma reuse counted right, and a TLB flush before driver mappings leave the rmap
 
-Reach: any local process; the second needs a driver's mapping (VM_PFNMAP or VM_MIXEDMAP: GPU, ION, sound, binder).
-
-Seen in the code: anon_vma::degree counted children and areas together, and unmap_region() had no flush. The flush costs one TLB
-invalidation when such a mapping is unmapped, nothing otherwise.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs.
+The flush costs one TLB invalidation when a VM_PFNMAP or VM_MIXEDMAP mapping (GPU, ION, sound) is unmapped, nothing otherwise.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   2555283eb40d 63c0af50b CVE-2022-42703

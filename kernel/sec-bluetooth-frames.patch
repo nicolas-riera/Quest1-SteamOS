@@ -1,14 +1,11 @@
-Bluetooth: what another device may send is checked before it is read
+Bluetooth: lengths and channel numbers from the other device checked before use
 
-Reach: the air, most of it before any pairing (a device in range that connects, or that only advertises). Lengths and channel numbers in
-L2CAP, RFCOMM and HCI reports were taken from the frame and used as they came: reads past the buffer, kernel memory sent back, channels
-used after they were freed, endless loops. The key exchange takes no zero key and no public key equal to ours.
-
-Seen in Meta's code: every line changed here was there as upstream had it. Adapted to 4.4: the LE advertising reports (Meta's
-process_adv_report call kept) and RFCOMM's control messages (4.4 has no skb_pull_data: the lengths are checked in place).
-Left out, with reasons in docs/kernel-security.md: the life of the channels and sockets (use-after-free on closing), which needs CIP's whole
-series; the limit of 48 bytes on signalling packets and the pairing changes, which may refuse real devices.
-A2MP (CVE-2020-12352) goes with CONFIG_BT_HS, off in kernel/steamos.config.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them unless said below. Reachable from: Bluetooth
+devices in range.
+Adapted to Meta's tree: BT_DBG prints %pK there (context lines only); 4.4's l2cap_stream_rx() and l2cap_rx_state_recv() context
+for 3aff8aaca4e3. The RFCOMM MCC fix (23882b828c3c, not in CIP yet) is mainline's as it is, on skb_pull_data() as CIP backported it.
+Left out (docs/kernel-security.md): the channel and socket lifetime series, the 48-byte limit on signalling packets and the
+pairing changes. A2MP goes with CONFIG_BT_HS, off in kernel/steamos.config.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   51c19bf3d5cf 491602ede CVE-2020-36386
@@ -21,6 +18,10 @@ Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
     Tetsuo Handa: Bluetooth: initialize skb_queue_head at l2cap_chan_create()
   6d19628f539f 75523bbfb CVE-2020-26555, CVE-2020-26558, CVE-2021-0129
     Luiz Augusto von Dentz: Bluetooth: SMP: Fail if remote and local public keys are identical
+  a2ec905d1e16 8bcbf0502 CVE-2020-24490 (in Linux 4.4.240)
+    Alain Michaud: Bluetooth: fix kernel oops in store_pending_adv_report
+  3a56ef719f0b 048acfa4d - (in Linux 4.4.300)
+    Pavel Skripkin: Bluetooth: stop proccessing malicious adv data
   899663be5e75 305e92f52 CVE-2021-47620
     Brian Gix: Bluetooth: refactor malicious adv data check
   -            66db75c8c -
@@ -69,13 +70,28 @@ Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
     Hui Peng: Bluetooth: RFCOMM: Reject short EA=0 frames in rfcomm_recv_frame()
   6c78a213d907 8c36caf94 CVE-2026-98457
     Aldo Ariel Panzardo: Bluetooth: L2CAP: validate frame length before control and FCS access
+  13244cccc2b6 0e84055b9 -
+    Luiz Augusto von Dentz: skbuff: introduce skb_pull_data
   23882b828c3c -         CVE-2026-53254
     SeungJu Cheon: Bluetooth: RFCOMM: validate skb length in MCC handlers
   cb3251457da2 -         CVE-2026-143770
     Luiz Augusto von Dentz: Bluetooth: L2CAP: Don't use uninitialized EFS in l2cap_parse_conf_rsp()
 
+diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+index 735ff1525f..58ceb9ea80 100644
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -1836,6 +1836,8 @@ static inline unsigned char *skb_pull_inline(struct sk_buff *skb, unsigned int l
+ 	return unlikely(len > skb->len) ? NULL : __skb_pull(skb, len);
+ }
+ 
++void *skb_pull_data(struct sk_buff *skb, size_t len);
++
+ unsigned char *__pskb_pull_tail(struct sk_buff *skb, int delta);
+ 
+ static inline unsigned char *__pskb_pull(struct sk_buff *skb, unsigned int len)
 diff --git a/include/net/bluetooth/l2cap.h b/include/net/bluetooth/l2cap.h
-index 52899291f401..5ee3c689c863 100644
+index 52899291f4..5ee3c689c8 100644
 --- a/include/net/bluetooth/l2cap.h
 +++ b/include/net/bluetooth/l2cap.h
 @@ -252,6 +252,12 @@ struct l2cap_conn_rsp {
@@ -92,7 +108,7 @@ index 52899291f401..5ee3c689c863 100644
  #define L2CAP_CID_SIGNALING	0x0001
  #define L2CAP_CID_CONN_LESS	0x0002
 diff --git a/net/bluetooth/hci_conn.c b/net/bluetooth/hci_conn.c
-index ce163a3dd3bb..eb2641a47984 100644
+index ce163a3dd3..eb2641a479 100644
 --- a/net/bluetooth/hci_conn.c
 +++ b/net/bluetooth/hci_conn.c
 @@ -1115,6 +1115,15 @@ struct hci_conn *hci_connect_acl(struct hci_dev *hdev, bdaddr_t *dst,
@@ -112,7 +128,7 @@ index ce163a3dd3bb..eb2641a47984 100644
  	if (!acl) {
  		acl = hci_conn_add(hdev, ACL_LINK, dst, HCI_ROLE_MASTER);
 diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
-index 8ca5b19ac561..433d96c22eb4 100644
+index 8ca5b19ac5..c28fd9699f 100644
 --- a/net/bluetooth/hci_event.c
 +++ b/net/bluetooth/hci_event.c
 @@ -25,6 +25,8 @@
@@ -124,7 +140,17 @@ index 8ca5b19ac561..433d96c22eb4 100644
  
  #include <net/bluetooth/bluetooth.h>
  #include <net/bluetooth/hci_core.h>
-@@ -2229,6 +2231,17 @@ static void hci_conn_request_evt(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -1118,6 +1120,9 @@ static void store_pending_adv_report(struct hci_dev *hdev, bdaddr_t *bdaddr,
+ {
+ 	struct discovery_state *d = &hdev->discovery;
+ 
++	if (len > HCI_MAX_AD_LENGTH)
++		return;
++
+ 	bacpy(&d->last_adv_addr, bdaddr);
+ 	d->last_adv_addr_type = bdaddr_type;
+ 	d->last_adv_rssi = rssi;
+@@ -2229,6 +2234,17 @@ static void hci_conn_request_evt(struct hci_dev *hdev, struct sk_buff *skb)
  	BT_DBG("%s bdaddr %pMR type 0x%x", hdev->name, &ev->bdaddr,
  	       ev->link_type);
  
@@ -142,7 +168,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  	mask |= hci_proto_connect_ind(hdev, &ev->bdaddr, ev->link_type,
  				      &flags);
  
-@@ -3513,6 +3526,15 @@ static void hci_link_key_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -3513,6 +3529,15 @@ static void hci_link_key_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
  	if (!conn)
  		goto unlock;
  
@@ -158,7 +184,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  	hci_conn_hold(conn);
  	conn->disc_timeout = HCI_DISCONN_TIMEOUT;
  	hci_conn_drop(conn);
-@@ -3836,7 +3858,7 @@ static void hci_extended_inquiry_result_evt(struct hci_dev *hdev,
+@@ -3836,7 +3861,7 @@ static void hci_extended_inquiry_result_evt(struct hci_dev *hdev,
  
  	BT_DBG("%s num_rsp %d", hdev->name, num_rsp);
  
@@ -167,7 +193,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  		return;
  
  	if (hci_dev_test_flag(hdev, HCI_PERIODIC_INQ))
-@@ -3968,8 +3990,8 @@ static u8 bredr_oob_data_present(struct hci_conn *conn)
+@@ -3968,8 +3993,8 @@ static u8 bredr_oob_data_present(struct hci_conn *conn)
  		 * available, then do not declare that OOB data is
  		 * present.
  		 */
@@ -178,7 +204,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  			return 0x00;
  
  		return 0x02;
-@@ -3979,8 +4001,8 @@ static u8 bredr_oob_data_present(struct hci_conn *conn)
+@@ -3979,8 +4004,8 @@ static u8 bredr_oob_data_present(struct hci_conn *conn)
  	 * not supported by the hardware, then check that if
  	 * P-192 data values are present.
  	 */
@@ -189,7 +215,28 @@ index 8ca5b19ac561..433d96c22eb4 100644
  		return 0x00;
  
  	return 0x01;
-@@ -4939,10 +4961,20 @@ static void hci_le_adv_report_evt(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -4754,6 +4779,11 @@ static void process_adv_report(struct hci_dev *hdev, u8 type, bdaddr_t *bdaddr,
+ 	u32 flags;
+ 	u8 *ptr, real_len;
+ 
++	if (len > HCI_MAX_AD_LENGTH) {
++		pr_err_ratelimited("legacy adv larger than 31 bytes");
++		return;
++	}
++
+ 	/* Find the end of the data in case the report contains padded zero
+ 	 * bytes at the end causing an invalid length value.
+ 	 *
+@@ -4814,7 +4844,7 @@ static void process_adv_report(struct hci_dev *hdev, u8 type, bdaddr_t *bdaddr,
+ 	 */
+ 	conn = check_pending_le_conn(hdev, bdaddr, bdaddr_type, type,
+ 								direct_addr);
+-	if (conn && type == LE_ADV_IND) {
++	if (conn && type == LE_ADV_IND && len <= HCI_MAX_AD_LENGTH) {
+ 		/* Store report for later inclusion by
+ 		 * mgmt_device_connected
+ 		 */
+@@ -4939,10 +4969,20 @@ static void hci_le_adv_report_evt(struct hci_dev *hdev, struct sk_buff *skb)
  		struct hci_ev_le_advertising_info *ev = ptr;
  		s8 rssi;
  
@@ -214,7 +261,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  
  		ptr += sizeof(*ev) + ev->length + 1;
  	}
-@@ -5130,20 +5162,18 @@ static void hci_le_direct_adv_report_evt(struct hci_dev *hdev,
+@@ -5130,20 +5170,18 @@ static void hci_le_direct_adv_report_evt(struct hci_dev *hdev,
  					 struct sk_buff *skb)
  {
  	u8 num_reports = skb->data[0];
@@ -241,7 +288,7 @@ index 8ca5b19ac561..433d96c22eb4 100644
  }
  
 diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
-index 9497acbf9154..030238204c1f 100644
+index 9497acbf91..030238204c 100644
 --- a/net/bluetooth/l2cap_core.c
 +++ b/net/bluetooth/l2cap_core.c
 @@ -62,6 +62,9 @@ static void l2cap_send_disconn_req(struct l2cap_chan *chan, int err);
@@ -696,7 +743,7 @@ index 9497acbf9154..030238204c1f 100644
  		skb_pull(skb, L2CAP_PSMLEN_SIZE);
  		l2cap_conless_channel(conn, psm, skb);
 diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
-index bd3c021932be..ca397fe900ec 100644
+index bd3c021932..ca397fe900 100644
 --- a/net/bluetooth/l2cap_sock.c
 +++ b/net/bluetooth/l2cap_sock.c
 @@ -58,7 +58,7 @@ static int l2cap_validate_bredr_psm(u16 psm)
@@ -723,7 +770,7 @@ index bd3c021932be..ca397fe900ec 100644
  
  	return 0;
 diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
-index 6a83e1b14575..0002b2044c60 100644
+index 6a83e1b145..2a4427cd11 100644
 --- a/net/bluetooth/rfcomm/core.c
 +++ b/net/bluetooth/rfcomm/core.c
 @@ -1388,6 +1388,10 @@ static int rfcomm_apply_pn(struct rfcomm_dlc *d, int cr, struct rfcomm_pn *pn)
@@ -737,94 +784,138 @@ index 6a83e1b14575..0002b2044c60 100644
  	if (cr && d->mtu > s->mtu)
  		d->mtu = s->mtu;
  
-@@ -1398,8 +1402,12 @@ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+@@ -1396,10 +1400,15 @@ static int rfcomm_apply_pn(struct rfcomm_dlc *d, int cr, struct rfcomm_pn *pn)
+ 
+ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
  {
- 	struct rfcomm_pn *pn = (void *) skb->data;
+-	struct rfcomm_pn *pn = (void *) skb->data;
++	struct rfcomm_pn *pn;
  	struct rfcomm_dlc *d;
 -	u8 dlci = pn->dlci;
 +	u8 dlci;
 +
-+	if (skb->len < sizeof(*pn))
++	pn = skb_pull_data(skb, sizeof(*pn));
++	if (!pn)
 +		return -EILSEQ;
  
 +	dlci = pn->dlci;
  	BT_DBG("session %pK state %ld dlci %d", s, s->state, dlci);
  
  	if (!dlci)
-@@ -1449,7 +1457,7 @@ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+@@ -1448,8 +1457,8 @@ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+ 
  static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_buff *skb)
  {
- 	struct rfcomm_rpn *rpn = (void *) skb->data;
+-	struct rfcomm_rpn *rpn = (void *) skb->data;
 -	u8 dlci = __get_dlci(rpn->dlci);
++	struct rfcomm_rpn *rpn;
 +	u8 dlci;
  
  	u8 bit_rate  = 0;
  	u8 data_bits = 0;
-@@ -1460,9 +1468,11 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_
+@@ -1460,15 +1469,16 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_
  	u8 xoff_char = 0;
  	u16 rpn_mask = RFCOMM_RPN_PM_ALL;
  
 -	BT_DBG("dlci %d cr %d len 0x%x bitr 0x%x line 0x%x flow 0x%x xonc 0x%x xoffc 0x%x pm 0x%x",
 -		dlci, cr, len, rpn->bit_rate, rpn->line_settings, rpn->flow_ctrl,
 -		rpn->xon_char, rpn->xoff_char, rpn->param_mask);
-+	/* a request holds the DLCI alone */
-+	if (skb->len < (len == 1 ? 1 : sizeof(*rpn)))
-+		return -EILSEQ;
-+
-+	dlci = __get_dlci(rpn->dlci);
++	if (len == 1) {
++		rpn = skb_pull_data(skb, 1);
++		if (!rpn)
++			return -EILSEQ;
  
- 	if (!cr)
- 		return 0;
-@@ -1479,6 +1489,10 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_
+-	if (!cr)
+-		return 0;
++		dlci = __get_dlci(rpn->dlci);
++
++		if (!cr)
++			return 0;
+ 
+-	if (len == 1) {
+-		/* This is a request, return default (according to ETSI TS 07.10) settings */
+ 		bit_rate  = RFCOMM_RPN_BR_9600;
+ 		data_bits = RFCOMM_RPN_DATA_8;
+ 		stop_bits = RFCOMM_RPN_STOP_1;
+@@ -1479,6 +1489,19 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_
  		goto rpn_out;
  	}
  
++	rpn = skb_pull_data(skb, sizeof(*rpn));
++	if (!rpn)
++		return -EILSEQ;
++
++	dlci = __get_dlci(rpn->dlci);
++
 +	BT_DBG("dlci %d cr %d len 0x%x bitr 0x%x line 0x%x flow 0x%x xonc 0x%x xoffc 0x%x pm 0x%x",
-+		dlci, cr, len, rpn->bit_rate, rpn->line_settings, rpn->flow_ctrl,
-+		rpn->xon_char, rpn->xoff_char, rpn->param_mask);
++	       dlci, cr, len, rpn->bit_rate, rpn->line_settings, rpn->flow_ctrl,
++	       rpn->xon_char, rpn->xoff_char, rpn->param_mask);
++
++	if (!cr)
++		return 0;
 +
  	/* Check for sane values, ignore/accept bit_rate, 8 bits, 1 stop bit,
  	 * no parity, no flow control lines, normal XON/XOFF chars */
  
-@@ -1555,8 +1569,12 @@ rpn_out:
+@@ -1554,9 +1577,14 @@ rpn_out:
+ 
  static int rfcomm_recv_rls(struct rfcomm_session *s, int cr, struct sk_buff *skb)
  {
- 	struct rfcomm_rls *rls = (void *) skb->data;
+-	struct rfcomm_rls *rls = (void *) skb->data;
 -	u8 dlci = __get_dlci(rls->dlci);
++	struct rfcomm_rls *rls;
 +	u8 dlci;
 +
-+	if (skb->len < sizeof(*rls))
++	rls = skb_pull_data(skb, sizeof(*rls));
++	if (!rls)
 +		return -EILSEQ;
  
 +	dlci = __get_dlci(rls->dlci);
  	BT_DBG("dlci %d cr %d status 0x%x", dlci, cr, rls->status);
  
  	if (!cr)
-@@ -1575,8 +1593,12 @@ static int rfcomm_recv_msc(struct rfcomm_session *s, int cr, struct sk_buff *skb
+@@ -1573,10 +1601,15 @@ static int rfcomm_recv_rls(struct rfcomm_session *s, int cr, struct sk_buff *skb
+ 
+ static int rfcomm_recv_msc(struct rfcomm_session *s, int cr, struct sk_buff *skb)
  {
- 	struct rfcomm_msc *msc = (void *) skb->data;
+-	struct rfcomm_msc *msc = (void *) skb->data;
++	struct rfcomm_msc *msc;
  	struct rfcomm_dlc *d;
 -	u8 dlci = __get_dlci(msc->dlci);
 +	u8 dlci;
-+
-+	if (skb->len < sizeof(*msc))
-+		return -EILSEQ;
  
++	msc = skb_pull_data(skb, sizeof(*msc));
++	if (!msc)
++		return -EILSEQ;
++
 +	dlci = __get_dlci(msc->dlci);
  	BT_DBG("dlci %d cr %d v24 0x%x", dlci, cr, msc->v24_sig);
  
  	d = rfcomm_dlc_get(s, dlci);
-@@ -1612,6 +1634,9 @@ static int rfcomm_recv_mcc(struct rfcomm_session *s, struct sk_buff *skb)
- 	struct rfcomm_mcc *mcc = (void *) skb->data;
+@@ -1609,17 +1642,19 @@ static int rfcomm_recv_msc(struct rfcomm_session *s, int cr, struct sk_buff *skb
+ 
+ static int rfcomm_recv_mcc(struct rfcomm_session *s, struct sk_buff *skb)
+ {
+-	struct rfcomm_mcc *mcc = (void *) skb->data;
++	struct rfcomm_mcc *mcc;
  	u8 type, cr, len;
  
-+	if (skb->len < sizeof(*mcc))
++	mcc = skb_pull_data(skb, sizeof(*mcc));
++	if (!mcc)
 +		return -EILSEQ;
 +
  	cr   = __test_cr(mcc->type);
  	type = __get_mcc_type(mcc->type);
  	len  = __get_mcc_len(mcc->len);
-@@ -1712,6 +1737,12 @@ static struct rfcomm_session *rfcomm_recv_frame(struct rfcomm_session *s,
+ 
+ 	BT_DBG("%pK type 0x%x cr %d", s, type, cr);
+ 
+-	skb_pull(skb, 2);
+-
+ 	switch (type) {
+ 	case RFCOMM_PN:
+ 		rfcomm_recv_pn(s, cr, skb);
+@@ -1712,6 +1747,12 @@ static struct rfcomm_session *rfcomm_recv_frame(struct rfcomm_session *s,
  		return s;
  	}
  
@@ -838,7 +929,7 @@ index 6a83e1b14575..0002b2044c60 100644
  	type = __get_type(hdr->ctrl);
  
 diff --git a/net/bluetooth/smp.c b/net/bluetooth/smp.c
-index d3114dfd8adf..7cf77eead51a 100644
+index d3114dfd8a..7cf77eead5 100644
 --- a/net/bluetooth/smp.c
 +++ b/net/bluetooth/smp.c
 @@ -2235,6 +2235,23 @@ static u8 smp_cmd_security_req(struct l2cap_conn *conn, struct sk_buff *skb)
@@ -881,3 +972,38 @@ index d3114dfd8adf..7cf77eead51a 100644
  	memcpy(smp->remote_pk, key, 64);
  
  	if (test_bit(SMP_FLAG_REMOTE_OOB, &smp->flags)) {
+diff --git a/net/core/skbuff.c b/net/core/skbuff.c
+index 47520c6516..315ac46fe3 100644
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -1430,6 +1430,30 @@ unsigned char *skb_pull(struct sk_buff *skb, unsigned int len)
+ }
+ EXPORT_SYMBOL(skb_pull);
+ 
++/**
++ *	skb_pull_data - remove data from the start of a buffer returning its
++ *	original position.
++ *	@skb: buffer to use
++ *	@len: amount of data to remove
++ *
++ *	This function removes data from the start of a buffer, returning
++ *	the memory to the headroom. A pointer to the original data in the buffer
++ *	is returned after checking if there is enough data to pull. Once the
++ *	data has been pulled future pushes will overwrite the old data.
++ */
++void *skb_pull_data(struct sk_buff *skb, size_t len)
++{
++	void *data = skb->data;
++
++	if (skb->len < len)
++		return NULL;
++
++	skb_pull(skb, len);
++
++	return data;
++}
++EXPORT_SYMBOL(skb_pull_data);
++
+ /**
+  *	skb_trim - remove end from a buffer
+  *	@skb: buffer to alter

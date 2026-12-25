@@ -1,9 +1,6 @@
-posix-cpu-timers: no timer is run for a task that is going away
+posix-cpu-timers: no CPU timer is run for a task that is exiting
 
-Reach: any local process. The race
-needs CONFIG_POSIX_CPU_TIMERS_TASK_WORK to be absent, and 4.4 has no such thing.
-
-Seen in the code: run_posix_cpu_timers() had no test of exit_state.
+Published fix (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has it. Reachable from: local programs.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   f90fff1e152d 1088981f3 CVE-2025-38352

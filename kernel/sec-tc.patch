@@ -1,9 +1,7 @@
-net/sched: classifiers that keep a class they no longer count
+net/sched: cls_fw and cls_u32 references, and tc_ctl_tfilter() around a dropped rtnl_lock
 
-Reach: any local process, through a user namespace. cls_fw and cls_u32 are the only two of the family with these faults that are built here (no
-route, tcindex, hfsc, qfq).
-
-Seen in the code: every line changed here was there as upstream had it.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs (with a user
+namespace). cls_fw and cls_u32 are the two classifiers of these fixes that are built here.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   e368fdb61d8e 69f31f361 CVE-2021-39713

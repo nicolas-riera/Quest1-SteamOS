@@ -1,11 +1,12 @@
-qcacld: the channel switch of an access point, read past its end
+qcacld: the channel switch wrapper element of a beacon, parsed within its length
 
-Reach: the air, from the access point in use or one that passes for it. The length of the "channel switch wrapper" element went below zero in an
-unsigned byte, and the search for a sub-element went on through the memory behind the frame.
+Published fix (issue #179, docs/kernel-security.md): Qualcomm's qcacld-3.0 commit, CodeLinaro branch
+wlan-cld3.driver.lnx.2.0.8.r17-rel. Reachable from: Wi-Fi access points. Meta's driver is 5.2.03.31F.
+One change from the published code: the loop's test casts sizeof() to int16_t. Without it the int16_t length is compared as an
+unsigned value, and a length that went below zero would not end the loop that the commit means to bound.
 
-Seen in the code: wma_parse_ch_switch_wrapper_ie() as Qualcomm had it. After "qcacld-3.0: Fix potential OOB access of ch switch wrapper ie"
-(588900017df2, Krupali Dhanvijay, 2026-09-30, branch wlan-cld3.driver.lnx.2.0.8.r17-rel), with a cast: a negative length compared with
-sizeof() would count as a large one. Meta's driver (5.2.03.31F) has Qualcomm's fixes up to February 2022, FragAttacks and the parsing of beacons among them.
+Qualcomm commit (qcacld-3.0), CVE, author: title
+  588900017df2 -   Krupali Dhanvijay: qcacld-3.0: Fix potential OOB access of ch switch wrapper ie
 
 diff --git a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
 index 5266e680471e..cd60f7710b17 100644

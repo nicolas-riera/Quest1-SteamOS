@@ -1,9 +1,7 @@
-ptrace: suspending seccomp needs the right also when seizing, and a task without memory is not open to all
+ptrace: the PTRACE_O_SUSPEND_SECCOMP check also on PTRACE_SEIZE, and get_dumpable() for a task without mm
 
-Reach: any local process. PTRACE_SEIZE took PTRACE_O_SUSPEND_SECCOMP without the check of PTRACE_SETOPTIONS: a way out of a seccomp sandbox.
-The second: a task whose memory is gone (it is exiting) passed the test of "dumpable" for everyone with its user id.
-
-Seen in the code: both tests as upstream had them.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs.
+Debuggers and gdb attach as before: only the option that suspends seccomp needs CAP_SYS_ADMIN, as with PTRACE_SETOPTIONS.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   ee1fee900537 929d46ff6 CVE-2022-30594

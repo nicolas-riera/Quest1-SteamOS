@@ -1,10 +1,8 @@
-af_unix: a page sent into a socket that is read, and the garbage collector against connect()
+af_unix: unix_stream_sendpage() and the garbage collector against connect()
 
-Reach: any local process, sandboxed or not.
-
-Seen in the code: unix_stream_sendpage() looked at the queue's tail without its lock; the collector did not wait for a listening socket.
-The older fault of the collector (CVE-2021-0920) was fixed by Meta already. Adapted: Meta's collector counts with atomic_long_t.
-CVE-2026-64109 (unix_stream_data_wait) is open: its author says the fix does not suit kernels before 6.5.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs.
+Adapted: Meta's collector counts in-flight references with atomic_long_t (context of 586aecad5). Left out: CVE-2026-64109
+(unix_stream_data_wait), whose fix its author says does not suit kernels before 6.5.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   -            3ac35d01c CVE-2023-4622

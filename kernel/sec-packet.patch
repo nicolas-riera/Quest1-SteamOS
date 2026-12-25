@@ -1,10 +1,7 @@
-af_packet: rings and fanout groups against a network device that comes and goes
+af_packet: recvmsg address length, ring setup and fanout against device events
 
-Reach: any local process, through a user namespace. The socket could be hooked to the device again while its ring was being replaced or while it was
-being closed: use after free.
-
-Seen in the code: packet_set_ring() cleared the number only when the socket was running, packet_release() never.
-The first one is not a security fix; the second builds on it.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs (with a user
+namespace). The first one is the base of the second.
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   b2cf86e1563e 44deffb6b -

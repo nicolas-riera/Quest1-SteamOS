@@ -1,10 +1,7 @@
-netfilter: 32-bit rules, and rules replaced while packets use them
+netfilter: x_tables barriers and 32-bit (compat) rule checks, ebtables names and sizes
 
-Reach: any local process, through a user namespace (they are on for Flatpak and the browser's sandbox), and 32-bit system calls (CONFIG_COMPAT). CVE-2021-22555 is
-the well known way from there to root.
-
-Seen in the code: the memset past the end in xt_compat_match_from_user() and xt_compat_target_from_user(), and the missing checks in ebtables.
-Adapted: the signature of compat_mtw_from_user() is 4.4's.
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs (with a user
+namespace) through 32-bit system calls. Adapted: compat_mtw_from_user() takes a non-const pointer in this tree (context only).
 
 Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
   175e476b8cdf 9bc6c1246 CVE-2020-36694, CVE-2021-29650

@@ -1,23 +1,21 @@
-rtmutex: a refused requeue cleans up the waiter it was made for, not the caller
+rtmutex: remove_waiter() works on the waiter's task, not on current
 
-Reach: any local process, sandboxed or not, with futex() alone. FUTEX_CMP_REQUEUE_PI puts another thread on a lock; when that would be a
-deadlock, remove_waiter() cleared pi_blocked_on of the thread that asked, and the other one kept a pointer into its stack, which it leaves
-soon after.
+Published fixes (issue #179, docs/kernel-security.md). Reachable from: local programs (futex()).
+Not in CIP's 4.4. As CIP's 4.19 backports have them (99b446798290, 8dfe4a55bf29), line for line: rtmutex.c here is Linux 4.4.302's
+(kernel/futex-pi-livelock.patch), whose rt_mutex_init_waiter() sets waiter::task to NULL as mainline's does. The second hunk of
+40a25d59e85b (ret < 0 in rt_mutex_start_proxy_lock()) has no counterpart: 4.4's returns 1 before that point when it takes the lock.
 
-Seen in the code: rtmutex.c is Linux 4.4.302's here (futex-pi-livelock.patch), and neither stable nor CIP has this fix.
-Adapted: 4.4 returns from task_blocks_on_rt_mutex() before it sets waiter::task when the owner is the task itself; the first fix alone would
-then read through a null pointer. Mainline had to repair that too (40a25d59e85b, CVE-2026-53163, by Davidlohr Bueso); here the test is
-"never enqueued", which needs no other change.
-
-Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
-  3bfdc63936dd -         CVE-2026-43499
+Upstream commit, commit in CIP's linux-4.19.y, CVE, author: title
+  3bfdc63936dd 99b446798290 CVE-2026-43499
     Keenan Dong: rtmutex: Use waiter::task instead of current in remove_waiter()
+  40a25d59e85b 8dfe4a55bf29 CVE-2026-53163
+    Davidlohr Bueso: locking/rtmutex: Skip remove_waiter() when waiter is not enqueued
 
 diff --git a/kernel/locking/rtmutex.c b/kernel/locking/rtmutex.c
-index 532986d82179..0cb0b9464328 100644
+index 532986d821..d2e8f36377 100644
 --- a/kernel/locking/rtmutex.c
 +++ b/kernel/locking/rtmutex.c
-@@ -1070,18 +1070,29 @@ static void mark_wakeup_next_waiter(struct wake_q_head *wake_q,
+@@ -1070,18 +1070,24 @@ static void mark_wakeup_next_waiter(struct wake_q_head *wake_q,
   *
   * Must be called with lock->wait_lock held and interrupts disabled. I must
   * have just failed to try_to_take_rt_mutex().
@@ -29,18 +27,13 @@ index 532986d82179..0cb0b9464328 100644
  {
  	bool is_top_waiter = (waiter == rt_mutex_top_waiter(lock));
  	struct task_struct *owner = rt_mutex_owner(lock);
-+	struct task_struct *waiter_task;
++	struct task_struct *waiter_task = waiter->task;
  	struct rt_mutex *next_lock;
  
 -	raw_spin_lock(&current->pi_lock);
-+	/*
-+	 * Never enqueued: task_blocks_on_rt_mutex() found the owner to be the
-+	 * task itself and returned before it set waiter::task.
-+	 */
-+	if (RB_EMPTY_NODE(&waiter->tree_entry))
++	if (!waiter_task) /* never enqueued */
 +		return;
 +
-+	waiter_task = waiter->task;
 +	raw_spin_lock(&waiter_task->pi_lock);
  	rt_mutex_dequeue(lock, waiter);
 -	current->pi_blocked_on = NULL;
@@ -50,7 +43,7 @@ index 532986d82179..0cb0b9464328 100644
  
  	/*
  	 * Only update priority if the waiter was the highest priority
-@@ -1117,7 +1128,7 @@ static void remove_waiter(struct rt_mutex *lock,
+@@ -1117,7 +1123,7 @@ static void remove_waiter(struct rt_mutex *lock,
  	raw_spin_unlock_irq(&lock->wait_lock);
  
  	rt_mutex_adjust_prio_chain(owner, RT_MUTEX_MIN_CHAINWALK, lock,
