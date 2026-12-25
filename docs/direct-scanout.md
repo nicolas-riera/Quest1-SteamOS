@@ -200,6 +200,46 @@ net motion over 50 ms, the largest prediction error) and o took estimates 0.7 de
 head turned less than 5 deg/s over each of the two 50 ms spans before the frame's pose time. What remains is the
 warp's own limit: it turns the image, it does not move the eyes (tilting moves them sideways by centimetres).
 
+### 2026-12-25: the pose prediction glides
+
+In Beat Saber's menu the prediction went up and down between 26 and 83 ms, at 72 Hz as at 104 with the lock (quest-games.md, "Does it
+tremble more?"). Read in the code and in the logs we have, then modelled; **not measured on the headset yet**.
+
+**Whose estimate it is.** Ours. driver_quest1 gives vrcompositor the head's pose already predicted and without velocities, so vrcompositor
+adds nothing to it. It is the head's only: the controllers and the hands are given to SteamVR with their velocities and a time, and
+SteamVR predicts them itself. A wrong prediction of the head is made right by Monado's warp for its turning; for its movement it is not, and
+all that is near shifts, the hands too.
+
+**Why it does not settle.** With a steady path from the pose to the panels it settles, in the model, at 72 and at 104 Hz. With a path that comes
+and goes by a period it swings as it was seen to: 22 to 79 ms with one or two periods for 0.4 s, every 2 s. In a log of the game
+from 2026-12-24, 21 of the 30 reports of late frames are of 9 ms and more, and 23 of the 36 of early ones just over the 5 ms that make a report: the frames
+get early little by little, then late by a period at once. What moves the path in a game (vrcompositor's frames against the vsync, the
+frame waiting in Monado, quest1_frame_queue.h) is open: it takes Monado's lines (`pose age`, `queued`) of a game.
+
+**What the correction added.** Each slip is a step in the picture, and nothing can be done about it here: it is known 0.2 s later. But the
+prediction then followed in one step, a second one, and a third when the path came back. Steps of more than 4 ms per minute in the model, at 72 Hz, those
+of the path and those the prediction added, and the error's spread (a script of that day, not kept; the test below has the same paths):
+
+| the path | before | glides | spread before, glides |
+| --- | --- | --- | --- |
+| a period late for 0.2 s, every 2 s | 49 + 31 | 50 + 0 | 5.0, 5.5 ms |
+| one or two for 0.4 s | 50 + 43 | 50 + 0 | 9.0, 9.8 |
+| for 1 s | 37 + 35 | 38 + 0 | 5.5, 5.9 |
+| for 4 s, every 8 s | 9 + 12 | 9 + 0 | 3.2, 3.5 |
+| early little by little, a period in 3.5 s | 17 + 48 | 17 + 0 | 4.9, 5.3 |
+| the same in 1 s | 59 + 119 | 59 + 0 | 6.0, 6.4 |
+
+So the prediction moves by 0.07 ms per ms now (`q1_pose_predict_glide`): a movement is 7 % faster or slower for the 0.2 s that a period takes. The
+range it goes through stays as wide: it follows the path. Waiting until a slip has lasted 2, 4 or 6 averages was tried in the model too: steps
+mostly stay (0 to 40 a minute), and with slips of 1 s and more the poses are wrong by more (5.5 ms to 6.5, 7.1, 7.5).
+
+**Made up for twice.** After a report Monado left 24 frames out, those that still have the old prediction. The wait is a time: up to 90 ms from the pose to the panels, 100
+until the file is written, ~140 until the driver has read it. 24 frames are 334 ms at 72 Hz but 231 at 104. It is 340 ms now, and the glide's
+time. This is a fault of its own, not the cause of the swing: at 72 Hz the swing was the same.
+
+`test_pose_age.c` runs both sides on made-up frame times at 72, 90 and 104 Hz; it fails with the step, and with 231 ms. To measure: the reports'
+range and Monado's `pose age` in a game at 72, 90 and 104 Hz, before and after; and worn, something near while the head moves sideways.
+
 ### 2026-11-07 evening: the warp ticks just before the vsync, display time 18 ms
 
 Worn with the 3 ms display time the user found the re-projection laggy when turning the head. Two findings:

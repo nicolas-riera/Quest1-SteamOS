@@ -694,7 +694,7 @@ vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds a
 `encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.
 
 **Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
-prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the hands and the head's movement shift is not [G]. Open.
+prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the head's movement shifts is not [G]. What does it, and what was done: [direct-scanout.md](direct-scanout.md), "the pose prediction glides".
 
 ## The start of a game
 

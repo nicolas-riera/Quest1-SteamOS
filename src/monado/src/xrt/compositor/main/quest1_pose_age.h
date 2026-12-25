@@ -12,10 +12,18 @@
  * controllers, were drawn for the wrong moment.
  *
  * So the average of Q1_AGE_FRAMES frames is reported as soon as it is over Q1_AGE_BIG_MS. The frames already on their way
- * then, and those made before the driver has read it, still have the old prediction: Q1_AGE_IN_FLIGHT frames are left out
- * of what follows, the 2 s average included.
+ * then, and those made before the driver has read it and is there, still have the old prediction: what comes in that time is
+ * left out of what follows, the 2 s average included. It was 24 frames, which at 104 Hz are 231 ms, less than the wait can
+ * be: the same slip could be made up for twice.
  *
- * No Monado in here: test_pose_age.c checks it on the PC (tests/test_native.py).
+ * In a loaded game the frames' path itself comes and goes by a period, every second or so (2026-12-25: predictions of 26 to
+ * 83 ms). Following it in one step added a step of the head's place to each of the path's own, late by some 0.4 s: with half
+ * a second or a second between them, as many again. The prediction glides now, so slowly that a movement is only 7 % faster
+ * or slower meanwhile. Waiting to see whether a slip lasts was no better: in the model (test_pose_age.c) the steps stay, fewer, and
+ * the poses are wrong for longer.
+ *
+ * driver_quest1 includes this file too (its side is at the end). No Monado in here: test_pose_age.c checks it on the PC
+ * (tests/test_native.py).
  */
 #pragma once
 
@@ -27,22 +35,24 @@
 #define Q1_AGE_BIG_MS 5.0
 //! A frame further off than this is an odd one (the first ones after a wake: 50 to 300 ms), not a slip
 #define Q1_AGE_ODD_MS 30.0
-//! ~5 frames from the pose to the panels, up to 100 ms until the file is written, up to 128 until it is read
-#define Q1_AGE_IN_FLIGHT 24u
+//! Up to 90 ms from the pose to the panels, 100 until the file is written, ~140 until it is read
+#define Q1_AGE_IN_FLIGHT_MS 340.0
+//! How fast the driver's prediction moves: ms per ms
+#define Q1_POSE_GLIDE 0.07
 
 struct q1_pose_age
 {
 	double sum, slow_sum;
 	uint32_t n, slow_n;
-	uint32_t skip; //!< frames still to leave out
+	int64_t until; //!< the frames shown before that (ns) are left out
 };
 
-//! A new frame reached the panels `ms` after its pose's time. Returns true with *report set when it must be told now
+//! A new frame reached the panels at `now` (ns), `ms` after its pose's time. Returns true with *report set when it must be
+//! told now
 static inline bool
-q1_pose_age_add(struct q1_pose_age *a, double ms, double *report)
+q1_pose_age_add(struct q1_pose_age *a, int64_t now, double ms, double *report)
 {
-	if (a->skip > 0) {
-		a->skip--;
+	if (now < a->until) {
 		return false;
 	}
 	a->slow_sum += ms;
@@ -61,7 +71,9 @@ q1_pose_age_add(struct q1_pose_age *a, double ms, double *report)
 		return false;
 	}
 	*report = avg;
-	*a = (struct q1_pose_age){.skip = Q1_AGE_IN_FLIGHT};
+	a->slow_sum = 0;
+	a->slow_n = 0;
+	a->until = now + (int64_t)((Q1_AGE_IN_FLIGHT_MS + (avg < 0 ? -avg : avg) / Q1_POSE_GLIDE) * 1e6);
 	return true;
 }
 
@@ -76,4 +88,20 @@ q1_pose_age_slow(struct q1_pose_age *a, double *report)
 	a->slow_sum = 0;
 	a->slow_n = 0;
 	return some;
+}
+
+//! driver_quest1: the prediction to go to (ms) after a report of `ms`. All of it when the frames slipped, else half
+static inline double
+q1_pose_predict_to(double predict, double ms)
+{
+	const double to = predict + (ms > Q1_AGE_BIG_MS || ms < -Q1_AGE_BIG_MS ? 1.0 : 0.5) * ms;
+	return to < 20 ? 20 : to > 90 ? 90 : to;
+}
+
+//! driver_quest1: the prediction (ms) of the next pose, `elapsed` ms after the one predicted by `at`, on its way to `to`
+static inline double
+q1_pose_predict_glide(double at, double to, double elapsed)
+{
+	const double most = elapsed > 0 ? elapsed * Q1_POSE_GLIDE : 0;
+	return to > at + most ? at + most : to < at - most ? at - most : to;
 }

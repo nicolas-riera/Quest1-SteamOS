@@ -46,6 +46,7 @@
 #include "../vklayer-steamvr/quest1_rate_lock.h"
 #include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 #include "../monado/src/xrt/compositor/main/quest1_lens_decenter.h"
+#include "../monado/src/xrt/compositor/main/quest1_pose_age.h"
 #include "battery.h"
 #include "camera.h"
 #include "chaperone_frame.h"
@@ -424,6 +425,7 @@ public:
 	XrVector3f lastTrackedPos = {};
 	bool haveTrackedPos = false;
 	int64_t lastWhenNs = 0; //!< CLOCK_MONOTONIC time of the last LocateAhead's prediction (same thread as its caller)
+	std::atomic<int64_t> lastAheadNs{0}; //!< and when that was
 	void RecordFramePose(uint64_t frame, const XrPosef &pose);
 	//! Set by the HMD's Activate/Deactivate (vrserver's thread), called by the display socket thread: under its mutex,
 	//! called on a copy outside it (2026-12-12 review: unguarded, Deactivate could destroy it mid-call: vrserver
@@ -450,6 +452,7 @@ public:
 	//! pose publication -> photons through vrcompositor, the layer and Monado: adjusted to what Monado measures
 	//! (ReadPoseAge), unless fixed by QUEST1_POSE_PREDICT_MS or /tmp/quest1-pose-mode
 	std::atomic<uint64_t> predictNs{50000000};
+	std::atomic<uint64_t> predictToNs{50000000}; //!< where it glides to (LocateAhead)
 	std::atomic<bool> predictFixed{false};
 	//! debug, from /tmp/quest1-pose-mode: 0 submit the render pose, 1 submit the display-time pose
 	std::atomic<int> submitMode{0};

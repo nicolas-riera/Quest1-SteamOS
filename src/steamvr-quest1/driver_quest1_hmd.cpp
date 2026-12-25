@@ -150,6 +150,7 @@ public:
 	//! on average. Half of it goes into the prediction, all of it when it is that much: the frames slipped by a period
 	//! (the frames' path through vrcompositor, the layer and Monado's commit is longer than the 30 ms first assumed:
 	//! ~53 ms at 72 fps, 2026-11-07; the warp had to make up the rest, seen as distortion when the head turns).
+	//! LocateAhead glides there: a step here would be a step of the head's place.
 	void ReadPoseAge()
 	{
 		if (xr.predictFixed)
@@ -164,9 +165,8 @@ public:
 		if (n != 2 || seq == poseAgeSeq)
 			return;
 		poseAgeSeq = seq;
-		double cur = (double)xr.predictNs / 1e6;
-		double next = std::min(90.0, std::max(20.0, cur + (fabs(ms) > 5 ? 1.0 : 0.5) * ms));
-		xr.predictNs = (uint64_t)(next * 1e6);
+		double next = q1_pose_predict_to((double)xr.predictNs / 1e6, ms);
+		xr.predictToNs = (uint64_t)(next * 1e6);
 		if (fabs(next - poseAgeLogged) >= 3) {
 			Log("pose prediction %.1f ms (frames reached the panels %.1f ms after their pose's time)\n", next,
 			    ms);
