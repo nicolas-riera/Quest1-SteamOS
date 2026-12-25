@@ -1398,6 +1398,7 @@ def test_a_game_that_stands_still_in_its_collector_is_ended_and_started_again_on
     assert loop.index("if (stopping || !encore::Outcome::again(") < loop.index("library::rotate_log(log)") < loop.index("runtime_failure_tail")
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's clock_nanosleep")
 def test_a_picture_is_handed_over_beside_the_pick(root, tmp_path, build_native):
     """The page of vrcompositor's layer, as the engine reads it: held into the window after a pick, never without a page or with an old one; and how
     far the display time told to a game is from the real one, for the log."""
