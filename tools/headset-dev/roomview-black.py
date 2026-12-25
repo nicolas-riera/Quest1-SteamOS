@@ -48,9 +48,11 @@ class Compositor:
         return struct.unpack(fmt, os.pread(self.mem, struct.calcsize(fmt), at))[0]
 
     def state(self):
-        """(when the room view appeared or 0, when it took the last picture, is it on)"""
-        b = os.pread(self.mem, 60, self.camera + 792)  # 792 imported, 793 usable, 808 appeared, 816 took, 830 wanted, 842 started
-        return struct.unpack_from("<d", b, 16)[0], struct.unpack_from("<d", b, 24)[0], bool(b[1] and b[842 - 792])
+        """(when the room view appeared or 0, when it took the last picture, is it on, how old that picture is: since its capture)"""
+        # 792 imported, 793 usable, 808 appeared, 816 took, 830 wanted, 842 started, 1224 the picture's capture
+        b = os.pread(self.mem, 1232 - 792, self.camera + 792)
+        return (struct.unpack_from("<d", b, 16)[0], struct.unpack_from("<d", b, 24)[0], bool(b[1] and b[842 - 792]),
+                time.monotonic() - struct.unpack_from("<d", b, 1224 - 792)[0])
 
 
 def records():
@@ -120,13 +122,13 @@ def brightness():
 
 
 def follow(samples, say, provider=lambda: "?"):
-    """samples: (time, appeared, took, on, states); returns the counts. provider(): what it does, asked while a picture is late. vrcompositor's clock starts elsewhere: placed by the
+    """samples: (time, appeared, took, on, states, age); returns the counts. provider(): what it does, asked while a picture is late. vrcompositor's clock starts elsewhere: placed by the
     smallest difference seen."""
     took = offset = black = None
-    gaps, blacks, late = [], [], 0
+    gaps, blacks, late, ages, dark = [], [], 0, [], 0
     seconds_on = last = switched = 0
     opened, at = None, {}
-    for now, appeared, t, on, states in samples:
+    for now, appeared, t, on, states, age in samples:
         if t:
             offset = now - t if offset is None else min(offset, now - t)
         seconds_on += (now - last) if on and last else 0
@@ -139,6 +141,8 @@ def follow(samples, say, provider=lambda: "?"):
             opened = t
         if t == opened and black is None:
             continue
+        ages.append(age)
+        dark += not appeared
         if now - offset - t > 0.09:
             what = provider()
             at[what] = at.get(what, 0) + 1
@@ -158,7 +162,7 @@ def follow(samples, say, provider=lambda: "?"):
             say("back", now, "after %.0f ms of black, its fade begins" % ((now - black) * 1e3))
             black = None
         took = t
-    return dict(on=seconds_on, blacks=blacks, late=late, switched=switched, gaps=sorted(gaps), black_now=black is not None)
+    return dict(on=seconds_on, blacks=blacks, late=late, switched=switched, gaps=sorted(gaps), ages=sorted(ages), dark=dark, black_now=black is not None)
 
 
 def main():
@@ -178,11 +182,11 @@ def main():
     def samples():
         while time.monotonic() < end:
             try:
-                appeared, took, on = c.state()
+                appeared, took, on, age = c.state()
             except (OSError, struct.error):
                 print("vrcompositor ended", flush=True)
                 return
-            yield time.clock_gettime(time.CLOCK_MONOTONIC_RAW), appeared, took, on, states()
+            yield time.clock_gettime(time.CLOCK_MONOTONIC_RAW), appeared, took, on, states(), age
             time.sleep(0.012)
     r = follow(samples(), say, lambda: doing(provider))
     g = r["gaps"]
@@ -190,6 +194,10 @@ def main():
         r["on"], seconds, len(r["blacks"]) + r["black_now"], sum(r["blacks"]) * 1e3, r["late"], len(g), len(g) / max(r["on"], 0.1), r["switched"]))
     if g:
         print("between two taken: median %.0f ms, 95 %% %.0f, longest %.0f; its limit is %.0f" % (g[len(g) // 2] * 1e3, g[len(g) * 95 // 100] * 1e3, g[-1] * 1e3, LIMIT * 1e3))
+    a = r["ages"]
+    if a:
+        print("the picture shown, since its capture: median %.0f ms, 95 %% %.0f, worst %.0f; older than 0.2 s %.2f %% of the time, nothing drawn %.2f %%" % (
+            a[len(a) // 2] * 1e3, a[len(a) * 95 // 100] * 1e3, a[-1] * 1e3, 100 * sum(x > LIMIT for x in a) / len(a), 100 * r["dark"] / len(a)))
     after = waits(provider)
     print("the provider's threads without a CPU:", ", ".join("%s %.0f ms/s" % (k.split(" ", 1)[1], (v - before.get(k, v)) / seconds * 1e3) for k, v in after.items()))
 

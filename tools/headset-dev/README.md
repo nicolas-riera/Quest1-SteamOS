@@ -192,8 +192,11 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.
   Used on 2026-12-13 (docs/passthrough.md, "The first passthrough after a restart").
 - `roomview-black.py SECONDS [--snap]` (root; over ssh: `python3 -u - 60 < roomview-black.py`): each time the room view goes black while it is on,
-  the late picture before it and what the provider was waiting for, from vrcompositor's own times (its memory, read only). `roomview-late.patch`: a
-  test build of q1-ptprovider that holds pictures back. docs/passthrough.md, "Black for a late picture".
+  the late picture before it and what the provider was waiting for, from vrcompositor's own times (its memory, read only); and how old the
+  picture shown is. `roomview-late.patch`: a test build of q1-ptprovider that holds pictures back, draws blocks in place of the room and writes
+  down where each picture's time went. docs/passthrough.md, "Black for a late picture".
+- `roomview-place.py motion FILE`, `check T0` (root): whether a picture of the room view that is kept stays with the room as the head turns, in pixels against the
+  dashboard in the same snapshot: a made-up head for `headplay.c`, and blocks of gray for the cameras, so no picture of the room is made.
 - `vsizes/vsizes.sh [SECONDS]`: Chromium plays hardware-decoded H264 videos of five sizes in turn (made with the
   headset's ffmpeg, served from 127.0.0.1); counts the layer's failed NV12 imports and Chromium's GPU process restarts,
   both 0 when imports work (issue #82).

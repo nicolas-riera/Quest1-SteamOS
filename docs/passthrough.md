@@ -1228,14 +1228,46 @@ over while it is shown; without this, black at 230 ms already.
 slots: a picture that waited longer than that was drawn, then thrown away, and the next one waited as long. It now looks right after its copy,
 before anything that waits.
 
-**What makes them late.** The provider's thread does one picture at a time: it waits for the head's pose (15 ms at most), the depth (25 ms) and the
-GPU, where its work queues behind vrcompositor's, on the same ring (quest1_gpu_ring.h). When pictures were late the journal now says which, one line
-in 10 s at most: `ptprovider: late pictures in 10 s: ... the longest without a new one ... ms, whose picture waited ... for the GPU`.
+**Kept with the room, not with the head.** Read in the same function, 0x176640, which runs for each eye of each of vrcompositor's frames, whether a
+picture was taken for it or not:
 
-Not yet done: the same lateness before and after on the headset (`roomview-late.patch` holds one picture in N back), and worn. Something else that
-looks alike: twice that day vrcompositor's log has the room view really switched off and on again 0.6 s later ("Depth mesh block queues
-disconnected", then "connection"; the setting was saved both times, and `q1-ptprovider` had sent no order). Whether the user pressed twice is not
-known.
+- the way from the room to the eye (`_m1`) is made there from the head's pose of that frame, whole, its place with its turn (0x1768a8: inverted, times
+  the record's +144, which q1-ptprovider leaves at the identity);
+- the way from the room to the picture (`_m3`) is the inverse of the record's +48, the camera's pose at the capture (0x1775e0), worked out once as the
+  picture was taken, from the record alone (0x174fcc to 0x17530c);
+- between the two is the depth's mesh, in the room. Taking the same record again writes the same numbers again and sets the time it was taken;
+  the fade's start is only set when there is none (0x175058). Nothing in there is smoothed from one picture to the next.
+
+So the picture is drawn onto the room where it was taken, and seen from where the head is now. When the next one comes, only what moved in the room jumps, and what
+the head's own move uncovers behind near things.
+
+**What it lacks after a turn.** The picture of an eye reaches 96 degrees to each side and 72 up and down, and vrcompositor stretches its edge beyond. An eye's view of
+94 x 100 degrees, turned since the capture (nominal calibration, computed):
+
+| Turned by | Sideways | Up | Down |
+| --- | --- | --- | --- |
+| 16 degrees (0.2 s at 80 degrees a second) | all there | 1.7 % black, at the top | all there |
+| 24 (0.3 s) | all there | 4.9 % black, 0.3 % stretched | 0.3 % stretched |
+| 30 | all there | 5.4 % black, 3.1 % stretched | 3.1 % stretched |
+
+Within 30 degrees of the middle of the view nothing is missing but 0.4 % at 30 degrees up.
+
+**What makes them late.** The cameras give 25 pictures a second on 50 Hz mains (30 on 60 Hz: docs/tracking-6dof.md), so one every 40 ms is all there is, and 44 ms
+at 90 Hz is every one of them. The provider made one at a time: it waited for the head's pose (15 ms at most), then the depth (25 ms), did its own work, then
+waited for the GPU, where its job queues behind vrcompositor's on the same ring (quest1_gpu_ring.h). Whenever that came to more than 40 ms the cameras' next
+picture was missed, and the one after came as late.
+
+- **Two on their way.** The next picture is made while the GPU has the one before, and a thread gives them to vrcompositor in turn (`RoomviewGpu::Submit`, `Wait`). Six
+  records an eye in place of four, 5 MB more.
+- **Nothing is waited for past the next frame set's time**, 26 ms after this one's arrival. A depth that is not there by then is the last one, turned to this picture's
+  head, as it was already when it came late.
+- **A picture without its pose was dropped without a word** since each eye has its own (2026-12-17): the count behind "camera frames dropped: no capture pose" could no longer
+  move. So that line's absence from older logs says nothing. It is counted again.
+
+When pictures were late the journal says why, one line in 10 s at most: `ptprovider: late pictures in 10 s: ... the longest without a new one ... ms, whose picture
+waited ... for the GPU`.
+
+Not measured on the headset yet: all of it (`tools/headset-dev/roomview-black.py`, `roomview-place.py`, `roomview-late.patch`).
 
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
