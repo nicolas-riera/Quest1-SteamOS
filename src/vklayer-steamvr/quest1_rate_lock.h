@@ -73,7 +73,8 @@ static inline bool q1_lock_holds(bool runs, int64_t now, int64_t *ran)
 static inline uint32_t q1_lock_panel(const struct q1_rate_lock *l, int64_t now)
 {
 	const uint32_t hz = l ? __atomic_load_n(&l->panel_hz, __ATOMIC_ACQUIRE) : 0;
-	return hz && now - __atomic_load_n(&l->said_ns, __ATOMIC_RELAXED) < Q1_LOCK_STALE_NS ? hz : 0;
+	const int64_t said = hz ? __atomic_load_n(&l->said_ns, __ATOMIC_RELAXED) : 0; // (signed: said after `now` was read is fresh too)
+	return hz && now - said < Q1_LOCK_STALE_NS ? hz : 0;
 }
 
 //! The period of vrcompositor's vblanks when they are not the panels', 0: they are. `want`: the rate vrcompositor presents for, `hz` and `per`: the
