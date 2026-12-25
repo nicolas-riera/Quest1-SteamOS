@@ -166,7 +166,11 @@ refresh_poll(void)
 	}
 	if (todo & Q1_REFRESH_RESET) {
 		U_LOG_E("mdp: refresh rate: the panels came up wrong at %u Hz (%lld underruns in all): down and up again, time %u", was,
-		        (long long)underruns, r->resets);
+		        (long long)underruns, r->misses > 0 ? r->misses : r->resets);
+	}
+	if (todo & Q1_REFRESH_REST) {
+		U_LOG_E("mdp: refresh rate: no vsync at %u Hz after %d power-ups: 72 for %d s, then again (time %u of %d)", was,
+		        Q1_REFRESH_MISSES + 1, (int)(Q1_REFRESH_REST_NS / U_TIME_1S_IN_NS), r->rests, Q1_REFRESH_RESTS);
 	}
 	if (todo & Q1_REFRESH_WRITE) {
 		refresh_write(MDP_FB_SYSFS "dynamic_fps", q1_refresh_hz(r));

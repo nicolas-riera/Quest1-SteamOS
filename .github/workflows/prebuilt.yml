@@ -118,9 +118,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Encore's engine: Ubuntu 22.04's glibc is older than Holo's, and clang 22 is not in Holo's root. Made again only when its sources change
+  encore:
+    name: Encore's engine
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The engine of the same sources
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: encore
+          key: encore-engine-${{ hashFiles('src/questgames/**', 'tools/build-encore.sh') }}
+
+      - name: Build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo tools/build-encore.sh deps
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tools/build-encore.sh build encore "$RUNNER_TEMP/work"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-encore
+          path: encore/encore-*
+          if-no-files-found: error
+          retention-days: 7
+
   native:
     name: arm64 binaries (Holo chroot)
-    needs: plan
+    needs: [plan, encore]
     if: needs.plan.outputs.native == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
@@ -178,11 +210,18 @@ jobs:
           sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin /bin/sh -c \
             'uname -m; pacman --version | head -2; getent hosts holo-packages.steamos.cloud || true'
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: part-encore
+          path: encore
+
       - name: Build
         run: |
           df -h /
+          sudo mkdir -p "$ROOT/encore"
+          sudo cp encore/encore-engine encore/encore-cli "$ROOT/encore/"
           sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin HOME=/root \
-            LANG=C.UTF-8 JOBS="$(nproc)" W=/var/tmp/q1native \
+            LANG=C.UTF-8 JOBS="$(nproc)" W=/var/tmp/q1native ENCORE=/encore \
             /bin/bash /repo/tools/build-native.sh /repo /out/native-arm64.tar.zst
           sudo chown -R "$(id -u):$(id -g)" out
           ls -l out
@@ -196,12 +235,13 @@ jobs:
 
   publish:
     name: replace the test version
-    needs: [plan, boot, native]
+    needs: [plan, boot, encore, native]
     # a job that was not needed is skipped: its files are taken from the test version as it is. One that failed or was
     # cancelled is neither: old binaries would go out under the new commit. By hand on another branch: a build, no version
     if: >-
       !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
       needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.boot.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.encore.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.native.result)
     runs-on: ubuntu-24.04
     timeout-minutes: 15

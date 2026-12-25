@@ -22,6 +22,18 @@ def test_inject_finders():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_our_token_goes_to_steam_s_own_page_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    g = runpy.run_path(str(Path(ROOT) / "src/q1qam/q1qamd"))["target"].__globals__
+    page = {"title": "SharedJSContext", "url": "https://steamloopback.host/index.html?IN_GAMEPADUI=true"}
+    other = {"title": "SharedJSContext", "url": "https://example.com/?u=https://steamloopback.host/"}
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: io.BytesIO(json.dumps([other] + g["pages"]).encode()))
+    g["pages"] = [page]
+    assert g["target"]() == page
+    g["pages"] = []
+    assert g["target"]() is None
+
+
 def test_nudge_page_gives_the_named_page_one_pixel_and_takes_it_back(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     nudge = runpy.run_path(str(Path(ROOT) / "src/q1qam/q1qamd"))["nudge_page"]

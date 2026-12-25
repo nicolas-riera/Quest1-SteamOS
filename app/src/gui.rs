@@ -973,7 +973,11 @@ impl State {
                 });
             }
             let kept = if first { some(work.keep_saves(System::Horizon, &meta.name, &folder)) } else { Ok(None) };
-            let copy = || work.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &meta));
+            let copy = || {
+                let i = work.installer()?;
+                work.keep_critical(&i.agent); // (now: Meta's updater may write before the installation does)
+                backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &meta)
+            };
             let r = kept.and_then(|_| if copies { copy().map(Some) } else { Ok(None) });
             // (one that was given up for an installation ends seconds later: it is nobody's any more)
             post(move |s| {

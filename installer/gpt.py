@@ -22,10 +22,10 @@ AGAIN = 12  # times a partition that is not there is looked for, a quarter of a 
 _open = []  # the disk, once it was written: kept open until this program ends (mark)
 
 
-def find(name):
+def find(name, again=AGAIN):
     """The folder in /sys/class/block of the partition with this name, None when there is none. A program that wrote to the disk and
     closed it has udev read its partitions again: all of them are gone for a moment (`mark`), so one that is not there is looked for again."""
-    for i in range(AGAIN):
+    for i in range(again):
         if i:
             time.sleep(0.25)
         for d in os.listdir(SYS):

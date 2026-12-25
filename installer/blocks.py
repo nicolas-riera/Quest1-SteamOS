@@ -5,7 +5,7 @@ installation changes can be kept on the PC and put back. And Meta's own system a
 A piece is CHUNK bytes of a partition. As it travels: MAP bytes, one bit per block that holds something; MAP bytes, one bit per
 block in use that is all zeros; then the first ones' data. The blocks no file uses are in neither: they are not saved.
 
-Only the partitions in PARTS are ever written. The calibration ("persist") can be read, for a copy on its owner's PC, never written.
+Only the partitions in PARTS are ever written. Those in KEPT can be read, for a copy on their owner's PC, never written.
 
     blocks.py stock --device USERDATA --accept-wipe      Meta's last system in both slots, userdata emptied (Android formats it)"""
 import argparse, hashlib, json, os, struct, sys, threading
@@ -16,7 +16,22 @@ import bootimg  # noqa: E402
 from q1net import Error, Progress, Remote, event, log  # noqa: E402
 
 PARTS = ("boot_a", "boot_b", "system_a", "system_b", "userdata")  # what an installation writes, in the backup's order
-READABLE = PARTS + ("persist",)
+# The small partitions that an installation never touches and that nobody could make again. The app keeps a copy of each on the PC
+# (app/src/engine/critical.rs), byte for byte: every block of them travels. Sizes: recon/getvar_all.txt (the 64 GB model).
+KEPT = (
+    "persist",  # 32 MB: the sensors' own registry
+    "private",  # 64 MB: Android's /persist, Meta's factory calibration of the cameras, the IMU, the lenses and the controllers
+    "vision",  # 512 MB (how much of it is in use is not known): Meta's maps of the room
+    "modemst1", "modemst2", "fsg", "fsc",  # 2 MB each, fsc 4 kB: the modem's own settings and their spare copy (Wi-Fi runs on it)
+    "devinfo",  # 4 kB: unlocked or not, the highest boot version seen
+    "misc", "frp", "keystore",  # 1 MB, 512 kB, 512 kB: what Android and the bootloader tell each other, the reset protection, keys
+    "ssd", "sec", "storsec",  # 8, 16, 128 kB: the secure world's
+    "cdt", "ddr", "limits",  # 4 kB, 1 MB, 4 kB: this board's description, its memory's training, its chip's limits
+    "dip", "dpo", "apdp", "msadp",  # 1 MB, 4 kB, 256 kB, 256 kB: what may be debugged on it
+    # The boot chain, 10 MB a slot. Meta's update holds it too, but only the last version of it, and without it nothing starts
+    *(n + s for s in ("_a", "_b") for n in ("xbl", "abl", "tz", "rpm", "hyp", "pmic", "keymaster", "cmnlib", "cmnlib64", "devcfg")),
+)
+READABLE = PARTS + KEPT
 BLOCK = 4096
 CHUNK = 4 << 20
 MAP = CHUNK // BLOCK // 8
@@ -146,7 +161,9 @@ class Used:
 
 class Blocks:
     def __init__(self, userdata=None, serial=None):
-        self.devs = {n: bootimg.partition(n) for n in READABLE}
+        self.devs = {n: bootimg.partition(n) for n in PARTS}
+        # (looked for once, now that the others are there: one that this model does not have would hold the start up for 3 s)
+        self.devs.update((n, bootimg.partition(n, again=1)) for n in KEPT)
         if userdata:
             self.devs["userdata"] = userdata
         self.maps, self.lock, self.writable = {}, threading.Lock(), False
@@ -171,7 +188,7 @@ class Blocks:
     def map(self, name):
         with self.lock:
             if name not in self.maps:
-                # systems and boot images are kept whole: their own checks (dm-verity) count every block
+                # systems and boot images are kept whole: their own checks (dm-verity) count every block. So are those of KEPT
                 self.maps[name] = Used(self.dev(name)) if name == "userdata" else None
             return self.maps[name]
 
@@ -190,7 +207,17 @@ class Blocks:
                 m = self.map(n)
             out.append({"name": n, "size": size, "used": m.used(size) if m else size})
         return {"id": self.ident(), "slot": bootimg.cmdline_slot() or "a", "chunk": CHUNK, "parts": out,
-                "mark": self.map("userdata").mark}
+                "mark": self.map("userdata").mark, "kept": self.kept()}
+
+    def kept(self):
+        """The partitions of KEPT that this headset has."""
+        out = []
+        for n in KEPT:
+            try:
+                out.append({"name": n, "size": size_of(self.dev(n))})
+            except (OSError, Error):
+                pass
+        return out
 
     def read(self, name, n):
         dev, m = self.dev(name), self.map(name)

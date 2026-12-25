@@ -413,49 +413,6 @@ impl Work {
         Ok(())
     }
 
-    /// The headset's factory calibration, kept on this PC before anything is written there: nothing touches it, but nobody could make it
-    /// again either. Once per headset, 32 MB.
-    fn keep_calibration(&self, agent: &Agent) {
-        let keep = || -> Res<()> {
-            let id = agent.get("/parts")?["id"].as_str().unwrap_or("headset").to_string();
-            let out = sys::config_dir().join(format!("calibration-{id}.img"));
-            if out.exists() {
-                return Ok(());
-            }
-            let mut image = Vec::new();
-            for n in 0..64 {
-                // (a piece: which blocks hold something, which are zeros, then the first ones' data. Neither: behind the end)
-                let p = agent.bytes(&format!("/chunk?part=persist&n={n}"))?;
-                if p.len() < 256 {
-                    return Err(Fault::Other("a piece is too short".into()));
-                }
-                let (maps, mut data) = p.split_at(256);
-                if maps.iter().all(|b| *b == 0) {
-                    break;
-                }
-                for k in 0..1024 {
-                    let bit = |m: &[u8]| m[k / 8] >> (k % 8) & 1 == 1;
-                    if bit(&maps[..128]) {
-                        let (b, rest) = data.split_at(4096.min(data.len()));
-                        image.extend_from_slice(b);
-                        data = rest;
-                    } else if bit(&maps[128..]) {
-                        image.resize(image.len() + 4096, 0);
-                    }
-                }
-            }
-            let _ = agent.post("/copied", &json!({}));
-            // (under another name until it is whole: a half of it would never be made again)
-            let new = out.with_extension("part");
-            std::fs::write(&new, image)?;
-            Ok(std::fs::rename(new, out)?)
-        };
-        match keep() {
-            Ok(()) => self.log("the headset's calibration is kept on this PC"),
-            Err(e) => self.log(format!("no copy of the calibration: {e}")),
-        }
-    }
-
     /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on; one that had
     /// ended there, seen by nobody (the first start took too long, the PC went off), is never made again over what the user did since.
     pub fn install(&self) -> Res<()> {
@@ -465,11 +422,13 @@ impl Work {
         }
         let i = self.installer()?;
         self.charge(&i.agent)?;
+        self.keep_critical(&i.agent);
+        // (given up meanwhile: nothing is written yet)
+        self.stop.check()?;
         if made(begun, &i.agent.get("/info")?) {
             self.log("SteamOS is on the headset already: its boot image only");
             self.job(&i.agent, "/boot", json!({}))?;
         } else {
-            self.keep_calibration(&i.agent);
             let logs = if self.logs { "on" } else { "off" };
             self.job_then(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})), crate::settings::begun)?;
         }
@@ -1069,19 +1028,24 @@ mod tests {
         let d = folder("pulled");
         let f = plug(&[("A1", At::Installer)]);
         f.change(|q| q[0].steamos = true);
-        // out for a while, once in each work
+        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
+        // out for a while, once in each work: until the work has said so (a slow computer took longer than any fixed time to
+        // see it, and it was back before; GitHub's Mac, 2026-12-25)
         let pull = |every: usize| {
             let mut out: Option<Instant> = None;
+            let seen = lost.clone();
             move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
                 if n > 0 && q[0].at == At::Installer && out.is_none() && n % every == every - 1 {
                     out = Some(Instant::now());
                     q[0].at = At::Out;
-                } else if q[0].at == At::Out && out.is_some_and(|o| o.elapsed() > Duration::from_millis(400)) {
+                } else if q[0].at == At::Out && out.is_some_and(|o| {
+                    let away = o.elapsed();
+                    away > Duration::from_millis(400) && (seen.lock().unwrap().last() == Some(&true) || away > Duration::from_secs(5))
+                }) {
                     q[0].at = At::Installer;
                 }
             }
         };
-        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
         let said = lost.clone();
         let tell: Tell = Arc::new(move |e| {
             if let Event::Lost(l) = e {

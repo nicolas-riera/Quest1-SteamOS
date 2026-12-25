@@ -179,6 +179,13 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 #define Q1_REFRESH_RESET_NS 60000000000ll
 //! A rate nobody has worn yet gets one such try: the next time it is the rate's fault
 #define Q1_REFRESH_RESETS_NEW 1
+//! A power-up to the faster link that brings no vsync at all says nothing of the rate: about every other one does that when they follow each
+//! other within a second (2026-12-25). So many more in a row, new rate or not,
+#define Q1_REFRESH_MISSES 3
+//! ... then 72 for that long, the rate still on offer; and after so many such rests without one vsync at it, it is the rate after all. Until then
+//! 104 was gone from SteamVR's list until Monado started anew, and a stream went on at 90
+#define Q1_REFRESH_REST_NS 20000000000ll
+#define Q1_REFRESH_RESTS 3
 //! A panel that has given no frame signal for that long no longer runs
 #define Q1_REFRESH_TE_NS 500000000ll
 //! Worn that long at a rate, it is one the wearer can see something at
@@ -202,6 +209,10 @@ struct q1_refresh
 	uint32_t lost;  //!< ... because the panels never ran at it
 	uint32_t resets;  //!< how often the panels were powered down and up for underruns
 	int64_t reset_ns; //!< the first of those times
+	uint32_t misses;  //!< power-ups in a row that brought no vsync at `now`
+	uint32_t rests;   //!< how often `resting` was left alone for a while because of them,
+	uint32_t resting; //!< ... this rate (0: none)
+	int64_t rest_ns;  //!< ... the last time
 	bool te;      //!< the panel's frame signal was seen at 72 Hz: its absence means something
 	bool settled; //!< the panels were measured at `now`
 };
@@ -215,6 +226,7 @@ enum q1_refresh_do
 	Q1_REFRESH_TRUST = 8,  //!< remove that file, and remember that the rate is good
 	Q1_REFRESH_FAIL = 16,  //!< the rate they were at does not hold (`failed`): the panels go back to 72
 	Q1_REFRESH_RESET = 32, //!< with Q1_REFRESH_POWER: they came up wrong, the rate is not blamed
+	Q1_REFRESH_REST = 64,  //!< they came up wrong time after time: 72 for a while, and the rate stays on offer
 };
 
 static inline uint32_t
@@ -314,9 +326,15 @@ q1_refresh_step(struct q1_refresh *r,
 	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 	// nobody says: the rate stays; one the panels do not take, or that did not hold: 72
 	const int asked = q1_refresh_index(r, want);
-	const uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
+	uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
+	if (to != 0 && to == r->resting && now - r->rest_ns < Q1_REFRESH_REST_NS) {
+		to = 0;
+	}
 	if (measured == q1_refresh_hz(r)) {
 		r->settled = true;
+		if (r->link[r->now] != 0 && since > Q1_REFRESH_SETTLE_NS) {
+			r->misses = r->rests = r->resting = 0;
+		}
 	}
 	// `wrong`: the panels show nothing of the rate they were powered up at. That is the power-up more often than the rate: at
 	// 90 to 104 Hz under a stream the DSI link came up with its FIFOs in error, and 104 was off the offer until Monado
@@ -378,6 +396,21 @@ q1_refresh_step(struct q1_refresh *r,
 		r->asked_ns = now;
 		r->underruns = -1;
 		return Q1_REFRESH_WRITE;
+	}
+	if (wrong && !bad && !r->settled && r->link[r->now] != 0) {
+		if (r->misses < Q1_REFRESH_MISSES) {
+			r->misses++;
+			r->asked_ns = now;
+			r->underruns = -1;
+			return Q1_REFRESH_POWER | Q1_REFRESH_RESET;
+		}
+		r->misses = 0;
+		if (r->rests < Q1_REFRESH_RESTS) {
+			r->rests++;
+			r->resting = r->now;
+			r->rest_ns = now;
+			return q1_refresh_go(r, now, 0) | Q1_REFRESH_REST;
+		}
 	}
 	if (wrong) {
 		const bool trusted = (r->trusted & 1u << r->now) != 0;

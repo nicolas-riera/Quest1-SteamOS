@@ -199,6 +199,11 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 12; i++)
 		if (!gpu.Draw(im, in, eye, target))
 			bad++, printf("FAILED: %s\n", gpu.Why());
+	// each mesh both times round in both passes for both eyes would be 16 times each; a triangle is drawn only where it can add something
+	const double times = (double)gpu.Drawn() / gpu.Triangles();
+	printf("each triangle drawn %.1f times for the two eyes\n", times);
+	if (times > 9)
+		bad++, printf("FAILED\n");
 	for (int e = 0; e < 2; e++) {
 		const double o[3] = {eye[e].pos[0], 0, 0};
 		double off = 0;

@@ -1094,6 +1094,28 @@ less proof in this one (no difference). The top pair for the top cameras at ever
 degree off instead of 0.19, nothing else changed, the surface 15 % dearer). No margin at all within reach: the best on the real room, but
 the depth misses fingers that move, and only the margin covers them.
 
+## Half the triangles for the same picture (2026-12-25)
+
+Over a 104 Hz stream the room view was the scene that did not hold (98.6 and 100.5 of 104 with Steam's page or SteamVR's settings in use,
+93.5 with a spectator): the provider's picture is 8 ms of GPU, 30 times a second. Where they go, `test_roomview_gpu 60` on the headset at
+710 MHz with parts left out (mean of a bare room and one with a plate):
+
+| | ms a picture, both eyes |
+|---|---|
+| all of it | 8.1 to 8.9 |
+| the same triangles, nothing but a corner of 8 x 8 pixels drawn | 5.2 to 5.6 |
+| the cameras' pictures not copied | 7.2 |
+| no depth pass | 7.7 |
+
+So the triangles cost more than the pixels: 7256 a camera, each drawn 16 times (four passes an eye), in rows of 80, so that the GPU no
+longer had the vertices of the row above and computed each one twice. Now a camera's triangles are sorted once by what it gives there (all, all
+in places, some, nothing), known from their corners, and each pass has only those that can change the picture: the second time round none that
+was covered wholly the first time (5932 of 7256), in the depth pass none that can't cover, and the first camera's middle in one pass
+instead of two. In strips of 8. Each triangle is drawn 8 times instead of 16.
+
+Every pixel of the test's ten pictures is the same as before (Mesa's software driver). On the headset, four rounds by turns: **6.4 ms a picture
+instead of 8.1**, and each camera's share, which the Adreno's coarse depth once spoilt, is right there too.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
@@ -1143,6 +1165,20 @@ and SteamVR had just been restarted): their first new frame set came 14 ms after
 old when it was published, and no gap over 334 ms between two frames, so that old one went out right about then. vrcompositor drops a frame that old
 and shows black ("Turning on: an old frame, then black", above): likely the cause of this one, not proven. So the controllers' short
 exposure was not what darkened it there, and whether the faults do is open: no fault came while the panels were looked at.
+
+**2026-12-25, a session where they began.** A stream at 104 Hz with the room view and SteamVR's settings page open, a test version of the layer in place:
+they began 88 minutes after the start of the headset and went on without a pause, in the same image buffer (`876880` to `8780C0`, read and
+written). Counted for 7 s each (the kernel hides most of the lines, so the counts only tell "some" from "none"):
+
+| | Lines in 7 s |
+| --- | --- |
+| the provider before and after its mesh was halved, each started afresh | 4 to 5, 5 |
+| the usual layer, the test one, the usual one again, the provider started afresh each time | 4, 5, 4 |
+| the stream ended and the panels back at 72 Hz, SteamVR as it was (6 s) | 0 |
+| SteamVR restarted after that (6 s, twice) | 0, 0 |
+
+So a new process of the provider faults at once in such a session: what is wrong is not in the process that draws, and not in its version. It went
+away with the stream's end or the change of rate, which came together. Not looked at: whether the room was drawn in those last three counts.
 
 Next: in a session where such faults have begun, the provider as it is against one whose depth image is a little larger than what it draws (its clear is then not of the
 whole image) and against one that turns its depth test round once (the driver then says it gives the coarse depth up), with the other programs' faults as the control.

@@ -7,6 +7,7 @@
 # Runs as root inside a Holo aarch64 root with network (pacman installs the build tools):
 #   WSL 2 + qemu-user binfmt, a chroot of Holo's system.rootfs.zst (slow), or on the headset
 # usage: build-native.sh <repo dir> <output .tar.zst>      (JOBS=n, default: the CPU count)
+#        ENCORE=<folder with encore-engine and encore-cli>, from tools/build-encore.sh: without it the archive has no Encore
 #
 # Contents (paths in the image):
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
@@ -22,6 +23,7 @@
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/bin/fastfetch            the project's own build of it (Holo has no package)
+#   /usr/local/lib/encore               Encore (src/encore) and its engine (src/questgames), with ENCORE= (device/holo-encore.sh)
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
@@ -296,6 +298,16 @@ g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1apps q1apps.cpp $OVR -ldl -lX11 -
 cmake -S "$R/src/ksysgpu" -B $W/ksysgpu -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local >/dev/null
 cmake --build $W/ksysgpu -j$J >/dev/null
 DESTDIR=$D cmake --install $W/ksysgpu >/dev/null
+
+# Encore, the app for the Quest games one owns; its engine is built apart (tools/build-encore.sh: another compiler, 20 min)
+if [ -n "${ENCORE:-}" ]; then
+	step encore
+	install -d $D/usr/local/lib/encore
+	install -m 755 "$ENCORE/encore-engine" "$ENCORE/encore-cli" $D/usr/local/lib/encore/
+	cd "$R/src/encore"
+	g++ -std=c++17 -O2 -Wall -o $D/usr/local/lib/encore/encore-app main.cpp view.cpp picture.cpp \
+		$(pkg-config --cflags --libs pangocairo cairo-xlib x11 libwebp libturbojpeg)
+fi
 
 step monado
 fetch $MONADO $MONADO_COMMIT $S/monado

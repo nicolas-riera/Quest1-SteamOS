@@ -12,11 +12,15 @@ play)
 	T=$(mktemp)
 	"$L/encore-run" play "$2" >"$T" &
 	P=$!
-	trap 'kill -TERM $P' TERM INT HUP
+	STOPPED=
+	trap 'STOPPED=1; kill -TERM $P' TERM INT HUP
 	wait $P
-	while kill -0 $P 2>/dev/null; do wait $P; done
+	CODE=$?
+	while kill -0 $P 2>/dev/null; do wait $P; CODE=$?; done
 	WORD=$(sed -n 's/.*"error":"\([a-z-]*\)".*/\1/p' "$T" | tail -n 1)
 	rm -f "$T"
+	# it ended badly without a word (no engine, a program that was killed): the window says that too
+	[ -n "$WORD$STOPPED" ] || [ "$CODE" = 0 ] || WORD=stopped
 	# it did not run: the window says why, on that game's page
 	case "$WORD" in '' | cancelled) exit 0 ;; esac
 	export ENCORE_SHOW="$2 $WORD" ;;

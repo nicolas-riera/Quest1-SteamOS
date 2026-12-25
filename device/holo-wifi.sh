@@ -49,8 +49,12 @@ systemctl mask systemd-networkd-wait-online.service
 
 # Wi-Fi power saving only while little goes through (user, 2026-11-12): the chip sleeps between beacons when idle
 # (battery), and stays awake while a stream or a download runs, where its wake-ups would delay packets. q1-wifipower
-# looks at wlan0's byte counters every 2 s: power saving off above 1 MB/s, back on after 30 s below 128 kB/s. It sets
+# looks at wlan0's byte counters every 2 s: power saving off above 128 kB/s, back on after 30 s below that. It sets
 # the state again every 30 s, since a reconnection gives the driver's default (on) back.
+# 2026-12-25: never on while a stream's program runs, however quiet its link: SteamVR on the PC complained of a ping of 100
+# to 200 ms. A sleeping chip gets a packet at the next beacon only: from the PC to the headset 95 ms (median) with power
+# saving, 1 ms without. The program is looked for every 30 s of quiet and no more: one pgrep is 60 ms of CPU. It took 1 MB/s to
+# wake the chip until then, so a connection's first seconds, small packets, went to a chip that slept.
 mkdir -p /usr/local/sbin
 cat > /usr/local/sbin/q1-wifipower <<'EOF2'
 #!/bin/sh
@@ -62,13 +66,14 @@ while :; do
 	now=$((rx + tx))
 	if [ -n "$last" ] && [ "$now" -ge "$last" ]; then
 		rate=$(( (now - last) / 2 ))
-		if [ $rate -gt 1048576 ]; then
+		if [ $rate -gt 131072 ]; then
 			want=off calm=0
-		elif [ $rate -lt 131072 ]; then
-			calm=$((calm + 2))
-			[ $calm -ge 30 ] && want=on
 		else
-			calm=0
+			calm=$((calm + 2))
+			if [ $calm -ge 30 ]; then
+				calm=0 want=on
+				pgrep 'vrlinkr|streami' >/dev/null && want=off # (vrlinkrunthread, streaming_client: 15 letters at most)
+			fi
 		fi
 	fi
 	last=$now

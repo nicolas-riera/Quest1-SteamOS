@@ -16,6 +16,7 @@ The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed 
 Venture's release of the same version has: the Java half, the JRE, ANGLE, FFmpeg, SQLite. They are not in our releases: 67 MB
 that only those who use Encore download, checked against the hash below."""
 import base64
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -131,6 +132,8 @@ def download(part, stop):
                 if time.monotonic() - said > 0.25:
                     said = time.monotonic()
                     say(done=have, total=SIZE)
+    if have < SIZE:  # the line was cut: what came is good, the next try goes on from it
+        raise Refused("offline", "the download stopped at %d of %d bytes" % (have, SIZE))
     h = hashlib.sha256()
     with open(part, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
@@ -623,7 +626,8 @@ def main(argv):
         return 1
     except (OSError, subprocess.SubprocessError) as e:
         no_net = isinstance(e, OSError) and not getattr(e, "filename", None) and command == "get"
-        say(error="offline" if no_net else "download" if command == "get" else "stopped", text=str(e))
+        full = getattr(e, "errno", None) == errno.ENOSPC
+        say(error="space" if full else "offline" if no_net else "download" if command == "get" else "stopped", text=str(e))
         return 1
     return 0
 

@@ -2,7 +2,7 @@
 # Encore, the app for the Quest games one owns (docs/quest-games.md, issue #168): the app (src/encore), its entry in the
 # list of programs behind the dashboard's "+" and in Steam's library, and the handler of the oculus:// link that Meta's
 # sign-in ends on. Nothing of it runs until it is opened.
-# Not called by install-image.sh yet: the engine has to be proven on the headset first.
+# Called by install-image.sh when the binaries are there.
 # Usage: holo-encore.sh install [FOLDER]     FOLDER: encore-app, encore-engine and encore-cli (default /usr/local/lib/encore,
 #                                            where a release's binaries are)
 #        holo-encore.sh uninstall            the users' games, saves and account stay in ~/.local/share/encore

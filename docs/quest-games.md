@@ -322,8 +322,8 @@ The engine works out the same from SteamVR's angles, which are Meta's own here [
 A game that is played fills the view.
 
 **The size of an eye is a multiple of what a game is told** (Venture's `eye_scale`): Beat Saber renders 1.206 times as much, so it is told 1008x1114 to render 1216x1344. It shows its start at 1.0 for 15 s. A start that ended in these wrote 1.003 down, the next one was told
-1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only after 90 s now (patch 25,
-`encore/eye_size.h`) [T].
+1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only when three starts
+in a row stay under it, each for 90 s (patch 25, `encore/eye_size.h`) [T]: 90 s alone came about with a start left standing at its warning, and the next one drew 1472x1616 at 45 frames a second [M].
 
 ## What Horizon OS did for a game, and what is done here
 
@@ -360,6 +360,13 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
 - **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
   Not done: to be decided with the first game that needs it.
+
+**A game that stands still in its own collector (2026-12-25).** One start of Beat Saber among the 40 or so of that night never drew again, 35 s after it began [M]. In the engine's log seven of its threads wait in the signal handler of Unity's collector (`sigsuspend`), and the main thread waits
+for a lock; one of the seven had been waiting for the collector's own lock, which the thread that stops the others holds [R, the game's code at these addresses]. Likely the main thread needs a lock that a stopped one holds: neither can go on, and nothing outside
+can help [G: the log had no stack of the main thread]. It did not come back in 16 plain starts, 5 with the dashboard opened and closed all the while, 6 with the bench's questions, and 8 with an asset sweep each quarter of a second.
+
+So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
+headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
 ## 32-bit games
 
@@ -480,6 +487,14 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
 - A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
+
+**The window checked on a PC** (2026-12-25, [T]): the real program in Xvfb with stand-ins for the engine's programs and 300 made-up games, ASan and UBSan.
+Resident: 27 MB at the start, 31 MB once scrolled to the end, 46 MB at most after 960 game pages (each large picture is 1.4 MB, 24 are kept), and flat from
+pass to pass; 6 descriptors, no child left; no wake-up in 10 s when nothing changes, nor while a game runs. While a game runs only the pictures of its page
+are kept now. Fixed with it: a closed window that stayed until the pointer moved over it; "Loading" for ever under the error of a library that did not come; nothing said when `encore-cli status` failed; a game's size
+never asked again after one failure; pictures that did not come never asked again before a restart; the stick or a pull on a game's page sending the library
+back to its top; "Get" pressed twice starting two programs; a cut download of the engine thrown away, a full disk named "no network", or leaving a cut
+picture to Steam; a game from Steam that died without a word closing without saying anything.
 
 ### The games' pictures
 
@@ -671,9 +686,13 @@ nothing starts without the yes, as before.
 
 ## Building
 
-`src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
-(done so on 2026-12-24, WSL). It is not in `build-native.sh` yet. `encore-app`: `g++ -std=c++17 -O2 main.cpp view.cpp picture.cpp` with pangocairo, libwebp,
-libturbojpeg, cairo-xlib and x11 (`libwebp` is in `device/packages.txt`; the others are on the headset).
+**On GitHub, for every headset** (2026-12-25; until then Encore was only where it had been copied by hand): `tools/build-encore.sh` makes `encore-engine` and `encore-cli` on
+an arm64 Ubuntu 22.04 (job "Encore's engine" of `prebuilt.yml`, kept until `src/questgames` changes), and `tools/build-native.sh` puts them, with `encore-app`, into the archive of
+our binaries (`ENCORE=FOLDER`). `device/install-image.sh` then runs `holo-encore.sh`, in an installation and in an update; `tools/ci/image_tests.py` looks for them in the result.
+Ubuntu 22.04 for its glibc, 2.35, older than Holo's. An archive made without `ENCORE=` has no Encore, and the installation goes on without it.
+
+By hand: `src/questgames/build.sh SOURCES WORK OUT`, on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries (done so on
+2026-12-24, WSL).
 
 ## Later
 

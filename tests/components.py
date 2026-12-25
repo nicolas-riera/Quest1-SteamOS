@@ -211,11 +211,11 @@ COMPONENTS = {
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py", "tests/test_q1qam_settings.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
-    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py", "tests/test_quest_saves.py"], headset="every script runs on the headset only"),
+    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_wifi_power.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py", "tests/test_quest_saves.py"], headset="every script runs on the headset only"),
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py", "tests/test_wifi_wpa3.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_vrsettings.py", "tests/test_panels.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",
-                                                      "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py", "tests/test_accept.py"], headset=None),
+                                                      "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py", "tests/test_accept.py", "tests/test_soak.py"], headset=None),
     "q1view": dict(owns=["tools/q1view/"], build=None, tests=["tests/test_q1view.py"],
                    headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
     "pack-local": dict(owns=["tools/pack-local.py"], build=None, tests=["tests/test_pack_local.py"], headset=None),

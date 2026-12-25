@@ -814,3 +814,18 @@ Nothing was wrong with it. The rate was written to `dynamic_fps` in the same ten
 
 A rate is now written once the panels have been lit for half a second, and one that they never ran at, with nothing wrong about them, is written again, three times, before it is blamed (`quest1_refresh.h`,
 `test_refresh.c`, `test_lost`).
+
+## 2026-12-25: into 104 Hz, and no vsync at all
+
+Rates changed one after the other during a stream, on a headset that had run benches for two hours: five of about nine power-ups to 104 Hz brought no
+vsync. The kernel: "timeout (0) enabling timegen on ctl=0", then "vsync poll timed out", about 1000 ms instead of 620; the display engine's
+timing generator had no clock. The next power-up was as likely to be right. After four such faults Monado took 104 Hz off SteamVR's list
+until it started anew. 72, 80 and 90 were right every time.
+
+- **The cause is not known: the fault did not come back** after a restart of the headset (the kernel differs by cfg80211 only). Right each time, about
+  130 power-ups, half of them to 104: 20 with the panels alone, 57 more by way of 80 and 90, with every CPU busy and without the wait before the
+  power-down, 11 through SteamVR's setting with nobody streaming, and some 40 during a stream, the last 6 at 66 to 71 degrees. So neither the way
+  there, nor the load, nor that heat. #181.
+- A power-up without a vsync is now a fault of the power-up, not of the rate (`quest1_refresh.h`, `Q1_REFRESH_MISSES`, `Q1_REFRESH_REST`): tried again, three
+  times, then after a rest of 20 seconds, and the rate stays on offer. `test_refresh.c`. **Seen on the headset only with power-ups that went well.**
+- During a stream the PC writes its own rate again two seconds after a change made on the headset: the panels go back to the stream's.
