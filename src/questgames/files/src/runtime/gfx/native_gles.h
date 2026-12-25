@@ -61,6 +61,7 @@ struct Storage {
   std::shared_ptr<void> buffer;  // the gralloc buffer, if it is one
   std::string about;             // for the check's lines
   mutable std::uint64_t copy = 0, copied_in = 0;  // the submission that read it last, and SteamVR's frame then
+  mutable std::uint64_t apart = 0;                // the fewest frames there ever were from one use to the next, 0: used once
   ~Storage();
 };
 // Gives `texture`, a new name bound to `target` (2D, or 2D array for more than a layer), its storage. nullptr: it has none yet.
@@ -68,7 +69,7 @@ std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& sh
 // Whether pictures of this format and number of layers can be shared. A layered one that cannot goes layer by layer.
 bool shares(const Shape& shape);
 // What the current context drew so far, then a copy of `from` into `to`, an image of `format` (levels from 0, scaled if the size differs), which
-// ends in COLOR_ATTACHMENT_OPTIMAL. The game may draw into `from` again two frames later; if it does so each frame, this waits.
+// ends in COLOR_ATTACHMENT_OPTIMAL. The game may draw into `from` again in its turn; if that is each frame, this waits.
 bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExtent2D size, std::uint32_t levels, bool bottom_up,
           std::string* error, std::uint32_t to_layer = 0);
 // What is submitted to the shared Vulkan queue from here on waits for what the current context drew.

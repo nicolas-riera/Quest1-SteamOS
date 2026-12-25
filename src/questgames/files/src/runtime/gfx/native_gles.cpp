@@ -94,7 +94,7 @@ struct Slot {
   VkFence fence{};
   VkSemaphore drawn{};  // OpenGL's work before it
   bool pending = false;
-  std::uint64_t number = 0, frame = 0;  // of the submission, and of SteamVR's when it was made
+  std::uint64_t number = 0, due = 0;  // of the submission, and of SteamVR's frame whose end must find it done
 };
 std::mutex slots_lock;
 std::array<Slot, 8> slots;
@@ -176,7 +176,7 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
   vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                         nullptr, 1, &b);
 }
-std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool wait_here) {
+std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool wait_here, std::uint64_t due) {
   auto& gpu = gpu_device_state();
   std::lock_guard queue(gpu.queue_lock);  // always before slots_lock: VrApi's callers hold it already
   std::lock_guard one(slots_lock);
@@ -212,7 +212,7 @@ std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool af
   s.pending = true;
   static std::uint64_t numbers = 0;
   s.number = ++numbers;
-  s.frame = frame_now();
+  s.due = due ? due : frame_now() + 1;
   if (wait_here) {
     const encore::Doing now("wait for this copy");
     wait(s);
@@ -228,13 +228,13 @@ void settle(std::uint64_t number) {
   for (auto& s : slots)
     if (s.number == number) wait(s);
 }
-void settle_older_frames() {
+void settle_due() {
   const auto now = frame_now();
   std::lock_guard queue(gpu_device_state().queue_lock);
   std::lock_guard one(slots_lock);
-  const encore::Doing doing("wait for the frame before's copies");
+  const encore::Doing doing("wait for the copies of frames before");
   for (auto& s : slots)
-    if (s.frame != now) wait(s);
+    if (s.due <= now) wait(s);
 }
 namespace {
 // --- the memory of failed starts

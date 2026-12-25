@@ -52,10 +52,11 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
 // 2026-12-24 (vkGetSemaphoreFdKHR, eglWaitSyncKHR): the driver has it a moment after the submission, our layer submits on a thread of its own,
 // and to ask until it is there is to touch a semaphore that the other thread is at. Games draw into their pictures in turn: the one shown
 // now is drawn over in two frames or more, so it is enough that the copies of the frames before are done, which they are.
-std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool wait = false);
+std::uint64_t submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool wait = false,
+                     std::uint64_t due = 0);  // due: SteamVR's frame whose end must find it done, 0: the next
 std::uint64_t frame_now();       // SteamVR's
 void settle(std::uint64_t number);  // until that submission is done; 0: none
-void settle_older_frames();
+void settle_due();  // until the copies are done whose pictures the game may draw over after this frame's end
 
 // Memory that the CPU reads (native_gles_look.cpp).
 struct Buffer {
