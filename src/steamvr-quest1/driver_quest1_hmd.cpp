@@ -449,9 +449,13 @@ public:
 		const bool runs = !streams && q1game::Runs((dir + "/encore-game").c_str());
 		EVRSettingsError err = VRSettingsError_None;
 		uint32_t panel = 0;
-		if (runs) {
+		if (streams)
+			gameRan = 0;  // the stream's own rate, at once
+		if (q1_lock_holds(runs, (int64_t)(MonotonicSeconds() * 1e9), &gameRan)) {
 			panel = rate.Meant(VRSettings()->GetFloat("steamvr", "preferredRefreshRate", &err));
 			panel = err == VRSettingsError_None && panel ? panel : Q1D_HZ_BASE;
+		}
+		if (runs) {
 			const std::string key = q1game::Key((dir + "/encore-game-key").c_str());
 			if (!key.empty()) {
 				const float has = VRSettings()->GetFloat(key.c_str(), "preferredRefreshRate", &err);
@@ -534,6 +538,7 @@ private:
 	XrBackend &xr;
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
 	bool locked = false; //!< vrcompositor has a Quest game's vblanks
+	int64_t gameRan = 0; //!< when a Quest game last ran (q1_lock_holds)
 	PanelRate rate; //!< as last read (`rates`: still offered)
 	VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle; //!< /proximity (worn)
 	int proximitySent = -1;

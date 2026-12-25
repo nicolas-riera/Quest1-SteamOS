@@ -69,6 +69,14 @@ int main(void)
 	q1_lock_tick(l, now, 13924000);
 	CHECK(q1_lock_clock(d, now, &v, &p, &c) && v == now);
 
+	// the game is over and SteamVR still at its 72 for 15 s: the panels are kept at theirs, and vrcompositor's vblanks with its 72, until it goes back
+	int64_t ran = 0;
+	CHECK(!q1_lock_holds(false, now, &ran)); // no game since the start
+	CHECK(q1_lock_holds(true, now, &ran) && q1_lock_holds(false, now + 15 * S, &ran));
+	CHECK(q1_lock_period(104, 72, 104, q1d_real_period_ns(104)) != 0 && q1_lock_period(104, 104, 104, q1d_real_period_ns(104)) == 0);
+	CHECK(!q1_lock_holds(false, now + 41 * S, &ran)); // a word that would outlive its reason
+	CHECK(q1_lock_holds(true, now + 50 * S, &ran) && q1_lock_holds(false, now + 60 * S, &ran)); // the next game
+
 	CHECK(q1_lock_game_hz(104, 0) == 72 && q1_lock_game_hz(72, 0) == 72 && q1_lock_game_hz(60, 0) == 60);
 	CHECK(q1_lock_game_hz(60, 71.82f) == 60 && q1_lock_game_hz(90, 59.85f) == 72); // the panels' rate was changed since
 	CHECK(q1_lock_game_hz(104, 89.77f) == 0); // chosen for this game by somebody

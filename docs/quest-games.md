@@ -679,8 +679,22 @@ the rate chosen (`src/vklayer-steamvr/quest1_rate_lock.h` has the parts):
 - vrcompositor's vblanks come from a clock of 72 Hz that is a share of the panels' measured period (9 of 13 at 104 Hz), so the two do not drift, and `GetTimeSinceLastVsync` answers from
   the same clock.
 
-At 60 Hz the game has 60. The game's end, or its crash, puts everything back: the driver's word counts for 2 s only. The head's turns are smooth at the panels' rate, by Monado; what moves in the
-game is not quite even, since 72 does not go into 80, 90 or 104. **Not measured on the headset yet.**
+At 60 Hz the game has 60. The head's turns are smooth at the panels' rate, by Monado; what moves in the game is not quite even, since 72 does not go into 80, 90 or 104.
+
+On the headset, the same day [M]: Beat Saber in a song, 12 to 13 s a scene, one run each, with the wait of "The wait at a frame's start":
+
+| Panels | alone | with the spectator | dashboard open and scrolled, with the spectator | Monado |
+| --- | ---: | ---: | ---: | --- |
+| 90 Hz | 71.8 | 71.2 | 58.2 | 86 to 90 warps a second |
+| 104 Hz | 71.7 | 71.4 | 63.7 | 99 to 104; 81 to 95 with the dashboard |
+
+vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
+
+**The game's end.** SteamVR takes some 15 s to go back to its own rate. The driver's word for the panels ended with the game, so they went from 90 to 72 Hz and back; at 104 Hz that would be a power cycle each way. It speaks for them 40 s longer now (`q1_lock_holds`), and at 104 Hz they stay. The same after `encore-cli` and
+`encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.
+
+**Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
+prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the hands and the head's movement shift is not [G]. Open.
 
 ## The start of a game
 

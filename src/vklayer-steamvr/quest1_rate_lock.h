@@ -24,6 +24,9 @@
 #define Q1_LOCK_HZ 72u
 //! The driver says it twice a second
 #define Q1_LOCK_STALE_NS 2000000000ll
+//! And for so long after the game's end: SteamVR takes some 15 s to go back to its own rate, and is at 72 until then. Without a word the panels
+//! were asked for that 72: at the end of a game they went from 90 to 72 and back (2026-12-25), at 104 Hz with a power cycle each way
+#define Q1_LOCK_AFTER_NS 40000000000ll
 //! A clock whose last vblank is older has stopped (the headset is not worn)
 #define Q1_LOCK_CLOCK_STALE_NS 500000000ll
 
@@ -56,6 +59,14 @@ static inline void q1_lock_say(struct q1_rate_lock *l, uint32_t hz, int64_t now)
 {
 	__atomic_store_n(&l->said_ns, now, __ATOMIC_RELAXED);
 	__atomic_store_n(&l->panel_hz, hz, __ATOMIC_RELEASE);
+}
+
+//! The driver: whether it speaks for the panels' rate, a game running or just over. `ran`: when one last did, kept by the caller
+static inline bool q1_lock_holds(bool runs, int64_t now, int64_t *ran)
+{
+	if (runs)
+		*ran = now;
+	return runs || (*ran && now - *ran < Q1_LOCK_AFTER_NS);
 }
 
 //! The rate the panels are to have while a Quest game runs, 0: none runs, vrcompositor's own word goes
