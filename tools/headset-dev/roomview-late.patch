@@ -1,0 +1,23 @@
+TEST ONLY: pictures of the room view that come late, for q1-ptprovider (docs/passthrough.md, "Black for a late picture"): "MS EVERY" in
+/tmp/q1-pt-late (made as steamos) holds one picture in EVERY back for MS ms. Never commit it applied.
+
+diff --git a/src/camtap/ptprovider.cpp b/src/camtap/ptprovider.cpp
+index 17ddcd8..f489a38 100644
+--- a/src/camtap/ptprovider.cpp
++++ b/src/camtap/ptprovider.cpp
+@@ -921,6 +921,15 @@ int main()
+ 			noCapturePose++;
+ 			fresh = false;
+ 		}
++		if (fresh) { // TEST ONLY: "MS EVERY" in /tmp/q1-pt-late: a picture in EVERY comes MS later
++			static int count;
++			int ms = 0, every = 0;
++			if (FILE *f = fopen("/tmp/q1-pt-late", "r")) {
++				if (fscanf(f, "%d %d", &ms, &every) == 2 && every > 0 && ++count % every == 0)
++					usleep(std::min(ms, 1500) * 1000);
++				fclose(f);
++			}
++		}
+ 		if (fresh) {
+ 			if (idleRound)
+ 				lastIdle = now;

@@ -75,6 +75,15 @@ def waits(pid):
     return r
 
 
+def doing(pid):
+    """what the provider's main thread is at: R (runs, or waits for a CPU), or where it sleeps in the kernel"""
+    try:
+        state = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0]
+        return "R" if state == "R" else open("/proc/%d/wchan" % pid).read() or state
+    except (OSError, TypeError, IndexError):
+        return "?"
+
+
 def brightness():
     """the mean of a patch in the middle of each eye, 0 to 255, or None: no picture of it stays"""
     ppm = SNAP + ".ppm"
@@ -110,25 +119,36 @@ def brightness():
                 pass
 
 
-def follow(samples, say):
-    """samples: (time, appeared, took, on, states); yields nothing, returns the counts. vrcompositor's clock starts elsewhere: placed by the
+def follow(samples, say, provider=lambda: "?"):
+    """samples: (time, appeared, took, on, states); returns the counts. provider(): what it does, asked while a picture is late. vrcompositor's clock starts elsewhere: placed by the
     smallest difference seen."""
     took = offset = black = None
     gaps, blacks, late = [], [], 0
-    seconds_on = last = 0
+    seconds_on = last = switched = 0
+    opened, at = None, {}
     for now, appeared, t, on, states in samples:
         if t:
             offset = now - t if offset is None else min(offset, now - t)
         seconds_on += (now - last) if on and last else 0
         last = now
         if not on:
-            took = black = None
+            switched += opened is not None
+            took = black = opened = None
             continue
+        if opened is None:  # the room view was turned on: dark until its first picture, not a fault
+            opened = t
+        if t == opened and black is None:
+            continue
+        if now - offset - t > 0.09:
+            what = provider()
+            at[what] = at.get(what, 0) + 1
         if took is not None and t != took:
             gaps.append(t - took)
             if t - took > 0.15:
                 late += 1
-                say("late", now, "the next picture %.0f ms after the last one" % ((t - took) * 1e3))
+                say("late", now, "the next picture %.0f ms after the last one; the provider meanwhile: %s" % (
+                    (t - took) * 1e3, ", ".join("%s %d" % x for x in sorted(at.items(), key=lambda x: -x[1])) or "?"))
+            at = {}
         # black: it forgot when the room view appeared, though pictures had come (a picture sets both)
         if not appeared and t and black is None:
             black = now
@@ -138,7 +158,7 @@ def follow(samples, say):
             say("back", now, "after %.0f ms of black, its fade begins" % ((now - black) * 1e3))
             black = None
         took = t
-    return dict(on=seconds_on, blacks=blacks, late=late, gaps=sorted(gaps), black_now=black is not None)
+    return dict(on=seconds_on, blacks=blacks, late=late, switched=switched, gaps=sorted(gaps), black_now=black is not None)
 
 
 def main():
@@ -160,10 +180,10 @@ def main():
             appeared, took, on = c.state()
             yield time.clock_gettime(time.CLOCK_MONOTONIC_RAW), appeared, took, on, states()
             time.sleep(0.012)
-    r = follow(samples(), say)
+    r = follow(samples(), say, lambda: doing(provider))
     g = r["gaps"]
-    print("room view on %.0f of %.0f s: %d black (%.0f ms in all), %d late pictures, %d pictures taken (%.1f a second)" % (
-        r["on"], seconds, len(r["blacks"]) + r["black_now"], sum(r["blacks"]) * 1e3, r["late"], len(g), len(g) / max(r["on"], 0.1)))
+    print("room view on %.0f of %.0f s: %d black (%.0f ms in all), %d late pictures, %d pictures taken (%.1f a second), switched off %d times" % (
+        r["on"], seconds, len(r["blacks"]) + r["black_now"], sum(r["blacks"]) * 1e3, r["late"], len(g), len(g) / max(r["on"], 0.1), r["switched"]))
     if g:
         print("between two taken: median %.0f ms, 95 %% %.0f, longest %.0f; its limit is %.0f" % (g[len(g) // 2] * 1e3, g[len(g) * 95 // 100] * 1e3, g[-1] * 1e3, LIMIT * 1e3))
     after = waits(provider)

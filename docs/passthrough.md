@@ -1195,6 +1195,48 @@ So it is the fast clear of the coarse depth, and it takes the pass's own clear t
 Encore's engine's faults of the same kind are few (3 of vrcompositor's in that session) and are not changed by this: the passes are theirs.
 Why the address loses its upper half, and only from some moment of some sessions on, is not known.
 
+## Black for a late picture (2026-12-25)
+
+User, worn: while the passthrough is on it goes off and on again by itself, a black flash and then the fade; "when the headset lags, the
+passthrough lags; when the passthrough lags, black flash". Right in every part.
+
+**The rule, in vrcompositor** (2.19.3, read in its disassembly). At each of its frames it takes the picture marked ready, if there is one, and
+notes when it did. As it draws the room view it compares: more than **0.2 s** since the last picture taken (0x1777a8, the constant at 0x46f8f0) and
+it forgets when the room view appeared (0x1777b0), and with that forgotten it draws nothing (0x176808): black, since what the room replaces is
+not drawn either. The next picture sets the time anew, and the fade of an opening runs again, 0.25 s (0x176830). So neither the provider nor
+vrcompositor logs anything, as noted on 2026-11-10. It counts from when it took a picture, not from the picture's capture.
+
+**Seen as it happened**, on the installed version, worn, at 90 Hz as Steam Link's window opened (`tools/headset-dev/roomview-black.py`, which reads
+vrcompositor's two times): the pictures came every 44 ms in the median, then
+
+```
+16:09:33.166 BLACK nothing drawn: the last picture is 220 ms old; records 0102 0102
+16:09:33.184 late  the next picture 222 ms after the last one
+16:09:33.185 back  after 20 ms of black, its fade begins
+```
+
+22 ms past the limit, for 20 ms of black and 250 ms of fade.
+
+**The fix.** `q1-ptprovider` marks the newest picture's record ready again once it has been vrcompositor's for 60 ms (`roomview_keep.h`), from a
+thread of its own that waits for nothing else. vrcompositor takes the same picture once more, with the same capture pose, and places it for the
+head's pose of the frame it draws, as it does with any picture. Nothing is copied or drawn, and nothing happens while the pictures come in time.
+When the cameras stop for good (2 s without a picture) the room view's data is disabled, as before.
+`test_roomview_keep.cpp` plays vrcompositor's part, at 3 to 104 frames a second, with pictures 90 ms to 1.5 s late: never dark, no record drawn
+over while it is shown; without this, black at 230 ms already.
+
+**Two pictures late for one.** The provider looked whether the ring's slot had been written anew only after the wait for the GPU. The ring has 4
+slots: a picture that waited longer than that was drawn, then thrown away, and the next one waited as long. It now looks right after its copy,
+before anything that waits.
+
+**What makes them late.** The provider's thread does one picture at a time: it waits for the head's pose (15 ms at most), the depth (25 ms) and the
+GPU, where its work queues behind vrcompositor's, on the same ring (quest1_gpu_ring.h). When pictures were late the journal now says which, one line
+in 10 s at most: `ptprovider: late pictures in 10 s: ... the longest without a new one ... ms, whose picture waited ... for the GPU`.
+
+Not yet done: the same lateness before and after on the headset (`roomview-late.patch` holds one picture in N back), and worn. Something else that
+looks alike: twice that day vrcompositor's log has the room view really switched off and on again 0.6 s later ("Depth mesh block queues
+disconnected", then "connection"; the setting was saved both times, and `q1-ptprovider` had sent no order). Whether the user pressed twice is not
+known.
+
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
@@ -1258,7 +1300,8 @@ left moved to the GitHub issues on 2026-12-15.
   black flash and a second fade, then fine (user). Find what restarts it (vrcompositor's roomview log, q1-ptprovider).
 - Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
   2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
-  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
+  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens. (Found 2026-12-25: "Black
+  for a late picture", above.)
 - Depth artifacts left at object edges (user, worn, 2026-12-01, after the confirmed measurements): the grid is
   64 x 48 (~2.2 degrees a cell) and the mesh 3.75 degrees, so an edge is a ramp a few degrees wide; a finer mesh
   showed more noise. Edges need their own handling (snap the mesh across a depth step instead of blending it).
