@@ -36,7 +36,8 @@ def read(path):
 
 
 def test_the_languages_are_the_apps():
-    assert CODES == sorted(p.stem for p in Path(ROOT, "app/lang").glob("*.json"))
+    # "uwu" is the app's alone: the headset's language is Steam's, which has no such one
+    assert CODES == sorted(p.stem for p in Path(ROOT, "app/lang").glob("*.json") if p.stem != "uwu")
 
 
 @pytest.mark.parametrize("code", CODES)

@@ -30,7 +30,7 @@ Copy `lang/en.json` to `lang/<code>.json` (`de.json`, `pt-BR.json`), translate t
 translated, or a `{0}` is missing. A system language that needs more than its two letters to find its file (Chinese, the two
 Spanish and Portuguese, Norwegian) is in `src/lang.rs`.
 
-The app speaks the languages of Steam but Arabic. English and French are written by the project; **the others were translated by
+The app speaks the languages of Steam but Arabic, and UwU for fun: nothing picks that one but the language menu. English and French are written by the project; **the others were translated by
 an AI and nobody of the project reads them: corrections are welcome**, as an issue or a change of the JSON file.
 
 Arabic is written from right to left, and Slint 1.19 cannot mirror a window: texts would stay on the left, pages and bars would
