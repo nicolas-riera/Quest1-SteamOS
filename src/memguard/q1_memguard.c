@@ -306,14 +306,7 @@ static void webtrim(double t, long avail_mb)
 				write_str(path, pid);
 		}
 		snprintf(path, sizeof(path), "%s/%s", base, w->group);
-		long low = hidden ? w->hidden_low_mb : w->low_mb;
-		if (!strcmp(w->group, "game")) {
-			static long had;
-			if ((low = webtrim_game_low(low, had, avail_mb)) != had && wanted > 0)
-				say("a game's memory: %ld MB of it kept from swap (%ld MB available)\n", low, avail_mb);
-			had = low;
-		}
-		set_low(path, low);
+		set_low(path, hidden ? w->hidden_low_mb : w->low_mb);
 		snprintf(path, sizeof(path), "%s/main", base);
 		set_low(path, w->main_low_mb);
 		if (w->unit_low_mb)
