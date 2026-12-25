@@ -1,0 +1,236 @@
+wifi: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  f78c1375339a 3715d24ca CVE-2024-27410
+    Johannes Berg: wifi: nl80211: reject iftype change with mesh ID change
+  801ea33ae82d c7a2e13b1 CVE-2024-36941
+    Johannes Berg: wifi: nl80211: don't free NULL coalescing rule
+  6ef09cdc5ba0 3f4641034 CVE-2024-41072
+    Dmitry Antipov: wifi: cfg80211: wext: add extra SIOCSIWSCAN data check
+  c145eea2f75f b08c67a48 CVE-2024-46755
+    Sascha Hauer: wifi: mwifiex: Do not return unused priv in mwifiex_get_priv_by_id()
+  d241a139c2e9 4f015eb9a CVE-2024-56539
+    Alper Nebi Yasak: wifi: mwifiex: Fix memcpy() field-spanning write warning in mwifiex_config_scan()
+  59b348be7597 ba236908c CVE-2025-21910
+    Nikita Zhandarovich: wifi: cfg80211: regulatory: improve invalid hints checking
+  49f27f29446a a80e9f6f4 CVE-2025-21909
+    Vitaliy Shevtsov: wifi: nl80211: reject cooked mode if it is set along with other flags
+  21cbf883d073 63d90c7b2 CVE-2026-22978
+    Eric Dumazet: wifi: avoid kernel-infoleak from struct iw_point
+  c854758abe0b 89d2eb5c5 CVE-2026-23367
+    Johannes Berg: wifi: radiotap: reject radiotap with unknown bits
+  db57a1aa54ff 1b4dfb42e CVE-2026-46187
+    Jeongjun Park: wifi: rsi: fix kthread lifetime race between self-exit and external-stop
+  48b2c5c628b0 2f4aa4579 CVE-2026-98345
+    Johannes Berg: wifi: cfg80211: check IP header size in cfg80211_classify8021d()
+
+diff --git a/drivers/net/wireless/mwifiex/fw.h b/drivers/net/wireless/mwifiex/fw.h
+index 233af22923..684e52f826 100644
+--- a/drivers/net/wireless/mwifiex/fw.h
++++ b/drivers/net/wireless/mwifiex/fw.h
+@@ -747,7 +747,7 @@ struct mwifiex_ietypes_chanstats {
+ struct mwifiex_ie_types_wildcard_ssid_params {
+ 	struct mwifiex_ie_types_header header;
+ 	u8 max_ssid_length;
+-	u8 ssid[1];
++	u8 ssid[];
+ } __packed;
+ 
+ #define TSF_DATA_SIZE            8
+diff --git a/drivers/net/wireless/mwifiex/main.h b/drivers/net/wireless/mwifiex/main.h
+index 466ea4e551..747fb5f3d8 100644
+--- a/drivers/net/wireless/mwifiex/main.h
++++ b/drivers/net/wireless/mwifiex/main.h
+@@ -1244,6 +1244,9 @@ mwifiex_get_priv_by_id(struct mwifiex_adapter *adapter,
+ 
+ 	for (i = 0; i < adapter->priv_num; i++) {
+ 		if (adapter->priv[i]) {
++			if (adapter->priv[i]->bss_mode == NL80211_IFTYPE_UNSPECIFIED)
++				continue;
++
+ 			if ((adapter->priv[i]->bss_num == bss_num) &&
+ 			    (adapter->priv[i]->bss_type == bss_type))
+ 				break;
+diff --git a/drivers/net/wireless/rsi/rsi_common.h b/drivers/net/wireless/rsi/rsi_common.h
+index a13f08fd86..1ba8e1356e 100644
+--- a/drivers/net/wireless/rsi/rsi_common.h
++++ b/drivers/net/wireless/rsi/rsi_common.h
+@@ -70,12 +70,11 @@ static inline int rsi_create_kthread(struct rsi_common *common,
+ 	return 0;
+ }
+ 
+-static inline int rsi_kill_thread(struct rsi_thread *handle)
++static inline void rsi_kill_thread(struct rsi_thread *handle)
+ {
+ 	atomic_inc(&handle->thread_done);
+ 	rsi_set_event(&handle->event);
+-
+-	return kthread_stop(handle->task);
++	wait_for_completion(&handle->completion);
+ }
+ 
+ void rsi_mac80211_detach(struct rsi_hw *hw);
+diff --git a/net/wireless/nl80211.c b/net/wireless/nl80211.c
+index 3e2c1ec94a..60c48455bf 100644
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -2707,6 +2707,11 @@ static int parse_monitor_flags(struct nlattr *nla, u32 *mntrflags)
+ 		if (flags[flag])
+ 			*mntrflags |= (1<<flag);
+ 
++	/* cooked monitor mode is incompatible with other modes */
++	if (*mntrflags & MONITOR_FLAG_COOK_FRAMES &&
++	    *mntrflags != MONITOR_FLAG_COOK_FRAMES)
++		return -EOPNOTSUPP;
++
+ 	return 0;
+ }
+ 
+@@ -2763,6 +2768,8 @@ static int nl80211_set_interface(struct sk_buff *skb, struct genl_info *info)
+ 
+ 		if (ntype != NL80211_IFTYPE_MESH_POINT)
+ 			return -EINVAL;
++		if (otype != NL80211_IFTYPE_MESH_POINT)
++			return -EINVAL;
+ 		if (netif_running(dev))
+ 			return -EBUSY;
+ 
+@@ -10448,6 +10455,8 @@ static int nl80211_set_coalesce(struct sk_buff *skb, struct genl_info *info)
+ error:
+ 	for (i = 0; i < new_coalesce.n_rules; i++) {
+ 		tmp_rule = &new_coalesce.rules[i];
++		if (!tmp_rule)
++			continue;
+ 		for (j = 0; j < tmp_rule->n_patterns; j++)
+ 			kfree(tmp_rule->patterns[j].mask);
+ 		kfree(tmp_rule->patterns);
+diff --git a/net/wireless/radiotap.c b/net/wireless/radiotap.c
+index 722da61643..5fbde88115 100644
+--- a/net/wireless/radiotap.c
++++ b/net/wireless/radiotap.c
+@@ -238,14 +238,14 @@ int ieee80211_radiotap_iterator_next(
+ 		default:
+ 			if (!iterator->current_namespace ||
+ 			    iterator->_arg_index >= iterator->current_namespace->n_bits) {
+-				if (iterator->current_namespace == &radiotap_ns)
+-					return -ENOENT;
+ 				align = 0;
+ 			} else {
+ 				align = iterator->current_namespace->align_size[iterator->_arg_index].align;
+ 				size = iterator->current_namespace->align_size[iterator->_arg_index].size;
+ 			}
+ 			if (!align) {
++				if (iterator->current_namespace == &radiotap_ns)
++					return -ENOENT;
+ 				/* skip all subsequent data */
+ 				iterator->_arg = iterator->_next_ns_data;
+ 				/* give up on this namespace */
+diff --git a/net/wireless/reg.c b/net/wireless/reg.c
+index 543acad11d..3d626b3035 100644
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -387,7 +387,8 @@ static bool is_an_alpha2(const char *alpha2)
+ {
+ 	if (!alpha2)
+ 		return false;
+-	return isalpha(alpha2[0]) && isalpha(alpha2[1]);
++	return isascii(alpha2[0]) && isalpha(alpha2[0]) &&
++	       isascii(alpha2[1]) && isalpha(alpha2[1]);
+ }
+ 
+ static bool alpha2_equal(const char *alpha2_x, const char *alpha2_y)
+diff --git a/net/wireless/scan.c b/net/wireless/scan.c
+index 06a82a1b9b..f91a20bc02 100644
+--- a/net/wireless/scan.c
++++ b/net/wireless/scan.c
+@@ -1282,10 +1282,14 @@ int cfg80211_wext_siwscan(struct net_device *dev,
+ 	wiphy = &rdev->wiphy;
+ 
+ 	/* Determine number of channels, needed to allocate creq */
+-	if (wreq && wreq->num_channels)
++	if (wreq && wreq->num_channels) {
++		/* Passed from userspace so should be checked */
++		if (unlikely(wreq->num_channels > IW_MAX_FREQUENCIES))
++			return -EINVAL;
+ 		n_channels = wreq->num_channels;
+-	else
++	} else {
+ 		n_channels = ieee80211_get_num_supported_channels(wiphy);
++	}
+ 
+ 	creq = kzalloc(sizeof(*creq) + sizeof(struct cfg80211_ssid) +
+ 		       n_channels * sizeof(void *),
+diff --git a/net/wireless/util.c b/net/wireless/util.c
+index 2b22e42d27..7431cdd580 100644
+--- a/net/wireless/util.c
++++ b/net/wireless/util.c
+@@ -777,12 +777,30 @@ unsigned int cfg80211_classify8021d(struct sk_buff *skb,
+ 	}
+ 
+ 	switch (skb->protocol) {
+-	case htons(ETH_P_IP):
+-		dscp = ipv4_get_dsfield(ip_hdr(skb)) & 0xfc;
++	case htons(ETH_P_IP): {
++		const struct iphdr *iph;
++		struct iphdr _iph;
++
++		iph = skb_header_pointer(skb, sizeof(struct ethhdr),
++					 sizeof(*iph), &_iph);
++		if (!iph)
++			return 0;
++
++		dscp = ipv4_get_dsfield(iph) & 0xfc;
+ 		break;
+-	case htons(ETH_P_IPV6):
+-		dscp = ipv6_get_dsfield(ipv6_hdr(skb)) & 0xfc;
++	}
++	case htons(ETH_P_IPV6): {
++		const struct ipv6hdr *ip6h;
++		struct ipv6hdr _ip6h;
++
++		ip6h = skb_header_pointer(skb, sizeof(struct ethhdr),
++					  sizeof(*ip6h), &_ip6h);
++		if (!ip6h)
++			return 0;
++
++		dscp = ipv6_get_dsfield(ip6h) & 0xfc;
+ 		break;
++	}
+ 	case htons(ETH_P_MPLS_UC):
+ 	case htons(ETH_P_MPLS_MC): {
+ 		struct mpls_label mpls_tmp, *mpls;
+diff --git a/net/wireless/wext-core.c b/net/wireless/wext-core.c
+index 9a929010ea..8c384ddad1 100644
+--- a/net/wireless/wext-core.c
++++ b/net/wireless/wext-core.c
+@@ -1073,6 +1073,10 @@ static int compat_standard_call(struct net_device	*dev,
+ 		return ioctl_standard_call(dev, iwr, cmd, info, handler);
+ 
+ 	iwp_compat = (struct compat_iw_point *) &iwr->u.data;
++
++	/* struct iw_point has a 32bit hole on 64bit arches. */
++	memset(&iwp, 0, sizeof(iwp));
++
+ 	iwp.pointer = compat_ptr(iwp_compat->pointer);
+ 	iwp.length = iwp_compat->length;
+ 	iwp.flags = iwp_compat->flags;
+diff --git a/net/wireless/wext-priv.c b/net/wireless/wext-priv.c
+index 674d426a9d..37d1147019 100644
+--- a/net/wireless/wext-priv.c
++++ b/net/wireless/wext-priv.c
+@@ -228,6 +228,10 @@ int compat_private_call(struct net_device *dev, struct iwreq *iwr,
+ 		struct iw_point iwp;
+ 
+ 		iwp_compat = (struct compat_iw_point *) &iwr->u.data;
++
++		/* struct iw_point has a 32bit hole on 64bit arches. */
++		memset(&iwp, 0, sizeof(iwp));
++
+ 		iwp.pointer = compat_ptr(iwp_compat->pointer);
+ 		iwp.length = iwp_compat->length;
+ 		iwp.flags = iwp_compat->flags;

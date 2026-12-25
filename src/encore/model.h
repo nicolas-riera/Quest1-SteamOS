@@ -17,6 +17,8 @@ struct Game {
 	std::string version;
 	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
 	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
+	//! That was an answer about the game itself: installing it is not offered, and it is not asked again
+	bool refused() const { return error == "no-version" || error == "not-owned" || error == "32-bit" || error == "cpu"; }
 };
 
 enum class Page { Start, Engine, SignIn, Library, Game, About, Files };
@@ -307,7 +309,7 @@ struct Model {
 			g->error = word;
 			if (what == "details" && !stopped) {
 				// an answer about the game is kept; without one (no network, a program that died) it is asked again
-				g->checked = ok || word == "no-version" || word == "not-owned";
+				g->checked = ok || g->refused();
 				if (ok)
 					g->size = uint64_t(j["bytes"].number);
 			} else if (what == "install") {

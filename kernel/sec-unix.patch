@@ -1,0 +1,90 @@
+af_unix: unix_stream_sendpage() and the garbage collector against connect()
+
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs.
+Adapted: Meta's collector counts in-flight references with atomic_long_t (context of 586aecad5). Left out: CVE-2026-64109
+(unix_stream_data_wait), whose fix its author says does not suit kernels before 6.5.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  -            3ac35d01c CVE-2023-4622
+    Kuniyuki Iwashima: af_unix: Fix null-ptr-deref in unix_stream_sendpage().
+  47d8ac011fe1 586aecad5 CVE-2024-26923
+    Michal Luczaj: af_unix: Fix garbage collector racing against connect()
+
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index 7a472b7e6ae0..e7beed38305b 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -2022,6 +2022,7 @@ static ssize_t unix_stream_sendpage(struct socket *socket, struct page *page,
+ 
+ 	if (false) {
+ alloc_skb:
++		spin_unlock(&other->sk_receive_queue.lock);
+ 		unix_state_unlock(other);
+ 		mutex_unlock(&unix_sk(other)->iolock);
+ 		newskb = sock_alloc_send_pskb(sk, 0, 0, flags & MSG_DONTWAIT,
+@@ -2061,6 +2062,7 @@ alloc_skb:
+ 		init_scm = false;
+ 	}
+ 
++	spin_lock(&other->sk_receive_queue.lock);
+ 	skb = skb_peek_tail(&other->sk_receive_queue);
+ 	if (tail && tail == skb) {
+ 		skb = newskb;
+@@ -2091,14 +2093,11 @@ alloc_skb:
+ 	atomic_add(size, &sk->sk_wmem_alloc);
+ 
+ 	if (newskb) {
+-		err = unix_scm_to_skb(&scm, skb, false);
+-		if (err)
+-			goto err_state_unlock;
+-		spin_lock(&other->sk_receive_queue.lock);
++		unix_scm_to_skb(&scm, skb, false);
+ 		__skb_queue_tail(&other->sk_receive_queue, newskb);
+-		spin_unlock(&other->sk_receive_queue.lock);
+ 	}
+ 
++	spin_unlock(&other->sk_receive_queue.lock);
+ 	unix_state_unlock(other);
+ 	mutex_unlock(&unix_sk(other)->iolock);
+ 
+diff --git a/net/unix/garbage.c b/net/unix/garbage.c
+index 5a8e205ebb7d..a8c2d61c6031 100644
+--- a/net/unix/garbage.c
++++ b/net/unix/garbage.c
+@@ -303,12 +303,23 @@ void unix_gc(void)
+ 	 * receive queues.  Other, non candidate sockets _can_ be
+ 	 * added to queue, so we must make sure only to touch
+ 	 * candidates.
++	 *
++	 * Embryos, though never candidates themselves, affect which
++	 * candidates are reachable by the garbage collector.  Before
++	 * being added to a listener's queue, an embryo may already
++	 * receive data carrying SCM_RIGHTS, potentially making the
++	 * passed socket a candidate that is not yet reachable by the
++	 * collector.  It becomes reachable once the embryo is
++	 * enqueued.  Therefore, we must ensure that no SCM-laden
++	 * embryo appears in a (candidate) listener's queue between
++	 * consecutive scan_children() calls.
+ 	 */
+ 	list_for_each_entry_safe(u, next, &gc_inflight_list, link) {
++		struct sock *sk = &u->sk;
+ 		long total_refs;
+ 		long inflight_refs;
+ 
+-		total_refs = file_count(u->sk.sk_socket->file);
++		total_refs = file_count(sk->sk_socket->file);
+ 		inflight_refs = atomic_long_read(&u->inflight);
+ 
+ 		BUG_ON(inflight_refs < 1);
+@@ -317,6 +328,11 @@ void unix_gc(void)
+ 			list_move_tail(&u->link, &gc_candidates);
+ 			__set_bit(UNIX_GC_CANDIDATE, &u->gc_flags);
+ 			__set_bit(UNIX_GC_MAYBE_CYCLE, &u->gc_flags);
++
++			if (sk->sk_state == TCP_LISTEN) {
++				unix_state_lock(sk);
++				unix_state_unlock(sk);
++			}
+ 		}
+ 	}
+ 

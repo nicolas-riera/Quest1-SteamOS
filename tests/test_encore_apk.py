@@ -46,6 +46,61 @@ def test_the_rules_of_an_apk(build_native):
     subprocess.run([exe], check=True)
 
 
+def test_a_32_bit_game_is_known_by_the_end_of_its_apk(build_native, tmp_path):
+    """Before its download (encore-cli's details and install): two small reads, and no answer rather than a wrong one."""
+    import io
+    import zipfile
+    exe = build_native('#include "encore/apk_end.h"\n#include <fstream>\n#include <iostream>\n' + r"""
+    int main(int, char** argv) {
+        std::ifstream in(argv[1], std::ios::binary);
+        std::uint64_t size = std::stoull(argv[2]), asked = 0;
+        int reads = 0;
+        const auto code = encore::code_of_apk(size, [&](std::uint64_t offset, std::uint64_t length) {
+            if (offset + length > size) std::exit(9);
+            std::string bytes(length, 0);
+            in.clear(), in.seekg(std::streamoff(offset)), in.read(bytes.data(), std::streamsize(length));
+            bytes.resize(std::size_t(in.gcount()));
+            return ++reads, asked += length, bytes;
+        });
+        const char* word = code ? code->refusal() : "unknown";
+        std::cout << (word ? word : "runs") << " " << reads << " " << asked;
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(SRC)])
+
+    def ask(*members, comment=b"", cut=0, more=b"", size=0):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("assets/data", b"x" * 300000)
+            for name in members:
+                z.writestr(name, b"x")
+            z.comment = comment
+        data = out.getvalue()
+        data = data[:len(data) - cut] + more
+        path = tmp_path / "a.apk"
+        path.write_bytes(data)
+        word, reads, asked = subprocess.run([exe, path, str(size or len(data))], check=True, capture_output=True, text=True, timeout=20).stdout.split()
+        assert int(asked) < 65557 + (1 << 20)
+        return word, int(reads)
+
+    assert ask("lib/armeabi-v7a/libgame.so") == ("32-bit", 1)
+    assert ask("lib/x86_64/libgame.so") == ("cpu", 1)
+    assert ask("lib/armeabi-v7a/libgame.so", "lib/arm64-v8a/libgame.so") == ("runs", 1)
+    assert ask("classes.dex", "lib/readme.txt") == ("runs", 1)  # no code of its own
+    assert ask("lib/armeabi-v7a/libgame.so", comment=b"PK\x05\x06" + b"\0" * 40) == ("32-bit", 1)
+    # as many files as a Unity game has: the list is longer than the first read
+    many = ["assets/bin/Data/%032x" % i for i in range(3000)]
+    assert ask(*many, "lib/armeabi-v7a/libgame.so") == ("32-bit", 2) and ask(*many, "lib/arm64-v8a/libgame.so") == ("runs", 2)
+    for broken in (dict(cut=1), dict(cut=30), dict(more=b"xx"), dict(size=10)):
+        assert ask("lib/armeabi-v7a/libgame.so", **broken)[0] == "unknown", broken
+    assert ask("lib/armeabi-v7a/libgame.so", size=700000)[0] == "unknown"  # not the size Meta said
+
+
+def test_the_end_of_the_apk_is_asked_before_the_download():
+    cli = (SRC / "encore/cli.cpp").read_text(encoding="utf-8")
+    install = cli[cli.index("\nint install("):cli.index("\nint remove(")]
+    assert 0 < install.index("must_run_here(session, plan)") < install.index("manager.enqueue")
+    assert "must_run_here(session, plan)" in cli[cli.index("\nint details("):cli.index("\nint install(")]
+
+
 def libraries(*names):
     return not any(subprocess.run(["g++", "-E", "-x", "c++", "-"], input="#include <%s>\n" % n, text=True,
                                   capture_output=True).returncode for n in names)

@@ -403,6 +403,11 @@ list says which. Venture's compatibility page names 188 games and does not say e
 **Recommendation: A first, then C if a game that matters is too slow.** A is known to work with these games on PCs and needs nothing new; C replaces only the translator, keeps all that A brings back, and is what "native speed" means here. B is not worth it. A 32-bit game on Vulkan runs
 with none of them: the engine's 32-bit side has no Vulkan [R].
 
+**Said before the download** (2026-12-25). Such a game of the store was downloaded whole, and refused at its start only (seen with one, a free demo). What Venture's code reads of Meta's answers has
+nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
+requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. The page then says "32-bit apps do not run" and offers no "Install". An end
+that does not come, or cannot be read, holds nothing up. Made-up APKs [T]; **Meta's servers not asked yet**, it takes a signed-in headset.
+
 ## Ownership
 
 What Venture does, read for this [R]: the game's own check (`ovr_Entitlement_GetIsViewerEntitled`) becomes a question to Meta about that
@@ -502,6 +507,9 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks
   them, by SteamOS's older way (a `.desktop` file and a `steam://` link), which cannot remove. An entry taken out by hand stays out. Tested against a made-up
   Steam [T], not on the headset: the names and arguments of Steam's functions are from memory [G].
+- **What an uninstalled game takes with it** (2026-12-25), besides its files, cache and pictures: its empty folders and its last two logs (`encore/leftovers.h`), and the 72 Hz that `driver_quest1`
+  wrote for it in SteamVR's settings ("72, whatever the panels run at"). When its entry leaves SteamVR's manifest, `encore-setup.py` has SteamVR forget it (`vrdash forget KEY`), or changes the file itself
+  while SteamVR is down. Its saves stay, the time its trial was played, and what else was set for it in SteamVR [T]; not on the headset yet.
 - A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.

@@ -1,23 +1,25 @@
 #!/bin/bash
 # Build the native boot image (kernel + initramfs) from public sources only:
-#   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
+#   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel), brought from Linux 4.4.205 to 4.4.302 by kernel.org's
+#     incremental patches (kernel/stable-4.4.302.sha256) + kernel/stable-4.4.302-resolution.patch, then kernel/quest1-kernel.patch
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch + kernel/fan-full.patch
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
-#     + kernel/kgsl-map-retry.patch + kernel/kgsl-starve.patch + kernel/vidc-output-buffers.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
+#     + kernel/kgsl-map-retry.patch + kernel/kgsl-starve.patch + kernel/vidc-output-buffers.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
-#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch + kernel/boot-bench-short.patch
+#     + kernel/sec-*.patch (security, docs/kernel-security.md), config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
 # tools/mknative.sh holo, without the stock boot image (the header values are written here) and
 # with the kernel's built-in trusted keys left empty (that build used Meta's verity cert).
 # Runs on any x86_64 Debian/Ubuntu with
-#   bc bison flex libssl-dev device-tree-compiler cpio gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip
+#   bc bison flex libssl-dev device-tree-compiler cpio gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip xz-utils
 # usage: build-boot.sh kernel <workdir> <kernel-out dir>      (Image.gz-dtb + gen_init_cpio)
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
@@ -35,6 +37,7 @@ fetch() { curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$2" "$1";
 
 KREPO=https://github.com/facebookincubator/oculus-linux-kernel.git
 KCOMMIT=6929f734ce0e602018790ff3a52dc7bad646af60 # oculus-quest-kernel-master
+STABLE=https://cdn.kernel.org/pub/linux/kernel/v4.x/incr
 TC=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86
 TCREF=refs/heads/android10-release
 MAGISK=https://github.com/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk
@@ -60,6 +63,18 @@ kernel() {
 		git -C kernel checkout -q FETCH_HEAD
 	fi
 	git -C kernel reset -q --hard $KCOMMIT && git -C kernel clean -qfdx
+	# Linux 4.4.302: the stable releases after Meta's 4.4.205, as kernel.org's incremental patches checked against
+	# kernel/stable-4.4.302.sha256. Their hunks that do not fit Meta's tree are dropped, and
+	# kernel/stable-4.4.302-resolution.patch brings those files to the merge of both (issue #179, docs/kernel-security.md)
+	mkdir -p stable
+	while read -r sum f; do
+		echo "$sum  stable/$f" | sha256sum -c --status 2>/dev/null || fetch "$STABLE/$f" "stable/$f"
+		echo "$sum  stable/$f" | sha256sum -c --status || { echo "stable/$f: not the published file"; exit 1; }
+		xz -dc "stable/$f" > stable/inc.patch
+		git -C kernel apply --reject --whitespace=nowarn "$W/stable/inc.patch" >/dev/null 2>&1 || true
+		find kernel -name '*.rej' -delete
+	done < <(tr -d '\r' < "$P/kernel/stable-4.4.302.sha256")
+	git -C kernel apply "$P/kernel/stable-4.4.302-resolution.patch"
 	git -C kernel apply "$P/kernel/quest1-kernel.patch"
 	# holo.img sits on ext4, where Meta disabled punch hole: no failing discards on loop0
 	git -C kernel apply "$P/kernel/loop-no-discard-on-ext4.patch"
@@ -115,9 +130,6 @@ kernel() {
 	# the video decoder's driver freed a buffer that was still in its list when a later one could not be had: a stream that started
 	# while memory was short took the whole headset down, minutes later or at once
 	git -C kernel apply "$P/kernel/vidc-output-buffers.patch"
-	# priority-inheriting locks: Linux 4.4.302's futex_lock_pi and rtmutex.c, without the unlock that spun for up to 50 ms
-	# in SteamVR's real-time thread (docs/performance.md, 2026-12-22)
-	git -C kernel apply "$P/kernel/futex-pi-livelock.patch"
 	# zram compresses pages of 4 KB: zstd's tables for that size (32 KB instead of 768), less than half the time a page
 	git -C kernel apply "$P/kernel/zstd-page-params.patch"
 	# vm.swappiness counts for every cgroup (they had kept 60, from before systemd sets it), and may go up to 200
@@ -141,6 +153,14 @@ kernel() {
 	git -C kernel apply "$P/kernel/panel-60hz.patch"
 	# WPA3 Wi-Fi: wpa_supplicant asks for it as "WPA version 3", which Meta's cfg80211 refused (issue #178)
 	git -C kernel apply "$P/kernel/wifi-wpa3-version.patch"
+	# security fixes that Meta's 4.4 lacks and that something can reach here: from the air, the network, or any program (issue #179,
+	# docs/kernel-security.md). One file per area; the header says what, from where, and which CVE
+	# then CIP's fixes after 4.4.302, one file per area, as published (each may touch files of the ones before it)
+	for s in bluetooth-frames wifi-scan wifi-driver net-input futex-requeue cpu-timers netfilter packet tc unix mm ptrace kgsl bpf-unprivileged \
+		cip-mm cip-fs cip-ext4 cip-btrfs cip-kernel cip-security cip-net cip-netfilter cip-xfrm cip-bluetooth cip-wifi cip-usb cip-input \
+		cip-sound cip-drivers cip-arch cip-other; do
+		git -C kernel apply "$P/kernel/sec-$s.patch"
+	done
 	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
 	LEPTON=/dev/null
 	if [ -n "${Q1_LEPTON:-}" ]; then
