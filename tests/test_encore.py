@@ -887,11 +887,11 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
     os.makedirs(setup.art("10001")[1])
     (Path(setup.art("10001")[1]) / "wide.jpg").write_bytes(b"picture")
     want = {"app": {"name": "Encore"}, "10001": {"name": "One\nof  two"}, "10002": {"name": "Two"}}
-    state = {"app": 3000000001, "10001": 2590261217, "10002": None}  # the second was added the older way: no number
+    state = {"app": 3000000001, "10001": 1234567890, "10002": None}  # the second was added the older way: no number
     setup.register(want, state)
     apps = {a["app_key"]: a for a in json.loads(Path(setup.VRMANIFEST).read_text(encoding="utf-8"))["applications"]}
-    assert set(apps) == {"steam.app.2590261217", "encore.app.10002"}  # not the app itself
-    one = apps["steam.app.2590261217"]
+    assert set(apps) == {"steam.app.1234567890", "encore.app.10002"}  # not the app itself
+    one = apps["steam.app.1234567890"]
     assert one["strings"]["en_us"]["name"] == "One of two" and one["arguments"] == "play 10001"
     assert one["image_path"].endswith("wide.jpg") and "image_path" not in apps["encore.app.10002"]
     assert calls == [("manifest", setup.VRMANIFEST)]
@@ -906,11 +906,24 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
 def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
     int main() {
-        std::printf("%s %s %llu", encore::vr_key("10001", 2590261217u).c_str(), encore::vr_key("10001", 0).c_str(),
-                    (unsigned long long)encore::steam_game_id(2590261217u));
+        std::printf("%s %s %llu", encore::vr_key("10001", 1234567890u).c_str(), encore::vr_key("10001", 0).c_str(),
+                    (unsigned long long)encore::steam_game_id(1234567890u));
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()
-    assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
+    assert out == [setup.vr_key("10001", 1234567890), setup.vr_key("10001", None), str((1234567890 << 32) | 0x02000000)]
+
+
+def test_a_running_games_key_for_the_driver(setup, tmp_path, monkeypatch, capsys, root):
+    # driver_quest1 gives the game 72 Hz under this key (quest1_rate_lock.h)
+    monkeypatch.setattr(setup, "STATE", str(tmp_path / "steam.json"))
+    assert setup.vr_key_of("10001") == "encore.app.10001"
+    (tmp_path / "steam.json").write_text('{"app": 1, "10001": 1234567890}')
+    assert setup.main(["vrkey", "10001"]) == 0
+    assert capsys.readouterr().out == "steam.app.1234567890\n"
+    (tmp_path / "steam.json").write_text("[")
+    assert setup.vr_key_of("10001") == "encore.app.10001"
+    run = open(root + "/src/encore/encore-run", encoding="utf-8").read()
+    assert 'vrkey "$2" > "$G-key.new"' in run and 'rm -f "$W" "$G" "$G-key"' in run
 
 
 def test_the_libraries_are_checked_with_a_zips_crc(build_native):
@@ -1101,7 +1114,7 @@ def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(bui
 @posix
 def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
     """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: a frame that
-    ends just after that moment took two periods. Beside the drawing it takes one, and only a game that can keep the rate goes that way."""
+    ends just after that moment took two periods. Beside the drawing it takes one, and only a quick game waits in turn."""
     exe = build_native('#include "encore/next_frame.h"\n#include <cassert>\n#include <chrono>\n' + r"""
     using namespace std::chrono;
     constexpr auto period = milliseconds(22);  // twice the headset's, for a busy PC
@@ -1112,42 +1125,23 @@ def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
     int main() {
         using encore::Drawing;
         constexpr std::int64_t hz72 = 13'888'889, hz90 = 11'111'111, hz104 = 9'615'385;
-        auto draws = [](Drawing& d, std::int64_t ns, int frames, std::int64_t end = 700'000) { for (int i = 0; i < frames; ++i) d.took(ns), d.ended(end); };
+        auto draws = [](Drawing& d, std::int64_t ns, int frames) { for (int i = 0; i < frames; ++i) d.took(ns); };
         Drawing d;
         assert(!d.goes_on(hz90) && !d.goes_on(0));  // nothing known yet
         draws(d, 2'000'000, 40);
         assert(!d.goes_on(hz90));
         draws(d, 900'000'000, 1), draws(d, 2'000'000, 40);  // a hitch alone wears off
         assert(!d.goes_on(hz90));
-        // Beat Saber's song, measured: 11.65 ms in turn, 13.7 beside the wait. Every vsync of 72 Hz; of 90 and 104 every second one
-        for (auto period : {hz90, hz104}) { Drawing song; draws(song, 11'650'000, 40); assert(!song.goes_on(period)); }
-        Drawing song;
-        draws(song, 11'650'000, 40);
-        assert(song.goes_on(hz72));
-        draws(song, 13'700'000, 40);
-        assert(song.goes_on(hz72));
-        // a scene that fits in turn and not beside: tried again after ten seconds, not each frame
-        Drawing edge;
-        draws(edge, 10'900'000, 40);
-        assert(edge.goes_on(hz90));
-        draws(edge, 13'000'000, 40);
-        assert(!edge.goes_on(hz90));
-        draws(edge, 10'900'000, 600);
-        assert(!edge.goes_on(hz90));
-        draws(edge, 10'900'000, 200);
-        assert(edge.goes_on(hz90));
-        draws(edge, 4'500'000, 40);
-        assert(edge.goes_on(hz90));  // between the two marks: as before
-        draws(edge, 3'000'000, 40);
-        assert(!edge.goes_on(hz90));
-        // the GPU is behind
-        Drawing gpu;
-        draws(gpu, 8'000'000, 40, 8'500'000);
-        assert(!gpu.goes_on(hz104));
-        draws(gpu, 8'000'000, 40);
-        assert(gpu.goes_on(hz104));
-        draws(gpu, 8'000'000, 40, 8'500'000);
-        assert(!gpu.goes_on(hz104));
+        // Beat Saber's song and what a full GPU makes of it: beside the wait at every rate, also when a frame needs more than a period
+        for (auto period : {hz72, hz90, hz104}) for (std::int64_t ns : {11'650'000, 13'700'000, 20'000'000}) { Drawing song; draws(song, ns, 40); assert(song.goes_on(period)); }
+        draws(d, 12'000'000, 40);
+        assert(d.goes_on(hz90));
+        draws(d, 4'500'000, 40);
+        assert(d.goes_on(hz90));  // between the two marks: as before
+        draws(d, 3'000'000, 40);
+        assert(!d.goes_on(hz90));
+        draws(d, 4'500'000, 40);
+        assert(!d.goes_on(hz90));
 
         // back to the plain order: from the frame being drawn, once the host has begun it; never past a frame that is asked for
         static_assert(!encore::only_ahead(false, false, false) && !encore::only_ahead(true, true, true));
@@ -1199,6 +1193,13 @@ def test_the_next_frame_is_asked_for_once_and_met_by_its_end():
     assert "if (XR_SUCCEEDED(result) && ahead_next) ask_next_frame(async ? host_waiter : nullptr);" in code
     assert "next_frame.drain();" in code and "next_frame.cancel();" in code  # a session that ends, or is lost, leaves nobody waiting
     assert code.index("next_frame.take()") < code.index("ahead_info.displayTime = host->frame.predictedDisplayTime")
+
+
+def test_the_garbage_of_the_start_is_not_left_for_the_first_song():
+    """patches/24: it was collected a minute later, out of zram, 13 to 15 s into the first song: 1.2 s without a frame (2026-12-25)."""
+    code = added("24-java-garbage.patch")
+    assert "ForceGarbageCollection()" in code and "java::collect_start_garbage();" in code and "once.exchange(true)" in code
+    assert '"-XX:MaxHeapFreeRatio=40"' in code
 
 
 @posix

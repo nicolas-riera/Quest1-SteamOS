@@ -43,6 +43,7 @@
 
 #include "../vklayer-steamvr/quest1_display_proto.h"
 #include "../vklayer-steamvr/quest1_logcap.h"
+#include "../vklayer-steamvr/quest1_rate_lock.h"
 #include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 #include "../monado/src/xrt/compositor/main/quest1_lens_decenter.h"
 #include "battery.h"
@@ -51,6 +52,7 @@
 #include "quest1_hmd_pose.h"
 #include "quest1_lens_model.h"
 #include "controllers.h"
+#include "quest_game.h"
 #include "wmr.h"
 
 #include <atomic>
@@ -179,6 +181,13 @@ static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fre
 		return true;
 	}
 	return false;
+}
+
+//! What this driver and vrcompositor's layer say to each other while a Quest game runs (quest1_rate_lock.h), null: no page
+static q1_rate_lock *RateLock()
+{
+	static q1_rate_lock *const l = q1_lock_map(Q1_LOCK_FILE);
+	return l;
 }
 
 //! The panels' refresh rates (docs/direct-scanout.md, "90 Hz"): 72 Hz without Monado's page

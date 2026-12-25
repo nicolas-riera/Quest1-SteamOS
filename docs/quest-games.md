@@ -296,9 +296,23 @@ It meets the answer when it ends the frame, so no more than one is ever on its w
 time 63 % is the game's own code, 13 % the engine's, 12 % the kernel's; of the render thread's 41 % is Qualcomm's OpenGL, 19 % the game's, 18 % the engine's; both at 0.3 instructions a cycle, waiting for memory whose clock is at its top [M].
 72 Hz is what Horizon OS ran it at.
 
-So a game goes on beside the wait only when it keeps the rate that way (`Drawing`): not when it draws for longer than a period, and then SteamVR's order gives it every second vsync, evenly, where 57 at 90 Hz were 11 and 22 ms in turn; not when it is
-quick, and has younger poses in turn; not when SteamVR takes long to accept its pictures, the GPU being behind; and not under the dashboard, where the first form had 33.5 frames a second at 104 Hz against 37.9 in turn. That form also never went back
-to the plain order once it had left it, which may be why; no trace was taken there [G]. **The rule is not measured on the headset yet**, nor the spectator's view.
+**When (2026-12-25).** Every game but a quick one goes on beside the wait (`Drawing`: it draws for more than 45 % of a period). For a night the rule was narrower: in turn when a frame takes longer than a period, when the GPU is behind, and when the game is not in front. That
+was wrong. With the room view or the dashboard SteamVR takes the focus from the game, the GPU is nearly full, and in turn the game falls to every second vsync and stays there. Beat Saber within one song of 110 s, 72 Hz, the owner's settings, a recorded head, two
+controllers, 13 s a scene, one run each [M]:
+
+| Frames a second of the game | in turn | beside the wait |
+| --- | ---: | ---: |
+| alone; with the spectator | 71.6; 71.5 | 71.9 with the spectator |
+| room view; with the spectator | 51.2; 50.0 | 65.2; 58.6 |
+| dashboard, Steam's pages changed and scrolled; with the spectator | 56.8; 35.6 | 68.7; 66.5 |
+| SteamVR's settings scrolled; with the spectator | 68.2; 58.8 | 64.8; 53.0 |
+
+(The dashboard in turn has a stall of 2.7 s in it, below. Another run beside the wait had 65.5, 53.6, 65.5 and 58.7 in the last four.) SteamVR's settings are the one scene that is not better for it. The spectator had 35.8 to 35.9 pictures a second everywhere, Monado no late commit.
+
+**What still keeps these scenes from 72 is the GPU**, 95 to 98 % busy with the dashboard in use, in ms of each 13.9: the game 5.5, Monado's warp 3.4, vrcompositor 1.6, Steam's page 1.5, the engine's copy 0.8 [M]. Nearly every slow frame of the game's waits at its end, for SteamVR; hardly one for memory.
+
+**The size a song is drawn at.** Beat Saber's song has 1008x1120 an eye here: its menu draws 1.2 times what it is told, so it is told 1/1.2 of 1216x1344 ("The field of view"). Told the whole size, as Horizon OS did, the song has 1216x1344 and 65 to 69 frames a second alone, 52 with the room view
+[M, `VENTURE_EYE_SCALE=off`]. Foveation is what the game asks for, level 3 of 4, and works.
 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
@@ -360,6 +374,10 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
 - **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
   Not done: to be decided with the first game that needs it.
+
+**The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
+Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
+anyway, in 0.7 to 0.9 s on a thread of its own, and the heap gives back what it does not use (patch 24). Three starts of three without a stall in the song [M]. The stall of 1.2 to 1.4 s while a song is loaded, 1 to 2 s before it begins, is the game's own and as long as before.
 
 **A game that stands still in its own collector (2026-12-25).** One start of Beat Saber among the 40 or so of that night never drew again, 35 s after it began [M]. In the engine's log seven of its threads wait in the signal handler of Unity's collector (`sigsuspend`), and the main thread waits
 for a lock; one of the seven had been waiting for the collector's own lock, which the thread that stops the others holds [R, the game's code at these addresses]. Likely the main thread needs a lock that a stopped one holds: neither can go on, and nothing outside
@@ -648,6 +666,35 @@ is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboar
 **A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
 `additionalFramesToPredict`) [R]. Tried on 2026-12-25 with Beat Saber in a song at 72 Hz, `framesToThrottle` 1 under the game's key: 36.0 fps, every frame shown twice
 (28.2 ms each), 71.8 again without it.
+
+### 72, whatever the panels run at
+
+2026-12-25, the owner's idea. These games were made for 72 Hz on this very CPU, and Beat Saber needs 13.7 ms a frame ("A frame's time"): at 90 and 104 Hz it had 57 to 58 frames
+a second, fewer than at 72, since each frame that misses one of the panels' vsyncs waits for the next. So while a Quest game runs, SteamVR is at 72 and the panels, with Monado, stay at
+the rate chosen (`src/vklayer-steamvr/quest1_rate_lock.h` has the parts):
+
+- `encore-run` leaves the game's application key in `$XDG_RUNTIME_DIR/encore-game-key`, and `driver_quest1` writes `preferredRefreshRate` 72 under it, SteamVR's own setting for
+  one application. vrcompositor then presents for 72 and tells the game 13.9 ms a frame. A rate that somebody chose for that game is left alone.
+- The driver says which rate the panels are to keep, and the layer asks Monado for that one instead of vrcompositor's.
+- vrcompositor's vblanks come from a clock of 72 Hz that is a share of the panels' measured period (9 of 13 at 104 Hz), so the two do not drift, and `GetTimeSinceLastVsync` answers from
+  the same clock.
+
+At 60 Hz the game has 60. The head's turns are smooth at the panels' rate, by Monado; what moves in the game is not quite even, since 72 does not go into 80, 90 or 104.
+
+On the headset, the same day [M]: Beat Saber in a song, 12 to 13 s a scene, one run each, with the wait of "The wait at a frame's start":
+
+| Panels | alone | with the spectator | dashboard open and scrolled, with the spectator | Monado |
+| --- | ---: | ---: | ---: | --- |
+| 90 Hz | 71.8 | 71.2 | 58.2 | 86 to 90 warps a second |
+| 104 Hz | 71.7 | 71.4 | 63.7 | 99 to 104; 81 to 95 with the dashboard |
+
+vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
+
+**The game's end.** SteamVR takes some 15 s to go back to its own rate. The driver's word for the panels ended with the game, so they went from 90 to 72 Hz and back; at 104 Hz that would be a power cycle each way. It speaks for them 40 s longer now (`q1_lock_holds`), and at 104 Hz they stay. The same after `encore-cli` and
+`encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.
+
+**Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
+prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the hands and the head's movement shift is not [G]. Open.
 
 ## The start of a game
 

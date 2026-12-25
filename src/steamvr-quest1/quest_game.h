@@ -29,6 +29,18 @@ inline bool Runs(const char *file, const char *proc = "/proc")
 	return got && !strcmp(name, "encore-cli\n");
 }
 
+//! The running game's application key in SteamVR, which encore-run leaves in this file; empty: not there (yet)
+inline std::string Key(const char *file)
+{
+	char key[128] = "";
+	if (FILE *f = fopen(file, "r")) {
+		if (fscanf(f, "%127[A-Za-z0-9._-]", key) != 1)
+			key[0] = 0;
+		fclose(f);
+	}
+	return key;
+}
+
 //! The left button's presses: where each one goes is settled when it begins
 struct Press
 {

@@ -9,6 +9,7 @@
   encore-setup.py steam wait       the same once Steam is up (the first start of the headset)
   encore-setup.py files            the APKs and ZIPs that can be installed, newest first: the home folder (Downloads, what
                                    was copied from a PC: docs/pc-access.md) and USB storage
+  encore-setup.py vrkey GAME       (encore-run) a game's application key in SteamVR, by itself on a line
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
@@ -441,6 +442,16 @@ def vr_key(key, number):
     return "steam.app.%d" % number if number else "encore.app.%s" % key
 
 
+def vr_key_of(key):
+    """The same, of a game by its number alone, for encore-run: Steam's entry is looked up."""
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            number = json.load(f).get(key)
+    except (OSError, ValueError, AttributeError):
+        number = None
+    return vr_key(key, number if isinstance(number, int) else None)
+
+
 def vr_manifest(want, state):
     """SteamVR's manifest of the installed games; one that was uninstalled is not in it."""
     apps = []
@@ -600,6 +611,8 @@ def main(argv):
             callback(args[0])
         elif command == "steam" and args in ([], ["wait"]):
             steam(bool(args))
+        elif command == "vrkey" and len(args) == 1:
+            print(vr_key_of(args[0]))
         elif command == "files" and not args:
             say(ok=True, files=files(places()))
         elif command == "remove":

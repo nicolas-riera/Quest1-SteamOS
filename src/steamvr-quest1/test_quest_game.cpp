@@ -33,6 +33,16 @@ int main()
 	put(flag, "-1");
 	assert(!runs());
 
+	// its key in SteamVR, from encore-run
+	const std::string k = d + "/encore-game-key";
+	assert(q1game::Key(k.c_str()).empty());
+	put(k, "steam.app.1234567890\n");
+	assert(q1game::Key(k.c_str()) == "steam.app.1234567890");
+	put(k, "../x y\n");
+	assert(q1game::Key(k.c_str()) == "..");
+	put(k, "\n");
+	assert(q1game::Key(k.c_str()).empty());
+
 	q1game::Press press;
 	assert(!press.ToGame(false, true));
 	assert(press.ToGame(true, true));   // pressed during a game: the game's
@@ -42,7 +52,7 @@ int main()
 	assert(!press.ToGame(true, true));  // a game starting under a held button takes nothing
 	assert(!press.ToGame(false, true));
 	assert(press.ToGame(true, true));
-	for (const char *f : {"/proc/4242/comm", "/encore-game"})
+	for (const char *f : {"/proc/4242/comm", "/encore-game", "/encore-game-key"})
 		unlink((d + f).c_str());
 	rmdir(p.c_str()), rmdir(proc.c_str()), rmdir(dir);
 	return 0;
