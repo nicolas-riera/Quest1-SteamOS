@@ -2795,6 +2795,7 @@ fn wire(ui: &Main) {
         ui.window().with_winit_window(|w| {
             let _ = w.drag_window();
         });
+        let_go(ui);
     }));
     let w = ui.as_weak();
     a.on_resize(move |side| {
@@ -2804,6 +2805,7 @@ fn wire(ui: &Main) {
             ui.window().with_winit_window(|w| {
                 let _ = w.drag_resize_window(SIDES[side.clamp(0, 7) as usize]);
             });
+            let_go(&ui);
         }
     });
     #[cfg(target_os = "macos")]
@@ -2818,6 +2820,20 @@ fn wire(ui: &Main) {
             slint::CloseRequestResponse::HideWindow
         }
     });
+}
+
+/// The desktop moves or resizes the window from here on, and on Linux it keeps the mouse for that: on Wayland the button's release never comes
+/// to the app. Slint then held the title bar for pressed, gave it every click after that one, and each began a move again: nothing in the window
+/// answered any more (issue #192). So the button is let go here, once Slint is done with the press.
+fn let_go(ui: &Main) {
+    if cfg!(target_os = "linux") {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = w.upgrade() {
+                ui.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
+            }
+        });
+    }
 }
 
 /// The app has no menu bar on macOS (sys::select_backend): Command+Q and Command+W close as the window's button does, Command+M
@@ -3705,6 +3721,29 @@ mod tests {
         drop(f);
         std::fs::remove_dir_all(d).unwrap();
         STATE.with(|s| *s.borrow_mut() = None);
+
+        // the desktop took the mouse to move the window, and its release never came (Linux): the next click is the button's it is on
+        if cfg!(target_os = "linux") {
+            use slint::platform::{PointerEventButton::Left, WindowEvent};
+            let w = ui.window();
+            w.set_size(slint::PhysicalSize::new(1280, 800));
+            let _ = ui.show();
+            let to = |x: f32, y: f32| w.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+            let down = |x: f32, y: f32| w.dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y), button: Left });
+            let up = |x: f32, y: f32| w.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, y), button: Left });
+            app.set_settings_open(false);
+            for _ in 0..2 {
+                to(640.0, 22.0);
+                down(640.0, 22.0);
+                std::thread::sleep(Duration::from_millis(5));
+                slint::platform::update_timers_and_animations();
+            }
+            let gear = 1280.0 - 3.5 * 48.0;
+            to(gear, 22.0);
+            down(gear, 22.0);
+            up(gear, 22.0);
+            assert!(app.get_settings_open(), "the title bar still holds the mouse");
+        }
     }
 
     #[test]
