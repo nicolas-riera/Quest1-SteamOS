@@ -169,6 +169,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   [SECS] [AHEAD]` compares SteamVR's pose predicted AHEAD seconds with its pose when that time comes: how right the
   driver's turn rate is (docs/controllers-native.md, "The controllers' turn rate"). Build as `posecheck.cpp`, with
   the headers in `/opt/steamvr/tools/hellovr_vulkan_linux/src/openvr/headers`; run as steamos.
+- `wpa3-try.sh NAME PASSWORD_FILE [SECONDS] [shim]`: joins a WPA3 or WPA2/WPA3 Wi-Fi network as Steam does (key
+  management SAE alone) for some seconds, writes what happened to `/run/q1wpa3.txt`, and goes back to the network of before
+  by itself. With `shim`, on a kernel without `kernel/wifi-wpa3-version.patch` too (docs/rootfs-build.md, "Wi-Fi: WPA3").
 - `wlcmd.py CMD [ARGS]`: an Android "DRIVER" command to the Wi-Fi driver (qcacld's `hdd_drv_cmds`: GETROAMTRIGGER,
   GETROAMSCANCHANNELS, SETROAMTRIGGER...), as wpa_supplicant sends them; the set ones last until the next connection.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
