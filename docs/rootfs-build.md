@@ -198,14 +198,31 @@ Every place our code writes a log was listed from the source and compared with t
 - **The ADSP crash log** (`/var/log/quest1-adsp.log`): not written with the logs off.
 
 Still written with the logs off, on purpose: the map events (q1anchord reads them), the sleep log, android-ovrstub's
-output. Still not switched: the stall records of the stream (`~steamos/.local/share/quest1/stalls`, src/v4l2shim), the
-daemons of the modem stage (`/run/android-modem`, all empty on the headset), Steam's and SteamVR's own logs and
-minidumps (Valve's).
+output. Still not switched: the daemons of the modem stage (`/run/android-modem`, all empty on the headset), Steam's and SteamVR's own
+logs and minidumps (Valve's). (The stream's stall records follow the switch since then.)
 
 The journal holds personal data when the logs are on (MAC addresses, the Wi-Fi network's name, serial numbers, Steam
 IDs, from the system, Meta's services and Steam): anything that sends logs off the headset has to strip them.
 
 Checked by the unit tests only, not yet on a headset: the drop-ins take effect at the next boot after an install.
+
+### What the switch missed, again (2026-12-25)
+
+The owner asked whether everything we log follows the switch. The same comparison, from the source:
+
+- **The kernel's log.** A service's `LogLevelMax=` does not reach what it writes to `/dev/kmsg`. `q1-hangwatch` (a line a minute, more when something
+  hangs) and `q1-memguard` went on there, and from there into the journal. With the logs off q1-hangwatch, which does nothing else, is not started
+  (a condition in its drop-in, so ~1 % of a CPU less), q1-memguard writes to its stderr, which the drop-in holds back, and `q1-core` leaves no line.
+- **What `systemd-run` starts** has no unit file, so the list did not have it: the work after a sleep (`quest1-sleep-wake-<time>`) and the tracking started
+  again for the hands (`q1-hands-repair`). A drop-in for a name that ends with "-" serves every unit that begins so, those made on the fly included
+  (tried with systemd 257: the line of one such unit missing from the journal, that of another name there). The charger's sound is started so
+  too, without a name, and writes nothing.
+- **Encore's own log** (`encore-cli.log`): written by each question to Meta's store and deleted at the end of a game only. Not written now. The
+  engine's log of a game is still written while the game runs, since it says why one stopped, and deleted as it ends.
+
+`tests/test_log_switch.py` now also fails for a new writer to `/dev/kmsg` that does not know the switch, and for a new named `systemd-run` unit.
+On purpose still written: what comes before the system is there (`initrd/init`) or after it (the charge with the headset off), a few lines in RAM.
+Unit tests only: a boot with the logs off is still to be looked at on the headset.
 
 ### What the logs cost, now on for everybody (2026-12-23)
 

@@ -6,6 +6,7 @@ headset shows (the services silent in the journal after a reboot) is in docs/roo
 """
 import importlib.util
 import re
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -47,6 +48,8 @@ def test_off_then_on(m, capsys):
     assert dropins(m) == sorted(u + ".d" for u in m.UNITS)
     text = (Path(m.UNITS_DIR) / "steam.service.d" / m.DROPIN).read_text(encoding="utf-8")
     assert "LogLevelMax=notice" in text
+    text = (Path(m.UNITS_DIR) / "q1-hangwatch.service.d" / m.DROPIN).read_text(encoding="utf-8")
+    assert "[Unit]\nConditionPathExists=!/\n" in text  # it writes to /dev/kmsg, which LogLevelMax does not reach
     assert m.main(["quest1-log", "on"]) == 0
     assert m.read_state() == "on" and dropins(m) == []
     assert (Path(m.UNITS_DIR) / "monado.service.d" / "10-other.conf").exists()  # left alone
@@ -184,3 +187,50 @@ def test_stall_records_follow_the_switch():
     start = start[:start.index("\n}\n")]
     assert start.index("q1_log_enabled(Q1_LOG_CONF)") < start.index("pthread_create")
     assert c.count("rec_thread,") == 1
+
+
+def shipped():
+    """Our sources that reach a headset: (path from the root, text). Not Venture's code, tests, benches."""
+    for top in ("device", "src", "initrd"):
+        for f in Path(ROOT, top).rglob("*"):
+            name = f.relative_to(ROOT).as_posix()
+            if f.is_file() and f.suffix in ("", ".sh", ".py", ".c", ".cpp", ".h") and "test" not in name and "/." not in name:
+                yield name, f.read_text(encoding="utf-8", errors="replace")
+
+
+def test_what_writes_to_the_kernels_log_knows_the_switch(m):
+    """2026-12-25: q1-hangwatch and q1-memguard went on writing to /dev/kmsg with the logs off: no drop-in reaches that."""
+    writers = {n for n, text in shipped() if re.search(r'(open\(|>\s*|:-)"?/dev/kmsg', text)}
+    look = {"device/holo-perf.sh", "src/memguard/q1_memguard.c", "src/q1led/q1led.c"}
+    never_started = {"device/q1-hangwatch.py"}
+    # no system runs there, so no setting: the start before the root is mounted, a charge with the headset off. A few lines, in RAM
+    before_or_after = {"initrd/init", "initrd/q1charger.c", "device/q1-charge-poweroff.sh"}
+    assert writers - {"device/q1-log.py"} == look | never_started | before_or_after
+    for name in look:
+        assert re.search(r"q1_log_enabled|/etc/quest1/log\.conf", Path(ROOT, name).read_text(encoding="utf-8")), name
+    assert m.ONLY_LOGS == ("q1-hangwatch.service",)
+
+
+def test_what_systemd_run_starts_follows_the_switch(m):
+    """Such a service is written nowhere, so installed_units() does not see it."""
+    found = {}
+    for name, text in shipped():
+        for call in re.findall(r"^.*systemd-run.*$", text, re.M):
+            unit = re.search(r"--unit[= ]([\w-]+)", call)
+            if unit and not call.lstrip().startswith("#"):
+                found[unit[1] + ".service"] = name
+    assert {"q1-hands-repair.service", "quest1-sleep-wake-.service"} <= set(found)
+    assert {u: n for u, n in found.items() if u not in m.UNITS} == {}
+
+
+def test_encores_log_knows_the_switch(build_native, tmp_path):
+    exe = build_native('#include "encore/logs.h"\nint main(int, char** v) { return encore::logs_wanted(v[1]) ? 0 : 1; }',
+                       lang="c++", flags=["-std=c++20", "-I" + str(Path(ROOT, "src/questgames/files/src"))])
+    conf = tmp_path / "log.conf"
+    assert subprocess.run([exe, conf]).returncode == 0  # no setting
+    for text, off in (("log=off\n", 1), ("  log = off\r\n", 1), ("log=on\n", 0), ("log=offline\n", 0), ("# log=off\n", 0),
+                      ("log=off\nlog=on\n", 0), ("logx=off\n", 0)):
+        conf.write_text(text)
+        assert subprocess.run([exe, conf]).returncode == off, text
+    cli = Path(ROOT, "src/questgames/files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    assert cli.index("if (encore::logs_wanted())") < cli.index("log::set_file(")

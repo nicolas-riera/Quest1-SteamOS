@@ -54,6 +54,7 @@
 #include "encore/helper.h"
 #include "encore/kernel.h"
 #include "encore/leftovers.h"
+#include "encore/logs.h"
 #include "encore/outcome.h"
 #include "encore/quit.h"
 #include "encore/rules.h"
@@ -648,9 +649,11 @@ int main(int argc, char** argv) {
   try {
     Here here;
     fs::create_directories(here.data / "locks");
-    const auto log_file = here.data / "encore-cli.log";  // 1 MB and an older one, as every log here (docs/rootfs-build.md)
-    if (std::error_code none; fs::file_size(log_file, none) > (1u << 20) && !none) library::rotate_log(log_file);
-    log::set_file(log_file.string());
+    if (encore::logs_wanted()) {
+      const auto log_file = here.data / "encore-cli.log";  // 1 MB and an older one, as every log here (docs/rootfs-build.md)
+      if (std::error_code none; fs::file_size(log_file, none) > (1u << 20) && !none) library::rotate_log(log_file);
+      log::set_file(log_file.string());
+    }
     // the version made for this headset, not a newer Quest's
     meta::set_store_headset("MONTEREY");
     if (command == "status") return status(here);

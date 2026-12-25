@@ -6,8 +6,11 @@ Vulkan layer to /tmp/quest1-compat-<program>.log (1 MB, then one older copy: src
 
 off: our services' output no longer reaches the journal (a LogLevelMax=notice drop-in each: lines below notice go,
 which is all of a plain stdout or stderr line), and the layer logs nothing. A drop-in takes effect when its service
-starts again (the next boot); the layer reads the setting when a program starts. No core dump is written either
-(q1-core, device/holo-perf.sh: a process's memory), nor the ADSP crash log (/var/log/quest1-adsp.log, holo-audio.sh).
+starts again (the next boot); the layer reads the setting when a program starts. What writes to the kernel's log looks
+at the setting itself (q1-memguard, q1-led, q1-core) or is not started (q1-hangwatch). No core dump is written either
+(q1-core, device/holo-perf.sh: a process's memory), nor the ADSP crash log (/var/log/quest1-adsp.log, holo-audio.sh), nor
+a stream's stall records (src/v4l2shim/quest1_vrlink.c), nor Encore's log (~/.local/share/encore; the engine's own, which says why a
+game stopped, is deleted as the game ends).
 
 Not switched, because something reads it to work: android-ovrstub's output (holo-android-tracking.sh waits for its
 "client registered"), the map events fakelogd copies to /var/log/quest1-map.log for q1anchord (written to the file,
@@ -42,6 +45,9 @@ FROM_PAGE = "/tmp/quest1-logs"  # written by the SteamVR driver (user steamos): 
 UNITS_DIR = "/etc/systemd/system"
 DROPIN = "zz-quest1-log.conf"
 DROPIN_TEXT = "# quest1-log off (device/q1-log.py, issue #116)\n[Service]\nLogLevelMax=notice\n"
+# A service that does nothing but log, past the journal (/dev/kmsg): not started while the logs are off
+ONLY_LOGS = ("q1-hangwatch.service",)
+NOT_STARTED = "# quest1-log off (device/q1-log.py): it only logs\n[Unit]\nConditionPathExists=!/\n"
 
 # Every service we install or override: its output goes to the journal, so it follows the switch. A new one goes here or
 # in EXEMPT, or tests/test_log_switch.py fails. 2026-12-23: the list was the 15 loudest of one boot, and 60 others wrote
@@ -63,7 +69,8 @@ UNITS = tuple(name + ".service" for name in """
     quest1-pair quest1-powerbutton quest1-prefetch quest1-radios quest1-share quest1-steamvr quest1-swapfile quest1-update
     quest1-update-confirm quest1-usb-shell
     quest1-video-nodes quest1-volkeys quest1-vrsession quest1-zram
-""".split())
+    q1-hands-repair quest1-sleep-wake-
+""".split())  # the last line: started by systemd-run; a name that ends with "-" stands for all that begin so (systemd.unit(5))
 EXEMPT = (
     "android-ovrstub.service",  # holo-android-tracking.sh waits for its "client registered" line
     "q1screencast.service",     # the session's unit (user journal), a few lines
@@ -97,18 +104,19 @@ def apply(state):
     """The drop-ins for state; True if one was written or removed."""
     changed = False
     for unit in UNITS:
+        text = NOT_STARTED if unit in ONLY_LOGS else DROPIN_TEXT
         d = os.path.join(UNITS_DIR, unit + ".d")
         path = os.path.join(d, DROPIN)
         if state == "off":
             try:
                 with open(path) as f:
-                    same = f.read() == DROPIN_TEXT
+                    same = f.read() == text
             except OSError:
                 same = False
             if not same:
                 os.makedirs(d, exist_ok=True)
                 with open(path, "w") as f:
-                    f.write(DROPIN_TEXT)
+                    f.write(text)
                 changed = True
         elif os.path.exists(path):
             os.remove(path)
