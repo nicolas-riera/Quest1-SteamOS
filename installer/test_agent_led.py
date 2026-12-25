@@ -29,6 +29,7 @@ class LedTest(unittest.TestCase):
         agent.LEDS = self.leds
         agent.LED_FADE_S = 0.2
         self.seen = set()
+        self.before = set(threading.enumerate())
         self.stop = threading.Event()
         self.watcher = threading.Thread(target=self.watch, daemon=True)
         self.watcher.start()
@@ -37,9 +38,9 @@ class LedTest(unittest.TestCase):
         self.stop.set()
         self.watcher.join(5)
         # the LED's own thread of this test: on a busy PC it could still write its last colour, into the next test's files (2026-12-25)
-        for t in threading.enumerate():
-            if t is not threading.main_thread() and t is not threading.current_thread() and t.daemon:
-                t.join(5)
+        # (this test's alone: what other test files left running was waited for too, 5 s each: 3 min of the macOS job)
+        for t in set(threading.enumerate()) - self.before:
+            t.join(5)
         agent.LEDS, agent.LED_FADE_S = self.saved[0], self.saved[1]
         agent.state.clear()
         agent.state.update(self.saved[2])
@@ -74,6 +75,16 @@ class LedTest(unittest.TestCase):
                 return
             time.sleep(0.01)
         self.fail("LED is %r, expected %r" % (self.rgb(), want))
+
+    def wait_fade(self, timeout=10.0):
+        # near its white, which no colour of the rainbow is: a slow machine never writes the exact white of a 0.2 s fade
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            c = self.rgb()
+            if c is not None and min(c) > agent.LED_TOP * 0.6:
+                return
+            time.sleep(0.002)
+        self.fail("LED is %r, expected the fade's white" % (self.rgb(),))
 
     def job(self, code):
         return [sys.executable, "-c", code]
@@ -117,9 +128,10 @@ class LedTest(unittest.TestCase):
         self.press(1, 0)
         self.assertFalse(agent.led_rainbow)  # nothing fades: nothing to turn
         done = threading.Event()
-        t = threading.Thread(target=agent.led_fade, args=(done,))
+        t = threading.Thread(target=agent.led_fade, args=(done,), daemon=True)
+        self.addCleanup(done.set)  # a failure here must not leave it: Python would never end (15 min on GitHub, 2026-12-25)
         t.start()
-        self.wait_rgb(agent.LED_WHITE)
+        self.wait_fade()
         self.press(1, 2, 0)  # held for a moment, let go: one press
         self.assertTrue(agent.led_rainbow)
         end = time.monotonic() + 10
@@ -129,7 +141,7 @@ class LedTest(unittest.TestCase):
         self.assertGreaterEqual(len(hues()), 6)  # red, yellow, green, cyan, blue, magenta
         self.press(1, 0)
         self.assertFalse(agent.led_rainbow)
-        self.wait_rgb(agent.LED_WHITE)
+        self.wait_fade()
         self.press(1)
         agent.state["rc"] = 0
         done.set()
