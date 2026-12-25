@@ -1,0 +1,63 @@
+diff --git a/src/monado/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/monado/src/xrt/compositor/main/comp_window_mdp_tick.c
+index cab6c3c..f8d6c0f 100644
+--- a/src/monado/src/xrt/compositor/main/comp_window_mdp_tick.c
++++ b/src/monado/src/xrt/compositor/main/comp_window_mdp_tick.c
+@@ -86,6 +86,32 @@ direct_ack_early(struct mdp_direct *D)
+  * is close to the head pose of that time is committed as it is (no copy, no GPU); otherwise the latest
+  * frame is warped to that pose (every vsync, so a frame that stays is re-projected again and again).
+  */
++// TEST ONLY (tools/headset-dev/tick-record.patch): what every vsync showed, in /dev/shm/q1-ticks for startmon.py
++struct q1_tick_rec
++{
++	int64_t vsync, done;
++	uint64_t frame;
++	uint32_t flags; //!< 1: a new frame of vrcompositor's, 2: a new picture of the stream, 4: committed, 8: done after the next vsync, 16: skipped after a late one
++	uint32_t hz;
++};
++#define Q1_TICK_RECS 32768
++static void
++tick_record(int64_t vsync, int64_t done, uint64_t frame, uint32_t flags)
++{
++	static struct { uint64_t n; struct q1_tick_rec r[Q1_TICK_RECS]; } *m;
++	if (m == NULL) {
++		int fd = open("/dev/shm/q1-ticks", O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++		void *p = fd >= 0 && ftruncate(fd, sizeof(*m)) == 0 ? mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
++		close_fd(&fd);
++		if (p == MAP_FAILED) {
++			return;
++		}
++		m = p;
++	}
++	m->r[m->n % Q1_TICK_RECS] = (struct q1_tick_rec){vsync, done, frame, flags, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED)};
++	__atomic_store_n(&m->n, m->n + 1, __ATOMIC_RELEASE);
++}
++
+ static void
+ direct_tick(struct mdp_target *t, int64_t vsync)
+ {
+@@ -146,6 +172,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
+ 		D->commit_late = false;
+ 	} else if (vsync > 0 && D->latest >= 0 && D->commit_late) {
+ 		D->commit_late = false; // see commit_late: the last commit is latched at the coming vsync
++		tick_record(vsync, now, 0, 16);
+ 		D->stats.late_skips++;
+ 	} else if (vsync > 0 && D->latest >= 0) {
+ 		direct_check_predictions(t, now);
+@@ -165,7 +192,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
+ 			D->pend = -1;
+ 			D->stats.queued++;
+ 		}
++		uint32_t rec = D->fresh ? 1 : 0;
+ 		if (direct_take_picture(D, &D->latest_frame, now)) {
++			rec |= 2;
+ 			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
+ 		}
+ 		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
+@@ -404,6 +433,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
+ 			U_LOG_W("mdp: direct: the head is tracked again");
+ 		}
+ 		int64_t done = os_monotonic_get_ns() - vsync;
++		tick_record(vsync, vsync + done, D->latest_frame.frame, committed ? rec | 4 | (done > period ? 8 : 0) : 0);
+ 		if (committed) {
+ 			const int64_t waited = D->commit_ioctl_ns > U_TIME_1MS_IN_NS / 2 ? D->commit_ioctl_ns : 0;
+ 			D->tick_took_ns = done + vsync - entered - waited;
