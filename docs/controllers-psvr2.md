@@ -17,9 +17,9 @@ Doable, with one big "if" and one piece missing.
   them; the Quest's own have not been tried [G].
 - **The missing piece:** a LED model (17 places and normals) that we may publish. See "The LED model".
 
-Done means 6DoF in SteamVR; buttons and orientation alone (3DoF) is a much smaller first stage, which is where Monado's own
-page stands for users [M: [vronlinux](https://vronlinux.org/docs/hardware/psvr2/)], although its source now has a
-constellation tracker and an LED clock search for them [R].
+Done means 6DoF in SteamVR. Buttons and orientation alone (3DoF) is a much smaller first stage. A community wiki says that
+is all Monado's users get [M: [vronlinux](https://vronlinux.org/docs/hardware/psvr2/)], although the source now has a
+constellation tracker and an LED clock search for these controllers [R].
 
 ## The controllers
 
