@@ -19,13 +19,19 @@
  * - Without that client (another capture, q1screencast's; Monado restarted in the middle of a session) it goes to SPECT_FILE as before,
  *   two frames after a header that says which one is complete.
  *
- * Nothing of this exists while nobody asks: the thread sleeps, and what it made goes SPECT_IDLE_NS after the last request.
+ * Nothing of this exists while nobody asks: the thread sleeps, and what it made goes SPECT_IDLE_NS after the last request. But for the shaders:
+ * they are compiled ahead, once for each version of them and of the driver (SPECT_CACHE_FILE).
  */
 
 #define SPECT_FILE "/dev/shm/quest1-spectator"
 #define SPECT_IDLE_NS (5 * (int64_t)U_TIME_1S_IN_NS)
 //! The encoder's connection comes just after the first request: SPECT_FILE only when there is none by then
 #define SPECT_FILE_AFTER_NS ((int64_t)U_TIME_1S_IN_NS)
+//! The shaders as compiled (quest1_spect_cache.h). Without them they are compiled that long after Monado's start, nobody asking: a session
+//! that has to do it shows nothing until then
+#define SPECT_CACHE_DIR "/var/cache/quest1-monado"
+#define SPECT_CACHE_FILE SPECT_CACHE_DIR "/spectator.pcache"
+#define SPECT_AHEAD_MS 60000
 #define SPECT_MAGIC 0x32535051u // "QPS2" (NV12; "QPS1" was B,G,R,X)
 #define SPECT_HEADER 4096
 #define SPECT_FRAME_BYTES (SPECT_W * SPECT_H * 3 / 2)
@@ -99,7 +105,7 @@ spect_import(struct direct_spect *S, AHardwareBuffer *ahb, uint32_t w, uint32_t 
 		m->mem = VK_NULL_HANDLE;
 	}
 	if (m->mem == VK_NULL_HANDLE || vk->BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS ||
-	    !spect_image_view(G, m, VK_FORMAT_R8G8B8A8_UNORM, swap_rb, rows)) {
+	    !spect_image_view(G, m, VK_FORMAT_R8G8B8A8_UNORM, swap_rb, w, rows)) {
 		spect_image_free(G, m);
 		return false;
 	}
@@ -149,7 +155,7 @@ spect_import_page(struct direct_spect *S, const struct q1d_tex *tex, uint32_t w,
 		return false;
 	}
 	// (the descriptor is the driver's from here on: a page that fails now is not asked for again)
-	if (vk->BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS || !spect_image_view(G, m, format, false, 0)) {
+	if (vk->BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS || !spect_image_view(G, m, format, false, w, 0)) {
 		spect_image_free(G, m);
 	}
 	return true;
@@ -322,7 +328,7 @@ spect_file_open(struct direct_spect *S)
 	if (F->shm != NULL) {
 		return true;
 	}
-	if (!spect_target_make(&S->gpu, SPECT_H * 3 / 2, &F->target) ||
+	if (!spect_target_make(&S->gpu, SPECT_TW, SPECT_H * 3 / 2, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &F->target) ||
 	    !spect_buffer_make(&S->gpu, SPECT_FRAME_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, &F->buf, &F->mem, &F->map, &F->invalidate)) {
 		spect_file_close(S);
 		return false;
@@ -383,22 +389,56 @@ spect_close(struct direct_spect *S)
 	U_LOG_W("mdp: spectator: stopped");
 }
 
+//! What the compiled shaders depend on
+static uint64_t
+spect_cache_key(struct vk_bundle *vk)
+{
+	VkPhysicalDeviceProperties p;
+	vk->vkGetPhysicalDeviceProperties(vk->physical_device, &p);
+	uint64_t h = spect_cache_hash(0, p.pipelineCacheUUID, sizeof(p.pipelineCacheUUID));
+	h = spect_cache_hash(h, &p.driverVersion, sizeof(p.driverVersion));
+	h = spect_cache_hash(h, q1_spect_vert_spv, sizeof(q1_spect_vert_spv));
+	return spect_cache_hash(h, q1_spect_frag_spv, sizeof(q1_spect_frag_spv));
+}
+
+static bool
+spect_compiled(struct mdp_target *t)
+{
+	size_t size;
+	void *data = spect_cache_read(SPECT_CACHE_FILE, spect_cache_key(&t->base.c->base.vk), &size);
+	free(data);
+	return data != NULL;
+}
+
 static void
 spect_open(struct mdp_target *t)
 {
 	struct direct_spect *S = &t->direct.spect;
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	const int64_t t0 = os_monotonic_get_ns();
+	const uint64_t key = spect_cache_key(vk);
+	size_t size = 0, size_now = 0;
+	void *compiled = spect_cache_read(SPECT_CACHE_FILE, key, &size);
 	struct sched_param sp = {0};
-	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); // (compiles shaders)
-	const bool ok = spect_gpu_open(&S->gpu, vk->vkGetInstanceProcAddr, vk->instance, vk->physical_device);
+	if (compiled == NULL) {
+		pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp); // (compiles shaders)
+	}
+	const bool ok = spect_gpu_open(&S->gpu, vk->vkGetInstanceProcAddr, vk->instance, vk->physical_device, compiled, size);
+	if (ok && compiled == NULL) {
+		void *data = spect_gpu_compiled(&S->gpu, &size_now);
+		if (!spect_cache_write(SPECT_CACHE_DIR, SPECT_CACHE_FILE, key, data, size_now)) {
+			U_LOG_W("mdp: spectator: its compiled shaders are not kept (%zu bytes): %s", size_now, strerror(errno));
+		}
+		free(data);
+	}
+	free(compiled);
 	sp.sched_priority = MDP_SPECT_RT_PRIO;
 	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
 	S->failed_ns = ok ? 0 : os_monotonic_get_ns();
 	__atomic_store_n(&S->page_failed, 0, __ATOMIC_RELAXED);
 	if (ok) {
-		U_LOG_W("mdp: spectator: ready in %.0f ms, on the GPU %s", (double)(os_monotonic_get_ns() - t0) / 1e6,
-		        S->gpu.high ? "beside vrcompositor" : "below vrcompositor");
+		U_LOG_W("mdp: spectator: ready in %.0f ms (%s), on the GPU %s", (double)(os_monotonic_get_ns() - t0) / 1e6,
+		        size_now != 0 ? "shaders compiled" : "shaders kept", S->gpu.high ? "beside vrcompositor" : "below vrcompositor");
 	} else {
 		U_LOG_E("mdp: spectator: setup failed");
 	}
@@ -427,7 +467,7 @@ spect_run(struct direct_spect *S)
 {
 	const struct spect_request *q = &S->req;
 	const int64_t now = os_monotonic_get_ns();
-	struct spect_draw d = {.params = q->params, .keyed = q->keyed, .empty = q->empty};
+	struct spect_draw d = {.params = q->params, .keyed = q->keyed, .baked = q->baked, .empty = q->empty};
 	memcpy(d.hud, q->hud_rect, sizeof(d.hud));
 	d.src[SPECT_FRAME] = spect_source(S, &q->src[SPECT_FRAME], now);
 	d.src[SPECT_HUD] = spect_source(S, &q->src[SPECT_HUD], now);
@@ -543,10 +583,18 @@ spect_thread(void *arg)
 		CPU_SET(c, &big);
 	}
 	pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
+	bool ahead = true; // see to it that the shaders are compiled before somebody waits for them
 	while (!__atomic_load_n(&S->quit, __ATOMIC_ACQUIRE)) {
 		bool asked = false;
 		struct pollfd p[3] = {{S->wake_fd, POLLIN, 0}, {S->listen_fd, POLLIN, 0}, {S->pool.sock, POLLIN, 0}};
-		poll(p, 3, S->gpu.dev != VK_NULL_HANDLE ? 1000 : -1);
+		const int n = poll(p, 3, S->gpu.dev != VK_NULL_HANDLE ? 1000 : ahead ? SPECT_AHEAD_MS : -1);
+		// (Monado's own device is made after this thread has started: not looked at before this)
+		if (ahead && (n == 0 || S->gpu.dev != VK_NULL_HANDLE)) {
+			ahead = false;
+			if (S->gpu.dev == VK_NULL_HANDLE && t->base.c->base.vk.physical_device != VK_NULL_HANDLE && !spect_compiled(t)) {
+				spect_open(t); // (closed again below: nobody wants pictures)
+			}
+		}
 		if (p[0].revents != 0) {
 			uint64_t n;
 			(void)!read(S->wake_fd, &n, sizeof(n));
@@ -724,7 +772,7 @@ spect_ask(struct mdp_target *t)
 		       sizeof(q->params.scale));
 		memcpy(q->params.post, (float[4]){st->post[0], st->post[1], st->post[2], st->floor_}, sizeof(q->params.post));
 		q->keyed = st->key >= 1 && st->key <= 6;
-		q->params.key[3] += q->keyed && st->baked ? 32.0f : 0.0f;
+		q->baked = q->keyed && st->baked;
 		q->empty = st->empty != 0;
 		const uint32_t room = sh->room; // behind the keyed picture, when the layer drew it apart
 		if (q->keyed && room >= 1 && room <= Q1D_STREAM_BUFS && D->stream[room - 1].ahb != NULL) {
@@ -767,7 +815,9 @@ spect_tick(struct mdp_target *t)
 	}
 	const int64_t now = os_monotonic_get_ns();
 	__atomic_store_n(&S->want_ns, now, __ATOMIC_RELAXED);
-	const bool due = spect_due(&S->pace, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED), D->fresh);
+	// (a stream's pictures that come by themselves: each vsync has a new one, and vrcompositor's frames are every other or third as meant)
+	const bool live = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.live;
+	const bool due = spect_due(&S->pace, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED), D->fresh || live);
 	if (__atomic_load_n(&S->state, __ATOMIC_ACQUIRE) != SPECT_IDLE) {
 		return; // the last one is still drawn
 	}
@@ -783,7 +833,7 @@ spect_tick(struct mdp_target *t)
 	}
 	spect_made(&S->pace);
 	__atomic_store_n(&S->hold, D->latest + 1, __ATOMIC_RELAXED);
-	__atomic_store_n(&S->hold_pic, D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&S->hold_pic, live ? D->latest_frame.stream.buf + 1 : 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&S->state, SPECT_ASKED, __ATOMIC_RELEASE);
 	spect_wake(S);
 }

@@ -47,6 +47,7 @@
 #include "quest1_warp_edge.h"
 #include "quest1_warp_jump.h"
 #include "quest1_page.h"
+#include "quest1_spect_cache.h"
 #include "quest1_spect_gpu.h"
 #include "quest1_spect_pace.h"
 #include "quest1_spect_pool.h"
@@ -253,9 +254,9 @@ struct warp_pipes
 	VkPipeline comp_inner[3][2];
 	//! the cells wholly in the inset, where it alone shows (warp_split_core), by [enum warp_key][the frame holds nothing there]
 	VkPipeline comp_core[3][2];
-	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture under it][enum
-	//! warp_page_pipe]
-#define WARP_PAGE_PIPES 9
+	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture, one with its key taken out
+	//! under it][enum warp_page_pipe]
+#define WARP_PAGE_PIPES 12
 	VkPipeline page[WARP_PAGE_PIPES / 3][3];
 };
 
@@ -353,7 +354,7 @@ struct spect_request
 	struct spect_params params;
 	struct spect_ref src[SPECT_SOURCES]; //!< (SPECT_PAGE is the panel below)
 	bool swap_rb;                        //!< the layer's buffers hold B, G, R, A
-	bool keyed, empty;
+	bool keyed, baked, empty;
 	int hud_rect[4];
 	struct q1d_page_half page; //!< a panel left out of the frame, and its texture; page_tex.id 0: none
 	struct q1d_tex page_tex;

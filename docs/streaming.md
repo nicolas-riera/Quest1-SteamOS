@@ -3588,3 +3588,15 @@ Monado's buffers ("and Monado's 4" in the library's log line of the raw frames),
 could be made from what the warp just drew, its lens undone, instead of from every layer again. 104 Hz, room view and Steam's page: 6.9 -> 3.0 ms of GPU a picture,
 and vrcompositor 65 -> 79 fps. But with the tabs changing over the room view the stream lost 3.5 pictures a second (103.1 -> 99.6, 7 -> 19 commits late in 8 s), and the
 sixth of the picture at the left is softer, the lens having squeezed it. The stream comes first.
+
+## 2026-12-25: the spectator's first picture
+
+Started during a Steam Link VR stream, Remote Play's spectator showed Steam's blue background for 5 to 10 s and more (worn). Monado's log: "ready in 16299 ms", 15162, 21975. Its 24 pipelines were
+compiled at each start, on CPUs that a stream fills. Meanwhile its thread answered nobody: the library in Steam's client waits 1.5 s for the encoder's buffers, then takes the pictures from the
+file, with two more copies, until the session ends ("no buffers for the encoder", at every one of these starts).
+
+The compiled shaders are kept in `/var/cache/quest1-monado/spectator.pcache` now (`quest1_spect_cache.h`), under a key of the shaders and the driver's own UUID, and Monado makes them a minute after its
+start when they are not there, 2.3 s of one CPU, once an update.
+
+Its picture is due at every third vsync at 104 Hz (34.7 a second) whatever vrcompositor does, when the stream's pictures go to Monado by themselves: it waited for vrcompositor's frames, which are now every
+other or every third one under load.

@@ -52,7 +52,7 @@ texture(int w, int h, int kind)
 	                            .memoryTypeIndex = spect_memory_type(&G, mr.memoryTypeBits, 0, 0)};
 	G.vk.AllocateMemory(G.dev, &mai, NULL, &t.img.mem);
 	G.vk.BindImageMemory(G.dev, t.img.image, t.img.mem, 0);
-	spect_image_view(&G, &t.img, VK_FORMAT_R8G8B8A8_UNORM, false, 0);
+	spect_image_view(&G, &t.img, VK_FORMAT_R8G8B8A8_UNORM, false, 0, 0);
 	VkBuffer b;
 	VkDeviceMemory m;
 	uint8_t *map;
@@ -71,6 +71,8 @@ texture(int w, int h, int kind)
 			} else if (kind == 5) { // the PC's green around something
 				const float k = fminf(fmaxf(3 - 10 * hypotf(u - 0.5f, v - 0.5f), 0), 1);
 				c[0] *= k, c[2] *= k, c[1] = c[1] * k + (1 - k);
+			} else if (kind == 7) { // ... taken out already
+				c[3] = fminf(fmaxf(3 - 10 * hypotf(u - 0.5f, v - 0.5f), 0), 1);
 			}
 			for (int i = 0; i < 4; i++) {
 				const int q = (int)lroundf(255 * c[i] * (i < 3 ? c[3] : 1));
@@ -123,7 +125,7 @@ struct scene
 {
 	const char *what;
 	const struct tex *frame, *pic, *hud, *page, *room;
-	bool keyed, empty, trivial;
+	bool keyed, empty, trivial, baked;
 	float hud_rect[4];
 	struct q1d_page_half panel;
 	struct spect_draw d;
@@ -145,12 +147,9 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 		if (!s->empty) {
 			at(s->frame, u, v, o);
 		}
-		if (s->room) { // the right eye's half of it, under the overlays
-			float r[4];
-			at(s->room, fmaxf(0.5f + 0.5f * u, 0.5f + 0.5f / (float)s->room->w), v, r);
-			for (int k = 0; k < 3; k++) {
-				o[k] += r[k] * (1 - o[3]);
-			}
+		float room[4] = {0};
+		if (s->room) { // the right eye's half of it, behind the picture
+			at(s->room, fmaxf(0.5f + 0.5f * u, 0.5f + 0.5f / (float)s->room->w), v, room);
 		}
 		const struct q1d_page_half *pg = &s->panel;
 		const bool in_page = s->page && u >= pg->rect[0] && u <= pg->rect[2] && v >= pg->rect[1] && v <= pg->rect[3] &&
@@ -172,12 +171,14 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 					const float e = fmaxf(fabsf(2 * gx - 1), fabsf(2 * gy - 1)), wi = 1 - fminf(fmaxf((e - 0.8f) / 0.19f, 0), 1);
 					float in[4];
 					at(s->pic, p->tile[0] + gx * (p->tile[2] - p->tile[0]), p->tile[1] + gy * (p->tile[3] - p->tile[1]), in);
-					for (int k = 0; k < 3; k++) {
+					for (int k = 0; k < 4; k++) {
 						c[k] += wi * (in[k] - c[k]);
 					}
 				}
 			}
-			if (s->keyed) { // green
+			if (s->baked) {
+				a = c[3];
+			} else if (s->keyed) { // green
 				const float kk = fminf(fmaxf(dec(c[1]) - dec(fmaxf(c[0], c[2])), 0), 1);
 				a = 1 - fminf(fmaxf((kk - p->key[0]) / (p->key[1] - p->key[0]), 0), 1);
 				a += p->key[2] * (1 - a);
@@ -185,7 +186,7 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 			for (int k = 0; k < 3; k++) {
 				under[k] = dec(c[k]);
 			}
-			if (s->keyed) {
+			if (s->keyed && !s->baked) {
 				under[1] -= 1 - a;
 				for (int k = 0; k < 3; k++) {
 					under[k] = fminf(fmaxf(under[k], 0), a);
@@ -198,9 +199,9 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 			const float cover = 1 - o[3];
 			for (int k = 0; k < 3; k++) {
 				const float below = in_page ? dec(g[k]) + under[k] * (1 - g[3]) : under[k];
-				rgb[k] = below * cover + dec(o[k]) * (s->keyed ? 1 - cover * a : 1);
+				rgb[k] = s->room ? (below + dec(room[k]) * (1 - a)) * cover + dec(o[k]) : below * cover + dec(o[k]) * (s->keyed ? 1 - cover * a : 1);
 				rgb[k] = s->pic ? fmaxf(enc(rgb[k] * p->scale[k]) * p->post[k], p->post[3]) : enc(rgb[k]);
-				if (s->keyed && s->trivial && a <= 0) {
+				if (s->keyed && !s->room && s->trivial && a <= 0) {
 					rgb[k] = o[k];
 				}
 			}
@@ -249,25 +250,38 @@ main(void)
 		return 0;
 	}
 	int fails = 0;
-	for (int k = 0; k < 2; k++) { // (closed and opened again: nothing of the first is left behind)
-		if (!spect_gpu_open(&G, gipa, inst, phys)) {
+	void *compiled = NULL;
+	size_t size = 0;
+	for (int k = 0; k < 3; k++) { // (closed and opened again: nothing of the first is left behind)
+		if (k == 1) { // (what is no pipeline cache is as none)
+			memset(compiled, 0x5a, size);
+		}
+		const bool ok = spect_gpu_open(&G, gipa, inst, phys, compiled, size);
+		free(compiled);
+		if (!ok) {
 			fprintf(stderr, "spect_gpu_open failed\n");
 			return 1;
 		}
-		if (k == 0) {
+		compiled = spect_gpu_compiled(&G, &size);
+		if (compiled == NULL) {
+			fprintf(stderr, "the compiled pipelines cannot be had\n");
+			return 1;
+		}
+		if (k < 2) {
 			spect_gpu_close(&G);
 		}
 	}
 	copy_to_image = (PFN_vkCmdCopyBufferToImage)G.vk.GetDeviceProcAddr(G.dev, "vkCmdCopyBufferToImage");
 	struct tex opaque = texture(FW, FH, 0), over = texture(FW, FH, 1), pic = texture(PW, PH, 2), hud = texture(FW, FH, 3),
-	           page = texture(640, 360, 4), green = texture(PW, PH, 5), cams = texture(FW, FH / 2, 6);
+	           page = texture(640, 360, 4), green = texture(PW, PH, 5), cut = texture(PW, PH, 7), cams = texture(FW, FH / 2, 6);
 	// the encoder's shape (rows it pads between luma and chroma), and the file's
 	struct spect_image to[2];
 	const uint32_t uv_row[2] = {736, 720};
 	VkBuffer rb;
 	VkDeviceMemory rm;
 	uint8_t *map;
-	if (!spect_target_make(&G, 1160, &to[0]) || !spect_target_make(&G, 1080, &to[1]) ||
+	if (!spect_target_make(&G, SPECT_TW, 1160, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &to[0]) ||
+	    !spect_target_make(&G, SPECT_TW, 1080, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &to[1]) ||
 	    !spect_buffer_make(&G, 1280 * 1160, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, &rb, &rm, &map, NULL)) {
 		fprintf(stderr, "no target\n");
 		return 1;
@@ -287,6 +301,10 @@ main(void)
 	    {"a keyed picture, the room apart", &over, &green, .room = &cams, .keyed = true, .trivial = true},
 	    {"a keyed picture alone, the room apart", &over, &green, .room = &cams, .keyed = true, .empty = true, .trivial = true},
 	    {"a keyed picture, the room apart, dimmed", &over, &green, .room = &cams, .keyed = true},
+	    {"a picture its key taken out", &over, &cut, .keyed = true, .baked = true, .trivial = true},
+	    {"its key taken out, the room apart", &over, &cut, .room = &cams, .keyed = true, .baked = true, .trivial = true},
+	    {"its key taken out, no frame, the room apart", &over, &cut, .room = &cams, .keyed = true, .baked = true, .empty = true, .trivial = true},
+	    {"its key taken out, the room apart, dimmed", &over, &cut, .room = &cams, .keyed = true, .baked = true},
 	    {"the frame, head-locked overlays", &opaque, NULL, &hud, .hud_rect = {0.61f, 0.62f, 0.72f, 0.68f}},
 	    {"a picture, head-locked overlays", &over, &pic, &hud, .trivial = true, .hud_rect = {0.61f, 0.62f, 0.72f, 0.68f}},
 	    {"a panel in the frame", &over, NULL, NULL, &page},
@@ -320,7 +338,7 @@ main(void)
 		s->d.src[SPECT_ROOM] = s->room ? &s->room->img : NULL;
 		s->d.src[SPECT_HUD] = s->hud ? &s->hud->img : NULL;
 		s->d.src[SPECT_PAGE] = s->page ? &s->page->img : NULL;
-		s->d.keyed = s->keyed, s->d.empty = s->empty;
+		s->d.keyed = s->keyed, s->d.baked = s->baked, s->d.empty = s->empty;
 		s->panel = bent;
 		s->d.page = s->page ? &s->panel : NULL;
 		spect_hud_rect(s->hud_rect, p->crop, s->d.hud);
@@ -337,7 +355,14 @@ main(void)
 				float a[3], b[3];
 				colour(s, (float)x, (float)y, a);
 				const int cx = x / 2, cy = y / 2;
-				colour(s, 2 * (float)cx + 0.5f, 2 * (float)cy + 0.5f, b);
+				memset(b, 0, sizeof(b)); // (the mean of its four pixels)
+				for (int k = 0; k < 4; k++) {
+					float q[3];
+					colour(s, (float)(2 * cx + (k & 1)), (float)(2 * cy + (k >> 1)), q);
+					for (int i = 0; i < 3; i++) {
+						b[i] += q[i] / 4;
+					}
+				}
 				const float l = 0.2126f * a[0] + 0.7152f * a[1] + 0.0722f * a[2], lb = 0.2126f * b[0] + 0.7152f * b[1] + 0.0722f * b[2];
 				const float want[3] = {l, (b[2] - lb) / 1.8556f + 0.5f, (b[0] - lb) / 1.5748f + 0.5f};
 				const uint8_t *cp = map + (uv_row[shape] + (uint32_t)cy) * 1280 + 2 * cx;
@@ -358,8 +383,8 @@ main(void)
 			fails++;
 		}
 	}
-	const struct tex *all[] = {&opaque, &over, &pic, &hud, &page, &green};
-	for (int k = 0; k < 6; k++) {
+	const struct tex *all[] = {&opaque, &over, &pic, &hud, &page, &green, &cut, &cams};
+	for (int k = 0; k < 8; k++) {
 		struct spect_image m = all[k]->img;
 		spect_image_free(&G, &m);
 	}

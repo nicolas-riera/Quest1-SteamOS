@@ -108,6 +108,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_pace.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_page.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_spect_cache.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_gpu.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/v4l2shim/test_spect_client.c", "c", ["-std=gnu11", "-lpthread"]),
     ("src/v4l2shim/test_spect_encode.c", "c", ["-std=gnu11", "-lpthread", "-ldl"]),
@@ -152,6 +153,7 @@ POSIX_ONLY = {
     # mkdtemp(), utime()
     "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()
+    "src/monado/src/xrt/compositor/main/test_spect_cache.c": "the file is made in a mkdtemp() folder",
     "src/monado/src/xrt/compositor/main/test_cpu_floor.c": "the floor is written to Linux's cpufreq sysfs files",
 }
 
