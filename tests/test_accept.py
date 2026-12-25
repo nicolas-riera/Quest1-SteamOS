@@ -33,3 +33,8 @@ def test_a_streams_own_pictures_count_and_not_vrcompositors_frames(accept):
 @pytest.mark.parametrize("new, ok", [([103.0, 102.5], True), ([101.0, 101.5], False), ([103.9] * 5 + [95.0], False), ([], False)])
 def test_a_scene_holds(accept, new, ok):
     assert accept.holds(new, 103.9) is ok
+
+
+def test_a_page_that_stands_still_was_not_scrolled(accept):
+    """Until 2026-12-25 the bench scrolled down only: a page 105 px longer than its window was at 3 places and stood still for the rest of the scene."""
+    assert not accept.moved(3, 9) and not accept.moved(0, 9) and accept.moved(18, 9)

@@ -79,6 +79,11 @@ def room_on():
         return False
 
 
+def moved(places, seconds):
+    """A page scrolled up and down: it was at this many places. 60 px a step, and drawn at some of them only, but one that stands still has a few in all."""
+    return places >= min(10, 2 * seconds)
+
+
 def until(is_on, on, do, wait):
     for _ in range(4):
         if is_on() == on:
@@ -148,6 +153,23 @@ class Hand:
 VISIBLE = "JSON.stringify([...FrameStore.frames].filter(f=>f.isCurrentlyVisible).map(f=>f.isRemoteFrame))"
 
 
+# SteamVR's settings: the page of them with the most to scroll, opened. Until 2026-12-25 it was the one that was there, 105 px longer than its window,
+# and only scrolled down: "VR settings scrolled" was a page that stood still after its first second.
+LONGEST = """(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), room = () => Math.max(0, ...[...document.querySelectorAll('*')].filter((e) =>
+        /auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientHeight > 200).map((e) => e.scrollHeight - e.clientHeight));
+    let best = -1, most = 0;
+    const buttons = () => document.querySelectorAll('.SettingsSidebarButton');
+    for (let i = 0; i < buttons().length; i++) {
+        buttons()[i].click();
+        await wait(350);
+        if (room() > most) { most = room(); best = i; }
+    }
+    if (best >= 0) { buttons()[best].click(); await wait(600); }
+    return room();
+})()"""
+
+
 class Bench:
     def __init__(self, seconds, want, rate):
         self.seconds, self.want, self.rate = seconds, want, rate
@@ -181,6 +203,9 @@ class Bench:
         if not self.settings_page() or (on and not self.window(True)):
             return False
         why = self.ui.settings(on)
+        if not why and on:
+            room_ = self.ui.page.ev(LONGEST)
+            why = "" if room_ and room_ > 300 else "no page of them scrolls (%s px)" % room_
         if why:
             print("settings:", why)
         return not why
@@ -221,7 +246,16 @@ class Bench:
             print("FAIL could not set up, not measured: " + name, flush=True)
             self.results.append(False)
             return
+        scrolls = "settings scrolled" in name
+        if scrolls:
+            import vrsettings
+            self.ui.page.ev(vrsettings.WATCH)
         ok = self.measure(name, during)
+        if scrolls:
+            places = self.ui.page.ev("(() => { const s = window.q1seen; s.stop(); delete window.q1seen; return s.tops.size; })()") or 0
+            if not moved(places, self.seconds):
+                print("FAIL the page did not scroll all along (%d places): %s" % (places, name), flush=True)
+                ok = False
         if name.startswith("passthrough") and not room_on():
             print("FAIL the room view went off during: " + name, flush=True)
             ok = False
@@ -233,7 +267,7 @@ class Bench:
             time.sleep(1.6)
 
         def scroll():
-            self.ui.act("scroll", 1.0)
+            self.ui.act("scroll", 2.0)  # a second down, a second up (one second at a time it only ever went down, and then stood still)
         for view, on in (("", False), ("passthrough, ", True)):
             self.scene((view or "stream, ") + "menu closed" + tag, lambda: dash(False) and room(on))
             self.scene((view or "dashboard, ") + "the PC's page" + tag, lambda: room(on) and dash(True) and self.window(False))
