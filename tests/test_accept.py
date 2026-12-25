@@ -38,3 +38,22 @@ def test_a_scene_holds(accept, new, ok):
 def test_a_page_that_stands_still_was_not_scrolled(accept):
     """Until 2026-12-25 the bench scrolled down only: a page 105 px longer than its window was at 3 places and stood still for the rest of the scene."""
     assert not accept.moved(3, 9) and not accept.moved(0, 9) and accept.moved(18, 9)
+
+
+def test_the_spectator_leaves_nothing_behind(accept, tmp_path, monkeypatch):
+    left = tmp_path / "quest1-spectator"
+    left.write_text("1280x720 34\n")
+
+    class Encoder:
+        def __init__(self, *a, **k): pass
+        def poll(self): return None
+        def terminate(self): pass
+        def wait(self, t): pass
+    monkeypatch.setattr(accept, "SPECTATED", str(left))
+    monkeypatch.setattr(accept.subprocess, "Popen", Encoder)
+    monkeypatch.setattr(accept.time, "sleep", lambda s: None)
+    monkeypatch.setattr("builtins.open", lambda *a, **k: (tmp_path / "log").open("w"))
+    b = accept.Bench(1, [], 104)
+    b.scenes = lambda tag="": None
+    b.with_spectator()
+    assert not left.exists() and b.results == [True]

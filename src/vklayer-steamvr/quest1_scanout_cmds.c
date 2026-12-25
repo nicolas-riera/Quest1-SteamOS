@@ -440,7 +440,14 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
 	qs_ts_draw(cb, vc * ic);
-	next(cb, vc, ic, fv, fi);
+	VkRect2D whole = {0};
+	pthread_mutex_lock(&qs_cbst_lock);
+	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	if (e && !e->in_run)
+		whole = e->scissor;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!rm_strips(cb, &whole, vc, ic, fv, fi, next))
+		next(cb, vc, ic, fv, fi);
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo,
@@ -540,6 +547,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdPipelineBarrier(VkCommandBuffer cb, VkPi
 			LOG("trace:   image %p layout %d -> %d access 0x%x -> 0x%x\n", (void *)im[i].image, im[i].oldLayout,
 			    im[i].newLayout, im[i].srcAccessMask, im[i].dstAccessMask);
 	}
+	qpg_note_levels(ni, im); // (quest1_pagecut.c)
 	for (uint32_t i = 0; qs_scene_on && i < ni; i++) {
 		if (im[i].oldLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
 		    im[i].newLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)

@@ -24,6 +24,8 @@
 //   for its range, pool exhausted) splits the pass: end, buffers updated, begin again with a loading render pass.
 // "nomerge" in /tmp/quest1-layer turns it off (read once a second; from the next render pass).
 
+#include "quest1_strips.h"
+
 #define RM_BUF_MAX (64 * 1024)
 #define RM_SLOTS 8
 #define RM_DIRTY 16
@@ -536,7 +538,7 @@ struct rm_cb
 	float pic_pose[12]; //!< that submit's head pose (HmdMatrix34_t)
 };
 static struct rm_cb rm_cbs[RM_CBS];
-static _Atomic unsigned rm_stat_merged, rm_stat_splits, rm_stat_redirects;
+static _Atomic unsigned rm_stat_merged, rm_stat_splits, rm_stat_redirects, rm_stat_strips;
 
 static struct rm_cb *rm_get(VkCommandBuffer cb)
 {
@@ -1102,6 +1104,44 @@ static void rm_draw(VkCommandBuffer cb)
 	}
 }
 
+//! A draw that is alone in a big pass without depth (a level of a panel's texture), in strips that the GPU can be taken from in between
+//! (quest1_strips.h). False: draw it as it is. `whole`: the scissor in force.
+static bool rm_strips(VkCommandBuffer cb, const VkRect2D *whole, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi, PFN_vkCmdDraw next)
+{
+	struct rm_cb *c = rm_get(cb);
+	// (vrcompositor's level passes are one quad each; with updates absorbed the pass has more to do at its end)
+	if (!c || !c->cand || c->deferred || c->ndirty || c->dropped || c->rp != c->cont || vc != 4 || ic != 1 ||
+	    memcmp(whole, &c->area, sizeof(*whole)) || c->area.offset.x || c->area.offset.y)
+		return false;
+	const uint32_t w = c->area.extent.width, h = c->area.extent.height, n = q1_strips(w, h);
+	if (n < 2)
+		return false;
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_rp *r = rm_rp_find(c->rp);
+	const VkRenderPass load = r && r->ncol == 1 && !r->ds ? r->load : VK_NULL_HANDLE;
+	pthread_mutex_unlock(&rm_lock);
+	if (!load)
+		return false;
+	RM_NEXT(PFN_vkCmdEndRenderPass, CmdEndRenderPass)
+	RM_NEXT(PFN_vkCmdBeginRenderPass, CmdBeginRenderPass)
+	RM_NEXT(PFN_vkCmdSetScissor, CmdSetScissor)
+	for (uint32_t k = 0; k < n; k++) {
+		const uint32_t y = q1_strip_at(k, n, h);
+		const VkRect2D strip = {{0, (int32_t)y}, {w, q1_strip_at(k + 1, n, h) - y}};
+		if (k > 0) {
+			const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, load, c->fb, strip, 0, NULL};
+			CmdEndRenderPass(cb);
+			CmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+		}
+		CmdSetScissor(cb, 0, 1, &strip);
+		next(cb, vc, ic, fv, fi);
+	}
+	CmdSetScissor(cb, 0, 1, whole);
+	c->cand = false; // the pass open now is the last strip's: the app's ends it, and none goes on in it
+	rm_stat_strips++;
+	return true;
+}
+
 //! Logged every 5 s with the display statistics.
 static void rm_stats(void)
 {
@@ -1111,8 +1151,8 @@ static void rm_stats(void)
 		return;
 	last = t;
 	unsigned m = atomic_exchange(&rm_stat_merged, 0), s = atomic_exchange(&rm_stat_splits, 0),
-	         r = atomic_exchange(&rm_stat_redirects, 0);
-	LOG("render pass merge: %u passes merged, %u splits, %u descriptor set copies in 5 s%s\n", m, s, r,
+	         r = atomic_exchange(&rm_stat_redirects, 0), cut = atomic_exchange(&rm_stat_strips, 0);
+	LOG("render pass merge: %u passes merged, %u splits, %u descriptor set copies, %u big draws in strips in 5 s%s\n", m, s, r, cut,
 	    rm_off() ? " (off: nomerge)" : "");
 	su_stats();
 }

@@ -245,6 +245,21 @@ q1_page_fits(const struct q1d_page_half *p, const struct q1_page_other *o, unsig
  * The warp's cells.
  */
 
+//! From how many texels of the panel's texture a pixel of the panels on its half-size level is read, and down to how many it stays so.
+//! SteamVR's settings (1860x2048) have 2.05: bilinear reads leave texels out there, and the full size costs the warp 1 ms more, its texels
+//! lying apart in memory, uncompressed (over a stream at 104 Hz, 2026-12-25). Against the picture filtered as it should be, the half size
+//! is the closer one from 1.7 on: 11.0 of 255 off at 1.87, the full size 12.9; at 1.5 it is 13.2 to 9.3 (docs/performance.md).
+#define Q1_PAGE_HALF_FROM 1.72f
+#define Q1_PAGE_HALF_TO 1.6f
+
+//! The level of a panel's texture that the warp reads, 0 or 1, at `density` texels a pixel (0: not known); `was` the last one's.
+//! `levels`: 1 when it has no half size, or one that may be older than its picture, as Steam's page (quest1_page_ring.h)
+static inline uint32_t
+q1_page_level(uint32_t was, float density, uint32_t levels)
+{
+	return levels > 1 && (density >= Q1_PAGE_HALF_FROM || (was == 1 && (density >= Q1_PAGE_HALF_TO || density <= 0))) ? 1 : 0;
+}
+
 //! Of a vertex whose three channels lie at uv (u, v each) in the frame's buffer: bits 0-3 when all three are left of the page's rectangle,
 //! right of it, above, below; bit 4 when all three are in it
 static inline uint8_t
