@@ -295,3 +295,28 @@ def test_every_picture_shows_in_a_browser(served):
     if done.returncode == 77:
         pytest.skip("this Node has no WebSocket")
     assert done.returncode == 0, done.stdout.decode(errors="replace")[-4000:]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no Node to run site.js")
+def test_a_new_contributor_is_seen_at_the_next_visit():
+    """2026-12-25: the list was kept for 6 hours without asking GitHub, and somebody new was not on the page."""
+    text = (SITE / "site.js").read_text(encoding="utf-8")
+    start = text.index("(function () {\n    var kept = null;")
+    block = text[start:text.index("})();", start) + 5]
+    code = """
+      const q1People = require(process.argv[1]), [block, minutes, answers] = [process.argv[2], +process.argv[3], process.argv[4] === 'yes'];
+      const who = (n) => ({ login: n, type: 'User', html_url: 'https://github.com/' + n, avatar_url: 'https://avatars.githubusercontent.com/' + n, contributions: 1 });
+      let folk = [], stored = JSON.stringify({ at: Date.now() - minutes * 60e3, list: [who('old')] }), asked = 0;
+      const shown = [], show = (l) => { folk = q1People(l); shown.push(folk.map((c) => c.login).join()); };
+      const localStorage = { getItem: () => stored, setItem: (k, v) => { stored = v; } };
+      const fetch = () => { asked++; return Promise.resolve({ ok: answers, json: () => [who('old'), who('new')] }); };
+      eval(block);
+      setTimeout(() => console.log(JSON.stringify([asked, shown, JSON.parse(stored).list.length])), 20);"""
+
+    def visit(minutes, answers="yes"):
+        out = subprocess.run(["node", "-e", code, str(SITE / "people.js"), block, str(minutes), answers], capture_output=True, check=True)
+        return json.loads(out.stdout)
+
+    assert visit(10) == [1, ["old", "old,new"], 2]  # what was kept at once, then the new list
+    assert visit(1) == [0, ["old"], 1]  # GitHub allows 60 requests an hour to an address
+    assert visit(10, "no") == [1, ["old"], 1]  # it does not answer: what was kept stays

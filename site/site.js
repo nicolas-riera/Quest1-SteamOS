@@ -245,8 +245,8 @@
     img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + tile.dataset.steam + '/library_600x900.jpg';
   });
 
-  // the contributors, asked from GitHub and kept some hours (it allows 60 requests an hour to an address); no answer,
-  // no section
+  // the contributors, asked from GitHub at each visit, two minutes apart at least (it allows 60 requests an hour to an address). The last
+  // answer is shown until the new one is there, and without one (it was all there was for 6 h: a new contributor was not seen, 2026-12-25)
   var section = document.getElementById('people'), board = section.querySelector('ul'), folk = [], width = 0;
   function hash(text) {
     var x = 2166136261;
@@ -301,14 +301,16 @@
   (function () {
     var kept = null;
     try { kept = JSON.parse(localStorage.getItem('q1-contributors')); } catch (e) { /* nothing kept */ }
-    if (kept && Date.now() - kept.at < 6 * 3600e3) { show(kept.list); return; }
+    if (kept) show(kept.list);
+    if (kept && Math.abs(Date.now() - kept.at) < 2 * 60e3) return;
     fetch('https://api.github.com/repos/nicolas-riera/Quest1-SteamOS/contributors?per_page=100')
       .then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (list) {
-        show(list);
-        try { localStorage.setItem('q1-contributors', JSON.stringify({ at: Date.now(), list: q1People(list) })); } catch (e) { /* not kept */ }
+        list = q1People(list);
+        if (JSON.stringify(list) !== JSON.stringify(folk)) show(list); // the same ones stay where they are
+        try { localStorage.setItem('q1-contributors', JSON.stringify({ at: Date.now(), list: list })); } catch (e) { /* not kept */ }
       })
-      .catch(function () { if (kept) show(kept.list); });
+      .catch(function () { /* what was kept stays */ });
   })();
   addEventListener('resize', function () { if (board.clientWidth !== width && folk.length) place(); });
 
