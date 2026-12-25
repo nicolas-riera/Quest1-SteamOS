@@ -198,8 +198,9 @@ colour(const struct scene *s, float x, float y, float rgb[3])
 		} else {
 			const float cover = 1 - o[3];
 			for (int k = 0; k < 3; k++) {
-				const float below = in_page ? dec(g[k]) + under[k] * (1 - g[3]) : under[k];
-				rgb[k] = s->room ? (below + dec(room[k]) * (1 - a)) * cover + dec(o[k]) : below * cover + dec(o[k]) * (s->keyed ? 1 - cover * a : 1);
+				const float all = s->room ? under[k] + dec(room[k]) * (1 - a) : under[k];
+				const float below = in_page ? dec(g[k]) + all * (1 - g[3]) : all;
+				rgb[k] = s->room ? below * cover + dec(o[k]) : below * cover + dec(o[k]) * (s->keyed ? 1 - cover * a : 1);
 				rgb[k] = s->pic ? fmaxf(enc(rgb[k] * p->scale[k]) * p->post[k], p->post[3]) : enc(rgb[k]);
 				if (s->keyed && !s->room && s->trivial && a <= 0) {
 					rgb[k] = o[k];
@@ -309,6 +310,9 @@ main(void)
 	    {"a picture, head-locked overlays", &over, &pic, &hud, .trivial = true, .hud_rect = {0.61f, 0.62f, 0.72f, 0.68f}},
 	    {"a panel in the frame", &over, NULL, NULL, &page},
 	    {"a panel over a picture", &over, &pic, NULL, &page, .trivial = true},
+	    {"a panel over a keyed picture, the room apart", &over, &green, .page = &page, .room = &cams, .keyed = true, .trivial = true},
+	    {"a panel, its key taken out, the room apart", &over, &cut, .page = &page, .room = &cams, .keyed = true, .baked = true, .trivial = true},
+	    {"a panel, its key taken out, the room apart, dimmed", &over, &cut, .page = &page, .room = &cams, .keyed = true, .baked = true},
 	    {"a panel over a picture, dimmed", &over, &pic, NULL, &page},
 	    {"a panel over a picture, an icon beside it", &over, &pic, &hud, &page, .trivial = true, .hud_rect = {0.8f, 0.7f, 0.9f, 0.76f}},
 	};

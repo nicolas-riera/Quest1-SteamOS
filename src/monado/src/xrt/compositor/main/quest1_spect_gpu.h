@@ -129,7 +129,7 @@ struct spect_gpu
 	VkPipelineLayout layout;
 	VkRenderPass rp;
 	VkPipeline pipe[2][SPECT_PIPES]; //!< by [with the head-locked overlays]
-	VkPipeline page[2];              //!< the cells of a panel, by [a picture under it]
+	VkPipeline page[4];              //!< the cells of a panel, by [nothing under it, or a picture: chroma key none, on, taken out]
 	VkPipeline yuv[2];               //!< luma, chroma
 	struct spect_image rgb;          //!< the picture composed
 	VkPipelineCache cache;              //!< what all of them were compiled to (spect_gpu_compiled)
@@ -270,8 +270,10 @@ spect_gpu_close(struct spect_gpu *G)
 			const VkPipeline p = G->pipe[k / SPECT_PIPES][k % SPECT_PIPES];
 			if (p != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, p, NULL);
 		}
-		for (int k = 0; k < 2; k++) {
+		for (int k = 0; k < 4; k++) {
 			if (G->page[k] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->page[k], NULL);
+		}
+		for (int k = 0; k < 2; k++) {
 			if (G->yuv[k] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->yuv[k], NULL);
 		}
 		if (G->cache != VK_NULL_HANDLE) vk->DestroyPipelineCache(G->dev, G->cache, NULL);
@@ -505,8 +507,8 @@ spect_gpu_objects(struct spect_gpu *G, const void *compiled, size_t size)
 		const VkBool32 sv[7] = {p >= 0, p >= 0 && p % 3 > 0, p >= 3, false, k >= SPECT_PIPES, p >= 0 && p % 3 == 2, false};
 		r = spect_make_pipe(G, mod, sv, &G->pipe[k / SPECT_PIPES][k % SPECT_PIPES]);
 	}
-	for (uint32_t k = 0; k < 2 && r == VK_SUCCESS; k++) {
-		r = spect_make_pipe(G, mod, (const VkBool32[7]){k, false, false, true, false, false, true}, &G->page[k]);
+	for (uint32_t k = 0; k < 4 && r == VK_SUCCESS; k++) {
+		r = spect_make_pipe(G, mod, (const VkBool32[7]){k > 0, k > 1, false, true, false, k == 3, true}, &G->page[k]);
 	}
 	for (uint32_t k = 0; k < 2 && r == VK_SUCCESS; k++) {
 		r = spect_make_pipe(G, mod + 2, (const VkBool32[7]){k}, &G->yuv[k]);
@@ -699,7 +701,7 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 			vk->CmdDraw(cmd, 3, 1, 0, 0);
 		}
 		if (ncells > 0 && spect_scissor(cells, band, &sc)) {
-			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->page[pic]);
+			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->page[pic ? 1 + (d->keyed ? 1 + d->baked : 0) : 0]);
 			vk->CmdSetScissor(cmd, 0, 1, &sc);
 			vk->CmdDraw(cmd, ncells, 1, 0, 0);
 		}

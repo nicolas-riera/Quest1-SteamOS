@@ -32,6 +32,7 @@ controllers. The owner's numbers came out at once: vrcompositor at 34 to 45, the
 - **A render pass costs 0.05 ms with nothing in it.** The walls had twelve a picture (0.56 of their 0.92 ms), the stream's copy eight, both cut up so that the warp could come in
   between, on a ring where nothing does. One each.
 - **SteamVR's settings let a little through everywhere**: over the room view each of their pixels had the whole work of the key, the room and the colours (`quest1_page_spv.h`, `BAKED`).
+  Timed on the headset over a whole eye: 5.1 -> 2.8 ms, and 1.4 -> 1.1 for an opaque panel. The scene without a spectator: 92 -> 98.8 pictures a second.
 
 **And when the GPU is full all the same**, vrcompositor gets every other vblank, or every third (`q1_load_frame`, `quest1_vblank_phase.h`), as long as its frames are not rendered within the time
 they have. Its frames hold the panels' frames, the laser and the controllers; the stream's pictures and Steam's page are Monado's and keep the panels' rate. Without it, it began 104 a second,
