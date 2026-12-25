@@ -520,7 +520,7 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   while SteamVR is down. Its saves stay, the time its trial was played, and what else was set for it in SteamVR [T]. On the headset, SteamVR running [M]: a game installed, run and
   uninstalled leaves none of these, and the other game's rate stays.
 
-  That game was the second to run at all here, a small 64-bit one made with Unity (204 MB, about 1150 MB of its memory swapped out), at Horizon OS's 1216x1344 an eye, in its first scene, one run each but the first two: 57 to 71 frames a second alone and 54 to 71 with the spectator, 43 and 40 with the
+  That game was the second to run at all here, a small 64-bit one made with Unity (204 MB, 960 to 1180 MB of its memory swapped out), at Horizon OS's 1216x1344 an eye, in its first scene: 57 to 65 frames a second alone in three runs, 54 to 71 with the spectator in four, and in one run 43 and 40 with the
   room view, 43 and 34 with the dashboard, whose pages hardly changed in that run. Its picture was looked at once, in a snapshot; it was not played.
 - A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
   reason.
