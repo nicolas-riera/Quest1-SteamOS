@@ -67,6 +67,11 @@ static const struct webtrim_unit WEBTRIM_UNITS[] = {
 	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
 	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
 	{"steam.service", "stream", "vrlink", NULL, 0, 200, 200, 0, 8192},
+	// A Quest game's engine (src/encore). It ran in "main" without protection, among the first to go to swap: worn, 160 to 520 of its pages a
+	// second read back, and the starts of two songs stood still for 1.3 and 1.8 s, 7663 and 2078 pages waited for (2026-12-25). Such a game
+	// has 750 MB of its own and its files' cache. A cgroup over its memory.low is not protected at all on this kernel, so a cache that grows
+	// past this is reclaimed as any other.
+	{"steam.service", "game", "encore-engine", "quest1-apps.service", 0, 1400, 1400, 0, 8192},
 	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 300, 0, 64, 0},
 };
 

@@ -31,6 +31,14 @@ int main(void)
 	assert(webtrim_step(0, 0, 700, 700 * mb, 300, 900) == -1);
 	assert(webtrim_step(1, 0, WEBTRIM_WANTED_MAX_MB, 700 * mb, 300, 999999) == -1); // a file that says anything
 	assert(webtrim_step(1, 0, low, 700 * mb, 300, -5) == -1);
+	// a Quest game's memory is kept with the dashboard open and closed, never trimmed, and only the engine's is
+	const struct webtrim_unit *game = NULL;
+	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
+		if (!strcmp(WEBTRIM_UNITS[i].group, "game"))
+			game = &WEBTRIM_UNITS[i];
+	assert(game && !game->keep_mb && game->low_mb >= 1000 && game->hidden_low_mb == game->low_mb && game->unit_low_mb > game->low_mb);
+	assert(webtrim_is_web("/home/steamos/.local/share/encore/engine/current/encore-engine", game->exe));
+	assert(!webtrim_is_web("/home/steamos/.local/share/encore/engine/current/encore-cli", game->exe));
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
 		assert(!WEBTRIM_UNITS[i].keep_mb || WEBTRIM_UNITS[i].keep_mb >= 128);
 	puts("ok");
