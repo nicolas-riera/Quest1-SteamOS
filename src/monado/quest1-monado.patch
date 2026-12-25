@@ -11917,10 +11917,10 @@ index 0000000..a2e5152
 +}
 diff --git a/src/xrt/compositor/main/quest1_pose_age.h b/src/xrt/compositor/main/quest1_pose_age.h
 new file mode 100644
-index 0000000..0e938d8
+index 0000000..df2c2e1
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_pose_age.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,138 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11962,6 +11962,9 @@ index 0000000..0e938d8
 +#define Q1_AGE_IN_FLIGHT_MS 340.0
 +//! How fast the driver's prediction moves: ms per ms
 +#define Q1_POSE_GLIDE 0.07
++//! What the prediction can be
++#define Q1_POSE_LEAST_MS 20
++#define Q1_POSE_MOST_MS 90
 +
 +struct q1_pose_age
 +{
@@ -12018,7 +12021,7 @@ index 0000000..0e938d8
 +q1_pose_predict_to(double predict, double ms)
 +{
 +	const double to = predict + (ms > Q1_AGE_BIG_MS || ms < -Q1_AGE_BIG_MS ? 1.0 : 0.5) * ms;
-+	return to < 20 ? 20 : to > 90 ? 90 : to;
++	return to < Q1_POSE_LEAST_MS ? Q1_POSE_LEAST_MS : to > Q1_POSE_MOST_MS ? Q1_POSE_MOST_MS : to;
 +}
 +
 +//! driver_quest1: the prediction (ms) of the next pose, `elapsed` ms after the one predicted by `at`, on its way to `to`
@@ -12027,6 +12030,34 @@ index 0000000..0e938d8
 +{
 +	const double most = elapsed > 0 ? elapsed * Q1_POSE_GLIDE : 0;
 +	return to > at + most ? at + most : to < at - most ? at - most : to;
++}
++
++/*!
++ * driver_quest1, while a Quest game has 72 frames a second and the panels another rate (quest1_rate_lock.h): the time to predict the
++ * pose of the next frame for, instead of now + `ahead`. These frames are made evenly and shown at the panels' vsyncs, so from one to the
++ * next the way to the panels is up to a period longer or shorter: at 104 Hz by more than 4 ms some 4100 times a minute (2026-12-25). So the
++ * moment is the panels' own nearest to now + `ahead`: they show a picture half a period after a vsync (MDP_DISPLAY_DELAY_DEFAULT_MS, a period
++ * and a half after the one before). At 72 Hz in 72 it is no use: the way is the same for each frame, and a prediction at the edge
++ * between two vsyncs goes from one to the other.
++ *
++ * `vsync`, `period`: the panels' last and theirs (ns), 0: not known, now + `ahead`. `last`: what this gave for the frame before, it never
++ * goes back.
++ */
++static inline int64_t
++q1_pose_at_vsync(int64_t now, int64_t ahead, int64_t vsync, int64_t period, int64_t last)
++{
++	const int64_t want = now + ahead;
++	if (vsync <= 0 || period <= 0) {
++		return want;
++	}
++	const int64_t first = vsync + period / 2, off = want - first + period / 2;
++	int64_t at = first + (off >= 0 ? off / period : -((period - 1 - off) / period)) * period;
++	if (at - now < Q1_POSE_LEAST_MS * 1000000ll) {
++		at += period;
++	} else if (at - now > Q1_POSE_MOST_MS * 1000000ll) {
++		at -= period;
++	}
++	return at > last ? at : last;
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
@@ -14989,10 +15020,10 @@ index 0000000..a8dabdc
 +}
 diff --git a/src/xrt/compositor/main/test_pose_age.c b/src/xrt/compositor/main/test_pose_age.c
 new file mode 100644
-index 0000000..db2acdf
+index 0000000..67a8433
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_pose_age.c
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,228 @@
 +// Unit test of quest1_pose_age.h, Monado's side and driver_quest1's: a slip of a whole period is made up for at once and not
 +// twice, the usual scatter tells the driver nothing sooner than every 2 s, and frames whose path comes and goes by a period, as
 +// in a loaded game, get no steps from the prediction on top of the path's own.
@@ -15096,9 +15127,85 @@ index 0000000..db2acdf
 +	CHECK(w.predict > 51.5 && w.predict < 54.5);
 +}
 +
++//! A game's frames, 72 a second, in panels at another rate: each is shown at the first of their moments after `made` ms. Both sides together,
++//! for 40 s; the steps of the error over 4 ms in the last 20
++static int
++in_other_panels(double hz, double made, bool at_vsync, double *mean)
++{
++	const int64_t frame = 13923500, period = (int64_t)(frame * 72 / hz), start = 1000000000ll;
++	struct q1_pose_age a = {0};
++	double predict = 50, to = 50, told = 0, due = 0, slow = 2000, before = 0, sum = 0, sent[8] = {0};
++	int64_t last = 0;
++	int steps = 0, n = 0;
++	for (int i = 0; i < 40 * 72; i++) {
++		const int64_t now = start + i * frame + (i * 7919 % 11 - 5) * 60000; // +-0.3 ms
++		const double ms = (double)(now - start) / 1e6;
++		if (due > 0 && ms >= due) {
++			to = q1_pose_predict_to(predict, told);
++			due = 0;
++		}
++		predict = q1_pose_predict_glide(predict, to, 13.9235);
++		CHECK(predict >= 20 && predict <= 90);
++		const int64_t vsync = start - 12345678 + (now - start + 12345678) / period * period;
++		const int64_t at = q1_pose_at_vsync(now, (int64_t)(predict * 1e6), at_vsync ? vsync : 0, period, last);
++		CHECK(at >= last && (at_vsync || at == now + (int64_t)(predict * 1e6)));
++		CHECK(at - now >= 20000000 - 1000 && at - now <= 90000000 + 1000);
++		last = at;
++		const int64_t ready = now + (int64_t)(made * 1e6), first = start - 12345678 + period / 2;
++		const int64_t photons = first + ((ready - first) / period + 1) * period;
++		sent[i % 8] = (double)(photons - at) / 1e6;
++		if (i < 5) {
++			continue;
++		}
++		const double err = sent[(i + 3) % 8]; // the frame of five before is on the panels now
++		double r;
++		bool tell = q1_pose_age_add(&a, now, err, &r);
++		if (!tell && ms >= slow) {
++			slow = ms + 2000;
++			tell = q1_pose_age_slow(&a, &r);
++		}
++		if (tell) {
++			told = r;
++			due = ms + 120;
++		}
++		if (i >= 20 * 72) {
++			steps += err - before > 4 || err - before < -4;
++			sum += err;
++			n++;
++		}
++		before = err;
++	}
++	*mean = sum / n;
++	return steps;
++}
++
 +int
 +main(void)
 +{
++	// 72 in 80, 90 and 104 Hz: with the panels' own moments the poses are right for nearly every frame
++	static const double others[] = {80, 90, 104};
++	for (int k = 0; k < 3; k++) {
++		for (double made = 24; made < 40; made += 1.7) {
++			double with, without;
++			const int steps = in_other_panels(others[k], made, true, &with), was = in_other_panels(others[k], made, false, &without);
++			CHECK(was > 120); // (of 1440 frames)
++			CHECK(steps < was / 5);
++			CHECK(with > -1.5 && with < 1.5 && without > -1.5 && without < 1.5);
++		}
++	}
++	// the moment nearest, within 20 to 90 ms, and never back; without a vsync what it was
++	const int64_t ms = 1000000, now = 500 * ms;
++	CHECK(q1_pose_at_vsync(now, 40 * ms, 496 * ms, 10 * ms, 0) == 541 * ms);
++	CHECK(q1_pose_at_vsync(now, 45 * ms + 9 * ms / 10, 496 * ms, 10 * ms, 0) == 541 * ms);
++	CHECK(q1_pose_at_vsync(now, 47 * ms, 496 * ms, 10 * ms, 0) == 551 * ms);
++	CHECK(q1_pose_at_vsync(now, 20 * ms, 493 * ms, 10 * ms, 0) == 528 * ms);
++	CHECK(q1_pose_at_vsync(now, 90 * ms, 492 * ms, 10 * ms, 0) == 587 * ms);
++	CHECK(q1_pose_at_vsync(now, 22 * ms, 490 * ms + ms / 2, 10 * ms, 0) == 525 * ms + ms / 2);
++	CHECK(q1_pose_at_vsync(now, 20 * ms, 494 * ms, 10 * ms, 0) == 529 * ms); // 19 would be the nearest
++	CHECK(q1_pose_at_vsync(now, 90 * ms, 487 * ms, 10 * ms, 0) == 582 * ms); // 92 would
++	CHECK(q1_pose_at_vsync(now, 40 * ms, 496 * ms, 10 * ms, 551 * ms) == 551 * ms);
++	CHECK(q1_pose_at_vsync(now, 40 * ms, 0, 10 * ms, 551 * ms) == 540 * ms && q1_pose_at_vsync(now, 40 * ms, 496 * ms, 0, 0) == 540 * ms);
++
 +	static const double periods[] = {13.924, 11.139, 9.640}; // 72, 90, 104 Hz
 +	for (unsigned p = 0; p < 3; p++) {
 +		const double period = periods[p];

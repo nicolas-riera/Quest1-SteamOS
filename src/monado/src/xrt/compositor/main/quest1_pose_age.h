@@ -39,6 +39,9 @@
 #define Q1_AGE_IN_FLIGHT_MS 340.0
 //! How fast the driver's prediction moves: ms per ms
 #define Q1_POSE_GLIDE 0.07
+//! What the prediction can be
+#define Q1_POSE_LEAST_MS 20
+#define Q1_POSE_MOST_MS 90
 
 struct q1_pose_age
 {
@@ -95,7 +98,7 @@ static inline double
 q1_pose_predict_to(double predict, double ms)
 {
 	const double to = predict + (ms > Q1_AGE_BIG_MS || ms < -Q1_AGE_BIG_MS ? 1.0 : 0.5) * ms;
-	return to < 20 ? 20 : to > 90 ? 90 : to;
+	return to < Q1_POSE_LEAST_MS ? Q1_POSE_LEAST_MS : to > Q1_POSE_MOST_MS ? Q1_POSE_MOST_MS : to;
 }
 
 //! driver_quest1: the prediction (ms) of the next pose, `elapsed` ms after the one predicted by `at`, on its way to `to`
@@ -104,4 +107,32 @@ q1_pose_predict_glide(double at, double to, double elapsed)
 {
 	const double most = elapsed > 0 ? elapsed * Q1_POSE_GLIDE : 0;
 	return to > at + most ? at + most : to < at - most ? at - most : to;
+}
+
+/*!
+ * driver_quest1, while a Quest game has 72 frames a second and the panels another rate (quest1_rate_lock.h): the time to predict the
+ * pose of the next frame for, instead of now + `ahead`. These frames are made evenly and shown at the panels' vsyncs, so from one to the
+ * next the way to the panels is up to a period longer or shorter: at 104 Hz by more than 4 ms some 4100 times a minute (2026-12-25). So the
+ * moment is the panels' own nearest to now + `ahead`: they show a picture half a period after a vsync (MDP_DISPLAY_DELAY_DEFAULT_MS, a period
+ * and a half after the one before). At 72 Hz in 72 it is no use: the way is the same for each frame, and a prediction at the edge
+ * between two vsyncs goes from one to the other.
+ *
+ * `vsync`, `period`: the panels' last and theirs (ns), 0: not known, now + `ahead`. `last`: what this gave for the frame before, it never
+ * goes back.
+ */
+static inline int64_t
+q1_pose_at_vsync(int64_t now, int64_t ahead, int64_t vsync, int64_t period, int64_t last)
+{
+	const int64_t want = now + ahead;
+	if (vsync <= 0 || period <= 0) {
+		return want;
+	}
+	const int64_t first = vsync + period / 2, off = want - first + period / 2;
+	int64_t at = first + (off >= 0 ? off / period : -((period - 1 - off) / period)) * period;
+	if (at - now < Q1_POSE_LEAST_MS * 1000000ll) {
+		at += period;
+	} else if (at - now > Q1_POSE_MOST_MS * 1000000ll) {
+		at -= period;
+	}
+	return at > last ? at : last;
 }
