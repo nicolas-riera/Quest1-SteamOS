@@ -631,8 +631,10 @@ warp_free_page(struct mdp_target *t, uint32_t k)
 	if (p->image != VK_NULL_HANDLE || p->mem != VK_NULL_HANDLE) {
 		struct vk_bundle *vk = &t->base.c->base.vk;
 		warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
-		if (p->view != VK_NULL_HANDLE) {
-			vk->vkDestroyImageView(vk->device, p->view, NULL);
+		for (int l = 0; l < 2; l++) {
+			if (p->view[l] != VK_NULL_HANDLE) {
+				vk->vkDestroyImageView(vk->device, p->view[l], NULL);
+			}
 		}
 		if (p->image != VK_NULL_HANDLE) {
 			vk->vkDestroyImage(vk->device, p->image, NULL);
@@ -697,8 +699,17 @@ warp_import_page(struct mdp_target *t, struct direct_page *p)
 	p->fd = -1; // (the driver's now)
 	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
 	                             .format = format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-	return vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) == VK_SUCCESS &&
-	       vk->vkCreateImageView(vk->device, &vci, NULL, &p->view) == VK_SUCCESS;
+	if (vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) != VK_SUCCESS ||
+	    vk->vkCreateImageView(vk->device, &vci, NULL, &p->view[0]) != VK_SUCCESS) {
+		p->view[0] = VK_NULL_HANDLE;
+		return false;
+	}
+	// its half size, read when the layer says that it holds the same picture (q1d_page::levels)
+	vci.subresourceRange.baseMipLevel = 1;
+	if (p->tex.mips < 2 || vk->vkCreateImageView(vk->device, &vci, NULL, &p->view[1]) != VK_SUCCESS) {
+		p->view[1] = VK_NULL_HANDLE;
+	}
+	return true;
 }
 
 //! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
@@ -711,7 +722,7 @@ warp_pages(struct mdp_target *t)
 	                !(__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && __atomic_load_n(&D->spect.page_failed, __ATOMIC_RELAXED));
 	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 		struct direct_page *p = &D->page[k];
-		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
+		if (on && p->tex.id != 0 && p->view[0] == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
 			U_LOG_E("mdp: warp: cannot read page %u: vrcompositor goes on drawing it", k);
 			p->failed = true;
 		}

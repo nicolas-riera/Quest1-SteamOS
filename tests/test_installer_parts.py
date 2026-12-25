@@ -260,7 +260,9 @@ SLIM = os.path.join(ROOT, "installer", "slim.txt")
 def test_the_translations_that_stay():
     """Every language offered keeps its translations, with its regional variants and scripts; what no language names stays."""
     left_out = parts.slim_rules(parts.slim_patterns(SLIM))
-    offered = [n[:-5] for n in os.listdir(os.path.join(ROOT, "app", "lang")) if n.endswith(".json")] + ["ar", "ms"]
+    # (the app's own, for fun: no translations in the system)
+    own = ("uwu.json", "rudeen.json", "rudefr.json")
+    offered = [n[:-5] for n in os.listdir(os.path.join(ROOT, "app", "lang")) if n.endswith(".json") and n not in own] + ["ar", "ms"]
     for lang in offered:
         short = lang.split("-")[0]
         for l in (short, short + "_XX", short + "@latin"):

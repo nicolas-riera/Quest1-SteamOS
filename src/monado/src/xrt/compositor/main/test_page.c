@@ -175,6 +175,12 @@ main(void)
 	CHECK(!q1_page_fits(&p, cut, 2, clear, 2, &nc));
 	const struct q1_page_other many[3] = {hidden, hidden, hidden};
 	CHECK(q1_page_fits(&p, many, 2, clear, 2, &nc) && nc == 2 && !q1_page_fits(&p, many, 3, clear, 2, &nc));
+	// the level of its texture that is read: a page near its own size stays whole, SteamVR's settings, on the dashboard at 2.05, do not
+	CHECK(q1_page_level(0, 1.45f, 11) == 0 && q1_page_level(0, 2.05f, 11) == 1 && q1_page_level(1, 2.05f, 11) == 1);
+	CHECK(q1_page_level(0, 1.66f, 11) == 0 && q1_page_level(1, 1.66f, 11) == 1); // (a head that moves a little does not switch it)
+	CHECK(q1_page_level(1, 1.5f, 11) == 0);
+	CHECK(q1_page_level(1, 0, 11) == 1 && q1_page_level(0, 0, 11) == 0); // (no whole cell of it in view: as it was)
+	CHECK(q1_page_level(1, 3, 1) == 0); // it has no half size, or one that is older than the picture
 	if (!fails) {
 		printf("test_page: all checks passed (%d panels)\n", made);
 	}

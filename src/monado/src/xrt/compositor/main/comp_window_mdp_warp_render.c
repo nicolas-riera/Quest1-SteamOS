@@ -60,6 +60,7 @@ struct warp_job
 	const float *delta_top, *delta_bot;
 	const struct direct_buf *pics[2];
 	const struct q1d_page *pg; //!< NULL: no panel left out
+	const struct direct_page *page; //!< its texture, or NULL
 	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
 	int keyed; //!< enum warp_key
 };
@@ -104,6 +105,7 @@ warp_half(const struct warp_job *J, int h)
 	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
 	V->ninner[h] = V->nfree[h] = V->ncore[h] = V->ncfree[h] = 0;
 	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
+	V->page_density[h] = 0;
 	const uint32_t ncells = V->ncull[h];
 	const struct q1_cover_grid held = {m->at.u0, m->at.u1, m->at.v0, m->at.v1, (float)D->in_w, (float)D->in_h, st->half[h].cells, m->fmask};
 	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
@@ -113,6 +115,8 @@ warp_half(const struct warp_job *J, int h)
 		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
 		from *= WARP_GRID + 1;
 		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
+		V->page_density[h] = q1_soa_density(&m->on, m->gmask, WARP_GRID + 1, from / (WARP_GRID + 1), rows / (WARP_GRID + 1), (float)J->page->w,
+		                                    (float)J->page->h, (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
 		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
 		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
 		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
@@ -222,7 +226,7 @@ warp_draw_page(struct mdp_target *t,
 	VkDescriptorImageInfo ci[4] = {
 	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {V->comp_sampler, page->view[V->page_level], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 	    {V->comp_sampler, room != NULL ? room->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
 	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
@@ -379,7 +383,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
 	const struct q1d_page *pg = &D->latest_frame.page;
 	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
-	                                         D->page[pg->place - 1].view != VK_NULL_HANDLE
+	                                         D->page[pg->place - 1].view[0] != VK_NULL_HANDLE
 	                                     ? &D->page[pg->place - 1]
 	                                     : NULL;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
@@ -403,11 +407,20 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	int64_t tm0 = os_monotonic_get_ns();
 	const struct warp_job job = {
 	    .D = D, .V = V, .P = P, .delta_top = delta_top, .delta_bot = delta_bot, .pics = {pics[0], pics[1]},
-	    .pg = page != NULL ? pg : NULL,
+	    .pg = page != NULL ? pg : NULL, .page = page,
 	    .hmask = {hud != NULL && (hud_halves & 1u) ? hmask[0] : NULL, hud != NULL && (hud_halves & 2u) ? hmask[1] : NULL},
 	    .keyed = keyed,
 	};
 	warp_halves(&job);
+	if (page != NULL) { // (the same for both eyes)
+		const uint32_t was = V->page_level;
+		V->page_level = q1_page_level(was, fmaxf(V->page_density[0], V->page_density[1]), pg->levels != 0 && page->view[1] != VK_NULL_HANDLE ? 2 : 1);
+		static int logged;
+		if (V->page_level != was && logged++ < 20) {
+			U_LOG_W("mdp: warp: a panel of %ux%u, %.2f texels a pixel: its level %u is read", page->w, page->h,
+			        fmaxf(V->page_density[0], V->page_density[1]), V->page_level);
+		}
+	}
 	static int inner_logged;
 	if (V->ninner[0] > 0 && !inner_logged++) {
 		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,

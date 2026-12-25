@@ -79,10 +79,15 @@ int main()
 	assert(m.games[1].partial && !m.games[1].installed && m.games[2].trial == 1800);
 	assert(m.open(0).none() && m.page == Page::Game); // installed: nothing to ask of Meta
 	assert(m.install().none() && line(m.play()) == "cli play 10001");
+	assert(!m.front_due);
 	assert(m.remove().none() && m.refresh().none() && m.sign_out().none() && m.play().none());
 	m.line(Json::parse(R"({"started":true})"));
 	assert(m.playing);
 	assert(answer(m, R"({"error":"not-owned"})") == "" && m.current()->error == "not-owned" && m.current()->installed);
+	assert(m.front_due); // SteamVR closed the dashboard for the game: the window that says why comes back
+	m.front_due = false;
+	m.play(), m.cancel(), answer(m, R"({"error":"stopped"})");
+	assert(!m.front_due); // the user closed it here
 	m.play();
 	assert(m.current()->error.empty()); // the last one's is gone
 	assert(line(m.ended()) == "" && m.current()->error == "stopped"); // it died without a word

@@ -1250,7 +1250,7 @@ def audio_back():
 
 def audio_worker(audio):
     try:
-        # "sound": closed for a suspend that the kernel then refused, the codec was not reset
+        # "sound": closed for a suspend that was never tried, the codec was not reset
         if audio == "audio":
             audio_back()
     except (OSError, subprocess.SubprocessError) as e:
@@ -1339,7 +1339,7 @@ def main():
         f.write(f"{int(time.time())}\n")
     say("sleeping until the power button is pressed" + (" (kernel suspend)" if cfg["deep"] else " (awake standby)"))
     elapsed = lambda: boottime() - t0 # the sleep's length, time suspended included
-    stack_stopped = suspended = low_battery = frozen = sound_closed = False
+    stack_stopped = suspended = tried = low_battery = frozen = sound_closed = False
     stack_known = True
     can_suspend = False
     by = None
@@ -1459,6 +1459,9 @@ def main():
                     alarm = set_alarm(max(1, int(to_timer + 0.999))) if to_timer is not None else None
                     if alarm is None:
                         clear_alarm()
+                    # A refusal can come late, with every device suspended already (-EBUSY from the last step, the CPUs): the
+                    # codec was reset like in a real sleep, and nobody turned the speakers on again (2026-12-25, no sound).
+                    tried = True
                     ok, irq = suspend()
                     if not ok:
                         s = suspend_stats()
@@ -1507,8 +1510,8 @@ def main():
             finally:
                 os.unlink(FLAG)
         if not low_battery:
-            if suspended or sound_closed or stack_stopped:
-                spawn_wake("audio" if suspended else "sound" if sound_closed else None, stack_stopped)
+            if suspended or tried or sound_closed or stack_stopped:
+                spawn_wake("audio" if suspended or tried else "sound" if sound_closed else None, stack_stopped)
             if not (stack_stopped and stack_known):
                 tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
         if prox:

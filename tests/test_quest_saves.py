@@ -161,5 +161,7 @@ def test_the_two_sides_name_the_same_places():
     cli = Path(ROOT, "src/questgames/files/src/encore/cli.cpp").read_text(encoding="utf-8")
     # never before the account's right to the game is known, nor while it runs
     play = cli[cli.index("int play("):]
-    assert play.index("does not own this game") < play.index("FileLock") < play.index("saves::take(") < play.index("process.spawn(")
+    owned, alone, taken = (play.index(x) for x in ("does not own this game", "const auto lock = only_start(", "saves::take("))
+    assert max(owned, alone) < taken < play.index("process.spawn(")
+    assert "std::make_unique<FileLock>(file, false)" in cli[cli.index("only_start(const"):cli.index("int play(")]
     assert "quest1-saves.py" in Path(ROOT, "device/holo-pc-access.sh").read_text(encoding="utf-8")
