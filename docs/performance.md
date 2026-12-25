@@ -2216,7 +2216,8 @@ older than a minute. Run once by hand: swap 1.67 GB -> 0.41 GB, available memory
 
 The user (2026-11-12): power saving off only while a lot of data goes through (a stream, a download), back on once
 it calms down. `q1-wifipower` (device/holo-wifi.sh) reads wlan0's byte counters every 2 s: off above 1 MB/s, on again
-after 30 s below 128 kB/s, set again every 30 s (a reconnection brings the driver's default back). Checked: 150 MB
+after 30 s below 128 kB/s, set again every 30 s (a reconnection brings the driver's default back; since 2026-12-25 off above
+128 kB/s, and for as long as a stream's program runs: docs/streaming.md, "The ping of a quiet link"). Checked: 150 MB
 sent over SSH turned it off within 2 s, and it came back on ~45 s after the transfer.
 
 ## 2026-11-11: heat: CPUs at top clock, the telemetry HAL in a loop, a fan with two speeds

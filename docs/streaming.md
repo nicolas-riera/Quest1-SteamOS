@@ -3606,3 +3606,24 @@ picture now (`test_spect_gpu.c`, a panel over a keyed picture).
 
 **The rates a stream can have** (2026-12-25). The headset offers 60, 72, 80, 90 and 104 Hz, Steam Link VR sends all five, and the PC's SteamVR lists four: its driver (`driver_vrlink.dll`) leaves out every rate
 under 70 Hz as it reads the headset's list. 60 Hz is for the headset alone, whatever is done here. (90 was missing in both for a while: docs/direct-scanout.md, "90 Hz gone from the list".)
+
+## 2026-12-25: The ping of a quiet link
+
+SteamVR on the PC said that the Wi-Fi was poor, with a ping of 100 to 200 ms. The streams of that night had a median of 3 ms: it is the
+ping of a link with little on it. Two waits add up, measured one way at a time (a packet each second, both clocks brought together by the
+quickest packets):
+
+| | PC to headset | headset to PC |
+| --- | --- | --- |
+| power saving on | 95 ms (median) | 101 ms |
+| power saving off | 1 ms | 100 ms |
+
+- **PC to headset: ours.** `q1-wifipower` let the chip sleep after 30 s under 128 kB/s, and woke it above 1 MB/s only: so it slept through a
+  connection's first seconds, and through a stream with little to send. It now wakes above 128 kB/s and never sleeps while `vrlinkrunthread` or
+  `streaming_client` runs, looked for every 30 s of quiet (one `pgrep` takes 60 ms of CPU there). With a program of that name and a quiet
+  link, power saving stayed off for the 45 s it was looked at, and the ping's longest of 14 went from 215 to 101 ms. `pgrep` finds nothing at all with a
+  pattern over 15 characters: the first version did not work for that reason, which only the trial on the headset showed.
+- **Headset to PC: the chip's firmware**, open (issue #183). It holds a packet for 100 ms, about two times in three after a silence, whatever its
+  class and with power saving off. The driver hands it over at once, and a second packet right behind waits with it.
+
+Not checked: the warning itself in SteamVR on the PC, with the new version. Test: `tests/test_wifi_power.py`.
