@@ -13,7 +13,6 @@
 #include "common/log.h"
 #include "encore/crash.h"
 #include "gfx/native_gles_internal.h"
-#include "gfx/native_gles_rules.h"
 
 namespace venture::gfx::native_gles {
 std::array<int, 16> copying{};
@@ -216,13 +215,13 @@ const Storage& between(const Shape& shape) {
   }
   return *picture;
 }
-// The frame whose end needs the copy that is made now (needed_at): this one, when the game drew over the picture in each frame or it was
-// never seen before. Then its copy is waited for now.
-std::uint64_t needed(const Storage& from) {
+// Whether the game may draw over it in the next frame, since it did in this one or was never seen before: then its copy is waited for
+// now. Else it is done long before.
+bool drawn_over(const Storage& from) {
   const auto frame = frame_now();
-  if (from.copy) from.apart = shortest(from.apart, frame - from.copied_in);
+  const bool may = !from.copy || frame - from.copied_in <= 1;
   from.copied_in = frame;
-  return needed_at(frame, from.apart);
+  return may;
 }
 VkFormat seen_as(const Storage& from, bool as_srgb) { return as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : from.shape.format; }
 
@@ -245,7 +244,7 @@ void transfer(const Storage& from, bool as_srgb, const Target& to, bool turned, 
   const encore::Doing now("Vulkan's copy into SteamVR's image");
   const auto& shape = from.shape;
   const auto source = !plain && as_srgb && from.srgb ? from.srgb : from.image;
-  const auto due = needed(from);
+  const bool waits = drawn_over(from) && !ours;
   from.copy = submit([&](VkCommandBuffer c) {
     look_before(c, look, drawn);
     take(c, from, source);
@@ -277,7 +276,7 @@ void transfer(const Storage& from, bool as_srgb, const Target& to, bool turned, 
     becomes(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     look_after(c, look, to, shape.layers, drawn.shape.layers, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     give(c, from, source);
-  }, true, due <= frame_now() && !ours, due);
+  }, true, waits);
 }
 
 // --- the pass, for one picture or for a frame's
@@ -290,14 +289,14 @@ std::vector<Waiting> gathered;  // (under the queue's lock)
 
 void carry(const Job* jobs, Look* const* looks, std::size_t count) {
   const encore::Doing now("Vulkan's pass into SteamVR's images");
-  auto due = ~std::uint64_t(0);
-  for (std::size_t i = 0; i < count; ++i) due = std::min(due, needed(*jobs[i].from));
+  bool waits = false;
+  for (std::size_t i = 0; i < count; ++i) waits |= drawn_over(*jobs[i].from);
   const auto number = submit([&](VkCommandBuffer c) {
     for (std::size_t i = 0; i < count; ++i) look_before(c, looks[i], *jobs[i].from);
     record_pass(c, jobs, count);
     for (std::size_t i = 0; i < count; ++i)
       look_after(c, looks[i], jobs[i].to, jobs[i].layers, jobs[i].layers, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-  }, true, due <= frame_now(), due);
+  }, true, waits);
   for (std::size_t i = 0; i < count; ++i) jobs[i].from->copy = number;
 }
 }  // namespace
@@ -316,7 +315,7 @@ bool end_batch(std::string* error) {
     std::vector<Job> jobs;
     std::vector<Look*> looks;
     for (const auto& w : all) jobs.push_back(w.job), looks.push_back(w.look.get());
-    settle_due();
+    settle_older_frames();
     carry(jobs.data(), looks.data(), jobs.size());
     for (const auto& w : all)
       if (w.look) w.look->tell(w.job.turned);
@@ -336,12 +335,12 @@ void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool 
     const Job job{&from, 0, from.shape.layers, seen == VK_FORMAT_R8G8B8A8_SRGB, turned, to};
     std::lock_guard queue(gpu_device_state().queue_lock);
     if (gathering) return gathered.push_back({job, std::move(look)});
-    settle_due();
+    settle_older_frames();
     Look* const one = look.get();
     carry(&job, &one, 1);
     return tell();
   }
-  settle_due();
+  settle_older_frames();
   // what OpenGL makes has SteamVR's format, or the game's if only the bytes go on
   const auto format = seen == to.format ? from.shape.format : to.format;
   if (way <= kVulkan || to.levels > 1 || way_for({1, 1, 1, 1, format}) < 0) {

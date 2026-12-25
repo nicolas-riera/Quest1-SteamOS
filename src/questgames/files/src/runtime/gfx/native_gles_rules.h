@@ -163,19 +163,6 @@ inline const char* verdict(const Seen& game, const Seen& shared, const Seen& ste
   if (!steamvr.there) return "there, as far as it was read";
   return "SteamVR has the picture";
 }
-// What the wait for a copy protects: OpenGL must not draw over a picture that Vulkan still copies into SteamVR's (nothing else orders the two,
-// native_gles_internal.h). This is the first frame whose end must find a picture's copy done, the copy made at the end of `frame`: the game draws
-// over it `apart` frames after its last use, right after that end. `apart` is the shortest there ever was for this picture; 0, not known yet, is
-// waited for there and then. Until 2026-12-25 every end waited for the copy of the frame before, whatever picture it was of: the GPU never had
-// more than one frame of a game's, and one that was late held the game's next one up as well.
-constexpr std::uint64_t needed_at(std::uint64_t frame, std::uint64_t apart) {
-  return frame + std::clamp<std::uint64_t>(apart, 1, 3) - 1;
-}
-// 0 so far: none known. Used twice in one frame (an eye each) says as little as the first time: 1.
-constexpr std::uint64_t shortest(std::uint64_t so_far, std::uint64_t now) {
-  now = std::max<std::uint64_t>(now, 1);
-  return so_far ? std::min(so_far, now) : now;
-}
 inline float density(const FocalPoint& p, float x, float y) {
   const float dx = (x - p.x) * p.gain_x, dy = (y - p.y) * p.gain_y;
   return 1 / std::max(dx * dx + dy * dy - p.area, 1.f);

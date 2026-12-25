@@ -631,10 +631,6 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         const Seen lit = look_at(texels, 16, 16);
         assert(lit.lit == 50 && lit.points[1][1] == 200 && lit.points[3][1] == 0 && lit.mean > 33 && lit.mean < 34 && black.lit == 0);
         const auto is = [](const char* a, std::string_view b) { return std::string_view(a).find(b) != std::string_view::npos; };
-        // a ring of three pictures: the copy of frame 10 is needed at the end of 12, of two at 11, of one there and then; never later than two on
-        assert(needed_at(10, 3) == 12 && needed_at(10, 2) == 11 && needed_at(10, 1) == 10 && needed_at(10, 0) == 10 && needed_at(10, 50) == 12);
-        // a picture that once came round sooner is waited for as if it always did
-        assert(shortest(0, 3) == 3 && shortest(3, 2) == 2 && shortest(2, 3) == 2 && shortest(3, 0) == 1 && shortest(0, 0) == 1);
         assert(is(verdict(black, black, black), "the game drew it black") && is(verdict(lit, black, black), "Vulkan does not see"));
         assert(is(verdict(lit, lit, black), "the copy into SteamVR's image is black") && is(verdict(lit, lit, lit), "SteamVR has the picture"));
         assert(is(verdict(lit, lit, nothing), "as far as it was read") && is(verdict(black, lit, lit), "more than OpenGL"));
