@@ -1069,19 +1069,24 @@ mod tests {
         let d = folder("pulled");
         let f = plug(&[("A1", At::Installer)]);
         f.change(|q| q[0].steamos = true);
-        // out for a while, once in each work
+        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
+        // out for a while, once in each work: until the work has said so (a slow computer took longer than any fixed time to
+        // see it, and it was back before; GitHub's Mac, 2026-12-25)
         let pull = |every: usize| {
             let mut out: Option<Instant> = None;
+            let seen = lost.clone();
             move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
                 if n > 0 && q[0].at == At::Installer && out.is_none() && n % every == every - 1 {
                     out = Some(Instant::now());
                     q[0].at = At::Out;
-                } else if q[0].at == At::Out && out.is_some_and(|o| o.elapsed() > Duration::from_millis(400)) {
+                } else if q[0].at == At::Out && out.is_some_and(|o| {
+                    let away = o.elapsed();
+                    away > Duration::from_millis(400) && (seen.lock().unwrap().last() == Some(&true) || away > Duration::from_secs(5))
+                }) {
                     q[0].at = At::Installer;
                 }
             }
         };
-        let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
         let said = lost.clone();
         let tell: Tell = Arc::new(move |e| {
             if let Event::Lost(l) = e {
