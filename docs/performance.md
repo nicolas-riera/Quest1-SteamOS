@@ -49,18 +49,23 @@ Room view, settings scrolled, 6 s each, one boot, in this order:
 | all four | 102.0 | 0 | 5.35 |
 | before | 90.6 | 541 | 6.64 |
 
-`accept.py`'s four scenes, 9 s each, one run of a test build with the four changes (17 % of battery). The figures before are two runs of the same day; the second may have had a spectator in
-all of its scenes (below):
+`accept.py`'s four scenes, 9 s each, two runs of the final builds (Linux 4.4.302, 31 % of battery). Before: two runs of the same day; the second may have had a spectator in all of its scenes (below):
 
-| Settings scrolled | Before: pictures a second | Late | Now | Late | Warp now, ms | Spectator now, pictures a second |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Dashboard | 99.5, 98.2 | 55, 91 | 103.1 | 0 | 4.03 | |
-| Room view | 90.2, 93.3 | 751, 497 | 100.5 | 18 | 5.20 | |
-| Dashboard, spectator | 91.7, 95.7 | | 103.2 | 0 | 4.28 | 34.3 |
-| Room view, spectator | 91.2, 91.4 | | 100.0 | 0 | 5.17 | 24.6 |
+| Settings scrolled | Before: stream's pictures a second | Late | Now | Late | Warp now, ms | vrcompositor now, frames a second | Spectator now |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Dashboard | 99.5, 98.2 | 55, 91 | 103.2, (103.7: the page stood still) | 0, 0 | 4.1 | 34.6 | |
+| Room view | 90.2, 93.3 | 751, 497 | 101.6, 99.7 | 0, 64 | 5.4, 5.6 | 33, 30 | |
+| Dashboard, spectator | 91.7, 95.7 | | 103.0, 103.4 | 0, 0 | 3.9, 4.0 | 34.5 | 34.3, 34.2 |
+| Room view, spectator | 91.2, 91.4 | | 101.6 (the room view went off meanwhile), 94.7 | 41, 5 | 4.2, 5.5 | 32.5, 26.3 | -, 13.6 |
 
-The two with the room view are still under the 101.6 that `accept.py` asks for. In the last one the panels had 103.7 warps a second and no late commit: vrlink handed over 100 to 101 pictures
-a second. Why is open. Not measured yet: a second run, the other ten scenes with these changes, and snapshots of the half size and of the strips.
+**The dashboard's two hold, the room view's two do not every time**: the GPU is full there, not only its deadlines missed. And the stream's pictures are not all that is seen: vrcompositor's own frames, with the
+controllers and the laser in them, stay at 26 to 35 a second in all four, by its rule for a full GPU (`q1_load_frame`).
+
+The other scenes without a spectator, 6 s, one run: menu closed 103.7, Steam used 103.3, the dashboard opened and closed 103.6, the room view alone 103.2; the room view with Steam used 100.8, under the limit of
+101.6. "The PC's page" could not be set up. Not run: the same with a spectator.
+
+Looked at in Monado's own output with the head held still by a replayed pose: the settings read at their full and at their half size cannot be told apart but for the smallest text, which is cleaner at half size; no seam
+where the strips meet. Nobody has worn it.
 
 **Dead ends.** The panel always drawn by vrcompositor ("drawpage"): 102.7 with the dashboard, but 94.3 with the room view, and text at half the sharpness. An opaque panel taken for one without
 reading its alpha: 0.3 ms at most. The web page's own GPU work is 0.05 to 0.2 ms a vsync, and three CPUs of arithmetic beside it change nothing; memory traffic of 2 GB/s adds 0.4 to 0.5 ms to the warp.
