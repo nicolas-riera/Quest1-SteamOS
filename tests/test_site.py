@@ -4,10 +4,12 @@ import functools
 import html.parser
 import http.server
 import json
+import math
 import os
 import pathlib
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -320,3 +322,58 @@ def test_a_new_contributor_is_seen_at_the_next_visit():
     assert visit(10) == [1, ["old", "old,new"], 2]  # what was kept at once, then the new list
     assert visit(1) == [0, ["old"], 1]  # GitHub allows 60 requests an hour to an address
     assert visit(10, "no") == [1, ["old"], 1]  # it does not answer: what was kept stays
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no Node to run people.js")
+def test_the_contributors_are_a_cloud():
+    """2026-12-25: one bubble per cell of a grid read as an aligned list."""
+    counts, widths = (1, 2, 8, 25, 60), (360, 768, 1240, 1920)
+    code = """
+      const place = require(process.argv[1]).place, out = [];
+      for (const n of JSON.parse(process.argv[2])) for (const width of JSON.parse(process.argv[3])) {
+        const people = Array.from({ length: n }, (_, i) => ({ login: (i % 7 === 3 ? 'a-very-long-github-user-name-' : 'dev') + i * 7919,
+          contributions: Math.round(1900 / Math.pow(i + 1, 2)) + 1 }));
+        const board = width - 2 * Math.min(Math.max(18, width * .06), 40) - (width > 1200 ? width - 1200 : 0);
+        out.push([n, board, place(people, board), place(people, board)]);
+      }
+      console.log(JSON.stringify(out));"""
+    out = subprocess.run(["node", "-e", code, str(SITE / "people.js"), json.dumps(counts), json.dumps(widths)],
+                         capture_output=True, check=True)
+
+    def shapes(a):  # the round picture, and the name under it (8 px below, a line of 22)
+        r, middle = a["size"] / 2, a["x"] + a["box"] / 2
+        return (middle, a["y"] + r, r), (middle - a["name"] / 2, a["y"] + a["size"] + 8, a["name"], 22)
+
+    def apart(a, b):  # the smallest distance between two bubbles
+        (ax, ay, ar), al = shapes(a)
+        (bx, by, br), bl = shapes(b)
+
+        def to_name(x, y, name):
+            left, top, w, h = name
+            return math.hypot(max(left - x, 0, x - left - w), max(top - y, 0, y - top - h))
+
+        names = math.hypot(max(al[0] - bl[0] - bl[2], bl[0] - al[0] - al[2], 0), max(al[1] - bl[1] - 22, bl[1] - al[1] - 22, 0))
+        return min(math.hypot(ax - bx, ay - by) - ar - br, to_name(ax, ay, bl) - ar, to_name(bx, by, al) - br, names)
+
+    for n, width, cloud, again in json.loads(out.stdout):
+        at, which = cloud["at"], f"{n} people, {width} px"
+        assert cloud == again and len(at) == n, which
+        sizes = [a["size"] for a in at]
+        assert sizes == sorted(sizes, reverse=True) and (n < 8 or sizes[0] > sizes[-1] * 1.4), which
+        for a in at:  # inside the board, the float's 4 px too
+            assert a["x"] >= 4 - 1e-6 and a["x"] + a["box"] <= width - 4 + 1e-6, which
+            assert a["y"] >= 4 and a["y"] + a["size"] + 30 <= cloud["height"] - 4, which
+        # two neighbours float 4 px each, one up while the other goes down
+        assert all(apart(a, b) >= 8 for i, a in enumerate(at) for b in at[i + 1:]), which
+        assert cloud["height"] <= 24 + sum(a["size"] + 70 for a in at), which
+        if n >= 8:
+            # not in rows: most pictures have a height of their own (to 10 px), no wide empty band crosses the cloud
+            # to side, and the gaps from one middle to the next across the board differ
+            assert len({round((a["y"] + a["size"] / 2) / 10) for a in at}) >= min(n / 2, cloud["height"] / 20), which
+            low = 0
+            for a in sorted(at, key=lambda a: a["y"]):
+                assert not low or a["y"] <= low + 40, which
+                low = max(low, a["y"] + a["size"] + 30)
+            across = sorted(a["x"] + a["box"] / 2 for a in at)
+            steps = [b - a for a, b in zip(across, across[1:])]
+            assert statistics.pstdev(steps) > .4 * statistics.mean(steps), which
