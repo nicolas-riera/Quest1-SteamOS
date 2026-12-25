@@ -93,6 +93,10 @@ q1_refresh_underruns(const char *stat)
 
 //! So many periods in a row of another rate, and it is the rate now
 #define Q1_VSYNC_OTHER 3
+//! ... or so many vsyncs that lie on another rate's grid and not on this one's. One period at a time has to be right to 2 %: at 90 to 104 Hz as a
+//! stream started the panels showed 10 to 11 pictures in each 0.1 s for 1.6 s, "104" was never measured, and Monado took them for panels that had
+//! come up wrong: down and up again, a second dark moment for nothing (2026-12-25)
+#define Q1_VSYNC_SEEN 9
 
 struct q1_vsync_est
 {
@@ -101,12 +105,32 @@ struct q1_vsync_est
 	int64_t prev;      //!< the previous vsync
 	uint32_t other;    //!< periods in a row that were another rate's,
 	uint32_t other_hz; //!< ... this one's
+	int64_t seen[Q1_VSYNC_SEEN]; //!< the last vsyncs, the newest first
+	uint32_t seen_n;
 };
 
 static inline bool
 q1_vsync_near(double d, double period)
 {
 	return d > period * 0.98 && d < period * 1.02;
+}
+
+//! Whether the vsyncs seen are the panels' at that `period`: each a whole number of periods after the one before, to an eighth of one (a timestamp is taken by
+//! an interrupt, which a busy CPU has late), and all of them together to 1 %.
+static inline bool
+q1_vsync_fits(const struct q1_vsync_est *e, double period)
+{
+	double periods = 0;
+	for (uint32_t i = 0; i + 1 < Q1_VSYNC_SEEN; i++) {
+		const double d = (double)(e->seen[i] - e->seen[i + 1]);
+		const double k = (double)(int64_t)(d / period + 0.5);
+		if (k < 1 || d - k * period > period / 8 || k * period - d > period / 8) {
+			return false;
+		}
+		periods += k;
+	}
+	const double all = (double)(e->seen[0] - e->seen[Q1_VSYNC_SEEN - 1]) / periods;
+	return all > period * 0.99 && all < period * 1.01;
 }
 
 static inline void
@@ -131,6 +155,22 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 		return prev <= 0 ? 1 : 0;
 	}
 	const double d = (double)(ts - prev);
+	if (d > 4.5 * e->period) { // (they were off, or powered down and up: another rate may begin here)
+		e->seen_n = 0;
+	}
+	memmove(e->seen + 1, e->seen, sizeof(e->seen) - sizeof(e->seen[0]));
+	e->seen[0] = ts;
+	e->seen_n += e->seen_n < Q1_VSYNC_SEEN;
+	if (e->seen_n == Q1_VSYNC_SEEN && !q1_vsync_fits(e, e->period)) {
+		for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
+			const double period = (double)q1d_real_period_ns(rates[i]);
+			if (rates[i] != e->hz && q1_vsync_fits(e, period)) {
+				q1_vsync_start(e, rates[i], 0);
+				e->prev = ts;
+				return (uint32_t)(d / period + 0.5);
+			}
+		}
+	}
 	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80, six are five at 60
 	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
