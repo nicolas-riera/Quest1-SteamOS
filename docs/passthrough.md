@@ -1166,6 +1166,20 @@ old when it was published, and no gap over 334 ms between two frames, so that ol
 and shows black ("Turning on: an old frame, then black", above): likely the cause of this one, not proven. So the controllers' short
 exposure was not what darkened it there, and whether the faults do is open: no fault came while the panels were looked at.
 
+**2026-12-25, a session where they began.** A stream at 104 Hz with the room view and SteamVR's settings page open, a test version of the layer in place:
+they began 88 minutes after the start of the headset and went on without a pause, in the same image buffer (`876880` to `8780C0`, read and
+written). Counted for 7 s each (the kernel hides most of the lines, so the counts only tell "some" from "none"):
+
+| | Lines in 7 s |
+| --- | --- |
+| the provider before and after its mesh was halved, each started afresh | 4 to 5, 5 |
+| the usual layer, the test one, the usual one again, the provider started afresh each time | 4, 5, 4 |
+| the stream ended and the panels back at 72 Hz, SteamVR as it was (6 s) | 0 |
+| SteamVR restarted after that (6 s, twice) | 0, 0 |
+
+So a new process of the provider faults at once in such a session: what is wrong is not in the process that draws, and not in its version. It went
+away with the stream's end or the change of rate, which came together. Not looked at: whether the room was drawn in those last three counts.
+
 Next: in a session where such faults have begun, the provider as it is against one whose depth image is a little larger than what it draws (its clear is then not of the
 whole image) and against one that turns its depth test round once (the driver then says it gives the coarse depth up), with the other programs' faults as the control.
 
