@@ -67,13 +67,26 @@ static const struct webtrim_unit WEBTRIM_UNITS[] = {
 	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
 	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
 	{"steam.service", "stream", "vrlink", NULL, 0, 200, 200, 0, 8192},
-	// A Quest game's engine (src/encore). It ran in "main" without protection, among the first to go to swap: worn, 160 to 520 of its pages a
-	// second read back, and the starts of two songs stood still for 1.3 and 1.8 s, 7663 and 2078 pages waited for (2026-12-25). Such a game
-	// has 750 MB of its own and its files' cache. A cgroup over its memory.low is not protected at all on this kernel, so a cache that grows
-	// past this is reclaimed as any other.
-	{"steam.service", "game", "encore-engine", "quest1-apps.service", 0, 1400, 1400, 0, 8192},
+	// A Quest game's engine (src/encore). It ran in "main" without protection, among the first to go to swap: worn, 14000 to 31000 of its pages
+	// a minute read back, and the starts of two songs stood still for 1.3 and 1.8 s, 7663 and 2078 pages waited for (2026-12-25).
+	// memory.low locks nothing: it only has the kernel take from others first. 900 MB, for the 740 to 790 MB that game had of its own by its
+	// engine's count: with the 1744 MB that SteamVR, the dashboard, Monado, the tracking and the sound have (device/holo-perf.sh), 1166 MB of
+	// the 3810 stay for the kernel, the GPU and Steam. Over it a cgroup is not protected at all on this kernel, so a game that
+	// takes more, or whose files' cache grows, is reclaimed as any other; and webtrim_game_low() lets go of it when all is short.
+	{"steam.service", "game", "encore-engine", "quest1-apps.service", 0, 900, 900, 0, 8192},
 	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 300, 0, 64, 0},
 };
+
+// Under GIVE MB available the game's protection goes, until there are BACK MB again: were everything protected, the kernel would take from all
+// alike, the tracking and Monado too (4.4's may_thrash).
+#define WEBTRIM_GAME_GIVE_MB 120
+#define WEBTRIM_GAME_BACK_MB 200
+
+//! The memory.low of a game's subgroup (MB) that would have low_mb, and has had_mb now.
+static inline long webtrim_game_low(long low_mb, long had_mb, long avail_mb)
+{
+	return avail_mb < (had_mb > 0 ? WEBTRIM_GAME_GIVE_MB : WEBTRIM_GAME_BACK_MB) ? 0 : low_mb;
+}
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's
 //! install folder does not matter. A deleted program (" (deleted)" after an update) still counts.

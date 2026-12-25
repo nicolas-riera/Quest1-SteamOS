@@ -89,3 +89,14 @@ def test_webtrim_flag_is_the_drivers(root):
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert 'kDashboardHidden[] = "%s"' % flag in driver
     assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver
+
+
+def test_a_games_protection_leaves_room(root):
+    """What is kept from swap (memory.low), a game's with everybody's, leaves over 1 GB of the headset's 3810 MB to the kernel, the GPU and Steam."""
+    import re
+    perf = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
+    units = perf[perf.index("for u in quest1-steamvr:"):]
+    kept = sum(int(x) for x in re.findall(r":(\d+)M\b", units[:units.index("; do")]))
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    game = int(re.search(r'"game", "encore-engine", "[\w.-]+", 0, (\d+),', header)[1])
+    assert kept > 1500 and 3810 - kept - 3 * 24 - game > 1024

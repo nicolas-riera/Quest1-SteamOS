@@ -36,7 +36,10 @@ int main(void)
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
 		if (!strcmp(WEBTRIM_UNITS[i].group, "game"))
 			game = &WEBTRIM_UNITS[i];
-	assert(game && !game->keep_mb && game->low_mb >= 1000 && game->hidden_low_mb == game->low_mb && game->unit_low_mb > game->low_mb);
+	assert(game && !game->keep_mb && game->low_mb == 900 && game->hidden_low_mb == game->low_mb && game->unit_low_mb > game->low_mb);
+	// ... but not when all is short, and not from one second to the next then
+	assert(webtrim_game_low(900, 900, WEBTRIM_GAME_GIVE_MB) == 900 && webtrim_game_low(900, 900, WEBTRIM_GAME_GIVE_MB - 1) == 0);
+	assert(webtrim_game_low(900, 0, WEBTRIM_GAME_BACK_MB - 1) == 0 && webtrim_game_low(900, 0, WEBTRIM_GAME_BACK_MB) == 900);
 	assert(webtrim_is_web("/home/steamos/.local/share/encore/engine/current/encore-engine", game->exe));
 	assert(!webtrim_is_web("/home/steamos/.local/share/encore/engine/current/encore-cli", game->exe));
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
