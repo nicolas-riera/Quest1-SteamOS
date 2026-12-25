@@ -317,6 +317,8 @@ docs/streaming.md "The capture"):
 - The cover's cursor and the root's are an empty pixmap cursor: Remote Play draws the X cursor into the stream
   (XFixes' cursor image, hidden or not). The cover takes the pointer 1 s after the last laser input on an app.
 - Xvfb runs at 1280x720, the Frame's gamescope size (it was 1280x800).
+- The sound is the headset's output (Steam records its monitor), but the Steam that watches starts muted for a Steam Frame, until its
+  viewer unmutes it in the stream's window (2026-12-25, docs/audio.md).
 - The PC only watches (user, 2026-11-09: its mouse moved and clicked the apps under the laser, its keyboard typed in
   them, and the apps' black cursor showed on the PC). `src/rpspectator` is preloaded into the Steam client
   (steam-q1) and, while `/tmp/quest1-spectator` exists:
