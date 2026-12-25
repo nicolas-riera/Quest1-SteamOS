@@ -3422,6 +3422,8 @@ then goes on the lock's own list. Preempted between the two, it leaves the owner
 lock to: -EAGAIN, again and again, by a real-time thread that keeps the CPU from the thread it waits for. During a stream the
 driver's pose thread (for vrlink) uses that lock too, which the simulation does less.
 
+(2026-12-25: the kernel is now Linux 4.4.302 as a whole, which holds all of this; the patch is gone, docs/kernel-security.md.)
+
 `kernel/futex-pi-livelock.patch`: `kernel/locking/rtmutex.c` and `rtmutex_common.h` of Linux 4.4.302 as they are (the
 tree's were 4.4.257's), and in `kernel/futex.c` the rest of that series (4.4.258 to 4.4.302): the waiter goes on both lists
 before it lets go. Left out: the exit-state changes of 4.4.255, which this tree does not have.

@@ -50,3 +50,18 @@ def test_the_unused_protocols_are_off():
     # what Steam, bubblewrap, FEX and the containers need stays on
     for on in ("USER_NS", "BPF_SYSCALL", "CHECKPOINT_RESTORE", "BINFMT_MISC"):
         assert "CONFIG_%s=y" % on in config
+
+
+def test_linux_4_4_302_comes_from_the_published_incrementals():
+    """kernel/stable-4.4.302.sha256: kernel.org's 97 incremental patches, in order and pinned; the build checks each, applies
+    them before our patches, then the resolution patch."""
+    rows = [ln.split() for ln in (KERNEL / "stable-4.4.302.sha256").read_text(encoding="utf-8").splitlines()]
+    assert [r[1] for r in rows] == ["patch-4.4.%d-%d.xz" % (i, i + 1) for i in range(205, 302)]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", r[0]) for r in rows)
+    assert "https://cdn.kernel.org/pub/linux/kernel/v4.x/incr" in BUILD
+    assert 'sha256sum -c --status || { echo "stable/$f: not the published file"; exit 1; }' in BUILD
+    order = [BUILD.index(s) for s in ('"$P/kernel/stable-4.4.302.sha256"', '"$P/kernel/stable-4.4.302-resolution.patch"',
+                                      '"$P/kernel/quest1-kernel.patch"')]
+    assert order == sorted(order)
+    assert "futex-pi-livelock" not in BUILD  # 4.4.302 holds it
+    assert "stable-4.4.302-resolution.patch" in DOC

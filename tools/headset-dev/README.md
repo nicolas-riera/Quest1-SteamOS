@@ -350,7 +350,7 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   with the head still, and how alike two cameras' pictures are when one is taken through the surface to the other. Only figures leave the
   headset; the folder is deleted at once (docs/passthrough.md, 2026-12-23).
 - `pilock.c` (`gcc -O2 -pthread`, as root): the longest time a real-time thread takes to give back a priority-inheriting
-  lock that normal threads want, with the CPUs busy: 24 ms on the kernel before `kernel/futex-pi-livelock.patch`, 0.13 ms
+  lock that normal threads want, with the CPUs busy: 24 ms on the kernel before `kernel/futex-pi-livelock.patch` (since 2026-12-25 part of Linux 4.4.302, docs/kernel-security.md), 0.13 ms
   after (docs/performance.md, 2026-12-22). Run it after any change to the kernel's futex or rtmutex code.
 - `longrun.sh [HOURS] [EVERY_MIN] [WINDOW_S]` (as root, detached: `systemd-run --unit=q1-longrun
   --property=RuntimeMaxSec=... sh longrun.sh 8`): a long unattended run for issue #16. Every minute the memory, load,
