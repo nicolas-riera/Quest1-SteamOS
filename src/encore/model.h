@@ -55,6 +55,9 @@ struct Model {
 	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
+	//! An empty library says "Loading" or that it is empty; after a failure Meta answered nothing, and it says neither.
+	bool says_what_is_listed() const { return listed || error.empty() || busy == "library"; }
+
 	Game *game(const std::string &id)
 	{
 		for (auto &g : games)
@@ -69,6 +72,8 @@ struct Model {
 	// --- the user
 	Command get_engine()
 	{
+		if (!busy.empty()) // a second press before the page was drawn again: a second program over the first
+			return {};
 		error.clear();
 		return begin("engine", "", {"setup", "get"});
 	}
@@ -84,8 +89,13 @@ struct Model {
 	Command sign_out() { return busy.empty() ? begin("sign-out", "", {"cli", "sign-out"}) : Command(); }
 	Command refresh()
 	{
+		const bool failed = !error.empty();
 		error.clear();
-		return busy.empty() && !account.empty() ? begin("library", "", {"cli", "library"}) : Command();
+		if (!busy.empty())
+			return {};
+		if (account.empty()) // nothing to list: an error's "Try again" asks encore-cli where things are
+			return failed ? begin("status", "", {"cli", "status"}) : Command();
+		return begin("library", "", {"cli", "library"});
 	}
 	//! The page of the files: with or without an account
 	Command pick()
@@ -115,6 +125,7 @@ struct Model {
 		auto &g = games[i];
 		if (!busy.empty() || g.checked || g.installed)
 			return {};
+		g.error.clear();
 		return begin("details", g.id, {"cli", "details", g.id});
 	}
 	Command install()
@@ -209,6 +220,7 @@ struct Model {
 			return begin("status", "", {"cli", "status"});
 		}
 		if (what == "status") {
+			error = word;
 			art = j["art"].text;
 			account = j["account"].text;
 			// what is installed can be seen before Meta answers, and without an account
@@ -294,7 +306,8 @@ struct Model {
 		if (auto *g = game(id)) {
 			g->error = word;
 			if (what == "details" && !stopped) {
-				g->checked = true;
+				// an answer about the game is kept; without one (no network, a program that died) it is asked again
+				g->checked = ok || word == "no-version" || word == "not-owned";
 				if (ok)
 					g->size = uint64_t(j["bytes"].number);
 			} else if (what == "install") {

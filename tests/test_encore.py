@@ -1,15 +1,18 @@
 """Encore (src/encore) and its engine (src/questgames), docs/quest-games.md: the engine's download and assembly against a made-up
 release, the sign-in address's way back, the words, the refusals, and that the folder of the engine still says what it is made of."""
+import errno
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -308,7 +311,8 @@ def test_a_games_name_makes_one_line_of_its_entry(setup):
 
 @posix
 @pytest.mark.parametrize("answer, shown", [('{"error":"not-owned","text":"x"}', "10001 not-owned"), ('{"exit":0,"ok":true}', None),
-                                           ('{"error":"cancelled","text":""}', None)])
+                                           ('{"error":"cancelled","text":""}', None),
+                                           ("'; exit 127 #", "10001 stopped")])  # it died without a word
 def test_a_game_started_from_steam_opens_the_window_only_to_say_why_not(tmp_path, answer, shown):
     for name, text in (("encore-run", "#!/bin/sh\necho '{\"started\":true}'\necho '%s'\n" % answer),
                        ("encore-app", "#!/bin/sh\necho \"$ENCORE_SHOW\" >%s/shown\n" % tmp_path), ("encore-setup.py", "")):
@@ -319,6 +323,151 @@ def test_a_game_started_from_steam_opens_the_window_only_to_say_why_not(tmp_path
     assert (tmp_path / "shown").exists() == bool(shown)
     if shown:
         assert (tmp_path / "shown").read_text().strip() == shown
+
+
+@posix
+def test_a_cut_download_keeps_what_came_and_a_full_disk_is_named(setup, tmp_path, monkeypatch, capsys):
+    data, asked = release(setup, monkeypatch, tmp_path)
+    whole = setup.urllib.request.urlopen
+
+    def cut(request, timeout):  # the connection closes halfway: http.client says only that there is no more
+        a = whole(request, timeout)
+        a.truncate(len(data) // 2)
+        return a
+
+    monkeypatch.setattr(setup.urllib.request, "urlopen", cut)
+    assert setup.main(["get"]) == 1 and said(capsys)[-1]["error"] == "offline"
+    assert Path(setup.DATA, "engine", "venture.part").stat().st_size == len(data) // 2
+    monkeypatch.setattr(setup.urllib.request, "urlopen", whole)
+    assert setup.main(["get"]) == 0 and asked[-1].get_header("Range") == "bytes=%d-" % (len(data) // 2)
+    setup.main(["remove"])
+
+    def full(*a):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(setup, "download", full)
+    assert setup.main(["get"]) == 1 and said(capsys)[-1]["error"] == "space"
+
+
+# what only main.cpp and picture.cpp do, in a program that takes their place: no window, no X server
+HARNESS = r"""
+#define main encore_main
+#include "main.cpp"
+#undef main
+#include <cassert>
+int main(int, char **argv)
+{
+	const std::string dir = argv[1];
+	// pictures that did not come (no network) are asked for again once Meta gave new addresses
+	Covers c;
+	c.folder = dir + "/art";
+	Game g;
+	g.id = "10001";
+	auto look = [&] {
+		do
+			c.begin(), c.get(g, 300);
+		while (c.next());
+		while (c.cli.pid && c.cli.read_lines([&](const std::string &s) { c.line(Json::parse(s)); })) {
+		}
+	};
+	look(), look();
+	c.due(), look();
+	// while a game runs only the pictures of its page stay
+	Game other;
+	other.id = "10002";
+	c.begin(), c.get(other, 300), c.next();
+	assert(c.all.size() == 2);
+	c.kept = 0;
+	c.begin(), c.get(g, 300), c.next();
+	assert(c.all.size() == 1 && c.all.begin()->first.first == "10001");
+	c.cli.stop();
+	// no room for a picture of Steam's: said, so that it is drawn again another time
+	const std::string to = dir + "/to";
+	assert(art("Paper Lanterns", "", to) == 0);
+	unlink((to + "/portrait.jpg").c_str());
+	assert(!symlink("/dev/full", (to + "/portrait.jpg").c_str()));
+	assert(art("Paper Lanterns", "", to) == 1);
+	puts("ok");
+}
+"""
+
+
+@posix
+def test_pictures_are_asked_again_and_a_full_disk_is_no_picture(tmp_path):
+    packages = ["cairo", "cairo-xlib", "pangocairo", "x11", "libwebp", "libturbojpeg"]
+    flags = shutil.which("pkg-config") and subprocess.run(["pkg-config", "--cflags", "--libs", *packages], capture_output=True, text=True)
+    if not flags or flags.returncode:
+        pytest.skip("the headers of cairo, pango, X11, WebP and turbojpeg")
+    (tmp_path / "harness.cpp").write_text(HARNESS)
+    subprocess.run(["g++", "-std=c++17", "-I", str(ENCORE), "-o", str(tmp_path / "h"), str(tmp_path / "harness.cpp"),
+                    str(ENCORE / "view.cpp"), str(ENCORE / "picture.cpp"), *flags.stdout.split()], check=True, timeout=600)
+    (tmp_path / "encore-run").write_text("#!/bin/sh\nwhile read -r id; do echo \"$id\" >>%s/asked; echo '{\"looked\":\"1\"}'; done\n" % tmp_path)
+    (tmp_path / "encore-run").chmod(0o755)
+    (tmp_path / "art").mkdir()
+    (tmp_path / "to").mkdir()
+    subprocess.run([str(tmp_path / "h"), str(tmp_path)], check=True, timeout=60, env=dict(os.environ, ENCORE_LIB=str(tmp_path)))
+    assert (tmp_path / "asked").read_text().split()[:2] == ["10001", "10001"]
+
+
+# as a window manager or the dashboard closes a window
+CLOSE = r"""
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <string.h>
+int main(void)
+{
+	Display *d = XOpenDisplay(0);
+	Window root, parent, *all;
+	unsigned n = 0;
+	if (!d || !XQueryTree(d, DefaultRootWindow(d), &root, &parent, &all, &n))
+		return 2;
+	for (unsigned i = 0; i < n; i++) {
+		char *name = 0;
+		if (!XFetchName(d, all[i], &name) || !name || strcmp(name, "Encore"))
+			continue;
+		XEvent e = {0};
+		e.type = ClientMessage, e.xclient.window = all[i], e.xclient.format = 32;
+		e.xclient.message_type = XInternAtom(d, "WM_PROTOCOLS", 0);
+		e.xclient.data.l[0] = XInternAtom(d, "WM_DELETE_WINDOW", 0);
+		XSendEvent(d, all[i], False, 0, &e);
+		XCloseDisplay(d);
+		return 0;
+	}
+	return 1;
+}
+"""
+
+
+@posix
+def test_closing_the_window_ends_the_app_with_nothing_else_to_wake_it(tmp_path):
+    packages = ["cairo", "cairo-xlib", "pangocairo", "x11", "libwebp", "libturbojpeg"]
+    flags = shutil.which("pkg-config") and subprocess.run(["pkg-config", "--cflags", "--libs", *packages], capture_output=True, text=True)
+    if not flags or flags.returncode or not shutil.which("Xvfb"):
+        pytest.skip("Xvfb and the headers of cairo, pango, X11, WebP and turbojpeg")
+    (tmp_path / "close.c").write_text(CLOSE)
+    subprocess.run(["gcc", "-o", str(tmp_path / "close"), str(tmp_path / "close.c"), "-lX11"], check=True, timeout=300)
+    subprocess.run(["g++", "-std=c++17", "-o", str(tmp_path / "app"), *(str(ENCORE / f) for f in ("main.cpp", "view.cpp", "picture.cpp")),
+                    *flags.stdout.split()], check=True, timeout=600)
+    for name, text in (("encore-run", "#!/bin/sh\necho '{\"ok\":true,\"installed\":[]}'\n"),
+                       ("encore-setup.py", "print('{\"ok\":true}')\n")):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    # a display of this run's own (-displayfd never answers where /tmp/.X11-unix cannot be written, as in WSL)
+    display = ":%d" % (200 + os.getpid() % 700)
+    x = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x800x24"], stderr=subprocess.DEVNULL)
+    env = dict(os.environ, DISPLAY=display, ENCORE_LIB=str(tmp_path))
+    app = None
+    try:
+        time.sleep(2)
+        app = subprocess.Popen([str(tmp_path / "app")], env=env)
+        time.sleep(3)  # its programs have answered, the window is drawn: nothing happens any more
+        subprocess.run([str(tmp_path / "close")], env=env, check=True, timeout=10)
+        assert app.wait(5) == 0
+    finally:
+        for p in (app, x):
+            if p and p.poll() is None:
+                p.kill()
+                p.wait()
 
 
 # --- the words
