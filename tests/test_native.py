@@ -141,6 +141,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_rate_lock.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_picture_size.c", "c", ["-std=gnu11"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
     ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]

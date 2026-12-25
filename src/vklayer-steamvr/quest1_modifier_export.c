@@ -18,8 +18,9 @@ static atomic_int qnv_nexp;
 // asks about NV12, before the PC streams.
 #define QNV_POOL 32
 #define QNV_PREWARM_N 16
-#define QNV_PREWARM_W 1024 // vrlink's atlas for the Quest 1 identity: four 1024x1024 views
-#define QNV_PREWARM_H 4096
+#include "quest1_picture_size.h"
+#define QNV_PREWARM_W Q1_PICTURE_W
+#define QNV_PREWARM_H Q1_PICTURE_H
 static struct
 {
 	AHardwareBuffer *b;
