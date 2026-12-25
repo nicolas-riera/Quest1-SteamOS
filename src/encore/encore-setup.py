@@ -435,6 +435,7 @@ def fetch(keys):
 
 # --- SteamVR: a game shows with its own name and picture (encore-cli tells it which entry a game is, src/questgames encore/helper.h)
 VRMANIFEST = os.path.join(DATA, "encore.vrmanifest")
+VRSETTINGS = os.path.expanduser("~/.local/share/Steam/config/steamvr.vrsettings")
 
 
 def vr_key(key, number):
@@ -467,14 +468,42 @@ def vr_manifest(want, state):
     return json.dumps({"applications": apps}, indent=1) + "\n"
 
 
+def steamvr_runs():
+    return subprocess.run(["pgrep", "-x", "vrserver"], stdout=subprocess.DEVNULL, check=False).returncode == 0
+
+
+def forget_rate(key):
+    """The 72 Hz that driver_quest1 wrote for a game (quest1_rate_lock.h) goes with it. SteamVR writes its settings again from its
+    memory: while it runs, it is asked to; else the file is ours to change. What else was set for that game stays."""
+    if steamvr_runs():
+        vrdash("forget", key)
+        return
+    try:
+        with open(VRSETTINGS, encoding="utf-8") as f:
+            settings = json.load(f)
+        del settings[key]["preferredRefreshRate"]
+        if not settings[key]:
+            del settings[key]
+        with open(VRSETTINGS + ".new", "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=3, ensure_ascii=False)
+        os.replace(VRSETTINGS + ".new", VRSETTINGS)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # nothing kept for it
+
+
 def register(want, state):
     """Writes the manifest and has SteamVR read it again, when it changed. Without a SteamVR up, the next game's start does."""
     text = vr_manifest(want, state)
     try:
         with open(VRMANIFEST, encoding="utf-8") as f:
-            if f.read() == text:
-                return
-    except OSError:
+            old = f.read()
+        if old == text:
+            return
+        now = {a["app_key"] for a in json.loads(text)["applications"]}
+        for key in [a["app_key"] for a in json.loads(old)["applications"]]:
+            if key not in now:
+                forget_rate(key)
+    except (OSError, ValueError, KeyError, TypeError):
         pass
     with open(VRMANIFEST + ".new", "w", encoding="utf-8") as f:
         f.write(text)

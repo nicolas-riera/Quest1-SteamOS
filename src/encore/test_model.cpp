@@ -189,6 +189,13 @@ int main()
 	answer(m, R"({"error":"no-version"})");
 	m.back();
 	assert(m.open(2).none() && m.current()->error == "no-version");
+	// nor is a 32-bit game: said on its page, before it is downloaded
+	m = listed();
+	m.open(2);
+	answer(m, R"({"error":"32-bit"})");
+	assert(m.current()->refused() && !m.current()->partial);
+	m.back();
+	assert(m.open(2).none() && m.current()->error == "32-bit");
 
 	// the library did not come and there is nothing to show: the error, not "Loading" for ever
 	m = Model();

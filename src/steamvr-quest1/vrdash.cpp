@@ -5,6 +5,7 @@
 // (tools/headset-dev/README.md): the button is pressed, through our driver (controllers_xr.cpp, /tmp/quest1-ctrl-press).
 // vrdash identify PID KEY MANIFEST: the process PID, which has not connected yet, is the application KEY of that manifest.
 // vrdash manifest PATH: SteamVR reads our manifest again (its entries for Encore's games), or forgets it when it has none.
+// vrdash forget KEY: the refresh rate that SteamVR keeps for that application goes (an uninstalled game's: driver_quest1 wrote it).
 // Build: see build.sh / tools/build-native.sh. Run as the SteamVR user with steamvr-q1 (LD_LIBRARY_PATH to
 // libopenvr_api.so).
 //
@@ -64,6 +65,20 @@ static int applications(const char *manifest, const char *key, uint32_t pid)
 	return failed;
 }
 
+static int forget_rate(const char *key)
+{
+	vr::EVRInitError err = vr::VRInitError_None;
+	vr::VR_Init(&err, vr::VRApplication_Utility);
+	if (err != vr::VRInitError_None) {
+		fprintf(stderr, "vrdash: VR_Init: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+		return 1;
+	}
+	vr::EVRSettingsError e = vr::VRSettingsError_None;
+	vr::VRSettings()->RemoveKeyInSection(key, "preferredRefreshRate", &e);
+	vr::VR_Shutdown();
+	return e != vr::VRSettingsError_None;
+}
+
 static int close_dashboard()
 {
 	vr::EVRInitError err = vr::VRInitError_None;
@@ -102,6 +117,8 @@ int main(int argc, char **argv)
 		return applications(argv[4], argv[3], uint32_t(strtoul(argv[2], nullptr, 10)));
 	if (argc == 3 && !strcmp(argv[1], "manifest"))
 		return applications(argv[2], nullptr, 0);
+	if (argc == 3 && !strcmp(argv[1], "forget"))
+		return forget_rate(argv[2]);
 	bool hide = false, steam = false;
 	const char *app = nullptr;
 	int wait_s = 0;

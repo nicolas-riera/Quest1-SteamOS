@@ -903,6 +903,49 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
     assert "Venture" not in Path(setup.VRMANIFEST).read_text(encoding="utf-8")
 
 
+def test_an_uninstalled_games_rate_leaves_steamvrs_settings(setup, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(setup, "vrdash", lambda *w: calls.append(w))
+    monkeypatch.setattr(setup, "VRSETTINGS", str(tmp_path / "steamvr.vrsettings"))
+    os.makedirs(setup.DATA, exist_ok=True)
+    settings = {"steamvr": {"preferredRefreshRate": 89.77}, "steam.app.11": {"preferredRefreshRate": 71.82},
+                "steam.app.12": {"preferredRefreshRate": 71.82, "resolutionScale": 80}, "steam.app.13": {"preferredRefreshRate": 71.82}}
+    (tmp_path / "steamvr.vrsettings").write_text(json.dumps(settings))
+    want = {"app": {"name": "Encore"}, **{"1000%d" % i: {"name": "G%d" % i} for i in (1, 2, 3)}}
+    state = {"app": 1, "10001": 11, "10002": 12, "10003": 13}
+    setup.register(want, state)
+    assert json.loads((tmp_path / "steamvr.vrsettings").read_text()) == settings  # nothing was uninstalled
+    # SteamVR is down: its file is changed, and only what was written for these games
+    monkeypatch.setattr(setup, "steamvr_runs", lambda: False)
+    del want["10001"], want["10002"]
+    setup.register(want, state)
+    assert json.loads((tmp_path / "steamvr.vrsettings").read_text()) == {
+        "steamvr": {"preferredRefreshRate": 89.77}, "steam.app.12": {"resolutionScale": 80}, "steam.app.13": {"preferredRefreshRate": 71.82}}
+    # it runs, and would write its own over the file: it is asked
+    monkeypatch.setattr(setup, "steamvr_runs", lambda: True)
+    calls.clear()
+    del want["10003"]
+    setup.register(want, state)
+    assert calls == [("forget", "steam.app.13"), ("manifest", setup.VRMANIFEST)]
+
+
+def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path):
+    exe = build_native('#include "encore/leftovers.h"\nint main(int, char** v) { encore::remove_leftovers(v[1], v[2], v[3]); }',
+                       lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    data = tmp_path / "data"
+    for folder in ("games/org.a.b", "games/org.a.b.c/1", "cache/org.a.b", "logs", "accounts/x/org.a.b"):
+        (data / folder).mkdir(parents=True)
+    logs = ["org.a.b.log", "org.a.b.prev.log", "org.a.b.out", "org.a.b.prev.out", "org.a.b.c.log", "encore.log"]
+    for name in logs:
+        (data / "logs" / name).write_text("x")
+    subprocess.run([exe, data, data / "games", "org.a.b"], check=True)
+    assert sorted(p.name for p in (data / "logs").iterdir()) == ["encore.log", "org.a.b.c.log"]
+    assert [p.name for p in (data / "games").iterdir()] == ["org.a.b.c"] and not list((data / "cache").iterdir())
+    assert (data / "accounts/x/org.a.b").is_dir()  # the saves
+    subprocess.run([exe, data, data / "games", "org.a.b.c"], check=True)
+    assert (data / "games/org.a.b.c/1").is_dir()  # not empty: a version that could not be removed is still listed
+
+
 def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
     int main() {
@@ -1014,6 +1057,11 @@ struct IVRApplications {
     EVRApplicationError RemoveApplicationManifest(const char *p) { said(std::string("remove ") + p); return VRApplicationError_None; }
     EVRApplicationError IdentifyApplication(uint32_t pid, const char *k) { said("identify " + std::to_string(pid) + " " + k); return VRApplicationError_None; }
 };
+enum EVRSettingsError { VRSettingsError_None };
+struct IVRSettings {
+    void RemoveKeyInSection(const char *s, const char *k, EVRSettingsError *e) { said(std::string("unset ") + s + "/" + k); *e = VRSettingsError_None; }
+};
+inline IVRSettings *VRSettings() { static IVRSettings s; return &s; }
 inline void VR_Init(EVRInitError *e, EVRApplicationType) { *e = VRInitError_None; }
 inline void VR_Shutdown() {}
 inline const char *VR_GetVRInitErrorAsEnglishDescription(EVRInitError) { return ""; }
@@ -1045,6 +1093,7 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
     assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest])
     manifest.write_text('{"applications": []}')  # the last game was uninstalled
     assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest])
+    assert run("forget", "steam.app.7") == (0, ["unset steam.app.7/preferredRefreshRate"])
 
 
 def test_nothing_a_player_sees_is_named_after_the_engines_source():
