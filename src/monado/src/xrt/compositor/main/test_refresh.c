@@ -72,7 +72,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 		    q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
 		const uint32_t hz = q1_refresh_hz(&s->r);
 		if (d != 0) {
-			CHECK(on);
+			CHECK(on || (d == Q1_REFRESH_POWER && (hz == Q1D_HZ_BASE || (s->r.trusted & 1u << s->r.now) != 0)));
 			CHECK((d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER)) != (Q1_REFRESH_WRITE | Q1_REFRESH_POWER));
 		}
 		if (d & Q1_REFRESH_TRIAL) {
@@ -230,6 +230,80 @@ test_change(void)
 	CHECK(!s.failed && s.panels == 90);
 }
 
+//! One choice, one change (worn, 2026-12-25): the choices of that session, second by second, on panels worn at every rate before
+static void
+test_one_choice(void)
+{
+	const uint32_t all = 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4;
+	struct sim s;
+	// from any rate to any other: one change, with one dark moment if 104 is one of the two and none otherwise. The rates below 104 are live, so
+	// 104 to 90 is the power-up and then a write nobody sees, soon after it
+	const uint32_t hz[] = {72, 60, 80, 90, 104};
+	for (int a = 0; a < 5; a++) {
+		for (int b = 0; b < 5; b++) {
+			s = headset(BOTH);
+			q1_refresh_start(&s.r, BOTH, 72, all);
+			run(&s, hz[a], true, true, 10000 * MS);
+			s.powers = s.writes = 0;
+			run(&s, hz[b], true, true, hz[a] == 104 || hz[b] == 104 ? 2300 * MS : 700 * MS);
+			CHECK(s.panels == hz[b]);
+			run(&s, hz[b], true, true, 60000 * MS);
+			CHECK(s.panels == hz[b] && s.resets == 0);
+			CHECK(s.powers == (a != b && (hz[a] == 104 || hz[b] == 104)));
+			CHECK(s.writes == (a != b && hz[b] != 104 && !(hz[a] == 104 && hz[b] == 72)));
+		}
+	}
+	// 13:24:37 to :45, a list gone through, one to two seconds at each: 104, 90, 80, 72, 60, 90. It was 2 dark moments of the panels
+	// and 9 of SteamVR's own; 104 was stopped at for 1.6 s, so it still comes and goes. Quicker, nobody sees a thing
+	const struct { uint32_t hz; int ms; } list[] = {{104, 1560}, {90, 1700}, {80, 1350}, {72, 780}, {60, 1690}, {90, 10000}};
+	for (int quick = 0; quick < 2; quick++) {
+		s = headset(BOTH);
+		q1_refresh_start(&s.r, BOTH, 72, all);
+		run(&s, 90, true, true, 5000 * MS);
+		s.powers = s.writes = 0;
+		for (unsigned i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+			run(&s, list[i].hz, true, true, (i == 5 ? list[i].ms : quick ? 300 : list[i].ms) * MS);
+		}
+		CHECK(s.panels == 90 && s.powers <= (quick ? 0 : 2));
+		CHECK(!quick || s.writes == 0);
+	}
+	// SteamVR's word for a moment (its own 72 between an app and the next, a vrserver that ends): nothing
+	s = headset(BOTH);
+	q1_refresh_start(&s.r, BOTH, 72, all);
+	run(&s, 104, true, true, 5000 * MS);
+	s.powers = s.writes = 0;
+	run(&s, 72, true, true, 1000 * MS);
+	run(&s, 104, true, true, 20000 * MS);
+	CHECK(s.powers + s.writes == 0 && s.panels == 104);
+	// 104 as a stream starts, 53 underruns within a tenth of a second and none after (13:22:41): no second dark moment
+	s = headset(BOTH);
+	q1_refresh_start(&s.r, BOTH, 72, all);
+	run(&s, 90, true, true, 5000 * MS);
+	run(&s, 104, true, true, 2100 * MS);
+	CHECK(s.panels == 104 && s.powers == 1);
+	s.underruns += 53;
+	run(&s, 104, true, true, 60000 * MS);
+	CHECK(s.powers == 1 && s.resets == 0 && !s.failed);
+	// the stream over, the headset off: 90 again as it is put on, without 104 first
+	s.panels = 104;
+	s.powers = s.writes = 0;
+	run(&s, 90, false, false, 10000 * MS);
+	CHECK(s.powers == 1 && s.writes == 0 && s.kernel == 72);
+	run(&s, 90, true, true, 1000 * MS);
+	CHECK(s.panels == 90 && s.powers == 1 && s.writes == 1);
+	// and the other way round, to a rate it was worn at
+	run(&s, 104, false, false, 10000 * MS);
+	CHECK(s.powers == 2 && s.kernel == 104);
+	run(&s, 104, true, true, 60000 * MS);
+	CHECK(s.panels == 104 && s.powers == 2 && s.writes == 1 && !s.failed);
+	// one nobody has worn here waits for somebody to see it
+	s = headset(BOTH);
+	run(&s, 104, false, false, 10000 * MS);
+	CHECK(s.powers + s.writes == 0 && !s.trial);
+	run(&s, 104, true, true, 5000 * MS);
+	CHECK(s.panels == 104 && s.powers == 1 && s.trial);
+}
+
 static void
 test_not_offered(void)
 {
@@ -276,7 +350,7 @@ test_auo(void)
 		s.stuck = how == 1;
 		s.underruns_step = how == 2 ? 9 : 0;
 		run(&s, 72, true, true, 3000 * MS);
-		run(&s, 60, true, true, (how == 1 ? 6500 : 1900) * MS); // (a write that changed nothing is made again first)
+		run(&s, 60, true, true, (how == 1 ? 7000 : 2300) * MS); // (a write that changed nothing is made again first)
 		CHECK(s.failed && s.panels == 72 && s.trial);
 		run(&s, 60, true, true, 60000 * MS);
 		CHECK(s.panels == 72 && s.powers == 0 && s.writes == (how == 1 ? 2 + Q1_REFRESH_LOST : 2));
@@ -317,11 +391,11 @@ test_failures(void)
 		s.stuck = true;
 		run(&s, hz, true, true, (hz == 104 ? 180000 : 10000) * MS); // (104: power-ups in between, below)
 		CHECK(s.failed && s.kernel == 72 && s.trial);
-		// the display engine cannot feed them: back within a second, and not again however long it is asked for
+		// the display engine cannot feed them: back within a second of the change, and not again however long it is asked for
 		s = headset(BOTH);
 		s.bad_hz = hz;
 		s.underruns_step = 9;
-		run(&s, hz, true, true, 1200 * MS);
+		run(&s, hz, true, true, (hz == 104 ? 2700 : 1600) * MS);
 		CHECK(s.failed && s.panels == 72);
 		run(&s, hz, true, true, 600000 * MS);
 		CHECK(s.panels == 72 && s.writes + s.powers == 2);
@@ -336,7 +410,7 @@ test_failures(void)
 		s.bad_hz = hz;
 		s.dark = true;
 		run(&s, 72, true, true, 3000 * MS);
-		run(&s, hz, true, true, (hz == 104 ? 3400 : 1700) * MS); // (104: one more power-up first)
+		run(&s, hz, true, true, (hz == 104 ? 4900 : 2100) * MS); // (104: one more power-up first)
 		CHECK(s.failed && s.panels == 72 && s.resets == (hz == 104));
 		// where its signal is not to be had, it says nothing
 		s = headset(BOTH);
@@ -361,7 +435,7 @@ test_failures(void)
 		CHECK(s.failed && q1_refresh_hz(&s.r) == 72);
 		// the way back does not take at first: insisted on
 		s = headset(BOTH);
-		run(&s, hz, true, true, 1000 * MS);
+		run(&s, hz, true, true, 2000 * MS);
 		s.stuck = true;
 		run(&s, 72, true, true, 8000 * MS);
 		CHECK(s.panels == hz);
@@ -384,7 +458,7 @@ test_lost(void)
 	for (int i = 0; i < 3; i++) {
 		const uint32_t hz = (uint32_t[]){90, 80, 60}[i];
 		struct sim s = headset(BOTH);
-		s.deaf_ns = 300 * MS;
+		s.deaf_ns = 150 * MS;
 		run(&s, hz, false, false, 5000 * MS);
 		run(&s, hz, true, true, 1000 * MS);
 		CHECK(s.panels == hz && s.writes == 1 && !s.failed);
@@ -440,9 +514,10 @@ test_came_up_wrong(void)
 		s = headset(BOTH);
 		q1_refresh_start(&s.r, BOTH, 72, 1u << 3 | 1u << 4);
 		run(&s, 104, true, true, 5000 * MS);
-		s.wrong = 2; // the power-up to 72 ends one and begins another
-		run(&s, late ? 72 : 90, true, true, 200 * MS);
-		run(&s, 90, true, true, 5000 * MS);
+		run(&s, late ? 72 : 90, true, true, 1600 * MS);
+		CHECK(s.powers == 2);
+		s.wrong = 1; // the power-up to 72
+		run(&s, 90, true, true, 7000 * MS);
 		CHECK(s.wrong == 0 && s.resets == 1 && !s.failed && s.panels == 90 && s.r.failed == 0);
 	}
 	// at 104
@@ -593,6 +668,7 @@ main(void)
 	test_vsync_from();
 	test_panels();
 	test_change();
+	test_one_choice();
 	test_not_offered();
 	test_auo();
 	test_off();

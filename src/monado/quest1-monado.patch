@@ -12061,10 +12061,10 @@ index 0000000..df2c2e1
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..97893f2
+index 0000000..5b9adaa
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,485 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -12228,8 +12228,14 @@ index 0000000..97893f2
 +//! The kernel takes a rate after the next commit, or as the panels are powered up: the measured one must be there by then
 +#define Q1_REFRESH_SETTLE_NS 1500000000ll
 +//! Not before the panels have been lit that long: the display engine drops a rate written while it still comes up, and says nothing of it. 90
-+//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25)
-+#define Q1_REFRESH_LIT_NS 500000000ll
++//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25).
++//! Half a second until that evening; a write lost all the same is made again (below), and 104 to 90 has that much less of 72 on its way
++#define Q1_REFRESH_LIT_NS 200000000ll
++//! A rate is asked of the panels once nobody has asked for another for that long: somebody going through the list gets the one they stop at. In ten
++//! minutes of use a list was gone through from 104 to 60 and back to 90, each step a change (worn, 2026-12-25).
++#define Q1_REFRESH_STILL_NS 400000000ll
++//! ... and that long where it takes a power-up, the only change that anybody sees
++#define Q1_REFRESH_STILL_POWER_NS 1500000000ll
 +//! A rate the panels take live and never ran at, with nothing wrong about them: the write was lost. So often again before the rate is blamed
 +#define Q1_REFRESH_LOST 3
 +//! Underruns are looked at from here on (the change itself may cost one)
@@ -12237,6 +12243,9 @@ index 0000000..97893f2
 +//! So many within Q1_REFRESH_UNDERRUN_NS, and the display engine cannot feed the panels at that rate
 +#define Q1_REFRESH_UNDERRUNS 8
 +#define Q1_REFRESH_UNDERRUN_NS 10000000000ll
++//! ... spread over so many calls (10 a second): a burst that is over says nothing. 104 Hz came up while a stream started, had some within a tenth of
++//! a second, and got a second power-up for it (worn, 2026-12-25); a display engine that starves has them in every one
++#define Q1_REFRESH_BURSTS 4
 +//! The display engine starved for good, whatever the rate: so many within Q1_REFRESH_FLOOD_NS. The panels come up like that now and then:
 +//! 104 to 72, worn, 2026-12-23: the right one in coloured lines, 357 underruns in less than 0.5 s, right again after the next power-up.
 +#define Q1_REFRESH_FLOOD 30
@@ -12272,6 +12281,10 @@ index 0000000..97893f2
 +	int64_t worn_ns[Q1D_RATES]; //!< worn at each, in all
 +	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 +	int64_t underruns_ns;
++	int64_t underruns_last; //!< the count at the last call,
++	uint32_t bursts;        //!< ... and how many calls since underruns_ns saw it go up
++	uint32_t want;          //!< asked for,
++	int64_t want_ns;        //!< ... since then
 +	uint32_t again; //!< how often `now` had to be written again
 +	uint32_t lost;  //!< ... because the panels never ran at it
 +	uint32_t resets;  //!< how often the panels were powered down and up for underruns
@@ -12363,9 +12376,29 @@ index 0000000..97893f2
 +	return Q1_REFRESH_POWER | Q1_REFRESH_RESET;
 +}
 +
++//! The display engine's count is `underruns` now. `least`: so many make it one that starves, if they keep coming
++static inline bool
++q1_refresh_starves(struct q1_refresh *r, int64_t underruns, int64_t least)
++{
++	if (r->underruns >= 0 && underruns > r->underruns_last) {
++		r->bursts++;
++	}
++	r->underruns_last = underruns;
++	return r->underruns >= 0 && underruns - r->underruns >= least && r->bursts >= Q1_REFRESH_BURSTS;
++}
++
++//! Counted from here on
++static inline void
++q1_refresh_count(struct q1_refresh *r, int64_t underruns, int64_t now)
++{
++	r->underruns = underruns;
++	r->underruns_ns = now;
++	r->bursts = 0;
++}
++
 +/*!
 + * Called ~10 times a second. `want`: the rate asked for (0: none), `measured`: the one the vsyncs show, `on`: the panels
-+ * are lit (nothing is written otherwise: there is no vsync to measure), `worn`: somebody looks at them, `underruns`: the
++ * are lit (else there is no vsync to measure, and nothing is written but what the next power-up is to bring), `worn`: somebody looks at them, `underruns`: the
 + * display engine's count (-1: unknown), `te`: the time of the panel's last frame signal (0: unknown). Returns what to do
 + * (enum q1_refresh_do).
 + */
@@ -12381,22 +12414,30 @@ index 0000000..97893f2
 +{
 +	const int64_t dt = r->last_ns > 0 ? now - r->last_ns : 0;
 +	r->last_ns = now;
-+	if (!on) {
-+		r->asked_ns += dt;
-+		r->on_ns = 0;
-+		r->underruns = -1;
-+		return Q1_REFRESH_NOTHING;
++	if (want != r->want) {
++		r->want = want;
++		r->want_ns = now;
 +	}
-+	if (r->on_ns == 0) {
-+		r->on_ns = now;
-+	}
-+	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 +	// nobody says: the rate stays; one the panels do not take, or that did not hold: 72
 +	const int asked = q1_refresh_index(r, want);
 +	uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
 +	if (to != 0 && to == r->resting && now - r->rest_ns < Q1_REFRESH_REST_NS) {
 +		to = 0;
 +	}
++	const bool power = r->link[to] != r->link[r->now];
++	const bool still = now - r->want_ns >= (power ? Q1_REFRESH_STILL_POWER_NS : Q1_REFRESH_STILL_NS);
++	if (!on) {
++		r->asked_ns += dt;
++		r->on_ns = 0;
++		r->underruns = -1;
++		// chosen while nobody wears the headset, or a stream's rate and the stream is over: the panels come up on the right link, not on the
++		// other one to go dark once more in front of the eyes (worn, 2026-12-25). Not a rate that is new here: somebody is to see that one come
++		return power && still && (to == 0 || (r->trusted & 1u << to) != 0) ? q1_refresh_go(r, now, to) : Q1_REFRESH_NOTHING;
++	}
++	if (r->on_ns == 0) {
++		r->on_ns = now;
++	}
++	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 +	if (measured == q1_refresh_hz(r)) {
 +		r->settled = true;
 +		if (r->link[r->now] != 0 && since > Q1_REFRESH_SETTLE_NS) {
@@ -12412,11 +12453,11 @@ index 0000000..97893f2
 +			if (r->settled || r->now == 0) {
 +				// it was there and something took it away, or the way back did not take: once more; 72 the one way and
 +				// then the other (it is refused live on the faster link, and a power-up changes nothing within a link)
-+				const bool power = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
++				const bool cycle = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
 +				r->asked_ns = now;
 +				r->settled = false;
 +				r->underruns = -1;
-+				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
++				return r->n < 2 ? Q1_REFRESH_NOTHING : cycle ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 +			}
 +			wrong = true;
 +		}
@@ -12426,20 +12467,19 @@ index 0000000..97893f2
 +			r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
 +		}
 +		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-+			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_FLOOD) {
++			if (q1_refresh_starves(r, underruns, Q1_REFRESH_FLOOD)) {
 +				const int todo = q1_refresh_reset(r, now);
 +				if (todo != Q1_REFRESH_NOTHING) {
 +					return todo;
 +				}
 +			}
 +			if (r->underruns < 0 || now - r->underruns_ns >= Q1_REFRESH_FLOOD_NS) {
-+				r->underruns = underruns;
-+				r->underruns_ns = now;
++				q1_refresh_count(r, underruns, now);
 +			}
 +		}
 +	} else {
 +		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-+			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
++			if (q1_refresh_starves(r, underruns, Q1_REFRESH_UNDERRUNS)) {
 +				// a rate this headset was worn at: the panels may have come up wrong, that first
 +				const int todo = (r->trusted & 1u << r->now) != 0 ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
 +				if (todo != Q1_REFRESH_NOTHING) {
@@ -12448,8 +12488,7 @@ index 0000000..97893f2
 +				bad = true;
 +			}
 +			if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {
-+				r->underruns = underruns;
-+				r->underruns_ns = now;
++				q1_refresh_count(r, underruns, now);
 +			}
 +		}
 +		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
@@ -12493,7 +12532,7 @@ index 0000000..97893f2
 +		r->trusted &= ~(1u << r->now);
 +		return q1_refresh_go(r, now, 0) | Q1_REFRESH_FAIL;
 +	}
-+	if (to != r->now && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
++	if (to != r->now && still && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
 +		return q1_refresh_go(r, now, to);
 +	}
 +	if (r->now != 0 && worn && r->settled && (r->trusted & 1u << r->now) == 0 &&
@@ -15254,10 +15293,10 @@ index 0000000..67a8433
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..ace8446
+index 0000000..882e043
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,684 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -15332,7 +15371,7 @@ index 0000000..ace8446
 +		    q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
 +		const uint32_t hz = q1_refresh_hz(&s->r);
 +		if (d != 0) {
-+			CHECK(on);
++			CHECK(on || (d == Q1_REFRESH_POWER && (hz == Q1D_HZ_BASE || (s->r.trusted & 1u << s->r.now) != 0)));
 +			CHECK((d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER)) != (Q1_REFRESH_WRITE | Q1_REFRESH_POWER));
 +		}
 +		if (d & Q1_REFRESH_TRIAL) {
@@ -15490,6 +15529,80 @@ index 0000000..ace8446
 +	CHECK(!s.failed && s.panels == 90);
 +}
 +
++//! One choice, one change (worn, 2026-12-25): the choices of that session, second by second, on panels worn at every rate before
++static void
++test_one_choice(void)
++{
++	const uint32_t all = 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4;
++	struct sim s;
++	// from any rate to any other: one change, with one dark moment if 104 is one of the two and none otherwise. The rates below 104 are live, so
++	// 104 to 90 is the power-up and then a write nobody sees, soon after it
++	const uint32_t hz[] = {72, 60, 80, 90, 104};
++	for (int a = 0; a < 5; a++) {
++		for (int b = 0; b < 5; b++) {
++			s = headset(BOTH);
++			q1_refresh_start(&s.r, BOTH, 72, all);
++			run(&s, hz[a], true, true, 10000 * MS);
++			s.powers = s.writes = 0;
++			run(&s, hz[b], true, true, hz[a] == 104 || hz[b] == 104 ? 2300 * MS : 700 * MS);
++			CHECK(s.panels == hz[b]);
++			run(&s, hz[b], true, true, 60000 * MS);
++			CHECK(s.panels == hz[b] && s.resets == 0);
++			CHECK(s.powers == (a != b && (hz[a] == 104 || hz[b] == 104)));
++			CHECK(s.writes == (a != b && hz[b] != 104 && !(hz[a] == 104 && hz[b] == 72)));
++		}
++	}
++	// 13:24:37 to :45, a list gone through, one to two seconds at each: 104, 90, 80, 72, 60, 90. It was 2 dark moments of the panels
++	// and 9 of SteamVR's own; 104 was stopped at for 1.6 s, so it still comes and goes. Quicker, nobody sees a thing
++	const struct { uint32_t hz; int ms; } list[] = {{104, 1560}, {90, 1700}, {80, 1350}, {72, 780}, {60, 1690}, {90, 10000}};
++	for (int quick = 0; quick < 2; quick++) {
++		s = headset(BOTH);
++		q1_refresh_start(&s.r, BOTH, 72, all);
++		run(&s, 90, true, true, 5000 * MS);
++		s.powers = s.writes = 0;
++		for (unsigned i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
++			run(&s, list[i].hz, true, true, (i == 5 ? list[i].ms : quick ? 300 : list[i].ms) * MS);
++		}
++		CHECK(s.panels == 90 && s.powers <= (quick ? 0 : 2));
++		CHECK(!quick || s.writes == 0);
++	}
++	// SteamVR's word for a moment (its own 72 between an app and the next, a vrserver that ends): nothing
++	s = headset(BOTH);
++	q1_refresh_start(&s.r, BOTH, 72, all);
++	run(&s, 104, true, true, 5000 * MS);
++	s.powers = s.writes = 0;
++	run(&s, 72, true, true, 1000 * MS);
++	run(&s, 104, true, true, 20000 * MS);
++	CHECK(s.powers + s.writes == 0 && s.panels == 104);
++	// 104 as a stream starts, 53 underruns within a tenth of a second and none after (13:22:41): no second dark moment
++	s = headset(BOTH);
++	q1_refresh_start(&s.r, BOTH, 72, all);
++	run(&s, 90, true, true, 5000 * MS);
++	run(&s, 104, true, true, 2100 * MS);
++	CHECK(s.panels == 104 && s.powers == 1);
++	s.underruns += 53;
++	run(&s, 104, true, true, 60000 * MS);
++	CHECK(s.powers == 1 && s.resets == 0 && !s.failed);
++	// the stream over, the headset off: 90 again as it is put on, without 104 first
++	s.panels = 104;
++	s.powers = s.writes = 0;
++	run(&s, 90, false, false, 10000 * MS);
++	CHECK(s.powers == 1 && s.writes == 0 && s.kernel == 72);
++	run(&s, 90, true, true, 1000 * MS);
++	CHECK(s.panels == 90 && s.powers == 1 && s.writes == 1);
++	// and the other way round, to a rate it was worn at
++	run(&s, 104, false, false, 10000 * MS);
++	CHECK(s.powers == 2 && s.kernel == 104);
++	run(&s, 104, true, true, 60000 * MS);
++	CHECK(s.panels == 104 && s.powers == 2 && s.writes == 1 && !s.failed);
++	// one nobody has worn here waits for somebody to see it
++	s = headset(BOTH);
++	run(&s, 104, false, false, 10000 * MS);
++	CHECK(s.powers + s.writes == 0 && !s.trial);
++	run(&s, 104, true, true, 5000 * MS);
++	CHECK(s.panels == 104 && s.powers == 1 && s.trial);
++}
++
 +static void
 +test_not_offered(void)
 +{
@@ -15536,7 +15649,7 @@ index 0000000..ace8446
 +		s.stuck = how == 1;
 +		s.underruns_step = how == 2 ? 9 : 0;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, 60, true, true, (how == 1 ? 6500 : 1900) * MS); // (a write that changed nothing is made again first)
++		run(&s, 60, true, true, (how == 1 ? 7000 : 2300) * MS); // (a write that changed nothing is made again first)
 +		CHECK(s.failed && s.panels == 72 && s.trial);
 +		run(&s, 60, true, true, 60000 * MS);
 +		CHECK(s.panels == 72 && s.powers == 0 && s.writes == (how == 1 ? 2 + Q1_REFRESH_LOST : 2));
@@ -15577,11 +15690,11 @@ index 0000000..ace8446
 +		s.stuck = true;
 +		run(&s, hz, true, true, (hz == 104 ? 180000 : 10000) * MS); // (104: power-ups in between, below)
 +		CHECK(s.failed && s.kernel == 72 && s.trial);
-+		// the display engine cannot feed them: back within a second, and not again however long it is asked for
++		// the display engine cannot feed them: back within a second of the change, and not again however long it is asked for
 +		s = headset(BOTH);
 +		s.bad_hz = hz;
 +		s.underruns_step = 9;
-+		run(&s, hz, true, true, 1200 * MS);
++		run(&s, hz, true, true, (hz == 104 ? 2700 : 1600) * MS);
 +		CHECK(s.failed && s.panels == 72);
 +		run(&s, hz, true, true, 600000 * MS);
 +		CHECK(s.panels == 72 && s.writes + s.powers == 2);
@@ -15596,7 +15709,7 @@ index 0000000..ace8446
 +		s.bad_hz = hz;
 +		s.dark = true;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, hz, true, true, (hz == 104 ? 3400 : 1700) * MS); // (104: one more power-up first)
++		run(&s, hz, true, true, (hz == 104 ? 4900 : 2100) * MS); // (104: one more power-up first)
 +		CHECK(s.failed && s.panels == 72 && s.resets == (hz == 104));
 +		// where its signal is not to be had, it says nothing
 +		s = headset(BOTH);
@@ -15621,7 +15734,7 @@ index 0000000..ace8446
 +		CHECK(s.failed && q1_refresh_hz(&s.r) == 72);
 +		// the way back does not take at first: insisted on
 +		s = headset(BOTH);
-+		run(&s, hz, true, true, 1000 * MS);
++		run(&s, hz, true, true, 2000 * MS);
 +		s.stuck = true;
 +		run(&s, 72, true, true, 8000 * MS);
 +		CHECK(s.panels == hz);
@@ -15644,7 +15757,7 @@ index 0000000..ace8446
 +	for (int i = 0; i < 3; i++) {
 +		const uint32_t hz = (uint32_t[]){90, 80, 60}[i];
 +		struct sim s = headset(BOTH);
-+		s.deaf_ns = 300 * MS;
++		s.deaf_ns = 150 * MS;
 +		run(&s, hz, false, false, 5000 * MS);
 +		run(&s, hz, true, true, 1000 * MS);
 +		CHECK(s.panels == hz && s.writes == 1 && !s.failed);
@@ -15700,9 +15813,10 @@ index 0000000..ace8446
 +		s = headset(BOTH);
 +		q1_refresh_start(&s.r, BOTH, 72, 1u << 3 | 1u << 4);
 +		run(&s, 104, true, true, 5000 * MS);
-+		s.wrong = 2; // the power-up to 72 ends one and begins another
-+		run(&s, late ? 72 : 90, true, true, 200 * MS);
-+		run(&s, 90, true, true, 5000 * MS);
++		run(&s, late ? 72 : 90, true, true, 1600 * MS);
++		CHECK(s.powers == 2);
++		s.wrong = 1; // the power-up to 72
++		run(&s, 90, true, true, 7000 * MS);
 +		CHECK(s.wrong == 0 && s.resets == 1 && !s.failed && s.panels == 90 && s.r.failed == 0);
 +	}
 +	// at 104
@@ -15853,6 +15967,7 @@ index 0000000..ace8446
 +	test_vsync_from();
 +	test_panels();
 +	test_change();
++	test_one_choice();
 +	test_not_offered();
 +	test_auo();
 +	test_off();
