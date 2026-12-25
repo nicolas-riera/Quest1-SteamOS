@@ -120,8 +120,9 @@ systemctl enable q1-wifipower.service
 # - sae_check_mfp in wpa_supplicant: no SAE without PMF. NetworkManager puts SAE beside WPA-PSK in every "wpa-psk" profile. It is
 #   lost with wpa_supplicant's interface, so q1-wifikeys sets it each time there is one;
 # - the profile itself. Steam makes one with "sae" alone as soon as the access point has SAE, WPA2 beside it or not, for which
-#   NetworkManager requires PMF. q1-wifikeys turns it into "wpa-psk" once such a network is joined, so also the profiles saved before,
-#   and turns "wpa-psk" into "sae" where the access points left have WPA3 only. A WPA2 access point that requires PMF gets them.
+#   NetworkManager requires PMF. q1-wifikeys has it joined as "wpa-psk" when its access points offer WPA2 right then, and a "wpa-psk"
+#   one as "sae" when they have WPA3 only. A WPA2 access point that requires PMF gets them. All of it in NetworkManager's memory
+#   (--temporary): what the user or Steam saved is not written, so it is what counts again at the next start.
 cat > /etc/NetworkManager/conf.d/20-quest1-pmf.conf <<'EOF2'
 [connection]
 wifi-sec.pmf=1
@@ -148,7 +149,7 @@ requires() {
 				if (q < p + 4 + 2 * n(p + 2) && int(n(q) / 64) % 2) print "yes" } }'
 	done | grep -q yes
 }
-# $1: the event it is for. A profile is changed at most once for what the access points are now
+# $1: the event it is for. Nothing is done twice: the profile then says what the access points call for
 choose() {
 	c=$(nmcli -g GENERAL.CON-UUID device show wlan0 2>/dev/null)
 	[ -n "$c" ] || return
@@ -162,15 +163,15 @@ choose() {
 			# nothing fits though it is in sight
 			case "$1" in *NOT-FOUND*) requires "$ssid" || return;; *) return;; esac
 			[ "$(nmcli -g 802-11-wireless-security.pmf connection show "$c" 2>/dev/null | tr -cd 0-9)" = 3 ] && return
-			nmcli connection modify "$c" 802-11-wireless-security.pmf 3 || return
-			echo "q1-wifikeys: the network requires protected management frames, its profile says so now"
+			nmcli connection modify --temporary "$c" 802-11-wireless-security.pmf 3 || return
+			echo "q1-wifikeys: the network requires protected management frames, it gets them"
 			nmcli --wait 0 connection up "$c" >/dev/null
 			return;;
 		*) return;;
 	esac
 	# (refused for a WPA3 password that WPA2 can't have: such a profile stays as it is)
-	nmcli connection modify "$c" 802-11-wireless-security.key-mgmt $n || return
-	echo "q1-wifikeys: the network's profile says $n now, was $k"
+	nmcli connection modify --temporary "$c" 802-11-wireless-security.key-mgmt $n || return
+	echo "q1-wifikeys: the network is joined as $n, its saved profile says otherwise"
 	nmcli --wait 0 connection up "$c" >/dev/null
 }
 rule

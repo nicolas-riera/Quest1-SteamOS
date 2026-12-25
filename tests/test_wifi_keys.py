@@ -40,11 +40,16 @@ case "$*" in
 	"-g GENERAL.CON-UUID device show wlan0") cat "$T/uuid";;
 	"-g 802-11-wireless-security.key-mgmt connection show "*) cat "$T/keys";;
 	"-g 802-11-wireless-security.pmf connection show "*) cat "$T/pmf";;
-	*"wireless-security.pmf "*) echo "$5 (required)" > "$T/pmf"; echo "modify $3 pmf $5" >> "$T/log";;
-	"connection modify "*) [ -e "$T/refuse" ] && exit 1; echo "$5" > "$T/keys"; echo "modify $3 $5" >> "$T/log";;
+	"connection modify --temporary "*"wireless-security.pmf "*) echo "$6 (required)" > "$T/pmf"; echo "modify $4 pmf $6" >> "$T/log";;
+	"connection modify --temporary "*) [ -e "$T/refuse" ] && exit 1; echo "$6" > "$T/keys"; echo "modify $4 $6" >> "$T/log";;
+	"connection modify "*) echo "SAVED PROFILE WRITTEN" >> "$T/log";;
+	*"connection up "*) [ -e "$T/scan2" ] && mv "$T/scan2" "$T/scan";;
+esac
+case "$*" in
 	*"connection up "*) echo "up $5" >> "$T/log";;
 esac
 """
+NOT_FOUND = "<3>CTRL-EVENT-NETWORK-NOT-FOUND "
 RULE = "wpa set sae_check_mfp 1"
 MIXED = "[WPA2-PSK+SAE+PSK-SHA256-CCMP][SAE-H2E][ESS]"
 MIXED_FT = "[WPA2-PSK+SAE+FT/PSK+FT/SAE-CCMP][SAE-H2E][ESS]"
@@ -56,7 +61,7 @@ def rsn(caps, akms=(2,)):
     body = "0100" + "000fac04" + "0100" + "000fac04" + f"{len(akms):02x}00" + "".join(f"000fac{a:02x}" for a in akms) + f"{caps:02x}00"
     return "0004686f6d65" + "010830300c1218243048" + f"30{len(body) // 2:02x}" + body + "2d021a30"
 
-def run(tmp_path, profile, *flags, ssid="home net", events=None, refuse=False, uuid="u-1", others=(), caps=0x0c):
+def run(tmp_path, profile, *flags, ssid="home net", then=None, events=None, refuse=False, uuid="u-1", others=(), caps=0x0c):
     """What the script did, in order: ["wpa ...", "modify UUID KEYS", "up UUID"]."""
     if os.name == "nt" or not shutil.which("sh"):
         pytest.skip("no sh")
@@ -65,6 +70,8 @@ def run(tmp_path, profile, *flags, ssid="home net", events=None, refuse=False, u
     for name, body in (("scan", scan), ("ssid", ssid), ("uuid", uuid + "\n" if uuid else ""), ("keys", profile + "\n"),
                        ("pmf", "0 (default)\n"), ("ie", "ie=" + rsn(caps) + "\n"), ("events", "\n".join(events or []) + "\n"), ("log", "")):
         (tmp_path / name).write_text(body)
+    if then:  # what is in the air once the network was joined anew
+        (tmp_path / "scan2").write_text(f"02:00:00:00:00:{0:02x}\t5785\t-40\t{then}\t{ssid}\n")
     if refuse:
         (tmp_path / "refuse").write_text("")
     for name, body in (("wpa_cli", WPA_CLI), ("nmcli", NMCLI), ("sleep", "#!/bin/sh\n"), ("run", written("/usr/local/sbin/q1-wifikeys"))):
@@ -100,6 +107,16 @@ def test_wpa3_only_is_still_joined(tmp_path):
     """A router changed to WPA3 only, or a profile turned to WPA2 before that: no network fits, which wpa_supplicant says."""
     assert run(tmp_path, "wpa-psk", WPA3, events=["<3>CTRL-EVENT-NETWORK-NOT-FOUND "]) == [RULE, "modify u-1 sae", "up u-1"]
 
+def test_a_router_that_goes_from_both_to_wpa3_only(tmp_path):
+    """Joined as WPA2, then WPA2 is gone: back to WPA3 at the first search that finds nothing, and no more after that."""
+    events = ["<3>CTRL-EVENT-CONNECTED - x", NOT_FOUND, "<3>CTRL-EVENT-CONNECTED - x", NOT_FOUND]
+    log = run(tmp_path, "sae", MIXED, then=WPA3, events=events)
+    assert log == [RULE, "modify u-1 wpa-psk", "up u-1", "modify u-1 sae", "up u-1"]
+
+def test_a_second_look_changes_nothing(tmp_path):
+    log = run(tmp_path, "sae", MIXED, events=["<3>CTRL-EVENT-CONNECTED - x"] * 3)
+    assert log == [RULE, "modify u-1 wpa-psk", "up u-1"]
+
 def test_another_network_does_not_count(tmp_path):
     assert run(tmp_path, "sae", WPA3, others=[(WPA2, "home"), (WPA2, "home net 2")]) == [RULE]
 
@@ -115,8 +132,6 @@ def test_no_connection_no_change(tmp_path):
 def test_the_rule_comes_back_with_wpa_supplicant_s_interface(tmp_path):
     log = run(tmp_path, "wpa-psk", WPA2, events=["Connection to wpa_supplicant re-established", "<3>CTRL-EVENT-CONNECTED - x"])
     assert log == [RULE, RULE]
-
-NOT_FOUND = "<3>CTRL-EVENT-NETWORK-NOT-FOUND "
 
 def test_wpa2_that_requires_pmf_is_still_joined(tmp_path):
     """MFPR (0x40) in the access point's capabilities: with "disable" nothing fits, so this one profile requires them, once."""

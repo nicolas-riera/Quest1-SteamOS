@@ -3668,10 +3668,12 @@ figures (~1200 a second, flat, in its stall record).
 
 **Fix** (`device/holo-wifi.sh`): a network that takes WPA2 is joined with WPA2 and without PMF.
 - NetworkManager's default is "disable" (`20-quest1-pmf.conf`); wpa_supplicant takes no SAE without PMF (`sae_check_mfp`).
-- Steam makes a profile for WPA3 alone as soon as the access point has it, WPA2 beside it or not. `q1-wifikeys` turns such a profile into a WPA2 one when
-  its network is joined, those saved before too; the network is joined once more at that moment, 2 to 3 s.
-- WPA3 only: the profile says so, and PMF is then required, which the driver does know. WPA2 that requires PMF: its profile requires them
-  after the first refusal.
+- Steam makes a profile for WPA3 alone as soon as the access point has it, WPA2 beside it or not. Once such a network is joined and
+  its access points offer WPA2 at that moment, `q1-wifikeys` has it joined again with WPA2, 2 to 3 s, profiles of before included.
+- WPA3 only, from the start or since the router was changed: joined with WPA3 and PMF required, which the driver does know. WPA2 that requires PMF:
+  it gets them after the first refusal.
+- These two are changes in NetworkManager's memory (`--temporary`). The saved profile, its password included, is not written: with a profile for WPA3 alone the
+  second joining comes at each start.
 - `q1-wifipower` tells the chip again to stay awake after a new association: the driver goes back to power saving by itself, and the kernel drops an "off"
   that it believes already said.
 
@@ -3679,7 +3681,7 @@ figures (~1200 a second, flat, in its stall record).
 
 `q1-wifiwatch` writes a line a minute in the journal while a stream runs (rate, width, retries, how long the router's answers take).
 
-**Checked on the headset:** the profile as saved, joined without PMF after a restart; a profile turned to `sae` by hand while connected, turned back by the service.
+**Checked on the headset:** the profile as saved, joined without PMF after a restart; a profile turned to `sae` by hand while connected, turned back by the service (then still written to the disk).
 `tests/test_wifi_keys.py`, `test_wifi_power.py`, `test_wifi_watch.py` for the other cases.
 
 **Not checked:** a WPA3-only network and a WPA2 one that requires PMF, with this version; whether PMF that is required has the holds too; a profile that Steam makes; the
