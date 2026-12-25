@@ -40,6 +40,7 @@
 static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -53,6 +54,7 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include "../steamvr-quest1/camera_views.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
 #include "roomview_gpu.h"
+#include "roomview_keep.h"
 #include "roomview_seen.h"
 #include "roomview_steamvr.h"
 
@@ -416,6 +418,41 @@ static void SetShow(uint8_t *state, bool on)
 	state[4] = on;
 }
 
+//! What made the pictures late while the room view shows, one line in 10 s at most and only when one was (docs/passthrough.md, "Black for a late
+//! picture"): the longest time from one picture to the next, and where the second one's went.
+struct Late
+{
+	enum Stage { Wait, Pose, Depth, Gpu, kStages }; //!< in the ring before we took it; then for its head pose, its depth, the GPU
+	std::atomic<int> again{0};                      //!< the last picture offered again (roomview_keep.h)
+	int torn = 0, pictures = 0;
+	int64_t at[kStages + 1] = {}, last = 0, said = 0, longest = 0, of[kStages] = {};
+
+	void Came(int64_t arrivalNs, int64_t now) { at[0] = arrivalNs, std::fill(at + 1, at + kStages + 1, now); }
+	void Did(Stage s) { std::fill(at + s + 1, at + kStages + 1, NowNs()); }
+	void Published(int64_t now, bool idle)
+	{
+		if (last && !idle && now - last > longest) {
+			longest = now - last;
+			for (int s = 0; s < kStages; s++)
+				of[s] = at[s + 1] - at[s];
+		}
+		last = idle ? 0 : now;
+		pictures++;
+	}
+	void Say(int64_t now)
+	{
+		if (now - said < 10000000000LL)
+			return;
+		if (again || torn) {
+			printf("ptprovider: late pictures in %.0f s: %d new, the last one offered again %d times; the longest without a new one %.0f ms, whose picture "
+			       "waited %.0f ms for us, %.0f for its pose, %.0f for the depth, %.0f for the GPU; %d overwritten while copied\n",
+			       said ? (now - said) * 1e-9 : 0, pictures, again.load(), longest * 1e-6, of[Wait] * 1e-6, of[Pose] * 1e-6, of[Depth] * 1e-6, of[Gpu] * 1e-6, torn);
+			fflush(stdout);
+		}
+		said = now, again = 0, torn = pictures = 0, longest = 0;
+	}
+};
+
 //! Keep the room view's two states together while a game or a stream freezes (roomview_sync.h, issue #9). 20 times a
 //! second with an app, so that a room view left on in the grid does not have the time to fade in with it.
 static void FollowRoomView()
@@ -608,7 +645,6 @@ int main()
 	int64_t lastFrame = 0, lastBeat = 0, lastDump = 0, lastIdle = 0, lastWarn = 0;
 	int noCapturePose = 0;
 	int slot[2] = {0, 0};
-	int readyIdx[2] = {-1, -1}; // the one ready record per camera (-1: none)
 	int64_t lastTake = 0;       // when the compositor last took a frame of ours
 	int64_t stallSince = 0, lastStallLog = 0;
 	int64_t lastShownMark = 0; // when kShownPath was last touched
@@ -633,6 +669,8 @@ int main()
 		}
 	}
 	auto Rec = [&](int c, int k) { return (uint32_t *)(b + kRec0 + c * kCamStride + k * kRecStride); };
+	roomview::Keep keep([](void *block, int c, int k) { return (uint32_t *)((uint8_t *)block + kRec0 + c * kCamStride + k * kRecStride); }, b);
+	Late lateness;
 	auto markShown = [&](int64_t now) { // the roomview shows: driver_quest1 computes its depth
 		if (now - lastShownMark > 250000000LL) {
 			lastShownMark = now;
@@ -646,6 +684,16 @@ int main()
 		}
 	};
 	std::thread follow(FollowRoomView);
+	// A thread of its own: the frames' waits for the depth and the GPU, and that wait is what makes a picture late.
+	std::atomic<bool> enabled{false}, shows{false};
+	std::thread again([&] {
+		pthread_setname_np(pthread_self(), "q1 keep picture");
+		while (!g_quit) {
+			if (enabled && keep.Again(NowNs()))
+				lateness.again++;
+			usleep(shows ? roomview::kLookNs / 1000 : 50000); // (hidden: nothing is taken)
+		}
+	});
 	const int64_t period = 1000000000LL / hz;
 	int64_t next = NowNs();
 	while (!g_quit) {
@@ -695,18 +743,11 @@ int main()
 		// room not yet), and its "Late initialization" waited for that frame. It reads from now too.
 		bool cleared = false;
 		const bool wasReading = now - lastTake < 1000000000LL;
-		for (int c = 0; c < 2; c++)
-			if (readyIdx[c] >= 0) {
-				const uint32_t s = __atomic_load_n(Rec(c, readyIdx[c]), __ATOMIC_ACQUIRE);
-				if (s == 2 || s == 0) {
-					lastTake = now;
-					markShown(now);
-				}
-				if (s == 0) {
-					readyIdx[c] = -1;
-					cleared = true;
-				}
-			}
+		if (const auto did = keep.Look(); did != roomview::Keep::Nothing) {
+			lastTake = now;
+			markShown(now);
+			cleared = did == roomview::Keep::Freed;
+		}
 		if (cleared && !wasReading) {
 			printf("ptprovider: the compositor freed the ready frame: reading\n");
 			fflush(stdout);
@@ -720,35 +761,9 @@ int main()
 			// when the room view is closed. 2026-12-21: drawing every camera frame for it was 14 % of a core; the first
 			// frames after the put-on may be that old, placed in the room by their capture pose all the same.
 			bool reading = now - lastTake < 1000000000LL && seen;
+			shows = reading;
 			int target[2] = {-1, -1};
-			if (reading || now - lastIdle >= 1500000000LL) {
-				for (int c = 0; c < 2; c++)
-					for (int i = 0; i < N && target[c] < 0; i++)
-						if ((slot[c] + i) % N != readyIdx[c] && __atomic_load_n(Rec(c, (slot[c] + i) % N), __ATOMIC_ACQUIRE) == 0)
-							target[c] = (slot[c] + i) % N;
-				bool reclaimed[2] = {false, false};
-				for (int c = 0; c < 2; c++) {
-					uint32_t ready = 1;
-					if (target[c] < 0 && readyIdx[c] >= 0 &&
-					    __atomic_compare_exchange_n(Rec(c, readyIdx[c]), &ready, 0u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-						target[c] = readyIdx[c]; // no free record: the untaken ready one gets the newer frame
-						reclaimed[c] = true;
-					}
-				}
-				if (target[0] < 0 || target[1] < 0) {
-					// one camera has nowhere to write: keep the other camera's ready frame (freeing it left that eye
-					// with nothing ready while the compositor held every record of the other: the view froze)
-					for (int c = 0; c < 2; c++)
-						if (reclaimed[c])
-							__atomic_store_n(Rec(c, readyIdx[c]), 1u, __ATOMIC_RELEASE);
-					target[0] = target[1] = -1;
-				} else {
-					for (int c = 0; c < 2; c++)
-						if (reclaimed[c])
-							readyIdx[c] = -1;
-				}
-			}
-			canWrite = target[0] >= 0 && target[1] >= 0;
+			canWrite = (reading || now - lastIdle >= 1500000000LL) && keep.Targets(slot, N, target);
 			if (reading && !canWrite) {
 				if (!stallSince)
 					stallSince = now;
@@ -760,8 +775,7 @@ int main()
 						for (int k = 0; k < N && o < 60; k++)
 							o += snprintf(sts + o, sizeof(sts) - o, "%u%s", __atomic_load_n(Rec(c, k), __ATOMIC_ACQUIRE),
 							              k == N - 1 && c == 0 ? " / " : "");
-					printf("ptprovider: no record to write for %.1f s (states %s, ready %d %d)\n", (now - stallSince) * 1e-9, sts,
-					       readyIdx[0], readyIdx[1]);
+					printf("ptprovider: no record to write for %.1f s (states %s)\n", (now - stallSince) * 1e-9, sts);
 					fflush(stdout);
 				}
 			} else
@@ -808,6 +822,7 @@ int main()
 				last = n;
 				const q1cam_ring_slot &s = hdr->slot[si];
 				uint32_t seq0 = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
+				lateness.Came(s.arrival_mono_ns, now);
 				if (!(seq0 & 1) && (s.frame_type == Q1CAM_FRAME_HEADSET || s.frame_type == 0)) {
 					const uint8_t *base = (const uint8_t *)hdr + hdr->header_size + (size_t)si * hdr->slot_bytes;
 					auto camImage = [&](int id, int &stride) -> const uint8_t * {
@@ -820,10 +835,31 @@ int main()
 						}
 						return nullptr;
 					};
-					// this frame set's head pose, kept for the records below (CapturePose waits for it), and its depth
+					const uint8_t *cam[4];
+					int stride[4] = {};
+					for (int i = 0; i < 4; i++) {
+						cam[i] = camImage(i, stride[i]);
+						if (stride[i] != kW)
+							cam[i] = nullptr;
+					}
 					const int64_t cap0 = s.capture_mono_ns ? s.capture_mono_ns : s.arrival_mono_ns;
-					haveHead = cap0 && CapturePose(cap0, head);
+					// The pictures, copied before anything that waits, and looked at again right after: the ring has 4 slots, so this one is
+					// written anew 4 frame sets later. Until 2026-12-25 the second look came after the wait for the GPU: with it full, a
+					// picture that took longer than that was thrown away, drawn, and the next one was as late.
+					gpu.Load(cam);
+					if (cam[0] && cam[2]) {
+						across.Follow(cam[0], cam[2]);
+						for (int c = 0; c < 2; c++)
+							if (cam[c * 2 + 1])
+								topOf[c].Follow(cam[c * 2], cam[c * 2 + 1]);
+					}
+					__atomic_thread_fence(__ATOMIC_ACQUIRE);
+					const bool whole = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) == seq0;
+					lateness.torn += !whole;
+					// this frame set's head pose, kept for the records below (CapturePose waits for it), and its depth
+					haveHead = whole && cap0 && CapturePose(cap0, head);
 					headFor = cap0;
+					lateness.Did(Late::Pose);
 					if (now - eyesAt > 1000000000LL) { // where the eyes are (the IPD slider moves)
 						eyesAt = now;
 						for (int c = 0; c < 2; c++) {
@@ -833,23 +869,13 @@ int main()
 							calib[c] = EyeCamera(cal[0].f, eye[c].pos);
 						}
 					}
-					const uint8_t *cam[4];
-					int stride[4] = {};
-					for (int i = 0; i < 4; i++) {
-						cam[i] = camImage(i, stride[i]);
-						if (stride[i] != kW)
-							cam[i] = nullptr;
-					}
 					bool drawn = false;
 					if (haveHead && cam[0] && cam[2]) {
 						const bool known = depth.Read(cap0);
+						lateness.Did(Late::Depth);
 						const uint16_t *vertex[4];
 						for (int i = 0; i < 4; i++)
 							vertex[i] = known ? depth.v.vertex[i] : fixed.data();
-						across.Follow(cam[0], cam[2]);
-						for (int c = 0; c < 2; c++)
-							if (cam[c * 2 + 1])
-								topOf[c].Follow(cam[c * 2], cam[c * 2 + 1]);
 						for (int c = 0; c < 2; c++) { // each eye as bright as its own bottom camera
 							const double other = c ? 1 / across.gain : across.gain;
 							eye[c].gain[c * 2] = 1, eye[c].gain[c * 2 + 1] = (float)topOf[c].gain;
@@ -870,17 +896,17 @@ int main()
 						for (int i = 0; i < 3 && late; i++)
 							for (int j = 0; j < 3; j++)
 								from[i * 3 + j] = head.m[0][i] * then.m[0][j] + head.m[1][i] * then.m[1][j] + head.m[2][i] * then.m[2][j];
-						if (!(drawn = gpu.Draw(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr))) {
+						if (!(drawn = gpu.Draw(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr, true))) {
 							fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
 							g_quit = 1; // FollowRoomView too: joined below, before the room view is turned off
 							break;
 						}
 					}
-					__atomic_thread_fence(__ATOMIC_ACQUIRE);
-					if (drawn && __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) == seq0) {
+					lateness.Did(Late::Gpu);
+					if (drawn) {
 						fresh = true;
 						lastFrame = now;
-						capNs = s.capture_mono_ns ? s.capture_mono_ns : s.arrival_mono_ns;
+						capNs = cap0;
 						capS = capNs * 1e-9;
 					}
 				}
@@ -905,17 +931,14 @@ int main()
 			}
 			for (int c = 0; c < 2; c++) {
 				FillDesc((uint8_t *)Rec(c, slot[c]) + 4, capS, calib[c], head);
-				__atomic_store_n(Rec(c, slot[c]), 1u, __ATOMIC_RELEASE); // frame ready
-				// the previous ready frame is now stale: free it, unless the compositor took it meanwhile
-				uint32_t ready = 1;
-				if (readyIdx[c] >= 0 && readyIdx[c] != slot[c] &&
-				    !__atomic_compare_exchange_n(Rec(c, readyIdx[c]), &ready, 0u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-					lastTake = now; // it was taken: the compositor is reading
+				if (keep.Publish(c, slot[c])) { // the one before was taken: the compositor is reading
+					lastTake = now;
 					markShown(now);
 				}
-				readyIdx[c] = slot[c];
 				slot[c] = (slot[c] + 1) % N;
 			}
+			lateness.Published(NowNs(), idleRound || pattern);
+			enabled = true;
 			if (!b[4]) {
 				b[4] = 1; // enable only now that a frame is in place
 				SetShow(st, true);
@@ -929,8 +952,10 @@ int main()
 			fflush(stdout);
 			noCapturePose = 0;
 		}
-		// no frame for 2 s: disable so that the compositor does not wait for frames
+		lateness.Say(now);
+		// no frame for 2 s: disable so that the compositor does not wait for frames (the cameras stopped: until then the last picture stays)
 		if (b[4] && now - lastFrame > 2000000000LL) {
+			enabled = false;
 			b[4] = 0;
 			SetShow(st, false);
 			printf("ptprovider: no frames for 2 s, disabled\n");
@@ -964,6 +989,7 @@ int main()
 			next = NowNs();
 	}
 	follow.join();
+	again.join();
 	b[4] = 0; // never leave the roomview enabled without a provider
 	SetShow(st, false);
 	b[0x40] = 0;

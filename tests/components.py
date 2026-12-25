@@ -118,7 +118,7 @@ COMPONENTS = {
                             "tests/test_decoder_cache.py", "tests/test_stream_icon.py"], headset="venus decoding, a Steam Link stream"),
     "camtap": dict(owns=["src/camtap/"], build="sdk", tests=["src/camtap/test_roomview_sync.cpp", "src/camtap/test_roomview_gpu.cpp",
                                                                      "src/camtap/test_camera_surface.cpp", "src/camtap/test_camtap_pick.c",
-                                                                     "src/camtap/test_roomview_seen.cpp"], headset="the passthrough cameras"),
+                                                                     "src/camtap/test_roomview_seen.cpp", "src/camtap/test_roomview_keep.cpp"], headset="the passthrough cameras"),
     "qbridge": dict(owns=["src/qbridge/"], build="holo", tests=[], headset="Android's OpenXR runtime"),
     "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=["src/vaapi/test_vp9.c", "tests/test_vaapi.py"], headset="hardware video decode"),
     "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),

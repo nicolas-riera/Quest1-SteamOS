@@ -34,6 +34,7 @@ NATIVE = [
     ("src/camtap/test_roomview_gpu.cpp", "c++", ["-std=gnu++17", "-O2", "-ldl"] if os.name != "nt" else ["-std=gnu++17"]),
     ("src/camtap/test_roomview_sync.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/camtap/test_roomview_seen.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/camtap/test_roomview_keep.cpp", "c++", ["-std=c++17", "-O2", "-pthread"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),

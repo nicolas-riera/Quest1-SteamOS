@@ -135,13 +135,24 @@ public:
 	uint32_t Drawn() const { return drawn_ / 3; }
 	uint32_t Triangles() const { return (part_[0][kParts] + part_[1][kParts] + part_[2][kParts] + part_[3][kParts]) / 3; }
 
+	//! Copies the four raw pictures (null: left alone) for the next Draw, which then does not look at them any more (loaded).
+	void Load(const uint8_t *const img[4])
+	{
+		for (int c = 0; c < 4; c++)
+			if (img[c])
+				memcpy(staging_.map + (size_t)c * kW * kH, img[c], (size_t)kW * kH);
+	}
+
 	//! Draws both eyes' pictures (target -1: not this one) and waits for them. img: the four raw pictures (null = this camera is
 	//! left out); vertex: for each camera kVerts inverse distances, as q1cam_depth_views has them (all null = as last time).
 	//! turn: row-major 3 x 3, the head frame of these pictures -> that of the last ones (null: the same); from: that of the pictures
-	//! the depth was made from -> these ones' (null: the same; camera_surface.h). Where no camera sees, the picture is black.
+	//! the depth was made from -> these ones' (null: the same; camera_surface.h). Where no camera sees, the picture is black. loaded: Load has
+	//! the pictures already.
 	bool Draw(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2], const float *turn = nullptr,
-	          const float *from = nullptr)
+	          const float *from = nullptr, bool loaded = false)
 	{
+		if (!loaded)
+			Load(img);
 		VkBufferImageCopy cp[4];
 		uint32_t copies = 0;
 		if (vertex[0] || vertex[1] || vertex[2] || vertex[3])
@@ -149,7 +160,6 @@ public:
 		for (int c = 0; c < 4; c++) {
 			if (!img[c])
 				continue;
-			memcpy(staging_.map + (size_t)c * kW * kH, img[c], (size_t)kW * kH);
 			VkBufferImageCopy r{};
 			r.bufferOffset = (VkDeviceSize)c * kW * kH;
 			r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)c, 1}, r.imageExtent = {(uint32_t)kW, (uint32_t)kH, 1};
