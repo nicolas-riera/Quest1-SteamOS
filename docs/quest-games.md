@@ -296,9 +296,23 @@ It meets the answer when it ends the frame, so no more than one is ever on its w
 time 63 % is the game's own code, 13 % the engine's, 12 % the kernel's; of the render thread's 41 % is Qualcomm's OpenGL, 19 % the game's, 18 % the engine's; both at 0.3 instructions a cycle, waiting for memory whose clock is at its top [M].
 72 Hz is what Horizon OS ran it at.
 
-So a game goes on beside the wait only when it keeps the rate that way (`Drawing`): not when it draws for longer than a period, and then SteamVR's order gives it every second vsync, evenly, where 57 at 90 Hz were 11 and 22 ms in turn; not when it is
-quick, and has younger poses in turn; not when SteamVR takes long to accept its pictures, the GPU being behind; and not under the dashboard, where the first form had 33.5 frames a second at 104 Hz against 37.9 in turn. That form also never went back
-to the plain order once it had left it, which may be why; no trace was taken there [G]. **The rule is not measured on the headset yet**, nor the spectator's view.
+**When (2026-12-25).** Every game but a quick one goes on beside the wait (`Drawing`: it draws for more than 45 % of a period). For a night the rule was narrower: in turn when a frame takes longer than a period, when the GPU is behind, and when the game is not in front. That
+was wrong. With the room view or the dashboard SteamVR takes the focus from the game, the GPU is nearly full, and in turn the game falls to every second vsync and stays there. Beat Saber within one song of 110 s, 72 Hz, the owner's settings, a recorded head, two
+controllers, 13 s a scene, one run each [M]:
+
+| Frames a second of the game | in turn | beside the wait |
+| --- | ---: | ---: |
+| alone; with the spectator | 71.6; 71.5 | 71.9 with the spectator |
+| room view; with the spectator | 51.2; 50.0 | 65.2; 58.6 |
+| dashboard, Steam's pages changed and scrolled; with the spectator | 56.8; 35.6 | 68.7; 66.5 |
+| SteamVR's settings scrolled; with the spectator | 68.2; 58.8 | 64.8; 53.0 |
+
+(The dashboard in turn has a stall of 2.7 s in it, below. Another run beside the wait had 65.5, 53.6, 65.5 and 58.7 in the last four.) SteamVR's settings are the one scene that is not better for it. The spectator had 35.8 to 35.9 pictures a second everywhere, Monado no late commit.
+
+**What still keeps these scenes from 72 is the GPU**, 95 to 98 % busy with the dashboard in use, in ms of each 13.9: the game 5.5, Monado's warp 3.4, vrcompositor 1.6, Steam's page 1.5, the engine's copy 0.8 [M]. Nearly every slow frame of the game's waits at its end, for SteamVR; hardly one for memory.
+
+**The size a song is drawn at.** Beat Saber's song has 1008x1120 an eye here: its menu draws 1.2 times what it is told, so it is told 1/1.2 of 1216x1344 ("The field of view"). Told the whole size, as Horizon OS did, the song has 1216x1344 and 65 to 69 frames a second alone, 52 with the room view
+[M, `VENTURE_EYE_SCALE=off`]. Foveation is what the game asks for, level 3 of 4, and works.
 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
@@ -360,6 +374,10 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
 - **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
   Not done: to be decided with the first game that needs it.
+
+**The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
+Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
+anyway, in 0.7 to 0.9 s on a thread of its own, and the heap gives back what it does not use (patch 24). Three starts of three without a stall in the song [M]. The stall of 1.2 to 1.4 s while a song is loaded, 1 to 2 s before it begins, is the game's own and as long as before.
 
 **A game that stands still in its own collector (2026-12-25).** One start of Beat Saber among the 40 or so of that night never drew again, 35 s after it began [M]. In the engine's log seven of its threads wait in the signal handler of Unity's collector (`sigsuspend`), and the main thread waits
 for a lock; one of the seven had been waiting for the collector's own lock, which the thread that stops the others holds [R, the game's code at these addresses]. Likely the main thread needs a lock that a stopped one holds: neither can go on, and nothing outside

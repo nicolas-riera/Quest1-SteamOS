@@ -82,7 +82,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
 +}
 +bool Session::ahead_wanted() {
 +  static const bool never = std::getenv("ENCORE_BEGIN_HERE") != nullptr;  // to compare
-+  return !never && !cap.period_ns && state == XR_SESSION_STATE_FOCUSED &&  // not under the dashboard: SteamVR has the GPU then
++  return !never && !cap.period_ns && (state == XR_SESSION_STATE_VISIBLE || state == XR_SESSION_STATE_FOCUSED) &&
 +         !lead.begun_owed && !lead_active() && !host_wait_pending() && drawing.goes_on(display_timing.period.load());
 +}
 +// Encore: answers the guest's wait without the host: its next frame is shown a period after the one before, or when the host has said
@@ -231,15 +231,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
    const bool async = owned && (completed || async_end_ready()) && request_host_end(*info, owned, completed);
    std::optional<HostQueueLock> queue;
    XrResult result = XR_SUCCESS;
-@@ -1247,6 +1380,7 @@
-     const auto end_start = monotonic_ns();
-     result = [&] { vulkan::ScopedHostWait timing("xr_end_frame"); return xrEndFrame(handle, info); }();
-     end_ns = monotonic_ns() - end_start;
-+    drawing.ended(end_ns);
-     dev_dump_frame(info, result);
-     note(result);
-   }
-@@ -1259,11 +1393,12 @@
+@@ -1259,11 +1392,12 @@
      frame = pending_frame;
    render_thread = {};
    if (lead.enabled) notify_frame_waiters();

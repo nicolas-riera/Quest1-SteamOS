@@ -19,34 +19,22 @@
 #include <utility>
 
 namespace encore {
-// How long a game draws, from its frame's begin to its end, and whether it goes on beside the wait. It does when it can keep the
-// display's rate that way and not otherwise:
-// - quick: it loses nothing by waiting, and has younger poses;
-// - drawing for longer than a period: it cannot have every vsync. SteamVR's plain order then gives it every second one, evenly; beside
-//   the wait it had 57 frames a second at 90 Hz, 11 and 22 ms in turn, which is seen as trembling;
-// - pictures that SteamVR takes long to accept: the GPU is behind, and more of them on their way do not make it faster.
+// How long a game draws, from its frame's begin to its end, and whether it goes on beside the wait. A quick one does not: it loses nothing
+// by waiting, and has younger poses. Every other does, also one that draws for longer than a period or shares the GPU with the room view
+// or the dashboard: in turn it falls to every second vsync and stays there. Beat Saber in a song at 72 Hz, in turn and beside the wait
+// (2026-12-25): the room view 51 and 65 frames a second, with the spectator 50 and 59; the dashboard in use with the spectator 36 and
+// 54 to 67; only SteamVR's settings are no better for it, 68 and 65 to 66, with the spectator 59 and 53 to 59.
 class Drawing {
  public:
   void took(std::int64_t ns) {
-    add(average_, ns);
-    if (plain_for_ > 0) --plain_for_;
+    ns = ns < 0 ? 0 : ns > 100'000'000 ? 100'000'000 : ns;  // a hitch is no average
+    average_ = average_ ? (average_ * 7 + ns) / 8 : ns;
   }
-  void ended(std::int64_t ns) { add(end_, ns); }
-  bool goes_on(std::int64_t period) {
-    if (period <= 0) return false;
-    const bool too_long = average_ * 100 > period * (on_ ? 112 : 100), behind = end_ * 100 > period * (on_ ? 50 : 30);
-    if (on_ && (too_long || behind)) plain_for_ = 720;  // its frames take longer beside the wait than in turn: not back and forth
-    return on_ = !too_long && !behind && plain_for_ == 0 && average_ * 100 > period * (on_ ? 35 : 45);
-  }
+  bool goes_on(std::int64_t period) { return on_ = period > 0 && average_ * 100 > period * (on_ ? 35 : 45); }
   void restart() { *this = {}; }
 
  private:
-  static void add(std::int64_t& average, std::int64_t ns) {
-    ns = ns < 0 ? 0 : ns > 100'000'000 ? 100'000'000 : ns;  // a hitch is no average
-    average = average ? (average * 7 + ns) / 8 : ns;
-  }
-  std::int64_t average_ = 0, end_ = 0;
-  int plain_for_ = 0;
+  std::int64_t average_ = 0;
   bool on_ = false;
 };
 
