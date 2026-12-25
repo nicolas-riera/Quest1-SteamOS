@@ -1766,23 +1766,6 @@ index f2450ddd04..5e5c443591 100644
  	int lru;
  
  /*
-diff --git a/include/linux/compiler-gcc.h b/include/linux/compiler-gcc.h
-index bce8a8f5b5..f901c5d738 100644
---- a/include/linux/compiler-gcc.h
-+++ b/include/linux/compiler-gcc.h
-@@ -145,12 +145,6 @@
- 
- #if GCC_VERSION < 30200
- # error Sorry, your compiler is too old - please upgrade it.
--#elif defined(CONFIG_ARM64) && GCC_VERSION < 50100 && !defined(__clang__)
--/*
-- * https://gcc.gnu.org/bugzilla/show_bug.cgi?id=63293
-- * https://lore.kernel.org/r/20210107111841.GN1551@shell.armlinux.org.uk
-- */
--# error Sorry, your version of GCC is too old - please use 5.1 or newer.
- #endif
- 
- #if GCC_VERSION < 30300
 diff --git a/include/linux/hugetlb.h b/include/linux/hugetlb.h
 index d03194174a..151ff61419 100644
 --- a/include/linux/hugetlb.h
@@ -3437,3 +3420,15 @@ index ad8e098258..2c70e0961e 100644
  #define usb_audio_err(chip, fmt, args...) \
  	dev_err(&(chip)->dev->dev, fmt, ##args)
  #define usb_audio_warn(chip, fmt, args...) \
+diff --git a/include/linux/compiler-gcc.h b/include/linux/compiler-gcc.h
+index bce8a8f5b5..f23db911e4 100644
+--- a/include/linux/compiler-gcc.h
++++ b/include/linux/compiler-gcc.h
+@@ -147,3 +147,2 @@
+ # error Sorry, your compiler is too old - please upgrade it.
+-#elif defined(CONFIG_ARM64) && GCC_VERSION < 50100 && !defined(__clang__)
+ /*
+@@ -152,3 +151,2 @@
+  */
+-# error Sorry, your version of GCC is too old - please use 5.1 or newer.
+ #endif
