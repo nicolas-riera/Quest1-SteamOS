@@ -884,6 +884,7 @@ def test_ownership_is_asked_before_each_start():
 def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, monkeypatch):
     calls = []
     monkeypatch.setattr(setup, "vrdash", lambda *w: calls.append(w))
+    monkeypatch.setattr(setup, "steamvr_runs", lambda: False)  # (another test's made-up vrserver was seen now and then, and asked for one call more)
     os.makedirs(setup.art("10001")[1])
     (Path(setup.art("10001")[1]) / "wide.jpg").write_bytes(b"picture")
     want = {"app": {"name": "Encore"}, "10001": {"name": "One\nof  two"}, "10002": {"name": "Two"}}
