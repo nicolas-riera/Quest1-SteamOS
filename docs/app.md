@@ -242,12 +242,12 @@ The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`
 The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
 under it shows the data that really goes through. The person's own Steam games scroll in the background.
 
-Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 33 of them (`tip-1`... in
+Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 37 of them on 2026-12-25 (`tip-1`... in
 `app/lang`), in a random order, each there as long as it takes to read (`src/tips.rs`). The block is as tall as the longest, so that
 nothing moves, and a window too low for the whole page goes without it. Each tip says only what the pages of `docs/` show working:
 when a feature changes, so does its tip.
 
-The last one is an easter egg (the owner's idea): while the headset works for the app, a press of its power button turns the LED's fade
+One of them (`tip-27`) leads to an easter egg (the owner's idea): while the headset works for the app, a press of its power button turns the LED's fade
 into a rainbow, and the app's bar with it; another press brings the fade back, and the end is green or red as ever
 (`installer/agent.py`, `power_presses`).
 
