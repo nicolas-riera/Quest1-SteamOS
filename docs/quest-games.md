@@ -322,8 +322,8 @@ The engine works out the same from SteamVR's angles, which are Meta's own here [
 A game that is played fills the view.
 
 **The size of an eye is a multiple of what a game is told** (Venture's `eye_scale`): Beat Saber renders 1.206 times as much, so it is told 1008x1114 to render 1216x1344. It shows its start at 1.0 for 15 s. A start that ended in these wrote 1.003 down, the next one was told
-1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only after 90 s now (patch 25,
-`encore/eye_size.h`) [T].
+1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only when three starts
+in a row stay under it, each for 90 s (patch 25, `encore/eye_size.h`) [T]: 90 s alone came about with a start left standing at its warning, and the next one drew 1472x1616 at 45 frames a second [M].
 
 ## What Horizon OS did for a game, and what is done here
 
@@ -360,6 +360,13 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
 - **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
   Not done: to be decided with the first game that needs it.
+
+**A game that stands still in its own collector (2026-12-25).** One start of Beat Saber among the 40 or so of that night never drew again, 35 s after it began [M]. In the engine's log seven of its threads wait in the signal handler of Unity's collector (`sigsuspend`), and the main thread waits
+for a lock; one of the seven had been waiting for the collector's own lock, which the thread that stops the others holds [R, the game's code at these addresses]. Likely the main thread needs a lock that a stopped one holds: neither can go on, and nothing outside
+can help [G: the log had no stack of the main thread]. It did not come back in 16 plain starts, 5 with the dashboard opened and closed all the while, 6 with the bench's questions, and 8 with an asset sweep each quarter of a second.
+
+So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
+headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
 ## 32-bit games
 

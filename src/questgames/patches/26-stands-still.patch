@@ -1,0 +1,111 @@
+A game that stopped for good in its own collector is ended (encore/still.h).
+
+diff --git a/src/runtime/core/signals.cpp b/src/runtime/core/signals.cpp
+--- a/src/runtime/core/signals.cpp
++++ b/src/runtime/core/signals.cpp
+@@ -821,6 +821,21 @@
+   try_log_guest_threads_raw(native_dump ? "frame-freeze" : "frame-stall", true);
+   return acknowledged;
+ }
++std::vector<encore::GuestPlace> guest_places() {
++  std::vector<encore::GuestPlace> places;
++  places.reserve(256);
++  try_for_each_guest_thread([&](GuestThread& thread) {
++    if (places.size() == places.capacity()) return;
++    const auto call = thread.host_call.load(std::memory_order_relaxed);
++    auto& cpu = thread.cpu();
++    encore::GuestPlace place{thread.tid(), cpu.pc(), cpu.sp()};
++    place.main = thread.tid() == guest_pid;
++    place.waiting = call != 0;
++    place.suspended = call && std::string_view(hle::function(call - 1).name).starts_with("sigsuspend");
++    places.push_back(place);
++  });
++  return places;
++}
+ bool try_log_guest_threads_raw(std::string_view reason, bool symbols) {
+   struct Row {
+     std::int32_t tid = 0;
+@@ -828,6 +843,7 @@
+     std::uint32_t host_call = 0;
+     std::array<GuestAddr, 32> frames{};
+     unsigned count = 0;
++    bool scanned = false;
+   };
+   std::array<Row, 128> rows{};
+   unsigned count = 0, dropped = 0;
+@@ -846,6 +862,17 @@
+       if (record[0] <= fp || record[0] - fp > 16 * 1024 * 1024) break;
+       fp = record[0];
+     }
++    // Encore: no chain (code built without frame records): what the stack holds that follows a call
++    std::array<std::uint64_t, 512> words{};
++    if (row.count > 1 || !platform::read_memory(row.sp, words.data(), sizeof(words))) return;
++    row.count = 0;
++    row.scanned = true;
++    for (const auto word : words) {
++      std::uint32_t before = 0;
++      if (row.count == row.frames.size()) break;
++      if ((word & 3) || word < 0x10000 || word >> 48 || !platform::read_memory(word - 4, &before, 4)) continue;
++      if ((before >> 26) == 0x25 || (before & 0xfffffc1f) == 0xd63f0000) row.frames[row.count++] = word;
++    }
+   });
+   log::error("startup-snapshot", "raw guest stacks reason={} registry_available={} dropped={} state=last-saved",
+              reason, acquired, dropped);
+@@ -874,7 +901,7 @@
+     log::error("startup-snapshot", "guest tid={} pc={:#x}{} lr={:#x}{} sp={:#x}{}", row.tid, row.pc, name(row.pc),
+                row.lr, name(row.lr), row.sp, host);
+     for (unsigned f = 0; f < row.count; ++f)
+-      log::error("startup-snapshot", "guest tid={} frame={} pc={:#x}{}", row.tid, f, row.frames[f], name(row.frames[f]));
++      log::error("startup-snapshot", "guest tid={} {}={} pc={:#x}{}", row.tid, row.scanned ? "stack" : "frame", f, row.frames[f], name(row.frames[f]));
+   }
+   if (!acquired) {
+     const auto owner = thread_registry_owner();
+diff --git a/src/runtime/core/startup_stack.h b/src/runtime/core/startup_stack.h
+--- a/src/runtime/core/startup_stack.h
++++ b/src/runtime/core/startup_stack.h
+@@ -1,6 +1,8 @@
+ #pragma once
+ #include <cstdint>
+ #include <string_view>
++#include <vector>
++#include "encore/still.h"
+ 
+ namespace venture::signals {
+ // One-shot stall evidence: try the registry, copy last saved guest registers
+@@ -15,4 +17,6 @@
+ // The same evidence, with named frames, when frames stop mid-game (a freeze);
+ // the native dump (which suspends the process) only when native_dump is set.
+ bool capture_frame_stall(std::int64_t seconds, bool native_dump);
++// Encore: where the guest's threads stand, from their last saved registers; empty when the registry is busy (encore/still.h)
++std::vector<encore::GuestPlace> guest_places();
+ }
+diff --git a/src/runtime/java/app_runtime.cpp b/src/runtime/java/app_runtime.cpp
+--- a/src/runtime/java/app_runtime.cpp
++++ b/src/runtime/java/app_runtime.cpp
+@@ -1,3 +1,5 @@
++#include "encore/outcome.h"
++#include "encore/still.h"
+ #include "cpu/a32_backend.h"
+ #include "common/environment.h"
+ #include "common/first_frame_progress.h"
+@@ -541,6 +543,7 @@
+     bool menu_files_healthy = true;
+     bool posted = false, interrupted = false, xr_stop_decided = false;
+     startup_diagnostics::FirstFrameTrigger first_frame_probe;
++    encore::Still still;
+     startup_diagnostics::FrameStallTrigger frame_stall_probe;
+     startup_diagnostics::FrameStallTrigger frame_freeze_probe{startup_diagnostics::FrameStallTrigger::dump_stall_seconds};
+     // Shorter stalls (>= 250 ms) get a cheap snapshot and a [stall] record each.
+@@ -594,6 +597,12 @@
+       }
+       if (frame_freeze_probe.poll(stall_now, startup_diagnostics::frames_submitted(), stall_excluded))
+         signals::capture_frame_stall(frame_freeze_probe.seconds(), true);
++      // Encore: stopped for good in its own collector. Nothing of the game runs any more that could be asked to pause, save or leave
++      if (still.poll(stall_now, startup_diagnostics::frames_submitted(), stall_excluded || closing, signals::guest_places)) {
++        log::error("launch", "The game stands still in its own collector: ending it after {} s", stall_now);
++        log::flush();
++        platform::terminate_runtime_process(encore::Outcome::kStandsStill);
++      }
+       stall_records.poll(std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count(),
+                          startup_diagnostics::frames_submitted(), stall_excluded || closing);
+       if (!closing && stopping) {
