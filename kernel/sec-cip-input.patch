@@ -1,0 +1,309 @@
+input: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  409353cbe9fe 41f0ae4fd CVE-2022-48619
+    Jeff LaBundy: Input: add bounds checking to input_set_capability()
+  a5623a203cff ee94e46e9 CVE-2022-49981
+    Karthik Alapati: HID: hidraw: fix memory leak in hidraw_release()
+  ec61b4191858 cfc5604eb CVE-2022-48978
+    ZhangPeng: HID: core: fix shift-out-of-bounds in hid_report_raw_event
+  b12fece4c648 3caa738a8 CVE-2023-1073
+    Pietro Borrello: HID: check empty report_list in hid_validate_values()
+  4aa2dcfbad53 dff699deb CVE-2024-39509
+    Nikita Zhandarovich: HID: core: remove unnecessary WARN_ON() in implement()
+  99d3bf5f7377 9dc44573e CVE-2024-45008
+    Tetsuo Handa: Input: MT - limit max slots
+  177f25d1292c bab4b117f CVE-2024-50302
+    Jiri Kosina: HID: core: zero-initialize the report buffer
+  363236d709e7 f8c82e996 CVE-2025-21992
+    Chia-Lin Kao (AceLan): HID: ignore non-functional sensor in HP 5MP Camera
+  4f15ee98304b 170243e1d CVE-2025-38495
+    Benjamin Tissoires: HID: core: ensure the allocated report buffer can contain the reserved report ID
+  d3366a04770e 8f81f734b CVE-2025-40035
+    Zhen Ni: Input: uinput - zero-initialize uinput_ff_upload_compat to avoid info leak
+  a6b87bfc2ab5 908b0db51 CVE-2025-38556
+    Alan Stern: HID: core: Harden s32ton() against conversion to 0 bits
+  69c02ffde6ed 1c11d8b42 CVE-2026-31624
+    Greg Kroah-Hartman: HID: core: clamp report_size in s32ton() to avoid undefined shift
+  8df2c1b47ee3 2fa508411 CVE-2026-53037
+    Oliver Neukum: HID: usbhid: fix deadlock in hid_post_reset()
+  3abd29c61d2e 679c9bfc7 CVE-2026-74683
+    Dmitry Torokhov: Input: evdev - sanitize event type index when fetching event masks
+  a13cdb19fcb2 db25d6220 CVE-2026-80781
+    Baul Lee: HID: core: fix OOB read of field->usage in hid_set_field()
+  28abce951343 63c05f907 CVE-2026-80918
+    Jann Horn: HID: core: fix number/pointer type confusion on long items
+  8b852965b8ea 989da8bf7 CVE-2026-98205
+    Iván Ezequiel Rodriguez: Input: evdev - zero absinfo before partial copy in EVIOCSABS
+  f84819ef8d66 f83cae8e1 CVE-2026-98201
+    Iván Ezequiel Rodriguez: Input: zero ff_effect before compat copy in input_ff_effect_from_user
+
+diff --git a/drivers/hid/hid-core.c b/drivers/hid/hid-core.c
+index 907dae7918..633a5bc779 100644
+--- a/drivers/hid/hid-core.c
++++ b/drivers/hid/hid-core.c
+@@ -310,6 +310,9 @@ static int hid_add_field(struct hid_parser *parser, unsigned report_type, unsign
+ 
+ static u32 item_udata(struct hid_item *item)
+ {
++	if (item->format != HID_ITEM_FORMAT_SHORT)
++		return 0;
++
+ 	switch (item->size) {
+ 	case 1: return item->data.u8;
+ 	case 2: return item->data.u16;
+@@ -320,6 +323,9 @@ static u32 item_udata(struct hid_item *item)
+ 
+ static s32 item_sdata(struct hid_item *item)
+ {
++	if (item->format != HID_ITEM_FORMAT_SHORT)
++		return 0;
++
+ 	switch (item->size) {
+ 	case 1: return item->data.s8;
+ 	case 2: return item->data.s16;
+@@ -942,8 +948,8 @@ struct hid_report *hid_validate_values(struct hid_device *hid,
+ 		 * Validating on id 0 means we should examine the first
+ 		 * report in the list.
+ 		 */
+-		report = list_entry(
+-				hid->report_enum[type].report_list.next,
++		report = list_first_entry_or_null(
++				&hid->report_enum[type].report_list,
+ 				struct hid_report, list);
+ 	} else {
+ 		report = hid->report_enum[type].report_id_hash[id];
+@@ -1090,6 +1096,9 @@ static s32 snto32(__u32 value, unsigned n)
+ 	if (!value || !n)
+ 		return 0;
+ 
++	if (n > 32)
++		n = 32;
++
+ 	switch (n) {
+ 	case 8:  return ((__s8)value);
+ 	case 16: return ((__s16)value);
+@@ -1110,7 +1119,15 @@ EXPORT_SYMBOL_GPL(hid_snto32);
+ 
+ static u32 s32ton(__s32 value, unsigned n)
+ {
+-	s32 a = value >> (n - 1);
++	s32 a;
++
++	if (!value || !n)
++		return 0;
++
++	if (n > 32)
++		n = 32;
++
++	a = value >> (n - 1);
+ 	if (a && a != -1)
+ 		return value < 0 ? 1 << (n - 1) : (1 << (n - 1)) - 1;
+ 	return value & ((1 << n) - 1);
+@@ -1166,7 +1183,6 @@ static void implement(const struct hid_device *hid, __u8 *report,
+ 	if (value > m)
+ 		hid_warn(hid, "%s() called with too large value %d! (%s)\n",
+ 			 __func__, value, current->comm);
+-	WARN_ON(value > m);
+ 	value &= m;
+ 
+ 	report += offset >> 3;
+@@ -1385,11 +1401,14 @@ u8 *hid_alloc_report_buf(struct hid_report *report, gfp_t flags)
+ 	/*
+ 	 * 7 extra bytes are necessary to achieve proper functionality
+ 	 * of implement() working on 8 byte chunks
++	 * 1 extra byte for the report ID if it is null (not used) so
++	 * we can reserve that extra byte in the first position of the buffer
++	 * when sending it to .raw_request()
+ 	 */
+ 
+-	u32 len = hid_report_len(report) + 7;
++	u32 len = hid_report_len(report) + 7 + (report->id == 0);
+ 
+-	return kmalloc(len, flags);
++	return kzalloc(len, flags);
+ }
+ EXPORT_SYMBOL_GPL(hid_alloc_report_buf);
+ 
+@@ -1408,13 +1427,14 @@ int hid_set_field(struct hid_field *field, unsigned offset, __s32 value)
+ 
+ 	size = field->report_size;
+ 
+-	hid_dump_input(field->report->device, field->usage + offset, value);
+-
+ 	if (offset >= field->report_count) {
+ 		hid_err(field->report->device, "offset (%d) exceeds report_count (%d)\n",
+ 				offset, field->report_count);
+ 		return -1;
+ 	}
++
++	hid_dump_input(field->report->device, field->usage + offset, value);
++
+ 	if (field->logical_minimum < 0) {
+ 		if (value != snto32(s32ton(value, size), size)) {
+ 			hid_err(field->report->device, "value %d is out of range\n", value);
+@@ -2514,6 +2534,7 @@ static const struct hid_device_id hid_ignore_list[] = {
+ #endif
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_YEALINK, USB_DEVICE_ID_YEALINK_P1K_P4K_B2K) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_RISO_KAGAKU, USB_DEVICE_ID_RI_KA_WEBMAIL) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_QUANTA, USB_DEVICE_ID_QUANTA_HP_5MP_CAMERA_5473) },
+ 	{ }
+ };
+ 
+diff --git a/drivers/hid/hid-ids.h b/drivers/hid/hid-ids.h
+index fc3700290a..693d81a70c 100644
+--- a/drivers/hid/hid-ids.h
++++ b/drivers/hid/hid-ids.h
+@@ -818,6 +818,7 @@
+ #define USB_DEVICE_ID_QUANTA_OPTICAL_TOUCH		0x3000
+ #define USB_DEVICE_ID_QUANTA_OPTICAL_TOUCH_3001		0x3001
+ #define USB_DEVICE_ID_QUANTA_OPTICAL_TOUCH_3008		0x3008
++#define USB_DEVICE_ID_QUANTA_HP_5MP_CAMERA_5473		0x5473
+ 
+ #define USB_VENDOR_ID_RAZER            0x1532
+ #define USB_DEVICE_ID_RAZER_BLADE_14   0x011D
+diff --git a/drivers/hid/hidraw.c b/drivers/hid/hidraw.c
+index ef9e196b54..5691a2b6c4 100644
+--- a/drivers/hid/hidraw.c
++++ b/drivers/hid/hidraw.c
+@@ -359,10 +359,13 @@ static int hidraw_release(struct inode * inode, struct file * file)
+ 	unsigned int minor = iminor(inode);
+ 	struct hidraw_list *list = file->private_data;
+ 	unsigned long flags;
++	int i;
+ 
+ 	mutex_lock(&minors_lock);
+ 
+ 	spin_lock_irqsave(&hidraw_table[minor]->list_lock, flags);
++	for (i = list->tail; i < list->head; i++)
++		kfree(list->buffer[i].value);
+ 	list_del(&list->node);
+ 	spin_unlock_irqrestore(&hidraw_table[minor]->list_lock, flags);
+ 	kfree(list);
+diff --git a/drivers/hid/usbhid/hid-core.c b/drivers/hid/usbhid/hid-core.c
+index 90f6aa9d5e..73dfeefac9 100644
+--- a/drivers/hid/usbhid/hid-core.c
++++ b/drivers/hid/usbhid/hid-core.c
+@@ -1478,7 +1478,7 @@ static int hid_post_reset(struct usb_interface *intf)
+ 	 * configuration descriptors passed, we already know that
+ 	 * the size of the HID report descriptor has not changed.
+ 	 */
+-	rdesc = kmalloc(hid->dev_rsize, GFP_KERNEL);
++	rdesc = kmalloc(hid->dev_rsize, GFP_NOIO);
+ 	if (!rdesc) {
+ 		dbg_hid("couldn't allocate rdesc memory (post_reset)\n");
+ 		return 1;
+diff --git a/drivers/input/evdev.c b/drivers/input/evdev.c
+index 700f018df6..eb69524bf9 100644
+--- a/drivers/input/evdev.c
++++ b/drivers/input/evdev.c
+@@ -24,6 +24,7 @@
+ #include <linux/init.h>
+ #include <linux/input/mt.h>
+ #include <linux/major.h>
++#include <linux/nospec.h>
+ #include <linux/device.h>
+ #include <linux/cdev.h>
+ #include "input-compat.h"
+@@ -77,8 +78,10 @@ static size_t evdev_get_mask_cnt(unsigned int type)
+ 		[EV_SND]	= SND_CNT,
+ 		[EV_FF]		= FF_CNT,
+ 	};
++	unsigned long mask = array_index_mask_nospec(type, EV_CNT);
+ 
+-	return (type < EV_CNT) ? counts[type] : 0;
++	/* Returns 0 for out-of-bounds types, including speculatively */
++	return counts[type & mask] & mask;
+ }
+ 
+ /* requires the buffer lock to be held */
+@@ -1246,6 +1249,8 @@ static long evdev_do_ioctl(struct file *file, unsigned int cmd,
+ 
+ 			t = _IOC_NR(cmd) & ABS_MAX;
+ 
++			memset(&abs, 0, sizeof(abs));
++
+ 			if (copy_from_user(&abs, p, min_t(size_t,
+ 					size, sizeof(struct input_absinfo))))
+ 				return -EFAULT;
+diff --git a/drivers/input/input-compat.c b/drivers/input/input-compat.c
+index 64ca7113ff..e2c22de7a6 100644
+--- a/drivers/input/input-compat.c
++++ b/drivers/input/input-compat.c
+@@ -78,6 +78,8 @@ int input_ff_effect_from_user(const char __user *buffer, size_t size,
+ 		 */
+ 		compat_effect = (struct ff_effect_compat *)effect;
+ 
++		memset(effect, 0, sizeof(*effect));
++
+ 		if (copy_from_user(compat_effect, buffer,
+ 				   sizeof(struct ff_effect_compat)))
+ 			return -EFAULT;
+diff --git a/drivers/input/input-mt.c b/drivers/input/input-mt.c
+index 54fce56c80..1105e90337 100644
+--- a/drivers/input/input-mt.c
++++ b/drivers/input/input-mt.c
+@@ -48,6 +48,9 @@ int input_mt_init_slots(struct input_dev *dev, unsigned int num_slots,
+ 		return 0;
+ 	if (mt)
+ 		return mt->num_slots != num_slots ? -EINVAL : 0;
++	/* Arbitrary limit for avoiding too large memory allocation. */
++	if (num_slots > 1024)
++		return -EINVAL;
+ 
+ 	mt = kzalloc(sizeof(*mt) + num_slots * sizeof(*mt->slots), GFP_KERNEL);
+ 	if (!mt)
+diff --git a/drivers/input/input.c b/drivers/input/input.c
+index 857917086c..2322647bf1 100644
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -50,6 +50,17 @@ static DEFINE_MUTEX(input_mutex);
+ 
+ static const struct input_value input_value_sync = { EV_SYN, SYN_REPORT, 1 };
+ 
++static const unsigned int input_max_code[EV_CNT] = {
++	[EV_KEY] = KEY_MAX,
++	[EV_REL] = REL_MAX,
++	[EV_ABS] = ABS_MAX,
++	[EV_MSC] = MSC_MAX,
++	[EV_SW] = SW_MAX,
++	[EV_LED] = LED_MAX,
++	[EV_SND] = SND_MAX,
++	[EV_FF] = FF_MAX,
++};
++
+ static inline int is_event_supported(unsigned int code,
+ 				     unsigned long *bm, unsigned int max)
+ {
+@@ -1920,6 +1931,14 @@ EXPORT_SYMBOL(input_free_device);
+  */
+ void input_set_capability(struct input_dev *dev, unsigned int type, unsigned int code)
+ {
++	if (type < EV_CNT && input_max_code[type] &&
++	    code > input_max_code[type]) {
++		pr_err("%s: invalid code %u for type %u\n", __func__, code,
++		       type);
++		dump_stack();
++		return;
++	}
++
+ 	switch (type) {
+ 	case EV_KEY:
+ 		__set_bit(code, dev->keybit);
+diff --git a/drivers/input/misc/uinput.c b/drivers/input/misc/uinput.c
+index c67a011302..33da8b8ca5 100644
+--- a/drivers/input/misc/uinput.c
++++ b/drivers/input/misc/uinput.c
+@@ -607,6 +607,7 @@ static int uinput_ff_upload_to_user(char __user *buffer,
+ 	if (INPUT_COMPAT_TEST) {
+ 		struct uinput_ff_upload_compat ff_up_compat;
+ 
++		memset(&ff_up_compat, 0, sizeof(ff_up_compat));
+ 		ff_up_compat.request_id = ff_up->request_id;
+ 		ff_up_compat.retval = ff_up->retval;
+ 		/*

@@ -1,0 +1,2445 @@
+drivers: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  cd9c88da171a 6eb63a9c1 CVE-2022-49122
+    Jordy Zomer: dm ioctl: prevent potential spectre v1 gadget
+  726e2c5929de 29f2ddb45 CVE-2022-49066
+    Guillaume Nault: veth: Ensure eth header is in skb's linear part
+  a91ee0e9fca9 32929cb87 CVE-2022-49434
+    Yicong Yang: PCI: Avoid pci_dev_lock() AB/BA deadlock with sriov_numvfs_store()
+  6b9dbedbe349 7d010fd9c CVE-2022-49441
+    Qi Zheng: tty: fix deadlock caused by calling printk() under tty_port->lock
+  050133e1aa2c 65f56da6f CVE-2022-49667
+    Yevhen Orlov: net: bonding: fix use-after-free after 802.3ad slave unbind
+  3455607fd7be a65285d5a CVE-2022-50215
+    Tony Battersby: scsi: sg: Allow waiting for commands to complete on removed device
+  c490a0b5a4f3 f94074ab9 CVE-2022-49993
+    Siddh Raman Pant: loop: Check for overflow while configuring loop
+  1e41e693f458 1057ffaaa CVE-2022-50315
+    Kai-Heng Feng: ata: ahci: Match EM_MAX_SLOTS with SATA_PMP_MAX_PORTS
+  4fe1ec995483 6887ff23a CVE-2022-49771
+    Mikulas Patocka: dm ioctl: fix misbehavior if list_versions races with module loading
+  110d7b0325c5 56d3ebc1a CVE-2022-50278
+    Yang Yingliang: PNP: fix name memory leak in pnp_alloc_dev()
+  470188b09e92 099303471 CVE-2022-50423
+    Li Zetao: ACPICA: Fix use-after-free in acpi_ut_copy_ipackage_to_ipackage()
+  f2b41b748c19 88f16859e CVE-2022-50887
+    Yang Yingliang: regulator: core: fix unbalanced of node refcount in regulator_dev_lookup()
+  404ec60438ad b1d708461 CVE-2022-50411
+    Rafael J. Wysocki: ACPICA: Fix error code path in acpi_ds_call_control_method()
+  9f225444467b 6d20a24c4 CVE-2022-50655
+    Stanislav Fomichev: ppp: associate skb with a device at tx
+  341097ee5357 779785788 CVE-2022-50381
+    Mikulas Patocka: md: fix a crash in mempool_free
+  8c3e8a6bdb52 b66a419c0 CVE-2022-50578
+    Yang Yingliang: class: fix possible memory leak in __class_register()
+  f3dc1b3b4750 5ebe61e75 CVE-2022-49753
+    Koba Ko: dmaengine: Fix double increment of client_count in dma_chan_get()
+  db4df8e9d79e 5c397a78d CVE-2023-54198
+    Sven Schnelle: tty: fix out-of-bounds access in tty_driver_lookup_tty()
+  d3aa3e060c4a 184e00822 CVE-2023-53044
+    Jiasheng Jiang: dm stats: check for and propagate alloc_percpu failure
+  fb294b1c0ba9 e6c1ace92 CVE-2023-53051
+    Mikulas Patocka: dm crypt: add cond_resched() to dmcrypt_write()
+  b56eef3e16d8 03e94b6ba CVE-2023-54044
+    Jishnu Prakash: spmi: Add a check for remove callback when removing a SPMI driver
+  3d32aaa7e66d dc1e299cc CVE-2023-2269
+    Mike Snitzer: dm ioctl: fix nested locking in table_clear() to remove deadlock concern
+  e5b492c6bb90 4a8961871 CVE-2023-54244
+    Armin Wolf: ACPI: EC: Fix oops when removing custom query handlers
+  05bb0167c80b d5822e74c CVE-2023-53182
+    Tamir Duberstein: ACPICA: Avoid undefined behavior: applying zero offset to null pointer
+  f8b20a405428 e4bf18b23 CVE-2023-53313
+    Li Nan: md/raid10: fix wrong setting of max_corr_read_errors
+  e312cbdc1130 8e6b7e85b CVE-2023-54230
+    Peng Fan: amba: bus: fix refcount leak
+  3a21ffdbc825 13de36c54 CVE-2023-53395
+    Abhishek Mainkar: ACPICA: Add AML_NO_OPERAND_RESOLVE flag to Timer
+  c99626092efc e4da583b3 CVE-2023-52868
+    Dan Carpenter: thermal: core: prevent potential string overflow
+  760efbca74a4 f18088e8b CVE-2023-52818
+    Mario Limonciello: drm/amd: Fix UBSAN array-index-out-of-bounds for SMU7
+  78aafb3884f6 02eaf55d7 CVE-2023-52615
+    Herbert Xu: hwrng: core - Fix page fault dead lock on mmap-ed hwrng
+  65e8fbde6452 5b751acdb CVE-2024-26880
+    Mikulas Patocka: dm: call the resume method on internal suspend
+  d27e2da94a42 34e08399b CVE-2024-26859
+    Thinh Tran: net/bnx2x: Prevent access to a freed page in page_pool
+  c2d953276b8b 91d032679 CVE-2024-35922
+    Roman Smirnov: fbmon: prevent division by zero in fb_videomode_from_videomode()
+  f8bbc07ac535 87478afa3 CVE-2024-27013
+    Lei Chen: tun: limit printing rate when illegal packet received by tun dev
+  c0a40097f0bc 3aab177a1 CVE-2024-39501
+    Dirk Behme: drivers: core: synchronize really_probe() and dev_uevent()
+  a83e1385b780 c5c5b28cc CVE-2024-40984
+    Raju Rangoju: ACPICA: Revert "ACPICA: avoid Info: mapping multiple BARs. Your kernel is fine."
+  adec57ff8e66 4a51a2ca9 CVE-2024-42090
+    Hagar Hemdan: pinctrl: fix deadlock in create_pinctrl() when handling -EPROBE_DEFER
+  e271ff53807e 7aa46ac83 CVE-2024-39487
+    Sam Sun: bonding: Fix out-of-bounds read in bond_option_arp_ip_targets_set()
+  134061163ee5 7a3feeac7 CVE-2024-42148
+    Ghadi Elie Rahme: bnx2x: Fix multiple UBSAN array-index-out-of-bounds
+  f2aeb7306a89 7a6b9c818 CVE-2024-41044
+    Dmitry Antipov: ppp: reject claimed-as-LCP but actually malformed packets
+  6eabce6608d6 5f00eb3fc CVE-2024-43893
+    George Kennedy: serial: core: check uartclk for zero to avoid divide by zero
+  a4e772898f8b 09a2e765f CVE-2024-46750
+    Dan Williams: PCI: Add missing bridge lock to pci_bus_lock()
+  b739dffa5d57 81da31d1a CVE-2024-46743
+    Stefan Wiehler: of/irq: Prevent device address out-of-bounds read in interrupt map walk
+  4bb1e7d02741 0977a4bd5 CVE-2024-49860
+    Thomas Weißschuh: ACPI: sysfs: validate return type of _STR method
+  d795848ecce2 65dc79e55 CVE-2024-44931
+    Hagar Hemdan: gpio: prevent potential speculation leaks in gpio_device_get_desc()
+  c7acef99642b 8ff628bea CVE-2024-53194
+    Lukas Wunner: PCI: Fix use-after-free of slot->bus on hot remove
+  e8ba8a2bc4f6 c5d39584d CVE-2024-56739
+    Yongliang Gao: rtc: check if __rtc_read_time was successful in rtc_timer_do_work()
+  f10593ad9bc3 4c86c9a98 CVE-2024-56631
+    Suraj Sonawane: scsi: sg: Fix slab-use-after-free read in sg_release()
+  bfa54a793ba7 650c90dc9 CVE-2024-50055
+    Zijun Hu: driver core: bus: Fix double free in driver API bus_register()
+  3f6dae09fc8c e176fe5b5 CVE-2025-38312
+    Sergey Shtylyov: fbdev: core: fbcvt: avoid division by 0 in fb_cvt_hperiod()
+  156fd20a41e7 c51f9a3a1 CVE-2025-38345
+    Seunghun Han: ACPICA: fix acpi operand cache leak in dswstate.c
+  bed18f0bdcd6 1e099a469 CVE-2025-38344
+    Seunghun Han: ACPICA: fix acpi parse and parseext cache leaks
+  fc663711b944 9d7cf7250 CVE-2023-53140
+    Bart Van Assche: scsi: core: Remove the /proc/scsi/${proc_name} directory earlier
+  6fcab2791543 bcc41cacd CVE-2025-38386
+    Rafael J. Wysocki: ACPICA: Refuse to evaluate a method if arguments are missing
+  4844123fe0b8 3fbf291e1 CVE-2025-39847
+    Qingfang Deng: ppp: fix memory leak in pad_compress_skb
+  4002ee98c022 b73e72866 CVE-2025-40030
+    Bartosz Golaszewski: pinctrl: check the return value of pinmux_ops::get_function_name()
+  90449f2d1e1f 78c399fb3 CVE-2025-40259
+    Bart Van Assche: scsi: sg: Do not sleep in atomic context
+  0cc15a10c3b4 83d7ae2f6 CVE-2025-68354
+    sparkhuang: regulator: core: Protect regulator_supply_alias_list with regulator_list_mutex
+  f6837f34a349 9902e598e CVE-2023-54321
+    Yang Yingliang: driver core: fix potential null-ptr-deref in device_add()
+  e6834a4c4746 8d88dd011 CVE-2026-45970
+    Hangbin Liu: bonding: alb: fix UAF in rlb_arp_recv during bond up/down
+  605b52497bf8 ce51b5985 CVE-2026-31546
+    Xiang Mei: net: bonding: fix NULL deref in bond_debug_rlb_hash_show
+  29ab76827761 d30126998 CVE-2026-23452
+    Bart Van Assche: PM: runtime: Fix a race condition related to device removal
+  2fa49cc884f6 965d75c68 CVE-2026-46294
+    Mikulas Patocka: dm: fix a buffer overflow in ioctl processing
+  2bb6379416fd 9115bec56 CVE-2026-53075
+    Taegu Ha: ppp: require CAP_NET_ADMIN in target netns for unattached ioctls
+  d06a310b45e1 60fa21645 CVE-2026-53304
+    Yang Erkun: scsi: sg: Resolve soft lockup issue when opening /dev/sgX
+  4c1367a2d7aa 7549df4f4 CVE-2026-45843
+    Weiming Shi: slip: bound decode() reads against the compressed packet length
+  e76607442d5b 69afc7ff7 CVE-2026-45842
+    Weiming Shi: slip: reject VJ receive packets on instances with no rstate array
+  617eb7c0961a 04a9e2946 CVE-2026-52948
+    Mingyu Wang: i2c: dev: prevent integer overflow in I2C_TIMEOUT ioctl
+  015b5bcbcb62 5ac2bd6ac CVE-2026-74519
+    Karl Mehltretter: pinctrl: devicetree: don't free uninitialized dev_name on error path
+  683c6ba6e58e 7c38a3b3a CVE-2026-74726
+    Xiang Mei (Microsoft): bonding: alb: re-check primary_is_promisc under RTNL in bond_alb_monitor
+  af791d295737 351849809 CVE-2026-64496
+    Lars-Peter Clausen: iio: event: Fix event FIFO reset race
+  a9029dd55696 947913f14 CVE-2026-64373
+    Tianxiang Chen: cpufreq: Fix hotplug-suspend race during reboot
+  d3ec78f8f8d4 46ab3e2ae CVE-2026-74331
+    Dmitry Vyukov: firmware_loader: Fix recursive lock in device_cache_fw_images()
+  ba14d7cf2fe7 f971edd21 CVE-2026-53400
+    Johan Hovold: i2c: core: fix adapter registration race
+  5bb01c657ff9 b6d9aa636 CVE-2026-93213
+    Abdurrahman Hussain: of: fix out-of-bounds read in of_alias_scan() stem parser
+  f82f53e75eff 2021521ae CVE-2026-93206
+    Krzysztof Wilczyński: PCI/proc: Use file_ns_capable() when checking config space read access
+  cc87e26d9cce ba37bef8c CVE-2026-80963
+    Mikulas Patocka: dm-stats: fix a crash if allocation of per-cpu data fails
+  44b43ec132f1 d86867e57 CVE-2026-89997
+    Mikulas Patocka: dm: fix resume-vs-remove race
+  2c50ffdc73f3 45efc30cb CVE-2026-92522
+    Pengpeng Hou: ACPI: processor: validate MADT IOAPIC entry bounds
+  8a742141f7ab d929a575b CVE-2026-92521
+    Chen Pei: ACPI: PCI: Clear driver_data on all paths that free the acpi_pci_root
+  6e8c55e13a5e 5271ccab2 CVE-2026-97452
+    ikaros: ACPICA: Prevent adding invalid references
+  af602c7aa5fe 8332943e0 CVE-2026-98074
+    Eric Dumazet: bonding: do not clear curr_active_slave prematurely when releasing all slaves
+  54d37bcf2f49 fa9fa06a0 CVE-2026-97905
+    Zhongqiu Han: cpufreq: zero-initialize policy cpumask before sysfs publication
+  6645856f0df3 7962eb4da CVE-2026-90334
+    Karl Mehltretter: tty: clear cdev pointer after cdev_add() failure
+  3051cd060fa4 d93e6970f CVE-2026-93287
+    Weiming Shi: i2c: smbus: reject oversized block transfers in the common path
+
+diff --git a/drivers/acpi/acpica/dsmethod.c b/drivers/acpi/acpica/dsmethod.c
+index 28c50c6b5f..b6480095b7 100644
+--- a/drivers/acpi/acpica/dsmethod.c
++++ b/drivers/acpi/acpica/dsmethod.c
+@@ -502,6 +502,13 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
+ 		return_ACPI_STATUS(AE_NULL_OBJECT);
+ 	}
+ 
++	if (this_walk_state->num_operands < obj_desc->method.param_count) {
++		ACPI_ERROR((AE_INFO, "Missing argument for method [%4.4s]",
++			    acpi_ut_get_node_name(method_node)));
++
++		return_ACPI_STATUS(AE_AML_UNINITIALIZED_ARG);
++	}
++
+ 	/* Init for new method, possibly wait on method mutex */
+ 
+ 	status = acpi_ds_begin_method_execution(method_node, obj_desc,
+@@ -534,7 +541,7 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
+ 	info = ACPI_ALLOCATE_ZEROED(sizeof(struct acpi_evaluate_info));
+ 	if (!info) {
+ 		status = AE_NO_MEMORY;
+-		goto cleanup;
++		goto pop_walk_state;
+ 	}
+ 
+ 	info->parameters = &this_walk_state->operands[0];
+@@ -546,7 +553,7 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
+ 
+ 	ACPI_FREE(info);
+ 	if (ACPI_FAILURE(status)) {
+-		goto cleanup;
++		goto pop_walk_state;
+ 	}
+ 
+ 	/*
+@@ -578,6 +585,12 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
+ 
+ 	return_ACPI_STATUS(status);
+ 
++pop_walk_state:
++
++	/* On error, pop the walk state to be deleted from thread */
++
++	acpi_ds_pop_walk_state(thread);
++
+ cleanup:
+ 
+ 	/* On error, we must terminate the method properly */
+diff --git a/drivers/acpi/acpica/dsutils.c b/drivers/acpi/acpica/dsutils.c
+index ebc577baea..9ad6451839 100644
+--- a/drivers/acpi/acpica/dsutils.c
++++ b/drivers/acpi/acpica/dsutils.c
+@@ -716,6 +716,8 @@ acpi_ds_create_operands(struct acpi_walk_state *walk_state,
+ 	union acpi_parse_object *arguments[ACPI_OBJ_NUM_OPERANDS];
+ 	u32 arg_count = 0;
+ 	u32 index = walk_state->num_operands;
++	u32 prev_num_operands = walk_state->num_operands;
++	u32 new_num_operands;
+ 	u32 i;
+ 
+ 	ACPI_FUNCTION_TRACE_PTR(ds_create_operands, first_arg);
+@@ -744,6 +746,7 @@ acpi_ds_create_operands(struct acpi_walk_state *walk_state,
+ 
+ 	/* Create the interpreter arguments, in reverse order */
+ 
++	new_num_operands = index;
+ 	index--;
+ 	for (i = 0; i < arg_count; i++) {
+ 		arg = arguments[index];
+@@ -768,7 +771,11 @@ cleanup:
+ 	 * pop everything off of the operand stack and delete those
+ 	 * objects
+ 	 */
+-	acpi_ds_obj_stack_pop_and_delete(arg_count, walk_state);
++	walk_state->num_operands = i;
++	acpi_ds_obj_stack_pop_and_delete(new_num_operands, walk_state);
++
++	/* Restore operand count */
++	walk_state->num_operands = prev_num_operands;
+ 
+ 	ACPI_EXCEPTION((AE_INFO, status, "While creating Arg %u", index));
+ 	return_ACPI_STATUS(status);
+diff --git a/drivers/acpi/acpica/dswstate.c b/drivers/acpi/acpica/dswstate.c
+index 89ac202246..3315c43683 100644
+--- a/drivers/acpi/acpica/dswstate.c
++++ b/drivers/acpi/acpica/dswstate.c
+@@ -610,9 +610,14 @@ acpi_ds_init_aml_walk(struct acpi_walk_state *walk_state,
+ 	ACPI_FUNCTION_TRACE(ds_init_aml_walk);
+ 
+ 	walk_state->parser_state.aml =
+-	    walk_state->parser_state.aml_start = aml_start;
+-	walk_state->parser_state.aml_end =
+-	    walk_state->parser_state.pkg_end = aml_start + aml_length;
++	    walk_state->parser_state.aml_start =
++	    walk_state->parser_state.aml_end =
++	    walk_state->parser_state.pkg_end = aml_start;
++	/* Avoid undefined behavior: applying zero offset to null pointer */
++	if (aml_length != 0) {
++		walk_state->parser_state.aml_end += aml_length;
++		walk_state->parser_state.pkg_end += aml_length;
++	}
+ 
+ 	/* The next_op of the next_walk will be the beginning of the method */
+ 
+diff --git a/drivers/acpi/acpica/exregion.c b/drivers/acpi/acpica/exregion.c
+index b4a5e44c00..5ff4c02db9 100644
+--- a/drivers/acpi/acpica/exregion.c
++++ b/drivers/acpi/acpica/exregion.c
+@@ -77,7 +77,6 @@ acpi_ex_system_memory_space_handler(u32 function,
+ 	struct acpi_mem_space_context *mem_info = region_context;
+ 	u32 length;
+ 	acpi_size map_length;
+-	acpi_size page_boundary_map_length;
+ #ifdef ACPI_MISALIGNMENT_NOT_SUPPORTED
+ 	u32 remainder;
+ #endif
+@@ -154,26 +153,8 @@ acpi_ex_system_memory_space_handler(u32 function,
+ 		map_length = (acpi_size)
+ 		    ((mem_info->address + mem_info->length) - address);
+ 
+-		/*
+-		 * If mapping the entire remaining portion of the region will cross
+-		 * a page boundary, just map up to the page boundary, do not cross.
+-		 * On some systems, crossing a page boundary while mapping regions
+-		 * can cause warnings if the pages have different attributes
+-		 * due to resource management.
+-		 *
+-		 * This has the added benefit of constraining a single mapping to
+-		 * one page, which is similar to the original code that used a 4k
+-		 * maximum window.
+-		 */
+-		page_boundary_map_length = (acpi_size)
+-		    (ACPI_ROUND_UP(address, ACPI_DEFAULT_PAGE_SIZE) - address);
+-		if (page_boundary_map_length == 0) {
+-			page_boundary_map_length = ACPI_DEFAULT_PAGE_SIZE;
+-		}
+-
+-		if (map_length > page_boundary_map_length) {
+-			map_length = page_boundary_map_length;
+-		}
++		if (map_length > ACPI_DEFAULT_PAGE_SIZE)
++			map_length = ACPI_DEFAULT_PAGE_SIZE;
+ 
+ 		/* Create a new mapping starting at the address given */
+ 
+diff --git a/drivers/acpi/acpica/psobject.c b/drivers/acpi/acpica/psobject.c
+index a05b3b79b9..8a2a2f8aed 100644
+--- a/drivers/acpi/acpica/psobject.c
++++ b/drivers/acpi/acpica/psobject.c
+@@ -576,7 +576,8 @@ acpi_status
+ acpi_ps_complete_final_op(struct acpi_walk_state *walk_state,
+ 			  union acpi_parse_object *op, acpi_status status)
+ {
+-	acpi_status status2;
++	acpi_status return_status = status;
++	u8 ascending = TRUE;
+ 
+ 	ACPI_FUNCTION_TRACE_PTR(ps_complete_final_op, walk_state);
+ 
+@@ -590,7 +591,7 @@ acpi_ps_complete_final_op(struct acpi_walk_state *walk_state,
+ 			  op));
+ 	do {
+ 		if (op) {
+-			if (walk_state->ascending_callback != NULL) {
++			if (ascending && walk_state->ascending_callback != NULL) {
+ 				walk_state->op = op;
+ 				walk_state->op_info =
+ 				    acpi_ps_get_opcode_info(op->common.
+@@ -612,49 +613,26 @@ acpi_ps_complete_final_op(struct acpi_walk_state *walk_state,
+ 				}
+ 
+ 				if (status == AE_CTRL_TERMINATE) {
+-					status = AE_OK;
+-
+-					/* Clean up */
+-					do {
+-						if (op) {
+-							status2 =
+-							    acpi_ps_complete_this_op
+-							    (walk_state, op);
+-							if (ACPI_FAILURE
+-							    (status2)) {
+-								return_ACPI_STATUS
+-								    (status2);
+-							}
+-						}
+-
+-						acpi_ps_pop_scope(&
+-								  (walk_state->
+-								   parser_state),
+-								  &op,
+-								  &walk_state->
+-								  arg_types,
+-								  &walk_state->
+-								  arg_count);
+-
+-					} while (op);
+-
+-					return_ACPI_STATUS(status);
++					ascending = FALSE;
++					return_status = AE_CTRL_TERMINATE;
+ 				}
+ 
+ 				else if (ACPI_FAILURE(status)) {
+ 
+ 					/* First error is most important */
+ 
+-					(void)
+-					    acpi_ps_complete_this_op(walk_state,
+-								     op);
+-					return_ACPI_STATUS(status);
++					ascending = FALSE;
++					return_status = status;
+ 				}
+ 			}
+ 
+-			status2 = acpi_ps_complete_this_op(walk_state, op);
+-			if (ACPI_FAILURE(status2)) {
+-				return_ACPI_STATUS(status2);
++			status = acpi_ps_complete_this_op(walk_state, op);
++			if (ACPI_FAILURE(status)) {
++				ascending = FALSE;
++				if (ACPI_SUCCESS(return_status) ||
++				    return_status == AE_CTRL_TERMINATE) {
++					return_status = status;
++				}
+ 			}
+ 		}
+ 
+@@ -664,5 +642,5 @@ acpi_ps_complete_final_op(struct acpi_walk_state *walk_state,
+ 
+ 	} while (op);
+ 
+-	return_ACPI_STATUS(status);
++	return_ACPI_STATUS(return_status);
+ }
+diff --git a/drivers/acpi/acpica/psopcode.c b/drivers/acpi/acpica/psopcode.c
+index ed90fddf24..c17822d600 100644
+--- a/drivers/acpi/acpica/psopcode.c
++++ b/drivers/acpi/acpica/psopcode.c
+@@ -637,7 +637,7 @@ const struct acpi_opcode_info acpi_gbl_aml_op_info[AML_NUM_OPCODES] = {
+ 
+ /* 7E */ ACPI_OP("Timer", ARGP_TIMER_OP, ARGI_TIMER_OP, ACPI_TYPE_ANY,
+ 		 AML_CLASS_EXECUTE, AML_TYPE_EXEC_0A_0T_1R,
+-			 AML_FLAGS_EXEC_0A_0T_1R),
++			 AML_FLAGS_EXEC_0A_0T_1R | AML_NO_OPERAND_RESOLVE),
+ 
+ /* ACPI 5.0 opcodes */
+ 
+diff --git a/drivers/acpi/acpica/utcopy.c b/drivers/acpi/acpica/utcopy.c
+index 257221d452..075d040c72 100644
+--- a/drivers/acpi/acpica/utcopy.c
++++ b/drivers/acpi/acpica/utcopy.c
+@@ -766,7 +766,15 @@ acpi_ut_copy_simple_object(union acpi_operand_object *source_desc,
+ 			break;
+ 		}
+ 
+-		acpi_ut_add_reference(source_desc->reference.object);
++		/*
++		 * Local/Arg/Debug references do not have a valid Object pointer
++		 * that can be referenced
++		 */
++		if ((source_desc->reference.class != ACPI_REFCLASS_LOCAL) &&
++		    (source_desc->reference.class != ACPI_REFCLASS_ARG) &&
++		    (source_desc->reference.class != ACPI_REFCLASS_DEBUG)) {
++			acpi_ut_add_reference(source_desc->reference.object);
++		}
+ 		break;
+ 
+ 	case ACPI_TYPE_REGION:
+@@ -951,13 +959,6 @@ acpi_ut_copy_ipackage_to_ipackage(union acpi_operand_object *source_obj,
+ 	status = acpi_ut_walk_package_tree(source_obj, dest_obj,
+ 					   acpi_ut_copy_ielement_to_ielement,
+ 					   walk_state);
+-	if (ACPI_FAILURE(status)) {
+-
+-		/* On failure, delete the destination package object */
+-
+-		acpi_ut_remove_reference(dest_obj);
+-	}
+-
+ 	return_ACPI_STATUS(status);
+ }
+ 
+diff --git a/drivers/acpi/device_sysfs.c b/drivers/acpi/device_sysfs.c
+index c201aaf287..66e3347d67 100644
+--- a/drivers/acpi/device_sysfs.c
++++ b/drivers/acpi/device_sysfs.c
+@@ -520,8 +520,9 @@ int acpi_device_setup_files(struct acpi_device *dev)
+ 	 * If device has _STR, 'description' file is created
+ 	 */
+ 	if (acpi_has_method(dev->handle, "_STR")) {
+-		status = acpi_evaluate_object(dev->handle, "_STR",
+-					NULL, &buffer);
++		status = acpi_evaluate_object_typed(dev->handle, "_STR",
++						    NULL, &buffer,
++						    ACPI_TYPE_BUFFER);
+ 		if (ACPI_FAILURE(status))
+ 			buffer.pointer = NULL;
+ 		dev->pnp.str_obj = buffer.pointer;
+diff --git a/drivers/acpi/ec.c b/drivers/acpi/ec.c
+index 3096c087b7..3adc4eb25b 100644
+--- a/drivers/acpi/ec.c
++++ b/drivers/acpi/ec.c
+@@ -1016,6 +1016,7 @@ static void acpi_ec_remove_query_handlers(struct acpi_ec *ec,
+ void acpi_ec_remove_query_handler(struct acpi_ec *ec, u8 query_bit)
+ {
+ 	acpi_ec_remove_query_handlers(ec, false, query_bit);
++	flush_workqueue(ec_query_wq);
+ }
+ EXPORT_SYMBOL_GPL(acpi_ec_remove_query_handler);
+ 
+diff --git a/drivers/acpi/pci_root.c b/drivers/acpi/pci_root.c
+index 4031ec8024..98fbca10cd 100644
+--- a/drivers/acpi/pci_root.c
++++ b/drivers/acpi/pci_root.c
+@@ -602,7 +602,6 @@ static int acpi_pci_root_add(struct acpi_device *device,
+ 		dev_err(&device->dev,
+ 			"Bus %04x:%02x not present in PCI namespace\n",
+ 			root->segment, (unsigned int)root->secondary.start);
+-		device->driver_data = NULL;
+ 		result = -ENODEV;
+ 		goto remove_dmar;
+ 	}
+@@ -629,6 +628,7 @@ remove_dmar:
+ 	if (hotadd)
+ 		dmar_device_remove(handle);
+ end:
++	device->driver_data = NULL;
+ 	kfree(root);
+ 	return result;
+ }
+@@ -652,6 +652,7 @@ static void acpi_pci_root_remove(struct acpi_device *device)
+ 
+ 	pci_unlock_rescan_remove();
+ 
++	device->driver_data = NULL;
+ 	kfree(root);
+ }
+ 
+diff --git a/drivers/acpi/processor_core.c b/drivers/acpi/processor_core.c
+index 33a38d6046..92f462cb9f 100644
+--- a/drivers/acpi/processor_core.c
++++ b/drivers/acpi/processor_core.c
+@@ -247,11 +247,26 @@ int acpi_get_cpuid(acpi_handle handle, int type, u32 acpi_id)
+ EXPORT_SYMBOL_GPL(acpi_get_cpuid);
+ 
+ #ifdef CONFIG_ACPI_HOTPLUG_IOAPIC
+-static int get_ioapic_id(struct acpi_subtable_header *entry, u32 gsi_base,
++static bool madt_entry_is_valid(struct acpi_subtable_header *entry,
++				unsigned long end)
++{
++	unsigned long start = (unsigned long)entry;
++
++	if (start >= end || end - start < sizeof(*entry))
++		return false;
++
++	return entry->length >= sizeof(*entry) && entry->length <= end - start;
++}
++
++static int get_ioapic_id(struct acpi_subtable_header *entry,
++			 const unsigned long end, u32 gsi_base,
+ 			 u64 *phys_addr, int *ioapic_id)
+ {
+ 	struct acpi_madt_io_apic *ioapic = (struct acpi_madt_io_apic *)entry;
+ 
++	if (!madt_entry_is_valid(entry, end) || BAD_MADT_ENTRY(ioapic, end))
++		return 0;
++
+ 	if (ioapic->global_irq_base != gsi_base)
+ 		return 0;
+ 
+@@ -272,17 +287,19 @@ static int parse_madt_ioapic_entry(u32 gsi_base, u64 *phys_addr)
+ 		return apic_id;
+ 
+ 	entry = (unsigned long)madt;
++	if (madt->header.length < sizeof(*madt))
++		return apic_id;
+ 	madt_end = entry + madt->header.length;
+ 
+ 	/* Parse all entries looking for a match. */
+ 	entry += sizeof(struct acpi_table_madt);
+-	while (entry + sizeof(struct acpi_subtable_header) < madt_end) {
++	while (madt_entry_is_valid((struct acpi_subtable_header *)entry,
++				   madt_end)) {
+ 		hdr = (struct acpi_subtable_header *)entry;
+ 		if (hdr->type == ACPI_MADT_TYPE_IO_APIC &&
+-		    get_ioapic_id(hdr, gsi_base, phys_addr, &apic_id))
++		    get_ioapic_id(hdr, madt_end, gsi_base, phys_addr, &apic_id))
+ 			break;
+-		else
+-			entry += hdr->length;
++		entry += hdr->length;
+ 	}
+ 
+ 	return apic_id;
+@@ -309,7 +326,9 @@ static int parse_mat_ioapic_entry(acpi_handle handle, u32 gsi_base,
+ 
+ 	header = (struct acpi_subtable_header *)obj->buffer.pointer;
+ 	if (header->type == ACPI_MADT_TYPE_IO_APIC)
+-		get_ioapic_id(header, gsi_base, phys_addr, &apic_id);
++		get_ioapic_id(header,
++			      (unsigned long)header + obj->buffer.length,
++			      gsi_base, phys_addr, &apic_id);
+ 
+ exit:
+ 	kfree(buffer.pointer);
+diff --git a/drivers/amba/bus.c b/drivers/amba/bus.c
+index f8e19ac8e3..1629411691 100644
+--- a/drivers/amba/bus.c
++++ b/drivers/amba/bus.c
+@@ -340,6 +340,7 @@ static void amba_device_release(struct device *dev)
+ {
+ 	struct amba_device *d = to_amba_device(dev);
+ 
++	of_node_put(d->dev.of_node);
+ 	if (d->res.parent)
+ 		release_resource(&d->res);
+ 	kfree(d);
+diff --git a/drivers/ata/ahci.h b/drivers/ata/ahci.h
+index 45586c1dbb..cc2ceabf8d 100644
+--- a/drivers/ata/ahci.h
++++ b/drivers/ata/ahci.h
+@@ -251,7 +251,7 @@ enum {
+ 	ICH_MAP				= 0x90, /* ICH MAP register */
+ 
+ 	/* em constants */
+-	EM_MAX_SLOTS			= 8,
++	EM_MAX_SLOTS			= SATA_PMP_MAX_PORTS,
+ 	EM_MAX_RETRY			= 5,
+ 
+ 	/* em_ctl bits */
+diff --git a/drivers/base/bus.c b/drivers/base/bus.c
+index 36f2807172..c428c8e77f 100644
+--- a/drivers/base/bus.c
++++ b/drivers/base/bus.c
+@@ -953,6 +953,8 @@ bus_devices_fail:
+ 	bus_remove_file(bus, &bus_attr_uevent);
+ bus_uevent_fail:
+ 	kset_unregister(&bus->p->subsys);
++	/* Above kset_unregister() will kfree @bus->p */
++	bus->p = NULL;
+ out:
+ 	kfree(bus->p);
+ 	bus->p = NULL;
+diff --git a/drivers/base/class.c b/drivers/base/class.c
+index 71059e32be..74c0be8b7b 100644
+--- a/drivers/base/class.c
++++ b/drivers/base/class.c
+@@ -205,6 +205,11 @@ int __class_register(struct class *cls, struct lock_class_key *key)
+ 	}
+ 	error = add_class_attrs(class_get(cls));
+ 	class_put(cls);
++	if (error) {
++		kobject_del(&cp->subsys.kobj);
++		kfree_const(cp->subsys.kobj.name);
++		kfree(cp);
++	}
+ 	return error;
+ }
+ EXPORT_SYMBOL_GPL(__class_register);
+diff --git a/drivers/base/core.c b/drivers/base/core.c
+index 87e836f00c..6697ad0ed5 100644
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -404,8 +404,11 @@ static ssize_t uevent_show(struct device *dev, struct device_attribute *attr,
+ 	if (!env)
+ 		return -ENOMEM;
+ 
++	/* Synchronize with really_probe() */
++	device_lock(dev);
+ 	/* let the kset specific function add its keys */
+ 	retval = kset->uevent_ops->uevent(kset, &dev->kobj, env);
++	device_unlock(dev);
+ 	if (retval)
+ 		goto out;
+ 
+@@ -1221,6 +1224,7 @@ done:
+ 	device_pm_remove(dev);
+ 	dpm_sysfs_remove(dev);
+  DPMError:
++	dev->driver = NULL;
+ 	bus_remove_device(dev);
+  BusError:
+ 	device_remove_attrs(dev);
+diff --git a/drivers/base/firmware_class.c b/drivers/base/firmware_class.c
+index b01fed2d3d..a02181e587 100644
+--- a/drivers/base/firmware_class.c
++++ b/drivers/base/firmware_class.c
+@@ -1881,9 +1881,10 @@ static void device_cache_fw_images(void)
+ 
+ 	mutex_lock(&fw_lock);
+ 	fwc->state = FW_LOADER_START_CACHE;
+-	dpm_for_each_dev(NULL, dev_cache_fw_image);
+ 	mutex_unlock(&fw_lock);
+ 
++	dpm_for_each_dev(NULL, dev_cache_fw_image);
++
+ 	/* wait for completion of caching firmware for all devices */
+ 	async_synchronize_full_domain(&fw_cache_domain);
+ 
+diff --git a/drivers/base/power/runtime.c b/drivers/base/power/runtime.c
+index 3a20dc5943..fbb121b4b7 100644
+--- a/drivers/base/power/runtime.c
++++ b/drivers/base/power/runtime.c
+@@ -1397,6 +1397,7 @@ void pm_runtime_init(struct device *dev)
+ void pm_runtime_remove(struct device *dev)
+ {
+ 	__pm_runtime_disable(dev, false);
++	flush_work(&dev->power.work);
+ 
+ 	/* Change the status back to 'suspended' to match the initial status. */
+ 	if (dev->power.runtime_status == RPM_ACTIVE)
+diff --git a/drivers/block/loop.c b/drivers/block/loop.c
+index a2ac1f74db..a1352e3cb8 100644
+--- a/drivers/block/loop.c
++++ b/drivers/block/loop.c
+@@ -1253,6 +1253,11 @@ loop_get_status(struct loop_device *lo, struct loop_info64 *info)
+ 	info->lo_rdevice = huge_encode_dev(lo->lo_device ? stat.rdev : stat.dev);
+ 	info->lo_offset = lo->lo_offset;
+ 	info->lo_sizelimit = lo->lo_sizelimit;
++
++	/* loff_t vars have been assigned __u64 */
++	if (lo->lo_offset < 0 || lo->lo_sizelimit < 0)
++		return -EOVERFLOW;
++
+ 	info->lo_flags = lo->lo_flags;
+ 	memcpy(info->lo_file_name, lo->lo_file_name, LO_NAME_SIZE);
+ 	memcpy(info->lo_crypt_name, lo->lo_crypt_name, LO_NAME_SIZE);
+diff --git a/drivers/char/hw_random/core.c b/drivers/char/hw_random/core.c
+index bba54422d2..a27cd2165a 100644
+--- a/drivers/char/hw_random/core.c
++++ b/drivers/char/hw_random/core.c
+@@ -43,6 +43,7 @@
+ #include <linux/slab.h>
+ #include <linux/random.h>
+ #include <linux/err.h>
++#include <linux/string.h>
+ #include <asm/uaccess.h>
+ 
+ 
+@@ -51,6 +52,8 @@
+ #define RNG_MISCDEV_MINOR	183 /* official */
+ 
+ 
++#define RNG_BUFFER_SIZE (SMP_CACHE_BYTES < 32 ? 32 : SMP_CACHE_BYTES)
++
+ static struct hwrng *current_rng;
+ static struct task_struct *hwrng_fill;
+ static LIST_HEAD(rng_list);
+@@ -79,7 +82,7 @@ static inline int rng_get_data(struct hwrng *rng, u8 *buffer, size_t size,
+ 
+ static size_t rng_buffer_size(void)
+ {
+-	return SMP_CACHE_BYTES < 32 ? 32 : SMP_CACHE_BYTES;
++	return RNG_BUFFER_SIZE;
+ }
+ 
+ static void add_early_randomness(struct hwrng *rng)
+@@ -222,6 +225,7 @@ static inline int rng_get_data(struct hwrng *rng, u8 *buffer, size_t size,
+ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 			    size_t size, loff_t *offp)
+ {
++	u8 buffer[RNG_BUFFER_SIZE];
+ 	ssize_t ret = 0;
+ 	int err = 0;
+ 	int bytes_read, len;
+@@ -249,34 +253,37 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 			if (bytes_read < 0) {
+ 				err = bytes_read;
+ 				goto out_unlock_reading;
++			} else if (bytes_read == 0 &&
++				   (filp->f_flags & O_NONBLOCK)) {
++				err = -EAGAIN;
++				goto out_unlock_reading;
+ 			}
++
+ 			data_avail = bytes_read;
+ 		}
+ 
+-		if (!data_avail) {
+-			if (filp->f_flags & O_NONBLOCK) {
+-				err = -EAGAIN;
+-				goto out_unlock_reading;
+-			}
+-		} else {
+-			len = data_avail;
++		len = data_avail;
++		if (len) {
+ 			if (len > size)
+ 				len = size;
+ 
+ 			data_avail -= len;
+ 
+-			if (copy_to_user(buf + ret, rng_buffer + data_avail,
+-								len)) {
++			memcpy(buffer, rng_buffer + data_avail, len);
++		}
++		mutex_unlock(&reading_mutex);
++		put_rng(rng);
++
++		if (len) {
++			if (copy_to_user(buf + ret, buffer, len)) {
+ 				err = -EFAULT;
+-				goto out_unlock_reading;
++				goto out;
+ 			}
+ 
+ 			size -= len;
+ 			ret += len;
+ 		}
+ 
+-		mutex_unlock(&reading_mutex);
+-		put_rng(rng);
+ 
+ 		if (need_resched())
+ 			schedule_timeout_interruptible(1);
+@@ -287,6 +294,7 @@ static ssize_t rng_dev_read(struct file *filp, char __user *buf,
+ 		}
+ 	}
+ out:
++	memzero_explicit(buffer, sizeof(buffer));
+ 	return ret ? : err;
+ 
+ out_unlock_reading:
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index ce93f49e03..2d42453ca3 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -1152,7 +1152,7 @@ static struct cpufreq_policy *cpufreq_policy_alloc(unsigned int cpu)
+ 	if (!policy)
+ 		return NULL;
+ 
+-	if (!alloc_cpumask_var(&policy->cpus, GFP_KERNEL))
++	if (!zalloc_cpumask_var(&policy->cpus, GFP_KERNEL))
+ 		goto err_free_policy;
+ 
+ 	if (!zalloc_cpumask_var(&policy->related_cpus, GFP_KERNEL))
+@@ -1712,6 +1712,8 @@ void cpufreq_suspend(void)
+ 	if (!cpufreq_driver)
+ 		return;
+ 
++	get_online_cpus();
++
+ 	if (!has_target())
+ 		goto suspend;
+ 
+@@ -1729,6 +1731,8 @@ void cpufreq_suspend(void)
+ 
+ suspend:
+ 	cpufreq_suspended = true;
++
++	put_online_cpus();
+ }
+ 
+ /**
+diff --git a/drivers/dma/dmaengine.c b/drivers/dma/dmaengine.c
+index 8b9e28f1e3..22b124fc37 100644
+--- a/drivers/dma/dmaengine.c
++++ b/drivers/dma/dmaengine.c
+@@ -224,7 +224,8 @@ static int dma_chan_get(struct dma_chan *chan)
+ 	/* The channel is already in use, update client count */
+ 	if (chan->client_count) {
+ 		__module_get(owner);
+-		goto out;
++		chan->client_count++;
++		return 0;
+ 	}
+ 
+ 	if (!try_module_get(owner))
+@@ -237,11 +238,11 @@ static int dma_chan_get(struct dma_chan *chan)
+ 			goto err_out;
+ 	}
+ 
++	chan->client_count++;
++
+ 	if (!dma_has_cap(DMA_PRIVATE, chan->device->cap_mask))
+ 		balance_ref_count(chan);
+ 
+-out:
+-	chan->client_count++;
+ 	return 0;
+ 
+ err_out:
+diff --git a/drivers/gpio/gpiolib.c b/drivers/gpio/gpiolib.c
+index 503405d32d..7d3171fb33 100644
+--- a/drivers/gpio/gpiolib.c
++++ b/drivers/gpio/gpiolib.c
+@@ -2,6 +2,7 @@
+ #include <linux/module.h>
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
++#include <linux/nospec.h>
+ #include <linux/spinlock.h>
+ #include <linux/list.h>
+ #include <linux/device.h>
+@@ -97,7 +98,7 @@ struct gpio_desc *gpiochip_get_desc(struct gpio_chip *chip,
+ 	if (hwnum >= chip->ngpio)
+ 		return ERR_PTR(-EINVAL);
+ 
+-	return &chip->desc[hwnum];
++	return &chip->desc[array_index_nospec(hwnum, chip->ngpio)];
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/amd/include/pptable.h b/drivers/gpu/drm/amd/include/pptable.h
+index ee6978b30b..553203a4c8 100644
+--- a/drivers/gpu/drm/amd/include/pptable.h
++++ b/drivers/gpu/drm/amd/include/pptable.h
+@@ -74,7 +74,7 @@ typedef struct _ATOM_PPLIB_THERMALCONTROLLER
+ typedef struct _ATOM_PPLIB_STATE
+ {
+     UCHAR ucNonClockStateIndex;
+-    UCHAR ucClockStateIndices[1]; // variable-sized
++    UCHAR ucClockStateIndices[]; // variable-sized
+ } ATOM_PPLIB_STATE;
+ 
+ 
+@@ -443,7 +443,7 @@ typedef struct _ATOM_PPLIB_STATE_V2
+       /**
+       * Driver will read the first ucNumDPMLevels in this array
+       */
+-      UCHAR clockInfoIndex[1];
++      UCHAR clockInfoIndex[];
+ } ATOM_PPLIB_STATE_V2;
+ 
+ typedef struct _StateArray{
+diff --git a/drivers/i2c/i2c-core.c b/drivers/i2c/i2c-core.c
+index 153376009b..4c05639a2b 100644
+--- a/drivers/i2c/i2c-core.c
++++ b/drivers/i2c/i2c-core.c
+@@ -1556,9 +1556,18 @@ static int i2c_register_adapter(struct i2c_adapter *adap)
+ 	dev_set_name(&adap->dev, "i2c-%d", adap->nr);
+ 	adap->dev.bus = &i2c_bus_type;
+ 	adap->dev.type = &i2c_adapter_type;
+-	res = device_register(&adap->dev);
+-	if (res)
+-		goto out_list;
++	device_initialize(&adap->dev);
++
++	mutex_lock(&core_lock);
++	idr_replace(&i2c_adapter_idr, adap, adap->nr);
++	mutex_unlock(&core_lock);
++
++	res = device_add(&adap->dev);
++	if (res) {
++		pr_err("adapter '%s': can't register device (%d)\n",
++		       adap->name, res);
++		goto err_put_adap;
++	}
+ 
+ 	dev_dbg(&adap->dev, "adapter [%s] registered\n", adap->name);
+ 
+@@ -1620,6 +1629,11 @@ exit_recovery:
+ 
+ 	return 0;
+ 
++err_put_adap:
++	init_completion(&adap->dev_released);
++	put_device(&adap->dev);
++	wait_for_completion(&adap->dev_released);
++
+ out_list:
+ 	mutex_lock(&core_lock);
+ 	idr_remove(&i2c_adapter_idr, adap->nr);
+@@ -1639,7 +1653,7 @@ static int __i2c_add_numbered_adapter(struct i2c_adapter *adap)
+ 	int	id;
+ 
+ 	mutex_lock(&core_lock);
+-	id = idr_alloc(&i2c_adapter_idr, adap, adap->nr, adap->nr + 1,
++	id = idr_alloc(&i2c_adapter_idr, NULL, adap->nr, adap->nr + 1,
+ 		       GFP_KERNEL);
+ 	mutex_unlock(&core_lock);
+ 	if (id < 0)
+@@ -1676,7 +1690,7 @@ int i2c_add_adapter(struct i2c_adapter *adapter)
+ 	}
+ 
+ 	mutex_lock(&core_lock);
+-	id = idr_alloc(&i2c_adapter_idr, adapter,
++	id = idr_alloc(&i2c_adapter_idr, NULL,
+ 		       __i2c_first_dynamic_bus_num, 0, GFP_KERNEL);
+ 	mutex_unlock(&core_lock);
+ 	if (id < 0)
+@@ -3027,6 +3041,21 @@ s32 i2c_smbus_xfer(struct i2c_adapter *adapter, u16 addr, unsigned short flags,
+ 	int try;
+ 	s32 res;
+ 
++	/*
++	 * Reject invalid caller-supplied block lengths before any
++	 * tracepoint or native smbus_xfer callback runs. data->block[0]
++	 * is filled in by the device on SMBus block reads, so only check
++	 * the operations where the length is supplied by the caller.
++	 */
++	if (data &&
++	    (protocol == I2C_SMBUS_I2C_BLOCK_DATA ||
++	     protocol == I2C_SMBUS_BLOCK_PROC_CALL ||
++	     (protocol == I2C_SMBUS_BLOCK_DATA &&
++	      read_write == I2C_SMBUS_WRITE)) &&
++	    (data->block[0] == 0 ||
++	     data->block[0] > I2C_SMBUS_BLOCK_MAX))
++		return -EINVAL;
++
+ 	/* If enabled, the following two tracepoints are conditional on
+ 	 * read_write and protocol.
+ 	 */
+diff --git a/drivers/i2c/i2c-dev.c b/drivers/i2c/i2c-dev.c
+index d0340b134e..e93b8be051 100644
+--- a/drivers/i2c/i2c-dev.c
++++ b/drivers/i2c/i2c-dev.c
+@@ -471,12 +471,13 @@ static long i2cdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ 		client->adapter->retries = arg;
+ 		break;
+ 	case I2C_TIMEOUT:
+-		if (arg > INT_MAX)
++		/*
++		 * For historical reasons, user-space sets the timeout value in
++		 * units of 10 ms.
++		 */
++		if (arg > INT_MAX / 10)
+ 			return -EINVAL;
+ 
+-		/* For historical reasons, user-space sets the timeout
+-		 * value in units of 10 ms.
+-		 */
+ 		client->adapter->timeout = msecs_to_jiffies(arg * 10);
+ 		break;
+ 	default:
+diff --git a/drivers/iio/industrialio-event.c b/drivers/iio/industrialio-event.c
+index cae332b1d7..48f583e63a 100644
+--- a/drivers/iio/industrialio-event.c
++++ b/drivers/iio/industrialio-event.c
+@@ -183,6 +183,8 @@ int iio_event_getfd(struct iio_dev *indio_dev)
+ 	if (test_and_set_bit(IIO_BUSY_BIT_POS, &ev_int->flags))
+ 		return -EBUSY;
+ 
++	kfifo_reset_out(&ev_int->det_events);
++
+ 	iio_device_get(indio_dev);
+ 
+ 	fd = anon_inode_getfd("iio:event", &iio_event_chrdev_fileops,
+@@ -190,8 +192,6 @@ int iio_event_getfd(struct iio_dev *indio_dev)
+ 	if (fd < 0) {
+ 		clear_bit(IIO_BUSY_BIT_POS, &ev_int->flags);
+ 		iio_device_put(indio_dev);
+-	} else {
+-		kfifo_reset_out(&ev_int->det_events);
+ 	}
+ 
+ 	return fd;
+diff --git a/drivers/md/dm-crypt.c b/drivers/md/dm-crypt.c
+index 799b9a5ad4..274f9bd62a 100644
+--- a/drivers/md/dm-crypt.c
++++ b/drivers/md/dm-crypt.c
+@@ -1237,6 +1237,7 @@ pop_from_list:
+ 			io = crypt_io_from_node(rb_first(&write_tree));
+ 			rb_erase(&io->rb_node, &write_tree);
+ 			kcryptd_io_write(io);
++			cond_resched();
+ 		} while (!RB_EMPTY_ROOT(&write_tree));
+ 		blk_finish_plug(&plug);
+ 	}
+diff --git a/drivers/md/dm-ioctl.c b/drivers/md/dm-ioctl.c
+index 2071c889d3..ced0925425 100644
+--- a/drivers/md/dm-ioctl.c
++++ b/drivers/md/dm-ioctl.c
+@@ -16,6 +16,7 @@
+ #include <linux/dm-ioctl.h>
+ #include <linux/hdreg.h>
+ #include <linux/compat.h>
++#include <linux/nospec.h>
+ 
+ #include <asm/uaccess.h>
+ 
+@@ -560,7 +561,7 @@ static void list_version_get_needed(struct target_type *tt, void *needed_param)
+     size_t *needed = needed_param;
+ 
+     *needed += sizeof(struct dm_target_versions);
+-    *needed += strlen(tt->name);
++    *needed += strlen(tt->name) + 1;
+     *needed += ALIGN_MASK;
+ }
+ 
+@@ -615,7 +616,7 @@ static int list_versions(struct dm_ioctl *param, size_t param_size)
+ 	iter_info.old_vers = NULL;
+ 	iter_info.vers = vers;
+ 	iter_info.flags = 0;
+-	iter_info.end = (char *)vers+len;
++	iter_info.end = (char *)vers + needed;
+ 
+ 	/*
+ 	 * Now loop through filling out the names & versions.
+@@ -1158,6 +1159,10 @@ static void retrieve_status(struct dm_table *table,
+ 		used = param->data_start + (outptr - outbuf);
+ 
+ 		outptr = align_ptr(outptr);
++		if (!outptr || outptr > outbuf + len) {
++			param->flags |= DM_BUFFER_FULL_FLAG;
++			break;
++		}
+ 		spec->next = outptr - outbuf;
+ 	}
+ 
+@@ -1373,11 +1378,12 @@ static int table_clear(struct dm_ioctl *param, size_t param_size)
+ 		hc->new_map = NULL;
+ 	}
+ 
+-	param->flags &= ~DM_INACTIVE_PRESENT_FLAG;
+-
+-	__dev_status(hc->md, param);
+ 	md = hc->md;
+ 	up_write(&_hash_lock);
++
++	param->flags &= ~DM_INACTIVE_PRESENT_FLAG;
++	__dev_status(md, param);
++
+ 	if (old_map) {
+ 		dm_sync_table(md);
+ 		dm_table_destroy(old_map);
+@@ -1632,6 +1638,7 @@ static ioctl_fn lookup_ioctl(unsigned int cmd, int *ioctl_flags)
+ 	if (unlikely(cmd >= ARRAY_SIZE(_ioctls)))
+ 		return NULL;
+ 
++	cmd = array_index_nospec(cmd, ARRAY_SIZE(_ioctls));
+ 	*ioctl_flags = _ioctls[cmd].flags;
+ 	return _ioctls[cmd].fn;
+ }
+diff --git a/drivers/md/dm-stats.c b/drivers/md/dm-stats.c
+index d5ea9f28ae..7e4a838f97 100644
+--- a/drivers/md/dm-stats.c
++++ b/drivers/md/dm-stats.c
+@@ -179,8 +179,10 @@ static void dm_stat_free(struct rcu_head *head)
+ 	kfree(s->program_id);
+ 	kfree(s->aux_data);
+ 	for_each_possible_cpu(cpu) {
+-		dm_kvfree(s->stat_percpu[cpu][0].histogram, s->histogram_alloc_size);
+-		dm_kvfree(s->stat_percpu[cpu], s->percpu_alloc_size);
++		if (s->stat_percpu[cpu]) {
++			dm_kvfree(s->stat_percpu[cpu][0].histogram, s->histogram_alloc_size);
++			dm_kvfree(s->stat_percpu[cpu], s->percpu_alloc_size);
++		}
+ 	}
+ 	dm_kvfree(s->stat_shared[0].tmp.histogram, s->histogram_alloc_size);
+ 	dm_kvfree(s, s->shared_alloc_size);
+@@ -192,7 +194,7 @@ static int dm_stat_in_flight(struct dm_stat_shared *shared)
+ 	       atomic_read(&shared->in_flight[WRITE]);
+ }
+ 
+-void dm_stats_init(struct dm_stats *stats)
++int dm_stats_init(struct dm_stats *stats)
+ {
+ 	int cpu;
+ 	struct dm_stats_last_position *last;
+@@ -200,11 +202,16 @@ void dm_stats_init(struct dm_stats *stats)
+ 	mutex_init(&stats->mutex);
+ 	INIT_LIST_HEAD(&stats->list);
+ 	stats->last = alloc_percpu(struct dm_stats_last_position);
++	if (!stats->last)
++		return -ENOMEM;
++
+ 	for_each_possible_cpu(cpu) {
+ 		last = per_cpu_ptr(stats->last, cpu);
+ 		last->last_sector = (sector_t)ULLONG_MAX;
+ 		last->last_rw = UINT_MAX;
+ 	}
++
++	return 0;
+ }
+ 
+ void dm_stats_cleanup(struct dm_stats *stats)
+diff --git a/drivers/md/dm-stats.h b/drivers/md/dm-stats.h
+index f1c0956e38..dde15b25e1 100644
+--- a/drivers/md/dm-stats.h
++++ b/drivers/md/dm-stats.h
+@@ -21,7 +21,7 @@ struct dm_stats_aux {
+ 	unsigned long long duration_ns;
+ };
+ 
+-void dm_stats_init(struct dm_stats *st);
++int dm_stats_init(struct dm_stats *st);
+ void dm_stats_cleanup(struct dm_stats *st);
+ 
+ struct mapped_device;
+diff --git a/drivers/md/dm.c b/drivers/md/dm.c
+index 13945aee9e..977e115120 100644
+--- a/drivers/md/dm.c
++++ b/drivers/md/dm.c
+@@ -2436,7 +2436,9 @@ static struct mapped_device *alloc_dev(int minor)
+ 	md->flush_bio.bi_bdev = md->bdev;
+ 	md->flush_bio.bi_rw = WRITE_FLUSH;
+ 
+-	dm_stats_init(&md->stats);
++	r = dm_stats_init(&md->stats);
++	if (r < 0)
++		goto bad;
+ 
+ 	/* Populate the mapping, nobody knows we exist yet */
+ 	spin_lock(&_minor_lock);
+@@ -3329,7 +3331,7 @@ retry:
+ 	r = -EINVAL;
+ 	mutex_lock_nested(&md->suspend_lock, SINGLE_DEPTH_NESTING);
+ 
+-	if (!dm_suspended_md(md))
++	if (!dm_suspended_md(md) || test_bit(DMF_FREEING, &md->flags))
+ 		goto out;
+ 
+ 	if (dm_suspended_internally_md(md)) {
+@@ -3390,6 +3392,9 @@ static void __dm_internal_suspend(struct mapped_device *md, unsigned suspend_fla
+ 
+ static void __dm_internal_resume(struct mapped_device *md)
+ {
++	int r;
++	struct dm_table *map;
++
+ 	BUG_ON(!md->internal_suspend_count);
+ 
+ 	if (--md->internal_suspend_count)
+@@ -3398,12 +3403,23 @@ static void __dm_internal_resume(struct mapped_device *md)
+ 	if (dm_suspended_md(md))
+ 		goto done; /* resume from nested suspend */
+ 
+-	/*
+-	 * NOTE: existing callers don't need to call dm_table_resume_targets
+-	 * (which may fail -- so best to avoid it for now by passing NULL map)
+-	 */
+-	(void) __dm_resume(md, NULL);
+-
++	map = rcu_dereference_protected(md->map, lockdep_is_held(&md->suspend_lock));
++	r = __dm_resume(md, map);
++	if (r) {
++		/*
++		 * If a preresume method of some target failed, we are in a
++		 * tricky situation. We can't return an error to the caller. We
++		 * can't fake success because then the "resume" and
++		 * "postsuspend" methods would not be paired correctly, and it
++		 * would break various targets, for example it would cause list
++		 * corruption in the "origin" target.
++		 *
++		 * So, we fake normal suspend here, to make sure that the
++		 * "resume" and "postsuspend" methods will be paired correctly.
++		 */
++		DMERR("Preresume method failed: %d", r);
++		set_bit(DMF_SUSPENDED, &md->flags);
++	}
+ done:
+ 	clear_bit(DMF_SUSPENDED_INTERNALLY, &md->flags);
+ 	smp_mb__after_atomic();
+diff --git a/drivers/md/md.c b/drivers/md/md.c
+index b05afab6ea..d0c569dd74 100644
+--- a/drivers/md/md.c
++++ b/drivers/md/md.c
+@@ -368,13 +368,14 @@ static void md_end_flush(struct bio *bio)
+ 	struct md_rdev *rdev = bio->bi_private;
+ 	struct mddev *mddev = rdev->mddev;
+ 
++	bio_put(bio);
++
+ 	rdev_dec_pending(rdev, mddev);
+ 
+ 	if (atomic_dec_and_test(&mddev->flush_pending)) {
+ 		/* The pre-request flush has finished */
+ 		queue_work(md_wq, &mddev->flush_work);
+ 	}
+-	bio_put(bio);
+ }
+ 
+ static void md_submit_flush_data(struct work_struct *ws);
+@@ -733,9 +734,10 @@ static void super_written(struct bio *bio)
+ 		md_error(mddev, rdev);
+ 	}
+ 
++	bio_put(bio);
++
+ 	if (atomic_dec_and_test(&mddev->pending_writes))
+ 		wake_up(&mddev->sb_wait);
+-	bio_put(bio);
+ }
+ 
+ void md_super_write(struct mddev *mddev, struct md_rdev *rdev,
+@@ -4066,6 +4068,8 @@ max_corrected_read_errors_store(struct mddev *mddev, const char *buf, size_t len
+ 	rv = kstrtouint(buf, 10, &n);
+ 	if (rv < 0)
+ 		return rv;
++	if (n > INT_MAX)
++		return -EINVAL;
+ 	atomic_set(&mddev->max_corr_read_errors, n);
+ 	return len;
+ }
+diff --git a/drivers/net/bonding/bond_3ad.c b/drivers/net/bonding/bond_3ad.c
+index 22ebdf4d8c..9f6ef9d64f 100644
+--- a/drivers/net/bonding/bond_3ad.c
++++ b/drivers/net/bonding/bond_3ad.c
+@@ -2126,7 +2126,8 @@ void bond_3ad_unbind_slave(struct slave *slave)
+ 				temp_aggregator->num_of_ports--;
+ 				if (temp_aggregator->num_of_ports == 0) {
+ 					select_new_active_agg = temp_aggregator->is_active;
+-					ad_clear_agg(temp_aggregator);
++					if (temp_aggregator->num_of_ports == 0)
++						ad_clear_agg(temp_aggregator);
+ 					if (select_new_active_agg) {
+ 						netdev_info(bond->dev, "Removing an active aggregator\n");
+ 						/* select new active aggregator */
+diff --git a/drivers/net/bonding/bond_alb.c b/drivers/net/bonding/bond_alb.c
+index 295d86ba63..bdc6d7dcd5 100644
+--- a/drivers/net/bonding/bond_alb.c
++++ b/drivers/net/bonding/bond_alb.c
+@@ -1479,8 +1479,8 @@ void bond_alb_monitor(struct work_struct *work)
+ 	struct bonding *bond = container_of(work, struct bonding,
+ 					    alb_work.work);
+ 	struct alb_bond_info *bond_info = &(BOND_ALB_INFO(bond));
++	struct slave *slave, *curr;
+ 	struct list_head *iter;
+-	struct slave *slave;
+ 
+ 	if (!bond_has_slaves(bond)) {
+ 		bond_info->tx_rebalance_counter = 0;
+@@ -1542,9 +1542,11 @@ void bond_alb_monitor(struct work_struct *work)
+ 			 * because a slave was disabled then
+ 			 * it can now leave promiscuous mode.
+ 			 */
+-			dev_set_promiscuity(rtnl_dereference(bond->curr_active_slave)->dev,
+-					    -1);
+-			bond_info->primary_is_promisc = 0;
++			curr = rtnl_dereference(bond->curr_active_slave);
++			if (bond_info->primary_is_promisc && curr) {
++				dev_set_promiscuity(curr->dev, -1);
++				bond_info->primary_is_promisc = 0;
++			}
+ 
+ 			rtnl_unlock();
+ 			rcu_read_lock();
+diff --git a/drivers/net/bonding/bond_debugfs.c b/drivers/net/bonding/bond_debugfs.c
+index e52e25a977..494fbc1365 100644
+--- a/drivers/net/bonding/bond_debugfs.c
++++ b/drivers/net/bonding/bond_debugfs.c
+@@ -33,11 +33,17 @@ static int bond_debug_rlb_hash_show(struct seq_file *m, void *v)
+ 	for (; hash_index != RLB_NULL_INDEX;
+ 	     hash_index = client_info->used_next) {
+ 		client_info = &(bond_info->rx_hashtbl[hash_index]);
+-		seq_printf(m, "%-15pI4 %-15pI4 %-17pM %s\n",
+-			&client_info->ip_src,
+-			&client_info->ip_dst,
+-			&client_info->mac_dst,
+-			client_info->slave->dev->name);
++		if (client_info->slave)
++			seq_printf(m, "%-15pI4 %-15pI4 %-17pM %s\n",
++				   &client_info->ip_src,
++				   &client_info->ip_dst,
++				   &client_info->mac_dst,
++				   client_info->slave->dev->name);
++		else
++			seq_printf(m, "%-15pI4 %-15pI4 %-17pM (none)\n",
++				   &client_info->ip_src,
++				   &client_info->ip_dst,
++				   &client_info->mac_dst);
+ 	}
+ 
+ 	spin_unlock_bh(&bond->mode_lock);
+diff --git a/drivers/net/bonding/bond_main.c b/drivers/net/bonding/bond_main.c
+index bbf18d6e4f..e34496cb06 100644
+--- a/drivers/net/bonding/bond_main.c
++++ b/drivers/net/bonding/bond_main.c
+@@ -1874,9 +1874,7 @@ static int __bond_release_one(struct net_device *bond_dev,
+ 		bond_alb_deinit_slave(bond, slave);
+ 	}
+ 
+-	if (all) {
+-		RCU_INIT_POINTER(bond->curr_active_slave, NULL);
+-	} else if (oldcurrent == slave) {
++	if (!all && oldcurrent == slave) {
+ 		/* Note that we hold RTNL over this sequence, so there
+ 		 * is no concern that another slave add/remove event
+ 		 * will interfere.
+@@ -3296,9 +3294,13 @@ static int bond_close(struct net_device *bond_dev)
+ 
+ 	bond_work_cancel_all(bond);
+ 	bond->send_peer_notif = 0;
++	WRITE_ONCE(bond->recv_probe, NULL);
++
++	/* Wait for any in-flight RX handlers */
++	synchronize_net();
++
+ 	if (bond_is_lb(bond))
+ 		bond_alb_deinitialize(bond);
+-	bond->recv_probe = NULL;
+ 
+ 	return 0;
+ }
+diff --git a/drivers/net/bonding/bond_options.c b/drivers/net/bonding/bond_options.c
+index 1d95a83d2b..afad82b7ea 100644
+--- a/drivers/net/bonding/bond_options.c
++++ b/drivers/net/bonding/bond_options.c
+@@ -1042,9 +1042,9 @@ static int bond_option_arp_ip_targets_set(struct bonding *bond,
+ 	__be32 target;
+ 
+ 	if (newval->string) {
+-		if (!in4_pton(newval->string+1, -1, (u8 *)&target, -1, NULL)) {
+-			netdev_err(bond->dev, "invalid ARP target %pI4 specified\n",
+-				   &target);
++		if (strlen(newval->string) < 1 ||
++		    !in4_pton(newval->string + 1, -1, (u8 *)&target, -1, NULL)) {
++			netdev_err(bond->dev, "invalid ARP target specified\n");
+ 			return ret;
+ 		}
+ 		if (newval->string[0] == '+')
+diff --git a/drivers/net/ethernet/broadcom/bnx2x/bnx2x.h b/drivers/net/ethernet/broadcom/bnx2x/bnx2x.h
+index 2491cdc253..49b22f1a00 100644
+--- a/drivers/net/ethernet/broadcom/bnx2x/bnx2x.h
++++ b/drivers/net/ethernet/broadcom/bnx2x/bnx2x.h
+@@ -1367,7 +1367,7 @@ enum {
+ 
+ struct bnx2x_fw_stats_req {
+ 	struct stats_query_header hdr;
+-	struct stats_query_entry query[FP_SB_MAX_E1x+
++	struct stats_query_entry query[FP_SB_MAX_E2 +
+ 		BNX2X_FIRST_QUEUE_QUERY_IDX];
+ };
+ 
+diff --git a/drivers/net/ethernet/broadcom/bnx2x/bnx2x_cmn.h b/drivers/net/ethernet/broadcom/bnx2x/bnx2x_cmn.h
+index ec2122acc3..8a2ddb6df5 100644
+--- a/drivers/net/ethernet/broadcom/bnx2x/bnx2x_cmn.h
++++ b/drivers/net/ethernet/broadcom/bnx2x/bnx2x_cmn.h
+@@ -1002,9 +1002,6 @@ static inline void bnx2x_set_fw_mac_addr(__le16 *fw_hi, __le16 *fw_mid,
+ static inline void bnx2x_free_rx_mem_pool(struct bnx2x *bp,
+ 					  struct bnx2x_alloc_pool *pool)
+ {
+-	if (!pool->page)
+-		return;
+-
+ 	put_page(pool->page);
+ 
+ 	pool->page = NULL;
+@@ -1015,6 +1012,9 @@ static inline void bnx2x_free_rx_sge_range(struct bnx2x *bp,
+ {
+ 	int i;
+ 
++	if (!fp->page_pool.page)
++		return;
++
+ 	if (fp->mode == TPA_MODE_DISABLED)
+ 		return;
+ 
+diff --git a/drivers/net/ppp/ppp_generic.c b/drivers/net/ppp/ppp_generic.c
+index 679b147593..c677732f8d 100644
+--- a/drivers/net/ppp/ppp_generic.c
++++ b/drivers/net/ppp/ppp_generic.c
+@@ -71,6 +71,7 @@
+ #define MPHDRLEN_SSN	4	/* ditto with short sequence numbers */
+ 
+ #define PPP_PROTO_LEN	2
++#define PPP_LCP_HDRLEN	4
+ 
+ /*
+  * An instance of /dev/ppp can be associated with either a ppp
+@@ -480,6 +481,15 @@ static ssize_t ppp_read(struct file *file, char __user *buf,
+ 	return ret;
+ }
+ 
++static bool ppp_check_packet(struct sk_buff *skb, size_t count)
++{
++	/* LCP packets must include LCP header which 4 bytes long:
++	 * 1-byte code, 1-byte identifier, and 2-byte length.
++	 */
++	return get_unaligned_be16(skb->data) != PPP_LCP ||
++		count >= PPP_PROTO_LEN + PPP_LCP_HDRLEN;
++}
++
+ static ssize_t ppp_write(struct file *file, const char __user *buf,
+ 			 size_t count, loff_t *ppos)
+ {
+@@ -502,6 +512,11 @@ static ssize_t ppp_write(struct file *file, const char __user *buf,
+ 		kfree_skb(skb);
+ 		goto out;
+ 	}
++	ret = -EINVAL;
++	if (unlikely(!ppp_check_packet(skb, count))) {
++		kfree_skb(skb);
++		goto out;
++	}
+ 
+ 	skb_queue_tail(&pf->xq, skb);
+ 
+@@ -845,6 +860,9 @@ static int ppp_unattached_ioctl(struct net *net, struct ppp_file *pf,
+ 	struct ppp_net *pn;
+ 	int __user *p = (int __user *)arg;
+ 
++	if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	switch (cmd) {
+ 	case PPPIOCNEWUNIT:
+ 		/* Create a new ppp unit */
+@@ -1251,7 +1269,6 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
+ 		 */
+ 		if (net_ratelimit())
+ 			netdev_err(ppp->dev, "ppp: compressor dropped pkt\n");
+-		kfree_skb(skb);
+ 		consume_skb(new_skb);
+ 		new_skb = NULL;
+ 	}
+@@ -1271,6 +1288,8 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
+ 	int len;
+ 	unsigned char *cp;
+ 
++	skb->dev = ppp->dev;
++
+ 	if (proto < 0x8000) {
+ #ifdef CONFIG_PPP_FILTER
+ 		/* check if we should pass this packet */
+@@ -1351,9 +1370,10 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
+ 					   "down - pkt dropped.\n");
+ 			goto drop;
+ 		}
+-		skb = pad_compress_skb(ppp, skb);
+-		if (!skb)
++		new_skb = pad_compress_skb(ppp, skb);
++		if (!new_skb)
+ 			goto drop;
++		skb = new_skb;
+ 	}
+ 
+ 	/*
+diff --git a/drivers/net/slip/slhc.c b/drivers/net/slip/slhc.c
+index a516470da0..4e6dd40b44 100644
+--- a/drivers/net/slip/slhc.c
++++ b/drivers/net/slip/slhc.c
+@@ -80,9 +80,9 @@
+ #include <asm/unaligned.h>
+ 
+ static unsigned char *encode(unsigned char *cp, unsigned short n);
+-static long decode(unsigned char **cpp);
++static long decode(unsigned char **cpp, const unsigned char *end);
+ static unsigned char * put16(unsigned char *cp, unsigned short x);
+-static unsigned short pull16(unsigned char **cpp);
++static long pull16(unsigned char **cpp, const unsigned char *end);
+ 
+ /* Allocate compression data structure
+  *	slots must be in range 0 to 255 (zero meaning no compression)
+@@ -190,30 +190,34 @@ encode(unsigned char *cp, unsigned short n)
+ 	return cp;
+ }
+ 
+-/* Pull a 16-bit integer in host order from buffer in network byte order */
+-static unsigned short
+-pull16(unsigned char **cpp)
++/* Pull a 16-bit integer in host order from buffer in network byte order.
++ * Returns -1 if the buffer is exhausted, otherwise the 16-bit value.
++ */
++static long
++pull16(unsigned char **cpp, const unsigned char *end)
+ {
+-	short rval;
++	long rval;
+ 
++	if (*cpp + 2 > end)
++		return -1;
+ 	rval = *(*cpp)++;
+ 	rval <<= 8;
+ 	rval |= *(*cpp)++;
+ 	return rval;
+ }
+ 
+-/* Decode a number */
++/* Decode a number. Returns -1 if the buffer is exhausted. */
+ static long
+-decode(unsigned char **cpp)
++decode(unsigned char **cpp, const unsigned char *end)
+ {
+ 	register int x;
+ 
++	if (*cpp >= end)
++		return -1;
+ 	x = *(*cpp)++;
+-	if(x == 0){
+-		return pull16(cpp) & 0xffff;	/* pull16 returns -1 on error */
+-	} else {
+-		return x & 0xff;		/* -1 if PULLCHAR returned error */
+-	}
++	if (x == 0)
++		return pull16(cpp, end);
++	return x & 0xff;
+ }
+ 
+ /*
+@@ -499,6 +503,7 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 	register struct cstate *cs;
+ 	int len, hdrlen;
+ 	unsigned char *cp = icp;
++	const unsigned char *end = icp + isize;
+ 
+ 	/* We've got a compressed packet; read the change byte */
+ 	comp->sls_i_compressed++;
+@@ -506,6 +511,8 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 		comp->sls_i_error++;
+ 		return 0;
+ 	}
++	if (!comp->rstate)
++		goto bad;
+ 	changes = *cp++;
+ 	if(changes & NEW_C){
+ 		/* Make sure the state index is in range, then grab the state.
+@@ -534,6 +541,8 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 	thp = &cs->cs_tcp;
+ 	ip = &cs->cs_ip;
+ 
++	if (cp + 2 > end)
++		goto bad;
+ 	thp->check = *(__sum16 *)cp;
+ 	cp += 2;
+ 
+@@ -564,26 +573,26 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 	default:
+ 		if(changes & NEW_U){
+ 			thp->urg = 1;
+-			if((x = decode(&cp)) == -1) {
++			if((x = decode(&cp, end)) == -1) {
+ 				goto bad;
+ 			}
+ 			thp->urg_ptr = htons(x);
+ 		} else
+ 			thp->urg = 0;
+ 		if(changes & NEW_W){
+-			if((x = decode(&cp)) == -1) {
++			if((x = decode(&cp, end)) == -1) {
+ 				goto bad;
+ 			}
+ 			thp->window = htons( ntohs(thp->window) + x);
+ 		}
+ 		if(changes & NEW_A){
+-			if((x = decode(&cp)) == -1) {
++			if((x = decode(&cp, end)) == -1) {
+ 				goto bad;
+ 			}
+ 			thp->ack_seq = htonl( ntohl(thp->ack_seq) + x);
+ 		}
+ 		if(changes & NEW_S){
+-			if((x = decode(&cp)) == -1) {
++			if((x = decode(&cp, end)) == -1) {
+ 				goto bad;
+ 			}
+ 			thp->seq = htonl( ntohl(thp->seq) + x);
+@@ -591,7 +600,7 @@ slhc_uncompress(struct slcompress *comp, unsigned char *icp, int isize)
+ 		break;
+ 	}
+ 	if(changes & NEW_I){
+-		if((x = decode(&cp)) == -1) {
++		if((x = decode(&cp, end)) == -1) {
+ 			goto bad;
+ 		}
+ 		ip->id = htons (ntohs (ip->id) + x);
+@@ -648,6 +657,10 @@ slhc_remember(struct slcompress *comp, unsigned char *icp, int isize)
+ 
+ 	unsigned char index;
+ 
++	if (!comp->rstate) {
++		comp->sls_i_error++;
++		return slhc_toss(comp);
++	}
+ 	if(isize < 20) {
+ 		/* The packet is shorter than a legal IP header */
+ 		comp->sls_i_runt++;
+diff --git a/drivers/net/tun.c b/drivers/net/tun.c
+index d334e740b0..8ea7ec2dd5 100644
+--- a/drivers/net/tun.c
++++ b/drivers/net/tun.c
+@@ -1357,14 +1357,15 @@ static ssize_t tun_put_user(struct tun_struct *tun,
+ 			else if (sinfo->gso_type & SKB_GSO_UDP)
+ 				gso.gso_type = VIRTIO_NET_HDR_GSO_UDP;
+ 			else {
+-				pr_err("unexpected GSO type: "
+-				       "0x%x, gso_size %d, hdr_len %d\n",
+-				       sinfo->gso_type, tun16_to_cpu(tun, gso.gso_size),
+-				       tun16_to_cpu(tun, gso.hdr_len));
+-				print_hex_dump(KERN_ERR, "tun: ",
+-					       DUMP_PREFIX_NONE,
+-					       16, 1, skb->head,
+-					       min((int)tun16_to_cpu(tun, gso.hdr_len), 64), true);
++				if (net_ratelimit()) {
++					netdev_err(tun->dev, "unexpected GSO type: 0x%x, gso_size %d, hdr_len %d\n",
++					       sinfo->gso_type, tun16_to_cpu(tun, gso.gso_size),
++					       tun16_to_cpu(tun, gso.hdr_len));
++					print_hex_dump(KERN_ERR, "tun: ",
++						       DUMP_PREFIX_NONE,
++						       16, 1, skb->head,
++						       min((int)tun16_to_cpu(tun, gso.hdr_len), 64), true);
++				}
+ 				WARN_ON_ONCE(1);
+ 				return -EINVAL;
+ 			}
+diff --git a/drivers/net/veth.c b/drivers/net/veth.c
+index 6b4cc1c2e6..a80fb184a8 100644
+--- a/drivers/net/veth.c
++++ b/drivers/net/veth.c
+@@ -113,7 +113,7 @@ static netdev_tx_t veth_xmit(struct sk_buff *skb, struct net_device *dev)
+ 
+ 	rcu_read_lock();
+ 	rcv = rcu_dereference(priv->peer);
+-	if (unlikely(!rcv)) {
++	if (unlikely(!rcv) || !pskb_may_pull(skb, ETH_HLEN)) {
+ 		kfree_skb(skb);
+ 		goto drop;
+ 	}
+diff --git a/drivers/of/base.c b/drivers/of/base.c
+index 8adffecd71..ebdb6aff03 100644
+--- a/drivers/of/base.c
++++ b/drivers/of/base.c
+@@ -1967,7 +1967,7 @@ void of_alias_scan(void * (*dt_alloc)(u64 size, u64 align))
+ 
+ 		/* walk the alias backwards to extract the id and work out
+ 		 * the 'stem' string */
+-		while (isdigit(*(end-1)) && end > start)
++		while (end > start && isdigit(*(end - 1)))
+ 			end--;
+ 		len = end - start;
+ 
+diff --git a/drivers/of/irq.c b/drivers/of/irq.c
+index 28da6242eb..dde993c846 100644
+--- a/drivers/of/irq.c
++++ b/drivers/of/irq.c
+@@ -291,7 +291,8 @@ int of_irq_parse_one(struct device_node *device, int index, struct of_phandle_ar
+ 	struct device_node *p;
+ 	const __be32 *intspec, *tmp, *addr;
+ 	u32 intsize, intlen;
+-	int i, res;
++	int i, res, addr_len;
++	__be32 addr_buf[3] = { 0 };
+ 
+ 	pr_debug("of_irq_parse_one: dev=%s, index=%d\n", of_node_full_name(device), index);
+ 
+@@ -300,13 +301,19 @@ int of_irq_parse_one(struct device_node *device, int index, struct of_phandle_ar
+ 		return of_irq_parse_oldworld(device, index, out_irq);
+ 
+ 	/* Get the reg property (if any) */
+-	addr = of_get_property(device, "reg", NULL);
++	addr = of_get_property(device, "reg", &addr_len);
++
++	/* Prevent out-of-bounds read in case of longer interrupt parent address size */
++	if (addr_len > (3 * sizeof(__be32)))
++		addr_len = 3 * sizeof(__be32);
++	if (addr)
++		memcpy(addr_buf, addr, addr_len);
+ 
+ 	/* Try the new-style interrupts-extended first */
+ 	res = of_parse_phandle_with_args(device, "interrupts-extended",
+ 					"#interrupt-cells", index, out_irq);
+ 	if (!res)
+-		return of_irq_parse_raw(addr, out_irq);
++		return of_irq_parse_raw(addr_buf, out_irq);
+ 
+ 	/* Get the interrupts property */
+ 	intspec = of_get_property(device, "interrupts", &intlen);
+@@ -346,7 +353,7 @@ int of_irq_parse_one(struct device_node *device, int index, struct of_phandle_ar
+ 		out_irq->args[i] = be32_to_cpup(intspec++);
+ 
+ 	/* Check if there are any interrupt-map translations to process */
+-	res = of_irq_parse_raw(addr, out_irq);
++	res = of_irq_parse_raw(addr_buf, out_irq);
+  out:
+ 	of_node_put(p);
+ 	return res;
+diff --git a/drivers/pci/pci.c b/drivers/pci/pci.c
+index 21ad9fea78..d68dd8e4df 100644
+--- a/drivers/pci/pci.c
++++ b/drivers/pci/pci.c
+@@ -3655,18 +3655,18 @@ done:
+ 
+ static void pci_dev_lock(struct pci_dev *dev)
+ {
+-	pci_cfg_access_lock(dev);
+ 	/* block PM suspend, driver probe, etc. */
+ 	device_lock(&dev->dev);
++	pci_cfg_access_lock(dev);
+ }
+ 
+ /* Return 1 on successful lock, 0 on contention */
+ static int pci_dev_trylock(struct pci_dev *dev)
+ {
+-	if (pci_cfg_access_trylock(dev)) {
+-		if (device_trylock(&dev->dev))
++	if (device_trylock(&dev->dev)) {
++		if (pci_cfg_access_trylock(dev))
+ 			return 1;
+-		pci_cfg_access_unlock(dev);
++		device_unlock(&dev->dev);
+ 	}
+ 
+ 	return 0;
+@@ -3674,8 +3674,8 @@ static int pci_dev_trylock(struct pci_dev *dev)
+ 
+ static void pci_dev_unlock(struct pci_dev *dev)
+ {
+-	device_unlock(&dev->dev);
+ 	pci_cfg_access_unlock(dev);
++	device_unlock(&dev->dev);
+ }
+ 
+ /**
+@@ -3887,10 +3887,12 @@ static void pci_bus_lock(struct pci_bus *bus)
+ {
+ 	struct pci_dev *dev;
+ 
++	pci_dev_lock(bus->self);
+ 	list_for_each_entry(dev, &bus->devices, bus_list) {
+-		pci_dev_lock(dev);
+ 		if (dev->subordinate)
+ 			pci_bus_lock(dev->subordinate);
++		else
++			pci_dev_lock(dev);
+ 	}
+ }
+ 
+@@ -3902,8 +3904,10 @@ static void pci_bus_unlock(struct pci_bus *bus)
+ 	list_for_each_entry(dev, &bus->devices, bus_list) {
+ 		if (dev->subordinate)
+ 			pci_bus_unlock(dev->subordinate);
+-		pci_dev_unlock(dev);
++		else
++			pci_dev_unlock(dev);
+ 	}
++	pci_dev_unlock(bus->self);
+ }
+ 
+ /* Return 1 on successful lock, 0 on contention */
+@@ -3911,15 +3915,15 @@ static int pci_bus_trylock(struct pci_bus *bus)
+ {
+ 	struct pci_dev *dev;
+ 
++	if (!pci_dev_trylock(bus->self))
++		return 0;
++
+ 	list_for_each_entry(dev, &bus->devices, bus_list) {
+-		if (!pci_dev_trylock(dev))
+-			goto unlock;
+ 		if (dev->subordinate) {
+-			if (!pci_bus_trylock(dev->subordinate)) {
+-				pci_dev_unlock(dev);
++			if (!pci_bus_trylock(dev->subordinate))
+ 				goto unlock;
+-			}
+-		}
++		} else if (!pci_dev_trylock(dev))
++			goto unlock;
+ 	}
+ 	return 1;
+ 
+@@ -3927,8 +3931,10 @@ unlock:
+ 	list_for_each_entry_continue_reverse(dev, &bus->devices, bus_list) {
+ 		if (dev->subordinate)
+ 			pci_bus_unlock(dev->subordinate);
+-		pci_dev_unlock(dev);
++		else
++			pci_dev_unlock(dev);
+ 	}
++	pci_dev_unlock(bus->self);
+ 	return 0;
+ }
+ 
+@@ -3956,9 +3962,10 @@ static void pci_slot_lock(struct pci_slot *slot)
+ 	list_for_each_entry(dev, &slot->bus->devices, bus_list) {
+ 		if (!dev->slot || dev->slot != slot)
+ 			continue;
+-		pci_dev_lock(dev);
+ 		if (dev->subordinate)
+ 			pci_bus_lock(dev->subordinate);
++		else
++			pci_dev_lock(dev);
+ 	}
+ }
+ 
+@@ -3984,14 +3991,13 @@ static int pci_slot_trylock(struct pci_slot *slot)
+ 	list_for_each_entry(dev, &slot->bus->devices, bus_list) {
+ 		if (!dev->slot || dev->slot != slot)
+ 			continue;
+-		if (!pci_dev_trylock(dev))
+-			goto unlock;
+ 		if (dev->subordinate) {
+ 			if (!pci_bus_trylock(dev->subordinate)) {
+ 				pci_dev_unlock(dev);
+ 				goto unlock;
+ 			}
+-		}
++		} else if (!pci_dev_trylock(dev))
++			goto unlock;
+ 	}
+ 	return 1;
+ 
+@@ -4002,7 +4008,8 @@ unlock:
+ 			continue;
+ 		if (dev->subordinate)
+ 			pci_bus_unlock(dev->subordinate);
+-		pci_dev_unlock(dev);
++		else
++			pci_dev_unlock(dev);
+ 	}
+ 	return 0;
+ }
+diff --git a/drivers/pci/proc.c b/drivers/pci/proc.c
+index 3f155e7851..5081842437 100644
+--- a/drivers/pci/proc.c
++++ b/drivers/pci/proc.c
+@@ -36,7 +36,7 @@ static ssize_t proc_bus_pci_read(struct file *file, char __user *buf,
+ 	 * undefined locations (think of Intel PIIX4 as a typical example).
+ 	 */
+ 
+-	if (capable(CAP_SYS_ADMIN))
++	if (file_ns_capable(file, &init_user_ns, CAP_SYS_ADMIN))
+ 		size = dev->cfg_size;
+ 	else if (dev->hdr_type == PCI_HEADER_TYPE_CARDBUS)
+ 		size = 128;
+diff --git a/drivers/pci/slot.c b/drivers/pci/slot.c
+index 14d84d5a0f..7b32cb70f7 100644
+--- a/drivers/pci/slot.c
++++ b/drivers/pci/slot.c
+@@ -114,6 +114,7 @@ static void pci_slot_release(struct kobject *kobj)
+ 	up_read(&pci_bus_sem);
+ 
+ 	list_del(&slot->list);
++	pci_bus_put(slot->bus);
+ 
+ 	kfree(slot);
+ }
+@@ -295,7 +296,7 @@ placeholder:
+ 		goto err;
+ 	}
+ 
+-	slot->bus = parent;
++	slot->bus = pci_bus_get(parent);
+ 	slot->number = slot_nr;
+ 
+ 	slot->kobj.kset = pci_slots_kset;
+@@ -303,6 +304,7 @@ placeholder:
+ 	slot_name = make_slot_name(name);
+ 	if (!slot_name) {
+ 		err = -ENOMEM;
++		pci_bus_put(slot->bus);
+ 		kfree(slot);
+ 		goto err;
+ 	}
+diff --git a/drivers/pinctrl/core.c b/drivers/pinctrl/core.c
+index f4639a9f1e..6206a5bfd9 100644
+--- a/drivers/pinctrl/core.c
++++ b/drivers/pinctrl/core.c
+@@ -840,8 +840,8 @@ static struct pinctrl *create_pinctrl(struct device *dev)
+ 		 * an -EPROBE_DEFER later, as that is the worst case.
+ 		 */
+ 		if (ret == -EPROBE_DEFER) {
+-			pinctrl_free(p, false);
+ 			mutex_unlock(&pinctrl_maps_mutex);
++			pinctrl_free(p, false);
+ 			return ERR_PTR(ret);
+ 		}
+ 	}
+diff --git a/drivers/pinctrl/devicetree.c b/drivers/pinctrl/devicetree.c
+index 244cbc5b52..0112d001e7 100644
+--- a/drivers/pinctrl/devicetree.c
++++ b/drivers/pinctrl/devicetree.c
+@@ -78,6 +78,10 @@ static int dt_remember_or_free_map(struct pinctrl *p, const char *statename,
+ 	int i;
+ 	struct pinctrl_dt_map *dt_map;
+ 
++	/* Initialize dev_name before any allocation can fail */
++	for (i = 0; i < num_maps; i++)
++		map[i].dev_name = NULL;
++
+ 	/* Initialize common mapping table entry fields */
+ 	for (i = 0; i < num_maps; i++) {
+ 		const char *devname;
+diff --git a/drivers/pinctrl/pinmux.c b/drivers/pinctrl/pinmux.c
+index 29984b3692..a28114c633 100644
+--- a/drivers/pinctrl/pinmux.c
++++ b/drivers/pinctrl/pinmux.c
+@@ -315,7 +315,7 @@ static int pinmux_func_name_to_selector(struct pinctrl_dev *pctldev,
+ 	while (selector < nfuncs) {
+ 		const char *fname = ops->get_function_name(pctldev, selector);
+ 
+-		if (!strcmp(function, fname))
++		if (fname && !strcmp(function, fname))
+ 			return selector;
+ 
+ 		selector++;
+diff --git a/drivers/pnp/core.c b/drivers/pnp/core.c
+index b54620e538..3d5865c769 100644
+--- a/drivers/pnp/core.c
++++ b/drivers/pnp/core.c
+@@ -159,14 +159,14 @@ struct pnp_dev *pnp_alloc_dev(struct pnp_protocol *protocol, int id,
+ 	dev->dev.coherent_dma_mask = dev->dma_mask;
+ 	dev->dev.release = &pnp_release_device;
+ 
+-	dev_set_name(&dev->dev, "%02x:%02x", dev->protocol->number, dev->number);
+-
+ 	dev_id = pnp_add_id(dev, pnpid);
+ 	if (!dev_id) {
+ 		kfree(dev);
+ 		return NULL;
+ 	}
+ 
++	dev_set_name(&dev->dev, "%02x:%02x", dev->protocol->number, dev->number);
++
+ 	return dev;
+ }
+ 
+diff --git a/drivers/regulator/core.c b/drivers/regulator/core.c
+index 07d44fe12f..1043b9b9ba 100644
+--- a/drivers/regulator/core.c
++++ b/drivers/regulator/core.c
+@@ -1378,6 +1378,7 @@ static void regulator_supply_alias(struct device **dev, const char **supply)
+ {
+ 	struct regulator_supply_alias *map;
+ 
++	mutex_lock(&regulator_list_mutex);
+ 	map = regulator_find_supply_alias(*dev, *supply);
+ 	if (map) {
+ 		dev_dbg(*dev, "Mapping supply %s to %s,%s\n",
+@@ -1386,6 +1387,7 @@ static void regulator_supply_alias(struct device **dev, const char **supply)
+ 		*dev = map->alias_dev;
+ 		*supply = map->alias_supply;
+ 	}
++	mutex_unlock(&regulator_list_mutex);
+ }
+ 
+ static int of_node_match(struct device *dev, const void *data)
+@@ -1445,6 +1447,7 @@ static struct regulator_dev *regulator_dev_lookup(struct device *dev,
+ 		node = of_get_regulator(dev, supply);
+ 		if (node) {
+ 			r = of_find_regulator_by_node(node);
++			of_node_put(node);
+ 			if (r)
+ 				return r;
+ 			*ret = -EPROBE_DEFER;
+@@ -1779,22 +1782,26 @@ int regulator_register_supply_alias(struct device *dev, const char *id,
+ 				    const char *alias_id)
+ {
+ 	struct regulator_supply_alias *map;
++	struct regulator_supply_alias *new_map;
+ 
+-	map = regulator_find_supply_alias(dev, id);
+-	if (map)
+-		return -EEXIST;
+-
+-	map = kzalloc(sizeof(struct regulator_supply_alias), GFP_KERNEL);
+-	if (!map)
++	new_map = kzalloc(sizeof(struct regulator_supply_alias), GFP_KERNEL);
++	if (!new_map)
+ 		return -ENOMEM;
+ 
+-	map->src_dev = dev;
+-	map->src_supply = id;
+-	map->alias_dev = alias_dev;
+-	map->alias_supply = alias_id;
+-
+-	list_add(&map->list, &regulator_supply_alias_list);
++	mutex_lock(&regulator_list_mutex);
++	map = regulator_find_supply_alias(dev, id);
++	if (map) {
++		mutex_unlock(&regulator_list_mutex);
++		kfree(new_map);
++		return -EEXIST;
++	}
+ 
++	new_map->src_dev = dev;
++	new_map->src_supply = id;
++	new_map->alias_dev = alias_dev;
++	new_map->alias_supply = alias_id;
++	list_add(&new_map->list, &regulator_supply_alias_list);
++	mutex_unlock(&regulator_list_mutex);
+ 	pr_info("Adding alias for supply %s,%s -> %s,%s\n",
+ 		id, dev_name(dev), alias_id, dev_name(alias_dev));
+ 
+@@ -1814,11 +1821,13 @@ void regulator_unregister_supply_alias(struct device *dev, const char *id)
+ {
+ 	struct regulator_supply_alias *map;
+ 
++	mutex_lock(&regulator_list_mutex);
+ 	map = regulator_find_supply_alias(dev, id);
+ 	if (map) {
+ 		list_del(&map->list);
+ 		kfree(map);
+ 	}
++	mutex_unlock(&regulator_list_mutex);
+ }
+ EXPORT_SYMBOL_GPL(regulator_unregister_supply_alias);
+ 
+diff --git a/drivers/rtc/interface.c b/drivers/rtc/interface.c
+index 9cad172618..281c17c9a0 100644
+--- a/drivers/rtc/interface.c
++++ b/drivers/rtc/interface.c
+@@ -857,13 +857,18 @@ void rtc_timer_do_work(struct work_struct *work)
+ 	struct timerqueue_node *next;
+ 	ktime_t now;
+ 	struct rtc_time tm;
++	int err;
+ 
+ 	struct rtc_device *rtc =
+ 		container_of(work, struct rtc_device, irqwork);
+ 
+ 	mutex_lock(&rtc->ops_lock);
+ again:
+-	__rtc_read_time(rtc, &tm);
++	err = __rtc_read_time(rtc, &tm);
++	if (err) {
++		mutex_unlock(&rtc->ops_lock);
++		return;
++	}
+ 	now = rtc_tm_to_ktime(tm);
+ 	while ((next = timerqueue_getnext(&rtc->timerqueue))) {
+ 		if (next->expires.tv64 > now.tv64)
+diff --git a/drivers/scsi/hosts.c b/drivers/scsi/hosts.c
+index 6365480300..d1782fa816 100644
+--- a/drivers/scsi/hosts.c
++++ b/drivers/scsi/hosts.c
+@@ -173,6 +173,7 @@ void scsi_remove_host(struct Scsi_Host *shost)
+ 	scsi_forget_host(shost);
+ 	mutex_unlock(&shost->scan_mutex);
+ 	scsi_proc_host_rm(shost);
++	scsi_proc_hostdir_rm(shost->hostt);
+ 
+ 	spin_lock_irqsave(shost->host_lock, flags);
+ 	if (scsi_host_set_state(shost, SHOST_DEL))
+@@ -322,6 +323,7 @@ static void scsi_host_dev_release(struct device *dev)
+ 	struct request_queue *q;
+ 	void *queuedata;
+ 
++	/* In case scsi_remove_host() has not been called. */
+ 	scsi_proc_hostdir_rm(shost->hostt);
+ 
+ 	if (shost->tmf_work_q)
+diff --git a/drivers/scsi/sg.c b/drivers/scsi/sg.c
+index 237628742e..369cc8eac5 100644
+--- a/drivers/scsi/sg.c
++++ b/drivers/scsi/sg.c
+@@ -207,7 +207,7 @@ static void sg_link_reserve(Sg_fd * sfp, Sg_request * srp, int size);
+ static void sg_unlink_reserve(Sg_fd * sfp, Sg_request * srp);
+ static Sg_fd *sg_add_sfp(Sg_device * sdp);
+ static void sg_remove_sfp(struct kref *);
+-static Sg_request *sg_get_rq_mark(Sg_fd * sfp, int pack_id);
++static Sg_request *sg_get_rq_mark(Sg_fd * sfp, int pack_id, bool *busy);
+ static Sg_request *sg_add_request(Sg_fd * sfp);
+ static int sg_remove_request(Sg_fd * sfp, Sg_request * srp);
+ static Sg_device *sg_get_dev(int dev);
+@@ -407,7 +407,6 @@ sg_release(struct inode *inode, struct file *filp)
+ 
+ 	mutex_lock(&sdp->open_rel_lock);
+ 	scsi_autopm_put_device(sdp->device);
+-	kref_put(&sfp->f_ref, sg_remove_sfp);
+ 	sdp->open_cnt--;
+ 
+ 	/* possibly many open()s waiting on exlude clearing, start many;
+@@ -419,6 +418,7 @@ sg_release(struct inode *inode, struct file *filp)
+ 		wake_up_interruptible(&sdp->open_wait);
+ 	}
+ 	mutex_unlock(&sdp->open_rel_lock);
++	kref_put(&sfp->f_ref, sg_remove_sfp);
+ 	return 0;
+ }
+ 
+@@ -429,6 +429,7 @@ sg_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
+ 	Sg_fd *sfp;
+ 	Sg_request *srp;
+ 	int req_pack_id = -1;
++	bool busy;
+ 	sg_io_hdr_t *hp;
+ 	struct sg_header *old_hdr = NULL;
+ 	int retval = 0;
+@@ -476,25 +477,19 @@ sg_read(struct file *filp, char __user *buf, size_t count, loff_t * ppos)
+ 		} else
+ 			req_pack_id = old_hdr->pack_id;
+ 	}
+-	srp = sg_get_rq_mark(sfp, req_pack_id);
++	srp = sg_get_rq_mark(sfp, req_pack_id, &busy);
+ 	if (!srp) {		/* now wait on packet to arrive */
+-		if (atomic_read(&sdp->detaching)) {
+-			retval = -ENODEV;
+-			goto free_old_hdr;
+-		}
+ 		if (filp->f_flags & O_NONBLOCK) {
+ 			retval = -EAGAIN;
+ 			goto free_old_hdr;
+ 		}
+ 		retval = wait_event_interruptible(sfp->read_wait,
+-			(atomic_read(&sdp->detaching) ||
+-			(srp = sg_get_rq_mark(sfp, req_pack_id))));
+-		if (atomic_read(&sdp->detaching)) {
+-			retval = -ENODEV;
+-			goto free_old_hdr;
+-		}
+-		if (retval) {
+-			/* -ERESTARTSYS as signal hit process */
++			((srp = sg_get_rq_mark(sfp, req_pack_id, &busy)) ||
++			(!busy && atomic_read(&sdp->detaching))));
++		if (!srp) {
++			/* signal or detaching */
++			if (!retval)
++				retval = -ENODEV;
+ 			goto free_old_hdr;
+ 		}
+ 	}
+@@ -949,9 +944,7 @@ sg_ioctl(struct file *filp, unsigned int cmd_in, unsigned long arg)
+ 		if (result < 0)
+ 			return result;
+ 		result = wait_event_interruptible(sfp->read_wait,
+-			(srp_done(sfp, srp) || atomic_read(&sdp->detaching)));
+-		if (atomic_read(&sdp->detaching))
+-			return -ENODEV;
++			srp_done(sfp, srp));
+ 		write_lock_irq(&sfp->rq_list_lock);
+ 		if (srp->done) {
+ 			srp->done = 2;
+@@ -1655,10 +1648,35 @@ sg_remove_device(struct device *cl_dev, struct class_interface *cl_intf)
+ }
+ 
+ module_param_named(scatter_elem_sz, scatter_elem_sz, int, S_IRUGO | S_IWUSR);
+-module_param_named(def_reserved_size, def_reserved_size, int,
+-		   S_IRUGO | S_IWUSR);
+ module_param_named(allow_dio, sg_allow_dio, int, S_IRUGO | S_IWUSR);
+ 
++static int def_reserved_size_set(const char *val, const struct kernel_param *kp)
++{
++	int size, ret;
++
++	if (!val)
++		return -EINVAL;
++
++	ret = kstrtoint(val, 0, &size);
++	if (ret)
++		return ret;
++
++	/* limit to 1 MB */
++	if (size < 0 || size > 1048576)
++		return -ERANGE;
++
++	def_reserved_size = size;
++	return 0;
++}
++
++static const struct kernel_param_ops def_reserved_size_ops = {
++	.set	= def_reserved_size_set,
++	.get	= param_get_int,
++};
++
++module_param_cb(def_reserved_size, &def_reserved_size_ops, &def_reserved_size,
++		   S_IRUGO | S_IWUSR);
++
+ MODULE_AUTHOR("Douglas Gilbert");
+ MODULE_DESCRIPTION("SCSI generic (sg) driver");
+ MODULE_LICENSE("GPL");
+@@ -2105,19 +2123,28 @@ sg_unlink_reserve(Sg_fd * sfp, Sg_request * srp)
+ }
+ 
+ static Sg_request *
+-sg_get_rq_mark(Sg_fd * sfp, int pack_id)
++sg_get_rq_mark(Sg_fd * sfp, int pack_id, bool *busy)
+ {
+ 	Sg_request *resp;
+ 	unsigned long iflags;
+ 
++	*busy = false;
+ 	write_lock_irqsave(&sfp->rq_list_lock, iflags);
+ 	list_for_each_entry(resp, &sfp->rq_list, entry) {
+-		/* look for requests that are ready + not SG_IO owned */
+-		if ((1 == resp->done) && (!resp->sg_io_owned) &&
++		/* look for requests that are not SG_IO owned */
++		if ((!resp->sg_io_owned) &&
+ 		    ((-1 == pack_id) || (resp->header.pack_id == pack_id))) {
+-			resp->done = 2;	/* guard against other readers */
+-			write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+-			return resp;
++			switch (resp->done) {
++			case 0: /* request active */
++				*busy = true;
++				break;
++			case 1: /* request done; response ready to return */
++				resp->done = 2;	/* guard against other readers */
++				write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
++				return resp;
++			case 2: /* response already being returned */
++				break;
++			}
+ 		}
+ 	}
+ 	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+@@ -2171,6 +2198,15 @@ sg_remove_request(Sg_fd * sfp, Sg_request * srp)
+ 		res = 1;
+ 	}
+ 	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
++
++	/*
++	 * If the device is detaching, wakeup any readers in case we just
++	 * removed the last response, which would leave nothing for them to
++	 * return other than -ENODEV.
++	 */
++	if (unlikely(atomic_read(&sfp->parentdp->detaching)))
++		wake_up_interruptible_all(&sfp->read_wait);
++
+ 	return res;
+ }
+ 
+@@ -2234,9 +2270,17 @@ sg_remove_sfp_usercontext(struct work_struct *work)
+ 	write_lock_irqsave(&sfp->rq_list_lock, iflags);
+ 	while (!list_empty(&sfp->rq_list)) {
+ 		srp = list_first_entry(&sfp->rq_list, Sg_request, entry);
+-		sg_finish_rem_req(srp);
+ 		list_del(&srp->entry);
++		write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
++
++		sg_finish_rem_req(srp);
++		/*
++		 * sg_rq_end_io() uses srp->parentfp. Hence, only clear
++		 * srp->parentfp after blk_mq_free_request() has been called.
++		 */
+ 		srp->parentfp = NULL;
++
++		write_lock_irqsave(&sfp->rq_list_lock, iflags);
+ 	}
+ 	write_unlock_irqrestore(&sfp->rq_list_lock, iflags);
+ 
+diff --git a/drivers/spmi/spmi.c b/drivers/spmi/spmi.c
+index a62ae9061f..20e4bc5c50 100644
+--- a/drivers/spmi/spmi.c
++++ b/drivers/spmi/spmi.c
+@@ -355,7 +355,8 @@ static int spmi_drv_remove(struct device *dev)
+ 	const struct spmi_driver *sdrv = to_spmi_driver(dev->driver);
+ 
+ 	pm_runtime_get_sync(dev);
+-	sdrv->remove(to_spmi_device(dev));
++	if (sdrv->remove)
++		sdrv->remove(to_spmi_device(dev));
+ 	pm_runtime_put_noidle(dev);
+ 
+ 	pm_runtime_disable(dev);
+diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
+index ba86dc7125..46bcd4159d 100644
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -1772,7 +1772,8 @@ int thermal_zone_bind_cooling_device(struct thermal_zone_device *tz,
+ 	if (result)
+ 		goto release_idr;
+ 
+-	sprintf(dev->attr_name, "cdev%d_trip_point", dev->id);
++	snprintf(dev->attr_name, sizeof(dev->attr_name), "cdev%d_trip_point",
++		 dev->id);
+ 	sysfs_attr_init(&dev->attr.attr);
+ 	dev->attr.attr.name = dev->attr_name;
+ 	dev->attr.attr.mode = 0444;
+@@ -1781,7 +1782,8 @@ int thermal_zone_bind_cooling_device(struct thermal_zone_device *tz,
+ 	if (result)
+ 		goto remove_symbol_link;
+ 
+-	sprintf(dev->weight_attr_name, "cdev%d_weight", dev->id);
++	snprintf(dev->weight_attr_name, sizeof(dev->weight_attr_name),
++		 "cdev%d_weight", dev->id);
+ 	sysfs_attr_init(&dev->weight_attr.attr);
+ 	dev->weight_attr.attr.name = dev->weight_attr_name;
+ 	dev->weight_attr.attr.mode = S_IWUSR | S_IRUGO;
+diff --git a/drivers/tty/serial/serial_core.c b/drivers/tty/serial/serial_core.c
+index d8dffcb6f5..7d24e5865c 100644
+--- a/drivers/tty/serial/serial_core.c
++++ b/drivers/tty/serial/serial_core.c
+@@ -771,6 +771,14 @@ static int uart_set_info(struct tty_struct *tty, struct tty_port *port,
+ 	new_flags = new_info->flags;
+ 	old_custom_divisor = uport->custom_divisor;
+ 
++	if (!(uport->flags & UPF_FIXED_PORT)) {
++		unsigned int uartclk = new_info->baud_base * 16;
++		/* check needs to be done here before other settings made */
++		if (uartclk == 0) {
++			retval = -EINVAL;
++			goto exit;
++		}
++	}
+ 	if (!capable(CAP_SYS_ADMIN)) {
+ 		retval = -EPERM;
+ 		if (change_irq || change_port ||
+diff --git a/drivers/tty/tty_buffer.c b/drivers/tty/tty_buffer.c
+index 832aec1f14..276c378686 100644
+--- a/drivers/tty/tty_buffer.c
++++ b/drivers/tty/tty_buffer.c
+@@ -166,7 +166,8 @@ static struct tty_buffer *tty_buffer_alloc(struct tty_port *port, size_t size)
+ 	   have queued and recycle that ? */
+ 	if (atomic_read(&port->buf.mem_used) > port->buf.mem_limit)
+ 		return NULL;
+-	p = kmalloc(sizeof(struct tty_buffer) + 2 * size, GFP_ATOMIC);
++	p = kmalloc(sizeof(struct tty_buffer) + 2 * size,
++		    GFP_ATOMIC | __GFP_NOWARN);
+ 	if (p == NULL)
+ 		return NULL;
+ 
+diff --git a/drivers/tty/tty_io.c b/drivers/tty/tty_io.c
+index c896b4e98a..235c21766d 100644
+--- a/drivers/tty/tty_io.c
++++ b/drivers/tty/tty_io.c
+@@ -1373,11 +1373,13 @@ static struct tty_struct *tty_driver_lookup_tty(struct tty_driver *driver,
+ {
+ 	struct tty_struct *tty;
+ 
+-	if (driver->ops->lookup)
++	if (driver->ops->lookup) {
+ 		tty = driver->ops->lookup(driver, inode, idx);
+-	else
++	} else {
++		if (idx >= driver->num)
++			return ERR_PTR(-EINVAL);
+ 		tty = driver->ttys[idx];
+-
++	}
+ 	if (!IS_ERR(tty))
+ 		tty_kref_get(tty);
+ 	return tty;
+@@ -3257,8 +3259,10 @@ static int tty_cdev_add(struct tty_driver *driver, dev_t dev,
+ 	driver->cdevs[index]->ops = &tty_fops;
+ 	driver->cdevs[index]->owner = driver->owner;
+ 	err = cdev_add(driver->cdevs[index], dev, count);
+-	if (err)
++	if (err) {
+ 		kobject_put(&driver->cdevs[index]->kobj);
++		driver->cdevs[index] = NULL;
++	}
+ 	return err;
+ }
+ 
+@@ -3388,7 +3392,7 @@ void tty_unregister_device(struct tty_driver *driver, unsigned index)
+ {
+ 	device_destroy(tty_class,
+ 		MKDEV(driver->major, driver->minor_start) + index);
+-	if (!(driver->flags & TTY_DRIVER_DYNAMIC_ALLOC)) {
++	if (!(driver->flags & TTY_DRIVER_DYNAMIC_ALLOC) && driver->cdevs[index]) {
+ 		cdev_del(driver->cdevs[index]);
+ 		driver->cdevs[index] = NULL;
+ 	}
+diff --git a/drivers/video/fbdev/core/fbcvt.c b/drivers/video/fbdev/core/fbcvt.c
+index 55d2bd0ce5..0b391c7846 100644
+--- a/drivers/video/fbdev/core/fbcvt.c
++++ b/drivers/video/fbdev/core/fbcvt.c
+@@ -323,7 +323,7 @@ int fb_find_mode_cvt(struct fb_videomode *mode, int margins, int rb)
+ 	cvt.f_refresh = cvt.refresh;
+ 	cvt.interlace = 1;
+ 
+-	if (!cvt.xres || !cvt.yres || !cvt.refresh) {
++	if (!cvt.xres || !cvt.yres || !cvt.refresh || cvt.f_refresh > INT_MAX) {
+ 		printk(KERN_INFO "fbcvt: Invalid input parameters\n");
+ 		return 1;
+ 	}
+diff --git a/drivers/video/fbdev/core/fbmon.c b/drivers/video/fbdev/core/fbmon.c
+index 0a5b3f8446..c94a66dbc3 100644
+--- a/drivers/video/fbdev/core/fbmon.c
++++ b/drivers/video/fbdev/core/fbmon.c
+@@ -1309,7 +1309,7 @@ int fb_get_mode(int flags, u32 val, struct fb_var_screeninfo *var, struct fb_inf
+ int fb_videomode_from_videomode(const struct videomode *vm,
+ 				struct fb_videomode *fbmode)
+ {
+-	unsigned int htotal, vtotal;
++	unsigned int htotal, vtotal, total;
+ 
+ 	fbmode->xres = vm->hactive;
+ 	fbmode->left_margin = vm->hback_porch;
+@@ -1342,8 +1342,9 @@ int fb_videomode_from_videomode(const struct videomode *vm,
+ 	vtotal = vm->vactive + vm->vfront_porch + vm->vback_porch +
+ 		 vm->vsync_len;
+ 	/* prevent division by zero */
+-	if (htotal && vtotal) {
+-		fbmode->refresh = vm->pixelclock / (htotal * vtotal);
++	total = htotal * vtotal;
++	if (total) {
++		fbmode->refresh = vm->pixelclock / total;
+ 	/* a mode must have htotal and vtotal != 0 or it is invalid */
+ 	} else {
+ 		fbmode->refresh = 0;

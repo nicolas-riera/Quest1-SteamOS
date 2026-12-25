@@ -16,7 +16,8 @@ def header(patch):
 
 
 def test_the_kernel_is_built_with_each_of_them():
-    names = re.search(r"\n\tfor s in ([a-z0-9 -]+); do\n\t\tgit -C kernel apply \"\$P/kernel/sec-\$s\.patch\"\n\tdone\n", BUILD)[1].split()
+    names = re.search(r"\n\tfor s in ([a-z0-9 \\\n\t-]+); do\n\t\tgit -C kernel apply \"\$P/kernel/sec-\$s\.patch\"\n\tdone\n", BUILD)[1]
+    names = names.replace("\\", " ").split()
     assert sorted("sec-%s.patch" % n for n in names) == [p.name for p in PATCHES]
     assert len(names) == len(set(names))
 
@@ -33,9 +34,9 @@ def test_each_names_the_published_commits_it_holds():
 
 
 def test_two_patches_do_not_touch_the_same_file():
-    """So that one can be left out alone."""
+    """So that one can be left out alone (CIP's per-area files after 4.4.302 excepted: they apply in order)."""
     seen = {}
-    for p in PATCHES:
+    for p in [p for p in PATCHES if not p.name.startswith("sec-cip-")]:
         for f in re.findall(r"^\+\+\+ b/(\S+)", p.read_text(encoding="utf-8"), re.M):
             assert f not in seen, "%s: %s and %s" % (f, seen.get(f), p.name)
             seen[f] = p.name

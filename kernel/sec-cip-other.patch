@@ -1,0 +1,554 @@
+other: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  13e00fdc9236 6d8a3279f -
+    Eric Dumazet: net: add skb_header_pointer_careful() helper
+  9eeabdf17fa0 e410676af CVE-2022-48809
+    Antoine Tenart: net: fix a memleak when uncloning an skb dst and its metadata
+  85d0b4dbd74b dc69bdfc5 CVE-2022-49602
+    Kuniyuki Iwashima: ip: Fix a data-race around sysctl_fwmark_reflect.
+  1a0008f9df59 5ecdc984c CVE-2022-49601
+    Kuniyuki Iwashima: tcp/dccp: Fix a data-race around sysctl_tcp_fwmark_accept.
+  2af28b241eea 0b0a5aa07 CVE-2022-50094
+    David Collins: spmi: trace: fix stack-out-of-bound access in SPMI tracing functions
+  46653972e3ea db45a8b3f CVE-2022-49870
+    Gaosheng Cui: capabilities: fix undefined behavior in bit shift for CAP_TO_MASK
+  3a3f1e573a10 19a80ba64 CVE-2023-53397
+    Dan Carpenter: modpost: fix off by one in is_executable_section()
+  d11b0df7ddf1 0dff7a971 CVE-2023-1206
+    Stewart Smith: tcp: Reduce chance of collisions in inet6_hashfn().
+  56b5c3e67b0f dd0449739 CVE-2023-53519
+    Yunfei Dong: media: v4l2-mem2mem: add lock to protect parameter num_rdy
+  e017671f534d 5f49ceb06 CVE-2024-53142
+    David Disseldorp: initramfs: avoid filename buffer overrun
+  a6d75ecee2bf 4c0bc2f97 CVE-2024-56659
+    Eric Dumazet: net: lapb: increase LAPB_HEADER_LEN
+  f04aad36a07c a497e81b3 CVE-2025-40040
+    Jakub Acs: mm/ksm: fix flag-dropping behavior in ksm_madvise
+  4f493a6079b5 363c9eb60 CVE-2025-71239
+    Jeffrey Bencteux: audit: add fchmodat2() to change attributes class
+  bcb90a2834c7 d58dd5c8c CVE-2026-23241
+    Jeffrey Bencteux: audit: add missing syscalls to read class
+  b3a6df291fec 9ab5b06a6 CVE-2026-23439
+    Xiang Mei: udp_tunnel: fix NULL deref caused by udp_sock_create6 when CONFIG_IPV6=n
+  4c5e7f0fcd59 65fd91506 CVE-2026-31466
+    Jinjiang Tu: mm/huge_memory: fix folio isn't locked in softleaf_to_folio()
+  b72f0db64205 5fafea553 CVE-2026-72421
+    Kuniyuki Iwashima: ipv4: fib: Don't ignore error route in local/main tables.
+  d335dcc6f521 c2ee07e1e CVE-2026-72351
+    Qihang: gue: validate REMCSUM private option length
+  3b9a324e646d c69538a72 CVE-2026-80731
+    Qihang Tang: net: remove CAP_SYS_RAWIO zero-padding in dev_validate_header
+  e0b5252a5938 e2df2dd71 CVE-2026-68376
+    Xin Long: sctp: fix auth_hmacs array size in struct sctp_cookie
+  0e243671bc7b add0e1f1f CVE-2026-74630
+    Kyle Zeng: ipv6: prevent in6_dev_get() from resurrecting inet6_dev
+  3ca9982a8882 525aa6a1f CVE-2026-72435
+    Jozsef Kadlecsik: netfilter: ipset: fix order of kfree_rcu() and rcu_assign_pointer()
+  c75ef2137e74 73a1f132b CVE-2026-90103
+    Junrui Luo: NFSv4.2: fix LAYOUTSTATS send buffer exhaustion
+  a4bc41504690 f1aabc200 CVE-2026-93189
+    Philipp Weber: HID: core: quiesce input in hid_hw_stop() to prevent use-after-free
+  2566866fc309 95f4bc435 CVE-2026-98621
+    Jérémy Jean: net: gue: reject invalid REMCSUM offsets
+
+diff --git a/include/asm-generic/audit_change_attr.h b/include/asm-generic/audit_change_attr.h
+index a186553733..94a5dd91d3 100644
+--- a/include/asm-generic/audit_change_attr.h
++++ b/include/asm-generic/audit_change_attr.h
+@@ -19,6 +19,9 @@ __NR_fremovexattr,
+ __NR_fchownat,
+ __NR_fchmodat,
+ #endif
++#ifdef __NR_fchmodat2
++__NR_fchmodat2,
++#endif
+ #ifdef __NR_chown32
+ __NR_chown32,
+ __NR_fchown32,
+diff --git a/include/asm-generic/audit_read.h b/include/asm-generic/audit_read.h
+index 3b249cb857..951d7efd0b 100644
+--- a/include/asm-generic/audit_read.h
++++ b/include/asm-generic/audit_read.h
+@@ -3,9 +3,15 @@ __NR_readlink,
+ #endif
+ __NR_quotactl,
+ __NR_listxattr,
++#ifdef __NR_listxattrat
++__NR_listxattrat,
++#endif
+ __NR_llistxattr,
+ __NR_flistxattr,
+ __NR_getxattr,
++#ifdef __NR_getxattrat
++__NR_getxattrat,
++#endif
+ __NR_lgetxattr,
+ __NR_fgetxattr,
+ #ifdef __NR_readlinkat
+diff --git a/include/linux/hid.h b/include/linux/hid.h
+index e784f87a03..0137cc3262 100644
+--- a/include/linux/hid.h
++++ b/include/linux/hid.h
+@@ -995,9 +995,16 @@ static inline int __must_check hid_hw_start(struct hid_device *hdev,
+  *
+  * This is usually called from remove function or from probe when something
+  * failed and hid_hw_start was called already.
++ *
++ * If the caller enabled HID input via hid_device_io_start() and is unwinding
++ * without an explicit hid_device_io_stop(), quiesce input first so that
++ * in-flight reports cannot reach handlers (e.g. hidraw_report_event) whose
++ * backing objects hid_disconnect() is about to free.
+  */
+ static inline void hid_hw_stop(struct hid_device *hdev)
+ {
++	if (hdev->io_started)
++		hid_device_io_stop(hdev);
+ 	hid_disconnect(hdev);
+ 	hdev->ll_driver->stop(hdev);
+ }
+diff --git a/include/linux/mm.h b/include/linux/mm.h
+index bb52c38205..38f72db240 100644
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -172,7 +172,7 @@ extern unsigned int kobjsize(const void *objp);
+ #define VM_MIXEDMAP	0x10000000	/* Can contain "struct page" and pure PFN pages */
+ #define VM_HUGEPAGE	0x20000000	/* MADV_HUGEPAGE marked this vma */
+ #define VM_NOHUGEPAGE	0x40000000	/* MADV_NOHUGEPAGE marked this vma */
+-#define VM_MERGEABLE	0x80000000	/* KSM may merge identical pages */
++#define VM_MERGEABLE	BIT(31)		/* KSM may merge identical pages */
+ 
+ #if defined(CONFIG_X86)
+ # define VM_PAT		VM_ARCH_1	/* PAT reserves whole VMA at once (x86) */
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index e1a970a9c2..5aac22dbf0 100644
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -2565,11 +2565,6 @@ static inline bool dev_validate_header(const struct net_device *dev,
+ 	if (len < dev->min_header_len)
+ 		return false;
+ 
+-	if (capable(CAP_SYS_RAWIO)) {
+-		memset(ll_header + len, 0, dev->hard_header_len - len);
+-		return true;
+-	}
+-
+ 	if (dev->header_ops && dev->header_ops->validate)
+ 		return dev->header_ops->validate(ll_header, len);
+ 
+diff --git a/include/linux/netfilter/ipset/ip_set_comment.h b/include/linux/netfilter/ipset/ip_set_comment.h
+index 9f34204978..0bd719d6f0 100644
+--- a/include/linux/netfilter/ipset/ip_set_comment.h
++++ b/include/linux/netfilter/ipset/ip_set_comment.h
+@@ -27,8 +27,8 @@ ip_set_init_comment(struct ip_set_comment *comment,
+ 	size_t len = ext->comment ? strlen(ext->comment) : 0;
+ 
+ 	if (unlikely(c)) {
+-		kfree_rcu(c, rcu);
+ 		rcu_assign_pointer(comment->c, NULL);
++		kfree_rcu(c, rcu);
+ 	}
+ 	if (!len)
+ 		return;
+@@ -65,8 +65,8 @@ ip_set_comment_free(struct ip_set_comment *comment)
+ 	c = rcu_dereference_protected(comment->c, 1);
+ 	if (unlikely(!c))
+ 		return;
+-	kfree_rcu(c, rcu);
+ 	rcu_assign_pointer(comment->c, NULL);
++	kfree_rcu(c, rcu);
+ }
+ 
+ #endif
+diff --git a/include/linux/nfs_xdr.h b/include/linux/nfs_xdr.h
+index 11bbae44f4..617dbee8b0 100644
+--- a/include/linux/nfs_xdr.h
++++ b/include/linux/nfs_xdr.h
+@@ -318,7 +318,7 @@ struct nfs4_layoutreturn {
+ 	int rpc_status;
+ };
+ 
+-#define PNFS_LAYOUTSTATS_MAXSIZE 256
++#define PNFS_LAYOUTSTATS_MAXSIZE 384
+ 
+ struct nfs42_layoutstat_args;
+ struct nfs42_layoutstat_devinfo;
+diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+index f929632117..f4930a55ac 100644
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -2994,6 +2994,18 @@ skb_header_pointer(const struct sk_buff *skb, int offset, int len, void *buffer)
+ 				    skb_headlen(skb), buffer);
+ }
+ 
++/* Variant of skb_header_pointer() where @offset is user-controlled
++ * and potentially negative.
++ */
++static inline void * __must_check
++skb_header_pointer_careful(const struct sk_buff *skb, int offset,
++			   int len, void *buffer)
++{
++	if (unlikely(offset < 0 && -offset > skb_headroom(skb)))
++		return NULL;
++	return skb_header_pointer(skb, offset, len, buffer);
++}
++
+ /**
+  *	skb_needs_linearize - check if we need to linearize a given skb
+  *			      depending on the given device features.
+diff --git a/include/linux/swapops.h b/include/linux/swapops.h
+index 5c3a5f3e7e..fdfedf17f7 100644
+--- a/include/linux/swapops.h
++++ b/include/linux/swapops.h
+@@ -122,6 +122,12 @@ static inline int is_write_migration_entry(swp_entry_t entry)
+ static inline struct page *migration_entry_to_page(swp_entry_t entry)
+ {
+ 	struct page *p = pfn_to_page(swp_offset(entry));
++	/*
++	 * Ensure we do not race with split, which might alter tail pages
++	 * into new folios and thus result in observing an unlocked page.
++	 * This matches the write barrier in __split_huge_page_tail().
++	 */
++	smp_rmb();
+ 	/*
+ 	 * Any use of migration entries may only occur while the
+ 	 * corresponding page is locked
+diff --git a/include/media/v4l2-mem2mem.h b/include/media/v4l2-mem2mem.h
+index 5a9597dd1e..a7cb282860 100644
+--- a/include/media/v4l2-mem2mem.h
++++ b/include/media/v4l2-mem2mem.h
+@@ -172,7 +172,14 @@ void v4l2_m2m_buf_queue(struct v4l2_m2m_ctx *m2m_ctx,
+ static inline
+ unsigned int v4l2_m2m_num_src_bufs_ready(struct v4l2_m2m_ctx *m2m_ctx)
+ {
+-	return m2m_ctx->out_q_ctx.num_rdy;
++	unsigned int num_buf_rdy;
++	unsigned long flags;
++
++	spin_lock_irqsave(&m2m_ctx->out_q_ctx.rdy_spinlock, flags);
++	num_buf_rdy = m2m_ctx->out_q_ctx.num_rdy;
++	spin_unlock_irqrestore(&m2m_ctx->out_q_ctx.rdy_spinlock, flags);
++
++	return num_buf_rdy;
+ }
+ 
+ /**
+@@ -184,7 +191,14 @@ unsigned int v4l2_m2m_num_src_bufs_ready(struct v4l2_m2m_ctx *m2m_ctx)
+ static inline
+ unsigned int v4l2_m2m_num_dst_bufs_ready(struct v4l2_m2m_ctx *m2m_ctx)
+ {
+-	return m2m_ctx->cap_q_ctx.num_rdy;
++	unsigned int num_buf_rdy;
++	unsigned long flags;
++
++	spin_lock_irqsave(&m2m_ctx->cap_q_ctx.rdy_spinlock, flags);
++	num_buf_rdy = m2m_ctx->cap_q_ctx.num_rdy;
++	spin_unlock_irqrestore(&m2m_ctx->cap_q_ctx.rdy_spinlock, flags);
++
++	return num_buf_rdy;
+ }
+ 
+ void *v4l2_m2m_next_buf(struct v4l2_m2m_queue_ctx *q_ctx);
+diff --git a/include/net/addrconf.h b/include/net/addrconf.h
+index aedf0ce449..7611a16f99 100644
+--- a/include/net/addrconf.h
++++ b/include/net/addrconf.h
+@@ -285,8 +285,8 @@ static inline struct inet6_dev *in6_dev_get(const struct net_device *dev)
+ 
+ 	rcu_read_lock();
+ 	idev = rcu_dereference(dev->ip6_ptr);
+-	if (idev)
+-		atomic_inc(&idev->refcnt);
++	if (idev && !atomic_inc_not_zero(&idev->refcnt))
++		idev = NULL;
+ 	rcu_read_unlock();
+ 	return idev;
+ }
+diff --git a/include/net/dst_metadata.h b/include/net/dst_metadata.h
+index 4cee368cb9..4303a28aa2 100644
+--- a/include/net/dst_metadata.h
++++ b/include/net/dst_metadata.h
+@@ -97,7 +97,6 @@ static inline struct metadata_dst *tun_dst_unclone(struct sk_buff *skb)
+ 	memcpy(&new_md->u.tun_info, &md_dst->u.tun_info,
+ 	       sizeof(struct ip_tunnel_info) + md_size);
+ 	skb_dst_drop(skb);
+-	dst_hold(&new_md->dst);
+ 	skb_dst_set(skb, &new_md->dst);
+ 	return new_md;
+ }
+diff --git a/include/net/gue.h b/include/net/gue.h
+index 3f28ec7f1c..6cb08b5373 100644
+--- a/include/net/gue.h
++++ b/include/net/gue.h
+@@ -76,12 +76,13 @@ static inline size_t guehdr_flags_len(__be16 flags)
+ 
+ static inline size_t guehdr_priv_flags_len(__be32 flags)
+ {
+-	return 0;
++	return (flags & GUE_PFLAG_REMCSUM) ? GUE_PLEN_REMCSUM : 0;
+ }
+ 
+ /* Validate standard and private flags. Returns non-zero (meaning invalid)
+- * if there is an unknown standard or private flags, or the options length for
+- * the flags exceeds the options length specific in hlen of the GUE header.
++ * if there is an unknown standard or private flags, if the options length for
++ * the flags exceeds the options length specified in hlen of the GUE header, or
++ * if a private option contains invalid data.
+  */
+ static inline int validate_gue_flags(struct guehdr *guehdr,
+ 				     size_t optlen)
+@@ -100,14 +101,25 @@ static inline int validate_gue_flags(struct guehdr *guehdr,
+ 		/* Private flags are last four bytes accounted in
+ 		 * guehdr_flags_len
+ 		 */
+-		flags = *(__be32 *)((void *)&guehdr[1] + len - GUE_LEN_PRIV);
++		void *data = (void *)&guehdr[1] + len;
++		__be32 pflags = *(__be32 *)(data - GUE_LEN_PRIV);
+ 
+-		if (flags & ~GUE_PFLAGS_ALL)
++		if (pflags & ~GUE_PFLAGS_ALL)
+ 			return 1;
+ 
+-		len += guehdr_priv_flags_len(flags);
++		len += guehdr_priv_flags_len(pflags);
+ 		if (len > optlen)
+ 			return 1;
++
++		if (pflags & GUE_PFLAG_REMCSUM) {
++			__be16 *pd = data;
++
++			/* The field offset pd[1] must not be less
++			 * than the start pd[0].
++			 */
++			if (ntohs(pd[1]) < ntohs(pd[0]))
++				return 1;
++		}
+ 	}
+ 
+ 	return 0;
+diff --git a/include/net/inet_sock.h b/include/net/inet_sock.h
+index 95aa999f31..0714ec4d69 100644
+--- a/include/net/inet_sock.h
++++ b/include/net/inet_sock.h
+@@ -107,7 +107,8 @@ static inline struct inet_request_sock *inet_rsk(const struct request_sock *sk)
+ 
+ static inline u32 inet_request_mark(const struct sock *sk, struct sk_buff *skb)
+ {
+-	if (!sk->sk_mark && sock_net(sk)->ipv4.sysctl_tcp_fwmark_accept)
++	if (!sk->sk_mark &&
++	    READ_ONCE(sock_net(sk)->ipv4.sysctl_tcp_fwmark_accept))
+ 		return skb->mark;
+ 
+ 	return sk->sk_mark;
+diff --git a/include/net/ip.h b/include/net/ip.h
+index f18c7ff60d..a2fbd7ae74 100644
+--- a/include/net/ip.h
++++ b/include/net/ip.h
+@@ -268,7 +268,7 @@ void ipfrag_init(void);
+ void ip_static_sysctl_init(void);
+ 
+ #define IP4_REPLY_MARK(net, mark) \
+-	((net)->ipv4.sysctl_fwmark_reflect ? (mark) : 0)
++	(READ_ONCE((net)->ipv4.sysctl_fwmark_reflect) ? (mark) : 0)
+ 
+ static inline bool ip_is_fragment(const struct iphdr *iph)
+ {
+diff --git a/include/net/ip_fib.h b/include/net/ip_fib.h
+index b8dfab88c8..61f1fd6009 100644
+--- a/include/net/ip_fib.h
++++ b/include/net/ip_fib.h
+@@ -264,7 +264,7 @@ static inline int fib_lookup(struct net *net, struct flowi4 *flp,
+ 			     struct fib_result *res, unsigned int flags)
+ {
+ 	struct fib_table *tb;
+-	int err = -ENETUNREACH;
++	int err = -EAGAIN;
+ 
+ 	flags |= FIB_LOOKUP_NOREF;
+ 	if (net->ipv4.fib_has_custom_rules)
+@@ -278,17 +278,16 @@ static inline int fib_lookup(struct net *net, struct flowi4 *flp,
+ 	if (tb)
+ 		err = fib_table_lookup(tb, flp, res, flags);
+ 
+-	if (!err)
++	if (err != -EAGAIN)
+ 		goto out;
+ 
+ 	tb = rcu_dereference_rtnl(net->ipv4.fib_default);
+ 	if (tb)
+ 		err = fib_table_lookup(tb, flp, res, flags);
+ 
+-out:
+ 	if (err == -EAGAIN)
+ 		err = -ENETUNREACH;
+-
++out:
+ 	rcu_read_unlock();
+ 
+ 	return err;
+diff --git a/include/net/ipv6.h b/include/net/ipv6.h
+index 94880f07bc..1d964c0408 100644
+--- a/include/net/ipv6.h
++++ b/include/net/ipv6.h
+@@ -543,12 +543,8 @@ static inline u32 ipv6_addr_hash(const struct in6_addr *a)
+ /* more secured version of ipv6_addr_hash() */
+ static inline u32 __ipv6_addr_jhash(const struct in6_addr *a, const u32 initval)
+ {
+-	u32 v = (__force u32)a->s6_addr32[0] ^ (__force u32)a->s6_addr32[1];
+-
+-	return jhash_3words(v,
+-			    (__force u32)a->s6_addr32[2],
+-			    (__force u32)a->s6_addr32[3],
+-			    initval);
++	return jhash2((__force const u32 *)a->s6_addr32,
++		      ARRAY_SIZE(a->s6_addr32), initval);
+ }
+ 
+ static inline bool ipv6_addr_loopback(const struct in6_addr *a)
+diff --git a/include/net/lapb.h b/include/net/lapb.h
+index 9510f8725f..74636ccdd8 100644
+--- a/include/net/lapb.h
++++ b/include/net/lapb.h
+@@ -2,7 +2,7 @@
+ #define _LAPB_H 
+ #include <linux/lapb.h>
+ 
+-#define	LAPB_HEADER_LEN	20		/* LAPB over Ethernet + a bit more */
++#define	LAPB_HEADER_LEN MAX_HEADER		/* LAPB over Ethernet + a bit more */
+ 
+ #define	LAPB_ACK_PENDING_CONDITION	0x01
+ #define	LAPB_REJECT_CONDITION		0x02
+diff --git a/include/net/sctp/structs.h b/include/net/sctp/structs.h
+index 1d24da658f..9cf76276c9 100644
+--- a/include/net/sctp/structs.h
++++ b/include/net/sctp/structs.h
+@@ -310,7 +310,8 @@ struct sctp_cookie {
+ 	__u32 adaptation_ind;
+ 
+ 	__u8 auth_random[sizeof(sctp_paramhdr_t) + SCTP_AUTH_RANDOM_LENGTH];
+-	__u8 auth_hmacs[SCTP_AUTH_NUM_HMACS * sizeof(__u16) + 2];
++	__u8 auth_hmacs[sizeof(sctp_paramhdr_t) +
++			SCTP_AUTH_NUM_HMACS * sizeof(__u16)];
+ 	__u8 auth_chunks[sizeof(sctp_paramhdr_t) + SCTP_AUTH_MAX_CHUNKS];
+ 
+ 	/* This is a shim for my peer's INIT packet, followed by
+diff --git a/include/net/udp_tunnel.h b/include/net/udp_tunnel.h
+index 7592770d95..42ff81266d 100644
+--- a/include/net/udp_tunnel.h
++++ b/include/net/udp_tunnel.h
+@@ -45,7 +45,7 @@ int udp_sock_create6(struct net *net, struct udp_port_cfg *cfg,
+ static inline int udp_sock_create6(struct net *net, struct udp_port_cfg *cfg,
+ 				   struct socket **sockp)
+ {
+-	return 0;
++	return -EPFNOSUPPORT;
+ }
+ #endif
+ 
+diff --git a/include/trace/events/spmi.h b/include/trace/events/spmi.h
+index 62f005ef4c..7c24b99cf4 100644
+--- a/include/trace/events/spmi.h
++++ b/include/trace/events/spmi.h
+@@ -20,15 +20,15 @@ TRACE_EVENT(spmi_write_begin,
+ 		__field		( u8,         sid       )
+ 		__field		( u16,        addr      )
+ 		__field		( u8,         len       )
+-		__dynamic_array	( u8,   buf,  len + 1   )
++		__dynamic_array	( u8,   buf,  len       )
+ 	),
+ 
+ 	TP_fast_assign(
+ 		__entry->opcode = opcode;
+ 		__entry->sid    = sid;
+ 		__entry->addr   = addr;
+-		__entry->len    = len + 1;
+-		memcpy(__get_dynamic_array(buf), buf, len + 1);
++		__entry->len    = len;
++		memcpy(__get_dynamic_array(buf), buf, len);
+ 	),
+ 
+ 	TP_printk("opc=%d sid=%02d addr=0x%04x len=%d buf=0x[%*phD]",
+@@ -91,7 +91,7 @@ TRACE_EVENT(spmi_read_end,
+ 		__field		( u16,        addr      )
+ 		__field		( int,        ret       )
+ 		__field		( u8,         len       )
+-		__dynamic_array	( u8,   buf,  len + 1   )
++		__dynamic_array	( u8,   buf,  len       )
+ 	),
+ 
+ 	TP_fast_assign(
+@@ -99,8 +99,8 @@ TRACE_EVENT(spmi_read_end,
+ 		__entry->sid    = sid;
+ 		__entry->addr   = addr;
+ 		__entry->ret    = ret;
+-		__entry->len    = len + 1;
+-		memcpy(__get_dynamic_array(buf), buf, len + 1);
++		__entry->len    = len;
++		memcpy(__get_dynamic_array(buf), buf, len);
+ 	),
+ 
+ 	TP_printk("opc=%d sid=%02d addr=0x%04x ret=%d len=%02d buf=0x[%*phD]",
+diff --git a/include/uapi/linux/capability.h b/include/uapi/linux/capability.h
+index 12c37a197d..03d7623d6f 100644
+--- a/include/uapi/linux/capability.h
++++ b/include/uapi/linux/capability.h
+@@ -361,7 +361,7 @@ struct vfs_cap_data {
+  */
+ 
+ #define CAP_TO_INDEX(x)     ((x) >> 5)        /* 1 << 5 == bits in __u32 */
+-#define CAP_TO_MASK(x)      (1 << ((x) & 31)) /* mask for indexed __u32 */
++#define CAP_TO_MASK(x)      (1U << ((x) & 31)) /* mask for indexed __u32 */
+ 
+ 
+ #endif /* _UAPI_LINUX_CAPABILITY_H */
+diff --git a/init/initramfs.c b/init/initramfs.c
+index 52059169f6..102e531b39 100644
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -328,6 +328,15 @@ static int __init do_name(void)
+ {
+ 	state = SkipIt;
+ 	next_state = Reset;
++
++	/* name_len > 0 && name_len <= PATH_MAX checked in do_header */
++	if (collected[name_len - 1] != '\0') {
++		pr_err("initramfs name without nulterm: %.*s\n",
++		       (int)name_len, collected);
++		error("malformed archive");
++		return 1;
++	}
++
+ 	if (strcmp(collected, "TRAILER!!!") == 0) {
+ 		free_hash();
+ 		return 0;
+@@ -389,6 +398,12 @@ static int __init do_copy(void)
+ 
+ static int __init do_symlink(void)
+ {
++	if (collected[name_len - 1] != '\0') {
++		pr_err("initramfs symlink without nulterm: %.*s\n",
++		       (int)name_len, collected);
++		error("malformed archive");
++		return 1;
++	}
+ 	collected[N_ALIGN(name_len) + body_len] = '\0';
+ 	clean_path(collected, 0);
+ 	sys_symlink(collected + N_ALIGN(name_len), collected);
+diff --git a/scripts/mod/modpost.c b/scripts/mod/modpost.c
+index f27df76059..235b62e16a 100644
+--- a/scripts/mod/modpost.c
++++ b/scripts/mod/modpost.c
+@@ -1559,7 +1559,7 @@ static void default_mismatch_handler(const char *modname, struct elf_info *elf,
+ 
+ static int is_executable_section(struct elf_info* elf, unsigned int section_index)
+ {
+-	if (section_index > elf->num_sections)
++	if (section_index >= elf->num_sections)
+ 		fatal("section_index is outside elf->num_sections!\n");
+ 
+ 	return ((elf->sechdrs[section_index].sh_flags & SHF_EXECINSTR) == SHF_EXECINSTR);

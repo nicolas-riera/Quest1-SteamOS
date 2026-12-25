@@ -103,6 +103,51 @@ The commits of these files that 4.4.302 already had are out of them (each header
 | `sec-kgsl.patch` | GPU driver: address range wrap, dma-buf import | Qualcomm 6ad3d939080a, c78bb9ebe279 (msm-4.4) |
 | `sec-bpf-unprivileged.patch` | `CONFIG_BPF_UNPRIV_DEFAULT_OFF` | CIP 6d46b2a0c |
 
+Then CIP's fixes after 4.4.302 that cip-kernel-sec names, in code this kernel builds, applied as CIP publishes them (no fuzz, no
+change but Bluetooth's `%pK` context), one file per area, in this order (they may touch the same files, unlike the ones above):
+
+| File | What (2026-12-25) |
+| --- | --- |
+| `sec-cip-mm.patch` | 8 commits |
+| `sec-cip-fs.patch` | 52 (VFS, FUSE, FAT, squashfs, ecryptfs, pstore, procfs, sysfs) |
+| `sec-cip-ext4.patch` | 47 (ext4, jbd2) |
+| `sec-cip-btrfs.patch` | 15 |
+| `sec-cip-kernel.patch` | 41 (perf, tracing, timers, signals, IPC, block, lib) |
+| `sec-cip-security.patch` | 11 (SELinux, keys, crypto) |
+| `sec-cip-net.patch` | 106 (IPv4, IPv6, TCP, sockets, netlink, sched, af_packet, af_unix) |
+| `sec-cip-netfilter.patch` | 34 |
+| `sec-cip-xfrm.patch` | 16 |
+| `sec-cip-bluetooth.patch` | 47 (L2CAP and socket lifetimes, RFCOMM, HIDP, BNEP, hci_sock, MGMT) |
+| `sec-cip-wifi.patch` | 11 (cfg80211, nl80211, wext) |
+| `sec-cip-usb.patch` | 22 (core, hub, xHCI, gadget: NCM, u_ether, u_serial, configfs, composite, RNDIS) |
+| `sec-cip-input.patch` | 18 (HID, evdev, uinput, input core) |
+| `sec-cip-sound.patch` | 27 (ALSA core, USB audio, ASoC) |
+| `sec-cip-drivers.patch` | 85 (driver core, tty, SCSI generic, device mapper, ACPI, PCI, I2C, regulators, PPP, bonding...) |
+| `sec-cip-arch.patch` | 1 (arm64 cacheinfo) |
+| `sec-cip-other.patch` | 25 (fixes whose first file is a header) |
+
+Two of these are CIP helper commits that later fixes need (CVE "-" in the headers). Every file the patches change was compiled
+with the device's configuration before the full build (2026-12-25: no error, no warning).
+
+Left out, to be decided on the headset (behaviour on a measured path, or real devices to try):
+
+- 27898fff22 "sched/rt: Have RT_PUSH_IPI be default off for non PREEMPT_RT": changes how real-time threads are moved between
+  CPUs (SteamVR's, the tracking's, the display's).
+- 39bdf0444b "mm, oom: do not trigger out_of_memory from the #PF": changes what happens when memory runs out, the headset's most
+  common freeze.
+- Bluetooth pairing and signalling: e4f665d8a1 (BR/EDR signalling packets over 48 bytes refused), 9505183adb and a610ec150f (SMP
+  responder MITM handling), 4d41ec44b9 and 3b5767ddcc (encryption key size checks on incoming connections): each may refuse a
+  real device; to try with the WMR controllers and a gamepad first.
+
+Kept, with a small cost on a measured path: `array_index_nospec()` in `close()`, `dup2()` and `prlimit()` (a few instructions
+each); swiotlb's bounce on `DMA_FROM_DEVICE` mappings (7234b51522: one copy more, only for buffers a device cannot address); a
+keyed hash for IPv6 socket lookup (0dff7a9719); HID report buffers zeroed when allocated (bab4b117f7).
+
+85 commits do not apply as published (their context differs: Meta's code, or a CIP commit they build on that does not apply here,
+such as `dev_net_rcu()`); they wait for an adapted backport. Among them for this device: the NCM gadget's datagram handling
+(abc80c3cad, 804a04c651, 9b1cb25cad), RNDIS length checks, f_fs races, dwc3's event count check, and part of Bluetooth's L2CAP
+and SCO lifetime fixes.
+
 `kernel/steamos.config` also turns off protocol code that nothing here uses: Bluetooth High Speed (A2MP), Android's PPP VPN
 sockets (`PPPOLAC`, `PPPOPNS`), kernel L2TP and PF_KEY; and `bpf()` is for root only at boot (`CONFIG_BPF_UNPRIV_DEFAULT_OFF`;
 seccomp and socket filters use classic BPF and are not concerned). User namespaces, seccomp, checkpoint/restore and binfmt_misc
@@ -110,11 +155,9 @@ stay on: Steam's sandbox, bubblewrap, Flatpak, FEX and Lepton need them.
 
 ## What is left
 
-- CIP's later 4.4 releases, by area (mm/fs/net, Wi-Fi and Bluetooth, USB gadget, binder, kgsl), in batches.
+- CIP's fixes that do not apply as published (above), and CIP's fixes without a CVE.
 - From 4.4.302, left out where Meta's code differs (above): rawmidi's resize fixes (718eede1ee, 41d7b56544), the SCSI disk's
   optimal I/O size (02497727e5), memblock's bottom-up start (1b89be5687, unused on arm64), the IPv6 VRF rework (09d96c8d1b), and
   everything in files not built here.
-- Bluetooth: the L2CAP channel and socket lifetime series (needs a larger part of CIP's series), the 48-byte limit on signalling
-  packets and the pairing changes (they may refuse real devices; to be tried with the controllers).
 - af_unix: CVE-2026-64109 (`unix_stream_data_wait`): its author says the fix does not suit kernels before 6.5.
 - kgsl: "Make sure that pool pages don't have any extra references" (95fc4fff573f): not found on Qualcomm's msm-4.4 branches.

@@ -1,0 +1,593 @@
+usb: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  9c6d778800b9 277f1c0cb CVE-2022-4662, CVE-2022-49936
+    Alan Stern: USB: core: Prevent nested device-reset calls
+  7e271f42a5cc 3dd654406 CVE-2022-50544
+    Jianglei Nie: usb: host: xhci: Fix potential memory leak in xhci_alloc_stream_info()
+  5aed5b7c2430 78589c77c CVE-2022-50470
+    Mathias Nyman: xhci: Remove device endpoints from bandwidth list when freeing the device
+  c6ec929595c7 2d0444bd7 CVE-2023-52894
+    Maciej Żenczykowski: usb: gadget: f_ncm: fix potential NULL ptr deref in ncm_bitrate()
+  80ba43e9f799 e7b917a31 CVE-2024-26934
+    Alan Stern: USB: core: Fix deadlock in usb_deauthorize_interface()
+  a368ecde8a50 c9b70ed4a CVE-2024-41035
+    Alan Stern: USB: core: Fix duplicate endpoint bug by clearing reserved bits in the descriptor
+  4cfbca86f6a8 77afebcfd CVE-2024-56670
+    Lianqin Hu: usb: gadget: u_serial: Fix the issue that gs_start_io crashed due to accessing null pointer
+  13014969cbf0 3631ee65e CVE-2024-57915
+    Lianqin Hu: usb: gadget: u_serial: Disable ep before setting port to null to fix the crash caused by port being null
+  086fd062bc38 c2284db1b CVE-2025-21698
+    Greg Kroah-Hartman: Revert "usb: gadget: u_serial: Disable ep before setting port to null to fix the crash caused by port being null"
+  da1668997052 620f2b19a CVE-2025-21835
+    John Keeping: usb: gadget: f_midi: fix MIDI Streaming descriptor lengths
+  2240fed37afb 27a600fa3 CVE-2025-21776
+    Alan Stern: USB: hub: Ignore non-compliant devices with too many configs or interfaces
+  1e0a19912adb 4a374aa2c CVE-2024-57981
+    Michal Pecio: usb: xhci: Fix NULL pointer dereference on certain command aborts
+  3014168731b7 24874aa9b CVE-2025-38497
+    Xinyu Liu: usb: gadget: configfs: Fix OOB read on empty string write
+  151c0aa896c4 12f7d504d CVE-2025-38555
+    Tao Xue: usb: gadget : fix use-after-free in composite_dev_cleanup()
+  41e99fe20051 98f113c39 CVE-2025-68288
+    Desnes Nunes: usb: storage: Fix memory leak in USB bulk transport
+  e1eabb072c75 2f5c526de CVE-2026-31728
+    Kuen-Han Tsai: usb: gadget: u_ether: Fix race between gether_disconnect and eth_stop
+  95f90eea0708 19cca2f38 CVE-2026-68088
+    Griffin Kroah-Hartman: usb: gadget: function: rndis: add length check to response query
+  f8f680609c2b 9d29fb905 CVE-2026-64347
+    Maoyi Xie: usb: gadget: composite: fix dead empty check in the USB_DT_OTG handler
+  42c37c4b75d3 4a0b711a8 CVE-2026-64465
+    胡连勤: usb: xhci: Fix sleep in atomic context in xhci_free_streams()
+  e263e18a9e7b 1948b96d5 CVE-2026-80830
+    Griffin Kroah-Hartman: usb: core: Add lock to usb_wakeup_notification()
+  d5559f43d76b 4c90c23c4 CVE-2026-97483
+    Oliver Neukum: usb: core: hcd: fix possible deadlock in rh control transfers
+  82b70c799281 f587d0000 CVE-2026-97430
+    Mathias Nyman: xhci: Prevent queuing new commands if xhci is inaccessible
+
+diff --git a/drivers/usb/core/config.c b/drivers/usb/core/config.c
+index b4c8d52414..fe801fb9b7 100644
+--- a/drivers/usb/core/config.c
++++ b/drivers/usb/core/config.c
+@@ -257,6 +257,20 @@ static int usb_parse_endpoint(struct device *ddev, int cfgno,
+ 	if (ifp->desc.bNumEndpoints >= num_ep)
+ 		goto skip_to_next_endpoint_or_interface_descriptor;
+ 
++	/* Save a copy of the descriptor and use it instead of the original */
++	endpoint = &ifp->endpoint[ifp->desc.bNumEndpoints];
++	memcpy(&endpoint->desc, d, n);
++	d = &endpoint->desc;
++
++	/* Clear the reserved bits in bEndpointAddress */
++	i = d->bEndpointAddress &
++			(USB_ENDPOINT_DIR_MASK | USB_ENDPOINT_NUMBER_MASK);
++	if (i != d->bEndpointAddress) {
++		dev_notice(ddev, "config %d interface %d altsetting %d has an endpoint descriptor with address 0x%X, changing to 0x%X\n",
++		    cfgno, inum, asnum, d->bEndpointAddress, i);
++		endpoint->desc.bEndpointAddress = i;
++	}
++
+ 	/* Check for duplicate endpoint addresses */
+ 	if (config_endpoint_is_duplicate(config, inum, asnum, d)) {
+ 		dev_warn(ddev, "config %d interface %d altsetting %d has a duplicate endpoint with address 0x%X, skipping\n",
+@@ -274,10 +288,8 @@ static int usb_parse_endpoint(struct device *ddev, int cfgno,
+ 		}
+ 	}
+ 
+-	endpoint = &ifp->endpoint[ifp->desc.bNumEndpoints];
++	/* Accept this endpoint */
+ 	++ifp->desc.bNumEndpoints;
+-
+-	memcpy(&endpoint->desc, d, n);
+ 	INIT_LIST_HEAD(&endpoint->urb_list);
+ 
+ 	/*
+diff --git a/drivers/usb/core/hcd.c b/drivers/usb/core/hcd.c
+index 758ce722d7..16d570fa74 100644
+--- a/drivers/usb/core/hcd.c
++++ b/drivers/usb/core/hcd.c
+@@ -462,7 +462,8 @@ rh_string(int id, struct usb_hcd const *hcd, u8 *data, unsigned len)
+ 
+ 
+ /* Root hub control transfers execute synchronously */
+-static int rh_call_control (struct usb_hcd *hcd, struct urb *urb)
++static int rh_call_control(struct usb_hcd *hcd,
++		struct urb *urb, gfp_t mem_flags)
+ {
+ 	struct usb_ctrlrequest *cmd;
+ 	u16		typeReq, wValue, wIndex, wLength;
+@@ -497,8 +498,8 @@ static int rh_call_control (struct usb_hcd *hcd, struct urb *urb)
+ 	 * tbuf should be at least as big as the
+ 	 * USB hub descriptor.
+ 	 */
+-	tbuf_size =  max_t(u16, sizeof(struct usb_hub_descriptor), wLength);
+-	tbuf = kzalloc(tbuf_size, GFP_KERNEL);
++	tbuf_size = max_t(u16, sizeof(struct usb_hub_descriptor), wLength);
++	tbuf = kzalloc(tbuf_size, mem_flags);
+ 	if (!tbuf) {
+ 		status = -ENOMEM;
+ 		goto err_alloc;
+@@ -816,12 +817,13 @@ static int rh_queue_status (struct usb_hcd *hcd, struct urb *urb)
+ 	return retval;
+ }
+ 
+-static int rh_urb_enqueue (struct usb_hcd *hcd, struct urb *urb)
++static int rh_urb_enqueue(struct usb_hcd *hcd,
++		struct urb *urb, gfp_t mem_flags)
+ {
+ 	if (usb_endpoint_xfer_int(&urb->ep->desc))
+ 		return rh_queue_status (hcd, urb);
+ 	if (usb_endpoint_xfer_control(&urb->ep->desc))
+-		return rh_call_control (hcd, urb);
++		return rh_call_control(hcd, urb, mem_flags);
+ 	return -EINVAL;
+ }
+ 
+@@ -1627,7 +1629,7 @@ int usb_hcd_submit_urb (struct urb *urb, gfp_t mem_flags)
+ 	 */
+ 
+ 	if (is_root_hub(urb->dev)) {
+-		status = rh_urb_enqueue(hcd, urb);
++		status = rh_urb_enqueue(hcd, urb, mem_flags);
+ 	} else {
+ 		status = map_urb_for_dma(hcd, urb, mem_flags);
+ 		if (likely(status == 0)) {
+diff --git a/drivers/usb/core/hub.c b/drivers/usb/core/hub.c
+index 170d3781ee..0693613125 100644
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -646,10 +646,12 @@ void usb_wakeup_notification(struct usb_device *hdev,
+ {
+ 	struct usb_hub *hub;
+ 	struct usb_port *port_dev;
++	unsigned long flags;
+ 
+ 	if (!hdev)
+ 		return;
+ 
++	spin_lock_irqsave(&device_state_lock, flags);
+ 	hub = usb_hub_to_struct_hub(hdev);
+ 	if (hub) {
+ 		port_dev = hub->ports[portnum - 1];
+@@ -659,6 +661,7 @@ void usb_wakeup_notification(struct usb_device *hdev,
+ 		set_bit(portnum, hub->wakeup_bits);
+ 		kick_hub_wq(hub);
+ 	}
++	spin_unlock_irqrestore(&device_state_lock, flags);
+ }
+ EXPORT_SYMBOL_GPL(usb_wakeup_notification);
+ 
+@@ -1698,6 +1701,17 @@ static int hub_probe(struct usb_interface *intf, const struct usb_device_id *id)
+ 	desc = intf->cur_altsetting;
+ 	hdev = interface_to_usbdev(intf);
+ 
++	/*
++	 * The USB 2.0 spec prohibits hubs from having more than one
++	 * configuration or interface, and we rely on this prohibition.
++	 * Refuse to accept a device that violates it.
++	 */
++	if (hdev->descriptor.bNumConfigurations > 1 ||
++			hdev->actconfig->desc.bNumInterfaces > 1) {
++		dev_err(&intf->dev, "Invalid hub with more than one config or interface\n");
++		return -EINVAL;
++	}
++
+ 	/*
+ 	 * Set default autosuspend delay as 0 to speedup bus suspend,
+ 	 * based on the below considerations:
+@@ -5654,6 +5668,11 @@ re_enumerate_no_bos:
+  * the reset is over (using their post_reset method).
+  *
+  * Return: The same as for usb_reset_and_verify_device().
++ * However, if a reset is already in progress (for instance, if a
++ * driver doesn't have pre_ or post_reset() callbacks, and while
++ * being unbound or re-bound during the ongoing reset its disconnect()
++ * or probe() routine tries to perform a second, nested reset), the
++ * routine returns -EINPROGRESS.
+  *
+  * Note:
+  * The caller must own the device lock.  For example, it's safe to use
+@@ -5687,6 +5706,10 @@ int usb_reset_device(struct usb_device *udev)
+ 		return -EISDIR;
+ 	}
+ 
++	if (udev->reset_in_progress)
++		return -EINPROGRESS;
++	udev->reset_in_progress = 1;
++
+ 	port_dev = hub->ports[udev->portnum - 1];
+ 
+ 	/*
+@@ -5751,6 +5774,7 @@ int usb_reset_device(struct usb_device *udev)
+ 
+ 	usb_autosuspend_device(udev);
+ 	memalloc_noio_restore(noio_flag);
++	udev->reset_in_progress = 0;
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(usb_reset_device);
+diff --git a/drivers/usb/core/sysfs.c b/drivers/usb/core/sysfs.c
+index 6dc0f4e25c..25c36a4ebd 100644
+--- a/drivers/usb/core/sysfs.c
++++ b/drivers/usb/core/sysfs.c
+@@ -1001,14 +1001,24 @@ static ssize_t interface_authorized_store(struct device *dev,
+ {
+ 	struct usb_interface *intf = to_usb_interface(dev);
+ 	bool val;
++	struct kernfs_node *kn;
+ 
+ 	if (strtobool(buf, &val) != 0)
+ 		return -EINVAL;
+ 
+-	if (val)
++	if (val) {
+ 		usb_authorize_interface(intf);
+-	else
+-		usb_deauthorize_interface(intf);
++	} else {
++		/*
++		 * Prevent deadlock if another process is concurrently
++		 * trying to unregister intf.
++		 */
++		kn = sysfs_break_active_protection(&dev->kobj, &attr->attr);
++		if (kn) {
++			usb_deauthorize_interface(intf);
++			sysfs_unbreak_active_protection(kn);
++		}
++	}
+ 
+ 	return count;
+ }
+diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
+index 7483594d44..1c5e1d497d 100644
+--- a/drivers/usb/gadget/composite.c
++++ b/drivers/usb/gadget/composite.c
+@@ -1734,9 +1734,10 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
+ 				if (cdev->config)
+ 					config = cdev->config;
+ 				else
+-					config = list_first_entry(
++					config = list_first_entry_or_null(
+ 							&cdev->configs,
+-						struct usb_configuration, list);
++							struct usb_configuration,
++							list);
+ 				if (!config)
+ 					goto done;
+ 
+@@ -2265,6 +2266,11 @@ int composite_os_desc_req_prepare(struct usb_composite_dev *cdev,
+ 	if (!cdev->os_desc_req->buf) {
+ 		ret = PTR_ERR(cdev->os_desc_req->buf);
+ 		kfree(cdev->os_desc_req);
++		/*
++		 * Set os_desc_req to NULL so that composite_dev_cleanup()
++		 * will not try to free it again.
++		 */
++		cdev->os_desc_req = NULL;
+ 		goto end;
+ 	}
+ 	cdev->os_desc_req->context = cdev;
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index 74cbcb3c84..31310b6f8b 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -847,6 +847,8 @@ static ssize_t os_desc_qw_sign_store(struct config_item *item, const char *page,
+ 	struct gadget_info *gi = os_desc_item_to_gadget_info(item);
+ 	int res, l;
+ 
++	if (!len)
++		return len;
+ 	l = min((int)len, OS_STRING_QW_SIGN_LEN >> 1);
+ 	if (page[l - 1] == '\n')
+ 		--l;
+diff --git a/drivers/usb/gadget/function/f_midi.c b/drivers/usb/gadget/function/f_midi.c
+index b942f38ab1..d5e46712cf 100644
+--- a/drivers/usb/gadget/function/f_midi.c
++++ b/drivers/usb/gadget/function/f_midi.c
+@@ -882,11 +882,11 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
+ 	}
+ 
+ 	/* configure the endpoint descriptors ... */
+-	ms_out_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->in_ports);
+-	ms_out_desc.bNumEmbMIDIJack = midi->in_ports;
++	ms_out_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->out_ports);
++	ms_out_desc.bNumEmbMIDIJack = midi->out_ports;
+ 
+-	ms_in_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->out_ports);
+-	ms_in_desc.bNumEmbMIDIJack = midi->out_ports;
++	ms_in_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->in_ports);
++	ms_in_desc.bNumEmbMIDIJack = midi->in_ports;
+ 
+ 	/* ... and add them to the list */
+ 	midi_function[i++] = (struct usb_descriptor_header *) &bulk_out_desc;
+diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index 0f1019fc4f..cf19b75416 100644
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -92,7 +92,9 @@ static inline struct f_ncm *func_to_ncm(struct usb_function *f)
+ /* peak (theoretical) bulk transfer rate in bits-per-second */
+ static inline unsigned ncm_bitrate(struct usb_gadget *g)
+ {
+-	if (gadget_is_dualspeed(g) && g->speed == USB_SPEED_HIGH)
++	if (!g)
++		return 0;
++	else if (gadget_is_dualspeed(g) && g->speed == USB_SPEED_HIGH)
+ 		return 13 * 512 * 8 * 1000 * 8;
+ 	else
+ 		return 19 *  64 * 1 * 1000 * 8;
+diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/rndis.c
+index 3046066680..7248da8bbd 100644
+--- a/drivers/usb/gadget/function/rndis.c
++++ b/drivers/usb/gadget/function/rndis.c
+@@ -604,6 +604,7 @@ static int rndis_init_response(struct rndis_params *params,
+ static int rndis_query_response(struct rndis_params *params,
+ 				rndis_query_msg_type *buf)
+ {
++	u32 BufLength, BufOffset;
+ 	rndis_query_cmplt_type *resp;
+ 	rndis_resp_t *r;
+ 
+@@ -611,6 +612,13 @@ static int rndis_query_response(struct rndis_params *params,
+ 	if (!params->dev)
+ 		return -ENOTSUPP;
+ 
++	BufLength = le32_to_cpu(buf->InformationBufferLength);
++	BufOffset = le32_to_cpu(buf->InformationBufferOffset);
++	if ((BufLength > RNDIS_MAX_TOTAL_SIZE) ||
++	    (BufOffset > RNDIS_MAX_TOTAL_SIZE) ||
++	    (BufOffset + 8 >= RNDIS_MAX_TOTAL_SIZE))
++		return -EINVAL;
++
+ 	/*
+ 	 * we need more memory:
+ 	 * gen_ndis_query_resp expects enough space for
+@@ -627,10 +635,8 @@ static int rndis_query_response(struct rndis_params *params,
+ 	resp->RequestID = buf->RequestID; /* Still LE in msg buffer */
+ 
+ 	if (gen_ndis_query_resp(params, le32_to_cpu(buf->OID),
+-			le32_to_cpu(buf->InformationBufferOffset)
+-					+ 8 + (u8 *)buf,
+-			le32_to_cpu(buf->InformationBufferLength),
+-			r)) {
++				BufOffset + 8 + (u8 *)buf,
++				BufLength, r)) {
+ 		/* OID not supported */
+ 		resp->Status = cpu_to_le32(RNDIS_STATUS_NOT_SUPPORTED);
+ 		resp->MessageLength = cpu_to_le32(sizeof *resp);
+diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
+index 8b30cd080c..1bbd7cb5d9 100644
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -1316,6 +1316,10 @@ void gether_disconnect(struct gether *link)
+ 
+ 	DBG(dev, "%s\n", __func__);
+ 
++	spin_lock(&dev->lock);
++	dev->port_usb = NULL;
++	spin_unlock(&dev->lock);
++
+ 	netif_stop_queue(dev->net);
+ 	netif_carrier_off(dev->net);
+ 
+@@ -1363,10 +1367,6 @@ void gether_disconnect(struct gether *link)
+ 	dev->header_len = 0;
+ 	dev->unwrap = NULL;
+ 	dev->wrap = NULL;
+-
+-	spin_lock(&dev->lock);
+-	dev->port_usb = NULL;
+-	spin_unlock(&dev->lock);
+ }
+ EXPORT_SYMBOL_GPL(gether_disconnect);
+ 
+diff --git a/drivers/usb/gadget/function/u_serial.c b/drivers/usb/gadget/function/u_serial.c
+index 7e003fcd2e..41a5ccbf68 100644
+--- a/drivers/usb/gadget/function/u_serial.c
++++ b/drivers/usb/gadget/function/u_serial.c
+@@ -787,9 +787,12 @@ static int gs_start_io(struct gs_port *port)
+ 		 * we didn't in gs_start_tx() */
+ 		tty_wakeup(port->port.tty);
+ 	} else {
+-		gs_free_requests(ep, head, &port->read_allocated);
+-		gs_free_requests(port->port_usb->in, &port->write_pool,
+-			&port->write_allocated);
++		/* Free reqs only if we are still connected */
++		if (port->port_usb) {
++			gs_free_requests(ep, head, &port->read_allocated);
++			gs_free_requests(port->port_usb->in, &port->write_pool,
++				&port->write_allocated);
++		}
+ 		status = -EIO;
+ 	}
+ 
+diff --git a/drivers/usb/host/xhci-mem.c b/drivers/usb/host/xhci-mem.c
+index cfd163c7e2..c9602b3a46 100644
+--- a/drivers/usb/host/xhci-mem.c
++++ b/drivers/usb/host/xhci-mem.c
+@@ -690,7 +690,7 @@ struct xhci_stream_info *xhci_alloc_stream_info(struct xhci_hcd *xhci,
+ 			num_stream_ctxs, &stream_info->ctx_array_dma,
+ 			mem_flags);
+ 	if (!stream_info->stream_ctx_array)
+-		goto cleanup_ctx;
++		goto cleanup_ring_array;
+ 	memset(stream_info->stream_ctx_array, 0,
+ 			sizeof(struct xhci_stream_ctx)*num_stream_ctxs);
+ 
+@@ -749,6 +749,11 @@ cleanup_rings:
+ 	}
+ 	xhci_free_command(xhci, stream_info->free_streams_command);
+ cleanup_ctx:
++	xhci_free_stream_ctx(xhci,
++		stream_info->num_stream_ctxs,
++		stream_info->stream_ctx_array,
++		stream_info->ctx_array_dma);
++cleanup_ring_array:
+ 	kfree(stream_info->stream_rings);
+ cleanup_info:
+ 	kfree(stream_info);
+@@ -934,15 +939,19 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
+ 		if (dev->eps[i].stream_info)
+ 			xhci_free_stream_info(xhci,
+ 					dev->eps[i].stream_info);
+-		/* Endpoints on the TT/root port lists should have been removed
+-		 * when usb_disable_device() was called for the device.
+-		 * We can't drop them anyway, because the udev might have gone
+-		 * away by this point, and we can't tell what speed it was.
++		/*
++		 * Endpoints are normally deleted from the bandwidth list when
++		 * endpoints are dropped, before device is freed.
++		 * If host is dying or being removed then endpoints aren't
++		 * dropped cleanly, so delete the endpoint from list here.
++		 * Only applicable for hosts with software bandwidth checking.
+ 		 */
+-		if (!list_empty(&dev->eps[i].bw_endpoint_list))
+-			xhci_warn(xhci, "Slot %u endpoint %u "
+-					"not removed from BW list!\n",
+-					slot_id, i);
++
++		if (!list_empty(&dev->eps[i].bw_endpoint_list)) {
++			list_del_init(&dev->eps[i].bw_endpoint_list);
++			xhci_dbg(xhci, "Slot %u endpoint %u not removed from BW list!\n",
++				 slot_id, i);
++		}
+ 	}
+ 	/* If this is a hub, free the TT(s) from the TT list */
+ 	xhci_free_tt_info(xhci, dev, slot_id);
+diff --git a/drivers/usb/host/xhci-ring.c b/drivers/usb/host/xhci-ring.c
+index 9d2cc0de92..1def76d532 100644
+--- a/drivers/usb/host/xhci-ring.c
++++ b/drivers/usb/host/xhci-ring.c
+@@ -334,7 +334,8 @@ static void xhci_handle_stopped_cmd_ring(struct xhci_hcd *xhci,
+ 	if ((xhci->cmd_ring->dequeue != xhci->cmd_ring->enqueue) &&
+ 	    !(xhci->xhc_state & XHCI_STATE_DYING)) {
+ 		xhci->current_cmd = cur_cmd;
+-		xhci_mod_cmd_timer(xhci, XHCI_CMD_DEFAULT_TIMEOUT);
++		if (cur_cmd)
++			xhci_mod_cmd_timer(xhci, XHCI_CMD_DEFAULT_TIMEOUT);
+ 		xhci_ring_cmd_db(xhci);
+ 	}
+ }
+@@ -4197,6 +4198,7 @@ static int queue_command(struct xhci_hcd *xhci, struct xhci_command *cmd,
+ 			 u32 field3, u32 field4, bool command_must_succeed)
+ {
+ 	int reserved_trbs = xhci->cmd_ring_reserved_trbs;
++	struct usb_hcd *hcd = xhci_to_hcd(xhci);
+ 	int ret;
+ 
+ 	if ((xhci->xhc_state & XHCI_STATE_DYING) ||
+@@ -4205,6 +4207,11 @@ static int queue_command(struct xhci_hcd *xhci, struct xhci_command *cmd,
+ 		return -ESHUTDOWN;
+ 	}
+ 
++	if (!HCD_HW_ACCESSIBLE(hcd)) {
++		xhci_warn(xhci, "Can't queue command, xHC not accessible\n");
++		return -ESHUTDOWN;
++	}
++
+ 	if (!command_must_succeed)
+ 		reserved_trbs++;
+ 
+diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
+index 80e3e2d6af..48f334e0c6 100644
+--- a/drivers/usb/host/xhci.c
++++ b/drivers/usb/host/xhci.c
+@@ -997,6 +997,10 @@ int xhci_suspend(struct xhci_hcd *xhci, bool do_wakeup)
+ 	/* step 1: stop endpoint */
+ 	/* skipped assuming that port suspend has done */
+ 
++	/* Check if command ring is empty */
++	if (!list_empty(&xhci->cmd_list))
++		xhci_warn(xhci, "Suspending and stopping xHC with pending command!\n");
++
+ 	/* step 2: clear Run/Stop bit */
+ 	command = readl(&xhci->op_regs->command);
+ 	command &= ~CMD_RUN;
+@@ -3411,6 +3415,7 @@ int xhci_free_streams(struct usb_hcd *hcd, struct usb_device *udev,
+ 	struct xhci_virt_device *vdev;
+ 	struct xhci_command *command;
+ 	struct xhci_input_control_ctx *ctrl_ctx;
++	struct xhci_stream_info *stream_info[31];
+ 	unsigned int ep_index;
+ 	unsigned long flags;
+ 	u32 changed_ep_bitmask;
+@@ -3471,10 +3476,15 @@ int xhci_free_streams(struct usb_hcd *hcd, struct usb_device *udev,
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/*
++	 * dma_free_coherent() called by xhci_free_stream_info() may sleep,
++	 * so save stream_info pointers and clear references under lock,
++	 * then free the memory outside lock.
++	 */
+ 	spin_lock_irqsave(&xhci->lock, flags);
+ 	for (i = 0; i < num_eps; i++) {
+ 		ep_index = xhci_get_endpoint_index(&eps[i]->desc);
+-		xhci_free_stream_info(xhci, vdev->eps[ep_index].stream_info);
++		stream_info[i] = vdev->eps[ep_index].stream_info;
+ 		vdev->eps[ep_index].stream_info = NULL;
+ 		/* FIXME Unset maxPstreams in endpoint context and
+ 		 * update deq ptr to point to normal string ring.
+@@ -3484,6 +3494,9 @@ int xhci_free_streams(struct usb_hcd *hcd, struct usb_device *udev,
+ 	}
+ 	spin_unlock_irqrestore(&xhci->lock, flags);
+ 
++	for (i = 0; i < num_eps; i++)
++		xhci_free_stream_info(xhci, stream_info[i]);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/usb/storage/transport.c b/drivers/usb/storage/transport.c
+index 90a7bffe34..89a2e8fdb6 100644
+--- a/drivers/usb/storage/transport.c
++++ b/drivers/usb/storage/transport.c
+@@ -1166,7 +1166,23 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
+ 						US_BULK_CS_WRAP_LEN &&
+ 					bcs->Signature ==
+ 						cpu_to_le32(US_BULK_CS_SIGN)) {
++				unsigned char buf[US_BULK_CS_WRAP_LEN];
++
+ 				usb_stor_dbg(us, "Device skipped data phase\n");
++
++				/*
++				 * Devices skipping data phase might leave CSW data in srb's
++				 * transfer buffer. Zero it to prevent USB protocol leakage.
++				 */
++				sg = NULL;
++				offset = 0;
++				memset(buf, 0, sizeof(buf));
++				if (usb_stor_access_xfer_buf(buf,
++						US_BULK_CS_WRAP_LEN, srb, &sg,
++						&offset, TO_XFER_BUF) !=
++							US_BULK_CS_WRAP_LEN)
++					usb_stor_dbg(us, "Failed to clear CSW data\n");
++
+ 				scsi_set_resid(srb, transfer_length);
+ 				goto skipped_data_phase;
+ 			}
+diff --git a/include/linux/usb.h b/include/linux/usb.h
+index f404d0f28a..8ccb8ebb16 100644
+--- a/include/linux/usb.h
++++ b/include/linux/usb.h
+@@ -541,6 +541,7 @@ struct usb3_lpm_parameters {
+  * @level: number of USB hub ancestors
+  * @can_submit: URBs may be submitted
+  * @persist_enabled:  USB_PERSIST enabled for this device
++ * @reset_in_progress: the device is being reset
+  * @have_langid: whether string_langid is valid
+  * @authorized: policy has said we can use it;
+  *	(user space) policy determines if we authorize this device to be
+@@ -620,6 +621,7 @@ struct usb_device {
+ 
+ 	unsigned can_submit:1;
+ 	unsigned persist_enabled:1;
++	unsigned reset_in_progress:1;
+ 	unsigned have_langid:1;
+ 	unsigned authorized:1;
+ 	unsigned authenticated:1;

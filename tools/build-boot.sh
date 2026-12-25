@@ -154,8 +154,11 @@ kernel() {
 	# WPA3 Wi-Fi: wpa_supplicant asks for it as "WPA version 3", which Meta's cfg80211 refused (issue #178)
 	git -C kernel apply "$P/kernel/wifi-wpa3-version.patch"
 	# security fixes that Meta's 4.4 lacks and that something can reach here: from the air, the network, or any program (issue #179,
-	# docs/kernel-security.md). One file per area, each can be left out alone; the header says what, from where, and which CVE
-	for s in bluetooth-frames wifi-scan wifi-driver net-input futex-requeue cpu-timers netfilter packet tc unix mm ptrace kgsl bpf-unprivileged; do
+	# docs/kernel-security.md). One file per area; the header says what, from where, and which CVE
+	# then CIP's fixes after 4.4.302, one file per area, as published (each may touch files of the ones before it)
+	for s in bluetooth-frames wifi-scan wifi-driver net-input futex-requeue cpu-timers netfilter packet tc unix mm ptrace kgsl bpf-unprivileged \
+		cip-mm cip-fs cip-ext4 cip-btrfs cip-kernel cip-security cip-net cip-netfilter cip-xfrm cip-bluetooth cip-wifi cip-usb cip-input \
+		cip-sound cip-drivers cip-arch cip-other; do
 		git -C kernel apply "$P/kernel/sec-$s.patch"
 	done
 	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
