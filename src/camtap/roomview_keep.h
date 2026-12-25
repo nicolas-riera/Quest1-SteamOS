@@ -50,28 +50,26 @@ public:
 		return seen;
 	}
 
-	//! A record of each camera to draw the next picture into: a free one from `from` on, else the newest picture's if vrcompositor never took it. false: none
-	//! for one of them, and nothing is changed (freeing the other's left that eye without a picture, and the view froze).
+	//! A free record of each camera to draw the next picture into, from `from` on: ours until Publish, or Release. false: none for one of them. Never the
+	//! newest picture's, taken or not: until the next one is there, it is the one to show.
 	bool Targets(const int from[2], int n, int target[2])
 	{
 		std::lock_guard<std::mutex> l(m_lock);
-		bool reclaimed[2] = {};
 		for (int c = 0; c < 2; c++) {
 			target[c] = -1;
 			for (int i = 0; i < n && target[c] < 0; i++)
-				if ((from[c] + i) % n != m_newest[c] && Load(c, (from[c] + i) % n) == 0)
-					target[c] = (from[c] + i) % n;
-			// (offered again, it is on the panels: not to be drawn over)
-			if (target[c] < 0 && m_newest[c] >= 0 && !m_again[c] && Swap(c, m_newest[c], 1, 0))
-				target[c] = m_newest[c], reclaimed[c] = true;
+				if (const int k = (from[c] + i) % n; k != m_newest[c] && !m_ours[c][k] && Load(c, k) == 0)
+					target[c] = k;
 		}
-		const bool both = target[0] >= 0 && target[1] >= 0;
-		for (int c = 0; c < 2; c++)
-			if (reclaimed[c] && both)
-				m_newest[c] = -1;
-			else if (reclaimed[c])
-				__atomic_store_n(m_state(m_ctx, c, m_newest[c]), 1u, __ATOMIC_RELEASE);
-		return both;
+		if (target[0] < 0 || target[1] < 0)
+			return false;
+		m_ours[0][target[0]] = m_ours[1][target[1]] = true;
+		return true;
+	}
+	void Release(const int target[2])
+	{
+		std::lock_guard<std::mutex> l(m_lock);
+		m_ours[0][target[0]] = m_ours[1][target[1]] = false;
 	}
 
 	//! The picture in record k of camera c is ready. true: vrcompositor had taken the one before.
@@ -83,7 +81,7 @@ public:
 		// The one before is stale: freed, unless vrcompositor took it meanwhile. Offered again, vrcompositor still shows it: back to "taken", and it
 		// frees it itself.
 		const bool taken = old >= 0 && old != k && !Swap(c, old, 1, m_again[c] ? 2 : 0);
-		m_newest[c] = k, m_again[c] = false, m_takenNs = 0;
+		m_newest[c] = k, m_ours[c][k] = m_again[c] = false, m_takenNs = 0;
 		return taken;
 	}
 
@@ -118,6 +116,7 @@ private:
 	void *m_ctx;
 	std::mutex m_lock;
 	int m_newest[2] = {-1, -1};   //!< -1: none
+	bool m_ours[2][16] = {};      //!< being drawn into
 	bool m_again[2] = {};         //!< it was offered again: vrcompositor shows it, whatever its state says
 	int64_t m_takenNs = 0;        //!< since when vrcompositor may have both (0: it does not)
 	int64_t m_lookedNs = 0;       //!< the last Again

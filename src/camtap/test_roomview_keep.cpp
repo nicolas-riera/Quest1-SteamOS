@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <deque>
 #include <vector>
 
 static int failed;
@@ -14,7 +15,7 @@ static int failed;
 		failed += !ok; \
 	} while (0)
 
-static const int kN = 4;
+static const int kN = 6;
 struct Block
 {
 	uint32_t state[2][kN] = {};
@@ -71,37 +72,42 @@ struct Result
 };
 
 //! 6 s: the cameras' pictures every 33 ms, vrcompositor's frames every `frame` s with their work on the GPU for gpuS; a picture takes 20 ms from the
-//! cameras to its record, and `late` s when it starts in the second that follows each whole two.
-static Result Run(bool keepOn, double frame, double gpuS, double late)
+//! cameras to its record, and `late` s when it starts in the second that follows each whole two; `flights` of them may be on their way at once.
+static Result Run(bool keepOn, double frame, double gpuS, double late, size_t flights = 2)
 {
 	Block b;
 	roomview::Keep keep(StateOf, &b);
 	Compositor comp{b};
 	Result r;
-	int slot[2] = {0, 0}, target[2] = {-1, -1}, number = 0, last = 0;
-	double camera = 0, done = -1, nextFrame = 0.05;
+	struct Flight
+	{
+		int slot[2];
+		double done;
+	};
+	std::deque<Flight> flying;
+	int from[2] = {0, 0}, target[2], number = 0, last = 0;
+	double camera = 0, nextFrame = 0.05;
 	for (int ms = 0; ms < 6000; ms++) {
 		const double now = 1 + ms * 1e-3;
-		if (done < 0 && now >= camera) { // the provider's thread takes the newest set, and waits for its picture
+		if (flying.size() < flights && now >= camera) { // the provider's thread takes the newest set
 			keep.Look();
 			camera = now + 0.033;
-			if (keep.Targets(slot, kN, target)) {
-				if (target[0] == comp.shown[0] && comp.took > 0)
-					r.overwritten++;
-				r.overwritten += comp.Reads(target[0]);
-				slot[0] = target[0], slot[1] = target[1];
-				b.picture[slot[0]] = ++number;
-				done = now + (ms / 1000 % 3 == 2 ? late : 0.02);
+			if (keep.Targets(from, kN, target)) {
+				r.overwritten += (target[0] == comp.shown[0] && comp.took > 0) || comp.Reads(target[0]);
+				for (const Flight &f : flying)
+					r.overwritten += f.slot[0] == target[0] || f.slot[1] == target[1];
+				b.picture[target[0]] = ++number;
+				flying.push_back({{target[0], target[1]}, now + (ms / 1000 % 3 == 2 ? late : 0.02)});
+				from[0] = (target[0] + 1) % kN, from[1] = (target[1] + 1) % kN;
 			} else {
 				r.stuck++;
 			}
 		}
-		if (done >= 0 && now >= done) {
-			for (int c = 0; c < 2; c++) {
-				keep.Publish(c, slot[c]);
-				slot[c] = (slot[c] + 1) % kN;
-			}
-			done = -1, r.pictures++;
+		while (!flying.empty() && now >= flying.front().done) {
+			for (int c = 0; c < 2; c++)
+				keep.Publish(c, flying.front().slot[c]);
+			flying.pop_front();
+			r.pictures++;
 		}
 		if (keepOn && ms % (int)(roomview::kLookNs / 1000000) == 0)
 			r.again += keep.Again((int64_t)(now * 1e9));
@@ -132,8 +138,13 @@ int main()
 			char what[128];
 			snprintf(what, sizeof(what), "a frame every %.0f ms, pictures %.0f ms late: %d dark, %d again, %d drawn over, %d back, %d without a record", frame * 1e3,
 			         late * 1e3, r.dark, r.again, r.overwritten, r.backwards, r.stuck);
-			CHECK(what, r.dark == 0 && r.overwritten == 0 && r.backwards == 0 && r.pictures > 6);
+			CHECK(what, r.dark == 0 && r.overwritten == 0 && r.backwards == 0 && r.stuck == 0 && r.pictures > 6);
 		}
+
+	// the GPU takes 60 ms for each, a third of the time: with a second one on its way meanwhile they still come at the cameras' pace
+	const int one = Run(true, 0.035, 0.050, 0.060, 1).pictures, two = Run(true, 0.035, 0.050, 0.060, 2).pictures;
+	printf("pictures in 6 s: %d one at a time, %d with two\n", one, two);
+	CHECK("two pictures on their way: none missed for the GPU's wait", one < 155 && two > 170);
 
 	{ // offered again, then overtaken before vrcompositor looked: it is still the one on the panels
 		Block b;
@@ -151,27 +162,24 @@ int main()
 		comp.Frame(1.1, 0.01);
 		CHECK("and freed by it when it has the next one", b.state[0][0] == 0 && b.state[0][1] == 2);
 	}
-	{ // every record in use and the newest offered again: it is not drawn over
+	{ // every record in use, or being drawn into: none for the next picture, and the newest stays
+		Block b;
+		roomview::Keep keep(StateOf, &b);
+		int from[2] = {1, 1}, target[2], second[2];
+		keep.Publish(0, 0), keep.Publish(1, 0);
+		CHECK("two to draw into, not the same", keep.Targets(from, 3, target) && keep.Targets(from, 3, second) && target[0] != second[0] && target[1] != second[1]);
+		CHECK("not a third, nor the newest, not taken as it is", !keep.Targets(from, 3, second) && b.state[0][0] == 1 && b.state[1][0] == 1);
+		keep.Release(target);
+		CHECK("one given back", keep.Targets(from, 3, second) && second[0] == target[0] && second[1] == target[1]);
+	}
+	{ // one camera without a record: nothing is taken of the other
 		Block b;
 		roomview::Keep keep(StateOf, &b);
 		int from[2] = {0, 0}, target[2];
-		keep.Publish(0, 0), keep.Publish(1, 0);
-		for (int c = 0; c < 2; c++)
-			for (int k = 0; k < kN; k++)
-				b.state[c][k] = 2;
-		keep.Again(1), keep.Again(1 + roomview::kAgainNs);
-		CHECK("no record for the next picture", !keep.Targets(from, kN, target) && b.state[0][0] == 1 && b.state[1][0] == 1);
-	}
-	{ // one camera without a record: the other keeps its picture
-		Block b;
-		roomview::Keep keep(StateOf, &b);
-		int from[2] = {1, 1}, target[2];
-		keep.Publish(0, 0), keep.Publish(1, 0);
-		b.state[0][1] = b.state[0][2] = b.state[0][3] = 2;
-		b.state[1][0] = b.state[1][1] = b.state[1][2] = b.state[1][3] = 2;
-		CHECK("one camera without a record: nothing changes", !keep.Targets(from, kN, target) && b.state[0][0] == 1);
-		b.state[1][2] = 0;
-		CHECK("the untaken one is drawn over", keep.Targets(from, kN, target) && target[0] == 0 && target[1] == 2 && b.state[0][0] == 0);
+		b.state[0][0] = b.state[0][1] = 2, b.state[1][0] = 2;
+		CHECK("one camera without a record", !keep.Targets(from, 2, target));
+		b.state[0][1] = 0;
+		CHECK("and with one again", keep.Targets(from, 2, target) && target[0] == 1 && target[1] == 1);
 	}
 	{ // vrcompositor clears every record as its room view starts
 		Block b;

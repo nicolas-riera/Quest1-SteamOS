@@ -18,7 +18,7 @@
 // Pixels: vrcompositor's roomview fragment shader reads the frame as YUV in an RGBA8 image (R = Cr, G = Y, B = Cb, chroma
 // centred on 0.5019) and converts it to linear RGB; the memory is NV12 (see WriteYuv).
 //
-// Env: PT_BLOCK (0|1, default 0), PT_N (records per camera, default 4), PT_HZ (default 30), PT_PATTERN=1|2 (synthetic
+// Env: PT_BLOCK (0|1, default 0), PT_N (records per camera, default 6: one shown, one ready, two being drawn, two that vrcompositor's frames on the GPU still read), PT_HZ (default 30), PT_PATTERN=1|2 (synthetic
 // gradient or checkerboard instead of camera frames), PT_DUMP=1 (log record states once a second), PT_RING (ring path).
 // No frame content is logged or stored.
 #include <openvr.h>
@@ -42,10 +42,13 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -267,9 +270,9 @@ struct DepthViews
 	q1cam_depth_views v = {};
 	const q1cam_depth_views *shm = nullptr;
 
-	//! The depth of the frame set of capNs: the driver makes it from the same frame set, so it is waited for, 25 ms at most, while
+	//! The depth of the frame set of capNs: the driver makes it from the same frame set, so it is waited for, 25 ms at most and not past `until`, while
 	//! the driver is at it (its last one is recent). Late, the last one is taken. False: none (the fixed distance).
-	bool Read(int64_t capNs)
+	bool Read(int64_t capNs, int64_t until)
 	{
 		if (!shm) {
 			const int fd = open(Q1CAM_VIEWS_PATH, O_RDONLY | O_CLOEXEC);
@@ -282,7 +285,7 @@ struct DepthViews
 				return false;
 			shm = (const q1cam_depth_views *)m;
 		}
-		const int64_t until = NowNs() + 25000000;
+		until = std::min(until, NowNs() + 25000000);
 		for (;;) {
 			const uint32_t seq = __atomic_load_n(&shm->seq, __ATOMIC_ACQUIRE);
 			const int64_t have = __atomic_load_n(&shm->capture_mono_ns, __ATOMIC_ACQUIRE), left = until - NowNs();
@@ -375,8 +378,8 @@ static void FillDesc(uint8_t *desc, double captureS, const Calib &cal, const Hmd
 }
 
 //! The head pose (raw tracking space) at a frame set's capture, from driver_quest1 (quest1_camera_ring.h, q1cam_poses). It
-//! wakes on the same frame set as we do: wait up to 15 ms for it.
-static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int tries = 30)
+//! wakes on the same frame set as we do: waited for until `until` (0: a look only).
+static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int64_t until = 0)
 {
 	static const q1cam_poses *poses = nullptr;
 	if (!poses) {
@@ -391,7 +394,7 @@ static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int tries = 30)
 	}
 	if (!capNs || poses->magic != Q1CAM_POSES_MAGIC)
 		return false;
-	for (; tries > 0; tries--) {
+	for (;;) {
 		for (const q1cam_pose_entry &e : poses->entry) {
 			uint32_t seq = __atomic_load_n(&e.seq, __ATOMIC_ACQUIRE);
 			if ((seq & 1) || e.capture_mono_ns != capNs)
@@ -401,9 +404,10 @@ static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int tries = 30)
 			if (__atomic_load_n(&e.seq, __ATOMIC_ACQUIRE) == seq)
 				return true;
 		}
+		if (NowNs() >= until)
+			return false;
 		usleep(500);
 	}
-	return false;
 }
 
 //! The "params" of IVRCameraPassthroughInternal (GetParams/SetParams, vrclient 0x1a49d8/0x1a4bf8) are 5 bytes at state+2: the
@@ -422,15 +426,21 @@ static void SetShow(uint8_t *state, bool on)
 //! picture"): the longest time from one picture to the next, and where the second one's went.
 struct Late
 {
-	enum Stage { Wait, Pose, Depth, Gpu, kStages }; //!< in the ring before we took it; then for its head pose, its depth, the GPU
-	std::atomic<int> again{0};                      //!< the last picture offered again (roomview_keep.h)
-	int torn = 0, pictures = 0;
-	int64_t at[kStages + 1] = {}, last = 0, said = 0, longest = 0, of[kStages] = {};
-
-	void Came(int64_t arrivalNs, int64_t now) { at[0] = arrivalNs, std::fill(at + 1, at + kStages + 1, now); }
-	void Did(Stage s) { std::fill(at + s + 1, at + kStages + 1, NowNs()); }
-	void Published(int64_t now, bool idle)
+	enum Stage { Wait, Pose, Depth, Ours, Gpu, kStages }; //!< in the ring before we took it; then for its head pose, its depth, our own work, the GPU
+	struct Times
 	{
+		int64_t at[kStages + 1] = {};
+		void Came(int64_t arrivalNs, int64_t now) { at[0] = arrivalNs, std::fill(at + 1, at + kStages + 1, now); }
+		void Did(Stage s) { std::fill(at + s + 1, at + kStages + 1, NowNs()); }
+	};
+	std::atomic<int> again{0}; //!< the last picture offered again (roomview_keep.h)
+	std::atomic<int> torn{0}, noPose{0};
+	int pictures = 0;
+	int64_t last = 0, said = 0, longest = 0, of[kStages] = {};
+
+	void Published(const Times &t, int64_t now, bool idle)
+	{
+		const int64_t *at = t.at;
 		if (last && !idle && now - last > longest) {
 			longest = now - last;
 			for (int s = 0; s < kStages; s++)
@@ -443,14 +453,27 @@ struct Late
 	{
 		if (now - said < 10000000000LL)
 			return;
-		if (again || torn) {
+		if (again || torn || noPose) {
 			printf("ptprovider: late pictures in %.0f s: %d new, the last one offered again %d times; the longest without a new one %.0f ms, whose picture "
-			       "waited %.0f ms for us, %.0f for its pose, %.0f for the depth, %.0f for the GPU; %d overwritten while copied\n",
-			       said ? (now - said) * 1e-9 : 0, pictures, again.load(), longest * 1e-6, of[Wait] * 1e-6, of[Pose] * 1e-6, of[Depth] * 1e-6, of[Gpu] * 1e-6, torn);
+			       "waited %.0f ms for us, %.0f for its pose, %.0f for the depth, took us %.0f, %.0f for the GPU; %d overwritten while copied, %d without a pose\n",
+			       said ? (now - said) * 1e-9 : 0, pictures, again.load(), longest * 1e-6, of[Wait] * 1e-6, of[Pose] * 1e-6, of[Depth] * 1e-6, of[Ours] * 1e-6,
+			       of[Gpu] * 1e-6, torn.load(), noPose.load());
 			fflush(stdout);
 		}
-		said = now, again = 0, torn = pictures = 0, longest = 0;
+		said = now, again = torn = noPose = 0, pictures = 0, longest = 0;
 	}
+};
+
+//! A picture on its way: the GPU has it (or, a test pattern, it is there), and then it is vrcompositor's
+struct Flight
+{
+	int job = -1; //!< of the GPU's (-1: nothing to wait for)
+	int slot[2] = {};
+	double captureS = 0;
+	Calib calib[2];
+	HmdMatrix34_t head = {};
+	bool idle = false;
+	Late::Times times;
 };
 
 //! Keep the room view's two states together while a game or a stream freezes (roomview_sync.h, issue #9). 20 times a
@@ -499,7 +522,7 @@ int main()
 	signal(SIGTERM, OnSig);
 	signal(SIGINT, OnSig);
 	const int blk = getenv("PT_BLOCK") ? atoi(getenv("PT_BLOCK")) & 1 : 0;
-	const int N = getenv("PT_N") ? std::max(2, std::min(16, atoi(getenv("PT_N")))) : 4;
+	const int N = getenv("PT_N") ? std::max(2, std::min(16, atoi(getenv("PT_N")))) : 6;
 	const int hz = getenv("PT_HZ") ? std::max(1, atoi(getenv("PT_HZ"))) : 30;
 	const int pattern = getenv("PT_PATTERN") ? atoi(getenv("PT_PATTERN")) : 0; // 1 gradient, 2 checkerboard
 	const bool dump = getenv("PT_DUMP") != nullptr;
@@ -642,8 +665,7 @@ int main()
 
 	const q1cam_ring_header *hdr = nullptr;
 	uint32_t last = 0;
-	int64_t lastFrame = 0, lastBeat = 0, lastDump = 0, lastIdle = 0, lastWarn = 0;
-	int noCapturePose = 0;
+	int64_t lastFrame = 0, lastBeat = 0, lastDump = 0, lastIdle = 0;
 	int slot[2] = {0, 0};
 	int64_t lastTake = 0;       // when the compositor last took a frame of ours
 	int64_t stallSince = 0, lastStallLog = 0;
@@ -654,7 +676,6 @@ int main()
 	HmdMatrix34_t lastHead = {}; // and at the last one drawn
 	bool haveLastHead = false;
 	bool haveHead = false;
-	int64_t headFor = 0; // the capture it is for
 	DepthViews depth;
 	std::vector<uint16_t> fixed(RoomviewGpu::kVerts); // no depth: the mesh's sphere
 	for (int i = 0; i < RoomviewGpu::kVerts; i++)
@@ -692,6 +713,53 @@ int main()
 			if (enabled && keep.Again(NowNs()))
 				lateness.again++;
 			usleep(shows ? roomview::kLookNs / 1000 : 50000); // (hidden: nothing is taken)
+		}
+	});
+	// The GPU's queue can hold a picture for longer than the cameras take to make the next one: behind vrcompositor's work, on the same ring. So a
+	// second one is made meanwhile, and another thread gives them to vrcompositor, in turn, as they are drawn. One at a time (until 2026-12-25), the
+	// cameras' next picture was missed each time, and the one after came as late.
+	std::mutex flights;
+	std::condition_variable landed, left;
+	std::deque<Flight> flying;
+	std::atomic<bool> tookOne{false};
+	int nextJob = 0;
+	const auto publish = [&](const Flight &f) {
+		for (int c = 0; c < 2; c++) {
+			FillDesc((uint8_t *)Rec(c, f.slot[c]) + 4, f.captureS, f.calib[c], f.head);
+			if (keep.Publish(c, f.slot[c]))
+				tookOne = true; // the one before was taken: the compositor is reading
+		}
+		lateness.Published(f.times, NowNs(), f.idle);
+		lateness.Say(NowNs());
+		enabled = true;
+		if (!b[4]) {
+			b[4] = 1; // enable only now that a frame is in place
+			SetShow(st, true);
+			printf("ptprovider: roomview data enabled\n");
+			fflush(stdout);
+		}
+	};
+	std::thread publisher([&] {
+		pthread_setname_np(pthread_self(), "q1 publish");
+		std::unique_lock<std::mutex> l(flights);
+		for (;;) {
+			left.wait(l, [&] { return g_quit || !flying.empty(); });
+			if (flying.empty())
+				return;
+			Flight f = flying.front();
+			l.unlock();
+			const bool drawn = gpu.Wait(f.job);
+			f.times.Did(Late::Gpu);
+			l.lock();
+			if (!drawn) {
+				fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
+				g_quit = 1; // FollowRoomView too: joined below, before the room view is turned off
+				landed.notify_one();
+				return;
+			}
+			publish(f);
+			flying.pop_front();
+			landed.notify_one();
 		}
 	});
 	const int64_t period = 1000000000LL / hz;
@@ -747,6 +815,9 @@ int main()
 			lastTake = now;
 			markShown(now);
 			cleared = did == roomview::Keep::Freed;
+		} else if (tookOne.exchange(false)) {
+			lastTake = now;
+			markShown(now);
 		}
 		if (cleared && !wasReading) {
 			printf("ptprovider: the compositor freed the ready frame: reading\n");
@@ -763,13 +834,20 @@ int main()
 			bool reading = now - lastTake < 1000000000LL && seen;
 			shows = reading;
 			int target[2] = {-1, -1};
+			{ // both on their way: the next picture is the newest there is when one has landed
+				std::unique_lock<std::mutex> l(flights);
+				if (flying.size() >= RoomviewGpu::kJobs)
+					landed.wait_for(l, std::chrono::milliseconds(33), [&] { return g_quit || flying.size() < RoomviewGpu::kJobs; });
+				if (flying.size() >= RoomviewGpu::kJobs)
+					continue;
+			}
 			canWrite = (reading || now - lastIdle >= 1500000000LL) && keep.Targets(slot, N, target);
 			if (reading && !canWrite) {
 				if (!stallSince)
 					stallSince = now;
 				else if (now - stallSince > 500000000LL && now - lastStallLog > 2000000000LL) {
 					lastStallLog = now;
-					char sts[64];
+					char sts[72];
 					int o = 0;
 					for (int c = 0; c < 2; c++)
 						for (int k = 0; k < N && o < 60; k++)
@@ -785,9 +863,9 @@ int main()
 				idleRound = !reading;
 			}
 		}
+		Flight flight;
 		bool fresh = false;
-		double capS = now * 1e-9;
-		int64_t capNs = 0;
+		flight.captureS = now * 1e-9;
 		if (canWrite && pattern) {
 			fresh = true;
 			for (int c = 0; c < 2; c++) {
@@ -822,7 +900,7 @@ int main()
 				last = n;
 				const q1cam_ring_slot &s = hdr->slot[si];
 				uint32_t seq0 = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
-				lateness.Came(s.arrival_mono_ns, now);
+				flight.times.Came(s.arrival_mono_ns, now);
 				if (!(seq0 & 1) && (s.frame_type == Q1CAM_FRAME_HEADSET || s.frame_type == 0)) {
 					const uint8_t *base = (const uint8_t *)hdr + hdr->header_size + (size_t)si * hdr->slot_bytes;
 					auto camImage = [&](int id, int &stride) -> const uint8_t * {
@@ -846,7 +924,7 @@ int main()
 					// The pictures, copied before anything that waits, and looked at again right after: the ring has 4 slots, so this one is
 					// written anew 4 frame sets later. Until 2026-12-25 the second look came after the wait for the GPU: with it full, a
 					// picture that took longer than that was thrown away, drawn, and the next one was as late.
-					gpu.Load(cam);
+					gpu.Load(cam, nextJob);
 					if (cam[0] && cam[2]) {
 						across.Follow(cam[0], cam[2]);
 						for (int c = 0; c < 2; c++)
@@ -856,10 +934,14 @@ int main()
 					__atomic_thread_fence(__ATOMIC_ACQUIRE);
 					const bool whole = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) == seq0;
 					lateness.torn += !whole;
-					// this frame set's head pose, kept for the records below (CapturePose waits for it), and its depth
-					haveHead = whole && cap0 && CapturePose(cap0, head);
-					headFor = cap0;
-					lateness.Did(Late::Pose);
+					// This frame set's head pose at its capture (it places the camera in raw space, +48: vrcompositor reprojects the frame from
+					// there to the head pose it displays with), from driver_quest1, which asks Monado for it: SteamVR's own HMD pose is predicted
+					// to the display time and made the view jump. Without it, there is no picture: the last one stays, reprojected.
+					// Neither it nor the depth is waited for past the time of the next frame set (33 ms after this one, or 40).
+					const int64_t arrived = s.arrival_mono_ns ? s.arrival_mono_ns : now;
+					haveHead = whole && cap0 && CapturePose(cap0, head, std::max(now + 15000000, arrived + 26000000));
+					lateness.noPose += whole && !haveHead;
+					flight.times.Did(Late::Pose);
 					if (now - eyesAt > 1000000000LL) { // where the eyes are (the IPD slider moves)
 						eyesAt = now;
 						for (int c = 0; c < 2; c++) {
@@ -869,10 +951,9 @@ int main()
 							calib[c] = EyeCamera(cal[0].f, eye[c].pos);
 						}
 					}
-					bool drawn = false;
 					if (haveHead && cam[0] && cam[2]) {
-						const bool known = depth.Read(cap0);
-						lateness.Did(Late::Depth);
+						const bool known = depth.Read(cap0, arrived + 26000000);
+						flight.times.Did(Late::Depth);
 						const uint16_t *vertex[4];
 						for (int i = 0; i < 4; i++)
 							vertex[i] = known ? depth.v.vertex[i] : fixed.data();
@@ -892,69 +973,52 @@ int main()
 						// a depth made from earlier pictures (the driver is late), turned into these ones' head frame: now^T then
 						HmdMatrix34_t then;
 						float from[9];
-						const bool late = known && depth.v.capture_mono_ns != cap0 && CapturePose(depth.v.capture_mono_ns, then, 1); // (it is there, or long gone)
+						const bool late = known && depth.v.capture_mono_ns != cap0 && CapturePose(depth.v.capture_mono_ns, then); // (it is there, or long gone)
 						for (int i = 0; i < 3 && late; i++)
 							for (int j = 0; j < 3; j++)
 								from[i * 3 + j] = head.m[0][i] * then.m[0][j] + head.m[1][i] * then.m[1][j] + head.m[2][i] * then.m[2][j];
-						if (!(drawn = gpu.Draw(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr, true))) {
+						if (!gpu.Submit(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr, nextJob)) {
 							fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
 							g_quit = 1; // FollowRoomView too: joined below, before the room view is turned off
 							break;
 						}
-					}
-					lateness.Did(Late::Gpu);
-					if (drawn) {
+						flight.times.Did(Late::Ours);
 						fresh = true;
 						lastFrame = now;
-						capNs = cap0;
-						capS = capNs * 1e-9;
+						flight.job = nextJob, nextJob = (nextJob + 1) % RoomviewGpu::kJobs;
+						flight.captureS = cap0 * 1e-9;
 					}
 				}
 			}
-		}
-		// the head pose at capture (it places the camera in raw space, +48: vrcompositor reprojects the frame from there to the
-		// head pose it displays with): the frames reach us 25-35 ms after their mid-exposure, and a pose of the wrong time
-		// shakes the view as the head turns.
-		// driver_quest1 publishes it (Monado's pose at the capture time). A camera frame without it is dropped (the previous
-		// one stays, reprojected): SteamVR's own HMD pose is predicted to the display time and made the view jump.
-		if (fresh && capNs && !(haveHead && headFor == capNs) && !CapturePose(capNs, head)) {
-			noCapturePose++;
-			fresh = false;
 		}
 		if (fresh) {
 			if (idleRound)
 				lastIdle = now;
-			if (!capNs) { // test patterns
+			if (flight.job < 0) { // test patterns
 				TrackedDevicePose_t hp = {};
 				VRSystem()->GetDeviceToAbsoluteTrackingPose(TrackingUniverseRawAndUncalibrated, 0, &hp, 1);
 				head = hp.bPoseIsValid ? hp.mDeviceToAbsoluteTracking : HmdMatrix34_t{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
 			}
+			flight.head = head, flight.idle = idleRound || pattern;
 			for (int c = 0; c < 2; c++) {
-				FillDesc((uint8_t *)Rec(c, slot[c]) + 4, capS, calib[c], head);
-				if (keep.Publish(c, slot[c])) { // the one before was taken: the compositor is reading
-					lastTake = now;
-					markShown(now);
-				}
+				flight.calib[c] = calib[c];
+				flight.slot[c] = slot[c];
 				slot[c] = (slot[c] + 1) % N;
 			}
-			lateness.Published(NowNs(), idleRound || pattern);
-			enabled = true;
-			if (!b[4]) {
-				b[4] = 1; // enable only now that a frame is in place
-				SetShow(st, true);
-				printf("ptprovider: roomview data enabled\n");
-				fflush(stdout);
+			if (flight.job < 0) {
+				publish(flight);
+			} else {
+				{
+					std::lock_guard<std::mutex> l(flights);
+					flying.push_back(flight);
+				}
+				left.notify_one();
 			}
+		} else if (canWrite) {
+			keep.Release(slot);
 		}
-		if (noCapturePose && now - lastWarn > 10000000000LL) {
-			lastWarn = now;
-			printf("ptprovider: %d camera frames dropped: no capture pose\n", noCapturePose);
-			fflush(stdout);
-			noCapturePose = 0;
-		}
-		lateness.Say(now);
 		// no frame for 2 s: disable so that the compositor does not wait for frames (the cameras stopped: until then the last picture stays)
-		if (b[4] && now - lastFrame > 2000000000LL) {
+		if (std::lock_guard<std::mutex> l(flights); b[4] && flying.empty() && now - lastFrame > 2000000000LL) {
 			enabled = false;
 			b[4] = 0;
 			SetShow(st, false);
@@ -988,6 +1052,12 @@ int main()
 		else
 			next = NowNs();
 	}
+	{
+		std::lock_guard<std::mutex> l(flights);
+		g_quit = 1; // (under the lock: the publisher is not between its look and its sleep)
+	}
+	left.notify_one();
+	publisher.join();
 	follow.join();
 	again.join();
 	b[4] = 0; // never leave the roomview enabled without a provider

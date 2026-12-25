@@ -234,6 +234,26 @@ int main(int argc, char **argv)
 		if (100.0 * wrong / n > 2)
 			bad++, printf("FAILED\n");
 	}
+	{ // two pictures on their way at once, each with its own four and its own targets
+		const int more[2] = {gpu.AddTarget(-1, 0), gpu.AddTarget(-1, 0)}, *const to[2] = {target, more};
+		const uint8_t gray[2] = {40, 200};
+		bool ok = more[0] >= 0 && more[1] >= 0;
+		for (int j = 0; j < 2 && ok; j++) {
+			for (auto &g : img)
+				std::fill(g.begin(), g.end(), gray[j]);
+			gpu.Load(im, j);
+			ok = gpu.Submit(im, in, eye, to[j], nullptr, nullptr, j);
+		}
+		ok = ok && gpu.Wait(0) && gpu.Wait(1);
+		for (int j = 0; j < 2 && ok; j++)
+			for (int e = 0; e < 2; e++) {
+				const double g = gpu.Pixels(to[j][e])[240 * gpu.Pitch(to[j][e]) + 320 * 4 + 1] / 255.0, got = 255 * (g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4));
+				printf("picture %d of two at once, eye %d: %.0f for %d\n", j, e, got, gray[j]);
+				ok = ok && fabs(got - gray[j]) < 3;
+			}
+		if (!ok)
+			bad++, printf("FAILED: two pictures at once %s\n", gpu.Why());
+	}
 	const int frames = argc > 1 ? atoi(argv[1]) : 0;
 	for (int plate = 0; plate < 2 && frames; plate++) {
 		for (int c = 0; c < 4; c++) {
