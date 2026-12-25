@@ -105,6 +105,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
+| [Kernel fixes](kernel-security.md) | Published fixes of Linux 4.4's stable trees, CIP and Qualcomm, brought into Meta's 4.4.205 |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |
 | [SteamOS image](rootfs-build.md) | What the system image holds, and the plan to build and install it reproducibly |
 | [Sleep](sleep.md) | Sleep with the kernel suspended to RAM, woken by the power button |
