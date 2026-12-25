@@ -1395,3 +1395,51 @@ def test_a_game_that_stands_still_in_its_collector_is_ended_and_started_again_on
     loop = cli[cli.index("for (int starts = 1;; ++starts)"):]
     # not after the player closed it, and the failed start's log is kept
     assert loop.index("if (stopping || !encore::Outcome::again(") < loop.index("library::rotate_log(log)") < loop.index("runtime_failure_tail")
+
+
+def test_a_picture_is_handed_over_beside_the_pick(root, tmp_path, build_native):
+    """The page of vrcompositor's layer, as the engine reads it: held into the window after a pick, never without a page or with an old one; and the
+    display time told to a game, put right by whole periods only when it is wrong by one, and no more than once for the same mistake."""
+    layer = Path(root) / "src/vklayer-steamvr/quest1_app_pick.h"
+    engine = Path(root) / "src/questgames/files/src/encore/app_pick.h"
+    assert layer.read_bytes() == engine.read_bytes()
+    exe = build_native(r"""
+#include <cassert>
+#include <cstdio>
+#include "encore/pick_hold.h"
+int main(int, char** argv) {
+  constexpr std::int64_t ms = 1'000'000, period = 13'920'000;
+  std::int64_t t = 100'000 * ms;
+  encore::PickHold hold(argv[1]);
+  assert(hold.hold(t) == 0 && hold.display() == 0 && hold.period() == 0);  // no page: at once
+  auto* page = q1_pick_map(argv[1], true);
+  assert(page);
+  q1_pick_say(page, t, period, 30 * ms);
+  assert(hold.hold(t + ms) == 0);  // looked for once a second only
+  t += 1100 * ms;
+  q1_pick_say(page, t, period, 30 * ms);
+  assert(hold.hold(t + 5 * ms) == 0 && hold.display() == t + period + 30 * ms && hold.period() == period);
+  assert(hold.hold(t - 2 * ms) == 2 * ms + Q1_PICK_AFTER_NS && hold.display() == t + period + 30 * ms);  // not at this pick: at the next
+  assert(hold.hold(t + 9 * ms) == period - 9 * ms + Q1_PICK_AFTER_NS && hold.display() == t + 2 * period + 30 * ms);
+  assert(hold.hold(t + 200 * ms) == 0 && hold.display() == 0);  // vrcompositor stands still
+  const auto said = hold.said();
+  assert(said.frames == 6 && said.known == 3 && said.held == 2 && hold.said().frames == 0);
+
+  encore::ToldTime time;
+  std::int64_t now = t;
+  const auto frames = [&](int n, std::int64_t wrong) {
+    for (int i = 0; i < n; ++i, now += period) time.shown(now + wrong + time.shift(), now + (i % 2 ? 3 : -3) * ms, period);
+  };
+  frames(720, 5 * ms);  // a part of a period: not a mistake
+  assert(time.shift() == 0 && time.error() > 4 * ms && time.error() < 6 * ms);
+  frames(720, -period + 2 * ms);  // told a period too early, for good
+  assert(time.shift() == period);
+  frames(720, 0);  // and no more
+  assert(time.shift() == 0);
+  frames(7200, 9 * period);  // nonsense: two at most
+  assert(time.shift() == -2 * period);
+  puts("ok");
+}
+""", lang="c++", flags=["-std=c++20", "-I" + str(Path(root) / "src/questgames/files/src")])
+    import subprocess
+    assert subprocess.run([str(exe), str(tmp_path / "page")], capture_output=True, text=True, timeout=20).stdout.strip() == "ok"

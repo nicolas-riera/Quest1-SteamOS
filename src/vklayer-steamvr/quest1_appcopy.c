@@ -16,6 +16,7 @@
 
 #include "quest1_app_spv.h"
 #include "quest1_appcopy.h"
+#include "quest1_app_pick.h"
 #include "quest1_walls_draw.c"
 
 #define QAP_FRAMES 8 // copies recorded in turn: twice as many as frames can be on their way

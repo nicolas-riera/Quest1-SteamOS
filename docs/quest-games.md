@@ -373,13 +373,31 @@ different sessions]. At panels of 72 Hz the warp would take 1 ms less.
 
 **What loses most: the picture comes just as vrcompositor takes one.** With nothing beside the song the GPU is 61 to 66 % busy, and 8 to 11 pictures a second are finished and never shown, the one before shown again instead. A trace of two seconds at 72 Hz: vrcompositor takes the newest picture 10.5 ms after
 its vblank (10.3 to 10.6), and the game hands its own over 9.1 ms after it (8.0 to 10.2), as soon as SteamVR's wait lets it. Some come just before that moment and some just after: 129 of 150 frames had a new picture. At 90 Hz the same, spread wider (127 of 150). A model with these times gives 131 for what was, and 146 if each
-were handed over 1 ms after that moment instead of just before it. **Next**: hold the end of a frame until then. It would be shown by the same frame as most are now. More than the game makes it cannot give, and that is 65 to 67 in this scene.
+were handed over 1 ms after that moment instead of just before it. What was done: "Handed over beside the pick", below. More than the game makes it cannot give, and that is 65 to 67 in this scene.
 
 **The dashboard** is CPU and memory: all eight cores 96 to 100 % busy, 4500 to 6700 pages a second read from swap and 9000 to 10000 written, 340 to 400 MB available, the game with 260 MB in memory and 900 MB out. The GPU is 66 to 80 % busy; at 90 Hz Monado's warp takes 4.8 to 5.5 ms of each 13.9 there, 2.8 without. **The spectator** costs the GPU
 0.3 ms of each 13.9 at 72 Hz and no picture that shows.
 
 What these runs do not say: a dashboard that opens pauses this game, so the scenes after it are probably of a paused song; the return to the menu never came for that reason. The bench started the game outside of Steam's cgroup, so `q1-memguard` never kept its memory: that change is still not measured. The bench uses Steam harder than a hand does. A game started
 3 to 5 s after SteamVR gets no session at all ("failed to get HMD EDID vendor ID") and stays black.
+
+### Handed over beside the pick (2026-12-25)
+
+**Built and tested on the PC; not yet measured on the headset.** SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
+and the pick meet, pictures are lost. Three ways, in a model on the traced times (two seconds at each rate: the game's drawing, the GPU's time after it, SteamVR's moment), new pictures in 150 picks and the age of a picture when it is picked, from the moment the game began to draw it:
+
+| | 72 Hz | 90 Hz | at 72, 4 % of the frames late | age (spread), 72 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| measured | 129 | 127 | | |
+| the model of it as it was | 131 | 139 | 131 | 27.4 ms (14.7) |
+| ready just before the next pick (handed over 7 to 9 ms after one) | 146 | 124 | 140 | 20.8 (0.5) |
+| **in a window, 1.5 ms to half a period after a pick** | 150 | 150 | 145 | 26.3 (0.5) |
+
+At 72 Hz the model finds what was measured; at 90 Hz it finds less loss than there was, so something else takes part there. The middle row is how Meta's own runtime saves age. This game draws for 11 to 14 of the 13.9 ms and has no such time to spare. The window costs no age, and takes away its spread: a picture that is 15 ms older or younger than the one before is what is seen
+as trembling.
+
+So (`encore/pick_hold.h`, `quest1_app_pick.h`, `patches/32-beside-the-pick.patch`): our layer in vrcompositor writes when it took a picture, the picks' period as measured, and how long a frame then takes to the panels. The engine holds a finished picture until the window, by at most a period. Without that page, or with one older than 0.1 s, nobody waits. It
+also compares the display time that the game was told with the real one, says it in its log each 300 frames, and puts it right when it is wrong by a whole period.
 
 ### An exception's cost (2026-12-24)
 

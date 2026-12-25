@@ -699,9 +699,23 @@ static uint32_t qmc_slot(const uint8_t *L, const float *B)
 	return q1_app_slot(newest, its_eye, Bu[97], Bu[96]);
 }
 
-//! A frame that shows an app's picture (the render thread's): how many of the app's own come, said every 5 s.
-static void qap_seen(const uint8_t *L, const float *B)
+//! A frame that shows an app's picture, at its submit (the render thread's): the game is told when (quest1_app_pick.h), and the log how many of
+//! the app's own come, every 5 s. idx: the frame's image, -1 when it is not known.
+static void qap_seen(const uint8_t *L, const float *B, int idx)
 {
+	static struct q1_app_pick *page;
+	static struct q1_pick_clock clock;
+	static uint64_t tried;
+	const int64_t pick = (int64_t)now_ns();
+	if (!page && now_ns() - tried > 1000000000ull) {
+		tried = now_ns();
+		page = q1_pick_map(Q1_PICK_FILE, true);
+	}
+	const int64_t period = q1_pick_period(&clock, pick);
+	if (page)
+		q1_pick_say(page, pick, period, atomic_load(&qap_shown_ns));
+	if (idx >= 0 && idx < QD_MAX_IMAGES)
+		atomic_store(&qap_pick_at[idx], pick);
 	static struct q1_app_seen seen;
 	static uint64_t since;
 	const uint32_t slot = qmc_slot(L, B);
@@ -973,7 +987,7 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				}
 				qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
 				if (h == 0 && (cap.app || cap.look) && st.half[h].inside[2] > 0.0f)
-					qap_seen(L, B);
+					qap_seen(L, B, cap.app ? cap.idx : -1);
 				if (!cap.app && !cap.look)
 					ql_learn(h, pic[h].proj, pic[h].view, &st.half[h], &views, have_views);
 				if (cap.app) {
