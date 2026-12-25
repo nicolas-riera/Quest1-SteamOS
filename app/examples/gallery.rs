@@ -602,8 +602,8 @@ fn main() {
         ("orange", [255, 128, 0]),
         ("lime", [128, 255, 0]),
     ];
-    let mut after = pages.iter().position(|p| p.0 == "installing").unwrap() + 1;
-    for (name, rgb) in LEDS {
+    let after = pages.iter().position(|p| p.0 == "installing").unwrap() + 1;
+    for (i, (name, rgb)) in LEDS.into_iter().enumerate() {
         let name: &'static str = Box::leak(format!("led-{name}").into_boxed_str());
         let set: Set = Box::new(move |a| {
             a.set_step(4);
@@ -611,8 +611,7 @@ fn main() {
             gui::led_colours(a, rgb);
             a.set_led_live(true);
         });
-        pages.insert(after, (name, Page::Installing, set));
-        after += 1;
+        pages.insert(after + i, (name, Page::Installing, set));
     }
     let weak = ui.as_weak();
     let mut at = 0;
