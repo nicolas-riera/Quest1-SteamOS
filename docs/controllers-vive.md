@@ -3,8 +3,9 @@
 ## 2026-12-25: scouting
 
 **Verdict: a wall, on what was read.** These controllers talk to their headset over a 2.4 GHz link of HTC's own, through a
-Nordic radio chip that the headset has for them. The Quest 1 has no radio we can use for it. One cheap check is left before
-closing the question ("The next step"). No code was written, and nothing was tried on any hardware.
+Nordic radio chip that the headset has for them. The Quest 1 has no radio we can use for it. The one cheap check left was
+made the same day with a real controller: nothing over Bluetooth ("The Bluetooth check"). Issue #81 is closed as not
+possible. No code was written, and nothing was tried on a Quest 1.
 
 Marks: **[R]** read in a source or a binary, **[M]** measured or stated by others (link), **[G]** guessed.
 The binaries are those of an XR Elite, system 1.0.999.738, the user's own copy. Nothing of HTC's is in this repository.
@@ -73,8 +74,8 @@ Read off the service's log formats [R]; the byte layout was not worked out.
 
 ### Ways, by chance of working
 
-1. **The controllers also speak Bluetooth LE** (not expected). Then: GATT reports, and the same questions about the LEDs'
-   timing and encryption. The next step decides.
+1. **The controllers also speak Bluetooth LE.** Then: GATT reports, and the same questions about the LEDs' timing and
+   encryption. Not seen in the check below.
 2. **A radio the user buys** (an nRF52840 USB stick on the headset, with firmware of our own speaking HTC's protocol). It
    means working out the whole protocol from HTC's firmware, and it needs whatever keys the encrypted link uses. If those are
    built-in secrets, it stops there: we do not take them. Very unlikely [G].
@@ -84,21 +85,20 @@ Read off the service's log formats [R]; the byte layout was not worked out.
    worth buying for this.
 4. **SyncBoss or the WCN3990:** no (above).
 
-### The next step
+### The Bluetooth check (2026-12-25)
 
-Does the controller advertise over Bluetooth LE? The user needs one of these controllers and a phone.
+The left controller of an XR Elite, put in pairing mode again and again by its owner (Menu + Y) while a PC's Bluetooth
+listened, without connecting to anything: Bluetooth LE for 40 s and 25 s, LE again with Bluetooth 5's extended
+advertisements for 30 s, and one classic inquiry.
 
-1. Note what it is paired to, and switch that headset off.
-2. Put the controller in pairing mode (the buttons above; blue flashes).
-3. With a BLE scanner app (nRF Connect, for instance), look for a new device next to it. Scan only: do not connect.
-4. **Settles:** an advertisement with a name of HTC's or the controller's: way 1 is open. Nothing: the wall stands, and
-   the issue can be closed as not possible on a Quest 1.
+**Nothing that looks like the controller** [M]. The listener worked: it heard about a dozen other devices each time. It fits
+the radio read above. What it does not prove: the colour of the controller's light was not noted, the right controller was
+not tried, and a mode that only another command turns on would not show.
 
-Risk: the controller may forget its headset. Undo: pair it again from the headset (Settings > Inputs > Controller). Cost: five
-minutes. A scan that sees nothing does not prove that no Bluetooth mode exists.
+It would open again if the controllers were shown to have a Bluetooth mode.
 
 ### Not checked
 
-No hardware at all. Not worked out: the report format and rates, the pairing exchange, the calibration's format, which
+No hardware beyond the Bluetooth check. Not worked out: the report format and rates, the pairing exchange, the calibration's format, which
 controller kind is the retail one, the applications of the system beyond a search for the socket and controller names, and
 whether a Focus 3's own system does the same (only the XR Elite's was read).
