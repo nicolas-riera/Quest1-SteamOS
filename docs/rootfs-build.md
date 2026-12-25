@@ -78,7 +78,48 @@ the trigger, not FT or SHA256. `q1-wifikeys` (installed by `device/holo-wifi.sh`
 FT-SAE out of a network that also has WPA-PSK and selects it again. A network without WPA-PSK (WPA3 only) is not touched.
 It waits on one long-lived `wpa_cli` for the driver-failure, temp-disabled and network-added events, so it does nothing
 once the network is joined (an earlier version polled every second). Checked on a running headset (joined, address,
-internet), not on a freshly flashed image, and only against one access point model.
+internet), not on a freshly flashed image, and only against one access point model. The cause, and WPA3 itself: next section.
+
+## Wi-Fi: WPA3 (2026-12-25, issue #178)
+
+On somebody else's headset, "WPA2" joined, "WPA2/WPA3" and "WPA3" did not, though Meta's own system had joined WPA3 with it.
+In their report, wpa_supplicant says "Association request to the driver failed" 0.05 to 0.3 ms after each "Trying to
+associate", and the Wi-Fi driver logs nothing: the request never reached it.
+
+**Cause: cfg80211 refuses the "WPA version".** wpa_supplicant 2.11 asks for WPA3 as `NL80211_WPA_VERSION_3` when the
+kernel is recent enough to know it, which it reads from nl80211's highest attribute: `NL80211_ATTR_SAE_PASSWORD` (277)
+or more. Meta's 4.4 tree stops at 261 (external authentication), but for one attribute added with upstream's number,
+284 (`NL80211_ATTR_IFTYPE_AKM_SUITES`): it passes for a newer kernel, gets version 3, knows the bits of 1 and 2 only
+and answers -EINVAL. That is any SAE request, so also what was measured on 2026-12-20 above and put down to the
+driver. The rest of what WPA3 needs is there, with upstream's numbers: the driver is built with SAE, leaves it to the
+supplicant (`NL80211_CMD_EXTERNAL_AUTH`), lists its key managements and says so in its features (`iw phy`: "Device
+supports SAE with AUTHENTICATE command").
+
+**"WPA2/WPA3" failed too** because Steam makes a profile with `key-mgmt=sae` alone as soon as the access point has SAE and
+CCMP, WPA2 beside it or not (read in its client of 2026-11-01; the current one has the same strings). NetworkManager then
+gives "SAE FT-SAE", and `q1-wifikeys`, which only takes SAE away beside WPA-PSK, has nothing to do.
+
+**Fix**: `kernel/wifi-wpa3-version.patch` takes version 3 as version 2, which with the SAE key management is how the driver knows
+WPA3, and how older supplicants ask for it (`tests/test_wifi_wpa3.py`). Accepting the bit as it is would not do: the driver
+looks for version 2 when it joins again with a cached key. `q1-wifikeys` stays, for the profiles that have both (`wpa-psk`, not
+Steam's): protected management frames are then optional, wpa_supplicant leaves that choice to a driver that picks the access
+point itself, and this one takes "not required" for "none" (`mfp 0` below), which WPA3 does not allow. They stay on WPA2.
+
+**Measured in QEMU**, with the headset's kernel (`tools/build-boot.sh vm`, plus cfg80211), the headset's own `wpa_supplicant` 2.11, and
+a made-up driver that talks to cfg80211 as Qualcomm's does, its access point's side of SAE being hostap's `sae.c`:
+
+| Profile | Access point | Kernel before | With the patch |
+| --- | --- | --- | --- |
+| SAE (Steam) | WPA3 | -EINVAL | SAE done, same key (PMKID) on both sides, associated, PMF required |
+| SAE (Steam) | WPA2/WPA3 | -EINVAL | the same |
+| WPA-PSK and SAE | WPA2/WPA3 | -EINVAL | SAE done, associated, but `mfp 0` |
+| the same after `q1-wifikeys` | WPA2/WPA3 | WPA2, associated | the same |
+| WPA-PSK | WPA2 | associated | the same |
+
+**Not checked**: the real driver, its firmware and a real access point, so a WPA3 connection on the headset has not been seen
+yet; the handshake after the association; roaming between access points; WPA3 that only allows hash-to-element (6 GHz, which this
+chip does not have). `tools/headset-dev/wpa3-try.sh` joins such a network for some seconds and comes back, on the current
+kernel too (`shim`, which gave the same exchange in QEMU).
 
 ## The clock (2026-12-20)
 

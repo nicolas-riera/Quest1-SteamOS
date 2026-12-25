@@ -2,7 +2,7 @@
 
 NetworkManager gives wpa_supplicant key_mgmt "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE" for a WPA2 network; the Quest's
 driver refuses an association with SAE next to WPA-PSK ("Association request to the driver failed"), while WPA-PSK, FT-PSK
-and SHA256 join (measured on a headset, 2026-12-20). The script runs here against a fake wpa_cli.
+and SHA256 join (measured on a headset, 2026-12-20; the kernel's part of it: test_wifi_wpa3.py). The script runs here against a fake wpa_cli.
 """
 import os
 import re

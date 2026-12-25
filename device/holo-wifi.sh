@@ -102,9 +102,12 @@ systemctl enable q1-wifipower.service
 # with key_mgmt "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE". Tried one set at a time on an access point in WPA2/WPA3
 # transition mode ([WPA2-PSK+SAE-CCMP]): "WPA-PSK", "WPA-PSK FT-PSK" and "WPA-PSK WPA-PSK-SHA256" join; any set with SAE next
 # to WPA-PSK makes the driver refuse the association ("Association request to the driver failed", NM: "Wi-Fi network could
-# not be found"). q1-wifikeys takes SAE and FT-SAE out of a network that also has WPA-PSK, and selects it again. FT-PSK and
-# SHA256 stay, and a network without WPA-PSK (WPA3 only) is not touched. It reacts to wpa_supplicant's own events, from one
-# long-lived wpa_cli, so it costs nothing once the network is joined. "q1-wifikeys once" trims and exits (the unit test).
+# not be found"). 2026-12-25: it was cfg80211, for any SAE request (kernel/wifi-wpa3-version.patch, issue #178). Kept even so:
+# with both, management frame protection is optional, which wpa_supplicant does not tell this driver, so such a network
+# stays on WPA2. Steam's own profile for a network that has WPA3, transition or not, is "sae" alone, which is not touched.
+# q1-wifikeys takes SAE and FT-SAE out of a network that also has WPA-PSK, and selects it again. FT-PSK and SHA256 stay,
+# and a network without WPA-PSK (WPA3 only) is not touched. It reacts to wpa_supplicant's own events, from one long-lived
+# wpa_cli, so it costs nothing once the network is joined. "q1-wifikeys once" trims and exits (the unit test).
 cat > /usr/local/sbin/q1-wifikeys <<'EOF2'
 #!/bin/sh
 W="wpa_cli -p /run/wpa_supplicant -i wlan0"
