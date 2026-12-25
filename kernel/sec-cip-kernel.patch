@@ -1,0 +1,997 @@
+kernel: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  3ac6487e584a 81ed65304 CVE-2022-1729
+    Peter Zijlstra: perf: Fix sys_perf_event_open() race against self
+  cc8f7fe1f5ea 02bb94406 CVE-2022-0494
+    Haimin Zhang: block-map: add __GFP_ZERO flag for alloc_page in function bio_copy_kern
+  901c7280ca0d 7234b5152 CVE-2022-48853
+    Halil Pasic: Reinstate some of "swiotlb: rework "fix info leak with DMA_FROM_DEVICE""
+  68e3c69803da f6ac83a15 CVE-2022-49607
+    Peter Zijlstra: perf/core: Fix data race between perf_event_set_output() and perf_mmap_close()
+  e6cfaf34be9f 6c728f23e CVE-2022-4378
+    Linus Torvalds: proc: avoid integer type confusion in get_proc_long
+  4b7a21c57b14 4f4f698f1 CVE-2022-50434
+    Ye Bin: blk-mq: fix possible memleak when register 'hctx' failed
+  739790605705 88cd729ef CVE-2023-0458
+    Greg Kroah-Hartman: prlimit: do_prlimit needs to have a speculation check
+  4e0473f1060a bc0e034c9 CVE-2023-53484
+    Eli Cohen: lib: cpu_rmap: Avoid use after free on rmap->obj array entries
+  7e42907f3a7b e1e1022a5 CVE-2023-53668
+    Zheng Yejian: ring-buffer: Fix deadloop issue on reading trace_pipe
+  8ce8849dd1e7 232958f9a CVE-2023-53728
+    Thomas Gleixner: posix-timers: Ensure timer ID search-loop limit is valid
+  9e47a758b701 74290dd01 CVE-2023-53817
+    Mark O'Donovan: crypto: lib/mpi - avoid null pointer deref in mpi_cmp_ui()
+  4d0fe8c52bb3 fc85988d6 CVE-2023-53480
+    Zhen Lei: kobject: Add sanity check for kset->kobj.ktype in kset_register()
+  3bb2a01caa81 afd1e26ba CVE-2023-45863
+    Wang Hai: kobject: Fix slab-out-of-bounds in fill_kobj_path()
+  0958b33ef5a0 a906faff6 CVE-2024-26920
+    Masami Hiramatsu (Google): tracing/trigger: Fix to return error if failed to alloc snapshot
+  c2274b908db0 dfa803670 CVE-2024-38601
+    Petr Pavlu: ring-buffer: Fix a race between readers and resize checks
+  d33d26036a02 e19c8dfdf CVE-2024-46829
+    Roland Xu: rtmutex: Drop rt_mutex::wait_lock before scheduling
+  d8794ac20a29 40ec979c6 CVE-2024-50195
+    Jinjie Ruan: posix-clock: Fix missing timespec64 check in pc_clock_settime()
+  6e62807c7fbb 562c33e0c CVE-2024-50210
+    Jinjie Ruan: posix-clock: posix-clock: Fix unbalanced locking in pc_clock_settime()
+  82c387ef7568 43b2ba5fd CVE-2024-58090
+    Thomas Gleixner: sched/core: Prevent rescheduling when interrupts are disabled
+  f5178c41bb43 2c41eafcd CVE-2025-37923
+    Jeongjun Park: tracing: Fix oob write in trace_seq_to_buffer()
+  a6aeb739974e 1651cff98 CVE-2025-37995
+    Dmitry Antipov: module: ensure that kobject_put() is safe for module type kobjects
+  d66adabe9180 3360ff8c8 CVE-2025-38212
+    Jeongjun Park: ipc: fix to protect IPCS lookups using RCU
+  07091aade394 b74bf4982 CVE-2025-38565
+    Thomas Gleixner: perf/core: Exit early on perf_mmap() fail
+  b5e8acc14dcb 64e8efb8c CVE-2025-38539
+    Steven Rostedt: tracing: Add down_write(trace_event_sem) when adding trace event
+  4013aef2ced9 54b8c8ed8 CVE-2025-39813
+    Tengda Wu: ftrace: Fix potential warning in trace_printk_seq during ftrace_dump
+  4c7ef92f6d4d 94dea4b28 CVE-2025-40125
+    Li Nan: blk-mq: check kobject state_in_sysfs before deleting in blk_mq_unregister_hctx
+  006568ab4c5c 62f565e67 CVE-2025-40178
+    gaoxiang17: pid: Add a judgment for ns null in pid_nr_ns
+  ef7f38df890f 3bedcbe24 CVE-2025-71125
+    Steven Rostedt: tracing: Do not register unsupported perf events
+  94894c9c477e 1f0084ce2 CVE-2026-45919
+    Chen Jinghuang: sched/rt: Skip currently executing CPU in rto_next_cpu()
+  6c4b2243cb6c 9338dea01 CVE-2026-43472
+    Al Viro: unshare: fix unshare_fs() handling
+  90918794a4e2 1a0657386 CVE-2026-53352
+    Aleksandr Nogikh: signal: clear JOBCTL_PENDING_MASK for caller in zap_other_threads()
+  2e5c6f4fd400 793401e26 CVE-2026-52930
+    Yilin Zhu: ipc/shm: serialize orphan cleanup with shm_nattch updates
+  87bd2ad568e1 48b11866c CVE-2026-64370
+    WenTao Liang: posix-cpu-timers: Fix pid refcount leak in do_cpu_nanosleep() error path
+  c37e0a4b79a6 eeb481f52 CVE-2026-80876
+    Hui Wang: ring-buffer: Fix event length with forced 8-byte alignment
+  b983c5642638 ebdff246e CVE-2026-72010
+    Farhad Alemi: cgroup/cpuset: rebind mm mempolicy to effective_mems, not mems_allowed
+  246df90b5f1a 6f5551cf6 CVE-2026-74512
+    Luxiao Xu: audit: fix potential use-after-free in audit_del_rule()
+  ac8719969e6c 5f55f3687 CVE-2026-74471
+    Masami Hiramatsu (Google): tracing: Check return value of __register_event() in trace_module_add_events()
+  f27bdc43077e f65d2fece CVE-2026-74601
+    Tengda Wu: ring-buffer: Use current_context for safe per-CPU buffer swap
+  649bc7df3e5d 12f41906e CVE-2026-89749
+    Hui Su: tracing: Fix crash passing ERR_PTR to kthread_stop()
+  783f0f0974c1 37b7f5c44 CVE-2026-89643
+    Jérémy Jean: audit: avoid dropping live tree ref on fsnotify rule autoremove
+  9581123304b2 08888cbdb CVE-2026-97443
+    Rik van Riel: perf/ftrace: Fix WARNING in __unregister_ftrace_function
+
+diff --git a/block/bio.c b/block/bio.c
+index 13526f39d1..a5d33c9477 100644
+--- a/block/bio.c
++++ b/block/bio.c
+@@ -1544,7 +1544,7 @@ struct bio *bio_copy_kern(struct request_queue *q, void *data, unsigned int len,
+ 		if (bytes > len)
+ 			bytes = len;
+ 
+-		page = alloc_page(q->bounce_gfp | gfp_mask);
++		page = alloc_page(q->bounce_gfp | __GFP_ZERO | gfp_mask);
+ 		if (!page)
+ 			goto cleanup;
+ 
+diff --git a/block/blk-mq-sysfs.c b/block/blk-mq-sysfs.c
+index 36a43ed75c..c9ae44837c 100644
+--- a/block/blk-mq-sysfs.c
++++ b/block/blk-mq-sysfs.c
+@@ -358,16 +358,18 @@ static void blk_mq_unregister_hctx(struct blk_mq_hw_ctx *hctx)
+ 		return;
+ 
+ 	hctx_for_each_ctx(hctx, ctx, i)
+-		kobject_del(&ctx->kobj);
++		if (ctx->kobj.state_in_sysfs)
++			kobject_del(&ctx->kobj);
+ 
+-	kobject_del(&hctx->kobj);
++	if (hctx->kobj.state_in_sysfs)
++		kobject_del(&hctx->kobj);
+ }
+ 
+ static int blk_mq_register_hctx(struct blk_mq_hw_ctx *hctx)
+ {
+ 	struct request_queue *q = hctx->queue;
+ 	struct blk_mq_ctx *ctx;
+-	int i, ret;
++	int i, j, ret;
+ 
+ 	if (!hctx->nr_ctx)
+ 		return 0;
+@@ -379,9 +381,16 @@ static int blk_mq_register_hctx(struct blk_mq_hw_ctx *hctx)
+ 	hctx_for_each_ctx(hctx, ctx, i) {
+ 		ret = kobject_add(&ctx->kobj, &hctx->kobj, "cpu%u", ctx->cpu);
+ 		if (ret)
+-			break;
++			goto out;
+ 	}
+ 
++	return 0;
++out:
++	hctx_for_each_ctx(hctx, ctx, j) {
++		if (j < i)
++			kobject_del(&ctx->kobj);
++	}
++	kobject_del(&hctx->kobj);
+ 	return ret;
+ }
+ 
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index f0efd2e54e..3f559f2bbd 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -791,7 +791,7 @@ struct signal_struct {
+ 	unsigned int		has_child_subreaper:1;
+ 
+ 	/* POSIX.1b Interval Timers */
+-	int			posix_timer_id;
++	unsigned int		next_posix_timer_id;
+ 	struct list_head	posix_timers;
+ 
+ 	/* ITIMER_REAL timer for the process */
+diff --git a/ipc/shm.c b/ipc/shm.c
+index 41e5e712da..7c1fd1aae1 100644
+--- a/ipc/shm.c
++++ b/ipc/shm.c
+@@ -346,23 +346,28 @@ static int shm_try_destroy_orphaned(int id, void *p, void *data)
+ 	 * We want to destroy segments without users and with already
+ 	 * exit'ed originating process.
+ 	 *
+-	 * As shp->* are changed under rwsem, it's safe to skip shp locking.
++	 * shm_nattch can be changed under shm_perm.lock without holding the
++	 * rwsem, so take the object lock before checking shm_may_destroy().
+ 	 */
+ 	if (!list_empty(&shp->shm_clist))
+ 		return 0;
+ 
+-	if (shm_may_destroy(shp)) {
+-		shm_lock_by_ptr(shp);
++	shm_lock_by_ptr(shp);
++	if (shm_may_destroy(shp))
+ 		shm_destroy(ns, shp);
+-	}
++	else
++		shm_unlock(shp);
+ 	return 0;
+ }
+ 
+ void shm_destroy_orphaned(struct ipc_namespace *ns)
+ {
+ 	down_write(&shm_ids(ns).rwsem);
+-	if (shm_ids(ns).in_use)
++	if (shm_ids(ns).in_use) {
++		rcu_read_lock();
+ 		idr_for_each(&shm_ids(ns).ipcs_idr, &shm_try_destroy_orphaned, ns);
++		rcu_read_unlock();
++	}
+ 	up_write(&shm_ids(ns).rwsem);
+ }
+ 
+diff --git a/kernel/auditfilter.c b/kernel/auditfilter.c
+index 41a668a9d5..3f7aeb476c 100644
+--- a/kernel/auditfilter.c
++++ b/kernel/auditfilter.c
+@@ -988,7 +988,6 @@ static inline int audit_add_rule(struct audit_entry *entry)
+ int audit_del_rule(struct audit_entry *entry)
+ {
+ 	struct audit_entry  *e;
+-	struct audit_tree *tree = entry->rule.tree;
+ 	struct list_head *list;
+ 	int ret = 0;
+ #ifdef CONFIG_AUDITSYSCALL
+@@ -1007,6 +1006,10 @@ int audit_del_rule(struct audit_entry *entry)
+ 		goto out;
+ 	}
+ 
++	list_del_rcu(&e->list);
++	list_del(&e->rule.list);
++	synchronize_rcu();
++
+ 	if (e->rule.watch)
+ 		audit_remove_watch_rule(&e->rule);
+ 
+@@ -1024,16 +1027,11 @@ int audit_del_rule(struct audit_entry *entry)
+ 		audit_signals--;
+ #endif
+ 
+-	list_del_rcu(&e->list);
+-	list_del(&e->rule.list);
+ 	call_rcu(&e->rcu, audit_free_rule_rcu);
+ 
+ out:
+ 	mutex_unlock(&audit_filter_mutex);
+ 
+-	if (tree)
+-		audit_put_tree(tree);	/* that's the temporary one */
+-
+ 	return ret;
+ }
+ 
+@@ -1123,6 +1121,8 @@ int audit_rule_change(int type, __u32 portid, int seq, void *data,
+ 	}
+ 
+ 	if (err || type == AUDIT_DEL_RULE) {
++		if (type == AUDIT_DEL_RULE && entry->rule.tree)
++			audit_put_tree(entry->rule.tree);
+ 		if (entry->rule.exe)
+ 			audit_remove_mark(entry->rule.exe);
+ 		audit_free_rule(entry);
+diff --git a/kernel/cpuset.c b/kernel/cpuset.c
+index 2ce1a5297b..96d57cb09e 100644
+--- a/kernel/cpuset.c
++++ b/kernel/cpuset.c
+@@ -1133,7 +1133,12 @@ static void update_tasks_nodemask(struct cpuset *cs)
+ 
+ 		migrate = is_memory_migrate(cs);
+ 
+-		mpol_rebind_mm(mm, &cs->mems_allowed);
++		/*
++		 * For v1 we can have empty effective_mems, but we cannot
++		 * attach any tasks (see cpuset_can_attach_check()). For v2,
++		 * effective_mems is guaranteed to not be empty.
++		 */
++		mpol_rebind_mm(mm, &cs->effective_mems);
+ 		if (migrate)
+ 			cpuset_migrate_mm(mm, &cs->old_mems_allowed, &newmems);
+ 		else
+diff --git a/kernel/events/core.c b/kernel/events/core.c
+index b2e90d82be..197bb50091 100644
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -4993,10 +4993,10 @@ again:
+ 
+ 		if (!atomic_inc_not_zero(&event->rb->mmap_count)) {
+ 			/*
+-			 * Raced against perf_mmap_close() through
+-			 * perf_event_set_output(). Try again, hope for better
+-			 * luck.
++			 * Raced against perf_mmap_close(); remove the
++			 * event and try again.
+ 			 */
++			ring_buffer_attach(event, NULL);
+ 			mutex_unlock(&event->mmap_mutex);
+ 			goto again;
+ 		}
+@@ -5079,6 +5079,9 @@ unlock:
+ aux_unlock:
+ 	mutex_unlock(&event->mmap_mutex);
+ 
++	if (ret)
++		return ret;
++
+ 	/*
+ 	 * Since pinned accounting is per vm we cannot allow fork() to copy our
+ 	 * vma.
+@@ -8460,14 +8463,25 @@ err_size:
+ 	goto out;
+ }
+ 
++static void mutex_lock_double(struct mutex *a, struct mutex *b)
++{
++	if (b < a)
++		swap(a, b);
++
++	mutex_lock(a);
++	mutex_lock_nested(b, SINGLE_DEPTH_NESTING);
++}
++
+ static int
+ perf_event_set_output(struct perf_event *event, struct perf_event *output_event)
+ {
+ 	struct ring_buffer *rb = NULL;
+ 	int ret = -EINVAL;
+ 
+-	if (!output_event)
++	if (!output_event) {
++		mutex_lock(&event->mmap_mutex);
+ 		goto set;
++	}
+ 
+ 	/* don't allow circular references */
+ 	if (event == output_event)
+@@ -8498,8 +8512,15 @@ perf_event_set_output(struct perf_event *event, struct perf_event *output_event)
+ 	    event->pmu != output_event->pmu)
+ 		goto out;
+ 
++	/*
++	 * Hold both mmap_mutex to serialize against perf_mmap_close().  Since
++	 * output_event is already on rb->event_list, and the list iteration
++	 * restarts after every removal, it is guaranteed this new event is
++	 * observed *OR* if output_event is already removed, it's guaranteed we
++	 * observe !rb->mmap_count.
++	 */
++	mutex_lock_double(&event->mmap_mutex, &output_event->mmap_mutex);
+ set:
+-	mutex_lock(&event->mmap_mutex);
+ 	/* Can't redirect output if we've got an active mmap() */
+ 	if (atomic_read(&event->mmap_count))
+ 		goto unlock;
+@@ -8509,6 +8530,12 @@ set:
+ 		rb = ring_buffer_get(output_event);
+ 		if (!rb)
+ 			goto unlock;
++
++		/* did we race against perf_mmap_close() */
++		if (!atomic_read(&rb->mmap_count)) {
++			ring_buffer_put(rb);
++			goto unlock;
++		}
+ 	}
+ 
+ 	ring_buffer_attach(event, rb);
+@@ -8516,20 +8543,13 @@ set:
+ 	ret = 0;
+ unlock:
+ 	mutex_unlock(&event->mmap_mutex);
++	if (output_event)
++		mutex_unlock(&output_event->mmap_mutex);
+ 
+ out:
+ 	return ret;
+ }
+ 
+-static void mutex_lock_double(struct mutex *a, struct mutex *b)
+-{
+-	if (b < a)
+-		swap(a, b);
+-
+-	mutex_lock(a);
+-	mutex_lock_nested(b, SINGLE_DEPTH_NESTING);
+-}
+-
+ static int perf_event_set_clock(struct perf_event *event, clockid_t clk_id)
+ {
+ 	bool nmi_safe = false;
+@@ -8824,6 +8844,9 @@ SYSCALL_DEFINE5(perf_event_open,
+ 		 * Do not allow to attach to a group in a different task
+ 		 * or CPU context. If we're moving SW events, we'll fix
+ 		 * this up later, so allow that.
++		 *
++		 * Racy, not holding group_leader->ctx->mutex, see comment with
++		 * perf_event_ctx_lock().
+ 		 */
+ 		if (!move_group && group_leader->ctx != ctx)
+ 			goto err_context;
+@@ -8868,11 +8891,22 @@ SYSCALL_DEFINE5(perf_event_open,
+ 			} else {
+ 				perf_event_ctx_unlock(group_leader, gctx);
+ 				move_group = 0;
++				goto not_move_group;
+ 			}
+ 		}
+ 	} else {
+ 		mutex_lock(&ctx->mutex);
++
++		/*
++		 * Now that we hold ctx->lock, (re)validate group_leader->ctx == ctx,
++		 * see the group_leader && !move_group test earlier.
++		 */
++		if (group_leader && group_leader->ctx != ctx) {
++			err = -EINVAL;
++			goto err_locked;
++		}
+ 	}
++not_move_group:
+ 
+ 	if (!perf_event_validate_size(event)) {
+ 		err = -E2BIG;
+diff --git a/kernel/fork.c b/kernel/fork.c
+index fcac58b351..7c1c5ff67a 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -2012,7 +2012,7 @@ static int unshare_fs(unsigned long unshare_flags, struct fs_struct **new_fsp)
+ 		return 0;
+ 
+ 	/* don't need lock here; in the worst case we'll do useless copy */
+-	if (fs->users == 1)
++	if (!(unshare_flags & CLONE_NEWNS) && fs->users == 1)
+ 		return 0;
+ 
+ 	*new_fsp = copy_fs_struct(fs);
+diff --git a/kernel/locking/rtmutex.c b/kernel/locking/rtmutex.c
+index d2e8f36377..11d9aa86b1 100644
+--- a/kernel/locking/rtmutex.c
++++ b/kernel/locking/rtmutex.c
+@@ -1216,6 +1216,7 @@ __rt_mutex_slowlock(struct rt_mutex *lock, int state,
+ }
+ 
+ static void rt_mutex_handle_deadlock(int res, int detect_deadlock,
++				     struct rt_mutex *lock,
+ 				     struct rt_mutex_waiter *w)
+ {
+ 	/*
+@@ -1225,6 +1226,7 @@ static void rt_mutex_handle_deadlock(int res, int detect_deadlock,
+ 	if (res != -EDEADLOCK || detect_deadlock)
+ 		return;
+ 
++	raw_spin_unlock_irq(&lock->wait_lock);
+ 	/*
+ 	 * Yell lowdly and stop the task right here.
+ 	 */
+@@ -1281,7 +1283,7 @@ rt_mutex_slowlock(struct rt_mutex *lock, int state,
+ 		__set_current_state(TASK_RUNNING);
+ 		if (rt_mutex_has_waiters(lock))
+ 			remove_waiter(lock, &waiter);
+-		rt_mutex_handle_deadlock(ret, chwalk, &waiter);
++		rt_mutex_handle_deadlock(ret, chwalk, lock, &waiter);
+ 	}
+ 
+ 	/*
+diff --git a/kernel/params.c b/kernel/params.c
+index a6d6149c0f..bb2af3aa85 100644
+--- a/kernel/params.c
++++ b/kernel/params.c
+@@ -984,7 +984,9 @@ int module_sysfs_initialized;
+ static void module_kobj_release(struct kobject *kobj)
+ {
+ 	struct module_kobject *mk = to_module_kobject(kobj);
+-	complete(mk->kobj_completion);
++
++	if (mk->kobj_completion)
++		complete(mk->kobj_completion);
+ }
+ 
+ struct kobj_type module_ktype = {
+diff --git a/kernel/pid.c b/kernel/pid.c
+index e729b9765d..5767627296 100644
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -510,7 +510,7 @@ pid_t pid_nr_ns(struct pid *pid, struct pid_namespace *ns)
+ 	struct upid *upid;
+ 	pid_t nr = 0;
+ 
+-	if (pid && ns->level <= pid->level) {
++	if (pid && ns && ns->level <= pid->level) {
+ 		upid = &pid->numbers[ns->level];
+ 		if (upid->ns == ns)
+ 			nr = upid->nr;
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 41e4c4d87e..8a6e55005d 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -5007,7 +5007,7 @@ SYSCALL_DEFINE0(sched_yield)
+ 
+ int __sched _cond_resched(void)
+ {
+-	if (should_resched(0)) {
++	if (should_resched(0) && !irqs_disabled()) {
+ 		preempt_schedule_common();
+ 		return 1;
+ 	}
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index 391ec29c71..96f50a350d 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -2281,6 +2281,7 @@ static void push_rt_tasks(struct rq *rq)
+  */
+ static int rto_next_cpu(struct root_domain *rd)
+ {
++	int this_cpu = smp_processor_id();
+ 	int next;
+ 	int cpu;
+ 
+@@ -2304,6 +2305,10 @@ static int rto_next_cpu(struct root_domain *rd)
+ 
+ 		rd->rto_cpu = cpu;
+ 
++		/* Do not send IPI to self */
++		if (cpu == this_cpu)
++			continue;
++
+ 		if (cpu < nr_cpu_ids)
+ 			return cpu;
+ 
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 86bbae6014..4250b21325 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1258,6 +1258,7 @@ int zap_other_threads(struct task_struct *p)
+ 	int count = 0;
+ 
+ 	p->signal->group_stop_count = 0;
++	task_clear_jobctl_pending(p, JOBCTL_PENDING_MASK);
+ 
+ 	while_each_thread(p, t) {
+ 		task_clear_jobctl_pending(t, JOBCTL_PENDING_MASK);
+diff --git a/kernel/sys.c b/kernel/sys.c
+index d5ea336003..f5cc18d3a9 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -1367,6 +1367,8 @@ int do_prlimit(struct task_struct *tsk, unsigned int resource,
+ 
+ 	if (resource >= RLIM_NLIMITS)
+ 		return -EINVAL;
++	resource = array_index_nospec(resource, RLIM_NLIMITS);
++
+ 	if (new_rlim) {
+ 		if (new_rlim->rlim_cur > new_rlim->rlim_max)
+ 			return -EINVAL;
+diff --git a/kernel/sysctl.c b/kernel/sysctl.c
+index b72eedb6f6..27fc58aa60 100644
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -2318,13 +2318,12 @@ static int proc_get_long(char **buf, size_t *size,
+ 			  unsigned long *val, bool *neg,
+ 			  const char *perm_tr, unsigned perm_tr_len, char *tr)
+ {
+-	int len;
+ 	char *p, tmp[TMPBUFLEN];
++	ssize_t len = *size;
+ 
+-	if (!*size)
++	if (len <= 0)
+ 		return -EINVAL;
+ 
+-	len = *size;
+ 	if (len > TMPBUFLEN - 1)
+ 		len = TMPBUFLEN - 1;
+ 
+diff --git a/kernel/time/posix-clock.c b/kernel/time/posix-clock.c
+index 45a0a26023..74468c1dd7 100644
+--- a/kernel/time/posix-clock.c
++++ b/kernel/time/posix-clock.c
+@@ -342,6 +342,9 @@ static int pc_clock_settime(clockid_t id, const struct timespec *ts)
+ 	struct posix_clock_desc cd;
+ 	int err;
+ 
++	if (!timespec64_valid_strict(ts))
++		return -EINVAL;
++
+ 	err = get_clock_desc(id, &cd);
+ 	if (err)
+ 		return err;
+diff --git a/kernel/time/posix-cpu-timers.c b/kernel/time/posix-cpu-timers.c
+index 53ca7f5074..7b19af669e 100644
+--- a/kernel/time/posix-cpu-timers.c
++++ b/kernel/time/posix-cpu-timers.c
+@@ -1326,6 +1326,7 @@ static int do_cpu_nanosleep(const clockid_t which_clock, int flags,
+ 		spin_lock_irq(&timer.it_lock);
+ 		error = posix_cpu_timer_set(&timer, flags, it, NULL);
+ 		if (error) {
++			posix_cpu_timer_del(&timer);
+ 			spin_unlock_irq(&timer.it_lock);
+ 			return error;
+ 		}
+diff --git a/kernel/time/posix-timers.c b/kernel/time/posix-timers.c
+index 0e6ed2e7d0..9935dd8c62 100644
+--- a/kernel/time/posix-timers.c
++++ b/kernel/time/posix-timers.c
+@@ -176,25 +176,30 @@ static struct k_itimer *posix_timer_by_id(timer_t id)
+ static int posix_timer_add(struct k_itimer *timer)
+ {
+ 	struct signal_struct *sig = current->signal;
+-	int first_free_id = sig->posix_timer_id;
+ 	struct hlist_head *head;
+-	int ret = -ENOENT;
++	unsigned int cnt, id;
+ 
+-	do {
++	/*
++	 * FIXME: Replace this by a per signal struct xarray once there is
++	 * a plan to handle the resulting CRIU regression gracefully.
++	 */
++	for (cnt = 0; cnt <= INT_MAX; cnt++) {
+ 		spin_lock(&hash_lock);
+-		head = &posix_timers_hashtable[hash(sig, sig->posix_timer_id)];
+-		if (!__posix_timers_find(head, sig, sig->posix_timer_id)) {
++		id = sig->next_posix_timer_id;
++
++		/* Write the next ID back. Clamp it to the positive space */
++		sig->next_posix_timer_id = (id + 1) & INT_MAX;
++
++		head = &posix_timers_hashtable[hash(sig, id)];
++		if (!__posix_timers_find(head, sig, id)) {
+ 			hlist_add_head_rcu(&timer->t_hash, head);
+-			ret = sig->posix_timer_id;
++			spin_unlock(&hash_lock);
++			return id;
+ 		}
+-		if (++sig->posix_timer_id < 0)
+-			sig->posix_timer_id = 0;
+-		if ((sig->posix_timer_id == first_free_id) && (ret == -ENOENT))
+-			/* Loop over all possible ids completed */
+-			ret = -EAGAIN;
+ 		spin_unlock(&hash_lock);
+-	} while (ret == -ENOENT);
+-	return ret;
++	}
++	/* POSIX return code when no timer ID could be allocated */
++	return -EAGAIN;
+ }
+ 
+ static inline void unlock_timer(struct k_itimer *timr, unsigned long flags)
+diff --git a/kernel/trace/ring_buffer.c b/kernel/trace/ring_buffer.c
+index 19b30ff90c..0c067c5de1 100644
+--- a/kernel/trace/ring_buffer.c
++++ b/kernel/trace/ring_buffer.c
+@@ -238,7 +238,8 @@ unsigned ring_buffer_event_length(struct ring_buffer_event *event)
+ 	if (event->type_len > RINGBUF_TYPE_DATA_TYPE_LEN_MAX)
+ 		return length;
+ 	length -= RB_EVNT_HDR_SIZE;
+-	if (length > RB_MAX_SMALL_DATA + sizeof(event->array[0]))
++	if (length > RB_MAX_SMALL_DATA + sizeof(event->array[0]) ||
++	    RB_FORCE_8BYTE_ALIGNMENT)
+                 length -= sizeof(event->array[0]);
+ 	return length;
+ }
+@@ -1107,6 +1108,11 @@ static int rb_check_list(struct ring_buffer_per_cpu *cpu_buffer,
+  *
+  * As a safety measure we check to make sure the data pages have not
+  * been corrupted.
++ *
++ * Callers of this function need to guarantee that the list of pages doesn't get
++ * modified during the check. In particular, if it's possible that the function
++ * is invoked with concurrent readers which can swap in a new reader page then
++ * the caller should take cpu_buffer->reader_lock.
+  */
+ static int rb_check_pages(struct ring_buffer_per_cpu *cpu_buffer)
+ {
+@@ -1805,8 +1811,12 @@ int ring_buffer_resize(struct ring_buffer *buffer, unsigned long size,
+ 		 */
+ 		synchronize_sched();
+ 		for_each_buffer_cpu(buffer, cpu) {
++			unsigned long flags;
++
+ 			cpu_buffer = buffer->buffers[cpu];
++			raw_spin_lock_irqsave(&cpu_buffer->reader_lock, flags);
+ 			rb_check_pages(cpu_buffer);
++			raw_spin_unlock_irqrestore(&cpu_buffer->reader_lock, flags);
+ 		}
+ 		atomic_dec(&buffer->record_disabled);
+ 	}
+@@ -4260,28 +4270,34 @@ unsigned long ring_buffer_size(struct ring_buffer *buffer, int cpu)
+ }
+ EXPORT_SYMBOL_GPL(ring_buffer_size);
+ 
++static void rb_clear_buffer_page(struct buffer_page *page)
++{
++	local_set(&page->write, 0);
++	local_set(&page->entries, 0);
++	rb_init_page(page->page);
++	page->read = 0;
++}
++
+ static void
+ rb_reset_cpu(struct ring_buffer_per_cpu *cpu_buffer)
+ {
++	struct buffer_page *page;
++
+ 	rb_head_page_deactivate(cpu_buffer);
+ 
+ 	cpu_buffer->head_page
+ 		= list_entry(cpu_buffer->pages, struct buffer_page, list);
+-	local_set(&cpu_buffer->head_page->write, 0);
+-	local_set(&cpu_buffer->head_page->entries, 0);
+-	local_set(&cpu_buffer->head_page->page->commit, 0);
+-
+-	cpu_buffer->head_page->read = 0;
++	rb_clear_buffer_page(cpu_buffer->head_page);
++	list_for_each_entry(page, cpu_buffer->pages, list) {
++		rb_clear_buffer_page(page);
++	}
+ 
+ 	cpu_buffer->tail_page = cpu_buffer->head_page;
+ 	cpu_buffer->commit_page = cpu_buffer->head_page;
+ 
+ 	INIT_LIST_HEAD(&cpu_buffer->reader_page->list);
+ 	INIT_LIST_HEAD(&cpu_buffer->new_pages);
+-	local_set(&cpu_buffer->reader_page->write, 0);
+-	local_set(&cpu_buffer->reader_page->entries, 0);
+-	local_set(&cpu_buffer->reader_page->page->commit, 0);
+-	cpu_buffer->reader_page->read = 0;
++	rb_clear_buffer_page(cpu_buffer->reader_page);
+ 
+ 	local_set(&cpu_buffer->entries_bytes, 0);
+ 	local_set(&cpu_buffer->overrun, 0);
+@@ -4428,7 +4444,7 @@ int ring_buffer_swap_cpu(struct ring_buffer *buffer_a,
+ {
+ 	struct ring_buffer_per_cpu *cpu_buffer_a;
+ 	struct ring_buffer_per_cpu *cpu_buffer_b;
+-	int ret = -EINVAL;
++	int ret = -EBUSY;
+ 
+ 	if (!cpumask_test_cpu(cpu, buffer_a->cpumask) ||
+ 	    !cpumask_test_cpu(cpu, buffer_b->cpumask))
+@@ -4464,10 +4480,10 @@ int ring_buffer_swap_cpu(struct ring_buffer *buffer_a,
+ 	atomic_inc(&cpu_buffer_a->record_disabled);
+ 	atomic_inc(&cpu_buffer_b->record_disabled);
+ 
+-	ret = -EBUSY;
+-	if (local_read(&cpu_buffer_a->committing))
++	/* Do not swap if either buffer is in the process of writing */
++	if (cpu_buffer_a->current_context)
+ 		goto out_dec;
+-	if (local_read(&cpu_buffer_b->committing))
++	if (cpu_buffer_b->current_context)
+ 		goto out_dec;
+ 
+ 	buffer_a->buffers[cpu] = cpu_buffer_b;
+diff --git a/kernel/trace/trace.c b/kernel/trace/trace.c
+index a67f792fb9..8f94c8c0dc 100644
+--- a/kernel/trace/trace.c
++++ b/kernel/trace/trace.c
+@@ -5116,13 +5116,14 @@ static ssize_t tracing_splice_read_pipe(struct file *filp,
+ 		/* Copy the data into the page, so we can start over. */
+ 		ret = trace_seq_to_buffer(&iter->seq,
+ 					  page_address(spd.pages[i]),
+-					  trace_seq_used(&iter->seq));
++					  min((size_t)trace_seq_used(&iter->seq),
++						  PAGE_SIZE));
+ 		if (ret < 0) {
+ 			__free_page(spd.pages[i]);
+ 			break;
+ 		}
+ 		spd.partial[i].offset = 0;
+-		spd.partial[i].len = trace_seq_used(&iter->seq);
++		spd.partial[i].len = ret;
+ 
+ 		trace_seq_init(&iter->seq);
+ 	}
+@@ -7384,10 +7385,10 @@ void ftrace_dump(enum ftrace_dump_mode oops_dump_mode)
+ 			ret = print_trace_line(&iter);
+ 			if (ret != TRACE_TYPE_NO_CONSUME)
+ 				trace_consume(&iter);
++
++			trace_printk_seq(&iter.seq);
+ 		}
+ 		touch_nmi_watchdog();
+-
+-		trace_printk_seq(&iter.seq);
+ 	}
+ 
+ 	if (!cnt)
+diff --git a/kernel/trace/trace_event_perf.c b/kernel/trace/trace_event_perf.c
+index 731f6484b8..30b4b52f12 100644
+--- a/kernel/trace/trace_event_perf.c
++++ b/kernel/trace/trace_event_perf.c
+@@ -343,7 +343,17 @@ static int perf_ftrace_function_register(struct perf_event *event)
+ static int perf_ftrace_function_unregister(struct perf_event *event)
+ {
+ 	struct ftrace_ops *ops = &event->ftrace_ops;
+-	int ret = unregister_ftrace_function(ops);
++	int ret = 0;
++
++	/*
++	 * Perf will call this unconditionally even if the ops is not
++	 * enabled. The unregister_ftrace_function() will warn if called
++	 * when not enabled. Just bypass the unregistering if ops isn't
++	 * enabled here.
++	 */
++	if (ops->flags & FTRACE_OPS_FL_ENABLED)
++		ret = unregister_ftrace_function(ops);
++
+ 	ftrace_free_filter(ops);
+ 	return ret;
+ }
+diff --git a/kernel/trace/trace_events.c b/kernel/trace/trace_events.c
+index 15ca669ea5..a1dc4522f3 100644
+--- a/kernel/trace/trace_events.c
++++ b/kernel/trace/trace_events.c
+@@ -318,6 +318,8 @@ int trace_event_reg(struct trace_event_call *call,
+ 
+ #ifdef CONFIG_PERF_EVENTS
+ 	case TRACE_REG_PERF_REGISTER:
++		if (!call->class->perf_probe)
++			return -ENODEV;
+ 		return tracepoint_probe_register(call->tp,
+ 						 call->class->perf_probe,
+ 						 call);
+@@ -2193,7 +2195,10 @@ __register_event(struct trace_event_call *call, struct module *mod)
+ 	if (ret < 0)
+ 		return ret;
+ 
++	down_write(&trace_event_sem);
+ 	list_add(&call->list, &ftrace_events);
++	up_write(&trace_event_sem);
++
+ 	call->mod = mod;
+ 
+ 	return 0;
+@@ -2501,8 +2506,8 @@ static void trace_module_add_events(struct module *mod)
+ 	end = mod->trace_events + mod->num_trace_events;
+ 
+ 	for_each_event(call, start, end) {
+-		__register_event(*call, mod);
+-		__add_event_to_tracers(*call);
++		if (!__register_event(*call, mod))
++			__add_event_to_tracers(*call);
+ 	}
+ }
+ 
+@@ -2567,6 +2572,8 @@ __trace_add_event_dirs(struct trace_array *tr)
+ 	struct trace_event_call *call;
+ 	int ret;
+ 
++	lockdep_assert_held(&trace_event_sem);
++
+ 	list_for_each_entry(call, &ftrace_events, list) {
+ 		ret = __trace_add_new_event(call, tr);
+ 		if (ret < 0)
+@@ -3262,6 +3269,8 @@ static __init void event_test_stuff(void)
+ 	struct task_struct *test_thread;
+ 
+ 	test_thread = kthread_run(event_test_thread, NULL, "test-events");
++	if (WARN_ON(IS_ERR(test_thread)))
++		return;
+ 	msleep(1);
+ 	kthread_stop(test_thread);
+ }
+diff --git a/kernel/trace/trace_events_trigger.c b/kernel/trace/trace_events_trigger.c
+index 94fca4d687..4e9a4b93f1 100644
+--- a/kernel/trace/trace_events_trigger.c
++++ b/kernel/trace/trace_events_trigger.c
+@@ -922,8 +922,10 @@ register_snapshot_trigger(char *glob, struct event_trigger_ops *ops,
+ 			  struct event_trigger_data *data,
+ 			  struct trace_event_file *file)
+ {
+-	if (tracing_alloc_snapshot() != 0)
+-		return 0;
++	int ret = tracing_alloc_snapshot();
++
++	if (ret < 0)
++		return ret;
+ 
+ 	return register_trigger(glob, ops, data, file);
+ }
+diff --git a/lib/cpu_rmap.c b/lib/cpu_rmap.c
+index f610b2a10b..f52389054a 100644
+--- a/lib/cpu_rmap.c
++++ b/lib/cpu_rmap.c
+@@ -235,7 +235,8 @@ void free_irq_cpu_rmap(struct cpu_rmap *rmap)
+ 
+ 	for (index = 0; index < rmap->used; index++) {
+ 		glue = rmap->obj[index];
+-		irq_set_affinity_notifier(glue->notify.irq, NULL);
++		if (glue)
++			irq_set_affinity_notifier(glue->notify.irq, NULL);
+ 	}
+ 
+ 	cpu_rmap_put(rmap);
+@@ -271,6 +272,7 @@ static void irq_cpu_rmap_release(struct kref *ref)
+ 		container_of(ref, struct irq_glue, notify.kref);
+ 
+ 	cpu_rmap_put(glue->rmap);
++	glue->rmap->obj[glue->index] = NULL;
+ 	kfree(glue);
+ }
+ 
+@@ -300,6 +302,7 @@ int irq_cpu_rmap_add(struct cpu_rmap *rmap, int irq)
+ 	rc = irq_set_affinity_notifier(irq, &glue->notify);
+ 	if (rc) {
+ 		cpu_rmap_put(glue->rmap);
++		rmap->obj[glue->index] = NULL;
+ 		kfree(glue);
+ 	}
+ 	return rc;
+diff --git a/lib/kobject.c b/lib/kobject.c
+index cebbe79d2c..c1b2ed7ced 100644
+--- a/lib/kobject.c
++++ b/lib/kobject.c
+@@ -118,7 +118,7 @@ static int get_kobj_path_length(struct kobject *kobj)
+ 	return length;
+ }
+ 
+-static void fill_kobj_path(struct kobject *kobj, char *path, int length)
++static int fill_kobj_path(struct kobject *kobj, char *path, int length)
+ {
+ 	struct kobject *parent;
+ 
+@@ -127,12 +127,16 @@ static void fill_kobj_path(struct kobject *kobj, char *path, int length)
+ 		int cur = strlen(kobject_name(parent));
+ 		/* back up enough to print this name with '/' */
+ 		length -= cur;
++		if (length <= 0)
++			return -EINVAL;
+ 		memcpy(path + length, kobject_name(parent), cur);
+ 		*(path + --length) = '/';
+ 	}
+ 
+ 	pr_debug("kobject: '%s' (%p): %s: path = '%s'\n", kobject_name(kobj),
+ 		 kobj, __func__, path);
++
++	return 0;
+ }
+ 
+ /**
+@@ -148,13 +152,17 @@ char *kobject_get_path(struct kobject *kobj, gfp_t gfp_mask)
+ 	char *path;
+ 	int len;
+ 
++retry:
+ 	len = get_kobj_path_length(kobj);
+ 	if (len == 0)
+ 		return NULL;
+ 	path = kzalloc(len, gfp_mask);
+ 	if (!path)
+ 		return NULL;
+-	fill_kobj_path(kobj, path, len);
++	if (fill_kobj_path(kobj, path, len)) {
++		kfree(path);
++		goto retry;
++	}
+ 
+ 	return path;
+ }
+@@ -814,6 +822,11 @@ int kset_register(struct kset *k)
+ 	if (!k)
+ 		return -EINVAL;
+ 
++	if (!k->kobj.ktype) {
++		pr_err("must have a ktype to be initialized properly!\n");
++		return -EINVAL;
++	}
++
+ 	kset_init(k);
+ 	err = kobject_add_internal(&k->kobj);
+ 	if (err)
+diff --git a/lib/mpi/mpi-cmp.c b/lib/mpi/mpi-cmp.c
+index d25e9e96c3..ceaebe181c 100644
+--- a/lib/mpi/mpi-cmp.c
++++ b/lib/mpi/mpi-cmp.c
+@@ -25,8 +25,12 @@ int mpi_cmp_ui(MPI u, unsigned long v)
+ 	mpi_limb_t limb = v;
+ 
+ 	mpi_normalize(u);
+-	if (!u->nlimbs && !limb)
+-		return 0;
++	if (u->nlimbs == 0) {
++		if (v == 0)
++			return 0;
++		else
++			return -1;
++	}
+ 	if (u->sign)
+ 		return -1;
+ 	if (u->nlimbs > 1)
+diff --git a/lib/swiotlb.c b/lib/swiotlb.c
+index 7ccc45c3fd..87228b9e41 100644
+--- a/lib/swiotlb.c
++++ b/lib/swiotlb.c
+@@ -528,9 +528,14 @@ found:
+ 	 */
+ 	for (i = 0; i < nslots; i++)
+ 		io_tlb_orig_addr[index+i] = orig_addr + (i << IO_TLB_SHIFT);
+-	if (dir == DMA_TO_DEVICE || dir == DMA_BIDIRECTIONAL)
+-		swiotlb_bounce(orig_addr, tlb_addr, size, DMA_TO_DEVICE);
+-
++	/*
++	 * When dir == DMA_FROM_DEVICE we could omit the copy from the orig
++	 * to the tlb buffer, if we knew for sure the device will
++	 * overwirte the entire current content. But we don't. Thus
++	 * unconditional bounce may prevent leaking swiotlb content (i.e.
++	 * kernel memory) to user-space.
++	 */
++	swiotlb_bounce(orig_addr, tlb_addr, size, DMA_TO_DEVICE);
+ 	return tlb_addr;
+ }
+ EXPORT_SYMBOL_GPL(swiotlb_tbl_map_single);

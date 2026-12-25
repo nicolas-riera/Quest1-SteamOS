@@ -1,0 +1,32 @@
+qcacld: the channel switch wrapper element of a beacon, parsed within its length
+
+Published fix (issue #179, docs/kernel-security.md): Qualcomm's qcacld-3.0 commit, CodeLinaro branch
+wlan-cld3.driver.lnx.2.0.8.r17-rel. Reachable from: Wi-Fi access points. Meta's driver is 5.2.03.31F.
+One change from the published code: the loop's test casts sizeof() to int16_t. Without it the int16_t length is compared as an
+unsigned value, and a length that went below zero would not end the loop that the commit means to bound.
+
+Qualcomm commit (qcacld-3.0), CVE, author: title
+  588900017df2 -   Krupali Dhanvijay: qcacld-3.0: Fix potential OOB access of ch switch wrapper ie
+
+diff --git a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
+index 5266e680471e..cd60f7710b17 100644
+--- a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
++++ b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
+@@ -1354,7 +1354,7 @@ static int wma_nan_rsp_event_handler(void *handle, uint8_t *event_buf,
+ static uint8_t *
+ wma_parse_ch_switch_wrapper_ie(uint8_t *ch_wr_ie, uint8_t sub_ele_id)
+ {
+-	uint8_t len = 0, sub_ele_len = 0;
++	int16_t len = 0, sub_ele_len = 0;
+ 	struct ie_header *ele;
+ 
+ 	ele = (struct ie_header *)ch_wr_ie;
+@@ -1365,7 +1365,7 @@ wma_parse_ch_switch_wrapper_ie(uint8_t *ch_wr_ie, uint8_t sub_ele_id)
+ 	len = ele->ie_len;
+ 	ele = (struct ie_header *)(ch_wr_ie + sizeof(struct ie_header));
+ 
+-	while (len > 0) {
++	while (len >= (int16_t)sizeof(struct ie_header)) {
+ 		sub_ele_len = sizeof(struct ie_header) + ele->ie_len;
+ 		len -= sub_ele_len;
+ 		if (ele->ie_id == sub_ele_id)

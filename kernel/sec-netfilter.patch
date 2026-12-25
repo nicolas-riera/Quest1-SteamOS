@@ -1,0 +1,95 @@
+netfilter: x_tables barriers and 32-bit (compat) rule checks, ebtables names and sizes
+
+Published fixes (issue #179, docs/kernel-security.md), as CIP's 4.4 tree has them. Reachable from: local programs (with a user
+namespace) through 32-bit system calls. Adapted: compat_mtw_from_user() takes a non-const pointer in this tree (context only).
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  f438d1786d65 256118ee4 CVE-2026-52927
+    Florian Westphal: netfilter: ebtables: fix OOB read in compat_mtw_from_user
+  a622d2e9608c ca4e334bb CVE-2026-64411
+    Xiang Mei: netfilter: ebtables: terminate table name before find_table_lock()
+
+In Linux 4.4.302 already (kernel/stable-4.4.302.sha256), so no longer here: 175e476b8cdf, b29c457a6511.
+
+diff --git a/net/bridge/netfilter/ebtables.c b/net/bridge/netfilter/ebtables.c
+index e7c170949b..82b288da59 100644
+--- a/net/bridge/netfilter/ebtables.c
++++ b/net/bridge/netfilter/ebtables.c
+@@ -1349,6 +1349,8 @@ static int update_counters(struct net *net, const void __user *user,
+ 	if (copy_from_user(&hlp, user, sizeof(hlp)))
+ 		return -EFAULT;
+ 
++	hlp.name[sizeof(hlp.name) - 1] = '\0';
++
+ 	if (len != sizeof(hlp) + hlp.num_counters * sizeof(struct ebt_counter))
+ 		return -EINVAL;
+ 
+@@ -1917,6 +1919,25 @@ enum compat_mwt {
+ 	EBT_COMPAT_TARGET,
+ };
+ 
++static bool match_size_ok(const struct xt_match *match, unsigned int match_size)
++{
++	u16 csize;
++
++	if (match->matchsize == -1) /* cannot validate ebt_among */
++		return true;
++
++	csize = match->compatsize ? : match->matchsize;
++
++	return match_size >= csize;
++}
++
++static bool tgt_size_ok(const struct xt_target *tgt, unsigned int tgt_size)
++{
++	u16 csize = tgt->compatsize ? : tgt->targetsize;
++
++	return tgt_size >= csize;
++}
++
+ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
+ 				enum compat_mwt compat_mwt,
+ 				struct ebt_entries_buf_state *state,
+@@ -1941,6 +1962,11 @@ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
+ 		if (IS_ERR(match))
+ 			return PTR_ERR(match);
+ 
++		if (!match_size_ok(match, match_size)) {
++			module_put(match->me);
++			return -EINVAL;
++		}
++
+ 		off = ebt_compat_match_offset(match, match_size);
+ 		if (dst) {
+ 			if (match->compat_from_user)
+@@ -1959,6 +1985,12 @@ static int compat_mtw_from_user(const struct compat_ebt_entry_mwt *mwt,
+ 		wt = xt_request_find_target(NFPROTO_BRIDGE, name, 0);
+ 		if (IS_ERR(wt))
+ 			return PTR_ERR(wt);
++
++		if (!tgt_size_ok(wt, match_size)) {
++			module_put(wt->me);
++			return -EINVAL;
++		}
++
+ 		off = xt_compat_target_offset(wt);
+ 
+ 		if (dst) {
+@@ -2207,6 +2239,8 @@ static int compat_copy_ebt_replace_from_user(struct ebt_replace *repl,
+ 
+ 	memcpy(repl, &tmp, offsetof(struct ebt_replace, hook_entry));
+ 
++	repl->name[sizeof(repl->name) - 1] = '\0';
++
+ 	/* starting with hook_entry, 32 vs. 64 bit structures are different */
+ 	for (i = 0; i < NF_BR_NUMHOOKS; i++)
+ 		repl->hook_entry[i] = compat_ptr(tmp.hook_entry[i]);
+@@ -2325,6 +2359,8 @@ static int compat_update_counters(struct net *net, void __user *user,
+ 	if (copy_from_user(&hlp, user, sizeof(hlp)))
+ 		return -EFAULT;
+ 
++	hlp.name[sizeof(hlp.name) - 1] = '\0';
++
+ 	/* try real handler in case userland supplied needed padding */
+ 	if (len != sizeof(hlp) + hlp.num_counters * sizeof(struct ebt_counter))
+ 		return update_counters(net, user, len);

@@ -1,0 +1,3306 @@
+net: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  c6f6f2444bdb d707a4f89 CVE-2022-48742
+    Eric Dumazet: rtnetlink: make sure to refresh master_dev/m_ops in __rtnl_newlink()
+  cc20cced0598 ef1251dd5 CVE-2022-48936
+    Tao Liu: gso: do not skip outer ip header in case of ipip and net_failover
+  4224cfd7fb65 e575e5e25 CVE-2022-48850
+    suresh kumar: net-sysfs: add check for netdevice being present to speed_show
+  0caf6d992219 8fe9d21fe CVE-2022-49197
+    Petr Machata: af_netlink: Fix shift out of bounds in group mask calculation
+  11825765291a 82ae2b380 CVE-2022-49330
+    Eric Dumazet: tcp: fix tcp_mtup_probe_success vs wrong snd_cwnd
+  dd44f04b9214 95f08489d CVE-2022-49639
+    Kuniyuki Iwashima: cipso: Fix data-races around sysctl.
+  48d7ee321ea5 fb8702899 CVE-2022-49638
+    Kuniyuki Iwashima: icmp: Fix data-races around sysctl.
+  92c0aa417547 1e6bd7d6d CVE-2022-49595
+    Kuniyuki Iwashima: tcp: Fix a data-race around sysctl_tcp_probe_threshold.
+  8f905c0e7354 f3d7398a1 CVE-2021-47103
+    Eric Dumazet: inet: fully convert sk->sk_rx_dst to RCU rules
+  c23fb2c82267 0f8690d89 CVE-2022-49865
+    Alexander Potapenko: ipv6: addrlabel: fix infoleak when sending struct ifaddrlblmsg to network
+  3c52c6bb831f 3f3fcecac CVE-2022-3524
+    Kuniyuki Iwashima: tcp/udp: Fix memory leak in ipv6_renew_options().
+  2d7afdcbc9d3 d51739208 CVE-2022-50365
+    Subash Abhinov Kasiviswanathan: skbuff: Account for tail adjustment during pull operations
+  e0c8bccd40fc a7aa8a465 CVE-2022-50838
+    Eric Dumazet: net: stream: purge sk_error_queue in sk_stream_kill_queues()
+  cb3e9864cdbe 72806fdf5 CVE-2023-0394
+    Herbert Xu: ipv6: raw: Deduct extension header length in rawv6_push_pending_frames
+  96398560f26a e6f2bae11 CVE-2022-47929
+    Frederick Lawler: net: sched: disallow noqueue for qdisc classes
+  d89d7ff01235 a7d5e6209 CVE-2022-50816
+    Eric Dumazet: ipv6: ensure sane device mtu in tunnels
+  ea30388baebc 5639b9e62 CVE-2023-54265
+    Ziyang Xuan: ipv6: Fix an uninit variable access bug in __ip6_make_skb()
+  a939d14919b7 865113f15 CVE-2023-53853
+    Eric Dumazet: netlink: annotate accesses to nlk->cb_running
+  aa5406950726 80ab09081 CVE-2023-53863
+    Eric Dumazet: netlink: do not hard code device address lenth in fdb dumps
+  06a0716949c2 4e56e28c6 CVE-2023-53189
+    Ziyang Xuan: ipv6/addrconf: fix a potential refcount underflow for idev
+  9fd41f1ba638 e2a0c217a CVE-2023-53821
+    Zhengchao Shao: ip6_vti: fix slab-use-after-free in decode_session6
+  6018a266279b 340c57d26 CVE-2023-53559
+    Zhengchao Shao: ip_vti: fix potential slab-use-after-free in decode_session6
+  a3e0fdf71bbe 29151b0b3 CVE-2023-53831
+    Eric Dumazet: net: read sk->sk_family once in sk_mc_loop()
+  0bc36c0650b2 de65f9527 CVE-2023-53204
+    Kuniyuki Iwashima: af_unix: Fix data-races around user->unix_inflight.
+  ade32bd8a738 54f4ac580 CVE-2023-54006
+    Kuniyuki Iwashima: af_unix: Fix data-race around unix_tot_inflight.
+  0113d9c9d1cc d4dccc157 CVE-2023-42754, CVE-2023-52579
+    Kyle Zeng: ipv4: fix null-deref in ipv4_link_failure
+  ebda44da44f6 d88a12f20 CVE-2023-0590
+    Eric Dumazet: net: sched: fix race condition in qdisc_graft()
+  3d501dd326fb ac30c08ff CVE-2023-52881
+    Eric Dumazet: tcp: do not accept ACK of bytes we never sent
+  d375b98e0248 2a1d5c838 CVE-2024-26633
+    Eric Dumazet: ip6_tunnel: fix NEXTHDR_FRAGMENT handling in ip6_tnl_parse_tlv_enc_lim()
+  4d322dce82a1 85df68b20 CVE-2024-26624
+    Eric Dumazet: af_unix: fix lockdep positive in sk_diag_dump_icons()
+  eef00a82c568 bb8d857ec CVE-2024-26679
+    Eric Dumazet: inet: read sk->sk_family once in inet_recv_error()
+  661779e1fcaf c6df29bb3 CVE-2024-26805
+    Ryosuke Yasuoka: netlink: Fix kernel-infoleak-after-free in __skb_datagram_iter
+  d21d40605bca 645ed90aa CVE-2024-35886
+    Kuniyuki Iwashima: ipv6: Fix infinite recursion in fib6_dump_done().
+  7633c4da919a 648afb4fa CVE-2024-35969
+    Jiri Benc: ipv6: fix race condition between ipv6_get_ifaddr and ipv6_del_addr
+  d101291b2681 abcda5d16 CVE-2024-36902
+    Eric Dumazet: ipv6: fib6_rules: avoid possible NULL dereference in fib6_rule_action()
+  66be40e622e1 b8617719d CVE-2024-42154
+    Jakub Kicinski: tcp_metrics: validate source addr length
+  61cf1c739f08 9b6e6ce15 CVE-2024-42106
+    Shigeru Yoshida: inet_diag: Initialize pad field in struct inet_diag_req_v2
+  26afda78cda3 c7ec2b3b2 CVE-2024-36484
+    Paolo Abeni: net: relax socket state check at accept time.
+  faa389b2fbaa 995fde777 CVE-2024-44987
+    Eric Dumazet: ipv6: prevent UAF in ip6_send_skb()
+  3b3a2a9c6349 eaeb11db2 CVE-2024-46800
+    Stephen Hemminger: sch/netem: fix use after free in netem_dequeue
+  ab9a9a9e9647 a9329d617 CVE-2024-49948
+    Eric Dumazet: net: add more sanity checks to qdisc_pkt_len_init()
+  1dae9f118718 76b30b4d9 CVE-2024-50024
+    Anastasia Kovaleva: net: Fix an unsafe loop on the list
+  2e95c4384438 5e8c5ca9c CVE-2024-53057
+    Pedro Tammela: net/sched: stop qdisc_tree_reduce_backlog on TC_H_ROOT
+  9995b408f17f 56c693c3d CVE-2022-48910
+    j.nixdorf: net: ipv6: ensure we call ipv6_mc_down() at most once
+  46f2a11cb82b 9f3769378 CVE-2024-56606
+    Ignat Korchagin: af_packet: avoid erroring out after sock_init_data() in packet_create()
+  9365fa510c6f 20e3dfc5e CVE-2024-56601
+    Ignat Korchagin: net: inet: do not leave a dangling sk pointer in inet_create()
+  04ccecfa959d a4b7a2038 CVE-2024-47707
+    Eric Dumazet: ipv6: avoid possible NULL deref in rt6_uncached_list_flush_dev()
+  647cef20e649 8466b160a CVE-2025-21702
+    Quang Le: pfifo_tail_enqueue: Drop new packet when sch->limit == 0
+  0c3057a5a04d 07c07e318 CVE-2025-21971
+    Cong Wang: net_sched: Prevent creation of classes with TC_H_ROOT
+  ae8f160e7eb2 ddd77c7fc CVE-2025-38465
+    Kuniyuki Iwashima: netlink: Fix wraparounds of sk->sk_rmem_alloc.
+  0e1d5d9b5c59 43d674eec CVE-2025-38468
+    William Liu: net/sched: Return NULL when htb_lookup_leaf encounters an empty rbtree
+  d45cf1e7d718 4e7c2fb48 CVE-2025-38572
+    Eric Dumazet: ipv6: reject malicious packets in ipv6_gso_segment()
+  759dfc7d04ba 5d55d85fb CVE-2025-38727
+    Fedor Pchelkin: netlink: avoid infinite retry looping in netlink_unicast()
+  2e7cbbbe3d61 d708592a7 CVE-2025-40186
+    Kuniyuki Iwashima: tcp: Don't call reqsk_fastopen_remove() in tcp_conn_request().
+  2327a3d6f65c d9714a48e CVE-2025-40363
+    Charalampos Mitrodimas: net: ipv6: fix field-spanning memcpy warning in AH output
+  ac1499fcd40f c0bd6fd98 CVE-2025-68241
+    Chuang Wang: ipv4: route: Prevent rt_bind_exception() from rebinding stale fnhe
+  ac782f4e3bfc 42f8169ba CVE-2025-71097
+    Ido Schimmel: ipv4: Fix reference count leak when using error routes with nexthop objects
+  4e13d3a9c25b ea4b30efa CVE-2024-36903
+    Shigeru Yoshida: ipv6: Fix potential uninit-value access in __ip6_make_skb()
+  2a71a1a8d0ed c6ed6a641 CVE-2026-22977
+    Weiming Shi: net: sock: fix hardened usercopy panic in sock_recv_errqueue
+  614aefe56af8 2b81dcfa2 CVE-2026-23398
+    Weiming Shi: icmp: fix NULL pointer dereference in icmp_tag_validation()
+  ae05340ccaa9 8419c800b CVE-2026-43040
+    Yochai Eisenrich: net: ipv6: ndisc: fix ndisc_ra_useropt to initialize nduseropt_padX fields to zero to prevent an info-leak
+  2edfa31769a4 e5a7fd645 CVE-2026-43037
+    Eric Dumazet: ip6_tunnel: clear skb2->cb[] in ip4ip6_err()
+  9ca562bb8e66 966d21669 CVE-2026-31680
+    Zhengchuan Liang: net: ipv6: flowlabel: defer exclusive option free until RCU teardown
+  4e453375561f 3ac33b608 CVE-2026-31415
+    Eric Dumazet: ipv6: avoid overflows in ip6_datagram_send_ctl()
+  46d0d6f50dab d72871b3a CVE-2026-43383
+    Eric Biggers: net/tcp-md5: Fix MAC comparison to be constant-time
+  f996edd7615e 5f3364dd3 CVE-2026-53006
+    Eric Dumazet: ipv6: fix possible UAF in icmpv6_rcv()
+  915fab69823a 1f1f647ed CVE-2026-64114
+    Michael Bommarito: ipv4: raw: reject IP_HDRINCL packets with ihl < 5
+  87a1e0fe7776 c958562c5 CVE-2026-64002
+    Eric Dumazet: ipv4: free net->ipv4.sysctl_local_reserved_ports after unregister_net_sysctl_table()
+  dd433671fef3 4c610dfc5 CVE-2026-63920
+    Qi Tang: ipv6: validate extension header length before copying to cmsg
+  11b326fb0a37 4ea09159b CVE-2026-63917
+    Kuniyuki Iwashima: ip6: vti: Use ip6_tnl.net in vti6_changelink().
+  d3915a1f5a4b d75262fe0 CVE-2026-53249
+    Eric Dumazet: ipv4: restrict IPOPT_SSRR and IPOPT_LSRR options
+  a5c0359f5cbc 8c51a5622 CVE-2026-53221
+    Eric Dumazet: ip6_vti: fix incorrect tunnel matching in vti6_tnl_lookup()
+  d289d5307762 a73dd03d2 CVE-2026-52909
+    Eric Dumazet: ip6_vti: set netns_immutable on the fallback device.
+  cabd1a976375 33b8575b3 CVE-2026-23204
+    Eric Dumazet: net/sched: cls_u32: use skb_header_pointer_careful()
+  8b484efd5cb4 f1c35a8e6 CVE-2026-63921
+    Maoyi Xie: ip6: vti: Use ip6_tnl.net in vti6_siocdevprivate().
+  7993211bde16 83bbf2052 CVE-2026-64423
+    Yuyang Huang: ipv4: igmp: remove multicast group from hash table on device destruction
+  54f6b0c843e2 1adfc169e CVE-2026-72036
+    Bryam Vargas: net/sched: sch_multiq: Replace direct dequeue call with peek and qdisc_dequeue_peeked
+  26394fc118d6 6854b090b CVE-2022-48785
+    Ignat Korchagin: ipv6: mcast: use rcu-safe version of ipv6_get_lladdr()
+  f2f152e94a67 e81953282 CVE-2026-64572
+    Weiming Shi: ipv4: fib: free fib_alias with kfree_rcu() on insert error path
+  f803c086399d dde446d38 CVE-2026-74597
+    Zhiling Zou: ip6_tunnel: clear skb2->cb[] in ip6ip6_err()
+  9facb861dc6b 4e8a59ead CVE-2026-72392
+    Pengfei Zhang: ipv6: fib6: fix NULL deref in fib6_walk_continue() on multi-batch dump
+  627ac78f2741 eb05537c6 CVE-2026-74398
+    Linmao Li: ipv6: addrconf: bail out of dad_failure when state is no longer POSTDAD
+  8165f7ff57d9 5ffc6bb16 CVE-2026-63829
+    Maoyi Xie: net: ip_gre: require CAP_NET_ADMIN in the device netns for changelink
+  95cceadbfd52 99d877efc CVE-2026-72054
+    Maoyi Xie: net: ip_vti: require CAP_NET_ADMIN in the device netns for changelink
+  2496fa0b7d18 537991358 CVE-2026-72051
+    Maoyi Xie: net: ip6_tunnel: require CAP_NET_ADMIN in the device netns for changelink
+  27ccb68e7ccc 03e6c8544 CVE-2026-72061
+    Maoyi Xie: net: sit: require CAP_NET_ADMIN in the device netns for changelink
+  e2ac3b242c37 1d109f80c CVE-2026-72055
+    Maoyi Xie: net: ip6_vti: require CAP_NET_ADMIN in the device netns for changelink
+  c0726f0caf8c 28d405b59 CVE-2026-80793
+    Yong Wang: ipv4: reject undersized MTUs in ip_do_fragment()
+  7bad4bda74dc 2627981ec CVE-2026-80844
+    Asim Viladi Oglu Manizada: xfrm: ah6: validate routing header segments_left
+  87f21b59ddc6 6a3841259 CVE-2026-89563
+    Zhiling Zou: ip6_tunnel: use skb_cow_head() in ip6_tnl_xmit()
+  e20d8922aa8f f1e0904ba CVE-2026-97472
+    Fernando Fernandez Mancera: ipv6: addrconf: fix temp address generation after prefix deprecation
+  f81e6c3fb063 d309e893c CVE-2026-98255
+    Inbal Schussheim: tcp: exclude old ACKs from tcp fast path
+  3b4e0b0c008a 9bde2be52 CVE-2026-98573
+    Shihuang Liu: net: skbuff: fix pull-bound underflow in skb_checksum_setup_ipv6()
+  efdfb1e27a33 095df03dd CVE-2026-97598
+    Zihan Xi: ipv4: fib: bound automatic table ID allocation
+  56d82862a0a2 d34019eec CVE-2026-98547
+    Dairui Zhang: af_packet: fix integer overflow in prb_calc_retire_blk_tmo()
+  e3f33b0a1d89 44a9f0902 CVE-2026-98432
+    Eric Dumazet: ipv4: free inet_opt and ireq_opt after an RCU grace period
+  03390aa32e66 39985636a CVE-2026-74582
+    Qihang Tang: packet: use consistent hard_header_len in non-ring send paths
+  d5dc1e69fd72 c5deb6866 CVE-2026-80590
+    Xinyang Ge: inet: frags: strip GSO state from fragments before reassembly
+  8ece90615012 a4ae757c3 CVE-2026-90049
+    Norbert Szetei: net: skbuff: don't skb_tx_error() the source skb in skb_zerocopy()
+  8f735d64382d b12da501f CVE-2026-90058
+    Jamal Hadi Salim: net/sched: bound qdisc_pkt_len to prevent qdisc soft lockup
+  73e594c19b4f 6b1e40dff CVE-2026-98095
+    Kuniyuki Iwashima: af_packet: Don't cast tpacket_hdr.tp_len to int in tpacket_parse_header().
+  19b4ed644d68 fb19a8c76 CVE-2026-97940
+    Zihan Xi: ipv6: fix fib6 walker UAF on seq stop
+  dedd34b0f231 e7c18ecdb CVE-2026-74663
+    Zijie Huang: net/sched: reject overly deep qdisc hierarchies
+  6785011f8b16 81d464d78 CVE-2026-99999
+    Michael S. Tsirkin: ipv4: validate checksum_start before completing checksum
+  f66bdb1cc0fc 6fcf2ee12 CVE-2026-80977
+    Norbert Szetei: net: skbuff: don't touch shared zerocopy state in skb_tx_error()
+  ea245d78dec5 0b3343c28 CVE-2026-31670
+    Greg Kroah-Hartman: net: rfkill: prevent unlimited numbers of rfkill events from being created
+
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index e080ad78e2..e1a970a9c2 100644
+--- a/include/linux/netdevice.h
++++ b/include/linux/netdevice.h
+@@ -251,8 +251,11 @@ struct hh_cache {
+  * We could use other alignment values, but we must maintain the
+  * relationship HH alignment <= LL alignment.
+  */
++#define LL_RESERVED_SPACE_EX(dev, hlen) \
++	((((hlen) + READ_ONCE((dev)->needed_headroom)) \
++	  & ~(HH_DATA_MOD - 1)) + HH_DATA_MOD)
+ #define LL_RESERVED_SPACE(dev) \
+-	((((dev)->hard_header_len+(dev)->needed_headroom)&~(HH_DATA_MOD - 1)) + HH_DATA_MOD)
++	LL_RESERVED_SPACE_EX(dev, (dev)->hard_header_len)
+ #define LL_RESERVED_SPACE_EXTRA(dev,extra) \
+ 	((((dev)->hard_header_len+(dev)->needed_headroom+(extra))&~(HH_DATA_MOD - 1)) + HH_DATA_MOD)
+ 
+diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+index bfc27095b3..f929632117 100644
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -2045,6 +2045,29 @@ static inline void skb_reset_transport_header(struct sk_buff *skb)
+ 	skb->transport_header = skb->data - skb->head;
+ }
+ 
++/**
++ * skb_reset_transport_header_careful - conditionally reset transport header
++ * @skb: buffer to alter
++ *
++ * Hardened version of skb_reset_transport_header().
++ *
++ * Returns: true if the operation was a success.
++ */
++static inline bool __must_check
++skb_reset_transport_header_careful(struct sk_buff *skb)
++{
++	long offset = skb->data - skb->head;
++
++	if (unlikely(offset != (typeof(skb->transport_header))offset))
++		return false;
++
++	if (unlikely(offset == (typeof(skb->transport_header))~0U))
++		return false;
++
++	skb->transport_header = offset;
++	return true;
++}
++
+ static inline void skb_set_transport_header(struct sk_buff *skb,
+ 					    const int offset)
+ {
+@@ -3597,6 +3620,17 @@ static inline bool skb_is_gso(const struct sk_buff *skb)
+ 	return skb_shinfo(skb)->gso_size;
+ }
+ 
++/* An skb carrying GSO state is not a legitimate IP fragment; clearing the
++ * state keeps it from leaking into the reassembled skb, whose head keeps the
++ * first fragment's shinfo and whose frag_list is not GRO-shaped.
++ */
++static inline void skb_gso_reset(struct sk_buff *skb)
++{
++	skb_shinfo(skb)->gso_size = 0;
++	skb_shinfo(skb)->gso_segs = 0;
++	skb_shinfo(skb)->gso_type = 0;
++}
++
+ /* Note: Should be called only if skb_is_gso(skb) is true */
+ static inline bool skb_is_gso_v6(const struct sk_buff *skb)
+ {
+diff --git a/include/net/addrconf.h b/include/net/addrconf.h
+index 1cc1277f22..aedf0ce449 100644
+--- a/include/net/addrconf.h
++++ b/include/net/addrconf.h
+@@ -86,8 +86,6 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net,
+ int ipv6_dev_get_saddr(struct net *net, const struct net_device *dev,
+ 		       const struct in6_addr *daddr, unsigned int srcprefs,
+ 		       struct in6_addr *saddr);
+-int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
+-		      u32 banned_flags);
+ int ipv6_get_lladdr(struct net_device *dev, struct in6_addr *addr,
+ 		    u32 banned_flags);
+ int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2);
+@@ -341,6 +339,10 @@ static inline void in6_ifa_hold(struct inet6_ifaddr *ifp)
+ 	atomic_inc(&ifp->refcnt);
+ }
+ 
++static inline bool in6_ifa_hold_safe(struct inet6_ifaddr *ifp)
++{
++	return atomic_inc_not_zero(&ifp->refcnt);
++}
+ 
+ /*
+  *	compute link-local solicited-node multicast address
+diff --git a/include/net/af_unix.h b/include/net/af_unix.h
+index 79f2e1ccfc..c500f04d5c 100644
+--- a/include/net/af_unix.h
++++ b/include/net/af_unix.h
+@@ -41,12 +41,6 @@ struct unix_skb_parms {
+ 
+ #define UNIXCB(skb) 	(*(struct unix_skb_parms *)&((skb)->cb))
+ 
+-#define unix_state_lock(s)	spin_lock(&unix_sk(s)->lock)
+-#define unix_state_unlock(s)	spin_unlock(&unix_sk(s)->lock)
+-#define unix_state_lock_nested(s) \
+-				spin_lock_nested(&unix_sk(s)->lock, \
+-				SINGLE_DEPTH_NESTING)
+-
+ /* The AF_UNIX socket */
+ struct unix_sock {
+ 	/* WARNING: sk has to be the first member */
+@@ -71,6 +65,20 @@ static inline struct unix_sock *unix_sk(const struct sock *sk)
+ 	return (struct unix_sock *)sk;
+ }
+ 
++#define unix_state_lock(s)	spin_lock(&unix_sk(s)->lock)
++#define unix_state_unlock(s)	spin_unlock(&unix_sk(s)->lock)
++enum unix_socket_lock_class {
++	U_LOCK_NORMAL,
++	U_LOCK_SECOND,	/* for double locking, see unix_state_double_lock(). */
++	U_LOCK_DIAG, /* used while dumping icons, see sk_diag_dump_icons(). */
++};
++
++static inline void unix_state_lock_nested(struct sock *sk,
++				   enum unix_socket_lock_class subclass)
++{
++	spin_lock_nested(&unix_sk(sk)->lock, subclass);
++}
++
+ #define peer_wait peer_wq.wait
+ 
+ long unix_inq_len(struct sock *sk);
+diff --git a/include/net/ip.h b/include/net/ip.h
+index 9919332daf..f18c7ff60d 100644
+--- a/include/net/ip.h
++++ b/include/net/ip.h
+@@ -57,6 +57,13 @@ static inline unsigned int ip_hdrlen(const struct sk_buff *skb)
+ 	return ip_hdr(skb)->ihl * 4;
+ }
+ 
++static inline int ip_check_csum_start(const struct sk_buff *skb)
++{
++	if (unlikely(skb->csum_start < skb->network_header + ip_hdrlen(skb)))
++		return -EINVAL;
++	return 0;
++}
++
+ struct ipcm_cookie {
+ 	__be32			addr;
+ 	int			oif;
+diff --git a/include/net/pkt_sched.h b/include/net/pkt_sched.h
+index 709ae19184..9b01905101 100644
+--- a/include/net/pkt_sched.h
++++ b/include/net/pkt_sched.h
+@@ -6,6 +6,8 @@
+ #include <linux/if_vlan.h>
+ #include <net/sch_generic.h>
+ 
++#define QDISC_PKT_LEN_MAX	(1 << 20)	/* 1 MiB */
++
+ struct qdisc_walker {
+ 	int	stop;
+ 	int	skip;
+diff --git a/include/net/rtnetlink.h b/include/net/rtnetlink.h
+index baa977247d..95adf882bf 100644
+--- a/include/net/rtnetlink.h
++++ b/include/net/rtnetlink.h
+@@ -150,6 +150,9 @@ int rtnl_configure_link(struct net_device *dev, const struct ifinfomsg *ifm);
+ 
+ int rtnl_nla_parse_ifla(struct nlattr **tb, const struct nlattr *head, int len);
+ 
++bool rtnl_dev_link_net_capable(const struct net_device *dev,
++			       const struct net *link_net);
++
+ #define MODULE_ALIAS_RTNL_LINK(kind) MODULE_ALIAS("rtnl-link-" kind)
+ 
+ #endif
+diff --git a/include/net/sch_generic.h b/include/net/sch_generic.h
+index 2eee8ea05a..a812508953 100644
+--- a/include/net/sch_generic.h
++++ b/include/net/sch_generic.h
+@@ -70,6 +70,7 @@ struct Qdisc {
+ 	struct list_head	list;
+ 	u32			handle;
+ 	u32			parent;
++	int			depth;
+ 	int			(*reshape_fail)(struct sk_buff *skb,
+ 					struct Qdisc *q);
+ 
+diff --git a/include/net/sock.h b/include/net/sock.h
+index 693711fead..3408b85fbe 100644
+--- a/include/net/sock.h
++++ b/include/net/sock.h
+@@ -391,7 +391,7 @@ struct sock {
+ #ifdef CONFIG_XFRM
+ 	struct xfrm_policy __rcu *sk_policy[2];
+ #endif
+-	struct dst_entry	*sk_rx_dst;
++	struct dst_entry __rcu	*sk_rx_dst;
+ 	struct dst_entry __rcu	*sk_dst_cache;
+ 	/* Note: 32bit hole on 64bit arches */
+ 	atomic_t		sk_wmem_alloc;
+@@ -700,6 +700,8 @@ static inline void sk_add_bind_node(struct sock *sk,
+ 	hlist_for_each_entry_safe(__sk, tmp, list, sk_node)
+ #define sk_for_each_bound(__sk, list) \
+ 	hlist_for_each_entry(__sk, list, sk_bind_node)
++#define sk_for_each_bound_safe(__sk, tmp, list) \
++	hlist_for_each_entry_safe(__sk, tmp, list, sk_bind_node)
+ 
+ /**
+  * sk_nulls_for_each_entry_offset - iterate over a list at a given struct offset
+diff --git a/net/core/dev.c b/net/core/dev.c
+index c205193cab..9487107610 100644
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -2936,10 +2936,14 @@ static void qdisc_pkt_len_init(struct sk_buff *skb)
+ 				hdr_len += sizeof(struct udphdr);
+ 		}
+ 
+-		if (shinfo->gso_type & SKB_GSO_DODGY)
+-			gso_segs = DIV_ROUND_UP(skb->len - hdr_len,
+-						shinfo->gso_size);
++		if (unlikely(shinfo->gso_type & SKB_GSO_DODGY)) {
++			int payload = skb->len - hdr_len;
+ 
++			/* Malicious packet. */
++			if (payload <= 0)
++				return;
++			gso_segs = DIV_ROUND_UP(payload, shinfo->gso_size);
++		}
+ 		qdisc_skb_cb(skb)->pkt_len += (gso_segs - 1) * hdr_len;
+ 	}
+ }
+diff --git a/net/core/net-sysfs.c b/net/core/net-sysfs.c
+index c976fd132c..5da964bd87 100644
+--- a/net/core/net-sysfs.c
++++ b/net/core/net-sysfs.c
+@@ -198,7 +198,7 @@ static ssize_t speed_show(struct device *dev,
+ 	if (!rtnl_trylock())
+ 		return restart_syscall();
+ 
+-	if (netif_running(netdev)) {
++	if (netif_running(netdev) && netif_device_present(netdev)) {	  
+ 		struct ethtool_cmd cmd;
+ 		if (!__ethtool_get_settings(netdev, &cmd))
+ 			ret = sprintf(buf, fmt_dec, ethtool_cmd_speed(&cmd));
+diff --git a/net/core/rtnetlink.c b/net/core/rtnetlink.c
+index 7d6fe9ba9a..e5c97bea49 100644
+--- a/net/core/rtnetlink.c
++++ b/net/core/rtnetlink.c
+@@ -1490,6 +1490,14 @@ int rtnl_nla_parse_ifla(struct nlattr **tb, const struct nlattr *head, int len)
+ }
+ EXPORT_SYMBOL(rtnl_nla_parse_ifla);
+ 
++bool rtnl_dev_link_net_capable(const struct net_device *dev,
++			       const struct net *link_net)
++{
++	return net_eq(link_net, dev_net(dev)) ||
++	       ns_capable(link_net->user_ns, CAP_NET_ADMIN);
++}
++EXPORT_SYMBOL_GPL(rtnl_dev_link_net_capable);
++
+ struct net *rtnl_link_get_net(struct net *src_net, struct nlattr *tb[])
+ {
+ 	struct net *net;
+@@ -2198,9 +2206,9 @@ static int rtnl_newlink(struct sk_buff *skb, struct nlmsghdr *nlh)
+ {
+ 	struct net *net = sock_net(skb->sk);
+ 	const struct rtnl_link_ops *ops;
+-	const struct rtnl_link_ops *m_ops = NULL;
++	const struct rtnl_link_ops *m_ops;
+ 	struct net_device *dev;
+-	struct net_device *master_dev = NULL;
++	struct net_device *master_dev;
+ 	struct ifinfomsg *ifm;
+ 	char kind[MODULE_NAME_LEN];
+ 	char ifname[IFNAMSIZ];
+@@ -2231,6 +2239,8 @@ replay:
+ 			dev = NULL;
+ 	}
+ 
++	master_dev = NULL;
++	m_ops = NULL;
+ 	if (dev) {
+ 		master_dev = netdev_master_upper_dev_get(dev);
+ 		if (master_dev)
+@@ -2616,7 +2626,7 @@ static int nlmsg_populate_fdb_fill(struct sk_buff *skb,
+ 	ndm->ndm_ifindex = dev->ifindex;
+ 	ndm->ndm_state   = NUD_PERMANENT;
+ 
+-	if (nla_put(skb, NDA_LLADDR, ETH_ALEN, addr))
++	if (nla_put(skb, NDA_LLADDR, dev->addr_len, addr))
+ 		goto nla_put_failure;
+ 	if (vid)
+ 		if (nla_put(skb, NDA_VLAN, sizeof(u16), &vid))
+@@ -2630,10 +2640,10 @@ nla_put_failure:
+ 	return -EMSGSIZE;
+ }
+ 
+-static inline size_t rtnl_fdb_nlmsg_size(void)
++static inline size_t rtnl_fdb_nlmsg_size(const struct net_device *dev)
+ {
+ 	return NLMSG_ALIGN(sizeof(struct ndmsg)) +
+-	       nla_total_size(ETH_ALEN) +	/* NDA_LLADDR */
++	       nla_total_size(dev->addr_len) +	/* NDA_LLADDR */
+ 	       nla_total_size(sizeof(u16)) +	/* NDA_VLAN */
+ 	       0;
+ }
+@@ -2644,7 +2654,7 @@ static void rtnl_fdb_notify(struct net_device *dev, u8 *addr, u16 vid, int type)
+ 	struct sk_buff *skb;
+ 	int err = -ENOBUFS;
+ 
+-	skb = nlmsg_new(rtnl_fdb_nlmsg_size(), GFP_ATOMIC);
++	skb = nlmsg_new(rtnl_fdb_nlmsg_size(dev), GFP_ATOMIC);
+ 	if (!skb)
+ 		goto errout;
+ 
+diff --git a/net/core/skbuff.c b/net/core/skbuff.c
+index b396cea64b..7c572ec3a2 100644
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -753,10 +753,14 @@ EXPORT_SYMBOL(kfree_skb_list);
+  *
+  *	Report xmit error if a device callback is tracking this skb.
+  *	skb must be freed afterwards.
++ *
++ *	Does nothing for a cloned skb: the zerocopy state lives in
++ *	skb_shinfo(), which the clones share.
+  */
+ void skb_tx_error(struct sk_buff *skb)
+ {
+-	if (skb_shinfo(skb)->tx_flags & SKBTX_DEV_ZEROCOPY) {
++	if (skb && !skb_cloned(skb) &&
++	    (skb_shinfo(skb)->tx_flags & SKBTX_DEV_ZEROCOPY)) {
+ 		struct ubuf_info *uarg;
+ 
+ 		uarg = skb_shinfo(skb)->destructor_arg;
+@@ -1666,6 +1670,9 @@ unsigned char *__pskb_pull_tail(struct sk_buff *skb, int delta)
+ 				insp = list;
+ 			} else {
+ 				/* Eaten partially. */
++				if (skb_is_gso(skb) && !list->head_frag &&
++				    skb_headlen(list))
++					skb_shinfo(skb)->gso_type |= SKB_GSO_DODGY;
+ 
+ 				if (skb_shared(list)) {
+ 					/* Sucks! We need to fork list. :-( */
+@@ -2360,10 +2367,8 @@ skb_zerocopy(struct sk_buff *to, struct sk_buff *from, int len, int hlen)
+ 	to->len += len + plen;
+ 	to->data_len += len + plen;
+ 
+-	if (unlikely(skb_orphan_frags(from, GFP_ATOMIC))) {
+-		skb_tx_error(from);
++	if (unlikely(skb_orphan_frags(from, GFP_ATOMIC)))
+ 		return -ENOMEM;
+-	}
+ 
+ 	for (i = 0; i < skb_shinfo(from)->nr_frags; i++) {
+ 		if (!len)
+@@ -4075,7 +4080,8 @@ static int skb_checksum_setup_ipv6(struct sk_buff *skb, bool recalculate)
+ 			err = skb_maybe_pull_tail(skb,
+ 						  off +
+ 						  sizeof(struct ipv6_opt_hdr),
+-						  MAX_IPV6_HDR_LEN);
++						  off +
++						  sizeof(struct ipv6_opt_hdr));
+ 			if (err < 0)
+ 				goto out;
+ 
+@@ -4090,7 +4096,8 @@ static int skb_checksum_setup_ipv6(struct sk_buff *skb, bool recalculate)
+ 			err = skb_maybe_pull_tail(skb,
+ 						  off +
+ 						  sizeof(struct ip_auth_hdr),
+-						  MAX_IPV6_HDR_LEN);
++						  off +
++						  sizeof(struct ip_auth_hdr));
+ 			if (err < 0)
+ 				goto out;
+ 
+@@ -4105,7 +4112,8 @@ static int skb_checksum_setup_ipv6(struct sk_buff *skb, bool recalculate)
+ 			err = skb_maybe_pull_tail(skb,
+ 						  off +
+ 						  sizeof(struct frag_hdr),
+-						  MAX_IPV6_HDR_LEN);
++						  off +
++						  sizeof(struct frag_hdr));
+ 			if (err < 0)
+ 				goto out;
+ 
+diff --git a/net/core/sock.c b/net/core/sock.c
+index ffa1039576..8dff532660 100644
+--- a/net/core/sock.c
++++ b/net/core/sock.c
+@@ -668,7 +668,8 @@ bool sk_mc_loop(struct sock *sk)
+ 		return false;
+ 	if (!sk)
+ 		return true;
+-	switch (sk->sk_family) {
++	/* IPV6_ADDRFORM can change sk->sk_family under us. */
++	switch (READ_ONCE(sk->sk_family)) {
+ 	case AF_INET:
+ 		return inet_sk(sk)->mc_loop;
+ #if IS_ENABLED(CONFIG_IPV6)
+@@ -2616,7 +2617,7 @@ void sock_enable_timestamp(struct sock *sk, int flag)
+ int sock_recv_errqueue(struct sock *sk, struct msghdr *msg, int len,
+ 		       int level, int type)
+ {
+-	struct sock_exterr_skb *serr;
++	struct sock_extended_err ee;
+ 	struct sk_buff *skb;
+ 	int copied, err;
+ 
+@@ -2636,8 +2637,9 @@ int sock_recv_errqueue(struct sock *sk, struct msghdr *msg, int len,
+ 
+ 	sock_recv_timestamp(msg, sk, skb);
+ 
+-	serr = SKB_EXT_ERR(skb);
+-	put_cmsg(msg, level, type, sizeof(serr->ee), &serr->ee);
++	/* We must use a bounce buffer for CONFIG_HARDENED_USERCOPY=y */
++	ee = SKB_EXT_ERR(skb)->ee;
++	put_cmsg(msg, level, type, sizeof(ee), &ee);
+ 
+ 	msg->msg_flags |= MSG_ERRQUEUE;
+ 	err = copied;
+diff --git a/net/core/stream.c b/net/core/stream.c
+index 2c50c71cb8..156763756a 100644
+--- a/net/core/stream.c
++++ b/net/core/stream.c
+@@ -194,6 +194,12 @@ void sk_stream_kill_queues(struct sock *sk)
+ 	/* First the read buffer. */
+ 	__skb_queue_purge(&sk->sk_receive_queue);
+ 
++	/* Next, the error queue.
++	 * We need to use queue lock, because other threads might
++	 * add packets to the queue without socket lock being held.
++	 */
++	skb_queue_purge(&sk->sk_error_queue);
++
+ 	/* Next, the write queue. */
+ 	WARN_ON(!skb_queue_empty(&sk->sk_write_queue));
+ 
+diff --git a/net/ipv4/af_inet.c b/net/ipv4/af_inet.c
+index cae1fac599..5c15cab9c3 100644
+--- a/net/ipv4/af_inet.c
++++ b/net/ipv4/af_inet.c
+@@ -170,9 +170,11 @@ void inet_sock_destruct(struct sock *sk)
+ 	WARN_ON(sk->sk_wmem_queued);
+ 	WARN_ON(sk->sk_forward_alloc);
+ 
+-	kfree(rcu_dereference_protected(inet->inet_opt, 1));
++	if (inet->inet_opt)
++		kfree_rcu(rcu_dereference_protected(inet->inet_opt, 1), rcu);
++
+ 	dst_release(rcu_dereference_check(sk->sk_dst_cache, 1));
+-	dst_release(sk->sk_rx_dst);
++	dst_release(rcu_dereference_protected(sk->sk_rx_dst, 1));
+ 	sk_refcnt_debug_dec(sk);
+ }
+ EXPORT_SYMBOL(inet_sock_destruct);
+@@ -394,13 +396,17 @@ lookup_protocol:
+ 	if (sk->sk_prot->init) {
+ 		err = sk->sk_prot->init(sk);
+ 		if (err)
+-			sk_common_release(sk);
++			goto out_sk_release;
+ 	}
+ out:
+ 	return err;
+ out_rcu_unlock:
+ 	rcu_read_unlock();
+ 	goto out;
++out_sk_release:
++	sk_common_release(sk);
++	sock->sk = NULL;
++	goto out;
+ }
+ 
+ 
+@@ -699,7 +705,9 @@ int inet_accept(struct socket *sock, struct socket *newsock, int flags)
+ 	sock_rps_record_flow(sk2);
+ 	WARN_ON(!((1 << sk2->sk_state) &
+ 		  (TCPF_ESTABLISHED | TCPF_SYN_RECV |
+-		  TCPF_CLOSE_WAIT | TCPF_CLOSE)));
++		   TCPF_FIN_WAIT1 | TCPF_FIN_WAIT2 |
++		   TCPF_CLOSING | TCPF_CLOSE_WAIT |
++		   TCPF_CLOSE)));
+ 
+ 	sock_graft(sk2, newsock);
+ 
+@@ -1278,8 +1286,11 @@ static struct sk_buff *inet_gso_segment(struct sk_buff *skb,
+ 		udpfrag = proto == IPPROTO_UDP && !skb->encapsulation;
+ 
+ 	ops = rcu_dereference(inet_offloads[proto]);
+-	if (likely(ops && ops->callbacks.gso_segment))
++	if (likely(ops && ops->callbacks.gso_segment)) {
+ 		segs = ops->callbacks.gso_segment(skb, features);
++		if (!segs)
++			skb->network_header = skb_mac_header(skb) + nhoff - skb->head;
++	}
+ 
+ 	if (IS_ERR_OR_NULL(segs))
+ 		goto out;
+@@ -1431,10 +1442,12 @@ static struct sk_buff **ipip_gro_receive(struct sk_buff **head,
+ 
+ int inet_recv_error(struct sock *sk, struct msghdr *msg, int len, int *addr_len)
+ {
+-	if (sk->sk_family == AF_INET)
++	unsigned int family = READ_ONCE(sk->sk_family);
++
++	if (family == AF_INET)
+ 		return ip_recv_error(sk, msg, len, addr_len);
+ #if IS_ENABLED(CONFIG_IPV6)
+-	if (sk->sk_family == AF_INET6)
++	if (family == AF_INET6)
+ 		return pingv6_ops.ipv6_recv_error(sk, msg, len, addr_len);
+ #endif
+ 	return -EINVAL;
+diff --git a/net/ipv4/cipso_ipv4.c b/net/ipv4/cipso_ipv4.c
+index e798e27b3c..b2642921ba 100644
+--- a/net/ipv4/cipso_ipv4.c
++++ b/net/ipv4/cipso_ipv4.c
+@@ -325,7 +325,7 @@ static int cipso_v4_cache_check(const unsigned char *key,
+ 	struct cipso_v4_map_cache_entry *prev_entry = NULL;
+ 	u32 hash;
+ 
+-	if (!cipso_v4_cache_enabled)
++	if (!READ_ONCE(cipso_v4_cache_enabled))
+ 		return -ENOENT;
+ 
+ 	hash = cipso_v4_map_cache_hash(key, key_len);
+@@ -382,13 +382,14 @@ static int cipso_v4_cache_check(const unsigned char *key,
+ int cipso_v4_cache_add(const unsigned char *cipso_ptr,
+ 		       const struct netlbl_lsm_secattr *secattr)
+ {
++	int bkt_size = READ_ONCE(cipso_v4_cache_bucketsize);
+ 	int ret_val = -EPERM;
+ 	u32 bkt;
+ 	struct cipso_v4_map_cache_entry *entry = NULL;
+ 	struct cipso_v4_map_cache_entry *old_entry = NULL;
+ 	u32 cipso_ptr_len;
+ 
+-	if (!cipso_v4_cache_enabled || cipso_v4_cache_bucketsize <= 0)
++	if (!READ_ONCE(cipso_v4_cache_enabled) || bkt_size <= 0)
+ 		return 0;
+ 
+ 	cipso_ptr_len = cipso_ptr[1];
+@@ -408,7 +409,7 @@ int cipso_v4_cache_add(const unsigned char *cipso_ptr,
+ 
+ 	bkt = entry->hash & (CIPSO_V4_CACHE_BUCKETS - 1);
+ 	spin_lock_bh(&cipso_v4_cache[bkt].lock);
+-	if (cipso_v4_cache[bkt].size < cipso_v4_cache_bucketsize) {
++	if (cipso_v4_cache[bkt].size < bkt_size) {
+ 		list_add(&entry->list, &cipso_v4_cache[bkt].list);
+ 		cipso_v4_cache[bkt].size += 1;
+ 	} else {
+@@ -1294,7 +1295,8 @@ static int cipso_v4_gentag_rbm(const struct cipso_v4_doi *doi_def,
+ 		/* This will send packets using the "optimized" format when
+ 		 * possible as specified in  section 3.4.2.6 of the
+ 		 * CIPSO draft. */
+-		if (cipso_v4_rbm_optfmt && ret_val > 0 && ret_val <= 10)
++		if (READ_ONCE(cipso_v4_rbm_optfmt) && ret_val > 0 &&
++		    ret_val <= 10)
+ 			tag_len = 14;
+ 		else
+ 			tag_len = 4 + ret_val;
+@@ -1697,7 +1699,7 @@ int cipso_v4_validate(const struct sk_buff *skb, unsigned char **option)
+ 			 * all the CIPSO validations here but it doesn't
+ 			 * really specify _exactly_ what we need to validate
+ 			 * ... so, just make it a sysctl tunable. */
+-			if (cipso_v4_rbm_strictvalid) {
++			if (READ_ONCE(cipso_v4_rbm_strictvalid)) {
+ 				if (cipso_v4_map_lvl_valid(doi_def,
+ 							   tag[3]) < 0) {
+ 					err_offset = opt_iter + 3;
+diff --git a/net/ipv4/fib_rules.c b/net/ipv4/fib_rules.c
+index f2bda9e89c..d3366751d5 100644
+--- a/net/ipv4/fib_rules.c
++++ b/net/ipv4/fib_rules.c
+@@ -149,11 +149,13 @@ static int fib4_rule_match(struct fib_rule *rule, struct flowi *fl, int flags)
+ 	return 1;
+ }
+ 
++#define FIB_MAX_AUTO_TABLE_ID  4096
++
+ static struct fib_table *fib_empty_table(struct net *net)
+ {
+ 	u32 id;
+ 
+-	for (id = 1; id <= RT_TABLE_MAX; id++)
++	for (id = 1; id <= FIB_MAX_AUTO_TABLE_ID; id++)
+ 		if (!fib_get_table(net, id))
+ 			return fib_new_table(net, id);
+ 	return NULL;
+diff --git a/net/ipv4/fib_trie.c b/net/ipv4/fib_trie.c
+index e3fdd7ac20..73b0eceb62 100644
+--- a/net/ipv4/fib_trie.c
++++ b/net/ipv4/fib_trie.c
+@@ -1251,7 +1251,7 @@ succeeded:
+ out_sw_fib_del:
+ 	switchdev_fib_ipv4_del(key, plen, fi, tos, cfg->fc_type, tb->tb_id);
+ out_free_new_fa:
+-	kmem_cache_free(fn_alias_kmem, new_fa);
++	alias_free_mem_rcu(new_fa);
+ out:
+ 	fib_release_info(fi);
+ err:
+@@ -1859,10 +1859,11 @@ int fib_table_flush(struct fib_table *tb, bool flush_all)
+ 				continue;
+ 			}
+ 
+-			/* Do not flush error routes if network namespace is
+-			 * not being dismantled
++			/* When not flushing the entire table, skip error
++			 * routes that are not marked for deletion.
+ 			 */
+-			if (!flush_all && fib_props[fa->fa_type].error) {
++			if (!flush_all && fib_props[fa->fa_type].error &&
++			    !(fi->fib_flags & RTNH_F_DEAD)) {
+ 				slen = fa->fa_slen;
+ 				continue;
+ 			}
+diff --git a/net/ipv4/icmp.c b/net/ipv4/icmp.c
+index 358d9dabda..daba16b447 100644
+--- a/net/ipv4/icmp.c
++++ b/net/ipv4/icmp.c
+@@ -268,11 +268,12 @@ bool icmp_global_allow(void)
+ 	spin_lock(&icmp_global.lock);
+ 	delta = min_t(u32, now - icmp_global.stamp, HZ);
+ 	if (delta >= HZ / 50) {
+-		incr = sysctl_icmp_msgs_per_sec * delta / HZ ;
++		incr = READ_ONCE(sysctl_icmp_msgs_per_sec) * delta / HZ;
+ 		if (incr)
+ 			WRITE_ONCE(icmp_global.stamp, now);
+ 	}
+-	credit = min_t(u32, icmp_global.credit + incr, sysctl_icmp_msgs_burst);
++	credit = min_t(u32, icmp_global.credit + incr,
++		       READ_ONCE(sysctl_icmp_msgs_burst));
+ 	if (credit) {
+ 		/* We want to use a credit of one in average, but need to randomize
+ 		 * it for security reasons.
+@@ -783,10 +784,12 @@ static void icmp_socket_deliver(struct sk_buff *skb, u32 info)
+ 
+ static bool icmp_tag_validation(int proto)
+ {
++	const struct net_protocol *ipprot;
+ 	bool ok;
+ 
+ 	rcu_read_lock();
+-	ok = rcu_dereference(inet_protos[proto])->icmp_strict_tag_validation;
++	ipprot = rcu_dereference(inet_protos[proto]);
++	ok = ipprot ? ipprot->icmp_strict_tag_validation : false;
+ 	rcu_read_unlock();
+ 	return ok;
+ }
+diff --git a/net/ipv4/igmp.c b/net/ipv4/igmp.c
+index 89e3fcec81..befb5fff7d 100644
+--- a/net/ipv4/igmp.c
++++ b/net/ipv4/igmp.c
+@@ -1718,6 +1718,7 @@ void ip_mc_destroy_dev(struct in_device *in_dev)
+ 	ip_mc_down(in_dev);
+ 
+ 	while ((i = rtnl_dereference(in_dev->mc_list)) != NULL) {
++		ip_mc_hash_remove(in_dev, i);
+ 		in_dev->mc_list = i->next_rcu;
+ 		in_dev->mc_count--;
+ 
+diff --git a/net/ipv4/inet_diag.c b/net/ipv4/inet_diag.c
+index fcb83b2a61..adb9eb3b2a 100644
+--- a/net/ipv4/inet_diag.c
++++ b/net/ipv4/inet_diag.c
+@@ -1017,6 +1017,7 @@ static int inet_diag_dump_compat(struct sk_buff *skb,
+ 	req.sdiag_family = AF_UNSPEC; /* compatibility */
+ 	req.sdiag_protocol = inet_diag_type2proto(cb->nlh->nlmsg_type);
+ 	req.idiag_ext = rc->idiag_ext;
++	req.pad = 0;
+ 	req.idiag_states = rc->idiag_states;
+ 	req.id = rc->id;
+ 
+@@ -1035,6 +1036,7 @@ static int inet_diag_get_exact_compat(struct sk_buff *in_skb,
+ 	req.sdiag_family = rc->idiag_family;
+ 	req.sdiag_protocol = inet_diag_type2proto(nlh->nlmsg_type);
+ 	req.idiag_ext = rc->idiag_ext;
++	req.pad = 0;
+ 	req.idiag_states = rc->idiag_states;
+ 	req.id = rc->id;
+ 
+diff --git a/net/ipv4/ip_fragment.c b/net/ipv4/ip_fragment.c
+index 9b09a9b5a4..7032c55bb5 100644
+--- a/net/ipv4/ip_fragment.c
++++ b/net/ipv4/ip_fragment.c
+@@ -357,6 +357,14 @@ static int ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
+ 	if (qp->q.flags & INET_FRAG_COMPLETE)
+ 		goto err;
+ 
++	/* An IP fragment is never a GSO packet, but an untrusted source
++	 * (virtio_net_hdr from tun, PACKET_VNET_HDR) may have attached GSO
++	 * metadata to it.  Do not let that reach the reassembled skb, whose
++	 * head keeps the first fragment's shinfo and whose frag_list is not
++	 * GRO-shaped, which would crash skb_segment().
++	 */
++	skb_gso_reset(skb);
++
+ 	if (!(IPCB(skb)->flags & IPSKB_FRAG_COMPLETE) &&
+ 	    unlikely(ip_frag_too_far(qp)) &&
+ 	    unlikely(err = ip_frag_reinit(qp))) {
+diff --git a/net/ipv4/ip_gre.c b/net/ipv4/ip_gre.c
+index d7356590b1..d03744e4f4 100644
+--- a/net/ipv4/ip_gre.c
++++ b/net/ipv4/ip_gre.c
+@@ -1109,11 +1109,14 @@ static int ipgre_newlink(struct net *src_net, struct net_device *dev,
+ static int ipgre_changelink(struct net_device *dev, struct nlattr *tb[],
+ 			    struct nlattr *data[])
+ {
++	struct ip_tunnel *t = netdev_priv(dev);
+ 	struct ip_tunnel_parm p;
+ 	struct ip_tunnel_encap ipencap;
+ 
++	if (!rtnl_dev_link_net_capable(dev, t->net))
++		return -EPERM;
++
+ 	if (ipgre_netlink_encap_parms(data, &ipencap)) {
+-		struct ip_tunnel *t = netdev_priv(dev);
+ 		int err = ip_tunnel_encap_setup(t, &ipencap);
+ 
+ 		if (err < 0)
+diff --git a/net/ipv4/ip_options.c b/net/ipv4/ip_options.c
+index d3922a93e4..e73123aec8 100644
+--- a/net/ipv4/ip_options.c
++++ b/net/ipv4/ip_options.c
+@@ -538,6 +538,10 @@ static int ip_options_get_finish(struct net *net, struct ip_options_rcu **optp,
+ 		kfree(opt);
+ 		return -EINVAL;
+ 	}
++	if (opt->opt.srr && !ns_capable(net->user_ns, CAP_NET_RAW)) {
++		kfree(opt);
++		return -EPERM;
++	}
+ 	kfree(*optp);
+ 	*optp = opt;
+ 	return 0;
+diff --git a/net/ipv4/ip_output.c b/net/ipv4/ip_output.c
+index 0804703946..8dd5a605f0 100644
+--- a/net/ipv4/ip_output.c
++++ b/net/ipv4/ip_output.c
+@@ -550,9 +550,13 @@ int ip_do_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
+ 	dev = rt->dst.dev;
+ 
+ 	/* for offloaded checksums cleanup checksum before fragmentation */
+-	if (skb->ip_summed == CHECKSUM_PARTIAL &&
+-	    (err = skb_checksum_help(skb)))
+-		goto fail;
++	if (skb->ip_summed == CHECKSUM_PARTIAL) {
++		err = ip_check_csum_start(skb);
++		if (!err)
++			err = skb_checksum_help(skb);
++		if (err)
++			goto fail;
++	}
+ 
+ 	/*
+ 	 *	Point into the IP datagram header.
+@@ -569,6 +573,10 @@ int ip_do_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
+ 	 */
+ 
+ 	hlen = iph->ihl * 4;
++	if (mtu < hlen + 8) {
++		err = -EMSGSIZE;
++		goto fail;
++	}
+ 	mtu = mtu - hlen;	/* Size of data space */
+ 	IPCB(skb)->flags |= IPSKB_FRAG_COMPLETE;
+ 
+diff --git a/net/ipv4/ip_vti.c b/net/ipv4/ip_vti.c
+index abcf431376..fdf54952e4 100644
+--- a/net/ipv4/ip_vti.c
++++ b/net/ipv4/ip_vti.c
+@@ -44,6 +44,7 @@
+ #include <net/xfrm.h>
+ #include <net/net_namespace.h>
+ #include <net/netns/generic.h>
++#include <net/rtnetlink.h>
+ 
+ static struct rtnl_link_ops vti_link_ops __read_mostly;
+ 
+@@ -295,12 +296,12 @@ static netdev_tx_t vti_tunnel_xmit(struct sk_buff *skb, struct net_device *dev)
+ 
+ 	switch (skb->protocol) {
+ 	case htons(ETH_P_IP):
+-		xfrm_decode_session(skb, &fl, AF_INET);
+ 		memset(IPCB(skb), 0, sizeof(*IPCB(skb)));
++		xfrm_decode_session(skb, &fl, AF_INET);
+ 		break;
+ 	case htons(ETH_P_IPV6):
+-		xfrm_decode_session(skb, &fl, AF_INET6);
+ 		memset(IP6CB(skb), 0, sizeof(*IP6CB(skb)));
++		xfrm_decode_session(skb, &fl, AF_INET6);
+ 		break;
+ 	default:
+ 		dev->stats.tx_errors++;
+@@ -558,8 +559,12 @@ static int vti_newlink(struct net *src_net, struct net_device *dev,
+ static int vti_changelink(struct net_device *dev, struct nlattr *tb[],
+ 			  struct nlattr *data[])
+ {
++	struct ip_tunnel *t = netdev_priv(dev);
+ 	struct ip_tunnel_parm p;
+ 
++	if (!rtnl_dev_link_net_capable(dev, t->net))
++		return -EPERM;
++
+ 	vti_netlink_parms(data, &p);
+ 	return ip_tunnel_changelink(dev, tb, &p);
+ }
+diff --git a/net/ipv4/raw.c b/net/ipv4/raw.c
+index 81ade975db..1502cc004a 100644
+--- a/net/ipv4/raw.c
++++ b/net/ipv4/raw.c
+@@ -397,7 +397,7 @@ static int raw_send_hdrinc(struct sock *sk, struct flowi4 *fl4,
+ 	 * in, reject the frame as invalid
+ 	 */
+ 	err = -EINVAL;
+-	if (iphlen > length)
++	if (iphlen > length || iphlen < sizeof(*iph))
+ 		goto error_free;
+ 
+ 	if (iphlen >= sizeof(*iph)) {
+diff --git a/net/ipv4/route.c b/net/ipv4/route.c
+index f79f9a6dd0..3ab16b8873 100644
+--- a/net/ipv4/route.c
++++ b/net/ipv4/route.c
+@@ -616,6 +616,11 @@ static void fnhe_remove_oldest(struct fnhe_hash_bucket *hash)
+ 			oldest_p = fnhe_p;
+ 		}
+ 	}
++
++	/* Clear oldest->fnhe_daddr to prevent this fnhe from being
++	 * rebound with new dsts in rt_bind_exception().
++	 */
++	oldest->fnhe_daddr = 0;
+ 	fnhe_flush_routes(oldest);
+ 	*oldest_p = oldest->fnhe_next;
+ 	kfree_rcu(oldest, rcu);
+@@ -1196,6 +1201,7 @@ static struct dst_entry *ipv4_dst_check(struct dst_entry *dst, u32 cookie)
+ 
+ static void ipv4_send_dest_unreach(struct sk_buff *skb)
+ {
++	struct net_device *dev;
+ 	struct ip_options opt;
+ 	int res;
+ 
+@@ -1213,7 +1219,8 @@ static void ipv4_send_dest_unreach(struct sk_buff *skb)
+ 		opt.optlen = ip_hdr(skb)->ihl * 4 - sizeof(struct iphdr);
+ 
+ 		rcu_read_lock();
+-		res = __ip_options_compile(dev_net(skb->dev), &opt, skb, NULL);
++		dev = skb->dev ? skb->dev : skb_rtable(skb)->dst.dev;
++		res = __ip_options_compile(dev_net(dev), &opt, skb, NULL);
+ 		rcu_read_unlock();
+ 
+ 		if (res)
+diff --git a/net/ipv4/sysctl_net_ipv4.c b/net/ipv4/sysctl_net_ipv4.c
+index a56b3eb930..c6868c7d8e 100644
+--- a/net/ipv4/sysctl_net_ipv4.c
++++ b/net/ipv4/sysctl_net_ipv4.c
+@@ -1068,10 +1068,10 @@ static __net_exit void ipv4_sysctl_exit_net(struct net *net)
+ {
+ 	struct ctl_table *table;
+ 
+-	kfree(net->ipv4.sysctl_local_reserved_ports);
+ 	table = net->ipv4.ipv4_hdr->ctl_table_arg;
+ 	unregister_net_sysctl_table(net->ipv4.ipv4_hdr);
+ 	kfree(table);
++	kfree(net->ipv4.sysctl_local_reserved_ports);
+ }
+ 
+ static __net_initdata struct pernet_operations ipv4_sysctl_ops = {
+diff --git a/net/ipv4/tcp.c b/net/ipv4/tcp.c
+index f5cfc467c9..5f66df66b0 100644
+--- a/net/ipv4/tcp.c
++++ b/net/ipv4/tcp.c
+@@ -2282,8 +2282,7 @@ int tcp_disconnect(struct sock *sk, int flags)
+ 	tcp_init_send_head(sk);
+ 	memset(&tp->rx_opt, 0, sizeof(tp->rx_opt));
+ 	__sk_dst_reset(sk);
+-	dst_release(sk->sk_rx_dst);
+-	sk->sk_rx_dst = NULL;
++	dst_release(xchg((__force struct dst_entry **)&sk->sk_rx_dst, NULL));
+ 	tcp_saved_syn_free(tp);
+ 	tp->segs_in = 0;
+ 	tp->segs_out = 0;
+diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
+index 14ed25f50e..fb8632e076 100644
+--- a/net/ipv4/tcp_input.c
++++ b/net/ipv4/tcp_input.c
+@@ -2600,12 +2600,15 @@ static void tcp_mtup_probe_success(struct sock *sk)
+ {
+ 	struct tcp_sock *tp = tcp_sk(sk);
+ 	struct inet_connection_sock *icsk = inet_csk(sk);
++	u64 val;
+ 
+-	/* FIXME: breaks with very large cwnd */
+ 	tp->prior_ssthresh = tcp_current_ssthresh(sk);
+-	tp->snd_cwnd = tp->snd_cwnd *
+-		       tcp_mss_to_mtu(sk, tp->mss_cache) /
+-		       icsk->icsk_mtup.probe_size;
++
++	val = (u64)tp->snd_cwnd * tcp_mss_to_mtu(sk, tp->mss_cache);
++	do_div(val, icsk->icsk_mtup.probe_size);
++	WARN_ON_ONCE((u32)val != val);
++	tp->snd_cwnd = max_t(u32, 1U, val);
++
+ 	tp->snd_cwnd_cnt = 0;
+ 	tp->snd_cwnd_stamp = tcp_time_stamp;
+ 	tp->snd_ssthresh = tcp_current_ssthresh(sk);
+@@ -3583,8 +3586,12 @@ static int tcp_ack(struct sock *sk, const struct sk_buff *skb, int flag)
+ 	 * then we can probably ignore it.
+ 	 */
+ 	if (before(ack, prior_snd_una)) {
++		u32 max_window;
++
++		/* do not accept ACK for bytes we never sent. */
++		max_window = min_t(u64, tp->max_window, tp->bytes_acked);
+ 		/* RFC 5961 5.2 [Blind Data Injection Attack].[Mitigation] */
+-		if (before(ack, prior_snd_una - tp->max_window)) {
++		if (before(ack, prior_snd_una - max_window)) {
+ 			if (!(flag & FLAG_NO_CHALLENGE_ACK))
+ 				tcp_send_challenge_ack(sk, skb);
+ 			return -1;
+@@ -5381,6 +5388,7 @@ discard:
+  *	  or pure receivers (this means either the sequence number or the ack
+  *	  value must stay constant)
+  *	- Unexpected TCP option.
++ *	- ACK sequence number is outside [SND.UNA, SND.NXT].
+  *
+  *	When these conditions are not satisfied it drops into a standard
+  *	receive procedure patterned after RFC793 to handle all cases.
+@@ -5393,7 +5401,7 @@ void tcp_rcv_established(struct sock *sk, struct sk_buff *skb,
+ {
+ 	struct tcp_sock *tp = tcp_sk(sk);
+ 
+-	if (unlikely(!sk->sk_rx_dst))
++	if (unlikely(!rcu_access_pointer(sk->sk_rx_dst)))
+ 		inet_csk(sk)->icsk_af_ops->sk_rx_dst_set(sk, skb);
+ 	/*
+ 	 *	Header prediction.
+@@ -5423,7 +5431,7 @@ void tcp_rcv_established(struct sock *sk, struct sk_buff *skb,
+ 
+ 	if ((tcp_flag_word(th) & TCP_HP_BITS) == tp->pred_flags &&
+ 	    TCP_SKB_CB(skb)->seq == tp->rcv_nxt &&
+-	    !after(TCP_SKB_CB(skb)->ack_seq, tp->snd_nxt)) {
++	    between(TCP_SKB_CB(skb)->ack_seq, tp->snd_una, tp->snd_nxt)) {
+ 		int tcp_header_len = tp->tcp_header_len;
+ 
+ 		/* Timestamp header prediction: tcp_header_len
+@@ -6440,7 +6448,6 @@ int tcp_conn_request(struct request_sock_ops *rsk_ops,
+ 				    &foc, false);
+ 		/* Add the child socket directly into the accept queue */
+ 		if (!inet_csk_reqsk_queue_add(sk, req, fastopen_sk)) {
+-			reqsk_fastopen_remove(fastopen_sk, req, false);
+ 			bh_unlock_sock(fastopen_sk);
+ 			sock_put(fastopen_sk);
+ 			reqsk_put(req);
+diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
+index e373dcdab5..6464130c7c 100644
+--- a/net/ipv4/tcp_ipv4.c
++++ b/net/ipv4/tcp_ipv4.c
+@@ -83,6 +83,7 @@
+ #include <linux/seq_file.h>
+ 
+ #include <linux/crypto.h>
++#include <crypto/algapi.h>
+ #include <linux/scatterlist.h>
+ 
+ int sysctl_tcp_tw_reuse __read_mostly;
+@@ -657,7 +658,7 @@ static void tcp_v4_send_reset(const struct sock *sk, struct sk_buff *skb)
+ 			goto release_sk1;
+ 
+ 		genhash = tcp_v4_md5_hash_skb(newhash, key, NULL, skb);
+-		if (genhash || memcmp(hash_location, newhash, 16) != 0)
++		if (genhash || crypto_memneq(hash_location, newhash, 16) != 0)
+ 			goto release_sk1;
+ 	} else {
+ 		key = sk ? tcp_md5_do_lookup(sk, (union tcp_md5_addr *)
+@@ -873,7 +874,8 @@ static int tcp_v4_send_synack(const struct sock *sk, struct dst_entry *dst,
+  */
+ static void tcp_v4_reqsk_destructor(struct request_sock *req)
+ {
+-	kfree(rcu_dereference_protected(inet_rsk(req)->ireq_opt, 1));
++	if (inet_rsk(req)->ireq_opt)
++		kfree_rcu(rcu_dereference_protected(inet_rsk(req)->ireq_opt, 1), rcu);
+ }
+ 
+ 
+@@ -1189,7 +1191,7 @@ static bool tcp_v4_inbound_md5_hash(const struct sock *sk,
+ 				      hash_expected,
+ 				      NULL, skb);
+ 
+-	if (genhash || memcmp(hash_location, newhash, 16) != 0) {
++	if (genhash || crypto_memneq(hash_location, newhash, 16) != 0) {
+ 		net_info_ratelimited("MD5 Hash failed for (%pI4, %d)->(%pI4, %d)%s\n",
+ 				     &iph->saddr, ntohs(th->source),
+ 				     &iph->daddr, ntohs(th->dest),
+@@ -1404,15 +1406,18 @@ int tcp_v4_do_rcv(struct sock *sk, struct sk_buff *skb)
+ 	struct sock *rsk;
+ 
+ 	if (sk->sk_state == TCP_ESTABLISHED) { /* Fast path */
+-		struct dst_entry *dst = sk->sk_rx_dst;
++		struct dst_entry *dst;
++
++		dst = rcu_dereference_protected(sk->sk_rx_dst,
++						lockdep_sock_is_held(sk));
+ 
+ 		sock_rps_save_rxhash(sk, skb);
+ 		sk_mark_napi_id(sk, skb);
+ 		if (dst) {
+ 			if (inet_sk(sk)->rx_dst_ifindex != skb->skb_iif ||
+ 			    !dst->ops->check(dst, 0)) {
++				RCU_INIT_POINTER(sk->sk_rx_dst, NULL);
+ 				dst_release(dst);
+-				sk->sk_rx_dst = NULL;
+ 			}
+ 		}
+ 		tcp_rcv_established(sk, skb, tcp_hdr(skb), skb->len);
+@@ -1489,7 +1494,7 @@ void tcp_v4_early_demux(struct sk_buff *skb)
+ 		skb->sk = sk;
+ 		skb->destructor = sock_edemux;
+ 		if (sk_fullsock(sk)) {
+-			struct dst_entry *dst = READ_ONCE(sk->sk_rx_dst);
++			struct dst_entry *dst = rcu_dereference(sk->sk_rx_dst);
+ 
+ 			if (dst)
+ 				dst = dst_check(dst, 0);
+@@ -1524,7 +1529,7 @@ bool tcp_prequeue(struct sock *sk, struct sk_buff *skb)
+ 	 * Instead of doing full sk_rx_dst validity here, let's perform
+ 	 * an optimistic check.
+ 	 */
+-	if (likely(sk->sk_rx_dst))
++	if (likely(rcu_access_pointer(sk->sk_rx_dst)))
+ 		skb_dst_drop(skb);
+ 	else
+ 		skb_dst_force_safe(skb);
+@@ -1786,7 +1791,7 @@ void inet_sk_rx_dst_set(struct sock *sk, const struct sk_buff *skb)
+ 	struct dst_entry *dst = skb_dst(skb);
+ 
+ 	if (dst && dst_hold_safe(dst)) {
+-		sk->sk_rx_dst = dst;
++		rcu_assign_pointer(sk->sk_rx_dst, dst);
+ 		inet_sk(sk)->rx_dst_ifindex = skb->skb_iif;
+ 	}
+ }
+diff --git a/net/ipv4/tcp_metrics.c b/net/ipv4/tcp_metrics.c
+index a726d7853c..44fb9d18da 100644
+--- a/net/ipv4/tcp_metrics.c
++++ b/net/ipv4/tcp_metrics.c
+@@ -754,6 +754,7 @@ static struct nla_policy tcp_metrics_nl_policy[TCP_METRICS_ATTR_MAX + 1] = {
+ 	[TCP_METRICS_ATTR_ADDR_IPV4]	= { .type = NLA_U32, },
+ 	[TCP_METRICS_ATTR_ADDR_IPV6]	= { .type = NLA_BINARY,
+ 					    .len = sizeof(struct in6_addr), },
++	[TCP_METRICS_ATTR_SADDR_IPV4]	= { .type = NLA_U32, },
+ 	/* Following attributes are not received for GET/DEL,
+ 	 * we keep them for reference
+ 	 */
+diff --git a/net/ipv4/tcp_output.c b/net/ipv4/tcp_output.c
+index 17388adedc..12435e870b 100644
+--- a/net/ipv4/tcp_output.c
++++ b/net/ipv4/tcp_output.c
+@@ -1937,7 +1937,7 @@ static int tcp_mtu_probe(struct sock *sk)
+ 	 * probing process by not resetting search range to its orignal.
+ 	 */
+ 	if (probe_size > tcp_mtu_to_mss(sk, icsk->icsk_mtup.search_high) ||
+-		interval < net->ipv4.sysctl_tcp_probe_threshold) {
++	    interval < READ_ONCE(net->ipv4.sysctl_tcp_probe_threshold)) {
+ 		/* Check whether enough time has elaplased for
+ 		 * another round of probing.
+ 		 */
+diff --git a/net/ipv4/udp.c b/net/ipv4/udp.c
+index 3f805e0b05..7874279394 100644
+--- a/net/ipv4/udp.c
++++ b/net/ipv4/udp.c
+@@ -1664,7 +1664,7 @@ static void udp_sk_rx_dst_set(struct sock *sk, struct dst_entry *dst)
+ 	struct dst_entry *old;
+ 
+ 	dst_hold(dst);
+-	old = xchg(&sk->sk_rx_dst, dst);
++	old = xchg((__force struct dst_entry **)&sk->sk_rx_dst, dst);
+ 	dst_release(old);
+ }
+ 
+@@ -1809,7 +1809,7 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
+ 		struct dst_entry *dst = skb_dst(skb);
+ 		int ret;
+ 
+-		if (unlikely(sk->sk_rx_dst != dst))
++		if (unlikely(rcu_dereference(sk->sk_rx_dst) != dst))
+ 			udp_sk_rx_dst_set(sk, dst);
+ 
+ 		ret = udp_queue_rcv_skb(sk, skb);
+@@ -2030,7 +2030,7 @@ void udp_v4_early_demux(struct sk_buff *skb)
+ 
+ 	skb->sk = sk;
+ 	skb->destructor = sock_efree;
+-	dst = READ_ONCE(sk->sk_rx_dst);
++	dst = rcu_dereference(sk->sk_rx_dst);
+ 
+ 	if (dst)
+ 		dst = dst_check(dst, 0);
+diff --git a/net/ipv6/addrconf.c b/net/ipv6/addrconf.c
+index 6e29bf1883..343b9def08 100644
+--- a/net/ipv6/addrconf.c
++++ b/net/ipv6/addrconf.c
+@@ -312,9 +312,8 @@ static void addrconf_del_dad_work(struct inet6_ifaddr *ifp)
+ static void addrconf_mod_rs_timer(struct inet6_dev *idev,
+ 				  unsigned long when)
+ {
+-	if (!timer_pending(&idev->rs_timer))
++	if (!mod_timer(&idev->rs_timer, jiffies + when))
+ 		in6_dev_hold(idev);
+-	mod_timer(&idev->rs_timer, jiffies + when);
+ }
+ 
+ static void addrconf_mod_dad_work(struct inet6_ifaddr *ifp,
+@@ -1020,6 +1019,7 @@ ipv6_add_addr(struct inet6_dev *idev, const struct in6_addr *addr,
+ 	ipv6_link_dev_addr(idev, ifa);
+ 
+ 	if (ifa->flags&IFA_F_TEMPORARY) {
++		/* manage_tempaddrs() relies on addresses being added to the head */
+ 		list_add(&ifa->tmp_list, &idev->tempaddr_list);
+ 		in6_ifa_hold(ifa);
+ 	}
+@@ -1629,8 +1629,8 @@ int ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
+ }
+ EXPORT_SYMBOL(ipv6_dev_get_saddr);
+ 
+-int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
+-		      u32 banned_flags)
++static int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
++			      u32 banned_flags)
+ {
+ 	struct inet6_ifaddr *ifp;
+ 	int err = -EADDRNOTAVAIL;
+@@ -1797,9 +1797,10 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
+ 		if (ipv6_addr_equal(&ifp->addr, addr)) {
+ 			if (!dev || ifp->idev->dev == dev ||
+ 			    !(ifp->scope&(IFA_LINK|IFA_HOST) || strict)) {
+-				result = ifp;
+-				in6_ifa_hold(ifp);
+-				break;
++				if (in6_ifa_hold_safe(ifp)) {
++					result = ifp;
++					break;
++				}
+ 			}
+ 		}
+ 	}
+@@ -1860,16 +1861,18 @@ void addrconf_dad_failure(struct inet6_ifaddr *ifp)
+ 	struct inet6_dev *idev = ifp->idev;
+ 	struct net *net = dev_net(ifp->idev->dev);
+ 
+-	if (addrconf_dad_end(ifp)) {
++	spin_lock_bh(&ifp->lock);
++
++	if (ifp->state != INET6_IFADDR_STATE_DAD) {
++		spin_unlock_bh(&ifp->lock);
+ 		in6_ifa_put(ifp);
+ 		return;
+ 	}
++	ifp->state = INET6_IFADDR_STATE_POSTDAD;
+ 
+ 	net_info_ratelimited("%s: IPv6 duplicate address %pI6c detected!\n",
+ 			     ifp->idev->dev->name, &ifp->addr);
+ 
+-	spin_lock_bh(&ifp->lock);
+-
+ 	if (ifp->flags & IFA_F_STABLE_PRIVACY) {
+ 		int scope = ifp->scope;
+ 		u32 flags = ifp->flags;
+@@ -1918,6 +1921,11 @@ void addrconf_dad_failure(struct inet6_ifaddr *ifp)
+ 		in6_ifa_put(ifp2);
+ lock_errdad:
+ 		spin_lock_bh(&ifp->lock);
++		if (ifp->state != INET6_IFADDR_STATE_POSTDAD) {
++			spin_unlock_bh(&ifp->lock);
++			in6_ifa_put(ifp);
++			return;
++		}
+ 	} else if (idev->cnf.accept_dad > 1 && !idev->cnf.disable_ipv6) {
+ 		addr.s6_addr32[0] = htonl(0xfe800000);
+ 		addr.s6_addr32[1] = 0;
+@@ -2335,8 +2343,10 @@ static void manage_tempaddrs(struct inet6_dev *idev,
+ 			     __u32 valid_lft, __u32 prefered_lft,
+ 			     bool create, unsigned long now)
+ {
+-	u32 flags;
++	u32 orig_prefered_lft = prefered_lft;
+ 	struct inet6_ifaddr *ift;
++	bool reset_done = false;
++	u32 flags;
+ 
+ 	read_lock_bh(&idev->lock);
+ 	/* update all temporary addresses in the list */
+@@ -2371,6 +2381,11 @@ static void manage_tempaddrs(struct inet6_dev *idev,
+ 			prefered_lft = max_prefered;
+ 
+ 		spin_lock(&ift->lock);
++		/* the first match is the most recent temp address */
++		if (!reset_done && orig_prefered_lft > 0) {
++			ift->regen_count = 0;
++			reset_done = true;
++		}
+ 		flags = ift->flags;
+ 		ift->valid_lft = valid_lft;
+ 		ift->prefered_lft = prefered_lft;
+@@ -3425,6 +3440,7 @@ static int addrconf_ifdown(struct net_device *dev, int how)
+ 	struct net *net = dev_net(dev);
+ 	struct inet6_dev *idev;
+ 	struct inet6_ifaddr *ifa;
++	bool was_ready;
+ 	int state, i;
+ 
+ 	ASSERT_RTNL();
+@@ -3471,7 +3487,10 @@ restart:
+ 
+ 	addrconf_del_rs_timer(idev);
+ 
+-	/* Step 2: clear flags for stateless addrconf */
++	/* Step 2: clear flags for stateless addrconf, repeated down
++	 *         detection
++	 */
++	was_ready = idev->if_flags & IF_READY;
+ 	if (!how)
+ 		idev->if_flags &= ~(IF_RS_SENT|IF_RA_RCVD|IF_READY);
+ 
+@@ -3524,7 +3543,7 @@ restart:
+ 	if (how) {
+ 		ipv6_ac_destroy_dev(idev);
+ 		ipv6_mc_destroy_dev(idev);
+-	} else {
++	} else if (was_ready) {
+ 		ipv6_mc_down(idev);
+ 	}
+ 
+diff --git a/net/ipv6/addrlabel.c b/net/ipv6/addrlabel.c
+index a8f6986dcb..2297df80d3 100644
+--- a/net/ipv6/addrlabel.c
++++ b/net/ipv6/addrlabel.c
+@@ -458,6 +458,7 @@ static void ip6addrlbl_putmsg(struct nlmsghdr *nlh,
+ {
+ 	struct ifaddrlblmsg *ifal = nlmsg_data(nlh);
+ 	ifal->ifal_family = AF_INET6;
++	ifal->__ifal_reserved = 0;
+ 	ifal->ifal_prefixlen = prefixlen;
+ 	ifal->ifal_flags = 0;
+ 	ifal->ifal_index = ifindex;
+diff --git a/net/ipv6/ah6.c b/net/ipv6/ah6.c
+index 98d253d7be..06a7102710 100644
+--- a/net/ipv6/ah6.c
++++ b/net/ipv6/ah6.c
+@@ -57,6 +57,34 @@ struct ah_skb_cb {
+ 
+ #define AH_SKB_CB(__skb) ((struct ah_skb_cb *)&((__skb)->cb[0]))
+ 
++/* Helper to save IPv6 addresses and extension headers to temporary storage */
++static inline void ah6_save_hdrs(struct tmp_ext *iph_ext,
++				 struct ipv6hdr *top_iph, int extlen)
++{
++	if (!extlen)
++		return;
++
++#if IS_ENABLED(CONFIG_IPV6_MIP6)
++	iph_ext->saddr = top_iph->saddr;
++#endif
++	iph_ext->daddr = top_iph->daddr;
++	memcpy(&iph_ext->hdrs, top_iph + 1, extlen - sizeof(*iph_ext));
++}
++
++/* Helper to restore IPv6 addresses and extension headers from temporary storage */
++static inline void ah6_restore_hdrs(struct ipv6hdr *top_iph,
++				    struct tmp_ext *iph_ext, int extlen)
++{
++	if (!extlen)
++		return;
++
++#if IS_ENABLED(CONFIG_IPV6_MIP6)
++	top_iph->saddr = iph_ext->saddr;
++#endif
++	top_iph->daddr = iph_ext->daddr;
++	memcpy(top_iph + 1, &iph_ext->hdrs, extlen - sizeof(*iph_ext));
++}
++
+ static void *ah_alloc_tmp(struct crypto_ahash *ahash, int nfrags,
+ 			  unsigned int size)
+ {
+@@ -221,26 +249,28 @@ static void ipv6_rearrange_destopt(struct ipv6hdr *iph, struct ipv6_opt_hdr *des
+  *	Rearrange the destination address in @iph and the addresses in @rthdr
+  *	so that they appear in the order they will at the final destination.
+  *	See Appendix A2 of RFC 2402 for details.
++ *
++ * Return: 0 on success, -EINVAL if segments_left exceeds the number of
++ * addresses described by hdrlen.
+  */
+-static void ipv6_rearrange_rthdr(struct ipv6hdr *iph, struct ipv6_rt_hdr *rthdr)
++static int ipv6_rearrange_rthdr(struct ipv6hdr *iph, struct ipv6_rt_hdr *rthdr)
+ {
+-	int segments, segments_left;
++	unsigned int segments, segments_left;
+ 	struct in6_addr *addrs;
+ 	struct in6_addr final_addr;
+ 
+ 	segments_left = rthdr->segments_left;
+ 	if (segments_left == 0)
+-		return;
+-	rthdr->segments_left = 0;
++		return 0;
+ 
+-	/* The value of rthdr->hdrlen has been verified either by the system
+-	 * call if it is locally generated, or by ipv6_rthdr_rcv() for incoming
+-	 * packets.  So we can assume that it is even and that segments is
+-	 * greater than or equal to segments_left.
+-	 *
+-	 * For the same reason we can assume that this option is of type 0.
++	/* Raw locally generated packets can reach AH6 without the invariant
++	 * required by the rt0-style address rearrangement below.
+ 	 */
+ 	segments = rthdr->hdrlen >> 1;
++	if (segments_left > segments)
++		return -EINVAL;
++
++	rthdr->segments_left = 0;
+ 
+ 	addrs = ((struct rt0_hdr *)rthdr)->addr;
+ 	final_addr = addrs[segments - 1];
+@@ -250,6 +280,8 @@ static void ipv6_rearrange_rthdr(struct ipv6hdr *iph, struct ipv6_rt_hdr *rthdr)
+ 
+ 	addrs[0] = iph->daddr;
+ 	iph->daddr = final_addr;
++
++	return 0;
+ }
+ 
+ static int ipv6_clear_mutable_options(struct ipv6hdr *iph, int len, int dir)
+@@ -262,6 +294,7 @@ static int ipv6_clear_mutable_options(struct ipv6hdr *iph, int len, int dir)
+ 	} exthdr = { .iph = iph };
+ 	char *end = exthdr.raw + len;
+ 	int nexthdr = iph->nexthdr;
++	int err;
+ 
+ 	exthdr.iph++;
+ 
+@@ -280,7 +313,9 @@ static int ipv6_clear_mutable_options(struct ipv6hdr *iph, int len, int dir)
+ 			break;
+ 
+ 		case NEXTHDR_ROUTING:
+-			ipv6_rearrange_rthdr(iph, exthdr.rth);
++			err = ipv6_rearrange_rthdr(iph, exthdr.rth);
++			if (err)
++				return err;
+ 			break;
+ 
+ 		default:
+@@ -317,13 +352,7 @@ static void ah6_output_done(struct crypto_async_request *base, int err)
+ 	memcpy(ah->auth_data, icv, ahp->icv_trunc_len);
+ 	memcpy(top_iph, iph_base, IPV6HDR_BASELEN);
+ 
+-	if (extlen) {
+-#if IS_ENABLED(CONFIG_IPV6_MIP6)
+-		memcpy(&top_iph->saddr, iph_ext, extlen);
+-#else
+-		memcpy(&top_iph->daddr, iph_ext, extlen);
+-#endif
+-	}
++	ah6_restore_hdrs(top_iph, iph_ext, extlen);
+ 
+ 	kfree(AH_SKB_CB(skb)->tmp);
+ 	xfrm_output_resume(skb, err);
+@@ -394,12 +423,8 @@ static int ah6_output(struct xfrm_state *x, struct sk_buff *skb)
+ 	 */
+ 	memcpy(iph_base, top_iph, IPV6HDR_BASELEN);
+ 
++	ah6_save_hdrs(iph_ext, top_iph, extlen);
+ 	if (extlen) {
+-#if IS_ENABLED(CONFIG_IPV6_MIP6)
+-		memcpy(iph_ext, &top_iph->saddr, extlen);
+-#else
+-		memcpy(iph_ext, &top_iph->daddr, extlen);
+-#endif
+ 		err = ipv6_clear_mutable_options(top_iph,
+ 						 extlen - sizeof(*iph_ext) +
+ 						 sizeof(*top_iph),
+@@ -450,13 +475,7 @@ static int ah6_output(struct xfrm_state *x, struct sk_buff *skb)
+ 	memcpy(ah->auth_data, icv, ahp->icv_trunc_len);
+ 	memcpy(top_iph, iph_base, IPV6HDR_BASELEN);
+ 
+-	if (extlen) {
+-#if IS_ENABLED(CONFIG_IPV6_MIP6)
+-		memcpy(&top_iph->saddr, iph_ext, extlen);
+-#else
+-		memcpy(&top_iph->daddr, iph_ext, extlen);
+-#endif
+-	}
++	ah6_restore_hdrs(top_iph, iph_ext, extlen);
+ 
+ out_free:
+ 	kfree(iph_base);
+diff --git a/net/ipv6/datagram.c b/net/ipv6/datagram.c
+index c41b717b0e..e708986bb6 100644
+--- a/net/ipv6/datagram.c
++++ b/net/ipv6/datagram.c
+@@ -562,6 +562,18 @@ void ip6_datagram_recv_common_ctl(struct sock *sk, struct msghdr *msg,
+ 	}
+ }
+ 
++static u16 ipv6_get_exthdr_len(const struct sk_buff *skb, const u8 *ptr)
++{
++	u16 len;
++
++	if (ptr + 2 > skb_tail_pointer(skb))
++		return 0;
++
++	len = (ptr[1] + 1) << 3;
++
++	return (len <= skb_tail_pointer(skb) - ptr) ? len : 0;
++}
++
+ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
+ 				    struct sk_buff *skb)
+ {
+@@ -588,7 +600,10 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
+ 	/* HbH is allowed only once */
+ 	if (np->rxopt.bits.hopopts && (opt->flags & IP6SKB_HOPBYHOP)) {
+ 		u8 *ptr = nh + sizeof(struct ipv6hdr);
+-		put_cmsg(msg, SOL_IPV6, IPV6_HOPOPTS, (ptr[1]+1)<<3, ptr);
++		u16 len = ipv6_get_exthdr_len(skb, ptr);
++
++		if (len)
++			put_cmsg(msg, SOL_IPV6, IPV6_HOPOPTS, len, ptr);
+ 	}
+ 
+ 	if (opt->lastopt &&
+@@ -609,26 +624,37 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
+ 			unsigned int len;
+ 			u8 *ptr = nh + off;
+ 
++			if (ptr + 2 > skb_tail_pointer(skb))
++				return;
++
+ 			switch (nexthdr) {
+ 			case IPPROTO_DSTOPTS:
+ 				nexthdr = ptr[0];
+-				len = (ptr[1] + 1) << 3;
++				len = ipv6_get_exthdr_len(skb, ptr);
++				if (!len)
++					return;
+ 				if (np->rxopt.bits.dstopts)
+ 					put_cmsg(msg, SOL_IPV6, IPV6_DSTOPTS, len, ptr);
+ 				break;
+ 			case IPPROTO_ROUTING:
+ 				nexthdr = ptr[0];
+-				len = (ptr[1] + 1) << 3;
++				len = ipv6_get_exthdr_len(skb, ptr);
++				if (!len)
++					return;
+ 				if (np->rxopt.bits.srcrt)
+ 					put_cmsg(msg, SOL_IPV6, IPV6_RTHDR, len, ptr);
+ 				break;
+ 			case IPPROTO_AH:
+ 				nexthdr = ptr[0];
+ 				len = (ptr[1] + 2) << 2;
++				if (ptr + len > skb_tail_pointer(skb))
++					return;
+ 				break;
+ 			default:
+ 				nexthdr = ptr[0];
+-				len = (ptr[1] + 1) << 3;
++				len = ipv6_get_exthdr_len(skb, ptr);
++				if (!len)
++					return;
+ 				break;
+ 			}
+ 
+@@ -650,19 +676,31 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
+ 	}
+ 	if (np->rxopt.bits.ohopopts && (opt->flags & IP6SKB_HOPBYHOP)) {
+ 		u8 *ptr = nh + sizeof(struct ipv6hdr);
+-		put_cmsg(msg, SOL_IPV6, IPV6_2292HOPOPTS, (ptr[1]+1)<<3, ptr);
++		u16 len = ipv6_get_exthdr_len(skb, ptr);
++
++		if (len)
++			put_cmsg(msg, SOL_IPV6, IPV6_2292HOPOPTS, len, ptr);
+ 	}
+ 	if (np->rxopt.bits.odstopts && opt->dst0) {
+ 		u8 *ptr = nh + opt->dst0;
+-		put_cmsg(msg, SOL_IPV6, IPV6_2292DSTOPTS, (ptr[1]+1)<<3, ptr);
++		u16 len = ipv6_get_exthdr_len(skb, ptr);
++
++		if (len)
++			put_cmsg(msg, SOL_IPV6, IPV6_2292DSTOPTS, len, ptr);
+ 	}
+ 	if (np->rxopt.bits.osrcrt && opt->srcrt) {
+ 		struct ipv6_rt_hdr *rthdr = (struct ipv6_rt_hdr *)(nh + opt->srcrt);
+-		put_cmsg(msg, SOL_IPV6, IPV6_2292RTHDR, (rthdr->hdrlen+1) << 3, rthdr);
++		u16 len = ipv6_get_exthdr_len(skb, (u8 *)rthdr);
++
++		if (len)
++			put_cmsg(msg, SOL_IPV6, IPV6_2292RTHDR, len, rthdr);
+ 	}
+ 	if (np->rxopt.bits.odstopts && opt->dst1) {
+ 		u8 *ptr = nh + opt->dst1;
+-		put_cmsg(msg, SOL_IPV6, IPV6_2292DSTOPTS, (ptr[1]+1)<<3, ptr);
++		u16 len = ipv6_get_exthdr_len(skb, ptr);
++
++		if (len)
++			put_cmsg(msg, SOL_IPV6, IPV6_2292DSTOPTS, len, ptr);
+ 	}
+ 	if (np->rxopt.bits.rxorigdstaddr) {
+ 		struct sockaddr_in6 sin6;
+@@ -703,6 +741,7 @@ int ip6_datagram_send_ctl(struct net *net, struct sock *sk,
+ {
+ 	struct in6_pktinfo *src_info;
+ 	struct cmsghdr *cmsg;
++	struct ipv6_rt_hdr *orthdr;
+ 	struct ipv6_rt_hdr *rthdr;
+ 	struct ipv6_opt_hdr *hdr;
+ 	int len;
+@@ -851,9 +890,13 @@ int ip6_datagram_send_ctl(struct net *net, struct sock *sk,
+ 				goto exit_f;
+ 			}
+ 			if (cmsg->cmsg_type == IPV6_DSTOPTS) {
++				if (opt->dst1opt)
++					opt->opt_flen -= ipv6_optlen(opt->dst1opt);
+ 				opt->opt_flen += len;
+ 				opt->dst1opt = hdr;
+ 			} else {
++				if (opt->dst0opt)
++					opt->opt_nflen -= ipv6_optlen(opt->dst0opt);
+ 				opt->opt_nflen += len;
+ 				opt->dst0opt = hdr;
+ 			}
+@@ -896,12 +939,17 @@ int ip6_datagram_send_ctl(struct net *net, struct sock *sk,
+ 				goto exit_f;
+ 			}
+ 
++			orthdr = opt->srcrt;
++			if (orthdr)
++				opt->opt_nflen -= ((orthdr->hdrlen + 1) << 3);
+ 			opt->opt_nflen += len;
+ 			opt->srcrt = rthdr;
+ 
+ 			if (cmsg->cmsg_type == IPV6_2292RTHDR && opt->dst1opt) {
+ 				int dsthdrlen = ((opt->dst1opt->hdrlen+1)<<3);
+ 
++				if (opt->dst0opt)
++					opt->opt_nflen -= ipv6_optlen(opt->dst0opt);
+ 				opt->opt_nflen += dsthdrlen;
+ 				opt->dst0opt = opt->dst1opt;
+ 				opt->dst1opt = NULL;
+diff --git a/net/ipv6/fib6_rules.c b/net/ipv6/fib6_rules.c
+index 9ac4f0cef2..316d8e9933 100644
+--- a/net/ipv6/fib6_rules.c
++++ b/net/ipv6/fib6_rules.c
+@@ -93,8 +93,12 @@ static int fib6_rule_action(struct fib_rule *rule, struct flowi *flp,
+ 		    r->src.plen && !(flags & RT6_LOOKUP_F_HAS_SADDR)) {
+ 			struct in6_addr saddr;
+ 
+-			if (ipv6_dev_get_saddr(net,
+-					       ip6_dst_idev(&rt->dst)->dev,
++			struct inet6_dev *idev = ip6_dst_idev(&rt->dst);
++
++			if (!idev)
++				goto again;
++
++			if (ipv6_dev_get_saddr(net, idev->dev,
+ 					       &flp6->daddr,
+ 					       rt6_flags2srcprefs(flags),
+ 					       &saddr))
+diff --git a/net/ipv6/icmp.c b/net/ipv6/icmp.c
+index 463f533bd2..b39aa3189c 100644
+--- a/net/ipv6/icmp.c
++++ b/net/ipv6/icmp.c
+@@ -687,7 +687,6 @@ static int icmpv6_rcv(struct sk_buff *skb)
+ {
+ 	struct net_device *dev = skb->dev;
+ 	struct inet6_dev *idev = __in6_dev_get(dev);
+-	const struct in6_addr *saddr, *daddr;
+ 	struct icmp6hdr *hdr;
+ 	u8 type;
+ 	bool success = false;
+@@ -714,12 +713,10 @@ static int icmpv6_rcv(struct sk_buff *skb)
+ 
+ 	ICMP6_INC_STATS_BH(dev_net(dev), idev, ICMP6_MIB_INMSGS);
+ 
+-	saddr = &ipv6_hdr(skb)->saddr;
+-	daddr = &ipv6_hdr(skb)->daddr;
+-
+ 	if (skb_checksum_validate(skb, IPPROTO_ICMPV6, ip6_compute_pseudo)) {
+ 		net_dbg_ratelimited("ICMPv6 checksum failed [%pI6c > %pI6c]\n",
+-				    saddr, daddr);
++				    &ipv6_hdr(skb)->saddr,
++				    &ipv6_hdr(skb)->daddr);
+ 		goto csum_error;
+ 	}
+ 
+@@ -793,7 +790,8 @@ static int icmpv6_rcv(struct sk_buff *skb)
+ 			break;
+ 
+ 		net_dbg_ratelimited("icmpv6: msg of unknown type [%pI6c > %pI6c]\n",
+-				    saddr, daddr);
++				    &ipv6_hdr(skb)->saddr,
++				    &ipv6_hdr(skb)->daddr);
+ 
+ 		/*
+ 		 * error of unknown type.
+diff --git a/net/ipv6/ip6_fib.c b/net/ipv6/ip6_fib.c
+index 24e91d438f..0b2a79817d 100644
+--- a/net/ipv6/ip6_fib.c
++++ b/net/ipv6/ip6_fib.c
+@@ -91,7 +91,7 @@ static void fib6_walker_link(struct fib6_walker *w)
+ static void fib6_walker_unlink(struct fib6_walker *w)
+ {
+ 	write_lock_bh(&fib6_walker_lock);
+-	list_del(&w->lh);
++	list_del_init(&w->lh);
+ 	write_unlock_bh(&fib6_walker_lock);
+ }
+ 
+@@ -409,33 +409,33 @@ static int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
+ {
+ 	struct net *net = sock_net(skb->sk);
+ 	unsigned int h, s_h;
+-	unsigned int e = 0, s_e;
+ 	struct rt6_rtnl_dump_arg arg;
+ 	struct fib6_walker *w;
+ 	struct fib6_table *tb;
+ 	struct hlist_head *head;
+ 	int res = 0;
++	u32 s_id;
+ 
+ 	s_h = cb->args[0];
+-	s_e = cb->args[1];
++	s_id = cb->args[1];
+ 
+ 	w = (void *)cb->args[2];
+ 	if (!w) {
+ 		/* New dump:
+ 		 *
+-		 * 1. hook callback destructor.
+-		 */
+-		cb->args[3] = (long)cb->done;
+-		cb->done = fib6_dump_done;
+-
+-		/*
+-		 * 2. allocate and initialize walker.
++		 * 1. allocate and initialize walker.
+ 		 */
+ 		w = kzalloc(sizeof(*w), GFP_ATOMIC);
+ 		if (!w)
+ 			return -ENOMEM;
+ 		w->func = fib6_dump_node;
+ 		cb->args[2] = (long)w;
++
++		/* 2. hook callback destructor.
++		 */
++		cb->args[3] = (long)cb->done;
++		cb->done = fib6_dump_done;
++
+ 	}
+ 
+ 	arg.skb = skb;
+@@ -444,22 +444,21 @@ static int inet6_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
+ 	w->args = &arg;
+ 
+ 	rcu_read_lock();
+-	for (h = s_h; h < FIB6_TABLE_HASHSZ; h++, s_e = 0) {
+-		e = 0;
++	for (h = s_h; h < FIB6_TABLE_HASHSZ; h++, s_id = 0) {
+ 		head = &net->ipv6.fib_table_hash[h];
+ 		hlist_for_each_entry_rcu(tb, head, tb6_hlist) {
+-			if (e < s_e)
+-				goto next;
++			if (s_id && tb->tb6_id != s_id)
++				continue;
++
++			s_id = 0;
++			cb->args[1] = tb->tb6_id;
+ 			res = fib6_dump_table(tb, skb, cb);
+ 			if (res != 0)
+ 				goto out;
+-next:
+-			e++;
+ 		}
+ 	}
+ out:
+ 	rcu_read_unlock();
+-	cb->args[1] = e;
+ 	cb->args[0] = h;
+ 
+ 	res = res < 0 ? res : skb->len;
+@@ -2113,7 +2112,7 @@ static void *ipv6_route_seq_start(struct seq_file *seq, loff_t *pos)
+ static bool ipv6_route_iter_active(struct ipv6_route_iter *iter)
+ {
+ 	struct fib6_walker *w = &iter->w;
+-	return w->node && !(w->state == FWS_U && w->node == w->root);
++	return w->node && !list_empty(&w->lh);
+ }
+ 
+ static void ipv6_route_seq_stop(struct seq_file *seq, void *v)
+diff --git a/net/ipv6/ip6_flowlabel.c b/net/ipv6/ip6_flowlabel.c
+index 8a6c682bfc..5ad0130a62 100644
+--- a/net/ipv6/ip6_flowlabel.c
++++ b/net/ipv6/ip6_flowlabel.c
+@@ -121,11 +121,6 @@ static void fl_release(struct ip6_flowlabel *fl)
+ 		if (time_after(ttd, fl->expires))
+ 			fl->expires = ttd;
+ 		ttd = fl->expires;
+-		if (fl->opt && fl->share == IPV6_FL_S_EXCL) {
+-			struct ipv6_txoptions *opt = fl->opt;
+-			fl->opt = NULL;
+-			kfree(opt);
+-		}
+ 		if (!timer_pending(&ip6_fl_gc_timer) ||
+ 		    time_after(ip6_fl_gc_timer.expires, ttd))
+ 			mod_timer(&ip6_fl_gc_timer, ttd);
+diff --git a/net/ipv6/ip6_gre.c b/net/ipv6/ip6_gre.c
+index 17eee50835..783f5bf508 100644
+--- a/net/ipv6/ip6_gre.c
++++ b/net/ipv6/ip6_gre.c
+@@ -998,12 +998,13 @@ static void ip6gre_tnl_link_config(struct ip6_tnl *t, int set_mtu)
+ 			dev->hard_header_len = rt->dst.dev->hard_header_len + addend;
+ 
+ 			if (set_mtu) {
+-				dev->mtu = rt->dst.dev->mtu - addend;
++				int mtu = rt->dst.dev->mtu - addend;
+ 				if (!(t->parms.flags & IP6_TNL_F_IGN_ENCAP_LIMIT))
+-					dev->mtu -= 8;
++					mtu -= 8;
+ 
+-				if (dev->mtu < IPV6_MIN_MTU)
+-					dev->mtu = IPV6_MIN_MTU;
++				if (mtu < IPV6_MIN_MTU)
++					mtu = IPV6_MIN_MTU;
++				WRITE_ONCE(dev->mtu, mtu);
+ 			}
+ 		}
+ 		ip6_rt_put(rt);
+diff --git a/net/ipv6/ip6_offload.c b/net/ipv6/ip6_offload.c
+index 59127b4141..332597279b 100644
+--- a/net/ipv6/ip6_offload.c
++++ b/net/ipv6/ip6_offload.c
+@@ -107,8 +107,12 @@ static struct sk_buff *ipv6_gso_segment(struct sk_buff *skb,
+ 
+ 	ops = rcu_dereference(inet6_offloads[proto]);
+ 	if (likely(ops && ops->callbacks.gso_segment)) {
+-		skb_reset_transport_header(skb);
++		if (!skb_reset_transport_header_careful(skb))
++			goto out;
++
+ 		segs = ops->callbacks.gso_segment(skb, features);
++		if (!segs)
++			skb->network_header = skb_mac_header(skb) + nhoff - skb->head;
+ 	}
+ 
+ 	if (IS_ERR(segs))
+diff --git a/net/ipv6/ip6_output.c b/net/ipv6/ip6_output.c
+index 1e2b8d33d3..83405d0198 100644
+--- a/net/ipv6/ip6_output.c
++++ b/net/ipv6/ip6_output.c
+@@ -1708,8 +1708,14 @@ struct sk_buff *__ip6_make_skb(struct sock *sk,
+ 	IP6_UPD_PO_STATS(net, rt->rt6i_idev, IPSTATS_MIB_OUT, skb->len);
+ 	if (proto == IPPROTO_ICMPV6) {
+ 		struct inet6_dev *idev = ip6_dst_idev(skb_dst(skb));
++		u8 icmp6_type;
+ 
+-		ICMP6MSGOUT_INC_STATS(net, idev, icmp6_hdr(skb)->icmp6_type);
++		if (sk->sk_socket->type == SOCK_RAW &&
++		    !(fl6->flowi6_flags & FLOWI_FLAG_KNOWN_NH))
++			icmp6_type = fl6->fl6_icmp_type;
++		else
++			icmp6_type = icmp6_hdr(skb)->icmp6_type;
++		ICMP6MSGOUT_INC_STATS(net, idev, icmp6_type);
+ 		ICMP6_INC_STATS(net, idev, ICMP6_MIB_OUTMSGS);
+ 	}
+ 
+@@ -1724,6 +1730,7 @@ int ip6_send_skb(struct sk_buff *skb)
+ 	struct rt6_info *rt = (struct rt6_info *)skb_dst(skb);
+ 	int err;
+ 
++	rcu_read_lock();
+ 	err = ip6_local_out(net, skb->sk, skb);
+ 	if (err) {
+ 		if (err > 0)
+@@ -1733,6 +1740,7 @@ int ip6_send_skb(struct sk_buff *skb)
+ 				      IPSTATS_MIB_OUTDISCARDS);
+ 	}
+ 
++	rcu_read_unlock();
+ 	return err;
+ }
+ 
+diff --git a/net/ipv6/ip6_tunnel.c b/net/ipv6/ip6_tunnel.c
+index 842bdb2d3d..dee57d4536 100644
+--- a/net/ipv6/ip6_tunnel.c
++++ b/net/ipv6/ip6_tunnel.c
+@@ -393,7 +393,7 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
+ 	const struct ipv6hdr *ipv6h = (const struct ipv6hdr *)raw;
+ 	unsigned int nhoff = raw - skb->data;
+ 	unsigned int off = nhoff + sizeof(*ipv6h);
+-	u8 next, nexthdr = ipv6h->nexthdr;
++	u8 nexthdr = ipv6h->nexthdr;
+ 
+ 	while (ipv6_ext_hdr(nexthdr) && nexthdr != NEXTHDR_NONE) {
+ 		struct ipv6_opt_hdr *hdr;
+@@ -404,25 +404,25 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
+ 
+ 		hdr = (struct ipv6_opt_hdr *)(skb->data + off);
+ 		if (nexthdr == NEXTHDR_FRAGMENT) {
+-			struct frag_hdr *frag_hdr = (struct frag_hdr *) hdr;
+-			if (frag_hdr->frag_off)
+-				break;
+ 			optlen = 8;
+ 		} else if (nexthdr == NEXTHDR_AUTH) {
+ 			optlen = (hdr->hdrlen + 2) << 2;
+ 		} else {
+ 			optlen = ipv6_optlen(hdr);
+ 		}
+-		/* cache hdr->nexthdr, since pskb_may_pull() might
+-		 * invalidate hdr
+-		 */
+-		next = hdr->nexthdr;
+-		if (nexthdr == NEXTHDR_DEST) {
+-			u16 i = 2;
+ 
+-			/* Remember : hdr is no longer valid at this point. */
+-			if (!pskb_may_pull(skb, off + optlen))
++		if (!pskb_may_pull(skb, off + optlen))
++			break;
++
++		hdr = (struct ipv6_opt_hdr *)(skb->data + off);
++		if (nexthdr == NEXTHDR_FRAGMENT) {
++			struct frag_hdr *frag_hdr = (struct frag_hdr *)hdr;
++
++			if (frag_hdr->frag_off)
+ 				break;
++		}
++		if (nexthdr == NEXTHDR_DEST) {
++			u16 i = 2;
+ 
+ 			while (1) {
+ 				struct ipv6_tlv_tnl_enc_lim *tel;
+@@ -443,7 +443,7 @@ __u16 ip6_tnl_parse_tlv_enc_lim(struct sk_buff *skb, __u8 *raw)
+ 					i++;
+ 			}
+ 		}
+-		nexthdr = next;
++		nexthdr = hdr->nexthdr;
+ 		off += optlen;
+ 	}
+ 	return 0;
+@@ -595,11 +595,16 @@ ip4ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
+ 	if (!skb2)
+ 		return 0;
+ 
++	/* Remove debris left by IPv6 stack. */
++	memset(IPCB(skb2), 0, sizeof(*IPCB(skb2)));
++
+ 	skb_dst_drop(skb2);
+ 
+ 	skb_pull(skb2, offset);
+ 	skb_reset_network_header(skb2);
+ 	eiph = ip_hdr(skb2);
++	if (eiph->version != 4 || eiph->ihl < 5)
++		goto out;
+ 
+ 	/* Try to guess incoming interface */
+ 	rt = ip_route_output_ports(dev_net(skb->dev), &fl4, NULL,
+@@ -674,6 +679,9 @@ ip6ip6_err(struct sk_buff *skb, struct inet6_skb_parm *opt,
+ 		if (!skb2)
+ 			return 0;
+ 
++		/* Remove debris left by outer IPv6 stack. */
++		memset(IP6CB(skb2), 0, sizeof(*IP6CB(skb2)));
++
+ 		skb_dst_drop(skb2);
+ 		skb_pull(skb2, offset);
+ 		skb_reset_network_header(skb2);
+@@ -1043,19 +1051,8 @@ static int ip6_tnl_xmit2(struct sk_buff *skb,
+ 	 */
+ 	max_headroom += LL_RESERVED_SPACE(tdev);
+ 
+-	if (skb_headroom(skb) < max_headroom || skb_shared(skb) ||
+-	    (skb_cloned(skb) && !skb_clone_writable(skb, 0))) {
+-		struct sk_buff *new_skb;
+-
+-		new_skb = skb_realloc_headroom(skb, max_headroom);
+-		if (!new_skb)
+-			goto tx_err_dst_release;
+-
+-		if (skb->sk)
+-			skb_set_owner_w(new_skb, skb->sk);
+-		consume_skb(skb);
+-		skb = new_skb;
+-	}
++	if (skb_cow_head(skb, max_headroom))
++		goto tx_err_dst_release;
+ 
+ 	if (!fl6->flowi6_mark && ndst)
+ 		dst_cache_set_ip6(&t->dst_cache, ndst, &fl6->saddr);
+@@ -1236,6 +1233,7 @@ static void ip6_tnl_link_config(struct ip6_tnl *t)
+ 	struct net_device *dev = t->dev;
+ 	struct __ip6_tnl_parm *p = &t->parms;
+ 	struct flowi6 *fl6 = &t->fl.u.ip6;
++	int mtu;
+ 
+ 	memcpy(dev->dev_addr, &p->laddr, sizeof(struct in6_addr));
+ 	memcpy(dev->broadcast, &p->raddr, sizeof(struct in6_addr));
+@@ -1274,12 +1272,13 @@ static void ip6_tnl_link_config(struct ip6_tnl *t)
+ 			dev->hard_header_len = rt->dst.dev->hard_header_len +
+ 				sizeof(struct ipv6hdr);
+ 
+-			dev->mtu = rt->dst.dev->mtu - sizeof(struct ipv6hdr);
++			mtu = rt->dst.dev->mtu - sizeof(struct ipv6hdr);
+ 			if (!(t->parms.flags & IP6_TNL_F_IGN_ENCAP_LIMIT))
+-				dev->mtu -= 8;
++				mtu -= 8;
+ 
+-			if (dev->mtu < IPV6_MIN_MTU)
+-				dev->mtu = IPV6_MIN_MTU;
++			if (mtu < IPV6_MIN_MTU)
++				mtu = IPV6_MIN_MTU;
++			WRITE_ONCE(dev->mtu, mtu);
+ 		}
+ 		ip6_rt_put(rt);
+ 	}
+@@ -1695,6 +1694,9 @@ static int ip6_tnl_changelink(struct net_device *dev, struct nlattr *tb[],
+ 	struct net *net = t->net;
+ 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
+ 
++	if (!rtnl_dev_link_net_capable(dev, net))
++		return -EPERM;
++
+ 	if (dev == ip6n->fb_tnl_dev)
+ 		return -EINVAL;
+ 
+diff --git a/net/ipv6/ip6_vti.c b/net/ipv6/ip6_vti.c
+index 9df1947e79..069ca4f38e 100644
+--- a/net/ipv6/ip6_vti.c
++++ b/net/ipv6/ip6_vti.c
+@@ -108,6 +108,7 @@ vti6_tnl_lookup(struct net *net, const struct in6_addr *remote,
+ 	hash = HASH(&any, local);
+ 	for_each_vti6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
+ 		if (ipv6_addr_equal(local, &t->parms.laddr) &&
++		    ipv6_addr_any(&t->parms.raddr) &&
+ 		    (t->dev->flags & IFF_UP))
+ 			return t;
+ 	}
+@@ -115,6 +116,7 @@ vti6_tnl_lookup(struct net *net, const struct in6_addr *remote,
+ 	hash = HASH(remote, &any);
+ 	for_each_vti6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
+ 		if (ipv6_addr_equal(remote, &t->parms.raddr) &&
++		    ipv6_addr_any(&t->parms.laddr) &&
+ 		    (t->dev->flags & IFF_UP))
+ 			return t;
+ 	}
+@@ -556,12 +558,12 @@ vti6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
+ 		    vti6_addr_conflict(t, ipv6h))
+ 			goto tx_err;
+ 
+-		xfrm_decode_session(skb, &fl, AF_INET6);
+ 		memset(IP6CB(skb), 0, sizeof(*IP6CB(skb)));
++		xfrm_decode_session(skb, &fl, AF_INET6);
+ 		break;
+ 	case htons(ETH_P_IP):
+-		xfrm_decode_session(skb, &fl, AF_INET);
+ 		memset(IPCB(skb), 0, sizeof(*IPCB(skb)));
++		xfrm_decode_session(skb, &fl, AF_INET);
+ 		break;
+ 	default:
+ 		goto tx_err;
+@@ -681,10 +683,11 @@ vti6_tnl_change(struct ip6_tnl *t, const struct __ip6_tnl_parm *p)
+ 
+ static int vti6_update(struct ip6_tnl *t, struct __ip6_tnl_parm *p)
+ {
+-	struct net *net = dev_net(t->dev);
+-	struct vti6_net *ip6n = net_generic(net, vti6_net_id);
++	struct net *net = t->net;
++	struct vti6_net *ip6n;
+ 	int err;
+ 
++	ip6n = net_generic(net, vti6_net_id);
+ 	vti6_tnl_unlink(ip6n, t);
+ 	synchronize_net();
+ 	err = vti6_tnl_change(t, p);
+@@ -792,17 +795,24 @@ vti6_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
+ 		if (p.proto != IPPROTO_IPV6  && p.proto != 0)
+ 			break;
+ 		vti6_parm_from_user(&p1, &p);
+-		t = vti6_locate(net, &p1, cmd == SIOCADDTUNNEL);
+ 		if (dev != ip6n->fb_tnl_dev && cmd == SIOCCHGTUNNEL) {
++			struct ip6_tnl *self = netdev_priv(dev);
++
++			err = -EPERM;
++			if (!ns_capable(self->net->user_ns, CAP_NET_ADMIN))
++				break;
++			t = vti6_locate(self->net, &p1, 0);
+ 			if (t) {
+ 				if (t->dev != dev) {
+ 					err = -EEXIST;
+ 					break;
+ 				}
+ 			} else
+-				t = netdev_priv(dev);
++				t = self;
+ 
+ 			err = vti6_update(t, &p1);
++		} else {
++			t = vti6_locate(net, &p1, cmd == SIOCADDTUNNEL);
+ 		}
+ 		if (t) {
+ 			err = 0;
+@@ -997,11 +1007,15 @@ static void vti6_dellink(struct net_device *dev, struct list_head *head)
+ static int vti6_changelink(struct net_device *dev, struct nlattr *tb[],
+ 			   struct nlattr *data[])
+ {
+-	struct ip6_tnl *t;
++	struct ip6_tnl *t = netdev_priv(dev);
++	struct net *net = t->net;
+ 	struct __ip6_tnl_parm p;
+-	struct net *net = dev_net(dev);
+-	struct vti6_net *ip6n = net_generic(net, vti6_net_id);
++	struct vti6_net *ip6n;
++
++	if (!rtnl_dev_link_net_capable(dev, net))
++		return -EPERM;
+ 
++	ip6n = net_generic(net, vti6_net_id);
+ 	if (dev == ip6n->fb_tnl_dev)
+ 		return -EINVAL;
+ 
+@@ -1110,6 +1124,7 @@ static int __net_init vti6_init_net(struct net *net)
+ 		goto err_alloc_dev;
+ 	dev_net_set(ip6n->fb_tnl_dev, net);
+ 	ip6n->fb_tnl_dev->rtnl_link_ops = &vti6_link_ops;
++	ip6n->fb_tnl_dev->features |= NETIF_F_NETNS_LOCAL;
+ 
+ 	err = vti6_fb_tnl_dev_init(ip6n->fb_tnl_dev);
+ 	if (err < 0)
+diff --git a/net/ipv6/ipv6_sockglue.c b/net/ipv6/ipv6_sockglue.c
+index 4a75013a2e..e31b61b374 100644
+--- a/net/ipv6/ipv6_sockglue.c
++++ b/net/ipv6/ipv6_sockglue.c
+@@ -166,6 +166,12 @@ static int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
+ 		rtnl_lock();
+ 	lock_sock(sk);
+ 
++	/* Another thread has converted the socket into IPv4 with
++	 * IPV6_ADDRFORM concurrently.
++	 */
++	if (unlikely(sk->sk_family != AF_INET6))
++		goto unlock;
++
+ 	switch (optname) {
+ 
+ 	case IPV6_ADDRFORM:
+@@ -885,6 +891,7 @@ pref_skip_coa:
+ 		break;
+ 	}
+ 
++unlock:
+ 	release_sock(sk);
+ 	if (needs_rtnl)
+ 		rtnl_unlock();
+diff --git a/net/ipv6/mcast.c b/net/ipv6/mcast.c
+index d56d15d7b8..b159a88392 100644
+--- a/net/ipv6/mcast.c
++++ b/net/ipv6/mcast.c
+@@ -1587,7 +1587,7 @@ static struct sk_buff *mld_newpack(struct inet6_dev *idev, unsigned int mtu)
+ 	skb_reserve(skb, hlen);
+ 	skb_tailroom_reserve(skb, mtu, tlen);
+ 
+-	if (__ipv6_get_lladdr(idev, &addr_buf, IFA_F_TENTATIVE)) {
++	if (ipv6_get_lladdr(dev, &addr_buf, IFA_F_TENTATIVE)) {
+ 		/* <draft-ietf-magma-mld-source-05.txt>:
+ 		 * use unspecified address as the source address
+ 		 * when a valid link-local address is not available.
+diff --git a/net/ipv6/ndisc.c b/net/ipv6/ndisc.c
+index e16a05ca48..7dbb45c144 100644
+--- a/net/ipv6/ndisc.c
++++ b/net/ipv6/ndisc.c
+@@ -1062,6 +1062,9 @@ static void ndisc_ra_useropt(struct sk_buff *ra, struct nd_opt_hdr *opt)
+ 	ndmsg->nduseropt_icmp_type = icmp6h->icmp6_type;
+ 	ndmsg->nduseropt_icmp_code = icmp6h->icmp6_code;
+ 	ndmsg->nduseropt_opts_len = opt->nd_opt_len << 3;
++	ndmsg->nduseropt_pad1 = 0;
++	ndmsg->nduseropt_pad2 = 0;
++	ndmsg->nduseropt_pad3 = 0;
+ 
+ 	memcpy(ndmsg + 1, opt, opt->nd_opt_len << 3);
+ 
+diff --git a/net/ipv6/netfilter/nf_conntrack_reasm.c b/net/ipv6/netfilter/nf_conntrack_reasm.c
+index ea77648404..1e9b8774e9 100644
+--- a/net/ipv6/netfilter/nf_conntrack_reasm.c
++++ b/net/ipv6/netfilter/nf_conntrack_reasm.c
+@@ -202,6 +202,14 @@ static int nf_ct_frag6_queue(struct frag_queue *fq, struct sk_buff *skb,
+ 		goto err;
+ 	}
+ 
++	/* An IPv6 fragment is never a GSO packet, but an untrusted source
++	 * (virtio_net_hdr from tun, PACKET_VNET_HDR) may have attached GSO
++	 * metadata to it.  Do not let that reach the reassembled skb, whose
++	 * head keeps the first fragment's shinfo and whose frag_list is not
++	 * GRO-shaped, which would crash skb_segment().
++	 */
++	skb_gso_reset(skb);
++
+ 	payload_len = ntohs(ipv6_hdr(skb)->payload_len);
+ 
+ 	offset = ntohs(fhdr->frag_off) & ~0x7;
+diff --git a/net/ipv6/raw.c b/net/ipv6/raw.c
+index 8614321b4c..c523dea3cf 100644
+--- a/net/ipv6/raw.c
++++ b/net/ipv6/raw.c
+@@ -539,6 +539,7 @@ csum_copy_err:
+ static int rawv6_push_pending_frames(struct sock *sk, struct flowi6 *fl6,
+ 				     struct raw6_sock *rp)
+ {
++	struct ipv6_txoptions *opt;
+ 	struct sk_buff *skb;
+ 	int err = 0;
+ 	int offset;
+@@ -556,6 +557,9 @@ static int rawv6_push_pending_frames(struct sock *sk, struct flowi6 *fl6,
+ 
+ 	offset = rp->offset;
+ 	total_len = inet_sk(sk)->cork.base.length;
++	opt = inet6_sk(sk)->cork.opt;
++	total_len -= opt ? opt->opt_flen : 0;
++
+ 	if (offset >= total_len - 1) {
+ 		err = -EINVAL;
+ 		ip6_flush_pending_frames(sk);
+diff --git a/net/ipv6/reassembly.c b/net/ipv6/reassembly.c
+index 7b88fac606..03bf54818b 100644
+--- a/net/ipv6/reassembly.c
++++ b/net/ipv6/reassembly.c
+@@ -180,6 +180,14 @@ static int ip6_frag_queue(struct frag_queue *fq, struct sk_buff *skb,
+ 	if (fq->q.flags & INET_FRAG_COMPLETE)
+ 		goto err;
+ 
++	/* An IPv6 fragment is never a GSO packet, but an untrusted source
++	 * (virtio_net_hdr from tun, PACKET_VNET_HDR) may have attached GSO
++	 * metadata to it.  Do not let that reach the reassembled skb, whose
++	 * head keeps the first fragment's shinfo and whose frag_list is not
++	 * GRO-shaped, which would crash skb_segment().
++	 */
++	skb_gso_reset(skb);
++
+ 	offset = ntohs(fhdr->frag_off) & ~0x7;
+ 	end = offset + (ntohs(ipv6_hdr(skb)->payload_len) -
+ 			((u8 *)(fhdr + 1) - (u8 *)(ipv6_hdr(skb) + 1)));
+diff --git a/net/ipv6/route.c b/net/ipv6/route.c
+index 25509976e8..1de7e079ab 100644
+--- a/net/ipv6/route.c
++++ b/net/ipv6/route.c
+@@ -154,7 +154,7 @@ static void rt6_uncached_list_flush_dev(struct net *net, struct net_device *dev)
+ 			struct inet6_dev *rt_idev = rt->rt6i_idev;
+ 			struct net_device *rt_dev = rt->dst.dev;
+ 
+-			if (rt_idev->dev == dev) {
++			if (rt_idev && rt_idev->dev == dev) {
+ 				rt->rt6i_idev = in6_dev_get(loopback_dev);
+ 				in6_dev_put(rt_idev);
+ 			}
+diff --git a/net/ipv6/sit.c b/net/ipv6/sit.c
+index 6e4f115ddc..5c5bf1ae89 100644
+--- a/net/ipv6/sit.c
++++ b/net/ipv6/sit.c
+@@ -1074,10 +1074,12 @@ static void ipip6_tunnel_bind_dev(struct net_device *dev)
+ 
+ 	if (tdev && !netif_is_l3_master(tdev)) {
+ 		int t_hlen = tunnel->hlen + sizeof(struct iphdr);
++		int mtu;
+ 
+-		dev->mtu = tdev->mtu - t_hlen;
+-		if (dev->mtu < IPV6_MIN_MTU)
+-			dev->mtu = IPV6_MIN_MTU;
++		mtu = tdev->mtu - t_hlen;
++		if (mtu < IPV6_MIN_MTU)
++			mtu = IPV6_MIN_MTU;
++		WRITE_ONCE(dev->mtu, mtu);
+ 	}
+ }
+ 
+@@ -1602,6 +1604,9 @@ static int ipip6_changelink(struct net_device *dev, struct nlattr *tb[],
+ #endif
+ 	int err;
+ 
++	if (!rtnl_dev_link_net_capable(dev, net))
++		return -EPERM;
++
+ 	if (dev == sitn->fb_tunnel_dev)
+ 		return -EINVAL;
+ 
+diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
+index 857d9e1460..fb311392c5 100644
+--- a/net/ipv6/tcp_ipv6.c
++++ b/net/ipv6/tcp_ipv6.c
+@@ -68,6 +68,7 @@
+ #include <linux/seq_file.h>
+ 
+ #include <linux/crypto.h>
++#include <crypto/algapi.h>
+ #include <linux/scatterlist.h>
+ 
+ static void	tcp_v6_send_reset(const struct sock *sk, struct sk_buff *skb);
+@@ -96,7 +97,7 @@ static void inet6_sk_rx_dst_set(struct sock *sk, const struct sk_buff *skb)
+ 	if (dst && dst_hold_safe(dst)) {
+ 		const struct rt6_info *rt = (const struct rt6_info *)dst;
+ 
+-		sk->sk_rx_dst = dst;
++		rcu_assign_pointer(sk->sk_rx_dst, dst);
+ 		inet_sk(sk)->rx_dst_ifindex = skb->skb_iif;
+ 		inet6_sk(sk)->rx_dst_cookie = rt6_get_cookie(rt);
+ 	}
+@@ -684,7 +685,7 @@ static bool tcp_v6_inbound_md5_hash(const struct sock *sk,
+ 				      hash_expected,
+ 				      NULL, skb);
+ 
+-	if (genhash || memcmp(hash_location, newhash, 16) != 0) {
++	if (genhash || crypto_memneq(hash_location, newhash, 16) != 0) {
+ 		net_info_ratelimited("MD5 Hash %s for [%pI6c]:%u->[%pI6c]:%u\n",
+ 				     genhash ? "failed" : "mismatch",
+ 				     &ip6h->saddr, ntohs(th->source),
+@@ -907,7 +908,7 @@ static void tcp_v6_send_reset(const struct sock *sk, struct sk_buff *skb)
+ 			goto release_sk1;
+ 
+ 		genhash = tcp_v6_md5_hash_skb(newhash, key, NULL, skb);
+-		if (genhash || memcmp(hash_location, newhash, 16) != 0)
++		if (genhash || crypto_memneq(hash_location, newhash, 16) != 0)
+ 			goto release_sk1;
+ 	} else {
+ 		key = sk ? tcp_v6_md5_do_lookup(sk, &ipv6h->saddr) : NULL;
+@@ -1277,15 +1278,18 @@ static int tcp_v6_do_rcv(struct sock *sk, struct sk_buff *skb)
+ 		opt_skb = skb_clone(skb, sk_gfp_atomic(sk, GFP_ATOMIC));
+ 
+ 	if (sk->sk_state == TCP_ESTABLISHED) { /* Fast path */
+-		struct dst_entry *dst = sk->sk_rx_dst;
++		struct dst_entry *dst;
++
++		dst = rcu_dereference_protected(sk->sk_rx_dst,
++						lockdep_sock_is_held(sk));
+ 
+ 		sock_rps_save_rxhash(sk, skb);
+ 		sk_mark_napi_id(sk, skb);
+ 		if (dst) {
+ 			if (inet_sk(sk)->rx_dst_ifindex != skb->skb_iif ||
+ 			    dst->ops->check(dst, np->rx_dst_cookie) == NULL) {
++				RCU_INIT_POINTER(sk->sk_rx_dst, NULL);
+ 				dst_release(dst);
+-				sk->sk_rx_dst = NULL;
+ 			}
+ 		}
+ 
+@@ -1606,7 +1610,7 @@ static void tcp_v6_early_demux(struct sk_buff *skb)
+ 		skb->sk = sk;
+ 		skb->destructor = sock_edemux;
+ 		if (sk_fullsock(sk)) {
+-			struct dst_entry *dst = READ_ONCE(sk->sk_rx_dst);
++			struct dst_entry *dst = rcu_dereference(sk->sk_rx_dst);
+ 
+ 			if (dst)
+ 				dst = dst_check(dst, inet6_sk(sk)->rx_dst_cookie);
+diff --git a/net/netfilter/nfnetlink_queue.c b/net/netfilter/nfnetlink_queue.c
+index ebce25080f..129c8a6b0c 100644
+--- a/net/netfilter/nfnetlink_queue.c
++++ b/net/netfilter/nfnetlink_queue.c
+@@ -30,6 +30,7 @@
+ #include <linux/netfilter/nfnetlink_queue.h>
+ #include <linux/netfilter/nf_conntrack_common.h>
+ #include <linux/list.h>
++#include <net/ip.h>
+ #include <net/sock.h>
+ #include <net/tcp_states.h>
+ #include <net/netfilter/nf_queue.h>
+@@ -349,9 +350,16 @@ nfqnl_build_packet_message(struct net *net, struct nfqnl_instance *queue,
+ 
+ 	case NFQNL_COPY_PACKET:
+ 		if (!(queue->flags & NFQA_CFG_F_GSO) &&
+-		    entskb->ip_summed == CHECKSUM_PARTIAL &&
+-		    skb_checksum_help(entskb))
+-			return NULL;
++		    entskb->ip_summed == CHECKSUM_PARTIAL) {
++			if (entskb->protocol == htons(ETH_P_IP)) {
++				if (!pskb_network_may_pull(entskb,
++							   sizeof(struct iphdr)) ||
++				    ip_check_csum_start(entskb))
++					return NULL;
++			}
++			if (skb_checksum_help(entskb))
++				return NULL;
++		}
+ 
+ 		data_len = ACCESS_ONCE(queue->copy_range);
+ 		if (data_len > entskb->len)
+diff --git a/net/netfilter/xt_CHECKSUM.c b/net/netfilter/xt_CHECKSUM.c
+index 0f642ef8cd..07d25b006a 100644
+--- a/net/netfilter/xt_CHECKSUM.c
++++ b/net/netfilter/xt_CHECKSUM.c
+@@ -16,3 +16,5 @@
+ #include <linux/netfilter/x_tables.h>
++#include <linux/netfilter.h>
+ #include <linux/netfilter/xt_CHECKSUM.h>
++#include <net/ip.h>
+ 
+@@ -27,4 +29,7 @@ checksum_tg(struct sk_buff *skb, const struct xt_action_param *par)
+ {
+-	if (skb->ip_summed == CHECKSUM_PARTIAL)
++	if (skb->ip_summed == CHECKSUM_PARTIAL) {
++		if (par->family == NFPROTO_IPV4 && ip_check_csum_start(skb))
++			return NF_DROP;
+ 		skb_checksum_help(skb);
++	}
+ 
+diff --git a/net/netlink/af_netlink.c b/net/netlink/af_netlink.c
+index 98d8453eee..af827efa69 100644
+--- a/net/netlink/af_netlink.c
++++ b/net/netlink/af_netlink.c
+@@ -161,13 +161,15 @@ static const struct rhashtable_params netlink_rhashtable_params;
+ 
+ static inline u32 netlink_group_mask(u32 group)
+ {
++	if (group > 32)
++		return 0;
+ 	return group ? 1 << (group - 1) : 0;
+ }
+ 
+ static struct sk_buff *netlink_to_full_skb(const struct sk_buff *skb,
+ 					   gfp_t gfp_mask)
+ {
+-	unsigned int len = skb_end_offset(skb);
++	unsigned int len = skb->len;
+ 	struct sk_buff *new;
+ 
+ 	new = alloc_skb(len, gfp_mask);
+@@ -360,7 +362,6 @@ static void netlink_skb_set_owner_r(struct sk_buff *skb, struct sock *sk)
+ 	WARN_ON(skb->sk != NULL);
+ 	skb->sk = sk;
+ 	skb->destructor = netlink_skb_destructor;
+-	atomic_add(skb->truesize, &sk->sk_rmem_alloc);
+ 	sk_mem_charge(sk, skb->truesize);
+ }
+ 
+@@ -1165,41 +1166,48 @@ static struct sk_buff *netlink_alloc_large_skb(unsigned int size,
+ int netlink_attachskb(struct sock *sk, struct sk_buff *skb,
+ 		      long *timeo, struct sock *ssk)
+ {
++	DECLARE_WAITQUEUE(wait, current);
+ 	struct netlink_sock *nlk;
++	unsigned int rmem;
+ 
+ 	nlk = nlk_sk(sk);
++	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
+ 
+-	if ((atomic_read(&sk->sk_rmem_alloc) > sk->sk_rcvbuf ||
+-	     test_bit(NETLINK_S_CONGESTED, &nlk->state))) {
+-		DECLARE_WAITQUEUE(wait, current);
+-		if (!*timeo) {
+-			if (!ssk || netlink_is_kernel(ssk))
+-				netlink_overrun(sk);
+-			sock_put(sk);
+-			kfree_skb(skb);
+-			return -EAGAIN;
+-		}
+-
+-		__set_current_state(TASK_INTERRUPTIBLE);
+-		add_wait_queue(&nlk->wait, &wait);
++	if ((rmem == skb->truesize || rmem <= READ_ONCE(sk->sk_rcvbuf)) &&
++	    !test_bit(NETLINK_S_CONGESTED, &nlk->state)) {
++		netlink_skb_set_owner_r(skb, sk);
++		return 0;
++	}
+ 
+-		if ((atomic_read(&sk->sk_rmem_alloc) > sk->sk_rcvbuf ||
+-		     test_bit(NETLINK_S_CONGESTED, &nlk->state)) &&
+-		    !sock_flag(sk, SOCK_DEAD))
+-			*timeo = schedule_timeout(*timeo);
++	atomic_sub(skb->truesize, &sk->sk_rmem_alloc);
+ 
+-		__set_current_state(TASK_RUNNING);
+-		remove_wait_queue(&nlk->wait, &wait);
++	if (!*timeo) {
++		if (!ssk || netlink_is_kernel(ssk))
++			netlink_overrun(sk);
+ 		sock_put(sk);
++		kfree_skb(skb);
++		return -EAGAIN;
++	}
+ 
+-		if (signal_pending(current)) {
+-			kfree_skb(skb);
+-			return sock_intr_errno(*timeo);
+-		}
+-		return 1;
++	__set_current_state(TASK_INTERRUPTIBLE);
++	add_wait_queue(&nlk->wait, &wait);
++	rmem = atomic_read(&sk->sk_rmem_alloc);
++
++	if (((rmem && rmem + skb->truesize > READ_ONCE(sk->sk_rcvbuf)) ||
++	     test_bit(NETLINK_S_CONGESTED, &nlk->state)) &&
++	    !sock_flag(sk, SOCK_DEAD))
++		*timeo = schedule_timeout(*timeo);
++
++	__set_current_state(TASK_RUNNING);
++	remove_wait_queue(&nlk->wait, &wait);
++	sock_put(sk);
++
++	if (signal_pending(current)) {
++		kfree_skb(skb);
++		return sock_intr_errno(*timeo);
+ 	}
+-	netlink_skb_set_owner_r(skb, sk);
+-	return 0;
++
++	return 1;
+ }
+ 
+ static int __netlink_sendskb(struct sock *sk, struct sk_buff *skb)
+@@ -1259,6 +1267,7 @@ static int netlink_unicast_kernel(struct sock *sk, struct sk_buff *skb,
+ 	ret = -ECONNREFUSED;
+ 	if (nlk->netlink_rcv != NULL) {
+ 		ret = skb->len;
++		atomic_add(skb->truesize, &sk->sk_rmem_alloc);
+ 		netlink_skb_set_owner_r(skb, sk);
+ 		NETLINK_CB(skb).sk = ssk;
+ 		netlink_deliver_tap_kernel(sk, ssk, skb);
+@@ -1337,13 +1346,19 @@ EXPORT_SYMBOL_GPL(netlink_has_listeners);
+ static int netlink_broadcast_deliver(struct sock *sk, struct sk_buff *skb)
+ {
+ 	struct netlink_sock *nlk = nlk_sk(sk);
++	unsigned int rmem, rcvbuf;
+ 
+-	if (atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf &&
++	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
++	rcvbuf = READ_ONCE(sk->sk_rcvbuf);
++
++	if ((rmem != skb->truesize || rmem <= rcvbuf) &&
+ 	    !test_bit(NETLINK_S_CONGESTED, &nlk->state)) {
+ 		netlink_skb_set_owner_r(skb, sk);
+ 		__netlink_sendskb(sk, skb);
+-		return atomic_read(&sk->sk_rmem_alloc) > (sk->sk_rcvbuf >> 1);
++		return rmem > (rcvbuf >> 1);
+ 	}
++
++	atomic_sub(skb->truesize, &sk->sk_rmem_alloc);
+ 	return -1;
+ }
+ 
+@@ -1931,7 +1946,7 @@ static int netlink_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
+ 
+ 	skb_free_datagram(sk, skb);
+ 
+-	if (nlk->cb_running &&
++	if (READ_ONCE(nlk->cb_running) &&
+ 	    atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf / 2) {
+ 		ret = netlink_dump(sk);
+ 		if (ret) {
+@@ -2092,8 +2107,9 @@ void __netlink_clear_multicast_users(struct sock *ksk, unsigned int group)
+ {
+ 	struct sock *sk;
+ 	struct netlink_table *tbl = &nl_table[ksk->sk_protocol];
++	struct hlist_node *tmp;
+ 
+-	sk_for_each_bound(sk, &tbl->mc_list)
++	sk_for_each_bound_safe(sk, tmp, &tbl->mc_list)
+ 		netlink_update_socket_mc(nlk_sk(sk), group, 0);
+ }
+ 
+@@ -2129,6 +2145,7 @@ static int netlink_dump(struct sock *sk)
+ 	struct module *module;
+ 	int err = -ENOBUFS;
+ 	int alloc_min_size;
++	unsigned int rmem;
+ 	int alloc_size;
+ 
+ 	mutex_lock(nlk->cb_mutex);
+@@ -2137,9 +2154,6 @@ static int netlink_dump(struct sock *sk)
+ 		goto errout_skb;
+ 	}
+ 
+-	if (atomic_read(&sk->sk_rmem_alloc) >= sk->sk_rcvbuf)
+-		goto errout_skb;
+-
+ 	/* NLMSG_GOODSIZE is small to avoid high order allocations being
+ 	 * required, but it makes sense to _attempt_ a 16K bytes allocation
+ 	 * to reduce number of system calls on dump operations, if user
+@@ -2162,6 +2176,12 @@ static int netlink_dump(struct sock *sk)
+ 	if (!skb)
+ 		goto errout_skb;
+ 
++	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
++	if (rmem >= READ_ONCE(sk->sk_rcvbuf)) {
++		atomic_sub(skb->truesize, &sk->sk_rmem_alloc);
++		goto errout_skb;
++	}
++
+ 	/* Trim skb to allocated size. User is expected to provide buffer as
+ 	 * large as max(min_dump_alloc, 16KiB (mac_recvmsg_len capped at
+ 	 * netlink_recvmsg())). dump will pack as many smaller messages as
+@@ -2207,7 +2227,7 @@ static int netlink_dump(struct sock *sk)
+ 	if (cb->done)
+ 		cb->done(cb);
+ 
+-	nlk->cb_running = false;
++	WRITE_ONCE(nlk->cb_running, false);
+ 	module = cb->module;
+ 	skb = cb->skb;
+ 	mutex_unlock(nlk->cb_mutex);
+@@ -2262,7 +2282,7 @@ int __netlink_dump_start(struct sock *ssk, struct sk_buff *skb,
+ 	cb->min_dump_alloc = control->min_dump_alloc;
+ 	cb->skb = skb;
+ 
+-	nlk->cb_running = true;
++	WRITE_ONCE(nlk->cb_running, true);
+ 	nlk->dump_done_errno = INT_MAX;
+ 
+ 	mutex_unlock(nlk->cb_mutex);
+@@ -2526,7 +2546,7 @@ static int netlink_seq_show(struct seq_file *seq, void *v)
+ 			   nlk->groups ? (u32)nlk->groups[0] : 0,
+ 			   sk_rmem_alloc_get(s),
+ 			   sk_wmem_alloc_get(s),
+-			   nlk->cb_running,
++			   READ_ONCE(nlk->cb_running),
+ 			   atomic_read(&s->sk_refcnt),
+ 			   atomic_read(&s->sk_drops),
+ 			   sock_i_ino(s)
+diff --git a/net/packet/af_packet.c b/net/packet/af_packet.c
+index 3a8b1618ea..565087de23 100644
+--- a/net/packet/af_packet.c
++++ b/net/packet/af_packet.c
+@@ -590,7 +590,7 @@ static int prb_calc_retire_blk_tmo(struct packet_sock *po,
+ 	} else
+ 		return DEFAULT_PRB_RETIRE_TOV;
+ 
+-	mbits = (blk_size_in_bytes * 8) / (1024 * 1024);
++	mbits = (u64)blk_size_in_bytes * 8 / (1024 * 1024);
+ 
+ 	if (div)
+ 		mbits /= div;
+@@ -1867,8 +1867,9 @@ static int packet_sendmsg_spkt(struct socket *sock, struct msghdr *msg,
+ 	struct sk_buff *skb = NULL;
+ 	struct net_device *dev;
+ 	__be16 proto = 0;
+-	int err;
++	int hard_header_len;
+ 	int extra_len = 0;
++	int err;
+ 
+ 	/*
+ 	 *	Get and verify the address.
+@@ -1911,14 +1912,18 @@ retry:
+ 		extra_len = 4; /* We're doing our own CRC */
+ 	}
+ 
++	/* Keep the allocation-time header length across retry. */
++	if (!skb)
++		hard_header_len = READ_ONCE(dev->hard_header_len);
++
+ 	err = -EMSGSIZE;
+-	if (len > dev->mtu + dev->hard_header_len + VLAN_HLEN + extra_len)
++	if (len > dev->mtu + hard_header_len + VLAN_HLEN + extra_len)
+ 		goto out_unlock;
+ 
+ 	if (!skb) {
+-		size_t reserved = LL_RESERVED_SPACE(dev);
++		size_t reserved = LL_RESERVED_SPACE_EX(dev, hard_header_len);
+ 		int tlen = dev->needed_tailroom;
+-		unsigned int hhlen = dev->header_ops ? dev->hard_header_len : 0;
++		unsigned int hhlen = dev->header_ops ? hard_header_len : 0;
+ 
+ 		rcu_read_unlock();
+ 		skb = sock_wmalloc(sk, len + reserved + tlen, 0, GFP_KERNEL);
+@@ -1948,7 +1953,7 @@ retry:
+ 		err = -EINVAL;
+ 		goto out_unlock;
+ 	}
+-	if (len > (dev->mtu + dev->hard_header_len + extra_len) &&
++	if (len > (dev->mtu + hard_header_len + extra_len) &&
+ 	    !packet_extra_vlan_len_allowed(dev, skb)) {
+ 		err = -EMSGSIZE;
+ 		goto out_unlock;
+@@ -2375,7 +2380,8 @@ static int tpacket_fill_skb(struct packet_sock *po, struct sk_buff *skb,
+ 		__be16 proto, unsigned char *addr, int hlen)
+ {
+ 	union tpacket_uhdr ph;
+-	int to_write, offset, len, tp_len, nr_frags, len_max;
++	u32 tp_len;
++	int to_write, offset, len, nr_frags, len_max;
+ 	struct socket *sock = po->sk.sk_socket;
+ 	struct page *page;
+ 	void *data;
+@@ -2399,7 +2405,7 @@ static int tpacket_fill_skb(struct packet_sock *po, struct sk_buff *skb,
+ 		break;
+ 	}
+ 	if (unlikely(tp_len > size_max)) {
+-		pr_err("packet size is too long (%d > %d)\n", tp_len, size_max);
++		pr_err("packet size is too long (%u > %d)\n", tp_len, size_max);
+ 		return -EMSGSIZE;
+ 	}
+ 
+@@ -2682,7 +2688,7 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
+ 	struct packet_sock *po = pkt_sk(sk);
+ 	unsigned short gso_type = 0;
+ 	bool has_vnet_hdr = false;
+-	int hlen, tlen, linear;
++	int hard_header_len, hlen, tlen, linear;
+ 	int extra_len = 0;
+ 	ssize_t n;
+ 
+@@ -2723,8 +2729,9 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
+ 			goto out_unlock;
+ 	}
+ 
++	hard_header_len = READ_ONCE(dev->hard_header_len);
+ 	if (sock->type == SOCK_RAW)
+-		reserve = dev->hard_header_len;
++		reserve = hard_header_len;
+ 	if (po->has_vnet_hdr) {
+ 		vnet_hdr_len = sizeof(vnet_hdr);
+ 
+@@ -2789,10 +2796,10 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
+ 		goto out_unlock;
+ 
+ 	err = -ENOBUFS;
+-	hlen = LL_RESERVED_SPACE(dev);
++	hlen = LL_RESERVED_SPACE_EX(dev, hard_header_len);
+ 	tlen = dev->needed_tailroom;
+ 	linear = __virtio16_to_cpu(vio_le(), vnet_hdr.hdr_len);
+-	linear = max(linear, min_t(int, len, dev->hard_header_len));
++	linear = max(linear, min_t(int, len, hard_header_len));
+ 	skb = packet_alloc_skb(sk, hlen + tlen, hlen, len, linear,
+ 			       msg->msg_flags & MSG_DONTWAIT, &err);
+ 	if (skb == NULL)
+@@ -3143,17 +3150,17 @@ static int packet_create(struct net *net, struct socket *sock, int protocol,
+ 	if (sock->type == SOCK_PACKET)
+ 		sock->ops = &packet_ops_spkt;
+ 
++	po = pkt_sk(sk);
++	err = packet_alloc_pending(po);
++	if (err)
++		goto out_sk_free;
++
+ 	sock_init_data(sock, sk);
+ 
+-	po = pkt_sk(sk);
+ 	sk->sk_family = PF_PACKET;
+ 	po->num = proto;
+ 	po->xmit = dev_queue_xmit;
+ 
+-	err = packet_alloc_pending(po);
+-	if (err)
+-		goto out2;
+-
+ 	packet_cached_dev_reset(po);
+ 
+ 	sk->sk_destruct = packet_sock_destruct;
+@@ -3188,7 +3195,7 @@ static int packet_create(struct net *net, struct socket *sock, int protocol,
+ 	preempt_enable();
+ 
+ 	return 0;
+-out2:
++out_sk_free:
+ 	sk_free(sk);
+ out:
+ 	return err;
+diff --git a/net/rfkill/core.c b/net/rfkill/core.c
+index 8662a976f6..99f5b9cf25 100644
+--- a/net/rfkill/core.c
++++ b/net/rfkill/core.c
+@@ -81,11 +81,14 @@ struct rfkill_int_event {
+ 	struct rfkill_event	ev;
+ };
+ 
++/* Max rfkill events that can be "in-flight" for one data source */
++#define MAX_RFKILL_EVENT	1000
+ struct rfkill_data {
+ 	struct list_head	list;
+ 	struct list_head	events;
+ 	struct mutex		mtx;
+ 	wait_queue_head_t	read_wait;
++	u32			event_count;
+ 	bool			input_handler;
+ };
+ 
+@@ -189,9 +192,12 @@ static inline void rfkill_led_trigger_unregister(struct rfkill *rfkill)
+ }
+ #endif /* CONFIG_RFKILL_LEDS */
+ 
+-static void rfkill_fill_event(struct rfkill_event *ev, struct rfkill *rfkill,
+-			      enum rfkill_operation op)
++static int rfkill_fill_event(struct rfkill_int_event *int_ev,
++			     struct rfkill *rfkill,
++			     struct rfkill_data *data,
++			     enum rfkill_operation op)
+ {
++	struct rfkill_event *ev = &int_ev->ev;
+ 	unsigned long flags;
+ 
+ 	ev->idx = rfkill->idx;
+@@ -203,6 +209,16 @@ static void rfkill_fill_event(struct rfkill_event *ev, struct rfkill *rfkill,
+ 	ev->soft = !!(rfkill->state & (RFKILL_BLOCK_SW |
+ 					RFKILL_BLOCK_SW_PREV));
+ 	spin_unlock_irqrestore(&rfkill->lock, flags);
++
++	mutex_lock(&data->mtx);
++	if (data->event_count++ > MAX_RFKILL_EVENT) {
++		data->event_count--;
++		mutex_unlock(&data->mtx);
++		return -ENOSPC;
++	}
++	list_add_tail(&int_ev->list, &data->events);
++	mutex_unlock(&data->mtx);
++	return 0;
+ }
+ 
+ static void rfkill_send_events(struct rfkill *rfkill, enum rfkill_operation op)
+@@ -214,10 +230,10 @@ static void rfkill_send_events(struct rfkill *rfkill, enum rfkill_operation op)
+ 		ev = kzalloc(sizeof(*ev), GFP_KERNEL);
+ 		if (!ev)
+ 			continue;
+-		rfkill_fill_event(&ev->ev, rfkill, op);
+-		mutex_lock(&data->mtx);
+-		list_add_tail(&ev->list, &data->events);
+-		mutex_unlock(&data->mtx);
++		if (rfkill_fill_event(ev, rfkill, data, op)) {
++			kfree(ev);
++			continue;
++		}
+ 		wake_up_interruptible(&data->read_wait);
+ 	}
+ }
+@@ -1047,21 +1063,19 @@ static int rfkill_fop_open(struct inode *inode, struct file *file)
+ 	init_waitqueue_head(&data->read_wait);
+ 
+ 	mutex_lock(&rfkill_global_mutex);
+-	mutex_lock(&data->mtx);
+ 	/*
+-	 * start getting events from elsewhere but hold mtx to get
+-	 * startup events added first
++	 * start getting events from elsewhere but hold rfkill_global_mutex
++	 * to get startup events added first
+ 	 */
+ 
+ 	list_for_each_entry(rfkill, &rfkill_list, node) {
+ 		ev = kzalloc(sizeof(*ev), GFP_KERNEL);
+ 		if (!ev)
+ 			goto free;
+-		rfkill_fill_event(&ev->ev, rfkill, RFKILL_OP_ADD);
+-		list_add_tail(&ev->list, &data->events);
++		if (rfkill_fill_event(ev, rfkill, data, RFKILL_OP_ADD))
++			kfree(ev);
+ 	}
+ 	list_add(&data->list, &rfkill_fds);
+-	mutex_unlock(&data->mtx);
+ 	mutex_unlock(&rfkill_global_mutex);
+ 
+ 	file->private_data = data;
+@@ -1069,7 +1083,6 @@ static int rfkill_fop_open(struct inode *inode, struct file *file)
+ 	return nonseekable_open(inode, file);
+ 
+  free:
+-	mutex_unlock(&data->mtx);
+ 	mutex_unlock(&rfkill_global_mutex);
+ 	mutex_destroy(&data->mtx);
+ 	list_for_each_entry_safe(ev, tmp, &data->events, list)
+@@ -1129,6 +1142,7 @@ static ssize_t rfkill_fop_read(struct file *file, char __user *buf,
+ 		ret = -EFAULT;
+ 
+ 	list_del(&ev->list);
++	data->event_count--;
+ 	kfree(ev);
+  out:
+ 	mutex_unlock(&data->mtx);
+diff --git a/net/sched/cls_u32.c b/net/sched/cls_u32.c
+index 3fbcdf9f61..01d275f5ed 100644
+--- a/net/sched/cls_u32.c
++++ b/net/sched/cls_u32.c
+@@ -145,10 +145,8 @@ next_knode:
+ 			int toff = off + key->off + (off2 & key->offmask);
+ 			__be32 *data, hdata;
+ 
+-			if (skb_headroom(skb) + toff > INT_MAX)
+-				goto out;
+-
+-			data = skb_header_pointer(skb, toff, 4, &hdata);
++			data = skb_header_pointer_careful(skb, toff, 4,
++							  &hdata);
+ 			if (!data)
+ 				goto out;
+ 			if ((*data ^ key->val) & key->mask) {
+@@ -200,8 +198,9 @@ check_terminal:
+ 		if (ht->divisor) {
+ 			__be32 *data, hdata;
+ 
+-			data = skb_header_pointer(skb, off + n->sel.hoff, 4,
+-						  &hdata);
++			data = skb_header_pointer_careful(skb,
++							  off + n->sel.hoff,
++							  4, &hdata);
+ 			if (!data)
+ 				goto out;
+ 			sel = ht->divisor & u32_hash_fold(*data, &n->sel,
+@@ -215,7 +214,7 @@ check_terminal:
+ 			if (n->sel.flags & TC_U32_VAROFFSET) {
+ 				__be16 *data, hdata;
+ 
+-				data = skb_header_pointer(skb,
++				data = skb_header_pointer_careful(skb,
+ 							  off + n->sel.offoff,
+ 							  2, &hdata);
+ 				if (!data)
+diff --git a/net/sched/sch_api.c b/net/sched/sch_api.c
+index 4ee2e9a3d1..5aaf5078e9 100644
+--- a/net/sched/sch_api.c
++++ b/net/sched/sch_api.c
+@@ -562,8 +562,11 @@ void __qdisc_calculate_pkt_len(struct sk_buff *skb, const struct qdisc_size_tabl
+ 
+ 	pkt_len <<= stab->szopts.size_log;
+ out:
+-	if (unlikely(pkt_len < 1))
+-		pkt_len = 1;
++	/* A size table can inflate qdisc_pkt_len() beyond any real packet
++	 * (via overhead, the data table, or size_log); cap it so deficit
++	 * schedulers such as DRR terminate their refill loops.
++	 */
++	pkt_len = clamp_t(int, pkt_len, 1, QDISC_PKT_LEN_MAX);
+ 	qdisc_skb_cb(skb)->pkt_len = pkt_len;
+ }
+ EXPORT_SYMBOL(__qdisc_calculate_pkt_len);
+@@ -758,7 +761,7 @@ void qdisc_tree_reduce_backlog(struct Qdisc *sch, unsigned int n,
+ 	drops = max_t(int, n, 0);
+ 	rcu_read_lock();
+ 	while ((parentid = sch->parent)) {
+-		if (TC_H_MAJ(parentid) == TC_H_MAJ(TC_H_INGRESS))
++		if (parentid == TC_H_ROOT)
+ 			break;
+ 
+ 		if (sch->flags & TCQ_F_NOPARENT)
+@@ -814,6 +817,9 @@ static int qdisc_graft(struct net_device *dev, struct Qdisc *parent,
+ 	if (parent == NULL) {
+ 		unsigned int i, num_q, ingress;
+ 
++		if (new)
++			new->depth = 0;
++
+ 		ingress = 0;
+ 		num_q = dev->num_tx_queues;
+ 		if ((q && q->flags & TCQ_F_INGRESS) ||
+@@ -846,12 +852,13 @@ static int qdisc_graft(struct net_device *dev, struct Qdisc *parent,
+ 
+ skip:
+ 		if (!ingress) {
+-			notify_and_destroy(net, skb, n, classid,
+-					   dev->qdisc, new);
++			old = dev->qdisc;
+ 			if (new && !new->ops->attach)
+ 				atomic_inc(&new->refcnt);
+ 			dev->qdisc = new ? : &noop_qdisc;
+ 
++			notify_and_destroy(net, skb, n, classid, old, new);
++
+ 			if (new && new->ops->attach)
+ 				new->ops->attach(new);
+ 		} else {
+@@ -863,17 +870,27 @@ skip:
+ 	} else {
+ 		const struct Qdisc_class_ops *cops = parent->ops->cl_ops;
+ 
++		if (new && parent->depth >= 7)
++			return -E2BIG;
++
+ 		err = -EOPNOTSUPP;
+ 		if (cops && cops->graft) {
+ 			unsigned long cl = cops->get(parent, classid);
+ 			if (cl) {
+-				err = cops->graft(parent, cl, new, &old);
+-				cops->put(parent, cl);
++				if (new && new->ops == &noqueue_qdisc_ops)
++					err = -EINVAL;
++				else {
++					err = cops->graft(parent, cl, new, &old);
++					cops->put(parent, cl);
++				}
+ 			} else
+ 				err = -ENOENT;
+ 		}
+-		if (!err)
++		if (!err) {
++			if (new)
++				new->depth = parent->depth + 1;
+ 			notify_and_destroy(net, skb, n, classid, old, new);
++		}
+ 	}
+ 	return err;
+ }
+@@ -1674,6 +1691,12 @@ static int tc_ctl_tclass(struct sk_buff *skb, struct nlmsghdr *n)
+ 		}
+ 	}
+ 
++	/* Prevent creation of traffic classes with classid TC_H_ROOT */
++	if (clid == TC_H_ROOT) {
++		err = -EINVAL;
++		goto out;
++	}
++
+ 	new_cl = cl;
+ 	err = -EOPNOTSUPP;
+ 	if (cops->change)
+diff --git a/net/sched/sch_fifo.c b/net/sched/sch_fifo.c
+index 6c99b833f6..72a398b557 100644
+--- a/net/sched/sch_fifo.c
++++ b/net/sched/sch_fifo.c
+@@ -39,6 +39,9 @@ static int pfifo_tail_enqueue(struct sk_buff *skb, struct Qdisc *sch)
+ {
+ 	unsigned int prev_backlog;
+ 
++	if (unlikely(READ_ONCE(sch->limit) == 0))
++		return qdisc_drop(skb, sch);
++
+ 	if (likely(skb_queue_len(&sch->q) < sch->limit))
+ 		return qdisc_enqueue_tail(skb, sch);
+ 
+diff --git a/net/sched/sch_htb.c b/net/sched/sch_htb.c
+index daa01d5604..385fcb250c 100644
+--- a/net/sched/sch_htb.c
++++ b/net/sched/sch_htb.c
+@@ -762,7 +762,9 @@ static struct htb_class *htb_lookup_leaf(struct htb_prio *hprio, const int prio)
+ 		u32 *pid;
+ 	} stk[TC_HTB_MAXDEPTH], *sp = stk;
+ 
+-	BUG_ON(!hprio->row.rb_node);
++	if (unlikely(!hprio->row.rb_node))
++		return NULL;
++
+ 	sp->root = hprio->row.rb_node;
+ 	sp->pptr = &hprio->ptr;
+ 	sp->pid = &hprio->last_ptr_id;
+diff --git a/net/sched/sch_multiq.c b/net/sched/sch_multiq.c
+index be3d78357f..6cc1dde6f7 100644
+--- a/net/sched/sch_multiq.c
++++ b/net/sched/sch_multiq.c
+@@ -110,7 +110,7 @@ static struct sk_buff *multiq_dequeue(struct Qdisc *sch)
+ 		if (!netif_xmit_stopped(
+ 		    netdev_get_tx_queue(qdisc_dev(sch), q->curband))) {
+ 			qdisc = q->queues[q->curband];
+-			skb = qdisc->dequeue(qdisc);
++			skb = qdisc_dequeue_peeked(qdisc);
+ 			if (skb) {
+ 				qdisc_bstats_update(sch, skb);
+ 				sch->q.qlen--;
+diff --git a/net/sched/sch_netem.c b/net/sched/sch_netem.c
+index caf33af4f9..ea43dc37cb 100644
+--- a/net/sched/sch_netem.c
++++ b/net/sched/sch_netem.c
+@@ -656,11 +656,10 @@ deliver:
+ 				unsigned int pkt_len = qdisc_pkt_len(skb);
+ 				int err = qdisc_enqueue(skb, q->qdisc);
+ 
+-				if (err != NET_XMIT_SUCCESS &&
+-				    net_xmit_drop_count(err)) {
+-					qdisc_qstats_drop(sch);
+-					qdisc_tree_reduce_backlog(sch, 1,
+-								  pkt_len);
++				if (err != NET_XMIT_SUCCESS) {
++					if (net_xmit_drop_count(err))
++						qdisc_qstats_drop(sch);
++					qdisc_tree_reduce_backlog(sch, 1, pkt_len);
+ 				}
+ 				goto tfifo_dequeue;
+ 			}
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index ff4e5c41fc..0b4f02785b 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -588,7 +588,7 @@ static void unix_release_sock(struct sock *sk, int embrion)
+ 	 *	  What the above comment does talk about? --ANK(980817)
+ 	 */
+ 
+-	if (unix_tot_inflight)
++	if (READ_ONCE(unix_tot_inflight))
+ 		unix_gc();		/* Garbage collect fds */
+ }
+ 
+@@ -1113,13 +1113,11 @@ static void unix_state_double_lock(struct sock *sk1, struct sock *sk2)
+ 		unix_state_lock(sk1);
+ 		return;
+ 	}
+-	if (sk1 < sk2) {
+-		unix_state_lock(sk1);
+-		unix_state_lock_nested(sk2);
+-	} else {
+-		unix_state_lock(sk2);
+-		unix_state_lock_nested(sk1);
+-	}
++	if (sk1 > sk2)
++		swap(sk1, sk2);
++
++	unix_state_lock(sk1);
++	unix_state_lock_nested(sk2, U_LOCK_SECOND);
+ }
+ 
+ static void unix_state_double_unlock(struct sock *sk1, struct sock *sk2)
+@@ -1338,7 +1336,7 @@ restart:
+ 		goto out_unlock;
+ 	}
+ 
+-	unix_state_lock_nested(sk);
++	unix_state_lock_nested(sk, U_LOCK_SECOND);
+ 
+ 	if (sk->sk_state != st) {
+ 		unix_state_unlock(sk);
+diff --git a/net/unix/diag.c b/net/unix/diag.c
+index 3183d9b8ab..d6ceac688d 100644
+--- a/net/unix/diag.c
++++ b/net/unix/diag.c
+@@ -80,7 +80,7 @@ static int sk_diag_dump_icons(struct sock *sk, struct sk_buff *nlskb)
+ 			 * queue lock. With the other's queue locked it's
+ 			 * OK to lock the state.
+ 			 */
+-			unix_state_lock_nested(req);
++			unix_state_lock_nested(req, U_LOCK_DIAG);
+ 			peer = unix_sk(req)->peer;
+ 			buf[i++] = (peer ? sock_i_ino(peer) : 0);
+ 			unix_state_unlock(req);
+diff --git a/net/unix/scm.c b/net/unix/scm.c
+index bf1a8fa8c4..cbe24763c9 100644
+--- a/net/unix/scm.c
++++ b/net/unix/scm.c
+@@ -59,7 +59,7 @@ void unix_inflight(struct user_struct *user, struct file *fp)
+ 		/* Paired with READ_ONCE() in wait_for_unix_gc() */
+ 		WRITE_ONCE(unix_tot_inflight, unix_tot_inflight + 1);
+ 	}
+-	user->unix_inflight++;
++	WRITE_ONCE(user->unix_inflight, user->unix_inflight + 1);
+ 	spin_unlock(&unix_gc_lock);
+ }
+ 
+@@ -80,7 +80,7 @@ void unix_notinflight(struct user_struct *user, struct file *fp)
+ 		/* Paired with READ_ONCE() in wait_for_unix_gc() */
+ 		WRITE_ONCE(unix_tot_inflight, unix_tot_inflight - 1);
+ 	}
+-	user->unix_inflight--;
++	WRITE_ONCE(user->unix_inflight, user->unix_inflight - 1);
+ 	spin_unlock(&unix_gc_lock);
+ }
+ 
+@@ -94,7 +94,7 @@ static inline bool too_many_unix_fds(struct task_struct *p)
+ {
+ 	struct user_struct *user = current_user();
+ 
+-	if (unlikely(user->unix_inflight > task_rlimit(p, RLIMIT_NOFILE)))
++	if (unlikely(READ_ONCE(user->unix_inflight) > task_rlimit(p, RLIMIT_NOFILE)))
+ 		return !capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN);
+ 	return false;
+ }
+diff --git a/net/xfrm/xfrm_output.c b/net/xfrm/xfrm_output.c
+index 6986da7e4c..732075462d 100644
+--- a/net/xfrm/xfrm_output.c
++++ b/net/xfrm/xfrm_output.c
+@@ -17,6 +17,7 @@
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+ #include <net/dst.h>
++#include <net/ip.h>
+ #include <net/xfrm.h>
+ 
+ static int xfrm_output2(struct net *net, struct sock *sk, struct sk_buff *skb);
+@@ -206,6 +207,14 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
+ 		return xfrm_output_gso(net, sk, skb);
+ 
+ 	if (skb->ip_summed == CHECKSUM_PARTIAL) {
++		if (skb->protocol == htons(ETH_P_IP)) {
++			err = ip_check_csum_start(skb);
++			if (err) {
++				XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
++				kfree_skb(skb);
++				return err;
++			}
++		}
+ 		err = skb_checksum_help(skb);
+ 		if (err) {
+ 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);

@@ -1,0 +1,68 @@
+"""kernel/sec-*.patch (issue #179, docs/kernel-security.md): published kernel fixes. The build applies each of them, each names
+the published commits it holds, and the protocols that nothing uses stay off in kernel/steamos.config."""
+import re
+from pathlib import Path
+
+from conftest import ROOT
+
+KERNEL = Path(ROOT) / "kernel"
+PATCHES = sorted(KERNEL.glob("sec-*.patch"))
+BUILD = (Path(ROOT) / "tools/build-boot.sh").read_text(encoding="utf-8")
+DOC = (Path(ROOT) / "docs/kernel-security.md").read_text(encoding="utf-8")
+
+
+def header(patch):
+    return patch.read_text(encoding="utf-8").split("\ndiff --git", 1)[0]
+
+
+def test_the_kernel_is_built_with_each_of_them():
+    names = re.search(r"\n\tfor s in ([a-z0-9 \\\n\t-]+); do\n\t\tgit -C kernel apply \"\$P/kernel/sec-\$s\.patch\"\n\tdone\n", BUILD)[1]
+    names = names.replace("\\", " ").split()
+    assert sorted("sec-%s.patch" % n for n in names) == [p.name for p in PATCHES]
+    assert len(names) == len(set(names))
+
+
+def test_each_names_the_published_commits_it_holds():
+    for p in PATCHES:
+        h = header(p)
+        assert "Published fix" in h, p.name
+        # the table: a line per commit, "  <upstream or vendor id> <backport id or -> <CVE or -> ..."
+        rows = re.findall(r"^  ([0-9a-f]{12}|-) +([0-9a-f]{9,12}|-) ", h, re.M)
+        assert rows and all(a != "-" or b != "-" for a, b in rows), p.name
+        assert "@" not in h, p.name  # authors by name: the commits have the rest
+        assert p.name in DOC, p.name
+
+
+def test_two_patches_do_not_touch_the_same_file():
+    """So that one can be left out alone (CIP's per-area files after 4.4.302 excepted: they apply in order)."""
+    seen = {}
+    for p in [p for p in PATCHES if not p.name.startswith("sec-cip-")]:
+        for f in re.findall(r"^\+\+\+ b/(\S+)", p.read_text(encoding="utf-8"), re.M):
+            assert f not in seen, "%s: %s and %s" % (f, seen.get(f), p.name)
+            seen[f] = p.name
+
+
+def test_the_unused_protocols_are_off():
+    config = (KERNEL / "steamos.config").read_text(encoding="utf-8").splitlines()
+    for off in ("BT_HS", "L2TP", "NET_KEY", "PPPOLAC", "PPPOPNS"):
+        assert "# CONFIG_%s is not set" % off in config
+        assert "CONFIG_%s=y" % off not in config
+    assert "CONFIG_BPF_UNPRIV_DEFAULT_OFF=y" in config
+    # what Steam, bubblewrap, FEX and the containers need stays on
+    for on in ("USER_NS", "BPF_SYSCALL", "CHECKPOINT_RESTORE", "BINFMT_MISC"):
+        assert "CONFIG_%s=y" % on in config
+
+
+def test_linux_4_4_302_comes_from_the_published_incrementals():
+    """kernel/stable-4.4.302.sha256: kernel.org's 97 incremental patches, in order and pinned; the build checks each, applies
+    them before our patches, then the resolution patch."""
+    rows = [ln.split() for ln in (KERNEL / "stable-4.4.302.sha256").read_text(encoding="utf-8").splitlines()]
+    assert [r[1] for r in rows] == ["patch-4.4.%d-%d.xz" % (i, i + 1) for i in range(205, 302)]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", r[0]) for r in rows)
+    assert "https://cdn.kernel.org/pub/linux/kernel/v4.x/incr" in BUILD
+    assert 'sha256sum -c --status || { echo "stable/$f: not the published file"; exit 1; }' in BUILD
+    order = [BUILD.index(s) for s in ('"$P/kernel/stable-4.4.302.sha256"', '"$P/kernel/stable-4.4.302-resolution.patch"',
+                                      '"$P/kernel/quest1-kernel.patch"')]
+    assert order == sorted(order)
+    assert "futex-pi-livelock" not in BUILD  # 4.4.302 holds it
+    assert "stable-4.4.302-resolution.patch" in DOC

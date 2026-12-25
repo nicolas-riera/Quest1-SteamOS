@@ -1,0 +1,1510 @@
+bluetooth: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  f63d24baff78 29f38e8aa CVE-2022-49111
+    Luiz Augusto von Dentz: Bluetooth: Fix use after free in hci_send_acl
+  d0be8347c623 46e77e0a8 CVE-2022-20566
+    Luiz Augusto von Dentz: Bluetooth: L2CAP: Fix use-after-free caused by l2cap_chan_put
+  448a496f7606 c4d5d8283 CVE-2022-50419
+    Luiz Augusto von Dentz: Bluetooth: hci_sysfs: Fix attempting to call device_add multiple times
+  35fcbc4243aa bfaf5fa3f CVE-2022-50386
+    Luiz Augusto von Dentz: Bluetooth: L2CAP: Fix user-after-free
+  0d0e2d032811 f7e57a063 CVE-2022-3640, CVE-2022-49909
+    Zhengchao Shao: Bluetooth: L2CAP: fix use-after-free in l2cap_conn_del()
+  df5703348813 18e38ad2c CVE-2023-54214
+    Luiz Augusto von Dentz: Bluetooth: L2CAP: Fix potential user-after-free
+  a2a9339e1c9d bf8580128 CVE-2023-53827
+    Luiz Augusto von Dentz: Bluetooth: L2CAP: Fix use-after-free in l2cap_disconnect_{req,rsp}
+  c95930abd687 4c59daa3d CVE-2023-54120
+    Min Li: Bluetooth: Fix race condition in hidp_session_thread
+  25e97f7b1866 56e18c51b CVE-2023-53297
+    Min Li: Bluetooth: L2CAP: fix "bad unlock balance" in l2cap_disconnect_rsp
+  1728137b33c0 4be90a55e CVE-2023-40283
+    Sungwoo Kim: Bluetooth: L2CAP: Fix use-after-free in l2cap_sock_ready_cb
+  f752a0b334bb a2aec4c77 CVE-2023-53305
+    Zhengping Jiang: Bluetooth: L2CAP: Fix use-after-free
+  2449007d3f73 70da2a645 CVE-2024-26801
+    Ying Hsu: Bluetooth: Avoid potential use-after-free in hci_error_reset
+  2535b848fa0f 7e4e21f7b CVE-2024-22099, CVE-2024-26903
+    Yuxuan Hu: Bluetooth: rfcomm: Fix null-ptr-deref in rfcomm_check_security
+  81137162bfaa 80dde49b8 CVE-2024-26889
+    Luiz Augusto von Dentz: Bluetooth: hci_core: Fix possible buffer overflow
+  adf0398cee86 fca91fb71 CVE-2024-27399
+    Duoming Zhou: Bluetooth: l2cap: fix null-ptr-deref in l2cap_chan_timeout
+  538fd3921afa cf0197853 CVE-2024-43884
+    Griffin Kroah-Hartman: Bluetooth: MGMT: Add error handling to pair_device()
+  9c33663af9ad 010bce171 CVE-2023-31083
+    Lee, Chun-Yi: Bluetooth: hci_ldisc: check HCI_UART_PROTO_READY flag in HCIUARTGETPROTO
+  08d1914293da 989c0a6b0 CVE-2024-50044
+    Luiz Augusto von Dentz: Bluetooth: RFCOMM: FIX possible deadlock in rfcomm_sk_state_change
+  64a90991ba8d fa45719f4 CVE-2024-50148
+    Ye Bin: Bluetooth: bnep: fix wild-memory-access in proto_unregister
+  7c4f78cdb8e7 3897c2588 CVE-2024-56605
+    Ignat Korchagin: Bluetooth: L2CAP: do not leave dangling sk pointer on error in l2cap_sock_create()
+  5f397409f8ee 2f27186f2 CVE-2024-58009
+    Fedor Pchelkin: Bluetooth: L2CAP: handle NULL sock pointer in l2cap_sock_alloc
+  a0075accbf0d b9d4e5572 CVE-2025-38473
+    Kuniyuki Iwashima: Bluetooth: Fix null-ptr-deref in l2cap_sock_resume_cb()
+  27aabf27fd01 3bc962304 CVE-2024-53237
+    Dmitry Antipov: Bluetooth: fix use-after-free in device_for_each_child()
+  862c62810856 8fef6364b CVE-2025-39860
+    Kuniyuki Iwashima: Bluetooth: Fix use-after-free in l2cap_sock_cleanup_listen()
+  ecb9a843be4d 6e0a34198 CVE-2025-40309
+    Luiz Augusto von Dentz: Bluetooth: SCO: Fix UAF on sco_conn_free
+  dbf666e4fc9b 112c1512c CVE-2026-23462
+    Luiz Augusto von Dentz: Bluetooth: HIDP: Fix possible UAF
+  b6552e050397 cb83c701d CVE-2026-31510
+    Helen Koike: Bluetooth: L2CAP: Fix null-ptr-deref on l2cap_sock_ready_cb
+  b8dbe9648d69 12dbcadb7 CVE-2026-43020
+    Keenan Dong: Bluetooth: MGMT: validate LTK enc_size on load
+  0a120d961663 db5c4678a CVE-2026-45835
+    Siwei Zhang: Bluetooth: L2CAP: Fix null-ptr-deref in l2cap_sock_new_connection_cb()
+  2ff1a41a912d ea8169b0f CVE-2026-45834
+    Siwei Zhang: Bluetooth: L2CAP: Fix null-ptr-deref in l2cap_sock_state_change_cb()
+  78a88d43dab8 9dba75a01 CVE-2026-45836
+    Siwei Zhang: Bluetooth: L2CAP: Fix null-ptr-deref in l2cap_sock_get_sndtimeo_cb()
+  59e932ded949 4b16f3d58 CVE-2026-64178
+    Jann Horn: Bluetooth: bnep: Fix UAF read of dev->name
+  9dbd84990394 b98d4f5d0 CVE-2026-63948
+    Siwei Zhang: Bluetooth: L2CAP: fix chan ref leak in l2cap_chan_timeout() on !conn
+  43c441edacf9 7aeed86d9 CVE-2026-53256
+    Zhang Cen: Bluetooth: RFCOMM: hold listener socket in rfcomm_connect_ind()
+  85fa35120487 467a8516c CVE-2026-46056
+    Shuvam Pandey: Bluetooth: hci_event: fix potential UAF in SSP passkey handlers
+  ab1513597c6c 0f4d7692a CVE-2026-53357
+    Safa Karakuş: Bluetooth: fix UAF in l2cap_sock_cleanup_listen() vs l2cap_conn_del()
+  8c8e620467a7 08eb2c65a CVE-2026-53358
+    Siwei Zhang: Bluetooth: L2CAP: use chan timer to close channels in cleanup_listen()
+  bb067a99a035 1e99d702f CVE-2026-64408
+    Yousef Alhouseen: Bluetooth: bnep: pin L2CAP connection during netdev registration
+  c783399efc22 015ccfeb3 CVE-2026-68188
+    Chengfeng Ye: Bluetooth: RFCOMM: Fix session UAF in set_termios
+  34f53d27b81a 9112470ce CVE-2026-74507
+    Sangho Lee: Bluetooth: HIDP: validate numbered report payloads
+  598dbba9919c 0fb591080 CVE-2026-31408
+    Hyunwoo Kim: Bluetooth: SCO: Fix use-after-free in sco_recv_frame() due to missing sock_hold
+  4bd0b274054f d7a12b79c CVE-2026-64406
+    Yousef Alhouseen: Bluetooth: fix UAF in bt_accept_dequeue()
+  47778d2c2087 45c8e7e67 CVE-2026-74508
+    Sangho Lee: Bluetooth: HIDP: reject frames without a transaction header
+  43a556b2fd43 9908a8090 CVE-2026-80819
+    Ali Ahmet Memis: Bluetooth: RFCOMM: take rfcomm_mutex for the deferred setup accept
+  b0a6cf99afd5 9b9cc3bdc CVE-2026-98461
+    Aldo Ariel Panzardo: Bluetooth: hci_sock: validate event length before filtering
+  e93fad891c72 dbe793665 CVE-2026-98460
+    Aldo Ariel Panzardo: Bluetooth: hci_sock: reject out-of-range OCF values
+  46f8ffd0a1f1 041dbedeb CVE-2026-98455
+    Hui Peng: Bluetooth: RFCOMM: fix NULL dereference of dlc->session in RFCOMM_CONNINFO
+
+diff --git a/drivers/bluetooth/hci_ldisc.c b/drivers/bluetooth/hci_ldisc.c
+index 8bfc82ca92..80e036bd73 100644
+--- a/drivers/bluetooth/hci_ldisc.c
++++ b/drivers/bluetooth/hci_ldisc.c
+@@ -747,7 +747,8 @@ static int hci_uart_tty_ioctl(struct tty_struct *tty, struct file *file,
+ 		break;
+ 
+ 	case HCIUARTGETPROTO:
+-		if (test_bit(HCI_UART_PROTO_SET, &hu->flags))
++		if (test_bit(HCI_UART_PROTO_SET, &hu->flags) &&
++		    test_bit(HCI_UART_PROTO_READY, &hu->flags))
+ 			return hu->proto->id;
+ 		return -EUNATCH;
+ 
+diff --git a/include/net/bluetooth/l2cap.h b/include/net/bluetooth/l2cap.h
+index 5ee3c689c8..d09b203799 100644
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -796,6 +796,7 @@ enum {
+ };
+ 
+ void l2cap_chan_hold(struct l2cap_chan *c);
++struct l2cap_chan *l2cap_chan_hold_unless_zero(struct l2cap_chan *c);
+ void l2cap_chan_put(struct l2cap_chan *c);
+ 
+ static inline void l2cap_chan_lock(struct l2cap_chan *chan)
+diff --git a/include/net/bluetooth/rfcomm.h b/include/net/bluetooth/rfcomm.h
+index 4190af53a4..34ea52b6c9 100644
+--- a/include/net/bluetooth/rfcomm.h
++++ b/include/net/bluetooth/rfcomm.h
+@@ -228,6 +228,9 @@ int rfcomm_send_rpn(struct rfcomm_session *s, int cr, u8 dlci,
+ 			u8 bit_rate, u8 data_bits, u8 stop_bits,
+ 			u8 parity, u8 flow_ctrl_settings,
+ 			u8 xon_char, u8 xoff_char, u16 param_mask);
++int rfcomm_dlc_send_rpn(struct rfcomm_dlc *d, u8 bit_rate, u8 data_bits,
++			u8 stop_bits, u8 parity, u8 flow_ctrl_settings,
++			u8 xon_char, u8 xoff_char, u16 param_mask);
+ 
+ /* ---- RFCOMM DLCs (channels) ---- */
+ struct rfcomm_dlc *rfcomm_dlc_alloc(gfp_t prio);
+diff --git a/net/bluetooth/af_bluetooth.c b/net/bluetooth/af_bluetooth.c
+index 5edc3212fb..1d91a968ae 100644
+--- a/net/bluetooth/af_bluetooth.c
++++ b/net/bluetooth/af_bluetooth.c
+@@ -210,15 +210,36 @@ struct sock *bt_accept_dequeue(struct sock *parent, struct socket *newsock)
+ 
+ 	BT_DBG("parent %pK", parent);
+ 
++restart:
+ 	list_for_each_safe(p, n, &bt_sk(parent)->accept_q) {
+ 		sk = (struct sock *) list_entry(p, struct bt_sock, accept_q);
+ 
++		/* The reference taken here keeps sk alive across
++		 * bt_accept_unlink() below.
++		 */
++		sock_hold(sk);
+ 		lock_sock(sk);
+ 
++		/* Check sk has not already been unlinked via
++		 * bt_accept_unlink() due to serialisation caused by sk locking
++		 */
++		if (!bt_sk(sk)->parent) {
++			BT_DBG("sk %p, already unlinked", sk);
++			release_sock(sk);
++			sock_put(sk);
++
++			/* Restart the loop as sk is no longer in the list
++			 * and also avoid a potential infinite loop because
++			 * list_for_each_safe() is not thread safe.
++			 */
++			goto restart;
++		}
++
+ 		/* FIXME: Is this check still needed */
+ 		if (sk->sk_state == BT_CLOSED) {
+ 			release_sock(sk);
+ 			bt_accept_unlink(sk);
++			sock_put(sk);
+ 			continue;
+ 		}
+ 
+@@ -228,11 +249,19 @@ struct sock *bt_accept_dequeue(struct sock *parent, struct socket *newsock)
+ 			if (newsock)
+ 				sock_graft(sk, newsock);
+ 
++			/* Hand the caller the reference taken at the top of
++			 * the loop; it keeps sk alive across
++			 * bt_accept_unlink() and any concurrent teardown
++			 * (e.g. l2cap_conn_del() -> l2cap_sock_kill()).
++			 * Every caller drops it with sock_put() when done.
++			 */
++
+ 			release_sock(sk);
+ 			return sk;
+ 		}
+ 
+ 		release_sock(sk);
++		sock_put(sk);
+ 	}
+ 
+ 	return NULL;
+diff --git a/net/bluetooth/bnep/core.c b/net/bluetooth/bnep/core.c
+index b08d36c952..9e029a7e8c 100644
+--- a/net/bluetooth/bnep/core.c
++++ b/net/bluetooth/bnep/core.c
+@@ -541,14 +541,18 @@ static int bnep_session(void *arg)
+ 	return 0;
+ }
+ 
+-static struct device *bnep_get_device(struct bnep_session *session)
++static struct l2cap_conn *bnep_get_conn(struct bnep_session *session)
+ {
+-	struct l2cap_conn *conn = l2cap_pi(session->sock->sk)->chan->conn;
++	struct l2cap_chan *chan = l2cap_pi(session->sock->sk)->chan;
++	struct l2cap_conn *conn;
+ 
+-	if (!conn || !conn->hcon)
+-		return NULL;
++	l2cap_chan_lock(chan);
++	conn = chan->conn;
++	if (conn)
++		l2cap_conn_get(conn);
++	l2cap_chan_unlock(chan);
+ 
+-	return &conn->hcon->dev;
++	return conn;
+ }
+ 
+ static struct device_type bnep_type = {
+@@ -560,6 +564,7 @@ int bnep_add_connection(struct bnep_connadd_req *req, struct socket *sock)
+ 	u32 valid_flags = BIT(BNEP_SETUP_RESPONSE);
+ 	struct net_device *dev;
+ 	struct bnep_session *s, *ss;
++	struct l2cap_conn *conn = NULL;
+ 	u8 dst[ETH_ALEN], src[ETH_ALEN];
+ 	int err;
+ 
+@@ -616,10 +621,18 @@ int bnep_add_connection(struct bnep_connadd_req *req, struct socket *sock)
+ 	bnep_set_default_proto_filter(s);
+ #endif
+ 
+-	SET_NETDEV_DEV(dev, bnep_get_device(s));
++	conn = bnep_get_conn(s);
++	if (!conn) {
++		err = -ENOTCONN;
++		goto failed;
++	}
++
++	SET_NETDEV_DEV(dev, &conn->hcon->dev);
+ 	SET_NETDEV_DEVTYPE(dev, &bnep_type);
+ 
+ 	err = register_netdev(dev);
++	l2cap_conn_put(conn);
++	conn = NULL;
+ 	if (err)
+ 		goto failed;
+ 
+@@ -636,11 +649,13 @@ int bnep_add_connection(struct bnep_connadd_req *req, struct socket *sock)
+ 		goto failed;
+ 	}
+ 
+-	up_write(&bnep_session_sem);
+ 	strcpy(req->device, dev->name);
++	up_write(&bnep_session_sem);
+ 	return 0;
+ 
+ failed:
++	if (conn)
++		l2cap_conn_put(conn);
+ 	up_write(&bnep_session_sem);
+ 	free_netdev(dev);
+ 	return err;
+@@ -743,8 +758,7 @@ static int __init bnep_init(void)
+ 	if (flt[0])
+ 		BT_INFO("BNEP filters: %s", flt);
+ 
+-	bnep_sock_init();
+-	return 0;
++	return bnep_sock_init();
+ }
+ 
+ static void __exit bnep_exit(void)
+diff --git a/net/bluetooth/hci_core.c b/net/bluetooth/hci_core.c
+index 1bed01d864..a66a6e6de6 100644
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -2125,7 +2125,7 @@ int hci_get_dev_info(void __user *arg)
+ 	else
+ 		flags = hdev->flags;
+ 
+-	strcpy(di.name, hdev->name);
++	strscpy(di.name, hdev->name, sizeof(di.name));
+ 	di.bdaddr   = hdev->bdaddr;
+ 	di.type     = (hdev->bus & 0x0f) | ((hdev->dev_type & 0x03) << 4);
+ 	di.flags    = flags;
+@@ -2257,6 +2257,7 @@ static void hci_error_reset(struct work_struct *work)
+ {
+ 	struct hci_dev *hdev = container_of(work, struct hci_dev, error_reset);
+ 
++	hci_dev_hold(hdev);
+ 	BT_DBG("%s", hdev->name);
+ 
+ 	if (hdev->hw_error)
+@@ -2265,10 +2266,10 @@ static void hci_error_reset(struct work_struct *work)
+ 		BT_ERR("%s hardware error 0x%2.2x", hdev->name,
+ 		       hdev->hw_error_code);
+ 
+-	if (hci_dev_do_close(hdev))
+-		return;
++	if (!hci_dev_do_close(hdev))
++		hci_dev_do_open(hdev);
+ 
+-	hci_dev_do_open(hdev);
++	hci_dev_put(hdev);
+ }
+ 
+ static void hci_discov_off(struct work_struct *work)
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+index 783403ffab..25dda25000 100644
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -4206,9 +4206,11 @@ static void hci_user_passkey_notify_evt(struct hci_dev *hdev,
+ 
+ 	BT_DBG("%s", hdev->name);
+ 
++	hci_dev_lock(hdev);
++
+ 	conn = hci_conn_hash_lookup_ba(hdev, ACL_LINK, &ev->bdaddr);
+ 	if (!conn)
+-		return;
++		goto unlock;
+ 
+ 	conn->passkey_notify = __le32_to_cpu(ev->passkey);
+ 	conn->passkey_entered = 0;
+@@ -4217,6 +4219,9 @@ static void hci_user_passkey_notify_evt(struct hci_dev *hdev,
+ 		mgmt_user_passkey_notify(hdev, &conn->dst, conn->type,
+ 					 conn->dst_type, conn->passkey_notify,
+ 					 conn->passkey_entered);
++
++unlock:
++	hci_dev_unlock(hdev);
+ }
+ 
+ static void hci_keypress_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -4226,14 +4231,16 @@ static void hci_keypress_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 
+ 	BT_DBG("%s", hdev->name);
+ 
++	hci_dev_lock(hdev);
++
+ 	conn = hci_conn_hash_lookup_ba(hdev, ACL_LINK, &ev->bdaddr);
+ 	if (!conn)
+-		return;
++		goto unlock;
+ 
+ 	switch (ev->type) {
+ 	case HCI_KEYPRESS_STARTED:
+ 		conn->passkey_entered = 0;
+-		return;
++		goto unlock;
+ 
+ 	case HCI_KEYPRESS_ENTERED:
+ 		conn->passkey_entered++;
+@@ -4248,13 +4255,16 @@ static void hci_keypress_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 		break;
+ 
+ 	case HCI_KEYPRESS_COMPLETED:
+-		return;
++		goto unlock;
+ 	}
+ 
+ 	if (hci_dev_test_flag(hdev, HCI_MGMT))
+ 		mgmt_user_passkey_notify(hdev, &conn->dst, conn->type,
+ 					 conn->dst_type, conn->passkey_notify,
+ 					 conn->passkey_entered);
++
++unlock:
++	hci_dev_unlock(hdev);
+ }
+ 
+ static void hci_simple_pair_complete_evt(struct hci_dev *hdev,
+@@ -4503,8 +4513,9 @@ static void hci_disconn_phylink_complete_evt(struct hci_dev *hdev,
+ 	hci_dev_lock(hdev);
+ 
+ 	hcon = hci_conn_hash_lookup_handle(hdev, ev->phy_handle);
+-	if (hcon) {
++	if (hcon && hcon->type == AMP_LINK) {
+ 		hcon->state = BT_CLOSED;
++		hci_disconn_cfm(hcon, ev->reason);
+ 		hci_conn_del(hcon);
+ 	}
+ 
+diff --git a/net/bluetooth/hci_sock.c b/net/bluetooth/hci_sock.c
+index f84cfd0d4c..c29fce5a92 100644
+--- a/net/bluetooth/hci_sock.c
++++ b/net/bluetooth/hci_sock.c
+@@ -127,6 +127,7 @@ static bool is_filtered_packet(struct sock *sk, struct sk_buff *skb)
+ {
+ 	struct hci_filter *flt;
+ 	int flt_type, flt_event;
++	u8 event;
+ 
+ 	/* Apply filter */
+ 	flt = &hci_pi(sk)->filter;
+@@ -140,7 +141,11 @@ static bool is_filtered_packet(struct sock *sk, struct sk_buff *skb)
+ 	if (bt_cb(skb)->pkt_type != HCI_EVENT_PKT)
+ 		return false;
+ 
+-	flt_event = (*(__u8 *)skb->data & HCI_FLT_EVENT_BITS);
++	if (skb->len < 1)
++		return true;
++
++	event = *(__u8 *)skb->data;
++	flt_event = event & HCI_FLT_EVENT_BITS;
+ 
+ 	if (!hci_test_bit(flt_event, &flt->event_mask))
+ 		return true;
+@@ -149,11 +154,17 @@ static bool is_filtered_packet(struct sock *sk, struct sk_buff *skb)
+ 	if (!flt->opcode)
+ 		return false;
+ 
+-	if (flt_event == HCI_EV_CMD_COMPLETE &&
++	if (event == HCI_EV_CMD_COMPLETE && skb->len < 5)
++		return true;
++
++	if (event == HCI_EV_CMD_COMPLETE &&
+ 	    flt->opcode != get_unaligned((__le16 *)(skb->data + 3)))
+ 		return true;
+ 
+-	if (flt_event == HCI_EV_CMD_STATUS &&
++	if (event == HCI_EV_CMD_STATUS && skb->len < 6)
++		return true;
++
++	if (event == HCI_EV_CMD_STATUS &&
+ 	    flt->opcode != get_unaligned((__le16 *)(skb->data + 4)))
+ 		return true;
+ 
+@@ -1252,7 +1263,8 @@ static int hci_sock_sendmsg(struct socket *sock, struct msghdr *msg,
+ 		u16 ocf = hci_opcode_ocf(opcode);
+ 
+ 		if (((ogf > HCI_SFLT_MAX_OGF) ||
+-		     !hci_test_bit(ocf & HCI_FLT_OCF_BITS,
++		     (ocf > HCI_FLT_OCF_BITS) ||
++		     !hci_test_bit(ocf,
+ 				   &hci_sec_filter.ocf_mask[ogf])) &&
+ 		    !capable(CAP_NET_RAW)) {
+ 			err = -EPERM;
+diff --git a/net/bluetooth/hci_sysfs.c b/net/bluetooth/hci_sysfs.c
+index a76b1371a7..bd1613f152 100644
+--- a/net/bluetooth/hci_sysfs.c
++++ b/net/bluetooth/hci_sysfs.c
+@@ -63,14 +63,9 @@ static struct device_type bt_link = {
+ 	.release = bt_link_release,
+ };
+ 
+-/*
+- * The rfcomm tty device will possibly retain even when conn
+- * is down, and sysfs doesn't support move zombie device,
+- * so we should move the device before conn device is destroyed.
+- */
+-static int __match_tty(struct device *dev, void *data)
++static int __match_any(struct device *dev, void *unused)
+ {
+-	return !strncmp(dev_name(dev), "rfcomm", 6);
++	return 1;
+ }
+ 
+ void hci_conn_init_sysfs(struct hci_conn *conn)
+@@ -92,6 +87,9 @@ void hci_conn_add_sysfs(struct hci_conn *conn)
+ 
+ 	BT_DBG("conn %pK", conn);
+ 
++	if (device_is_registered(&conn->dev))
++		return;
++
+ 	dev_set_name(&conn->dev, "%s:%d", hdev->name, conn->handle);
+ 
+ 	if (device_add(&conn->dev) < 0) {
+@@ -109,10 +107,12 @@ void hci_conn_del_sysfs(struct hci_conn *conn)
+ 	if (!device_is_registered(&conn->dev))
+ 		return;
+ 
++	/* If there are devices using the connection as parent reset it to NULL
++	 * before unregistering the device.
++	 */
+ 	while (1) {
+ 		struct device *dev;
+-
+-		dev = device_find_child(&conn->dev, NULL, __match_tty);
++		dev = device_find_child(&conn->dev, NULL, __match_any);
+ 		if (!dev)
+ 			break;
+ 		device_move(dev, NULL, DPM_ORDER_DEV_LAST);
+diff --git a/net/bluetooth/hidp/core.c b/net/bluetooth/hidp/core.c
+index 8e47a53921..536450de18 100644
+--- a/net/bluetooth/hidp/core.c
++++ b/net/bluetooth/hidp/core.c
+@@ -428,7 +428,7 @@ static void hidp_set_timer(struct hidp_session *session)
+ static void hidp_del_timer(struct hidp_session *session)
+ {
+ 	if (session->idle_to > 0)
+-		del_timer(&session->timer);
++		del_timer_sync(&session->timer);
+ }
+ 
+ static void hidp_process_report(struct hidp_session *session, int type,
+@@ -529,9 +529,10 @@ static int hidp_process_data(struct hidp_session *session, struct sk_buff *skb,
+ 	}
+ 
+ 	if (test_bit(HIDP_WAITING_FOR_RETURN, &session->flags) &&
+-				param == session->waiting_report_type) {
++	    param == session->waiting_report_type) {
+ 		if (session->waiting_report_number < 0 ||
+-		    session->waiting_report_number == skb->data[0]) {
++		    (skb->len &&
++		     session->waiting_report_number == skb->data[0])) {
+ 			/* hidp_get_raw_report() is waiting on this report. */
+ 			session->report_return = skb;
+ 			done_with_skb = 0;
+@@ -546,16 +547,18 @@ static int hidp_process_data(struct hidp_session *session, struct sk_buff *skb,
+ static void hidp_recv_ctrl_frame(struct hidp_session *session,
+ 					struct sk_buff *skb)
+ {
+-	unsigned char hdr, type, param;
++	unsigned char type, param;
++	u8 *hdr;
+ 	int free_skb = 1;
+ 
+ 	BT_DBG("session %pK skb %pK len %d", session, skb, skb->len);
+ 
+-	hdr = skb->data[0];
+-	skb_pull(skb, 1);
++	hdr = skb_pull_data(skb, 1);
++	if (!hdr)
++		goto free;
+ 
+-	type = hdr & HIDP_HEADER_TRANS_MASK;
+-	param = hdr & HIDP_HEADER_PARAM_MASK;
++	type = *hdr & HIDP_HEADER_TRANS_MASK;
++	param = *hdr & HIDP_HEADER_PARAM_MASK;
+ 
+ 	switch (type) {
+ 	case HIDP_TRANS_HANDSHAKE:
+@@ -576,6 +579,7 @@ static void hidp_recv_ctrl_frame(struct hidp_session *session,
+ 		break;
+ 	}
+ 
++free:
+ 	if (free_skb)
+ 		kfree_skb(skb);
+ }
+@@ -583,14 +587,15 @@ static void hidp_recv_ctrl_frame(struct hidp_session *session,
+ static void hidp_recv_intr_frame(struct hidp_session *session,
+ 				struct sk_buff *skb)
+ {
+-	unsigned char hdr;
++	u8 *hdr;
+ 
+ 	BT_DBG("session %pK skb %pK len %d", session, skb, skb->len);
+ 
+-	hdr = skb->data[0];
+-	skb_pull(skb, 1);
++	hdr = skb_pull_data(skb, 1);
++	if (!hdr)
++		goto free;
+ 
+-	if (hdr == (HIDP_TRANS_DATA | HIDP_DATA_RTYPE_INPUT)) {
++	if (*hdr == (HIDP_TRANS_DATA | HIDP_DATA_RTYPE_INPUT)) {
+ 		hidp_set_timer(session);
+ 
+ 		if (session->input)
+@@ -602,9 +607,10 @@ static void hidp_recv_intr_frame(struct hidp_session *session,
+ 			BT_DBG("report len %d", skb->len);
+ 		}
+ 	} else {
+-		BT_DBG("Unsupported protocol header 0x%02x", hdr);
++		BT_DBG("Unsupported protocol header 0x%02x", *hdr);
+ 	}
+ 
++free:
+ 	kfree_skb(skb);
+ }
+ 
+@@ -984,7 +990,8 @@ static void session_free(struct kref *ref)
+ 	skb_queue_purge(&session->intr_transmit);
+ 	fput(session->intr_sock->file);
+ 	fput(session->ctrl_sock->file);
+-	l2cap_conn_put(session->conn);
++	if (session->conn)
++		l2cap_conn_put(session->conn);
+ 	kfree(session);
+ }
+ 
+@@ -1158,6 +1165,15 @@ static void hidp_session_remove(struct l2cap_conn *conn,
+ 
+ 	down_write(&hidp_session_sem);
+ 
++	/* Drop L2CAP reference immediately to indicate that
++	 * l2cap_unregister_user() shall not be called as it is already
++	 * considered removed.
++	 */
++	if (session->conn) {
++		l2cap_conn_put(session->conn);
++		session->conn = NULL;
++	}
++
+ 	hidp_session_terminate(session);
+ 
+ 	cancel_work_sync(&session->dev_init);
+@@ -1296,7 +1312,9 @@ static int hidp_session_thread(void *arg)
+ 	 * Instead, this call has the same semantics as if user-space tried to
+ 	 * delete the session.
+ 	 */
+-	l2cap_unregister_user(session->conn, &session->user);
++	if (session->conn)
++		l2cap_unregister_user(session->conn, &session->user);
++
+ 	hidp_session_put(session);
+ 
+ 	module_put_and_exit(0);
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+index a5b95c7c1b..f35425c503 100644
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -115,7 +115,8 @@ static struct l2cap_chan *__l2cap_get_chan_by_scid(struct l2cap_conn *conn,
+ }
+ 
+ /* Find channel with given SCID.
+- * Returns locked channel. */
++ * Returns a reference locked channel.
++ */
+ static struct l2cap_chan *l2cap_get_chan_by_scid(struct l2cap_conn *conn,
+ 						 u16 cid)
+ {
+@@ -123,15 +124,19 @@ static struct l2cap_chan *l2cap_get_chan_by_scid(struct l2cap_conn *conn,
+ 
+ 	mutex_lock(&conn->chan_lock);
+ 	c = __l2cap_get_chan_by_scid(conn, cid);
+-	if (c)
+-		l2cap_chan_lock(c);
++	if (c) {
++		/* Only lock if chan reference is not 0 */
++		c = l2cap_chan_hold_unless_zero(c);
++		if (c)
++			l2cap_chan_lock(c);
++	}
+ 	mutex_unlock(&conn->chan_lock);
+ 
+ 	return c;
+ }
+ 
+ /* Find channel with given DCID.
+- * Returns locked channel.
++ * Returns a reference locked channel.
+  */
+ static struct l2cap_chan *l2cap_get_chan_by_dcid(struct l2cap_conn *conn,
+ 						 u16 cid)
+@@ -140,8 +145,12 @@ static struct l2cap_chan *l2cap_get_chan_by_dcid(struct l2cap_conn *conn,
+ 
+ 	mutex_lock(&conn->chan_lock);
+ 	c = __l2cap_get_chan_by_dcid(conn, cid);
+-	if (c)
+-		l2cap_chan_lock(c);
++	if (c) {
++		/* Only lock if chan reference is not 0 */
++		c = l2cap_chan_hold_unless_zero(c);
++		if (c)
++			l2cap_chan_lock(c);
++	}
+ 	mutex_unlock(&conn->chan_lock);
+ 
+ 	return c;
+@@ -166,8 +175,12 @@ static struct l2cap_chan *l2cap_get_chan_by_ident(struct l2cap_conn *conn,
+ 
+ 	mutex_lock(&conn->chan_lock);
+ 	c = __l2cap_get_chan_by_ident(conn, ident);
+-	if (c)
+-		l2cap_chan_lock(c);
++	if (c) {
++		/* Only lock if chan reference is not 0 */
++		c = l2cap_chan_hold_unless_zero(c);
++		if (c)
++			l2cap_chan_lock(c);
++	}
+ 	mutex_unlock(&conn->chan_lock);
+ 
+ 	return c;
+@@ -405,6 +418,11 @@ static void l2cap_chan_timeout(struct work_struct *work)
+ 
+ 	BT_DBG("chan %pK state %s", chan, state_to_string(chan->state));
+ 
++	if (!conn) {
++		l2cap_chan_put(chan);
++		return;
++	}
++
+ 	mutex_lock(&conn->chan_lock);
+ 	/* __set_chan_timer() calls l2cap_chan_hold(chan) while scheduling
+ 	 * this work. No need to call l2cap_chan_hold(chan) here again.
+@@ -486,6 +504,16 @@ void l2cap_chan_hold(struct l2cap_chan *c)
+ 	kref_get(&c->kref);
+ }
+ 
++struct l2cap_chan *l2cap_chan_hold_unless_zero(struct l2cap_chan *c)
++{
++	BT_DBG("chan %p orig refcnt %u", c, kref_read(&c->kref));
++
++	if (!kref_get_unless_zero(&c->kref))
++		return NULL;
++
++	return c;
++}
++
+ void l2cap_chan_put(struct l2cap_chan *c)
+ {
+ 	BT_DBG("chan %pK orig refcnt %d", c, atomic_read(&c->kref.refcount));
+@@ -1798,7 +1826,10 @@ static struct l2cap_chan *l2cap_global_chan_by_psm(int state, __le16 psm,
+ 			src_match = !bacmp(&c->src, src);
+ 			dst_match = !bacmp(&c->dst, dst);
+ 			if (src_match && dst_match) {
+-				l2cap_chan_hold(c);
++				c = l2cap_chan_hold_unless_zero(c);
++				if (!c)
++					continue;
++
+ 				read_unlock(&chan_list_lock);
+ 				return c;
+ 			}
+@@ -1813,7 +1844,7 @@ static struct l2cap_chan *l2cap_global_chan_by_psm(int state, __le16 psm,
+ 	}
+ 
+ 	if (c1)
+-		l2cap_chan_hold(c1);
++		c1 = l2cap_chan_hold_unless_zero(c1);
+ 
+ 	read_unlock(&chan_list_lock);
+ 
+@@ -2468,14 +2499,6 @@ int l2cap_chan_send(struct l2cap_chan *chan, struct msghdr *msg, size_t len)
+ 		if (IS_ERR(skb))
+ 			return PTR_ERR(skb);
+ 
+-		/* Channel lock is released before requesting new skb and then
+-		 * reacquired thus we need to recheck channel state.
+-		 */
+-		if (chan->state != BT_CONNECTED) {
+-			kfree_skb(skb);
+-			return -ENOTCONN;
+-		}
+-
+ 		l2cap_do_send(chan, skb);
+ 		return len;
+ 	}
+@@ -2525,14 +2548,6 @@ int l2cap_chan_send(struct l2cap_chan *chan, struct msghdr *msg, size_t len)
+ 		if (IS_ERR(skb))
+ 			return PTR_ERR(skb);
+ 
+-		/* Channel lock is released before requesting new skb and then
+-		 * reacquired thus we need to recheck channel state.
+-		 */
+-		if (chan->state != BT_CONNECTED) {
+-			kfree_skb(skb);
+-			return -ENOTCONN;
+-		}
+-
+ 		l2cap_do_send(chan, skb);
+ 		err = len;
+ 		break;
+@@ -2553,14 +2568,6 @@ int l2cap_chan_send(struct l2cap_chan *chan, struct msghdr *msg, size_t len)
+ 		 */
+ 		err = l2cap_segment_sdu(chan, &seg_queue, msg, len);
+ 
+-		/* The channel could have been closed while segmenting,
+-		 * check that it is still connected.
+-		 */
+-		if (chan->state != BT_CONNECTED) {
+-			__skb_queue_purge(&seg_queue);
+-			err = -ENOTCONN;
+-		}
+-
+ 		if (err)
+ 			break;
+ 
+@@ -4034,6 +4041,12 @@ static int l2cap_connect_create_rsp(struct l2cap_conn *conn,
+ 		}
+ 	}
+ 
++	chan = l2cap_chan_hold_unless_zero(chan);
++	if (!chan) {
++		err = -EBADSLT;
++		goto unlock;
++	}
++
+ 	err = 0;
+ 
+ 	l2cap_chan_lock(chan);
+@@ -4068,6 +4081,7 @@ static int l2cap_connect_create_rsp(struct l2cap_conn *conn,
+ 	}
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ unlock:
+ 	mutex_unlock(&conn->chan_lock);
+@@ -4224,6 +4238,7 @@ static inline int l2cap_config_req(struct l2cap_conn *conn,
+ 
+ unlock:
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 	return err;
+ }
+ 
+@@ -4336,6 +4351,7 @@ static inline int l2cap_config_rsp(struct l2cap_conn *conn,
+ 
+ done:
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 	return err;
+ }
+ 
+@@ -4356,33 +4372,27 @@ static inline int l2cap_disconnect_req(struct l2cap_conn *conn,
+ 
+ 	BT_DBG("scid 0x%4.4x dcid 0x%4.4x", scid, dcid);
+ 
+-	mutex_lock(&conn->chan_lock);
+-
+-	chan = __l2cap_get_chan_by_scid(conn, dcid);
++	chan = l2cap_get_chan_by_scid(conn, dcid);
+ 	if (!chan) {
+-		mutex_unlock(&conn->chan_lock);
+ 		cmd_reject_invalid_cid(conn, cmd->ident, dcid, scid);
+ 		return 0;
+ 	}
+ 
+-	l2cap_chan_hold(chan);
+-	l2cap_chan_lock(chan);
+-
+ 	rsp.dcid = cpu_to_le16(chan->scid);
+ 	rsp.scid = cpu_to_le16(chan->dcid);
+ 	l2cap_send_cmd(conn, cmd->ident, L2CAP_DISCONN_RSP, sizeof(rsp), &rsp);
+ 
+ 	chan->ops->set_shutdown(chan);
+ 
++	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_del(chan, ECONNRESET);
++	mutex_unlock(&conn->chan_lock);
+ 
+ 	chan->ops->close(chan);
+ 
+ 	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+-	mutex_unlock(&conn->chan_lock);
+-
+ 	return 0;
+ }
+ 
+@@ -4402,33 +4412,26 @@ static inline int l2cap_disconnect_rsp(struct l2cap_conn *conn,
+ 
+ 	BT_DBG("dcid 0x%4.4x scid 0x%4.4x", dcid, scid);
+ 
+-	mutex_lock(&conn->chan_lock);
+-
+-	chan = __l2cap_get_chan_by_scid(conn, scid);
++	chan = l2cap_get_chan_by_scid(conn, scid);
+ 	if (!chan) {
+-		mutex_unlock(&conn->chan_lock);
+ 		return 0;
+ 	}
+ 
+-	l2cap_chan_hold(chan);
+-	l2cap_chan_lock(chan);
+-
+ 	if (chan->state != BT_DISCONN) {
+ 		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+-		mutex_unlock(&conn->chan_lock);
+ 		return 0;
+ 	}
+ 
++	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_del(chan, 0);
++	mutex_unlock(&conn->chan_lock);
+ 
+ 	chan->ops->close(chan);
+ 
+ 	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+-	mutex_unlock(&conn->chan_lock);
+-
+ 	return 0;
+ }
+ 
+@@ -5067,6 +5070,7 @@ send_move_response:
+ 	l2cap_send_move_chan_rsp(chan, result);
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ 	return 0;
+ }
+@@ -5159,6 +5163,7 @@ static void l2cap_move_continue(struct l2cap_conn *conn, u16 icid, u16 result)
+ 	}
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ }
+ 
+ static void l2cap_move_fail(struct l2cap_conn *conn, u8 ident, u16 icid,
+@@ -5188,6 +5193,7 @@ static void l2cap_move_fail(struct l2cap_conn *conn, u8 ident, u16 icid,
+ 	l2cap_send_move_chan_cfm(chan, L2CAP_MC_UNCONFIRMED);
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ }
+ 
+ static int l2cap_move_channel_rsp(struct l2cap_conn *conn,
+@@ -5251,6 +5257,7 @@ static int l2cap_move_channel_confirm(struct l2cap_conn *conn,
+ 	l2cap_send_move_chan_cfm_rsp(conn, cmd->ident, icid);
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ 	return 0;
+ }
+@@ -5286,6 +5293,7 @@ static inline int l2cap_move_channel_confirm_rsp(struct l2cap_conn *conn,
+ 	}
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ 	return 0;
+ }
+@@ -5671,12 +5679,11 @@ static inline int l2cap_le_credits(struct l2cap_conn *conn,
+ 	if (credits > max_credits) {
+ 		BT_ERR("LE credits overflow");
+ 		l2cap_send_disconn_req(chan, ECONNRESET);
+-		l2cap_chan_unlock(chan);
+ 
+ 		/* Return 0 so that we don't trigger an unnecessary
+ 		 * command reject packet.
+ 		 */
+-		return 0;
++		goto unlock;
+ 	}
+ 
+ 	chan->tx_credits += credits;
+@@ -5689,7 +5696,9 @@ static inline int l2cap_le_credits(struct l2cap_conn *conn,
+ 	if (chan->tx_credits)
+ 		chan->ops->resume(chan);
+ 
++unlock:
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ 	return 0;
+ }
+@@ -5710,9 +5719,14 @@ static inline int l2cap_le_command_rej(struct l2cap_conn *conn,
+ 	if (!chan)
+ 		goto done;
+ 
++	chan = l2cap_chan_hold_unless_zero(chan);
++	if (!chan)
++		goto done;
++
+ 	l2cap_chan_lock(chan);
+ 	l2cap_chan_del(chan, ECONNREFUSED);
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ done:
+ 	mutex_unlock(&conn->chan_lock);
+@@ -6973,6 +6987,7 @@ static void l2cap_data_channel(struct l2cap_conn *conn, u16 cid,
+ 				return;
+ 			}
+ 
++			l2cap_chan_hold(chan);
+ 			l2cap_chan_lock(chan);
+ 		} else {
+ 			BT_DBG("unknown cid 0x%4.4x", cid);
+@@ -7031,6 +7046,7 @@ drop:
+ 
+ done:
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ }
+ 
+ static void l2cap_conless_channel(struct l2cap_conn *conn, __le16 psm,
+@@ -7441,7 +7457,7 @@ static struct l2cap_chan *l2cap_global_fixed_chan(struct l2cap_chan *c,
+ 		if (src_type != c->src_type)
+ 			continue;
+ 
+-		l2cap_chan_hold(c);
++		c = l2cap_chan_hold_unless_zero(c);
+ 		read_unlock(&chan_list_lock);
+ 		return c;
+ 	}
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+index b735c2bc80..b6811abd4d 100644
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -44,6 +44,7 @@ static const struct proto_ops l2cap_sock_ops;
+ static void l2cap_sock_init(struct sock *sk, struct sock *parent);
+ static struct sock *l2cap_sock_alloc(struct net *net, struct socket *sock,
+ 				     int proto, gfp_t prio, int kern);
++static void l2cap_sock_cleanup_listen(struct sock *parent);
+ 
+ bool l2cap_is_socket(struct socket *sock)
+ {
+@@ -322,8 +323,13 @@ static int l2cap_sock_accept(struct socket *sock, struct socket *newsock,
+ 		}
+ 
+ 		nsk = bt_accept_dequeue(sk, newsock);
+-		if (nsk)
++		if (nsk) {
++			/* Drop the bridging ref from bt_accept_dequeue();
++			 * the grafted socket keeps nsk alive from here.
++			 */
++			sock_put(nsk);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;
+@@ -1196,6 +1202,10 @@ static int l2cap_sock_release(struct socket *sock)
+ 	if (!sk)
+ 		return 0;
+ 
++	lock_sock_nested(sk, L2CAP_NESTING_PARENT);
++	l2cap_sock_cleanup_listen(sk);
++	release_sock(sk);
++
+ 	bt_sock_unlink(&l2cap_sk_list, sk);
+ 
+ 	err = l2cap_sock_shutdown(sock, 2);
+@@ -1220,22 +1230,56 @@ static void l2cap_sock_cleanup_listen(struct sock *parent)
+ 	BT_DBG("parent %pK state %s", parent,
+ 	       state_to_string(parent->sk_state));
+ 
+-	/* Close not yet accepted channels */
++	/* Close not yet accepted channels.
++	 *
++	 * bt_accept_dequeue() returns sk with its temporary queue-walk
++	 * reference held, so a concurrent l2cap_conn_del()
++	 * -> l2cap_sock_kill() cannot free sk under us.
++	 *
++	 * cleanup_listen() runs under the parent sk lock, so unlike
++	 * l2cap_sock_shutdown() we must NOT take conn->lock here: that would
++	 * establish sk_lock -> conn->lock and invert the established
++	 * conn->lock -> chan->lock -> sk_lock order (lockdep deadlock).
++	 *
++	 * Instead, briefly take the child sk lock to fetch and pin its chan.
++	 * l2cap_conn_del() reaches the chan free only via
++	 * l2cap_chan_del() -> l2cap_sock_teardown_cb(), which itself takes
++	 * the child sk lock; holding it across l2cap_chan_hold_unless_zero()
++	 * therefore guarantees the chan cannot be freed while we read and
++	 * pin it (hold_unless_zero() additionally skips a chan already past
++	 * its last reference).  We then drop the sk lock before taking
++	 * chan->lock, so sk and chan locks are never held together.
++	 *
++	 * Since we cannot call l2cap_chan_close() without conn->lock,
++	 * schedule l2cap_chan_timeout to close the channel; it already
++	 * acquires conn->lock -> chan->lock in the correct order.
++	 */
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+-		struct l2cap_chan *chan = l2cap_pi(sk)->chan;
++		struct l2cap_chan *chan;
++
++		lock_sock_nested(sk, L2CAP_NESTING_NORMAL);
++		chan = l2cap_chan_hold_unless_zero(l2cap_pi(sk)->chan);
++		release_sock(sk);
++		if (!chan) {
++			/* l2cap_conn_del() already tearing this child down */
++			sock_put(sk);
++			continue;
++		}
+ 
+ 		BT_DBG("child chan %pK state %s", chan,
+ 		       state_to_string(chan->state));
+ 
+-		l2cap_chan_hold(chan);
+ 		l2cap_chan_lock(chan);
+-
+-		__clear_chan_timer(chan);
+-		l2cap_chan_close(chan, ECONNRESET);
+-		l2cap_sock_kill(sk);
+-
++		/* Since we cannot call l2cap_chan_close() without
++		 * conn->lock, schedule its timer to trigger the close
++		 * and cleanup of this channel.
++		 */
++		if (chan->conn)
++			__set_chan_timer(chan, 0);
+ 		l2cap_chan_unlock(chan);
++
+ 		l2cap_chan_put(chan);
++		sock_put(sk);
+ 	}
+ }
+ 
+@@ -1243,6 +1287,9 @@ static struct l2cap_chan *l2cap_sock_new_connection_cb(struct l2cap_chan *chan)
+ {
+ 	struct sock *sk, *parent = chan->data;
+ 
++	if (!parent)
++		return NULL;
++
+ 	lock_sock(parent);
+ 
+ 	/* Check for backlog size */
+@@ -1374,6 +1421,9 @@ static void l2cap_sock_state_change_cb(struct l2cap_chan *chan, int state,
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	sk->sk_state = state;
+ 
+ 	if (err)
+@@ -1395,6 +1445,14 @@ static struct sk_buff *l2cap_sock_alloc_skb_cb(struct l2cap_chan *chan,
+ 	if (!skb)
+ 		return ERR_PTR(err);
+ 
++	/* Channel lock is released before requesting new skb and then
++	 * reacquired thus we need to recheck channel state.
++	 */
++	if (chan->state != BT_CONNECTED) {
++		kfree_skb(skb);
++		return ERR_PTR(-ENOTCONN);
++	}
++
+ 	skb->priority = sk->sk_priority;
+ 
+ 	bt_cb(skb)->l2cap.chan = chan;
+@@ -1407,6 +1465,9 @@ static void l2cap_sock_ready_cb(struct l2cap_chan *chan)
+ 	struct sock *sk = chan->data;
+ 	struct sock *parent;
+ 
++	if (!sk)
++		return;
++
+ 	lock_sock(sk);
+ 
+ 	parent = bt_sk(sk)->parent;
+@@ -1439,6 +1500,9 @@ static void l2cap_sock_resume_cb(struct l2cap_chan *chan)
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	if (test_and_clear_bit(FLAG_PENDING_SECURITY, &chan->flags)) {
+ 		sk->sk_state = BT_CONNECTED;
+ 		chan->state = BT_CONNECTED;
+@@ -1461,6 +1525,9 @@ static long l2cap_sock_get_sndtimeo_cb(struct l2cap_chan *chan)
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return 0;
++
+ 	return sk->sk_sndtimeo;
+ }
+ 
+@@ -1615,6 +1682,8 @@ static struct sock *l2cap_sock_alloc(struct net *net, struct socket *sock,
+ 	chan = l2cap_chan_create();
+ 	if (!chan) {
+ 		sk_free(sk);
++		if (sock)
++			sock->sk = NULL;
+ 		return NULL;
+ 	}
+ 
+diff --git a/net/bluetooth/mgmt.c b/net/bluetooth/mgmt.c
+index 9ffabc8105..3797f139b0 100644
+--- a/net/bluetooth/mgmt.c
++++ b/net/bluetooth/mgmt.c
+@@ -3560,6 +3560,10 @@ static int pair_device(struct sock *sk, struct hci_dev *hdev, void *data,
+ 		 * will be kept and this function does nothing.
+ 		 */
+ 		p = hci_conn_params_add(hdev, &cp->addr.bdaddr, addr_type);
++		if (!p) {
++			err = -EIO;
++			goto unlock;
++		}
+ 
+ 		if (p->auto_connect == HCI_AUTO_CONN_EXPLICIT)
+ 			p->auto_connect = HCI_AUTO_CONN_DISABLED;
+@@ -5617,6 +5621,9 @@ static bool ltk_is_valid(struct mgmt_ltk_info *key)
+ 	if (key->master != 0x00 && key->master != 0x01)
+ 		return false;
+ 
++	if (key->enc_size > sizeof(key->val))
++		return false;
++
+ 	switch (key->addr.type) {
+ 	case BDADDR_LE_PUBLIC:
+ 		return true;
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+index 2a4427cd11..5ed40814a0 100644
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -996,6 +996,23 @@ int rfcomm_send_rpn(struct rfcomm_session *s, int cr, u8 dlci,
+ 	return rfcomm_send_frame(s, buf, ptr - buf);
+ }
+ 
++int rfcomm_dlc_send_rpn(struct rfcomm_dlc *d, u8 bit_rate, u8 data_bits,
++			u8 stop_bits, u8 parity, u8 flow_ctrl_settings,
++			u8 xon_char, u8 xoff_char, u16 param_mask)
++{
++	int err = -ENOTCONN;
++
++	rfcomm_lock();
++	if (d->session)
++		err = rfcomm_send_rpn(d->session, 1, d->dlci, bit_rate,
++				      data_bits, stop_bits, parity,
++				      flow_ctrl_settings, xon_char, xoff_char,
++				      param_mask);
++	rfcomm_unlock();
++
++	return err;
++}
++
+ static int rfcomm_send_rls(struct rfcomm_session *s, int cr, u8 dlci, u8 status)
+ {
+ 	struct rfcomm_hdr *hdr;
+@@ -1282,7 +1299,10 @@ static struct rfcomm_session *rfcomm_recv_disc(struct rfcomm_session *s,
+ 	return s;
+ }
+ 
+-void rfcomm_dlc_accept(struct rfcomm_dlc *d)
++/* Must be called with rfcomm_mutex held, so that the session cannot be
++ * unlinked from under us.
++ */
++static void __rfcomm_dlc_accept(struct rfcomm_dlc *d)
+ {
+ 	struct sock *sk = d->session->sock->sk;
+ 	struct l2cap_conn *conn = l2cap_pi(sk)->chan->conn;
+@@ -1304,6 +1324,21 @@ void rfcomm_dlc_accept(struct rfcomm_dlc *d)
+ 	rfcomm_send_msc(d->session, 1, d->dlci, d->v24_sig);
+ }
+ 
++void rfcomm_dlc_accept(struct rfcomm_dlc *d)
++{
++	rfcomm_lock();
++
++	/* rfcomm_recv_disc() sets the dlc state to BT_CLOSED before calling
++	 * __rfcomm_dlc_close(), so the RFCOMM_DEFER_SETUP handshake there is
++	 * skipped and the session can already be unlinked by the time the
++	 * deferred accept runs from rfcomm_sock_recvmsg().
++	 */
++	if (d->session)
++		__rfcomm_dlc_accept(d);
++
++	rfcomm_unlock();
++}
++
+ static void rfcomm_check_accept(struct rfcomm_dlc *d)
+ {
+ 	if (rfcomm_check_security(d)) {
+@@ -1316,7 +1351,7 @@ static void rfcomm_check_accept(struct rfcomm_dlc *d)
+ 			d->state_change(d, 0);
+ 			rfcomm_dlc_unlock(d);
+ 		} else
+-			rfcomm_dlc_accept(d);
++			__rfcomm_dlc_accept(d);
+ 	} else {
+ 		set_bit(RFCOMM_AUTH_PENDING, &d->flags);
+ 		rfcomm_dlc_set_timer(d, RFCOMM_AUTH_TIMEOUT);
+@@ -1916,7 +1951,7 @@ static void rfcomm_process_dlcs(struct rfcomm_session *s)
+ 					d->state_change(d, 0);
+ 					rfcomm_dlc_unlock(d);
+ 				} else
+-					rfcomm_dlc_accept(d);
++					__rfcomm_dlc_accept(d);
+ 			}
+ 			continue;
+ 		} else if (test_and_clear_bit(RFCOMM_AUTH_REJECT, &d->flags)) {
+@@ -1953,7 +1988,7 @@ static struct rfcomm_session *rfcomm_process_rx(struct rfcomm_session *s)
+ 	/* Get data directly from socket receive queue without copying it. */
+ 	while ((skb = skb_dequeue(&sk->sk_receive_queue))) {
+ 		skb_orphan(skb);
+-		if (!skb_linearize(skb)) {
++		if (!skb_linearize(skb) && sk->sk_state != BT_CLOSED) {
+ 			s = rfcomm_recv_frame(s, skb);
+ 			if (!s)
+ 				break;
+diff --git a/net/bluetooth/rfcomm/sock.c b/net/bluetooth/rfcomm/sock.c
+index e8922de3c7..839110f00e 100644
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -124,7 +124,7 @@ static struct sock *__rfcomm_get_listen_sock_by_addr(u8 channel, bdaddr_t *src)
+ }
+ 
+ /* Find socket with channel and source bdaddr.
+- * Returns closest match.
++ * Returns closest match with an extra reference held.
+  */
+ static struct sock *rfcomm_get_sock_by_channel(int state, u8 channel, bdaddr_t *src)
+ {
+@@ -138,15 +138,25 @@ static struct sock *rfcomm_get_sock_by_channel(int state, u8 channel, bdaddr_t *
+ 
+ 		if (rfcomm_pi(sk)->channel == channel) {
+ 			/* Exact match. */
+-			if (!bacmp(&rfcomm_pi(sk)->src, src))
++			if (!bacmp(&rfcomm_pi(sk)->src, src)) {
++				sock_hold(sk);
+ 				break;
++			}
+ 
+ 			/* Closest match */
+-			if (!bacmp(&rfcomm_pi(sk)->src, BDADDR_ANY))
++			if (!bacmp(&rfcomm_pi(sk)->src, BDADDR_ANY)) {
++				if (sk1)
++					sock_put(sk1);
++
+ 				sk1 = sk;
++				sock_hold(sk1);
++			}
+ 		}
+ 	}
+ 
++	if (sk && sk1)
++		sock_put(sk1);
++
+ 	read_unlock(&rfcomm_sk_list.lock);
+ 
+ 	return sk ? sk : sk1;
+@@ -182,6 +192,8 @@ static void rfcomm_sock_cleanup_listen(struct sock *parent)
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+ 		rfcomm_sock_close(sk);
+ 		rfcomm_sock_kill(sk);
++		/* Drop the reference handed back by bt_accept_dequeue(). */
++		sock_put(sk);
+ 	}
+ 
+ 	parent->sk_state  = BT_CLOSED;
+@@ -498,8 +510,13 @@ static int rfcomm_sock_accept(struct socket *sock, struct socket *newsock, int f
+ 		}
+ 
+ 		nsk = bt_accept_dequeue(sk, newsock);
+-		if (nsk)
++		if (nsk) {
++			/* Drop the bridging ref from bt_accept_dequeue();
++			 * the grafted socket keeps nsk alive from here.
++			 */
++			sock_put(nsk);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;
+@@ -807,6 +824,16 @@ static int rfcomm_sock_getsockopt_old(struct socket *sock, int optname, char __u
+ 			break;
+ 		}
+ 
++		/* d->defer_setup is never cleared, and rfcomm_recv_disc()
++		 * forces BT_CLOSED before calling __rfcomm_dlc_close(), so
++		 * the RFCOMM_DEFER_SETUP early return there is skipped and
++		 * rfcomm_dlc_unlink() has already cleared d->session.
++		 */
++		if (!rfcomm_pi(sk)->dlc->session) {
++			err = -ENOTCONN;
++			break;
++		}
++
+ 		l2cap_sk = rfcomm_pi(sk)->dlc->session->sock->sk;
+ 		conn = l2cap_pi(l2cap_sk)->chan->conn;
+ 
+@@ -896,9 +923,7 @@ static int rfcomm_sock_ioctl(struct socket *sock, unsigned int cmd, unsigned lon
+ 
+ 	if (err == -ENOIOCTLCMD) {
+ #ifdef CONFIG_BT_RFCOMM_TTY
+-		lock_sock(sk);
+ 		err = rfcomm_dev_ioctl(sk, cmd, (void __user *) arg);
+-		release_sock(sk);
+ #else
+ 		err = -EOPNOTSUPP;
+ #endif
+@@ -955,6 +980,7 @@ int rfcomm_connect_ind(struct rfcomm_session *s, u8 channel, struct rfcomm_dlc *
+ {
+ 	struct sock *sk, *parent;
+ 	bdaddr_t src, dst;
++	bool defer_setup = false;
+ 	int result = 0;
+ 
+ 	BT_DBG("session %pK channel %d", s, channel);
+@@ -968,6 +994,11 @@ int rfcomm_connect_ind(struct rfcomm_session *s, u8 channel, struct rfcomm_dlc *
+ 
+ 	bh_lock_sock(parent);
+ 
++	if (parent->sk_state != BT_LISTEN)
++		goto done;
++
++	defer_setup = test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags);
++
+ 	/* Check for backlog size */
+ 	if (sk_acceptq_is_full(parent)) {
+ 		BT_DBG("backlog full %d", parent->sk_ack_backlog);
+@@ -995,9 +1026,11 @@ int rfcomm_connect_ind(struct rfcomm_session *s, u8 channel, struct rfcomm_dlc *
+ done:
+ 	bh_unlock_sock(parent);
+ 
+-	if (test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags))
++	if (defer_setup)
+ 		parent->sk_state_change(parent);
+ 
++	sock_put(parent);
++
+ 	return result;
+ }
+ 
+diff --git a/net/bluetooth/rfcomm/tty.c b/net/bluetooth/rfcomm/tty.c
+index d3f29174ca..e29f07a34d 100644
+--- a/net/bluetooth/rfcomm/tty.c
++++ b/net/bluetooth/rfcomm/tty.c
+@@ -878,7 +878,7 @@ static void rfcomm_tty_set_termios(struct tty_struct *tty, struct ktermios *old)
+ 
+ 	BT_DBG("tty %pK termios %pK", tty, old);
+ 
+-	if (!dev || !dev->dlc || !dev->dlc->session)
++	if (!dev || !dev->dlc)
+ 		return;
+ 
+ 	/* Handle turning off CRTSCTS */
+@@ -999,9 +999,8 @@ static void rfcomm_tty_set_termios(struct tty_struct *tty, struct ktermios *old)
+ 	}
+ 
+ 	if (changes)
+-		rfcomm_send_rpn(dev->dlc->session, 1, dev->dlc->dlci, baud,
+-				data_bits, stop_bits, parity,
+-				RFCOMM_RPN_FLOW_NONE, x_on, x_off, changes);
++		rfcomm_dlc_send_rpn(dev->dlc, baud, data_bits, stop_bits, parity,
++				    RFCOMM_RPN_FLOW_NONE, x_on, x_off, changes);
+ }
+ 
+ static void rfcomm_tty_throttle(struct tty_struct *tty)
+diff --git a/net/bluetooth/sco.c b/net/bluetooth/sco.c
+index 4c20ceaf30..b02c1abb96 100644
+--- a/net/bluetooth/sco.c
++++ b/net/bluetooth/sco.c
+@@ -298,6 +298,8 @@ static void sco_recv_frame(struct sco_conn *conn, struct sk_buff *skb)
+ 
+ 	sco_conn_lock(conn);
+ 	sk = conn->sk;
++	if (sk)
++		sock_hold(sk);
+ 	sco_conn_unlock(conn);
+ 
+ 	if (!sk)
+@@ -306,11 +308,15 @@ static void sco_recv_frame(struct sco_conn *conn, struct sk_buff *skb)
+ 	BT_DBG("sk %pK len %d", sk, skb->len);
+ 
+ 	if (sk->sk_state != BT_CONNECTED)
+-		goto drop;
++		goto drop_put;
+ 
+-	if (!sock_queue_rcv_skb(sk, skb))
++	if (!sock_queue_rcv_skb(sk, skb)) {
++		sock_put(sk);
+ 		return;
++	}
+ 
++drop_put:
++	sock_put(sk);
+ drop:
+ 	kfree_skb(skb);
+ }
+@@ -376,6 +382,8 @@ static void sco_sock_cleanup_listen(struct sock *parent)
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+ 		sco_sock_close(sk);
+ 		sco_sock_kill(sk);
++		/* Drop the reference handed back by bt_accept_dequeue(). */
++		sock_put(sk);
+ 	}
+ 
+ 	parent->sk_state  = BT_CLOSED;
+@@ -392,6 +400,13 @@ static void sco_sock_kill(struct sock *sk)
+ 
+ 	BT_DBG("sk %pK state %d", sk, sk->sk_state);
+ 
++	/* Sock is dead, so set conn->sk to NULL to avoid possible UAF */
++	if (sco_pi(sk)->conn) {
++		sco_conn_lock(sco_pi(sk)->conn);
++		sco_pi(sk)->conn->sk = NULL;
++		sco_conn_unlock(sco_pi(sk)->conn);
++	}
++
+ 	/* Kill poor orphan */
+ 	bt_sock_unlink(&sco_sk_list, sk);
+ 	sock_set_flag(sk, SOCK_DEAD);
+@@ -642,8 +657,13 @@ static int sco_sock_accept(struct socket *sock, struct socket *newsock,
+ 		}
+ 
+ 		ch = bt_accept_dequeue(sk, newsock);
+-		if (ch)
++		if (ch) {
++			/* Drop the bridging ref from bt_accept_dequeue();
++			 * the grafted socket keeps ch alive from here.
++			 */
++			sock_put(ch);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;

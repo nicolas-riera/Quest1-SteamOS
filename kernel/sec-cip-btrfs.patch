@@ -1,0 +1,409 @@
+btrfs: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  19ea40dddf18 36f1706fa CVE-2021-4149
+    Qu Wenruo: btrfs: unlock newly allocated extent buffer after error
+  f7e942b5bb35 44ab5fcfd CVE-2022-49033
+    ChenXiaoSong: btrfs: qgroup: fix sleep from invalid context bug in btrfs_qgroup_inherit()
+  b31cb5a6eb7a 640f4298d CVE-2023-54032
+    Filipe Manana: btrfs: fix race when deleting quota root from the dirty cow roots list
+  e110f8911ddb 2d058dccf CVE-2023-54224
+    Filipe Manana: btrfs: fix lockdep splat and potential deadlock after failure running delayed items
+  7411055db5ce 98c250e5a CVE-2024-35936
+    David Sterba: btrfs: handle chunk tree lookup error in btrfs_relocate_sys_chunks()
+  3c6ee34c6f9c 8ec31fc4b CVE-2024-35935
+    David Sterba: btrfs: send: handle path ref underflow in header iterate_inode_ref()
+  2f7ef5bb4a2f 09be185f0 CVE-2024-35849
+    Johannes Thumshirn: btrfs: fix information leak in btrfs_ioctl_logical_to_ino()
+  b8ccef048354 f5316dd41 CVE-2024-46840
+    Josef Bacik: btrfs: clean up our handling of refs == 0 in snapshot delete
+  41fd1e94066a e12539e99 CVE-2024-49867
+    Filipe Manana: btrfs: wait for fixup workers before stopping cleaner kthread during umount
+  e2f0943cf373 70f157e7c CVE-2025-21753
+    Filipe Manana: btrfs: fix use-after-free when attempting to join an aborted transaction
+  7081929ab257 772f856cf CVE-2024-26644
+    Omar Sandoval: btrfs: don't abort filesystem when attempting to snapshot deleted subvolume
+  dff4f9ff5d7f 4afcfb354 CVE-2025-40205
+    Anderson Nascimento: btrfs: avoid potential out-of-bounds in btrfs_encode_fh()
+  5037b342825d ea3f11c4e CVE-2025-71194
+    Robbie Ko: btrfs: fix deadlock in wait_current_trans() due to ignored transaction type
+  973e57c726c1 98907aea3 CVE-2026-46159
+    Yochai Eisenrich: btrfs: fix btrfs_ioctl_space_info() slot_count TOCTOU which can lead to info-leak
+  1b1937eb08f5 623cbbe5e CVE-2026-64593
+    Qu Wenruo: btrfs: do not trim a device which is not writeable
+
+diff --git a/fs/btrfs/backref.c b/fs/btrfs/backref.c
+index 00c9a9e719..c676633c62 100644
+--- a/fs/btrfs/backref.c
++++ b/fs/btrfs/backref.c
+@@ -1990,20 +1990,14 @@ struct btrfs_data_container *init_data_container(u32 total_bytes)
+ 	size_t alloc_bytes;
+ 
+ 	alloc_bytes = max_t(size_t, total_bytes, sizeof(*data));
+-	data = vmalloc(alloc_bytes);
++	data = vzalloc(alloc_bytes);
+ 	if (!data)
+ 		return ERR_PTR(-ENOMEM);
+ 
+-	if (total_bytes >= sizeof(*data)) {
++	if (total_bytes >= sizeof(*data))
+ 		data->bytes_left = total_bytes - sizeof(*data);
+-		data->bytes_missing = 0;
+-	} else {
++	else
+ 		data->bytes_missing = sizeof(*data) - total_bytes;
+-		data->bytes_left = 0;
+-	}
+-
+-	data->elem_cnt = 0;
+-	data->elem_missed = 0;
+ 
+ 	return data;
+ }
+diff --git a/fs/btrfs/delayed-inode.c b/fs/btrfs/delayed-inode.c
+index 09fa5af978..a108206a2b 100644
+--- a/fs/btrfs/delayed-inode.c
++++ b/fs/btrfs/delayed-inode.c
+@@ -1187,20 +1187,33 @@ static int __btrfs_run_delayed_items(struct btrfs_trans_handle *trans,
+ 		ret = __btrfs_commit_inode_delayed_items(trans, path,
+ 							 curr_node);
+ 		if (ret) {
+-			btrfs_release_delayed_node(curr_node);
+-			curr_node = NULL;
+ 			btrfs_abort_transaction(trans, root, ret);
+ 			break;
+ 		}
+ 
+ 		prev_node = curr_node;
+ 		curr_node = btrfs_next_delayed_node(curr_node);
++		/*
++		 * See the comment below about releasing path before releasing
++		 * node. If the commit of delayed items was successful the path
++		 * should always be released, but in case of an error, it may
++		 * point to locked extent buffers (a leaf at the very least).
++		 */
++		ASSERT(path->nodes[0] == NULL);
+ 		btrfs_release_delayed_node(prev_node);
+ 	}
+ 
++	/*
++	 * Release the path to avoid a potential deadlock and lockdep splat when
++	 * releasing the delayed node, as that requires taking the delayed node's
++	 * mutex. If another task starts running delayed items before we take
++	 * the mutex, it will first lock the mutex and then it may try to lock
++	 * the same btree path (leaf).
++	 */
++	btrfs_free_path(path);
++
+ 	if (curr_node)
+ 		btrfs_release_delayed_node(curr_node);
+-	btrfs_free_path(path);
+ 	trans->block_rsv = block_rsv;
+ 
+ 	return ret;
+diff --git a/fs/btrfs/disk-io.c b/fs/btrfs/disk-io.c
+index de63cb9bc6..1e7620c68d 100644
+--- a/fs/btrfs/disk-io.c
++++ b/fs/btrfs/disk-io.c
+@@ -4125,6 +4125,17 @@ static void btrfs_destroy_all_ordered_extents(struct btrfs_fs_info *fs_info)
+ 	}
+ 	spin_unlock(&fs_info->ordered_root_lock);
+ 
++	/*
++	 * Wait for any fixup workers to complete.
++	 * If we don't wait for them here and they are still running by the time
++	 * we call kthread_stop() against the cleaner kthread further below, we
++	 * get an use-after-free on the cleaner because the fixup worker adds an
++	 * inode to the list of delayed iputs and then attempts to wakeup the
++	 * cleaner kthread, which was already stopped and destroyed. We parked
++	 * already the cleaner, but below we run all pending delayed iputs.
++	 */
++	btrfs_flush_workqueue(fs_info->fixup_workers);
++
+ 	/*
+ 	 * We need this here because if we've been flipped read-only we won't
+ 	 * get sync() from the umount, so we need to make sure any ordered
+diff --git a/fs/btrfs/export.c b/fs/btrfs/export.c
+index 92f80ed642..6164b1b14a 100644
+--- a/fs/btrfs/export.c
++++ b/fs/btrfs/export.c
+@@ -20,7 +20,11 @@ static int btrfs_encode_fh(struct inode *inode, u32 *fh, int *max_len,
+ 	int type;
+ 
+ 	if (parent && (len < BTRFS_FID_SIZE_CONNECTABLE)) {
+-		*max_len = BTRFS_FID_SIZE_CONNECTABLE;
++		if (BTRFS_I(inode)->root->root_key.objectid !=
++		    BTRFS_I(parent)->root->root_key.objectid)
++			*max_len = BTRFS_FID_SIZE_CONNECTABLE_ROOT;
++		else
++			*max_len = BTRFS_FID_SIZE_CONNECTABLE;
+ 		return FILEID_INVALID;
+ 	} else if (len < BTRFS_FID_SIZE_NON_CONNECTABLE) {
+ 		*max_len = BTRFS_FID_SIZE_NON_CONNECTABLE;
+@@ -42,6 +46,8 @@ static int btrfs_encode_fh(struct inode *inode, u32 *fh, int *max_len,
+ 		parent_root_id = BTRFS_I(parent)->root->objectid;
+ 
+ 		if (parent_root_id != fid->root_objectid) {
++			if (*max_len < BTRFS_FID_SIZE_CONNECTABLE_ROOT)
++				return FILEID_INVALID;
+ 			fid->parent_root_objectid = parent_root_id;
+ 			len = BTRFS_FID_SIZE_CONNECTABLE_ROOT;
+ 			type = FILEID_BTRFS_WITH_PARENT_ROOT;
+diff --git a/fs/btrfs/extent-tree.c b/fs/btrfs/extent-tree.c
+index 3bb731b215..ae51dd6dbe 100644
+--- a/fs/btrfs/extent-tree.c
++++ b/fs/btrfs/extent-tree.c
+@@ -8037,6 +8037,7 @@ struct extent_buffer *btrfs_alloc_tree_block(struct btrfs_trans_handle *trans,
+ out_free_delayed:
+ 	btrfs_free_delayed_extent_op(extent_op);
+ out_free_buf:
++	btrfs_tree_unlock(buf);
+ 	free_extent_buffer(buf);
+ out_free_reserved:
+ 	btrfs_free_reserved_extent(root, ins.objectid, ins.offset, 0);
+@@ -8114,7 +8115,15 @@ static noinline void reada_walk_down(struct btrfs_trans_handle *trans,
+ 		/* We don't care about errors in readahead. */
+ 		if (ret < 0)
+ 			continue;
+-		BUG_ON(refs == 0);
++
++		/*
++		 * This could be racey, it's conceivable that we raced and end
++		 * up with a bogus refs count, if that's the case just skip, if
++		 * we are actually corrupt we will notice when we look up
++		 * everything again with our locks.
++		 */
++		if (refs == 0)
++			continue;
+ 
+ 		if (wc->stage == DROP_REFERENCE) {
+ 			if (refs == 1)
+@@ -8420,7 +8429,11 @@ static noinline int walk_down_proc(struct btrfs_trans_handle *trans,
+ 		BUG_ON(ret == -ENOMEM);
+ 		if (ret)
+ 			return ret;
+-		BUG_ON(wc->refs[level] == 0);
++		if (unlikely(wc->refs[level] == 0)) {
++			btrfs_err(root->fs_info, "bytenr %llu has 0 references, expect > 0",
++				  eb->start);
++			return -EUCLEAN;
++		}
+ 	}
+ 
+ 	if (wc->stage == DROP_REFERENCE) {
+@@ -8523,8 +8536,9 @@ static noinline int do_walk_down(struct btrfs_trans_handle *trans,
+ 		goto out_unlock;
+ 
+ 	if (unlikely(wc->refs[level - 1] == 0)) {
+-		btrfs_err(root->fs_info, "Missing references.");
+-		ret = -EIO;
++		btrfs_err(root->fs_info, "bytenr %llu has 0 references, expect > 0",
++			  bytenr);
++		ret = -EUCLEAN;
+ 		goto out_unlock;
+ 	}
+ 	*lookup_info = 0;
+@@ -8691,7 +8705,12 @@ static noinline int walk_up_proc(struct btrfs_trans_handle *trans,
+ 				path->locks[level] = 0;
+ 				return ret;
+ 			}
+-			BUG_ON(wc->refs[level] == 0);
++			if (unlikely(wc->refs[level] == 0)) {
++				btrfs_tree_unlock_rw(eb, path->locks[level]);
++				btrfs_err(root->fs_info, "bytenr %llu has 0 references, expect > 0",
++					  eb->start);
++				return -EUCLEAN;
++			}
+ 			if (wc->refs[level] == 1) {
+ 				btrfs_tree_unlock_rw(eb, path->locks[level]);
+ 				path->locks[level] = 0;
+@@ -10746,12 +10765,17 @@ static int btrfs_trim_free_extents(struct btrfs_device *device,
+ 
+ 	*trimmed = 0;
+ 
+-	/* Discard not supported = nothing to do. */
+-	if (!blk_queue_discard(bdev_get_queue(device->bdev)))
++	/*
++	 * The caller does not filter out missing devices, and a device that
++	 * was missing at mount and later rescanned has its missing flag
++	 * cleared while bdev is still NULL and writeable is still unset.
++	 * Skip those here.
++	 */
++	if (!device->writeable || !device->bdev)
+ 		return 0;
+ 
+-	/* Not writeable = nothing to do. */
+-	if (!device->writeable)
++	/* Discard not supported = nothing to do. */
++	if (!blk_queue_discard(bdev_get_queue(device->bdev)))
+ 		return 0;
+ 
+ 	/* No free space = nothing to do. */
+diff --git a/fs/btrfs/ioctl.c b/fs/btrfs/ioctl.c
+index f35e18e76f..cf2c251852 100644
+--- a/fs/btrfs/ioctl.c
++++ b/fs/btrfs/ioctl.c
+@@ -669,6 +669,9 @@ static int create_snapshot(struct btrfs_root *root, struct inode *dir,
+ 	if (!test_bit(BTRFS_ROOT_REF_COWS, &root->state))
+ 		return -EINVAL;
+ 
++	if (btrfs_root_refs(&root->root_item) == 0)
++		return -ENOENT;
++
+ 	atomic_inc(&root->will_be_snapshoted);
+ 	smp_mb__after_atomic();
+ 	btrfs_wait_for_no_snapshoting_writes(root);
+@@ -4285,7 +4288,7 @@ static long btrfs_ioctl_space_info(struct btrfs_root *root, void __user *arg)
+ 		return -ENOMEM;
+ 
+ 	space_args.total_spaces = 0;
+-	dest = kmalloc(alloc_size, GFP_NOFS);
++	dest = kzalloc(alloc_size, GFP_NOFS);
+ 	if (!dest)
+ 		return -ENOMEM;
+ 	dest_orig = dest;
+@@ -4344,7 +4347,8 @@ static long btrfs_ioctl_space_info(struct btrfs_root *root, void __user *arg)
+ 	user_dest = (struct btrfs_ioctl_space_info __user *)
+ 		(arg + sizeof(struct btrfs_ioctl_space_args));
+ 
+-	if (copy_to_user(user_dest, dest_orig, alloc_size))
++	if (copy_to_user(user_dest, dest_orig,
++		 space_args.total_spaces * sizeof(*dest_orig)))
+ 		ret = -EFAULT;
+ 
+ 	kfree(dest_orig);
+diff --git a/fs/btrfs/qgroup.c b/fs/btrfs/qgroup.c
+index bc4cc417e7..aed65e40ba 100644
+--- a/fs/btrfs/qgroup.c
++++ b/fs/btrfs/qgroup.c
+@@ -1012,7 +1012,9 @@ int btrfs_quota_disable(struct btrfs_trans_handle *trans,
+ 	if (ret)
+ 		goto out;
+ 
++	spin_lock(&fs_info->trans_lock);
+ 	list_del(&quota_root->dirty_list);
++	spin_unlock(&fs_info->trans_lock);
+ 
+ 	btrfs_tree_lock(quota_root->node);
+ 	clean_tree_block(trans, tree_root->fs_info, quota_root->node);
+@@ -1945,13 +1947,7 @@ int btrfs_qgroup_inherit(struct btrfs_trans_handle *trans,
+ 		dstgroup->rsv_rfer = inherit->lim.rsv_rfer;
+ 		dstgroup->rsv_excl = inherit->lim.rsv_excl;
+ 
+-		ret = update_qgroup_limit_item(trans, quota_root, dstgroup);
+-		if (ret) {
+-			fs_info->qgroup_flags |= BTRFS_QGROUP_STATUS_FLAG_INCONSISTENT;
+-			btrfs_info(fs_info, "unable to update quota limit for %llu",
+-			       dstgroup->qgroupid);
+-			goto unlock;
+-		}
++		qgroup_dirty(fs_info, dstgroup);
+ 	}
+ 
+ 	if (srcid) {
+diff --git a/fs/btrfs/send.c b/fs/btrfs/send.c
+index de0ebb3b3c..f46d088a7e 100644
+--- a/fs/btrfs/send.c
++++ b/fs/btrfs/send.c
+@@ -934,7 +934,15 @@ static int iterate_inode_ref(struct btrfs_root *root, struct btrfs_path *path,
+ 					ret = PTR_ERR(start);
+ 					goto out;
+ 				}
+-				BUG_ON(start < p->buf);
++				if (unlikely(start < p->buf)) {
++					btrfs_err(root->fs_info,
++			"send: path ref buffer underflow for key (%llu %u %llu)",
++						  found_key->objectid,
++						  found_key->type,
++						  found_key->offset);
++					ret = -EINVAL;
++					goto out;
++				}
+ 			}
+ 			p->start = start;
+ 		} else {
+diff --git a/fs/btrfs/transaction.c b/fs/btrfs/transaction.c
+index f0675b7c95..7be5f27a25 100644
+--- a/fs/btrfs/transaction.c
++++ b/fs/btrfs/transaction.c
+@@ -182,8 +182,10 @@ loop:
+ 	cur_trans = fs_info->running_transaction;
+ 	if (cur_trans) {
+ 		if (cur_trans->aborted) {
++			const int abort_error = cur_trans->aborted;
++
+ 			spin_unlock(&fs_info->trans_lock);
+-			return cur_trans->aborted;
++			return abort_error;
+ 		}
+ 		if (btrfs_blocked_trans_types[cur_trans->state] & type) {
+ 			spin_unlock(&fs_info->trans_lock);
+@@ -402,13 +404,14 @@ static inline int is_transaction_blocked(struct btrfs_transaction *trans)
+  * when this is done, it is safe to start a new transaction, but the current
+  * transaction might not be fully on disk.
+  */
+-static void wait_current_trans(struct btrfs_root *root)
++static void wait_current_trans(struct btrfs_root *root, unsigned int type)
+ {
+ 	struct btrfs_transaction *cur_trans;
+ 
+ 	spin_lock(&root->fs_info->trans_lock);
+ 	cur_trans = root->fs_info->running_transaction;
+-	if (cur_trans && is_transaction_blocked(cur_trans)) {
++	if (cur_trans && is_transaction_blocked(cur_trans) &&
++	    (btrfs_blocked_trans_types[cur_trans->state] & type)) {
+ 		atomic_inc(&cur_trans->use_count);
+ 		spin_unlock(&root->fs_info->trans_lock);
+ 
+@@ -520,12 +523,12 @@ again:
+ 		sb_start_intwrite(root->fs_info->sb);
+ 
+ 	if (may_wait_transaction(root, type))
+-		wait_current_trans(root);
++		wait_current_trans(root, type);
+ 
+ 	do {
+ 		ret = join_transaction(root, type);
+ 		if (ret == -EBUSY) {
+-			wait_current_trans(root);
++			wait_current_trans(root, type);
+ 			if (unlikely(type == TRANS_ATTACH))
+ 				ret = -ENOENT;
+ 		}
+@@ -752,7 +755,7 @@ out:
+ void btrfs_throttle(struct btrfs_root *root)
+ {
+ 	if (!atomic_read(&root->fs_info->open_ioctl_trans))
+-		wait_current_trans(root);
++		wait_current_trans(root, TRANS_START);
+ }
+ 
+ static int should_end_transaction(struct btrfs_trans_handle *trans,
+diff --git a/fs/btrfs/volumes.c b/fs/btrfs/volumes.c
+index d6383d362e..6f145c4b4f 100644
+--- a/fs/btrfs/volumes.c
++++ b/fs/btrfs/volumes.c
+@@ -2900,7 +2900,17 @@ again:
+ 			mutex_unlock(&root->fs_info->delete_unused_bgs_mutex);
+ 			goto error;
+ 		}
+-		BUG_ON(ret == 0); /* Corruption */
++		if (ret == 0) {
++			/*
++			 * On the first search we would find chunk tree with
++			 * offset -1, which is not possible. On subsequent
++			 * loops this would find an existing item on an invalid
++			 * offset (one less than the previous one, wrong
++			 * alignment and size).
++			 */
++			ret = -EUCLEAN;
++			goto error;
++		}
+ 
+ 		ret = btrfs_previous_item(chunk_root, path, key.objectid,
+ 					  key.type);

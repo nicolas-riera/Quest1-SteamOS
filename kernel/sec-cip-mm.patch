@@ -1,0 +1,204 @@
+mm: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  01e67e04c281 549d58e28 CVE-2022-49077
+    Paolo Bonzini: mmmremap.c: avoid pointless invalidate_range_start/end on mremap(old_size=0)
+  eeaa345e1285 a04efb947 CVE-2022-49700
+    Jann Horn: mm/slub: add missing TID updates on slab deactivation
+  7e9c323c52b3 e5377a5cc CVE-2022-48659
+    Chao Yu: mm/slub: fix to return errno if kmalloc() fails
+  7717fc1a12f8 e407c5d86 CVE-2023-52932
+    Longlong Xia: mm/swapfile: add cond_resched() in get_swap_pages()
+  9319b647902c c6db6ae56 CVE-2024-26720
+    Zach O'Keefe: mm/writeback: fix possible divide-by-zero in wb_dirty_limits(), again
+  30139c702048 087c0e236 CVE-2024-42102
+    Jan Kara: Revert "mm/writeback: fix possible divide-by-zero in wb_dirty_limits(), again"
+  385d838df280 311ee7400 CVE-2024-42131
+    Jan Kara: mm: avoid overflows in dirty throttling logic
+  046667c4d319 0365522db CVE-2024-45021
+    Al Viro: memcg_write_event_control(): fix a user-triggerable oops
+
+diff --git a/mm/memcontrol.c b/mm/memcontrol.c
+index 617feca8d0..c20d6f403a 100644
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -3925,9 +3925,12 @@ static ssize_t memcg_write_event_control(struct kernfs_open_file *of,
+ 	buf = endp + 1;
+ 
+ 	cfd = simple_strtoul(buf, &endp, 10);
+-	if ((*endp != ' ') && (*endp != '\0'))
++	if (*endp == '\0')
++		buf = endp;
++	else if (*endp == ' ')
++		buf = endp + 1;
++	else
+ 		return -EINVAL;
+-	buf = endp + 1;
+ 
+ 	event = kzalloc(sizeof(*event), GFP_KERNEL);
+ 	if (!event)
+diff --git a/mm/mremap.c b/mm/mremap.c
+index 450b306d47..c8551e7d68 100644
+--- a/mm/mremap.c
++++ b/mm/mremap.c
+@@ -187,6 +187,9 @@ unsigned long move_page_tables(struct vm_area_struct *vma,
+ 	unsigned long mmun_start;	/* For mmu_notifiers */
+ 	unsigned long mmun_end;		/* For mmu_notifiers */
+ 
++	if (!len)
++		return 0;
++
+ 	old_end = old_addr + len;
+ 	flush_cache_range(vma, old_addr, old_end);
+ 
+diff --git a/mm/page-writeback.c b/mm/page-writeback.c
+index fe48dba19d..e851cd04e0 100644
+--- a/mm/page-writeback.c
++++ b/mm/page-writeback.c
+@@ -406,13 +406,20 @@ static void domain_dirty_limits(struct dirty_throttle_control *dtc)
+ 	else
+ 		bg_thresh = (bg_ratio * available_memory) / PAGE_SIZE;
+ 
+-	if (bg_thresh >= thresh)
+-		bg_thresh = thresh / 2;
+ 	tsk = current;
+ 	if (tsk->flags & PF_LESS_THROTTLE || rt_task(tsk)) {
+ 		bg_thresh += bg_thresh / 4;
+ 		thresh += thresh / 4;
+ 	}
++	/*
++	 * Dirty throttling logic assumes the limits in page units fit into
++	 * 32-bits. This gives 16TB dirty limits max which is hopefully enough.
++	 */
++	if (thresh > UINT_MAX)
++		thresh = UINT_MAX;
++	/* This makes sure bg_thresh is within 32-bits as well */
++	if (bg_thresh >= thresh)
++		bg_thresh = thresh / 2;
+ 	dtc->thresh = thresh;
+ 	dtc->bg_thresh = bg_thresh;
+ 
+@@ -462,7 +469,11 @@ static unsigned long zone_dirty_limit(struct zone *zone)
+ 	if (tsk->flags & PF_LESS_THROTTLE || rt_task(tsk))
+ 		dirty += dirty / 4;
+ 
+-	return dirty;
++	/*
++	 * Dirty throttling logic assumes the limits in page units fit into
++	 * 32-bits. This gives 16TB dirty limits max which is hopefully enough.
++	 */
++	return min_t(unsigned long, dirty, UINT_MAX);
+ }
+ 
+ /**
+@@ -498,10 +509,17 @@ int dirty_background_bytes_handler(struct ctl_table *table, int write,
+ 		loff_t *ppos)
+ {
+ 	int ret;
++	unsigned long old_bytes = dirty_background_bytes;
+ 
+ 	ret = proc_doulongvec_minmax(table, write, buffer, lenp, ppos);
+-	if (ret == 0 && write)
++	if (ret == 0 && write) {
++		if (DIV_ROUND_UP(dirty_background_bytes, PAGE_SIZE) >
++								UINT_MAX) {
++			dirty_background_bytes = old_bytes;
++			return -ERANGE;
++		}
+ 		dirty_background_ratio = 0;
++	}
+ 	return ret;
+ }
+ 
+@@ -529,6 +547,10 @@ int dirty_bytes_handler(struct ctl_table *table, int write,
+ 
+ 	ret = proc_doulongvec_minmax(table, write, buffer, lenp, ppos);
+ 	if (ret == 0 && write && vm_dirty_bytes != old_bytes) {
++		if (DIV_ROUND_UP(vm_dirty_bytes, PAGE_SIZE) > UINT_MAX) {
++			vm_dirty_bytes = old_bytes;
++			return -ERANGE;
++		}
+ 		writeback_set_ratelimit();
+ 		vm_dirty_ratio = 0;
+ 	}
+diff --git a/mm/slub.c b/mm/slub.c
+index 6728f3a623..917e97eda9 100644
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -2444,6 +2444,7 @@ redo:
+ 			deactivate_slab(s, page, c->freelist);
+ 			c->page = NULL;
+ 			c->freelist = NULL;
++			c->tid = next_tid(c->tid);
+ 			goto new_slab;
+ 		}
+ 	}
+@@ -2457,6 +2458,7 @@ redo:
+ 		deactivate_slab(s, page, c->freelist);
+ 		c->page = NULL;
+ 		c->freelist = NULL;
++		c->tid = next_tid(c->tid);
+ 		goto new_slab;
+ 	}
+ 
+@@ -2469,6 +2471,7 @@ redo:
+ 
+ 	if (!freelist) {
+ 		c->page = NULL;
++		c->tid = next_tid(c->tid);
+ 		stat(s, DEACTIVATE_BYPASS);
+ 		goto new_slab;
+ 	}
+@@ -2493,6 +2496,7 @@ new_slab:
+ 		c->partial = page->next;
+ 		stat(s, CPU_PARTIAL_ALLOC);
+ 		c->freelist = NULL;
++		c->tid = next_tid(c->tid);
+ 		goto redo;
+ 	}
+ 
+@@ -2515,6 +2519,7 @@ new_slab:
+ 	deactivate_slab(s, page, get_freepointer(s, freelist));
+ 	c->page = NULL;
+ 	c->freelist = NULL;
++	c->tid = next_tid(c->tid);
+ 	return freelist;
+ }
+ 
+@@ -5508,7 +5513,8 @@ static char *create_unique_id(struct kmem_cache *s)
+ 	char *name = kmalloc(ID_STR_LENGTH, GFP_KERNEL);
+ 	char *p = name;
+ 
+-	BUG_ON(!name);
++	if (!name)
++		return ERR_PTR(-ENOMEM);
+ 
+ 	*p++ = ':';
+ 	/*
+@@ -5554,6 +5560,8 @@ static int sysfs_slab_add(struct kmem_cache *s)
+ 		 * for the symlinks.
+ 		 */
+ 		name = create_unique_id(s);
++		if (IS_ERR(name))
++			return PTR_ERR(name);
+ 	}
+ 
+ 	s->kobj.kset = cache_kset(s);
+diff --git a/mm/swapfile.c b/mm/swapfile.c
+index 204224d8e0..aa3d323ffa 100644
+--- a/mm/swapfile.c
++++ b/mm/swapfile.c
+@@ -719,6 +719,8 @@ start:
+ 			return swp_entry(si->type, offset);
+ 		pr_debug("scan_swap_map of si %d failed to find offset\n",
+ 		       si->type);
++		cond_resched();
++
+ 		spin_lock(&swap_avail_lock);
+ nextsi:
+ 		/*

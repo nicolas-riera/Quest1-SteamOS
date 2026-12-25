@@ -1,0 +1,1208 @@
+fs: CIP's published fixes after Linux 4.4.302
+
+Published fixes (issue #179, docs/kernel-security.md): CIP's linux-4.4.y-st commits after 4.4.302 that cip-kernel-sec
+names as fixes, in code this kernel builds (and the CIP helper commits some of them need, CVE "-"), applied as they are, in
+CIP's order (no fuzz; Bluetooth's context lines read %pK, as Meta prints pointers there). Applied after the other
+kernel/sec-*.patch, in the order of tools/build-boot.sh.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  84ec758fb2da a268b246a CVE-2022-48931
+    ChenXiaoSong: configfs: fix a race in configfs_{,un}register_subsystem()
+  dcd46d897adb 5afe97e9f CVE-2021-4034, CVE-2022-49264
+    Kees Cook: exec: Force single empty string when argv is empty
+  0c4bcfdecb1a 7cdc9b5de CVE-2022-1011
+    Miklos Szeredi: fuse: fix pipe buffer lifetime for direct_io
+  2e488f13755f 802ba69f6 CVE-2022-2978, CVE-2022-50367
+    Dongliang Mu: fs: fix UAF/GPF bug in nilfs_mdt_destroy
+  4abc99652812 30d583eb7 CVE-2022-50432
+    Christian A. Ehrhardt: kernfs: fix use-after-free in __kernfs_remove
+  e6b842741b4f 2a17effea CVE-2022-50849
+    Stephen Boyd: pstore: Avoid kcore oops by vmap()ing with VM_IOREMAP
+  11fa7fefe3d8 f158b59ae CVE-2022-50282
+    Yang Yingliang: chardev: fix error handling in cdev_device_add()
+  11933cf1d91d 5f42cabfc CVE-2022-50280
+    Christian Brauner: pnode: terminate at peers of source
+  6a46bf558803 179ec0887 CVE-2022-50497
+    Liu Shixin: binfmt_misc: fix shift-out-of-bounds in check_special_flags
+  81e9d6f86476 1cb8592e2 CVE-2023-52646
+    Seth Jenkins: aio: fix mremap after fork null-deref
+  609d54441493 b8361681b CVE-2023-53117
+    Theodore Ts'o: fs: prevent out-of-bounds array speculation when closing a file descriptor
+  179a88a8558b 7ec016590 CVE-2023-53246
+    David Disseldorp: cifs: fix DFS traversal oops without CONFIG_CIFS_DFS_UPCALL
+  d6a95db3c7ad e16796783 CVE-2023-54177
+    Ye Bin: quota: fix warning in dqgrab()
+  fe8c3623ab06 b123e6a8a CVE-2023-53331
+    Enlin Mu: pstore/ram: Check start of empty przs during init
+  ccbe77f7e45d c5ec7cc4c CVE-2023-54134
+    Fedor Pchelkin: autofs: fix memory leak of waitqueues in autofs_catatonic_mode
+  86222a8fc16e 15cbc45e8 CVE-2023-52685
+    Sergey Shtylyov: pstore: ram_core: fix possible overflow in persistent_ram_init_ecc()
+  3948abaa4e2b 3f84230cc CVE-2024-26901
+    Nikita Zhandarovich: do_sys_name_to_handle(): use kzalloc() to fix kernel-infoleak
+  fde2497d2bc3 3dee18ecb CVE-2024-26973
+    Jan Kara: fat: fix uninitialized field in nostale filehandles
+  a90bca2228c0 f3ae929f6 CVE-2024-26993
+    Alan Stern: fs: sysfs: Fix reference leak in sysfs_break_active_protection()
+  3cad1bc01041 f45b899ad CVE-2024-41012
+    Jann Horn: filelock: Remove locks reliably when fcntl/close race is detected
+  f8138f2ad2f7 6ebd8367c CVE-2024-41020
+    Jann Horn: filelock: Fix fcntl/close race recovery compat path
+  4b8e88e563b5 9f3440427 CVE-2024-42084
+    Arnd Bergmann: ftruncate: pass a signed offset
+  8aa37bde1a7b 40f3e5b0f CVE-2024-42265
+    Al Viro: protect the fetch of ->fd[fd] in do_dup2() from mispredictions
+  f50733b45d86 dc94c7ed1 CVE-2024-43882
+    Kees Cook: exec: Fix ToCToU between perm check and set-uid/gid usage
+  810ee43d9cd2 dc4277f35 CVE-2024-46744
+    Phillip Lougher: Squashfs: sanity check symbolic link size
+  3c0da3d163eb 1f43ccdf0 CVE-2024-44947
+    Jann Horn: fuse: Initialize beyond-EOF page contents before setting uptodate
+  88b1afbf0f6b e251cc133 CVE-2024-47679
+    Julian Sun: vfs: fix race between evice_inodes() and find_inode()&iput()
+  9253c54e01b6 725150d90 CVE-2024-26982
+    Phillip Lougher: Squashfs: check the inode number is not the invalid value of zero
+  734aa85390ea de2a7553c CVE-2025-38415
+    Phillip Lougher: Squashfs: check return result of sb_min_blocksize
+  12f147ddd6de 1feae3766 CVE-2025-38498
+    Al Viro: do_change_type(): refuse to operate on unmounted/not ours mounts
+  7375f22495e7 e5f8bea7a CVE-2025-39691
+    Ye Bin: fs/buffer: fix use-after-free when call bh_read() helper
+  74058c0a9fc8 37bd600e7 CVE-2025-40049
+    Phillip Lougher: Squashfs: fix uninit-value in squashfs_get_parent
+  56094ad3eaa2 ca92da26e CVE-2025-40105
+    Jan Kara: vfs: Don't leak disconnected dentries on umount
+  d02d2c98d257 cc8417c01 CVE-2025-39866
+    Jiufei Xue: fs: writeback: fix use-after-free in __mark_inode_dirty()
+  895b4c0c79b0 769e87f21 CVE-2025-40271
+    Wei Yang: fs/proc: fix uaf in proc_readdir_de()
+  5669645c052f 9a7aa6096 CVE-2026-46253
+    Sai Ritvik Tanksalkar: pstore/ram: fix buffer overflow in persistent_ram_save_old()
+  8cafcb881364 3a48d6167 CVE-2026-45915
+    Zhiyu Zhang: fat: avoid parent link count underflow in rmdir
+  76149d53502c 34fa0cacc CVE-2026-46259
+    Jinliang Zheng: procfs: fix missing RCU protection when reading real_parent in do_task_stat()
+  05363abc7625 65dea3589 CVE-2026-43124
+    Ruipeng Qi: pstore: ram_core: fix incorrect success return when vmap() fails
+  fdb24a820a58 5a8f760c4 CVE-2026-23388
+    Phillip Lougher: Squashfs: check metadata block offset is within range
+  237557b8a81a 72bbcc601 CVE-2026-64185
+    Greg Kroah-Hartman: sysfs: don't remove existing directory on update failure
+  4e3d1b2c48ca a17d7644a CVE-2026-53167
+    Jann Horn: fuse: limit FUSE_NOTIFY_RETRIEVE to uptodate folios
+  00633c468382 fff5e9af1 CVE-2026-52946
+    Mingyu Wang: fs/fcntl: fix SOFTIRQ-unsafe lock order in fasync signaling
+  b5befa80fdbe d095cb882 CVE-2026-64266
+    Joanne Koong: fuse: re-lock request before returning from fuse_ref_folio()
+  cba38ec4cbd3 cafcb0f89 CVE-2026-64378
+    Baokun Li: writeback: fix race between cgroup_writeback_umount() and inode_switch_wbs()
+  779972513c2f c9ca14860 CVE-2026-89609
+    Yichong Chen: ecryptfs: hold msg ctx list lock when cleaning daemon queue
+  5babe9c177c3 8d6c3c540 CVE-2026-89607
+    HanQuan: ecryptfs: reject oversized encrypted_key_size in parse_tag_3_packet
+  e97bbe1b2bd8 ba4513a61 CVE-2026-89606
+    Yichong Chen: ecryptfs: reject too-small tag 70 packets
+  219644a3ad55 89a719966 CVE-2026-89605
+    Yichong Chen: ecryptfs: release message context on send failure
+  83e98dbf19ab 0c423bc6b CVE-2026-90318
+    Yichong Chen: fat: release buffer head after rebuilding parent
+  e300eb500292 3ceee162e CVE-2026-90203
+    Phillip Lougher: Squashfs: check block offset is not negative
+  1f7745fb3580 8dc182551 CVE-2026-98636
+    Ran Hongyun: squashfs: Add dictionary size range check to prevent shift-out-of-bounds
+
+diff --git a/fs/aio.c b/fs/aio.c
+index e8810a263b..31f6261e53 100644
+--- a/fs/aio.c
++++ b/fs/aio.c
+@@ -326,6 +326,9 @@ static int aio_ring_mremap(struct vm_area_struct *vma)
+ 	spin_lock(&mm->ioctx_lock);
+ 	rcu_read_lock();
+ 	table = rcu_dereference(mm->ioctx_table);
++	if (!table)
++		goto out_unlock;
++
+ 	for (i = 0; i < table->nr; i++) {
+ 		struct kioctx *ctx;
+ 
+@@ -339,6 +342,7 @@ static int aio_ring_mremap(struct vm_area_struct *vma)
+ 		}
+ 	}
+ 
++out_unlock:
+ 	rcu_read_unlock();
+ 	spin_unlock(&mm->ioctx_lock);
+ 	return res;
+diff --git a/fs/autofs4/waitq.c b/fs/autofs4/waitq.c
+index 98198c5737..ed46554be9 100644
+--- a/fs/autofs4/waitq.c
++++ b/fs/autofs4/waitq.c
+@@ -44,8 +44,9 @@ void autofs4_catatonic_mode(struct autofs_sb_info *sbi)
+ 		wq->status = -ENOENT; /* Magic is gone - report failure */
+ 		kfree(wq->name.name);
+ 		wq->name.name = NULL;
+-		wq->wait_ctr--;
+ 		wake_up_interruptible(&wq->queue);
++		if (!--wq->wait_ctr)
++			kfree(wq);
+ 		wq = nwq;
+ 	}
+ 	fput(sbi->pipe);	/* Close the pipe */
+diff --git a/fs/binfmt_misc.c b/fs/binfmt_misc.c
+index dd784bcf7c..a427d2b89e 100644
+--- a/fs/binfmt_misc.c
++++ b/fs/binfmt_misc.c
+@@ -40,9 +40,9 @@ static LIST_HEAD(entries);
+ static int enabled = 1;
+ 
+ enum {Enabled, Magic};
+-#define MISC_FMT_PRESERVE_ARGV0 (1 << 31)
+-#define MISC_FMT_OPEN_BINARY (1 << 30)
+-#define MISC_FMT_CREDENTIALS (1 << 29)
++#define MISC_FMT_PRESERVE_ARGV0 (1UL << 31)
++#define MISC_FMT_OPEN_BINARY (1UL << 30)
++#define MISC_FMT_CREDENTIALS (1UL << 29)
+ 
+ typedef struct {
+ 	struct list_head list;
+diff --git a/fs/buffer.c b/fs/buffer.c
+index 8ee41694a5..cb8a2e0624 100644
+--- a/fs/buffer.c
++++ b/fs/buffer.c
+@@ -168,8 +168,8 @@ static void __end_buffer_read_notouch(struct buffer_head *bh, int uptodate)
+  */
+ void end_buffer_read_sync(struct buffer_head *bh, int uptodate)
+ {
+-	__end_buffer_read_notouch(bh, uptodate);
+ 	put_bh(bh);
++	__end_buffer_read_notouch(bh, uptodate);
+ }
+ EXPORT_SYMBOL(end_buffer_read_sync);
+ 
+diff --git a/fs/char_dev.c b/fs/char_dev.c
+index 9154a2d7b1..05f8a17aed 100644
+--- a/fs/char_dev.c
++++ b/fs/char_dev.c
+@@ -523,7 +523,7 @@ int cdev_device_add(struct cdev *cdev, struct device *dev)
+ 	}
+ 
+ 	rc = device_add(dev);
+-	if (rc)
++	if (rc && dev->devt)
+ 		cdev_del(cdev);
+ 
+ 	return rc;
+diff --git a/fs/cifs/cifsfs.h b/fs/cifs/cifsfs.h
+index 44b3d4280a..399f504ebf 100644
+--- a/fs/cifs/cifsfs.h
++++ b/fs/cifs/cifsfs.h
+@@ -112,7 +112,10 @@ extern const struct dentry_operations cifs_ci_dentry_ops;
+ #ifdef CONFIG_CIFS_DFS_UPCALL
+ extern struct vfsmount *cifs_dfs_d_automount(struct path *path);
+ #else
+-#define cifs_dfs_d_automount NULL
++static inline struct vfsmount *cifs_dfs_d_automount(struct path *path)
++{
++	return ERR_PTR(-EREMOTE);
++}
+ #endif
+ 
+ /* Functions related to symlinks */
+diff --git a/fs/configfs/dir.c b/fs/configfs/dir.c
+index 8e709b641b..a41c030fd9 100644
+--- a/fs/configfs/dir.c
++++ b/fs/configfs/dir.c
+@@ -50,6 +50,14 @@ DECLARE_RWSEM(configfs_rename_sem);
+  */
+ DEFINE_SPINLOCK(configfs_dirent_lock);
+ 
++/*
++ * All of link_obj/unlink_obj/link_group/unlink_group require that
++ * subsys->su_mutex is held.
++ * But parent configfs_subsystem is NULL when config_item is root.
++ * Use this mutex when config_item is root.
++ */
++static DEFINE_MUTEX(configfs_subsystem_mutex);
++
+ static void configfs_d_iput(struct dentry * dentry,
+ 			    struct inode * inode)
+ {
+@@ -1760,7 +1768,9 @@ int configfs_register_subsystem(struct configfs_subsystem *subsys)
+ 		group->cg_item.ci_name = group->cg_item.ci_namebuf;
+ 
+ 	sd = root->d_fsdata;
++	mutex_lock(&configfs_subsystem_mutex);
+ 	link_group(to_config_group(sd->s_element), group);
++	mutex_unlock(&configfs_subsystem_mutex);
+ 
+ 	mutex_lock_nested(&d_inode(root)->i_mutex, I_MUTEX_PARENT);
+ 
+@@ -1785,7 +1795,9 @@ int configfs_register_subsystem(struct configfs_subsystem *subsys)
+ 	mutex_unlock(&d_inode(root)->i_mutex);
+ 
+ 	if (err) {
++		mutex_lock(&configfs_subsystem_mutex);
+ 		unlink_group(group);
++		mutex_unlock(&configfs_subsystem_mutex);
+ 		configfs_release_fs();
+ 	}
+ 
+@@ -1824,7 +1836,9 @@ void configfs_unregister_subsystem(struct configfs_subsystem *subsys)
+ 
+ 	dput(dentry);
+ 
++	mutex_lock(&configfs_subsystem_mutex);
+ 	unlink_group(group);
++	mutex_unlock(&configfs_subsystem_mutex);
+ 	configfs_release_fs();
+ }
+ 
+diff --git a/fs/dcache.c b/fs/dcache.c
+index d065854deb..27fe8c77ce 100644
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -1661,6 +1661,8 @@ struct dentry *d_alloc(struct dentry * parent, const struct qstr *name)
+ 	__dget_dlock(parent);
+ 	dentry->d_parent = parent;
+ 	list_add(&dentry->d_child, &parent->d_subdirs);
++	if (parent->d_flags & DCACHE_DISCONNECTED)
++		dentry->d_flags |= DCACHE_DISCONNECTED;
+ 	spin_unlock(&parent->d_lock);
+ 
+ 	return dentry;
+diff --git a/fs/ecryptfs/keystore.c b/fs/ecryptfs/keystore.c
+index ac9b48aee7..f3455c06d0 100644
+--- a/fs/ecryptfs/keystore.c
++++ b/fs/ecryptfs/keystore.c
+@@ -971,6 +971,12 @@ ecryptfs_parse_tag_70_packet(char **filename, size_t *filename_size,
+ 		       "rc = [%d]\n", __func__, rc);
+ 		goto out;
+ 	}
++	if (s->parsed_tag_70_packet_size < (ECRYPTFS_SIG_SIZE + 2)) {
++		ecryptfs_printk(KERN_WARNING, "Invalid packet size [%zd]\n",
++				s->parsed_tag_70_packet_size);
++		rc = -EINVAL;
++		goto out;
++	}
+ 	s->block_aligned_filename_size = (s->parsed_tag_70_packet_size
+ 					  - ECRYPTFS_SIG_SIZE - 1);
+ 	if ((1 + s->packet_size_len + s->parsed_tag_70_packet_size)
+@@ -1464,10 +1470,20 @@ parse_tag_3_packet(struct ecryptfs_crypt_stat *crypt_stat,
+ 	}
+ 	(*new_auth_tok)->session_key.encrypted_key_size =
+ 		(body_size - (ECRYPTFS_SALT_SIZE + 5));
++	/*
++	 * Although encrypted_key_size is copied into the
++	 * encrypted_key[ECRYPTFS_MAX_ENCRYPTED_KEY_BYTES] buffer here,
++	 * it later bounds operations on a smaller buffer:
++	 * decrypt_passphrase_encrypted_session_key() sets decrypted_key_size =
++	 * encrypted_key_size and decrypts into
++	 * decrypted_key[ECRYPTFS_MAX_KEY_BYTES], then memcpy's into
++	 * crypt_stat->key[ECRYPTFS_MAX_KEY_BYTES]. Limit to
++	 * ECRYPTFS_MAX_KEY_BYTES to protect those smaller buffers.
++	 */
+ 	if ((*new_auth_tok)->session_key.encrypted_key_size
+-	    > ECRYPTFS_MAX_ENCRYPTED_KEY_BYTES) {
++	    > ECRYPTFS_MAX_KEY_BYTES) {
+ 		printk(KERN_WARNING "Tag 3 packet contains key larger "
+-		       "than ECRYPTFS_MAX_ENCRYPTED_KEY_BYTES\n");
++		       "than ECRYPTFS_MAX_KEY_BYTES\n");
+ 		rc = -EINVAL;
+ 		goto out_free;
+ 	}
+diff --git a/fs/ecryptfs/messaging.c b/fs/ecryptfs/messaging.c
+index 26464f9d9b..96848ca467 100644
+--- a/fs/ecryptfs/messaging.c
++++ b/fs/ecryptfs/messaging.c
+@@ -180,6 +180,7 @@ int ecryptfs_exorcise_daemon(struct ecryptfs_daemon *daemon)
+ 		mutex_unlock(&daemon->mux);
+ 		goto out;
+ 	}
++	mutex_lock(&ecryptfs_msg_ctx_lists_mux);
+ 	list_for_each_entry_safe(msg_ctx, msg_ctx_tmp,
+ 				 &daemon->msg_ctx_out_queue, daemon_out_list) {
+ 		list_del(&msg_ctx->daemon_out_list);
+@@ -188,6 +189,7 @@ int ecryptfs_exorcise_daemon(struct ecryptfs_daemon *daemon)
+ 		       "the out queue of a dying daemon\n", __func__);
+ 		ecryptfs_msg_ctx_alloc_to_free(msg_ctx);
+ 	}
++	mutex_unlock(&ecryptfs_msg_ctx_lists_mux);
+ 	hlist_del(&daemon->euid_chain);
+ 	mutex_unlock(&daemon->mux);
+ 	kzfree(daemon);
+@@ -298,9 +300,16 @@ ecryptfs_send_message_locked(char *data, int data_len, u8 msg_type,
+ 	mutex_unlock(&ecryptfs_msg_ctx_lists_mux);
+ 	rc = ecryptfs_send_miscdev(data, data_len, *msg_ctx, msg_type, 0,
+ 				   daemon);
+-	if (rc)
++	if (rc) {
+ 		printk(KERN_ERR "%s: Error attempting to send message to "
+ 		       "userspace daemon; rc = [%d]\n", __func__, rc);
++		mutex_lock(&ecryptfs_msg_ctx_lists_mux);
++		mutex_lock(&(*msg_ctx)->mux);
++		ecryptfs_msg_ctx_alloc_to_free(*msg_ctx);
++		mutex_unlock(&(*msg_ctx)->mux);
++		mutex_unlock(&ecryptfs_msg_ctx_lists_mux);
++		*msg_ctx = NULL;
++	}
+ out:
+ 	return rc;
+ }
+diff --git a/fs/exec.c b/fs/exec.c
+index 341b872d75..19c9b6290f 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1339,6 +1339,7 @@ static void bprm_fill_uid(struct linux_binprm *bprm)
+ 	unsigned int mode;
+ 	kuid_t uid;
+ 	kgid_t gid;
++	int err;
+ 
+ 	/* clear any previous set[ug]id data from a previous binary */
+ 	bprm->cred->euid = current_euid();
+@@ -1358,12 +1359,17 @@ static void bprm_fill_uid(struct linux_binprm *bprm)
+ 	/* Be careful if suid/sgid is set */
+ 	mutex_lock(&inode->i_mutex);
+ 
+-	/* reload atomically mode/uid/gid now that lock held */
++	/* Atomically reload and check mode/uid/gid now that lock held. */
+ 	mode = inode->i_mode;
+ 	uid = inode->i_uid;
+ 	gid = inode->i_gid;
++	err = inode_permission(inode, MAY_EXEC);
+ 	mutex_unlock(&inode->i_mutex);
+ 
++	/* Did the exec bit vanish out from under us? Give up. */
++	if (err)
++		return;
++
+ 	/* We ignore suid/sgid if there are no mappings for them in the ns */
+ 	if (!kuid_has_mapping(bprm->cred->user_ns, uid) ||
+ 		 !kgid_has_mapping(bprm->cred->user_ns, gid))
+@@ -1612,6 +1618,9 @@ static int do_execveat_common(int fd, struct filename *filename,
+ 		goto out_unmark;
+ 
+ 	bprm->argc = count(argv, MAX_ARG_STRINGS);
++	if (bprm->argc == 0)
++		pr_warn_once("process '%s' launched '%s' with NULL argv: empty string added\n",
++			     current->comm, bprm->filename);
+ 	if ((retval = bprm->argc) < 0)
+ 		goto out;
+ 
+@@ -1636,6 +1645,20 @@ static int do_execveat_common(int fd, struct filename *filename,
+ 	if (retval < 0)
+ 		goto out;
+ 
++	/*
++	 * When argv is empty, add an empty string ("") as argv[0] to
++	 * ensure confused userspace programs that start processing
++	 * from argv[1] won't end up walking envp. See also
++	 * bprm_stack_limits().
++	 */
++	if (bprm->argc == 0) {
++		const char *argv[] = { "", NULL };
++		retval = copy_strings_kernel(1, argv, bprm);
++		if (retval < 0)
++			goto out;
++		bprm->argc = 1;
++	}
++
+ 	retval = exec_binprm(bprm);
+ 	if (retval < 0)
+ 		goto out;
+diff --git a/fs/fat/namei_msdos.c b/fs/fat/namei_msdos.c
+index b7e2b33aa7..ffb6585eea 100644
+--- a/fs/fat/namei_msdos.c
++++ b/fs/fat/namei_msdos.c
+@@ -327,7 +327,12 @@ static int msdos_rmdir(struct inode *dir, struct dentry *dentry)
+ 	err = fat_remove_entries(dir, &sinfo);	/* and releases bh */
+ 	if (err)
+ 		goto out;
+-	drop_nlink(dir);
++	if (dir->i_nlink >= 3)
++		drop_nlink(dir);
++	else {
++		fat_fs_error(sb, "parent dir link count too low (%u)",
++			dir->i_nlink);
++	}
+ 
+ 	clear_nlink(inode);
+ 	inode->i_ctime = CURRENT_TIME_SEC;
+diff --git a/fs/fat/namei_vfat.c b/fs/fat/namei_vfat.c
+index 7092584f42..cb3d1053e5 100644
+--- a/fs/fat/namei_vfat.c
++++ b/fs/fat/namei_vfat.c
+@@ -818,7 +818,12 @@ static int vfat_rmdir(struct inode *dir, struct dentry *dentry)
+ 	err = fat_remove_entries(dir, &sinfo);	/* and releases bh */
+ 	if (err)
+ 		goto out;
+-	drop_nlink(dir);
++	if (dir->i_nlink >= 3)
++		drop_nlink(dir);
++	else {
++		fat_fs_error(sb, "parent dir link count too low (%u)",
++			dir->i_nlink);
++	}
+ 
+ 	clear_nlink(inode);
+ 	inode->i_mtime = inode->i_atime = CURRENT_TIME_SEC;
+diff --git a/fs/fat/nfs.c b/fs/fat/nfs.c
+index eb192656fb..b5eb1bc18f 100644
+--- a/fs/fat/nfs.c
++++ b/fs/fat/nfs.c
+@@ -139,6 +139,12 @@ fat_encode_fh_nostale(struct inode *inode, __u32 *fh, int *lenp,
+ 		fid->parent_i_gen = parent->i_generation;
+ 		type = FILEID_FAT_WITH_PARENT;
+ 		*lenp = FAT_FID_SIZE_WITH_PARENT;
++	} else {
++		/*
++		 * We need to initialize this field because the fh is actually
++		 * 12 bytes long
++		 */
++		fid->parent_i_pos_hi = 0;
+ 	}
+ 
+ 	return type;
+@@ -253,8 +259,10 @@ struct inode *fat_rebuild_parent(struct super_block *sb, int parent_logstart)
+ 		MSDOS_I(dummy_grand_parent)->i_pos = -1;
+ 	}
+ 
+-	if (!fat_scan_logstart(dummy_grand_parent, clus_to_match, &sinfo))
++	if (!fat_scan_logstart(dummy_grand_parent, clus_to_match, &sinfo)) {
+ 		parent = fat_build_inode(sb, sinfo.de, sinfo.i_pos);
++		brelse(sinfo.bh);
++	}
+ 
+ 	brelse(parent_bh);
+ 	iput(dummy_grand_parent);
+diff --git a/fs/fcntl.c b/fs/fcntl.c
+index 5df914943d..db65c99ce8 100644
+--- a/fs/fcntl.c
++++ b/fs/fcntl.c
+@@ -510,11 +510,11 @@ void send_sigio(struct fown_struct *fown, int fd, int band)
+ 	if (!pid)
+ 		goto out_unlock_fown;
+ 	
+-	read_lock(&tasklist_lock);
++	rcu_read_lock();
+ 	do_each_pid_task(pid, type, p) {
+ 		send_sigio_to_task(p, fown, fd, band, group);
+ 	} while_each_pid_task(pid, type, p);
+-	read_unlock(&tasklist_lock);
++	rcu_read_unlock();
+  out_unlock_fown:
+ 	read_unlock(&fown->lock);
+ }
+@@ -548,11 +548,11 @@ int send_sigurg(struct fown_struct *fown)
+ 
+ 	ret = 1;
+ 	
+-	read_lock(&tasklist_lock);
++	rcu_read_lock();
+ 	do_each_pid_task(pid, type, p) {
+ 		send_sigurg_to_task(p, fown, group);
+ 	} while_each_pid_task(pid, type, p);
+-	read_unlock(&tasklist_lock);
++	rcu_read_unlock();
+  out_unlock_fown:
+ 	read_unlock(&fown->lock);
+ 	return ret;
+diff --git a/fs/fhandle.c b/fs/fhandle.c
+index ca3c3dd017..04c1b9477d 100644
+--- a/fs/fhandle.c
++++ b/fs/fhandle.c
+@@ -35,7 +35,7 @@ static long do_sys_name_to_handle(struct path *path,
+ 	if (f_handle.handle_bytes > MAX_HANDLE_SZ)
+ 		return -EINVAL;
+ 
+-	handle = kmalloc(sizeof(struct file_handle) + f_handle.handle_bytes,
++	handle = kzalloc(sizeof(struct file_handle) + f_handle.handle_bytes,
+ 			 GFP_KERNEL);
+ 	if (!handle)
+ 		return -ENOMEM;
+diff --git a/fs/file.c b/fs/file.c
+index 0ed602e1fb..6d2126f4e7 100644
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -641,6 +641,7 @@ int __close_fd(struct files_struct *files, unsigned fd)
+ 	fdt = files_fdtable(files);
+ 	if (fd >= fdt->max_fds)
+ 		goto out_unlock;
++	fd = array_index_nospec(fd, fdt->max_fds);
+ 	file = fdt->fd[fd];
+ 	if (!file)
+ 		goto out_unlock;
+@@ -846,6 +847,7 @@ __releases(&files->file_lock)
+ 	 * tables and this condition does not arise without those.
+ 	 */
+ 	fdt = files_fdtable(files);
++	fd = array_index_nospec(fd, fdt->max_fds);
+ 	tofree = fdt->fd[fd];
+ 	if (!tofree && fd_is_open(fd, fdt))
+ 		goto Ebusy;
+diff --git a/fs/fs-writeback.c b/fs/fs-writeback.c
+index 0ce7ff7a2c..83f2e9ee30 100644
+--- a/fs/fs-writeback.c
++++ b/fs/fs-writeback.c
+@@ -509,12 +509,20 @@ static void inode_switch_wbs(struct inode *inode, int new_wb_id)
+ 	if (!isw)
+ 		goto out_unlock;
+ 
+-	/* find and pin the new wb */
++	atomic_inc(&isw_nr_in_flight);
++
++	/*
++	 * Paired with synchronize_rcu() in cgroup_writeback_umount():
++	 * holding rcu_read_lock across the SB_ACTIVE check, the inode
++	 * grab and call_rcu() ensures synchronize_rcu() cannot return
++	 * until the switch is queued, so the subsequent rcu_barrier()
++	 * and flush_workqueue() will wait for the switch.
++	 */
+ 	rcu_read_lock();
++	/* find and pin the new wb */
+ 	memcg_css = css_from_id(new_wb_id, &memory_cgrp_subsys);
+ 	if (memcg_css && !css_tryget(memcg_css))
+ 		memcg_css = NULL;
+-	rcu_read_unlock();
+ 	if (!memcg_css)
+ 		goto out_free;
+ 
+@@ -544,12 +552,13 @@ static void inode_switch_wbs(struct inode *inode, int new_wb_id)
+ 	 * Let's continue after I_WB_SWITCH is guaranteed to be visible.
+ 	 */
+ 	call_rcu(&isw->rcu_head, inode_switch_wbs_rcu_fn);
+-
+-	atomic_inc(&isw_nr_in_flight);
++	rcu_read_unlock();
+ 
+ 	goto out_unlock;
+ 
+ out_free:
++	rcu_read_unlock();
++	atomic_dec(&isw_nr_in_flight);
+ 	if (isw->new_wb)
+ 		wb_put(isw->new_wb);
+ 	kfree(isw);
+@@ -921,6 +930,14 @@ restart:
+ void cgroup_writeback_umount(void)
+ {
+ 	if (atomic_read(&isw_nr_in_flight)) {
++		/*
++		 * Paired with rcu_read_lock() in inode_switch_wbs():
++		 * synchronize_rcu() waits for any in-flight switcher that
++		 * already passed the SB_ACTIVE check to finish calling
++		 * call_rcu(), so the rcu_barrier() and flush_workqueue()
++		 * below will then drain it.
++		 */
++		synchronize_rcu();
+ 		/*
+ 		 * Use rcu_barrier() to wait for all pending callbacks to
+ 		 * ensure that all in-flight wb switches are in the workqueue.
+@@ -2162,9 +2179,6 @@ void __mark_inode_dirty(struct inode *inode, int flags)
+ 			wakeup_bdi = inode_io_list_move_locked(inode, wb,
+ 							       dirty_list);
+ 
+-			spin_unlock(&wb->list_lock);
+-			trace_writeback_dirty_inode_enqueue(inode);
+-
+ 			/*
+ 			 * If this is the first dirty inode for this bdi,
+ 			 * we have to wake-up the corresponding bdi thread
+@@ -2173,6 +2187,10 @@ void __mark_inode_dirty(struct inode *inode, int flags)
+ 			 */
+ 			if (bdi_cap_writeback_dirty(wb->bdi) && wakeup_bdi)
+ 				wb_wakeup_delayed(wb);
++
++			spin_unlock(&wb->list_lock);
++			trace_writeback_dirty_inode_enqueue(inode);
++
+ 			return;
+ 		}
+ 	}
+diff --git a/fs/fuse/dev.c b/fs/fuse/dev.c
+index fc55909ce5..5f2ce79586 100644
+--- a/fs/fuse/dev.c
++++ b/fs/fuse/dev.c
+@@ -1002,7 +1002,7 @@ static int fuse_ref_page(struct fuse_copy_state *cs, struct page *page,
+ 	cs->nr_segs++;
+ 	cs->len = 0;
+ 
+-	return 0;
++	return lock_request(cs->req);
+ }
+ 
+ /*
+@@ -1020,7 +1020,17 @@ static int fuse_copy_page(struct fuse_copy_state *cs, struct page **pagep,
+ 
+ 	while (count) {
+ 		if (cs->write && cs->pipebufs && page) {
+-			return fuse_ref_page(cs, page, offset, count);
++			/*
++			 * Can't control lifetime of pipe buffers, so always
++			 * copy user pages.
++			 */
++			if (cs->req->user_pages) {
++				err = fuse_copy_fill(cs);
++				if (err)
++					return err;
++			} else {
++				return fuse_ref_page(cs, page, offset, count);
++			}
+ 		} else if (!cs->len) {
+ 			if (cs->move_pages && page &&
+ 			    offset == 0 && count == PAGE_SIZE) {
+@@ -1707,9 +1717,11 @@ static int fuse_notify_store(struct fuse_conn *fc, unsigned int size,
+ 
+ 		this_num = min_t(unsigned, num, PAGE_CACHE_SIZE - offset);
+ 		err = fuse_copy_page(cs, &page, offset, this_num, 0);
+-		if (!err && offset == 0 &&
+-		    (this_num == PAGE_CACHE_SIZE || file_size == end))
++		if (!PageUptodate(page) && !err && offset == 0 &&
++		    (this_num == PAGE_CACHE_SIZE || file_size == end)) {
++			zero_user_segment(page, this_num, PAGE_SIZE);
+ 			SetPageUptodate(page);
++		}
+ 		unlock_page(page);
+ 		page_cache_release(page);
+ 
+@@ -1781,6 +1793,10 @@ static int fuse_retrieve(struct fuse_conn *fc, struct inode *inode,
+ 		page = find_get_page(mapping, index);
+ 		if (!page)
+ 			break;
++		if (!PageUptodate(page)) {
++			put_page(page);
++			break;
++		}
+ 
+ 		this_num = min_t(unsigned, num, PAGE_CACHE_SIZE - offset);
+ 		req->pages[req->num_pages] = page;
+diff --git a/fs/fuse/file.c b/fs/fuse/file.c
+index 9fc6c2597d..6320d68fd5 100644
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1390,6 +1390,7 @@ static int fuse_get_user_pages(struct fuse_req *req, struct iov_iter *ii,
+ 			(PAGE_SIZE - ret) & (PAGE_SIZE - 1);
+ 	}
+ 
++	req->user_pages = true;
+ 	if (write)
+ 		req->in.argpages = 1;
+ 	else
+diff --git a/fs/fuse/fuse_i.h b/fs/fuse/fuse_i.h
+index f7b70b8581..3f46ca69a5 100644
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -318,6 +318,8 @@ struct fuse_req {
+ 	/** refcount */
+ 	atomic_t count;
+ 
++	bool user_pages;
++
+ 	/** Unique ID for the interrupt request */
+ 	u64 intr_unique;
+ 
+diff --git a/fs/inode.c b/fs/inode.c
+index 28c8c265f2..cdc5b80773 100644
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -161,8 +161,6 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
+ 	inode->i_wb_frn_history = 0;
+ #endif
+ 
+-	if (security_inode_alloc(inode))
+-		goto out;
+ 	spin_lock_init(&inode->i_lock);
+ 	lockdep_set_class(&inode->i_lock, &sb->s_type->i_lock_key);
+ 
+@@ -189,11 +187,12 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
+ 	inode->i_fsnotify_mask = 0;
+ #endif
+ 	inode->i_flctx = NULL;
++
++	if (unlikely(security_inode_alloc(inode)))
++		return -ENOMEM;
+ 	this_cpu_inc(nr_inodes);
+ 
+ 	return 0;
+-out:
+-	return -ENOMEM;
+ }
+ EXPORT_SYMBOL(inode_init_always);
+ 
+@@ -607,6 +606,10 @@ again:
+ 			continue;
+ 
+ 		spin_lock(&inode->i_lock);
++		if (atomic_read(&inode->i_count)) {
++			spin_unlock(&inode->i_lock);
++			continue;
++		}
+ 		if (inode->i_state & (I_NEW | I_FREEING | I_WILL_FREE)) {
+ 			spin_unlock(&inode->i_lock);
+ 			continue;
+diff --git a/fs/kernfs/dir.c b/fs/kernfs/dir.c
+index 91e0045182..516f65debc 100644
+--- a/fs/kernfs/dir.c
++++ b/fs/kernfs/dir.c
+@@ -1280,8 +1280,11 @@ int kernfs_remove_by_name_ns(struct kernfs_node *parent, const char *name,
+ 	mutex_lock(&kernfs_mutex);
+ 
+ 	kn = kernfs_find_ns(parent, name, ns);
+-	if (kn)
++	if (kn) {
++		kernfs_get(kn);
+ 		__kernfs_remove(kn);
++		kernfs_put(kn);
++	}
+ 
+ 	mutex_unlock(&kernfs_mutex);
+ 
+diff --git a/fs/locks.c b/fs/locks.c
+index 2c8e1e429c..57909d2731 100644
+--- a/fs/locks.c
++++ b/fs/locks.c
+@@ -2220,8 +2220,9 @@ int fcntl_setlk(unsigned int fd, struct file *filp, unsigned int cmd,
+ 	error = do_lock_file_wait(filp, cmd, file_lock);
+ 
+ 	/*
+-	 * Attempt to detect a close/fcntl race and recover by releasing the
+-	 * lock that was just acquired. There is no need to do that when we're
++	 * Detect close/fcntl races and recover by zapping all POSIX locks
++	 * associated with this file and our files_struct, just like on
++	 * filp_flush(). There is no need to do that when we're
+ 	 * unlocking though, or for OFD locks.
+ 	 */
+ 	if (!error && file_lock->fl_type != F_UNLCK &&
+@@ -2235,9 +2236,7 @@ int fcntl_setlk(unsigned int fd, struct file *filp, unsigned int cmd,
+ 		f = fcheck(fd);
+ 		spin_unlock(&current->files->file_lock);
+ 		if (f != filp) {
+-			file_lock->fl_type = F_UNLCK;
+-			error = do_lock_file_wait(filp, cmd, file_lock);
+-			WARN_ON_ONCE(error);
++			locks_remove_posix(filp, &current->files);
+ 			error = -EBADF;
+ 		}
+ 	}
+@@ -2364,8 +2363,9 @@ int fcntl_setlk64(unsigned int fd, struct file *filp, unsigned int cmd,
+ 	error = do_lock_file_wait(filp, cmd, file_lock);
+ 
+ 	/*
+-	 * Attempt to detect a close/fcntl race and recover by releasing the
+-	 * lock that was just acquired. There is no need to do that when we're
++	 * Detect close/fcntl races and recover by zapping all POSIX locks
++	 * associated with this file and our files_struct, just like on
++	 * filp_flush(). There is no need to do that when we're
+ 	 * unlocking though, or for OFD locks.
+ 	 */
+ 	if (!error && file_lock->fl_type != F_UNLCK &&
+@@ -2379,9 +2379,7 @@ int fcntl_setlk64(unsigned int fd, struct file *filp, unsigned int cmd,
+ 		f = fcheck(fd);
+ 		spin_unlock(&current->files->file_lock);
+ 		if (f != filp) {
+-			file_lock->fl_type = F_UNLCK;
+-			error = do_lock_file_wait(filp, cmd, file_lock);
+-			WARN_ON_ONCE(error);
++			locks_remove_posix(filp, &current->files);
+ 			error = -EBADF;
+ 		}
+ 	}
+diff --git a/fs/namespace.c b/fs/namespace.c
+index 58c6f27b14..f7d23bffd3 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -2198,6 +2198,10 @@ static int do_change_type(struct path *path, int flag)
+ 		return -EINVAL;
+ 
+ 	namespace_lock();
++	if (!check_mnt(mnt)) {
++		err = -EINVAL;
++		goto out_unlock;
++	}
+ 	if (type == MS_SHARED) {
+ 		err = invent_group_ids(mnt, recurse);
+ 		if (err)
+diff --git a/fs/open.c b/fs/open.c
+index b7e2889a71..ab4fb06f3d 100644
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -207,13 +207,13 @@ out:
+ 	return error;
+ }
+ 
+-SYSCALL_DEFINE2(ftruncate, unsigned int, fd, unsigned long, length)
++SYSCALL_DEFINE2(ftruncate, unsigned int, fd, off_t, length)
+ {
+ 	return do_sys_ftruncate(fd, length, 1);
+ }
+ 
+ #ifdef CONFIG_COMPAT
+-COMPAT_SYSCALL_DEFINE2(ftruncate, unsigned int, fd, compat_ulong_t, length)
++COMPAT_SYSCALL_DEFINE2(ftruncate, unsigned int, fd, compat_off_t, length)
+ {
+ 	return do_sys_ftruncate(fd, length, 1);
+ }
+diff --git a/fs/pnode.c b/fs/pnode.c
+index b81231711a..f72c5567c3 100644
+--- a/fs/pnode.c
++++ b/fs/pnode.c
+@@ -247,7 +247,7 @@ static int propagate_one(struct mount *m)
+ 		}
+ 		do {
+ 			struct mount *parent = last_source->mnt_parent;
+-			if (last_source == first_source)
++			if (peers(last_source, first_source))
+ 				break;
+ 			done = parent->mnt_master == p;
+ 			if (done && peers(n, parent))
+diff --git a/fs/proc/array.c b/fs/proc/array.c
+index d4b1c2361a..a176cea58e 100644
+--- a/fs/proc/array.c
++++ b/fs/proc/array.c
+@@ -486,7 +486,7 @@ static int do_task_stat(struct seq_file *m, struct pid_namespace *ns,
+ 		}
+ 
+ 		sid = task_session_nr_ns(task, ns);
+-		ppid = task_tgid_nr_ns(task->real_parent, ns);
++		ppid = task_ppid_nr_ns(task, ns);
+ 		pgid = task_pgrp_nr_ns(task, ns);
+ 
+ 		unlock_task_sighand(task, &flags);
+diff --git a/fs/proc/generic.c b/fs/proc/generic.c
+index 3773335791..628598cca6 100644
+--- a/fs/proc/generic.c
++++ b/fs/proc/generic.c
+@@ -541,6 +541,12 @@ void pde_put(struct proc_dir_entry *pde)
+ 		free_proc_entry(pde);
+ }
+ 
++static void pde_erase(struct proc_dir_entry *pde, struct proc_dir_entry *parent)
++{
++	rb_erase(&pde->subdir_node, &parent->subdir);
++	RB_CLEAR_NODE(&pde->subdir_node);
++}
++
+ /*
+  * Remove a /proc entry and free it if it's not currently in use.
+  */
+@@ -559,7 +565,7 @@ void remove_proc_entry(const char *name, struct proc_dir_entry *parent)
+ 
+ 	de = pde_subdir_find(parent, fn, len);
+ 	if (de)
+-		rb_erase(&de->subdir_node, &parent->subdir);
++		pde_erase(de, parent);
+ 	write_unlock(&proc_subdir_lock);
+ 	if (!de) {
+ 		WARN(1, "name '%s'\n", name);
+@@ -596,13 +602,13 @@ int remove_proc_subtree(const char *name, struct proc_dir_entry *parent)
+ 		write_unlock(&proc_subdir_lock);
+ 		return -ENOENT;
+ 	}
+-	rb_erase(&root->subdir_node, &parent->subdir);
++	pde_erase(root, parent);
+ 
+ 	de = root;
+ 	while (1) {
+ 		next = pde_subdir_first(de);
+ 		if (next) {
+-			rb_erase(&next->subdir_node, &de->subdir);
++			pde_erase(next, de);
+ 			de = next;
+ 			continue;
+ 		}
+diff --git a/fs/pstore/ram_core.c b/fs/pstore/ram_core.c
+index 11e558efd6..618f7f4ed8 100644
+--- a/fs/pstore/ram_core.c
++++ b/fs/pstore/ram_core.c
+@@ -190,7 +190,7 @@ static int persistent_ram_init_ecc(struct persistent_ram_zone *prz,
+ {
+ 	int numerr;
+ 	struct persistent_ram_buffer *buffer = prz->buffer;
+-	int ecc_blocks;
++	size_t ecc_blocks;
+ 	size_t ecc_total;
+ 
+ 	if (!ecc_info || !ecc_info->ecc_size)
+@@ -289,6 +289,17 @@ void persistent_ram_save_old(struct persistent_ram_zone *prz)
+ 	if (!size)
+ 		return;
+ 
++	/*
++	 * If the existing buffer is differently sized, free it so a new
++	 * one is allocated. This can happen when persistent_ram_save_old()
++	 * is called early in boot and later for a timer-triggered
++	 * survivable crash when the crash dumps don't match in size
++	 * (which would be extremely unlikely given kmsg buffers usually
++	 * exceed prz buffer sizes).
++	 */
++	if (prz->old_log && prz->old_log_size != size)
++		persistent_ram_free_old(prz);
++
+ 	if (!prz->old_log) {
+ 		persistent_ram_ecc_old(prz);
+ 		prz->old_log = kmalloc(size, GFP_KERNEL);
+@@ -418,9 +429,20 @@ static void *persistent_ram_vmap(phys_addr_t start, size_t size,
+ 		phys_addr_t addr = page_start + i * PAGE_SIZE;
+ 		pages[i] = pfn_to_page(addr >> PAGE_SHIFT);
+ 	}
+-	vaddr = vmap(pages, page_count, VM_MAP, prot);
++	/*
++	 * VM_IOREMAP used here to bypass this region during vread()
++	 * and kmap_atomic() (i.e. kcore) to avoid __va() failures.
++	 */
++	vaddr = vmap(pages, page_count, VM_MAP | VM_IOREMAP, prot);
+ 	kfree(pages);
+ 
++	/*
++	 * vmap() may fail and return NULL. Do not add the offset in this
++	 * case, otherwise a NULL mapping would appear successful.
++	 */
++	if (!vaddr)
++		return NULL;
++
+ 	/*
+ 	 * Since vmap() uses page granularity, we must add the offset
+ 	 * into the page here, to get the byte granularity address
+@@ -488,7 +510,7 @@ static int persistent_ram_post_init(struct persistent_ram_zone *prz, u32 sig,
+ 	sig ^= PERSISTENT_RAM_SIG;
+ 
+ 	if (prz->buffer->sig == sig) {
+-		if (buffer_size(prz) == 0) {
++		if (buffer_size(prz) == 0 && buffer_start(prz) == 0) {
+ 			pr_debug("found existing empty buffer\n");
+ 			return 0;
+ 		}
+diff --git a/fs/quota/dquot.c b/fs/quota/dquot.c
+index b7d5e25479..35998d3bd6 100644
+--- a/fs/quota/dquot.c
++++ b/fs/quota/dquot.c
+@@ -525,7 +525,7 @@ restart:
+ 		if (atomic_read(&dquot->dq_count)) {
+ 			DEFINE_WAIT(wait);
+ 
+-			dqgrab(dquot);
++			atomic_inc(&dquot->dq_count);
+ 			prepare_to_wait(&dquot->dq_wait_unused, &wait,
+ 					TASK_UNINTERRUPTIBLE);
+ 			spin_unlock(&dq_list_lock);
+diff --git a/fs/squashfs/cache.c b/fs/squashfs/cache.c
+index 91ce49c05b..412d954709 100644
+--- a/fs/squashfs/cache.c
++++ b/fs/squashfs/cache.c
+@@ -308,7 +308,7 @@ int squashfs_copy_data(void *buffer, struct squashfs_cache_entry *entry,
+ {
+ 	int remaining = length;
+ 
+-	if (length == 0)
++	if (length == 0 || offset < 0)
+ 		return 0;
+ 	else if (buffer == NULL)
+ 		return min(length, entry->length - offset);
+@@ -353,6 +353,9 @@ int squashfs_read_metadata(struct super_block *sb, void *buffer,
+ 	if (unlikely(length < 0))
+ 		return -EIO;
+ 
++	if (unlikely(*offset < 0 || *offset >= SQUASHFS_METADATA_SIZE))
++		return -EIO;
++
+ 	while (length) {
+ 		entry = squashfs_cache_get(sb, msblk->block_cache, *block, 0);
+ 		if (entry->error) {
+diff --git a/fs/squashfs/inode.c b/fs/squashfs/inode.c
+index a1ce5ce606..b36e4ae84d 100644
+--- a/fs/squashfs/inode.c
++++ b/fs/squashfs/inode.c
+@@ -60,6 +60,10 @@ static int squashfs_new_inode(struct super_block *sb, struct inode *inode,
+ 	gid_t i_gid;
+ 	int err;
+ 
++	inode->i_ino = le32_to_cpu(sqsh_ino->inode_number);
++	if (inode->i_ino == 0)
++		return -EINVAL;
++
+ 	err = squashfs_get_id(sb, le16_to_cpu(sqsh_ino->uid), &i_uid);
+ 	if (err)
+ 		return err;
+@@ -70,7 +74,6 @@ static int squashfs_new_inode(struct super_block *sb, struct inode *inode,
+ 
+ 	i_uid_write(inode, i_uid);
+ 	i_gid_write(inode, i_gid);
+-	inode->i_ino = le32_to_cpu(sqsh_ino->inode_number);
+ 	inode->i_mtime.tv_sec = le32_to_cpu(sqsh_ino->mtime);
+ 	inode->i_atime.tv_sec = inode->i_mtime.tv_sec;
+ 	inode->i_ctime.tv_sec = inode->i_mtime.tv_sec;
+@@ -174,6 +177,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		squashfs_i(inode)->start = le32_to_cpu(sqsh_ino->start_block);
+ 		squashfs_i(inode)->block_list_start = block;
+ 		squashfs_i(inode)->offset = offset;
++		squashfs_i(inode)->parent = 0;
+ 		inode->i_data.a_ops = &squashfs_aops;
+ 
+ 		TRACE("File inode %x:%x, start_block %llx, block_list_start "
+@@ -221,6 +225,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		squashfs_i(inode)->start = le64_to_cpu(sqsh_ino->start_block);
+ 		squashfs_i(inode)->block_list_start = block;
+ 		squashfs_i(inode)->offset = offset;
++		squashfs_i(inode)->parent = 0;
+ 		inode->i_data.a_ops = &squashfs_aops;
+ 
+ 		TRACE("File inode %x:%x, start_block %llx, block_list_start "
+@@ -288,13 +293,19 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		if (err < 0)
+ 			goto failed_read;
+ 
+-		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		inode->i_size = le32_to_cpu(sqsh_ino->symlink_size);
++		if (inode->i_size > PAGE_SIZE) {
++			ERROR("Corrupted symlink\n");
++			return -EINVAL;
++		}
++
++		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		inode->i_op = &squashfs_symlink_inode_ops;
+ 		inode->i_data.a_ops = &squashfs_symlink_aops;
+ 		inode->i_mode |= S_IFLNK;
+ 		squashfs_i(inode)->start = block;
+ 		squashfs_i(inode)->offset = offset;
++		squashfs_i(inode)->parent = 0;
+ 
+ 		if (type == SQUASHFS_LSYMLINK_TYPE) {
+ 			__le32 xattr;
+@@ -332,6 +343,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		rdev = le32_to_cpu(sqsh_ino->rdev);
+ 		init_special_inode(inode, inode->i_mode, new_decode_dev(rdev));
++		squashfs_i(inode)->parent = 0;
+ 
+ 		TRACE("Device inode %x:%x, rdev %x\n",
+ 				SQUASHFS_INODE_BLK(ino), offset, rdev);
+@@ -356,6 +368,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		rdev = le32_to_cpu(sqsh_ino->rdev);
+ 		init_special_inode(inode, inode->i_mode, new_decode_dev(rdev));
++		squashfs_i(inode)->parent = 0;
+ 
+ 		TRACE("Device inode %x:%x, rdev %x\n",
+ 				SQUASHFS_INODE_BLK(ino), offset, rdev);
+@@ -376,6 +389,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 			inode->i_mode |= S_IFSOCK;
+ 		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		init_special_inode(inode, inode->i_mode, 0);
++		squashfs_i(inode)->parent = 0;
+ 		break;
+ 	}
+ 	case SQUASHFS_LFIFO_TYPE:
+@@ -395,6 +409,7 @@ int squashfs_read_inode(struct inode *inode, long long ino)
+ 		inode->i_op = &squashfs_inode_ops;
+ 		set_nlink(inode, le32_to_cpu(sqsh_ino->nlink));
+ 		init_special_inode(inode, inode->i_mode, 0);
++		squashfs_i(inode)->parent = 0;
+ 		break;
+ 	}
+ 	default:
+diff --git a/fs/squashfs/squashfs_fs_i.h b/fs/squashfs/squashfs_fs_i.h
+index d09fcd6fb8..cfc4726804 100644
+--- a/fs/squashfs/squashfs_fs_i.h
++++ b/fs/squashfs/squashfs_fs_i.h
+@@ -29,6 +29,7 @@ struct squashfs_inode_info {
+ 	u64		xattr;
+ 	unsigned int	xattr_size;
+ 	int		xattr_count;
++	int		parent;
+ 	union {
+ 		struct {
+ 			u64		fragment_block;
+@@ -40,7 +41,6 @@ struct squashfs_inode_info {
+ 			u64		dir_idx_start;
+ 			int		dir_idx_offset;
+ 			int		dir_idx_cnt;
+-			int		parent;
+ 		};
+ 	};
+ 	struct inode	vfs_inode;
+diff --git a/fs/squashfs/super.c b/fs/squashfs/super.c
+index 44500dcf18..813e571dd7 100644
+--- a/fs/squashfs/super.c
++++ b/fs/squashfs/super.c
+@@ -98,6 +98,11 @@ static int squashfs_fill_super(struct super_block *sb, void *data, int silent)
+ 	msblk = sb->s_fs_info;
+ 
+ 	msblk->devblksize = sb_min_blocksize(sb, SQUASHFS_DEVBLK_SIZE);
++	if (!msblk->devblksize) {
++		ERROR("unable to set blocksize\n");
++		return -EINVAL;
++	}
++
+ 	msblk->devblksize_log2 = ffz(~msblk->devblksize);
+ 
+ 	mutex_init(&msblk->meta_index_mutex);
+diff --git a/fs/squashfs/xz_wrapper.c b/fs/squashfs/xz_wrapper.c
+index c609624e4b..456ee72d06 100644
+--- a/fs/squashfs/xz_wrapper.c
++++ b/fs/squashfs/xz_wrapper.c
+@@ -70,10 +70,10 @@ static void *squashfs_xz_comp_opts(struct squashfs_sb_info *msblk,
+ 
+ 		opts->dict_size = le32_to_cpu(comp_opts->dictionary_size);
+ 
+-		/* the dictionary size should be 2^n or 2^n+2^(n+1) */
++		/* the dictionary size should be positive and 2^n or 2^n+2^(n+1) */
+ 		n = ffs(opts->dict_size) - 1;
+-		if (opts->dict_size != (1 << n) && opts->dict_size != (1 << n) +
+-						(1 << (n + 1))) {
++		if (opts->dict_size <= 0 || (opts->dict_size != (1 << n) &&
++			opts->dict_size != (1 << n) + (1 << (n + 1)))) {
+ 			err = -EIO;
+ 			goto out;
+ 		}
+diff --git a/fs/sysfs/file.c b/fs/sysfs/file.c
+index 300cdbdc84..157363aa21 100644
+--- a/fs/sysfs/file.c
++++ b/fs/sysfs/file.c
+@@ -427,6 +427,8 @@ struct kernfs_node *sysfs_break_active_protection(struct kobject *kobj,
+ 	kn = kernfs_find_and_get(kobj->sd, attr->name);
+ 	if (kn)
+ 		kernfs_break_active_protection(kn);
++	else
++		kobject_put(kobj);
+ 	return kn;
+ }
+ EXPORT_SYMBOL_GPL(sysfs_break_active_protection);
+diff --git a/fs/sysfs/group.c b/fs/sysfs/group.c
+index dc1358b5ec..1d1d9e77d1 100644
+--- a/fs/sysfs/group.c
++++ b/fs/sysfs/group.c
+@@ -133,7 +133,7 @@ static int internal_create_group(struct kobject *kobj, int update,
+ 	kernfs_get(kn);
+ 	error = create_files(kn, kobj, grp, update);
+ 	if (error) {
+-		if (grp->name)
++		if (grp->name && !update)
+ 			kernfs_remove(kn);
+ 	}
+ 	kernfs_put(kn);
+diff --git a/include/linux/compat.h b/include/linux/compat.h
+index 24dd42910d..927d06acba 100644
+--- a/include/linux/compat.h
++++ b/include/linux/compat.h
+@@ -534,7 +534,7 @@ asmlinkage long compat_sys_open_by_handle_at(int mountdirfd,
+ 					     struct file_handle __user *handle,
+ 					     int flags);
+ asmlinkage long compat_sys_truncate(const char __user *, compat_off_t);
+-asmlinkage long compat_sys_ftruncate(unsigned int, compat_ulong_t);
++asmlinkage long compat_sys_ftruncate(unsigned int, compat_off_t);
+ asmlinkage long compat_sys_pselect6(int n, compat_ulong_t __user *inp,
+ 				    compat_ulong_t __user *outp,
+ 				    compat_ulong_t __user *exp,
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index f76cdb406e..f82ad75853 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -410,7 +410,7 @@ asmlinkage long sys_mount(char __user *dev_name, char __user *dir_name,
+ asmlinkage long sys_umount(char __user *name, int flags);
+ asmlinkage long sys_oldumount(char __user *name);
+ asmlinkage long sys_truncate(const char __user *path, long length);
+-asmlinkage long sys_ftruncate(unsigned int fd, unsigned long length);
++asmlinkage long sys_ftruncate(unsigned int fd, off_t length);
+ asmlinkage long sys_stat(const char __user *filename,
+ 			struct __old_kernel_stat __user *statbuf);
+ asmlinkage long sys_statfs(const char __user * path,

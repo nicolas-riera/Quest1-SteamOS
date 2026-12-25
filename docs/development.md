@@ -25,7 +25,7 @@ the headset they are used from its own partitions, mounted read-only.
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | Our kernel, `4.4.205-monterey-proteus` (the Quest 1's code name, and the shape-changing moon of Neptune): the patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve and its full speed at a hot power off, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
+| `kernel/` | Our kernel, `4.4.302-monterey-proteus` (the Quest 1's code name, and the shape-changing moon of Neptune): Meta's published source brought to Linux 4.4.302 (`stable-4.4.302.sha256`, `stable-4.4.302-resolution.patch`, [kernel-security.md](kernel-security.md)), the patches on top (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve and its full speed at a hot power off, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
 | `initrd/` | The initramfs: `init` (it also starts the boot logo), `rootsel.sh` (which version of the system boots), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | Installs and updates, on the headset itself: sources, components, versions side by side; the micro Linux's agent and the PC's side |
@@ -105,6 +105,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
+| [Kernel fixes](kernel-security.md) | Published fixes of Linux 4.4's stable trees, CIP and Qualcomm, brought into Meta's 4.4.205 |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |
 | [SteamOS image](rootfs-build.md) | What the system image holds, and the plan to build and install it reproducibly |
 | [Sleep](sleep.md) | Sleep with the kernel suspended to RAM, woken by the power button |
