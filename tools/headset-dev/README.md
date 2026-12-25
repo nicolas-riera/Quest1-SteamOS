@@ -78,6 +78,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - **SteamVR's refresh rate from a script**: a rate written into `steamvr/preferredRefreshRate` counts as chosen only while the headset is worn
   (`src/steamvr-quest1/rate_choice.h`; docs/direct-scanout.md, "one choice, one change"), or `driver_quest1` puts the last one back within half a
   second. `QUEST1_IGNORE_PROX=1` counts as worn: Monado then keeps no `/tmp/quest1-unworn`. Written into the file with SteamVR stopped it always counts.
+- `startmon.py NAME HZ[r]...`: what a stream's start costs, in steps of 0.1 s: the panels' new pictures, the longest gap, the worst second, who has the CPUs
+  and the GPU, faults and swap. Needs a test build of Monado (`tick-record.patch`: what every vsync showed) and, but for `104r`, one of the layer
+  (`forget-size.patch`: the next stream is a SteamVR's first one again).
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
