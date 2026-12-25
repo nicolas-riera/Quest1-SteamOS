@@ -115,7 +115,10 @@ def test_steamvr_is_told_at_the_end_of_each_start(tmp_path, asked):
         path.chmod(0o755)
     script = tmp_path / "encore-run"
     script.write_text((ENCORE / "encore-run").read_text(encoding="utf-8").replace("/usr/bin/python3", "python3").replace(
-        "export LD_PRELOAD=/opt/hybris/lib/libbionictls.so", ""))
+        "export LD_PRELOAD=/opt/hybris/lib/libbionictls.so", "").replace("/etc/quest1/log.conf", str(tmp_path / "log.conf")))
+    (tmp_path / "log.conf").write_text("log = off\n")
+    (tmp_path / "data/encore/data/logs").mkdir(parents=True)
+    (tmp_path / "data/encore/data/logs/a.log").write_text("x")
     env = dict(os.environ, XDG_DATA_HOME=str(tmp_path / "data"), XDG_RUNTIME_DIR=str(tmp_path), PATH="%s:%s" % (tmp_path / "bin", os.environ["PATH"]),
                SLOW="1" if asked else "")
     p = subprocess.Popen(["sh", str(script), "play", "10001"], env=env, stdout=subprocess.PIPE, text=True)
@@ -126,6 +129,7 @@ def test_steamvr_is_told_at_the_end_of_each_start(tmp_path, asked):
     assert p.wait(timeout=20) == (0 if asked else 3)
     assert (tmp_path / "vrdash").read_text() == "end steam.app.7\n"
     assert not list(tmp_path.glob("encore-*[!n]"))
+    assert not list((tmp_path / "data/encore/data/logs").iterdir())  # with the logs switched off the game's are not kept
 
 
 def test_the_engine_ends_as_soon_as_steamvr_says_quit():

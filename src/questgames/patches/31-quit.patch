@@ -141,7 +141,7 @@ diff --git a/src/runtime/java/app_runtime.cpp b/src/runtime/java/app_runtime.cpp
        const auto now = std::chrono::steady_clock::now();
        if (change == platform::FileActivity::Poll::changed || os_quit::active_writes.load()) quiet_since = now;
 -      if (now - quiet_since >= std::chrono::seconds(1)) break;
-+      if (now - quiet_since >= encore::kQuiet) break;
++      if (now - quiet_since >= encore::kWritten) break;
        if (now >= quiet_end) os_quit_failed("save writes did not become quiet");
        std::this_thread::sleep_for(std::chrono::milliseconds(10));
      }

@@ -12,6 +12,8 @@ namespace encore {
 // Without a write, a change of the game's files or a running thread for this long, a game that was paused and stopped is done.
 // Venture waits for a whole second, twice: 2 of the 3.2 s that a game took to end (headset, 2026-12-24).
 inline constexpr std::chrono::milliseconds kQuiet{250};
+// The same after what it had in its buffers was written: only the notice of that write is waited for
+inline constexpr std::chrono::milliseconds kWritten{100};
 // A game that is not done by then is ended as it stands, when no file is being written
 inline constexpr std::chrono::milliseconds kQuitBound{1800};
 // and even then: SteamVR kills an app 5 s after it asked

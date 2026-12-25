@@ -598,9 +598,10 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                     return broker->handle(request);
                   },
                   environment, unset);
+    encore::start_vrdash({"hold", vr_key, std::to_string(getpid())});  // "Up next" to the first frame; ends by itself
     if (starts == 1) say({{"started", true}, {"log", log.string()}});
     std::optional<std::chrono::steady_clock::time_point> asked;
-    while (!(exit = process.wait(100))) {
+    while (!(exit = process.wait(50))) {
       if (!stopping) continue;
       if (!asked) {
         process.request_stop();

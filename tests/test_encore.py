@@ -1085,6 +1085,10 @@ struct IVRApplications {
     }
     const char *GetApplicationsErrorNameFromEnum(EVRApplicationError) { return ""; }
 };
+enum EVREventType { VREvent_Quit = 700 };
+struct VREvent_t { uint32_t eventType; };
+struct IVRSystem { bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; } };
+inline IVRSystem *VRSystem() { static IVRSystem s; return &s; }
 enum EVRSettingsError { VRSettingsError_None };
 struct IVRSettings {
     void RemoveKeyInSection(const char *s, const char *k, EVRSettingsError *e) { said(std::string("unset ") + s + "/" + k); *e = VRSettingsError_None; }
@@ -1128,6 +1132,15 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
     assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="3", WHY="112") == (0, ["launch steam.app.7"] * 4)
     assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="1", WHY="106") == (0, ["launch steam.app.7"] * 2)
     assert run("launch", "steam.app.7", str(manifest), KNOWN="1", BUSY="9", WHY="104") == (1, ["launch steam.app.7"])
+    # said again as long as SteamVR takes the application for started and it has no picture; not for a start that is gone, nor to a
+    # SteamVR that ends or that does not hold it
+    me = str(os.getpid())
+    assert run("hold", "steam.app.7", me, SCENE="3") == (0, [])
+    assert run("hold", "steam.app.7", me, SCENE="1100013") == (0, ["launch steam.app.7"] * 3)
+    assert run("hold", "steam.app.7", me, SCENE="0") == (0, ["launch steam.app.7"] * 5)
+    assert run("hold", "steam.app.7", me, SCENE="1", QUIT="1") == (0, [])
+    assert run("hold", "steam.app.7", "999999999") == (0, [])
+    assert run("hold", "steam.app.7", me, SCENE="0", BUSY="9", WHY="104") == (0, ["launch steam.app.7"])
     # it is over: the dashboard comes back, but not over the next application, nor when it is there
     assert run("end", "steam.app.7", SCENE="3320") == (0, ["cancel steam.app.7", "show"])
     assert run("end", "steam.app.7", SCENE="31") == (0, ["cancel steam.app.7"])

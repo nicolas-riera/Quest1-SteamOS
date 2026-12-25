@@ -7,6 +7,8 @@
 // vrdash identify PID KEY MANIFEST: the process PID, which has not connected yet, is the application KEY of that manifest.
 // vrdash launch KEY MANIFEST: SteamVR is told that this application starts now, as Steam tells it of its own games: it ends the app that is
 // there, closes the dashboard and shows "Up next" with the name and the picture of the manifest until the application's first frame.
+// vrdash hold KEY PID: says so again until the application's picture is there, as long as the process PID lives. SteamVR takes an application for
+// started as soon as its process connects, and "Up next" went 5 s later: a Quest game connects 8 to 14 s before its first frame.
 // vrdash end KEY: that start is over, or did not come to a picture ("Up next" would stay for a minute); the dashboard opens if no other
 // application is there. SteamVR does so by itself 10 s after an app that destroyed its session before its process ended (2026-12-25).
 // vrdash manifest PATH: SteamVR reads our manifest again (its entries for Encore's games), or forgets it when it has none.
@@ -20,6 +22,8 @@
 // after S seconds (then as before: shown whatever is there). Looked at every 50 ms since 2026-12-21 (once a second
 // before, up to 1 s more of the boot's black); the dashboard is still asked for once a second at most.
 #include <openvr.h>
+#include <signal.h>
+#include <sys/types.h>
 
 #include <chrono>
 #include <cstdio>
@@ -70,11 +74,31 @@ static int launch(vr::IVRApplications *apps, const char *manifest, const char *k
 	return e != vr::VRApplicationError_None;
 }
 
+// Ends by itself: at the first picture, with the process PID, with SteamVR, after 30 s, and after five answers that did not last (a SteamVR
+// that decides otherwise some day is not argued with).
+static int hold(vr::IVRApplications *apps, const char *key, pid_t pid)
+{
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	for (int said = 0; kill(pid, 0) == 0 && std::chrono::steady_clock::now() < until; std::this_thread::sleep_for(kLook)) {
+		vr::VREvent_t event;
+		while (vr::VRSystem() && vr::VRSystem()->PollNextEvent(&event, sizeof(event)))
+			if (event.eventType == vr::VREvent_Quit)
+				return 0;
+		const vr::EVRSceneApplicationState state = apps->GetSceneApplicationState();
+		if (state == vr::EVRSceneApplicationState_Starting)
+			continue;
+		if (state != vr::EVRSceneApplicationState_None || ++said > 5 ||
+		    apps->PerformApplicationPrelaunchCheck(key) != vr::VRApplicationError_None)
+			break;
+	}
+	return 0;
+}
+
 static int app_ended(vr::IVRApplications *apps, const char *key)
 {
 	apps->CancelApplicationLaunch(key);
-	// its process is gone, SteamVR sees that a moment later
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	// its process is gone and SteamVR sees that a moment later, or it was asked to end and does so now
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	vr::EVRSceneApplicationState state;
 	while (((state = apps->GetSceneApplicationState()) == vr::EVRSceneApplicationState_Quitting ||
 		state == vr::EVRSceneApplicationState_Running || state == vr::EVRSceneApplicationState_Waiting) &&
@@ -162,13 +186,14 @@ int main(int argc, char **argv)
 		return close_dashboard();
 	const std::string what = argc > 1 ? argv[1] : "";
 	if ((what == "identify" && argc == 5) || (what == "manifest" && argc == 3) || (what == "launch" && argc == 4) ||
-	    (what == "end" && argc == 3)) {
+	    (what == "hold" && argc == 4) || (what == "end" && argc == 3)) {
 		vr::IVRApplications *apps = connect(what == "end" ? vr::VRApplication_Background : vr::VRApplication_Utility);
 		if (!apps)
 			return 1;
 		const int failed = what == "identify" ? identify(apps, argv[4], argv[3], uint32_t(strtoul(argv[2], nullptr, 10)))
 				 : what == "manifest" ? identify(apps, argv[2], nullptr, 0)
 				 : what == "launch"   ? launch(apps, argv[3], argv[2])
+				 : what == "hold"     ? hold(apps, argv[2], pid_t(strtol(argv[3], nullptr, 10)))
 						      : app_ended(apps, argv[2]);
 		vr::VR_Shutdown();
 		return failed;
