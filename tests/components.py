@@ -215,7 +215,7 @@ COMPONENTS = {
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py", "tests/test_wifi_wpa3.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_vrsettings.py", "tests/test_panels.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",
-                                                      "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py", "tests/test_accept.py"], headset=None),
+                                                      "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py", "tests/test_accept.py", "tests/test_soak.py"], headset=None),
     "q1view": dict(owns=["tools/q1view/"], build=None, tests=["tests/test_q1view.py"],
                    headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
     "pack-local": dict(owns=["tools/pack-local.py"], build=None, tests=["tests/test_pack_local.py"], headset=None),
