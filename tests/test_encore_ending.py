@@ -108,7 +108,7 @@ def test_steamvr_is_told_at_the_end_of_each_start(tmp_path, asked):
     engine = tmp_path / "data/encore/engine/current"
     engine.mkdir(parents=True)
     (tmp_path / "bin").mkdir()
-    for path, text in ((engine / "encore-cli", "#!/bin/sh\necho started\ntrap 'exit 0' TERM\n[ -z \"$SLOW\" ] || while :; do sleep 0.05; done\nexit 3\n"),
+    for path, text in ((engine / "encore-cli", "#!/bin/sh\necho started $QUEST1_VKSHIM_WSI\ntrap 'exit 0' TERM\n[ -z \"$SLOW\" ] || while :; do sleep 0.05; done\nexit 3\n"),
                        (tmp_path / "bin/vrdash", '#!/bin/sh\necho "$*" >>"%s/vrdash"\n' % tmp_path),
                        (tmp_path / "bin/python3", "#!/bin/sh\nsleep 0.3\necho steam.app.7\n")):
         path.write_text(text)
@@ -120,7 +120,7 @@ def test_steamvr_is_told_at_the_end_of_each_start(tmp_path, asked):
     (tmp_path / "data/encore/data/logs").mkdir(parents=True)
     (tmp_path / "data/encore/data/logs/a.log").write_text("x")
     env = dict(os.environ, XDG_DATA_HOME=str(tmp_path / "data"), XDG_RUNTIME_DIR=str(tmp_path), PATH="%s:%s" % (tmp_path / "bin", os.environ["PATH"]),
-               SLOW="1" if asked else "")
+               SLOW="1" if asked else "", QUEST1_VKSHIM_WSI="1")  # Steam's session has it, the game must not (docs/quest-games.md)
     p = subprocess.Popen(["sh", str(script), "play", "10001"], env=env, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline() == "started\n"
     if asked:

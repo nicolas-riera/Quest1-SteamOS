@@ -6,6 +6,9 @@ export VENTURE_DATA_DIR="$E/data" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 # Steam's own libraries and overlay do not belong in the game's process
 unset LD_PRELOAD LD_LIBRARY_PATH VK_ICD_FILENAMES VK_INSTANCE_LAYERS SDL_VIDEODRIVER
+# Steam's own windows need the shim to present to X11 (QUEST1_VKSHIM_WSI): it then stands between SteamVR's library and our layer, which no longer
+# sees whose wait it is (from_vrclient, quest1_compat_submit.c)
+unset QUEST1_VKSHIM_WSI QUEST1_VK_REDIRECT
 if [ "$1" != play ]; then
 	exec "$E/engine/current/encore-cli" "$@"
 fi
