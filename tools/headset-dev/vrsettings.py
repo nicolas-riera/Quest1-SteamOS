@@ -7,9 +7,13 @@
 #                              --cmd OFF ON       A/B: two shell commands, run as root (the first again at the end)
 #                              --camera           opens the camera test first, closes it at the end (the VR settings
 #                                                 must be open)
+# vrsettings.py tour [SECONDS] [--only A,B] [--also CMD]  the pages one after the other, each with an action of its own (rest,
+#                                                 pages, scroll, hover, camera, controller): frames painted, the time from
+#                                                 a click to its picture, CPU. CMD (a bench of the headset) runs beside each.
+#                                                 With --cmd, each part for both commands, N times.
 #
 # Runs on the headset, as root, next to cdplib.py and vrfilter.js. Measures what is on screen: open the page to measure
-# first (Test Controller, the camera test, a plain settings page) and do the same thing on it in both halves of an A/B
+# first (Test Controller, the camera test, a plain settings page; `tour` opens the settings itself) and do the same thing on it in both halves of an A/B
 # (--press gives it a repeatable input through the driver's simulated presses).
 # `page` needs vrwebhelper's debugging port: as user steamos `touch /tmp/q1-webdebug`, then a new dashboard
 # (`quest1-frame restart`); afterwards remove the file and restart again. It changes nothing else, writes nothing to
@@ -22,6 +26,38 @@ import cdplib  # noqa: E402
 
 PORT = 9333
 PRESS = '/tmp/quest1-ctrl-press'
+LEAST = 1  # --min
+# The VR settings are a page of the dashboard's Steam window (its frame), beside Steam's own page: their menu entry switches that window to them,
+# by the key both know. No overlay has that key, and `vrdash` has no word for it. Opened this way, or by a person, the page is kept in there
+# from then on, which hid until 2026-12-25 that nothing here opened it: a bench ran on a page that was not shown, and nothing was drawn.
+OPEN = """(async (on) => {
+    const key = 'system.settings', wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frame = window.FrameStore?.frames_local?.find((f) => f.associatedSummonOverlayKeys.includes(key));
+    if (!frame) return 'no window of the dashboard has the VR settings';
+    if (!on) { if (window.q1page !== undefined) frame.SwitchToPage(window.q1page); delete window.q1page; return 'ok'; }
+    if (frame.activePage?.summonOverlayKey !== key) { window.q1page ??= frame.activePageID; frame.SwitchToPage(undefined, key); }
+    let why = '';
+    for (let i = 0; i < 50; i++) {
+        why = frame.activePage?.summonOverlayKey !== key ? 'the dashboard stays on another page' :
+              !frame.isCurrentlyVisible ? 'the window with the VR settings is not shown (dashboard closed, or on another window)' :
+              document.querySelectorAll('.SettingsSidebarButton').length < 3 ? 'the VR settings are empty' : '';
+        if (!why) return 'ok';
+        await wait(100);
+    }
+    return why;
+})"""
+# What really moved during a measurement: the places the page was scrolled to, and the camera test's pictures that differ.
+WATCH = """(() => {
+    window.q1seen?.stop();
+    const tops = new Set(), pictures = new Set();
+    const scrolled = (e) => tops.add(Math.round(e.target.scrollTop ?? 0));
+    document.addEventListener('scroll', scrolled, true);
+    const changed = () => { const s = document.querySelector('.CameraTest img')?.src; if (s?.length > 99) pictures.add(s.length + s.slice(-400)); };
+    const o = new MutationObserver(changed);
+    o.observe(document.body, {subtree: true, attributes: true, attributeFilter: ['src']});
+    window.q1seen = {tops, pictures, stop: () => { document.removeEventListener('scroll', scrolled, true); o.disconnect(); }};
+})()"""
+PAINTS = ('OnPaint', 'OnAcceleratedPaint')  # drawn on the CPU, on the GPU (steamvr.forceCEFMode)
 
 
 def hard_limit(seconds):
@@ -98,8 +134,8 @@ def read_threads():
     return out
 
 
-def cpu_table(before, after, secs):
-    """[(role, thread, % of a core, % of the time waiting for a CPU)], busiest first; threads of 1 % and up."""
+def cpu_table(before, after, secs, least=1):
+    """[(role, thread, % of a core, % of the time waiting for a CPU)], busiest first; threads of `least` % and up."""
     rows = {}
     for t, (r, name, run, wait) in after.items():
         if t not in before:
@@ -109,7 +145,7 @@ def cpu_table(before, after, secs):
         a[0] += run - before[t][2]
         a[1] += wait - before[t][3]
     out = [(r, n, run / secs / 1e7, wait / secs / 1e7) for (r, n), (run, wait) in rows.items()]
-    return sorted([x for x in out if x[2] >= 1 or x[3] >= 1], key=lambda x: -x[2])
+    return sorted([x for x in out if max(x[2], x[3]) >= least], key=lambda x: -x[2])
 
 
 # ---- the page --------------------------------------------------------------------------------------------------
@@ -141,7 +177,7 @@ def durations(events, name):
     """[(start s, duration ms)] of the trace events of that name, complete ('X') or begin/end pairs."""
     out, open_ = [], {}
     for e in sorted(events, key=lambda e: e.get('ts', 0)):
-        if not e.get('name', '').endswith(name):  # CefRenderWidgetHostViewOSR::OnPaint
+        if not e.get('name', '').endswith(name):  # CefRenderWidgetHostViewOSR::OnPaint, ...::OnAcceleratedPaint
             continue
         key = (e.get('pid'), e.get('tid'))
         if e.get('ph') == 'X':
@@ -166,6 +202,34 @@ def latencies(inputs, paints, limit=2.0):
         if ms <= limit * 1e3:
             out.append(ms)
     return out
+
+
+def answers(clicks, paints, quiet=0.25):
+    """[(ms to the end of the first paint, ms to the end of the last)] of each click (s): the paints that follow it until
+    the next click or until none came for `quiet` seconds; a click without a paint is left out."""
+    out = []
+    for i, t in enumerate(clicks):
+        until = clicks[i + 1] if i + 1 < len(clicks) else float('inf')
+        first = last = None
+        for start, ms in paints:
+            if start < t:
+                continue
+            if start >= until or (last is not None and start - last > quiet):
+                break
+            last = start + ms / 1e3
+            first = first if first is not None else last
+        if first is not None:
+            out.append(((first - t) * 1e3, (last - t) * 1e3))
+    return out
+
+
+def nothing_shown(part, painted, places, pictures):
+    """Why a measurement of `part` says nothing, '' when it does: pictures drawn a second, places scrolled to, camera pictures a second."""
+    if part == 'scroll' and (painted <= 20 or places < 10):
+        return 'the page did not scroll: %.1f pictures drawn a second, %d places' % (painted, places)
+    if part == 'camera' and (pictures < 5 or painted < 5):
+        return 'the camera test did not run: %.1f different pictures a second, %.1f drawn' % (pictures, painted)
+    return ''
 
 
 def pump(sockets, secs):
@@ -202,7 +266,7 @@ class Page:
 
     def on_browser(self, m):
         if m['method'] == 'Tracing.dataCollected':
-            self.trace.extend(e for e in m['params']['value'] if e.get('name', '').endswith('OnPaint'))
+            self.trace.extend(e for e in m['params']['value'] if e.get('name', '').endswith(PAINTS))
         elif m['method'] == 'Tracing.tracingComplete':
             self.traced = True
 
@@ -219,20 +283,22 @@ class Page:
     def metrics(self):
         return {m['name']: m['value'] for m in self.page.call('Performance.getMetrics').get('metrics', [])}
 
-    def measure(self, secs):
+    def measure(self, secs, action=None):
         self.frames, self.trace, self.traced = [], [], False
         before, m0 = read_threads(), self.metrics()
+        self.page.ev(WATCH)
         self.browser.call('Tracing.start', {'traceConfig': {'includedCategories': ['cef'],
                                                            'recordMode': 'recordAsMuchAsPossible'}})
         t0 = time.monotonic()
-        pump([self.page, self.browser], secs)
+        clicks = self.act(action, secs) if action else pump([self.page, self.browser], secs)
         took = time.monotonic() - t0
         after, m1 = read_threads(), self.metrics()
+        places, pictures = self.page.ev('(() => { const s = window.q1seen; s.stop(); delete window.q1seen; return [s.tops.size, s.pictures.size]; })()')
         self.browser.call('Tracing.end')
         end = time.monotonic() + 15
         while not self.traced and time.monotonic() < end:
             pump([self.page, self.browser], 0.2)
-        paints = durations(self.trace, 'OnPaint')
+        paints = durations(self.trace, PAINTS)
         messages, values, same = component_stats(self.frames)
         print('  frames painted %.1f/s, OnPaint %s ms (median), %s (p90)' % (
             len(paints) / took, percentile([d for _, d in paints], 0.5), percentile([d for _, d in paints], 0.9)))
@@ -241,10 +307,21 @@ class Page:
         lat = latencies([t for t, _ in self.frames], paints)
         if lat:
             print('  message to painted: median %.0f ms, p90 %.0f ms' % (percentile(lat, 0.5), percentile(lat, 0.9)))
+        got = answers(clicks or [], paints)
+        if got:
+            print('  click to its first picture: median %.0f ms, to the last %.0f, worst %.0f (%d clicks)' % (
+                percentile([a for a, _ in got], 0.5), percentile([b for _, b in got], 0.5), max(b for _, b in got), len(got)))
         for k in ('TaskDuration', 'ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration'):
             print('  renderer %s: %.0f ms/s' % (k, 1e3 * (m1.get(k, 0) - m0.get(k, 0)) / took))
         print('  layouts %.0f/s' % ((m1.get('LayoutCount', 0) - m0.get('LayoutCount', 0)) / took))
+        print('  scrolled to %d places, %.1f different camera pictures a second' % (places, pictures / took))
         print_cpu(before, after, took)
+        return len(paints) / took, places, pictures / took
+
+    def settings(self, on):
+        """Shows the VR settings, or the page there was before. Why not, or ''."""
+        r = self.page.ev(OPEN + '(%s)' % json.dumps(on))
+        return '' if r == 'ok' else r or 'no answer from the page'
 
     def style(self, css, limit):
         """That rule in the page, for `limit` seconds at most ('' takes it off)."""
@@ -279,6 +356,71 @@ class Page:
         if r != 'ok':
             self.camera(False)
             sys.exit(r)
+
+    def mouse(self, kind, x, y, **more):
+        """An event of the mouse, its answer not waited for."""
+        self.page.id += 1
+        self.page._send({'id': self.page.id, 'method': 'Input.dispatchMouseEvent', 'params': dict(type=kind, x=x, y=y, **more)})
+
+    def section(self, label):
+        """Opens the settings' page with something `label` (a selector) on it; the first page for None. False: none has it."""
+        return self.page.ev('''(async (sel) => {
+            for (const b of document.querySelectorAll('.SettingsSidebarButton')) {
+                if (sel && document.querySelector(sel)) return true;
+                b.click();
+                await new Promise((r) => setTimeout(r, 500));
+                if (!sel) return true;
+            }
+            return !!document.querySelector(sel);
+        })(%s)''' % json.dumps(label))
+
+    def controller(self, on):
+        """Opens Test Controller from the page that has its button, or closes it. The button has no class of its own: it is the
+        one that puts a .ControllerVisualizerWrapper on the page (the others there open bindings, so only its text's key helps:
+        #AppSelect_ControllerTester, as the page's own localisation gives it)."""
+        if not on:
+            self.page.ev('document.querySelector(".ControllerVisualizerWrapper .ButtonControl:last-of-type")?.click()')
+            return True
+        return self.page.ev('''(async () => {
+            const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+            for (const s of document.querySelectorAll('.SettingsSidebarButton')) {
+                s.click();
+                await wait(500);
+                for (const b of document.querySelectorAll('.SettingsItem.Button > .ButtonControl')) {
+                    const f = Object.keys(b).find((k) => k.startsWith('__reactFiber'));
+                    if (!/setRoutePageSection/.test(String(b[f]?.return?.memoizedProps?.onClick))) continue;
+                    b.click();
+                    await wait(500);
+                    if (document.querySelector('.ControllerVisualizerWrapper')) return true;
+                    document.querySelector('.Modal .ButtonControl')?.click();
+                    await wait(300);
+                }
+            }
+            return false;
+        })()''')
+
+    def act(self, name, secs):
+        """Does `name`'s action for `secs`; the times (s) of its clicks."""
+        end, i, clicks = time.monotonic() + secs, 0, []
+        w, h = self.page.ev('[innerWidth, innerHeight]')
+        n = self.page.ev('document.querySelectorAll(".SettingsSidebarButton").length')
+        while time.monotonic() < end:
+            if name == 'pages':
+                clicks.append(time.monotonic())
+                self.page.call('Runtime.evaluate', {'expression': 'document.querySelectorAll(".SettingsSidebarButton")[%d]?.click()'
+                                                                  % (i % max(1, n))})
+                step = 1.5
+            elif name == 'scroll':  # a second down, a second up
+                self.mouse('mouseWheel', w * 0.6, h * 0.5, deltaX=0, deltaY=60 if i // 20 % 2 == 0 else -60)
+                step = 0.05
+            elif name == 'hover':
+                self.mouse('mouseMoved', w * 0.6, h * (0.25 + 0.5 * abs(i % 120 - 60) / 60.0))
+                step = 1 / 60
+            else:
+                step = 0.2
+            i += 1
+            pump([self.page, self.browser], min(step, max(0, end - time.monotonic())))
+        return clicks
 
     # The filter on every socket of the page: its own "message" listener replaced by the filter around it, and put
     # back by off(), or by the page itself after `limit` seconds (a bench that was killed).
@@ -323,8 +465,69 @@ class Page:
             self.array = None
 
 
+TOUR = ('rest', 'pages', 'scroll', 'hover', 'camera', 'controller')
+
+
+def tour(page, secs, parts, also, variants=(('', None),), rounds=1):
+    """Each part, measured with each of the variants [(name, shell command)] in turn, their order turning."""
+    for part in parts:
+        why = page.settings(True)
+        if why:
+            sys.exit('REFUSED: %s: %s' % (part, why))
+        page.section(None)
+        if part == 'camera':
+            page.camera(True)
+        elif part == 'controller' and not page.controller(True):
+            print('controller: no Test Controller here')
+            continue
+        elif part == 'scroll':  # the longest page
+            page.page.ev('''(async () => { let best = 0, at = null;
+                for (const b of document.querySelectorAll('.SettingsSidebarButton')) { b.click(); await new Promise((r) => setTimeout(r, 400));
+                    const h = Math.max(0, ...[...document.querySelectorAll('.SettingsPageContainer, .SettingsPageContainer *')]
+                        .map((e) => e.scrollHeight - e.clientHeight)); if (h > best) { best = h; at = b; } }
+                at?.click(); return best; })()''')
+        stop = threading.Event()
+        presser = threading.Thread(target=presses, args=(stop,), daemon=True) if part == 'controller' else None
+        try:
+            if presser:
+                presser.start()
+            for i in range(rounds):
+                for name, command in turns(list(variants), i):
+                    if command:
+                        subprocess.run(['sh', '-c', command], check=True, timeout=30)
+                    label = (part + ' ' + name).strip()
+                    why = page.settings(True)  # (the command may have changed what the dashboard shows)
+                    if why:
+                        sys.exit('REFUSED: %s: %s' % (label, why))
+                    pump([page.page, page.browser], 1)
+                    print('%s:' % label, flush=True)
+                    beside = subprocess.Popen(also.replace('NAME', '"%s"' % label), shell=True) if also else None
+                    got = page.measure(secs, part)
+                    if beside:
+                        beside.wait(20)
+                    why = nothing_shown(part, *got)
+                    if why:
+                        sys.exit('REFUSED: %s: %s' % (label, why))
+        finally:
+            stop.set()
+            undo(*[lambda: page.camera(False)] * (part == 'camera'), *[lambda: page.controller(False)] * (part == 'controller'))
+        pump([page.page, page.browser], 1)
+
+
+def role_totals(before, after, secs):
+    """{role: % of a core} over all its threads, those below the table's 1 % too."""
+    out = {}
+    for t, (r, _, run, _) in after.items():
+        if t in before:
+            out[r] = out.get(r, 0) + (run - before[t][2]) / secs / 1e7
+    return out
+
+
 def print_cpu(before, after, secs):
-    for r, name, cpu, wait in cpu_table(before, after, secs):
+    totals = role_totals(before, after, secs)
+    web = sum(totals.get(r, 0) for r in ('browser', 'compositor', 'renderer', 'other-web'))
+    print("  SteamVR's web UI: %.0f%% of a core (%s)" % (web, ', '.join('%s %.0f' % x for x in sorted(totals.items(), key=lambda x: -x[1]))))
+    for r, name, cpu, wait in cpu_table(before, after, secs, LEAST):
         print('    %-14s %-16s %5.1f%% of a core, waited %4.1f%% of the time' % (r, name[:16], cpu, wait))
 
 
@@ -351,8 +554,9 @@ def presses(stop):
 
 
 def main():
+    global LEAST
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['cpu', 'page'])
+    ap.add_argument('what', choices=['cpu', 'page', 'tour'])
     ap.add_argument('seconds', nargs='?', type=float, default=15)
     ap.add_argument('--rounds', type=int, default=1)
     ab = ap.add_mutually_exclusive_group()
@@ -361,11 +565,16 @@ def main():
     ab.add_argument('--cmd', nargs=2, metavar=('OFF', 'ON'))
     ap.add_argument('--camera', action='store_true')
     ap.add_argument('--press', action='store_true', help='simulated stick and trigger (no game running)')
+    ap.add_argument('--min', type=float, default=1, help='threads below this %% of a core are left out')
+    ap.add_argument('--only', help='tour: %s' % ','.join(TOUR))
+    ap.add_argument('--also', metavar='CMD', help='tour: a command beside each part, NAME in it is the part')
     ap.add_argument('--match', default='systemui', help='part of the page\'s URL (default systemui)')
     a = ap.parse_args()
+    LEAST = a.min
     secs, rounds = min(a.seconds, 60), max(1, min(a.rounds, 5))
     names = ['as it is', 'filtered' if a.filter else 'styled' if a.style else 'command'] if a.filter or a.style or a.cmd else ['as it is']
-    hard_limit(rounds * len(names) * (secs + 20) + 30)
+    parts = a.only.split(',') if a.only else TOUR
+    hard_limit((len(parts) if a.what == 'tour' else 1) * rounds * len(names) * (secs + 20) + 30)
     stop = threading.Event()
     presser = threading.Thread(target=presses, args=(stop,), daemon=True) if a.press else None
     page = None
@@ -379,6 +588,12 @@ def main():
             return
         page = Page(a.match)
         page.about()
+        if a.what == 'tour':
+            try:
+                tour(page, secs, parts, a.also, [('as it is', a.cmd[0]), ('command', a.cmd[1])] if a.cmd else (('', None),), rounds)
+            finally:
+                undo(lambda: page.settings(False))
+            return
         if a.camera:
             page.camera(True)
         for i in range(rounds):

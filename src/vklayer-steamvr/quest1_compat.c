@@ -177,6 +177,7 @@ static void init_fake(void)
 #include "quest1_compat_descriptors.c"
 #include "quest1_gpu_ring.h"
 #include "quest1_ctxring.c"
+#include "quest1_webcopy.c"
 #include "quest1_compat_device.c"
 #include "quest1_compat_entries.c"
 #include "quest1_compat_instance.c"

@@ -113,6 +113,7 @@ NATIVE = [
     ("src/v4l2shim/test_spect_client.c", "c", ["-std=gnu11", "-lpthread"]),
     ("src/v4l2shim/test_spect_encode.c", "c", ["-std=gnu11", "-lpthread", "-ldl"]),
     ("src/vklayer-steamvr/test_page_hud.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_webcopy.c", "c", ["-std=gnu11", "-O2"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
