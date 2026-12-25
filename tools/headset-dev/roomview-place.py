@@ -3,7 +3,7 @@
 room is made: q1-ptprovider draws blocks of gray (roomview-late.patch, PT_PATTERN=6), and nobody wears the headset.
 
   roomview-place.py motion FILE    a head for headplay.c, 40 s, in a loop: still, turned 7 degrees and back, tilted 7 and back, 3 cm aside and back, then
-                                   turning 8 degrees each way 1.6 times a second (80 degrees a second)
+                                   turning 4.4 degrees each way 2.9 times a second (80 degrees a second)
   roomview-place.py check T0 [N]   as root, ./shift (shift.c) beside it, T0: when headplay said "playing" (CLOCK_MONOTONIC, s), N turns (8)
 
 The blocks are fixed in the cameras' pictures, so in a new picture they are where they were in the view, however the head is turned. In a kept one
@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 SPAN, YAW, TILT, ASIDE, TURNS = 40.0, 3.0, 9.0, 15.0, 22.0  # when each begins; the first three last 3 s
-RAMP, ANGLE, FAR, SWING, HZ = 0.0875 * 2, 7.0, 0.03, 8.0, 1.6
+RAMP, ANGLE, FAR, SWING, HZ = 0.0875 * 2, 7.0, 0.03, 4.4, 2.9
 HOLD, SNAP, HERE = "/tmp/q1-pt-hold", "/tmp/quest1-snap", os.path.dirname(os.path.abspath(sys.argv[0]))
 W, H, R = 200, 120, 110
 REGIONS = [(x, y) for x in (300, 620, 940) for y in (200, 380, 560, 740, 920, 1100, 1280)]
@@ -107,7 +107,7 @@ def check(t0, turns):
 
     def wait(until):
         time.sleep((until - phase()) % SPAN)
-    blocks, world, ref = [], [], None
+    blocks, world = [], []
     try:
         for name, at, axis in (("turned 7 degrees", YAW, 0), ("tilted 7 degrees", TILT, 1), ("3 cm aside", ASIDE, 0)):
             wait(at - 1)
@@ -126,8 +126,6 @@ def check(t0, turns):
             if at == YAW:  # what is what
                 blocks = [r for r in new if max(map(abs, new[r])) <= 3 and abs(kept.get(r, (0, 0))[0]) > 20]
                 world = [r for r in new if abs(new[r][0]) > 20]
-                os.rename(a, "/tmp/q1-place-ref.ppm")
-                ref = "/tmp/q1-place-ref.ppm"
                 print("%d regions of blocks, %d of the dashboard" % (len(blocks), len(world)))
             pairs = columns(kept, blocks, world, axis)
             print("%s: a kept picture moved %.0f px in the view, the dashboard %.0f; a new picture %.0f (that is how far it goes when it comes)%s" % (
@@ -140,19 +138,23 @@ def check(t0, turns):
             time.sleep(i * 0.137 % 0.6)  # (anywhere in a swing)
             hold(True)
             time.sleep(0.26)
+            # Two snapshots of one kept picture, against each other: against the still one (2026-12-25) the blocks were off by as far as the head had
+            # turned when that picture was taken.
+            a = snap("a")
+            time.sleep(0.04)
             b = snap("b")
             hold(False)
-            if b and ref:
-                kept = moved(ref, b)
+            if a and b:
+                kept = moved(a, b)
                 pairs = columns(kept, blocks, world, 0)
                 if pairs:
                     off += [p - q for p, q in pairs]
-                    print("turning, a picture kept for 0.26 s or more: moved %+.0f px, the dashboard %+.0f" % (median([p for p, _ in pairs]), median([q for _, q in pairs])))
+                    print("turning, from one frame of a kept picture to another: it moved %+.0f px, the dashboard %+.0f" % (median([p for p, _ in pairs]), median([q for _, q in pairs])))
         if off:
             print("turning: kept less dashboard, median %+.1f px, worst %.0f, of %d" % (median(off), max(map(abs, off)), len(off)))
     finally:
         hold(False)
-        for n in ("a", "b", "c", "ref"):
+        for n in "abc":
             if os.path.exists("/tmp/q1-place-%s.ppm" % n):
                 os.unlink("/tmp/q1-place-%s.ppm" % n)
     return 0

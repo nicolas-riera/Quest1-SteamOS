@@ -1267,7 +1267,37 @@ picture was missed, and the one after came as late.
 When pictures were late the journal says why, one line in 10 s at most: `ptprovider: late pictures in 10 s: ... the longest without a new one ... ms, whose picture
 waited ... for the GPU`.
 
-Not measured on the headset yet: all of it (`tools/headset-dev/roomview-black.py`, `roomview-place.py`, `roomview-late.patch`).
+**On the headset, 2026-12-25, 20:01 to 20:17**, both by turns on the same boot, nobody wearing it, a replayed head, two controllers, 104 Hz. "Before" is main's source;
+both have the test hooks of `roomview-late.patch`. 25 s a scene in SteamVR's home, 30 over a stream; the ages are the picture's since its capture.
+
+| Scene | | Blacks | Dark, of the time | New pictures a second | Age: median / 95 % / worst, ms | Longest between two taken, ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Home, one picture in 40 held back 260 ms (12 s) | before | 6 | 5.2 % | 22 | 75 / 256 / 357 | 319 |
+| | now | 0 | 0 | 23 | 74 / 275 / 348 | 68 |
+| Home, dashboard closed | before | 0 | 0 | 25 | 73 / 92 / 104 | 58 |
+| | now | 0 | 0 | 25 | 72 / 91 / 113 | 68 |
+| Home, dashboard open | before | 6 | 0.5 % | 13 | 161 / 243 / 369 | 240 |
+| | now | 0 | 0 | 18 | 191 / 273 / 338 | 77 |
+| Stream, dashboard closed | before | 18 | 7.6 % | 16 | 130 / 363 / 646 | 462 |
+| | now | 0 | 0 | 22 | 112 / 390 / 615 | 116 |
+| Stream, dashboard open, Steam in use | before, twice | 33, 29 | 25, 48 % | 6, 4 | 248 / 1008 / 1854, 363 / 1468 / 2140 | 1736, 1938 |
+| | now, twice | 0, 0 | 0, 0 | 15, 15 | 270 / 389 / 530, 297 / 685 / 1071 | 116, 173 |
+
+("Longest between two taken" counts a picture taken again. The lateness made by hand is the same before and now: one picture 260 ms late, black before, not now.)
+
+What it cost the rest, before and now: the stream's pictures 100.8 and 101.6 a second with the dashboard closed, 98.6 and 95.4 against 98.2 and 96.6 with it open;
+vrcompositor's frames, which hold the controllers, 33.3 and 34.0, then 29.3 and 25.9 against 28.0 and 26.4; in the home with the dashboard 103.5 and 103.0
+(worst 6 s: 103.2 and 102.0). Nothing beyond what two runs of the same differ by, but for that last one.
+
+**The kept picture's place**, head turned while it was kept (blocks for the cameras, against the dashboard in the same snapshot): turned by 7 degrees it moved 92 px and
+the dashboard 88, region by region -2 to +6 px apart; tilted by 7, the same to the pixel in the two regions that can be compared; 3 cm aside, 14 px and 19, which depends on how far
+each is. Fastened to the head it would not have moved: that is what a new picture of the blocks does, 0 px. While the head swings the test was wrong
+(it compared with a picture taken at another angle); corrected in the tool, not run again.
+
+**Dead end: the provider's threads real-time** (SCHED_RR 1), same scene, one run: 5 blacks, 125 ms in all, the stream at 93.3 pictures a second and vrcompositor at 21.8. Not kept.
+
+**What is left is the GPU.** In the last scene a picture waits 160 to 170 ms for it in the median (its pose 16, the depth none, our own work 6), for a job that takes 6 ms alone. Before, one at a time, it was
+115 ms, and then many were thrown away. So the room is 0.3 s behind what moves in it there, though not behind the head. Only a smaller job, or less beside it, shortens that.
 
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
