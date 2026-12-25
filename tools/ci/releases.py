@@ -41,8 +41,8 @@ NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup", ":(exclude)sit
 # release's text are a button for each: nobody has to look for it in the list of files at the end
 APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux GUI", "E95420"),
         "q1steamos": ("Linux CLI", "E95420"), "Quest1-SteamOS.dmg": ("macOS", "555555")}
-# what is new in the next release, written by hand; its first line is "# " and the release's number
-NOTES = os.path.join(ROOT, "docs", "release-notes.md")
+# the features, a line each, all releases together: a release's text has the lines that the last one did not have
+NOTES = "docs/release-notes.md"
 TEST = "test"
 VERDICT = "whole-system"    # the commit status that full-image.yml sets on a version it tested
 UNIT = "pr-checks.yml"
@@ -94,6 +94,13 @@ class GitHub:
 
     def notes(self, tag):
         return json.loads(self.gh("release", "view", tag, "-R", self.repo, "--json", "body"))["body"]
+
+    def people(self, before, commit):
+        """The accounts that have commits in commit and not in before (None: in all of them), who has the most first; no bots."""
+        what, each = ("compare/%s...%s?" % (before, commit), ".commits[]") if before else ("commits?sha=%s&" % commit, ".[]")
+        out = self.gh("api", "--paginate", "repos/%s/%sper_page=100" % (self.repo, what), "--jq",
+                      each + ' | .author | select(.type? == "User") | .login').split()
+        return sorted(dict.fromkeys(out), key=out.count, reverse=True)
 
     def create(self, tag, commit, title, notes, kind):
         self.gh("release", "create", tag, "-R", self.repo, "--target", commit, "--title", title, "--notes", notes, "--" + kind)
@@ -206,11 +213,14 @@ def numbers(tag):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
-def next_version(tags, asked=""):
-    """The tag of the next release: the one asked for, if it is above all others, or the last one's third number + 1."""
+def next_version(tags, asked="", features=True):
+    """The tag of the next release: the one asked for, if it is above all others. Else 0.1.0 for the first; then the second number + 1
+    when there is something new to use, the third when there is not."""
     last = max([n for n in map(numbers, tags) if n], default=None)
     if not asked:
-        return "v0.0.1" if last is None else "v%d.%d.%d" % (last[0], last[1], last[2] + 1)
+        if last is None:
+            return "v0.1.0"
+        return "v%d.%d.0" % (last[0], last[1] + 1) if features else "v%d.%d.%d" % (last[0], last[1], last[2] + 1)
     tag = "v" + asked.lstrip("v")
     if numbers(tag) is None:
         raise Refused("%s is not a version: 1.2.3" % asked)
@@ -243,43 +253,58 @@ def refusals(manifest_sha, commit, verdict, unit, on_main, tried, released):
     return out
 
 
-def written():
-    with open(NOTES, encoding="utf-8") as f:
-        return f.read()
+def written(commit="HEAD"):
+    """docs/release-notes.md as it was at this commit; nothing if it was not there."""
+    r = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (commit, NOTES)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return r.stdout.decode("utf-8")
 
 
-def read_notes(text):
-    """docs/release-notes.md: (the number it is about, its text)."""
-    first, _, rest = text.strip().partition("\n")
-    said = first.removeprefix("# ").strip()
-    if not first.startswith("# ") or numbers("v" + said) is None:
-        raise Refused("the first line of docs/release-notes.md is not the release's number: # 1.2.3")
-    # (a release's text keeps each line's end on GitHub, unlike a page of the repository: a paragraph is one line there)
-    return said, re.sub(r"(?<=\S)\n(?=\s*[^\s#*>|-])\s*", " ", rest.strip())
+def features(text):
+    """The lines of its list, each on one line: a release's text keeps the ends of lines on GitHub, unlike a page of the repository."""
+    out = []
+    for l in text.splitlines():
+        if l.startswith("- "):
+            out.append(l[2:].strip())
+        elif out and l.startswith("  ") and l.strip():
+            out[-1] += " " + l.strip()
+    return out
 
 
-TEXT = """%(buttons)s**New here?** Download the app for your PC, plug the headset in and follow it. **Installing erases the headset**: the app \
-offers a backup first, and can bring Horizon OS back. On macOS, [the first start needs one more step](%(site)s/blob/main/app/README.md#macos).
+# only in the text of the first release of all
+FIRST = """**The first public release.** Valve's SteamOS runs directly on the Oculus Quest 1, the way the Steam Frame runs it, with no Android \
+underneath.
 
-**SteamOS is on your headset already?** Steam's settings, "Check for updates".
+![SteamOS on the Oculus Quest](https://raw.githubusercontent.com/%s/%s/docs/steamos-on-quest.webp)
+
+"""
+TEXT = """%(buttons)s%(first)s## What's new
 
 %(news)s
 
----
+## Install
 
-Use it at your own risk. This project is not affiliated with Meta or Valve. A problem? [Open an issue](%(site)s/issues) or come to \
-[the Discord](https://discord.gg/YsuQsVcck8).
+| The headset runs Horizon OS | It runs SteamOS already |
+| --- | --- |
+| Download the app for your PC, plug the headset in and follow it.<br>**Installing erases the headset**: the app offers a backup first, and can bring Horizon OS back.<br>\
+[On a Mac, the first start needs one more step.](%(site)s/blob/main/app/README.md#macos) | Steam's settings, "Check for updates" |
 
-%(built)s"""
+%(people)s---
+
+[Report a problem](%(site)s/issues) · [Discord](https://discord.gg/YsuQsVcck8) · %(built)s
+
+Use it at your own risk. This project is not affiliated with Meta or Valve."""
 
 
-def text_for(repo, tag, commit, before, news):
-    """A release's text: the buttons, what never changes, and what docs/release-notes.md says is new. before: the last one's tag."""
+def text_for(repo, tag, commit, before, news, people):
+    """A release's text. before: the last one's tag, None for the first. news: features()'s lines. people: who has commits in it."""
     site = "https://github.com/" + repo
-    built = "Built from %s." % commit
+    built = "[Built from %s](%s/tree/%s)" % (commit[:7], site, commit)
     if before:
-        built = "[Every change since %s](%s/compare/%s...%s). %s" % (before, site, before, tag, built)
-    return TEXT % {"buttons": buttons(repo, tag, APPS), "site": site, "news": news, "built": built}
+        built = "[Every change since %s](%s/compare/%s...%s) · %s" % (before, site, before, tag, built)
+    # (GitHub makes the row of faces "Contributors" below a release's text by itself, from the accounts that the text names with an @)
+    by = "**Made by** %s\n\n" % ", ".join("@" + x for x in people) if people else ""
+    return TEXT % {"buttons": buttons(repo, tag, APPS), "first": "" if before else FIRST % (repo, commit), "site": site, "people": by, "built": built,
+                   "news": "\n".join("- " + n for n in news) or "Fixes and improvements."}
 
 
 def buttons(repo, tag, apps):
@@ -288,9 +313,10 @@ def buttons(repo, tag, apps):
     for name in APPS:
         if name in apps:
             system, colour = APPS[name]
-            out.append("[![Download for %s](https://img.shields.io/badge/Download_for-%s-%s?style=for-the-badge)]"
-                       "(https://github.com/%s/releases/download/%s/%s)" % (system, system.replace(" ", "_"), colour, repo, tag, name))
-    return " ".join(out) + "\n\n" if out else ""
+            out.append('<a href="https://github.com/%s/releases/download/%s/%s"><img alt="Download for %s" '
+                       'src="https://img.shields.io/badge/Download_for-%s-%s?style=for-the-badge"></a>'
+                       % (repo, tag, name, system, system.replace(" ", "_"), colour))
+    return '<p align="center">\n%s\n</p>\n\n' % "\n".join(out) if out else ""
 
 
 def relink(text, repo, tag):
@@ -320,29 +346,29 @@ def left_behind(commit):
     return sorted({p.split("/")[0] for p in git("diff", "--name-only", commit, "origin/main", "--", *MADE_OF).splitlines()})
 
 
-def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_behind, text=None):
-    """The test version, fetched into folder, with nothing against it: (its tag, commit, the last release's tag, what is new)."""
+def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_behind, notes=written):
+    """The test version, fetched into folder, with nothing against it: (its tag, commit, the last release's (tag, commit) or two None,
+    what is new)."""
     all_ = hub.releases()
     waiting = [r["tag"] for r in all_ if r["draft"]]
     if waiting:
         raise Refused("there is a draft already, publish it or delete it first: %s" % ", ".join(waiting))
-    said, news = read_notes(written() if text is None else text)
-    tag = next_version([r["tag"] for r in all_], version or said)
-    if tag != "v" + said:
-        raise Refused("docs/release-notes.md is about %s, not %s: leave the field \"version\" empty to take its number" % (said, tag[1:]))
-    commit, released = fetch(hub, TEST, folder)["commit"], {}
+    commit, before = fetch(hub, TEST, folder)["commit"], (None, None)
     for r in stable(hub)[:1]:
         with tempfile.TemporaryDirectory() as o:
             hub.download(r["tag"], MANIFEST, o)
-            released[read_manifest(o)["commit"]] = r["tag"]
+            before = r["tag"], read_manifest(o)["commit"]
+    had = features(notes(before[1])) if before[1] else []
+    news = [n for n in features(notes()) if n not in had]
+    tag = next_version([r["tag"] for r in all_], version, bool(news))
     why = refusals(sha256(os.path.join(folder, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
-                   tried, released)
+                   tried, {before[1]: before[0]})
     if on_main(commit) and behind(commit):
         why.append("a release is what main holds, and main has changed since %s: %s. If no newer test version is on its way, run "
                    "\"prebuilt\" from the Actions tab" % (commit[:7], ", ".join(behind(commit))))
     if why:
         raise Refused("\n".join(why))
-    return tag, commit, next(iter(released.values()), None), news
+    return tag, commit, before, news
 
 
 def draft(hub, version="", tried="", apps=(), **kw):
@@ -352,7 +378,7 @@ def draft(hub, version="", tried="", apps=(), **kw):
     with tempfile.TemporaryDirectory() as t:
         tag, commit, before, news = ready(hub, t, version, tried, **kw)
         msha = sha256(os.path.join(t, MANIFEST))
-        hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before, news), "draft")
+        hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before[0], news, hub.people(before[1], commit)), "draft")
         try:
             hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *apps)
             with tempfile.TemporaryDirectory() as o:
@@ -459,7 +485,7 @@ def main():
     p.add_argument("--url", default="")
     for n in ("ready", "draft"):
         p = sub.add_parser(n)
-        p.add_argument("--version", default="", help="as 1.2.3 (default: the one docs/release-notes.md is about)")
+        p.add_argument("--version", default="", help="as 1.2.3 (default: the next one)")
         p.add_argument("--tried", default="", help="the commit someone ran on a headset")
     p.add_argument("--app", action="append", default=[], help="a PC app to attach, all of them: " + ", ".join(APPS))
     p = sub.add_parser("accept")

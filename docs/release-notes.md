@@ -1,25 +1,15 @@
-# 0.1.0
+# What each release brings
 
-The first public release. Valve's SteamOS runs directly on the Oculus Quest 1, the way the Steam Frame runs it, with no Android
-underneath.
+One line for each thing that somebody can use since then, added with the change that brings it; no fixes. A release's text shows the lines that the release before did not have
+(`tools/ci/releases.py`), and its maintainer edits it on GitHub. Lines already released stay as they are: a changed one would be shown again.
 
-## What is new
-
-- Steam and SteamVR on the headset, with the Steam Frame's interface
-- PC games over Steam Link, in VR and in 2D
-- Touch controllers, hand tracking and the room view; Quest 2 and Windows Mixed Reality controllers too
-- A desktop, a web browser, and real sleep
-- Updates from Steam's settings, with a way back when one does not start
-
-## Known issues
-
-- 80, 90 and 104 Hz are experimental, and only for headsets with Samsung screens
-- Steam Link in 2D is not smooth at 90 Hz (#184)
-- A stream ends when the headset joins its Wi-Fi network again (#187)
-- The headset sometimes stays awake while it should sleep (#186)
-- PC games (x86) do not run on the headset itself yet, only streamed (#69)
-- The app has never been tried with a headset on a Mac
-
-## Thanks
-
-lava, alexbixor, sheazywi, vxaa600, nanofuxion, ethan5252, ImRyuma, and everyone who tested.
+- 🎮 **Steam and SteamVR on the headset**, with the Steam Frame's interface
+- 📡 **PC games over Steam Link**, in VR and in 2D, decoded in hardware
+- 🖐️ **Touch controllers and hand tracking**, one taking over from the other
+- 🕹️ **Quest 2 and Windows Mixed Reality controllers** too
+- 👁️ **The room view**, also during a stream
+- ⚡ **80, 90 and 104 Hz** on headsets with Samsung screens (experimental)
+- 🖥️ **A desktop and a web browser** in VR
+- 🌙 **Real sleep**, with the power button or when the headset is taken off
+- 🔄 **Updates from Steam's settings**, with the version before kept to go back to
+- 💾 **An app for the PC** that installs SteamOS, backs the headset up and can bring Horizon OS back

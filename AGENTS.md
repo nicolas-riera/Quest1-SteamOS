@@ -334,6 +334,8 @@ measurement, and say what you checked and what you didn't.
   Remove code made useless by a new version (e.g. SteamVR 2.17-only paths once 2.19 is the target).
 - **Docs move with the code**: update the area's page in `docs/` (dated section: what, why, measured how), and keep
   the issues current: something left open is a new issue, a fix closes its issue (`Fixes #N` in the commit body).
+- **A new feature adds its line to [docs/release-notes.md](docs/release-notes.md)**, in the words of somebody who uses the headset; a fix does not. The next release's text shows the
+  lines that came since the last one, and nobody writes it by hand.
 - **Issues** (`gh issue create`, templates in `.github/ISSUE_TEMPLATE/`): title `type: what` (`fix`, `feat`, `perf`,
   `test`, `chore`, `refactor`), then a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4` and the sections
   of its template (bug, feature or task), always with a "Done when" and the doc page with the measurements. Issues

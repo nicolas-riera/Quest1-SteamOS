@@ -25,6 +25,7 @@ class Hub:
 
     def __init__(self):
         self.rel, self.states, self.runs, self.die, self.offered = {}, {}, {}, None, []
+        self.who = {}  # {the commit of the release before, or None: who has commits since}
 
     def _call(self, name):
         if self.die == name:
@@ -97,6 +98,9 @@ class Hub:
     def unit_tests(self, commit):
         return self.runs.get(commit)
 
+    def people(self, before, commit):
+        return self.who.get(before, [])
+
 
 def git(d, *a):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=str(d), check=True,
@@ -107,9 +111,11 @@ def git(d, *a):
 def w(tmp_path):
     class World:
         hub, repo, tmp = Hub(), tmp_path / "repo", tmp_path
+        page, pages = "# What each release brings\n\nA line each.\n\n", {}
 
-        def push(self, n, tested=True, unit="success"):
-            """A push that changes what headsets get, up to full-image.yml's verdict."""
+        def push(self, n, tested=True, unit="success", feature=""):
+            """A push that changes what headsets get, up to full-image.yml's verdict. feature: its line in docs/release-notes.md."""
+            self.page += feature and "- %s\n" % feature
             (self.repo / "device").mkdir(parents=True, exist_ok=True)
             (self.repo / "device" / "x.sh").write_bytes(b"echo %d\n" % n)
             git(self.repo, "add", ".")
@@ -121,6 +127,7 @@ def w(tmp_path):
             man = releases.pack(str(files), str(out), "HEAD", str(self.repo))
             releases.candidate(self.hub, str(out))
             self.hub.runs[man["commit"]] = unit
+            self.pages[man["commit"]] = self.page
             if tested is not None:
                 self.hub.states[man["commit"]] = ("success" if tested else "failure",
                                                   "manifest " + releases.sha256(str(out / "manifest.json")))
@@ -131,13 +138,12 @@ def w(tmp_path):
                 (tmp_path / a).write_bytes(a.encode())
             return [str(tmp_path / a) for a in sorted(releases.APPS)]
 
-        def draft(self, version="", tried=None, on_main=True, behind=(), text=None, apps=None):
-            """tried: by default the test version of the moment. text: docs/release-notes.md, by default about the next number."""
+        def draft(self, version="", tried=None, on_main=True, behind=(), apps=None):
+            """tried: by default the test version of the moment."""
             if tried is None:
                 tried = json.loads(self.hub.rel["test"]["files"].get("manifest.json", b'{"commit": ""}'))["commit"][:7]
-            about = version if releases.numbers("v" + version) else releases.next_version([r["tag"] for r in self.hub.releases()])[1:]
             return releases.draft(self.hub, version, tried, self.apps() if apps is None else apps, on_main=lambda c: on_main,
-                                  behind=lambda c: list(behind), text="# %s\n\nwhat is new\n" % about if text is None else text)
+                                  behind=lambda c: list(behind), notes=lambda c=None: self.pages[c] if c else self.page)
 
         def accept(self, tag, who="some-owner"):
             return releases.accept(self.hub, tag, who, on_main=lambda c: True, text=OWNERS)
@@ -150,6 +156,7 @@ def w(tmp_path):
             return tag, c
     git(tmp_path, "init", "-q", str(tmp_path / "repo"))
     git(tmp_path / "repo", "config", "core.autocrlf", "false")
+    World.pages = {}
     return World()
 
 
@@ -187,7 +194,7 @@ def test_a_draft_is_offered_to_nobody_and_can_be_edited(w):
     c = w.push(1)
     tag = w.draft()
     r = w.hub.rel[tag]
-    assert (tag, r["kind"], r["commit"]) == ("v0.0.1", "draft", c) and w.hub.latest() is None
+    assert (tag, r["kind"], r["commit"]) == ("v0.1.0", "draft", c) and w.hub.latest() is None
     # the very files that were tested, and the PC apps
     assert r["files"] == {**w.hub.rel["test"]["files"], **{a: a.encode() for a in releases.APPS}}
     w.push(2)  # the draft keeps its own
@@ -206,8 +213,6 @@ def test_a_draft_is_offered_to_nobody_and_can_be_edited(w):
     ({}, dict(tried="2-0000000"), "0000000 was run on a headset, but the test version is"),
     ({}, dict(tried="0"), "0 was run on a headset"),
     ({}, dict(behind=["app", "src"]), "main has changed since .*: app, src"),
-    ({}, dict(version="0.0.3", text="# 0.0.2\n\nnew"), "about 0.0.2, not 0.0.3: leave the field"),
-    ({}, dict(text="what is new"), "first line of docs/release-notes.md"),
     ({}, dict(apps=[]), "has these PC apps"),
     ({}, dict(on_main=False), "not on main"),
     ({}, dict(version="1.0"), "not a version"),
@@ -231,12 +236,14 @@ def test_a_verdict_is_for_the_files_that_were_tested(w):
 
 
 def test_versions_go_up(w):
-    assert releases.next_version(["test", "v0.0.9", "v0.0.10", "x"]) == "v0.0.11"
+    tags = ["test", "v0.0.9", "v0.0.10", "x"]
+    assert releases.next_version(tags, features=False) == "v0.0.11" and releases.next_version(tags) == "v0.1.0"
+    assert releases.next_version(["test"]) == releases.next_version([], features=False) == "v0.1.0"
     assert releases.next_version(["v0.0.9"], "1.2.3") == releases.next_version(["v0.0.9"], "v1.2.3") == "v1.2.3"
     with pytest.raises(Refused, match="not above"):
         releases.next_version(["v0.2.0"], "0.1.9")
     tag, _ = w.release(1)
-    with pytest.raises(Refused, match="released already"):
+    with pytest.raises(Refused, match="released already: v0.1.0"):
         w.draft()
     w.push(2)
     assert w.draft("0.3.0") == "v0.3.0"
@@ -264,31 +271,58 @@ def test_what_a_release_is_made_of(tmp_path):
 
 
 def test_the_text_of_a_release(w):
-    w.release(1)
-    w.push(2)
-    text = w.hub.rel[w.draft()]["notes"]
-    assert "\n\nwhat is new\n\n" in text and "Installing erases the headset" in text and "%" not in text
-    assert "https://github.com/o/r/compare/v0.0.1...v0.0.2" in text
-    assert releases.read_notes("# 1.2.3\n\none\ntwo\n\n## New\n\n- a\n  b\n- c\n") == ("1.2.3", "one two\n\n## New\n\n- a b\n- c")
-    said, news = releases.read_notes(releases.written())  # the file of the repository
-    assert releases.numbers("v" + said) and "## " in news
+    """Nothing to write before the button is pressed: the first release alone says that it is, each has the lines that came since the
+    one before, and the accounts whose commits it holds."""
+    w.hub.who[None] = ["ann", "bob"]
+    w.push(1, feature="**Hands**")
+    first = w.release(2)
+    text = w.hub.rel[first[0]]["notes"]
+    assert first[0] == "v0.1.0" and "first public release" in text and "\n## What's new\n\n- **Hands**\n\n" in text
+    assert "**Made by** @ann, @bob\n" in text and "Installing erases the headset" in text and "compare" not in text and "%" not in text
+
+    w.hub.who[first[1]] = ["cat"]
+    w.push(3, feature="**Sleep**")
+    second = w.release(4)
+    text = w.hub.rel[second[0]]["notes"]
+    assert second[0] == "v0.2.0" and "first public release" not in text and "\n## What's new\n\n- **Sleep**\n\n" in text and "Hands" not in text
+    assert "**Made by** @cat\n" in text and "ann" not in text and "https://github.com/o/r/compare/v0.1.0...v0.2.0" in text
+
+    tag, _ = w.release(5)  # no new feature, nobody known to GitHub
+    text = w.hub.rel[tag]["notes"]
+    assert tag == "v0.2.1" and "\n## What's new\n\nFixes and improvements.\n\n" in text and "Made by" not in text and "Sleep" not in text
+
+
+def test_the_page_of_features():
+    assert releases.features("# Title\n\nwhat it is\n  for\n\n- a\n  b\n- c\n\nafter\n") == ["a b", "c"]
+    with open(os.path.join(ROOT, releases.NOTES), encoding="utf-8") as f:
+        lines = releases.features(f.read())
+    assert lines and len(set(lines)) == len(lines)
+
+
+def test_who_has_commits_in_a_release(monkeypatch):
+    """Who has the most first, each once; before the first release, everybody."""
+    hub, asked = releases.GitHub("o/r"), []
+    monkeypatch.setattr(hub, "gh", lambda *a: asked.append(a) or "bob\nann\nann\n")
+    assert hub.people(None, "c1") == hub.people("c1", "c2") == ["ann", "bob"]
+    assert [a[2] for a in asked] == ["repos/o/r/commits?sha=c1&per_page=100", "repos/o/r/compare/c1...c2?per_page=100"]
+    assert all("--paginate" in a and '"User"' in a[-1] for a in asked)
 
 
 def test_the_apps_are_the_first_thing_on_the_page(w):
     w.push(1)
     tag = w.draft()
-    first, rest = w.hub.rel[tag]["notes"].split("\n\n", 1)
-    base = "https://github.com/o/r/releases/download/v0.0.1/"
-    at = [first.index(x) for a, (system, _) in releases.APPS.items() for x in ("Download for %s]" % system, base + a)]
+    first, rest = w.hub.rel[tag]["notes"].split("</p>", 1)
+    base = "https://github.com/o/r/releases/download/v0.1.0/"
+    at = [first.index(x) for a, (system, _) in releases.APPS.items() for x in (base + a, 'alt="Download for %s"' % system)]
     assert at == sorted(at) and "compare" not in rest and set(releases.APPS) < set(w.hub.rel[tag]["files"])
     assert "for-Linux_GUI-" in first and "for-Linux_CLI-" in first
     # its number changed in GitHub's editor, and some text of the maintainer's: the buttons lead to the files all the same
     r = w.hub.rel.pop(tag)
     w.hub.rel["v1.0.0"] = r
-    w.hub.press_publish("v1.0.0", notes=r["notes"] + " https://github.com/x/y/releases/download/v3/z https://github.com/o/r/compare/v0.0.0...v0.0.1")
+    w.hub.press_publish("v1.0.0", notes=r["notes"] + " https://github.com/x/y/releases/download/v3/z https://github.com/o/r/compare/v0.0.0...v0.1.0")
     w.accept("v1.0.0")
     text = w.hub.rel["v1.0.0"]["notes"]
-    assert text.count("o/r/releases/download/v1.0.0/") == len(releases.APPS) and "v0.0.1" not in text
+    assert text.count("o/r/releases/download/v1.0.0/") == len(releases.APPS) and "v0.1.0" not in text
     assert "x/y/releases/download/v3/z" in text and text.endswith("o/r/compare/v0.0.0...v1.0.0")
     w.push(2)
     with pytest.raises(Refused, match="not: setup.exe"):
@@ -314,7 +348,7 @@ def test_an_upload_that_fails_leaves_no_draft(w):
             w.draft()
         assert list(w.hub.rel) == ["test"]
     w.hub.die = None
-    assert w.draft() == "v0.0.1"
+    assert w.draft() == "v0.1.0"
 
 
 def test_a_push_that_stops_half_way_leaves_no_wrong_test_version(w):
@@ -342,11 +376,11 @@ def test_what_someone_else_publishes_is_withdrawn(w):
 
 
 @pytest.mark.parametrize("name, spoil, why", [
-    ("v0.0.2", lambda f: f.update({"installer.img": b"something else"}), "installer.img is not the file"),
-    ("v0.0.2", lambda f: f.update({"manifest.json": f["manifest.json"].replace(b"{", b"{ ", 1)}), "other files than these"),
-    ("v0.0.2", lambda f: f.clear(), "no asset"),
+    ("v0.1.1", lambda f: f.update({"installer.img": b"something else"}), "installer.img is not the file"),
+    ("v0.1.1", lambda f: f.update({"manifest.json": f["manifest.json"].replace(b"{", b"{ ", 1)}), "other files than these"),
+    ("v0.1.1", lambda f: f.clear(), "no asset"),
     ("latest-and-greatest", lambda f: None, "not a version"),
-    ("v0.0.0", lambda f: None, "is below v0.0.1"),
+    ("v0.0.0", lambda f: None, "is below v0.1.0"),
 ])
 def test_a_release_made_by_hand_is_checked_too(w, name, spoil, why):
     good, _ = w.release(1)
@@ -370,7 +404,7 @@ def test_withdraw(w):
     with pytest.raises(Refused):
         releases.withdraw(w.hub, "test")
     w.push(3)
-    assert w.draft() == "v0.0.3"  # a withdrawn number is not used again
+    assert w.draft() == "v0.1.2"  # a withdrawn number is not used again
     assert releases.withdraw(w.hub, a) is None and w.hub.latest() is None
 
 
