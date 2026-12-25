@@ -84,6 +84,13 @@ ANSWERS = {'patched': 'applied', 'ok': 'applied',
            'net-error': 'not found: SteamClient.System.Network.Device is another one',
            'usb-error': "not found: the network store's entries are others",
            'error': 'not found: it failed in this Steam'}
+# What each part is hung on, as Steam's scripts write it. Only for tools/ci/steamui_check.py, which looks at Valve's newest client every day,
+# before the headsets have it; here each part looks at the objects themselves.
+SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('ControllerKeyboardSendText', 'RegisterForStatus'),
+                               ('RegisterForDevicePropertyChange',), ('band_filter', 'SetOptions'),
+                               ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
+                               ('VRPathProperties', 'motion_smoothing_value'))))
+SCRIPTS_SAY[PAGE_SIZE] = ('createflags=', 'valve.steam.gamepadui.main', 'DisableDPIScale')
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];

@@ -1,5 +1,7 @@
 # Every day: is everything an install downloads from Valve and Meta's mirror still there, and still the file that is pinned
 # (tools/ci/sources_check.py, a few MB)? A headset that installs or updates the day one of them is gone would stop half way.
+# And does the Steam client that Valve gives out today, and its beta, still have what device/q1-steamui-patch.py hooks
+# (tools/ci/steamui_check.py, 43 MB each, read in memory and not kept)?
 name: sources
 
 on:
@@ -7,7 +9,8 @@ on:
   schedule:
     - cron: '41 5 * * *'
   pull_request:
-    paths: ['installer/sources.json', 'tools/ci/sources_check.py', '.github/workflows/sources.yml']
+    paths: ['installer/sources.json', 'tools/ci/sources_check.py', 'tools/ci/steamui_check.py', 'device/q1-steamui-patch.py',
+            '.github/workflows/sources.yml']
 
 permissions:
   contents: read
@@ -20,3 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/ci/sources_check.py
+
+  steam-scripts:
+    name: Steam's scripts still have what we hook
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/ci/steamui_check.py steam_client_linuxarm64 steam_client_publicbeta_linuxarm64
