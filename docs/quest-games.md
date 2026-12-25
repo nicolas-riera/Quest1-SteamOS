@@ -324,6 +324,126 @@ batches a second either way. Whether it was behind at all in these runs was not 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
 
+### The game's own frames, worn (2026-12-25)
+
+The owner wore it and was far from 72, worst in the menu, with skipped pictures that made the view tremble. Our figure of that hour was 71.8: vrcompositor's rate, which shows a picture at each of its vblanks,
+new or not. SteamVR's own count for the second run: 9847 presents, 5274 dropped, 5111 reprojected.
+
+What the game made, by its engine's log, in windows of 300 frames, the headset worn, panels at 90 Hz with SteamVR at 72 [M]:
+
+| | frames a second |
+| --- | --- |
+| the menu, once loaded | 53 to 71 |
+| songs, nothing open | 68 to 70 in the first run, 70 to 72 in the second (one window of 60: the headset was off for a second) |
+| the dashboard or the room view open, vrcompositor compositing as it should | 36, 38 and 47 |
+| the start of a song with the dashboard open | 27 |
+
+These are frames made. How many of them are shown was not known: the layer says it now, every 5 s ("an app's own pictures": new ones a second, frames that showed the one before again, pictures never shown, the longest).
+
+**Three causes, read in the logs and the code, each with its change** (measured below: the first acts, the two others gained nothing that shows, and none of them was what loses most):
+
+1. **Ten seconds after each change between menu and song.** The menu is 1216x1344 an eye, a song 1008x1120. Monado composites the game's picture out of buffers of its size, and the old ones went only after 10 s without use;
+   vrcompositor composited meanwhile, which costs the GPU more. 8 such changes in the two runs, 73 s in all [M, the layer's log]. In the menu: 60 and 53 frames a second in such ten seconds, 67, 71 and 64 in the 13 s after them [M, one spell,
+   the menu just loaded, so not all of it need be this]. Now the buffers go once three frames in a row had another size and no frame shows one of them, at most once a second (`q1_app_refit`).
+2. **The game's memory in swap.** 14000 to 31000 pages a minute read back; the starts of two songs stood still for 1.3 and 1.8 s, 7663 and 2078 pages waited for [M]. Its cgroup had no `memory.low`. A group of its own with 900 MB was tried
+   (`q1-memguard`), and is not in: it takes the memory from Steam's page ("Started from Steam", below).
+3. **A wait at each frame's end** for the copy of the frame before [G that it costs frames; read in the code]. It protects a picture from being drawn over while it is copied. Each copy is now waited for just before its own picture's turn (`needed_at`).
+
+**The dashboard open is another case** and none of the three explains it: 36 and 38 frames a second with the picture composited by Monado all the while. What the log has of it: Monado's warp took 3.6 to 4.7 ms of GPU instead of 2.1 to 2.4, 90 times a second, so 4.5 to 5.9 ms in each 13.9
+instead of 2.6 to 3.0; vrcompositor cleared 74 to 88 % of its eyes instead of next to nothing, and drew Steam's page itself ("something through it") rather than leave it to Monado. With the game's 5.5, vrcompositor's 1.6, Steam's page 1.5 and the copy 0.8 of the bench above, that is 14 to 15 ms of work for 13.9 ms [G: the sum of two
+different sessions]. At panels of 72 Hz the warp would take 1 ms less.
+
+**Measured the same evening** [M], one run each on one boot, nobody wearing it, the recorded head, panels lit; "all" is the three changes. *Made* by the engine's count, *shown* are new pictures in vrcompositor's frames, in brackets the worst five seconds in a row:
+
+| | made | shown, installed | made | shown, all |
+| --- | ---: | ---: | ---: | ---: |
+| 72 Hz: menu, first 10 s | 68.9 | 66.0 (65.6) | 67.8 | 65.5 (63.7) |
+| song, first 10 s | 60.0 | 60.7 (52.8) | 62.2 | 60.8 (60.4) |
+| song, nothing beside | 67.3 | 57.6 (50.7) | 66.6 | 58.5 (53.5) |
+| song, dashboard used | 59.9 | 55.1 (44.1) | 61.1 | 54.0 (41.7) |
+| song, spectator | 69.7 | 60.1 (58.6) | 70.0 | 56.5 (55.3) |
+| 90 Hz: menu, first 10 s | 64.0 | 41.6 (39.9) | 68.9 | 55.9 (55.3) |
+| song, first 10 s | 67.9 | 59.4 (57.9) | 65.9 | 60.0 (57.7) |
+| song, nothing beside | 66.9 | 56.4 (47.4) | 65.0 | 55.1 (44.7) |
+| song, dashboard used | 50.6 | 43.4 (29.1) | 53.9 | 45.3 (34.9) |
+| song, spectator | 71.8 | 58.4 (56.0) | 71.8 | 58.1 (56.6) |
+
+72 is held nowhere. vrcompositor had 71 to 72 in nearly all of it. The buffers go 0.2 to 0.9 s after a change of size, not after 10 s; that shows at 90 Hz in the menu, not at 72.
+
+**What loses most: the picture comes just as vrcompositor takes one.** With nothing beside the song the GPU is 61 to 66 % busy, and 8 to 11 pictures a second are finished and never shown, the one before shown again instead. A trace of two seconds at 72 Hz: vrcompositor takes the newest picture 10.5 ms after
+its vblank (10.3 to 10.6), and the game hands its own over 9.1 ms after it (8.0 to 10.2), as soon as SteamVR's wait lets it. Some come just before that moment and some just after: 129 of 150 frames had a new picture. At 90 Hz the same, spread wider (127 of 150). A model with these times gives 131 for what was, and 146 if each
+were handed over 1 ms after that moment instead of just before it. What was done: "Handed over beside the pick", below. More than the game makes it cannot give, and that is 65 to 67 in this scene.
+
+**The dashboard** is CPU and memory: all eight cores 96 to 100 % busy, 4500 to 6700 pages a second read from swap and 9000 to 10000 written, 340 to 400 MB available, the game with 260 MB in memory and 900 MB out. The GPU is 66 to 80 % busy; at 90 Hz Monado's warp takes 4.8 to 5.5 ms of each 13.9 there, 2.8 without. **The spectator** costs the GPU
+0.3 ms of each 13.9 at 72 Hz and no picture that shows.
+
+What these runs do not say: a dashboard that opens pauses this game, so the scenes after it are probably of a paused song; the return to the menu never came for that reason. The bench started the game outside of Steam's cgroup, so `q1-memguard` never kept its memory: that change is still not measured. The bench uses Steam harder than a hand does. A game started
+3 to 5 s after SteamVR gets no session at all ("failed to get HMD EDID vendor ID") and stays black.
+
+### Handed over beside the pick (2026-12-25)
+
+SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
+and the pick meet, pictures are lost. Three ways, in a model on the traced times (two seconds at each rate: the game's drawing, the GPU's time after it, SteamVR's moment), new pictures in 150 picks and the age of a picture when it is picked, from the moment the game began to draw it:
+
+| | 72 Hz | 90 Hz | at 72, 4 % of the frames late | age (spread), 72 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| measured | 129 | 127 | | |
+| the model of it as it was | 131 | 139 | 131 | 27.4 ms (14.7) |
+| ready just before the next pick (handed over 7 to 9 ms after one) | 146 | 124 | 140 | 20.8 (0.5) |
+| **in a window, 1.5 ms to half a period after a pick** | 150 | 150 | 145 | 26.3 (0.5) |
+
+At 72 Hz the model finds what was measured; at 90 Hz it finds less loss than there was, so something else takes part there. The middle row is how Meta's own runtime saves age. This game draws for 11 to 14 of the 13.9 ms and has no such time to spare. The window costs no age, and takes away its spread: a picture that is 15 ms older or younger than the one before is what is seen
+as trembling.
+
+So (`encore/pick_hold.h`, `quest1_app_pick.h`, `patches/32-beside-the-pick.patch`): our layer in vrcompositor writes when it took a picture, the picks' period as measured, and how long a frame then takes to the panels. The engine holds a finished picture until the window, by at most a period. Without that page, or with one older than 0.1 s, nobody waits. It
+also compares the display time that the game was told with the real one, and says it in its log each 300 frames. Putting it right by whole periods was tried and is out: over a real song the correction jumped by one or two periods, and back.
+
+### Started from Steam (2026-12-25)
+
+**A game started from Steam was not the game of the benches.** Steam's session sets `QUEST1_VKSHIM_WSI=1`, so that its windows can present to X11, and the game inherited it. Our shim (`quest1_vkshim.c`) then stands between SteamVR's library and our layer, and the layer, which gives SteamVR's wait for its ring of pictures one
+picture less (`from_vrclient`, #175), no longer saw whose wait it was. The game's queue stood still 75 and 109 times in two seconds, 7 to 11 ms in the middle; without the variable, 0 times of 115 frames [M, traces]. `encore-run` takes it out of the game's environment.
+
+Measured, started by Steam, over the same song, unworn, the recorded head, panels lit, turns of 10 s in one song, new pictures shown a second (worst five seconds in a row):
+
+| | made | shown | finished and never shown, a second |
+| --- | ---: | ---: | ---: |
+| 72 Hz, the variable out, handed over at once (1 turn) | 71.4 | 66.9 (66.2) | 3.9 |
+| **72 Hz, the variable out, beside the pick** (1 turn) | 70.2 | 70.2 (69.5) | 0.1 |
+| 90 Hz, as Steam starts it, at once (3 turns) | 68.0 | 55.9 (53.5) | 12.1 |
+| 90 Hz, as Steam starts it, beside the pick (3 turns) | 70.0 | 58.4 (56.5) | 11.3 |
+| 90 Hz, the variable out, at once (1 turn) | 66.6 | 56.6 (54.3) | 12.2 |
+| 90 Hz, the variable out, beside the pick (1 turn, the song's first) | 55.9 | 49.0 (46.5) | 6.2 |
+
+The 20 s after the turns at 72 Hz had 70.8 to 71.6 a second. These runs had the correction of the display time in them, which moved the game's times by one or two periods every few seconds.
+
+**The build without it, the same evening**: the layer and the engine of this branch with main in it, two turns of each kind in one song (three starts of the game), the menu as it had just loaded, the spectator with Remote Play's encoder running:
+
+| new pictures shown a second (worst 5 s) | 72 Hz | 90 Hz | 90 Hz, second start |
+| --- | ---: | ---: | ---: |
+| song, handed over at once | 62.4 (60.6) | 58.9 (56.1) | |
+| **song, beside the pick** | 69.3 (65.8) | 64.6 (62.8) | 67.2 (64.6) |
+| song, beside the pick, the window from 3 ms on | | | 66.2 (63.6) |
+| menu, beside the pick | 68.4 (65.8) | 63.0 (61.4) | 65.3 (62.8) |
+| song and spectator, beside the pick | 69.9 (69.4) | 63.7 (62.6) | |
+
+The game made 70 to 72 all the while. The display time it is told is 14 to 16 ms after the real one at 90 Hz and 18 to 29 at 72; why is not looked into.
+
+**What is still lost at 90 Hz**, 3 to 7 a second, from traces that hold the uniforms of vrcompositor's pass too. A frame has a picture of its own, settled as vrcompositor begins to make it, and beside it the newest there is; the pass takes the newest only if its number is the frame's (what `q1_app_slot` calls an eye is that number). In 19 of the 22 pictures that no frame showed
+in time, of 422 handed over beside the pick, the picture was there as the newest when the frame was submitted, and the frame showed its own, the one before. That happens more to a picture that comes before vrcompositor's last frame is done on the GPU (12 of 71) than after (10 of 351), and at 90 Hz one frame in ten is done only 4 to 4.7 ms after its pick instead of 1.4.
+But a window from 3 ms on gained nothing. To try next: our copy takes the newest itself, once the GPU is done with it.
+
+**The dashboard, and 900 MB kept for the game** (90 Hz, Steam's pages used by the bench):
+
+| | shown | the game's memory in swap | Steam's pages in memory |
+| --- | ---: | ---: | ---: |
+| as it is (2 runs) | 37.4 (24.7) and 38.2 (35.1) | 950 MB | 221 and 229 MB |
+| 900 MB kept for the game | 34.8 (31.7) | 260 MB | 9 MB |
+
+With the memory kept, Steam's page no longer answered the bench, whose 24 s took more than 140, and the menu took 55 s to load instead of 26 to 28. One run, and it is enough: the memory is not there to give. The way is less of it used, not another share.
+
+**Steam's frame limit (#65)** did nothing to the game at 72 Hz: 71.6 pictures a second before, 71.5 with 36 asked for, 70.8 after. The message that the quick menu's slider sends (`SteamClient.System.Perf.UpdateSettings`) was taken without an error, Steam never told a state of its performance settings, and no limit appeared on the X screen.
+The slider itself was not moved by hand.
+
 ### An exception's cost (2026-12-24)
 
 Beat Saber was pressed into the menu in the middle of a song's start, and threw some 30 `NullReferenceException` in each frame from then on: 47 ms a frame, 20 frames a second. Each cost 1.5 ms [M, perf: 47 % of

@@ -94,7 +94,7 @@ index 0000000..7df93db
 +}
 +#define AT(what, a, b) at_from(what, (uint64_t)(a), (uint64_t)(b), __builtin_return_address(0))
 diff --git a/src/vklayer-steamvr/quest1_backdrop.c b/src/vklayer-steamvr/quest1_backdrop.c
-index 9e254e5..acb2f65 100755
+index 8b95b3c..c941101 100644
 --- a/src/vklayer-steamvr/quest1_backdrop.c
 +++ b/src/vklayer-steamvr/quest1_backdrop.c
 @@ -179,7 +179,7 @@ static struct
@@ -104,21 +104,21 @@ index 9e254e5..acb2f65 100755
 -static _Atomic bool qer_is_off, qpg_is_off;
 +static _Atomic bool qer_is_off, qpg_is_off, qap_is_off;
  struct q1d_page_half;
- static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
-                     struct q1d_page_half *p); // quest1_pagecut.c
-@@ -202,6 +202,7 @@ static bool qbd_off(void)
+ static void qpg_ahead(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, struct qer_cells *gone);
+ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, bool indexed, const float *mesh, bool curved,
+@@ -204,6 +204,7 @@ static bool qbd_off(void)
  		off = strstr(b, "nobackdrop") != NULL;
  		qer_is_off = strstr(b, "wholeeye") != NULL;
  		qpg_is_off = strstr(b, "drawpage") != NULL;
 +		qap_is_off = strstr(b, "drawapp") != NULL;
+ 		qrv_is_off = strstr(b, "fullroom") != NULL;
  	}
  	return off;
- }
 diff --git a/src/vklayer-steamvr/quest1_compat.c b/src/vklayer-steamvr/quest1_compat.c
-index 570f74b..ecf92af 100755
+index bd9a46f..f26c9a9 100644
 --- a/src/vklayer-steamvr/quest1_compat.c
 +++ b/src/vklayer-steamvr/quest1_compat.c
-@@ -153,6 +153,7 @@ static void init_fake(void)
+@@ -154,6 +154,7 @@ static void init_fake(void)
  }
  
  // The rest of the layer, in this order (one translation unit: everything below is included here):
@@ -127,7 +127,7 @@ index 570f74b..ecf92af 100755
  #include "quest1_ringwrap.c"
  #include "quest1_compat_submit.c"
 diff --git a/src/vklayer-steamvr/quest1_compat_submit.c b/src/vklayer-steamvr/quest1_compat_submit.c
-index cfa7bca..dff8249 100755
+index 30d98d9..b2b5f15 100644
 --- a/src/vklayer-steamvr/quest1_compat_submit.c
 +++ b/src/vklayer-steamvr/quest1_compat_submit.c
 @@ -25,6 +25,7 @@ struct batch
@@ -187,7 +187,7 @@ index cfa7bca..dff8249 100755
  			for (uint32_t b = 0; b < j->nbatches; b++)
  				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
  					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
-@@ -354,6 +365,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+@@ -393,6 +404,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
  	struct device *d = device_of(queue);
  	q1_rt_cap();
  	ft("submit", (int64_t)(uint64_t)fence);
@@ -197,7 +197,7 @@ index cfa7bca..dff8249 100755
  	// Publish the whole call in order, or none on allocation failure. Even a zero-batch call can carry a fence.
  	struct submit_job *first = NULL, *last = NULL;
  	uint32_t jobs = 0, at = 0;
-@@ -367,6 +381,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+@@ -406,6 +420,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
  			}
  			return VK_ERROR_OUT_OF_HOST_MEMORY;
  		}
@@ -214,7 +214,7 @@ index cfa7bca..dff8249 100755
  			last->next = j;
  		else
 diff --git a/src/vklayer-steamvr/quest1_compat_sync.c b/src/vklayer-steamvr/quest1_compat_sync.c
-index 6bbdedf..fc854bf 100755
+index 6bbdedf..fc854bf 100644
 --- a/src/vklayer-steamvr/quest1_compat_sync.c
 +++ b/src/vklayer-steamvr/quest1_compat_sync.c
 @@ -109,6 +109,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n,
@@ -234,7 +234,7 @@ index 6bbdedf..fc854bf 100755
  	return r;
  }
 diff --git a/src/vklayer-steamvr/quest1_compat_timeline.c b/src/vklayer-steamvr/quest1_compat_timeline.c
-index bb13c9c..44947e3 100755
+index bb13c9c..44947e3 100644
 --- a/src/vklayer-steamvr/quest1_compat_timeline.c
 +++ b/src/vklayer-steamvr/quest1_compat_timeline.c
 @@ -65,6 +65,12 @@ static bool counter_map(int fd, struct shared_counter **out)
@@ -283,10 +283,10 @@ index bb13c9c..44947e3 100755
  		}
  		// with ANY, wake up regularly to look at the others too
 diff --git a/src/vklayer-steamvr/quest1_compose.c b/src/vklayer-steamvr/quest1_compose.c
-index 35902a6..1f963e3 100755
+index 9f5e62c..416c625 100644
 --- a/src/vklayer-steamvr/quest1_compose.c
 +++ b/src/vklayer-steamvr/quest1_compose.c
-@@ -273,6 +273,9 @@ static bool qmc_want(struct qd_swapchain *sc)
+@@ -320,6 +320,9 @@ static bool qmc_want(struct qd_swapchain *sc)
  static bool qap_want(struct qd_swapchain *sc)
  {
  	uint32_t eye[2], buf[2];
@@ -296,3 +296,25 @@ index 35902a6..1f963e3 100755
  	pthread_mutex_lock(&qap.lock);
  	const bool ready = qap_showing() && q1_app_ready(&qap.app, now_ns());
  	q1_app_size(qap.app.w, qap.app.h, qs_scene_w, qs_scene_h, eye, buf);
+@@ -691,7 +694,9 @@ static void qap_seen(const uint8_t *L, const float *B)
+ 	static uint64_t since;
+ 	const uint32_t slot = qmc_slot(L, B);
+ 	const uint64_t now = now_ns();
++	const uint32_t at_was = seen.again;
+ 	q1_app_seen(&seen, slot, L + 16 + (size_t)slot * 928 + 32 + 256, now);
++	AT(seen.again == at_was ? "shows-new" : "shows-again", slot, 0);
+ 	if (now - since < 5000000000ull)
+ 		return;
+ 	if (since && now - since < 7000000000ull)
+diff --git a/src/vklayer-steamvr/quest1_display_vblank.c b/src/vklayer-steamvr/quest1_display_vblank.c
+index 10284be..29466d2 100644
+--- a/src/vklayer-steamvr/quest1_display_vblank.c
++++ b/src/vklayer-steamvr/quest1_display_vblank.c
+@@ -470,6 +470,7 @@ static void *qd_vblank_thread(void *arg)
+ 		if (lock)
+ 			q1_lock_tick(lock, next, game);
+ 		ft_tick((uint64_t)next);
++		AT("tick", (uint64_t)next / 1000, 0);
+ 		pthread_mutex_lock(&qd_event_mutex);
+ 		ft("tick", qd_event_count);
+ 		if (qd_event_count)

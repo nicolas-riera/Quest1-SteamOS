@@ -120,6 +120,8 @@ static struct
 	bool blank;       //!< nothing was ever copied into the buffers there are: they may go at any frame's end (quest1_picture_size.h)
 	bool pictured;    //!< Monado has a picture that came by itself, on this connection and in these buffers
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
+	uint64_t made_ns; //!< when the last buffer was made
+	unsigned misfits; //!< frames in a row whose picture has another size than the buffers
 	float key[4];     //!< the last frame's key: transparent up to, opaque from, floor; whether its picture holds sRGB values
 	uint32_t colour;  //!< ... and the last key colour there was
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
@@ -135,6 +137,17 @@ static int qmc_free_locked(void)
 			return (int)s;
 	}
 	return -1;
+}
+
+//! Call with qmc.lock held: whether a buffer is one of a frame's that is being recorded, rendered, or with Monado.
+static bool qmc_in_use_locked(void)
+{
+	bool used = qmc.taken || qmc.lent;
+	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
+		used |= qmc.img_buf[i] >= 0;
+	for (unsigned i = 0; i < 16; i++)
+		used |= qmc.cap[i].cb && !qmc.cap[i].look;
+	return used;
 }
 
 static bool ql_live(void);        // quest1_live.c
@@ -237,6 +250,7 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	qmc.h = h;
 	qmc.blank = !qmc.n || qmc.blank;
 	qmc.n++;
+	qmc.made_ns = now_ns();
 	return true;
 }
 
@@ -248,7 +262,7 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 //! qmc.lock held, from qs_mon_present: no frame being recorded holds one then (qmc_want comes first in a frame, on the
 //! same thread), and the last copy into them is long done.
 #define QMC_IDLE_NS 10000000000ull
-static void qmc_release_locked(struct qd_swapchain *sc)
+static void qmc_release_locked(struct qd_swapchain *sc, const char *why)
 {
 	struct device *d = sc->d;
 	VkDevice device = sc->device;
@@ -265,9 +279,9 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 		}
 		qmc_buf_free(d, device, b);
 	}
-	LOG("stream: composited by Monado: nothing composited for %llu s: its %u buffers freed\n",
-	    QMC_IDLE_NS / 1000000000ull, qmc.n);
+	LOG("stream: composited by Monado: %s: its %u buffers freed\n", why, qmc.n);
 	qmc.n = 0;
+	qmc.misfits = 0;
 	qmc.sent = 0;
 	qmc.latest = -1;
 	qmc.lent = 0;
@@ -276,7 +290,7 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 	ql_off_locked();
 	qmc.failed = false; // (another size can be made then)
 	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
-		qmc.img_buf[i] = -1;
+		qmc.img_buf[i] = qmc.params[i].buf = -1;
 }
 
 //! At an eye's first pass with a stream running (render thread): whether this frame is composited by Monado. A buffer
@@ -303,6 +317,7 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 		ok = qmc_make_locked(sc, w, h);
 	if (ok)
 		qmc.want_ns = now_ns();
+	qmc.misfits = fits ? 0 : qmc.misfits + 1;
 	if (q1_picture_wrong(fits, qmc.blank))
 		qmc.want_ns = 0; // (qmc_frame_locked frees them at this frame's end)
 	const uint32_t bh = qmc.h;
@@ -693,6 +708,38 @@ static uint32_t qmc_slot(const uint8_t *L, const float *B)
 	return q1_app_slot(newest, its_eye, Bu[97], Bu[96]);
 }
 
+//! A frame that shows an app's picture, at its submit (the render thread's): the game is told when (quest1_app_pick.h), and the log how many of
+//! the app's own come, every 5 s. idx: the frame's image, -1 when it is not known.
+static void qap_seen(const uint8_t *L, const float *B, int idx)
+{
+	static struct q1_app_pick *page;
+	static struct q1_pick_clock clock;
+	static uint64_t tried;
+	const int64_t pick = (int64_t)now_ns();
+	if (!page && now_ns() - tried > 1000000000ull) {
+		tried = now_ns();
+		page = q1_pick_map(Q1_PICK_FILE, true);
+	}
+	const int64_t period = q1_pick_period(&clock, pick);
+	if (page)
+		q1_pick_say(page, pick, period, atomic_load(&qap_shown_ns));
+	if (idx >= 0 && idx < QD_MAX_IMAGES)
+		atomic_store(&qap_pick_at[idx], pick);
+	static struct q1_app_seen seen;
+	static uint64_t since;
+	const uint32_t slot = qmc_slot(L, B);
+	const uint64_t now = now_ns();
+	q1_app_seen(&seen, slot, L + 16 + (size_t)slot * 928 + 32 + 256, now);
+	if (now - since < 5000000000ull)
+		return;
+	if (since && now - since < 7000000000ull)
+		LOG("an app's own pictures: %.1f a second (%u frames showed the one before again, %u never shown, %u not for as long as the one "
+		    "before, the longest %.0f ms)\n",
+		    seen.news * 1e9 / (double)(now - since), seen.again, seen.passed, seen.uneven, (double)seen.longest_ns / 1e6);
+	since = now;
+	q1_app_seen_told(&seen);
+}
+
 //! One half's parameters from what its distortion draw would have read: F the frame's uniforms, L the layers' (2800
 //! bytes), B the eye's (100 floats). Shader names: distort_vs_reproject_layered / distort_ps_layered of 2.19.3.
 static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, struct q1d_stream *st,
@@ -949,6 +996,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
+				if (h == 0 && (cap.app || cap.look) && st.half[h].inside[2] > 0.0f)
+					qap_seen(L, B, cap.app ? cap.idx : -1);
 				if (!cap.app && !cap.look)
 					ql_learn(h, pic[h].proj, pic[h].view, &st.half[h], &views, have_views);
 				if (cap.app) {
@@ -1088,7 +1137,9 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	out->buf = -1;
 	pthread_mutex_lock(&qmc.lock);
 	if (qmc.n && now_ns() - qmc.want_ns > QMC_IDLE_NS)
-		qmc_release_locked(sc);
+		qmc_release_locked(sc, "nothing composited for 10 s");
+	else if (qmc.n && q1_app_refit(qmc.misfits, qmc_in_use_locked(), qmc.made_ns, now_ns()))
+		qmc_release_locked(sc, "the picture has another size");
 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
 		if (qmc_send_locked(sc))
 			*out = qmc.params[idx];

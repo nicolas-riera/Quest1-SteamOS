@@ -34,6 +34,25 @@ static uint32_t qs_mdp_format(const struct qd_swapchain *sc, uint32_t idx, int h
 // of the display time), tells when the frame is displayed and when it no longer reads an image. Without
 // Monado (or when it goes away) the layer commits the frames itself.
 
+// When a frame that shows an app's picture took it (quest1_compose.c, qap_seen), and how long it is from there to the panels: for the game
+// (quest1_app_pick.h).
+static _Atomic int64_t qap_pick_at[QD_MAX_IMAGES]; //!< when the frame of each swapchain image took its picture, 0: it shows none of an app's
+static _Atomic int64_t qap_shown_ns;               //!< from there to the panels, averaged
+
+//! Such a frame, picked at `pick`, came to the panels at `shown` (Monado's word, the fence thread): what a game's picture has before it still.
+static void qap_displayed(int64_t pick, int64_t shown)
+{
+	const int64_t d = shown - pick, was = atomic_load(&qap_shown_ns);
+	if (pick && d > 0 && d < 100000000)
+		atomic_store(&qap_shown_ns, was ? was + (d - was) / 16 : d);
+}
+
+static struct
+{
+	uint64_t frame;
+	int64_t at;
+} qs_picked[64]; //!< sc->mutex: of the last frames handed to Monado
+
 static void qmc_mon_connected(void); // quest1_compose.c
 static void ql_released(uint32_t i);  // quest1_live.c
 static void ql_image_gone(void);
@@ -118,6 +137,8 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 		pthread_mutex_unlock(&sc->mutex);
 		return false;
 	}
+	qs_picked[frame % 64].frame = frame;
+	qs_picked[frame % 64].at = idx < QD_MAX_IMAGES ? atomic_exchange(&qap_pick_at[idx], 0) : 0;
 	if (sc->pose[frame % 64].frame == frame) {
 		m.pose_valid = 1;
 		memcpy(m.pose, sc->pose[frame % 64].q, sizeof(m.pose));
@@ -173,8 +194,11 @@ static void qs_mon_read(struct qd_swapchain *sc)
 				qmc_reserved((int)m.index);
 				qbd_reserved((int)m.index);
 				qrv_reserved((int)m.index);
-			} else if (m.type == Q1D_DISPLAYED)
+			} else if (m.type == Q1D_DISPLAYED) {
 				qs_displayed_locked(sc, m.frame);
+				if (qs_picked[m.frame % 64].frame == m.frame)
+					qap_displayed(qs_picked[m.frame % 64].at, m.time_ns);
+			}
 			continue;
 		}
 		if (n < 0 && (errno == EAGAIN || errno == EINTR))

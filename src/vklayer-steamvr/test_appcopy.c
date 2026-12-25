@@ -95,6 +95,30 @@ int main(void)
 		CHECK(fabsf(uv[3] * h - top) < 1e-2f && fabsf(uv[1] * h - top - 1000) < 1e-2f);
 		CHECK(fabsf((in[1] - in[3]) * h - top) < 1e-2f && fabsf((in[1] + in[3]) * h - top - 1000) < 1e-2f);
 	}
+	// another size: the old buffers go once no frame shows them, and not at once again
+	CHECK(!q1_app_refit(0, false, 0, 5000 * ms) && !q1_app_refit(Q1_REFIT_FRAMES - 1, false, 0, 5000 * ms));
+	CHECK(!q1_app_refit(Q1_REFIT_FRAMES, true, 0, 5000 * ms) && q1_app_refit(Q1_REFIT_FRAMES, false, 0, 5000 * ms));
+	CHECK(!q1_app_refit(50, false, 4500 * ms, 5000 * ms) && q1_app_refit(50, false, 4000 * ms, 5000 * ms));
+
+	// a game's own pictures: 72 even ones, then one shown twice, one that comes too late for its frame and is passed over
+	struct q1_app_seen n = {0};
+	float at[16] = {0};
+	uint64_t f = 5000 * ms;
+	uint32_t place = 0;
+	for (int i = 0; i <= 72; i++, f += 14 * ms, place = (place + 1) % 3)
+		q1_app_seen(&n, place, at, f); // (the head stands still: the ring tells them apart)
+	CHECK(n.news == 72 && !n.again && !n.passed && !n.uneven && n.longest_ns == 14 * ms);
+	q1_app_seen_told(&n);
+	q1_app_seen(&n, (place + 2) % 3, at, f), f += 14 * ms;
+	CHECK(!n.news && n.again == 1);
+	q1_app_seen(&n, (place + 1) % 3, at, f), f += 14 * ms;
+	CHECK(n.news == 1 && n.passed == 1 && n.uneven == 1 && n.longest_ns == 28 * ms);
+	at[3] = 0.01f; // three further: the same place, another pose
+	q1_app_seen(&n, (place + 1) % 3, at, f);
+	CHECK(n.news == 2);
+	q1_app_seen_told(&n);
+	q1_app_seen(&n, 0, at, f + 3000 * ms); // (another game's: no gap of the one before)
+	CHECK(!n.news && !n.longest_ns);
 	if (!failed)
 		printf("ok\n");
 	return failed;
