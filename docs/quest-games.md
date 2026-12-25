@@ -735,8 +735,8 @@ reason, and the dashboard on it, since SteamVR closed it.
 
 `vrdash` itself took 2.1 s for each of these questions when Steam had started the game ("Timed out waiting for a good app key" [M]): SteamVR's client takes a program with Steam's variables for one of Steam's. It drops them first now.
 
-On the headset, unworn with the panels lit, 72 Hz [M]: started from Steam, the picture and "Up next" were in each of nine snapshots from 1.0 to 12.2 s, and gone in the next one, at 13.6 s; the first frame was there by 12.9. A start that Meta's servers did not answer, and an engine killed 6 s after its start (`SIGABRT`), each opened Encore's window
-in front, "Up next" gone, with the right reason (no network; the game stopped by itself). Pressed at Steam's Play, the first frame took 17.0 and 17.2 s before (26 s once, after a restart) and 13.1 to 14.1 s now, three starts each.
+On the headset, unworn with the panels lit, 72 Hz [M]: started from Steam, the picture and "Up next" were in each of eight snapshots from 2.4 to 12.2 s, one every 1.4 s, and gone in the next one, at 13.6 s; the first frame was there by 12.9. A start that Meta's servers did not answer, and an engine killed 6 s after its start (`SIGABRT`), each opened Encore's window
+in front, "Up next" gone, with the right reason (no network; the game stopped by itself). From Steam's launch of the game, the first frame took 17.0 and 17.2 s before (26 s once, after a restart) and 13.1 to 14.1 s now, three starts each.
 
 Not seen: "Up next" after a start from Encore's window (the same call), a second game (one was installed). When the dashboard was opened again within seconds of the start before, SteamVR's page did not close it at the announcement, and draws no "Up next" under an open dashboard.
 
