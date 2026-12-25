@@ -83,7 +83,7 @@ Not all of the headset: what an installation of SteamOS writes, and nothing else
 | which slot is active | yes | the other slot becomes the active one |
 | the boot chain: `xbl`, `abl`, `tz`, `hyp`, `rpm`, `pmic`, `keymaster`, `cmnlib`, `cmnlib64`, `devcfg`, `ovrtz` | **no** | of the slot that was not in use |
 | `modem` (Wi-Fi, ADSP, video firmware) | **no** | of the slot that was not in use |
-| `persist`, `private`, `vision` (factory calibration, maps) | **no** (a copy of `persist` stays on the PC, never written back) | no |
+| `persist`, `private`, `vision` (factory calibration, maps) | **no** | no |
 | `devinfo` (unlocked or not, the highest boot version seen) | **no** | not by the package; the bootloader writes it |
 | the sensors' MCU and the controllers, which are chips of their own | **no** | not by the package; the new Android updates them |
 

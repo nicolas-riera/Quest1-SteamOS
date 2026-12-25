@@ -106,6 +106,11 @@ impl Agent {
         Self::read(self.http.get(self.url(path)).call(), path)
     }
 
+    /// The same for what can be done without: no longer than that.
+    pub fn bytes_within(&self, path: &str, time: Duration) -> Res<Vec<u8>> {
+        Self::read(self.http.get(self.url(path)).config().timeout_global(Some(time)).build().call(), path)
+    }
+
     pub fn get(&self, path: &str) -> Res<Value> {
         serde_json::from_slice(&self.bytes(path)?).map_err(other)
     }

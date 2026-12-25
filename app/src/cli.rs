@@ -564,7 +564,10 @@ impl Cli {
         let size = size.map_or(500, |n| n.seconds());
         let _awake = sys::keep_awake();
         let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", size as f64), ("check", 40.0)], copy_name);
-        let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta));
+        let r = w.installer().and_then(|i| {
+            w.keep_critical(&i.agent); // (now: Meta's updater may write before the installation does)
+            backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta)
+        });
         bar.end(r.is_ok());
         match r {
             Ok(p) => {

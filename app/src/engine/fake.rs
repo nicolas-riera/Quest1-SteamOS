@@ -44,6 +44,10 @@ pub struct Quest {
     pub packages: Vec<&'static str>,
     pub sdcard: Files,
     pub encore: Files,
+    /// Its small partitions, as its installer names them (critical.rs); None: it does not read. Empty: an installer that names none.
+    pub kept: Vec<(&'static str, Option<Vec<u8>>)>,
+    /// The pieces of them that were asked for.
+    pub asked: Vec<String>,
     /// Its SteamOS is from before the games' saves.
     pub old: bool,
     /// How often adb was asked where it is: a test's clock.
@@ -110,6 +114,8 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         packages: Vec::new(),
         sdcard: Files::new(),
         encore: Files::new(),
+        kept: Vec::new(),
+        asked: Vec::new(),
         old: false,
         seen: 0,
     });
@@ -388,7 +394,19 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
                 "result": {"boot": "x/boot.img", "slot": q.slot}})
         };
         let said = match what {
-            "GET /parts" => json!({"id": super::backup::ident(&q.serial), "slot": q.slot, "chunk": 1000, "parts": parts, "mark": "m"}),
+            "GET /parts" => {
+                let mut v = json!({"id": super::backup::ident(&q.serial), "slot": q.slot, "chunk": 1000, "parts": parts, "mark": "m"});
+                if !q.kept.is_empty() {
+                    v["kept"] = q.kept.iter().map(|(n, d)| json!({"name": n, "size": d.as_ref().map_or(4096, Vec::len)})).collect();
+                }
+                v
+            }
+            w if w.starts_with("GET /chunk") && kept(q, w).is_some() => {
+                q.asked.push(w[w.find('=').unwrap() + 1..].into());
+                let said = kept(q, w).unwrap();
+                q.job = ("backup".into(), "copying");
+                return said.map_or((400, b"{\"error\": \"it does not read\"}".to_vec()), |d| (200, d));
+            }
             // (SteamOS' pieces also say where they are from)
             w if w.starts_with("GET /chunk") => {
                 let part = w.split(['=', '&']).nth(1).unwrap_or("");
@@ -414,7 +432,7 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
                         q.job = (path[1..].into(), "done");
                     }
                     "/restore" => (q.steamos, q.job) = (false, ("restore".into(), "copying")),
-                    "/copied" if q.job.0 == "restore" => q.job.1 = "done",
+                    "/copied" if q.job.0 == "restore" || q.job.0 == "backup" => q.job.1 = "done",
                     _ => {}
                 }
                 json!({"ok": true})
@@ -422,6 +440,23 @@ fn answer(what: &str, body: &[u8]) -> (u16, Vec<u8>) {
         };
         (200, said.to_string().into_bytes())
     })
+}
+
+/// A piece of one of the small partitions, as installer/blocks.py sends it.
+fn kept(q: &Quest, what: &str) -> Option<Option<Vec<u8>>> {
+    let words: Vec<_> = what.split(['=', '&']).collect();
+    let (name, n) = (words[1], words[3].parse::<usize>().unwrap());
+    let d = &q.kept.iter().find(|k| k.0 == name)?.1;
+    Some(d.as_ref().map(|d| {
+        let (mut maps, mut data) = (vec![0; 256], Vec::new());
+        for (k, b) in d.chunks(4 << 20).nth(n).unwrap_or(&[]).chunks(4096).enumerate() {
+            let nul = b == [0; 4096];
+            maps[k / 8 + if nul { 128 } else { 0 }] |= 1 << (k % 8);
+            data.extend_from_slice(if nul { &[] } else { b });
+        }
+        maps.append(&mut data);
+        maps
+    }))
 }
 
 /// An image for the installer, so that nothing is downloaded: Channel::Local.

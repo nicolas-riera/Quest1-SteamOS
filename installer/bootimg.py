@@ -20,10 +20,10 @@ def cmdline_slot():
     return None
 
 
-def partition(name):
+def partition(name, **how):
     if PARTS:
         return os.path.join(PARTS, name)
-    p = gpt.find(name)
+    p = gpt.find(name, **how)
     return "/dev/" + os.path.basename(p) if p else None
 
 
