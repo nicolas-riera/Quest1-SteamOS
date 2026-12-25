@@ -168,6 +168,18 @@ static inline void q1_app_place(int k, uint32_t eye_h, uint32_t buf_h, float uv[
 	inside[3] *= s;
 }
 
+//! Whether the buffers of a size that the pictures no longer have can go: `misfits` frames in a row had a picture of another size, and none that
+//! Monado has or that is being made shows one of them (`in_use`). Until 2026-12-25 they went after ten seconds without use alone, and vrcompositor
+//! composited meanwhile, which costs the GPU more: a rhythm game that draws its menu at 1216x1344 and its songs at 1008x1120 had that after each
+//! change from one to the other, 8 times and 73 s in the two worn runs of that day. At most once a second: a game that
+//! went from size to size without end would make and free 50 MB each time.
+#define Q1_REFIT_FRAMES 3
+#define Q1_REFIT_NS 1000000000ull
+static inline bool q1_app_refit(unsigned misfits, bool in_use, uint64_t made_ns, uint64_t now)
+{
+	return misfits >= Q1_REFIT_FRAMES && !in_use && now - made_ns >= Q1_REFIT_NS;
+}
+
 //! What the eye gets of a game: which of its pictures vrcompositor's frames show. vrcompositor shows one at each of its own vblanks whatever the
 //! game does, so its rate says nothing: the owner's "far from 72" stood beside "71.8 fps" in our logs (worn, 2026-12-25).
 struct q1_app_seen

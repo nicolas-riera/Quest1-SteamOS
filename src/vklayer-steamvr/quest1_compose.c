@@ -118,6 +118,8 @@ static struct
 	uint64_t log_ns;
 	bool pictured;    //!< Monado has a picture that came by itself, on this connection and in these buffers
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
+	uint64_t made_ns; //!< when the last buffer was made
+	unsigned misfits; //!< frames in a row whose picture has another size than the buffers
 	float key[4];     //!< the last frame's key: transparent up to, opaque from, floor; whether its picture holds sRGB values
 	uint32_t colour;  //!< ... and the last key colour there was
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
@@ -133,6 +135,17 @@ static int qmc_free_locked(void)
 			return (int)s;
 	}
 	return -1;
+}
+
+//! Call with qmc.lock held: whether a buffer is one of a frame's that is being recorded, rendered, or with Monado.
+static bool qmc_in_use_locked(void)
+{
+	bool used = qmc.taken || qmc.lent;
+	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
+		used |= qmc.img_buf[i] >= 0;
+	for (unsigned i = 0; i < 16; i++)
+		used |= qmc.cap[i].cb && !qmc.cap[i].look;
+	return used;
 }
 
 static bool ql_live(void);        // quest1_live.c
@@ -234,6 +247,7 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	qmc.w = w;
 	qmc.h = h;
 	qmc.n++;
+	qmc.made_ns = now_ns();
 	return true;
 }
 
@@ -245,7 +259,7 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 //! qmc.lock held, from qs_mon_present: no frame being recorded holds one then (qmc_want comes first in a frame, on the
 //! same thread), and the last copy into them is long done.
 #define QMC_IDLE_NS 10000000000ull
-static void qmc_release_locked(struct qd_swapchain *sc)
+static void qmc_release_locked(struct qd_swapchain *sc, const char *why)
 {
 	struct device *d = sc->d;
 	VkDevice device = sc->device;
@@ -262,9 +276,9 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 		}
 		qmc_buf_free(d, device, b);
 	}
-	LOG("stream: composited by Monado: nothing composited for %llu s: its %u buffers freed\n",
-	    QMC_IDLE_NS / 1000000000ull, qmc.n);
+	LOG("stream: composited by Monado: %s: its %u buffers freed\n", why, qmc.n);
 	qmc.n = 0;
+	qmc.misfits = 0;
 	qmc.sent = 0;
 	qmc.latest = -1;
 	qmc.lent = 0;
@@ -273,7 +287,7 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 	ql_off_locked();
 	qmc.failed = false; // (another size can be made then)
 	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
-		qmc.img_buf[i] = -1;
+		qmc.img_buf[i] = qmc.params[i].buf = -1;
 }
 
 //! At an eye's first pass with a stream running (render thread): whether this frame is composited by Monado. A buffer
@@ -300,6 +314,7 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 		ok = qmc_make_locked(sc, w, h);
 	if (ok)
 		qmc.want_ns = now_ns();
+	qmc.misfits = fits ? 0 : qmc.misfits + 1;
 	const uint32_t bh = qmc.h;
 	pthread_mutex_unlock(&qmc.lock);
 	if (!fits) {
@@ -1098,7 +1113,9 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	out->buf = -1;
 	pthread_mutex_lock(&qmc.lock);
 	if (qmc.n && now_ns() - qmc.want_ns > QMC_IDLE_NS)
-		qmc_release_locked(sc);
+		qmc_release_locked(sc, "nothing composited for 10 s");
+	else if (qmc.n && q1_app_refit(qmc.misfits, qmc_in_use_locked(), qmc.made_ns, now_ns()))
+		qmc_release_locked(sc, "the picture has another size");
 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
 		if (qmc_send_locked(sc))
 			*out = qmc.params[idx];

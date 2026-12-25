@@ -95,6 +95,11 @@ int main(void)
 		CHECK(fabsf(uv[3] * h - top) < 1e-2f && fabsf(uv[1] * h - top - 1000) < 1e-2f);
 		CHECK(fabsf((in[1] - in[3]) * h - top) < 1e-2f && fabsf((in[1] + in[3]) * h - top - 1000) < 1e-2f);
 	}
+	// another size: the old buffers go once no frame shows them, and not at once again
+	CHECK(!q1_app_refit(0, false, 0, 5000 * ms) && !q1_app_refit(Q1_REFIT_FRAMES - 1, false, 0, 5000 * ms));
+	CHECK(!q1_app_refit(Q1_REFIT_FRAMES, true, 0, 5000 * ms) && q1_app_refit(Q1_REFIT_FRAMES, false, 0, 5000 * ms));
+	CHECK(!q1_app_refit(50, false, 4500 * ms, 5000 * ms) && q1_app_refit(50, false, 4000 * ms, 5000 * ms));
+
 	// a game's own pictures: 72 even ones, then one shown twice, one that comes too late for its frame and is passed over
 	struct q1_app_seen n = {0};
 	float at[16] = {0};
