@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 // quest1_walls_draw.c: the lines or the squares of SteamVR's play area bounds, as its own shaders draw them in 2.19.3
 // (distort_geom_hard_bounds_aa_lines_ps and _aa_squares_ps, read from their SPIR-V): bands of some pixels along the middle of wide quads, or
 // along the edges of squares, wider and brighter from near, fainter seen from the side. Linear light, premultiplied, into an sRGB view of the
@@ -24,6 +25,9 @@ void main()
 	const vec2 dx = dFdx(uv), dy = dFdy(uv);
 	const vec3 across = cross(dFdx(seen), dFdy(seen));
 	const vec2 size = vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), px = size * m.px;
+	// Most of a mesh is nothing: out before the costly part, by the widest its bands can be (near = 1, below)
+	[[dont_flatten]] if (SQUARES ? all(greaterThan(0.5 - abs(uv - 0.5), 6.25 * px)) : abs(uv.y - 0.5) > 3.125 * px.y)
+		discard;
 	const float near = 1.0 - pow(clamp(length(seen) * 0.5, 0.0, 1.0), 0.25);
 	const float facing = abs(dot(normalize(seen), normalize(across)));
 	const vec2 lo = px * near, wide = px * (near + 0.125);

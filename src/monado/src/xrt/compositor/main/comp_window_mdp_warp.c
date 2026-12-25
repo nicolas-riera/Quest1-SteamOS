@@ -962,9 +962,14 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 	VkShaderModule gs = VK_NULL_HANDLE;
 	if (V->page_pl != VK_NULL_HANDLE && vk->vkCreateShaderModule(vk->device, &gsci, NULL, &gs) == VK_SUCCESS) {
 		bool all = true;
-		for (int k = 0; k < WARP_PAGE_PIPES; k++) { // (nothing under it, a picture, a keyed one)
-			VkBool32 sv[5] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3 > 0, lift, k / 3 > 1};
-			VkSpecializationInfo si = {5, me + 1, sizeof(sv), sv};
+		VkSpecializationMapEntry pe[6]; // FREE, EDGE, PIC, LIFT, KEYED, BAKED
+		for (uint32_t k = 0; k < 6; k++) {
+			pe[k] = (VkSpecializationMapEntry){k, k * (uint32_t)sizeof(VkBool32), sizeof(VkBool32)};
+		}
+		for (int k = 0; k < WARP_PAGE_PIPES; k++) { // (nothing under it, a picture, a keyed one, one with its key taken out)
+			const int under = k / 3;
+			VkBool32 sv[6] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, under > 0, lift, under > 1, under == 3};
+			VkSpecializationInfo si = {6, pe, sizeof(sv), sv};
 			VkPipelineShaderStageCreateInfo st[2] = {
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, gs, "main", &si},

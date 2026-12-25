@@ -1,6 +1,7 @@
 // quest1_gpu_ring: which of kgsl's four rings the layer puts a process on (quest1_compat_device.c). A ring's batches are taken off the GPU
 // for a higher ring's; on the same ring they wait for one another. From the top (2026-12-24, docs/performance.md): Monado's warp,
-// vrcompositor, everything else with Steam's browser process in it, Steam's and SteamVR's pages.
+// vrcompositor with the cameras' picture, everything else with Steam's browser process in it, Steam's and SteamVR's pages.
+// Every time a batch is taken off costs it 0.5 ms more (the same batch, stopped 0, 1 and 2 times: 1.15, 1.62, 2.12 ms; 2026-12-25).
 // No Vulkan in here: test_gpu_ring.c checks it on the PC (tests/test_native.py).
 #pragma once
 
@@ -20,9 +21,11 @@ q1_low_ring_process(const char *prog, bool steam_browser)
 }
 
 //! Whether @p prog gets the high one: vrcompositor. At the default priority it waited behind each page that Steam's browser process copies
-//! for it, 3.4 ms of GPU in the median, 7.7 at most, and at 104 Hz its frames missed Monado's tick.
+//! for it, 3.4 ms of GPU in the median, 7.7 at most, and at 104 Hz its frames missed Monado's tick. And the cameras' picture for the room
+//! view (src/camtap): a ring lower, over a stream at 104 Hz, the warp and vrcompositor took each of its 2.5 ms batches off the GPU 5 to 9
+//! times: 11 pictures a second of the cameras' 30, 5 to 7 with the dashboard open and a spectator, "2 fps" to who wore it (2026-12-25).
 static inline bool
 q1_high_ring_process(const char *prog)
 {
-	return prog && !strcmp(prog, "vrcompositor");
+	return prog && (!strcmp(prog, "vrcompositor") || !strcmp(prog, "q1-ptprovider"));
 }

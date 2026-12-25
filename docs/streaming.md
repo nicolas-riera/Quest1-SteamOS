@@ -3417,6 +3417,33 @@ latched `lead` later, half a period to the middle of the panels, 18 to 21 ms aft
 - The PC draws for a moment 1.7 ms before the light now (11 to 13 before). Telling it 1.7 ms more brings nothing, simulated: 2.0 -> 2.1 mm, 2.9 -> 3.0, the turn 1.71 -> 1.64 degrees. Nor does the
   rule with the light's time measured in place of its 12 ms: made for the light alone, the gains under 1 leave the eyes behind.
 
+**What is left, and why it stays** (2026-12-25, offline, issue #176). The two last runs at 104 Hz made again from the recorded head with their own pictures, poses and times: 0.265 mm of shaking at
+0.05 to 0.2 m/s and 0.358 above, where the panels had 0.25 and 0.35. Taken away one after the other:
+
+| mm, rms | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: |
+| as it was | 0.265 | 0.358 |
+| every pose equally old | 0.262 | 0.345 |
+| and 500 poses a second in place of 185 with holes | 0.217 | 0.292 |
+| and lit a steady time after the moment the PC draws for (sd 1.6 ms now) | 0.185 | 0.243 |
+| what is left is the prediction, 67 ms ahead | | |
+
+- *The goal.* The head told as measured, always 67 ms old, has 0.174 and 0.265 on the same pictures: the rule is at 1.4 to 1.5 times that at 0.05 to 0.2 m/s, 1.3 above. The 0.14 of the issue was for 65 ms and pictures lit evenly.
+- *The floor.* The best linear predictor from 60 to 120 ms of the head's past, fitted on one half of the recording and scored on the other, has 0.18 and 0.30 at the rule's error; the rule on the same steady stream has 0.179 and 0.248.
+  Only a shorter way would lower it: 5 ms less, 8 %.
+- *Fitted again* for today's timing (ten numbers, 260 tries, no class allowed to get worse): 5 % less in the mean on the recording, and on the two runs 0.265 -> 0.272 and 0.358 -> 0.347. Not taken.
+- *500 poses a second for the curve, the line told as often as now*: 0.265 -> 0.245 and 0.358 -> 0.335, the error 2.55 -> 2.64 mm. A twentieth of a pixel at 40 cm, for twice the driver's calls to Monado. Not taken.
+- *Moving the picture in the warp by the quick part of its error* (what is faster than 50 ms), as if everything were at one distance. Shaking in px at 0.05 to 0.2 m/s, at the middle of the view:
+
+| A thing at | 0.4 m | 1 m | 5 m | far |
+| --- | ---: | ---: | ---: | ---: |
+| now | 0.62 | 0.25 | 0.05 | 0.00 |
+| all taken to be at 0.6 m | 0.30 | 0.15 | 0.32 | 0.37 |
+| at 1 m | 0.42 | 0.08 | 0.17 | 0.22 |
+| at 2 m | 0.52 | 0.15 | 0.06 | 0.11 |
+
+  It takes from what is near and gives to what is far, which is still today and most of the view. Only a depth for each picture would do without that.
+
 **Single pictures with another head's pose** (`quest1_hmd_read.h`). In 5 of those pictures (14 runs, all three rules, both ways) the head was where the headset really lay, to 5 mm and 0.1 degree, not where the played one was: vrserver's own
 pose, which `raw_pose` left in place when it had read none of the driver's. Worn, both are the same head at slightly other moments: 1 picture in 3,212 of a turning head, 4 mm off. `raw_pose` keeps the last pose now, for 100 ms.
 Why it read none (caught half written, none there, or too old) was not logged then: vrlink's log counts them, once a minute. **To be read on the headset.**
@@ -3556,3 +3583,23 @@ socket, 20,000 random steps, no buffer ever on both sides; Monado gone, buffers 
 **To measure**: `tools/headset-dev/spectcost.py LABEL encode` takes the pictures as Steam does, without a PC (`venctest -M`), and prints the GPU's time by
 context, the frame rates, the pictures and the threads; `spect-knobs.patch` switches the ring, the copies and the pages live. To look at first: whether venus takes
 Monado's buffers ("and Monado's 4" in the library's log line of the raw frames), and the colours and rows of what comes out.
+
+**Read from the panels' picture instead: measured, not taken** (branch perf/spectator-panels, 2026-12-25). With the pictures of a stream composited by Monado, the spectator's
+could be made from what the warp just drew, its lens undone, instead of from every layer again. 104 Hz, room view and Steam's page: 6.9 -> 3.0 ms of GPU a picture,
+and vrcompositor 65 -> 79 fps. But with the tabs changing over the room view the stream lost 3.5 pictures a second (103.1 -> 99.6, 7 -> 19 commits late in 8 s), and the
+sixth of the picture at the left is softer, the lens having squeezed it. The stream comes first.
+
+## 2026-12-25: the spectator's first picture
+
+Started during a Steam Link VR stream, Remote Play's spectator showed Steam's blue background for 5 to 10 s and more (worn). Monado's log: "ready in 16299 ms", 15162, 21975. Its 24 pipelines were
+compiled at each start, on CPUs that a stream fills. Meanwhile its thread answered nobody: the library in Steam's client waits 1.5 s for the encoder's buffers, then takes the pictures from the
+file, with two more copies, until the session ends ("no buffers for the encoder", at every one of these starts).
+
+The compiled shaders are kept in `/var/cache/quest1-monado/spectator.pcache` now (`quest1_spect_cache.h`), under a key of the shaders and the driver's own UUID, and Monado makes them a minute after its
+start when they are not there, 2.3 s of one CPU, once an update.
+
+Its picture is due at every third vsync at 104 Hz (34.7 a second) whatever vrcompositor does, when the stream's pictures go to Monado by themselves: it waited for vrcompositor's frames, which are now every
+other or every third one under load.
+
+**The rates a stream can have** (2026-12-25). The headset offers 60, 72, 80, 90 and 104 Hz, Steam Link VR sends all five, and the PC's SteamVR lists four: its driver (`driver_vrlink.dll`) leaves out every rate
+under 70 Hz as it reads the headset's list. 60 Hz is for the headset alone, whatever is done here. (90 was missing in both for a while: docs/direct-scanout.md, "90 Hz gone from the list".)

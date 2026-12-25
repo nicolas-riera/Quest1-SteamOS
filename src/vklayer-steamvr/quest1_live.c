@@ -41,6 +41,7 @@ static struct
 		float proj[16], off[3], more[2]; //!< more: vrcompositor's half size of the view, over the view's own
 	} eye[2];
 	struct ql_walls walls;            //!< the last frame's
+	bool walls_none;                  //!< ... and a newer frame had none
 	struct ql_walls drawn;            //!< those the thread draws, or drew last; written under both locks, read by the thread with `use` alone
 	_Atomic uint64_t walls_ns;        //!< when the newest picture got them, 0: it has none
 	_Atomic uint32_t baked;           //!< the key colour taken out of the newest picture
@@ -124,6 +125,7 @@ static void ql_keep_walls(const struct q1w_list *l)
 		ql.walls.l.ns = now_ns();
 		memcpy(ql.walls.way, way, sizeof(way));
 	}
+	ql.walls_none = !have;
 	pthread_mutex_unlock(&ql.lock);
 }
 
@@ -347,7 +349,7 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 		reset(ql.cb, ql.times, 0, 3);
 		stamp(ql.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, ql.times, 0);
 	}
-	const uint32_t baked = qcp_draw_picture(ql.cb, &c, fb, true);
+	const uint32_t baked = qcp_draw_picture(ql.cb, &c, fb, true, true);
 	if (ql.times)
 		stamp(ql.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ql.times, 1);
 	// the walls of vrcompositor's last frame, where they lie in this picture
@@ -355,7 +357,7 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	bool drawn = false;
 	if (over.fb && qwd.ok && srgb && (baked || !qcp_stream_keyed())) {
 		pthread_mutex_lock(&ql.lock);
-		const bool have = q1w_carried(ql.walls.l.ns, now_ns());
+		const bool have = q1w_known(ql.walls.l.ns, ql.walls_none, now_ns());
 		if (have)
 			ql.drawn = ql.walls;
 		pthread_mutex_unlock(&ql.lock);
@@ -369,9 +371,8 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 			over.n += parts;
 		}
 		over.l = &walls->l;
-		for (uint32_t i = 0; i < over.n && drawn; i++)
-			if (walls->l.n[over.part[i].half])
-				qwd_record(d, ql.cb, &over, &over.part[i]);
+		if (drawn)
+			qwd_record(d, ql.cb, &over);
 	}
 	if (ql.times)
 		stamp(ql.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ql.times, 2);

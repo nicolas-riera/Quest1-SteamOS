@@ -4,12 +4,57 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-25: a full GPU that made itself slower
+
+Worn at 104 Hz, just after the numbers below: better than ever, and fragile. The dashboard in use over a stream fell to 35 to 50 frames a second, more so with Remote Play's
+spectator, the room view with the dashboard was "2 fps", and the spectator showed Steam's blue for 5 to 10 s before its first picture. The bench had all scenes at 104.
+
+**What the bench had missed.** Its scenes "tabs changed" called a command with names it does not know, so no page ever changed. During a stream the dashboard shows the PC's
+Steam, not the headset's (`FrameStore`'s remote frame), so nothing of the headset's own page was seen either. There were no controllers, SteamVR's settings were never opened,
+and vrcompositor's own rate and the spectator's were printed but not judged. The scenes now switch the dashboard's window as its bar does
+(`Dashboard.switchToFrameInternal`), go from home to the library and back, scroll, move the pointer and open the quick settings through Steam's own page, and have two
+controllers. The owner's numbers came out at once: vrcompositor at 34 to 45, the spectator at 12.
+
+**What it was**, in the order found, from the GPU's own trace (kgsl's `adreno_cmdbatch_retired`, each job's time without what a higher ring took from it):
+
+- **A job taken off the GPU for a higher ring's costs 0.5 ms more each time**, whatever its size and in both of the driver's render modes (the same job stopped 0, 1, 2 and 3
+  times: 4.4, 4.9, 5.4, 5.9 ms). At 104 Hz Monado's warp and the stream's copy come 104 times a second, so everything below them pays.
+- **The cameras' picture was two rings below** (`q1-ptprovider`): each of its 2.5 ms jobs was stopped 5 to 9 times. 11 pictures a second of the cameras' 25 with the menu closed, 5
+  to 7 with the dashboard and a spectator: the "2 fps". On vrcompositor's ring now (`quest1_gpu_ring.h`): 25, for less GPU than the 11 took.
+- **An image that did not come free in 60 ms sent the frame the long way** (`qs_reserve`): both eyes whole into vrcompositor's own images, the room view at full size in them, and
+  a copy, 17 to 25 ms of GPU for the 4 of the frame before. The next frame waited for that, and went the same way: every other one, for as long as the dashboard was used. It
+  is waited for now (250 ms), and a frame that still goes that way says so in the log.
+- **The walls came back to vrcompositor when its frames were late** (more than 100 ms apart), which made them later still. They are given up after a frame without them, not
+  after a late one (`q1w_known`).
+- **The spectator's picture composed four pixels in one**, to have few of them: 1.4 ms with a picture under the overlays, but 4.5 with the room view, as the four copies of
+  that shader leave the Adreno few registers to run pixels side by side with. Composed in RGB first, then made NV12: 0.8 and 1.1 ms (each scene timed on the headset with
+  `test_spect_gpu.c`'s own scenes at full size). The room view behind a picture is now also blended as Monado's warp does it.
+- **A render pass costs 0.05 ms with nothing in it.** The walls had twelve a picture (0.56 of their 0.92 ms), the stream's copy eight, both cut up so that the warp could come in
+  between, on a ring where nothing does. One each.
+- **SteamVR's settings let a little through everywhere**: over the room view each of their pixels had the whole work of the key, the room and the colours (`quest1_page_spv.h`, `BAKED`).
+
+**And when the GPU is full all the same**, vrcompositor gets every other vblank, or every third (`q1_load_frame`, `quest1_vblank_phase.h`), as long as its frames are not rendered within the time
+they have. Its frames hold the panels' frames, the laser and the controllers; the stream's pictures and Steam's page are Monado's and keep the panels' rate. Without it, it began 104 a second,
+finished 30 to 80, uneven and up to 95 ms old, and the spectator and the cameras went without.
+
+| 104 Hz, two controllers, Steam in use | Stream, before | now | Spectator, before | now | vrcompositor, before | now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dashboard, spectator | 101.3 | 103.4 | 24 to 17 | 34.6 | 44.8 | 60.4 |
+| Dashboard opened and closed, spectator | 101.5 | 103.0 | 23.7 | 34.2 | 60.9 | 45.0 |
+| SteamVR's settings scrolled, spectator | 99.3 | 102.8 | 14 | 32.5 | 34.7 | 34.6 |
+| Room view, menu closed, spectator | 103.2 | 103.4 | 24.4 | 33.7 | 52.1 | 34.6 |
+| Room view, dashboard, spectator | 85 to 99 | 101.7 | 9 to 13 | 17.5 | 21 to 34 | 33.6 |
+| Room view, SteamVR's settings, spectator | 92.4 | 95.5 | 11.5 | 15.6 | 24.1 | 31.4 |
+
+Seven seconds a scene. The last two are not held: the GPU has 5.5 to 6.5 ms of warp there and 2.3 of the stream's copy in each 9.64 ms. The spectator's first picture and the
+refresh rate that went missing: docs/streaming.md and docs/direct-scanout.md, the same day.
+
 ## 2026-12-24 (evening): 104 pictures a second with the play area's walls, the room view and Steam's page
 
 Worn at 104 Hz, a stream lagged nearly all the time, and with the room view on it was "10 fps". The bench had said 104. It had the walls of the
 play area off, no room view, and a head that did not move. `accept.py` now goes through what a person does (menu closed, Steam's page, its tabs, the
 dashboard opened and closed, the room view with each; all of it again with Remote Play's spectator), with the walls as set, a recorded head and a real
-stream. A scene that cannot be set up fails too: a double press sent by two programs came 0.6 s apart under load, SteamVR took it for two presses, and
+stream. (The tabs never changed, and the page was the PC's: see above.) A scene that cannot be set up fails too: a double press sent by two programs came 0.6 s apart under load, SteamVR took it for two presses, and
 three "ok" were of a room view that was never on.
 
 At 104 Hz a frame has 9.64 ms of GPU, for Monado's warp and vrcompositor's frame together.

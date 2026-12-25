@@ -805,3 +805,12 @@ the underruns were only looked at above 72, so 90, live on the same power-up, go
   worn at, and the panels are powered down and up again, three times a minute at most. Only then is a rate given up. In the logs both cases
   would have been found in under a second. `test_refresh.c`, test_came_up_wrong. **Not yet seen to work on the headset**: it takes the fault.
 - 104 costs half a second of black each way, on purpose; 72 and 90 change without.
+
+## 2026-12-25: 90 Hz gone from the list
+
+Chosen in SteamVR's settings, 90 Hz was neither there nor in the PC's list after a restart. Monado's log: "90 Hz does not hold (the vsyncs come at 72 Hz, 0 underruns, the panel's own signal 5 ms ago): back to 72".
+Nothing was wrong with it. The rate was written to `dynamic_fps` in the same tenth of a second as the panels were lit, when the headset was put on for the first time, and the kernel drops it then without a word
+(`dynamic_fps_sysfs_wta_dfps`: "panel is off", and the write counts as done). A rate that fails is not offered again until Monado starts anew.
+
+A rate is now written once the panels have been lit for half a second, and one that they never ran at, with nothing wrong about them, is written again, three times, before it is blamed (`quest1_refresh.h`,
+`test_refresh.c`, `test_lost`).

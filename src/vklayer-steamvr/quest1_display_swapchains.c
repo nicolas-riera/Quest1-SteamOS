@@ -191,6 +191,7 @@ static void *qd_reader(void *arg)
 }
 
 static void qd_stats_gpu(uint64_t latency_ns);
+static void qd_load(uint64_t took); // quest1_display_vblank.c
 
 //! Async present: hand each presented image to the driver once the GPU has rendered it, in order.
 static void *qd_completer(void *arg)
@@ -210,7 +211,10 @@ static void *qd_completer(void *arg)
 
 		wait_fence(sc->d, sc->device, sc->fences[idx]);
 		sc->d->ResetFences(sc->device, 1, &sc->fences[idx]);
-		qd_stats_gpu(now_ns() - t_present);
+		const uint64_t took = now_ns() - t_present;
+		qd_stats_gpu(took);
+		if (sc->direct)
+			qd_load(took);
 
 		if (sc->direct) {
 			pthread_mutex_lock(&sc->mutex);

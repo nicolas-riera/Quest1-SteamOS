@@ -89,7 +89,7 @@ COMPONENTS = {
                  headset="whether Qualcomm's driver takes what the layer gives it, and which of its hidden extensions work"),
     "monado": dict(owns=["src/monado/"], build="holo",
                    tests=["src/monado/src/xrt/compositor/main/test_spect_map.c", "src/monado/src/xrt/compositor/main/test_spect_pace.c",
-                          "src/monado/src/xrt/compositor/main/test_spect_page.c", "src/monado/src/xrt/compositor/main/test_spect_gpu.c",
+                          "src/monado/src/xrt/compositor/main/test_spect_page.c", "src/monado/src/xrt/compositor/main/test_spect_cache.c", "src/monado/src/xrt/compositor/main/test_spect_gpu.c",
                           "tests/test_spect_proto.py", "src/monado/src/xrt/compositor/main/test_warp_edge.c",
                           "src/monado/src/xrt/compositor/main/test_warp_jump.c",
                           "src/monado/src/xrt/compositor/main/test_cpu_floor.c",

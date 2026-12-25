@@ -207,6 +207,9 @@ static void meshes(void)
 	CHECK(!q1w_link_parts(v, 0, bad, none, none, 1024, 4096) && !q1w_link_parts(v, 0, wide, place, none, 1024, 4096));
 	CHECK(!q1w_link_parts(v, 0, wide, thin, tile, 1024, 4096));
 	// a picture has its walls for a while
+	// (a late frame is no reason to give them up, one without any is, a moment later)
+	CHECK(!q1w_known(0, false, 5) && q1w_known(5, false, 4 + Q1W_SLOW_NS) && !q1w_known(5, false, 5 + Q1W_SLOW_NS));
+	CHECK(q1w_known(5, true, 4 + Q1W_OLD_NS) && !q1w_known(5, true, 5 + Q1W_OLD_NS) && !q1w_known(9, false, 5));
 	CHECK(!q1w_carried(0, 5) && q1w_carried(5, 5) && q1w_carried(5, 4 + Q1W_OLD_NS) && !q1w_carried(5, 5 + Q1W_OLD_NS));
 
 	static struct q1w_list l;

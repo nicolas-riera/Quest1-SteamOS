@@ -8,8 +8,10 @@
  * - A Vulkan device of its own, used by one thread. Its queue has vrcompositor's priority, one below the warp's (kgsl's ring 1, see
  *   src/vklayer-steamvr/quest1_gpu_ring.h): on the warp's own queue, as until 2026-12-24, the picture went before everything else. The
  *   rings below would be cheaper still for vrcompositor, but the pass reads one of its images, which stays taken until the pass is done.
- * - The frame is seen as an RGBA picture 320 pixels wide: a pixel is four lumas, and under them two pairs of U and V. One target of the
- *   driver's most common format, no planes to copy together, and the fewest pixels to shade.
+ * - The picture is composed in RGB in an image of its own, then made NV12: the encoder's memory seen as an RGBA picture 320 pixels wide, a
+ *   pixel four lumas, and under them two pairs of U and V. One target of the driver's most common format, no planes to copy together. For
+ *   a day one pass did both, composing four pixels in one of its own: "the fewest pixels to shade", but the four copies of the composition
+ *   leave the Adreno few registers to run pixels side by side with. See docs/streaming.md for what each scene took, one way and the other.
  * - Drawn in bands, a render pass each: the GPU leaves a lower ring's work for the warp's between two passes, never inside one.
  */
 #pragma once
@@ -25,10 +27,8 @@
 
 //! The target's width, and what of it is luma: SPECT_H rows, then SPECT_H / 2 of U and V from the row the encoder has them at
 #define SPECT_TW (SPECT_W / 4)
-//! Luma rows a band, and those that a band of chroma stands for. The warp waited 1 to 1.5 ms for the end of a band of 240 (2026-12-24, over a keyed
-//! stream), which at 104 Hz is what its commits have left.
-#define SPECT_BAND 120
-#define SPECT_BAND_UV 240
+//! Rows a band. A pass by itself costs 0.05 ms, and Monado's warp waits for the end of one: 0.4 ms at most with the heaviest picture.
+#define SPECT_BAND 240
 //! The layout the sources come in, for the driver: what they hold is another program's, and stays (as the warp's)
 #ifndef SPECT_SOURCE_LAYOUT
 #define SPECT_SOURCE_LAYOUT VK_IMAGE_LAYOUT_UNDEFINED
@@ -44,7 +44,8 @@
 	X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreateDescriptorPool) X(DestroyDescriptorPool)                \
 	X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateRenderPass)     \
 	X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(CreateShaderModule) X(DestroyShaderModule)               \
-	X(CreateGraphicsPipelines) X(DestroyPipeline) X(CreateCommandPool) X(DestroyCommandPool) X(ResetCommandPool)               \
+	X(CreateGraphicsPipelines) X(DestroyPipeline) X(CreatePipelineCache) X(DestroyPipelineCache) X(GetPipelineCacheData)       \
+	X(CreateCommandPool) X(DestroyCommandPool) X(ResetCommandPool)                                                             \
 	X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(CreateFence) X(DestroyFence) X(ResetFences)          \
 	X(WaitForFences) X(CreateQueryPool) X(DestroyQueryPool) X(GetQueryPoolResults) X(QueueSubmit) X(DeviceWaitIdle)            \
 	X(CmdResetQueryPool) X(CmdWriteTimestamp) X(CmdPipelineBarrier) X(CmdBindDescriptorSets) X(CmdBindPipeline)                \
@@ -92,12 +93,12 @@ struct spect_image
 	VkFramebuffer fb; //!< a target's
 };
 
-//! The frame alone, then the picture under it by [chroma key] + 2 * [empty frame]
-#define SPECT_PIPES 5
+//! The frame alone, then the picture under it by [chroma key: none, on, taken out as the picture was copied] + 3 * [empty frame]
+#define SPECT_PIPES 7
 static inline int
-spect_pipe(bool pic, bool keyed, bool empty)
+spect_pipe(bool pic, bool keyed, bool baked, bool empty)
 {
-	return pic ? 1 + keyed + 2 * empty : 0;
+	return pic ? 1 + (keyed ? 1 + baked : 0) + 3 * empty : 0;
 }
 
 //! What a picture is made of
@@ -105,7 +106,7 @@ struct spect_draw
 {
 	struct spect_params params;
 	const struct spect_image *src[SPECT_SOURCES]; //!< NULL: not there
-	bool keyed, empty;
+	bool keyed, baked, empty;         //!< baked: with keyed
 	int hud[4];                       //!< the pixels the head-locked overlays may be in: x0, y0, x1, y1
 	const struct q1d_page_half *page; //!< the panel left out of the frame (SPECT_PAGE its texture), or NULL
 };
@@ -124,11 +125,14 @@ struct spect_gpu
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl;
 	VkDescriptorPool dpool;
-	VkDescriptorSet set;
+	VkDescriptorSet set, yuv_set;
 	VkPipelineLayout layout;
 	VkRenderPass rp;
-	VkPipeline pipe[2][2][SPECT_PIPES]; //!< by [luma, chroma][with the head-locked overlays]
-	VkPipeline page[2][2];              //!< the cells of a panel, by [luma, chroma][a picture under it]
+	VkPipeline pipe[2][SPECT_PIPES]; //!< by [with the head-locked overlays]
+	VkPipeline page[2];              //!< the cells of a panel, by [a picture under it]
+	VkPipeline yuv[2];               //!< luma, chroma
+	struct spect_image rgb;          //!< the picture composed
+	VkPipelineCache cache;              //!< what all of them were compiled to (spect_gpu_compiled)
 	VkBuffer buf;                       //!< the parameters, then the cells' vertices (host visible, coherent)
 	VkDeviceMemory buf_mem;
 	uint8_t *map;
@@ -162,9 +166,9 @@ spect_image_free(struct spect_gpu *G, struct spect_image *m)
 	*m = (struct spect_image){0};
 }
 
-//! The view of m->image, and with `rows` the framebuffer over its first rows
+//! The view of m->image, and with `rows` the framebuffer over its first rows, `wide` pixels of each
 static bool
-spect_image_view(struct spect_gpu *G, struct spect_image *m, VkFormat format, bool swap_rb, uint32_t rows)
+spect_image_view(struct spect_gpu *G, struct spect_image *m, VkFormat format, bool swap_rb, uint32_t wide, uint32_t rows)
 {
 	VkImageViewCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = m->image,
 	                            .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
@@ -178,7 +182,7 @@ spect_image_view(struct spect_gpu *G, struct spect_image *m, VkFormat format, bo
 		return false;
 	}
 	VkFramebufferCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = G->rp, .attachmentCount = 1,
-	                               .pAttachments = &m->view, .width = SPECT_TW, .height = rows, .layers = 1};
+	                               .pAttachments = &m->view, .width = wide, .height = rows, .layers = 1};
 	if (rows > 0 && G->vk.CreateFramebuffer(G->dev, &fci, NULL, &m->fb) != VK_SUCCESS) {
 		m->fb = VK_NULL_HANDLE;
 		return false;
@@ -186,15 +190,15 @@ spect_image_view(struct spect_gpu *G, struct spect_image *m, VkFormat format, bo
 	return true;
 }
 
-//! A target in memory of the device's own, to be copied out of
+//! A target in memory of the device's own. `usage`: what it is for besides
 static bool
-spect_target_make(struct spect_gpu *G, uint32_t rows, struct spect_image *m)
+spect_target_make(struct spect_gpu *G, uint32_t wide, uint32_t rows, VkImageUsageFlags usage, struct spect_image *m)
 {
 	*m = (struct spect_image){0};
 	VkImageCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-	                         .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {SPECT_TW, rows, 1}, .mipLevels = 1, .arrayLayers = 1,
+	                         .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {wide, rows, 1}, .mipLevels = 1, .arrayLayers = 1,
 	                         .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-	                         .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+	                         .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | usage};
 	if (G->vk.CreateImage(G->dev, &ici, NULL, &m->image) != VK_SUCCESS) {
 		m->image = VK_NULL_HANDLE;
 		return false;
@@ -207,7 +211,7 @@ spect_target_make(struct spect_gpu *G, uint32_t rows, struct spect_image *m)
 		m->mem = VK_NULL_HANDLE;
 	}
 	if (m->mem == VK_NULL_HANDLE || G->vk.BindImageMemory(G->dev, m->image, m->mem, 0) != VK_SUCCESS ||
-	    !spect_image_view(G, m, VK_FORMAT_R8G8B8A8_UNORM, false, rows)) {
+	    !spect_image_view(G, m, VK_FORMAT_R8G8B8A8_UNORM, false, wide, rows)) {
 		spect_image_free(G, m);
 		return false;
 	}
@@ -261,13 +265,16 @@ spect_gpu_close(struct spect_gpu *G)
 	const struct spect_vk *vk = &G->vk;
 	if (G->dev != VK_NULL_HANDLE) {
 		vk->DeviceWaitIdle(G->dev);
-		for (int k = 0; k < 4 * SPECT_PIPES; k++) {
-			const VkPipeline p = G->pipe[k / (2 * SPECT_PIPES)][k / SPECT_PIPES % 2][k % SPECT_PIPES];
+		spect_image_free(G, &G->rgb);
+		for (int k = 0; k < 2 * SPECT_PIPES; k++) {
+			const VkPipeline p = G->pipe[k / SPECT_PIPES][k % SPECT_PIPES];
 			if (p != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, p, NULL);
 		}
-		for (int k = 0; k < 4; k++) {
-			if (G->page[k / 2][k % 2] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->page[k / 2][k % 2], NULL);
+		for (int k = 0; k < 2; k++) {
+			if (G->page[k] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->page[k], NULL);
+			if (G->yuv[k] != VK_NULL_HANDLE) vk->DestroyPipeline(G->dev, G->yuv[k], NULL);
 		}
+		if (G->cache != VK_NULL_HANDLE) vk->DestroyPipelineCache(G->dev, G->cache, NULL);
 		if (G->qp != VK_NULL_HANDLE) vk->DestroyQueryPool(G->dev, G->qp, NULL);
 		if (G->fence != VK_NULL_HANDLE) vk->DestroyFence(G->dev, G->fence, NULL);
 		if (G->cpool != VK_NULL_HANDLE) vk->DestroyCommandPool(G->dev, G->cpool, NULL);
@@ -374,17 +381,16 @@ spect_gpu_device(struct spect_gpu *G, PFN_vkGetInstanceProcAddr gipa, VkInstance
 	return true;
 }
 
-//! One pipeline: `cells` a panel's, else the whole picture's in its scissor
+//! One pipeline: `cells` a panel's, else the whole picture's in its scissor. The constants: PIC, KEYED, EMPTY, PAGE, HUD, BAKED, CELLS; for the
+//! second pair of shaders the first is CHROMA.
 static VkResult
-spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], int pipe, bool chroma, bool hud, bool cells, VkPipeline *out)
+spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], const VkBool32 sv[7], VkPipeline *out)
 {
-	// PIC, KEYED, EMPTY, PAGE, HUD, CHROMA, CELLS
-	const VkBool32 sv[7] = {pipe > 0, pipe > 0 && ((pipe - 1) & 1), pipe > 0 && ((pipe - 1) & 2), cells, hud, chroma, cells};
 	VkSpecializationMapEntry me[7];
 	for (uint32_t k = 0; k < 7; k++) {
 		me[k] = (VkSpecializationMapEntry){k, k * (uint32_t)sizeof(VkBool32), sizeof(VkBool32)};
 	}
-	const VkSpecializationInfo si[2] = {{1, me + 6, sizeof(sv), sv}, {6, me, sizeof(sv), sv}};
+	const VkSpecializationInfo si[2] = {{1, me + 6, 7 * sizeof(VkBool32), sv}, {6, me, 7 * sizeof(VkBool32), sv}};
 	const VkPipelineShaderStageCreateInfo st[2] = {
 	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, mod[0], "main", &si[0]},
 	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, mod[1], "main", &si[1]},
@@ -423,17 +429,25 @@ spect_make_pipe(struct spect_gpu *G, const VkShaderModule mod[2], int pipe, bool
 	    .layout = G->layout,
 	    .renderPass = G->rp,
 	};
-	const VkResult r = G->vk.CreateGraphicsPipelines(G->dev, VK_NULL_HANDLE, 1, &ci, NULL, out);
+	const VkResult r = G->vk.CreateGraphicsPipelines(G->dev, G->cache, 1, &ci, NULL, out);
 	if (r != VK_SUCCESS) {
 		*out = VK_NULL_HANDLE;
 	}
 	return r;
 }
 
+//! `compiled`, `size`: a pipeline cache's data from an earlier time (NULL: none)
 static VkResult
-spect_gpu_objects(struct spect_gpu *G)
+spect_gpu_objects(struct spect_gpu *G, const void *compiled, size_t size)
 {
 	const struct spect_vk *vk = &G->vk;
+	const VkPipelineCacheCreateInfo pcci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = size,
+	                                        .pInitialData = compiled};
+	const VkPipelineCacheCreateInfo empty = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+	if (vk->CreatePipelineCache(G->dev, &pcci, NULL, &G->cache) != VK_SUCCESS &&
+	    vk->CreatePipelineCache(G->dev, &empty, NULL, &G->cache) != VK_SUCCESS) {
+		G->cache = VK_NULL_HANDLE; // (it works without one)
+	}
 	const VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
 	                                 .magFilter = VK_FILTER_LINEAR,
 	                                 .minFilter = VK_FILTER_LINEAR,
@@ -448,9 +462,9 @@ spect_gpu_objects(struct spect_gpu *G)
 	                                                  VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
 	const VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 	                                               .bindingCount = SPECT_SOURCES + 1, .pBindings = b};
-	const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SPECT_SOURCES},
-	                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
-	const VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1,
+	const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * SPECT_SOURCES},
+	                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}};
+	const VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2,
 	                                         .poolSizeCount = 2, .pPoolSizes = ps};
 	VkResult r = vk->CreateSampler(G->dev, &sci, NULL, &G->sampler);
 	if (r == VK_SUCCESS) r = vk->CreateDescriptorSetLayout(G->dev, &dslci, NULL, &G->dsl);
@@ -458,6 +472,7 @@ spect_gpu_objects(struct spect_gpu *G)
 	const VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = G->dpool,
 	                                         .descriptorSetCount = 1, .pSetLayouts = &G->dsl};
 	if (r == VK_SUCCESS) r = vk->AllocateDescriptorSets(G->dev, &dai, &G->set);
+	if (r == VK_SUCCESS) r = vk->AllocateDescriptorSets(G->dev, &dai, &G->yuv_set);
 	const VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
 	                                         .pSetLayouts = &G->dsl};
 	if (r == VK_SUCCESS) r = vk->CreatePipelineLayout(G->dev, &plci, NULL, &G->layout);
@@ -476,22 +491,31 @@ spect_gpu_objects(struct spect_gpu *G)
 	const VkRenderPassCreateInfo rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
 	                                     .pAttachments = &ad, .subpassCount = 1, .pSubpasses = &sp};
 	if (r == VK_SUCCESS) r = vk->CreateRenderPass(G->dev, &rpci, NULL, &G->rp);
-	VkShaderModule mod[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
-	const VkShaderModuleCreateInfo mci[2] = {
+	VkShaderModule mod[4] = {VK_NULL_HANDLE};
+	const VkShaderModuleCreateInfo mci[4] = {
 	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_spect_vert_spv), .pCode = q1_spect_vert_spv},
-	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_spect_frag_spv), .pCode = q1_spect_frag_spv}};
-	for (int k = 0; k < 2 && r == VK_SUCCESS; k++) {
+	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_spect_frag_spv), .pCode = q1_spect_frag_spv},
+	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_yuv_vert_spv), .pCode = q1_yuv_vert_spv},
+	    {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(q1_yuv_frag_spv), .pCode = q1_yuv_frag_spv}};
+	for (int k = 0; k < 4 && r == VK_SUCCESS; k++) {
 		r = vk->CreateShaderModule(G->dev, &mci[k], NULL, &mod[k]);
 	}
-	for (int k = 0; k < 4 * SPECT_PIPES && r == VK_SUCCESS; k++) {
-		const int plane = k / (2 * SPECT_PIPES), hud = k / SPECT_PIPES % 2, p = k % SPECT_PIPES;
-		r = spect_make_pipe(G, mod, p, plane, hud, false, &G->pipe[plane][hud][p]);
+	for (int k = 0; k < 2 * SPECT_PIPES && r == VK_SUCCESS; k++) {
+		const int p = k % SPECT_PIPES - 1; // (0 to 5: a picture)
+		const VkBool32 sv[7] = {p >= 0, p >= 0 && p % 3 > 0, p >= 3, false, k >= SPECT_PIPES, p >= 0 && p % 3 == 2, false};
+		r = spect_make_pipe(G, mod, sv, &G->pipe[k / SPECT_PIPES][k % SPECT_PIPES]);
 	}
-	for (int k = 0; k < 4 && r == VK_SUCCESS; k++) {
-		r = spect_make_pipe(G, mod, k % 2, k / 2, false, true, &G->page[k / 2][k % 2]);
+	for (uint32_t k = 0; k < 2 && r == VK_SUCCESS; k++) {
+		r = spect_make_pipe(G, mod, (const VkBool32[7]){k, false, false, true, false, false, true}, &G->page[k]);
 	}
-	for (int k = 0; k < 2; k++) {
+	for (uint32_t k = 0; k < 2 && r == VK_SUCCESS; k++) {
+		r = spect_make_pipe(G, mod + 2, (const VkBool32[7]){k}, &G->yuv[k]);
+	}
+	for (int k = 0; k < 4; k++) {
 		if (mod[k] != VK_NULL_HANDLE) vk->DestroyShaderModule(G->dev, mod[k], NULL);
+	}
+	if (r == VK_SUCCESS && !spect_target_make(G, SPECT_W, SPECT_H, VK_IMAGE_USAGE_SAMPLED_BIT, &G->rgb)) {
+		r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	}
 	const VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 	                                      .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, .queueFamilyIndex = G->family};
@@ -511,40 +535,61 @@ spect_gpu_objects(struct spect_gpu *G)
 	}
 	if (r == VK_SUCCESS) {
 		const VkDescriptorBufferInfo bi = {G->buf, 0, sizeof(struct spect_params)};
-		const VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = G->set, .dstBinding = SPECT_SOURCES,
-		                                .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi};
-		vk->UpdateDescriptorSets(G->dev, 1, &w, 0, NULL);
+		const VkDescriptorImageInfo ii = {G->sampler, G->rgb.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+		const VkWriteDescriptorSet w[2] = {
+		    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = G->set, .dstBinding = SPECT_SOURCES,
+		     .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi},
+		    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = G->yuv_set, .dstBinding = 0,
+		     .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii}};
+		vk->UpdateDescriptorSets(G->dev, 2, w, 0, NULL);
 	}
 	return r;
 }
 
-//! A device on `phys` and everything the passes need (compiles shaders: not for a thread with a deadline). False: nothing was left.
+//! What the pipelines were compiled to, for the next spect_gpu_open (free it). NULL: none
+static void *
+spect_gpu_compiled(struct spect_gpu *G, size_t *size)
+{
+	void *data = NULL;
+	*size = 0;
+	if (G->cache != VK_NULL_HANDLE && G->vk.GetPipelineCacheData(G->dev, G->cache, size, NULL) == VK_SUCCESS && *size > 0) {
+		data = malloc(*size);
+	}
+	if (data != NULL && G->vk.GetPipelineCacheData(G->dev, G->cache, size, data) != VK_SUCCESS) {
+		free(data);
+		data = NULL;
+	}
+	return data;
+}
+
+//! A device on `phys` and everything the passes need (compiles its shaders without `compiled`, seconds of it: not for a thread with a deadline).
+//! False: nothing was left.
 static bool
-spect_gpu_open(struct spect_gpu *G, PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice phys)
+spect_gpu_open(struct spect_gpu *G, PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice phys, const void *compiled, size_t size)
 {
 	memset(G, 0, sizeof(*G));
 	G->phys = phys;
-	if (!spect_gpu_device(G, gipa, inst) || spect_gpu_objects(G) != VK_SUCCESS) {
+	if (!spect_gpu_device(G, gipa, inst) || spect_gpu_objects(G, compiled, size) != VK_SUCCESS) {
 		spect_gpu_close(G);
 		return false;
 	}
 	return true;
 }
 
-//! The part of a that is also in b, both x0, y0, x1, y1 in luma pixels, as a scissor of the plane that starts at row `at`. False: none
+//! The part of a that is also in b, both x0, y0, x1, y1, as a scissor. False: none
 static bool
-spect_scissor(const int a[4], const int b[4], bool chroma, int at, VkRect2D *out)
+spect_scissor(const int a[4], const int b[4], VkRect2D *out)
 {
 	const int x0 = a[0] > b[0] ? a[0] : b[0], y0 = a[1] > b[1] ? a[1] : b[1];
 	const int x1 = a[2] < b[2] ? a[2] : b[2], y1 = a[3] < b[3] ? a[3] : b[3];
 	if (x1 <= x0 || y1 <= y0) {
 		return false;
 	}
-	*out = (VkRect2D){{x0 / 4, at + (y0 >> chroma)}, {(uint32_t)(x1 - x0) / 4, (uint32_t)(y1 - y0) >> chroma}};
+	*out = (VkRect2D){{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
 	return true;
 }
 
-//! Of the head-locked overlays' rectangle in their buffer: the pixels they can touch, out to whole ones of the target, two around
+//! Of the head-locked overlays' rectangle in their buffer: the pixels they can touch, two around
 static void
 spect_hud_rect(const float hud[4], const float crop[4], int out[4])
 {
@@ -552,10 +597,10 @@ spect_hud_rect(const float hud[4], const float crop[4], int out[4])
 	if (!(hud[2] > hud[0] && hud[3] > hud[1])) {
 		return;
 	}
-	out[0] = (int)fminf(fmaxf((hud[0] - crop[0]) / crop[2] - 2, 0), SPECT_W) & ~3;
-	out[1] = (int)fminf(fmaxf((hud[1] - crop[1]) / crop[3] - 2, 0), SPECT_H) & ~1;
-	out[2] = ((int)fminf(fmaxf((hud[2] - crop[0]) / crop[2] + 2, 0), SPECT_W) + 3) & ~3;
-	out[3] = ((int)fminf(fmaxf((hud[3] - crop[1]) / crop[3] + 2, 0), SPECT_H) + 1) & ~1;
+	out[0] = (int)fminf(fmaxf((hud[0] - crop[0]) / crop[2] - 2, 0), SPECT_W);
+	out[1] = (int)fminf(fmaxf((hud[1] - crop[1]) / crop[3] - 2, 0), SPECT_H);
+	out[2] = (int)fminf(fmaxf((hud[2] - crop[0]) / crop[2] + 2, 0), SPECT_W);
+	out[3] = (int)fminf(fmaxf((hud[3] - crop[1]) / crop[3] + 2, 0), SPECT_H);
 }
 
 //! Draws one picture into `to`, U and V from row `uv_row`, and gives it to the GPU. `copy`: a buffer that gets it afterwards, or
@@ -622,44 +667,61 @@ spect_gpu_draw(struct spect_gpu *G, const struct spect_draw *d, const struct spe
 	                           .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 	                           .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 	                           .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-	                           .image = to->image,
+	                           .image = G->rgb.image,
 	                           .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-	vk->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1,
+	vk->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1,
 	                       &tb);
 	vk->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->layout, 0, 1, &G->set, 0, NULL);
 	const VkDeviceSize at = SPECT_CELLS_AT;
 	vk->CmdBindVertexBuffers(cmd, 0, 1, &G->buf, &at);
-	const int variant = spect_pipe(pic, d->keyed, d->empty);
+	const int variant = spect_pipe(pic, d->keyed, d->baked, d->empty);
 	// around the panel's cells: above, below, left, right (without one: all of it is "below")
 	const int around[4][4] = {{0, 0, SPECT_W, cells[1]}, {0, cells[3], SPECT_W, SPECT_H}, {0, cells[1], cells[0], cells[3]},
 	                          {cells[2], cells[1], SPECT_W, cells[3]}};
-	for (int y = 0; y < 2 * SPECT_H; y += y < SPECT_H ? SPECT_BAND : SPECT_BAND_UV) {
-		const bool chroma = y >= SPECT_H;
-		const int top = chroma ? y - SPECT_H : y;
-		const int band[4] = {0, top, SPECT_W, top + (chroma ? SPECT_BAND_UV : SPECT_BAND)}, row = chroma ? (int)uv_row : 0;
-		VkRenderPassBeginInfo rb = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = G->rp, .framebuffer = to->fb};
+	const VkViewport whole = {0, 0, SPECT_W, SPECT_H, 0, 1};
+	vk->CmdSetViewport(cmd, 0, 1, &whole);
+	for (int y = 0; y < SPECT_H; y += SPECT_BAND) {
+		const int band[4] = {0, y, SPECT_W, y + SPECT_BAND};
+		VkRenderPassBeginInfo rb = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = G->rp, .framebuffer = G->rgb.fb};
 		VkRect2D sc;
-		spect_scissor(band, band, chroma, row, &rb.renderArea);
+		spect_scissor(band, band, &rb.renderArea);
 		vk->CmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
-		const VkViewport vp = {0, (float)row, SPECT_TW, (float)(SPECT_H >> chroma), 0, 1};
-		vk->CmdSetViewport(cmd, 0, 1, &vp);
-		vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->pipe[chroma][0][variant]);
+		vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->pipe[0][variant]);
 		for (int k = 0; k < 4; k++) {
-			if (spect_scissor(around[k], band, chroma, row, &sc)) {
+			if (spect_scissor(around[k], band, &sc)) {
 				vk->CmdSetScissor(cmd, 0, 1, &sc);
 				vk->CmdDraw(cmd, 3, 1, 0, 0);
 			}
 		}
-		if (d->src[SPECT_HUD] != NULL && spect_scissor(d->hud, band, chroma, row, &sc)) {
-			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->pipe[chroma][1][variant]);
+		if (d->src[SPECT_HUD] != NULL && spect_scissor(d->hud, band, &sc)) {
+			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->pipe[1][variant]);
 			vk->CmdSetScissor(cmd, 0, 1, &sc);
 			vk->CmdDraw(cmd, 3, 1, 0, 0);
 		}
-		if (ncells > 0 && spect_scissor(cells, band, chroma, row, &sc)) {
-			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->page[chroma][pic]);
+		if (ncells > 0 && spect_scissor(cells, band, &sc)) {
+			vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->page[pic]);
 			vk->CmdSetScissor(cmd, 0, 1, &sc);
 			vk->CmdDraw(cmd, ncells, 1, 0, 0);
 		}
+		vk->CmdEndRenderPass(cmd);
+	}
+	// then NV12 of it, luma and chroma
+	VkImageMemoryBarrier two[2] = {tb, tb};
+	two[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, two[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+	two[0].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, two[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	tb.image = two[1].image = to->image;
+	vk->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+	                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 2, two);
+	vk->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->layout, 0, 1, &G->yuv_set, 0, NULL);
+	for (int k = 0; k < 2; k++) {
+		const VkRenderPassBeginInfo rb = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = G->rp, .framebuffer = to->fb,
+		                                  .renderArea = {{0, k ? (int32_t)uv_row : 0}, {SPECT_TW, SPECT_H >> k}}};
+		vk->CmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+		const VkViewport vp = {0, (float)rb.renderArea.offset.y, SPECT_TW, (float)(SPECT_H >> k), 0, 1};
+		vk->CmdSetViewport(cmd, 0, 1, &vp);
+		vk->CmdSetScissor(cmd, 0, 1, &rb.renderArea);
+		vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G->yuv[k]);
+		vk->CmdDraw(cmd, 3, 1, 0, 0);
 		vk->CmdEndRenderPass(cmd);
 	}
 	tb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

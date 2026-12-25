@@ -83,8 +83,8 @@ static int qmc_latest(void);
 static bool ql_live(void); // quest1_live.c
 
 //! The copy of NV12 image c's frame into `target`, of its size (outside a render pass). For Monado (`keyed`) the key of a keyed one goes here, once a
-//! picture: the colour taken out, 0 none.
-static uint32_t qcp_draw_picture(VkCommandBuffer cb, const struct qnv_copy *c, VkFramebuffer target, bool keyed)
+//! picture: the colour taken out, 0 none. `top`: on the GPU's highest ring, which nothing interrupts.
+static uint32_t qcp_draw_picture(VkCommandBuffer cb, const struct qnv_copy *c, VkFramebuffer target, bool keyed, bool top)
 {
 	static PFN_vkCmdBeginRenderPass begin;
 	static PFN_vkCmdEndRenderPass end;
@@ -114,9 +114,11 @@ static uint32_t qcp_draw_picture(VkCommandBuffer cb, const struct qnv_copy *c, V
 	viewport(cb, 0, 1, &v);
 	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pl_key : qcs.pl, 0, 1, &c->set, 0, NULL);
 	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
-	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24)
-	for (uint32_t y = 0; y < c->h; y += 512) {
-		const VkRect2D area = {{0, (int32_t)y}, {c->w, c->h - y < 512 ? c->h - y : 512}};
+	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24). On the warp's own ring they are for nothing,
+	// and a pass costs 0.05 ms by itself (quest1_walls_draw.c, 2026-12-25).
+	const uint32_t rows = top ? c->h : 512;
+	for (uint32_t y = 0; y < c->h; y += rows) {
+		const VkRect2D area = {{0, (int32_t)y}, {c->w, c->h - y < rows ? c->h - y : rows}};
 		const VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, y ? qcs.rp_more : qcs.rp, target, area, 0, NULL};
 		begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
 		scissor(cb, 0, 1, &area);
@@ -195,7 +197,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	// made smaller here, to 1.5 times its place in the wide view, with four taps: one texel a pixel for vrcompositor's
 	// eye buffers of the time, but 704 texels per unit of tangent for panels that show 943 at the centre, out of 739
 	// to 1223 sent: the sharp centre of every stream lost a quarter of its detail and more (issue #140).
-	const uint32_t baked = qcp_draw_picture(cb, &c, target, sbuf >= 0);
+	const uint32_t baked = qcp_draw_picture(cb, &c, target, sbuf >= 0, false);
 	if (sbuf >= 0)
 		qmc_copied(cb, sbuf, baked);
 	if (!c.fb) {

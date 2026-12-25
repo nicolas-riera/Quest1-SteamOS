@@ -57,6 +57,43 @@ static inline int64_t q1_phase_frame(int64_t off, int64_t ready, int64_t tick, i
 //! How many of the panels' periods from one vblank to the next: `empty` frames in a row had nothing in them
 static inline int q1_vblank_every(unsigned empty) { return empty >= Q1_REST_AFTER ? 2 : 1; }
 
+// Frames that the GPU has no time for (2026-12-25). Over a stream whose pictures go by themselves, vrcompositor's frames hold the panels' frames, the laser and
+// the controllers; the pictures and Steam's page are Monado's, at the panels' rate. With the room view, the dashboard in use and a spectator the GPU
+// is full, and vrcompositor, which starts a frame at each vblank whatever became of the last ones, got 30 to 80 of them a second, uneven and
+// up to 95 ms old, while the spectator (12 a second of its 28) and the cameras (5 of 25) went without. So it gets every other vblank, or every
+// third, for as long as its frames are not rendered within the time they have: fewer, evenly, and what is left goes to the others.
+#define Q1_LOAD_MOST 3
+#define Q1_LOAD_HOLD_NS 2000000000ull      //!< at least so long at a slower rate, and twice as long each time the faster one
+#define Q1_LOAD_HOLD_MOST_NS 32000000000ull //!< did not last
+
+struct q1_load
+{
+	int every;            //!< periods from one vblank to the next; 0: not begun
+	double took;          //!< from a frame's present to its rendering's end, averaged over ~16 frames, ns
+	uint64_t since_ns;    //!< the last change
+	uint64_t hold_ns;
+};
+
+//! A frame was rendered `took` after its present. Returns the periods from one vblank to the next from here on.
+static inline int q1_load_frame(struct q1_load *l, int64_t took, int64_t per, uint64_t now)
+{
+	if (!l->every)
+		*l = (struct q1_load){.every = 1, .since_ns = now, .hold_ns = Q1_LOAD_HOLD_NS};
+	l->took += ((double)took - l->took) / 16;
+	if (l->took > (double)per * l->every && l->every < Q1_LOAD_MOST) {
+		const bool again = now - l->since_ns < 2 * Q1_LOAD_HOLD_NS;
+		l->hold_ns = !again ? Q1_LOAD_HOLD_NS : l->hold_ns < Q1_LOAD_HOLD_MOST_NS ? 2 * l->hold_ns : l->hold_ns;
+		l->every++;
+		l->since_ns = now;
+	} else if (l->every > 1 && ((l->took < (double)per * 0.6 && now - l->since_ns > l->hold_ns) ||
+	                            // (nothing to do any more: the menu was closed)
+	                            (l->took < (double)per * 0.2 && now - l->since_ns > Q1_LOAD_HOLD_NS / 4))) {
+		l->every--;
+		l->since_ns = now;
+	}
+	return l->every;
+}
+
 //! The vblank after the one at `last`: on the grid of `base` and `per`, `every` periods on, at the nearest
 static inline int64_t q1_vblank_next(int64_t base, int64_t per, int64_t last, int every)
 {

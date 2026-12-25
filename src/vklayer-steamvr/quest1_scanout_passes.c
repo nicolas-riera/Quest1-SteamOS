@@ -85,7 +85,11 @@ static VkRenderPass qs_rp_load_variant(VkRenderPass rp)
 //! acquire would a moment later: an eye drawn into vrcompositor's own image has to be copied (qs_scene_copy), and the GPU
 //! driver allocates and frees tens of megabytes for that every time. A GPU that was late got slower still: with every other
 //! frame copied, 25 frames a second and three quarters of a core in the kernel (2026-12-23).
-#define QS_RESERVE_WAIT_NS 60000000ull
+//! For a quarter of a second, what no frame takes: one that is late for a while costs a late frame, giving up costs the next ones too. After 60 ms,
+//! as until 2026-12-25, a GPU that a stream, the room view, the dashboard and a spectator filled never came back from it: every other frame
+//! was drawn whole into vrcompositor's own image, the room view at full size in it, and copied, 17 to 25 ms of GPU for the 4 of the one
+//! before, and the next one waited for that. 21 to 45 frames a second worn and on the bench, for as long as the dashboard was used.
+#define QS_RESERVE_WAIT_NS 250000000ull
 static void qmc_reserved(int idx); // quest1_compose.c
 static void qbd_reserved(int idx); // quest1_backdrop.c
 static void qrv_reserved(int idx); // quest1_roomview.c
@@ -120,6 +124,14 @@ static int qs_reserve(struct qd_swapchain **out)
 		}
 	}
 	const bool fresh = r >= 0 && !sc->reserved1;
+	static unsigned none;
+	if (r < 0 && (none++ < 8 || none % 256 == 0)) {
+		uint32_t app = 0, shown = 0;
+		for (uint32_t i = 0; i < sc->count; i++)
+			app += sc->app_owned[i], shown += sc->driver_owned[i];
+		LOG("direct scanout: no image free in %llu ms (%u are vrcompositor's, %u Monado's or the GPU's): the frame is copied (%u so far)\n",
+		    QS_RESERVE_WAIT_NS / 1000000ull, app, shown, none);
+	}
 	if (fresh)
 		sc->hud_of[r] = 0; // a new frame in it (quest1_hud.c)
 	if (r >= 0)

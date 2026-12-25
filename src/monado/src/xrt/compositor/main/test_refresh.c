@@ -31,6 +31,9 @@ struct sim
 	int64_t now, applied_ns;
 	uint32_t kernel, panels; //!< the rate written, the one they run at
 	bool stuck;              //!< the kernel takes no rate
+	int64_t up_ns;           //!< since when the panels are lit, 0: not
+	int64_t deaf_ns;         //!< the kernel drops what is written before they have been lit that long, and says it took it
+	int lose;                //!< so many live writes are lost, whenever they come
 	uint32_t bad_hz;         //!< the rate that goes wrong:
 	int underruns_step;      //!< ... underruns every 100 ms,
 	bool dark;               //!< ... or the panel stops
@@ -63,6 +66,7 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 		if (on && s->no_link == 0 && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 			s->te = s->now - 5 * MS;
 		}
+		s->up_ns = on ? (s->up_ns != 0 ? s->up_ns : s->now) : 0;
 		const uint32_t before = s->kernel;
 		const int d =
 		    q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
@@ -81,9 +85,10 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 			if (d & Q1_REFRESH_WRITE) {
 				// the kernel refuses it on the faster link, and never takes 104 live
 				CHECK(hz != 104);
-				if (before != 104) {
+				if (before != 104 && s->now - s->up_ns >= s->deaf_ns && s->lose == 0) {
 					s->kernel = hz;
 				}
+				s->lose -= s->lose > 0;
 				s->writes++;
 			} else {
 				CHECK(hz == 104 || hz == Q1D_HZ_BASE); // the two a power-up can bring
@@ -271,10 +276,10 @@ test_auo(void)
 		s.stuck = how == 1;
 		s.underruns_step = how == 2 ? 9 : 0;
 		run(&s, 72, true, true, 3000 * MS);
-		run(&s, 60, true, true, 1900 * MS);
+		run(&s, 60, true, true, (how == 1 ? 6500 : 1900) * MS); // (a write that changed nothing is made again first)
 		CHECK(s.failed && s.panels == 72 && s.trial);
 		run(&s, 60, true, true, 60000 * MS);
-		CHECK(s.panels == 72 && s.powers == 0 && s.writes == 2);
+		CHECK(s.panels == 72 && s.powers == 0 && s.writes == (how == 1 ? 2 + Q1_REFRESH_LOST : 2));
 	}
 }
 
@@ -287,7 +292,7 @@ test_off(void)
 		struct sim s = headset(BOTH);
 		run(&s, hz, false, false, 60000 * MS);
 		CHECK(s.writes + s.powers == 0);
-		run(&s, hz, true, true, 200 * MS);
+		run(&s, hz, true, true, 600 * MS);
 		CHECK(s.writes + s.powers == 1);
 		s.applied_ns = s.now + 3600000 * MS; // taken off before the kernel took it
 		run(&s, hz, false, false, 3600000 * MS);
@@ -369,6 +374,31 @@ test_failures(void)
 	s.kernel = s.panels = 104;
 	run(&s, 72, true, true, 8000 * MS);
 	CHECK(s.panels == 72 && s.powers >= 1);
+}
+
+//! Asked for as the headset is put on, the display engine still coming up: the write was dropped, "90 Hz does not hold", and 90 was gone from
+//! SteamVR's list until Monado started anew (worn, 2026-12-25)
+static void
+test_lost(void)
+{
+	for (int i = 0; i < 3; i++) {
+		const uint32_t hz = (uint32_t[]){90, 80, 60}[i];
+		struct sim s = headset(BOTH);
+		s.deaf_ns = 300 * MS;
+		run(&s, hz, false, false, 5000 * MS);
+		run(&s, hz, true, true, 1000 * MS);
+		CHECK(s.panels == hz && s.writes == 1 && !s.failed);
+		// lost whatever the reason, as often as that: made again, the rate not blamed and still known to be good
+		for (int lose = 1; lose <= Q1_REFRESH_LOST; lose++) {
+			s = headset(BOTH);
+			q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
+			run(&s, 72, true, true, 3000 * MS);
+			s.lose = lose;
+			run(&s, hz, true, true, 8000 * MS);
+			CHECK(s.panels == hz && s.writes == 1 + lose && s.powers == 0 && !s.failed && s.r.failed == 0);
+			CHECK(s.r.trusted & 1u << 3);
+		}
+	}
 }
 
 //! Meta's own 60 on Samsung's panels needs no trial, but it has the way back
@@ -550,6 +580,7 @@ main(void)
 	test_auo();
 	test_off();
 	test_failures();
+	test_lost();
 	test_declared_fails();
 	test_came_up_wrong();
 	test_period();

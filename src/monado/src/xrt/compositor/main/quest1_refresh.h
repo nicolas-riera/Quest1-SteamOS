@@ -160,6 +160,11 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 
 //! The kernel takes a rate after the next commit, or as the panels are powered up: the measured one must be there by then
 #define Q1_REFRESH_SETTLE_NS 1500000000ll
+//! Not before the panels have been lit that long: the display engine drops a rate written while it still comes up, and says nothing of it. 90
+//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25)
+#define Q1_REFRESH_LIT_NS 500000000ll
+//! A rate the panels take live and never ran at, with nothing wrong about them: the write was lost. So often again before the rate is blamed
+#define Q1_REFRESH_LOST 3
 //! Underruns are looked at from here on (the change itself may cost one)
 #define Q1_REFRESH_GRACE_NS 300000000ll
 //! So many within Q1_REFRESH_UNDERRUN_NS, and the display engine cannot feed the panels at that rate
@@ -194,6 +199,7 @@ struct q1_refresh
 	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 	int64_t underruns_ns;
 	uint32_t again; //!< how often `now` had to be written again
+	uint32_t lost;  //!< ... because the panels never ran at it
 	uint32_t resets;  //!< how often the panels were powered down and up for underruns
 	int64_t reset_ns; //!< the first of those times
 	bool te;      //!< the panel's frame signal was seen at 72 Hz: its absence means something
@@ -251,6 +257,7 @@ q1_refresh_go(struct q1_refresh *r, int64_t now, uint32_t to)
 	r->settled = false;
 	r->underruns = -1;
 	r->again = 0;
+	r->lost = 0;
 	return (power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE) |
 	       (r->now != 0 && (r->trusted & 1u << r->now) == 0 ? Q1_REFRESH_TRIAL : 0);
 }
@@ -364,6 +371,14 @@ q1_refresh_step(struct q1_refresh *r,
 			wrong = true;
 		}
 	}
+	// (they ran on at the rate before, so nothing is known of this one)
+	if (wrong && !bad && !r->settled && r->link[r->now] == 0 && measured != q1_refresh_hz(r) && !(r->te && now - te > Q1_REFRESH_TE_NS) &&
+	    r->lost < Q1_REFRESH_LOST) {
+		r->lost++;
+		r->asked_ns = now;
+		r->underruns = -1;
+		return Q1_REFRESH_WRITE;
+	}
 	if (wrong) {
 		const bool trusted = (r->trusted & 1u << r->now) != 0;
 		const bool more = trusted || r->resets < Q1_REFRESH_RESETS_NEW || now - r->reset_ns > Q1_REFRESH_RESET_NS;
@@ -378,7 +393,7 @@ q1_refresh_step(struct q1_refresh *r,
 		r->trusted &= ~(1u << r->now);
 		return q1_refresh_go(r, now, 0) | Q1_REFRESH_FAIL;
 	}
-	if (to != r->now && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
+	if (to != r->now && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
 		return q1_refresh_go(r, now, to);
 	}
 	if (r->now != 0 && worn && r->settled && (r->trusted & 1u << r->now) == 0 &&

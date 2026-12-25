@@ -240,7 +240,7 @@ warp_draw_page(struct mdp_target *t,
 		}
 		pc.c.scale[3] = !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f;
 		pc.c.post[3] = st->floor_;
-		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u) + (st->baked ? 32u : 0u))}, sizeof(pc.c.key));
+		memcpy(pc.c.key, (float[4]){st->key_lo, st->key_hi, st->key_min, (float)(st->key + (room != NULL ? 8u << h : 0u))}, sizeof(pc.c.key));
 	}
 	memcpy(pc.rect, ph->rect, sizeof(pc.rect));
 	const VkDeviceSize mesh = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1) * sizeof(float);
@@ -255,7 +255,7 @@ warp_draw_page(struct mdp_target *t,
 	                            [WARP_PAGE_IN] = {in + V->page_free[h], V->page_in[h] - V->page_free[h]}};
 	for (int k = 0; k < 3; k++) {
 		if (run[k][1] > 0) {
-			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic == NULL ? 0 : keyed ? 2 : 1][k]);
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->page[pic == NULL ? 0 : !keyed ? 1 : st->baked ? 3 : 2][k]);
 			vk->vkCmdDrawIndexed(cmd, run[k][1], 1, run[k][0], 0, 0);
 		}
 	}

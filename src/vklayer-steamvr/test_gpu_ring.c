@@ -16,6 +16,7 @@ int main(void)
 	    {"steamwebhelper", true, false},  // Steam's browser process stays next to vrcompositor
 	    {"vrwebhelper", false, true},     // SteamVR's UI
 	    {"vrcompositor", false, false},   // the compositor itself
+	    {"q1-ptprovider", false, false},  // the cameras' picture for the room view, beside it
 	    {"q1apps", false, false},         // our overlays
 	    {"chromium", false, false},       // only the Flatpak's process name
 	    {NULL, false, false},
@@ -26,8 +27,8 @@ int main(void)
 			        c[i].low ? "low" : "default");
 			fails++;
 		}
-	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // vrcompositor alone is above the others
-		fails += q1_high_ring_process(c[i].prog) != (c[i].prog && !strcmp(c[i].prog, "vrcompositor"));
+	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // vrcompositor and the cameras' picture are above the others
+		fails += q1_high_ring_process(c[i].prog) != (c[i].prog && (!strcmp(c[i].prog, "vrcompositor") || !strcmp(c[i].prog, "q1-ptprovider")));
 	if (fails)
 		return 1;
 	printf("ok\n");

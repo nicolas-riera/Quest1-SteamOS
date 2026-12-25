@@ -365,7 +365,7 @@ int main(int argc, char **argv)
 				return printf("no mesh\n"), 1;
 			l.d[k][l.n[k]++] = w;
 		}
-		for (int i = 0; i < 2 * QWD_PASS; i++) // (more than a pass has, out of the view)
+		for (int i = 0; i < 32; i++) // (out of the view)
 			l.d[k][l.n[k]] = l.d[k][0], l.d[k][l.n[k]].boxed = i & 1, l.d[k][l.n[k]].m.model[3] = 100, l.n[k]++;
 	}
 

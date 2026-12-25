@@ -234,10 +234,20 @@ static inline void q1w_failed(struct q1w_room *s, uint64_t now)
 // So they are left out of its eyes only when the picture shown last has them, whichever it will be then: a new one gets them too. The first
 // one gets them in a frame that has vrcompositor's as well, when they are at their faintest.
 
+#define Q1W_SLOW_NS 500000000ull //!< vrcompositor's frames may take that long (q1w_known)
 #define Q1W_OLD_NS 100000000ull //!< a picture older than this: the stream waits, the head does not. vrcompositor draws them where they are now
 
 //! Whether a picture that got its walls at `since` (0: it has none) still stands for them
 static inline bool q1w_carried(uint64_t since, uint64_t now) { return since && now >= since && now - since < Q1W_OLD_NS; }
+
+//! Whether the walls of vrcompositor's frame at `since` still are those of a stream's pictures that come by themselves (quest1_live.c). They
+//! are given up a moment after a frame without any (`none`), but not because the next frame is late: with the GPU full its frames came
+//! more than 100 ms apart, the pictures then lost their walls, vrcompositor drew them for seconds, in its eyes, which cost more, and its
+//! frames came later still (worn and on the bench, 2026-12-25).
+static inline bool q1w_known(uint64_t since, bool none, uint64_t now)
+{
+	return since && now >= since && now - since < (none ? Q1W_OLD_NS : Q1W_SLOW_NS);
+}
 
 // --- where they lie in the picture ----------------------------------------------------------------------------------------
 
