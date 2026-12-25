@@ -2,13 +2,12 @@
 // Part of quest1_appcopy.c (included by it: one translation unit with quest1_compat.c).
 //
 // vrcompositor blends them in linear light, over nothing, and Monado puts that over the picture in linear light too. So they are blended here
-// into an sRGB view of the buffer, whose copy is written as sRGB values through a plain one: a pass of its own, which costs nothing by itself
-// (RenderMode=Direct, quest1_eyerect.c).
+// into an sRGB view of the buffer, whose copy is written as sRGB values through a plain one: a pass of its own. One for all of a picture's
+// parts: a pass costs 0.05 ms of GPU with nothing drawn in it, and with one for every 16 meshes of a part (for Monado's warp to get in
+// between two) a stream's picture had twelve, 0.56 ms of the 0.92 that its walls took, 104 times a second (2026-12-25).
 
 #include "quest1_walls.h"
 #include "quest1_walls_spv.h"
-
-#define QWD_PASS 16 // meshes in a pass: Monado's warp gets the GPU between two (qcp_record)
 
 //! What a picture has drawn over it: an app's two eyes, or a stream's two wide views with their insets
 struct qwd_over
@@ -109,8 +108,8 @@ static bool qwd_init(struct device *d, VkDevice device)
 	return qwd.ok;
 }
 
-//! Part t's walls, into an open command buffer that has the picture
-static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_over *o, const struct q1w_part *t)
+//! The walls of all of o's parts, into an open command buffer that has the picture
+static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_over *o)
 {
 	static PFN_vkCmdBeginRenderPass begin;
 	static PFN_vkCmdEndRenderPass end;
@@ -134,36 +133,47 @@ static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_ov
 		draw = F(CmdDrawIndexed);
 	}
 #undef F
-	const int k = t->half;
-	const VkRect2D area = {{(int32_t)t->x, (int32_t)t->y}, {t->w, t->h}};
-	const VkViewport v = {(float)t->x, (float)t->y, (float)t->w, (float)t->h, 0, 1};
-	const VkRenderPassBeginInfo ri = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qwd.rp, o->fb, area, 0, NULL};
-	unsigned in = 0;
+	uint32_t x0 = UINT32_MAX, y0 = UINT32_MAX, x1 = 0, y1 = 0;
+	for (uint32_t i = 0; i < o->n; i++) {
+		const struct q1w_part *t = &o->part[i];
+		x0 = t->x < x0 ? t->x : x0, y0 = t->y < y0 ? t->y : y0;
+		x1 = t->x + t->w > x1 ? t->x + t->w : x1, y1 = t->y + t->h > y1 ? t->y + t->h : y1;
+	}
+	bool in = false;
 	int bound = Q1W_NONE;
-	for (uint32_t i = 0; i < o->l->n[k]; i++) {
-		const struct q1w_draw *m = &o->l->d[k][i];
-		struct q1w_push p;
-		q1w_push_from(&p, &m->m, &t->v);
-		if (m->boxed && !q1w_seen(&p, m->lo, m->hi))
-			continue;
-		if (in == QWD_PASS) {
-			end(cb);
-			in = 0;
+	for (uint32_t i = 0; i < o->n; i++) {
+		const struct q1w_part *t = &o->part[i];
+		const int k = t->half;
+		bool here = false;
+		for (uint32_t j = 0; j < o->l->n[k]; j++) {
+			const struct q1w_draw *m = &o->l->d[k][j];
+			struct q1w_push p;
+			q1w_push_from(&p, &m->m, &t->v);
+			if (m->boxed && !q1w_seen(&p, m->lo, m->hi))
+				continue;
+			if (!in) {
+				const VkRenderPassBeginInfo ri = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qwd.rp, o->fb,
+				                                  {{(int32_t)x0, (int32_t)y0}, {x1 - x0, y1 - y0}}, 0, NULL};
+				begin(cb, &ri, VK_SUBPASS_CONTENTS_INLINE);
+				in = true;
+			}
+			if (!here) {
+				const VkViewport v = {(float)t->x, (float)t->y, (float)t->w, (float)t->h, 0, 1};
+				const VkRect2D area = {{(int32_t)t->x, (int32_t)t->y}, {t->w, t->h}};
+				viewport(cb, 0, 1, &v);
+				scissor(cb, 0, 1, &area);
+				here = true;
+			}
+			if (m->kind != bound)
+				bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qwd.pipe[m->kind - 1]);
+			bound = m->kind;
+			const VkBuffer vb = (VkBuffer)m->vb;
+			const VkDeviceSize off = m->vb_off;
+			vertices(cb, 0, 1, &vb, &off);
+			indices(cb, (VkBuffer)m->ib, m->ib_off, (VkIndexType)m->index_type);
+			push(cb, qwd.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
+			draw(cb, m->n, 1, m->first, m->base, 0);
 		}
-		if (in++ == 0) {
-			begin(cb, &ri, VK_SUBPASS_CONTENTS_INLINE);
-			viewport(cb, 0, 1, &v);
-			scissor(cb, 0, 1, &area);
-		}
-		if (m->kind != bound)
-			bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qwd.pipe[m->kind - 1]);
-		bound = m->kind;
-		const VkBuffer vb = (VkBuffer)m->vb;
-		const VkDeviceSize off = m->vb_off;
-		vertices(cb, 0, 1, &vb, &off);
-		indices(cb, (VkBuffer)m->ib, m->ib_off, (VkIndexType)m->index_type);
-		push(cb, qwd.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
-		draw(cb, m->n, 1, m->first, m->base, 0);
 	}
 	if (in)
 		end(cb);

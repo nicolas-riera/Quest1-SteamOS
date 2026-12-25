@@ -65,8 +65,61 @@ static struct result run(int64_t *off, int n, double start, double render, doubl
 	return r;
 }
 
+//! vrcompositor over a stream at 104 Hz: a frame needs `work` ms of the GPU, which has `share` of its time for it. For `sec` seconds; how often the
+//! rate changed, and the frames a second of the last half
+static struct q1_load load;
+static uint64_t load_now = 1000000000ull;
+static int64_t gpu_free;
+static double loaded(double sec, double work, double share, int *changes)
+{
+	const int64_t per = 9640000;
+	const uint64_t end = load_now + (uint64_t)(sec * 1e9), half = load_now + (uint64_t)(sec * 5e8);
+	int n = 0, every = load.every ? load.every : 1;
+	*changes = 0;
+	while (load_now < end) {
+		const int64_t begin = (int64_t)load_now > gpu_free ? (int64_t)load_now : gpu_free;
+		if (begin - (int64_t)load_now > 3 * MS(work / share)) { // (no image is free)
+			load_now += (uint64_t)per;
+			continue;
+		}
+		gpu_free = begin + MS(work * (1 + 0.2 * noise()) / share);
+		const int e = q1_load_frame(&load, gpu_free - (int64_t)load_now, per, load_now);
+		*changes += e != every;
+		every = e;
+		n += load_now >= half;
+		load_now += (uint64_t)(per * e);
+	}
+	return n / (sec / 2);
+}
+
+static void test_load(void)
+{
+	int c;
+	// time enough: every vblank
+	double f = loaded(20, 3.5, 0.6, &c);
+	CHECK(c == 0 && f > 103, "%d changes, %.1f fps", c, f);
+	// not for 104 a second, but for 52: evenly, and tried again seldom
+	f = loaded(60, 4.5, 0.35, &c);
+	CHECK(load.every == 2 && f > 50 && f < 56 && c <= 9, "%d changes, %.1f fps, every %d", c, f, load.every);
+	// not for 52 either
+	f = loaded(60, 4.5, 0.2, &c);
+	CHECK(load.every == 3 && f > 33 && f < 38, "%d changes, %.1f fps, every %d", c, f, load.every);
+	// the spectator leaves, the dashboard closes: all of them again, half a minute later at most
+	f = loaded(80, 3.5, 0.6, &c);
+	CHECK(load.every == 1 && f > 103, "%.1f fps, every %d", f, load.every);
+	// or at once, when hardly anything is left to draw
+	f = loaded(60, 4.5, 0.2, &c);
+	f = loaded(4, 0.7, 0.6, &c);
+	CHECK(load.every == 1 && f > 100, "%.1f fps, every %d", f, load.every);
+	// one slow frame is no reason
+	load.every = 0;
+	for (int i = 0; i < 200; i++, load_now += 9640000)
+		CHECK(q1_load_frame(&load, i % 50 == 20 ? 60000000 : 3000000, 9640000, load_now) == 1, "frame %d", i);
+}
+
 int main(void)
 {
+	test_load();
 	// from anywhere, at any load: settled within 3 s, then no frame late and all of them ready 2 to 5 ms before the tick
 	for (double from = 0; from > -13.9; from -= 0.7)
 		for (double render = 1; render < 13; render += 1.3) {

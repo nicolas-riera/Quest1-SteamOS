@@ -380,10 +380,35 @@ static int64_t qd_tick_lead(void)
 static _Atomic unsigned qd_empty_frames;
 static _Atomic uint64_t qd_empty_ns; //!< when the last one was counted: a stream that ends leaves no other word
 
+static bool ql_live(void);               // quest1_live.c
+static _Atomic int qd_load_every;        //!< what the GPU has time for (q1_load_frame); 0, 1: every vblank
+static _Atomic uint64_t qd_load_ns;      //!< when that was said last
+
+//! Completer thread: a frame was rendered `took` after its present
+static void qd_load(uint64_t took)
+{
+	static struct q1_load l; // (one thread)
+	int64_t vs, per;
+	const int was = l.every;
+	if (!ql_live() || !qd_real_vsync(&vs, &per)) {
+		l.every = 0;
+		atomic_store(&qd_load_every, 1);
+		return;
+	}
+	const int every = q1_load_frame(&l, (int64_t)took, per, now_ns());
+	atomic_store(&qd_load_every, every);
+	atomic_store(&qd_load_ns, now_ns());
+	static unsigned logged;
+	if (was && was != every && logged++ < 200)
+		LOG("display: a frame every %d vblanks: they are rendered %.1f ms after their present\n", every, l.took / 1e6);
+}
+
 //! Periods from one vblank to the next
 static int qd_vblank_every(void)
 {
-	return ns_since(&qd_empty_ns) < 100000000ull ? q1_vblank_every(atomic_load(&qd_empty_frames)) : 1;
+	const int empty = ns_since(&qd_empty_ns) < 100000000ull ? q1_vblank_every(atomic_load(&qd_empty_frames)) : 1;
+	const int load = ns_since(&qd_load_ns) < 1000000000ull ? atomic_load(&qd_load_every) : 1;
+	return load > empty ? load : empty;
 }
 
 //! A frame of vrcompositor's was just handed to Monado, rendered.

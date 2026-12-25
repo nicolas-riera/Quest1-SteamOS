@@ -331,11 +331,9 @@ static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w
 			end(cb);
 			first = false;
 		}
-		if (over && over->l->n[k]) {
-			qwd_record(d, cb, over, &over->part[k]);
-			bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qap.pipe[linear]);
-		}
 	}
+	if (over)
+		qwd_record(d, cb, over);
 	return cb_end(cb) == VK_SUCCESS ? cb : VK_NULL_HANDLE;
 }
 
@@ -360,8 +358,6 @@ static VkCommandBuffer qap_over(struct device *d, const struct qwd_over *over)
 	const VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
 	if (cb_begin(cb, &bi) != VK_SUCCESS)
 		return VK_NULL_HANDLE;
-	for (uint32_t i = 0; i < over->n; i++)
-		if (over->l->n[over->part[i].half])
-			qwd_record(d, cb, over, &over->part[i]);
+	qwd_record(d, cb, over);
 	return cb_end(cb) == VK_SUCCESS ? cb : VK_NULL_HANDLE;
 }
