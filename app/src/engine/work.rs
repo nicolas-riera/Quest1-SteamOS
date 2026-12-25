@@ -1031,16 +1031,18 @@ mod tests {
         let lost = Arc::new(std::sync::Mutex::new(Vec::new()));
         // out for a while, once in each work: until the work has said so (a slow computer took longer than any fixed time to
         // see it, and it was back before; GitHub's Mac, 2026-12-25)
-        let pull = |every: usize| {
-            let mut out: Option<Instant> = None;
+        // (at the work's own nth question: counted from the test's start it depended on how often a slow computer had asked before)
+        let pull = |nth: usize| {
+            let (mut out, mut asked) = (None::<Instant>, 0);
             let seen = lost.clone();
             move |q: &mut Vec<crate::engine::fake::Quest>, n: usize| {
-                if n > 0 && q[0].at == At::Installer && out.is_none() && n % every == every - 1 {
+                asked += usize::from(n > 0);
+                if n > 0 && q[0].at == At::Installer && out.is_none() && asked >= nth {
                     out = Some(Instant::now());
                     q[0].at = At::Out;
                 } else if q[0].at == At::Out && out.is_some_and(|o| {
                     let away = o.elapsed();
-                    away > Duration::from_millis(400) && (seen.lock().unwrap().last() == Some(&true) || away > Duration::from_secs(5))
+                    away > Duration::from_millis(400) && (seen.lock().unwrap().last() == Some(&true) || away > Duration::from_secs(30))
                 }) {
                     q[0].at = At::Installer;
                 }
@@ -1054,17 +1056,17 @@ mod tests {
         });
         let agent = Agent::of("A1");
         let w = Work { tell, ..work("A1") };
-        f.script(pull(7));
+        f.script(pull(3));
         let p = w.keep(&agent, &d).unwrap();
         assert_eq!(*lost.lock().unwrap(), [true, false]);
-        f.script(pull(7));
+        f.script(pull(3));
         w.copy(&agent).restore(&p, System::SteamOS).unwrap();
         assert_eq!(*lost.lock().unwrap(), [true, false, true, false]);
         // the same at the first questions, of what there is and to erase it
-        for every in 1..5 {
-            f.script(pull(every));
+        for nth in 1..5 {
+            f.script(pull(nth));
             w.copy(&agent).save(&d, &Versions::default()).unwrap();
-            f.script(pull(every));
+            f.script(pull(nth));
             w.copy(&agent).restore(&p, System::SteamOS).unwrap();
         }
         let mut wrote = Vec::new();
