@@ -36,6 +36,10 @@ class LedTest(unittest.TestCase):
     def tearDown(self):
         self.stop.set()
         self.watcher.join(5)
+        # the LED's own thread of this test: on a busy PC it could still write its last colour, into the next test's files (2026-12-25)
+        for t in threading.enumerate():
+            if t is not threading.main_thread() and t is not threading.current_thread() and t.daemon:
+                t.join(5)
         agent.LEDS, agent.LED_FADE_S = self.saved[0], self.saved[1]
         agent.state.clear()
         agent.state.update(self.saved[2])
