@@ -481,6 +481,14 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
 
+**The window checked on a PC** (2026-12-25, [T]): the real program in Xvfb with stand-ins for the engine's programs and 300 made-up games, ASan and UBSan.
+Resident: 27 MB at the start, 31 MB once scrolled to the end, 46 MB at most after 960 game pages (each large picture is 1.4 MB, 24 are kept), and flat from
+pass to pass; 6 descriptors, no child left; no wake-up in 10 s when nothing changes, nor while a game runs. While a game runs only the pictures of its page
+are kept now. Fixed with it: a closed window that stayed until the pointer moved over it; "Loading" for ever under the error of a library that did not come; nothing said when `encore-cli status` failed; a game's size
+never asked again after one failure; pictures that did not come never asked again before a restart; the stick or a pull on a game's page sending the library
+back to its top; "Get" pressed twice starting two programs; a cut download of the engine thrown away, a full disk named "no network", or leaving a cut
+picture to Steam; a game from Steam that died without a word closing without saying anything.
+
 ### The games' pictures
 
 2026-12-24. They are Meta's own, on Meta's public delivery servers (WebP, addresses signed for some days). What a store page showed that day:

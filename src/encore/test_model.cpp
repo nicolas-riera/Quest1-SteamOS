@@ -164,6 +164,42 @@ int main()
 	assert(answer(m, R"({"ok":true,"installed":[{"id":"org.example.port","name":"Port","local":true,"complete":true}]})") == "");
 	assert(m.page == Page::Library && m.games.size() == 1 && m.games[0].local && m.account.empty());
 
+	// the wheel and a pull on a page that does not scroll: the library keeps its place
+	assert(wheel(400, 90, 500) == 490 && wheel(400, 900, 500) == 500 && wheel(40, -90, 500) == 0 && wheel(400, 90, 0) == 400);
+	p.press(300, 400);
+	assert(p.move(200, 400, 0) == 400 && p.move(100, 400, 0) == 400 && !p.release());
+
+	// "Get" pressed twice before the page was drawn again starts one program
+	m = Model();
+	m.start(), answer(m, R"({"error":"engine"})");
+	assert(line(m.get_engine()) == "setup get" && m.get_engine().none());
+
+	// encore-cli dies at its first question: said, and "Try again" asks again
+	m = Model();
+	m.start(), answer(m, R"({"ok":true})");
+	assert(line(m.ended()) == "" && m.error == "stopped" && m.page == Page::Library);
+	assert(line(m.refresh()) == "cli status" && m.error.empty());
+
+	// the size of a game that did not come is asked again; a refusal of Meta's is not
+	m = listed();
+	assert(line(m.open(2)) == "cli details 10003");
+	answer(m, R"({"error":"offline"})");
+	m.back();
+	assert(line(m.open(2)) == "cli details 10003" && m.current()->error.empty());
+	answer(m, R"({"error":"no-version"})");
+	m.back();
+	assert(m.open(2).none() && m.current()->error == "no-version");
+
+	// the library did not come and there is nothing to show: the error, not "Loading" for ever
+	m = Model();
+	m.start(), answer(m, R"({"ok":true})");
+	answer(m, R"({"ok":true,"account":"A","installed":[]})");
+	assert(m.says_what_is_listed()); // loading
+	answer(m, R"({"error":"offline"})");
+	assert(!m.says_what_is_listed());
+	m.refresh();
+	assert(m.says_what_is_listed());
+
 	bool big;
 	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);
 	assert(size_number(1430000000, big) == "1.4" && big);

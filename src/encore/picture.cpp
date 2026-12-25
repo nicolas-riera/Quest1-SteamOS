@@ -115,10 +115,12 @@ bool picture_save_jpeg(cairo_surface_t *s, const std::string &file)
 	tjhandle t = tjInitCompress();
 	unsigned char *out = nullptr;
 	unsigned long size = 0;
-	const bool ok = t && tjCompress2(t, cairo_image_surface_get_data(s), cairo_image_surface_get_width(s), cairo_image_surface_get_stride(s),
+	bool ok = t && tjCompress2(t, cairo_image_surface_get_data(s), cairo_image_surface_get_width(s), cairo_image_surface_get_stride(s),
 					 cairo_image_surface_get_height(s), TJPF_BGRX, &out, &size, TJSAMP_420, 88, 0) == 0;
-	if (ok)
-		std::ofstream(file, std::ios::binary).write(reinterpret_cast<char *>(out), long(size));
+	if (ok) { // no room left is a failure: a cut picture would stay Steam's for good
+		std::ofstream f(file, std::ios::binary);
+		ok = bool(f.write(reinterpret_cast<char *>(out), long(size)).flush());
+	}
 	tjFree(out);
 	tjDestroy(t);
 	return ok;

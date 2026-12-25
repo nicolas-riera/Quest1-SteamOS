@@ -12,6 +12,7 @@
 #include <cairo-xlib.h>
 
 #include <fcntl.h>
+#include <malloc.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -104,6 +105,7 @@ struct Covers {
 		unsigned drawn = 0;
 	};
 	static const size_t Kept = 24;
+	size_t kept = Kept; // while a game runs: none but what the page shows, the headset has 4 GB
 	std::map<std::pair<std::string, bool>, One> all; // a game, for its page (large) or a tile
 	std::vector<std::pair<std::string, bool>> wanted;
 	std::set<std::string> asked;
@@ -113,6 +115,13 @@ struct Covers {
 	Child cli;
 
 	void begin() { now++, wanted.clear(); }
+	//! Meta gave new addresses: the pictures that did not come are looked at, and asked for, once more.
+	void due()
+	{
+		asked.clear();
+		for (auto &[key, one] : all)
+			one.read = false;
+	}
 	cairo_surface_t *get(const Game &g, double w)
 	{
 		const auto key = std::make_pair(g.id, w > 460);
@@ -128,13 +137,16 @@ struct Covers {
 	//! After a drawing: reads one, asks for one. True when the page is to be drawn again.
 	bool next()
 	{
-		while (all.size() > Kept) {
+		const size_t before = all.size();
+		while (all.size() > kept) {
 			auto old = std::min_element(all.begin(), all.end(), [](auto &a, auto &b) { return a.second.drawn < b.second.drawn; });
 			if (old->second.drawn == now)
 				break;
 			cairo_surface_destroy(old->second.s);
 			all.erase(old);
 		}
+		if (!kept && all.size() < before)
+			malloc_trim(0); // back to the system, not kept for the next pictures
 		if (wanted.empty())
 			return false;
 		const auto key = wanted.front();
@@ -362,7 +374,7 @@ int main(int argc, char **argv)
 				if (e.xbutton.button == 1)
 					down = v.at(e.xbutton.x, e.xbutton.y), pull.press(e.xbutton.y, v.scroll);
 				else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
-					v.scroll = std::clamp(v.scroll + (e.xbutton.button == 4 ? -90 : 90), 0.0, v.scroll_max);
+					v.scroll = wheel(v.scroll, e.xbutton.button == 4 ? -90 : 90, v.scroll_max);
 					dirty = true;
 				}
 				break;
@@ -382,11 +394,14 @@ int main(int argc, char **argv)
 			case ClientMessage: quit |= Atom(e.xclient.data.l[0]) == close_atom; break;
 			}
 		}
+		if (quit) // nothing else may come: the poll below would hold the closed window until the pointer moves
+			break;
 		if (dirty) {
 			dirty = false;
 			covers.folder = m.art;
+			covers.kept = m.busy == "play" ? 0 : Covers::Kept;
 			if (m.pictures_due)
-				m.pictures_due = false, covers.asked.clear();
+				m.pictures_due = false, covers.due();
 			covers.begin();
 			cairo_t *cr = cairo_create(screen);
 			cairo_push_group(cr); // at once, without a flicker
