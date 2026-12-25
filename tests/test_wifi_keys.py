@@ -1,9 +1,9 @@
-"""How a Wi-Fi network is joined: WPA2 without protected management frames wherever it is offered. device/holo-wifi.sh, run here.
+"""How a Wi-Fi network is joined: with protected management frames required, or without any. device/holo-wifi.sh, run here.
 
 The driver works without PMF whenever they are only "optional", while the access point has been told otherwise: the headset's packets then
 wait 100 ms, three beacons in thirteen (measured 2026-12-25, docs/streaming.md, "Wi-Fi alone"). So NetworkManager's default is
-"disable", wpa_supplicant takes no SAE without PMF, and a profile made for WPA3 alone becomes a WPA2 one where the access point
-has both. Networks with WPA3 only keep WPA3. The script runs against a fake wpa_cli and nmcli.
+"disable" and wpa_supplicant takes no SAE without PMF. A profile saved for WPA3 stays WPA3, whatever is in the air; one saved for WPA2 is
+joined as WPA3 only while there is nothing else. The script runs against a fake wpa_cli and nmcli.
 """
 import os
 import re
@@ -50,6 +50,7 @@ case "$*" in
 esac
 """
 NOT_FOUND = "<3>CTRL-EVENT-NETWORK-NOT-FOUND "
+SCRIPT = written("/usr/local/sbin/q1-wifikeys")
 RULE = "wpa set sae_check_mfp 1"
 MIXED = "[WPA2-PSK+SAE+PSK-SHA256-CCMP][SAE-H2E][ESS]"
 MIXED_FT = "[WPA2-PSK+SAE+FT/PSK+FT/SAE-CCMP][SAE-H2E][ESS]"
@@ -74,7 +75,7 @@ def run(tmp_path, profile, *flags, ssid="home net", then=None, events=None, refu
         (tmp_path / "scan2").write_text(f"02:00:00:00:00:{0:02x}\t5785\t-40\t{then}\t{ssid}\n")
     if refuse:
         (tmp_path / "refuse").write_text("")
-    for name, body in (("wpa_cli", WPA_CLI), ("nmcli", NMCLI), ("sleep", "#!/bin/sh\n"), ("run", written("/usr/local/sbin/q1-wifikeys"))):
+    for name, body in (("wpa_cli", WPA_CLI), ("nmcli", NMCLI), ("sleep", "#!/bin/sh\n"), ("run", SCRIPT.replace("/run/q1-wifikeys.sae", "$T/ours"))):
         (tmp_path / name).write_text(body)
         (tmp_path / name).chmod(0o755)
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", T=str(tmp_path))
@@ -87,9 +88,11 @@ def test_networkmanager_asks_for_no_pmf_by_default():
 def test_the_service_is_enabled():
     assert any(re.fullmatch(r"systemctl enable( \S+)* q1-wifikeys\.service( \S+)*", c) for c in commands())
 
-@pytest.mark.parametrize("flags", [[MIXED], [MIXED_FT], [WPA3, WPA2], [MIXED, WPA3]])
-def test_a_wpa3_profile_becomes_wpa2_where_that_is_offered(tmp_path, flags):
-    assert run(tmp_path, "sae", *flags) == [RULE, "modify u-1 wpa-psk", "up u-1"]
+@pytest.mark.parametrize("flags", [[MIXED], [MIXED_FT], [WPA3, WPA2], [WPA2], [WPA3]])
+@pytest.mark.parametrize("event", ["<3>CTRL-EVENT-CONNECTED - x", "<3>CTRL-EVENT-NETWORK-NOT-FOUND "])
+def test_a_wpa3_profile_is_never_joined_as_wpa2(tmp_path, flags, event):
+    """An access point of the same name with WPA2 must not get a WPA2 handshake out of it."""
+    assert run(tmp_path, "sae", *flags, events=[event] * 2) == [RULE]
 
 @pytest.mark.parametrize("profile,flags", [
     ("sae", [WPA3]),
@@ -107,27 +110,31 @@ def test_wpa3_only_is_still_joined(tmp_path):
     """A router changed to WPA3 only, or a profile turned to WPA2 before that: no network fits, which wpa_supplicant says."""
     assert run(tmp_path, "wpa-psk", WPA3, events=["<3>CTRL-EVENT-NETWORK-NOT-FOUND "]) == [RULE, "modify u-1 sae", "up u-1"]
 
-def test_a_router_that_goes_from_both_to_wpa3_only(tmp_path):
-    """Joined as WPA2, then WPA2 is gone: back to WPA3 at the first search that finds nothing, and no more after that."""
-    events = ["<3>CTRL-EVENT-CONNECTED - x", NOT_FOUND, "<3>CTRL-EVENT-CONNECTED - x", NOT_FOUND]
-    log = run(tmp_path, "sae", MIXED, then=WPA3, events=events)
-    assert log == [RULE, "modify u-1 wpa-psk", "up u-1", "modify u-1 sae", "up u-1"]
+@pytest.mark.parametrize("last", [NOT_FOUND, "<3>CTRL-EVENT-CONNECTED - x"])
+def test_a_router_that_goes_to_wpa3_only_and_back(tmp_path, last):
+    """A WPA2 profile: WPA3 at the first search that finds nothing, once; WPA2 again as soon as that is offered."""
+    log = run(tmp_path, "wpa-psk", WPA3, then=MIXED, events=[NOT_FOUND, last, last])
+    assert log == [RULE, "modify u-1 sae", "up u-1", "modify u-1 wpa-psk", "up u-1"]
 
 def test_a_second_look_changes_nothing(tmp_path):
-    log = run(tmp_path, "sae", MIXED, events=["<3>CTRL-EVENT-CONNECTED - x"] * 3)
-    assert log == [RULE, "modify u-1 wpa-psk", "up u-1"]
+    log = run(tmp_path, "wpa-psk", WPA3, events=[NOT_FOUND, "<3>CTRL-EVENT-CONNECTED - x", NOT_FOUND])
+    assert log == [RULE, "modify u-1 sae", "up u-1"]
+
+def test_what_was_done_for_one_network_does_not_count_for_another(tmp_path):
+    (tmp_path / "ours").write_text("u-0\n")
+    assert run(tmp_path, "sae", MIXED) == [RULE]
 
 def test_another_network_does_not_count(tmp_path):
-    assert run(tmp_path, "sae", WPA3, others=[(WPA2, "home"), (WPA2, "home net 2")]) == [RULE]
+    assert run(tmp_path, "wpa-psk", WPA3, others=[(WPA2, "home"), (WPA2, "home net 2")]) == [RULE, "modify u-1 sae", "up u-1"]
 
 def test_a_name_with_special_characters(tmp_path):
-    assert run(tmp_path, "sae", MIXED, ssid="l'a & \\\\x \"b\" $c")[1:] == ["modify u-1 wpa-psk", "up u-1"]
+    assert run(tmp_path, "wpa-psk", WPA3, ssid="l'a & \\\\x \"b\" $c")[1:] == ["modify u-1 sae", "up u-1"]
 
-def test_a_password_wpa2_cannot_have_keeps_wpa3(tmp_path):
-    assert run(tmp_path, "sae", MIXED, refuse=True) == [RULE]
+def test_a_change_networkmanager_refuses_is_not_joined(tmp_path):
+    assert run(tmp_path, "wpa-psk", WPA3, refuse=True) == [RULE]
 
 def test_no_connection_no_change(tmp_path):
-    assert run(tmp_path, "sae", MIXED, uuid="") == [RULE]
+    assert run(tmp_path, "wpa-psk", WPA3, uuid="") == [RULE]
 
 def test_the_rule_comes_back_with_wpa_supplicant_s_interface(tmp_path):
     log = run(tmp_path, "wpa-psk", WPA2, events=["Connection to wpa_supplicant re-established", "<3>CTRL-EVENT-CONNECTED - x"])

@@ -3670,37 +3670,38 @@ figures (~1200 a second, flat, in its stall record).
 questions none answered later than 25 ms (worst 8.5); a stream of 60 s at 104 Hz, 102.2 to 104.1 pictures a second, no silence, the sound's buffer never empty, the
 router's worst answer 41 ms. That is what speaks most for the cause above.
 
-**Fix** (`device/holo-wifi.sh`): a network that takes WPA2 is joined with WPA2 and without PMF.
-- NetworkManager's default is "disable" (`20-quest1-pmf.conf`); wpa_supplicant takes no SAE without PMF (`sae_check_mfp`).
-- Steam makes a profile for WPA3 alone as soon as the access point has it, WPA2 beside it or not. Once such a network is joined and
-  its access points offer WPA2 at that moment, `q1-wifikeys` has it joined again with WPA2, 2 to 3 s, profiles of before included.
-- WPA3 only, from the start or since the router was changed: joined with WPA3 and PMF required, which the driver does know. WPA2 that requires PMF:
-  it gets them after the first refusal.
-- These two are changes in NetworkManager's memory (`--temporary`). The saved profile, its password included, is not written: with a profile for WPA3 alone the
-  second joining comes at each start.
+**Fix** (`device/holo-wifi.sh`): PMF are required or not used at all, never "optional". What the saved profile says decides:
+- For WPA2 (`wpa-psk`): WPA2 without PMF. NetworkManager's default is "disable" (`20-quest1-pmf.conf`), and wpa_supplicant takes no SAE without PMF
+  (`sae_check_mfp`), which NetworkManager puts beside WPA2 in every such profile.
+- For WPA3 (`sae`, what Steam makes as soon as the access point has WPA3, WPA2 beside it or not): WPA3 with PMF required, as saved. It is never joined with WPA2: another
+  access point of the same name could ask for that.
+- Saved for WPA2 where there is only WPA3 left: `q1-wifikeys` has it joined with WPA3, and with WPA2 again once that is offered. WPA2 that requires PMF: they are
+  required after the first refusal. Both are changes in NetworkManager's memory (`--temporary`); the saved profile and its password are not written.
 - `q1-wifipower` tells the chip again to stay awake after a new association: the driver goes back to power saving by itself, and the kernel drops an "off"
   that it believes already said.
 
-**What is given up:** without PMF somebody nearby can forge a disconnection, as on any WPA2 network of before. The data is encrypted as before.
+**What is given up**, for a profile saved for WPA2: without PMF somebody nearby can forge a disconnection, as on any WPA2 network of before. The data is encrypted as before.
 
 `q1-wifiwatch` writes a line a minute in the journal while a stream runs (rate, width, retries, how long the router's answers take).
 
 **Checked on the headset:**
 - the profile as saved (`wpa-psk`), joined without PMF after a restart;
-- the router changed to WPA3 only while connected: joined again by itself 3 s later, one attempt (an earlier version, which wrote the saved profile); after a short sleep, 5 s
-  after the link was cut for it;
-- the router changed back to WPA2/WPA3, the saved profile then for WPA3 alone: joined with WPA2 and without PMF 2 s after it was seen, the saved file not touched, none of 1200
-  answers later than 25 ms.
+- the router changed to WPA3 only while connected: joined again by itself 3 s later, one attempt; joined again too when the headset was put to sleep and the
+  network went off and on (the kernel refused that suspend, so it was no real sleep);
+- the router changed back to WPA2/WPA3: joined with WPA2 and without PMF 2 s after it was seen, the saved file not touched, none of 1200 answers later than 25 ms.
+
+These were earlier versions, which wrote the saved profile (the first two) and turned any WPA3 profile into WPA2 (all). The rule as it is above ran in the tests only.
 `tests/test_wifi_keys.py`, `test_wifi_power.py`, `test_wifi_watch.py` for the other cases.
 
-**Not checked:** a WPA2 network that requires PMF; a profile that Steam makes; the
+**Not checked:** the version as it is, on the headset; a profile for WPA3 on a WPA2/WPA3 access point with PMF required (measured with WPA3 alone only; the refusals below
+came after an attempt of that kind); a WPA2 network that requires PMF; a profile that Steam makes; the
 power saving after an association, on the headset (the fault is read in the source); another access point; ten starts after sleeps and a stream of 30 min.
 
 **Open:**
 - **A worse state, not explained.** From 14:22 to 14:38 of that day the headset sent about once a beacon (102 ms), at 40 MHz, with a retry for every second to tenth
   packet, over three associations, **with PMF on and off**, with Steam and SteamVR stopped too. It was gone after a restart. Before it, the access point
   had refused every authentication for 13 min (it had to be seen to by its owner), beginning right after five associations forced by hand in five minutes, the last one with SAE and
-  PMF required. Not provoked again: three sleeps, SteamVR, a stream, some fifteen associations. Not the kernel: Linux 4.4.205 and 4.4.302, three
+  PMF required. Not provoked again: the network lost and joined around three sleeps (25 s, really suspended; 6 s twice, where the kernel never was), SteamVR, a stream, some fifteen associations. Not the kernel: Linux 4.4.205 and 4.4.302, three
   associations each from a fresh start, gave the same good figures. Not the load, Bluetooth, power saving or a scan.
 - The driver could be told of optional PMF (`wlan_hdd_cfg80211_set_privacy()`, a new kernel): WPA2/WPA3 networks could then use them.
 - A stream ends when its network is joined anew; a short loss should only freeze it.

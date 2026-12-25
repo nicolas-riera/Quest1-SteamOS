@@ -110,19 +110,19 @@ WantedBy=multi-user.target
 EOF2
 systemctl enable q1-wifipower.service
 
-# Protected management frames (PMF), 2026-12-25: a network that takes WPA2 is joined with WPA2 and without them. NetworkManager's
+# Protected management frames (PMF), 2026-12-25: required or not at all, never "optional". NetworkManager's
 # default is "optional": wpa_supplicant and the access point then agree on them, and this driver works without, since it knows
 # "required" and nothing else (MFPEnabled = (req->mfp == NL80211_MFP_REQUIRED)). Measured on an access point set to WPA2/WPA3: the
 # headset's packets wait 3 x 101 ms every 1.31 s, up to 300 ms in a stream, and after some associations one packet in ten is lost.
-# The same one without PMF: none of it (docs/streaming.md, "Wi-Fi alone").
+# Without PMF, or with PMF required: none of it (docs/streaming.md, "Wi-Fi alone").
 # Three things decide, before the association is asked for, at each of them (boot, wake, roam, radio off and on):
 # - wifi-sec.pmf=1 below, NetworkManager's default for the profiles that say nothing: "disable";
 # - sae_check_mfp in wpa_supplicant: no SAE without PMF. NetworkManager puts SAE beside WPA-PSK in every "wpa-psk" profile. It is
 #   lost with wpa_supplicant's interface, so q1-wifikeys sets it each time there is one;
-# - the profile itself. Steam makes one with "sae" alone as soon as the access point has SAE, WPA2 beside it or not, for which
-#   NetworkManager requires PMF. q1-wifikeys has it joined as "wpa-psk" when its access points offer WPA2 right then, and a "wpa-psk"
-#   one as "sae" when they have WPA3 only. A WPA2 access point that requires PMF gets them. All of it in NetworkManager's memory
-#   (--temporary): what the user or Steam saved is not written, so it is what counts again at the next start.
+# - the profile itself. One saved as "sae" (Steam's, as soon as the access point has WPA3) stays WPA3, for which NetworkManager
+#   requires PMF: never turned into WPA2, which any access point of the same name could then ask for. A "wpa-psk" one is joined as
+#   "sae" while its access points have WPA3 only, and gets PMF from a WPA2 access point that requires them. Both in NetworkManager's
+#   memory (--temporary): what is saved is not written, and counts again at the next start or when the network has WPA2 again.
 cat > /etc/NetworkManager/conf.d/20-quest1-pmf.conf <<'EOF2'
 [connection]
 wifi-sec.pmf=1
@@ -149,6 +149,7 @@ requires() {
 				if (q < p + 4 + 2 * n(p + 2) && int(n(q) / 64) % 2) print "yes" } }'
 	done | grep -q yes
 }
+OURS=/run/q1-wifikeys.sae # the "wpa-psk" profile that is "sae" for now, by us
 # $1: the event it is for. Nothing is done twice: the profile then says what the access points call for
 choose() {
 	c=$(nmcli -g GENERAL.CON-UUID device show wlan0 2>/dev/null)
@@ -157,7 +158,7 @@ choose() {
 	case $k in sae|wpa-psk) ;; *) return;; esac
 	ssid=$($W list_networks 2>/dev/null | awk -F'\t' '$1 ~ /^[0-9]+$/ { print $2; exit }')
 	case $k:$(offers "$ssid") in
-		sae:psk*) n=wpa-psk;;
+		sae:psk*) [ "$(cat $OURS 2>/dev/null)" = "$c" ] || return; n=wpa-psk;; # its own way of joining is offered again
 		wpa-psk:sae) n=sae;;
 		wpa-psk:*)
 			# nothing fits though it is in sight
@@ -169,9 +170,9 @@ choose() {
 			return;;
 		*) return;;
 	esac
-	# (refused for a WPA3 password that WPA2 can't have: such a profile stays as it is)
 	nmcli connection modify --temporary "$c" 802-11-wireless-security.key-mgmt $n || return
-	echo "q1-wifikeys: the network is joined as $n, its saved profile says otherwise"
+	[ $n = sae ] && echo "$c" > $OURS || rm -f $OURS
+	echo "q1-wifikeys: a network saved for WPA2 is joined as $n"
 	nmcli --wait 0 connection up "$c" >/dev/null
 }
 rule
@@ -187,7 +188,7 @@ EOF2
 chmod 755 /usr/local/sbin/q1-wifikeys
 cat > /etc/systemd/system/q1-wifikeys.service <<'EOF2'
 [Unit]
-Description=WPA2 without protected management frames where a network has it (q1-wifikeys)
+Description=Protected management frames required or not at all, WPA3 where there is nothing else (q1-wifikeys)
 After=NetworkManager.service
 
 [Service]
