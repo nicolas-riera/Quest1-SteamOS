@@ -172,6 +172,8 @@ static struct
 		uint64_t mixed_ns;
 		struct qbd_cam last, before; //!< the camera of the last frame, of the one before it
 		unsigned ncams;
+		uint64_t start_ns;        //!< when the last frame's passes began, and the time between two (qbd_every)
+		float every;
 		float area;               //!< how much of the eye this frame's own draws cover so far (qbd_cover_area)
 		struct qbd_full full;     //!< too much, in the last frames
 	} eye[2];
@@ -358,6 +360,8 @@ static enum qbd_mode qbd_eye_start(struct qd_swapchain *sc, int idx, int e, bool
 	y->seen_before = y->seen;
 	y->seen = false;
 	y->age++;
+	y->every = qbd_every(y->every, t - y->start_ns);
+	y->start_ns = t;
 	const bool full = qbd_full(&y->full, y->area, t);
 	y->area = 0;
 	atomic_fetch_add(&qbd.n_full, full);
@@ -371,6 +375,8 @@ static enum qbd_mode qbd_eye_start(struct qd_swapchain *sc, int idx, int e, bool
 		qbd_moved(&y->before, &y->last, (float)qs_scene_h, &s.step_px, &s.step_deg);
 		if (s.have)
 			qbd_moved(&qbd.b[e][y->cur].cam, &y->last, (float)qs_scene_h, &s.px, &s.deg);
+		const float pace = qbd_pace(y->every, qd_period_ns());
+		s.step_px *= pace, s.step_deg *= pace, s.px *= pace, s.deg *= pace;
 		m = qbd_decide(&s);
 		qbd.drew_other |= m == QBD_DRAW;
 	}
@@ -437,7 +443,6 @@ static bool qbd_enter(VkCommandBuffer cb)
 //! Before a draw of n indices or vertices. What it is for: QBD_IS_OVER: the frame's own; QBD_IS_BACK: the surroundings', into the pass
 //! that is open now; QBD_IS_LEFT_OUT: the surroundings', not drawn.
 static void qbd_covers_all(VkCommandBuffer cb);
-enum qbd_is { QBD_IS_OVER, QBD_IS_BACK, QBD_IS_LEFT_OUT };
 static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 {
 	if (!qs_scene_w)
@@ -449,6 +454,14 @@ static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 	pthread_mutex_unlock(&qs_cbst_lock);
 	if (!run)
 		return QBD_IS_OVER;
+	const enum qbd_is wall = s.walls && !s.compose ? qbd_wall(s.bd_seen, s.bd_mode) : QBD_IS_OVER;
+	if (wall == QBD_IS_LEFT_OUT)
+		return wall;
+	if (wall == QBD_IS_BACK) {
+		qh_leave(cb);
+		if (s.bd_open || qbd_enter(cb))
+			return wall;
+	}
 	const bool back = qbd_is_backdrop(qd_pipeline_name((VkPipeline)s.pipe));
 	if (back && !s.bd_over) {
 		if (!s.bd_seen) { // the eye's first: the frame's camera, and the picture of it that Monado gets
@@ -498,7 +511,7 @@ static enum qbd_is qbd_before_draw(VkCommandBuffer cb, uint32_t n)
 			qbd_covers_all(cb);
 		return QBD_IS_BACK;
 	}
-	if (!s.bd_over) {
+	if (!s.bd_over || s.bd_open) { // (after the walls it is open again)
 		pthread_mutex_lock(&qs_cbst_lock);
 		e = qs_cbst_get(cb, false);
 		if (e) {
@@ -548,8 +561,8 @@ static void qbd_covers(VkCommandBuffer cb, uint32_t n, bool indexed)
 	                 e->eye >= 0 && e->eye <= 1;
 	const typeof(qs_cbst[0]) s = run ? *e : (typeof(qs_cbst[0])){0};
 	pthread_mutex_unlock(&qs_cbst_lock);
-	if (!run)
-		return;
+	if (!run || (s.walls && !s.compose && s.bd_mode == QBD_FRAME))
+		return; // (the walls, in the frame for now: they go with the surroundings as soon as those have their own buffer again, qbd_wall)
 	uint32_t stride = 0;
 	float mesh[4];
 	bool flat = false;

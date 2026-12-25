@@ -241,14 +241,47 @@ enum qbd_mode
 	QBD_KEEP,  //!< the last such buffer is shown, nothing is drawn
 };
 
+//! What a draw is for
+enum qbd_is
+{
+	QBD_IS_OVER,     //!< the frame's own, over the surroundings
+	QBD_IS_BACK,     //!< the surroundings', into the pass that is open now
+	QBD_IS_LEFT_OUT, //!< the surroundings', not drawn
+};
+
+// The play area's walls (2026-12-25). Near an edge SteamVR draws lines all over the view, 45 meshes an eye. As something "over the surroundings"
+// they covered all of an eye: the surroundings went back into the frame, for as long as there were walls, and with them every panel that
+// Monado reads itself (quest1_pagecut.c). A frame took 10 to 13 ms of GPU for 5.7, at 104 Hz 52 to 75 frames a second. They stand still in the room as
+// the surroundings do, so they are drawn with them, into the same buffer. What lies over them is what lies over the surroundings: a panel hides a
+// wall that is nearer than it, as with a stream's picture (quest1_walls.c).
+
+//! What becomes of a mesh of the walls in an eye whose surroundings (`seen`: some were drawn before it) go the way m
+static inline enum qbd_is qbd_wall(bool seen, enum qbd_mode m)
+{
+	return !seen || m == QBD_FRAME ? QBD_IS_OVER : m == QBD_KEEP ? QBD_IS_LEFT_OUT : QBD_IS_BACK;
+}
+
 //! For how many frames they are shown. Two: one eye's in a frame, the other's in the next, so every frame costs the GPU the same. With
 //! three at 104 Hz (one eye's, the other's, none) the frames were ready up to 2 ms apart, and one in ten missed the time Monado takes
 //! them at (2026-12-24). The aurora drifts slowly: 36 pictures of it a second at 72 Hz, 52 at 104.
 #define QBD_FRAMES 2u
 //! How many pixels off what lies nearest may be because the head moved since, and how far it may have turned (the eye's edge is stretched
-//! over what the turn uncovers)
+//! over what the turn uncovers), in one of the panels' periods: a standing head at 0.36 m/s, a sitting one at 0.26
 #define QBD_PX 1.5f
 #define QBD_DEG 2.0f
+
+// Too fast is a matter of the head's speed, not of the frames' (2026-12-25). It was counted from frame to frame: when the GPU had no time and frames came
+// at 60 a second for 104, each held 1.7 times the movement, so more of them had the surroundings drawn into them, 4 ms each, and fewer came still.
+// A recorded head, sitting, 1.2 m above the floor: 6 % of the frames at 104 a second, 19 % at 70, 29 % at 55; counted by time 5 % at any rate.
+
+//! The time from frame to frame, averaged over ~8 of them, after one that came `dt` later than the last
+static inline float qbd_every(float every, uint64_t dt)
+{
+	const float d = dt > 100000000ull ? 1e8f : (float)dt;
+	return every > 0 ? every + (d - every) / 8 : d;
+}
+//! What of a movement from frame to frame falls into one period of the panels
+static inline float qbd_pace(float every, uint64_t per) { return per && every > (float)per ? (float)per / every : 1; }
 
 struct qbd_state
 {

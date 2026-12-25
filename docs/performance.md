@@ -4,6 +4,39 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-25 (night): fewer frames made each of them dearer: the surroundings and a head that moves
+
+Without a stream, 104 Hz, a recorded head that moves and two controllers that do (`accept.py alone`): 3 of 13 scenes held their rate. The GPU was full in all those that did not.
+
+The surroundings of SteamVR's home are drawn every other frame, but into the frame itself while the head moves "too fast" (the section on it below). That was counted from one frame to the next. When frames came late each held more
+of the movement, so more of them had the surroundings drawn into them, 4 ms each, and fewer came still. Share of the frames that have them, from the recorded head and the rules (a calculation):
+
+| Head above the floor | Counted | 104 fps | 85 | 70 | 55 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1.2 m, sitting | by frame, until now | 6 % | 11 % | 19 % | 29 % |
+| | by time, now | 6 % | 6 % | 5 % | 5 % |
+| 1.65 m, standing | by frame, until now | 3 % | 7 % | 14 % | 23 % |
+| | by time, now | 3 % | 3 % | 3 % | 3 % |
+
+**Now** the movement counts in one of the panels' periods, whatever the rate of the frames (`qbd_every`, `qbd_pace` in `quest1_backdrop.h`). At the full rate nothing changes: the floor lies off by 1.5 pixels at most, as before. When frames come
+late it may be that much for each period one of them took.
+
+**The play area's walls** go with the surroundings too: they stand still in the room as those do, and as something "over" them they could cover all of an eye, which put the surroundings back into the frame. No gain of it by itself was shown.
+
+Measured by turns, twice each, 8 s a scene, each scene from the same second of the recorded head, one boot, nobody wearing it. **The layer measured here allowed 3 pixels, and read opaque panels in Monado; what is
+in the code allows 1.5 and does not.** The bench's head is 0.6 m above the floor, where the floor moves twice as fast as for somebody who sits, and the 3 pixels do most there. The code as it is was built and passes `test_backdrop.c`; on the headset it is still to be measured, with the head at 1.2 m.
+
+| New frames a second at 104 Hz: mean (least of 2 s) | Before | That layer |
+| --- | ---: | ---: |
+| Menu closed | 100.7 (98.3) | 103.7 (103.5) |
+| Steam's page, still | 100.7 (94.1) | 102.6 (97.3) |
+| Steam's page, used | 96.0 (82.2) | 100.1 (95.3) |
+| SteamVR's settings, scrolled | 86.5 (78.9) | 94.9 (91.3) |
+
+Scenes measured each from another part of the recording gave 86 to 92 for the same layer: a comparison starts each of them at the same second.
+
+**Tried, not kept: the desktop's panel read by Monado.** It is opaque and said nothing of its alpha, so the layer drew it itself. With it left to Monado: 95, 84 and 80 frames a second for 89, 92 and 86. No gain shown.
+
 ## 2026-12-25 (evening): Steam's page at 1280x720
 
 The owner, worn: Steam is too slow "above all while the headset does something else". Over a stream at 104 Hz with Steam's page in use the GPU is full: Monado's warp, the stream's copy

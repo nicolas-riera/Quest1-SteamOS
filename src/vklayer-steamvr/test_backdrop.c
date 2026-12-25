@@ -190,7 +190,7 @@ int main(void)
 	}
 	CHECK(drawn < 205);
 	// it moves: drawn again as soon as they would lie more than a pixel or two off; fast: in the frame, as SteamVR does; no buffer free
-	struct qbd_state s = {.have = true, .freebuf = true, .age = 1, .px = 1.0f, .step_px = 1.0f};
+	struct qbd_state s = {.have = true, .freebuf = true, .age = 1, .px = 0.7f * QBD_PX, .step_px = 0.7f * QBD_PX};
 	CHECK(qbd_decide(&s) == QBD_DRAW);
 	s.step_px = QBD_PX * 2;
 	CHECK(qbd_decide(&s) == QBD_FRAME);
@@ -199,12 +199,56 @@ int main(void)
 	s.age = 9;
 	CHECK(qbd_decide(&s) == QBD_FRAME);
 
+	// the same head, frames at the panels' rate and at half of it: not faster (it was, and each frame with the surroundings drawn into it made the
+	// next ones later)
+	const uint64_t per = 9640000;
+	float every = 0, late = 0;
+	for (int f = 0; f < 100; f++)
+		every = qbd_every(every, per), late = qbd_every(late, 2 * per);
+	CHECK(fabsf(qbd_pace(every, per) - 1) < 1e-3f && fabsf(qbd_pace(late, per) - 0.5f) < 1e-3f && qbd_pace(every, 0) == 1);
+	for (float v = 0.1f; v < 6; v += 0.1f) {
+		const struct qbd_state a = {.have = true, .freebuf = true, .age = 2, .px = v, .step_px = v};
+		const float w = 2 * v * qbd_pace(late, per);
+		const struct qbd_state b = {.have = true, .freebuf = true, .age = 2, .px = w, .step_px = w};
+		CHECK(fabsf(v - QBD_PX) < 0.05f || qbd_decide(&a) == qbd_decide(&b));
+	}
+	every = qbd_every(every, 5000000000ull); // (a pause)
+	CHECK(every < 3e7f);
+
 	// an eye that fills up: at once; empty again: after a while, and not for a moment's gap
 	struct qbd_full full = {0};
 	uint64_t t = 1000000000ull;
 	CHECK(!qbd_full(&full, 0.6f, t) && qbd_full(&full, 1, t += 10000000));
 	CHECK(qbd_full(&full, 0, t += 10000000) && qbd_full(&full, 1, t += 10000000) && qbd_full(&full, 0.1f, t += QBD_FULL_NS / 2));
 	CHECK(!qbd_full(&full, 0.1f, t += QBD_FULL_NS));
+
+	// the play area's walls, all over the view, from frame 50 to 350, and a head that turned fast just before: the surroundings are in the frame for a moment,
+	// then apart again with the walls in them. (Until 2026-12-25 the walls counted as covering the eye: in the frame for as long as there were any.)
+	struct qbd_full wf = {0};
+	unsigned wage = 0, apart = 0;
+	bool whave = false, held = false; // (`held`: the buffer has the walls)
+	float area = 0.3f;
+	for (int f = 0; f < 400; f++) {
+		const bool walls = f >= 50 && f < 350;
+		wage++;
+		const struct qbd_state ws = {.have = whave, .freebuf = true, .age = wage, .step_px = f >= 45 && f < 55 ? 9 : 0};
+		const enum qbd_mode m = qbd_full(&wf, area, t += 9640000) ? QBD_FRAME : qbd_decide(&ws);
+		if (m == QBD_DRAW)
+			wage = 0, whave = true, held = false;
+		if (m == QBD_FRAME)
+			whave = false;
+		area = 0.3f; // (a panel)
+		if (walls) {
+			const enum qbd_is is = qbd_wall(true, m);
+			CHECK(is == (m == QBD_DRAW ? QBD_IS_BACK : m == QBD_KEEP ? QBD_IS_LEFT_OUT : QBD_IS_OVER));
+			held |= is == QBD_IS_BACK;
+			CHECK(f < 60 || (is != QBD_IS_OVER && held));
+			apart += is != QBD_IS_OVER;
+		}
+		CHECK(f < 355 || !held);
+	}
+	CHECK(apart >= 290);
+	CHECK(qbd_wall(false, QBD_KEEP) == QBD_IS_OVER && qbd_wall(false, QBD_DRAW) == QBD_IS_OVER); // (no surroundings: the room view)
 	if (!failed)
 		printf("test_backdrop: all checks passed\n");
 	return failed;
