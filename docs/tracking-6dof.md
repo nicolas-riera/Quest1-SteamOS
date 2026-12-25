@@ -694,3 +694,29 @@ Monado's `/tmp/quest1-panels-off` is there RUNNING is owed instead, or the watch
 again: it is given within a second of the panels coming on. Checked on the headset: trackingservice restarted with the
 panels off, then the panels switched on (bench mode): position tracked. Restarted with the panels on: tracked within 9 s.
 No crash. Not tried: the wake by the button itself, with the headset put on more than 16 s later.
+
+## 2026-12-24: where the tracking's CPU time goes
+
+One state: the headset lying still in the evening, panels lit, SteamVR at 104 Hz, controllers asleep, cameras on 50 Hz mains (25 HEADSET and
+25 CONTROLLER frame sets a second). The engine's map was in trouble (1510 "map tracking did not run" in a minute), so worn it may cost
+less or be split differently. trackingservice took 972-975 ms of CPU a second, the sensors HAL 160, the SyncBoss SPI thread 126.
+
+| Thread | ms a second | What (`perf`, functions named by the engine's own class names) |
+| --- | --- | --- |
+| IOTcam | 600 | 22.5 % the solver's matrix rotations, 9.7 % `LineSearchViper` (patches compared on the CPU), 4.5 % the pictures' gamma, 3.9 % memcpy, the rest in many small functions |
+| IOTmotion | 147 | one wake per IMU sample, ~950 a second |
+| CtrllrCam | 109 | about half the search for bright spots, with every controller asleep |
+| ExposureControl | 42 | about half of it memcpy |
+| BoltWorkerThread | 37 | the DSP's calls: 75 a second |
+| Tracking1, CtrlTracking, Mapper | 17, 10, 8 | |
+
+- **No fall back from the DSP was found.** The engine takes the DSP by default, no test of the SoC in the way, and the DSP's patch matcher
+  (`PatchMatchingFused_Dsp`) is seen running. `LineSearchViper` is a NEON class; the DSP has a line search too, but no call to it was found.
+- 0.38 instructions a cycle: it waits for memory. The solver and the comparisons are NEON already.
+- **The allocator** gives memory back at once (bionic's jemalloc, decay 0): 429 `madvise` and ~2850 page faults a second. `mallopt(M_DECAY_TIME, 1)`
+  would keep it for a second (under qemu, a made-up load: 23541 `madvise` -> 195, +5 MB; not measured on the headset). Not done: freed
+  memory would come back with its old contents more often, in a program that is not ours.
+- **The cameras' pictures copied only when somebody takes them** (branch perf/meta-tracking, 14e8aa9), measured on 2026-12-25 with a better map, six runs of
+  30 s in turn on one boot: 21.7 sets copied a second -> 3.8, trackingservice 561 -> 547 ms of CPU a second, and the poses the same (6DoF 100 %,
+  490 a second, 4.2 ms old, 0.06 mm of noise in both). Not taken: 1.4 % of a core, for a room view whose first picture would come some 7 ms later.
+- Left alone, being the times at which samples arrive: the HAL's ~1160 polls a second and the SPI thread.
