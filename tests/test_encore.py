@@ -1398,11 +1398,11 @@ def test_a_game_that_stands_still_in_its_collector_is_ended_and_started_again_on
 
 
 def test_a_picture_is_handed_over_beside_the_pick(root, tmp_path, build_native):
-    """The page of vrcompositor's layer, as the engine reads it: held into the window after a pick, never without a page or with an old one; and the
-    display time told to a game, put right by whole periods only when it is wrong by one, and no more than once for the same mistake."""
+    """The page of vrcompositor's layer, as the engine reads it: held into the window after a pick, never without a page or with an old one; and how
+    far the display time told to a game is from the real one, for the log."""
     layer = Path(root) / "src/vklayer-steamvr/quest1_app_pick.h"
     engine = Path(root) / "src/questgames/files/src/encore/app_pick.h"
-    assert layer.read_bytes() == engine.read_bytes()
+    assert layer.read_bytes().replace(b"Identifier: MIT\n", b"Identifier: GPL-3.0-or-later\n") == engine.read_bytes()  # each its folder's licence
     exe = build_native(r"""
 #include <cassert>
 #include <cstdio>
@@ -1426,18 +1426,8 @@ int main(int, char** argv) {
   assert(said.frames == 6 && said.known == 3 && said.held == 2 && hold.said().frames == 0);
 
   encore::ToldTime time;
-  std::int64_t now = t;
-  const auto frames = [&](int n, std::int64_t wrong) {
-    for (int i = 0; i < n; ++i, now += period) time.shown(now + wrong + time.shift(), now + (i % 2 ? 3 : -3) * ms, period);
-  };
-  frames(720, 5 * ms);  // a part of a period: not a mistake
-  assert(time.shift() == 0 && time.error() > 4 * ms && time.error() < 6 * ms);
-  frames(720, -period + 2 * ms);  // told a period too early, for good
-  assert(time.shift() == period);
-  frames(720, 0);  // and no more
-  assert(time.shift() == 0);
-  frames(7200, 9 * period);  // nonsense: two at most
-  assert(time.shift() == -2 * period);
+  for (int i = 0; i < 72; ++i, t += period) time.shown(t + 5 * ms, t + (i % 2 ? 3 : -3) * ms);
+  assert(time.error() == 5 * ms);
   puts("ok");
 }
 """, lang="c++", flags=["-std=c++20", "-I" + str(Path(root) / "src/questgames/files/src")])

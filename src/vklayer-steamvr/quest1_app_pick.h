@@ -2,7 +2,7 @@
 // docs/quest-games.md, "Handed over beside the pick").
 //
 // SPDX-License-Identifier: MIT
-// The same file twice: src/vklayer-steamvr/quest1_app_pick.h (our Vulkan layer in vrcompositor, which writes the page) and
+// The same file twice, but for the licence of the folder it is in: src/vklayer-steamvr/quest1_app_pick.h (our Vulkan layer in vrcompositor, which writes the page) and
 // src/questgames/files/src/encore/app_pick.h (the engine of Encore's games, which reads it). tests/test_encore.py compares them.
 //
 // vrcompositor takes the newest picture that the GPU is done with, once a period. SteamVR lets a game's frame begin, and with it the one before be

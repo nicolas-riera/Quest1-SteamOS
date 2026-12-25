@@ -1,42 +1,34 @@
 // pick_hold.h: a game's picture is handed to SteamVR beside the moment at which vrcompositor takes one, never just at it (app_pick.h has why and
 // how; patches/32-beside-the-pick.patch, docs/quest-games.md "Handed over beside the pick").
 //
-// It also watches that the time a game is told for a frame is the one its picture is really shown at. The game's movement is worked out for that
-// time, and the hands are put where they will be then: a whole period wrong, and everything near trembles as the head turns with it.
+// It also notes how far the time a game is told for a frame is from the one its picture is really shown at.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <time.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 
 #include "encore/app_pick.h"
 
 namespace encore {
-// How far the display times that a game is told are from the real ones: a correction of whole periods, once the mean of 72 frames in a row is more
-// than 0.6 of one off, two at most. Less than that is the panels' own rate against the game's, or the picture's place in the period: not a mistake.
+// How far the display times that a game is told are from the real ones, for the log alone. Putting them right by whole periods was tried
+// (2026-12-25): over a real song the mean of 72 frames jumped by one or two periods and back each few seconds, and the correction with it.
 class ToldTime {
  public:
-  // What to add to SteamVR's own prediction.
-  std::int64_t shift() const { return shift_; }
-  // A frame was told `told` (with the shift) and is shown at `real`.
-  void shown(std::int64_t told, std::int64_t real, std::int64_t period) {
+  // A frame was told `told` and is shown at `real`.
+  void shown(std::int64_t told, std::int64_t real) {
     sum_ += told - real;
     if (++n_ < 72) return;
     error_ = sum_ / n_;
     sum_ = n_ = 0;
-    const auto off = error_ < 0 ? -error_ : error_;
-    if (period <= 0 || off * 10 < period * 6) return;
-    const auto periods = std::max<std::int64_t>(1, (off + period / 2) / period);
-    shift_ = std::clamp(shift_ - (error_ < 0 ? -periods : periods) * period, -2 * period, 2 * period);
   }
   void restart() { *this = {}; }
   std::int64_t error() const { return error_; }  // the last mean, told - shown
 
  private:
-  std::int64_t shift_ = 0, sum_ = 0, n_ = 0, error_ = 0;
+  std::int64_t sum_ = 0, n_ = 0, error_ = 0;
 };
 
 // The render thread's own.
