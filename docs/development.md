@@ -80,6 +80,10 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Controllers](controllers-native.md) | The Touch controllers through SyncBoss |
 | [Controller pairing](controller-pairing.md) | Steam's "Add controllers" page for the Touch controllers |
 | [WMR controllers](wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth, tracked by the headset's cameras |
+| [PSVR2 Sense controllers](controllers-psvr2.md) | A study: what they need over Bluetooth, and a parser of their reports; no controller at hand |
+| [Steam Frame controllers](controllers-steam-frame.md) | A study: buttons and motion over Bluetooth LE look likely, the position does not yet |
+| [Touch Pro controllers](controllers-touch-pro.md) | A study: why a retail one can't be paired |
+| [Vive controllers](controllers-vive.md) | A study: a radio of HTC's own, so not possible |
 | [Hand tracking](hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](quest1-lens.md) | Lens distortion, field of view and geometry |
 | [Display path](direct-scanout.md) | From SteamVR's frames to the panels, the re-projection, and the rates from 60 to 104 Hz |
@@ -98,11 +102,13 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
 | [The headset from its PC](pc-access.md) | Its files as a disk in the PC's explorer and a terminal in it, over the USB cable: what the PC app calls |
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
+| [Dual boot](dual-boot.md) | A study: SteamOS and Horizon OS on one headset, a selector at the start |
 | [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
 | [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
+| [Valve's kernel 7.2](kernel-7.2-study.md) | A desk study, not started: what moving from Meta's 4.4 would take, give and cost, and what to backport instead |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Kernel fixes](kernel-security.md) | Published fixes of Linux 4.4's stable trees, CIP and Qualcomm, brought into Meta's 4.4.205 |
@@ -126,6 +132,13 @@ tools/build-boot.sh image  work kernel-out boot-native-holo.img
 The parts that run on the headset (Monado, the SteamVR driver, the Vulkan layer) are built
 on the headset or cross-built in WSL. Their `build.sh` scripts and the `device/` scripts
 show how.
+
+The PC app is built for the system it runs on (Windows, in Git Bash, Linux or macOS); what it needs and how to run it
+while working on it are in [app/README.md](../app/README.md#build):
+
+```sh
+app/build.sh
+```
 
 Installing the whole system, from public downloads only, also into a file without a headset, is described in
 [installer/README.md](../installer/README.md) ("By hand").

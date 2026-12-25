@@ -119,6 +119,22 @@ main(void)
 	}
 	CHECK(filled > 5 && left > 5);
 	CHECK(core > 100 && blend > 100);
+	{ // how many texels a pixel: a panel of 1860x2048 texels over cells of 36x40 pixels, turned, with 2 texels a pixel
+		static struct q1_soa d;
+		static uint8_t m[41 * 41];
+		const float c = cosf(0.3f) * 2, si = sinf(0.3f) * 2;
+		for (int j = 0; j < 41; j++) {
+			for (int i = 0; i < 41; i++) {
+				const float x = 36.0f * (float)i, y = 40.0f * (float)j;
+				d.u[1][j * 41 + i] = (x * c - y * si) / 1860, d.v[1][j * 41 + i] = (x * si + y * c) / 2048;
+				m[j * 41 + i] = i > 10 && i < 20 && j > 5 && j < 15 ? 0x10 : 0;
+			}
+		}
+		CHECK(fabsf(q1_soa_density(&d, m, 41, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
+		CHECK(fabsf(q1_soa_density(&d, m, 41, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
+		CHECK(q1_soa_density(&d, m, 41, 20, 21, 1860, 2048, 36 * 40) == 0);
+		CHECK(q1_soa_density(&d, m, 41, 0, 0, 1860, 2048, 36 * 40) == 0);
+	}
 	// the rows a panel needs: every cell that is not beside it has its corners in them
 	for (int round = 0; round < 2000; round++) {
 		uint8_t m[41 * 41];

@@ -25,6 +25,7 @@ VRLINK = "/tmp/steamvr/logs/vrlink.txt"
 LAYER = "/tmp/quest1-compat-vrcompositor.log"
 HIDDEN = "/run/user/1000/quest1-dashboard-hidden"
 ROOM = "/dev/shm/quest1-roomview.shown"
+SPECTATED = "/tmp/quest1-spectator"
 SETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 USER = ["runuser", "-u", "steamos", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000", "HOME=/home/steamos",
         "LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64"]
@@ -293,6 +294,9 @@ class Bench:
             p.terminate()
             p.wait(10)
             log.close()
+            # (stopped so, it leaves its request: Monado went on making the picture, and every scene after "without a spectator" had one, 2026-12-25)
+            if os.path.exists(SPECTATED):
+                os.remove(SPECTATED)
 
 
 def main():
@@ -303,6 +307,8 @@ def main():
         sys.exit("no stream runs")
     m = re.findall(r"panels run at ([\d.]+) Hz", sh("journalctl", "-u", "monado", "-b", "--no-pager", "-o", "cat", "-g", "panels run at"))
     b = Bench(seconds, want, float(m[-1]) if m else 104)
+    if os.path.exists(SPECTATED):
+        print("a spectator's picture is made already (%s): the scenes without one have it too" % SPECTATED, flush=True)
     with open(SETTINGS, errors="replace") as f:
         walls = re.findall(r'CollisionBoundsFadeDistance"\s*:\s*([\d.]+)', f.read())
     with open("/sys/class/power_supply/battery/capacity") as f:

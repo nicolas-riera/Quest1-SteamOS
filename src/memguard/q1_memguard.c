@@ -418,9 +418,16 @@ int main(void)
 			continue;
 		}
 		nothing_logged = 0;
-		if (kill(pid, SIGKILL) == 0)
+		if (kill(pid, SIGKILL) == 0) {
 			say("%ld MB available, %.0f storage faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
 			    pid, mb);
+			// Encore tells the user why a game went (src/questgames, encore/ending.h): by its time, SteamVR kills with the same signal
+			FILE *f = fopen("/run/q1-memguard-ended", "we");
+			if (f) {
+				fprintf(f, "%d\n", pid);
+				fclose(f);
+			}
+		}
 		low_since = thrash_since = 0;
 		quiet_until = t + COOLDOWN_S;
 	}

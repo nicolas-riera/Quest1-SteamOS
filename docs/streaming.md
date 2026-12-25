@@ -3625,5 +3625,92 @@ quickest packets):
   pattern over 15 characters: the first version did not work for that reason, which only the trial on the headset showed.
 - **Headset to PC: the chip's firmware**, open (issue #183). It holds a packet for 100 ms, about two times in three after a silence, whatever its
   class and with power saving off. The driver hands it over at once, and a second packet right behind waits with it.
+  (Found the same day: protected management frames, next section.)
 
 Not checked: the warning itself in SteamVR on the PC, with the new version. Test: `tests/test_wifi_power.py`.
+
+## 2026-12-25: Wi-Fi alone: the stream was unusable, and the cable hid it
+
+Worn, a stream without the cable gave 9.5, 42, 65, then 68 pictures a second, the sound cut over and over; the next one, 89 to 104. The second had
+the USB cable in: vrlink sends over both links ("PEERED: false" in its log is the state at the start only; our shim counted the packets
+of one picture on both sockets). So **a bench with the cable in says nothing about Wi-Fi**: drop UDP on usb0 with iptables, and check
+that its counter stays still.
+
+**Cause: protected management frames (PMF, 802.11w) that only the access point knew of.** The router was set to WPA2/WPA3, which offers them.
+NetworkManager's default is "optional": wpa_supplicant then agrees on them with the access point (`pmf=1` in `wpa_cli status`), but tells the driver
+only when they are required, and Qualcomm's driver takes anything else for none (`MFPEnabled = (req->mfp == NL80211_MFP_REQUIRED)`; its
+own "Is PMF Assoc?" says 0). The firmware sends its management frames unprotected, and the access point drops those. What follows fits aggregation being
+asked for three times, 100 ms each, again and again; that part is a reading, no capture of the air was made. It does not take WPA3: WPA2-PSK-SHA256 on
+such an access point does it too, so the WPA3 patch (issue #178) is not the cause, though a network joined by SAE has it as well.
+
+Same boot, a new association for each turn, SteamVR up, 1200 questions to the router (50 a second), in the order they were run:
+
+| PMF | Answers later than 25 ms | Worst |
+| --- | --- | --- |
+| off | 0 | 24 ms |
+| on | 268 | 1068 ms |
+| off | 0 | 19 ms |
+| on | 233 | 1140 ms |
+| off | 0 | 6 ms |
+
+With PMF on, the packets wait up to 3 x 101 ms every 1.31 s and, after some associations, 1.1 s every 15 s. In a stream over Wi-Fi alone (104 Hz,
+SteamVR's own scene, the panels lit, nobody wearing the headset, 60 s each):
+
+| | PMF on | PMF off | PMF off, again |
+| --- | --- | --- | --- |
+| pictures a second, by 2 s | 91.8 to 102.2 | 101.7 to 103.8 | 101.8 to 104.0 |
+| silences over 100 ms, in the minute | 7, the longest 1180 ms | 0 | 0 |
+| the sound's buffer empty | 13 | 1 | 0 |
+| the router's answers: worst | 1194 ms | 38 ms | 9 ms |
+
+One more stream with PMF on, during which the headset was picked up, got ~1100 datagrams a second and no picture, then ended: the worn one's
+figures (~1200 a second, flat, in its stall record).
+
+**PMF as such is fine: required, the driver knows of them.** The router set to WPA3 only by its owner, joined with SAE and PMF required ("Is PMF Assoc? 1"): of 1200
+questions none answered later than 25 ms (worst 8.5); a stream of 60 s at 104 Hz, 102.2 to 104.1 pictures a second, no silence, the sound's buffer never empty, the
+router's worst answer 41 ms. That is what speaks most for the cause above.
+
+**Fix** (`device/holo-wifi.sh`): PMF are required or not used at all, never "optional". What the saved profile says decides:
+- For WPA2 (`wpa-psk`): WPA2 without PMF. NetworkManager's default is "disable" (`20-quest1-pmf.conf`), and wpa_supplicant takes no SAE without PMF
+  (`sae_check_mfp`), which NetworkManager puts beside WPA2 in every such profile.
+- For WPA3 (`sae`, what Steam makes as soon as the access point has WPA3, WPA2 beside it or not): WPA3 with PMF required, as saved. It is never joined with WPA2: another
+  access point of the same name could ask for that.
+- Saved for WPA2 where there is only WPA3 left: `q1-wifikeys` has it joined with WPA3, and with WPA2 again once that is offered. WPA2 that requires PMF: they are
+  required after the first refusal. Both are changes in NetworkManager's memory (`--temporary`); the saved profile and its password are not written.
+- `q1-wifipower` tells the chip again to stay awake after a new association: the driver goes back to power saving by itself, and the kernel drops an "off"
+  that it believes already said.
+
+**What is given up**, for a profile saved for WPA2: without PMF somebody nearby can forge a disconnection, as on any WPA2 network of before. The data is encrypted as before.
+
+`q1-wifiwatch` writes a line a minute in the journal while a stream runs (rate, width, retries, how long the router's answers take).
+
+**Checked on the headset:**
+- the profile as saved (`wpa-psk`), joined without PMF after a restart;
+- the router changed to WPA3 only while connected: joined again by itself 3 s later, one attempt; joined again too when the headset was put to sleep and the
+  network went off and on (the kernel refused that suspend, so it was no real sleep);
+- the router changed back to WPA2/WPA3: joined with WPA2 and without PMF 2 s after it was seen, the saved file not touched, none of 1200 answers later than 25 ms.
+
+These were earlier versions, which wrote the saved profile (the first two) and turned any WPA3 profile into WPA2 (all). The rule as it is above ran in the tests only.
+`tests/test_wifi_keys.py`, `test_wifi_power.py`, `test_wifi_watch.py` for the other cases.
+
+**Later that day, the version as it is** (a profile saved for WPA2, a WPA2/WPA3 access point, on a wall charger, nobody wearing the headset, 104 Hz, SteamVR's own scene):
+- ten starts, each after a sleep of 25 s (5 of them suspended all along, in the 5 others the kernel refused some or all attempts): joined 1 to 6 s after the wake, every one without PMF; once the
+  first picture was there, 88 a second and more within 4 s, ten times out of ten;
+- 10 min over Wi-Fi alone: 102.7 pictures a second on average, 101.7 at the 1st percentile; no gap over 100 ms, no silence, no empty sound buffer, no loss of the network; of 3301
+  answers of the router none over 9 ms.
+
+Five of the ten first asks were lost. Four right after the wake: Steam had dropped the PC ("ping timeout"), said "StartStream failed: not authenticated", and had it back 2 to 7 s after
+the ask; none of the five good ones had that. One, right after a restart of Steam, was passed on and got no reply. It is Steam's own reconnection.
+
+**Not checked:** a profile for WPA3 on a WPA2/WPA3 access point with PMF required (measured with WPA3 alone only; the refusals below
+came after an attempt of that kind); a WPA2 network that requires PMF; a profile that Steam makes; the
+power saving after an association, on the headset (the fault is read in the source); another access point; a stream longer than 10 min, a game, a worn headset.
+
+**Open:**
+- **A worse state, not explained.** From 14:22 to 14:38 of that day the headset sent about once a beacon (102 ms), at 40 MHz, with a retry for every second to tenth
+  packet, over three associations, **with PMF on and off**, with Steam and SteamVR stopped too. It was gone after a restart. Before it, the access point
+  had refused every authentication for 13 min (it had to be seen to by its owner), beginning right after five associations forced by hand in five minutes, the last one with SAE and
+  PMF required. Not provoked again: the network lost and joined around three sleeps (25 s, really suspended; 6 s twice, where the kernel never was), SteamVR, a stream, some fifteen associations. Not the kernel: Linux 4.4.205 and 4.4.302, three
+  associations each from a fresh start, gave the same good figures. Not the load, Bluetooth, power saving or a scan.
+- The driver could be told of optional PMF (`wlan_hdd_cfg80211_set_privacy()`, a new kernel): WPA2/WPA3 networks could then use them.
+- A stream ends when its network is joined anew; a short loss should only freeze it.

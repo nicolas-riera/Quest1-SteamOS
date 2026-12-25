@@ -336,26 +336,20 @@ static uint32_t qd_page_shown(uint32_t place)
 	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->pages[place], __ATOMIC_RELAXED) : 0;
 }
 
-//! What the panels' rate `hz` really is, in mHz, from Monado's page: measured when they run at it, also while they are off
-//! (the last period it published). 0 when there is no page.
+//! What the panels' rate `hz` really is, in mHz. 0 when there is no page of Monado's.
 static uint32_t qd_rate_mhz(uint32_t hz)
 {
-	if (!qd_vsync_mapped())
-		return 0;
-	return q1d_rate_mhz(hz, __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED));
+	return qd_vsync_mapped() ? q1d_rate_mhz(hz) : 0;
 }
 
 //! The display's modes: the rates the panels take (q1d_vsync::rates)
 static void qd_read_modes(void)
 {
 	uint32_t hz[Q1D_RATES] = {0};
-	int64_t period = 0;
-	if (qd_vsync_mapped()) {
+	if (qd_vsync_mapped())
 		for (int i = 0; i < Q1D_RATES; i++)
 			hz[i] = __atomic_load_n(&qd_vsync_page->rates[i], __ATOMIC_RELAXED);
-		period = __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED);
-	}
-	q1_modes_make(&qd_modes, hz, period);
+	q1_modes_make(&qd_modes, hz);
 }
 
 //! The calling thread made realtime if it is not already (SteamVR runs with CAP_SYS_NICE, as on desktop Linux).

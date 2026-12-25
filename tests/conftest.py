@@ -15,6 +15,24 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "installer"))
 
 
+NO_GLOBAL_SYNC = os.path.join(ROOT, "tests", "no_global_sync")
+
+
+@pytest.fixture(autouse=True)
+def no_global_sync(monkeypatch):
+    """The installer ends its steps with os.sync(), which waits for every file system of the PC, those of others too: one FUSE
+    mount without an answer, and the run stood still for good (2026-12-25, in WSL: a dozen of them, unkillable). Here and in the
+    Python programs that a test starts ("build" is one), it is the disks' own."""
+    if sys.platform == "linux":
+        code = os.path.join(NO_GLOBAL_SYNC, "sitecustomize.py")
+        real = os.sync
+        with open(code, encoding="utf-8") as f:
+            exec(compile(f.read(), code, "exec"), {"__name__": "sitecustomize"})
+        ours, os.sync = os.sync, real
+        monkeypatch.setattr(os, "sync", ours)
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [NO_GLOBAL_SYNC, os.environ.get("PYTHONPATH")])))
+
+
 @pytest.fixture
 def root():
     return ROOT

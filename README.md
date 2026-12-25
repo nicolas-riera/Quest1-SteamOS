@@ -107,7 +107,8 @@ Android underneath, and each installed game gets its entry in your Steam library
 ## For developers
 
 How the system is put together, the repository layout, the engineering notes of each area and how to build:
-[docs/development.md](docs/development.md). The rules for working on the headset are in [AGENTS.md](AGENTS.md);
+[docs/development.md](docs/development.md). To build the PC app: [app/README.md](app/README.md#build).
+The rules for working on the headset are in [AGENTS.md](AGENTS.md);
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and the open work is in the
 [issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues).
 

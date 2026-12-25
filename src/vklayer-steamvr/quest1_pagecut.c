@@ -22,12 +22,14 @@
 //   the whole of a session, and had every page drawn by SteamVR meanwhile (2026-12-24; quest1_page_hud.h).
 // "drawpage" in /tmp/quest1-layer turns it off.
 
+#include "quest1_appcopy.h"
 #include "quest1_page.h"
 #include "quest1_page_hud.h"
+#include "quest1_page_ring.h"
 
 #define QPG_IMGS 32
 #define QPG_VIEWS 128
-#define QPG_SETS 1024
+#define QPG_SETS 65536 //!< that many different sets were written: forgotten, and learnt again
 #define QPG_PIXELS (1280u * 720u) //!< a smaller panel is not worth it
 #define QPG_HOLD_NS 1000000000ull
 
@@ -42,16 +44,19 @@ static struct
 		VkDeviceMemory mem;
 		uint32_t w, h;
 		struct q1d_tex tex; //!< memory_size 0: its memory is not known
+		struct q1_page_ring ring;
 	} img[QPG_IMGS];
+	uint64_t shown;    //!< the image the panel showed last, and when
+	uint64_t shown_ns;
 	struct
 	{
 		uint64_t view, img;
 	} view[QPG_VIEWS];
 	unsigned next_view;
-	struct
-	{
-		uint64_t set, view;
-	} set[QPG_SETS]; //!< what a descriptor set's binding 9 holds
+	//! What a descriptor set's binding 9 holds: the two halves of the view's handle. (2026-12-25: a table of 1024 places, one a set. The set of a
+	//! panel that stands still is written once, and any other set of its place took it: SteamVR's settings went back to vrcompositor 0.1 s
+	//! after each of their pictures, and came to Monado again with the next one.)
+	struct q1_sizes set;
 	//! Q1D_PAGE's places
 	struct
 	{
@@ -108,7 +113,7 @@ static void qpg_note_image(VkImage img, const VkImageCreateInfo *ci)
 		for (int i = 0; i < QPG_IMGS; i++)
 			if (!qpg.img[i].img) {
 				qpg.img[i] = (struct qpg_img){(uint64_t)img, VK_NULL_HANDLE, ci->extent.width, ci->extent.height,
-				                              {0, (uint32_t)ci->format, ci->mipLevels, ci->usage, ci->flags, 0, 0}};
+				                              {0, (uint32_t)ci->format, ci->mipLevels, ci->usage, ci->flags, 0, 0}, {0}};
 				break;
 			}
 	}
@@ -192,21 +197,51 @@ static void qpg_note_writes(uint32_t n, const VkWriteDescriptorSet *w)
 		if (w[i].dstBinding != 9 || w[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || !w[i].descriptorCount)
 			continue;
 		pthread_mutex_lock(&qpg.lock);
-		const unsigned k = (unsigned)(((uint64_t)w[i].dstSet >> 4) * 2654435761u) % QPG_SETS;
-		qpg.set[k].set = (uint64_t)w[i].dstSet; // (two of the same place: the older one's panel is drawn as ever)
-		qpg.set[k].view = (uint64_t)w[i].pImageInfo[0].imageView;
+		if (qpg.set.n >= QPG_SETS) {
+			free(qpg.set.e);
+			qpg.set = (struct q1_sizes){0};
+		}
+		const uint64_t view = (uint64_t)w[i].pImageInfo[0].imageView;
+		q1_sizes_put(&qpg.set, (uint64_t)w[i].dstSet, (uint32_t)view, (uint32_t)(view >> 32));
 		pthread_mutex_unlock(&qpg.lock);
 	}
+}
+
+//! vkCmdPipelineBarrier: vrcompositor is about to draw the half-size level of one of them, and the smaller ones from it
+static void qpg_note_levels(uint32_t n, const VkImageMemoryBarrier *b)
+{
+	if (!qs_scene_w)
+		return;
+	for (uint32_t i = 0; i < n; i++) {
+		if (b[i].newLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || b[i].subresourceRange.baseMipLevel != 1)
+			continue;
+		pthread_mutex_lock(&qpg.lock);
+		struct qpg_img *e = qpg_find((uint64_t)b[i].image);
+		if (e)
+			e->ring.made++;
+		pthread_mutex_unlock(&qpg.lock);
+	}
+}
+
+//! Under qpg.lock: the panel shows this image now. Whether its half-size level is as new as its full size
+static bool qpg_shown(struct qpg_img *e)
+{
+	const uint64_t t = now_ns();
+	const struct qpg_img *was = qpg.shown != e->img && t - qpg.shown_ns < 100000000ull ? qpg_find(qpg.shown) : NULL;
+	qpg.shown = e->img;
+	qpg.shown_ns = t;
+	return q1_ring_shown(&e->ring, was && was->w == e->w && was->h == e->h);
 }
 
 //! Under qpg.lock: the image that `set` has at binding 9, if it is one of those.
 static struct qpg_img *qpg_of_set(uint64_t set)
 {
-	const unsigned k = (unsigned)((set >> 4) * 2654435761u) % QPG_SETS;
-	if (!set || qpg.set[k].set != set)
+	uint32_t lo, hi;
+	if (!q1_sizes_get(&qpg.set, set, &lo, &hi))
 		return NULL;
+	const uint64_t view = (uint64_t)hi << 32 | lo;
 	for (int i = 0; i < QPG_VIEWS; i++)
-		if (qpg.view[i].view && qpg.view[i].view == qpg.set[k].view)
+		if (qpg.view[i].view && qpg.view[i].view == view)
 			return qpg_find(qpg.view[i].img);
 	return NULL;
 }
@@ -412,7 +447,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 			if (!cut)
 				atomic_fetch_add(&qpg.n_behind, 1);
 			pthread_mutex_lock(&qpg.lock);
-			const struct qpg_img *e = cut ? qpg_of_set(s->set0) : NULL;
+			struct qpg_img *e = cut ? qpg_of_set(s->set0) : NULL;
 			place = e && e->tex.memory_size ? qpg_place(e) : -1;
 			struct q1d_page *f = &qpg.frame[s->idx];
 			cut = place >= 0 && (f->place == 0 || f->place == (uint32_t)place + 1);
@@ -423,6 +458,7 @@ static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struc
 				memcpy(was->u, s->u, sizeof(was->u));
 				memcpy(was->mesh, mesh, sizeof(was->mesh));
 				f->place = (uint32_t)place + 1;
+				f->levels = qpg_shown(e);
 				f->half[s->eye] = *p;
 			}
 			pthread_mutex_unlock(&qpg.lock);

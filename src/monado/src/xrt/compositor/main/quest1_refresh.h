@@ -161,8 +161,14 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 //! The kernel takes a rate after the next commit, or as the panels are powered up: the measured one must be there by then
 #define Q1_REFRESH_SETTLE_NS 1500000000ll
 //! Not before the panels have been lit that long: the display engine drops a rate written while it still comes up, and says nothing of it. 90
-//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25)
-#define Q1_REFRESH_LIT_NS 500000000ll
+//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25).
+//! Half a second until that evening; a write lost all the same is made again (below), and 104 to 90 has that much less of 72 on its way
+#define Q1_REFRESH_LIT_NS 200000000ll
+//! A rate is asked of the panels once nobody has asked for another for that long: somebody going through the list gets the one they stop at. In ten
+//! minutes of use a list was gone through from 104 to 60 and back to 90, each step a change (worn, 2026-12-25).
+#define Q1_REFRESH_STILL_NS 400000000ll
+//! ... and that long where it takes a power-up, the only change that anybody sees
+#define Q1_REFRESH_STILL_POWER_NS 1500000000ll
 //! A rate the panels take live and never ran at, with nothing wrong about them: the write was lost. So often again before the rate is blamed
 #define Q1_REFRESH_LOST 3
 //! Underruns are looked at from here on (the change itself may cost one)
@@ -170,6 +176,9 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 //! So many within Q1_REFRESH_UNDERRUN_NS, and the display engine cannot feed the panels at that rate
 #define Q1_REFRESH_UNDERRUNS 8
 #define Q1_REFRESH_UNDERRUN_NS 10000000000ll
+//! ... spread over so many calls (10 a second): a burst that is over says nothing. 104 Hz came up while a stream started, had some within a tenth of
+//! a second, and got a second power-up for it (worn, 2026-12-25); a display engine that starves has them in every one
+#define Q1_REFRESH_BURSTS 4
 //! The display engine starved for good, whatever the rate: so many within Q1_REFRESH_FLOOD_NS. The panels come up like that now and then:
 //! 104 to 72, worn, 2026-12-23: the right one in coloured lines, 357 underruns in less than 0.5 s, right again after the next power-up.
 #define Q1_REFRESH_FLOOD 30
@@ -205,6 +214,10 @@ struct q1_refresh
 	int64_t worn_ns[Q1D_RATES]; //!< worn at each, in all
 	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 	int64_t underruns_ns;
+	int64_t underruns_last; //!< the count at the last call,
+	uint32_t bursts;        //!< ... and how many calls since underruns_ns saw it go up
+	uint32_t want;          //!< asked for,
+	int64_t want_ns;        //!< ... since then
 	uint32_t again; //!< how often `now` had to be written again
 	uint32_t lost;  //!< ... because the panels never ran at it
 	uint32_t resets;  //!< how often the panels were powered down and up for underruns
@@ -296,9 +309,29 @@ q1_refresh_reset(struct q1_refresh *r, int64_t now)
 	return Q1_REFRESH_POWER | Q1_REFRESH_RESET;
 }
 
+//! The display engine's count is `underruns` now. `least`: so many make it one that starves, if they keep coming
+static inline bool
+q1_refresh_starves(struct q1_refresh *r, int64_t underruns, int64_t least)
+{
+	if (r->underruns >= 0 && underruns > r->underruns_last) {
+		r->bursts++;
+	}
+	r->underruns_last = underruns;
+	return r->underruns >= 0 && underruns - r->underruns >= least && r->bursts >= Q1_REFRESH_BURSTS;
+}
+
+//! Counted from here on
+static inline void
+q1_refresh_count(struct q1_refresh *r, int64_t underruns, int64_t now)
+{
+	r->underruns = underruns;
+	r->underruns_ns = now;
+	r->bursts = 0;
+}
+
 /*!
  * Called ~10 times a second. `want`: the rate asked for (0: none), `measured`: the one the vsyncs show, `on`: the panels
- * are lit (nothing is written otherwise: there is no vsync to measure), `worn`: somebody looks at them, `underruns`: the
+ * are lit (else there is no vsync to measure, and nothing is written but what the next power-up is to bring), `worn`: somebody looks at them, `underruns`: the
  * display engine's count (-1: unknown), `te`: the time of the panel's last frame signal (0: unknown). Returns what to do
  * (enum q1_refresh_do).
  */
@@ -314,22 +347,30 @@ q1_refresh_step(struct q1_refresh *r,
 {
 	const int64_t dt = r->last_ns > 0 ? now - r->last_ns : 0;
 	r->last_ns = now;
-	if (!on) {
-		r->asked_ns += dt;
-		r->on_ns = 0;
-		r->underruns = -1;
-		return Q1_REFRESH_NOTHING;
+	if (want != r->want) {
+		r->want = want;
+		r->want_ns = now;
 	}
-	if (r->on_ns == 0) {
-		r->on_ns = now;
-	}
-	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 	// nobody says: the rate stays; one the panels do not take, or that did not hold: 72
 	const int asked = q1_refresh_index(r, want);
 	uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
 	if (to != 0 && to == r->resting && now - r->rest_ns < Q1_REFRESH_REST_NS) {
 		to = 0;
 	}
+	const bool power = r->link[to] != r->link[r->now];
+	const bool still = now - r->want_ns >= (power ? Q1_REFRESH_STILL_POWER_NS : Q1_REFRESH_STILL_NS);
+	if (!on) {
+		r->asked_ns += dt;
+		r->on_ns = 0;
+		r->underruns = -1;
+		// chosen while nobody wears the headset, or a stream's rate and the stream is over: the panels come up on the right link, not on the
+		// other one to go dark once more in front of the eyes (worn, 2026-12-25). Not a rate that is new here: somebody is to see that one come
+		return power && still && (to == 0 || (r->trusted & 1u << to) != 0) ? q1_refresh_go(r, now, to) : Q1_REFRESH_NOTHING;
+	}
+	if (r->on_ns == 0) {
+		r->on_ns = now;
+	}
+	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 	if (measured == q1_refresh_hz(r)) {
 		r->settled = true;
 		if (r->link[r->now] != 0 && since > Q1_REFRESH_SETTLE_NS) {
@@ -345,11 +386,11 @@ q1_refresh_step(struct q1_refresh *r,
 			if (r->settled || r->now == 0) {
 				// it was there and something took it away, or the way back did not take: once more; 72 the one way and
 				// then the other (it is refused live on the faster link, and a power-up changes nothing within a link)
-				const bool power = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
+				const bool cycle = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
 				r->asked_ns = now;
 				r->settled = false;
 				r->underruns = -1;
-				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
+				return r->n < 2 ? Q1_REFRESH_NOTHING : cycle ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 			}
 			wrong = true;
 		}
@@ -359,20 +400,19 @@ q1_refresh_step(struct q1_refresh *r,
 			r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
 		}
 		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_FLOOD) {
+			if (q1_refresh_starves(r, underruns, Q1_REFRESH_FLOOD)) {
 				const int todo = q1_refresh_reset(r, now);
 				if (todo != Q1_REFRESH_NOTHING) {
 					return todo;
 				}
 			}
 			if (r->underruns < 0 || now - r->underruns_ns >= Q1_REFRESH_FLOOD_NS) {
-				r->underruns = underruns;
-				r->underruns_ns = now;
+				q1_refresh_count(r, underruns, now);
 			}
 		}
 	} else {
 		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
+			if (q1_refresh_starves(r, underruns, Q1_REFRESH_UNDERRUNS)) {
 				// a rate this headset was worn at: the panels may have come up wrong, that first
 				const int todo = (r->trusted & 1u << r->now) != 0 ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
 				if (todo != Q1_REFRESH_NOTHING) {
@@ -381,8 +421,7 @@ q1_refresh_step(struct q1_refresh *r,
 				bad = true;
 			}
 			if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {
-				r->underruns = underruns;
-				r->underruns_ns = now;
+				q1_refresh_count(r, underruns, now);
 			}
 		}
 		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
@@ -426,7 +465,7 @@ q1_refresh_step(struct q1_refresh *r,
 		r->trusted &= ~(1u << r->now);
 		return q1_refresh_go(r, now, 0) | Q1_REFRESH_FAIL;
 	}
-	if (to != r->now && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
+	if (to != r->now && still && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
 		return q1_refresh_go(r, now, to);
 	}
 	if (r->now != 0 && worn && r->settled && (r->trusted & 1u << r->now) == 0 &&

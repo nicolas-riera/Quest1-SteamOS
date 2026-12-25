@@ -283,7 +283,7 @@ struct direct_page
 	int spect_fd;       //!< ... and for the spectator's device
 	VkImage image;
 	VkDeviceMemory mem;
-	VkImageView view;
+	VkImageView view[2]; //!< its full size and, if there is one, its half-size level (q1_page_level)
 	bool failed;
 };
 
@@ -329,6 +329,8 @@ struct direct_vk
 	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
 	//! last `page_free` where the frame holds nothing
 	uint32_t page_edge[2], page_in[2], page_free[2];
+	float page_density[2]; //!< the panel's texels for each pixel of the panels, by half (q1_soa_density)
+	uint32_t page_level;   //!< the level of its texture read (q1_page_level)
 	uint32_t ncore[2];  //!< after the inner ones: those wholly in the sharp inset (warp_split_core), of them first ncfree where the frame holds nothing
 	uint32_t ncfree[2];
 	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
@@ -612,7 +614,9 @@ struct mdp_direct
 	uint32_t pred_n;
 	bool alone;             //!< the frame shown last is Steam Link VR's picture and nothing else
 	uint32_t alone_n;       //!< for how many vsyncs (quest1_tick_lead.h)
-	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep)
+	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep); less than 0: before it
+	int64_t early_until_ns; //!< the ticks come early until then (q1_tick_early)
+	int64_t tick_took_ns;   //!< from the last tick to its commit's end, less the commit's wait in the kernel; 0: no commit
 	int64_t commit_ioctl_ns; //!< how long the last MSMFB_ATOMIC_COMMIT took
 	//! This tick's warp (for the late-commit log): mesh build, submit-to-fence wait, GPU execution
 	int64_t tick_mesh_ns, tick_wait_ns;
@@ -818,6 +822,14 @@ streaming_unworn(void)
 	return on;
 }
 
+static void
+vsync_sleep_until(int64_t ns)
+{
+	struct timespec w = {(time_t)(ns / U_TIME_1S_IN_NS), (long)(ns % U_TIME_1S_IN_NS)};
+	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
+	}
+}
+
 static void *
 vsync_thread_func(void *ptr)
 {
@@ -825,6 +837,8 @@ vsync_thread_func(void *ptr)
 	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
 	struct vsync_pub pub = {0};
 	int64_t lead_ns = Q1D_TICK_LEAD_NS;
+	int64_t ticked = 0; //!< the vsync the last tick was for
+	bool early = false;
 	vsync_page(&pub);
 
 	// Each vsync this thread warps and commits the next image within one period, 13.9 ms at 72 Hz. As a normal
@@ -869,6 +883,16 @@ vsync_thread_func(void *ptr)
 			if (t->direct.knobs.lead_ms != MDP_TICK_LEAD_DEFAULT_MS) {
 				lead_ns = (int64_t)(t->direct.knobs.lead_ms * 1e6);
 			}
+			const bool was = early;
+			early = q1_tick_early(&t->direct.early_until_ns, t->direct.tick_took_ns, lead_ns, mdp_period_ns(), os_monotonic_get_ns());
+			if (early) {
+				lead_ns = mdp_period_ns() + Q1_TICK_EARLY_NS;
+			}
+			static unsigned logged;
+			if (early != was && logged++ < 40) {
+				U_LOG_W("mdp: direct: the ticks come %s (a warp's commit took %.2f ms from its tick)", early ? "early" : "after the vsync again",
+				        (double)t->direct.tick_took_ns / 1e6);
+			}
 			vsync_publish(&pub, ts, lead_ns);
 		}
 		os_thread_helper_lock(&t->vsync_thread);
@@ -902,14 +926,29 @@ vsync_thread_func(void *ptr)
 			if (lead_ns > 0 && lead_ns < period - 800000) {
 				int64_t wake = ts + period - lead_ns;
 				if (wake > os_monotonic_get_ns()) {
-					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
-					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
-					}
+					vsync_sleep_until(wake);
 				}
 				t->direct.tick_offset_ns = wake - ts;
 			}
 		}
-		direct_tick(t, ts);
+		if (ts <= 0 || ts - ticked > mdp_period_ns() / 2) { // (not ticked for early, below)
+			direct_tick(t, ts);
+			ticked = ts > 0 ? ts : ticked;
+		}
+		if (ts > 0 && early && t->direct.client_fd >= 0 && t->unblanked) {
+			// the next vsync's tick, before that vsync comes. The buffers that this one freed are looked at first
+			const int64_t next = ts + mdp_period_ns(), wake = next - Q1_TICK_EARLY_NS;
+			if (wake > os_monotonic_get_ns()) {
+				vsync_sleep_until(wake);
+			}
+			nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
+			if (nfences > 0 && poll(p + 2, nfences, 0) > 0) {
+				direct_handle_fences(t, p + 2, nfences);
+			}
+			t->direct.tick_offset_ns = -Q1_TICK_EARLY_NS;
+			direct_tick(t, next);
+			ticked = next;
+		}
 		os_thread_helper_lock(&t->vsync_thread);
 	}
 	os_thread_helper_unlock(&t->vsync_thread);
