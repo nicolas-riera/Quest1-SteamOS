@@ -1,0 +1,16 @@
+# Version updates for the workflows' actions only: they are named by their major version (@v4), and a new major is
+# otherwise noticed when GitHub retires the old one. One pull request a month at most. It builds no image: prebuilt.yml's
+# plan job sees nothing of the boot images or the binaries in a change of a workflow.
+# The app's crates (app/) have no version updates: Dependabot's security pull requests cover what has an advisory.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
