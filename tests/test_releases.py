@@ -25,6 +25,7 @@ class Hub:
 
     def __init__(self):
         self.rel, self.states, self.runs, self.die, self.offered = {}, {}, {}, None, []
+        self.merged = {}  # {the same: its pull requests}
         self.who = {}  # {the commit of the release before, or None: who has commits since}
 
     def _call(self, name):
@@ -100,6 +101,9 @@ class Hub:
 
     def people(self, before, commit):
         return self.who.get(before, [])
+
+    def pulls(self, before, commit):
+        return self.merged.get(before, [])
 
 
 def git(d, *a):
@@ -272,24 +276,27 @@ def test_what_a_release_is_made_of(tmp_path):
 
 def test_the_text_of_a_release(w):
     """Nothing to write before the button is pressed: the first release alone says that it is, each has the lines that came since the
-    one before, and the accounts whose commits it holds."""
-    w.hub.who[None] = ["ann", "bob"]
+    one before, in the maintainer's own part, then its pull requests, and the accounts whose commits it holds."""
+    w.hub.who[None], w.hub.merged[None] = ["ann", "bob"], [(4, "fix: 100 % less", "bob"), (7, "feat: b", "ann")]
     w.push(1, feature="**Hands**")
     first = w.release(2)
     text = w.hub.rel[first[0]]["notes"]
-    assert first[0] == "v0.1.0" and "first public release" in text and "\n## What's new\n\n- **Hands**\n\n" in text
-    assert "**Made by** @ann, @bob\n" in text and "Installing erases the headset" in text and "compare" not in text and "%" not in text
+    assert first[0] == "v0.1.0" and "first public release" in text and "\n\n- **Hands**\n\n<!-- ...to here" in text
+    assert "\n### Pull requests\n\n- fix: 100 % less by @bob in #4\n- feat: b by @ann in #7\n\n## Install" in text
+    assert text.index("## What's new") < text.index("Yours to write") < text.index("Hands") < text.index("Pull requests") < text.index("## Install")
+    assert "**Made by** @ann, @bob\n" in text and "Installing erases the headset" in text and "compare" not in text and "%(" not in text
 
     w.hub.who[first[1]] = ["cat"]
     w.push(3, feature="**Sleep**")
     second = w.release(4)
     text = w.hub.rel[second[0]]["notes"]
-    assert second[0] == "v0.2.0" and "first public release" not in text and "\n## What's new\n\n- **Sleep**\n\n" in text and "Hands" not in text
+    assert second[0] == "v0.2.0" and "first public release" not in text and "\n\n- **Sleep**\n\n" in text and "Hands" not in text
     assert "**Made by** @cat\n" in text and "ann" not in text and "https://github.com/o/r/compare/v0.1.0...v0.2.0" in text
 
     tag, _ = w.release(5)  # no new feature, nobody known to GitHub
     text = w.hub.rel[tag]["notes"]
-    assert tag == "v0.2.1" and "\n## What's new\n\nFixes and improvements.\n\n" in text and "Made by" not in text and "Sleep" not in text
+    assert tag == "v0.2.1" and "\n\nFixes and improvements.\n\n" in text and "Made by" not in text and "Sleep" not in text
+    assert "Pull requests" not in text
 
 
 def test_the_page_of_features():
@@ -297,6 +304,15 @@ def test_the_page_of_features():
     with open(os.path.join(ROOT, releases.NOTES), encoding="utf-8") as f:
         lines = releases.features(f.read())
     assert lines and len(set(lines)) == len(lines)
+
+
+def test_the_pull_requests_of_a_release(monkeypatch):
+    """Those whose merge it holds, wherever they were merged; never another's."""
+    hub, asked = releases.GitHub("o/r"), []
+    monkeypatch.setattr(releases, "git", lambda *a: asked.append(a) or "m1\nm3")
+    monkeypatch.setattr(hub, "gh", lambda *a: '["2026-12-03","m3",9,"c","ann"]\n["2026-12-02","m2",8,"b","ann"]\n["2026-12-01","m1",7,"a","bob"]\n')
+    assert hub.pulls("old", "new") == hub.pulls(None, "new") == [(7, "a", "bob"), (9, "c", "ann")]
+    assert asked == [("rev-list", "^old", "new"), ("rev-list", "new")]
 
 
 def test_who_has_commits_in_a_release(monkeypatch):

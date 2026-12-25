@@ -1,6 +1,6 @@
 # How a version reaches headsets. Only a code owner can do it.
-#  0. Nothing to write first: its text is made of the lines that docs/release-notes.md got since the last release and of who has commits
-#     in it, its number is the next one.
+#  0. Nothing to write first: its text is made of the lines that docs/release-notes.md got since the last release, of its pull requests
+#     and of who has commits in it, its number is the next one.
 #  1. Actions tab, "release", "Run workflow", from main: the test version becomes a DRAFT release, the very files that were
 #     tested. Refused unless its unit tests and the test of the whole system (full-image.yml) are green and it is the commit
 #     that someone ran on a headset. Nobody is told of a draft, and no headset sees it.

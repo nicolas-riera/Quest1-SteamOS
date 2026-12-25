@@ -55,10 +55,11 @@ that all versions share. That is why an update can be interrupted, and why going
   the headsets that took the bad one; `quest1-update rollback` is quicker there. A withdrawn release stays on the page as a
   prerelease, and its number is not used again. Not covered: Holo's packages, when the two releases pin different ones, stay at
   the newer state (pacman does not go down); the version before that the headset kept has its own.
-- **Its text makes itself** (`TEXT` in `tools/ci/releases.py`), so that the button can be pressed at any time: a download button for each PC app; the new features,
-  which are the lines that [release-notes.md](release-notes.md) got since the last release, or "Fixes and improvements." when there are none; how to install and to update;
+- **Its text makes itself** (`TEXT` in `tools/ci/releases.py`), so that the button can be pressed at any time: a download button for each PC app; what is new; how to install and to update;
   and the accounts that have commits in it, named with an @, from which GitHub draws its row of faces, "Contributors". The first release alone also says that it is the first.
-  A change that brings a feature adds its line to that page; a push of it alone makes no new test version. The maintainer edits the draft on GitHub.
+  What is new begins with the maintainer's own part, between two comments that only the editor on GitHub shows. The lines that [release-notes.md](release-notes.md) got since the
+  last release are there to begin with: a change that brings a feature adds its line to that page, and a push of it alone makes no new test version. Then come the
+  pull requests that the release holds.
 - **Its number**, when none is given: 0.1.0 for the first, then the second number goes up with new features, the third without. It stays below 1.0 as long as SteamOS's
   own on the headset does.
 - **What GitHub cannot see** is why step 4 is there: it has no panels, tracking, GPU or SteamVR.

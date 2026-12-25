@@ -102,6 +102,14 @@ class GitHub:
                       each + ' | .author | select(.type? == "User") | .login').split()
         return sorted(dict.fromkeys(out), key=out.count, reverse=True)
 
+    def pulls(self, before, commit):
+        """The pull requests whose merge is in commit and not in before (None: all), one into another's branch too: [(number, title, account)],
+        the first merged first; no bots'. GitHub's own list ("generate notes") counts from the last tag, which here is the test version's."""
+        held = set(git("rev-list", *(["^" + before] if before else []), commit).split())
+        out = self.gh("api", "--paginate", "repos/%s/pulls?state=closed&per_page=100" % self.repo, "--jq",
+                      '.[] | select(.merged_at != null and .user.type == "User") | [.merged_at, .merge_commit_sha, .number, .title, .user.login] | tojson')
+        return [tuple(p[2:]) for p in sorted(json.loads(l) for l in out.splitlines() if l) if p[1] in held]
+
     def create(self, tag, commit, title, notes, kind):
         self.gh("release", "create", tag, "-R", self.repo, "--target", commit, "--title", title, "--notes", notes, "--" + kind)
 
@@ -274,13 +282,12 @@ def features(text):
 FIRST = """**The first public release.** Valve's SteamOS runs directly on the Oculus Quest 1, the way the Steam Frame runs it, with no Android \
 underneath.
 
-![SteamOS on the Oculus Quest](https://raw.githubusercontent.com/%s/%s/docs/steamos-on-quest.webp)
-
 """
 TEXT = """%(buttons)s%(first)s## What's new
 
-%(news)s
-
+<!-- Yours to write, from here... -->
+%(news)s<!-- ...to here. -->
+%(pulls)s
 ## Install
 
 | The headset runs Horizon OS | It runs SteamOS already |
@@ -295,16 +302,19 @@ TEXT = """%(buttons)s%(first)s## What's new
 Use it at your own risk. This project is not affiliated with Meta or Valve."""
 
 
-def text_for(repo, tag, commit, before, news, people):
-    """A release's text. before: the last one's tag, None for the first. news: features()'s lines. people: who has commits in it."""
+def text_for(repo, tag, commit, before, news, people, pulls):
+    """A release's text. before: the last one's tag, None for the first. news: features()'s lines, which the maintainer goes over on GitHub.
+    people: who has commits in it. pulls: its pull requests, (number, title, account)."""
     site = "https://github.com/" + repo
     built = "[Built from %s](%s/tree/%s)" % (commit[:7], site, commit)
     if before:
         built = "[Every change since %s](%s/compare/%s...%s) · %s" % (before, site, before, tag, built)
     # (GitHub makes the row of faces "Contributors" below a release's text by itself, from the accounts that the text names with an @)
     by = "**Made by** %s\n\n" % ", ".join("@" + x for x in people) if people else ""
-    return TEXT % {"buttons": buttons(repo, tag, APPS), "first": "" if before else FIRST % (repo, commit), "site": site, "people": by, "built": built,
-                   "news": "\n".join("- " + n for n in news) or "Fixes and improvements."}
+    merged = "\n### Pull requests\n\n%s\n" % "\n".join("- %s by @%s in #%d" % (title, who, n) for n, title, who in pulls) if pulls else ""
+    said = "\n".join("- " + n for n in news) or ("" if pulls else "Fixes and improvements.")
+    return TEXT % {"buttons": buttons(repo, tag, APPS), "first": "" if before else FIRST, "site": site, "people": by, "built": built,
+                   "news": said and "\n%s\n\n" % said, "pulls": merged}
 
 
 def buttons(repo, tag, apps):
@@ -378,7 +388,8 @@ def draft(hub, version="", tried="", apps=(), **kw):
     with tempfile.TemporaryDirectory() as t:
         tag, commit, before, news = ready(hub, t, version, tried, **kw)
         msha = sha256(os.path.join(t, MANIFEST))
-        hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before[0], news, hub.people(before[1], commit)), "draft")
+        hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before[0], news, hub.people(before[1], commit),
+                                               hub.pulls(before[1], commit)), "draft")
         try:
             hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *apps)
             with tempfile.TemporaryDirectory() as o:
