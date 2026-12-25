@@ -54,10 +54,15 @@ RegisterForDevicePropertyChange`: one native listener for a device's property se
 callbacks come and go. 2 s after the last of these, one at a time, a listener nobody has any more is given back and the
 others are asked for anew, as each render did: what a SteamVR restart does to an old listener is not known. The values
 themselves are read as before."""
-import base64, json, os, socket, struct, sys, time, urllib.request
+import base64, functools, glob, json, os, socket, struct, sys, time, urllib.request
 
 PORT = 8080
 TARGET = 'SharedJSContext'
+# Steam draws the dashboard's page at 1920x1080, 1280x720 CSS pixels at a scale of 1.5. On the dashboard that is 2 texels for each pixel of the
+# panels, and the page costs the GPU by its texels. With this file the page's window is opened as Steam opens its remote video's, without the
+# scale (EBrowserCreationFlags.DisableDPIScale): 1280x720 texels, 1.4 a pixel, the same layout. Off without the file, until somebody who
+# wears the headset has judged the text (issue #47, docs/performance.md, 2026-12-25). It counts when SteamVR starts, as the window opens.
+ONE_TO_ONE = os.path.expanduser('~/.config/quest1/steam-page-one-to-one')
 PATCH = r'''(() => {
   const state = [];
   const o = window.overlayStore;
@@ -249,6 +254,26 @@ PATCH = r'''(() => {
       state.push('patched');
     }
   }
+  // The dashboard's page without its scale of 1.5 (ONE_TO_ONE): its window is opened with the flag that says so
+  const flags = {on: false /* ONE_TO_ONE */};
+  if (typeof window.open !== 'function') {
+    state.push('no-open');
+  } else if (window.open.__q1VRScale) {
+    window.open.__q1VRScale.on = flags.on;
+    state.push('ok');
+  } else {
+    const orig = window.open, NO_SCALE = 8388608;  // EBrowserCreationFlags' DisableDPIScale
+    const wrapped = function (url, ...more) {
+      try {
+        if (flags.on && typeof url === 'string' && /[?&]vrOverlayKey=valve\.steam\.gamepadui\.main(&|$)/.test(url))
+          url = url.replace(/([?&]createflags=)(\d+)/, (m, name, v) => name + (v | NO_SCALE));
+      } catch (e) {}
+      return orig.call(this, url, ...more);
+    };
+    wrapped.__q1VRScale = flags;
+    window.open = wrapped;
+    state.push('patched');
+  }
   // Motion smoothing is not ported: without its value the quick menu does not draw the switch (issue #59)
   const props = window.VRPathProperties;
   const hmd = props?.find((p) => typeof p.toObject === 'function' && p.M?.()?.fields?.motion_smoothing_value);
@@ -270,6 +295,23 @@ PATCH = r'''(() => {
   }
   return state.join(' ');
 })()'''
+
+
+@functools.lru_cache(1)  # (this service starts with Steam, and Steam's files change before that)
+def flag_known(steamui=os.path.expanduser('~/.local/share/Steam/steamui')):
+    """Steam's scripts still give the flag the value that the patch sets: after an update that moved it, the window opens as Steam wants."""
+    for f in glob.glob(steamui + '/*.js'):
+        try:
+            with open(f, 'rb') as h:
+                if b'[e.DisableDPIScale=8388608]' in h.read():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def patch(one_to_one):
+    return PATCH.replace('false /* ONE_TO_ONE */', 'true') if one_to_one else PATCH
 
 
 def evaluate(ws_url, expr, timeout=5.0):
@@ -332,7 +374,7 @@ def main():
             targets = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT, timeout=3))
             t = next((t for t in targets if t.get('title') == TARGET and t.get('webSocketDebuggerUrl')), None)
             if t:
-                state = evaluate(t['webSocketDebuggerUrl'], PATCH)
+                state = evaluate(t['webSocketDebuggerUrl'], patch(os.path.exists(ONE_TO_ONE) and flag_known()))
         except (OSError, ValueError) as e:
             state = 'no Steam UI' if isinstance(e, (ConnectionError, urllib.error.URLError)) else 'error: %s' % e
         if state != last and set(str(state).split()) != {'ok'}:

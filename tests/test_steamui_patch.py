@@ -8,6 +8,7 @@ and SetOptions in Steam's SharedJSContext and drops that one protobuf field. Thi
 messages in the two protobuf shapes; the headset's NetworkManager accepting the profile is checked on the device.
 """
 import base64
+import importlib.util
 import json
 import re
 import shutil
@@ -78,7 +79,9 @@ class HmdSettings {
   toObject(t = !1) { return HmdSettings.toObject(t, this); }
 }
 class Tabs { static M() { return { fields: { tabs: {} } }; } static toObject(t, msg) { return { tabs: 1 }; } }
+const opened = [];
 globalThis.window = {
+  open(url, name, features) { opened.push([url, name, features]); return 'popup'; },
   VRPathProperties: [Tabs, HmdSettings],
   SystemNetworkStore: store,
   overlayStore: new OverlayStore(),
@@ -100,6 +103,11 @@ const msgs = %s;
 // as steamui calls them: Connect(message), SetOptions(deviceId, message)
 for (const [name, fn, s] of msgs)
   out.push([name, fn === 'Connect' ? device.Connect(s) : device.SetOptions(3, s), ...calls[calls.length - 1].slice(1)]);
+const url = (flags, key) => 'about:blank?createflags=' + flags + '&browserType=2&vrOverlayKey=' + key;
+const main = 'valve.steam.gamepadui.main';
+for (const u of [url(0, main), url(2, main) + '&useragent=x', url(0, main + 'menu'), url(0, 'valve.steam.gamepadui.bar'), 'about:blank'])
+  window.open(u, 'n', 'f');
+out.push(opened);
 out.push([[...store.m_mapNetworkAccessPoints].filter(([k, e]) => !e.isLoopback).map(([k]) => k), store.m_bIsConnectedToANetwork]);
 out.push(new HmdSettings({ display_brightness_user_value: 0.5, motion_smoothing_value: false }).toObject());
 console.log(JSON.stringify(out));
@@ -110,11 +118,11 @@ LO = ["lo", 3, 5, 0x7F000001]
 USB = ["usb0", 1, 5, 0xC0A84D01 - (1 << 32)]
 
 
-def run(tmp_path, messages, entries=(LO, USB)):
+def run(tmp_path, messages, entries=(LO, USB), text=None):
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    script = HARNESS % (json.dumps(entries), json.dumps(patch_text()), json.dumps(messages))
+    script = HARNESS % (json.dumps(entries), json.dumps(text or patch_text()), json.dumps(messages))
     (tmp_path / "harness.js").write_text(script, encoding="utf-8")
     r = subprocess.run([node, str(tmp_path / "harness.js")], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
@@ -137,8 +145,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -161,7 +169,7 @@ def test_real_networks_stay(tmp_path):
 
 
 def test_waits_for_steam_to_list_the_devices(tmp_path):
-    assert run(tmp_path, [], [])[0].split()[-2] == "wait"
+    assert run(tmp_path, [], [])[0].split()[-3] == "wait"
 
 
 def test_motion_smoothing_switch_has_no_value(tmp_path):
@@ -265,3 +273,31 @@ def test_device_property_listeners_left_alone_when_they_look_different(tmp_path)
     out = listeners(tmp_path, patch=text)
     assert "no-device-properties" in out["state"].split()
     assert out["click"] == [90, 90]
+
+
+def service():
+    spec = importlib.util.spec_from_file_location("steamui_patch", PATCHER)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_the_dashboards_page_without_its_scale(tmp_path):
+    """#47: with the switch, the page's window and no other is opened with DisableDPIScale; without it Steam's own calls go through."""
+    m = service()
+    asked = [u for u, *_ in run(tmp_path, [], text=m.patch(False))[-3]]
+    out = run(tmp_path, [], text=m.patch(True))[-3]
+    assert all(o[1:] == ["n", "f"] for o in out)
+    assert asked[0].startswith("about:blank?createflags=0&") and asked[1].startswith("about:blank?createflags=2&")
+    assert out[0][0] == asked[0].replace("createflags=0", "createflags=8388608")
+    assert out[1][0] == asked[1].replace("createflags=2", "createflags=8388610")
+    assert [o[0] for o in out[2:]] == asked[2:]
+
+
+def test_a_flag_that_moved_is_left_alone(tmp_path):
+    m = service()
+    (tmp_path / "a.js").write_text("e[e.DisableDPIScale=16777216]=`DisableDPIScale`")
+    assert not m.flag_known(str(tmp_path))
+    (tmp_path / "b.js").write_text("e[e.DisableDPIScale=8388608]=`DisableDPIScale`")
+    m.flag_known.cache_clear()
+    assert m.flag_known(str(tmp_path))
