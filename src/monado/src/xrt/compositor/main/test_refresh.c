@@ -315,7 +315,7 @@ test_failures(void)
 		// the kernel does not take it
 		struct sim s = headset(BOTH);
 		s.stuck = true;
-		run(&s, hz, true, true, 10000 * MS);
+		run(&s, hz, true, true, (hz == 104 ? 180000 : 10000) * MS); // (104: power-ups in between, below)
 		CHECK(s.failed && s.kernel == 72 && s.trial);
 		// the display engine cannot feed them: back within a second, and not again however long it is asked for
 		s = headset(BOTH);
@@ -357,7 +357,7 @@ test_failures(void)
 		CHECK(s.panels == hz && !s.failed);
 		s.panels = 72;
 		s.stuck = true;
-		run(&s, hz, true, true, 10000 * MS);
+		run(&s, hz, true, true, (hz == 104 ? 180000 : 10000) * MS);
 		CHECK(s.failed && q1_refresh_hz(&s.r) == 72);
 		// the way back does not take at first: insisted on
 		s = headset(BOTH);
@@ -452,18 +452,35 @@ test_came_up_wrong(void)
 	s.wrong = 1;
 	run(&s, 104, true, true, 3000 * MS);
 	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
-	// the power-up to 104 brings no picture (90 to 104 under a stream, 2026-12-24): the next one does, 104 stays on offer.
-	// One such try for a rate that is new, three for one worn before
+	// power-ups to 104 that bring no picture (about every other one when they follow each other, 2026-12-25): tried again, new rate or worn
+	// before; then 72 for a while, and 104 comes by itself. It is never off the offer for that
 	for (int known = 0; known < 2; known++) {
-		for (int times = 1; times <= 4; times++) {
+		for (int times = 1; times <= 15; times++) {
 			s = headset(BOTH);
 			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 3 | 1u << 4 : 1u << 3);
 			run(&s, 90, true, true, 5000 * MS);
 			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
-			run(&s, 104, true, true, 15000 * MS);
-			CHECK(s.failed == (times > (known ? 3 : 1)) && s.panels == (s.failed ? 72 : 104));
+			run(&s, 104, true, true, 10000 * MS);
+			CHECK(!s.failed && s.r.failed == 0 && (times > 3 || s.panels == 104));
+			run(&s, 104, true, true, 90000 * MS);
+			CHECK(!s.failed && s.r.failed == 0 && s.panels == 104);
+			// and all is forgotten: the next bad one has its tries again
+			CHECK(s.r.misses == 0 && s.r.rests == 0 && s.r.resting == 0);
 		}
 	}
+	// while it rests, the others are there at once
+	s = headset(BOTH);
+	run(&s, 72, true, true, 5000 * MS);
+	s.no_link = 5;
+	run(&s, 104, true, true, 12000 * MS);
+	CHECK(!s.failed && s.panels == 72 && s.r.rests == 1);
+	run(&s, 90, true, true, 2000 * MS);
+	CHECK(!s.failed && s.panels == 90);
+	// never one vsync at it: given up in the end
+	s = headset(BOTH);
+	s.stuck = true;
+	run(&s, 104, true, true, 180000 * MS);
+	CHECK(s.failed && s.kernel == 72 && s.r.rests == 3);
 	// it does not help: three times a minute, no more
 	s = headset(BOTH);
 	s.wrong = 1000;
