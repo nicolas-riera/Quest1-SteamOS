@@ -4,8 +4,8 @@
 
 Everything we added to the headset was in English whatever its language (owner).
 
-**One source**: `src/q1lang/lang/en.json`, and one file per language with the same keys, the 29 of the PC app (`app/lang`),
-which are Steam's client languages. `src/q1lang/q1lang.py` reads them; `device/holo-steamvr.sh` and `device/holo-qam.sh`
+**One source**: `src/q1lang/lang/en.json`, and one file per language with the same keys, the 29 of the PC app (`app/lang`)
+which are Steam's client languages (its UwU is not one: Steam could never choose it). `src/q1lang/q1lang.py` reads them; `device/holo-steamvr.sh` and `device/holo-qam.sh`
 install it as `/usr/local/lib/q1lang`. A missing key, a language of Steam we have no file for (Arabic, Malay) or an
 unreadable file gives English. No right-to-left language.
 

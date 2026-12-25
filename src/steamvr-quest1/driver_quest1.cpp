@@ -54,6 +54,7 @@
 #include "quest1_lens_model.h"
 #include "controllers.h"
 #include "quest_game.h"
+#include "rate_choice.h"
 #include "wmr.h"
 
 #include <atomic>
@@ -198,7 +199,7 @@ struct PanelRate
 	uint32_t rates[Q1D_RATES] = {Q1D_HZ_BASE}; //!< those they take, 72 first; 0: no more
 	int64_t period = 0;                     //!< ns, measured
 	//! What `rate` really is, in Hz
-	float Hz(uint32_t rate) const { return q1d_rate_mhz(rate, period) / 1000.0f; }
+	float Hz(uint32_t rate) const { return q1d_rate_mhz(rate) / 1000.0f; }
 	uint32_t Count() const
 	{
 		uint32_t n = 0;

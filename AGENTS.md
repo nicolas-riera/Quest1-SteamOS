@@ -183,7 +183,7 @@ does and why, page by page). What a change there needs:
 
 - **Look at it**: `cargo run --example gallery -- FOLDER 1280x800 en dark [page...]` makes pictures of the pages with made-up contents, no
   headset, no window on the screen. In 480x600 too, and in a long language (German) and Thai or Japanese.
-- **Words**: every string is a key of `app/lang/en.json`, in all 29 files (`cargo test` compares them). No sentence that
+- **Words**: every string is a key of `app/lang/en.json`, in all 30 files (`cargo test` compares them). No sentence that
   explains a title, no warning that talks down to the user. The logs are in English whatever the language.
 - **A feature of the headset** that comes, changes or goes: its tip (`tip-1`... in `app/lang`, shown during an installation) and the
   website (`site/`, all languages; `site/assets/app` holds the gallery's pictures).

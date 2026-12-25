@@ -458,11 +458,14 @@ def test_sound_closed_for_the_suspend(tmp_path):
         assert w.suspends == 2 and not is_open[0]
         w.m["spawn_wake"].assert_called_once_with("audio", True)
         assert w.ns["sound_back"]() and is_open[0] and set(modes.values()) == {0o660}
-    # a suspend that the kernel refused, then the button: the codec was not reset, the sound is only opened again
-    w = World([(5, "button")])
-    w.ns.update(sound_close=lambda: True, suspend=lambda: (False, None))
-    w.run(tmp_path)
-    w.m["spawn_wake"].assert_called_once_with("sound", True)
+    # a suspend that the kernel refused, then the button: it can refuse with the devices suspended already, the codec reset
+    # and the speakers off (2026-12-25), so the whole of the sound comes back, as after a real sleep
+    for close in (lambda: True, lambda: False):
+        w = World([(5, "button")])
+        w.ns.update(sound_close=close, suspend=lambda: (False, None))
+        w.run(tmp_path)
+        w.m["spawn_wake"].assert_called_once_with("audio", True)
+    # closed, and no suspend tried after it: only opened again
     w.ns.update(LOCK=str(tmp_path / "lock"), run_stack=Mock(return_value="ok"), sound_back=Mock(), audio_back=Mock())
     w.ns["wake_worker"]("sound", True)
     w.ns["sound_back"].assert_called_once()

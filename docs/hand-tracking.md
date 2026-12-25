@@ -1225,3 +1225,98 @@ The first is the one to try: it takes no frame from the head or the controllers.
 in frames exposed for the head's tracking; that the v72 engine takes them through `q1engines`; what the engines cost together (the
 controllers' camera thread took 109 ms of CPU a second with the controllers asleep, and the DSP is shared with the head's); that the
 controllers stay awake. Then the driver has to give one hand and one controller.
+
+## 2026-12-25 Multimodal: the first try, made ready (issue #177; nothing run on the headset)
+
+**[R]** read in our sources, Meta's binaries or the headset's configuration file (a local copy); **[M]** measured earlier, here;
+**[G]** guessed. One hand and one controller has never run.
+
+### The configuration
+
+`/system/etc/cameramuxmode/config.json` **[R]**: each mode has `frameConfiguration` (the frame kinds that alternate),
+`consumerToFrameTypesMap` (which engine gets which) and `frameTypeToExposureAlgorithmMap`. Only `cameramuxmodeservice` holds its
+path; trackingservice asks that service by binder. trackingservice picks a mode by name from the hands preferences (`default`,
+`HandTracking`, `HandTrackingUseIOT`), so ours needs no new name: it goes **in place of the two hands modes**, and is `default` with
+one consumer more, `HandTrackingEngine: [HEADSET]`. `default` itself is unchanged: with the hands preference off, nothing differs from
+today **[G]** (the service also answers for one consumer's frame kinds over all modes, which trackingservice may use at its start:
+step 3 of the try is there for that).
+
+| | How |
+| --- | --- |
+| Made | at run time from the headset's own file, in `/run/q1track` (nothing of Meta's in the repository, no partition written) |
+| Put in place | a drop-in in `/run/systemd/system/android-cameramuxmode.service.d/` with `BindReadOnlyPaths=`, then the stack restarted (as `powerhint.json` and the v72 binds) |
+| Chosen | `hand_tracking_enabled true`; `multimodal_hands_and_controllers_enabled true` so that unused controllers are not put to sleep after 5 s |
+| Undone | preferences false, drop-in removed, stack restarted; a reboot removes the drop-in by itself (not the preferences, which are in `/data`) |
+
+### The try (`tools/headset-dev/multimodal_try.py`)
+
+One worn slot of about 10 minutes, the headset in Meta tracking mode, both Touch controllers. Copy the script to `/root`, then
+`timeout 30 python3 /root/multimodal_try.py check` (reads only; expected `ready`) and `timeout 900 python3 /root/multimodal_try.py run`.
+It says before each step what to do, restarts Meta's tracking twice through `/root/q1restart.sh` (as `main`, so worn does not block
+it; `WHO=` to change), undoes everything when it ends or is cut (a timer too, after 15 min), and leaves the hands setting as it was.
+Risks: ~30 s without tracking at each restart; a trackingservice that does not take the file (crash, or no frames): the undo, or a reboot.
+
+| Step | Configuration | Hands and controllers |
+| --- | --- | --- |
+| 1 | Meta's, `default` | both controllers held: the baseline |
+| 2 | Meta's, `HandTracking` | controllers down, both hands: what hands give today |
+| 3 | ours bound, `default` | as 1: must equal 1 |
+| 4 | ours, hands on | right controller held and moved, left hand free |
+| 5 | ours, hands on | both controllers lying, both hands |
+| 6 | undone | as 1: must equal 1 |
+
+Each step prints: HEADSET and CONTROLLER frames a second (camtap's rings; HAND frames are not tapped), the head's and each
+controller's share of samples with a tracked position, q1trackd's valid head samples, the tracked hand samples a second and hand
+(q1handsd), q1engines' frame and result counts, CPU per thread of trackingservice and q1handsd, all cores' load, and what
+`cameramuxmodeservice` says it runs.
+
+| Figure | Passes if |
+| --- | --- |
+| HEADSET / CONTROLLER frames, steps 4 and 5 | each as in step 1 (~30/s **[G]**) |
+| Head: valid samples, position tracked | no lower than step 1. Any loss is a no |
+| Right controller in 4, both in 5 | tracked as in 1, connected 100 % through the step (no sleep after 5 s) |
+| Left hand in 4 | the first thing to prove: tracked samples at all; good from ~20/s and step 2's rate |
+| CPU of trackingservice, all cores | step 4 compared with 1 and 2 (hands mode was ~130 % of a core against ~93 % worn **[M]**) |
+
+What a failure says: no hand but CONTROLLER frames there: the hand engine refuses HEADSET frames or their exposure is wrong for
+hands (the HEADSET exposure is the head tracker's; our auto exposure of the hands then moves a setting no frame uses, and finds its
+way back after **[R]**). CONTROLLER frames gone or controllers untracked: trackingservice stops the constellation engine in hands mode
+whatever the mode says **[G]**, and the next thing to read is its `TrackingFidelityService`. Mux not switched: its own log line
+`Can't find mode` or `Failed to parse`.
+
+### What has to change for one hand and one controller (after a try that passes)
+
+| File | Change | Size **[G]** |
+| --- | --- | --- |
+| `device/holo-android-tracking.sh` | `setup()` makes the file and the drop-in, as `v72_dropin`; a mark in `/run/q1track` for the others; a way to turn it off | ~30 lines |
+| `src/q1track/q1handsd.c`, `q1hands_shm.h` | with the mark: the multimodal preference on, `hand_tracking_enabled` as the driver asks, a third mode `BOTH` in the shared memory (version 4) | ~30 |
+| `src/q1track/q1engines_expo.c` | only HAND frame sets measured | ~5 |
+| `src/steamvr-quest1/controllers_update.cpp`, `hand_hold.h`, `hands.cpp` | the switch per side (below) | ~150, and tests |
+| `src/steamvr-quest1/controllers.cpp` | haptics stopped for the side that is a hand, not for both (`wantHands`) | ~3 |
+| `src/steamvr-quest1/handviz_shm.h`, `src/v4l2shim/quest1_vrlink.c` | a "this side is a hand" per hand in place of `hands_mode()` for both | ~20 |
+| texts | the setting's text says the cameras cannot do both (`src/q1lang/lang`, every language), README, site, the app's tip | |
+
+**The camera mode then follows "any controller put down", not "both".** With both held it stays `default`, so the hand engine costs
+nothing then; and since both modes carry the CONTROLLER frames, switching no longer takes the other controller away.
+
+**The switch rules, per side** (today's are global: `wantHands`, `ShowPutDown`, `MayTake`'s "other hand near", `handsArmed`):
+
+- A side becomes a hand when its controller is put down (`PutDown`, unchanged) and its hand is seen in front, away from both
+  controllers: from the live pose of the one that is tracked, from the last place of one that is not. Both put down: both change
+  together, as now (user, 2026-12-23: no hand and controller mixed by accident at the start).
+- Back to the controller: a touch or a button on that side's controller only, never a motion (unchanged). OpenXR now says it,
+  the controllers no longer sleeping; libossdk's `controller_events` stay for one that sleeps anyway.
+- A hand holding a controller still (`HeldStill`) still ends the try for that side.
+- A side's controller stays drawn where it lies until its own hand is taken. Between a Touch and a WMR controller: unchanged; only
+  the hand side's WMR one is put aside (`Quest1WmrSetIgnored`).
+- Tests: `test_hand_hold.cpp` gains the cases one held and one down, the other side's touch, a hand at the tracked controller.
+
+### SteamVR and Steam Link VR
+
+- **SteamVR**: each side is its own tracked device with its own pose and skeleton component (section 5), so one carrying a hand and
+  the other a controller is nothing special to it **[R]** (our driver; no worn or fake-hand run of the mixed case).
+- **Steam Link VR**: the protocol is per hand everywhere our shim touches it **[R]**: properties `0x0e` / `0x0f` per side
+  (`hands_on[h]`), the `kind` byte of each hand's entry in `03 01`, one `03 17` per hand (sections 16, 21, 22). Only our
+  `hands_mode()` is global. Whether the PC's SteamVR takes one hand device and one controller at once has not been tried, and
+  Valve's Android client may never send that **[G]**. To try without this camera mode: a fake hand on one side only
+  (`tools/headset-dev/vrlink-fakehand.patch`) with the shim's per-side change, in a stream.

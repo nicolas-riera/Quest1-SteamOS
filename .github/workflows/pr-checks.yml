@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Public SDK headers for the compile checks (OpenVR, OpenXR, Vulkan; cloned, never committed)
         run: |
@@ -103,8 +103,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.9"
       - run: python -m pip install pytest
@@ -118,7 +118,7 @@ jobs:
     env:
       VERSION: 1.7.12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           curl -fsSL --retry 5 -o al.tgz "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
           curl -fsSL --retry 5 "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_checksums.txt" |
@@ -138,7 +138,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
@@ -156,7 +156,7 @@ jobs:
         run: sh tools/ci/mac-smoke.sh app/Quest1-SteamOS.dmg smoke
       # the pages, the screen, and the app itself for whoever has a Mac
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-macos-pictures
           path: |
@@ -164,7 +164,7 @@ jobs:
             smoke
           retention-days: 14
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-macos
           path: app/Quest1-SteamOS.dmg

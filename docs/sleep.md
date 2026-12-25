@@ -491,3 +491,14 @@ name and finds it too. The service no longer ends when the call fails.
 
 Checked on that headset: a press of 1.4 s written to the button's input device opened Steam's power menu (read in its web UI), and
 the service did not restart. The owner's own short press then put it to sleep.
+
+## 2026-12-25: no sound after a sleep that the kernel refused
+
+The owner, minutes after a short sleep: Steam without a sound. PipeWire, Steam's stream and the PCM all ran; the codec's `Speaker
+Switch` and `Headphone Switch` were both off. The kernel had refused that suspend twice with -EBUSY, **after every device was suspended**
+("suspend of devices complete", then "resume of devices complete", 1 s apart), so the codec had been reset as in a real sleep. The
+wake took a refused suspend for one that had touched nothing: it only opened the sound card again, and nobody turned the
+speakers on. (`holo-audio output speaker` brought the sound back at once.)
+
+Now a wake brings the whole of the sound back as soon as one suspend was tried, refused or not. Checked by a unit test
+(`tests/test_sleep.py`), not yet by a refused suspend on the headset.

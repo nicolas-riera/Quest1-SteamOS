@@ -111,3 +111,46 @@ def test_what_failed_once_is_asked_for_again(root):
     assert init.index("warp_make(t)") < init.index("warp_unmake(t)") < init.rindex("failed_ns =")
     tick = (monado / "comp_window_mdp_tick.c").read_text(encoding="utf-8")
     assert "commit_raw && !D->lens && direct_commit(" in tick, "the eyes as rendered are never shown as they are"
+
+
+SETS = r"""
+#include <pthread.h>
+#include <stdio.h>
+#include "%s/src/vklayer-steamvr/quest1_appcopy.h"
+typedef uint64_t VkDescriptorSet, VkImageView;
+enum { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2 };
+typedef struct { VkImageView imageView; } VkDescriptorImageInfo;
+typedef struct { VkDescriptorSet dstSet; uint32_t dstBinding, descriptorCount, descriptorType; const VkDescriptorImageInfo *pImageInfo; } VkWriteDescriptorSet;
+static int qs_scene_w = 1;
+#define QPG_VIEWS 4
+#define QPG_SETS 65536
+struct qpg_img { uint64_t img; };
+static struct { pthread_mutex_t lock; struct { uint64_t view, img; } view[QPG_VIEWS]; struct q1_sizes set; } qpg = {PTHREAD_MUTEX_INITIALIZER};
+static struct qpg_img *qpg_find(uint64_t i) { static struct qpg_img e; e.img = i; return &e; }
+@WRITES@
+@OF@
+int main(void)
+{
+	// the panel's set is written once; 60000 others after it, of any number, take nothing from it (2026-12-25)
+	const uint64_t page = 0x7f28013830ull, view = 0x7f20f2c5a0ull;
+	qpg.view[2].view = view, qpg.view[2].img = 7;
+	for (uint64_t i = 0; i < 60000; i++) {
+		VkDescriptorImageInfo ii = {i ? 0x7f30000000ull + i * 16 : view};
+		VkWriteDescriptorSet w = {i ? 0x7f40000000ull + i * 48 : page, 9, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ii};
+		qpg_note_writes(1, &w);
+		if (!qpg_of_set(page) || qpg_of_set(page)->img != 7 || (i && qpg_of_set(w.dstSet))) {
+			printf("lost after %%llu\n", (unsigned long long)i);
+			return 1;
+		}
+	}
+	return 0;
+}
+"""
+
+
+def test_a_still_panel_stays_known(root, build_native):
+    s = (Path(root) / "src/vklayer-steamvr/quest1_pagecut.c").read_text(encoding="utf-8")
+    code = (SETS % Path(root).as_posix()).replace("@WRITES@", cut(s, "//! vkUpdateDescriptorSets", "//! vkCmdPipelineBarrier"))
+    code = code.replace("@OF@", cut(s, "//! Under qpg.lock: the image that `set` has at binding 9", "//! Under qpg.lock: the place of an image"))
+    r = subprocess.run([build_native(code, lang="c", flags=["-pthread"])], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout

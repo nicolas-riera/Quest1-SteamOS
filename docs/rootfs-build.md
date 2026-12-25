@@ -126,6 +126,8 @@ before, with `shim`: `wpa_supplicant` asks as the patch makes of it, and what co
 | WPA3 | the same refusal | WPA3, an address, internet | 2 (required) |
 
 So a headset that was on a WPA2 network lost it too when the router went to WPA2/WPA3, until `q1-wifikeys` took SAE out of the profile: from then on WPA2 again.
+**Since later that day a profile saved for WPA2 joins a WPA2/WPA3 network with WPA2**, without protected management frames: with "optional" ones the stream was
+unusable (docs/streaming.md, "Wi-Fi alone"). One saved for WPA3 stays WPA3. `q1-wifikeys` no longer takes SAE out of wpa_supplicant's network.
 A new connection right after a cut one is refused once (status 30, "try again later": the access point still protects the old one) and passes 2 to 10 s later.
 
 **Not checked**: the patched kernel itself on the headset; roaming between access points; WPA3 that only allows hash-to-element (6 GHz, which this chip does not

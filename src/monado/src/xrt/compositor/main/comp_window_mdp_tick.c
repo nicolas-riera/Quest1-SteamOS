@@ -169,7 +169,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 		}
 		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
-		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
+		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = D->tick_took_ns = 0;
 		memset(D->tick_st, 0, sizeof(D->tick_st));
 		D->tick_gpu_ms = 0;
 		warp_lens_setup(t);
@@ -404,6 +404,10 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			U_LOG_W("mdp: direct: the head is tracked again");
 		}
 		int64_t done = os_monotonic_get_ns() - vsync;
+		if (committed) {
+			const int64_t waited = D->commit_ioctl_ns > U_TIME_1MS_IN_NS / 2 ? D->commit_ioctl_ns : 0;
+			D->tick_took_ns = done + vsync - entered - waited;
+		}
 		if (committed && done > period) {
 			D->stats.late++;
 			// each one is a frame shown a vsync late (a jump while the head moves): where its time went
@@ -452,7 +456,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
 		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
-		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
+		        s->age_ms_max, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
 		        D->knobs.display_delay_ms);
 		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
 		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
