@@ -69,7 +69,7 @@ def test_alive_reads_comm_without_forking():
 %s
 sleep 5 &
 pid=$!
-read -r comm < /proc/$pid/comm
+comm=; while [ "$comm" != sleep ]; do read -r comm < /proc/$pid/comm; done # (the shell's own copy until it has become sleep: a busy PC)
 alive "$pid" "$comm" || { echo "own comm did not match"; exit 1; }
 alive "$pid" nosuchname && { echo "a wrong name matched"; exit 1; }
 alive "" nosuchname && { echo "an empty pid matched"; exit 1; }
