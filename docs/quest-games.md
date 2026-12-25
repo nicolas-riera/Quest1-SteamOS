@@ -324,6 +324,48 @@ batches a second either way. Whether it was behind at all in these runs was not 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
 
+### The game's own frames, worn (2026-12-25)
+
+The owner wore it and was far from 72, worst in the menu, with skipped pictures that made the view tremble. Our figure of that hour was 71.8: vrcompositor's rate, which shows a picture at each of its vblanks,
+new or not. SteamVR's own count for the second run: 9847 presents, 5274 dropped, 5111 reprojected.
+
+What the game made, by its engine's log, in windows of 300 frames, the headset worn, panels at 90 Hz with SteamVR at 72 [M]:
+
+| | frames a second |
+| --- | --- |
+| the menu, once loaded | 53 to 71 |
+| songs, nothing open | 68 to 70 in the first run, 70 to 72 in the second (one window of 60: the headset was off for a second) |
+| the dashboard or the room view open, vrcompositor compositing as it should | 36, 38 and 47 |
+| the start of a song with the dashboard open | 27 |
+
+These are frames made. How many of them are shown was not known: the layer says it now, every 5 s ("an app's own pictures": new ones a second, frames that showed the one before again, pictures never shown, the longest).
+
+**Three causes, each with its change; none of the three is measured on the headset yet.**
+
+1. **Ten seconds after each change between menu and song.** The menu is 1216x1344 an eye, a song 1008x1120. Monado composites the game's picture out of buffers of its size, and the old ones went only after 10 s without use;
+   vrcompositor composited meanwhile, which costs the GPU more. 8 such changes in the two runs, 73 s in all [M, the layer's log]. In the menu: 60 and 53 frames a second in such ten seconds, 67, 71 and 64 in the 13 s after them [M, one spell,
+   the menu just loaded, so not all of it need be this]. Now the buffers go once three frames in a row had another size and no frame shows one of them, at most once a second (`q1_app_refit`).
+2. **The game's memory in swap.** 14000 to 31000 pages a minute read back; the starts of two songs stood still for 1.3 and 1.8 s, 7663 and 2078 pages waited for [M]. Its cgroup had no `memory.low`. It has a group of its own with 900 MB
+   (`src/memguard/q1_webtrim.h`): the game had 740 to 790 MB of its own. Nothing is locked: others are reclaimed first. With the 1744 MB kept for SteamVR, the dashboard, Monado, the tracking and the sound, 1166 of the headset's 3810 MB stay for the kernel, the GPU and Steam. Under
+   120 MB available the protection goes until there are 200 again, since with everything protected this kernel takes from all alike.
+3. **A wait at each frame's end** for the copy of the frame before [G that it costs frames; read in the code]. It protects a picture from being drawn over while it is copied. Each copy is now waited for just before its own picture's turn (`needed_at`).
+
+**The dashboard open is another case** and none of the three explains it: 36 and 38 frames a second with the picture composited by Monado all the while. What the log has of it: Monado's warp took 3.6 to 4.7 ms of GPU instead of 2.1 to 2.4, 90 times a second, so 4.5 to 5.9 ms in each 13.9
+instead of 2.6 to 3.0; vrcompositor cleared 74 to 88 % of its eyes instead of next to nothing, and drew Steam's page itself ("something through it") rather than leave it to Monado. With the game's 5.5, vrcompositor's 1.6, Steam's page 1.5 and the copy 0.8 of the bench above, that is 14 to 15 ms of work for 13.9 ms [G: the sum of two
+different sessions]. At panels of 72 Hz the warp would take 1 ms less.
+
+Measured (`cut.py`: made and shown, the worst 5 s in a row, the first 10 s after each change of size apart), panels at 90 Hz, walls as SteamVR has them, the recorded head:
+
+| | made, worst 5 s | shown, worst 5 s | shown again, never shown | stalls |
+| --- | --- | --- | --- | --- |
+| before: menu, first 10 s; the rest | | | | |
+| before: song, first 10 s; the rest | | | | |
+| before: back in the menu, first 10 s; the rest | | | | |
+| the buffers alone: the same six | | | | |
+| all three: the same six | | | | |
+
+Left for the second time: panels at 72, 80 and 104 Hz, the dashboard, the room view, the spectator.
+
 ### An exception's cost (2026-12-24)
 
 Beat Saber was pressed into the menu in the middle of a song's start, and threw some 30 `NullReferenceException` in each frame from then on: 47 ms a frame, 20 frames a second. Each cost 1.5 ms [M, perf: 47 % of
