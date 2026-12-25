@@ -45,8 +45,11 @@ Where Meta (or Android or Qualcomm before it) had changed the same code, our beh
   merge holds more often than either side (`wake_up_pollfree()`, a configfs lock init, a UFS release).
 
 Compiler: 4.4.302 refuses GCC older than 5.1 on arm64 (6eedcd6389, GCC bug 63293: stack accesses below the stack pointer). The
-build uses Android's GCC 4.9, as Meta's does; the check is left out of the resolution until the compiler is changed or that GCC
-is shown to carry the fix. This was already the case before the merge.
+build uses Android's GCC 4.9, as Meta's does, and the check is left out of the resolution: that GCC carries the fix. Its sources
+(android.googlesource.com/toolchain/gcc, `gcc-4.9`, DATESTAMP 20150123, the date in the prebuilt's `--version`) have the GCC
+4.9 branch's backport in their ChangeLog ("2014-11-04 Jiong Wang, Wilco Dijkstra, PR target/63293: add barriers before stack
+adjustment") and its `need_barrier_p` stack ties in `aarch64_expand_epilogue()` (checked 2026-12-25). Clang or a newer GCC
+would be a project of its own.
 
 ### What 4.4.206 to 4.4.302 changes in paths measured here
 
@@ -111,7 +114,6 @@ stay on: Steam's sandbox, bubblewrap, Flatpak, FEX and Lepton need them.
 - From 4.4.302, left out where Meta's code differs (above): rawmidi's resize fixes (718eede1ee, 41d7b56544), the SCSI disk's
   optimal I/O size (02497727e5), memblock's bottom-up start (1b89be5687, unused on arm64), the IPv6 VRF rework (09d96c8d1b), and
   everything in files not built here.
-- The compiler: GCC 4.9 against 4.4.302's minimum of 5.1 on arm64 (above).
 - Bluetooth: the L2CAP channel and socket lifetime series (needs a larger part of CIP's series), the 48-byte limit on signalling
   packets and the pairing changes (they may refuse real devices; to be tried with the controllers).
 - af_unix: CVE-2026-64109 (`unix_stream_data_wait`): its author says the fix does not suit kernels before 6.5.
