@@ -292,7 +292,7 @@ int main(int argc, char **argv)
 	View v;
 	double library_scroll = 0;
 	Covers covers;
-	Child child, browser, steam;
+	Child child, browser, steam, front;
 	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
 	v.cover = [&](const Game &g, double w) { return covers.get(g, w); };
 	v.words.load(env("ENCORE_WORDS", "/usr/local/lib/q1lang/lang/en.json"), v.words.words);
@@ -418,11 +418,14 @@ int main(int argc, char **argv)
 			m.steam_due = steam_free = false, steam.start({"python3", Lib + "/encore-setup.py", "steam"});
 		else if (m.steam_due && steam_free && steam.in >= 0)
 			steam.stop(); // a game came or went: its entry does not wait for the others' pictures
-		pollfd p[5] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},
-			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}};
+		// SteamVR closed the dashboard as the game was to start
+		if (m.front_due && !front.pid)
+			m.front_due = false, front.start({"python3", Lib + "/encore-setup.py", "front"});
+		pollfd p[6] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},
+			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		poll(p, 5, dirty ? 0 : -1);
+		poll(p, 6, dirty ? 0 : -1);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
 				run(m.ended());
@@ -439,6 +442,8 @@ int main(int argc, char **argv)
 				    fprintf(stderr, "encore: encore-cli takes no address\n");
 		    }) && again)
 			again = false, open_page();
+		if (p[5].revents)
+			front.read_lines([](const std::string &) {});
 		if (p[4].revents)
 			steam.read_lines([&](const std::string &s) { steam_free |= bool(Json::parse(s)["entries"]); });
 		if (p[2].revents && !covers.cli.read_lines([&](const std::string &s) { dirty |= covers.line(Json::parse(s)); }))

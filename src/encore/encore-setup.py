@@ -9,6 +9,7 @@
   encore-setup.py steam wait       the same once Steam is up (the first start of the headset)
   encore-setup.py files            the APKs and ZIPs that can be installed, newest first: the home folder (Downloads, what
                                    was copied from a PC: docs/pc-access.md) and USB storage
+  encore-setup.py front            the dashboard on Encore's window, once it is there (a game did not run: it says why)
   encore-setup.py vrkey GAME       (encore-run) a game's application key in SteamVR, by itself on a line
   encore-setup.py remove           delete the engine (the games and the account stay)
 
@@ -279,7 +280,7 @@ def vrdash(*what):
     """Our program on SteamVR (src/steamvr-quest1/vrdash.cpp)."""
     env = dict(os.environ, LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64")
     try:
-        subprocess.run(["vrdash", *what], env=env, timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.run(["vrdash", *what], env=env, timeout=12, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.SubprocessError):
         pass  # the user can press the tab; SteamVR learns of a game at its start
@@ -453,13 +454,37 @@ def vr_key_of(key):
     return vr_key(key, number if isinstance(number, int) else None)
 
 
+# SteamVR for arm64 reads the second alone, and left out every game without it: no name, no picture, no "Up next" (2026-12-25)
+PROGRAM = {"binary_path_linux": "/usr/local/bin/encore", "binary_path_linux_arm": "/usr/local/bin/encore"}
+
+
+def renew_manifest():
+    """A manifest of an Encore before 2026-12-25 gets what it lacked, for a game that is started before Encore's window is opened."""
+    try:
+        with open(VRMANIFEST, encoding="utf-8") as f:
+            manifest = json.load(f)
+        old = [a for a in manifest["applications"] if any(a.get(k) != v for k, v in PROGRAM.items())]
+        for app in old:
+            app.update(PROGRAM)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return
+    if old:
+        write_manifest(json.dumps(manifest, indent=1) + "\n")
+
+
+def write_manifest(text):
+    with open(VRMANIFEST + ".new", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(VRMANIFEST + ".new", VRMANIFEST)
+
+
 def vr_manifest(want, state):
     """SteamVR's manifest of the installed games; one that was uninstalled is not in it."""
     apps = []
     for key, game in want.items():
         if key == APP:
             continue
-        app = {"app_key": vr_key(key, state.get(key)), "launch_type": "binary", "binary_path_linux": "/usr/local/bin/encore",
+        app = {"app_key": vr_key(key, state.get(key)), "launch_type": "binary", **PROGRAM,
                "arguments": "play " + key, "strings": {"en_us": {"name": " ".join(game["name"].split())}}}
         picture = os.path.join(art(key)[1], "wide.jpg")
         if os.path.exists(picture):
@@ -505,9 +530,7 @@ def register(want, state):
                 forget_rate(key)
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    with open(VRMANIFEST + ".new", "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(VRMANIFEST + ".new", VRMANIFEST)
+    write_manifest(text)
     vrdash("manifest", VRMANIFEST)
 
 
@@ -631,6 +654,7 @@ def main(argv):
         if command == "check":
             if not ready():
                 raise Refused("engine", "the engine is not there")
+            renew_manifest()
             say(ok=True)
         elif command == "get":
             get()
@@ -642,6 +666,8 @@ def main(argv):
             steam(bool(args))
         elif command == "vrkey" and len(args) == 1:
             print(vr_key_of(args[0]))
+        elif command == "front" and not args:
+            vrdash("app", "Encore", "--wait", "10")
         elif command == "files" and not args:
             say(ok=True, files=files(places()))
         elif command == "remove":

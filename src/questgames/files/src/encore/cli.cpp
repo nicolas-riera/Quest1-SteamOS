@@ -50,9 +50,12 @@
 #include "common/process.h"
 #include "common/saves_migration.h"
 #include "encore/apk_end.h"
+#include "encore/ending.h"
+#include "encore/helper.h"
 #include "encore/kernel.h"
 #include "encore/leftovers.h"
 #include "encore/outcome.h"
+#include "encore/quit.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
 #include "encore/sideload.h"
@@ -473,6 +476,18 @@ int art(const Here& here) {
   return 0;
 }
 
+// One start of a game at a time. One that still ends (a second start right after "Quit") is waited for.
+std::unique_ptr<FileLock> only_start(const fs::path& file) {
+  for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);;) {
+    try {
+      return std::make_unique<FileLock>(file, false);
+    } catch (const std::exception&) {
+      if (stopping || std::chrono::steady_clock::now() >= until) throw Failure("running", "The game runs already");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
+
 int play(const Here& here, const std::string& id, const std::string& level) {
   // an APK that was brought needs no account, unless Meta's store sells it
   const bool brought = encore::sideload::local_id(id);
@@ -481,6 +496,14 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   const std::string key = account ? account->first : "local";
   const auto install = here.installed(id);
   if (!install || !install->complete) throw Failure("not-installed", "The game is not installed");
+  const auto lock = only_start(here.data / "locks" / ("game-" + install->plan.package + ".lock"));
+  // SteamVR shows "Up next" with the game's name and picture from here to its first frame, and ends the app before it (helper.h).
+  // encore-run takes that back whatever becomes of this start.
+  const auto shortcut = steam_entry(here, id);
+  const auto vr_key = encore::vr_key(id, shortcut);
+  const auto vr_manifest = (here.data.parent_path() / "encore.vrmanifest").string();
+  setenv("ENCORE_VRDASH", "/usr/local/bin/vrdash", 0);
+  const auto announced = encore::start_vrdash({"launch", vr_key, vr_manifest});
   // Meta is asked twice over the network, at once (2026-12-24): whether the account owns the game, which nothing below goes past
   // without a yes, and for the game's credentials, which are the account's own and are only handed to the game that starts.
   // An APK's plan has no number of an app of its own.
@@ -509,12 +532,6 @@ int play(const Here& here, const std::string& id, const std::string& level) {
       throw Failure("trial", "The trial is over");
     environment.push_back({"VENTURE_TRIAL_FILE", file.string()});
     environment.push_back({"VENTURE_TRIAL_SECONDS", std::to_string(g->trial_seconds)});
-  }
-  std::unique_ptr<FileLock> lock;
-  try {
-    lock = std::make_unique<FileLock>(here.data / "locks" / ("game-" + install->plan.package + ".lock"), false);
-  } catch (const std::exception&) {
-    throw Failure("running", "The game runs already");
   }
   if (auto error = prepared.get()) throw Failure("meta", error.message);
   // saves that came from the PC take their place now: the game does not run, and whose it is is known
@@ -546,7 +563,6 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;
   for (auto variable : {"ENCORE_GAME_NAME", "SDL_APP_NAME", "SDL_AUDIO_DEVICE_APP_NAME"}) environment.push_back({variable, name});
   // To SteamVR it is the game's entry in Steam's library, not the one the start came from (Encore's, from its window)
-  const auto shortcut = steam_entry(here, id);
   std::vector<std::string> unset;
   if (shortcut) {
     environment.push_back({"SteamAppId", std::to_string(shortcut)});
@@ -555,14 +571,16 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   } else {
     unset = {"SteamAppId", "SteamGameId", "SteamOverlayGameId"};
   }
-  environment.push_back({"ENCORE_VR_KEY", encore::vr_key(id, shortcut)});
-  environment.push_back({"ENCORE_VR_MANIFEST", (here.data.parent_path() / "encore.vrmanifest").string()});
-  environment.push_back({"ENCORE_VRDASH", "/usr/local/bin/vrdash"});
+  environment.push_back({"ENCORE_VR_KEY", vr_key});
+  environment.push_back({"ENCORE_VR_MANIFEST", vr_manifest});
   download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
   if (account) assets.set_account(key);
   const auto on_demand = download::asset_launcher_handler(assets, here.data, here.games, install->directory, key);
   const auto engine = paths::executable().parent_path() / "encore-engine";
   std::optional<int> exit;
+  encore::wait_helper(announced, std::chrono::seconds(9));  // the app before this one ends first
+  if (stopping) throw Failure("cancelled", "Stopped");
+  const auto began = time(nullptr);
   for (int starts = 1;; ++starts) {
     Process process;
     const auto since = std::chrono::steady_clock::now();
@@ -581,8 +599,17 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                   },
                   environment, unset);
     if (starts == 1) say({{"started", true}, {"log", log.string()}});
-    for (bool asked = false; !(exit = process.wait(250));)
-      if (stopping && !asked) asked = process.request_stop();
+    std::optional<std::chrono::steady_clock::time_point> asked;
+    while (!(exit = process.wait(100))) {
+      if (!stopping) continue;
+      if (!asked) {
+        process.request_stop();
+        asked = std::chrono::steady_clock::now();
+      } else if (std::chrono::steady_clock::now() - *asked > encore::kKillAfter) {
+        venture::log::error("play", "The engine did not end: killed");
+        encore::kill_engine(getpid());
+      }
+    }
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - since).count();
     if (stopping || !encore::Outcome::again(*exit, long(seconds), starts)) break;
     venture::log::warn("play", "The game stood still {} s after its start: started again", seconds);
@@ -591,7 +618,8 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   }
   const auto tail = runtime_failure_tail(log, console);
   if (library::refused_entitlement(log)) throw Failure("not-owned", "The game closed: Meta says that this account does not own it");
-  if (*exit && !stopping) throw Failure(encore::error_word(tail, "stopped"), library::runtime_failure(tail, *exit));
+  if (const auto* word = encore::ending_word({*exit, stopping != 0, encore::ended_for_memory(began), encore::steamvr_runs()}, tail))
+    throw Failure(word, library::runtime_failure(tail, *exit));
   say({{"ok", true}, {"exit", *exit}});
   return 0;
 }
