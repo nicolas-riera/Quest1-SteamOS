@@ -3666,6 +3666,10 @@ SteamVR's own scene, the panels lit, nobody wearing the headset, 60 s each):
 One more stream with PMF on, during which the headset was picked up, got ~1100 datagrams a second and no picture, then ended: the worn one's
 figures (~1200 a second, flat, in its stall record).
 
+**PMF as such is fine: required, the driver knows of them.** The router set to WPA3 only by its owner, joined with SAE and PMF required ("Is PMF Assoc? 1"): of 1200
+questions none answered later than 25 ms (worst 8.5); a stream of 60 s at 104 Hz, 102.2 to 104.1 pictures a second, no silence, the sound's buffer never empty, the
+router's worst answer 41 ms. That is what speaks most for the cause above.
+
 **Fix** (`device/holo-wifi.sh`): a network that takes WPA2 is joined with WPA2 and without PMF.
 - NetworkManager's default is "disable" (`20-quest1-pmf.conf`); wpa_supplicant takes no SAE without PMF (`sae_check_mfp`).
 - Steam makes a profile for WPA3 alone as soon as the access point has it, WPA2 beside it or not. Once such a network is joined and
@@ -3681,10 +3685,15 @@ figures (~1200 a second, flat, in its stall record).
 
 `q1-wifiwatch` writes a line a minute in the journal while a stream runs (rate, width, retries, how long the router's answers take).
 
-**Checked on the headset:** the profile as saved, joined without PMF after a restart; a profile turned to `sae` by hand while connected, turned back by the service (then still written to the disk).
+**Checked on the headset:**
+- the profile as saved (`wpa-psk`), joined without PMF after a restart;
+- the router changed to WPA3 only while connected: joined again by itself 3 s later, one attempt (an earlier version, which wrote the saved profile); after a short sleep, 5 s
+  after the link was cut for it;
+- the router changed back to WPA2/WPA3, the saved profile then for WPA3 alone: joined with WPA2 and without PMF 2 s after it was seen, the saved file not touched, none of 1200
+  answers later than 25 ms.
 `tests/test_wifi_keys.py`, `test_wifi_power.py`, `test_wifi_watch.py` for the other cases.
 
-**Not checked:** a WPA3-only network and a WPA2 one that requires PMF, with this version; whether PMF that is required has the holds too; a profile that Steam makes; the
+**Not checked:** a WPA2 network that requires PMF; a profile that Steam makes; the
 power saving after an association, on the headset (the fault is read in the source); another access point; ten starts after sleeps and a stream of 30 min.
 
 **Open:**
