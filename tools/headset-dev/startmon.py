@@ -6,11 +6,12 @@ A SteamVR's first stream is another case than its later ones (docs/streaming.md,
 forget-size.patch is told before each start to forget the last one's picture size; "104r" leaves it alone: a real first one right after SteamVR's start.
 
 Before: Monado built with tick-record.patch, the panels lit (AGENTS.md, section 6), /tmp/q1-webdebug made before Steam's start, vrstream.sh in /root/b, vset
-(SteamVR's setting) and vrdash. A PC to stream from.
+(SteamVR's setting) and vrdash, schedrec.c built as /root/b/schedrec. A PC to stream from.
 
 NAME.txt: for each start its events, the panels' new pictures (vrcompositor's: the menu, the controllers, the laser; the stream's), the longest gap, the worst
-1 s and 5 s, who had the CPUs and the GPU. NAME.csv: every 0.1 s."""
-import collections, json, mmap, os, re, struct, subprocess, sys, threading, time
+1 s and 5 s, who had the CPUs and the GPU. NAME.csv: every 0.1 s. NAME-HZ-TIME.ft: three seconds of vrcompositor's
+frame loop, by the layer (quest1_display_frametrace.c)."""
+import collections, os, re, shutil, struct, subprocess, sys, time
 
 TICKS, REC, RECS = "/dev/shm/q1-ticks", struct.Struct("<qqQII"), 32768
 T = "/sys/kernel/debug/tracing/instances/q1start"
@@ -75,38 +76,43 @@ def first(path):
         return ""
 
 
-class Sampler(threading.Thread):
-    """CPU of each process, page faults and swap, clocks, every 0.1 s."""
+NAMES = ("vrcompositor", "vrwebhelper", "steamwebhelper", "vrserver", "vrdashboard", "monado-service", "vrlink", "q1apps", "steam", "trackingservice", "kswapd", "ksoftirqd", "kworker",
+         "mdss", "kgsl", "pipewire", "wireplumber", "python3")
 
-    def __init__(self):
-        super().__init__(daemon=True)
-        self.rows, self.names, self.end, self.sets = [], {}, False, {}
 
-    def run(self):
-        page = os.sysconf("SC_CLK_TCK")
-        n, pids = 0, []
-        while not self.end:
-            t = time.monotonic()
-            if n % 5 == 0:
-                pids = [p for p in os.listdir("/proc") if p.isdigit()]
-            cpu = {}
-            for p in pids:
-                s = first("/proc/%s/stat" % p)
-                if s:
-                    name, _, rest = s.partition("(")[2].rpartition(")")
-                    f = rest.split()
-                    cpu[p] = (int(f[11]) + int(f[12])) / page
-                    if p not in self.names:
-                        self.names[p] = name
-                        self.sets[p] = first("/proc/%s/cpuset" % p).strip()
-            v = dict(x.split() for x in first("/proc/vmstat").splitlines() if x.startswith(("pgmajfault", "pswpin", "pswpout", "allocstall")))
-            mem = re.search(r"MemAvailable:\s+(\d+)", first("/proc/meminfo"))
-            stat = [[int(y) for y in x.split()[1:]] for x in first("/proc/stat").splitlines() if re.match(r"cpu\d", x)]
-            clocks = [int(first("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq" % c) or 0) // 1000 for c in (0, 4)]
-            gpu = int(first("/sys/class/kgsl/kgsl-3d0/gpuclk") or 0) // 1000000
-            self.rows.append((t, cpu, {k: int(x) for k, x in v.items()}, int(mem.group(1)) // 1024, stat, clocks, gpu))
-            n += 1
-            time.sleep(max(0.01, STEP - (time.monotonic() - t)))
+class Sched:
+    """schedrec.c's record: how long each thread ran and waited for a CPU, every 0.1 s"""
+
+    def __init__(self, text):
+        self.who, self.at, self.v, now = {}, [], [], {}
+        for l in text.splitlines():
+            k, _, rest = l.partition(" ")
+            if k == "n":
+                tid, pid, name = rest.split(" ", 2)
+                self.who[int(tid)] = tuple(name.partition("|")[::2])
+            elif k == "t":
+                now = dict(now)
+                self.at.append((int(rest) / 1e9, now))
+            elif k == "s":
+                tid, run, wait = rest.split()
+                now[int(tid)] = (int(run), int(wait))
+            elif k == "v":
+                self.v.append((self.at[-1][0], [int(x) for x in rest.split()]))
+
+    def use(self, a, b, by=lambda proc, thread: proc):
+        """{name: (% of a CPU, % of the time waiting for one)} between a and b"""
+        x = [r for r in self.at if a - 0.06 <= r[0] <= b + 0.06]
+        if len(x) < 2:
+            return {}
+        (t0, first_), (t1, last) = x[0], x[-1]
+        out = collections.defaultdict(lambda: [0.0, 0.0])
+        for tid, (run, wait) in last.items():
+            r0, w0 = first_.get(tid, (0, 0))  # (one that began since: all of it. The first round has every thread there was)
+            k = by(*self.who.get(tid, ("?", "?")))
+            if k:
+                out[k][0] += (run - r0) / (t1 - t0) / 1e7
+                out[k][1] += (wait - w0) / (t1 - t0) / 1e7
+        return dict(out)
 
 
 class Gpu:
@@ -163,15 +169,8 @@ def journal(since, offset):
     return out
 
 
-def shares(rows, names, a, b, sets=None):
-    """CPU by name between a and b, in % of one CPU"""
-    r = [x for x in rows if a <= x[0] < b]
-    if len(r) < 2:
-        return []
-    c = collections.Counter()
-    for p, v in r[-1][1].items():
-        c[(sets or names).get(p, "?")] += v - r[0][1].get(p, 0 if sets is None and p not in rows[0][1] else v)
-    return [(n, 100 * v / (r[-1][0] - r[0][0])) for n, v in c.most_common(9) if v > 0]
+def busiest(use, n=9, least=2):
+    return ", ".join("%s %.0f" % (k, r) for k, (r, w) in sorted(use.items(), key=lambda x: -x[1][0])[:n] if r >= least)
 
 
 def one(hz, real, out, csv):
@@ -183,22 +182,28 @@ def one(hz, real, out, csv):
     sh(*USER, "/usr/local/bin/vrdash", "show")
     time.sleep(2.5)
     offset = time.time() - time.monotonic()
-    s = Sampler()
+    rec = subprocess.Popen(["/root/b/schedrec", "45", "/run/q1start.sched", *NAMES])
     with Gpu():
-        s.start()
         t0 = time.monotonic()
         time.sleep(4)
         press = time.monotonic()
         p = subprocess.Popen(["timeout", "60", "sh", "/root/b/vrstream.sh", "start"], stdout=subprocess.DEVNULL)
         pic = None
+        time.sleep(0.35)  # (the layer's trace begins with the next full second and lasts three: around vrlink's connection)
+        sh("runuser", "-u", "steamos", "--", "touch", "/tmp/quest1-frametrace")
         while time.monotonic() - press < 24 and (pic is None or time.monotonic() - pic < 8):
             time.sleep(0.25)
             if pic is None:
                 pic = next((v for v, d, n, f, h in read_ticks()[-60:] if f & 2 and v > press), None)
         end = time.monotonic()
-        s.end = True
-        s.join()
     p.kill()
+    rec.wait(60)
+    s = Sched(first("/run/q1start.sched"))
+    os.remove("/run/q1start.sched")
+    try:
+        shutil.move("/tmp/quest1-frametrace.txt", "%s-%d-%s.ft" % (out.name[:-4], hz, time.strftime("%H%M%S")))
+    except OSError:
+        pass
     ticks = [x for x in read_ticks() if t0 <= x[0] < end]
     ev = [e for e in journal(press - 1 + offset, offset) if e[0] < end]
     run = next((t for t, n in ev if n == "vrlink runs"), None)
@@ -216,19 +221,21 @@ def one(hz, real, out, csv):
         if b - a < 0.2:
             continue
         g, at = gaps(new, a, b)
-        mem = [r for r in s.rows if a <= r[0] < b] or s.rows[-1:]
-        d = lambda k: mem[-1][2].get(k, 0) - mem[0][2].get(k, 0)
+        mem = [v for t, v in s.v if a <= t < b] or [s.v[-1][1]]
+        d = lambda k: mem[-1][k] - mem[0][k]
         say("%-18s %5.1f s  new %5.1f/s, worst 1 s %5.1f, worst 5 s %5.1f, longest gap %3.0f ms at %+.2f; menu and controllers %5.1f/s, worst 1 s %5.1f; under the rate %.1f s; late %d" % (
             name, b - a, len([x for x in new if a <= x < b]) / (b - a), worst(new, a, b, 1), worst(new, a, b, 5), g * 1000, at - press, len([x for x in vrc if a <= x < b]) / (b - a),
             worst(vrc, a, b, 1), under(rates, new, a, b), len([1 for v, dd, n, f, h in ticks if a <= v < b and f & 24])))
-        say("     cpu %s | sets %s" % (", ".join("%s %.0f" % x for x in shares(s.rows, s.names, a, b)), ", ".join("%s %.0f" % x for x in shares(s.rows, s.names, a, b, s.sets)[:4])))
+        say("     cpu %s" % busiest(s.use(a, b)))
+        say("     vrcompositor's threads, run+wait: " + ", ".join("%s %.0f+%.0f" % (k, *v) for k, v in sorted(s.use(a, b, lambda p, t: t if p == "vrcompositor" else None).items(), key=lambda x: -sum(x[1]))[:7]))
+        say("     vrwebhelper's, run+wait: " + ", ".join("%s %.0f+%.0f" % (k, *v) for k, v in sorted(s.use(a, b, lambda p, t: t if p == "vrwebhelper" else None).items(), key=lambda x: -sum(x[1]))[:7]))
         c = collections.Counter()
         for t, ms, who in gpu:
             if a <= t < b:
                 c[who] += ms
-        say("     gpu %s | faults %d, swap in %d out %d pages, stalls %d, %d..%d MB free, clocks %s, gpu %s MHz" % (
-            ", ".join("%s %.0f%%" % (w, ms / (b - a) / 10) for w, ms in c.most_common(6)), d("pgmajfault"), d("pswpin"), d("pswpout"), d("allocstall"),
-            min(r[3] for r in mem), max(r[3] for r in mem), "/".join(str(min(r[5][k] for r in mem)) for k in (0, 1)), min(r[6] for r in mem)))
+        say("     gpu %s | faults %d, swap in %d out %d pages, %d..%d MB free, clocks %d..%d / %d..%d, gpu %d MHz" % (
+            ", ".join("%s %.0f%%" % (w, ms / (b - a) / 10) for w, ms in c.most_common(6)), d(0), d(1), d(2), min(r[3] for r in mem), max(r[3] for r in mem),
+            min(r[4] for r in mem), max(r[4] for r in mem), min(r[5] for r in mem), max(r[5] for r in mem), min(r[6] for r in mem)))
     n1, n2, ns = bins(new, t0, end), bins(vrc, t0, end), len(bins(new, t0, end))
     for i in range(ns):
         a = t0 + i * STEP
@@ -236,8 +243,8 @@ def one(hz, real, out, csv):
         for t, ms, who in gpu:
             if a <= t < a + STEP:
                 c[who] += ms
-        near = shares(s.rows, s.names, a - 0.12, a + 0.12)
-        print("%d;%+.1f;%d;%d;%s;%s;%s" % (hz, a - press, n1[i], n2[i], ",".join("%s %.0f" % x for x in near[:5]), ",".join("%s %.0f" % x for x in c.most_common(4)),
+        w = s.use(a, a + STEP, lambda p, t: t if p == "vrcompositor" else None)
+        print("%d;%+.1f;%d;%d;%s | waits %s;%s;%s" % (hz, a - press, n1[i], n2[i], busiest(s.use(a, a + STEP), 6), ", ".join("%s %.0f" % (k, v[1]) for k, v in sorted(w.items(), key=lambda x: -x[1][1])[:3] if v[1] > 5), ",".join("%s %.0f" % x for x in c.most_common(4)),
                                           ",".join(n for t, n in ev if a <= t < a + STEP)), file=csv, flush=True)
     # each power-up's vsyncs as they came, ms after the last one before it: the rate that Monado had (hz), the time since the vsync before
     for (a, *_x), b in zip(ticks, ticks[1:]):

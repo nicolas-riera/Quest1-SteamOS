@@ -81,6 +81,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `startmon.py NAME HZ[r]...`: what a stream's start costs, in steps of 0.1 s: the panels' new pictures, the longest gap, the worst second, who has the CPUs
   and the GPU, faults and swap. Needs a test build of Monado (`tick-record.patch`: what every vsync showed) and, but for `104r`, one of the layer
   (`forget-size.patch`: the next stream is a SteamVR's first one again).
+  Who ran and who waited for a CPU comes from `schedrec.c` (built as `/root/b/schedrec`), every 0.1 s by the kernel's own count.
+- `startpages.py OUT [SECONDS]`: what each of SteamVR's web pages does as a stream starts: script, style, layout, paints, and the dashboard's functions by their time.
+- `powerups.py N OUT`: N changes of the panels to 104 Hz during a stream: one power-up each, the vsyncs as they came, and the display clocks at the moment #181 strikes.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
