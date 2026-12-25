@@ -54,6 +54,7 @@
 #include "quest1_lens_model.h"
 #include "controllers.h"
 #include "quest_game.h"
+#include "rate_choice.h"
 #include "wmr.h"
 
 #include <atomic>

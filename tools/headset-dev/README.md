@@ -75,6 +75,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `hzrates.py [SECONDS [HZ...]]`: the panels alone, SteamVR and Monado stopped, at 72, 60, 80, 90, 104 and 72 Hz again: the vsyncs, the
   left panel's own frame signal, underruns, clocks, and a still picture to look at. 72 comes back whatever happens to it
   (docs/direct-scanout.md, "90 Hz", "104 Hz" and "60 Hz").
+- **SteamVR's refresh rate from a script**: a rate written into `steamvr/preferredRefreshRate` counts as chosen only while the headset is worn
+  (`src/steamvr-quest1/rate_choice.h`; docs/direct-scanout.md, "one choice, one change"), or `driver_quest1` puts the last one back within half a
+  second. `QUEST1_IGNORE_PROX=1` counts as worn: Monado then keeps no `/tmp/quest1-unworn`. Written into the file with SteamVR stopped it always counts.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
