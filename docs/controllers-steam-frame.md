@@ -8,13 +8,13 @@ Nobody in this project owns a pair, and nothing below was run on a headset. **[R
 **Verdict.** Buttons, sticks, touches, inertial sensors and battery: very likely, over the Quest 1's own Bluetooth.
 Position: possible with a big "if", the command that lights the LEDs in time with the cameras. Haptics: the same if.
 
-### The claim "already done on a Quest 2"
+### "Already done on a Quest 2"
 
-Not found. [quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos) (main at cdda29c) has no code and no
+From a screenshot seen on Discord (the project's owner, 2026-12-25), of a project that does not seem to be public: so probably
+true, and nothing to read. [quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos) (main at cdda29c) has no code and no
 document about the Frame's controllers: it drives the Quest 2's Touch controllers with Meta's tracker [R].
 [overpressure](https://github.com/overpressure)'s repository descriptions show none either; their code was not read.
-What does exist is the reverse, Quest Touch Plus controllers on a Frame
-([nice-touch](https://github.com/Futuremappermydud/nice-touch)), which may be the source of the note [G].
+The reverse is public: Quest Touch Plus controllers on a Frame ([nice-touch](https://github.com/Futuremappermydud/nice-touch)).
 
 ### Public work on these controllers
 
