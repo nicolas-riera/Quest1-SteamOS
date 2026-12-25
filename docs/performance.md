@@ -4,6 +4,59 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-25 (night): a game gets the menus' memory as it starts
+
+`q1-memguard` already made room for Encore's games (`encore-wants-mb`), 32 MB a second and only once the dashboard was hidden. SteamVR hides it at the game's first picture, and by then the game
+has loaded: the menus were compressed while it already drew. Games that Steam starts asked for nothing. Now (`src/memguard/q1_webtrim.h`):
+
+- **As the game starts**, seen or not, one step takes all that is missing up to 1500 MB available (1200 before). After it the old rule holds: nothing while the dashboard is shown.
+- **Three writers** share that step, 32 MB at a time, and look at the usage before each. In one large write each they went far past it: Steam's pages 700 MB to 4, instead of the 300 they kept.
+- **The menus keep less while a game runs** (`game_keep_mb`): Steam's 150 MB instead of 300, SteamVR's 60 instead of 200. Without a game nothing changes.
+- **A game that Steam starts** counts too: a process of `steam.service` with `SteamLaunch AppId=N`. Not SteamVR, Steam Link, a stream or Encore's window.
+
+QuakeQuest in its first level (`+map e1m1`), panels on at low brightness, nobody wearing it, one boot, Steam's limits (`RLIMIT_RTPRIO` 40), the menus read back before each run. Measured in two steps, each after one run to warm up and in
+the order before, after, after, before, before, after. **First the step at the start**, still with 1200 MB and the old 300 and 200, 820 to 860 MB available at each start:
+
+| | before | after |
+| --- | ---: | ---: |
+| Available at the first frame, MB | 436, 403, 416 | 595, 552, 568 |
+| Least available, MB | 401, 356, 354 | 466, 419, 384 |
+| Both menus together under 560 MB, s after the start | 17.2, 17.4, 16.7 | 3.6, 4.4, 4.4 |
+| Longest frame while it starts, ms | 1398, 1155, 1303 | 715, 616, 790 |
+| First frame, s after the start | 13.3, 12.5, 12.4 | 15.6, 12.4, 13.0 |
+
+**Then 1500 MB, and 150 and 60 kept**, against the step above; 550 to 600 MB available at each start, so not to be compared with the first table. After each game the bar's quick settings were opened three times (`popuplat.py 796 3`):
+
+| | 1200, 300 and 200 | 1500, 150 and 60 |
+| --- | ---: | ---: |
+| Available at the first frame, MB | 370, 385, 446 | 581, 591, 553 |
+| Least available, MB | 355, 336, 328 | 431, 438, 420 |
+| Longest frame while it starts, ms | 954, 704, 641 | 673, 663, 732 |
+| Read back from swap while playing, MB/s | 0.7, 0.7, 0.7 | 0.9, 2.1, 0.5 |
+| Quick settings, first opening after the game, ms | 1186, 1216, 897 | 1332, 1407, 1219 |
+| ... second and third, ms | 426 to 636 | 450 to 750 |
+
+So a game starts with more room and a shorter hitch; it does not start sooner, and it runs no faster (71.7 to 72.0 frames a second in all of them). The price is the first opening of a menu after a game, about 0.2 s later.
+
+**A game that Steam starts**: The WereCleaner (2795000, Windows, Unity) from Steam's library, by Proton 11.0 (ARM64), the dashboard shown all along. One run to warm up, then before, after, after, before, before, after:
+
+| | before | after |
+| --- | ---: | ---: |
+| Available when it was launched, MB | 778, 733, 786 | 774, 831, 766 |
+| Both menus together under 560 MB, s after Steam's launch process | 84, 70, 65 | 2.4, 2.2, 2.4 |
+| Available 10 to 55 s after it, mean, MB | 700, 686, 687 | 960, 1041, 1089 |
+| Least available in the first minute, MB | 578, 583, 592 | 716, 774, 782 |
+| Read back from swap in that time, MB | 11, 3, 5 | 248, 327, 155 |
+
+The menus read that much back because they were still in view. **The game does not play here**: it draws nothing and ends by itself, 70 to 79 s after the launch before and 57 to 59 after; in one longer run it stood still at 54 MB instead. Why is not
+known. A stand-in with Steam Link's number: nothing is trimmed.
+
+**How far this goes.** By hand, no game: 1018 MB available, 1373 with the web UIs at 110 and 50 MB, 1437 with the Steam client at 45 MB too. What is left is no menu's cold memory: 445 MB of ION and 413 MB of KGSL buffers. The client is not
+in this change: the games that Steam starts run in its cgroup.
+
+The writers still pass their mark by up to 80 MB. In the second table 1500 MB came from a test build of memguard, not from `encore-run`. Not tried: a game from Steam's library that plays, a game that needs more than QuakeQuest, the menus worn.
+
+
 ## 2026-12-25 (night): fewer frames made each of them dearer: the surroundings and a head that moves
 
 Without a stream, 104 Hz, a recorded head that moves and two controllers that do (`accept.py alone`): 3 of 13 scenes held their rate. The GPU was full in all those that did not.

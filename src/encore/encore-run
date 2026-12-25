@@ -19,7 +19,7 @@ export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
 export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
 # what the game would have on Horizon OS, in MB: q1-memguard makes room in the interfaces nobody sees meanwhile
 W=$XDG_RUNTIME_DIR/encore-wants-mb
-echo 1200 > "$W"
+echo 1500 > "$W"
 "$E/engine/current/encore-cli" "$@" &
 P=$!
 # while this process runs, the left menu button is the game's (driver_quest1, quest_game.h)

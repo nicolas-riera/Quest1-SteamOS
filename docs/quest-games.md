@@ -495,7 +495,7 @@ At its home, Android had 1948 MB available [M]. Here, with Steam and SteamVR idl
 
 So a game has about 1 GB before anything of it is compressed, half of Android's. What follows from the code, **not measured**:
 
-- `encore-run` asks for 1200 MB before the engine starts, and memguard makes them of the interfaces, at once.
+- `encore-run` asks for 1500 MB before the engine starts, and memguard makes them of the interfaces, at once.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
 - Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
@@ -628,8 +628,8 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   the desktop's handler of such links (`encore-sign-in.desktop`: Chromium, Firefox), and Steam's own browser, always there, which has nothing to open
   them with: its debug port, on this headset alone, tells where the page wants to go. Only the page's navigation is asked for, never what is typed or sent, and only for
   Meta's pages. Not tried yet [G].
-- **Memory**: a game asks for 1200 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces that nobody sees, at once and
-  up to that much, instead of under 300 MB (`src/memguard/q1_webtrim.h`). The engine counts as an app: when memory runs out it goes first.
+- **Memory**: a game asks for 1500 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces, once as the game starts and
+  after that while nobody sees them, up to that much, instead of under 300 MB (`src/memguard/q1_webtrim.h`; docs/performance.md, 2026-12-25). The engine counts as an app: when memory runs out it goes first.
 - **Steam's library follows by itself**, with nothing to press: Encore is in it from the first start of Steam (`quest1-encore.service`, once) and behind the
   dashboard's "+"; each installed game has its entry, with its name and pictures, and loses it when it is uninstalled. Added and removed with Steam's own
   functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks

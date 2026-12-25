@@ -265,10 +265,11 @@ static void webtrim(double t, long avail_mb)
 	static double hidden_since;
 	static int trimming[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
+	static int gaming;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16];
-	const long wanted = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? atol(asked) : 0;
+	long wanted = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? atol(asked) : 0;
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
 		char base[128], path[192], procs[12288], val[64];
@@ -305,6 +306,13 @@ static void webtrim(double t, long avail_mb)
 			exe[n] = 0;
 			if (webtrim_is_web(exe, w->exe))
 				write_str(path, pid);
+			if (wanted <= 0 && u == 0) { // Steam's own processes: a game among them?
+				char args[4096];
+				snprintf(link, sizeof(link), "/proc/%s/cmdline", pid);
+				const long size = read_into(link, args, sizeof(args));
+				if (size > 0 && webtrim_is_game(args, (size_t)size))
+					wanted = WEBTRIM_GAME_MB;
+			}
 		}
 		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		set_low(path, hidden ? w->hidden_low_mb : w->low_mb);
@@ -322,12 +330,14 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		const long long high = webtrim_step(hidden, hidden ? t - hidden_since : 0, avail_mb, used, w->keep_mb,
-						   wanted);
+		// one step as a game starts, seen or not: SteamVR hides the dashboard at the game's first picture, when it has loaded
+		const long long high = webtrim_step(hidden || (wanted > 0 && !gaming), hidden ? t - hidden_since : 0, avail_mb,
+						   used, wanted > 0 ? w->game_keep_mb : w->keep_mb, wanted);
 		if ((high >= 0) != trimming[u]) {
 			trimming[u] = high >= 0;
 			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,
-			    trimming[u] ? "trimmed, memory is short and the dashboard hidden" : "no longer trimmed", used >> 20,
+			    trimming[u] ? wanted > 0 ? "trimmed for a game" : "trimmed, memory is short and the dashboard hidden"
+					: "no longer trimmed", used >> 20,
 			    avail_mb);
 		}
 		if (high < 0)
@@ -340,12 +350,29 @@ static void webtrim(double t, long avail_mb)
 			const struct sched_param normal = {.sched_priority = 0};
 			sched_setscheduler(0, SCHED_OTHER, &normal);
 			setpriority(PRIO_PROCESS, 0, 10);
-			snprintf(val, sizeof(val), "%lld", high);
-			write_str(high_path, val);
+			// a game's step is large: several writers, each on a CPU of its own, share it in small ones and look at the usage
+			// before each. In one write each they went far past it: 700 MB to 4 instead of 300 (2026-12-25)
+			const int writers = wanted > 0 ? WEBTRIM_GAME_WRITERS : 1;
+			const long long step = (long long)WEBTRIM_STEP_MB << 20;
+			pid_t other = 1;
+			for (int i = 1; i < writers && other > 0; i++)
+				other = fork();
+			for (long long left = (used - high) / writers; left > 0 && read_into(path, val, sizeof(val)) > 0; left -= step) {
+				const long long now = atoll(val);
+				if (now <= high)
+					break;
+				snprintf(val, sizeof(val), "%lld", now - step > high ? now - step : high);
+				write_str(high_path, val);
+			}
+			if (other == 0)
+				_exit(0);
+			while (wait(NULL) > 0)
+				;
 			_exit(write_str(high_path, "max") == 0 ? 0 : 1);
 		}
 		reclaimer[u] = pid > 0 ? pid : 0;
 	}
+	gaming = wanted > 0;
 }
 
 static double now_s(void)
