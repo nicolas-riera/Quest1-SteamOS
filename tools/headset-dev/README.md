@@ -29,6 +29,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
   2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
+- `steamweight.py LABEL [SECONDS]`: CPU per process and thread (with wakeups), GPU busy and memory by program, Steam's and
+  SteamVR's Chromium processes apart by kind.
 - `spectbench.sh LABEL [SECONDS]`: the stream's heavy cases with a controller simulated in each hand, as worn: the stream
   alone, the dashboard, the room view, both, then the dashboard toggled; vrcompositor's fps, Monado's warp, the
   spectator's and each GPU context's time. Without the controllers' models, the pointer and the hands, the bench gave
@@ -70,9 +72,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `decwait.py [S]`: during a Steam Link VR stream, how long each decoded picture waits before vrlink submits it, and the time between
   submits (docs/streaming.md, 2026-12-22).
 - `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.
-- `hzrates.py [SECONDS [HZ...]]`: the panels alone, SteamVR and Monado stopped, at 72, 90, 104 and 72 Hz again: the vsyncs, the
+- `hzrates.py [SECONDS [HZ...]]`: the panels alone, SteamVR and Monado stopped, at 72, 60, 80, 90, 104 and 72 Hz again: the vsyncs, the
   left panel's own frame signal, underruns, clocks, and a still picture to look at. 72 comes back whatever happens to it
-  (docs/direct-scanout.md, "90 Hz" and "104 Hz").
+  (docs/direct-scanout.md, "90 Hz", "104 Hz" and "60 Hz").
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
@@ -96,10 +98,11 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   shows it, the frames a second between them, and each process's CPU. The probe hashes a 32x18 grid of every frame uploaded, so
   the focused tile's pulse is not taken for an answer. Settings are compared on one boot, their order turning from round to
   round. `hover`, `scroll` and `quick` repeat well; `tab` and `page` do not yet. docs/performance.md, 2026-12-23.
-- `vrsettings.py cpu|page [SECONDS] [--rounds N] [--filter | --style CSS | --cmd OFF ON] [--camera] [--press]` with `vrfilter.js`: SteamVR's settings pages (Test
+- `vrsettings.py cpu|page|tour [SECONDS] [--rounds N] [--filter | --style CSS | --cmd OFF ON] [--camera] [--press]` with `vrfilter.js`: SteamVR's settings pages (Test
   Controller, camera test...): CPU and the wait for a CPU per thread of the web UI, and over its debugging port (9333,
   `touch /tmp/q1-webdebug` and a new dashboard) frames painted, OnPaint, component messages and how many values repeat,
-  message-to-paint latency, script and layout time. `--filter` A/Bs the message filter on the live page, `--style` a style
+  message-to-paint latency, script and layout time. `tour` opens the settings and goes through them (rest, pages, scroll, hover, the camera
+  test, Test Controller), with `--cmd` for two settings in turn and `--also` for another bench beside; it refuses a scene in which nothing moved. `--filter` A/Bs the message filter on the live page, `--style` a style
   rule, `--cmd` two shell commands; `--camera` opens the camera test and closes it again. Copy it,
   `cdplib.py` and `vrfilter.js` into one folder on the headset. docs/performance.md, 2026-12-23.
 - `panels.py keyboard|dashboard [--rounds N] [--cmd OFF ON | --style CSS]`: Steam's VR keyboard, per key: the page's script, the

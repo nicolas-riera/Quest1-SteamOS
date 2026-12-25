@@ -258,6 +258,20 @@ def test_the_page_gets_everything_it_points_at(served):
         if url.endswith(".webp"):
             assert body[:4] == b"RIFF" and body[8:12] == b"WEBP", url
 
+def test_moving_dashes_loop_without_a_jump():
+    """The offset a cycle moves by and the outline's pathLength are whole numbers of each dash pattern."""
+    css, page = text("style.css"), text("index.html")
+    moved = int(re.search(r"@keyframes dash \{ to \{ stroke-dashoffset: -(\d+); \} \}", css).group(1))
+    rules = re.findall(r"\.(\w+) \{[^}]*stroke-dasharray: (\d+) (\d+); animation: dash ", css)
+    assert len(rules) == css.count("animation: dash ")
+    for name, dash, gap in rules:
+        period = int(dash) + int(gap)
+        assert moved % period == 0, name
+        # the class is on the outline or on the group around it
+        length = re.search(r'class="%s"(?:>\s*<\w+)?[^>]*?\spathLength="(\d+)"' % name, page)
+        assert length and int(length.group(1)) % period == 0, name
+
+
 
 def _chrome():
     for name in ("google-chrome", "chromium", "chromium-browser", "chrome"):

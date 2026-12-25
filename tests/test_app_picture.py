@@ -431,7 +431,7 @@ static unsigned streamed(float head, bool fresh, uint32_t key, int *shown)
     record(head);
     if (fresh) {
         VkFramebuffer fb;
-        const int s = qmc_take(&fb);
+        const int s = qmc_take(&fb, qmc.w, qmc.h);
         assert(s >= 0);
         qmc_copied(cb, s, baked);
     }
@@ -540,6 +540,24 @@ static int streams(void)
     for (int i = 0; i < 4; i++)
         qmc.b[i].srgb_fb = VK_NULL_HANDLE;
     assert(streamed(.3f, true, 0, &a) == 0 && streamed(.3f, true, 0, &a) == 0 && out == 0);
+    // the first picture of another size has none of the buffers
+    VkFramebuffer fb;
+    for (int i = 0; i < 4; i++)
+        qmc_reserved(i);
+    assert(qmc_take(&fb, qmc.w - 64, qmc.h) < 0 && qmc_take(&fb, qmc.w, qmc.h) >= 0);
+    // the pictures no longer go by themselves (quest1_live.c): a frame recorded before has Monado's last one, none if that Monado has none
+    static struct qd_swapchain sc = {.mon_sock = 3};
+    struct q1d_stream o;
+    qmc.sent_sock = 4, qmc.sent = qmc.n, qmc.want_ns = now_ns();
+    qmc.params[1].buf = 2, qmc.params[1].live = 1;
+    qmc.pictured = true;
+    assert(!ql_live());
+    qmc_frame_locked(&sc, 1, &o);
+    assert(o.buf == 2 && o.live);
+    qmc_mon_connected();
+    qmc.sent_sock = 4, qmc.sent = qmc.n;
+    qmc_frame_locked(&sc, 1, &o);
+    assert(o.buf == -1);
     return 0;
 }
 

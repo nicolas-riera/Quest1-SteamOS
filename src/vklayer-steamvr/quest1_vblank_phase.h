@@ -49,6 +49,21 @@ static inline int64_t q1_phase_frame(int64_t off, int64_t ready, int64_t tick, i
 	return off > 0 ? off - per : off;
 }
 
+// Frames with nothing in them (2026-12-24). While a stream's pictures go to Monado by themselves (quest1_live.c) and no menu is open, vrcompositor drew 104
+// empty frames a second, for most of a CPU core, next to the decoder's and vrlink's threads. After a second of them it gets every other vblank; the first frame
+// that has something in it is one of these at the latest, and all vblanks come again from there.
+#define Q1_REST_AFTER 100 //!< empty frames in a row
+
+//! How many of the panels' periods from one vblank to the next: `empty` frames in a row had nothing in them
+static inline int q1_vblank_every(unsigned empty) { return empty >= Q1_REST_AFTER ? 2 : 1; }
+
+//! The vblank after the one at `last`: on the grid of `base` and `per`, `every` periods on, at the nearest
+static inline int64_t q1_vblank_next(int64_t base, int64_t per, int64_t last, int every)
+{
+	const int64_t from = last + per * (2 * every - 1) / 2;
+	return base + (from > base ? (from - base + per - 1) / per : 0) * per;
+}
+
 //! vrcompositor's vblank thread comes to wait for a vblank `late` after its tick: is it answered at once? It sleeps 97 % of a period from
 //! one to the next, so 0.29 ms are left at 104 Hz: a tick that Q1_PHASE_EARLIER_NS moved, or a CPU that was busy, and the tick is first.
 //! Told of it at once, its next sleep ends in time again. Until 2026-12-24 such a wait went to the fence itself, whose empty submission

@@ -17,6 +17,7 @@ static int fails;
 #define P72 13888888
 #define P90 11111111
 #define P104 9639692
+#define P60 16666666
 
 int
 main(void)
@@ -50,6 +51,13 @@ main(void)
 	// at 104 it gives the warp 5.8 ms until the commit with something over the picture, and a game alone the pose it had
 	CHECK(q1_tick_lead(&n, true, P104) == P104 - Q1_TICK_AFTER_VSYNC_NS);
 	CHECK(q1_tick_lead(&n, false, P104) == P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS);
+	// at 60 a period is longer than either: both are what they are at 72, and the pose no older before the commit
+	n = 0;
+	CHECK(q1_tick_lead(&n, false, P60) == Q1D_TICK_LEAD_NS);
+	for (unsigned i = 0; i < Q1_TICK_LEAD_ALONE; i++) {
+		q1_tick_lead(&n, true, P60);
+	}
+	CHECK(q1_tick_lead(&n, true, P60) == Q1_TICK_LEAD_STREAM_NS);
 	if (fails == 0) {
 		printf("ok\n");
 	}

@@ -322,6 +322,7 @@ export component Backup-page inherits Body {
         tint: Theme.good;
         Button { text: T.backup-use; clicked => { App.use-backup(); } }
     }
+    if App.saves-text != "" : HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.saves-text; checked <=> App.keep-saves; } }
     if root.wide : HorizontalLayout { spacing: 24px; Yes { width: (root.inner - 24px) / 2; } No { width: (root.inner - 24px) / 2; } }
     if !root.wide : Yes { }
     if !root.wide : No { }
@@ -352,7 +353,7 @@ component Work-card inherits Card {
 
 export component Backing-up-page inherits Body {
     gap: 16px;
-    Work-card { title: T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
+    Work-card { title: App.saves-only ? T.saves-keeping : T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
     Notice { title: T.do-not-unplug; }
     Filler { }
     Buttons { Button { text: T.cancel; solid: true; clicked => { App.cancel-backup(); } } }
@@ -362,7 +363,7 @@ export component Backup-stopped-page inherits Body {
     Title { text: T.backup-stopped; }
     Notice { title: App.backup-why; text: App.backup-help; tint: App.backup-unplugged ? Theme.warn : Theme.bad; spinning: App.backup-unplugged; }
     Card {
-        HorizontalLayout { Label { text: T.backing-up; font-weight: 600; horizontal-stretch: 1; } Label { text: App.percent; color: Theme.dim; wrap: no-wrap; } }
+        HorizontalLayout { Label { text: App.saves-only ? T.saves-keeping : T.backing-up; font-weight: 600; horizontal-stretch: 1; } Label { text: App.percent; color: Theme.dim; wrap: no-wrap; } }
         Bar { value: App.value; fill: App.backup-unplugged ? Theme.warn : Theme.bad; }
     }
     Label { text: T.nothing-changed; }
@@ -393,6 +394,7 @@ export component Confirm-page inherits Body {
     if App.target != "" : Label { text: "Oculus Quest, " + App.target; font-weight: 600; }
     if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
     if !App.backup-made && !App.again : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
+    if App.saves-made != "" : Notice { title: T.saves-kept; text: App.saves-made; tint: Theme.good; }
     if App.steamos-found != "" : Notice { narrow: !root.wide; title: T.steamos-backup-there; text: App.steamos-found; tint: Theme.accent; Button { text: T.restore; clicked => { App.go(Page.restore); } } }
     if root.wide : HorizontalLayout {
         spacing: 24px;
@@ -412,6 +414,7 @@ export component Confirm-page inherits Body {
             chosen(i) => { App.set-installs(i); }
         }
     }
+    if App.again && App.saves-text != "" : HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.saves-text; checked <=> App.keep-saves; } }
     HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.backup-made || App.again ? T.agree : T.agree-lost; checked <=> root.agreed; } }
     Filler { }
     Buttons {
@@ -695,6 +698,7 @@ component Next-thing inherits Card {
 
 export component Done-page inherits Body {
     Label { text: T.done; font-size: 40px; font-weight: 600; }
+    if App.saves-back != "" : Notice { title: App.saves-failed ? "" : T.saves-back; text: App.saves-back; tint: App.saves-failed ? Theme.warn : Theme.good; }
     if self.inner >= 720px : HorizontalLayout {
         spacing: 16px;
         Next-thing { number: 1; title: T.done-1; text: T.done-1-text; }

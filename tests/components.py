@@ -71,7 +71,7 @@ COMPONENTS = {
                                   ("src/vklayer-steamvr/quest1_android.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/quest1_android_hal.c", ["-std=gnu11"]),
                                   ("src/vklayer-steamvr/test_share.c", ["-std=gnu11"])],
-                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "tests/test_layer_syncfd.py", "tests/test_layer_tables.py", "tests/test_layer_resets.py", "tests/test_app_picture.py", "tests/test_web_copy.py", "src/vklayer-steamvr/test_webcopy.c", "src/vklayer-steamvr/test_appcopy.c", "src/vklayer-steamvr/test_appring.c", "src/vklayer-steamvr/test_walls.c", "src/vklayer-steamvr/test_keep_view.c", "src/vklayer-steamvr/test_key_shaders.c",
+                         tests=["tests/test_android_layer.py", "tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "tests/test_layer_syncfd.py", "tests/test_layer_times.py", "tests/test_layer_tables.py", "tests/test_layer_resets.py", "tests/test_app_picture.py", "tests/test_web_copy.py", "src/vklayer-steamvr/test_webcopy.c", "src/vklayer-steamvr/test_appcopy.c", "src/vklayer-steamvr/test_appring.c", "src/vklayer-steamvr/test_walls.c", "src/vklayer-steamvr/test_keep_view.c", "src/vklayer-steamvr/test_key_shaders.c",
                                 "src/vklayer-steamvr/test_hud_rect.c", "src/vklayer-steamvr/test_backdrop.c", "src/vklayer-steamvr/test_eyerect.c", "src/vklayer-steamvr/test_page_hud.c",
                                 "src/vklayer-steamvr/test_registry.c", "src/vklayer-steamvr/test_repeat.c",
                                 "src/vklayer-steamvr/test_blackhold.c",
@@ -160,10 +160,10 @@ COMPONENTS = {
                      tests=["src/btsdpmtu/test_sdpmtu.c", "src/btsdpmtu/test_hid_output.c"],
                      headset="pairing a WMR controller (it works without being turned off and on, and stays while Steam's "
                              "Bluetooth page looks for devices)"),
-    "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py", "tests/test_encore_apk.py"],
+    "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_quest_saves.py"],
                    headset="the window in the dashboard, Meta's sign-in page, a game's entry in Steam"),
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)
-    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py"],
+    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_quest_saves.py"],
                        headset="a game: picture, tracking, controllers, sound, memory"),
     "memguard": dict(owns=["src/memguard/"], build="host", lang=C,
                      entries=[("src/memguard/q1_memguard.c", ["-std=gnu11"])],
@@ -211,7 +211,7 @@ COMPONENTS = {
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py", "tests/test_q1qam_settings.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
-    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
+    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py", "tests/test_quest_saves.py"], headset="every script runs on the headset only"),
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_vrsettings.py", "tests/test_panels.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",

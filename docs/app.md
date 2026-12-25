@@ -19,7 +19,7 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   SteamOS, by Meta's own updater, because it brings the controllers and the sensors the firmware that the tracking expects, and
   SteamOS never writes any. Four pages, in the third part: the offer, the update, what to do when it stops, and the controllers, which Android
   updates by itself once someone presses their buttons. One that is up to date sees none of them. "Go on without" is on each.
-- **The refresh rates** the panels take are one of the checks' lines, "72, 80, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
+- **The refresh rates** the panels take are one of the checks' lines, "60, 72, 80, 90, 104 Hz" or "60, 72 Hz" (2026-12-24). They go with the maker of the
   panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
   `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
@@ -131,6 +131,20 @@ file system with Holo's 2.5 GB, 600 MB of made-up games and a swap file with 900
 (1.83 GB, 1.95 said before) and put back on another one full of something else. `e2fsck -f` finds nothing, every file is the same with its
 owner, mode and date, the swap file is zeros behind its first block, and `system_a`, `system_b` and `persist` were not written.
 On a headset, nothing of it has run.
+
+## The games' saves (2026-12-24)
+
+What is kept, what cannot be, and where it goes: [quest-games.md](quest-games.md), "The saves of the games". In the app (`src/engine/saves.rs`):
+
+- **Before an installation**, on the page of the backup: a box, "Keep the game saves that can be read (games: 12, 340 MB)", ticked. It holds for each of the page's
+  answers, with a backup, without one, or with the one that is there: the saves are taken first, while Android runs. The headset has just restarted for its
+  bootloader's check, so the box says "…" until Android answers. Without any save there is no box. The page before the erasing says what was kept.
+- **After it**, once SteamOS runs, they go to Encore, and the last page says so. If that fails, SteamOS is installed all the same, the page says why, and the file stays.
+  An installation that the app goes on with after a crash knows of them (`installation.json`), and so does Meta's update.
+- **Installed again from "Help"**, the same box, for Encore's saves.
+- **Before Horizon OS**, the same box beside "Back up SteamOS first". When keeping them fails, nothing is erased.
+- **At any time**, "Game saves" on the headset's page, with SteamOS or with Horizon OS: "Back up" makes a file, "Restore" lists those of the folder, or takes another one.
+- On the command line, `saves` makes a file and `saves FILE` puts one back; `install` and `stock` ask.
 
 ## Several headsets (2026-12-24)
 

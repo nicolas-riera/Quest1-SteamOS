@@ -846,7 +846,7 @@ static void qd_push_insets(VkCommandBuffer cb, VkPipeline p)
 	const uint32_t fw = atomic_load(&qcp_frame_w), fh = atomic_load(&qcp_frame_h);
 	// only while the stream shows: its picture is then the only app texture (the shader checks no texture's size: that
 	// cost 0.5 ms of GPU a frame)
-	const bool streaming = now_ns() - atomic_load(&qs_stream_ns) < 500000000ull;
+	const bool streaming = ns_since(&qs_stream_ns) < 500000000ull;
 	if (fw && fh && streaming && qcp_views(&v) && qcp_inset_views(&v, view))
 		for (int e = 0; e < 2; e++) {
 			const float *w = v.wide[e];

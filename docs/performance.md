@@ -39,6 +39,11 @@ not explained: hardly any copy, a cheap warp, and 63 late commits.
 headset; the layer cuts that copy, in vrwebhelper only. On the PC the whole layer runs on Mesa under a program that records the same commands
 (`test_webcopy_gpu.c`): 60 pictures of two pages read back the same pixel for pixel, 8.2 % of the pixels copied. **Not measured on the headset yet.**
 The first version took part in the slot of 23:00 and did nothing there: it left alone every texture with more than one mip level, and these have 11.
+The second ran there on 2026-12-25 (00:37) and cut what there was, "8 copies in 5.1 s, 34 pieces, 68.0% of the pixels", but the figures of that slot say
+nothing: the settings were not the page on show, so nothing scrolled and there was no camera test, for the old copy and the new alike. The settings are a
+page of Steam's window in the dashboard, not an overlay, and `vrdash settings` opens Steam's page (it knows no such word); in the slots before, that window
+had been left on them. `vrsettings.py tour` now opens them as their menu entry does, and stops when they are not on show, when the page did not scroll or
+when the camera test's picture did not change.
 
 **Tried and left:**
 
@@ -66,15 +71,20 @@ three "ok" were of a room view that was never on.
 
 At 104 Hz a frame has 9.64 ms of GPU, for Monado's warp and vrcompositor's frame together.
 
-| Pictures a second (104 Hz, walls shown) | 17:00 | One picture for the room | The key taken out at the copy, walls in the picture | The inset alone where it is | By themselves |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Menu closed | 103.7 | 103.7 | 103.7 | 103.7 | 102.6 |
-| Steam's page | 66 | 68 | 68, then 99 to 103.7 | | 103.7 |
-| Its tabs | 92 | 92 | | | 103.4 |
-| Opened and closed | 87 | 87 | 88 | | 96 |
-| Room view, menu closed | 55 | | 77 to 83 | 103.8 | 103.2 |
-| Room view, Steam's page | 40 | | 52 | 75 | 78 |
-| Room view, tabs | 63 | | 61 | 90 | 91 |
+| Stream pictures a second (104 Hz, walls shown) | 17:00 | Before the last step | Now | Now, with a spectator |
+| --- | ---: | ---: | ---: | ---: |
+| Menu closed | 103.7 | 103.7 | 103.5 | 103.7 |
+| Steam's page, just opened | 66 | 68 | 103.7 | 103.7 |
+| Its tabs | 92 | 92 | 103.4 | 103.6 |
+| The dashboard opened and closed, over and over | 87 | 88 | 103.0 | 100.5 |
+| Room view, menu closed | 55 | 103.8 | 103.7 | 103.4 |
+| Room view, Steam's page | 40 | 75 | 103.3 | 101.2 |
+| Room view, its tabs | 63 | 90 | 103.2 | 102.0 |
+
+Four seconds a scene. vrcompositor's own frames (the dashboard, the laser, the controllers), which had the stream's rate until then, are 91 a second in the last but
+one, 75 in the last, and **50 with a spectator**: its picture is composed a second time, 6.8 ms of GPU, on vrcompositor's ring. An earlier note of the day that
+a spectator costs next to nothing was wrong: the bench's client could not start (`/root` is closed to other users), and nothing said so. A bench that lacks a part of
+its scene now fails.
 
 What each step was:
 
@@ -85,7 +95,53 @@ What each step was:
 - **The walls into the stream's picture** (docs/streaming.md, "Over a stream they go with its picture").
 - **The cells wholly in the sharp inset read it alone** (`CORE` in quest1_compose_spv.h, bit 5 of `q1_soa_inner`): the wide picture and the inset were read
   and mixed wherever the inset is, though it is alone up to 80 % of its half size. The warp with the room view: 5.4 -> 4.3 ms.
-- **The pictures by themselves**: next section.
+- **The stream's pictures by themselves**, whatever vrcompositor does (docs/streaming.md, "the stream's pictures go to Monado by themselves").
+- **The spectator's picture in smaller bands**: the warp waited 1 to 1.5 ms for the end of one.
+
+**Every other vblank while there is nothing to draw.** With the pictures by themselves and no menu open, vrcompositor drew 104 empty frames a second. After a hundred in a row it
+now gets every other vblank (`quest1_vblank_phase.h`, `q1_vblank_every`); the first frame with something in it brings them all back. 104 Hz, menu closed: 51.9 frames a second of
+vrcompositor's, 103.7 pictures of the stream's, and its process takes 36 % of a CPU core instead of 88.
+
+**A second run of all scenes** (22:30, the head rule of docs/streaming.md in it): 101.1 to 103.7 in all 14, twelve of them over 101.7. The weakest are the dashboard opened and closed over
+and over (101.2) and Steam's page as it comes over the room view (101.1).
+
+**On an installed system, with the binaries made on GitHub** (2026-12-25, 00:35, version a5a85f3 taken by an update from Steam's settings, walls, recorded head):
+102.5 to 103.8 in all 15 scenes, the spectator's included. The very first seconds of a stream are lower (100.7, 45 commits late): measured again
+once it ran, 103.6 and none late.
+
+**During a stream the PC's refresh rate decides**, not the headset's setting: with the PC's SteamVR at 104 Hz, a start at 90 goes to 104 as the stream begins.
+
+## 2026-12-24 (evening): what Steam weighs at rest; an image that moves where nothing shows it
+
+Panels on, nobody wearing the headset (a recorded head motion replayed), dashboard shown, no stream, 72 Hz, 30 s with
+`tools/headset-dev/steamweight.py`. In % of one core, 327 in all: Meta's trackingservice 97-99, vrcompositor 53,
+Steam's web processes 41 (renderers 23, browser 10.5, GPU process 7.5) and the client 5, SteamVR's web processes 28,
+Monado 27, vrserver 18. GPU 64 % busy. Memory: MemAvailable 1.07 GB, 0.56 GB swapped; PSS of Steam's renderers 261 MB
+(79 swapped), of SteamVR's 189; held in the GPU driver, vrcompositor 361 MB, Steam's browser 301, SteamVR's browser 287,
+Steam's GPU process 173.
+
+**The thread that costs most in Steam** is its renderer's compositor thread: 20 % of a core with a still page. A CEF trace
+shows 60 begin frames a second and, 31 times a second, an image animation
+(`ImageAnimationController::AnimateImagesForSyncTree`, infinite, two drivers) that ends each time in
+`EmptyDamageRect` / `EarlyOut_NoDamage`: something moves that nothing shows. It is in the 1280x720 main VR page: with
+`document.documentElement.style.display='none'` there the thread goes to 0.0 %, and **stays there once the page is shown
+again** (19.5 -> 0.0, and after a restart of Steam 12.2 -> 0.0). Not identified: no animated GIF, APNG, WebP or AVIF was
+found in that page's elements, backgrounds or masks, so the compositor likely keeps an image that the DOM no longer has
+(Steam's start-up is the suspect, not checked). The likely one, read in Steam's web files (the PC client's) and not yet
+checked on the headset: `images/steam_spinner.png`, an APNG of 180 frames at 60 a second that repeats for ever (the
+loading spinner, also preloaded by the start-up movie's page). No such image was in the page's DOM while the thread
+was busy.
+
+**On the headset** (the same evening): that spinner shown costs 11-12 % of a core and nothing once removed, and the
+animation is back after some starts of Steam only (2 restarts of 3 and one first start). Tried on a busy page, in this
+order: a repaint, a new layer, the spinner shown off screen and removed, a hidden image's source taken away: nothing.
+**The page one pixel taller for 0.3 s** (`Emulation.setDeviceMetricsOverride`, then cleared): 15.5 % -> 0.0 %, still
+0.0 % 10 s later, gamepad focus and scroll positions as before. `q1qamd` does it once for each new main window, when no
+moving image has been on screen for 30 s (`unstickImages` in src/q1qam/inject.js; the images are told by their bytes,
+nothing is named). Not checked: whether the nudge can be seen with the headset worn, the fix as installed, and the
+figure with the dashboard hidden.
+
+The dashboard hidden was not measured: without a scene application SteamVR's home keeps it open (`vrdash hide`).
 
 ## 2026-12-24 (morning): a stream that started while memory was short took the whole headset down
 

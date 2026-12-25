@@ -17,11 +17,12 @@ static int fails;
 	} while (0)
 
 #define MS 1000000ll
-//! msm_fb_panel_info, cut: Samsung's panels with both patches, with the first, with none, and AUO's
-#define BOTH "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\npower_on_fps=104\n"
-#define ONLY90 "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
-#define META "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
-#define AUO "pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=72\nmax_fps=72\npanel_name=Dual AUO\ndyn_bitclk_en=0\npower_on_fps=0\n"
+//! msm_fb_panel_info, cut: Samsung's panels with both patches, with the first, with none, AUO's with panel-60hz.patch and without
+#define BOTH "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\npower_on_fps=104\n"
+#define ONLY90 "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\n"
+#define META "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\n"
+#define AUO "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual AUO video mode dsi panel w/ DSC+SPR\ndyn_bitclk_en=0\npower_on_fps=0\n"
+#define AUO72 "pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=0\nmax_fps=0\npanel_name=Dual AUO video mode dsi panel w/ DSC+SPR\ndyn_bitclk_en=0\npower_on_fps=0\n"
 
 //! A headset: its panels, the kernel's side of the rate, and quest1_refresh's
 struct sim
@@ -116,11 +117,16 @@ static void
 test_panels(void)
 {
 	uint32_t r[Q1D_RATES], l[Q1D_RATES];
-	CHECK(q1_refresh_rates(BOTH, r, l) == 4 && r[0] == 72 && r[1] == 80 && r[2] == 90 && r[3] == 104);
-	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 1);
-	CHECK(q1_refresh_rates(ONLY90, r, l) == 3 && r[1] == 80 && r[2] == 90 && r[3] == 0);
-	CHECK(q1_refresh_rates(META, r, l) == 1 && r[0] == 72 && r[1] == 0);
-	CHECK(q1_refresh_rates(AUO, r, l) == 1);
+	CHECK(q1_refresh_rates(BOTH, r, l) == 5 && r[0] == 72 && r[1] == 60 && r[2] == 80 && r[3] == 90 && r[4] == 104);
+	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 0 && l[4] == 1);
+	CHECK(q1_refresh_rates(ONLY90, r, l) == 4 && r[1] == 60 && r[2] == 80 && r[3] == 90 && r[4] == 0);
+	CHECK(q1_refresh_rates(META, r, l) == 2 && r[0] == 72 && r[1] == 60 && r[2] == 0);
+	CHECK(q1_refresh_rates(AUO, r, l) == 2 && r[0] == 72 && r[1] == 60 && r[2] == 0 && l[1] == 0);
+	CHECK(q1_refresh_rates(AUO72, r, l) == 1 && r[1] == 0);
+	CHECK(q1_refresh_rates("dyn_fps_en=1\nmin_fps=72\nmax_fps=72\n", r, l) == 1);
+	// Meta's own rate for Samsung's panels, and nothing else is
+	CHECK(q1_refresh_declared(BOTH, 60) && q1_refresh_declared(META, 60) && !q1_refresh_declared(AUO, 60) && !q1_refresh_declared("", 60));
+	CHECK(!q1_refresh_declared(BOTH, 80) && !q1_refresh_declared(BOTH, 90) && !q1_refresh_declared(BOTH, 104));
 	CHECK(q1_refresh_rates("dyn_fps_en=0\nmax_fps=90\npower_on_fps=104\n", r, l) == 1);
 	CHECK(q1_refresh_rates("", r, l) == 1);
 	CHECK(q1_refresh_underruns("mdp:\nintf3: play: 00000000 \tvsync: 00045940 \tunderrun: 00000003\nuser_bl: 00000000\n"
@@ -130,10 +136,18 @@ test_panels(void)
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.775) < 0.01); // measured 2026-12-23
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(104) - 103.74) < 0.01);
 	CHECK(fabs(1e9 / (double)q1d_real_period_ns(80) - 79.80) < 0.01);
-	for (int i = 0; i < 4; i++) {
-		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 80, 90, 104}[i])));
+	CHECK(fabs(1e9 / (double)q1d_real_period_ns(60) - 59.85) < 0.01);
+	for (int i = 0; i < 5; i++) {
+		const int64_t p = q1d_real_period_ns((uint32_t[]){72, 60, 80, 90, 104}[i]);
+		CHECK(q1d_period_ok(p) && q1d_period_ok(p * 102 / 100)); // (as far off as an estimate goes)
 	}
+	CHECK(!q1d_period_ok(2 * q1d_real_period_ns(104)) && !q1d_period_ok(1000000000 / 50));
 	CHECK(!q1d_period_ok(0));
+	uint32_t up[Q1D_RATES];
+	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72, 60, 80, 90, 104}, up) == 5);
+	CHECK(up[0] == 60 && up[1] == 72 && up[2] == 80 && up[3] == 90 && up[4] == 104);
+	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72, 60}, up) == 2 && up[0] == 60 && up[1] == 72);
+	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72}, up) == 1 && up[0] == 72);
 }
 
 static void
@@ -177,13 +191,21 @@ test_change(void)
 	CHECK(s.panels == 80 && s.powers == 6 && s.writes == 8);
 	run(&s, 72, true, true, 2000 * MS);
 	CHECK(s.panels == 72 && s.powers == 6 && s.writes == 9 && !s.failed);
+	// 60 on Samsung's panels: live as the others, and Meta's own, so never on trial
+	run(&s, 60, true, true, 1000 * MS);
+	CHECK(s.panels == 60 && s.writes == 10 && s.powers == 6 && !s.trial);
+	run(&s, 104, true, true, 2000 * MS);
+	run(&s, 60, true, true, 3000 * MS);
+	CHECK(s.panels == 60 && s.writes == 11 && s.powers == 8 && !s.trial);
+	run(&s, 72, true, true, 60000 * MS);
+	CHECK(s.panels == 72 && s.writes == 12 && s.powers == 8 && !s.failed);
 	// a client that does not say (an older layer) changes nothing
 	run(&s, 90, true, true, 2000 * MS);
 	run(&s, 0, true, true, 5000 * MS);
-	CHECK(s.panels == 90 && s.writes == 10);
-	// known to be good from an earlier start, 90 (bit 2) and not 104: a trial for 104 only
+	CHECK(s.panels == 90 && s.writes == 13);
+	// known to be good from an earlier start, 90 (bit 3) and not 104: a trial for 104 only
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 	run(&s, 90, true, true, 1000 * MS);
 	CHECK(!s.trial && s.panels == 90);
 	run(&s, 104, true, true, 3000 * MS);
@@ -197,7 +219,7 @@ test_change(void)
 	// the wearer goes up and down as fast as the menu lets them
 	s = headset(BOTH);
 	for (int i = 0; i < 40; i++) {
-		run(&s, (uint32_t[]){72, 104, 90, 104, 80, 90, 80}[i % 7], true, true, (100 + i * 70 % 900) * MS);
+		run(&s, (uint32_t[]){72, 104, 90, 104, 60, 80, 90, 60, 80}[i % 9], true, true, (100 + i * 70 % 900) * MS);
 	}
 	run(&s, 90, true, true, 6000 * MS);
 	CHECK(!s.failed && s.panels == 90);
@@ -206,9 +228,13 @@ test_change(void)
 static void
 test_not_offered(void)
 {
-	const char *infos[] = {META, AUO, ""};
-	for (int i = 0; i < 3; i++) {
+	const char *infos[] = {META, AUO, AUO72, ""};
+	for (int i = 0; i < 4; i++) {
 		struct sim s = headset(infos[i]);
+		if (i > 1) {
+			run(&s, 60, true, true, 60000 * MS);
+		}
+		run(&s, 80, true, true, 60000 * MS);
 		run(&s, 90, true, true, 60000 * MS);
 		run(&s, 104, true, true, 60000 * MS);
 		CHECK(s.writes + s.powers == 0 && s.panels == 72);
@@ -220,12 +246,44 @@ test_not_offered(void)
 	CHECK(s.writes + s.powers == 0);
 }
 
+//! 60 on AUO's panels: nobody has seen them at it, so it has the trial and the way back of the others
+static void
+test_auo(void)
+{
+	struct sim s = headset(AUO);
+	run(&s, 72, true, true, 3000 * MS);
+	run(&s, 60, true, true, 2000 * MS);
+	CHECK(s.panels == 60 && s.writes == 1 && s.powers == 0 && s.trial);
+	run(&s, 60, true, true, 35000 * MS);
+	CHECK(!s.trial && !s.failed);
+	run(&s, 72, true, true, 2000 * MS);
+	CHECK(s.panels == 72 && s.writes == 2 && s.powers == 0);
+	// worn at it before
+	s = headset(AUO);
+	q1_refresh_start(&s.r, AUO, 72, 1u << 1);
+	run(&s, 60, true, true, 2000 * MS);
+	CHECK(s.panels == 60 && !s.trial);
+	// the panels do not follow, or the kernel does not, or the display engine cannot: 72 within two seconds, and 60 no more
+	for (int how = 0; how < 3; how++) {
+		s = headset(AUO);
+		s.bad_hz = 60;
+		s.dark = how == 0;
+		s.stuck = how == 1;
+		s.underruns_step = how == 2 ? 9 : 0;
+		run(&s, 72, true, true, 3000 * MS);
+		run(&s, 60, true, true, 1900 * MS);
+		CHECK(s.failed && s.panels == 72 && s.trial);
+		run(&s, 60, true, true, 60000 * MS);
+		CHECK(s.panels == 72 && s.powers == 0 && s.writes == 2);
+	}
+}
+
 static void
 test_off(void)
 {
 	// the panels off: nothing is written until they are lit, and the time does not count against the rate
-	for (int i = 0; i < 3; i++) {
-		const uint32_t hz = (uint32_t[]){90, 104, 80}[i];
+	for (int i = 0; i < 4; i++) {
+		const uint32_t hz = (uint32_t[]){90, 104, 80, 60}[i];
 		struct sim s = headset(BOTH);
 		run(&s, hz, false, false, 60000 * MS);
 		CHECK(s.writes + s.powers == 0);
@@ -313,6 +371,28 @@ test_failures(void)
 	CHECK(s.panels == 72 && s.powers >= 1);
 }
 
+//! Meta's own 60 on Samsung's panels needs no trial, but it has the way back
+static void
+test_declared_fails(void)
+{
+	for (int how = 0; how < 3; how++) {
+		struct sim s = headset(BOTH);
+		s.bad_hz = 60;
+		s.dark = how == 0;
+		s.stuck = how == 1;
+		s.underruns_step = how == 2 ? 9 : 0;
+		run(&s, 72, true, true, 3000 * MS);
+		run(&s, 60, true, true, 20000 * MS);
+		CHECK(s.failed && s.panels == 72 && !s.trial);
+		s.stuck = false;
+		run(&s, 60, true, true, 60000 * MS);
+		CHECK(s.panels == 72);
+		s.failed = false;
+		run(&s, 90, true, true, 3000 * MS);
+		CHECK(s.panels == 90 && !s.failed);
+	}
+}
+
 //! Panels that came up wrong (104 to 72, worn, 2026-12-23): powered down and up again by themselves, and no rate blamed for it
 static void
 test_came_up_wrong(void)
@@ -328,7 +408,7 @@ test_came_up_wrong(void)
 	// on the way from 104 to 90, both known to be good: 90 it is in the end, and still offered
 	for (int late = 0; late < 2; late++) {
 		s = headset(BOTH);
-		q1_refresh_start(&s.r, BOTH, 72, 1u << 2 | 1u << 3);
+		q1_refresh_start(&s.r, BOTH, 72, 1u << 3 | 1u << 4);
 		run(&s, 104, true, true, 5000 * MS);
 		s.wrong = 2; // the power-up to 72 ends one and begins another
 		run(&s, late ? 72 : 90, true, true, 200 * MS);
@@ -337,7 +417,7 @@ test_came_up_wrong(void)
 	}
 	// at 104
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 4);
 	run(&s, 104, true, true, 5000 * MS);
 	s.wrong = 1;
 	run(&s, 104, true, true, 3000 * MS);
@@ -347,7 +427,7 @@ test_came_up_wrong(void)
 	for (int known = 0; known < 2; known++) {
 		for (int times = 1; times <= 4; times++) {
 			s = headset(BOTH);
-			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 2 | 1u << 3 : 1u << 2);
+			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 3 | 1u << 4 : 1u << 3);
 			run(&s, 90, true, true, 5000 * MS);
 			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
 			run(&s, 104, true, true, 15000 * MS);
@@ -363,7 +443,7 @@ test_came_up_wrong(void)
 	CHECK(s.resets == 6);
 	// a rate worn before that no longer holds: tried again, then given up, and 72 is left alone
 	s = headset(BOTH);
-	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 	s.bad_hz = 90;
 	s.underruns_step = 9;
 	run(&s, 90, true, true, 20000 * MS);
@@ -381,7 +461,7 @@ test_came_up_wrong(void)
 static void
 test_period(void)
 {
-	const uint32_t rates[Q1D_RATES] = {72, 80, 90, 104};
+	const uint32_t rates[Q1D_RATES] = {72, 60, 80, 90, 104};
 	struct q1_vsync_est e;
 	q1_vsync_start(&e, 72, 0);
 	uint64_t count = 0;
@@ -389,8 +469,8 @@ test_period(void)
 	unsigned seed = 7;
 	double t = (double)ts;
 	uint64_t made = 0;
-	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72};
-	for (int part = 0; part < 13; part++) {
+	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72, 60, 72, 60, 104, 60, 90, 60, 80, 60, 72};
+	for (int part = 0; part < 23; part++) {
 		const double real = 13924000.0 * 72 / order[part];
 		for (int i = 0; i < 2000; i++) {
 			// the thread misses some, and a timestamp is off by up to 60 us; never within the change itself
@@ -424,6 +504,16 @@ test_period(void)
 		q1_vsync_add(&e, ts += 9 * 13924000, rates);
 	}
 	CHECK(e.hz == 72 && e.period < 13926000 && e.period > 13922000);
+	// nor six at 72, that take as long as five at 60; nor five at 60
+	for (int i = 0; i < 20; i++) {
+		q1_vsync_add(&e, ts += 6 * 13924000, rates);
+	}
+	CHECK(e.hz == 72);
+	q1_vsync_start(&e, 60, 0);
+	for (int i = 0; i < 20; i++) {
+		q1_vsync_add(&e, ts += 5 * 16708800ll, rates);
+	}
+	CHECK(e.hz == 60);
 	// the last run's estimate of another rate is not taken
 	q1_vsync_start(&e, 90, 13925000);
 	CHECK(e.period == (double)q1d_real_period_ns(90));
@@ -457,8 +547,10 @@ main(void)
 	test_panels();
 	test_change();
 	test_not_offered();
+	test_auo();
 	test_off();
 	test_failures();
+	test_declared_fails();
 	test_came_up_wrong();
 	test_period();
 	if (fails == 0) {

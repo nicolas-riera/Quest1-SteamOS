@@ -133,7 +133,7 @@ static void qd_init(void)
 	uint32_t m = qd_rate_mhz(Q1D_HZ_BASE);
 	if (m)
 		qd_mhz = m;
-	// Samsung's panels take other rates too: a mode each, which SteamVR's refresh rate setting chooses (quest1_rate.h)
+	// The panels take other rates too: a mode each, which SteamVR's refresh rate setting chooses (quest1_rate.h)
 	qd_read_modes();
 	if ((s = getenv("QUEST1_DISPLAY_HZ"))) {
 		qd_mhz = (uint32_t)(atof(s) * 1000);

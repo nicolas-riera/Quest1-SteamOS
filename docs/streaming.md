@@ -3331,50 +3331,95 @@ another amount than the last one's. The headset turns a picture right, never its
 the neck of the same morning (above) used the gyroscope's slope over 20 ms, and its noise, over 80 ms and 11 cm, is 0.4 mm. It had
 been judged on made-up heads, which have no such noise.
 
-mm of the eyes' place at the light, that recording replayed with its own poses' ages (`off`: rms; `shakes`: second difference / 2, rms):
+Simulated: that recording replayed with its own poses' ages, mm of the eyes' place at the light (`off`: rms; `shakes`: second difference / 2, rms):
 
 | The head goes at | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
 | --- | ---: | ---: | ---: |
 | before: off, shakes | 1.2, 0.48 | 3.8, 0.87 | 7.4, 1.37 |
 | the head as measured | 1.2, 0.22 | 5.3, 0.50 | 9.8, 0.79 |
 | the same, were h always 80 ms | 1.2, 0.13 | 4.9, 0.28 | 9.2, 0.54 |
-| **now** | **1.2, 0.18** | **3.9, 0.35** | **6.5, 0.47** |
+| **now** | **1.2, 0.21** | **3.6, 0.37** | **6.2, 0.48** |
 | before, ages 6 ms rms more spread (sd 8) | 1.2, 0.56 | 4.0, 1.22 | 7.7, 1.99 |
-| now | 1.3, 0.19 | 4.3, 0.45 | 7.0, 0.55 |
+| now | 1.3, 0.23 | 3.8, 0.46 | 6.6, 0.62 |
 | before, and one picture in ten missing | 1.3, 0.61 | 3.9, 1.31 | 7.5, 2.03 |
-| now | 1.3, 0.26 | 4.1, 0.57 | 6.9, 0.72 |
+| now | 1.3, 0.28 | 3.7, 0.60 | 6.4, 0.80 |
 
-The PC's own view (the turn, which only the headset corrects): off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.58 degrees in slow
-moves and 1.17 -> 0.82 in fast ones, past the head p99 1.1 -> 1.3, behind it 10.0 -> 7.6.
+The PC's own view (the turn, which only the headset corrects), simulated: off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.59 degrees
+in slow moves and 1.17 -> 0.77 in fast ones, past the head p99 1.1 -> 1.5, behind it 10.0 -> 7.3.
 
 **Now** (`quest1_head_line.h`, `test_head_line.c`; it replaces `quest1_head_rate.h`) the PC is not told the head's tangent but the chord of a curve:
-1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 60 ms, the eyes with it about the neck, the
-   neck by its own velocity and slope. Gains under 1, near what a fit gives on either half of the recording. A turn that brakes harder than that slope
-   says (28 ms) is held back at once, not past its stop.
+1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 45 ms, the eyes with it about the neck, the
+   neck by its own velocity and slope. Gains under 1, chosen on that one recording (the error is no larger than before on either half of it, but for 0.02 mm at 0.05
+   to 0.2 m/s in the first half at 104 Hz). A turn that brakes harder than that slope says (28 ms) is held back at once, not past its stop.
 2. *The promise*: the pose for a moment T is the one predicted as T came within reach, and it does not change after. The
    line given goes through the promises of the two ends of the PC's range (h from 75 to 87 ms). Whichever pose the PC takes, it draws T from the same promise.
 3. *The range is measured.* The PC's horizon has been 55 to 97 ms from session to session, and a wrong one costs what the promise
-   gains (57 ms taken for 80: 2.5 -> 4.6 mm off, 0.27 -> 0.93 of shake). A picture comes back with its pose, and the up direction in it does not
+   gains (57 ms taken for 80: 2.3 -> 4.3 mm off, 0.29 -> 1.03 of shake). A picture comes back with its pose, and the up direction in it does not
    depend on the turn about the vertical between the PC's space and ours: the line it was drawn on is found exactly (0.4 millionths of a radian off; the
    next best 50 to 20,000 times worse), on 80 % of the pictures of a head that moves. No clock of the PC's is needed.
    vrlink's log says it once a minute: "the PC draws 81 ms ahead of the head's pose it takes".
+4. *A pose that is late keeps the line*, for 100 ms. After 50, vrserver's own pose was passed on, which has no speed: a step in the picture. For a gap of 80 ms,
+   simulated, the step is 6.3 -> 2.7 mm (median), 14 -> 8.5 (p95); from about 130 ms on vrserver's pose is the nearer. In the worn recording: 2 gaps over 50 ms in 97 s, one of
+   them at its start.
 
 What else reads the pose given on the PC: the place told is not the head's now but where the line passes (a few mm from it as the head
 speeds up). The controllers have their own poses and are not placed from it; `keep_picture_pose` compares a picture's poses with each other only.
 
-**Tried and left** (0.05 to 0.2 m/s, off and shakes):
+**Tried and left**, simulated (0.05 to 0.2 m/s, off and shakes; each against the version of the moment):
 - the tangent of the better curve at 80 ms: 3.6, 0.54. The curve is steady, what each new pose changes in it is not;
-- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): 0.35 -> 0.36. The gaps are not the cause;
+- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): shakes 0.35 -> 0.36. The gaps are not the cause;
 - a promise averaged over the last 3 or 5 poses: 0.36, and 0.3 to 0.6 mm further off;
-- the slope over 20, 40, 80 ms: 0.47 at 40, 0.29 at 80 with 0.3 mm more off;
-- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms: 0.35;
+- the slope over 60 ms: the same trembling, 0.3 mm further off; over 80 ms: 0.29, 0.6 mm further off;
+- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms, is what is kept;
+- the curve itself followed through a gap instead of the last line: no better up to 100 ms;
 - the promise per display period: not needed, the chord does it with no clock to share.
 
-**What costs**: a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) has its eyes 7.7 -> 9.6 mm off while they go
-over 0.2 m/s, 3.0 -> 3.7 at 0.05 to 0.2; they shake 1.82 -> 0.75 and 1.09 -> 0.55. Its turns go past their end by 2.7 degrees (p99), 3.8 before. What
+**What it costs**, simulated: on a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) the eyes are 7.7 -> 9.1 mm off while they go
+over 0.2 m/s, 3.0 -> 3.8 at 0.05 to 0.2, and 2.6 -> 4.3 as they come to rest; they shake 1.82 -> 0.80, 1.09 -> 0.53 and 1.10 -> 0.67. Its turns go past their end by 4.1 degrees (p99), 3.8 before. What
 is left of the trembling is the pictures' own time: shown a period late, or missing (0.46 mm of the recording's 0.95).
 
-@@HEADSET@@
+**In a real stream** (Wi-Fi, the headset still, the recorded head given to the PC with `pred-log-vrlink.patch`, 30 to 40 s a run, old and new in turn), with this rule's first
+gains (slope over 60 ms, the eyes' 0.80 and 0.65). The light is taken 33 ms after the submit. mm, off and shakes, each run:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| 90 Hz, before | 1.0, 0.25 / 1.0, 0.26 | 3.2, 0.67 / 3.2, 0.68 | 5.5, 1.20 / 5.4, 1.25 |
+| 90 Hz, first gains | 1.0, 0.12 / 1.1, 0.12 | 3.5, 0.24 / 3.6, 0.26 | 5.6, 0.39 / 5.6, 0.43 |
+| 104 Hz, before (one run) | 0.8, 0.22 | 3.1, 0.64 | 5.3, 1.51 |
+| 104 Hz, first gains | 0.8, 0.08 / 0.9, 0.11 | 3.6, 0.31 / 3.9, 0.38 | 5.7, 0.48 / 6.1, 0.70 |
+
+The eyes tremble 2 to 3 times less, and were 0.1 to 0.8 mm further off when they move. The gains above were changed for that: simulated at the two horizons of
+these sessions (75 and 71 ms) the error is under the old rule's again with the same trembling. The new gains and sharp turns were measured later, below;
+the line kept through a gap was not. The PC looked 74 ms ahead at 90 Hz (the shim's own measure: 75) and 68 to 74 at 104 (68 to 69).
+
+Two traps of that bench. A gap of 74 ms in the recording made the shim pass the real headset's pose, 11 cm away, for two pictures of each run: it swamped every rms of its group (2.3 mm)
+and looked like the stream's; those 0.25 s are left out above. And the replay read its file once per vrlink, so that runs meant for made-up turns had the recorded head again: the patch
+reads it at each start now.
+
+Worn (the owner, 2026-12-24, first gains): "almost fine when the headset does not lag".
+
+**With the pictures by themselves, at 104 Hz** (the same evening; "the stream's pictures go to Monado by themselves", below). Now the time a picture is lit is known: the tick after vrlink's, its commit
+latched `lead` later, half a period to the middle of the panels, 18 to 21 ms after the submit (worked out in the shim, not read back from Monado: one that misses its tick is not seen).
+103.2 to 103.6 pictures a second, 30 s a run, old and new in turn, twice; mm, off and shakes:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| The recorded head, before | 0.8, 0.30 / 0.8, 0.23 | 3.1, 0.94 / 2.5, 0.79 | 4.0, 1.40 / 3.3, 1.28 |
+| first gains | 0.8, 0.07 / 0.8, 0.06 | 3.1, 0.29 / 3.0, 0.26 | 3.7, 0.39 / 3.6, 0.30 |
+| **now** | 0.7, 0.08 / 0.7, 0.07 | 2.5, 0.28 / 2.6, 0.25 | 3.1, 0.41 / 3.2, 0.32 |
+| Sharp made-up turns, before | 1.0, 0.52 / 1.0, 0.59 | 2.2, 0.66 / 2.2, 0.69 | 4.3, 1.36 / 4.2, 1.38 |
+| first gains | 2.3, 0.30 / 2.4, 0.29 | 2.9, 0.34 / 3.0, 0.39 | 6.6, 0.57 / 6.5, 0.61 |
+| **now** | 2.9, 0.29 / 2.7, 0.32 | 3.2, 0.29 / 3.1, 0.30 | 6.4, 0.75 / 6.3, 0.79 |
+
+- The new gains are measured with that. The sharp turns (up to 397 degrees a second) cost about 2 mm: accepted by the maintainer's session, for the recorded head's sake.
+- The other way for the pictures does not end the trembling by itself: the old rule behind vrcompositor's frames, in the same session, 0.65 and 0.67 mm at 0.05 to 0.2 m/s, 0.94 and 0.79 by
+  themselves. It does cut the error over 0.2 m/s, 5.2 and 5.4 -> 4.0 and 3.3 mm (behind the frames the light is taken 33 ms after the submit).
+- The PC draws for a moment 1.7 ms before the light now (11 to 13 before). Telling it 1.7 ms more brings nothing, simulated: 2.0 -> 2.1 mm, 2.9 -> 3.0, the turn 1.71 -> 1.64 degrees. Nor does the
+  rule with the light's time measured in place of its 12 ms: made for the light alone, the gains under 1 leave the eyes behind.
+
+**Single pictures with another head's pose** (`quest1_hmd_read.h`). In 5 of those pictures (14 runs, all three rules, both ways) the head was where the headset really lay, to 5 mm and 0.1 degree, not where the played one was: vrserver's own
+pose, which `raw_pose` left in place when it had read none of the driver's. Worn, both are the same head at slightly other moments: 1 picture in 3,212 of a turning head, 4 mm off. `raw_pose` keeps the last pose now, for 100 ms.
+Why it read none (caught half written, none there, or too old) was not logged then: vrlink's log counts them, once a minute. **To be read on the headset.**
 
 ## 2026-12-24 (evening): the stream's pictures go to Monado by themselves
 
@@ -3405,12 +3450,49 @@ and `q1_realtime` left it alone. One copy took 734 ms. Priorities of threads mad
 kernel's own call.
 
 **vrlink's pace** (`src/v4l2shim/quest1_own_pace.h`). Its `WaitGetPoses` (it asks for no pose, it only waits) returned with vrcompositor's frames. While the pictures go by
-themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives. The picture is taken
-so late in the period that its copy still ends before the next tick: copy, walls and 1.3 ms. The copy then starts as the warp ends. Taken
-sooner it waited for the warp, 7 ms instead of 3, and came now before the tick, now after it: two pictures in a period, none in the next. For when the GPU is full
-all the same, Monado keeps one picture waiting, by the rule it has for vrcompositor's frames (`quest1_frame_queue.h`).
+themselves it returns at each of Monado's ticks, and the real one goes on in a thread, so that vrcompositor sees an app that lives.
+
+**Ahead of its copy.** At first Monado got a picture when its copy was done, and vrlink took it so that this was 0.8 ms before the tick. With the GPU full it came as often
+just after it: 10 ms from its coming to the tick that showed it, and now and then two in a period. Now Monado gets it as the copy is submitted, with
+the copy's sync file, and the warp waits for that on the GPU, behind it on the same ring. vrlink takes its picture so that the copy ends about when the warp begins,
+0.9 ms after the tick: 1.3 to 2.6 ms from the picture's coming to the tick, in every scene. Should two come in a period all the same, one waits, by the rule there is
+for vrcompositor's frames (`quest1_frame_queue.h`).
+
+**When it will be seen.** SteamVR tells vrlink from vrcompositor's frames, and behind a heavy dashboard the answer jumped by 10 ms from one picture to the next. The PC
+predicts the head for that moment. It is now the vsync of the tick that takes the picture (`q1_seen_own`).
+
+**Checked**: with the head still, a marker drawn by the PC is at the same place as with vrcompositor's own way, 0 px apart in both eyes, one session, the two ways one after the
+other (a test build of the layer that goes back at will).
+
+With the head moving (the recorded one, 77 degrees a second in the mean) the same picture was placed by both ways in each of vrcompositor's frames and compared: 0.18 px apart in the
+mean of 5,600 places, 26 at most in single frames (why was not looked into; it may be a frame of vrcompositor's whose uniforms were another picture's). That compares
+places, not contents.
 
 The figures by scene are in [performance.md](performance.md).
+
+**The right picture in the right place, with the head moving (2026-12-24, 23:35).** Two markers at one place of the world, one drawn by the PC into the stream, one by
+the headset (`pcmarker.py`, `q1marker.cpp`), 104 Hz, real stream, a made-up head motion, 219 snapshots of the panels, both eyes. What lies between the two,
+along the turn (rms), and how late the PC's marker is:
+
+| motion | with vrcompositor's frames | by themselves |
+| --- | --- | --- |
+| still | 0 px | 0 px |
+| yaw, 20 deg/s at most | 0.4 px, 1.6 ms | 0.2 px, 0.7 ms |
+| pitch, 20 deg/s | 0.3 px, 1.1 ms | 0.2 px, 0.6 ms |
+| yaw, 60 deg/s | 1.1 px, 1.5 ms | 0.4 px, 0.4 ms |
+| pitch, 60 deg/s | 0.7 px, 0.8 ms | 0.3 px, 0.4 ms |
+
+No picture was off by more than 0.05 degrees (0.10 before): none came with another one's pose. The layer had the four fixes below.
+
+**What a read of the whole path found (2026-12-24, 23:30)**, that benches of minutes had not shown; each is fixed and has a test off the headset:
+
+- *"No frame shows the stream", at random.* `now - atomic_load(&asked_ns)` with the clock read first: a frame of vrcompositor's that stored its time between
+  the two made the difference 2^64 less a little. The pictures went back to vrcompositor's frames for 50 ms. The same pattern was in the walls' switch, the half
+  rate, the page's hold and "a stream shows"; all go by `ns_since` (quest1_compat_core.h) now, and tests/test_layer_times.py refuses the pattern.
+- *A picture that could not go by itself was black for the frames already recorded.* They have Monado's last picture now, as long as Monado has one (`qmc.pictured`).
+- *The PC changes the stream's size.* The last picture would have stayed until the stream's end: buffers of the old size were taken for "all in use". The pictures
+  go with vrcompositor's frames until the old buffers are freed (10 s). Not tried with a real change of size.
+- *A mesh of the walls freed while the copy draws it* from the list before the newest one: it is waited for too (`ql.drawn`).
 
 ## 2026-12-24: The spectator's picture drawn into the encoder's memory
 

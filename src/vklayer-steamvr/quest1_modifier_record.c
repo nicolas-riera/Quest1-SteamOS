@@ -76,7 +76,7 @@ static bool qcp_hold(VkImage nv12)
 static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh); // quest1_modifier_pose.c
 // quest1_compose.c: the picture composited by Monado
 static bool qmc_composes(VkCommandBuffer cb);
-static int qmc_take(VkFramebuffer *fb);
+static int qmc_take(VkFramebuffer *fb, uint32_t w, uint32_t h);
 static void qmc_copied(VkCommandBuffer cb, int s, uint32_t baked);
 static uint32_t qmc_key(struct qcp_key *k);
 static int qmc_latest(void);
@@ -187,7 +187,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 		return;
 	}
 	VkFramebuffer target = c.fb ? c.fb : c.out_fb;
-	const int sbuf = comp && !c.fb ? qmc_take(&target) : -1;
+	const int sbuf = comp && !c.fb ? qmc_take(&target, c.w, c.h) : -1;
 	atomic_store(&copied, (uint64_t)c.nv12);
 	atomic_store(&copied_to, sbuf);
 	qsp_picture(cb, c.nv12, true); // vrlink's last submit before now (quest1_modifier_pose.c)

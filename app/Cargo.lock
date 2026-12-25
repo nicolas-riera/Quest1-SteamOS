@@ -3732,6 +3732,7 @@ dependencies = [
  "sha2",
  "slint",
  "slint-build",
+ "tar",
  "tauri-winrt-notification",
  "ureq",
  "windows-sys 0.61.2",

@@ -623,7 +623,7 @@ def test_what_holds_a_frame_is_read_from_the_traces(tmp_path):
     assert "== 2 frames" in out and out.count("work-waited") == 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_the_engines_half_of_that_trace(build_native):
     exe = build_native('#include "encore/crash.h"\n' + r"""
     #include <thread>
@@ -644,7 +644,7 @@ def test_the_engines_half_of_that_trace(build_native):
             f.unlink()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_a_crash_in_a_driver_has_a_name(build_native):
     exe = build_native('#include "encore/crash.h"\n' + r"""
     #include <cassert>
@@ -669,7 +669,7 @@ def test_a_crash_in_a_driver_has_a_name(build_native):
     subprocess.run([exe], check=True, timeout=10)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's processes")
 def test_the_javas_tools_start_out_of_the_games_addresses(build_native):
     """encore/fixed_addresses.h: what is started lies where it lay before, and this process's own setting is put back."""
     exe = build_native('#include "encore/fixed_addresses.h"\n' + r"""
@@ -771,7 +771,14 @@ def test_the_libraries_are_checked_with_a_zips_crc(build_native):
     data = random.Random(1).randbytes(70001)
     cases = [data[:n] for n in (0, 1, 7, 8, 9, 65536, 70001)]
     source = '#include "encore/crc32.h"\n#include <cstdio>\n#include <vector>\n' + r"""
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
     int main() {
+#ifdef _WIN32
+        _setmode(0, _O_BINARY);  // (its standard input ends at a byte 26)
+#endif
         std::vector<unsigned char> all(70001);
         if (std::fread(all.data(), 1, all.size(), stdin) != all.size()) return 1;
         for (std::size_t n : {0, 1, 7, 8, 9, 65536, 70001}) std::printf("%u ", encore::crc32(0, all.data(), n));
@@ -907,3 +914,180 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
     assert [f["name"] for f in found] == ["a.apk", "Downloads/Port/port.ZIP", "Downloads/old.apk", "stick/s.apk"]
     assert found[0] == {"path": str(home / "a.apk"), "name": "a.apk", "size": 3}
     assert len(setup.files([(str(home), 2)], most=2)) == 2
+
+
+@posix
+def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(build_native):
+    """encore/frame_thread.h: what that thread starts has every CPU again, the engine's threads and the game's."""
+    if len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("one CPU")
+    exe = build_native('#include "encore/frame_thread.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    static int cpus() { cpu_set_t s; assert(!sched_getaffinity(0, sizeof(s), &s)); return CPU_COUNT(&s); }
+    static void* of_the_game(void* before) { *static_cast<int*>(before) = cpus(); encore::any_cpu(); return reinterpret_cast<void*>(long(cpus())); }
+    int main() {
+        cpu_set_t s;
+        assert(!sched_getaffinity(0, sizeof(s), &s));
+        const int every = CPU_COUNT(&s);
+        int last = CPU_SETSIZE - 1;
+        while (!CPU_ISSET(last, &s)) --last;
+        encore::any_cpu();
+        assert(cpus() == every && !encore::frame_cpu.taken);
+        assert(!encore::take_frame_cpu(CPU_SETSIZE - 1) && cpus() == every);  // no such CPU: nothing changes, and it may be asked again
+        assert(encore::take_frame_cpu(last) && cpus() == 1 && sched_getcpu() == last);
+        std::thread([&] { assert(cpus() == every); assert(!encore::take_frame_cpu(last)); assert(cpus() == every); }).join();
+        pthread_attr_t own;  // a game's thread has attributes of its own: born on this CPU, freed as it starts
+        pthread_attr_init(&own);
+        pthread_attr_setstacksize(&own, 1 << 20);
+        pthread_t t;
+        int before = 0;
+        void* after = nullptr;
+        assert(!pthread_create(&t, &own, of_the_game, &before) && !pthread_join(t, &after));
+        assert(before == 1 && long(after) == every && cpus() == 1);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/21-frame-threads.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(true\);", patch, re.M)
+
+
+@posix
+def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
+    """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: a frame that
+    ends just after that moment took two periods. Beside the drawing it takes one, and only a game that can keep the rate goes that way."""
+    exe = build_native('#include "encore/next_frame.h"\n#include <cassert>\n#include <chrono>\n' + r"""
+    using namespace std::chrono;
+    constexpr auto period = milliseconds(22);  // twice the headset's, for a busy PC
+    static steady_clock::time_point zero;
+    static void sleep_to(steady_clock::time_point t) { std::this_thread::sleep_until(t); }
+    // the host: back at the next multiple of the period
+    static int host_wait() { const auto n = (steady_clock::now() - zero) / period + 1; sleep_to(zero + n * period); return int(n); }
+    int main() {
+        using encore::Drawing;
+        constexpr std::int64_t hz72 = 13'888'889, hz90 = 11'111'111, hz104 = 9'615'385;
+        auto draws = [](Drawing& d, std::int64_t ns, int frames, std::int64_t end = 700'000) { for (int i = 0; i < frames; ++i) d.took(ns), d.ended(end); };
+        Drawing d;
+        assert(!d.goes_on(hz90) && !d.goes_on(0));  // nothing known yet
+        draws(d, 2'000'000, 40);
+        assert(!d.goes_on(hz90));
+        draws(d, 900'000'000, 1), draws(d, 2'000'000, 40);  // a hitch alone wears off
+        assert(!d.goes_on(hz90));
+        // Beat Saber's song, measured: 11.65 ms in turn, 13.7 beside the wait. Every vsync of 72 Hz; of 90 and 104 every second one
+        for (auto period : {hz90, hz104}) { Drawing song; draws(song, 11'650'000, 40); assert(!song.goes_on(period)); }
+        Drawing song;
+        draws(song, 11'650'000, 40);
+        assert(song.goes_on(hz72));
+        draws(song, 13'700'000, 40);
+        assert(song.goes_on(hz72));
+        // a scene that fits in turn and not beside: tried again after ten seconds, not each frame
+        Drawing edge;
+        draws(edge, 10'900'000, 40);
+        assert(edge.goes_on(hz90));
+        draws(edge, 13'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 600);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 200);
+        assert(edge.goes_on(hz90));
+        draws(edge, 4'500'000, 40);
+        assert(edge.goes_on(hz90));  // between the two marks: as before
+        draws(edge, 3'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        // the GPU is behind
+        Drawing gpu;
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40);
+        assert(gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+
+        // back to the plain order: from the frame being drawn, once the host has begun it; never past a frame that is asked for
+        static_assert(!encore::only_ahead(false, false, false) && !encore::only_ahead(true, true, true));
+        static_assert(encore::only_ahead(true, true, false) && encore::only_ahead(true, false, true) && encore::only_ahead(true, false, false));
+
+        encore::NextFrame<int> next;
+        assert(!next.asked() && !next.take() && !next.look());
+        next.drain(), next.cancel();
+        zero = steady_clock::now();
+        auto from = steady_clock::now();
+        for (int i = 0; i < 20; ++i) { host_wait(); std::this_thread::sleep_for(milliseconds(24)); }
+        const auto plain = steady_clock::now() - from;
+        assert(plain > 38 * period);  // two periods each
+        from = steady_clock::now();
+        assert(next.ask(host_wait) && !next.ask(host_wait));
+        for (int i = 0; i < 20; ++i) {
+            std::this_thread::sleep_for(milliseconds(24));
+            const auto n = next.take();
+            assert(n && !next.asked());
+            next.ask(host_wait);
+        }
+        assert(steady_clock::now() - from < 31 * period);
+        // never more than one frame under way: a quick game is held to the host's rate
+        next.drain();
+        assert(!next.asked());
+        int last = 0;
+        for (int i = 0; i < 5; ++i) { next.ask(host_wait); const int n = *next.take(); assert(n > last); last = n; }
+        // whoever waits goes on when the session is lost, and the host's call is waited for before it ends
+        bool back = false;
+        next.ask([&] { std::this_thread::sleep_for(milliseconds(200)); back = true; return 1; });
+        std::thread([&] { std::this_thread::sleep_for(milliseconds(20)); next.cancel(); }).detach();
+        assert(!next.take() && !back);
+        next.drain();
+        assert(back && !next.asked() && next.ask([] { return 7; }) && *next.take() == 7);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True, timeout=60)
+
+
+def added(name):
+    text = (GAMES / "patches" / name).read_text(encoding="utf-8")
+    return "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
+
+
+def test_the_next_frame_is_asked_for_once_and_met_by_its_end():
+    """patches/23: a second wait of the host's for one frame never returns. So it is asked for only when the game has not gone to the
+    host itself, and the end of a frame that was begun ahead takes the answer before SteamVR is given the pictures."""
+    code = added("23-draw-while-waiting.patch")
+    assert "const bool ahead_next = ahead_waited || (!pending_wait && !wait_in_progress && ahead_wanted());" in code
+    assert "if (XR_SUCCEEDED(result) && ahead_next) ask_next_frame(async ? host_waiter : nullptr);" in code
+    assert "next_frame.drain();" in code and "next_frame.cancel();" in code  # a session that ends, or is lost, leaves nobody waiting
+    assert code.index("next_frame.take()") < code.index("ahead_info.displayTime = host->frame.predictedDisplayTime")
+
+
+@posix
+def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
+    """encore/eye_size.h, Beat Saber's own case played back: known by 1.206, started, ended while it showed its start (1008 wide),
+    started again. It must be told some 1008 then and render 1216, not be told 1216 and ask for 1472, which SteamVR had no memory for."""
+    exe = build_native('#include "encore/eye_size.h"\n#include <cassert>\n#include <cmath>\n' + r"""
+    using namespace std::chrono;
+    constexpr double whole = 1216;
+    static std::optional<double> file;  // what is written down
+    static std::mutex reading;
+    static std::optional<double> read() { std::lock_guard l(reading); return file; }
+    struct Start {  // the engine, from a game's start to its end
+        std::optional<double> known = read();
+        double told = std::round(whole / known.value_or(1));
+        encore::EyeSize size;
+        explicit Start(milliseconds patience = milliseconds(300)) : size(patience) {}
+        double renders(double multiple) {
+            const double wide = std::round(told * multiple), learned = wide / told;
+            size.learned(learned, known, [learned] { std::lock_guard l(reading); file = learned; });
+            return wide;
+        }
+    };
+    static bool near(std::optional<double> a, double b) { return a && std::fabs(*a - b) < 0.002; }
+    int main() {
+        { Start first; assert(first.told == 1216 && first.renders(1.0) == 1216); assert(near(read(), 1.0));
+          assert(first.renders(1.206) == 1466 && near(read(), 1.206)); }  // nothing was known: too large, once
+        { Start cut{hours(1)}; assert(cut.told == 1009 && cut.renders(1.0) == 1009); assert(near(read(), 1.206)); }  // its process ends here, its wait with it
+        { Start again; assert(again.told == 1009 && again.renders(1.0) == 1009 && again.renders(1.206) == 1217); }
+        std::this_thread::sleep_for(milliseconds(500));
+        assert(near(read(), 1.206));  // the small picture's turn is over
+        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // a game that has changed
+        assert(near(read(), 1.0));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    assert "size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier)" in added("25-eye-size-of-a-start.patch")
+
+
+def test_games_run_at_the_headsets_own_rate():
+    """72 frames a second at the most, at 90 Hz too, until 2026-12-24."""
+    assert "VENTURE_FRAME_RATE" not in (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")

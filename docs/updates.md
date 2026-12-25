@@ -361,6 +361,10 @@ reason ("monado.service activating (185 restarts)"). What ran before:
    [`tools/vm/scenarios.sh`](../tools/vm/scenarios.sh). Written on 2026-12-22, not run yet: read its first results before
    trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
+6. **On the headset, by the programs Steam's settings call** (2026-12-25, over Wi-Fi, with a new kernel): `steamos-select-branch preview`, `steamos-update check`,
+   `steamos-update`. Ready after 1 min 30 s, the boot image written to both slots, a normal restart, ssh 37 s after it was asked for, and the version kept 79 s after
+   the kernel's start. Steam's page itself, clicked by a person, was not part of it.
+
 Still to be seen on a headset: Steam's settings page with its helper on an installed system, and the mark in the partition table
 (on a copy of the headset's own table it writes, byte for byte, what Android wrote at its next start) with the bootloader's way back from a boot image that
 does not start.

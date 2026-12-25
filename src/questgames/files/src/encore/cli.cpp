@@ -48,8 +48,10 @@
 #include "common/meta/auth.h"
 #include "common/meta/store.h"
 #include "common/process.h"
+#include "common/saves_migration.h"
 #include "encore/kernel.h"
 #include "encore/rules.h"
+#include "encore/saves.h"
 #include "encore/sideload.h"
 #include "hle/ovrplatform/broker.h"
 
@@ -491,6 +493,13 @@ int play(const Here& here, const std::string& id, const std::string& level) {
     throw Failure("running", "The game runs already");
   }
   if (auto error = prepared.get()) throw Failure("meta", error.message);
+  // saves that came from the PC take their place now: the game does not run, and whose it is is known
+  try {
+    if (encore::saves::take(here.data.parent_path(), account_data_dir(here.data, key, install->plan.package), install->plan.package))
+      log::info("encore", "{} has the saves that the PC app put back", install->plan.package);
+  } catch (const std::exception& e) {
+    log::error("encore", "The saves of {} stay where they are: {}", install->plan.package, e.what());
+  }
 
   const auto log = here.data / "logs" / (install->plan.package + ".log");
   const auto console = here.data / "logs" / (install->plan.package + ".out");
@@ -500,8 +509,8 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   for (auto [name, value] : {
            // the headset is a Quest 1 and says so; it has one screen, no window beside it
            std::pair{"VENTURE_HEADSET", "quest"}, {"VENTURE_MIRROR", "off"},
-           // the size of an eye and the rate that Horizon OS gave these games, whatever SteamVR's own are: they were tuned for it
-           {"VENTURE_RESOLUTION", "1216x1344"}, {"VENTURE_FRAME_RATE", "72"},
+           // the size of an eye that Horizon OS gave these games, whatever SteamVR's own is: they were tuned for it. The rate is SteamVR's
+           {"VENTURE_RESOLUTION", "1216x1344"},
            // textures stay as the game has them (ASTC, ETC2: this GPU's own); Venture packs decoded ones as BC7, which it lacks
            {"VENTURE_TEXTURE_COMPRESSION", "never"},
            // no sampling of every thread of the game for reports nobody reads

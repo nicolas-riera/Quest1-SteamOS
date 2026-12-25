@@ -101,6 +101,17 @@ int main(void)
 	const struct result r = run(&off, 4000, 6.9, 8, 0.3);
 	CHECK(r.late == 0, "one in three sooner: %d late", r.late);
 	CHECK(llabs(off - there) < MS(1), "one in three sooner: the vblanks moved from %.2f to %.2f ms", there / 1e6, off / 1e6);
+	// at 60 Hz, light frames and heavy ones: ready before their tick
+	PER = 16708800;
+	quick = 0;
+	for (int work = 2; work <= 14; work += 4) {
+		off = 0;
+		run(&off, 3000, 12.5, work, 0.3);
+		const struct result slow = run(&off, 3000, 12.5, work, 0.3);
+		CHECK(slow.late == 0, "60 Hz, %d ms: %d late", work, slow.late);
+	}
+	PER = 9639600;
+	quick = 5.8;
 	// vrcompositor's vblank thread: from one answer it sleeps 97 % of a period, then waits for the next tick. Its CPU wakes it up to 0.1 ms
 	// late, 1 ms one time in 50, and the ticks move by 0.15 ms now and then: at 104 Hz it comes after the tick at times. It has every tick all
 	// the same
@@ -120,6 +131,16 @@ int main(void)
 	}
 	CHECK(lost == 0, "%d ticks lost", lost);
 	CHECK(!q1_tick_at_once(MS(6), PER) && q1_tick_at_once(MS(4), PER), "half a period");
+	// every vblank, or every other one while its frames are empty: on the panels' grid, wherever it last was, and all of them again at once
+	for (int k = 0; k < 2000; k++) {
+		seed = seed * 1103515245 + 12345;
+		const int64_t base = MS(5000) + (seed >> 8) % PER, last = base + (int64_t)((seed >> 12) % 40) * PER + (int64_t)((seed >> 5) % 200001) - 100000;
+		for (int every = 1; every <= 2; every++) {
+			const int64_t next = q1_vblank_next(base, PER, last, every);
+			CHECK((next - base) % PER == 0 && llabs(next - last - every * PER) <= 100000, "%d: %lld after the last", every, (long long)(next - last));
+		}
+	}
+	CHECK(q1_vblank_every(0) == 1 && q1_vblank_every(Q1_REST_AFTER - 1) == 1 && q1_vblank_every(Q1_REST_AFTER) == 2, "after a second of them");
 	printf(failed ? "%d failed\n" : "ok\n", failed);
 	return failed != 0;
 }

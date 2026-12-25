@@ -13,7 +13,7 @@
 #                                                 With --cmd, each part for both commands, N times.
 #
 # Runs on the headset, as root, next to cdplib.py and vrfilter.js. Measures what is on screen: open the page to measure
-# first (Test Controller, the camera test, a plain settings page; the settings are the overlay system.settings) and do the same thing on it in both halves of an A/B
+# first (Test Controller, the camera test, a plain settings page; `tour` opens the settings itself) and do the same thing on it in both halves of an A/B
 # (--press gives it a repeatable input through the driver's simulated presses).
 # `page` needs vrwebhelper's debugging port: as user steamos `touch /tmp/q1-webdebug`, then a new dashboard
 # (`quest1-frame restart`); afterwards remove the file and restart again. It changes nothing else, writes nothing to
@@ -27,6 +27,36 @@ import cdplib  # noqa: E402
 PORT = 9333
 PRESS = '/tmp/quest1-ctrl-press'
 LEAST = 1  # --min
+# The VR settings are a page of the dashboard's Steam window (its frame), beside Steam's own page: their menu entry switches that window to them,
+# by the key both know. No overlay has that key, and `vrdash` has no word for it. Opened this way, or by a person, the page is kept in there
+# from then on, which hid until 2026-12-25 that nothing here opened it: a bench ran on a page that was not shown, and nothing was drawn.
+OPEN = """(async (on) => {
+    const key = 'system.settings', wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frame = window.FrameStore?.frames_local?.find((f) => f.associatedSummonOverlayKeys.includes(key));
+    if (!frame) return 'no window of the dashboard has the VR settings';
+    if (!on) { if (window.q1page !== undefined) frame.SwitchToPage(window.q1page); delete window.q1page; return 'ok'; }
+    if (frame.activePage?.summonOverlayKey !== key) { window.q1page ??= frame.activePageID; frame.SwitchToPage(undefined, key); }
+    let why = '';
+    for (let i = 0; i < 50; i++) {
+        why = frame.activePage?.summonOverlayKey !== key ? 'the dashboard stays on another page' :
+              !frame.isCurrentlyVisible ? 'the window with the VR settings is not shown (dashboard closed, or on another window)' :
+              document.querySelectorAll('.SettingsSidebarButton').length < 3 ? 'the VR settings are empty' : '';
+        if (!why) return 'ok';
+        await wait(100);
+    }
+    return why;
+})"""
+# What really moved during a measurement: the places the page was scrolled to, and the camera test's pictures that differ.
+WATCH = """(() => {
+    window.q1seen?.stop();
+    const tops = new Set(), pictures = new Set();
+    const scrolled = (e) => tops.add(Math.round(e.target.scrollTop ?? 0));
+    document.addEventListener('scroll', scrolled, true);
+    const changed = () => { const s = document.querySelector('.CameraTest img')?.src; if (s?.length > 99) pictures.add(s.length + s.slice(-400)); };
+    const o = new MutationObserver(changed);
+    o.observe(document.body, {subtree: true, attributes: true, attributeFilter: ['src']});
+    window.q1seen = {tops, pictures, stop: () => { document.removeEventListener('scroll', scrolled, true); o.disconnect(); }};
+})()"""
 PAINTS = ('OnPaint', 'OnAcceleratedPaint')  # drawn on the CPU, on the GPU (steamvr.forceCEFMode)
 
 
@@ -193,6 +223,15 @@ def answers(clicks, paints, quiet=0.25):
     return out
 
 
+def nothing_shown(part, painted, places, pictures):
+    """Why a measurement of `part` says nothing, '' when it does: pictures drawn a second, places scrolled to, camera pictures a second."""
+    if part == 'scroll' and (painted <= 20 or places < 10):
+        return 'the page did not scroll: %.1f pictures drawn a second, %d places' % (painted, places)
+    if part == 'camera' and (pictures < 5 or painted < 5):
+        return 'the camera test did not run: %.1f different pictures a second, %.1f drawn' % (pictures, painted)
+    return ''
+
+
 def pump(sockets, secs):
     end = time.monotonic() + secs
     while time.monotonic() < end:
@@ -247,12 +286,14 @@ class Page:
     def measure(self, secs, action=None):
         self.frames, self.trace, self.traced = [], [], False
         before, m0 = read_threads(), self.metrics()
+        self.page.ev(WATCH)
         self.browser.call('Tracing.start', {'traceConfig': {'includedCategories': ['cef'],
                                                            'recordMode': 'recordAsMuchAsPossible'}})
         t0 = time.monotonic()
         clicks = self.act(action, secs) if action else pump([self.page, self.browser], secs)
         took = time.monotonic() - t0
         after, m1 = read_threads(), self.metrics()
+        places, pictures = self.page.ev('(() => { const s = window.q1seen; s.stop(); delete window.q1seen; return [s.tops.size, s.pictures.size]; })()')
         self.browser.call('Tracing.end')
         end = time.monotonic() + 15
         while not self.traced and time.monotonic() < end:
@@ -273,7 +314,14 @@ class Page:
         for k in ('TaskDuration', 'ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration'):
             print('  renderer %s: %.0f ms/s' % (k, 1e3 * (m1.get(k, 0) - m0.get(k, 0)) / took))
         print('  layouts %.0f/s' % ((m1.get('LayoutCount', 0) - m0.get('LayoutCount', 0)) / took))
+        print('  scrolled to %d places, %.1f different camera pictures a second' % (places, pictures / took))
         print_cpu(before, after, took)
+        return len(paints) / took, places, pictures / took
+
+    def settings(self, on):
+        """Shows the VR settings, or the page there was before. Why not, or ''."""
+        r = self.page.ev(OPEN + '(%s)' % json.dumps(on))
+        return '' if r == 'ok' else r or 'no answer from the page'
 
     def style(self, css, limit):
         """That rule in the page, for `limit` seconds at most ('' takes it off)."""
@@ -423,6 +471,9 @@ TOUR = ('rest', 'pages', 'scroll', 'hover', 'camera', 'controller')
 def tour(page, secs, parts, also, variants=(('', None),), rounds=1):
     """Each part, measured with each of the variants [(name, shell command)] in turn, their order turning."""
     for part in parts:
+        why = page.settings(True)
+        if why:
+            sys.exit('REFUSED: %s: %s' % (part, why))
         page.section(None)
         if part == 'camera':
             page.camera(True)
@@ -444,13 +495,19 @@ def tour(page, secs, parts, also, variants=(('', None),), rounds=1):
                 for name, command in turns(list(variants), i):
                     if command:
                         subprocess.run(['sh', '-c', command], check=True, timeout=30)
-                    pump([page.page, page.browser], 1)
                     label = (part + ' ' + name).strip()
+                    why = page.settings(True)  # (the command may have changed what the dashboard shows)
+                    if why:
+                        sys.exit('REFUSED: %s: %s' % (label, why))
+                    pump([page.page, page.browser], 1)
                     print('%s:' % label, flush=True)
                     beside = subprocess.Popen(also.replace('NAME', '"%s"' % label), shell=True) if also else None
-                    page.measure(secs, part)
+                    got = page.measure(secs, part)
                     if beside:
                         beside.wait(20)
+                    why = nothing_shown(part, *got)
+                    if why:
+                        sys.exit('REFUSED: %s: %s' % (label, why))
         finally:
             stop.set()
             undo(*[lambda: page.camera(False)] * (part == 'camera'), *[lambda: page.controller(False)] * (part == 'controller'))
@@ -532,7 +589,10 @@ def main():
         page = Page(a.match)
         page.about()
         if a.what == 'tour':
-            tour(page, secs, parts, a.also, [('as it is', a.cmd[0]), ('command', a.cmd[1])] if a.cmd else (('', None),), rounds)
+            try:
+                tour(page, secs, parts, a.also, [('as it is', a.cmd[0]), ('command', a.cmd[1])] if a.cmd else (('', None),), rounds)
+            finally:
+                undo(lambda: page.settings(False))
             return
         if a.camera:
             page.camera(True)
