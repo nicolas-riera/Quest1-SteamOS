@@ -52,7 +52,7 @@ jobs:
     outputs:
       run: ${{ steps.turn.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: turn
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -66,11 +66,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: cache
         with:
           path: kernel-out/Image.vm
@@ -83,7 +83,7 @@ jobs:
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip
           tools/build-boot.sh vm "$RUNNER_TEMP/work" kernel-out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vm-kernel
           path: kernel-out/Image.vm
@@ -111,7 +111,7 @@ jobs:
       TESTS: /var/tmp/q1/tests
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # after prebuilt: the commit it built
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
@@ -170,7 +170,7 @@ jobs:
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
             --raw "$RAW" --work "$TESTS" --timeout 900
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         with:
           name: vm-kernel
@@ -243,7 +243,7 @@ jobs:
       TESTS: /var/tmp/q1rel/tests
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
@@ -320,7 +320,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GOOD: ${{ needs.vm-kernel.result == 'success' && needs.image.result == 'success' && needs.from-release.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - run: |
           python3 tools/ci/releases.py fetch test files
