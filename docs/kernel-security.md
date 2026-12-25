@@ -86,6 +86,9 @@ All of this page's fixes together (4.4.302 and those published after it), starte
 | head poses of Meta's tracking | 500 of 500 in 10 s | the same |
 | sleep, the cable switched off by software, woken by the clock (docs/sleep.md) | 10 of 10 (2026-12-23) | 3 of 3, the SoC in its lowest mode in each |
 
+Installed on that headset the same day as an ordinary update (`quest1-update install --channel test`, the version of 1a63275): 40 s, the boot image
+written to both slots and read back equal, SteamOS back 20 s after the restart by the headset's own bootloader, the version kept by itself.
+
 Also there: Wi-Fi (WPA2, 866 Mbit/s link), the USB network and charging, SteamVR and Steam, `bwrap` with a user namespace, no unit failed. **Not tried yet**: a
 controller over Bluetooth (they need a person to turn them on; two are paired) and WPA3 with this kernel.
 
