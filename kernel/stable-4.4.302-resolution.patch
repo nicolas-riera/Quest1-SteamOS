@@ -505,6 +505,23 @@ index 1ca285ece6..fefdb36eca 100644
  	mutex_init(&proc->files_lock);
  	INIT_LIST_HEAD(&proc->todo);
  	if (binder_supported_policy(current->policy)) {
+diff --git a/drivers/base/dd.c b/drivers/base/dd.c
+index cc6bf344b5..7e560ed54c 100644
+--- a/drivers/base/dd.c
++++ b/drivers/base/dd.c
+@@ -309,11 +309,7 @@ static int really_probe(struct device *dev, struct device_driver *drv)
+ 	atomic_inc(&probe_count);
+ 	pr_debug("bus: '%s': %s: probing driver %s with device %s\n",
+ 		 drv->bus->name, __func__, drv->name, dev_name(dev));
+-	if (!list_empty(&dev->devres_head)) {
+-		dev_crit(dev, "Resources present before probing\n");
+-		ret = -EBUSY;
+-		goto done;
+-	}
++	WARN_ON(!list_empty(&dev->devres_head));
+ 
+ 	dev->driver = drv;
+ 
 diff --git a/drivers/base/firmware_class.c b/drivers/base/firmware_class.c
 index c1093c0d4d..b01fed2d3d 100644
 --- a/drivers/base/firmware_class.c
@@ -589,6 +606,31 @@ index aa29e2bf80..f22e07e879 100644
  			rate /= 2;
  			rate *= f->pre_div + 1;
  		}
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index ce93f49e03..496a73e5bc 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -2285,7 +2285,10 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
+ 			return ret;
+ 		}
+ 
++		up_write(&policy->rwsem);
+ 		ret = __cpufreq_governor(policy, CPUFREQ_GOV_POLICY_EXIT);
++		down_write(&policy->rwsem);
++
+ 		if (ret) {
+ 			pr_err("%s: Failed to Exit Governor: %s (%d)\n",
+ 			       __func__, old_gov->name, ret);
+@@ -2301,7 +2304,9 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
+ 		if (!ret)
+ 			goto out;
+ 
++		up_write(&policy->rwsem);
+ 		__cpufreq_governor(policy, CPUFREQ_GOV_POLICY_EXIT);
++		down_write(&policy->rwsem);
+ 	}
+ 
+ 	/* new governor failed, so re-start old one */
 diff --git a/drivers/hid/hid-core.c b/drivers/hid/hid-core.c
 index cd6c067d81..907dae7918 100644
 --- a/drivers/hid/hid-core.c
@@ -1043,20 +1085,6 @@ index aa79d38d34..170d3781ee 100644
  	}
  
   SuspendCleared:
-diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
-index 8222f1b8ee..8b9c145238 100644
---- a/drivers/usb/dwc3/core.c
-+++ b/drivers/usb/dwc3/core.c
-@@ -916,6 +916,9 @@ static void dwc3_core_exit_mode(struct dwc3 *dwc)
- 		/* do nothing */
- 		break;
- 	}
-+
-+	/* de-assert DRVVBUS for HOST and OTG mode */
-+	dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_DEVICE);
- }
- 
- /* XHCI reset, resets other CORE registers as well, re-init those */
 diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
 index 0c82a2db13..7483594d44 100644
 --- a/drivers/usb/gadget/composite.c
