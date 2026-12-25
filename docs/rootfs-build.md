@@ -116,10 +116,21 @@ a made-up driver that talks to cfg80211 as Qualcomm's does, its access point's s
 | the same after `q1-wifikeys` | WPA2/WPA3 | WPA2, associated | the same |
 | WPA-PSK | WPA2 | associated | the same |
 
-**Not checked**: the real driver, its firmware and a real access point, so a WPA3 connection on the headset has not been seen
-yet; the handshake after the association; roaming between access points; WPA3 that only allows hash-to-element (6 GHz, which this
-chip does not have). `tools/headset-dev/wpa3-try.sh` joins such a network for some seconds and comes back, on the current
-kernel too (`shim`, which gave the same exchange in QEMU).
+**On the headset, against a real access point** (2026-12-25, 5 GHz, one router model, its setting changed between the runs; the kernel of
+before, with `shim`: `wpa_supplicant` asks as the patch makes of it, and what comes after is the real driver and firmware):
+
+| The router's setting | Without | With | Protected management frames |
+| --- | --- | --- | --- |
+| WPA2/WPA3, Steam's profile (`sae`) | not tried | WPA3, an address, internet | 1 (optional) |
+| WPA2/WPA3, the profile from when it was WPA2 (`wpa-psk`) | "Association request to the driver failed", 3 times in 4 s | WPA3, an address, internet | 1 |
+| WPA3 | the same refusal | WPA3, an address, internet | 2 (required) |
+
+So a headset that was on a WPA2 network lost it too when the router went to WPA2/WPA3, until `q1-wifikeys` took SAE out of the profile: from then on WPA2 again.
+A new connection right after a cut one is refused once (status 30, "try again later": the access point still protects the old one) and passes 2 to 10 s later.
+
+**Not checked**: the patched kernel itself on the headset; roaming between access points; WPA3 that only allows hash-to-element (6 GHz, which this chip does not
+have). `tools/headset-dev/wpa3-try.sh` joins such a network for some seconds and comes back, on a kernel without the patch too (`shim`). Have the headset on USB:
+where the network only has WPA3, such a kernel does not come back by itself.
 
 ## The clock (2026-12-20)
 
