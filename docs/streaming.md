@@ -3734,6 +3734,23 @@ size expected (`quest1_picture_size.h`).
 | 90 Hz, the same | 90 | 48 | 69, 65 |
 | 72 Hz, the same | 72 | 52 | 68, 66 |
 
+**Real first streams at 104 Hz, by turns** (the same evening, SteamVR and Steam started anew before each):
+
+| turn | before the press | vrlink's connection to the first picture | worst second | longest gap |
+| --- | --- | --- | --- | --- |
+| with, 1 | 103.5 | **98.5** (12.5 s) | 86 | 67 ms |
+| without, 1 | 99.2 | **49.3** (5.5 s) | 33 | 183 ms |
+| without, 2 | not read | **52.2** (4.6 s) | 46 | 96 ms |
+| with, 2 | 103.2 | **93.8** (6.9 s) | 81 | 74 ms |
+| with, 3 | 100.0 | **90.0** (5.3 s) | 81 | 67 ms |
+| without, 3 | 100.0 | **52.1** (4.7 s) | 47 | 87 ms |
+
+Three against three, no overlap: the drop is mostly gone, not wholly (0.9 to 1.3 s of each start under the rate). In the first turn vrcompositor's threads hardly waited for a CPU (its render thread
+ran 67 % and waited 1 %), so SteamVR's web page did not take it from them there. After the first picture the stream's pictures came 101 to 103 times a second in both, and vrcompositor's
+own frames with the menu open about 35 times: another subject, the change does nothing to it. Not measured: a start at 80 Hz, which of SteamVR's pages works in that time.
+
+About the first table:
+
 - One start a row without the change, one to three with it: enough for 72 and 90, not for 104. There the runs with the change began with less already (vrcompositor alone had 100 % of the GPU before the press), so
   the two columns cannot be compared.
 - With the change vrcompositor's part of the GPU in that time is 75 to 79 % instead of 96 to 101 (but for the real first stream: 98 %), and its frames are still fewer than the panels'. **What holds it then is not known**:

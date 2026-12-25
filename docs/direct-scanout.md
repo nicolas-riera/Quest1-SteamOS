@@ -954,3 +954,7 @@ input to that slider is the likeliest, and is not shown.
 "into 104 Hz, and no vsync at all" above (the kernel's "timeout (0) enabling timegen", 1001 ms; 2.4 s without a picture in all; #181). The other was Monado's mistake: the panels
 showed 10 to 11 new pictures in each 0.1 s, but 104 was never measured, so after 1.5 s they were powered down and up again. The rate is now also taken from nine vsyncs that
 lie on its grid (`q1_vsync_fits`), however unevenly they are seen. **Checked by `test_refresh.c` only.**
+
+**The clocks at the fault of #181** (the same evening, `powerups.py`, one fault, on a change from 72 to 104). Read just after the kernel's timeout, the display's clocks all ran and at the right
+rate: both pixel clocks 132.756 MHz, both byte clocks 99.57 MHz, the PLL enabled, no underrun. So a clock that is missing or wrong was not seen; one that starts too late is not
+excluded, as the reading comes after the 1 s wait. The bench was cut short there: no reading after a good power-up to compare with, and nothing on `q1_vsync_fits` on the headset.

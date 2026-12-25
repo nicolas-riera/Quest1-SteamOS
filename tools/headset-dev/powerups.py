@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """powerups.py N OUT: N changes of the panels to 104 Hz while a stream runs, each looked at: did the first power-up do? As root on the headset, during a stream whose PC asks for 104,
-with Monado built with tick-record.patch. vrlink's rate is set to 72 or 90 on the headset, and the PC writes 104 again about two seconds later.
+with Monado built with tick-record.patch. vrlink's rate is held at 72 or 90 on the headset for 3.5 s, then 104 is written. Held: the PC writes its own again within the 1.5 s that
+a rate has to stand before the panels are powered down for it, so written once it changed nothing (2026-12-25).
 
 OUT: for each power-up the vsyncs' distances as they came and the rate Monado had measured at each, and the display clocks as the kernel has them, right after a good one and
 at the moment the kernel says "enabling timegen" timed out (issue #181): the generator had no pixel clock, and which clock it was that did not run is the question."""
@@ -49,9 +50,11 @@ def main():
     bad = []
     for i in range(n):
         since, t0, seen = time.time(), time.monotonic(), len(faults)
-        for hz in (89.773 if i % 2 else 71.818,):
-            startmon.sh(*startmon.USER, "/usr/local/bin/vset", "vrlink.client", "preferredRefreshRate", str(hz))
-        time.sleep(8)
+        rate = lambda hz: startmon.sh(*startmon.USER, "/usr/local/bin/vset", "vrlink.client", "preferredRefreshRate", str(hz))
+        while time.monotonic() - t0 < 3.5:
+            rate(89.773 if i % 2 else 71.818)
+        rate(103.738)
+        time.sleep(5.5)
         j = startmon.sh("journalctl", "-u", "monado", "-o", "cat", "--no-pager", "--since", "@%.3f" % since)
         ups = re.findall(r"refresh rate: (\d+) Hz asked for \(power_on_fps\)", j)
         dark = re.findall(r"down and up in (\d+) ms", j)
