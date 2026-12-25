@@ -177,7 +177,11 @@ def main():
 
     def samples():
         while time.monotonic() < end:
-            appeared, took, on = c.state()
+            try:
+                appeared, took, on = c.state()
+            except (OSError, struct.error):
+                print("vrcompositor ended", flush=True)
+                return
             yield time.clock_gettime(time.CLOCK_MONOTONIC_RAW), appeared, took, on, states()
             time.sleep(0.012)
     r = follow(samples(), say, lambda: doing(provider))
