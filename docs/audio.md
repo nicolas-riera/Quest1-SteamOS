@@ -845,3 +845,32 @@ cd /etc/pipewire/pipewire.conf.d && sed -i 's/period-size = 960/period-size = 48
 ```
 
 `holo-audio install` puts the usual ones back.
+
+## 2026-12-25: no sound in the spectator view: the watching Steam mutes a Steam Frame
+
+The user: the spectator view (Remote Play from the headset, docs/desktop.md) has no sound on the PC. Read in the logs of both sides and
+in the Windows client's `streaming_client.exe`; no session was run for it and nothing is changed on the headset.
+
+**The headset sends its sound.** In each of the eight sessions in Steam's `streaming_log.txt` (2026-12-23 to 25) Steam records the right
+source by name: "PulseAudio: Recording on device quest1-output.monitor", "Connected ... not suspended", 48 kHz stereo. That is the output's
+monitor, so every sound of the headset, vrlink's included, and never the microphone. "Signal levels" is the RMS of one read
+of the source, once a minute, not of the whole minute (read in the Windows client's SteamUI.dll, same source); "---" is digital silence.
+The four lines there are: -50.4 / -46.5 dB on 2026-12-23, then "---" three times. So Steam did capture sound once; the three others only
+say that nothing played at those instants.
+
+**The client that watches is muted**, for one of two reasons:
+
+- Steam does it by itself. The headset's Steam says in the session's first message (`CNegotiationInitMsg.gaming_device_type`) that it
+  is a Steam Frame (5001, ours since 2026-11-16, docs/frame-mode.md). The client then starts muted, with the toast "Auto-muting audio from
+  Steam Frame", unless its viewer has chosen before. The PC still had the stream's sound on 2026-11-09, before we were a Frame.
+- The viewer's own choice, kept for all later sessions in `%APPDATA%/Valve Corporation/SteamLink/streamplayer.bin` (`audio_config.mute`).
+  On the user's PC it says muted, last written on 2026-11-17: this is what silences it today.
+
+Both end the same way: the sound button ("Unmute volume") of the stream window's own menu, once; the choice is kept. Not
+done on the headset: giving another device type for this message alone would mean rewriting Steam's messages, against what Valve chose.
+
+**Open: a stream from the same PC.** The client plays on Windows' default output. During Steam Link VR that is "Steam
+Streaming Speakers", which vrlink sends to the headset (it was the default from 13:25:52 to 13:31:01 on 2026-12-25, the spectator ran
+at 13:27:16). Unmuted then, the headset's sound should come back to it, be recorded again, and so on: an echo that feeds itself, and nothing
+on the PC's own speakers. Deduced, not heard: the mute has hidden it. To be tried with the headset's outputs switched off before anyone unmutes during
+such a stream.
