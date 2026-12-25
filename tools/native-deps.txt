@@ -5,3 +5,4 @@ libx11 libxcb libxext libxtst libxdamage libxrandr libxfixes libxinerama libxcom
 libpipewire libpulse sdl2-compat zstd libinput
 qt6-base kcoreaddons libksysguard
 fuse3
+pango cairo libwebp
