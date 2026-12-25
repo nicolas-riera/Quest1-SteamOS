@@ -372,3 +372,25 @@ def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):
         assert "/p5.zip" in [p for p, _ in s.log] and "/p0.zip" not in [p for p, _ in s.log]
     assert [(steam / "dir" / ("file%d" % n)).read_bytes() for n in range(8)] == [b"%d" % n * 5000 for n in range(8)]
     assert prog.done == prog.total and (steam / "package" / "chan.manifest").exists()
+
+
+def test_pacman_share():
+    """The step pkgs moves as pacman unpacks: the lines as the installer's log had them (2026-12-23), without a count. The
+    count that was looked for never came, and the bar stood still for 80 s."""
+    class Bar:
+        done = 0
+
+        def add(self, n):
+            assert n >= 0
+            self.done += n
+    bar = Bar()
+    line = parts.pacman_share(bar, 1000, {"glibc": 600, "perl": 100, "samba": 300})
+    seen = []
+    for text in ("checking keyring...", "installing glibc...", "Optional dependencies for glibc", "installing perl...",
+                 "installing samba...", ":: Running post-transaction hooks...", "( 1/2) Creating system user accounts...",
+                 "  Skipped: Running in chroot.", "( 2/2) Updating the MIME type database..."):
+        line(text)
+        seen.append(bar.done)
+    # a package counts once it is done: nothing for glibc while it unpacks, nothing for samba before the hooks
+    assert seen == [0, 0, 0, 450, 525, 750, 875, 875, 1000]
+

@@ -39,6 +39,14 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
+- **The bar never stands still** (2026-12-25, an installation looked stuck while samba was unpacked, then jumped by a tenth). The
+  cause: pacman writes "installing samba..." with no count when its output is not a terminal, and `installer/parts.py` waited for
+  "(12/367) installing": nothing moved from the end of the downloads to the end of the step, 78 s in the logs of 2026-12-23. Now the
+  headset counts each package by its installed size once pacman goes on, and the hooks (`parts.pacman_share`). Other silences are
+  covered on the PC (`Course`, `src/engine/work.rs`), so that an older installer image has it too: after 1.5 s without a new
+  figure the step creeps by itself, three quarters of it in its usual time, ever slower, never its end (97 %); between two steps,
+  the beginning of the next. What the headset says later is spread over what is left of the step, so the bar neither goes back nor
+  waits. A headset that is lost or a step that fails stops it at once. The steps' widths were measured again (`work::INSTALL`).
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name

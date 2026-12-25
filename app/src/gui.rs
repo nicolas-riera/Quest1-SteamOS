@@ -74,6 +74,13 @@ struct State {
     job: Option<(Job, Stop)>,
     course: Course,
     since: Instant,
+    /// Moves the bars while their works say nothing (Course::tick).
+    creep: slint::Timer,
+    crept: Instant,
+    /// The job's cable is out, or it waits for the headset to come back: nothing creeps then.
+    away: bool,
+    /// The bar of the page Update, while an update is made.
+    updating: Option<Arc<Mutex<Course>>>,
     log: Vec<String>,
     parts: Rc<VecModel<Part>>,
     meter: (u64, u64, Instant, f64, f64),
@@ -1225,11 +1232,44 @@ impl State {
         self.course = Course::new(steps);
         self.since = Instant::now();
         self.log.clear();
-        self.unplugged = false;
+        (self.unplugged, self.away) = (false, false);
         self.ui().global::<App>().set_backup_away(false);
         self.parts.set_vec(parts(&self.course, true));
         logs::line(&format!("{job:?} starts"));
         self.show_course();
+        self.creeps();
+    }
+
+    /// The bars' own moves, for as long as there is a work.
+    fn creeps(&mut self) {
+        self.crept = Instant::now();
+        self.creep.start(slint::TimerMode::Repeated, Duration::from_millis(200), || {
+            with(|s| s.creep());
+        });
+    }
+
+    fn creep(&mut self) {
+        let dt = self.crept.elapsed().as_secs_f64().min(1.0);
+        self.crept = Instant::now();
+        if self.job.is_none() && self.updating.is_none() {
+            return self.creep.stop();
+        }
+        // (the controllers' wait is for the person, not for a work)
+        if self.job.as_ref().is_some_and(|j| j.0 != Job::Pads) && !self.unplugged && !self.away {
+            self.course.tick(dt);
+            self.show_course();
+        }
+        if let Some(bar) = &self.updating {
+            let v = {
+                let mut c = bar.lock().unwrap();
+                c.tick(dt);
+                c.value()
+            };
+            let ui = self.ui();
+            let a = ui.global::<App>();
+            a.set_job_value(v as f32);
+            a.set_job_detail(percent(v).into());
+        }
     }
 
     /// The engine's side of the job that was just started: what happens there comes back here.
@@ -1273,8 +1313,7 @@ impl State {
         let a = ui.global::<App>();
         a.set_led_live(c.is_some() && !STILL.load(Ordering::Relaxed)); // (its colours pulse)
         if let Some(c) = c {
-            let [r, g, b] = shown(c);
-            a.set_led(slint::Color::from_rgb_u8(r, g, b));
+            led_colours(&a, c);
         }
     }
 
@@ -1285,6 +1324,7 @@ impl State {
         match &e {
             Event::Lost(lost) => return self.lost(*lost),
             Event::Away(away) => {
+                self.away = *away;
                 self.ui().global::<App>().set_backup_away(*away);
                 if *away {
                     notify(&t("backup-away"), &t("backup-away-wait"));
@@ -2006,7 +2046,12 @@ impl State {
         let channel = if self.of_built { web::Channel::Local } else { self.channel() };
         let name = self.next_name();
         let who = self.who();
-        let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
+        // until the headset says what it has to make, the bar creeps through a first twentieth of it
+        let mut first = Course::new(&[("prep", 1.0), ("pkgs", 19.0)]);
+        first.scale = 30.0;
+        let bar = Arc::new(Mutex::new(first));
+        self.updating = Some(bar.clone());
+        self.creeps();
         let tell: Tell = Arc::new(move |e| {
             let mut c = bar.lock().unwrap();
             if let Event::Plan(p) = &e {
@@ -2015,7 +2060,9 @@ impl State {
                 let mut s = vec![("prep".to_string(), sum * 0.1)];
                 s.extend(p.iter().map(|(n, w)| (n.clone(), w.max(sum * 0.02))));
                 s.push(("finish".into(), sum * 0.1));
-                c.steps = s;
+                // (their sizes: an update of a few components takes a few minutes in all)
+                let all = s.iter().map(|x| x.1).sum::<f64>();
+                c.replan(s, 150.0 / all);
             }
             c.event(&e);
             let (v, step) = (c.value(), c.step().to_string());
@@ -2037,6 +2084,7 @@ impl State {
         std::thread::spawn(move || {
             let r = headset::update(&who, channel, tell, Stop::default());
             post(move |s| {
+                s.updating = None;
                 let ui = s.ui();
                 let a = ui.global::<App>();
                 match r {
@@ -2200,6 +2248,12 @@ fn step_key(n: &str) -> String {
         _ => "op-restart",
     }
     .into()
+}
+
+/// The LED's colour, given to the window.
+pub fn led_colours(a: &App, c: [u8; 3]) {
+    let [r, g, b] = shown(c);
+    a.set_led(slint::Color::from_rgb_u8(r, g, b));
 }
 
 /// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
@@ -2953,6 +3007,10 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             job: None,
             course: Course::new(work::INSTALL),
             since: Instant::now(),
+            creep: slint::Timer::default(),
+            crept: Instant::now(),
+            away: false,
+            updating: None,
             log: Vec::new(),
             parts,
             meter: (0, 0, Instant::now(), 0.0, 0.0),
