@@ -3693,9 +3693,18 @@ router's worst answer 41 ms. That is what speaks most for the cause above.
 These were earlier versions, which wrote the saved profile (the first two) and turned any WPA3 profile into WPA2 (all). The rule as it is above ran in the tests only.
 `tests/test_wifi_keys.py`, `test_wifi_power.py`, `test_wifi_watch.py` for the other cases.
 
-**Not checked:** the version as it is, on the headset; a profile for WPA3 on a WPA2/WPA3 access point with PMF required (measured with WPA3 alone only; the refusals below
+**Later that day, the version as it is** (a profile saved for WPA2, a WPA2/WPA3 access point, on a wall charger, nobody wearing the headset, 104 Hz, SteamVR's own scene):
+- ten starts, each after a sleep of 25 s (5 of them suspended all along, in the 5 others the kernel refused some or all attempts): joined 1 to 6 s after the wake, every one without PMF; once the
+  first picture was there, 88 a second and more within 4 s, ten times out of ten;
+- 10 min over Wi-Fi alone: 102.7 pictures a second on average, 101.7 at the 1st percentile; no gap over 100 ms, no silence, no empty sound buffer, no loss of the network; of 3301
+  answers of the router none over 9 ms.
+
+Five of the ten first asks were lost. Four right after the wake: Steam had dropped the PC ("ping timeout"), said "StartStream failed: not authenticated", and had it back 2 to 7 s after
+the ask; none of the five good ones had that. One, right after a restart of Steam, was passed on and got no reply. It is Steam's own reconnection.
+
+**Not checked:** a profile for WPA3 on a WPA2/WPA3 access point with PMF required (measured with WPA3 alone only; the refusals below
 came after an attempt of that kind); a WPA2 network that requires PMF; a profile that Steam makes; the
-power saving after an association, on the headset (the fault is read in the source); another access point; ten starts after sleeps and a stream of 30 min.
+power saving after an association, on the headset (the fault is read in the source); another access point; a stream longer than 10 min, a game, a worn headset.
 
 **Open:**
 - **A worse state, not explained.** From 14:22 to 14:38 of that day the headset sent about once a beacon (102 ms), at 40 MHz, with a retry for every second to tenth
