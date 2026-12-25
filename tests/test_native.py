@@ -80,6 +80,7 @@ NATIVE = [
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
     ("src/q1pairing/test_pair_list.cpp", "c++", ["-std=c++17"]),
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
+    ("src/q1sense/test_q1sense.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11", "-lm"]),
     ("src/q1track/test_q1_stick.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_settle.c", "c", ["-std=gnu11"]),

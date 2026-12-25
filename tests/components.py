@@ -133,6 +133,8 @@ COMPONENTS = {
                   entries=[("src/q1wmr/q1wmrd.cpp", ["-std=c++17", "-pthread"])],
                   tests=["src/q1wmr/test_q1wmr.cpp", "tests/test_seqlocks.py"],
                   headset="a WMR controller paired over Bluetooth: its reports, calibration and orientation"),
+    "q1sense": dict(owns=["src/q1sense/"], build=None, tests=["src/q1sense/test_q1sense.cpp"],
+                    headset="PS VR2 Sense controllers (issue #80): none at hand; the parser is linked with nothing yet"),
     "q1perfhud": dict(owns=["src/q1perfhud/"], build="sdk", tests=["src/q1perfhud/test_launch_watch.cpp"],
                       headset="the HUD in VR; a game that fails to start leaves the dashboard"),
     "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=["src/q1desktop/test_pointer_still.cpp", "src/q1desktop/test_phys_pointer.cpp", "tests/test_overlay_upload.py"],
