@@ -414,7 +414,23 @@ Measured, started by Steam, over the same song, unworn, the recorded head, panel
 | 90 Hz, the variable out, at once (1 turn) | 66.6 | 56.6 (54.3) | 12.2 |
 | 90 Hz, the variable out, beside the pick (1 turn, the song's first) | 55.9 | 49.0 (46.5) | 6.2 |
 
-The 20 s after the turns at 72 Hz had 70.8 to 71.6 a second. **At 90 Hz nothing is won that counts**: what loses 11 to 12 pictures a second there is not found. These runs had the correction of the display time in them, which is out since: the build without it is not yet measured.
+The 20 s after the turns at 72 Hz had 70.8 to 71.6 a second. These runs had the correction of the display time in them, which moved the game's times by one or two periods every few seconds.
+
+**The build without it, the same evening**: the layer and the engine of this branch with main in it, two turns of each kind in one song (three starts of the game), the menu as it had just loaded, the spectator with Remote Play's encoder running:
+
+| new pictures shown a second (worst 5 s) | 72 Hz | 90 Hz | 90 Hz, second start |
+| --- | ---: | ---: | ---: |
+| song, handed over at once | 62.4 (60.6) | 58.9 (56.1) | |
+| **song, beside the pick** | 69.3 (65.8) | 64.6 (62.8) | 67.2 (64.6) |
+| song, beside the pick, the window from 3 ms on | | | 66.2 (63.6) |
+| menu, beside the pick | 68.4 (65.8) | 63.0 (61.4) | 65.3 (62.8) |
+| song and spectator, beside the pick | 69.9 (69.4) | 63.7 (62.6) | |
+
+The game made 70 to 72 all the while. The display time it is told is 14 to 16 ms after the real one at 90 Hz and 18 to 29 at 72; why is not looked into.
+
+**What is still lost at 90 Hz**, 3 to 7 a second, from traces that hold the uniforms of vrcompositor's pass too. A frame has a picture of its own, settled as vrcompositor begins to make it, and beside it the newest there is; the pass takes the newest only if its number is the frame's (what `q1_app_slot` calls an eye is that number). In 19 of the 22 pictures that no frame showed
+in time, of 422 handed over beside the pick, the picture was there as the newest when the frame was submitted, and the frame showed its own, the one before. That happens more to a picture that comes before vrcompositor's last frame is done on the GPU (12 of 71) than after (10 of 351), and at 90 Hz one frame in ten is done only 4 to 4.7 ms after its pick instead of 1.4.
+But a window from 3 ms on gained nothing. To try next: our copy takes the newest itself, once the GPU is done with it.
 
 **The dashboard, and 900 MB kept for the game** (90 Hz, Steam's pages used by the bench):
 
