@@ -311,6 +311,7 @@ impl Cli {
             led: Mutex::new(None),
             before: Mutex::new((0, 0)),
             kept: Mutex::new(None),
+            crept: Mutex::new((Instant::now(), false)),
         });
         let b = bar.clone();
         let tell: Tell = Arc::new(move |e| b.event(e));
@@ -931,12 +932,17 @@ struct Bar {
     before: Mutex<(u64, u64)>,
     /// The backup of SteamOS that was made on the way.
     kept: Mutex<Option<PathBuf>>,
+    /// When the bar last moved by itself, and whether the headset is away.
+    crept: Mutex<(Instant, bool)>,
 }
 
 const WIDE: usize = 48;
 
 impl Bar {
     fn event(&self, e: Event) {
+        if let Event::Lost(away) | Event::Away(away) = &e {
+            self.crept.lock().unwrap().1 = *away;
+        }
         match &e {
             Event::Headset(s) => settings::of(s),
             Event::Led(c) => *self.led.lock().unwrap() = *c,
@@ -967,7 +973,13 @@ impl Bar {
             return;
         }
         d.0 = Instant::now();
-        let c = self.c.lock().unwrap();
+        let mut c = self.c.lock().unwrap();
+        // (drawn as often as the headset's LED is read, so it creeps here too)
+        let mut crept = self.crept.lock().unwrap();
+        if !crept.1 && !c.ended {
+            c.tick(crept.0.elapsed().as_secs_f64().min(10.0));
+        }
+        crept.0 = Instant::now();
         let out = agent::CABLE.out.load(Ordering::Relaxed);
         let mut b = self.before.lock().unwrap();
         let rate = (out - b.0.min(out)) as f64 / dt.max(0.05);
