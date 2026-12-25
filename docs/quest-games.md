@@ -674,7 +674,7 @@ own OpenGL ES driver, long before the APK's Java can name the game, with the def
 from the account's library first). The picture: Steam's `SteamAppId` of the entry the start came from, Encore's from its window,
 went into the engine, and SteamVR took `steam.app.<that>` for its key. Now `encore-cli` gives the game the number of its own entry
 (`steam.json`), and `encore-setup.py` keeps a manifest of the installed games (`~/.local/share/encore/encore.vrmanifest`: key,
-name, picture, `encore play ID`; an uninstalled game leaves it). Before the engine connects, `vrdash identify` tells SteamVR which of
+name, picture, `encore play ID`; an uninstalled game leaves it; read by SteamVR only since "Up next", below). Before the engine connects, `vrdash identify` tells SteamVR which of
 them its process is (`encore/helper.h`). SteamVR had also waited 2.1 s for someone to say so ("Timed out waiting for a good app
 key", `xrclient_encore-engine.txt`). The other places that said "Venture" to a user say "Encore": SteamVR's action sets, the sound
 stream, the messages a game may show. Licence notices are as they were.
@@ -715,6 +715,64 @@ vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds a
 
 **Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
 prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the head's movement shifts is not [G]. What does it, and what was done: [direct-scanout.md](direct-scanout.md), "the pose prediction glides".
+
+### "Up next" (2026-12-25)
+
+As a game of Steam's starts, SteamVR shows its picture and "Up next" until its first frame. A game of Encore's had none (worn session of that day). How SteamVR
+2.19.3 decides on it:
+
+- Its dashboard's page (`systemui.js`) draws it while `GetSceneApplicationState()` is Starting, with `/app/image?app_key=` of the application that starts, closes the dashboard at that moment, and fades the picture out in 0.55 s once
+  the state is Running. With the dashboard fully open it draws nothing. A game that runs without giving frames for 2 s shows "Waiting" there, one that ends "Quitting" [R].
+- The state is Starting when a scene application connects, which for a game here is 1.5 s before its first frame, or from the moment a launcher announces it with the public
+  `IVRApplications::PerformApplicationPrelaunchCheck(key)`. That call also asks the application that is there to end (`OldApplicationQuitting` until it has), and holds for 60 s ("Setting to LaunchingApp_ExternalLaunch because of prelaunch check") [R].
+- The picture and the name come from a manifest. **Ours had never been read**: "App steam.app.N must specify binary_path for launch_type binary. Skipping", at each start [M, `vrserver.txt`]. SteamVR for arm64 wants `binary_path_linux_arm`, as in its own
+  `runtime.vrmanifest`; we had `binary_path_linux` alone.
+
+So Encore announced nothing, had no picture to show, and had the dashboard open over the 1.5 s that were left. Now `encore-setup.py` writes both paths (an older manifest is renewed before the next start), and `encore-cli play` has `vrdash launch KEY MANIFEST` make that call as soon as it holds
+the game's lock, before it asks Meta. SteamVR drops the announcement as soon as the application's process connects ("ClearAppTransition: Reason: ProcessConnected" [M]), 8 s before this game's first frame, and "Up next" went 5 s later; `vrdash hold` makes it again until there is a picture, for 30 s and five times at the most.
+`encore-run` calls `vrdash end KEY` as each start ends, whatever became of it: the announcement is taken back (`CancelApplicationLaunch`), and the dashboard opens if no other application is there. A start that did not come to a picture opens Encore's window with the
+reason, and the dashboard on it, since SteamVR closed it.
+
+`vrdash` itself took 2.1 s for each of these questions when Steam had started the game ("Timed out waiting for a good app key" [M]): SteamVR's client takes a program with Steam's variables for one of Steam's. It drops them first now.
+
+On the headset, unworn with the panels lit, 72 Hz [M]: started from Steam, the picture and "Up next" were in each of nine snapshots from 1.0 to 12.2 s, and gone in the next one, at 13.6 s; the first frame was there by 12.9. A start that Meta's servers did not answer, and an engine killed 6 s after its start (`SIGABRT`), each opened Encore's window
+in front, "Up next" gone, with the right reason (no network; the game stopped by itself). Pressed at Steam's Play, the first frame took 17.0 and 17.2 s before (26 s once, after a restart) and 13.1 to 14.1 s now, three starts each.
+
+Not seen: "Up next" after a start from Encore's window (the same call), a second game (one was installed). When the dashboard was opened again within seconds of the start before, SteamVR's page did not close it at the announcement, and draws no "Up next" under an open dashboard.
+
+## The end of a game
+
+2026-12-25, worn: the game was closed from Steam, took 6 s, and then Encore's window came and said that SteamVR does not answer. What the logs say [M]:
+
+| | |
+| --- | --- |
+| 13:39:05.0 | "Exit game" is pressed in Steam |
+| 05.31 | SteamVR sends the game its quit: the session goes to STOPPING |
+| 05.36 to 10.0 | OVRPlugin sees STOPPING 92 times and does nothing: it leaves its session once Android has paused it |
+| 10.32 | "Kill process encore-engine because it didn't quit in time" |
+| 11.19 | the process and its memory are gone |
+| 11.31 | exit code 137: "the runtime stopped unexpectedly". The word for it was looked for in the whole log, where the game had written "OpenXR runtime name: Oculus": **SteamVR does not answer**, as after every failure of this game |
+
+and to Steam the game still ran, as Encore's window is the same program. The first game of that session, left by itself, showed the other half: 2.2 s from the end of its session to the end of its process, and then SteamVR's dashboard only 10 s later ("Delaying NoMoreSceneAppTransition because ... ran for only 2.157840 seconds": SteamVR counts from the end of the session).
+
+Now (patch 31, `encore/quit.h`, `encore/ending.h`):
+
+- **SteamVR's STOPPING is the quit**, as Horizon OS's menu is: the game is paused, stopped, and ended when neither a file nor a thread of it was busy for 0.25 s (Venture: 1 s, twice). It used to wait for EXITING, which follows the game's own `xrEndSession`.
+- **After 1.8 s it is ended as it stands**, unless it is writing a file; after 4 s in any case. `encore-cli` kills an engine that is still there 6 s after it was asked.
+- **A game that asks for no events** (it loads, the headset lies on the table) is asked for: the engine looks itself when the game has not for 0.3 s, and keeps what it finds for the game.
+- **What is said of it**: nothing when somebody closed it, SIGKILL included, unless `q1-memguard` did (it leaves `/run/q1-memguard-ended`): then that memory ran out. Of the log only the engine's own errors are read, and never that SteamVR does not answer while `vrserver` runs.
+- **A second start right after** waits up to 5 s for the first to be gone, then for SteamVR to let it go.
+
+The same game, unworn with the panels lit, 72 Hz, seconds from the request [M]. "Dashboard": it is open and SteamVR has no scene application any more.
+
+| Closed | runs | process gone, before | now | dashboard, before | now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| by SteamVR's quit, the dashboard open over the game | 3 and 3 | 4.9 to 5.7 | 2.3 to 2.4 | 4.2 to 5.6 | 2.3 |
+| from Encore (`SIGTERM` to `encore-run`, what its button does) | 3 and 3 | 3.0 to 3.4 | 1.3 to 2.5 | 13.1, 13.3 (two runs) | 1.0 to 2.2 |
+| from Steam | 4 and 5 | 2.2 to 2.3 | 2.1 to 2.4 | 12.5, 12.5 (two runs) | 1.7 (one run) |
+
+**A game closed from Steam is gone no sooner than before**; only the dashboard is back sooner. (Its five runs were made with the build before the last one.) What Encore said in the worn session was not made to happen on the bench: the wrong word is covered by a unit test alone (`tests/test_encore_ending.py`). Not
+measured: a second start right after a closing, the headset taken off at that moment, and what `q1-memguard` leaves for Encore.
 
 ## The start of a game
 
