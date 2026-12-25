@@ -631,7 +631,8 @@ stream, the messages a game may show. Licence notices are as they were.
 is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
 
 **A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
-`additionalFramesToPredict`) [R]. Not tried with a game yet.
+`additionalFramesToPredict`) [R]. Tried on 2026-12-25 with Beat Saber in a song at 72 Hz, `framesToThrottle` 1 under the game's key: 36.0 fps, every frame shown twice
+(28.2 ms each), 71.8 again without it.
 
 ## The start of a game
 

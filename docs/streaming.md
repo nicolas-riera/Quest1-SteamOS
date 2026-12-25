@@ -3556,3 +3556,8 @@ socket, 20,000 random steps, no buffer ever on both sides; Monado gone, buffers 
 **To measure**: `tools/headset-dev/spectcost.py LABEL encode` takes the pictures as Steam does, without a PC (`venctest -M`), and prints the GPU's time by
 context, the frame rates, the pictures and the threads; `spect-knobs.patch` switches the ring, the copies and the pages live. To look at first: whether venus takes
 Monado's buffers ("and Monado's 4" in the library's log line of the raw frames), and the colours and rows of what comes out.
+
+**Read from the panels' picture instead: measured, not taken** (branch perf/spectator-panels, 2026-12-25). With the pictures of a stream composited by Monado, the spectator's
+could be made from what the warp just drew, its lens undone, instead of from every layer again. 104 Hz, room view and Steam's page: 6.9 -> 3.0 ms of GPU a picture,
+and vrcompositor 65 -> 79 fps. But with the tabs changing over the room view the stream lost 3.5 pictures a second (103.1 -> 99.6, 7 -> 19 commits late in 8 s), and the
+sixth of the picture at the left is softer, the lens having squeezed it. The stream comes first.
