@@ -226,9 +226,10 @@ def refusals(manifest_sha, commit, verdict, unit, on_main, tried, released):
     # (a version's name on a headset, "3-013cf18", does too)
     tried = tried.strip().rsplit("-", 1)[-1].lower()
     if not tried:
-        out.append("nobody says they ran it on a headset: what GitHub tests has no panels, tracking or SteamVR")
+        out.append("the field \"tried\" is empty. Type %s there, the test version of now, once somebody has run it on a headset: what GitHub tests "
+                   "has no panels, tracking or SteamVR" % commit[:7])
     elif len(tried) < 7 or not commit.startswith(tried):
-        out.append("%s was run on a headset, but the test version is %s now" % (tried, commit[:7]))
+        out.append("\"tried\" says that %s was run on a headset, but the test version is %s now" % (tried, commit[:7]))
     if not on_main:
         out.append("%s is not on main" % commit[:7])
     if unit != "success":
@@ -328,7 +329,7 @@ def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_beh
     said, news = read_notes(written() if text is None else text)
     tag = next_version([r["tag"] for r in all_], version or said)
     if tag != "v" + said:
-        raise Refused("docs/release-notes.md is about %s, not %s" % (said, tag))
+        raise Refused("docs/release-notes.md is about %s, not %s: leave the field \"version\" empty to take its number" % (said, tag[1:]))
     commit, released = fetch(hub, TEST, folder)["commit"], {}
     for r in stable(hub)[:1]:
         with tempfile.TemporaryDirectory() as o:
