@@ -44,7 +44,7 @@ that all versions share. That is why an update can be interrupted, and why going
 | 2 | What changed is built (kernel and boot images, arm64 binaries; the rest is taken from the test version), and the prerelease `test` gets the new files. A push that only changes `docs/` stops at 1 | `prebuilt.yml` |
 | 3 | The test version is tested as a whole: installed from scratch, checked, started in a container, updated; updated in a virtual machine with the headset's kernel, the power cut three times, then a version that does not run well, one that does, and the way back; and the last release installed, then updated to it. The verdict is written on the commit, with the hash of the files it is about | `full-image.yml` |
 | 4 | Someone runs it on a headset, worn: "Preview" as the system's update channel in Steam's settings (or `quest1-update channel test`), then an update from there | a headset |
-| 5 | **Actions, "release", "Run workflow"**: the test version becomes a **draft** release: download buttons for the PC apps attached to it, first thing on the page, then the list of what changed. Refused while anything of 1 to 4 is missing or red | `release.yml` |
+| 5 | **Actions, "release", "Run workflow"**, with the commit that was run in 4: the test version and the PC apps of that commit become a **draft** release. Refused while anything of 1 to 4 is missing or red, when the test version is another one by now, or when main holds something newer. Nobody is told of a draft | `release.yml` |
 | 6 | On the releases page, the draft's text, title and number can be edited; then **"Publish release"** | GitHub |
 | 7 | At once: was it published by a code owner, are these the tested files, do they download as a headset does it? If not, it is withdrawn | `release.yml` |
 | 8 | "Check for updates" finds it on every headset. The new version is made while the headset is in use, and is on trial after the restart: kept once Meta's mounts, Monado, Steam and SteamVR have run for a minute, else the headset goes back by itself within 7 minutes | the headset |
@@ -55,14 +55,18 @@ that all versions share. That is why an update can be interrupted, and why going
   the headsets that took the bad one; `quest1-update rollback` is quicker there. A withdrawn release stays on the page as a
   prerelease, and its number is not used again. Not covered: Holo's packages, when the two releases pin different ones, stay at
   the newer state (pacman does not go down); the version before that the headset kept has its own.
+- **Its text** is made of what never changes (a button for each PC app, how to install, how to update; `TEXT` in `tools/ci/releases.py`) and of
+  [release-notes.md](release-notes.md): what is new, what is known not to work. That page is about the next release alone, its first line is the
+  release's number, and it is rewritten after each release. A push of it makes no new test version. The number stays below 1.0 as long as
+  SteamOS's own on the headset does.
 - **What GitHub cannot see** is why step 4 is there: it has no panels, tracking, GPU or SteamVR.
 - **Who:** the button and step 7 read `.github/CODEOWNERS`. That is no lock: anyone with write access to the repository can
   change workflows and releases, so write access is only for who may release.
 - Every day `sources.yml` checks that what an install takes from Valve and Meta's mirror is still there.
 
 A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
-sources) and, once it is ready, the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` and `Quest1-SteamOS.dmg`
-(the button's "app" box builds and attaches them). There is no
+sources) and the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` (Linux, the window), `q1steamos` (Linux, the command line
+alone) and `Quest1-SteamOS.dmg`. There is no
 image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
 from its owner.
 

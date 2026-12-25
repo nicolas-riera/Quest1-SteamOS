@@ -1,13 +1,14 @@
 # How a version reaches headsets. Only a code owner can do it.
+#  0. docs/release-notes.md says what is new, under the release's number.
 #  1. Actions tab, "release", "Run workflow", from main: the test version becomes a DRAFT release, the very files that were
-#     tested. Refused unless its unit tests and the test of the whole system (full-image.yml) are green and someone ran it on a
-#     headset. No headset sees a draft.
+#     tested. Refused unless its unit tests and the test of the whole system (full-image.yml) are green and it is the commit
+#     that someone ran on a headset. Nobody is told of a draft, and no headset sees it.
 #  2. On the releases page, the draft's text, title and number can be edited, then "Publish release".
 #  3. That starts the last job here: published by a code owner? the files that were tested? do they download as a headset does
 #     it? If not, the release is withdrawn at once. It holds for any release, however it was made.
 # "withdraw" (same button): the last release is no longer offered, the one before is again.
 # Every release has the same files, made by tools/ci/releases.py: manifest.json, native-arm64.tar.zst, boot-native-holo.img,
-# installer.img, tree.zip, and the PC apps once they are ready ("app"; releases.py APPS has their names), whose download buttons
+# installer.img, tree.zip, and the PC apps, built from the same commit (releases.py APPS has their names), whose download buttons
 # are the first lines of its text.
 name: release
 
@@ -20,17 +21,13 @@ on:
         options: [draft, withdraw]
         default: draft
       version:
-        description: "draft: its number, as 1.2.3 (empty: the last one + 0.0.1)"
+        description: "draft: its number, as 1.2.3 (empty: the one docs/release-notes.md is about)"
         type: string
         default: ""
-      tried_on_a_headset:
-        description: "I ran this test version on a headset, worn (quest1-update channel test)"
-        type: boolean
-        default: false
-      app:
-        description: "draft: attach the PC app (Windows, Linux and macOS)"
-        type: boolean
-        default: false
+      tried:
+        description: "draft: the test version I ran on a headset, worn: its commit, as 013cf18"
+        type: string
+        default: ""
   release:
     types: [released]
 
@@ -55,25 +52,37 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run it from main, not from $GITHUB_REF"; exit 1; }
           python3 tools/ci/releases.py owner "$ACTOR"
 
-  # the number the draft will have: the app holds it, to know when a later one is out
-  number:
+  # whatever speaks against it is said now, before 20 minutes of builds. The number: the app holds it, to know when a later one is
+  # out. The commit: the app is that of the version that was tested, not main's of the moment
+  ready:
+    name: can the test version be released
     needs: allowed
-    if: inputs.action == 'draft' && inputs.app
+    if: inputs.action == 'draft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
     outputs:
       version: ${{ steps.n.outputs.version }}
+      commit: ${{ steps.n.outputs.commit }}
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
+      TRIED: ${{ inputs.tried }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # is it on main, and has the app changed since
       - id: n
-        run: echo "version=$(python3 tools/ci/releases.py next --version "$VERSION")" >> "$GITHUB_OUTPUT"
+        run: |
+          python3 tools/ci/releases.py ready --version "$VERSION" --tried "$TRIED" > ready.txt
+          cat ready.txt >> "$GITHUB_OUTPUT"
 
   app:
     name: the PC app (${{ matrix.os }})
-    needs: number
+    needs: ready
     strategy:
       matrix:
         # the older Ubuntu: its C library's age is the oldest system the Linux app runs on
@@ -85,9 +94,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.ready.outputs.commit }}
       - run: sh tools/ci/app-tools.sh
       - env:
-          VERSION: ${{ needs.number.outputs.version }}
+          VERSION: ${{ needs.ready.outputs.version }}
         run: sh app/build.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
@@ -95,13 +106,13 @@ jobs:
           path: |
             app/Quest1-SteamOS.exe
             app/Quest1-SteamOS-x86_64.AppImage
+            app/q1steamos
             app/Quest1-SteamOS.dmg
           retention-days: 3
 
   draft:
     name: the test version as a draft release
-    needs: [allowed, app]
-    if: ${{ !cancelled() && inputs.action == 'draft' && needs.allowed.result == 'success' && needs.app.result != 'failure' }}
+    needs: [ready, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -110,25 +121,23 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ inputs.version }}
-      TRIED: ${{ inputs.tried_on_a_headset }}
-      APP: ${{ inputs.app }}
+      VERSION: ${{ needs.ready.outputs.version }}
+      COMMIT: ${{ needs.ready.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # is it on main, and the notes since the last release
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v8
-        if: inputs.app
         with:
           pattern: app-*
           merge-multiple: true
           path: app-built
 
       - run: |
-          args=(--version "$VERSION")
-          [ "$TRIED" != true ] || args+=(--tried-on-a-headset)
-          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe --app app-built/Quest1-SteamOS-x86_64.AppImage --app app-built/Quest1-SteamOS.dmg)
+          # (the commit the apps are from: another test version since then is refused)
+          args=(--version "$VERSION" --tried "$COMMIT")
+          for f in app-built/*; do args+=(--app "$f"); done
           python3 tools/ci/releases.py draft "${args[@]}"
           echo "The draft is on the [releases page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases): edit its text, then \"Publish release\"." >> "$GITHUB_STEP_SUMMARY"
 

@@ -194,8 +194,8 @@ could not go on. `tests/test_installer_blocks.py` copies such a storage, an uncl
 ## Releases
 
 Everything of ours that an install downloads is in a GitHub release, made by the release button out of a tested version: how, and
-what is in it: [docs/updates.md](../docs/updates.md), "From a push to a headset". The app (`Quest1-SteamOS.exe`) is attached to it
-once it is ready (`Quest1-SteamOS-x86_64.AppImage` and `Quest1-SteamOS.dmg` too). By hand, without GitHub: `tools/build-boot.sh` (kernel, image, installer) and `tools/build-native.sh` in a Holo
+what is in it: [docs/updates.md](../docs/updates.md), "From a push to a headset". The PC app for Windows, Linux and
+macOS is attached to it. By hand, without GitHub: `tools/build-boot.sh` (kernel, image, installer) and `tools/build-native.sh` in a Holo
 aarch64 root, then `tools/ci/releases.py pack DIR OUT`, and `--base` to install from OUT.
 
 ## History: the first installs (2026-11)
