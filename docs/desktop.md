@@ -829,3 +829,122 @@ it works. Left: a real keyboard, and its layout (US on the apps' display; Plasma
 Steam's own menus and the dashboard take the laser only. The Frame's software reads the same way: only gamescope opens the mice, for
 its own windows; neither vrserver nor vrcompositor (2.19.3) has any code for them, and the menus are overlays of Steam's, not windows of
 gamescope's. Read, not seen on a Frame.
+
+## 2026-12-25: hardware decoding for the rest of the system (issue #54, read in sources, nothing run)
+
+[R] read in source (ours, the kernel at `KCOMMIT`, GStreamer 1.26, libva 2.22, FFmpeg 8.0, mpv and VLC 3.0.x), [M] measured
+or written by others, [G] guessed. Nothing below was run.
+
+### The limit is the display, not the decoder
+
+Every program of the desktop but the Flatpak Chromium draws with llvmpipe (above). A hardware decoder saves the decoding;
+the frame is still read back, scaled and painted on the CPU. A zero-copy path needs the program's renderer on the Adreno:
+
+- GL: there is none for desktop programs.
+- Vulkan through our shim: mpv's `gpu-next` and everything else on libplacebo asks for Vulkan 1.2 (`PL_VK_MIN_VERSION`)
+  [R]; the Adreno 540 driver is 1.1. mpv's older `gpu` output has a Vulkan mode built on libplacebo too [G].
+
+So what is left to gain is CPU spent on decoding, with a copy back to system memory.
+
+### Who would gain
+
+| Program (aarch64) | How it decodes | On the Quest 1 |
+| --- | --- | --- |
+| VLC (in the image) | libavcodec; VA-API plugins `libvaapi_plugin`, `libvaapi_drm_plugin` in `vlc-plugin-ffmpeg` [M] | done: `q1-vlc`, V4L2. Its VA-API wants a DRM node or a GL interop [R, G] |
+| mpv, Haruna (libmpv) | off by default [M]; `v4l2m2m-copy` (FFmpeg's wrapper) [R] or `vaapi-copy` | the one real candidate, under `q1-hwdec` |
+| ffmpeg | `h264/hevc/vp9_v4l2m2m`, or `-hwaccel vaapi` | V4L2 done; VA-API only with `-hwaccel_device :1` (below) |
+| Chromium-family and Electron Flatpaks | VA-API | the Chromium setup, per app (`QUEST1_FLATPAK_GPU_APPS`); the flags file is Chromium's only |
+| Firefox | VA-API or V4L2, both only with hardware WebRender [M: its source] | no: llvmpipe |
+| Dragon Player | Qt Multimedia's FFmpeg backend [G] | no VA-API without a DRM node [G] |
+| Kodi | VA-API or V4L2 into GL | llvmpipe: unlikely to be usable at all [G] |
+| Showtime, Clapper (GNOME Flatpaks) | GStreamer: `va` or `v4l2` | `va` never; `v4l2` needs our library in the sandbox |
+| OBS Studio | | no aarch64 Flatpak [M: Flathub] |
+
+### A VA-API driver found by default would not reach most of them
+
+- There is no `/dev/dri/renderD*`. FFmpeg with no device named tries only DRM and gives up (`vaGetDisplayDRM(-1)`), without
+  going on to X11 [R]; `-hwaccel_device :1` reaches X11. GStreamer's `va` plugin lists devices from udev's `drm` subsystem
+  and registers nothing [R]. VLC's DRM plugin opens render nodes [R]. `libquest1_gbm.so` makes one up for Chromium's
+  calls only; a real node would take a DRM render driver in the kernel.
+- mpv's `vaapi-copy` tries DRM, then X11 [R]: it should work with `LIBVA_DRIVER_NAME=quest1` and
+  `LIBVA_DRIVERS_PATH=/usr/local/lib/dri` (the variable is taken although libva finds no DRI3 name first [R]).
+- So do not set the two variables system-wide: the gain is mpv's second route, and Steam's own programs would start to see a
+  VA driver they were never run with [G].
+
+### What our VA driver lacks for them
+
+- **Reading a frame back is probably slow.** Its surfaces are uncached ION (`ion_alloc`, flags 0) [R], and `vaGetImage`
+  and a derived image read them with the CPU. Every copy-back client goes through that. The V4L2 path hands out cached
+  buffers. Proposed, if measured slow (test 2): `ION_FLAG_CACHED` for the surfaces and
+  `DMA_BUF_IOCTL_SYNC` (`END | WRITE`) after `copy_frame` and `PutImage`, as `quest1_vdec.c` does for its buffers; then
+  check Chromium's picture again, since it imports those surfaces.
+- HEVC: no, and likely never through VA-API. VA gives the count of the SPS's short-term reference picture sets and the
+  size of the slice's own (`num_short_term_ref_pic_sets`, `st_rps_bits`), not the sets [R: `va_dec_hevc.h`]; a slice
+  may name one by index, so the SPS cannot be written back. FFmpeg's `hevc_v4l2m2m` does HEVC already.
+- 10 bit, images other than NV12, `vaPutSurface`: missing; no client above needs them for 8-bit video.
+- Surfaces export as linear NV12 (modifier 0), which only our Vulkan layer imports here.
+- It exports `__vaDriverInit_1_22` alone: a Flatpak runtime with an older libva would not load it [R: `va.c`].
+
+### Flatpaks
+
+As for Chromium: `flatpak override --system APP` with `--filesystem=host-os:ro`, `--device=all` (`/dev/video32`,
+`/dev/ion`), and either `LD_PRELOAD=/run/host/usr/local/lib/libquest1_v4l2.so` (V4L2) or the two `LIBVA_*` variables
+(driver path `/run/host/usr/local/lib/dri`). Per app, not global: it opens the host's files to the sandbox. Our libraries
+are built against Holo's glibc and may not load in an old runtime [G].
+
+### Memory and the stream
+
+- A VA decoder holds venus's frame buffers, its packet buffers and the program's surfaces: of the order of 100 MB at
+  1080p, several times that at 4K [G].
+- msm_vidc does not refuse a session when the decoder is over its rated load: `msm_vidc_load_supported` logs "H/W is
+  overloaded" and returns 0 [R]. The rating is 2 563 200 macroblocks a second (`qcom,max-hw-load`) [R]; the stream's
+  decoder at 90 fps (~1.47 M) and a 1080p60 film (~0.49 M) fit [G].
+- "The stream goes first" is only venus's priority: vrlink's session asks for real time and turbo (`set_low_latency`),
+  the others stay non-real-time, the driver's default [R]. Nothing reserves time or memory for it. Not measured with two.
+
+### GStreamer
+
+The issue says its V4L2 decoders want CAPTURE set up after `SOURCE_CHANGE`. GStreamer 1.26 waits for that event only when
+the OUTPUT format carries `V4L2_FMT_FLAG_DYN_RESOLUTION` (`gstv4l2videodec.c`) [R]. msm_vdec sets
+`V4L2_FMT_FLAG_COMPRESSED` alone and our library passes that list through [R], so GStreamer should set CAPTURE up right
+after the first packet, as libavcodec does, which works. What could still go wrong:
+
+- its waits are `ppoll` (`GstPoll`), which our library does not hook [R]: `q1dec_poll` is bypassed;
+- the "nothing changed" `SOURCE_CHANGE` made for libavcodec after a reconfiguration: GStreamer takes it for a new size
+  and drains [R: `gstv4l2object.c`], with no last buffer to end that. It only sees it if its wait wins the driver's event
+  against the library's thread [G];
+- H.264 from an MP4 needs `h264parse` (`gst-plugins-bad`, not in the image). VP9 from a WebM needs no parser, so it can
+  be tried with what is installed.
+
+Not worth work ahead of a run: nothing installed plays video through GStreamer.
+
+### Test, one headset slot (about 30 minutes)
+
+Restarts and panels as AGENTS.md says (panels on, brightness at the minimum, the prox drop-in removed afterwards). Clips
+in `/userdata/q1hwt/`: `h264.mp4` (1080p60 High with B-frames, 20 s), `hevc.mp4`, `vp9.webm` (1080p30), `small.webm`
+(480p VP9, 120 frames). Every command under `timeout 60`, as `steamos`, `DISPLAY=:1`. Delete the folder and `pacman -Rns
+mpv` afterwards. `VA='env LIBVA_DRIVER_NAME=quest1 LIBVA_DRIVERS_PATH=/usr/local/lib/dri'`.
+
+1. Picture, for each clip: `ffmpeg -i CLIP -frames:v 120 -pix_fmt nv12 -f framemd5 -` in software;
+   `q1-hwdec ffmpeg -c:v h264_v4l2m2m -i ...`; `$VA ffmpeg -hwaccel vaapi -hwaccel_device :1 -i ...` (not HEVC).
+   The three lists must be the same.
+2. Read-back cost, `h264.mp4`: `ffmpeg -benchmark ... -f null -` in software, V4L2, VA-API, and VA-API with
+   `-hwaccel_output_format vaapi` (frames left in the surfaces). The last two differ by the copy back. Note fps, utime,
+   stime, maxrss.
+3. mpv (`pacman -S mpv`):
+   `mpv --no-config --ao=null --vo=x11 --hwdec=H --term-status-msg='${decoder-frame-drop-count} ${frame-drop-count}' CLIP`
+   for `H` = `no`, `v4l2m2m-copy` (under `q1-hwdec`), `vaapi-copy` (with `$VA`). Note that the decoder named in its log is
+   the hardware one, dropped pictures at the end, CPU of the process over 15 s, MemAvailable at the lowest, vrcompositor's
+   fps. Then `--vo=gpu` for the best `H`.
+4. GStreamer: `q1-hwdec gst-inspect-1.0 | grep v4l2`, then
+   `q1-hwdec gst-launch-1.0 -q filesrc location=small.webm ! matroskademux ! v4l2vp9dec ! videoconvert !
+   video/x-raw,format=NV12 ! fdsink fd=1 | md5sum`, and the same with `vp9dec`. Same sum, and it ends by itself. If it
+   hangs: again with `GST_DEBUG=v4l2*:6` into a file.
+
+Keep hardware decoding for mpv only if it drops no more than software and takes clearly less CPU.
+
+### Advice
+
+**Close #54 as it is.** VP9 is in the driver (YouTube is kept on H.264 by choice), FFmpeg and VLC use venus, and the two
+items left would serve no program of the image: GStreamer has no user here, and other VA-API programs stop at the missing
+DRM node or at llvmpipe. If someone asks for mpv, test 3 alone settles it, and `v4l2m2m-copy` needs no new code.
