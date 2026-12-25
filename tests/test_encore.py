@@ -764,6 +764,19 @@ def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
 
 
+def test_a_running_games_key_for_the_driver(setup, tmp_path, monkeypatch, capsys, root):
+    # driver_quest1 gives the game 72 Hz under this key (quest1_rate_lock.h)
+    monkeypatch.setattr(setup, "STATE", str(tmp_path / "steam.json"))
+    assert setup.vr_key_of("10001") == "encore.app.10001"
+    (tmp_path / "steam.json").write_text('{"app": 1, "10001": 2590261217}')
+    assert setup.main(["vrkey", "10001"]) == 0
+    assert capsys.readouterr().out == "steam.app.2590261217\n"
+    (tmp_path / "steam.json").write_text("[")
+    assert setup.vr_key_of("10001") == "encore.app.10001"
+    run = open(root + "/src/encore/encore-run", encoding="utf-8").read()
+    assert 'vrkey "$2" > "$G-key.new"' in run and 'rm -f "$W" "$G" "$G-key"' in run
+
+
 def test_the_libraries_are_checked_with_a_zips_crc(build_native):
     import random
     import shutil

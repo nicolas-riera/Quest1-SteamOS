@@ -403,6 +403,8 @@ static void qd_load(uint64_t took)
 		LOG("display: a frame every %d vblanks: they are rendered %.1f ms after their present\n", every, l.took / 1e6);
 }
 
+static _Atomic bool qd_locked; //!< a Quest game's 72 vblanks a second, on a clock of their own (quest1_rate_lock.h)
+
 //! Periods from one vblank to the next
 static int qd_vblank_every(void)
 {
@@ -414,7 +416,7 @@ static int qd_vblank_every(void)
 //! A frame of vrcompositor's was just handed to Monado, rendered.
 static void qd_phase_ready(void)
 {
-	if (qd_vblank_every() > 1)
+	if (qd_vblank_every() > 1 || atomic_load(&qd_locked))
 		return; // (every other tick has none, as meant)
 	static int64_t shown; // (one thread hands them over)
 	int64_t vs, per;
@@ -428,10 +430,22 @@ static void *qd_vblank_thread(void *arg)
 	int64_t period;
 	int64_t last = (int64_t)now_ns();
 	bool locked = false;
+	struct q1_rate_lock *lock = q1_lock_map(Q1_LOCK_FILE);
+	int64_t game = 0;
 	for (;;) {
 		int64_t vs, per, next;
 		bool real = qd_real_vsync(&vs, &per);
-		if (real) {
+		const uint32_t panel = q1_lock_panel(lock, (int64_t)now_ns());
+		const int64_t was = game;
+		game = real ? q1_lock_period(panel, atomic_load(&qd_want_hz), __atomic_load_n(&qd_vsync_page->hz, __ATOMIC_RELAXED), per) : 0;
+		atomic_store(&qd_panel_hz, panel);
+		atomic_store(&qd_locked, game != 0);
+		if (!game != !was)
+			LOG("display: %s\n", game ? "a Quest game: vblanks at its rate, the panels keep theirs" : "vblanks at the panels' rate again");
+		if (game) {
+			period = game;
+			next = last + period;
+		} else if (real) {
 			// the first vsync of the panels, less the offset, at least half a period after the last tick
 			period = per;
 			vs += atomic_load(&qd_phase_off);
@@ -453,6 +467,8 @@ static void *qd_vblank_thread(void *arg)
 		int64_t n = (next - last + period / 2) / period;
 		atomic_fetch_add(&qd_vblanks, n > 0 ? (uint64_t)n : 1);
 		last = next;
+		if (lock)
+			q1_lock_tick(lock, next, game);
 		ft_tick((uint64_t)next);
 		pthread_mutex_lock(&qd_event_mutex);
 		ft("tick", qd_event_count);

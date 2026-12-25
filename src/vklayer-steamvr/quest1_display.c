@@ -23,6 +23,7 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 #include "quest1_display_proto.h"
 #include "quest1_direct_proto.h"
 #include "quest1_rate.h"
+#include "quest1_rate_lock.h"
 #include "quest1_vblank_phase.h"
 
 #define QD_DISPLAY ((VkDisplayKHR)(uintptr_t)0x51d1500d)
@@ -33,6 +34,7 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 static uint32_t qd_width = 2448, qd_height = 1360, qd_mhz = 72000;
 static struct q1_modes qd_modes;       //!< the modes after the first (quest1_rate.h); none: the panels take one rate
 static _Atomic uint32_t qd_want_hz; //!< the rate vrcompositor presents for, by its name, 0: it has not said
+static _Atomic uint32_t qd_panel_hz; //!< the rate the panels are to have while a Quest game runs at 72 (quest1_rate_lock.h), 0: qd_want_hz
 static uint64_t qd_period_ns(void); // quest1_display_vblank.c
 //! How long a present waits for the driver to publish the next frame's pose (QD_POSED). If it returns before,
 //! vrcompositor may render that frame with the previous pose while Monado's warp re-projects it from the new one: a

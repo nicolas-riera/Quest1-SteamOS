@@ -634,6 +634,21 @@ is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboar
 `additionalFramesToPredict`) [R]. Tried on 2026-12-25 with Beat Saber in a song at 72 Hz, `framesToThrottle` 1 under the game's key: 36.0 fps, every frame shown twice
 (28.2 ms each), 71.8 again without it.
 
+### 72, whatever the panels run at
+
+2026-12-25, the owner's idea. These games were made for 72 Hz on this very CPU, and Beat Saber needs 13.7 ms a frame ("A frame's time"): at 90 and 104 Hz it had 57 to 58 frames
+a second, fewer than at 72, since each frame that misses one of the panels' vsyncs waits for the next. So while a Quest game runs, SteamVR is at 72 and the panels, with Monado, stay at
+the rate chosen (`src/vklayer-steamvr/quest1_rate_lock.h` has the parts):
+
+- `encore-run` leaves the game's application key in `$XDG_RUNTIME_DIR/encore-game-key`, and `driver_quest1` writes `preferredRefreshRate` 72 under it, SteamVR's own setting for
+  one application. vrcompositor then presents for 72 and tells the game 13.9 ms a frame. A rate that somebody chose for that game is left alone.
+- The driver says which rate the panels are to keep, and the layer asks Monado for that one instead of vrcompositor's.
+- vrcompositor's vblanks come from a clock of 72 Hz that is a share of the panels' measured period (9 of 13 at 104 Hz), so the two do not drift, and `GetTimeSinceLastVsync` answers from
+  the same clock.
+
+At 60 Hz the game has 60. The game's end, or its crash, puts everything back: the driver's word counts for 2 s only. The head's turns are smooth at the panels' rate, by Monado; what moves in the
+game is not quite even, since 72 does not go into 80, 90 or 104. **Not measured on the headset yet.**
+
 ## The start of a game
 
 Beat Saber, 17.4 s from the engine's start to its first frame (14.3 s on the run before). Above 100 ms, in seconds from the engine's

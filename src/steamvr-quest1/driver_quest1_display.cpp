@@ -234,7 +234,8 @@ bool XrBackend::TimeSinceLastVsync(float *seconds, uint64_t *counter)
 {
 	int64_t v, p;
 	uint64_t c;
-	if (RealVsync(&v, &p, &c)) {
+	// (a Quest game: vrcompositor's vblanks are not the panels')
+	if (q1_lock_clock(RateLock(), (int64_t)(MonotonicSeconds() * 1e9), &v, &p, &c) || RealVsync(&v, &p, &c)) {
 		*seconds = (float)(MonotonicSeconds() - v * 1e-9);
 		*counter = c;
 		return true;

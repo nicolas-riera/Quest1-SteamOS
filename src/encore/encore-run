@@ -22,11 +22,13 @@ P=$!
 # while this process runs, the left menu button is the game's (driver_quest1, quest_game.h)
 G=$XDG_RUNTIME_DIR/encore-game
 echo $P > "$G"
+# its key in SteamVR: driver_quest1 gives it 72 Hz there, whatever rate the panels run at (quest1_rate_lock.h)
+( /usr/bin/python3 "${0%/*}/encore-setup.py" vrkey "$2" > "$G-key.new" 2>/dev/null && mv "$G-key.new" "$G-key" || rm -f "$G-key.new" ) &
 trap 'kill -TERM $P' TERM INT HUP
 wait $P
 code=$?
 while kill -0 $P 2>/dev/null; do wait $P; code=$?; done
-rm -f "$W" "$G"
+rm -f "$W" "$G" "$G-key"
 # quest1-log off: what the engine wrote to find why a game stopped has served, and is not kept (device/q1-log.py)
 if grep -Eqs '^[[:space:]]*log[[:space:]]*=[[:space:]]*off[[:space:]]*$' /etc/quest1/log.conf; then
 	rm -f "$E"/data/logs/*.log "$E"/data/logs/*.out "$E/data/encore-cli.log" "$E/data/encore-cli.prev.log"

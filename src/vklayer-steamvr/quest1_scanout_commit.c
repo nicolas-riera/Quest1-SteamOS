@@ -111,7 +111,8 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	m.type = Q1D_FRAME;
 	m.index = idx;
 	m.frame = frame;
-	m.hz = atomic_load(&qd_want_hz);
+	const uint32_t panel = atomic_load(&qd_panel_hz);
+	m.hz = panel ? panel : atomic_load(&qd_want_hz);
 	pthread_mutex_lock(&sc->mutex);
 	if (sc->mon_sock < 0) {
 		pthread_mutex_unlock(&sc->mutex);

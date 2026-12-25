@@ -434,8 +434,42 @@ public:
 	//! at 72 Hz, a share of the period
 	void SetPhotonTime(PropertyContainerHandle_t c)
 	{
-		VRProperties()->SetFloatProperty(c, Prop_SecondsFromVsyncToPhotons_Float,
-		                                 0.022f * rate.period / q1d_real_period_ns(Q1D_HZ_BASE));
+		const int64_t period = locked ? q1d_real_period_ns(Q1_LOCK_HZ) : rate.period;
+		VRProperties()->SetFloatProperty(c, Prop_SecondsFromVsyncToPhotons_Float, 0.022f * period / q1d_real_period_ns(Q1D_HZ_BASE));
+	}
+
+	//! A Quest game runs: SteamVR at 72 for it, the panels at the rate chosen (quest1_rate_lock.h). encore-run leaves the game's key in a file;
+	//! its rate is written before the game's first frame, some 10 s later. SteamVR's own setting is not touched
+	void FollowGame(PropertyContainerHandle_t c, bool streams)
+	{
+		q1_rate_lock *l = RateLock();
+		if (!l)
+			return;
+		const std::string dir = "/run/user/" + std::to_string(getuid());
+		const bool runs = !streams && q1game::Runs((dir + "/encore-game").c_str());
+		EVRSettingsError err = VRSettingsError_None;
+		uint32_t panel = 0;
+		if (runs) {
+			panel = rate.Meant(VRSettings()->GetFloat("steamvr", "preferredRefreshRate", &err));
+			panel = err == VRSettingsError_None && panel ? panel : Q1D_HZ_BASE;
+			const std::string key = q1game::Key((dir + "/encore-game-key").c_str());
+			if (!key.empty()) {
+				const float has = VRSettings()->GetFloat(key.c_str(), "preferredRefreshRate", &err);
+				const float want = rate.Hz(q1_lock_game_hz(panel, err == VRSettingsError_None ? has : 0));
+				if (q1_lock_game_hz(panel, err == VRSettingsError_None ? has : 0) && !(err == VRSettingsError_None && fabsf(has - want) < 0.09f)) {
+					VRSettings()->SetFloat(key.c_str(), "preferredRefreshRate", want, &err);
+					Log("quest1: a Quest game: %.2f Hz for it, the panels at %u\n", want, panel);
+				}
+			}
+		}
+		q1_lock_say(l, panel, (int64_t)(MonotonicSeconds() * 1e9));
+		int64_t v, p;
+		uint64_t n;
+		const bool on = q1_lock_clock(l, (int64_t)(MonotonicSeconds() * 1e9), &v, &p, &n);
+		if (on != locked) {
+			locked = on;
+			SetPhotonTime(c);
+		}
 	}
 
 	//! SteamVR's refresh rate setting, held to the panels' rates. A rate by its name (90, as Steam's quick menu writes it) is
@@ -443,7 +477,7 @@ public:
 	//! Steam Link VR has a setting of its own (vrlink.client), which its first stream writes and no page of the headset shows:
 	//! it follows SteamVR's, so that a stream does not take the panels to another rate than the one chosen. Not while one runs:
 	//! the PC makes its pictures for the rate it was told at the start.
-	void FollowRate()
+	void FollowRate(bool streams)
 	{
 		EVRSettingsError err = VRSettingsError_None;
 		float hz = VRSettings()->GetFloat("steamvr", "preferredRefreshRate", &err);
@@ -455,8 +489,7 @@ public:
 			VRSettings()->SetFloat("steamvr", "preferredRefreshRate", exact, &err);
 			hz = exact;
 		}
-		struct stat st;
-		if (stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3)
+		if (streams)
 			return;
 		if (fabsf(VRSettings()->GetFloat("vrlink.client", "preferredRefreshRate", &err) - hz) > 0.09f)
 			VRSettings()->SetFloat("vrlink.client", "preferredRefreshRate", hz, &err);
@@ -482,8 +515,12 @@ public:
 			SetPhotonTime(c);
 			Log("quest1: the panels run at %.3f Hz\n", rate.Hz(rate.hz));
 		}
-		if (was.Count() > 1)
-			FollowRate();
+		if (was.Count() > 1) {
+			struct stat st;
+			const bool streams = stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3;
+			FollowRate(streams);
+			FollowGame(c, streams);
+		}
 		if (n < was.Count())
 			OfferRates(c);
 	}
@@ -496,6 +533,7 @@ public:
 private:
 	XrBackend &xr;
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
+	bool locked = false; //!< vrcompositor has a Quest game's vblanks
 	PanelRate rate; //!< as last read (`rates`: still offered)
 	VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle; //!< /proximity (worn)
 	int proximitySent = -1;
