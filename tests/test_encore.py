@@ -978,7 +978,9 @@ def test_a_running_games_key_for_the_driver(setup, tmp_path, monkeypatch, capsys
     (tmp_path / "steam.json").write_text("[")
     assert setup.vr_key_of("10001") == "encore.app.10001"
     run = open(root + "/src/encore/encore-run", encoding="utf-8").read()
-    assert 'vrkey "$2" > "$G-key.new"' in run and 'rm -f "$W" "$G" "$G-key"' in run
+    assert 'vrkey "$2" > "$G-key.new"' in run
+    # gone with the game, once vrdash has read it (test_encore_ending.py runs the script)
+    assert run.index('rm -f "$W" "$G"\n') < run.index("wait $K $OVER\n") < run.index('rm -f "$G-key"\n')
 
 
 def test_the_libraries_are_checked_with_a_zips_crc(build_native):
