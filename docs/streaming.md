@@ -3761,7 +3761,17 @@ with the PC's `driver_vrlink.txt` and the headset's journal of the day's other s
   again 18 and 35 times with the change and 6 to 11 without, so this is not excluded either.
 
 What takes the time in a first stream with the PC ready, with or without the change: the decoder's first sequence is "insufficient", its buffers took 0.9 to 1.1 s in four of the thirteen (0.14 to 0.7 s in later streams), vrlink
-gives up on it and opens a second decoder. `tools/headset-dev/firstpicture.py` counts to the picture that stays, with the first packet apart; three starts each way are still to be measured with it.
+gives up on it and opens a second decoder. `tools/headset-dev/firstpicture.py` counts to the picture that stays, with the first packet apart.
+
+**Three starts each way counted so** (2026-12-26, 104 Hz, by turns, SteamVR and Steam started anew before each, the PC's SteamVR already running, a first start not counted):
+
+| | first packet | the picture that stays | new frames a second until then | vrlink's requests to begin again |
+| --- | --- | --- | --- | --- |
+| without | 4.5, 5.9, 5.0 s | 5.1, 7.0, 6.2 s | 51, 54, 51 | 8, 30, 31 |
+| with | 1.5, 3.8, 2.8 s | 6.4, 5.1, 7.6 s | **88, 79, 90** | 13, 15, 33 |
+
+The picture comes in the same time, 6.4 s on average for 6.1, and vrlink asks the PC to begin again no more often. From the first packet to the picture it was 4.8, 1.3 and 4.8 s with the change and 0.7, 1.2 and 1.2 s without, but
+the first packet itself came 2.4 s earlier: with three starts each it cannot be told whether the change has a part in either.
 
 About the first table:
 
