@@ -23470,10 +23470,10 @@ index 0000000..e523010
 +}
 diff --git a/src/xrt/compositor/main/quest1_spect_cache.h b/src/xrt/compositor/main/quest1_spect_cache.h
 new file mode 100755
-index 0000000..d67f570
+index 0000000..74550ca
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_spect_cache.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,86 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -23551,6 +23551,7 @@ index 0000000..d67f570
 +	if (f == NULL) {
 +		return false;
 +	}
++	(void)!fchmod(fileno(f), 0644); // (whatever the service's umask: the driver reads this as root)
 +	bool ok = fwrite(hd, sizeof(hd), 1, f) == 1 && fwrite(data, 1, size, f) == size && fflush(f) == 0 && fsync(fileno(f)) == 0;
 +	ok = fclose(f) == 0 && ok;
 +	if (!ok || rename(tmp, path) != 0) {

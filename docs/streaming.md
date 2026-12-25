@@ -3600,3 +3600,6 @@ start when they are not there, 2.3 s of one CPU, once an update.
 
 Its picture is due at every third vsync at 104 Hz (34.7 a second) whatever vrcompositor does, when the stream's pictures go to Monado by themselves: it waited for vrcompositor's frames, which are now every
 other or every third one under load.
+
+**The rates a stream can have** (2026-12-25). The headset offers 60, 72, 80, 90 and 104 Hz, Steam Link VR sends all five, and the PC's SteamVR lists four: its driver (`driver_vrlink.dll`) leaves out every rate
+under 70 Hz as it reads the headset's list. 60 Hz is for the headset alone, whatever is done here. (90 was missing in both for a while: docs/direct-scanout.md, "90 Hz gone from the list".)

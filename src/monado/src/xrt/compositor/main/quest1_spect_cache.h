@@ -75,6 +75,7 @@ spect_cache_write(const char *dir, const char *path, uint64_t key, const void *d
 	if (f == NULL) {
 		return false;
 	}
+	(void)!fchmod(fileno(f), 0644); // (whatever the service's umask: the driver reads this as root)
 	bool ok = fwrite(hd, sizeof(hd), 1, f) == 1 && fwrite(data, 1, size, f) == size && fflush(f) == 0 && fsync(fileno(f)) == 0;
 	ok = fclose(f) == 0 && ok;
 	if (!ok || rename(tmp, path) != 0) {
