@@ -563,4 +563,7 @@ with a full battery or with the charger's input switched off by software (`input
 negative is out of the battery there, whatever `status` says (`Charging` all along); `bms/current_now` is the same number
 with the other sign. Before the change q1-battery published `Connected` and `Charging` in that state.
 
+On the headset (2026-12-25, same port, 0.43 A out of the battery, a stream at 104 Hz): `Connected slow` and `Discharging` within two minutes of the
+new script's start. Steam's "!" and its dialog have not been looked at there.
+
 Tests: `tests/test_slow_charger.py` runs the rule on made-up currents, and the whole script once.
