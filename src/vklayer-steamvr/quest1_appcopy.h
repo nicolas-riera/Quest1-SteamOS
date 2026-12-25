@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define Q1_APP_LEARN 8  //!< frames in a row whose picture was found, before the first one without vrcompositor's pass
 #define Q1_APP_TRIES 4  //!< times it is given up for a while, before it is for good (for this app)
@@ -165,4 +166,52 @@ static inline void q1_app_place(int k, uint32_t eye_h, uint32_t buf_h, float uv[
 	uv[3] = o + uv[3] * s;
 	inside[1] = o + inside[1] * s;
 	inside[3] *= s;
+}
+
+//! What the eye gets of a game: which of its pictures vrcompositor's frames show. vrcompositor shows one at each of its own vblanks whatever the
+//! game does, so its rate says nothing: the owner's "far from 72" stood beside "71.8 fps" in our logs (worn, 2026-12-25).
+struct q1_app_seen
+{
+	uint32_t slot;
+	uint8_t pose[64];     //!< the picture's, which tells two apart that lie in the same place of the ring
+	uint64_t at_ns;       //!< of the first frame that showed it
+	uint64_t last_ns;     //!< of the last one that did
+	uint32_t shown;       //!< frames that showed it so far
+	uint32_t news, again; //!< pictures, and frames that showed the one before once more
+	uint32_t passed;      //!< pictures of the game's that no frame showed (its ring of three went on by two)
+	uint32_t uneven;      //!< pictures that were not on show for as many frames as the one before
+	uint32_t was_shown;
+	uint64_t longest_ns;
+};
+
+//! A frame at `now` shows the picture in place `slot` of the ring, drawn from `pose`.
+static inline void q1_app_seen(struct q1_app_seen *s, uint32_t slot, const void *pose, uint64_t now)
+{
+	const bool first = !s->last_ns || now - s->last_ns > Q1_APP_NEW_NS;
+	s->last_ns = now;
+	if (!first && slot == s->slot && !memcmp(s->pose, pose, sizeof(s->pose))) {
+		s->again++;
+		s->shown++;
+		return;
+	}
+	if (!first) {
+		s->news++;
+		s->passed += (slot + 3 - s->slot) % 3 == 2;
+		s->uneven += s->was_shown && s->was_shown != s->shown;
+		s->longest_ns = now - s->at_ns > s->longest_ns ? now - s->at_ns : s->longest_ns;
+		s->was_shown = s->shown;
+	} else {
+		s->was_shown = 0;
+	}
+	s->slot = slot;
+	memcpy(s->pose, pose, sizeof(s->pose));
+	s->at_ns = now;
+	s->shown = 1;
+}
+
+//! The counts start again; what is on show stays known.
+static inline void q1_app_seen_told(struct q1_app_seen *s)
+{
+	s->news = s->again = s->passed = s->uneven = 0;
+	s->longest_ns = 0;
 }

@@ -684,6 +684,24 @@ static uint32_t qmc_slot(const uint8_t *L, const float *B)
 	return q1_app_slot(newest, its_eye, Bu[97], Bu[96]);
 }
 
+//! A frame that shows an app's picture (the render thread's): how many of the app's own come, said every 5 s.
+static void qap_seen(const uint8_t *L, const float *B)
+{
+	static struct q1_app_seen seen;
+	static uint64_t since;
+	const uint32_t slot = qmc_slot(L, B);
+	const uint64_t now = now_ns();
+	q1_app_seen(&seen, slot, L + 16 + (size_t)slot * 928 + 32 + 256, now);
+	if (now - since < 5000000000ull)
+		return;
+	if (since && now - since < 7000000000ull)
+		LOG("an app's own pictures: %.1f a second (%u frames showed the one before again, %u never shown, %u not for as long as the one "
+		    "before, the longest %.0f ms)\n",
+		    seen.news * 1e9 / (double)(now - since), seen.again, seen.passed, seen.uneven, (double)seen.longest_ns / 1e6);
+	since = now;
+	q1_app_seen_told(&seen);
+}
+
 //! One half's parameters from what its distortion draw would have read: F the frame's uniforms, L the layers' (2800
 //! bytes), B the eye's (100 floats). Shader names: distort_vs_reproject_layered / distort_ps_layered of 2.19.3.
 static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, struct q1d_stream *st,
@@ -939,6 +957,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
+				if (h == 0 && (cap.app || cap.look) && st.half[h].inside[2] > 0.0f)
+					qap_seen(L, B);
 				if (!cap.app && !cap.look)
 					ql_learn(h, pic[h].proj, pic[h].view, &st.half[h], &views, have_views);
 				if (cap.app) {
