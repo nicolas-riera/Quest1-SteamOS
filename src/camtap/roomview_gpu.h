@@ -39,7 +39,7 @@
 	X(vkGetImageSubresourceLayout) X(vkCreateFramebuffer) X(vkCreateRenderPass) X(vkCreateSampler) X(vkCreateDescriptorSetLayout) \
 	X(vkCreateDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreatePipelineLayout) X(vkCreateShaderModule) \
 	X(vkDestroyShaderModule) X(vkCreateGraphicsPipelines) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkCmdPipelineBarrier) \
-	X(vkCmdCopyBufferToImage) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) \
+	X(vkCmdCopyBufferToImage) X(vkCmdBeginRenderPass) X(vkCmdClearAttachments) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) \
 	X(vkCmdSetScissor) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) X(vkQueueSubmit) X(vkWaitForFences) X(vkResetFences) X(vkDeviceWaitIdle)
 
 class RoomviewGpu
@@ -245,6 +245,9 @@ private:
 		rb.renderPass = pass_, rb.framebuffer = t.fb, rb.renderArea.extent = {(uint32_t)kW, (uint32_t)kH};
 		rb.clearValueCount = 2, rb.pClearValues = clear;
 		vkCmdBeginRenderPass(cmd_, &rb, VK_SUBPASS_CONTENTS_INLINE);
+		const VkClearAttachment depth{VK_IMAGE_ASPECT_DEPTH_BIT, 0, clear[1]}; // (not by the render pass: see there)
+		const VkClearRect all{rb.renderArea, 0, 1};
+		vkCmdClearAttachments(cmd_, 1, &depth, 1, &all);
 		vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
 		// The whole picture, always. Beyond it vrcompositor stretches its edge, so an edge left undrawn (black) came into view
 		// on fast head turns (until 2026-12-18 the provider drew only to 64 degrees on the nose side; issue #112).
@@ -503,6 +506,10 @@ private:
 		at[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, at[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		at[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, at[0].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
 		at[1] = at[0];
+		// The depth is cleared by DrawEye, inside the pass. Cleared by the pass itself, the Adreno's driver has the GPU mark its coarse depth
+		// (LRZ) as cleared, and in some sessions, from some moment on, those marks are read and written at an address that lost its upper
+		// half: 200 GPU page faults a second for as long as the session lasts (2026-12-25, docs/passthrough.md: none this way)
+		at[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		at[1].format = depthFormat_, at[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		at[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}, depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};

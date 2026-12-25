@@ -1134,10 +1134,10 @@ wider one by keeping every (width / 256)-th column of its first 256 x step only:
 upright, 480x1280) showed one camera cropped and stretched (user, 2026-11-17). Works (user, 2026-11-17); the panel
 lags while the test runs (docs/todo.md).
 
-## GPU page faults at the driver's coarse depth, and dark room frames: found so far (2026-12-24, open)
+## GPU page faults at the driver's coarse depth, and dark room frames (2026-12-24; the provider's faults gone 2026-12-25)
 
 Seen with the room view on: about one look at the panels in sixteen with the room black or much darker, and the kernel logging GPU page faults of
-`q1-ptprovider`. Two things were looked for, and neither is fixed.
+`q1-ptprovider`. Two things were looked for. The provider's faults are gone since 2026-12-25 (below); what darkened the frames is not proven.
 
 **What the faults are.** Each program has one address, the same in all its processes: `878000` in q1-ptprovider, `39E3000` and `39F8000` in vrcompositor,
 `5CA000` in Encore's engine; always the first 256 bytes of a page, read and written. With the upper half that every buffer of theirs has (`0x5` above
@@ -1180,8 +1180,20 @@ written). Counted for 7 s each (the kernel hides most of the lines, so the count
 So a new process of the provider faults at once in such a session: what is wrong is not in the process that draws, and not in its version. It went
 away with the stream's end or the change of rate, which came together. Not looked at: whether the room was drawn in those last three counts.
 
-Next: in a session where such faults have begun, the provider as it is against one whose depth image is a little larger than what it draws (its clear is then not of the
-whole image) and against one that turns its depth test round once (the driver then says it gives the coarse depth up), with the other programs' faults as the control.
+**Gone from the provider, the same day.** In another such session (a stream at 104 Hz, the scenes of `accept.py` in turn, Linux 4.4.302), three builds in turn, each
+started afresh, the kernel's lines counted for 8 s with the room shown:
+
+| The depth image is | Lines in 8 s |
+| --- | --- |
+| cleared by the render pass, as until then | 10, 13, 17 |
+| the same, and 32 pixels larger each way than what is drawn | 0 (6 s only), 19 |
+| cleared by a command inside the pass (`vkCmdClearAttachments`) | 0, 0, 0 |
+
+So it is the fast clear of the coarse depth, and it takes the pass's own clear to have it. The room's picture is the same (test_roomview_gpu.cpp). It stayed at none for the
+45 minutes that were left of that session, and costs 0.3 ms a frame of the room, both eyes: 5.97 ms for 5.65 (the drawing alone, SteamVR stopped, four runs of each by turns), about
+1.5 % of the GPU at the cameras' 50 frames a second. vrcompositor's and
+Encore's engine's faults of the same kind are few (3 of vrcompositor's in that session) and are not changed by this: the passes are theirs.
+Why the address loses its upper half, and only from some moment of some sessions on, is not known.
 
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
