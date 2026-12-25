@@ -3752,15 +3752,15 @@ own frames with the menu open about 35 times: another subject, the change does n
 **Does the first picture come later with the change? Not shown.** The first count said 5.0 to 12.3 s from the connection to the first decoded frame with it, 1.9 to 3.6 s without. Read again
 with the PC's `driver_vrlink.txt` and the headset's journal of the day's other starts, that comparison does not hold:
 
-- The 12.3 s are the PC's: its SteamVR was not running and started at vrlink's connection. In six of the day's thirteen first streams without the change the first packet came 3.2 to 6.6 s after vrlink's
+- The 12.3 s are the PC's: its SteamVR was not running and started at vrlink's connection. In six of the day's thirteen first streams without the change the first packet came 3.3 to 6.6 s after vrlink's
   start and the frame 0.14 to 0.3 s after the packet, with no request of vrlink's to begin again: the PC's side too, as far as the headset can tell.
-- Without the change the first decoded frame was not the start: the picture came to the panels 1.0 to 3.6 s after it (1.9 s decoded, then nothing until 5.5 s), with it 0.3 s after.
-- The picture on the panels, the PC's SteamVR running: 5.3 and 6.9 s with the change, 4.6, 4.7 and 5.5 s without. The day's thirteen first streams without it: 1.3 to 12.8 s, the middle one 4.0 s.
+- Without the change the first decoded frame was not the start: the picture came to the panels 1.0 to 3.6 s after it (1.9 s decoded, then nothing until 5.5 s), with it 0.15 to 0.4 s after.
+- The picture on the panels, the PC's SteamVR running: 5.3 and 6.9 s with the change, 4.6, 4.7 and 5.5 s without. (7.4 s with it in the first bench, whose PC log is gone.) The day's thirteen first streams without it: 1.3 to 12.8 s, the middle one 4.0 s.
 - The change's code waits for nothing of vrlink's and nothing of vrlink's waits for it: the decoder's size, vrlink's connection and the 16 buffers made ahead are as before. It makes its three buffers
   (16 MB each) at the connection, not at the first picture, and vrcompositor draws twice the frames meanwhile: more memory and CPU at that time, which could make vrlink lose more. vrlink asked the PC to begin
   again 18 and 35 times with the change and 6 to 11 without, so this is not excluded either.
 
-What takes the time in a first stream with the PC ready, with or without the change: the decoder's first sequence is "insufficient", its buffers take about 1 s (0.1 to 0.35 s in a SteamVR's later streams), vrlink
+What takes the time in a first stream with the PC ready, with or without the change: the decoder's first sequence is "insufficient", its buffers took 0.9 to 1.1 s in four of the thirteen (0.14 to 0.7 s in later streams), vrlink
 gives up on it and opens a second decoder. `tools/headset-dev/firstpicture.py` counts to the picture that stays, with the first packet apart; three starts each way are still to be measured with it.
 
 About the first table:
