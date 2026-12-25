@@ -1,0 +1,39 @@
+cfg80211: scan results of hidden networks
+
+Reach: the air, any access point in range, no connection needed: beacons and probe responses fill this list.
+
+Seen in Meta's code: both lines were missing. Applied as in CIP's 4.4.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  010bfbe768f7 5c7888013 -
+    Johannes Berg: cfg80211: scan: drop entry from hidden_list on overflow
+  068843ed0902 978518c90 CVE-2026-98340
+    Johannes Berg: wifi: cfg80211: only group hidden BSSes with beacon entries
+
+diff --git a/net/wireless/scan.c b/net/wireless/scan.c
+index a6451bf9a717..4b121d4d9244 100644
+--- a/net/wireless/scan.c
++++ b/net/wireless/scan.c
+@@ -931,6 +931,13 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
+ 			if (!hidden)
+ 				hidden = rb_find_bss(rdev, tmp,
+ 						     BSS_CMP_HIDE_NUL);
++			/*
++			 * Only group with an entry with beacon data, otherwise
++			 * beacon data can never be filled/updated.
++			 */
++			if (hidden &&
++			    !rcu_access_pointer(hidden->pub.beacon_ies))
++				hidden = NULL;
+ 			if (hidden) {
+ 				new->pub.hidden_beacon_bss = &hidden->pub;
+ 				list_add(&new->hidden_list,
+@@ -954,6 +961,8 @@ cfg80211_bss_update(struct cfg80211_registered_device *rdev,
+ 
+ 		if (rdev->bss_entries >= bss_entries_limit &&
+ 		    !cfg80211_bss_expire_oldest(rdev)) {
++			if (!list_empty(&new->hidden_list))
++				list_del(&new->hidden_list);
+ 			kfree(new);
+ 			goto drop;
+ 		}

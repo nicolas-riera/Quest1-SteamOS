@@ -1,0 +1,239 @@
+IPv4 and IPv6: malformed packets, multicast queries, fragments
+
+Reach: the local network (router advertisements, IGMP and MLD queries, extension headers, fragments).
+
+Seen in Meta's code: every line changed here was there as upstream had it. Adapted: 4.4 counts references with atomic_t in igmp.c.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  878ecb0897f4 ca31acf44 CVE-2023-53705
+    Gavrilov Ilia: ipv6: Fix out-of-bounds access in ipv6_find_tlv()
+  ee319bd3a0e9 fd36f7bbe CVE-2026-98532
+    Norbert Szetei: ipv6: do not let ipv6_find_hdr() return an offset past the packet end
+  d1ad8fb2ac6a 06c1ac43d CVE-2026-74598
+    Yuejie Shi: ipv6: fix Route Information option length validation
+  d47548a36639 cb319346a CVE-2026-63924
+    Justin Iurman: ipv6: exthdrs: refresh nh pointer after ipv6_hop_jumbo()
+  3b08fed5b7e0 1d5e1e384 CVE-2026-72250
+    Xiang Mei: netfilter: nf_conntrack_reasm: guard mac_header adjustment after IPv6 defrag
+  653d7ddf6cba eee720ba2 CVE-2026-74662
+    Zhiling Zou: inet: frags: publish queues before arming timer
+  9b26518b6896 8040d7c8f CVE-2026-72322
+    Eric Dumazet: ipv6: mcast: Fix potential UAF in MLD delayed work
+  791c91dc7a9d 25d612535 CVE-2026-53275
+    Ido Schimmel: ipv6: mcast: Fix use-after-free when processing MLD queries
+  e2b706c69190 -         CVE-2023-6932, CVE-2024-0584
+    Zhengchao Shao: ipv4: igmp: fix refcnt uaf issue when receiving igmp query packet
+
+diff --git a/include/net/addrconf.h b/include/net/addrconf.h
+index c796f93aaa70..73e613713c09 100644
+--- a/include/net/addrconf.h
++++ b/include/net/addrconf.h
+@@ -315,6 +315,11 @@ static inline void in6_dev_hold(struct inet6_dev *idev)
+ 	atomic_inc(&idev->refcnt);
+ }
+ 
++static inline bool in6_dev_hold_safe(struct inet6_dev *idev)
++{
++	return atomic_inc_not_zero(&idev->refcnt);
++}
++
+ void inet6_ifa_finish_destroy(struct inet6_ifaddr *ifp);
+ 
+ static inline void in6_ifa_put(struct inet6_ifaddr *ifp)
+diff --git a/net/ipv4/igmp.c b/net/ipv4/igmp.c
+index 7b0bbda676b3..89e3fcec817b 100644
+--- a/net/ipv4/igmp.c
++++ b/net/ipv4/igmp.c
+@@ -219,8 +219,10 @@ static void igmp_start_timer(struct ip_mc_list *im, int max_delay)
+ 	int tv = prandom_u32() % max_delay;
+ 
+ 	im->tm_running = 1;
+-	if (!mod_timer(&im->timer, jiffies+tv+2))
+-		atomic_inc(&im->refcnt);
++	if (atomic_inc_not_zero(&im->refcnt)) {
++		if (mod_timer(&im->timer, jiffies+tv+2))
++			ip_ma_put(im);
++	}
+ }
+ 
+ static void igmp_gq_start_timer(struct in_device *in_dev)
+diff --git a/net/ipv4/inet_fragment.c b/net/ipv4/inet_fragment.c
+index c03e5f5859e1..81f4b9c6dbdc 100644
+--- a/net/ipv4/inet_fragment.c
++++ b/net/ipv4/inet_fragment.c
+@@ -199,16 +199,18 @@ static struct inet_frag_queue *inet_frag_create(struct netns_frags *nf,
+ 		*prev = ERR_PTR(-ENOMEM);
+ 		return NULL;
+ 	}
+-	mod_timer(&q->timer, jiffies + nf->timeout);
+ 
++	spin_lock_bh(&q->lock);
+ 	*prev = rhashtable_lookup_get_insert_key(&nf->rhashtable, &q->key,
+ 						 &q->node, f->rhash_params);
+ 	if (*prev) {
+ 		q->flags |= INET_FRAG_COMPLETE;
+-		inet_frag_kill(q);
++		spin_unlock_bh(&q->lock);
+ 		inet_frag_destroy(q);
+ 		return NULL;
+ 	}
++	mod_timer(&q->timer, jiffies + nf->timeout);
++	spin_unlock_bh(&q->lock);
+ 	return q;
+ }
+ EXPORT_SYMBOL(inet_frag_create);
+diff --git a/net/ipv6/exthdrs.c b/net/ipv6/exthdrs.c
+index ea7c4d64a00a..19e032526e00 100644
+--- a/net/ipv6/exthdrs.c
++++ b/net/ipv6/exthdrs.c
+@@ -149,6 +149,8 @@ static bool ip6_parse_tlv(const struct tlvtype_proc *procs, struct sk_buff *skb)
+ 					   func(). */
+ 					if (curr->func(skb, off) == false)
+ 						return false;
++
++					nh = skb_network_header(skb);
+ 					break;
+ 				}
+ 			}
+diff --git a/net/ipv6/exthdrs_core.c b/net/ipv6/exthdrs_core.c
+index 840a4388f860..1be5b2e85a0d 100644
+--- a/net/ipv6/exthdrs_core.c
++++ b/net/ipv6/exthdrs_core.c
+@@ -104,6 +104,8 @@ int ipv6_skip_exthdr(const struct sk_buff *skb, int start, u8 *nexthdrp,
+ 			hdrlen = ipv6_optlen(hp);
+ 
+ 		nexthdr = hp->nexthdr;
++		if (skb->len - start < hdrlen)
++			return -1;
+ 		start += hdrlen;
+ 	}
+ 
+@@ -142,6 +144,8 @@ int ipv6_find_tlv(struct sk_buff *skb, int offset, int type)
+ 			optlen = 1;
+ 			break;
+ 		default:
++			if (len < 2)
++				goto bad;
+ 			optlen = nh[offset + 1] + 2;
+ 			if (optlen > len)
+ 				goto bad;
+@@ -275,6 +279,9 @@ int ipv6_find_hdr(const struct sk_buff *skb, unsigned int *offset,
+ 			hdrlen = ipv6_optlen(hp);
+ 
+ 		if (!found) {
++			if (skb->len - start < hdrlen)
++				return -EBADMSG;
++
+ 			nexthdr = hp->nexthdr;
+ 			len -= hdrlen;
+ 			start += hdrlen;
+diff --git a/net/ipv6/mcast.c b/net/ipv6/mcast.c
+index 976c8133a281..2cbed17519ca 100644
+--- a/net/ipv6/mcast.c
++++ b/net/ipv6/mcast.c
+@@ -1004,8 +1004,10 @@ static void mld_gq_start_timer(struct inet6_dev *idev)
+ 	unsigned long tv = prandom_u32() % idev->mc_maxdelay;
+ 
+ 	idev->mc_gq_running = 1;
+-	if (!mod_timer(&idev->mc_gq_timer, jiffies+tv+2))
+-		in6_dev_hold(idev);
++	if (in6_dev_hold_safe(idev)) {
++		if (mod_timer(&idev->mc_gq_timer, jiffies+tv+2))
++			in6_dev_put(idev);
++	}
+ }
+ 
+ static void mld_gq_stop_timer(struct inet6_dev *idev)
+@@ -1019,8 +1021,10 @@ static void mld_ifc_start_timer(struct inet6_dev *idev, unsigned long delay)
+ {
+ 	unsigned long tv = prandom_u32() % delay;
+ 
+-	if (!mod_timer(&idev->mc_ifc_timer, jiffies+tv+2))
+-		in6_dev_hold(idev);
++	if (in6_dev_hold_safe(idev)) {
++		if (mod_timer(&idev->mc_ifc_timer, jiffies+tv+2))
++			in6_dev_put(idev);
++	}
+ }
+ 
+ static void mld_ifc_stop_timer(struct inet6_dev *idev)
+@@ -1034,8 +1038,10 @@ static void mld_dad_start_timer(struct inet6_dev *idev, unsigned long delay)
+ {
+ 	unsigned long tv = prandom_u32() % delay;
+ 
+-	if (!mod_timer(&idev->mc_dad_timer, jiffies+tv+2))
+-		in6_dev_hold(idev);
++	if (in6_dev_hold_safe(idev)) {
++		if (mod_timer(&idev->mc_dad_timer, jiffies+tv+2))
++			in6_dev_put(idev);
++	}
+ }
+ 
+ static void mld_dad_stop_timer(struct inet6_dev *idev)
+@@ -1306,9 +1312,9 @@ int igmp6_event_query(struct sk_buff *skb)
+ {
+ 	struct mld2_query *mlh2 = NULL;
+ 	struct ifmcaddr6 *ma;
+-	const struct in6_addr *group;
+ 	unsigned long max_delay;
+ 	struct inet6_dev *idev;
++	struct in6_addr group;
+ 	struct mld_msg *mld;
+ 	int group_type;
+ 	int mark = 0;
+@@ -1339,8 +1345,8 @@ int igmp6_event_query(struct sk_buff *skb)
+ 		return 0;
+ 
+ 	mld = (struct mld_msg *)icmp6_hdr(skb);
+-	group = &mld->mld_mca;
+-	group_type = ipv6_addr_type(group);
++	group = mld->mld_mca;
++	group_type = ipv6_addr_type(&group);
+ 
+ 	if (group_type != IPV6_ADDR_ANY &&
+ 	    !(group_type&IPV6_ADDR_MULTICAST))
+@@ -1395,7 +1401,7 @@ int igmp6_event_query(struct sk_buff *skb)
+ 		}
+ 	} else {
+ 		for (ma = idev->mc_list; ma; ma = ma->next) {
+-			if (!ipv6_addr_equal(group, &ma->mca_addr))
++			if (!ipv6_addr_equal(&group, &ma->mca_addr))
+ 				continue;
+ 			spin_lock_bh(&ma->mca_lock);
+ 			if (ma->mca_flags & MAF_TIMER_RUNNING) {
+diff --git a/net/ipv6/netfilter/nf_conntrack_reasm.c b/net/ipv6/netfilter/nf_conntrack_reasm.c
+index 7444510a3928..ea7764840472 100644
+--- a/net/ipv6/netfilter/nf_conntrack_reasm.c
++++ b/net/ipv6/netfilter/nf_conntrack_reasm.c
+@@ -412,7 +412,8 @@ nf_ct_frag6_reasm(struct frag_queue *fq, struct net_device *dev)
+ 	skb_network_header(head)[fq->nhoffset] = skb_transport_header(head)[0];
+ 	memmove(head->head + sizeof(struct frag_hdr), head->head,
+ 		(head->data - head->head) - sizeof(struct frag_hdr));
+-	head->mac_header += sizeof(struct frag_hdr);
++	if (skb_mac_header_was_set(head))
++		head->mac_header += sizeof(struct frag_hdr);
+ 	head->network_header += sizeof(struct frag_hdr);
+ 
+ 	skb_shinfo(head)->frag_list = head->next;
+diff --git a/net/ipv6/route.c b/net/ipv6/route.c
+index 11f67eaae1c1..0447561b5107 100644
+--- a/net/ipv6/route.c
++++ b/net/ipv6/route.c
+@@ -767,13 +767,13 @@ int rt6_route_rcv(struct net_device *dev, u8 *opt, int len,
+ 	} else if (rinfo->prefix_len > 128) {
+ 		return -EINVAL;
+ 	} else if (rinfo->prefix_len > 64) {
+-		if (rinfo->length < 2) {
++		/* RFC 4191: Length MUST be 3 when Prefix Length > 64 */
++		if (rinfo->length < 3)
+ 			return -EINVAL;
+-		}
+ 	} else if (rinfo->prefix_len > 0) {
+-		if (rinfo->length < 1) {
++		/* RFC 4191: Length MUST be 2 or 3 when Prefix Length > 0 */
++		if (rinfo->length < 2)
+ 			return -EINVAL;
+-		}
+ 	}
+ 
+ 	pref = rinfo->route_pref;

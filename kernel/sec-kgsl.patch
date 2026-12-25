@@ -1,0 +1,137 @@
+kgsl: three ways from the GPU driver into kernel memory
+
+Reach: any program that draws (/dev/kgsl-3d0): games, Steam's and the browser's GPU process. Meta's driver has Qualcomm's fixes up to May 2022
+("Remove 'fd' dependency to get dma_buf handle"), not those of 2023.
+
+1. CVE-2023-33107: a size that wraps around the address space passed iommu_addr_in_svm_ranges(). Exploited in the wild (Project Zero's root cause
+   analysis). Qualcomm's own commit for msm-4.4, as it is.
+2. CVE-2023-21665 (Jann Horn): an address inside the mapping of ANY file was taken for a dma-buf, its private_data read as one. Qualcomm looks for an open fd of the
+   file (59ceabe0d242, Puranam V G Tejaswi); that refuses a buffer whose fd was closed after the mapping. The type of the file is
+   what matters: dma_buf_get_from_file() tests that, and nothing changes for real dma-bufs.
+3. CVE-2023-21666 by its description ("accessing a buffer allocated through the graphics pool"; the commit names no CVE): a page that somebody still
+   holds went back to the pool and on to another process. After "Make sure that pool pages don't have any extra references" (95fc4fff573f, Kamal
+   Agrawal), in kgsl_pool_free_page(), where our pools decide. It warns once in the kernel log when it happens.
+
+Seen in the code: all three.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  8f26c4460d4e msm-4.4   CVE-2023-33107
+    Mohammed Mirza Mandayappurath Manzoor: msm: kgsl: Prevent wrap around during user address mapping
+
+diff --git a/drivers/dma-buf/dma-buf.c b/drivers/dma-buf/dma-buf.c
+index 155c1464948e..f2d1d2f2b80f 100644
+--- a/drivers/dma-buf/dma-buf.c
++++ b/drivers/dma-buf/dma-buf.c
+@@ -400,6 +400,23 @@ struct dma_buf *dma_buf_get(int fd)
+ }
+ EXPORT_SYMBOL_GPL(dma_buf_get);
+ 
++/**
++ * dma_buf_get_from_file - returns the dma_buf structure behind a file
++ * @file:	[in]	file that may be a dma_buf's, as a mapping's vm_file
++ *
++ * As dma_buf_get(), for who holds the file and not an fd: takes a reference,
++ * or returns ERR_PTR(-EINVAL) when the file is no dma_buf.
++ */
++struct dma_buf *dma_buf_get_from_file(struct file *file)
++{
++	if (!is_dma_buf_file(file))
++		return ERR_PTR(-EINVAL);
++
++	get_file(file);
++	return file->private_data;
++}
++EXPORT_SYMBOL_GPL(dma_buf_get_from_file);
++
+ /**
+  * dma_buf_put - decreases refcount of the buffer
+  * @dmabuf:	[in]	buffer to reduce refcount of
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index dc7606119857..8913d39448d6 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -2407,12 +2407,13 @@ static int kgsl_setup_dmabuf_useraddr(struct kgsl_device *device,
+ 		}
+ 
+ 		/*
+-		 * Take a refcount because dma_buf_put() decrements the
+-		 * refcount
++		 * Takes a refcount because dma_buf_put() decrements the
++		 * refcount. Any other file is no dma-buf, whatever its
++		 * private_data holds: the caller goes on with plain memory.
+ 		 */
+-		get_file(vma->vm_file);
+-
+-		dmabuf = vma->vm_file->private_data;
++		dmabuf = dma_buf_get_from_file(vma->vm_file);
++		if (IS_ERR(dmabuf))
++			dmabuf = NULL;
+ 	}
+ 
+ 	if (IS_ERR_OR_NULL(dmabuf)) {
+diff --git a/drivers/gpu/msm/kgsl_iommu.c b/drivers/gpu/msm/kgsl_iommu.c
+index 56ad98dd2735..a7116b1a3aad 100644
+--- a/drivers/gpu/msm/kgsl_iommu.c
++++ b/drivers/gpu/msm/kgsl_iommu.c
+@@ -1,5 +1,5 @@
+ /* Copyright (c) 2011-2021, The Linux Foundation. All rights reserved.
+- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
++ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+@@ -2461,14 +2461,18 @@ static uint64_t kgsl_iommu_find_svm_region(struct kgsl_pagetable *pagetable,
+ static bool iommu_addr_in_svm_ranges(struct kgsl_iommu_pt *pt,
+ 	u64 gpuaddr, u64 size)
+ {
++	u64 end = gpuaddr + size;
++
++	/* Make sure size is not zero and we don't wrap around */
++	if (end <= gpuaddr)
++		return false;
++
+ 	if ((gpuaddr >= pt->compat_va_start && gpuaddr < pt->compat_va_end) &&
+-		((gpuaddr + size) > pt->compat_va_start &&
+-			(gpuaddr + size) <= pt->compat_va_end))
++		(end > pt->compat_va_start && end <= pt->compat_va_end))
+ 		return true;
+ 
+ 	if ((gpuaddr >= pt->svm_start && gpuaddr < pt->svm_end) &&
+-		((gpuaddr + size) > pt->svm_start &&
+-			(gpuaddr + size) <= pt->svm_end))
++		(end > pt->svm_start && end <= pt->svm_end))
+ 		return true;
+ 
+ 	return false;
+diff --git a/drivers/gpu/msm/kgsl_pool.c b/drivers/gpu/msm/kgsl_pool.c
+index c259bb95f29e..28a7b0fe5aab 100644
+--- a/drivers/gpu/msm/kgsl_pool.c
++++ b/drivers/gpu/msm/kgsl_pool.c
+@@ -410,6 +410,15 @@ void kgsl_pool_free_page(struct page *page)
+ 
+ 	page_order = compound_order(page);
+ 
++	/*
++	 * Sanity check to make sure we don't re-pool a page that
++	 * somebody else has a reference to.
++	 */
++	if (WARN_ON_ONCE(unlikely(page_count(page) > 1))) {
++		kgsl_free_pages(page, page_order);
++		return;
++	}
++
+ 	if (!kgsl_pool_max_pages ||
+ 			(kgsl_pool_size_total() < kgsl_pool_max_pages)) {
+ 		pool = _kgsl_get_pool_from_order(page_order);
+diff --git a/include/linux/dma-buf.h b/include/linux/dma-buf.h
+index f98bd7068d55..00f99889a485 100644
+--- a/include/linux/dma-buf.h
++++ b/include/linux/dma-buf.h
+@@ -218,6 +218,7 @@ struct dma_buf *dma_buf_export(const struct dma_buf_export_info *exp_info);
+ 
+ int dma_buf_fd(struct dma_buf *dmabuf, int flags);
+ struct dma_buf *dma_buf_get(int fd);
++struct dma_buf *dma_buf_get_from_file(struct file *file);
+ void dma_buf_put(struct dma_buf *dmabuf);
+ 
+ struct sg_table *dma_buf_map_attachment(struct dma_buf_attachment *,

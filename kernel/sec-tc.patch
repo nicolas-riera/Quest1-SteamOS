@@ -1,0 +1,84 @@
+net/sched: classifiers that keep a class they no longer count
+
+Reach: any local process, through a user namespace. cls_fw and cls_u32 are the only two of the family with these faults that are built here (no
+route, tcindex, hfsc, qfq).
+
+Seen in the code: every line changed here was there as upstream had it.
+
+Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
+  e368fdb61d8e 69f31f361 CVE-2021-39713
+    Thadeu Lima de Souza Cascardo: net: sched: prevent UAF on tc_ctl_tfilter when temporarily dropping rtnl_lock
+  0323bce598ee 86dd505a8 CVE-2023-3776
+    M A Ramdhan: net/sched: cls_fw: Fix improper refcount update leads to use-after-free
+  3044b16e7c6f e11876eea CVE-2023-4128, CVE-2023-4208
+    valis: net/sched: cls_u32: No longer copy tcf_result on update to avoid use-after-free
+  76e42ae83199 0230f8763 CVE-2023-4128, CVE-2023-4207
+    valis: net/sched: cls_fw: No longer copy tcf_result on update to avoid use-after-free
+
+diff --git a/net/sched/cls_api.c b/net/sched/cls_api.c
+index 20b2f867c5a1..4266b0685ce3 100644
+--- a/net/sched/cls_api.c
++++ b/net/sched/cls_api.c
+@@ -239,10 +239,13 @@ replay:
+ 		err = -ENOENT;
+ 		tp_ops = tcf_proto_lookup_ops(tca[TCA_KIND]);
+ 		if (tp_ops == NULL) {
+-#ifdef CONFIG_MODULES
+ 			struct nlattr *kind = tca[TCA_KIND];
+ 			char name[IFNAMSIZ];
+ 
++			if (cl)
++				cops->put(q, cl);
++			cl = 0;
++#ifdef CONFIG_MODULES
+ 			if (kind != NULL &&
+ 			    nla_strlcpy(name, kind, IFNAMSIZ) < IFNAMSIZ) {
+ 				rtnl_unlock();
+diff --git a/net/sched/cls_fw.c b/net/sched/cls_fw.c
+index f23a3b68bba6..dee5a34b5ddd 100644
+--- a/net/sched/cls_fw.c
++++ b/net/sched/cls_fw.c
+@@ -200,11 +200,6 @@ fw_change_attrs(struct net *net, struct tcf_proto *tp, struct fw_filter *f,
+ 	if (err < 0)
+ 		return err;
+ 
+-	if (tb[TCA_FW_CLASSID]) {
+-		f->res.classid = nla_get_u32(tb[TCA_FW_CLASSID]);
+-		tcf_bind_filter(tp, &f->res, base);
+-	}
+-
+ #ifdef CONFIG_NET_CLS_IND
+ 	if (tb[TCA_FW_INDEV]) {
+ 		int ret;
+@@ -227,6 +222,11 @@ fw_change_attrs(struct net *net, struct tcf_proto *tp, struct fw_filter *f,
+ 
+ 	tcf_exts_change(tp, &f->exts, &e);
+ 
++	if (tb[TCA_FW_CLASSID]) {
++		f->res.classid = nla_get_u32(tb[TCA_FW_CLASSID]);
++		tcf_bind_filter(tp, &f->res, base);
++	}
++
+ 	return 0;
+ errout:
+ 	tcf_exts_destroy(&e);
+@@ -264,7 +264,6 @@ static int fw_change(struct net *net, struct sk_buff *in_skb,
+ 			return -ENOBUFS;
+ 
+ 		fnew->id = f->id;
+-		fnew->res = f->res;
+ #ifdef CONFIG_NET_CLS_IND
+ 		fnew->ifindex = f->ifindex;
+ #endif /* CONFIG_NET_CLS_IND */
+diff --git a/net/sched/cls_u32.c b/net/sched/cls_u32.c
+index 4d745a2efd20..3fbcdf9f619b 100644
+--- a/net/sched/cls_u32.c
++++ b/net/sched/cls_u32.c
+@@ -693,7 +693,6 @@ static struct tc_u_knode *u32_init_knode(struct tcf_proto *tp,
+ 	new->ifindex = n->ifindex;
+ #endif
+ 	new->fshift = n->fshift;
+-	new->res = n->res;
+ 	RCU_INIT_POINTER(new->ht_down, n->ht_down);
+ 
+ 	/* bump reference count as long as we hold pointer to structure */
