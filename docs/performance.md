@@ -47,6 +47,10 @@ finished 30 to 80, uneven and up to 95 ms old, and the spectator and the cameras
 | Room view, dashboard, spectator | 85 to 99 | 101.7 | 9 to 13 | 17.5 | 21 to 34 | 33.6 |
 | Room view, SteamVR's settings, spectator | 92.4 | 95.5 | 11.5 | 15.6 | 24.1 | 31.4 |
 
+**The bench did not really scroll the settings** (found later the same day): it opened the page that was there, 105 px longer than its window, and only sent the wheel down, so the
+page stood still after a second. `accept.py` opens the longest page and goes up and down since, and fails when it did not move. Really scrolled, 9 s a scene, two runs: 99.5 and 98.2 pictures a
+second, with the room view 90.2 and 93.3, with the spectator 91.7 and 95.7, with both 91.2 and 91.4. Not held; open.
+
 Seven seconds a scene. The last two are not held: the GPU has 5.5 to 6.5 ms of warp there and 2.3 of the stream's copy in each 9.64 ms. The spectator's first picture and the
 refresh rate that went missing: docs/streaming.md and docs/direct-scanout.md, the same day.
 

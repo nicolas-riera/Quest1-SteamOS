@@ -80,7 +80,7 @@ All of this page's fixes together (4.4.302 and those published after it), starte
 
 | | 4.4.205 | 4.4.302 with all fixes |
 | --- | --- | --- |
-| `accept.py`, a stream at 104 Hz: menu, dashboard, room view, SteamVR's settings, the spectator | 14 of 14 scenes held, 101.7 to 103.7 frames a second | 14 of 14, 102.7 to 103.8 |
+| `accept.py`, a stream at 104 Hz: menu, dashboard, room view, SteamVR's settings (at rest: the bench of that day did not really scroll them), the spectator | 14 of 14 scenes held, 101.7 to 103.7 frames a second | 14 of 14, 102.7 to 103.8 |
 | one hour of such a stream (`soak.py`) | not run that long | 102.2 on average, no kernel complaint, memory level, 38 degrees |
 | exchanges with the SyncBoss missed, 1000 a second (its driver's `stats`), 100 s after the start; then | 51; 2 in 20 s | 72 (at 108 s); 304 after 70 minutes |
 | head poses of Meta's tracking | 500 of 500 in 10 s | the same |
