@@ -36,8 +36,8 @@ int main()
 	// its key in SteamVR, from encore-run
 	const std::string k = d + "/encore-game-key";
 	assert(q1game::Key(k.c_str()).empty());
-	put(k, "steam.app.2590261217\n");
-	assert(q1game::Key(k.c_str()) == "steam.app.2590261217");
+	put(k, "steam.app.1234567890\n");
+	assert(q1game::Key(k.c_str()) == "steam.app.1234567890");
 	put(k, "../x y\n");
 	assert(q1game::Key(k.c_str()) == "..");
 	put(k, "\n");

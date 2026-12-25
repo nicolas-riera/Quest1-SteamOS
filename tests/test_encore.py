@@ -738,11 +738,11 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
     os.makedirs(setup.art("10001")[1])
     (Path(setup.art("10001")[1]) / "wide.jpg").write_bytes(b"picture")
     want = {"app": {"name": "Encore"}, "10001": {"name": "One\nof  two"}, "10002": {"name": "Two"}}
-    state = {"app": 3000000001, "10001": 2590261217, "10002": None}  # the second was added the older way: no number
+    state = {"app": 3000000001, "10001": 1234567890, "10002": None}  # the second was added the older way: no number
     setup.register(want, state)
     apps = {a["app_key"]: a for a in json.loads(Path(setup.VRMANIFEST).read_text(encoding="utf-8"))["applications"]}
-    assert set(apps) == {"steam.app.2590261217", "encore.app.10002"}  # not the app itself
-    one = apps["steam.app.2590261217"]
+    assert set(apps) == {"steam.app.1234567890", "encore.app.10002"}  # not the app itself
+    one = apps["steam.app.1234567890"]
     assert one["strings"]["en_us"]["name"] == "One of two" and one["arguments"] == "play 10001"
     assert one["image_path"].endswith("wide.jpg") and "image_path" not in apps["encore.app.10002"]
     assert calls == [("manifest", setup.VRMANIFEST)]
@@ -757,20 +757,20 @@ def test_steamvr_has_every_installed_game_by_its_name_and_no_removed_one(setup, 
 def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
     int main() {
-        std::printf("%s %s %llu", encore::vr_key("10001", 2590261217u).c_str(), encore::vr_key("10001", 0).c_str(),
-                    (unsigned long long)encore::steam_game_id(2590261217u));
+        std::printf("%s %s %llu", encore::vr_key("10001", 1234567890u).c_str(), encore::vr_key("10001", 0).c_str(),
+                    (unsigned long long)encore::steam_game_id(1234567890u));
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()
-    assert out == [setup.vr_key("10001", 2590261217), setup.vr_key("10001", None), str((2590261217 << 32) | 0x02000000)]
+    assert out == [setup.vr_key("10001", 1234567890), setup.vr_key("10001", None), str((1234567890 << 32) | 0x02000000)]
 
 
 def test_a_running_games_key_for_the_driver(setup, tmp_path, monkeypatch, capsys, root):
     # driver_quest1 gives the game 72 Hz under this key (quest1_rate_lock.h)
     monkeypatch.setattr(setup, "STATE", str(tmp_path / "steam.json"))
     assert setup.vr_key_of("10001") == "encore.app.10001"
-    (tmp_path / "steam.json").write_text('{"app": 1, "10001": 2590261217}')
+    (tmp_path / "steam.json").write_text('{"app": 1, "10001": 1234567890}')
     assert setup.main(["vrkey", "10001"]) == 0
-    assert capsys.readouterr().out == "steam.app.2590261217\n"
+    assert capsys.readouterr().out == "steam.app.1234567890\n"
     (tmp_path / "steam.json").write_text("[")
     assert setup.vr_key_of("10001") == "encore.app.10001"
     run = open(root + "/src/encore/encore-run", encoding="utf-8").read()
