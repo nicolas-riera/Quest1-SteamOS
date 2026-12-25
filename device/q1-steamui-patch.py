@@ -412,13 +412,13 @@ class Report:
 
     def __init__(self, say=lambda text: print('q1-steamui-patch: ' + text, flush=True)):
         self.say, self.lock = say, threading.Lock()
-        self.browser, self.version, self.told, self.since = None, '?', {}, 0
+        self.browser, self.version, self.told, self.waits = None, '?', {}, {}
 
     def started(self, browser):
         """`browser`: what tells one start of Steam from another"""
         with self.lock:
             if browser != self.browser:
-                self.browser, self.version, self.told, self.since = browser, steam_version(), {}, time.monotonic()
+                self.browser, self.version, self.told, self.waits = browser, steam_version(), {}, {}
 
     def tell(self, name, what):
         with self.lock:
@@ -433,8 +433,9 @@ class Report:
             answers = ['error'] * len(PARTS)  # (an exception's text)
         for name, a in zip(PARTS, answers):
             if a != 'wait':
+                self.waits.pop(name, None)
                 self.tell(name, ANSWERS[a])
-            elif time.monotonic() - self.since > WAIT_S:
+            elif time.monotonic() - self.waits.setdefault(name, time.monotonic()) > WAIT_S:  # (from when it began: its page may be loaded again)
                 self.tell(name, 'not found: what it hooks has not come in %d s' % WAIT_S)
 
 

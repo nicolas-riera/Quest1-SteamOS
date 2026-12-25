@@ -311,12 +311,14 @@ def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
     r.parts("ok ok ok ok wait no-motion-smoothing")
     r.parts("ok ok ok ok wait no-motion-smoothing")
     assert len(lines) == 5 and lines[4] == "Steam 1797911173: %s: applied" % m.PARTS[0]
-    r.since -= m.WAIT_S + 1
+    r.waits[m.PARTS[4]] -= m.WAIT_S + 1
     r.parts("ok ok ok ok wait no-motion-smoothing")
     r.parts("ok ok ok ok wait no-motion-smoothing")
     assert len(lines) == 6 and m.PARTS[4] + ": not found: " in lines[5]
     r.parts("ok ok no-device-properties ok patched no-motion-smoothing")
     assert m.PARTS[2] + ": not found: " in lines[6] and lines[7].endswith(m.PARTS[4] + ": applied")
+    r.parts("wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    assert len(lines) == 8
     # an update, and Steam starts again: its version, and every line again
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
     del lines[:]
