@@ -85,15 +85,49 @@ def test_a_headset_that_ran_since_says_another_mark(headset):
 
 
 def test_only_what_an_installation_writes_can_be_written(headset):
+    parts, _ = headset
     b = blocks.Blocks(serial="SERIAL")
     b.erase()
     whole = b.read("persist", 0)
     assert whole[2 * blocks.MAP:].startswith(b"calibration")
-    for n in ("persist", "xbl", "../boot_a"):
+    for n in blocks.KEPT:
+        (parts / n).write_bytes(b"its own")
+    for n in (*blocks.KEPT, "xbl", "../boot_a"):
         with pytest.raises(blocks.Error):
             b.write(n, 0, whole)
+    assert not set(blocks.KEPT) & set(blocks.PARTS) and all((parts / n).read_bytes() == b"its own" for n in blocks.KEPT)
     with pytest.raises(blocks.Error):  # a piece that says more than it holds
         b.write("boot_a", 0, b.read("boot_a", 0)[:-10])
+
+
+def test_the_small_partitions_travel_whole(headset, monkeypatch):
+    parts, _ = headset
+    assert blocks.Blocks(serial="S").parts()["kept"] == [{"name": "persist", "size": MB}], "what a headset does not have is not named"
+    # a file system with files that were deleted, blocks of zeros, and an end that is no whole piece: all of it, whatever its bitmaps say
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-b", "4096", str(parts / "private"), "18M"], check=True)
+    with open(parts / "private", "r+b") as f:
+        f.truncate(18 * MB + 4096)
+        f.seek(15 * MB)
+        f.write(b"what no file uses any more")
+    (parts / "devinfo").write_bytes(b"ANDROID-BOOT!".ljust(4096, b"\0"))
+    opened = []
+    monkeypatch.setattr(blocks, "open", lambda p, mode="r", **k: opened.append(mode) or open(p, mode, **k), raising=False)
+    b = blocks.Blocks(serial="S")
+    v = b.parts()
+    assert [k["name"] for k in v["kept"]] == ["persist", "private", "devinfo"] and [p["name"] for p in v["parts"]] == list(blocks.PARTS)
+    for k in v["kept"]:
+        whole = bytearray()
+        for n in range(-(-k["size"] // v["chunk"])):
+            d = b.read(k["name"], n)
+            full, zero, at = d[:blocks.MAP], d[blocks.MAP:2 * blocks.MAP], 2 * blocks.MAP
+            for i in range(min(blocks.CHUNK, k["size"] - n * blocks.CHUNK) // blocks.BLOCK):
+                has, nul = full[i >> 3] >> (i & 7) & 1, zero[i >> 3] >> (i & 7) & 1
+                assert has != nul, "each block is one or the other"
+                whole += d[at:at + blocks.BLOCK] if has else blocks.ZERO
+                at += blocks.BLOCK if has else 0
+            assert at == len(d)
+        assert whole == (parts / k["name"]).read_bytes(), k["name"]
+    assert set(opened) == {"rb"}
 
 
 def test_a_file_system_it_does_not_know_is_copied_whole(headset):

@@ -191,6 +191,23 @@ def test_a_backup_and_its_way_back(ag, monkeypatch):
     ag.json("POST", "/copied", {})
 
 
+def test_what_is_only_read_is_never_put_back(ag, monkeypatch):
+    """The headset's small partitions (installer/blocks.py, KEPT), asked for by name where a restore writes, once the user said yes."""
+    import blocks
+    import bootimg
+    monkeypatch.setattr(bootimg, "PARTS", str(ag.tmp))
+    b = blocks.Blocks(serial="S")
+    b.Error, b.writable = blocks.Error, True
+    monkeypatch.setattr(agent, "B", b)
+    piece = b"\xff" * blocks.MAP + bytes(blocks.MAP) + b"x" * blocks.CHUNK
+    for n in blocks.KEPT:
+        (ag.tmp / n).write_bytes(b"its own")
+        with pytest.raises(urllib.error.HTTPError, match="400") as e:
+            put(ag, "/chunk?part=%s&n=0" % n, piece)
+        assert "%s is not to be written" % n in e.value.read().decode()
+        assert (ag.tmp / n).read_bytes() == b"its own"
+
+
 def test_a_restore_that_fails_leaves_no_steamos_to_keep(ag, monkeypatch):
     """The app keeps the SteamOS that is there first, when asked to: after a restore that was cut there is none, and what is there must not
     be started."""
