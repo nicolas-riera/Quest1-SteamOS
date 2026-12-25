@@ -392,8 +392,7 @@ void View::game(const Model &m)
 		button(x, y + 66, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
 		y += 132;
 	} else {
-		const bool can = g.error != "no-version" && g.error != "not-owned";
-		button(x, y, words(g.partial ? "resume" : "install"), Act::Install, 1, rw, idle && can);
+		button(x, y, words(g.partial ? "resume" : "install"), Act::Install, 1, rw, idle && !g.refused());
 		y += 66;
 		if (g.partial) {
 			button(x, y, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);

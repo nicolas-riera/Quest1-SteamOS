@@ -48,6 +48,16 @@ constexpr const char* cpu_refusal(bool arm64, bool arm32, bool other) {
   if (arm64) return nullptr;
   return arm32 ? "32-bit" : other ? "cpu" : nullptr;
 }
+// Which processors an APK has code for, by the names of its members.
+struct Code {
+  bool arm64 = false, arm32 = false, other = false;
+  constexpr void member(std::string_view name) {
+    if (!name.starts_with("lib/") || !name.ends_with(".so")) return;
+    const auto abi = name.substr(4, name.find('/', 4) - 4);
+    (abi == "arm64-v8a" ? arm64 : abi.starts_with("armeabi") ? arm32 : other) = true;
+  }
+  constexpr const char* refusal() const { return cpu_refusal(arm64, arm32, other); }
+};
 
 // Whether a list of com.oculus.supportedDevices ("quest|quest2", "all") has the Quest 1. No list: no restriction.
 constexpr bool lists_quest1(std::string_view devices) {

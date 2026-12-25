@@ -39,7 +39,8 @@ struct Apk {
   std::string package, label, version, devices;
   std::int64_t version_code = 0;
   std::int32_t min_sdk = 0, target_sdk = 0;
-  bool vr = false, arm64 = false, arm32 = false, other_cpu = false, platform_library = false;
+  bool vr = false, platform_library = false;
+  Code code;
 };
 
 inline Apk read(const fs::path& file) {
@@ -51,9 +52,8 @@ inline Apk read(const fs::path& file) {
     a.min_sdk = m.min_sdk, a.target_sdk = m.target_sdk;
     const android::Archive zip(file);
     for (const auto& e : zip.entries()) {
-      if (!e.name.starts_with("lib/") || !e.name.ends_with(".so")) continue;
-      const auto abi = e.name.substr(4, e.name.find('/', 4) - 4);
-      (abi == "arm64-v8a" ? a.arm64 : abi.starts_with("armeabi") ? a.arm32 : a.other_cpu) = true;
+      a.code.member(e.name);
+      if (!e.name.starts_with("lib/")) continue;
       const auto so = e.name.substr(e.name.rfind('/') + 1);
       if (so == "libovrplatformloader.so") a.platform_library = true;
       if (so == "libvrapi.so" || so == "libopenxr_loader.so") a.vr = true;
@@ -88,7 +88,7 @@ inline Apk read(const fs::path& file) {
 
 // Refuses what cannot run here.
 inline void must_run_here(const Apk& a) {
-  if (const auto* word = cpu_refusal(a.arm64, a.arm32, a.other_cpu)) throw Refusal(word, "No arm64 code in the APK");
+  if (const auto* word = a.code.refusal()) throw Refusal(word, "No arm64 code in the APK");
   if (!for_quest1(a.min_sdk, a.devices))
     throw Refusal("newer-quest", "Made for a newer headset: minSdkVersion " + std::to_string(a.min_sdk) + ", supportedDevices \"" +
                                      a.devices + "\"");

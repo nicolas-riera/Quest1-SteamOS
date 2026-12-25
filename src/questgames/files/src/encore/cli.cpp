@@ -7,7 +7,7 @@
 //   encore-cli library                    what the account owns, asked of Meta now
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
-//   encore-cli remove ID                  the game's files and pictures; its saves stay
+//   encore-cli remove ID                  the game's files, pictures and logs; its saves stay
 //   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
 //                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
 //                                         No account is needed, unless Meta's store sells the app
@@ -49,7 +49,9 @@
 #include "common/meta/store.h"
 #include "common/process.h"
 #include "common/saves_migration.h"
+#include "encore/apk_end.h"
 #include "encore/kernel.h"
+#include "encore/leftovers.h"
 #include "encore/outcome.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
@@ -328,8 +330,25 @@ meta::Plan plan_for(const Session& session, const std::string& id) {
   return meta::Store(session.access_token).owned_plan(id);
 }
 
+// Refuses a game without arm64 code before anything of it is downloaded. One whose APK cannot be asked is not held up by that.
+void must_run_here(const Session& session, const meta::Plan& plan) {
+  const auto apk = std::ranges::find(plan.files, std::string("apk"), &meta::File::kind);
+  if (apk == plan.files.end() || !apk->size) return;
+  std::optional<encore::sideload::Code> code;
+  try {
+    const auto url = meta::Store(session.access_token).download_url(*apk);
+    code = encore::code_of_apk(apk->size, [&](std::uint64_t offset, std::uint64_t length) { return http::delivery_range(url, offset, length); });
+    if (!code) log::warn("encore", "The end of {}'s APK is not a ZIP's", plan.package);
+  } catch (const std::exception& e) {
+    log::warn("encore", "The end of {}'s APK did not come: {}", plan.package, e.what());
+  }
+  if (const auto* word = code ? code->refusal() : nullptr) throw Failure(word, "No arm64 code in the APK");
+}
+
 int details(const Here& here, const std::string& id) {
-  const auto plan = plan_for(here.signed_in().second, id);
+  const auto session = here.signed_in().second;
+  const auto plan = plan_for(session, id);
+  must_run_here(session, plan);
   say({{"ok", true}, {"version", plan.version}, {"bytes", plan.size()}, {"free", fs::space(here.data).available}});
   return 0;
 }
@@ -337,6 +356,7 @@ int details(const Here& here, const std::string& id) {
 int install(const Here& here, const std::string& id) {
   auto [key, session] = here.signed_in();
   const auto plan = plan_for(session, id);
+  must_run_here(session, plan);
   fs::create_directories(here.games);
   std::uint64_t have = 0;
   if (auto partial = here.installed(id)) have = partial->bytes;
@@ -375,6 +395,9 @@ int remove(const Here& here, const std::string& id) {
       FileLock lock(here.data / "locks" / ("game-" + i.plan.package + ".lock"), false);  // not while it runs
       library::uninstall(here.games, i);
       any = true;
+      const auto left = here.installs();
+      if (std::ranges::none_of(left, [&](const auto& o) { return o.plan.package == i.plan.package; }))
+        encore::remove_leftovers(here.data, here.games, i.plan.package);
     }
   if (!any) throw Failure("not-installed", "The game is not installed");
   std::error_code none;
