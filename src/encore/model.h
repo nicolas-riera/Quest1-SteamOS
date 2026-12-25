@@ -55,6 +55,7 @@ struct Model {
 	bool steam_due = false; // what is installed changed or was just read: Steam's library follows (main.cpp)
 	bool pictures_due = false; // Meta gave new addresses: those that did not come are asked for again
 	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
+	bool front_due = false; // a game did not run, or not to its end: the window that says why is brought in front (main.cpp)
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
 	//! An empty library says "Loading" or that it is empty; after a failure Meta answered nothing, and it says neither.
@@ -236,7 +237,7 @@ struct Model {
 			steam_due = true;
 			for (size_t i = 0; i < games.size(); i++)
 				if (!show_id.empty() && games[i].id == show_id)
-					chosen = int(i), page = Page::Game, games[i].error = show_error;
+					chosen = int(i), page = Page::Game, games[i].error = show_error, front_due = true;
 			show_id.clear();
 			return account.empty() ? Command() : begin("library", "", {"cli", "library"});
 		}
@@ -307,6 +308,7 @@ struct Model {
 		}
 		if (auto *g = game(id)) {
 			g->error = word;
+			front_due |= what == "play" && !word.empty();
 			if (what == "details" && !stopped) {
 				// an answer about the game is kept; without one (no network, a program that died) it is asked again
 				g->checked = ok || g->refused();

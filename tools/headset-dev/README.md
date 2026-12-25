@@ -371,3 +371,5 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   Monado built with `monado-force-worn.patch`; it stops at 15 % battery and puts the brightness and the flag back on exit.
 - `monado-force-worn.patch` (test only, to a Monado tree with the project's patch, `patch -p1`): `/run/q1-force-worn`
   shows the panels as if worn (as `QUEST1_IGNORE_PROX=1`), without a restart.
+- `multimodal_try.py check|run|undo` (on the headset, as root, worn): the first try of controllers and hands at once (a camera mux
+  configuration of ours bound over Meta's, numbers per step, all undone); docs/hand-tracking.md, "Multimodal: the first try".

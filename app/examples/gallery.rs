@@ -142,7 +142,7 @@ fn main() {
     let wrong = checks(&bad, 120_000_000, false);
     let meta = checks(&old, 1 << 40, true);
     let usual = home(Headset::Usb, "state-usb", String::new(), "1.1");
-    let pages: Vec<(&str, Page, Set)> = vec![
+    let mut pages: Vec<(&str, Page, Set)> = vec![
         (
             "app-update",
             Page::AppUpdate,
@@ -588,6 +588,32 @@ fn main() {
         })),
         ("settings", Page::Headset, Box::new(|a| a.set_settings_open(true))),
     ];
+    // the installing page as the headset's LED colours its bar (installer/agent.py): the two ends of the fade and half way,
+    // its rainbow, and the end's green and red
+    const LEDS: [(&str, [u8; 3]); 10] = [
+        ("white", [255, 255, 255]),
+        ("mid", [128, 164, 255]),
+        ("blue", [0, 73, 255]),
+        ("red", [255, 0, 0]),
+        ("yellow", [255, 255, 0]),
+        ("green", [0, 255, 0]),
+        ("cyan", [0, 255, 255]),
+        ("magenta", [255, 0, 255]),
+        ("orange", [255, 128, 0]),
+        ("lime", [128, 255, 0]),
+    ];
+    let mut after = pages.iter().position(|p| p.0 == "installing").unwrap() + 1;
+    for (name, rgb) in LEDS {
+        let name: &'static str = Box::leak(format!("led-{name}").into_boxed_str());
+        let set: Set = Box::new(move |a| {
+            a.set_step(4);
+            a.set_step_works(true);
+            gui::led_colours(a, rgb);
+            a.set_led_live(true);
+        });
+        pages.insert(after, (name, Page::Installing, set));
+        after += 1;
+    }
     let weak = ui.as_weak();
     let mut at = 0;
     let mut waited = false;

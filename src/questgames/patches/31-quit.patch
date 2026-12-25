@@ -1,0 +1,190 @@
+A game ends within about 2 s of being asked, by Encore, by Steam or by SteamVR, whose "Quit" is a session that goes to STOPPING (encore/quit.h).
+
+diff --git a/src/runtime/xr/session.h b/src/runtime/xr/session.h
+--- a/src/runtime/xr/session.h
++++ b/src/runtime/xr/session.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "encore/quit.h"
+ #include "encore/next_frame.h"
+ #include "xr/api.h"
+ #include "xr/display_timing.h"
+@@ -165,9 +166,16 @@
+   // through the Activity lifecycle (app_runtime.cpp's monitor), as for a stop
+   // the launcher requests, which a later session does not undo.
+   std::atomic<bool> host_ended{false};
++  encore::HostEvents<XrEventDataBuffer> host_events;
+   // Brief host focus dips the game never sees (xrPollEvent and VrApi's event pump).
+   FocusDips focus_dips;
+   XrResult request_host_stop();
++  // Encore: every event of SteamVR's comes through here, for whichever API the game has. Its STOPPING that nobody here asked for is a
++  // "Quit": host_ended, at once (encore/quit.h).
++  XrResult next_host_event(XrInstance, XrEventDataBuffer&);
++  // The engine's own look at them, for a game that does not ask.
++  void watch_host_events();
++  void note_host_stop(const XrEventDataBuffer&);
+   XrResult request_exit(SessionOwner expected = SessionOwner::none);
+   // Whether the game sees `event`: a host EXITING only after the game's own
+   // exit request. Records host_ended.
+diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
+--- a/src/runtime/xr/session.cpp
++++ b/src/runtime/xr/session.cpp
+@@ -145,6 +145,25 @@
+     log::info("xr", "Host session state=8 (the VR runtime ended the session; quitting the game as a Quest menu quit)");
+   return false;
+ }
++XrResult Session::next_host_event(XrInstance instance, XrEventDataBuffer& out) {
++  return host_events.next(monotonic_ns(), out, XR_SUCCESS, [&](XrEventDataBuffer& e) { return ::xrPollEvent(instance, &e); },
++                          [&](const XrEventDataBuffer& e) { note_host_stop(e); });
++}
++void Session::watch_host_events() {
++  const auto instance = host_xr().instance;
++  if (!instance || !handle) return;
++  host_events.look(monotonic_ns(), XrEventDataBuffer{XR_TYPE_EVENT_DATA_BUFFER}, XR_SUCCESS,
++                   [&](XrEventDataBuffer& e) { return ::xrPollEvent(instance, &e); },
++                   [&](const XrEventDataBuffer& e) { note_host_stop(e); });
++}
++// A game of OVRPlugin's leaves its session at STOPPING only once Android paused it: it stood there for 5 s, until SteamVR killed it
++// (2026-12-25). So the end begins here, as from Horizon OS's menu, and not at EXITING, which comes after.
++void Session::note_host_stop(const XrEventDataBuffer& event) {
++  if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) return;
++  const auto& changed = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
++  if (changed.session != handle || changed.state != XR_SESSION_STATE_STOPPING || guest_exit_requested || host_stop_requested) return;
++  if (!host_ended.exchange(true)) log::info("xr", "SteamVR asks the game to end");
++}
+ XrResult Session::request_host_stop() {
+   // The game's frame thread holds the session mutex for most of each frame; a
+   // single try missed the short gaps between frames for 7.4 s on SteamVR
+diff --git a/src/runtime/hle/openxr/openxr.cpp b/src/runtime/hle/openxr/openxr.cpp
+--- a/src/runtime/hle/openxr/openxr.cpp
++++ b/src/runtime/hle/openxr/openxr.cpp
+@@ -1245,7 +1245,7 @@
+     venture::xr::FocusDips::Hidden hidden;
+     bool late = false;
+     result = session().focus_dips.poll(session().handle, monotonic_ns(), *out,
+-        [&](XrEventDataBuffer &e) { return ::xrPollEvent(instance, &e); }, &hidden, &late);
++        [&](XrEventDataBuffer &e) { return session().next_host_event(instance, e); }, &hidden, &late);
+     if (hidden.ns) log_hidden_focus_dip(hidden);
+     if (late) log::info("xr", "Host focus away for over {} s: the game now sees it",
+                         venture::xr::FocusDips::kMaxDipNs / 1'000'000'000.0);
+diff --git a/src/runtime/hle/vrapi/vrapi.cpp b/src/runtime/hle/vrapi/vrapi.cpp
+--- a/src/runtime/hle/vrapi/vrapi.cpp
++++ b/src/runtime/hle/vrapi/vrapi.cpp
+@@ -97,7 +97,7 @@
+   auto poll = [&] {
+     venture::xr::FocusDips::Hidden hidden;
+     const auto result = s.focus_dips.poll(s.handle, monotonic_ns(), event,
+-        [](XrEventDataBuffer &e) { return ::xrPollEvent(host_xr().instance, &e); }, &hidden);
++        [&](XrEventDataBuffer &e) { return s.next_host_event(host_xr().instance, e); }, &hidden);
+     if (hidden.ns)
+       log::info("xr", "Host focus came back after {:.0f} ms; the game kept focus ({} state changes hidden)",
+                 hidden.ns / 1e6, hidden.changes);
+diff --git a/src/runtime/platform/runtime_child.h b/src/runtime/platform/runtime_child.h
+--- a/src/runtime/platform/runtime_child.h
++++ b/src/runtime/platform/runtime_child.h
+@@ -44,7 +44,8 @@
+   // A SIGKILL of a worker that was quitting for the host runtime. On Windows
+   // a TerminateProcess leaves whatever code its caller chose, which cannot be
+   // told from a crash's, so nothing counts as one there.
+-  bool quit_kill() const { return host_ended && kill_status(status); }
++  // Encore: nor is any other end of a quit that SteamVR asked for the game's failure
++  bool quit_kill() const { return host_ended && status; }
+   static bool kill_status(int code) {
+ #ifdef _WIN32
+     (void)code;
+diff --git a/src/runtime/core/lifecycle_grace.h b/src/runtime/core/lifecycle_grace.h
+--- a/src/runtime/core/lifecycle_grace.h
++++ b/src/runtime/core/lifecycle_grace.h
+@@ -3,6 +3,7 @@
+ #include <chrono>
+ #include <optional>
+ #include "common/quit_bound.h"
++#include "encore/quit.h"
+ 
+ namespace venture {
+ // Diagnostics may run before delivery; only successful posting starts grace.
+@@ -45,9 +46,9 @@
+   explicit QuitQuietness(Clock::time_point watch_start) : data_(watch_start) {}
+   void data_changed(Clock::time_point now) { data_ = now; }
+   void threads(bool quiet, Clock::time_point now) { if (!quiet) threads_busy_ = now; }
+-  bool data_quiet(Clock::time_point now) const { return now - data_ >= std::chrono::seconds(1); }
++  bool data_quiet(Clock::time_point now) const { return now - data_ >= encore::kQuiet; }
+   bool threads_quiet(Clock::time_point now) const {
+-    return !threads_busy_ || now - *threads_busy_ >= std::chrono::seconds(1);
++    return !threads_busy_ || now - *threads_busy_ >= encore::kQuiet;
+   }
+  private:
+   Clock::time_point data_;
+@@ -65,7 +66,7 @@
+       : !s.stages_complete ? "pause/stop/destroy stages incomplete"
+       : !s.files_healthy ? "data activity watch lost coverage"
+       : s.write_active ? "guest write in progress"
+-      : s.since_write < std::chrono::seconds(1) ? "guest write within 1 s"
++      : s.since_write < encore::kQuiet ? "guest write within 1 s"
+       : !q.data_quiet(now) ? "data changed within 1 s"
+       : !q.threads_quiet(now) ? "application thread ran within 1 s" : nullptr;
+ }
+@@ -102,7 +103,7 @@
+ enum class StartupQuit { not_startup, end, wait };
+ inline StartupQuit startup_quit(const QuitSample& s, bool first_frame, bool exiting, bool within_save_bound) {
+   if (s.destroy_delivered || first_frame || exiting || !s.writers_known) return StartupQuit::not_startup;
+-  if (!s.write_active && s.since_write >= std::chrono::seconds(1)) return StartupQuit::end;
++  if (!s.write_active && s.since_write >= encore::kQuiet) return StartupQuit::end;
+   if (within_save_bound) return StartupQuit::wait;
+   return s.write_active ? StartupQuit::not_startup : StartupQuit::end;
+ }
+diff --git a/src/runtime/java/app_runtime.cpp b/src/runtime/java/app_runtime.cpp
+--- a/src/runtime/java/app_runtime.cpp
++++ b/src/runtime/java/app_runtime.cpp
+@@ -304,7 +304,7 @@
+       if (change == platform::FileActivity::Poll::failed) os_quit_failed("save watcher failed");
+       const auto now = std::chrono::steady_clock::now();
+       if (change == platform::FileActivity::Poll::changed || os_quit::active_writes.load()) quiet_since = now;
+-      if (now - quiet_since >= std::chrono::seconds(1)) break;
++      if (now - quiet_since >= encore::kWritten) break;
+       if (now >= quiet_end) os_quit_failed("save writes did not become quiet");
+       std::this_thread::sleep_for(std::chrono::milliseconds(10));
+     }
+@@ -542,6 +542,7 @@
+     QuitProgress menu_progress;
+     bool menu_files_healthy = true;
+     bool posted = false, interrupted = false, xr_stop_decided = false;
++    std::optional<std::chrono::steady_clock::time_point> host_asked;  // Encore: to end (encore/quit.h)
+     startup_diagnostics::FirstFrameTrigger first_frame_probe;
+     encore::Still still;
+     startup_diagnostics::FrameStallTrigger frame_stall_probe;
+@@ -573,6 +574,7 @@
+       if (startup_diagnostics::enabled && !closing) startup_diagnostics::poll();
+       const bool timed_out = options.run_seconds > 0 &&
+           std::chrono::duration<double>(now - started).count() >= options.run_seconds;
++      if (!closing) xr::session().watch_host_events();
+       // The host runtime ended the session (a quit from SteamVR's dashboard):
+       // a stop like the launcher's, which SteamVR follows with a kill a few
+       // seconds later.
+@@ -608,6 +610,7 @@
+       if (!closing && stopping) {
+         closing = true;
+         host_stop = stop.requested() || timed_out || host_ended || window_closed;
++        if (host_stop) host_asked = now;
+         // The supervisor then tells a kill by the VR runtime during this quit
+         // from a crash (RuntimeChildResult::host_ended).
+         if (host_ended && !stop.requested()) platform::notify_runtime_host_ended();
+@@ -699,6 +702,18 @@
+           platform::notify_runtime_destroy_delivered();
+         }
+       }
++      // Encore: asked long enough ago. What it had to save is saved, or it does not get to it
++      if (os_quit::enabled && host_asked && files) {
++        const auto asked = std::chrono::steady_clock::now() - *host_asked;
++        if (encore::ends_as_it_stands(asked, os_quit::active_writes.load() != 0,
++                                      std::chrono::nanoseconds(os_quit::now_ns() - os_quit::last_write_ns.load()),
++                                      quietness->data_quiet(std::chrono::steady_clock::now()))) {
++          log::info("launch", "The game was asked to end {} ms ago (stages {:#x} of 0xf, {}): ended as it stands",
++                    std::chrono::duration_cast<std::chrono::milliseconds>(asked).count(), menu_progress.stages,
++                    menu_quiet_error.empty() ? "threads quiet" : menu_quiet_error);
++          exit_guest_process(0);
++        }
++      }
+       bool expired = grace.expired(clock, saving);
+       const auto sample = [&] {
+         QuitSample s;

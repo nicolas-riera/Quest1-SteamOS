@@ -39,6 +39,19 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
+- **The bar never stands still** (2026-12-25, an installation looked stuck while samba was unpacked, then jumped by a tenth). The
+  cause: pacman writes "installing samba..." with no count when its output is not a terminal, and `installer/parts.py` waited for
+  "(12/367) installing": nothing moved from the end of the downloads to the end of the step, 78 s in the logs of 2026-12-23. Now the
+  headset counts each package by its installed size once pacman goes on, and the hooks (`parts.pacman_share`). Other silences are
+  covered on the PC (`Course`, `src/engine/work.rs`), so that an older installer image has it too: after 1.5 s without a new
+  figure the step creeps by itself, three quarters of it in its usual time, ever slower, never its end (97 %); between two steps,
+  the beginning of the next. What the headset says later is spread over what is left of the step, so the bar neither goes back nor
+  waits. A headset that is lost or a step that fails stops it at once. The steps' widths were measured again (`work::INSTALL`).
+- **On the light theme the bar's colour is the LED's made dark enough to be seen** (2026-12-25, `bar_colour`, `src/gui.rs`). The
+  LED's own could not: at the fade's white the filled part was lost in the white card, and yellow and green were hardly there. White
+  becomes a slate blue, so the fade still goes from grey to blue with the LED, and a colour that is too light is darkened, its hue
+  kept, to 3:1 from the bar's track (a test goes over the fade and the whole rainbow). The dark theme shows the LED's colour, as
+  before. Looked at in the gallery's pictures, both themes, not yet with a headset's LED.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
@@ -190,7 +203,7 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 ## The design (2026-12-23)
 
 Drawn before any code, page by page, by the project's owner and Claude. The mockup is in French, as it was made; the game covers in
-the background of two pages are replaced by plain tiles here. The app itself speaks the languages of Steam but Arabic, from
+the background of two pages are replaced by plain tiles here. The app itself speaks the languages of Steam but Arabic, and UwU and two rude ones for fun (2026-12-25), from
 the JSON files of [`app/lang/`](../app/lang) ([app/README.md](../app/README.md), "A new language").
 
 ### Rules

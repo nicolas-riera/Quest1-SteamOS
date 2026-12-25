@@ -13,6 +13,8 @@
 - `releases.py`: the test version, the releases, the checks before and after one is published, and their withdrawal
   (docs/updates.md, "From a push to a headset").
 - `sources_check.py`: `sources.yml`, every day: what `installer/sources.json` pins is still on its owner's server.
+- `steamui_check.py`: `sources.yml`, every day: the scripts of the Steam client that Valve gives out, and of its beta, still have what
+  `device/q1-steamui-patch.py` hooks. Read in memory, nothing kept. Red: an update of Steam is about to undo one of our patches.
 - `next_version.sh`: a made-up version after a given one, to test an update.
 - `arm_setup.sh`, `clean_up.sh`: the first and last steps of `full-image.yml`'s jobs.
 

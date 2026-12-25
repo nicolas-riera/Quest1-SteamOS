@@ -4,6 +4,48 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-25 (evening): Steam's page at 1280x720
+
+The owner, worn: Steam is too slow "above all while the headset does something else". Over a stream at 104 Hz with Steam's page in use the GPU is full: Monado's warp, the stream's copy
+and the walls take 64 % of it, vrcompositor 13, Steam's pages get 17 to 20 (11 with the room view). They get it in holes of 0.5 to 2 ms: a page frame that needs 12 ms takes 85 to 90 until it is done.
+So what a page frame costs decides how many there are.
+
+**Steam draws the dashboard's page at 1920x1080**, 1280x720 CSS pixels at a scale of 1.5. Measured in Monado's warp, that is 1.95 to 2.1 texels for each pixel of the panels. Its scripts open the
+window with creation flags, and one of them, `DisableDPIScale`, is what they use themselves for the friends' remote video. `q1-steamui-patch` adds it for this window: the same layout, 1.4 texels a
+pixel. Until today the notes here said that it could not be changed, or that it would show.
+
+The library moved at each of the page's own frames, as a thumbstick held does (`scrollTop` from `requestAnimationFrame`), 10 to 15 s a run, one boot, stream at 104 Hz over Wi-Fi, walls shown, recorded head, in this
+order; a page frame is a batch of Steam's GPU process of 2 ms or more in kgsl's trace:
+
+| | 720p | 720p | 1080p | 1080p | 720p |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Page's own frames a second | 15.9 | 15.2 | 9.7 | 10.1 | 15.7 |
+| ... in the worst 5 s | 15.4 | 13.4 | 8.6 | 9.6 | 14.4 |
+| GPU for one, ms | 6.3 | 6.4 | 12.6 | 12.4 | 6.3 |
+| From its start to its end, ms | 31 | 30 | 90 | 85 | 26 |
+| GPU busy | 94 % | 94 % | 99 % | 99 % | 93 % |
+
+The stream's pictures: 101 to 104 a second in all. vrcompositor's own frames (controllers, laser): 35 in all, by its rule for a full GPU; this changes nothing for them.
+
+**Turns of the wheel say nothing of this**: `accept.py`'s and `pages.py`'s wait for the page's answer to each (40 to 100 ms), so 8 to 11 frames a second come out at either size.
+
+Checked on the headset, nobody wearing it:
+- **The pointer**: a test controller aimed at 43 places of the page, 2 to 95 % of its width and 1 to 89 % of its height, the head held still. The page's own mouse events are the same at both sizes: 0.9 and 1.1 CSS
+  pixels apart on average, 8 and 5 at most (the aim moves between two reads). A trigger pull arrives where the laser is.
+- **The text**: Monado's own output beside each other, still head: the library, the home and a game's page. The smallest text is as readable, its edges a little softer.
+- The VR keyboard types into the page; the quick menu opens and closes; both are windows of their own and stay as they were.
+- **The start**: the wrapper was there 7 to 9 s before the window opened at the three starts of Steam where both times were read, and 5.5 s before when the page of its scripts was loaded again. A service started after the window left it
+  alone and said so. With a flag of another name (made up in the service) Steam opened its 1920x1080 page, and the journal had the line that says why.
+
+**What holds the page back now**: at 16 frames a second the main thread of Steam's GPU process runs 50 % of the time and waits for a CPU another 36 %. CPU 7 for it too: 16.4 instead of 16.3, no gain. Open.
+
+**Tried, not kept: the last pass of each page frame, whose picture nobody seems to read** (docs/steam-gpu.md, 2026-12-23), left out by the Vulkan shim. By turns, 12 s each: 5.6 and 5.5 ms of GPU a page frame
+without, 5.2 and 5.5 with. No proven gain, and whether the pass was left out at all was not seen in the log.
+
+Still at a scale of 1.5: the bar (1200x80 CSS pixels), its popups (300x1024), the frame's menu (300x800), the notifications (340x80), the keyboard (854x279), the footer (600x40), tooltips (400x40), the volume (250x100).
+In texels, all of them together 2.4 times the page's at 1280x720; the bar and the frame's menu, which are open beside it, 0.8. What they cost the GPU was not measured: they are
+drawn when they change.
+
 ## 2026-12-25 (noon): SteamVR's settings scrolled over a stream at 104 Hz
 
 The one kind of scene that `accept.py` still failed: 98 to 99.5 pictures a second with the dashboard, 90 to 95 with the room view, with or without a spectator, and 50 to 750
@@ -2533,7 +2575,8 @@ display path, both fixed, and a third that is Steam's own:
 
 What is left is Steam's VR overlay path: while Steam works, SteamVR drops to 59-69 fps (Monado then re-projects the
 rotation only: moving objects and the controllers judder) and Steam itself shows a few frames a second, seconds behind.
-Its VR UI pages are 1920x1080 textures (fixed in Steam's code: 1280x720 CSS pixels at device scale 1.5, no setting)
+Its VR UI pages are 1920x1080 textures (1280x720 CSS pixels at device scale 1.5, no setting; since 2026-12-25 the dashboard's page is opened
+without that scale, see "Steam's page at 1280x720")
 and each frame goes through the CPU: the GPU process reads it back (VizCompositorThread), the browser uploads it into
 an OpenGL texture on Mesa llvmpipe, vrclient's GL fallback reads it back (`MESA_EXTENSION_OVERRIDE` hides
 GL_EXT_memory_object, since llvmpipe can't import the Adreno's memory) into its 256 MB ring ("Ring Buffer Wrapped!"
@@ -2872,7 +2915,8 @@ left moved to the GitHub issues on 2026-12-15.
   ~24 ms of GPU per Steam frame in the gaps vrcompositor leaves, for the full composite of the 1920x1080 page, its
   capture and readback. Find what costs that much (backdrop-filter blurs? the capture copy? ANGLE on this blob), or
   avoid the readback: frames from the GPU process to vrcompositor without the CPU (CEF OSR has no shared texture
-  path in Steam on Linux: only CChromePainterSharedBuffer). A lower device scale is visible (user's call). UBWC images and a memory cache in
+  path in Steam on Linux: only CChromePainterSharedBuffer). A lower device scale is visible (user's call; it was never measured, and vrcompositor drew the page then. Decided and done on
+  2026-12-25, for the dashboard's page). UBWC images and a memory cache in
   the Vulkan shim took a page animation from 11.5 to 20 fps (docs/steam-gpu.md), but both are off again (corrupted
   UI worn): find which images ANGLE needs mutable and keep the rest compressed. Not
   RenderMode=Direct for Steam: it froze the headset (2026-11-08). Must leave room for streaming later (user).
