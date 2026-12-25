@@ -992,7 +992,7 @@ def test_looking_at_a_disk_does_not_write_to_it(world, tmp_path):
     d.mkdir()
     subprocess.run(["mount", "-o", "loop", img, str(d)], check=True)
     write(str(d / "media/photo"), "x")
-    subprocess.run(["sync"])
+    subprocess.run(["sync", "-f", str(d)], check=True)
     dirty = str(tmp_path / "dirty.img")
     shutil.copyfile(img, dirty)
     subprocess.run(["umount", str(d)], check=True)
@@ -1004,7 +1004,7 @@ def test_looking_at_a_disk_does_not_write_to_it(world, tmp_path):
     try:
         before = sha()
         assert update.look(loop) == (None, {}) and not update.half_made(loop)
-        subprocess.run(["sync"])
+        subprocess.run(["sync", "-f", dirty], check=True)
         assert sha() == before
     finally:
         subprocess.run(["losetup", "-d", loop])

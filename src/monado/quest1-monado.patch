@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..66b9b46
+index 0000000..dbe5319
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1543 @@
+@@ -0,0 +1,1582 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -703,7 +703,7 @@ index 0000000..66b9b46
 +	int spect_fd;       //!< ... and for the spectator's device
 +	VkImage image;
 +	VkDeviceMemory mem;
-+	VkImageView view;
++	VkImageView view[2]; //!< its full size and, if there is one, its half-size level (q1_page_level)
 +	bool failed;
 +};
 +
@@ -749,6 +749,8 @@ index 0000000..66b9b46
 +	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
 +	//! last `page_free` where the frame holds nothing
 +	uint32_t page_edge[2], page_in[2], page_free[2];
++	float page_density[2]; //!< the panel's texels for each pixel of the panels, by half (q1_soa_density)
++	uint32_t page_level;   //!< the level of its texture read (q1_page_level)
 +	uint32_t ncore[2];  //!< after the inner ones: those wholly in the sharp inset (warp_split_core), of them first ncfree where the frame holds nothing
 +	uint32_t ncfree[2];
 +	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
@@ -1032,7 +1034,9 @@ index 0000000..66b9b46
 +	uint32_t pred_n;
 +	bool alone;             //!< the frame shown last is Steam Link VR's picture and nothing else
 +	uint32_t alone_n;       //!< for how many vsyncs (quest1_tick_lead.h)
-+	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep)
++	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep); less than 0: before it
++	int64_t early_until_ns; //!< the ticks come early until then (q1_tick_early)
++	int64_t tick_took_ns;   //!< from the last tick to its commit's end, less the commit's wait in the kernel; 0: no commit
 +	int64_t commit_ioctl_ns; //!< how long the last MSMFB_ATOMIC_COMMIT took
 +	//! This tick's warp (for the late-commit log): mesh build, submit-to-fence wait, GPU execution
 +	int64_t tick_mesh_ns, tick_wait_ns;
@@ -1238,6 +1242,14 @@ index 0000000..66b9b46
 +	return on;
 +}
 +
++static void
++vsync_sleep_until(int64_t ns)
++{
++	struct timespec w = {(time_t)(ns / U_TIME_1S_IN_NS), (long)(ns % U_TIME_1S_IN_NS)};
++	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
++	}
++}
++
 +static void *
 +vsync_thread_func(void *ptr)
 +{
@@ -1245,6 +1257,8 @@ index 0000000..66b9b46
 +	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
 +	struct vsync_pub pub = {0};
 +	int64_t lead_ns = Q1D_TICK_LEAD_NS;
++	int64_t ticked = 0; //!< the vsync the last tick was for
++	bool early = false;
 +	vsync_page(&pub);
 +
 +	// Each vsync this thread warps and commits the next image within one period, 13.9 ms at 72 Hz. As a normal
@@ -1289,6 +1303,16 @@ index 0000000..66b9b46
 +			if (t->direct.knobs.lead_ms != MDP_TICK_LEAD_DEFAULT_MS) {
 +				lead_ns = (int64_t)(t->direct.knobs.lead_ms * 1e6);
 +			}
++			const bool was = early;
++			early = q1_tick_early(&t->direct.early_until_ns, t->direct.tick_took_ns, lead_ns, mdp_period_ns(), os_monotonic_get_ns());
++			if (early) {
++				lead_ns = mdp_period_ns() + Q1_TICK_EARLY_NS;
++			}
++			static unsigned logged;
++			if (early != was && logged++ < 40) {
++				U_LOG_W("mdp: direct: the ticks come %s (a warp's commit took %.2f ms from its tick)", early ? "early" : "after the vsync again",
++				        (double)t->direct.tick_took_ns / 1e6);
++			}
 +			vsync_publish(&pub, ts, lead_ns);
 +		}
 +		os_thread_helper_lock(&t->vsync_thread);
@@ -1322,14 +1346,29 @@ index 0000000..66b9b46
 +			if (lead_ns > 0 && lead_ns < period - 800000) {
 +				int64_t wake = ts + period - lead_ns;
 +				if (wake > os_monotonic_get_ns()) {
-+					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
-+					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
-+					}
++					vsync_sleep_until(wake);
 +				}
 +				t->direct.tick_offset_ns = wake - ts;
 +			}
 +		}
-+		direct_tick(t, ts);
++		if (ts <= 0 || ts - ticked > mdp_period_ns() / 2) { // (not ticked for early, below)
++			direct_tick(t, ts);
++			ticked = ts > 0 ? ts : ticked;
++		}
++		if (ts > 0 && early && t->direct.client_fd >= 0 && t->unblanked) {
++			// the next vsync's tick, before that vsync comes. The buffers that this one freed are looked at first
++			const int64_t next = ts + mdp_period_ns(), wake = next - Q1_TICK_EARLY_NS;
++			if (wake > os_monotonic_get_ns()) {
++				vsync_sleep_until(wake);
++			}
++			nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
++			if (nfences > 0 && poll(p + 2, nfences, 0) > 0) {
++				direct_handle_fences(t, p + 2, nfences);
++			}
++			t->direct.tick_offset_ns = -Q1_TICK_EARLY_NS;
++			direct_tick(t, next);
++			ticked = next;
++		}
 +		os_thread_helper_lock(&t->vsync_thread);
 +	}
 +	os_thread_helper_unlock(&t->vsync_thread);
@@ -4440,10 +4479,10 @@ index 0000000..86a7823
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..ac66947
+index 0000000..cab6c3c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,481 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4615,7 +4654,7 @@ index 0000000..ac66947
 +			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 +		}
 +		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
-+		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
++		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = D->tick_took_ns = 0;
 +		memset(D->tick_st, 0, sizeof(D->tick_st));
 +		D->tick_gpu_ms = 0;
 +		warp_lens_setup(t);
@@ -4850,6 +4889,10 @@ index 0000000..ac66947
 +			U_LOG_W("mdp: direct: the head is tracked again");
 +		}
 +		int64_t done = os_monotonic_get_ns() - vsync;
++		if (committed) {
++			const int64_t waited = D->commit_ioctl_ns > U_TIME_1MS_IN_NS / 2 ? D->commit_ioctl_ns : 0;
++			D->tick_took_ns = done + vsync - entered - waited;
++		}
 +		if (committed && done > period) {
 +			D->stats.late++;
 +			// each one is a frame shown a vsync late (a jump while the head moves): where its time went
@@ -4898,7 +4941,7 @@ index 0000000..ac66947
 +		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 +		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
 +		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
-+		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
++		        s->age_ms_max, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
 +		        D->knobs.display_delay_ms);
 +		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
 +		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
@@ -4923,10 +4966,10 @@ index 0000000..ac66947
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..ffbf4c0
+index 0000000..41e4d5a
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1536 @@
+@@ -0,0 +1,1547 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5560,8 +5603,10 @@ index 0000000..ffbf4c0
 +	if (p->image != VK_NULL_HANDLE || p->mem != VK_NULL_HANDLE) {
 +		struct vk_bundle *vk = &t->base.c->base.vk;
 +		warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
-+		if (p->view != VK_NULL_HANDLE) {
-+			vk->vkDestroyImageView(vk->device, p->view, NULL);
++		for (int l = 0; l < 2; l++) {
++			if (p->view[l] != VK_NULL_HANDLE) {
++				vk->vkDestroyImageView(vk->device, p->view[l], NULL);
++			}
 +		}
 +		if (p->image != VK_NULL_HANDLE) {
 +			vk->vkDestroyImage(vk->device, p->image, NULL);
@@ -5626,8 +5671,17 @@ index 0000000..ffbf4c0
 +	p->fd = -1; // (the driver's now)
 +	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
 +	                             .format = format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-+	return vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) == VK_SUCCESS &&
-+	       vk->vkCreateImageView(vk->device, &vci, NULL, &p->view) == VK_SUCCESS;
++	if (vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) != VK_SUCCESS ||
++	    vk->vkCreateImageView(vk->device, &vci, NULL, &p->view[0]) != VK_SUCCESS) {
++		p->view[0] = VK_NULL_HANDLE;
++		return false;
++	}
++	// its half size, read when the layer says that it holds the same picture (q1d_page::levels)
++	vci.subresourceRange.baseMipLevel = 1;
++	if (p->tex.mips < 2 || vk->vkCreateImageView(vk->device, &vci, NULL, &p->view[1]) != VK_SUCCESS) {
++		p->view[1] = VK_NULL_HANDLE;
++	}
++	return true;
 +}
 +
 +//! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
@@ -5640,7 +5694,7 @@ index 0000000..ffbf4c0
 +	                !(__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && __atomic_load_n(&D->spect.page_failed, __ATOMIC_RELAXED));
 +	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
 +		struct direct_page *p = &D->page[k];
-+		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
++		if (on && p->tex.id != 0 && p->view[0] == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
 +			U_LOG_E("mdp: warp: cannot read page %u: vrcompositor goes on drawing it", k);
 +			p->failed = true;
 +		}
@@ -6465,10 +6519,10 @@ index 0000000..ffbf4c0
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..b6c8012
+index 0000000..e0cff55
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,679 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -6531,6 +6585,7 @@ index 0000000..b6c8012
 +	const float *delta_top, *delta_bot;
 +	const struct direct_buf *pics[2];
 +	const struct q1d_page *pg; //!< NULL: no panel left out
++	const struct direct_page *page; //!< its texture, or NULL
 +	const uint16_t *hmask[2];  //!< NULL: no head-locked overlays in this half
 +	int keyed; //!< enum warp_key
 +};
@@ -6575,6 +6630,7 @@ index 0000000..b6c8012
 +	V->ncull[h] = warp_cull(D, m->fmask, J->hmask[h], m->list);
 +	V->ninner[h] = V->nfree[h] = V->ncore[h] = V->ncfree[h] = 0;
 +	V->page_edge[h] = V->page_in[h] = V->page_free[h] = 0;
++	V->page_density[h] = 0;
 +	const uint32_t ncells = V->ncull[h];
 +	const struct q1_cover_grid held = {m->at.u0, m->at.u1, m->at.v0, m->at.v1, (float)D->in_w, (float)D->in_h, st->half[h].cells, m->fmask};
 +	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
@@ -6584,6 +6640,8 @@ index 0000000..b6c8012
 +		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
 +		from *= WARP_GRID + 1;
 +		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
++		V->page_density[h] = q1_soa_density(&m->on, m->gmask, WARP_GRID + 1, from / (WARP_GRID + 1), rows / (WARP_GRID + 1), (float)J->page->w,
++		                                    (float)J->page->h, (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
 +		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
 +		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
 +		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
@@ -6693,7 +6751,7 @@ index 0000000..b6c8012
 +	VkDescriptorImageInfo ci[4] = {
 +	    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 +	    {V->comp_sampler, pic != NULL ? pic->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-+	    {V->comp_sampler, page->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
++	    {V->comp_sampler, page->view[V->page_level], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 +	    {V->comp_sampler, room != NULL ? room->view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
 +	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 +	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->page_set[h],
@@ -6850,7 +6908,7 @@ index 0000000..b6c8012
 +	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
 +	const struct q1d_page *pg = &D->latest_frame.page;
 +	const struct direct_page *page = pg->place >= 1 && pg->place <= Q1D_PAGES && P->page[0][0] != VK_NULL_HANDLE &&
-+	                                         D->page[pg->place - 1].view != VK_NULL_HANDLE
++	                                         D->page[pg->place - 1].view[0] != VK_NULL_HANDLE
 +	                                     ? &D->page[pg->place - 1]
 +	                                     : NULL;
 +	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
@@ -6874,11 +6932,20 @@ index 0000000..b6c8012
 +	int64_t tm0 = os_monotonic_get_ns();
 +	const struct warp_job job = {
 +	    .D = D, .V = V, .P = P, .delta_top = delta_top, .delta_bot = delta_bot, .pics = {pics[0], pics[1]},
-+	    .pg = page != NULL ? pg : NULL,
++	    .pg = page != NULL ? pg : NULL, .page = page,
 +	    .hmask = {hud != NULL && (hud_halves & 1u) ? hmask[0] : NULL, hud != NULL && (hud_halves & 2u) ? hmask[1] : NULL},
 +	    .keyed = keyed,
 +	};
 +	warp_halves(&job);
++	if (page != NULL) { // (the same for both eyes)
++		const uint32_t was = V->page_level;
++		V->page_level = q1_page_level(was, fmaxf(V->page_density[0], V->page_density[1]), pg->levels != 0 && page->view[1] != VK_NULL_HANDLE ? 2 : 1);
++		static int logged;
++		if (V->page_level != was && logged++ < 20) {
++			U_LOG_W("mdp: warp: a panel of %ux%u, %.2f texels a pixel: its level %u is read", page->w, page->h,
++			        fmaxf(V->page_density[0], V->page_density[1]), V->page_level);
++		}
++	}
 +	static int inner_logged;
 +	if (V->ninner[0] > 0 && !inner_logged++) {
 +		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,
@@ -11525,10 +11592,10 @@ index 0000000..cf3d145
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..fec7efa
+index 0000000..006fc22
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,216 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -11592,15 +11659,13 @@ index 0000000..fec7efa
 +{
 +	return period_ns > 9000000 && period_ns < 18000000;
 +}
-+//! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
-+//! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
++//! What the rate `hz` really is, in mHz. SteamVR gets its rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take
++//! them here. Always the same: as measured, until 2026-12-25, they moved by 0.1 to 0.5 Hz in the first seconds at a rate, the driver wrote each
++//! into SteamVR's setting, and vrcompositor took each for a change of rate, with a fade to black and back.
 +static inline uint32_t
-+q1d_rate_mhz(uint32_t hz, int64_t period_ns)
++q1d_rate_mhz(uint32_t hz)
 +{
-+	int64_t p = q1d_real_period_ns(hz);
-+	if (period_ns > p * 98 / 100 && period_ns < p * 102 / 100) {
-+		p = period_ns;
-+	}
++	const int64_t p = q1d_real_period_ns(hz);
 +	return (uint32_t)((1000000000000ll + p / 2) / p);
 +}
 +
@@ -11724,6 +11789,7 @@ index 0000000..fec7efa
 +	struct q1d_page
 +	{
 +		uint32_t place;
++		uint32_t levels; //!< 1: the texture's half-size level is as new as its full size (quest1_page_ring.h)
 +		struct q1d_page_half half[2];
 +	} page;
 +	//! Q1D_PAGE: the image, for Monado to make the same one over the same memory (VkImageCreateInfo's values; the size and type of the
@@ -12061,10 +12127,10 @@ index 0000000..df2c2e1
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..97893f2
+index 0000000..5b9adaa
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,485 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -12228,8 +12294,14 @@ index 0000000..97893f2
 +//! The kernel takes a rate after the next commit, or as the panels are powered up: the measured one must be there by then
 +#define Q1_REFRESH_SETTLE_NS 1500000000ll
 +//! Not before the panels have been lit that long: the display engine drops a rate written while it still comes up, and says nothing of it. 90
-+//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25)
-+#define Q1_REFRESH_LIT_NS 500000000ll
++//! was asked for as the headset was put on for the first time, "did not hold", and was off the offer until Monado started anew (worn, 2026-12-25).
++//! Half a second until that evening; a write lost all the same is made again (below), and 104 to 90 has that much less of 72 on its way
++#define Q1_REFRESH_LIT_NS 200000000ll
++//! A rate is asked of the panels once nobody has asked for another for that long: somebody going through the list gets the one they stop at. In ten
++//! minutes of use a list was gone through from 104 to 60 and back to 90, each step a change (worn, 2026-12-25).
++#define Q1_REFRESH_STILL_NS 400000000ll
++//! ... and that long where it takes a power-up, the only change that anybody sees
++#define Q1_REFRESH_STILL_POWER_NS 1500000000ll
 +//! A rate the panels take live and never ran at, with nothing wrong about them: the write was lost. So often again before the rate is blamed
 +#define Q1_REFRESH_LOST 3
 +//! Underruns are looked at from here on (the change itself may cost one)
@@ -12237,6 +12309,9 @@ index 0000000..97893f2
 +//! So many within Q1_REFRESH_UNDERRUN_NS, and the display engine cannot feed the panels at that rate
 +#define Q1_REFRESH_UNDERRUNS 8
 +#define Q1_REFRESH_UNDERRUN_NS 10000000000ll
++//! ... spread over so many calls (10 a second): a burst that is over says nothing. 104 Hz came up while a stream started, had some within a tenth of
++//! a second, and got a second power-up for it (worn, 2026-12-25); a display engine that starves has them in every one
++#define Q1_REFRESH_BURSTS 4
 +//! The display engine starved for good, whatever the rate: so many within Q1_REFRESH_FLOOD_NS. The panels come up like that now and then:
 +//! 104 to 72, worn, 2026-12-23: the right one in coloured lines, 357 underruns in less than 0.5 s, right again after the next power-up.
 +#define Q1_REFRESH_FLOOD 30
@@ -12272,6 +12347,10 @@ index 0000000..97893f2
 +	int64_t worn_ns[Q1D_RATES]; //!< worn at each, in all
 +	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 +	int64_t underruns_ns;
++	int64_t underruns_last; //!< the count at the last call,
++	uint32_t bursts;        //!< ... and how many calls since underruns_ns saw it go up
++	uint32_t want;          //!< asked for,
++	int64_t want_ns;        //!< ... since then
 +	uint32_t again; //!< how often `now` had to be written again
 +	uint32_t lost;  //!< ... because the panels never ran at it
 +	uint32_t resets;  //!< how often the panels were powered down and up for underruns
@@ -12363,9 +12442,29 @@ index 0000000..97893f2
 +	return Q1_REFRESH_POWER | Q1_REFRESH_RESET;
 +}
 +
++//! The display engine's count is `underruns` now. `least`: so many make it one that starves, if they keep coming
++static inline bool
++q1_refresh_starves(struct q1_refresh *r, int64_t underruns, int64_t least)
++{
++	if (r->underruns >= 0 && underruns > r->underruns_last) {
++		r->bursts++;
++	}
++	r->underruns_last = underruns;
++	return r->underruns >= 0 && underruns - r->underruns >= least && r->bursts >= Q1_REFRESH_BURSTS;
++}
++
++//! Counted from here on
++static inline void
++q1_refresh_count(struct q1_refresh *r, int64_t underruns, int64_t now)
++{
++	r->underruns = underruns;
++	r->underruns_ns = now;
++	r->bursts = 0;
++}
++
 +/*!
 + * Called ~10 times a second. `want`: the rate asked for (0: none), `measured`: the one the vsyncs show, `on`: the panels
-+ * are lit (nothing is written otherwise: there is no vsync to measure), `worn`: somebody looks at them, `underruns`: the
++ * are lit (else there is no vsync to measure, and nothing is written but what the next power-up is to bring), `worn`: somebody looks at them, `underruns`: the
 + * display engine's count (-1: unknown), `te`: the time of the panel's last frame signal (0: unknown). Returns what to do
 + * (enum q1_refresh_do).
 + */
@@ -12381,22 +12480,30 @@ index 0000000..97893f2
 +{
 +	const int64_t dt = r->last_ns > 0 ? now - r->last_ns : 0;
 +	r->last_ns = now;
-+	if (!on) {
-+		r->asked_ns += dt;
-+		r->on_ns = 0;
-+		r->underruns = -1;
-+		return Q1_REFRESH_NOTHING;
++	if (want != r->want) {
++		r->want = want;
++		r->want_ns = now;
 +	}
-+	if (r->on_ns == 0) {
-+		r->on_ns = now;
-+	}
-+	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 +	// nobody says: the rate stays; one the panels do not take, or that did not hold: 72
 +	const int asked = q1_refresh_index(r, want);
 +	uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
 +	if (to != 0 && to == r->resting && now - r->rest_ns < Q1_REFRESH_REST_NS) {
 +		to = 0;
 +	}
++	const bool power = r->link[to] != r->link[r->now];
++	const bool still = now - r->want_ns >= (power ? Q1_REFRESH_STILL_POWER_NS : Q1_REFRESH_STILL_NS);
++	if (!on) {
++		r->asked_ns += dt;
++		r->on_ns = 0;
++		r->underruns = -1;
++		// chosen while nobody wears the headset, or a stream's rate and the stream is over: the panels come up on the right link, not on the
++		// other one to go dark once more in front of the eyes (worn, 2026-12-25). Not a rate that is new here: somebody is to see that one come
++		return power && still && (to == 0 || (r->trusted & 1u << to) != 0) ? q1_refresh_go(r, now, to) : Q1_REFRESH_NOTHING;
++	}
++	if (r->on_ns == 0) {
++		r->on_ns = now;
++	}
++	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
 +	if (measured == q1_refresh_hz(r)) {
 +		r->settled = true;
 +		if (r->link[r->now] != 0 && since > Q1_REFRESH_SETTLE_NS) {
@@ -12412,11 +12519,11 @@ index 0000000..97893f2
 +			if (r->settled || r->now == 0) {
 +				// it was there and something took it away, or the way back did not take: once more; 72 the one way and
 +				// then the other (it is refused live on the faster link, and a power-up changes nothing within a link)
-+				const bool power = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
++				const bool cycle = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
 +				r->asked_ns = now;
 +				r->settled = false;
 +				r->underruns = -1;
-+				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
++				return r->n < 2 ? Q1_REFRESH_NOTHING : cycle ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 +			}
 +			wrong = true;
 +		}
@@ -12426,20 +12533,19 @@ index 0000000..97893f2
 +			r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
 +		}
 +		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-+			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_FLOOD) {
++			if (q1_refresh_starves(r, underruns, Q1_REFRESH_FLOOD)) {
 +				const int todo = q1_refresh_reset(r, now);
 +				if (todo != Q1_REFRESH_NOTHING) {
 +					return todo;
 +				}
 +			}
 +			if (r->underruns < 0 || now - r->underruns_ns >= Q1_REFRESH_FLOOD_NS) {
-+				r->underruns = underruns;
-+				r->underruns_ns = now;
++				q1_refresh_count(r, underruns, now);
 +			}
 +		}
 +	} else {
 +		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-+			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
++			if (q1_refresh_starves(r, underruns, Q1_REFRESH_UNDERRUNS)) {
 +				// a rate this headset was worn at: the panels may have come up wrong, that first
 +				const int todo = (r->trusted & 1u << r->now) != 0 ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
 +				if (todo != Q1_REFRESH_NOTHING) {
@@ -12448,8 +12554,7 @@ index 0000000..97893f2
 +				bad = true;
 +			}
 +			if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {
-+				r->underruns = underruns;
-+				r->underruns_ns = now;
++				q1_refresh_count(r, underruns, now);
 +			}
 +		}
 +		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
@@ -12493,7 +12598,7 @@ index 0000000..97893f2
 +		r->trusted &= ~(1u << r->now);
 +		return q1_refresh_go(r, now, 0) | Q1_REFRESH_FAIL;
 +	}
-+	if (to != r->now && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
++	if (to != r->now && still && lit >= Q1_REFRESH_LIT_NS && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
 +		return q1_refresh_go(r, now, to);
 +	}
 +	if (r->now != 0 && worn && r->settled && (r->trusted & 1u << r->now) == 0 &&
@@ -13722,10 +13827,10 @@ index 0000000..6a38920
 +};
 diff --git a/src/xrt/compositor/main/quest1_tick_lead.h b/src/xrt/compositor/main/quest1_tick_lead.h
 new file mode 100644
-index 0000000..f16e012
+index 0000000..929beaa
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_tick_lead.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,69 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -13744,6 +13849,13 @@ index 0000000..f16e012
 + * the commit, too little with Steam at work over a stream: with something over the picture it comes Q1_TICK_AFTER_VSYNC_BUSY_NS after it
 + * (2026-12-24, docs/performance.md); a game alone keeps the pose that is fresher.
 + *
++ * And with the GPU full there (the room view, a stream and SteamVR's settings scrolled), warps that take 7 ms from the tick to their commit
++ * at rest now and then take 9 to 10: a CPU busy when the mesh is made, a batch that lets go of the GPU late. Each such commit misses its
++ * vsync, the one after it waits for that one in the kernel, and the tick after that has nothing to do (`commit_late`): 5 to 10 pictures a
++ * second gone. So after a commit that came close to its vsync the ticks come Q1_TICK_EARLY_NS before the vsync before, for as long as that goes
++ * on: the time of a warp is then a period and that, and what is late by less no longer shows. The head's pose is that much older, which
++ * is why it is not so all the time (2026-12-25, docs/performance.md).
++ *
 + * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
 + */
 +#pragma once
@@ -13757,6 +13869,11 @@ index 0000000..f16e012
 +#define Q1_TICK_LEAD_ALONE 72u
 +#define Q1_TICK_AFTER_VSYNC_NS 1200000
 +#define Q1_TICK_AFTER_VSYNC_BUSY_NS 300000
++//! With the GPU full: the tick comes this long before the vsync that is a period before the one its commit is for
++#define Q1_TICK_EARLY_NS 1000000
++//! From a tick to its commit this much less than a period is close, and for how long after one the ticks come early
++#define Q1_TICK_CLOSE_NS 1300000
++#define Q1_TICK_EARLY_HOLD_NS 2000000000ll
 +
 +//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them. `period`: a vsync's.
 +static inline int64_t
@@ -13767,6 +13884,21 @@ index 0000000..f16e012
 +	const int64_t lead = long_alone ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
 +	const int64_t most = period - (long_alone ? Q1_TICK_AFTER_VSYNC_NS : Q1_TICK_AFTER_VSYNC_BUSY_NS);
 +	return lead < most ? lead : most;
++}
++
++//! At each vsync: whether the ticks come early from here on. `took`: from the last tick to its commit's end, less what the commit waited in
++//! the kernel (0: none); `lead`: q1_tick_lead's; `until`: until when they do. Only where the ticks come right after the vsync already.
++static inline bool
++q1_tick_early(int64_t *until, int64_t took, int64_t lead, int64_t period, int64_t now)
++{
++	if (lead < period - Q1_TICK_AFTER_VSYNC_BUSY_NS) {
++		*until = 0;
++		return false;
++	}
++	if (took > period - Q1_TICK_CLOSE_NS) {
++		*until = now + Q1_TICK_EARLY_HOLD_NS;
++	}
++	return now < *until;
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_edge.h b/src/xrt/compositor/main/quest1_warp_edge.h
 new file mode 100644
@@ -15254,10 +15386,10 @@ index 0000000..67a8433
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..ace8446
+index 0000000..882e043
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,684 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -15332,7 +15464,7 @@ index 0000000..ace8446
 +		    q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
 +		const uint32_t hz = q1_refresh_hz(&s->r);
 +		if (d != 0) {
-+			CHECK(on);
++			CHECK(on || (d == Q1_REFRESH_POWER && (hz == Q1D_HZ_BASE || (s->r.trusted & 1u << s->r.now) != 0)));
 +			CHECK((d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER)) != (Q1_REFRESH_WRITE | Q1_REFRESH_POWER));
 +		}
 +		if (d & Q1_REFRESH_TRIAL) {
@@ -15490,6 +15622,80 @@ index 0000000..ace8446
 +	CHECK(!s.failed && s.panels == 90);
 +}
 +
++//! One choice, one change (worn, 2026-12-25): the choices of that session, second by second, on panels worn at every rate before
++static void
++test_one_choice(void)
++{
++	const uint32_t all = 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4;
++	struct sim s;
++	// from any rate to any other: one change, with one dark moment if 104 is one of the two and none otherwise. The rates below 104 are live, so
++	// 104 to 90 is the power-up and then a write nobody sees, soon after it
++	const uint32_t hz[] = {72, 60, 80, 90, 104};
++	for (int a = 0; a < 5; a++) {
++		for (int b = 0; b < 5; b++) {
++			s = headset(BOTH);
++			q1_refresh_start(&s.r, BOTH, 72, all);
++			run(&s, hz[a], true, true, 10000 * MS);
++			s.powers = s.writes = 0;
++			run(&s, hz[b], true, true, hz[a] == 104 || hz[b] == 104 ? 2300 * MS : 700 * MS);
++			CHECK(s.panels == hz[b]);
++			run(&s, hz[b], true, true, 60000 * MS);
++			CHECK(s.panels == hz[b] && s.resets == 0);
++			CHECK(s.powers == (a != b && (hz[a] == 104 || hz[b] == 104)));
++			CHECK(s.writes == (a != b && hz[b] != 104 && !(hz[a] == 104 && hz[b] == 72)));
++		}
++	}
++	// 13:24:37 to :45, a list gone through, one to two seconds at each: 104, 90, 80, 72, 60, 90. It was 2 dark moments of the panels
++	// and 9 of SteamVR's own; 104 was stopped at for 1.6 s, so it still comes and goes. Quicker, nobody sees a thing
++	const struct { uint32_t hz; int ms; } list[] = {{104, 1560}, {90, 1700}, {80, 1350}, {72, 780}, {60, 1690}, {90, 10000}};
++	for (int quick = 0; quick < 2; quick++) {
++		s = headset(BOTH);
++		q1_refresh_start(&s.r, BOTH, 72, all);
++		run(&s, 90, true, true, 5000 * MS);
++		s.powers = s.writes = 0;
++		for (unsigned i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
++			run(&s, list[i].hz, true, true, (i == 5 ? list[i].ms : quick ? 300 : list[i].ms) * MS);
++		}
++		CHECK(s.panels == 90 && s.powers <= (quick ? 0 : 2));
++		CHECK(!quick || s.writes == 0);
++	}
++	// SteamVR's word for a moment (its own 72 between an app and the next, a vrserver that ends): nothing
++	s = headset(BOTH);
++	q1_refresh_start(&s.r, BOTH, 72, all);
++	run(&s, 104, true, true, 5000 * MS);
++	s.powers = s.writes = 0;
++	run(&s, 72, true, true, 1000 * MS);
++	run(&s, 104, true, true, 20000 * MS);
++	CHECK(s.powers + s.writes == 0 && s.panels == 104);
++	// 104 as a stream starts, 53 underruns within a tenth of a second and none after (13:22:41): no second dark moment
++	s = headset(BOTH);
++	q1_refresh_start(&s.r, BOTH, 72, all);
++	run(&s, 90, true, true, 5000 * MS);
++	run(&s, 104, true, true, 2100 * MS);
++	CHECK(s.panels == 104 && s.powers == 1);
++	s.underruns += 53;
++	run(&s, 104, true, true, 60000 * MS);
++	CHECK(s.powers == 1 && s.resets == 0 && !s.failed);
++	// the stream over, the headset off: 90 again as it is put on, without 104 first
++	s.panels = 104;
++	s.powers = s.writes = 0;
++	run(&s, 90, false, false, 10000 * MS);
++	CHECK(s.powers == 1 && s.writes == 0 && s.kernel == 72);
++	run(&s, 90, true, true, 1000 * MS);
++	CHECK(s.panels == 90 && s.powers == 1 && s.writes == 1);
++	// and the other way round, to a rate it was worn at
++	run(&s, 104, false, false, 10000 * MS);
++	CHECK(s.powers == 2 && s.kernel == 104);
++	run(&s, 104, true, true, 60000 * MS);
++	CHECK(s.panels == 104 && s.powers == 2 && s.writes == 1 && !s.failed);
++	// one nobody has worn here waits for somebody to see it
++	s = headset(BOTH);
++	run(&s, 104, false, false, 10000 * MS);
++	CHECK(s.powers + s.writes == 0 && !s.trial);
++	run(&s, 104, true, true, 5000 * MS);
++	CHECK(s.panels == 104 && s.powers == 1 && s.trial);
++}
++
 +static void
 +test_not_offered(void)
 +{
@@ -15536,7 +15742,7 @@ index 0000000..ace8446
 +		s.stuck = how == 1;
 +		s.underruns_step = how == 2 ? 9 : 0;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, 60, true, true, (how == 1 ? 6500 : 1900) * MS); // (a write that changed nothing is made again first)
++		run(&s, 60, true, true, (how == 1 ? 7000 : 2300) * MS); // (a write that changed nothing is made again first)
 +		CHECK(s.failed && s.panels == 72 && s.trial);
 +		run(&s, 60, true, true, 60000 * MS);
 +		CHECK(s.panels == 72 && s.powers == 0 && s.writes == (how == 1 ? 2 + Q1_REFRESH_LOST : 2));
@@ -15577,11 +15783,11 @@ index 0000000..ace8446
 +		s.stuck = true;
 +		run(&s, hz, true, true, (hz == 104 ? 180000 : 10000) * MS); // (104: power-ups in between, below)
 +		CHECK(s.failed && s.kernel == 72 && s.trial);
-+		// the display engine cannot feed them: back within a second, and not again however long it is asked for
++		// the display engine cannot feed them: back within a second of the change, and not again however long it is asked for
 +		s = headset(BOTH);
 +		s.bad_hz = hz;
 +		s.underruns_step = 9;
-+		run(&s, hz, true, true, 1200 * MS);
++		run(&s, hz, true, true, (hz == 104 ? 2700 : 1600) * MS);
 +		CHECK(s.failed && s.panels == 72);
 +		run(&s, hz, true, true, 600000 * MS);
 +		CHECK(s.panels == 72 && s.writes + s.powers == 2);
@@ -15596,7 +15802,7 @@ index 0000000..ace8446
 +		s.bad_hz = hz;
 +		s.dark = true;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, hz, true, true, (hz == 104 ? 3400 : 1700) * MS); // (104: one more power-up first)
++		run(&s, hz, true, true, (hz == 104 ? 4900 : 2100) * MS); // (104: one more power-up first)
 +		CHECK(s.failed && s.panels == 72 && s.resets == (hz == 104));
 +		// where its signal is not to be had, it says nothing
 +		s = headset(BOTH);
@@ -15621,7 +15827,7 @@ index 0000000..ace8446
 +		CHECK(s.failed && q1_refresh_hz(&s.r) == 72);
 +		// the way back does not take at first: insisted on
 +		s = headset(BOTH);
-+		run(&s, hz, true, true, 1000 * MS);
++		run(&s, hz, true, true, 2000 * MS);
 +		s.stuck = true;
 +		run(&s, 72, true, true, 8000 * MS);
 +		CHECK(s.panels == hz);
@@ -15644,7 +15850,7 @@ index 0000000..ace8446
 +	for (int i = 0; i < 3; i++) {
 +		const uint32_t hz = (uint32_t[]){90, 80, 60}[i];
 +		struct sim s = headset(BOTH);
-+		s.deaf_ns = 300 * MS;
++		s.deaf_ns = 150 * MS;
 +		run(&s, hz, false, false, 5000 * MS);
 +		run(&s, hz, true, true, 1000 * MS);
 +		CHECK(s.panels == hz && s.writes == 1 && !s.failed);
@@ -15700,9 +15906,10 @@ index 0000000..ace8446
 +		s = headset(BOTH);
 +		q1_refresh_start(&s.r, BOTH, 72, 1u << 3 | 1u << 4);
 +		run(&s, 104, true, true, 5000 * MS);
-+		s.wrong = 2; // the power-up to 72 ends one and begins another
-+		run(&s, late ? 72 : 90, true, true, 200 * MS);
-+		run(&s, 90, true, true, 5000 * MS);
++		run(&s, late ? 72 : 90, true, true, 1600 * MS);
++		CHECK(s.powers == 2);
++		s.wrong = 1; // the power-up to 72
++		run(&s, 90, true, true, 7000 * MS);
 +		CHECK(s.wrong == 0 && s.resets == 1 && !s.failed && s.panels == 90 && s.r.failed == 0);
 +	}
 +	// at 104
@@ -15853,6 +16060,7 @@ index 0000000..ace8446
 +	test_vsync_from();
 +	test_panels();
 +	test_change();
++	test_one_choice();
 +	test_not_offered();
 +	test_auo();
 +	test_off();
@@ -15950,10 +16158,10 @@ index 0000000..9990768
 +}
 diff --git a/src/xrt/compositor/main/test_tick_lead.c b/src/xrt/compositor/main/test_tick_lead.c
 new file mode 100644
-index 0000000..304ece5
+index 0000000..bace083
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_tick_lead.c
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,80 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_tick_lead.h. Build: gcc -std=gnu11 -O2 test_tick_lead.c -o test_tick_lead
@@ -16014,6 +16222,21 @@ index 0000000..304ece5
 +		q1_tick_lead(&n, true, P60);
 +	}
 +	CHECK(q1_tick_lead(&n, true, P60) == Q1_TICK_LEAD_STREAM_NS);
++	// ticks that come early: after a commit close to its vsync, until two seconds went by without one
++	const int64_t s = 1000000000, busy = P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS;
++	int64_t until = 0, now = 5 * s;
++	CHECK(!q1_tick_early(&until, 0, busy, P104, now));
++	CHECK(!q1_tick_early(&until, 7100000, busy, P104, now)); // the room view and a stream, at rest
++	CHECK(q1_tick_early(&until, 9100000, busy, P104, now));
++	CHECK(q1_tick_early(&until, 7100000, busy, P104, now + s));
++	CHECK(q1_tick_early(&until, 8800000, busy, P104, now + s)); // (one more close one)
++	CHECK(q1_tick_early(&until, 7100000, busy, P104, now + 5 * s / 2));
++	CHECK(!q1_tick_early(&until, 7100000, busy, P104, now + 3 * s));
++	// a game alone, whose tick comes later on purpose, and 72 Hz, which has the time: never
++	CHECK(!q1_tick_early(&until, 9600000, P104 - Q1_TICK_AFTER_VSYNC_NS, P104, now));
++	CHECK(!q1_tick_early(&until, 13500000, Q1D_TICK_LEAD_NS, P72, now));
++	CHECK(q1_tick_early(&until, 10500000, P90 - Q1_TICK_AFTER_VSYNC_BUSY_NS, P90, now));
++	CHECK(!q1_tick_early(&until, 0, Q1D_TICK_LEAD_NS, P72, now) && until == 0);
 +	if (fails == 0) {
 +		printf("ok\n");
 +	}
@@ -19861,10 +20084,10 @@ index 0000000..94c4cf1
 +}
 diff --git a/src/xrt/compositor/main/quest1_page.h b/src/xrt/compositor/main/quest1_page.h
 new file mode 100755
-index 0000000..14fd92d
+index 0000000..0219caa
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_page.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,301 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -20111,6 +20334,21 @@ index 0000000..14fd92d
 +/*
 + * The warp's cells.
 + */
++
++//! From how many texels of the panel's texture a pixel of the panels on its half-size level is read, and down to how many it stays so.
++//! SteamVR's settings (1860x2048) have 2.05: bilinear reads leave texels out there, and the full size costs the warp 1 ms more, its texels
++//! lying apart in memory, uncompressed (over a stream at 104 Hz, 2026-12-25). Against the picture filtered as it should be, the half size
++//! is the closer one from 1.7 on: 11.0 of 255 off at 1.87, the full size 12.9; at 1.5 it is 13.2 to 9.3 (docs/performance.md).
++#define Q1_PAGE_HALF_FROM 1.72f
++#define Q1_PAGE_HALF_TO 1.6f
++
++//! The level of a panel's texture that the warp reads, 0 or 1, at `density` texels a pixel (0: not known); `was` the last one's.
++//! `levels`: 1 when it has no half size, or one that may be older than its picture, as Steam's page (quest1_page_ring.h)
++static inline uint32_t
++q1_page_level(uint32_t was, float density, uint32_t levels)
++{
++	return levels > 1 && (density >= Q1_PAGE_HALF_FROM || (was == 1 && (density >= Q1_PAGE_HALF_TO || density <= 0))) ? 1 : 0;
++}
 +
 +//! Of a vertex whose three channels lie at uv (u, v each) in the frame's buffer: bits 0-3 when all three are left of the page's rectangle,
 +//! right of it, above, below; bit 4 when all three are in it
@@ -21170,10 +21408,10 @@ index 0000000..d5f6389
 +};
 diff --git a/src/xrt/compositor/main/test_page.c b/src/xrt/compositor/main/test_page.c
 new file mode 100755
-index 0000000..cbde18e
+index 0000000..62ee42f
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_page.c
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,188 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_page.c: quest1_page.h: the texture coordinates of a place in the eye's buffer are those of the point SteamVR's vertex shader puts
@@ -21351,6 +21589,12 @@ index 0000000..cbde18e
 +	CHECK(!q1_page_fits(&p, cut, 2, clear, 2, &nc));
 +	const struct q1_page_other many[3] = {hidden, hidden, hidden};
 +	CHECK(q1_page_fits(&p, many, 2, clear, 2, &nc) && nc == 2 && !q1_page_fits(&p, many, 3, clear, 2, &nc));
++	// the level of its texture that is read: a page near its own size stays whole, SteamVR's settings, on the dashboard at 2.05, do not
++	CHECK(q1_page_level(0, 1.45f, 11) == 0 && q1_page_level(0, 2.05f, 11) == 1 && q1_page_level(1, 2.05f, 11) == 1);
++	CHECK(q1_page_level(0, 1.66f, 11) == 0 && q1_page_level(1, 1.66f, 11) == 1); // (a head that moves a little does not switch it)
++	CHECK(q1_page_level(1, 1.5f, 11) == 0);
++	CHECK(q1_page_level(1, 0, 11) == 1 && q1_page_level(0, 0, 11) == 0); // (no whole cell of it in view: as it was)
++	CHECK(q1_page_level(1, 3, 1) == 0); // it has no half size, or one that is older than the picture
 +	if (!fails) {
 +		printf("test_page: all checks passed (%d panels)\n", made);
 +	}
@@ -21358,10 +21602,10 @@ index 0000000..cbde18e
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_soa.h b/src/xrt/compositor/main/quest1_warp_soa.h
 new file mode 100755
-index 0000000..bce774c
+index 0000000..f1eae5f
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_soa.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,292 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -21599,6 +21843,25 @@ index 0000000..bce774c
 +	}
 +}
 +
++//! How many texels of a panel's texture (w x h) there are for each pixel of the panels, in the cells wholly in it: from its coordinates `o`
++//! at the vertices (q1_soa_page) of the `rows` rows of `row` from `from` on. A cell is `pixels` large. 0: no such cell
++static inline float
++q1_soa_density(const struct q1_soa *o, const uint8_t *mask, int row, int from, int rows, float w, float h, float pixels)
++{
++	const float *restrict u = o->u[1], *restrict v = o->v[1];
++	float sum = 0;
++	int n = 0;
++	for (int j = from; j + 1 < from + rows; j++) {
++		for (int i = j * row; i < j * row + row - 1; i++) {
++			if (mask[i] & mask[i + 1] & mask[i + row] & mask[i + row + 1] & 0x10) {
++				sum += fabsf((u[i + 1] - u[i]) * (v[i + row] - v[i]) - (u[i + row] - u[i]) * (v[i + 1] - v[i]));
++				n++;
++			}
++		}
++	}
++	return n > 0 ? sqrtf(sum * w * h / ((float)n * pixels)) : 0;
++}
++
 +//! q1_page_mask of each vertex
 +static inline void
 +q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)
@@ -21637,10 +21900,10 @@ index 0000000..bce774c
 +#endif
 diff --git a/src/xrt/compositor/main/test_warp_soa.c b/src/xrt/compositor/main/test_warp_soa.c
 new file mode 100755
-index 0000000..18b61c6
+index 0000000..1cf4a93
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_soa.c
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_warp_soa.c: quest1_warp_soa.h gives what the functions for one vertex give (quest1_page.h, quest1_warp_cover.h), and what
@@ -21762,6 +22025,22 @@ index 0000000..18b61c6
 +	}
 +	CHECK(filled > 5 && left > 5);
 +	CHECK(core > 100 && blend > 100);
++	{ // how many texels a pixel: a panel of 1860x2048 texels over cells of 36x40 pixels, turned, with 2 texels a pixel
++		static struct q1_soa d;
++		static uint8_t m[41 * 41];
++		const float c = cosf(0.3f) * 2, si = sinf(0.3f) * 2;
++		for (int j = 0; j < 41; j++) {
++			for (int i = 0; i < 41; i++) {
++				const float x = 36.0f * (float)i, y = 40.0f * (float)j;
++				d.u[1][j * 41 + i] = (x * c - y * si) / 1860, d.v[1][j * 41 + i] = (x * si + y * c) / 2048;
++				m[j * 41 + i] = i > 10 && i < 20 && j > 5 && j < 15 ? 0x10 : 0;
++			}
++		}
++		CHECK(fabsf(q1_soa_density(&d, m, 41, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
++		CHECK(fabsf(q1_soa_density(&d, m, 41, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
++		CHECK(q1_soa_density(&d, m, 41, 20, 21, 1860, 2048, 36 * 40) == 0);
++		CHECK(q1_soa_density(&d, m, 41, 0, 0, 1860, 2048, 36 * 40) == 0);
++	}
 +	// the rows a panel needs: every cell that is not beside it has its corners in them
 +	for (int round = 0; round < 2000; round++) {
 +		uint8_t m[41 * 41];

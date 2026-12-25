@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - env:
           ACTOR: ${{ github.triggering_actor }}
         run: |
@@ -67,7 +67,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: n
         run: echo "version=$(python3 tools/ci/releases.py next --version "$VERSION")" >> "$GITHUB_OUTPUT"
 
@@ -84,12 +84,12 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sh tools/ci/app-tools.sh
       - env:
           VERSION: ${{ needs.number.outputs.version }}
         run: sh app/build.sh "$VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app-${{ matrix.os }}
           path: |
@@ -114,11 +114,11 @@ jobs:
       TRIED: ${{ inputs.tried_on_a_headset }}
       APP: ${{ inputs.app }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # is it on main, and the notes since the last release
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.app
         with:
           pattern: app-*
@@ -143,7 +143,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           TAG=$(python3 tools/ci/releases.py last)
           [ -n "$TAG" ] || { echo "::error::there is no release to withdraw"; exit 1; }
@@ -164,7 +164,7 @@ jobs:
       ACTOR: ${{ github.event.sender.login }}
     steps:
       # main's checks, not those of the released commit
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0

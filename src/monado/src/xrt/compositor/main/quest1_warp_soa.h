@@ -235,6 +235,25 @@ q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *f, struct q1_soa
 	}
 }
 
+//! How many texels of a panel's texture (w x h) there are for each pixel of the panels, in the cells wholly in it: from its coordinates `o`
+//! at the vertices (q1_soa_page) of the `rows` rows of `row` from `from` on. A cell is `pixels` large. 0: no such cell
+static inline float
+q1_soa_density(const struct q1_soa *o, const uint8_t *mask, int row, int from, int rows, float w, float h, float pixels)
+{
+	const float *restrict u = o->u[1], *restrict v = o->v[1];
+	float sum = 0;
+	int n = 0;
+	for (int j = from; j + 1 < from + rows; j++) {
+		for (int i = j * row; i < j * row + row - 1; i++) {
+			if (mask[i] & mask[i + 1] & mask[i + row] & mask[i + row + 1] & 0x10) {
+				sum += fabsf((u[i + 1] - u[i]) * (v[i + row] - v[i]) - (u[i + row] - u[i]) * (v[i + 1] - v[i]));
+				n++;
+			}
+		}
+	}
+	return n > 0 ? sqrtf(sum * w * h / ((float)n * pixels)) : 0;
+}
+
 //! q1_page_mask of each vertex
 static inline void
 q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)

@@ -16,6 +16,13 @@
  * the commit, too little with Steam at work over a stream: with something over the picture it comes Q1_TICK_AFTER_VSYNC_BUSY_NS after it
  * (2026-12-24, docs/performance.md); a game alone keeps the pose that is fresher.
  *
+ * And with the GPU full there (the room view, a stream and SteamVR's settings scrolled), warps that take 7 ms from the tick to their commit
+ * at rest now and then take 9 to 10: a CPU busy when the mesh is made, a batch that lets go of the GPU late. Each such commit misses its
+ * vsync, the one after it waits for that one in the kernel, and the tick after that has nothing to do (`commit_late`): 5 to 10 pictures a
+ * second gone. So after a commit that came close to its vsync the ticks come Q1_TICK_EARLY_NS before the vsync before, for as long as that goes
+ * on: the time of a warp is then a period and that, and what is late by less no longer shows. The head's pose is that much older, which
+ * is why it is not so all the time (2026-12-25, docs/performance.md).
+ *
  * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
  */
 #pragma once
@@ -29,6 +36,11 @@
 #define Q1_TICK_LEAD_ALONE 72u
 #define Q1_TICK_AFTER_VSYNC_NS 1200000
 #define Q1_TICK_AFTER_VSYNC_BUSY_NS 300000
+//! With the GPU full: the tick comes this long before the vsync that is a period before the one its commit is for
+#define Q1_TICK_EARLY_NS 1000000
+//! From a tick to its commit this much less than a period is close, and for how long after one the ticks come early
+#define Q1_TICK_CLOSE_NS 1300000
+#define Q1_TICK_EARLY_HOLD_NS 2000000000ll
 
 //! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them. `period`: a vsync's.
 static inline int64_t
@@ -39,4 +51,19 @@ q1_tick_lead(uint32_t *n, bool alone, int64_t period)
 	const int64_t lead = long_alone ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
 	const int64_t most = period - (long_alone ? Q1_TICK_AFTER_VSYNC_NS : Q1_TICK_AFTER_VSYNC_BUSY_NS);
 	return lead < most ? lead : most;
+}
+
+//! At each vsync: whether the ticks come early from here on. `took`: from the last tick to its commit's end, less what the commit waited in
+//! the kernel (0: none); `lead`: q1_tick_lead's; `until`: until when they do. Only where the ticks come right after the vsync already.
+static inline bool
+q1_tick_early(int64_t *until, int64_t took, int64_t lead, int64_t period, int64_t now)
+{
+	if (lead < period - Q1_TICK_AFTER_VSYNC_BUSY_NS) {
+		*until = 0;
+		return false;
+	}
+	if (took > period - Q1_TICK_CLOSE_NS) {
+		*until = now + Q1_TICK_EARLY_HOLD_NS;
+	}
+	return now < *until;
 }

@@ -913,3 +913,30 @@ until it started anew. 72, 80 and 90 were right every time.
 - A power-up without a vsync is now a fault of the power-up, not of the rate (`quest1_refresh.h`, `Q1_REFRESH_MISSES`, `Q1_REFRESH_REST`): tried again, three
   times, then after a rest of 20 seconds, and the rate stays on offer. `test_refresh.c`. **Seen on the headset only with power-ups that went well.**
 - During a stream the PC writes its own rate again two seconds after a change made on the headset: the panels go back to the stream's.
+
+## 2026-12-25: one choice, one change
+
+Worn: "far too many fades as the rate changes, sometimes at random with nobody touching the setting", and 72 Hz by itself. In that session's 31 minutes vrcompositor
+was asked for 44 changes of rate; 12 of them were our own driver's corrections, which nobody had asked for. What was behind it, each cause apart:
+
+| What was seen | Cause | Now |
+| --- | --- | --- |
+| A fade at every change, also from 90 to 80, and at a Quest game's start and end | vrcompositor's own: it fades to black over 0.07 s, changes, and comes back, whenever the rate it presents at moves by 0.1 Hz or more, unless the headset's driver says no with `Prop_Hmd_BlankOnFramerateChange_Bool` (2099, not in the public headers; read in 2.19.3 at 0x63ca8) | `driver_quest1` says no |
+| One to three more fades in the seconds after each change, "at random" | Ours. The rates told to SteamVR were those measured. The estimate moves by up to half a Hz in the first seconds at a rate (103.28, 103.54, 103.65), and `driver_quest1` wrote each into SteamVR's setting to keep it "exact" | The rates are fixed: 59.849, 71.818, 79.798, 89.773, 103.738 (`q1d_rate_mhz`) |
+| A list gone through from 104 to 60 and back to 90: each step a change | Every value was asked of the panels at once | Once it has stood for 0.4 s; 1.5 s if the panels have to be powered down and up for it |
+| 104 to 90: two changes of the panels | 72 is on the way, by the power-up; 90 is live, and was written half a second and more later | The same way (the kernel's power-up knows 72 and 104 only), one dark moment, and 90 0.3 s sooner |
+| A second dark moment at 104 as a stream started | 53 underruns in a tenth of a second, taken for a power-up gone wrong (8 were enough) | They have to keep coming: in 4 looks of a tenth of a second |
+| Dark once more just after the headset was put on | A rate had been chosen, or a stream had ended, while it lay on the table: the panels came up at 104, then changed | They come up on the right link (`power_on_fps` written while they are off) |
+| 72 instead of 90 on a headset that nobody wore | Something wrote SteamVR's setting, below | Put back within half a second |
+
+**The rate has one owner.** SteamVR's setting `steamvr/preferredRefreshRate` holds it. `rate_choice.h` says what counts as a choice: what is written there while somebody wears the headset, or
+in the three seconds after it was taken off. Anything else is put back, and `vrserver.txt` says so ("which nobody chose"). Nobody loses a way to choose by it: no program of ours changes the rate of
+a running SteamVR, and what a PC watching by Remote Play clicks or types does not reach the headset (`src/rpspectator`). Two things have a rate of their own, and give it back at their end:
+
+- a stream (`vrlink.client`), which runs at the rate the PC's SteamVR asks for. A start is one change if that is another one, an end is one more;
+- a Quest game, which SteamVR presents at 72, with the panels at the rate chosen (`quest1_rate_lock.h`): nothing of the panels changes.
+
+**Who wrote 72 at 13:13:49 is not known.** The headset had been off the head for two minutes. The file was saved three times within a second, then vrcompositor changed to 71.818 Hz, which is `driver_quest1`'s
+own correction of a 72 written by something else. It was not Steam's performance manager, as first thought: its log (`systemperfmanager.txt`) ends at Steam's start, 5 minutes before. Steam's client and its pages have the
+setting's name nowhere; they reach it only through SteamVR's dashboard page, by the quick menu's slider and its "reset" (which gives SteamVR's default, 90). None of our programs writes it. So an
+input to that slider is the likeliest, and is not shown.
