@@ -7,12 +7,14 @@
 #include "quest1_pagecut.c"
 #include "quest1_roomview.c"
 #include "quest1_walls.c"
+#include "quest1_screenlight.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                                        VkSubpassContents contents)
 {
 	QS_TRACE_NEXT(PFN_vkCmdBeginRenderPass, "vkCmdBeginRenderPass")
 	su_flush(cb); // (quest1_sameupdate.c)
+	qsl_pass(cb, bi->framebuffer);
 	static PFN_vkCmdClearAttachments clear_attachments;
 	if (!clear_attachments)
 		clear_attachments = (PFN_vkCmdClearAttachments)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdClearAttachments");
@@ -426,7 +428,7 @@ static const char *qs_drawn_name(VkCommandBuffer cb)
 static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi)
 {
 	QS_TRACE_NEXT(PFN_vkCmdDraw, "vkCmdDraw")
-	if (qs_skipping(cb))
+	if (qs_skipping(cb) || qsl_draw(cb, false, vc))
 		return;
 	const enum qbd_is is = qbd_before_draw(cb, vc);
 	if (is == QBD_IS_LEFT_OUT)
@@ -458,6 +460,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
+	if (qsl_draw(cb, true, n))
+		return; // the light of a 2D stream's screen: another frame's part of it
 	if (qw_draw(cb, n, ic, fi, vo, fin))
 		return; // the play area's walls: with the app's picture
 	if (qrv_draw(cb, n, ic, fi, vo, fin, next))

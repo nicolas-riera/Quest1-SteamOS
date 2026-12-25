@@ -3770,3 +3770,42 @@ About the first table:
 - With the change vrcompositor's part of the GPU in that time is 75 to 79 % instead of 96 to 101 (but for the real first stream: 98 %), and its frames are still fewer than the panels'. **What holds it then is not known**:
   the sampler of the processes was held up itself in those moments. SteamVR's web page (120 to 180 % of a CPU) and Steam's (75 to 185 %) are the busiest.
 - A headset at 72 or 90 has the panels dark for 0.6 s about a second after the first picture: the PC asks for 104.
+
+## 2026-12-25: Steam Link in 2D: 17 pictures a second of the PC's 60 (issue #184)
+
+Worn at 90 Hz a 2D stream was not smooth, and worse with the room view on. Reproduced on the bench with a real stream of BALL x PIT (its title), the
+dashboard with the game's screen on show, a recorded head motion, two controllers that move, Wi-Fi alone. The stream client now writes in its log every
+10 s how many pictures it handed to SteamVR and how many refreshes the panels kept each (`quest1_streamovr.c`), the counts below.
+
+| Pictures of the game a second | 90 Hz | 90 Hz, room view | 72 Hz | 72 Hz, room view |
+| --- | ---: | ---: | ---: | ---: |
+| As installed before | 17.5 | 17.1 | 37 | 32 to 44 |
+| The client above the pages, no wait after a long turn | 24 | 22 | | |
+| ... and the screen's light in parts | **58.0, 58.8** | **58.2, 56.4** | **59.2, 59.8** | **60.1, 59.4** |
+| ... the light whole again, by turns in the same stream | 30.4, 26.8 | 22.0, 20.3 | | |
+
+**Where the time went.** A picture asks 1.8 ms of GPU of the client, in four small batches (kgsl trace), and they waited 22 to 32 ms in the queue: vrcompositor's
+frames took more than a refresh together with Monado's warp, two or three of them were always ahead, and the client waits for the GPU before it takes the next
+picture. So a frame of vrcompositor's was timed pass by pass (`/tmp/quest1-gputime`). While a 2D stream is on its big screen SteamVR lights the
+surroundings with the screen's picture: 512x512, blurred down to 4x4, then what the floor gets of it and its reflection, 24 passes and 3 ms, before the
+eyes, in every frame, whether the picture changed or not. **With the room view on no surroundings are drawn, and it made the light all the same.**
+
+**The light in parts** (`src/vklayer-steamvr/quest1_screenlight.c`, `quest1_screen_light.h`): its textures keep what they hold, so the layer leaves out the draws of
+the parts whose turn it is not. A frame makes one part at most, all of it in six frames (12 times a second at 72 Hz, 15 at 90), and none with the room view.
+vrcompositor's frames at 90 Hz: 82 -> 89.8 a second, and done 8 to 9 ms after their present instead of 25 to 29. "wholelight" in `/tmp/quest1-layer` turns it
+off, to compare. **The picture is the same**: four snapshots of the panels, the head still, the light whole and in parts by turns, the game's title moving: two with the
+whole light differ by 1.38 of 255 in the mean, one of each by 1.30 and 1.35, and the glow on the floor is there in all of them. A screen that flashes lights the floor
+up to 80 ms late now. Not judged worn yet.
+
+Before that, the same day:
+
+- **The client on vrcompositor's ring** (`quest1_gpu_ring.h`): below it each of its batches was also taken off the GPU by every frame.
+- **No wait for SteamVR's next frame after a turn longer than a refresh** (`quest1_stream_pace.h`): it added up to a whole one to a picture that was there.
+- **A late frame is waited for** (`quest1_late_frame.h`), 120 ms at most: at 30 ms the client starts the decoder all over, 4 to 5 pictures lost. None in the
+  streams above.
+
+**Tried and left:** SteamVR's own switch, `dashboard.enableLTCReflections` = false. It is read as SteamVR starts, and gives other surroundings, a floor with a grid, which the
+layer does not know as such: they were drawn whole in each frame, and the game had 30 to 34 pictures a second.
+
+**Left:** the PC sends 60 a second whatever the panels' rate, so at 90 Hz a picture stays for one refresh, then two. `--framerate 90` for the client changes nothing.
+The PC's log says "maximum capture: 1920x1080 -nan(ind) FPS": the client tells it no valid rate. Not looked into yet.

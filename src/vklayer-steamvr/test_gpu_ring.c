@@ -17,6 +17,8 @@ int main(void)
 	    {"vrwebhelper", false, true},     // SteamVR's UI
 	    {"vrcompositor", false, false},   // the compositor itself
 	    {"q1-ptprovider", false, false},  // the cameras' picture for the room view, beside it
+	    {"streaming_client", false, false}, // a 2D stream's pictures, beside it too (issue #184)
+	    {"vrlink", false, false},         // Steam Link VR's client: vrcompositor copies its pictures
 	    {"q1apps", false, false},         // our overlays
 	    {"chromium", false, false},       // only the Flatpak's process name
 	    {NULL, false, false},
@@ -27,8 +29,10 @@ int main(void)
 			        c[i].low ? "low" : "default");
 			fails++;
 		}
-	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // vrcompositor and the cameras' picture are above the others
-		fails += q1_high_ring_process(c[i].prog) != (c[i].prog && (!strcmp(c[i].prog, "vrcompositor") || !strcmp(c[i].prog, "q1-ptprovider")));
+	// vrcompositor, the cameras' picture and a 2D stream's are above the others
+	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++)
+		fails += q1_high_ring_process(c[i].prog) !=
+		         (c[i].prog && (!strcmp(c[i].prog, "vrcompositor") || !strcmp(c[i].prog, "q1-ptprovider") || !strcmp(c[i].prog, "streaming_client")));
 	if (fails)
 		return 1;
 	printf("ok\n");

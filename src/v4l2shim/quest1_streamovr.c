@@ -1,8 +1,8 @@
 // libquest1_streamovr.so: libopenvr_api.so for Steam's stream client, and for it only (it is found under that name in
 // /usr/local/lib/quest1-streamclient, first in the client's library path, see quest1_streamclient.c). Everything goes
-// to Valve's libopenvr_api.so next to the client, except one call: DestroyOverlay on a dashboard overlay.
+// to Valve's libopenvr_api.so next to the client, except DestroyOverlay on a dashboard overlay, and the wait for SteamVR's next frame.
 //
-// Why (2026-12-12, SteamVR 2.19.3): vrcompositor frees a texture twice when a client destroys a dashboard overlay that
+// Why DestroyOverlay (2026-12-12, SteamVR 2.19.3): vrcompositor frees a texture twice when a client destroys a dashboard overlay that
 // the dashboard has drawn. The dashboard's slot for that overlay holds vrcompositor's own copy of the overlay's
 // picture (its mip-mapped texture) twice: once through a "level of detail" view, and the texture itself in a second
 // field. Clearing the slot (0x70400, from the per-frame release list at 0x64dcc) releases both, but ReleaseTexture
@@ -20,8 +20,11 @@
 // comes right after (HideOverlay can't take it away before: a dashboard overlay's visibility is the dashboard's,
 // PermissionDenied). Other overlays are destroyed as asked.
 //
-// When Valve changes the interface (another IVROverlay version), the table is given as it is: the client works, and
-// the crash is back. Check this file after a SteamVR update (docs/streaming.md).
+// The wait (2026-12-25, issue #184): quest1_stream_pace.h. And every 10 s the client's log line says how many pictures it handed to
+// SteamVR, how long the panels kept each, and where the time went: Steam's own log on the PC has only averages of a whole session.
+//
+// When Valve changes the interface (another IVROverlay version), the table is given as it is: the client works,
+// waits as SDL asks, and the crash is back. Check this file after a SteamVR update (docs/streaming.md).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <limits.h>
@@ -31,20 +34,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "quest1_stream_pace.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
 // IVROverlay_026's function table (openvr_capi.h, the version SDL 3 asks for): 82 entries, DestroyOverlay is the 3rd,
-// CreateDashboardOverlay the 68th
+// WaitFrameSync the 48th, SetOverlayTexture the 61st, CreateDashboardOverlay the 68th
 #define OVERLAY_TABLE "FnTable:IVROverlay_026"
 #define TABLE_SIZE 82
 #define SLOT_DESTROY 2
+#define SLOT_WAIT_FRAME 47
+#define SLOT_SET_TEXTURE 60
 #define SLOT_CREATE_DASHBOARD 67
+// IVRSystem_022's (the same SDL's): GetFloatTrackedDeviceProperty is the 23rd
+#define SYSTEM_TABLE "FnTable:IVRSystem_022"
+#define SLOT_GET_FLOAT 22
+#define PROP_DISPLAY_FREQUENCY 2002
 
 typedef uint64_t handle_t;
 typedef int (*destroy_t)(handle_t);
 typedef int (*create_dashboard_t)(const char *, const char *, handle_t *, handle_t *);
+typedef int (*wait_frame_t)(uint32_t);
+typedef int (*set_texture_t)(handle_t, void *);
+typedef float (*get_float_t)(uint32_t, int, int *);
 
 static void *real_lib;
 static pthread_once_t real_once = PTHREAD_ONCE_INIT;
@@ -117,6 +132,67 @@ static void *table[TABLE_SIZE];
 static void *table_from;
 static destroy_t real_destroy;
 static create_dashboard_t real_create_dashboard;
+static wait_frame_t real_wait_frame;
+static set_texture_t real_set_texture;
+static get_float_t get_float; // NULL with another IVRSystem version: the rate is not known, and every wait is done
+
+// The client's thread that draws, alone: SDL's swap makes both calls
+static __thread struct q1_stream_pace pace;
+static __thread uint64_t rate_ns; // when the rate was last asked for
+
+static uint64_t now_ns(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+static bool is_dashboard(handle_t h)
+{
+	bool is = false;
+	pthread_mutex_lock(&lock);
+	for (unsigned i = 0; h && i < sizeof(dashboard) / sizeof(dashboard[0]); i++)
+		is |= dashboard[i] == h;
+	pthread_mutex_unlock(&lock);
+	return is;
+}
+
+static int set_texture(handle_t h, void *texture)
+{
+	const uint64_t from = now_ns();
+	const int e = real_set_texture(h, texture);
+	if (!is_dashboard(h)) // (SDL's cursor)
+		return e;
+	const uint64_t now = now_ns();
+	if (get_float && now - rate_ns > 1000000000ull) { // it can change during a stream
+		rate_ns = now;
+		int err = 0;
+		const float hz = get_float(0, PROP_DISPLAY_FREQUENCY, &err);
+		q1_stream_rate(&pace, err ? 0 : hz);
+	}
+	if (!pace.since_ns)
+		q1_stream_report_over(&pace, now);
+	q1_stream_picture(&pace, from, now);
+	if (now - pace.since_ns >= 10000000000ull) {
+		const double s = (double)(now - pace.since_ns) / 1e9, n = pace.pictures;
+		fprintf(stderr, "quest1_streamovr: %.1f pictures a second at %.1f Hz, kept 1/2/3/4/more refreshes: %u/%u/%u/%u/%u; handed over in "
+				"%.1f ms (at most %.1f), %u waits of %.1f ms, %u passed over\n",
+		        n / s, pace.period_ns ? 1e9 / (double)pace.period_ns : 0, pace.held[0], pace.held[1], pace.held[2], pace.held[3], pace.held[4],
+		        (double)pace.give_ns / n / 1e6, (double)pace.give_max_ns / 1e6, pace.waited,
+		        pace.waited ? (double)pace.wait_ns / pace.waited / 1e6 : 0, pace.passed);
+		q1_stream_report_over(&pace, now);
+	}
+	return e;
+}
+
+static int wait_frame(uint32_t timeout_ms)
+{
+	const uint64_t from = now_ns();
+	const bool wait = q1_stream_waits(&pace, from);
+	const int e = wait ? real_wait_frame(timeout_ms) : 0;
+	q1_stream_waited(&pace, wait, from, now_ns());
+	return e;
+}
 
 static int create_dashboard(const char *key, const char *name, handle_t *main, handle_t *thumb)
 {
@@ -158,8 +234,12 @@ static void *overlay_table(void *t)
 		memcpy(table, t, sizeof(table));
 		real_destroy = (destroy_t)table[SLOT_DESTROY];
 		real_create_dashboard = (create_dashboard_t)table[SLOT_CREATE_DASHBOARD];
-		if (real_destroy && real_create_dashboard) {
+		real_wait_frame = (wait_frame_t)table[SLOT_WAIT_FRAME];
+		real_set_texture = (set_texture_t)table[SLOT_SET_TEXTURE];
+		if (real_destroy && real_create_dashboard && real_wait_frame && real_set_texture) {
 			table[SLOT_DESTROY] = (void *)destroy;
+			table[SLOT_WAIT_FRAME] = (void *)wait_frame;
+			table[SLOT_SET_TEXTURE] = (void *)set_texture;
 			table[SLOT_CREATE_DASHBOARD] = (void *)create_dashboard;
 			table_from = t;
 		}
@@ -181,6 +261,8 @@ EXPORT void *VR_GetGenericInterface(const char *version, int *err)
 	void *p = f(version, err);
 	if (p && version && !strcmp(version, OVERLAY_TABLE))
 		return overlay_table(p);
+	if (p && version && !strcmp(version, SYSTEM_TABLE))
+		get_float = (get_float_t)((void **)p)[SLOT_GET_FLOAT];
 	return p;
 }
 

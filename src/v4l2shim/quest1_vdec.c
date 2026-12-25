@@ -84,6 +84,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_late_frame.h"
 #include "quest1_v4l2.h"
 
 // --- msm_vidc's private V4L2 additions (kernel include/uapi/linux/{v4l2-controls,videodev2}.h)
@@ -189,7 +190,9 @@ struct q1dec {
 	bool defer;        // ... will be, at the client's first submit to vrcompositor (known_load)
 	uint64_t seq_ns;   // when the stream's first sequence came (for a client that waits with epoll)
 	bool stall_logged;
-	bool low_latency;  // frames in decode order, realtime priority (the client's DISPLAY_DELAY 0)
+	bool low_latency;  // frames in decode order, realtime priority (the client's DISPLAY_DELAY 0, or Steam's stream client)
+	bool stream_client; // Steam's 2D stream client
+	unsigned late_logged;
 	uint64_t clock_ns; // when the turbo clock was last asked for again (keep_clock)
 	bool ten_bit;      // the stream is 10-bit: split mode, 8-bit NV12 frames of 10-bit references (split: set)
 	bool split;
@@ -521,6 +524,9 @@ struct q1dec *q1dec_adopt(int fd)
 	e->rdev = st.st_rdev;
 	e->ino = st.st_ino;
 	e->ion = e->evfd = e->epfd = -1;
+	// Steam's 2D stream client decodes a live stream and doesn't say so (no DISPLAY_DELAY): the driver sized venus's clock by the
+	// 60 pictures a second it takes on average, 11.5 ms from packet to picture, 18 when loaded, and 30 is a reset (2026-12-25)
+	e->stream_client = e->low_latency = !strcmp(program_invocation_short_name, "streaming_client");
 	pthread_mutex_init(&e->mu, NULL);
 	pthread_mutex_lock(&lock);
 	int i = 0; // a free slot, or a stale entry's (left allocated: it may still be in use, see find())
@@ -800,7 +806,8 @@ static void *ev_loop(void *arg)
 
 // poll() of the client on the decoder alone. Steam's stream client gives the first frame 30 ms and starts the
 // decoder all over when it has not come; the firmware's reconfiguration at the first packet takes longer than
-// that. So the wait for the first frame goes on, up to a second after the first packet.
+// that. So the wait for the first frame goes on, up to a second after the first packet; and the stream client's wait for
+// any other late frame a little longer than it asks (quest1_late_frame.h).
 // The driver's events are taken by ev_loop as they come, so the device's POLLPRI can be gone before the client's
 // poll() looks: a client that waits for POLLPRI also waits on our eventfd, readable while a SOURCE_CHANGE waits for
 // it (as an epoll client does), and gets it as POLLPRI. Without it, YouTube's quality changes in Chromium (the VA
@@ -817,10 +824,25 @@ int q1dec_poll(struct q1dec *e, struct pollfd *fd, int timeout_ms)
 		p[1].fd = e->evfd;
 		pthread_mutex_unlock(&e->mu);
 	}
+	struct q1_late_frame w = {.stream_client = e->stream_client, .poll_ns = now_ns()};
 	int r = q1_sys_poll(p, 2, timeout_ms);
-	while (r == 0 && timeout_ms >= 0 && (fd->events & POLLIN) && !e->frames && !e->dead && !e->closing &&
-	       e->first_packet_ns && now_ns() - e->first_packet_ns < 1000000000ull)
+	while (r == 0 && timeout_ms >= 0 && (fd->events & POLLIN) && !e->dead && !e->closing) {
+		w.frames = e->frames;
+		w.first_packet_ns = e->first_packet_ns;
+		w.packet = false;
+		pthread_mutex_lock(&e->mu);
+		for (uint32_t i = 0; i < MAXBUF && timeout_ms > 0; i++) // (0: a client that only looks)
+			w.packet |= e->indrv[OUT][i];
+		pthread_mutex_unlock(&e->mu);
+		if (!q1_late_frame_wait(&w, now_ns()))
+			break;
 		r = q1_sys_poll(p, 2, 10);
+	}
+	const uint64_t took = now_ns() - w.poll_ns;
+	if (r > 0 && w.frames && w.packet && took > (uint64_t)timeout_ms * 1000000 && e->late_logged < 20) {
+		e->late_logged++;
+		logf_("a frame came after %.0f ms: waited for, the client gives it %d", (double)took / 1e6, timeout_ms);
+	}
 	if (r < 0)
 		return r;
 	fd->revents = p[0].revents | (p[1].revents & POLLIN ? POLLPRI : 0);

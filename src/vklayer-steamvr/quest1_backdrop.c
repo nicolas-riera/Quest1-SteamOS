@@ -181,7 +181,7 @@ static struct
 	_Atomic unsigned n_frame, n_draw, n_keep, n_all, n_full;
 } qbd = {PTHREAD_MUTEX_INITIALIZER, .eye = {{.cur = -1}, {.cur = -1}}};
 
-static _Atomic bool qer_is_off, qpg_is_off;
+static _Atomic bool qer_is_off, qpg_is_off, qsl_is_off;
 struct q1d_page_half;
 static void qpg_ahead(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, struct qer_cells *gone);
 static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const struct q1_page_other *o, bool indexed, const float *mesh, bool curved,
@@ -207,6 +207,7 @@ static bool qbd_off(void)
 		qer_is_off = strstr(b, "wholeeye") != NULL;
 		qpg_is_off = strstr(b, "drawpage") != NULL;
 		qrv_is_off = strstr(b, "fullroom") != NULL;
+		qsl_is_off = strstr(b, "wholelight") != NULL;
 	}
 	return off;
 }
@@ -773,6 +774,8 @@ static void qbd_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	pthread_mutex_unlock(&qbd.lock);
 }
 
+static void qsl_stats(void); // quest1_screenlight.c
+
 //! Logged every 5 s with the display statistics.
 static void qbd_stats(void)
 {
@@ -785,6 +788,7 @@ static void qbd_stats(void)
 	         a = atomic_exchange(&qbd.n_all, 0), full = atomic_exchange(&qbd.n_full, 0);
 	qer_stats();
 	qpg_stats();
+	qsl_stats();
 	qw_stats();
 	if (d || k || full)
 		LOG("backdrop: of the eyes of 5 s, %u drew the surroundings apart, %u showed older ones, %u drew them in the frame (%u: too much "
