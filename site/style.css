@@ -175,7 +175,7 @@ html:not(.js) .lang { display: none; }
    of a cycle, none where the outline closes */
 @keyframes dash { to { stroke-dashoffset: -168; } }
 
-/* four, two or one a row: eight tiles, four chips and four steps never leave one alone */
+/* four, two or one a row (the six chips three, two or one): none is ever left alone on the last one */
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .tiles li { background: var(--panel); border-radius: 6px; padding: 22px 24px; }
 .tiles .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 14px; }
@@ -193,7 +193,7 @@ html:not(.js) .lang { display: none; }
 .screen { grid-area: 1 / 1; min-width: 0; visibility: hidden; opacity: 0; transform: translateX(24px); transition: opacity .3s var(--ease), transform .4s var(--ease), visibility .4s; }
 .screen.on { visibility: visible; opacity: 1; transform: none; }
 .screen picture, .screen img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); }
-.chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 24px; text-align: center; }
+.chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 24px; text-align: center; }
 .chips li { display: grid; place-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 10px 16px; font-size: 15px; font-weight: 600; }
 .chips small { display: block; font-weight: 400; color: var(--dim); }
 
