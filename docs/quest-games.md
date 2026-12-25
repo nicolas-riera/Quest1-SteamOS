@@ -656,9 +656,13 @@ nothing starts without the yes, as before.
 
 ## Building
 
-`src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
-(done so on 2026-12-24, WSL). It is not in `build-native.sh` yet. `encore-app`: `g++ -std=c++17 -O2 main.cpp view.cpp picture.cpp` with pangocairo, libwebp,
-libturbojpeg, cairo-xlib and x11 (`libwebp` is in `device/packages.txt`; the others are on the headset).
+**On GitHub, for every headset** (2026-12-25; until then Encore was only where it had been copied by hand): `tools/build-encore.sh` makes `encore-engine` and `encore-cli` on
+an arm64 Ubuntu 22.04 (job "Encore's engine" of `prebuilt.yml`, kept until `src/questgames` changes), and `tools/build-native.sh` puts them, with `encore-app`, into the archive of
+our binaries (`ENCORE=FOLDER`). `device/install-image.sh` then runs `holo-encore.sh`, in an installation and in an update; `tools/ci/image_tests.py` looks for them in the result.
+Ubuntu 22.04 for its glibc, 2.35, older than Holo's. An archive made without `ENCORE=` has no Encore, and the installation goes on without it.
+
+By hand: `src/questgames/build.sh SOURCES WORK OUT`, on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries (done so on
+2026-12-24, WSL).
 
 ## Later
 
