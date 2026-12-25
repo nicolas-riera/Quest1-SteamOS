@@ -1,0 +1,3439 @@
+Linux 4.4.302 on Meta's 4.4.205: the rest of the merge (issue #179, docs/kernel-security.md)
+
+tools/build-boot.sh applies kernel.org's incremental patches 4.4.205 to 4.4.302 (kernel/stable-4.4.302.sha256) to Meta's tree
+with git apply --reject and drops the hunks that do not fit. This patch takes the files concerned from there to the three-way
+merge of Meta's tree and 4.4.302 (base 4.4.205), with the conflicts resolved as docs/kernel-security.md lists: Meta's code kept
+where it had changed the same lines, stable's fixes written into it where they apply. Generated, not edited by hand: made again
+from the resolved merge whenever the inputs change.
+
+diff --git a/arch/alpha/include/asm/Kbuild b/arch/alpha/include/asm/Kbuild
+index 74252220cb..ce54d4be25 100644
+--- a/arch/alpha/include/asm/Kbuild
++++ b/arch/alpha/include/asm/Kbuild
+@@ -4,6 +4,7 @@ generic-y += clkdev.h
+ generic-y += cputime.h
+ generic-y += exec.h
+ generic-y += hash.h
++generic-y += export.h
+ generic-y += irq_work.h
+ generic-y += mcs_spinlock.h
+ generic-y += mm-arch-hooks.h
+diff --git a/arch/arm/boot/dts/qcom/msm8916.dtsi b/arch/arm/boot/dts/qcom/msm8916.dtsi
+index 8d184ff196..5cac11e6ba 100644
+--- a/arch/arm/boot/dts/qcom/msm8916.dtsi
++++ b/arch/arm/boot/dts/qcom/msm8916.dtsi
+@@ -25,8 +25,8 @@
+ 	#size-cells = <2>;
+ 
+ 	aliases {
+-		sdhc1 = &sdhc_1; /* SDC1 eMMC slot */
+-		sdhc2 = &sdhc_2; /* SDC2 SD card slot */
++		mmc0 = &sdhc_1; /* SDC1 eMMC slot */
++		mmc1 = &sdhc_2; /* SDC2 SD card slot */
+ 	};
+ 
+ 	chosen { };
+diff --git a/arch/arm/kernel/stacktrace.c b/arch/arm/kernel/stacktrace.c
+index 3404712e45..30bb8c9725 100644
+--- a/arch/arm/kernel/stacktrace.c
++++ b/arch/arm/kernel/stacktrace.c
+@@ -64,6 +64,7 @@ int notrace unwind_frame(struct stackframe *frame)
+ 	frame->fp = *(unsigned long *)(fp - 12);
+ 	frame->sp = *(unsigned long *)(fp - 8);
+ 	frame->pc = *(unsigned long *)(fp - 4);
++#endif
+ 
+ 	kasan_enable_current();
+ 
+diff --git a/arch/arm64/include/asm/assembler.h b/arch/arm64/include/asm/assembler.h
+index f3e05be9f9..7dcfd83ff5 100644
+--- a/arch/arm64/include/asm/assembler.h
++++ b/arch/arm64/include/asm/assembler.h
+@@ -244,8 +244,13 @@ lr	.req	x30		// link register
+ 	 *       while <src> needs to be preserved.
+ 	 */
+ 	.macro	str_l, src, sym, tmp
++#ifndef MODULE
+ 	adrp	\tmp, \sym
+ 	str	\src, [\tmp, :lo12:\sym]
++#else
++	adr_l	\tmp, \sym
++	str	\src, [\tmp]
++#endif
+ 	.endm
+ 
+ 	/*
+diff --git a/arch/arm64/kernel/debug-monitors.c b/arch/arm64/kernel/debug-monitors.c
+index 8584544661..50392fe170 100644
+--- a/arch/arm64/kernel/debug-monitors.c
++++ b/arch/arm64/kernel/debug-monitors.c
+@@ -410,14 +410,14 @@ void user_rewind_single_step(struct task_struct *task)
+ 	 * If single step is active for this thread, then set SPSR.SS
+ 	 * to 1 to avoid returning to the active-pending state.
+ 	 */
+-	if (test_ti_thread_flag(task_thread_info(task), TIF_SINGLESTEP))
++	if (test_tsk_thread_flag(task, TIF_SINGLESTEP))
+ 		set_regs_spsr_ss(task_pt_regs(task));
+ }
+ NOKPROBE_SYMBOL(user_rewind_single_step);
+ 
+ void user_fastforward_single_step(struct task_struct *task)
+ {
+-	if (test_ti_thread_flag(task_thread_info(task), TIF_SINGLESTEP))
++	if (test_tsk_thread_flag(task, TIF_SINGLESTEP))
+ 		clear_regs_spsr_ss(task_pt_regs(task));
+ }
+ 
+diff --git a/arch/arm64/kernel/kgdb.c b/arch/arm64/kernel/kgdb.c
+index 61b0637d65..09c7bb16a7 100644
+--- a/arch/arm64/kernel/kgdb.c
++++ b/arch/arm64/kernel/kgdb.c
+@@ -253,7 +253,7 @@ static int kgdb_step_brk_fn(struct pt_regs *regs, unsigned int esr)
+ 	if (user_mode(regs))
+ 		return DBG_HOOK_ERROR;
+ 
+-	kgdb_handle_exception(1, SIGTRAP, 0, regs);
++	kgdb_handle_exception(0, SIGTRAP, 0, regs);
+ 	return DBG_HOOK_HANDLED;
+ }
+ NOKPROBE_SYMBOL(kgdb_step_brk_fn);
+diff --git a/arch/arm64/kernel/psci.c b/arch/arm64/kernel/psci.c
+index 86fcec54bf..2f8094ab1c 100644
+--- a/arch/arm64/kernel/psci.c
++++ b/arch/arm64/kernel/psci.c
+@@ -94,16 +94,18 @@ static int cpu_psci_cpu_kill(unsigned int cpu)
+ 	 * while it is dying. So, try again a few times.
+ 	 */
+ 
+-	for (i = 0; i < 10; i++) {
++	start = jiffies;
++	end = start + msecs_to_jiffies(100);
++	do {
+ 		err = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
+ 		if (err == PSCI_0_2_AFFINITY_LEVEL_OFF) {
+-			pr_debug("CPU%d killed.\n", cpu);
++			pr_debug("CPU%d killed (polled %d ms)\n", cpu,
++				jiffies_to_msecs(jiffies - start));
+ 			return 0;
+ 		}
+ 
+-		msleep(10);
+-		pr_debug("Retrying again to check for CPU kill\n");
+-	}
++		usleep_range(100, 1000);
++	} while (time_before(jiffies, end));
+ 
+ 	pr_warn("CPU%d may not have shut down cleanly (AFFINITY_INFO reports %d)\n",
+ 			cpu, err);
+diff --git a/arch/arm64/kernel/smp.c b/arch/arm64/kernel/smp.c
+index 70c18af61e..1611c0fcb3 100644
+--- a/arch/arm64/kernel/smp.c
++++ b/arch/arm64/kernel/smp.c
+@@ -125,6 +125,7 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
+ 		}
+ 	} else {
+ 		pr_err("CPU%u: failed to boot: %d\n", cpu, ret);
++		return ret;
+ 	}
+ 
+ #ifdef CONFIG_THREAD_INFO_IN_TASK
+diff --git a/arch/powerpc/include/asm/uaccess.h b/arch/powerpc/include/asm/uaccess.h
+index 817e6eafb6..f86fb4243a 100644
+--- a/arch/powerpc/include/asm/uaccess.h
++++ b/arch/powerpc/include/asm/uaccess.h
+@@ -9,7 +9,6 @@
+ #include <asm/asm-compat.h>
+ #include <asm/processor.h>
+ #include <asm/page.h>
+-#include <asm/kup.h>
+ 
+ #define VERIFY_READ	0
+ #define VERIFY_WRITE	1
+@@ -106,14 +105,9 @@ struct exception_table_entry {
+ 	__put_user_check((__typeof__(*(ptr)))(x), (ptr), sizeof(*(ptr)))
+ 
+ #define __get_user(x, ptr) \
+-	__get_user_nocheck((x), (ptr), sizeof(*(ptr)), true)
++	__get_user_nocheck((x), (ptr), sizeof(*(ptr)))
+ #define __put_user(x, ptr) \
+-	__put_user_nocheck((__typeof__(*(ptr)))(x), (ptr), sizeof(*(ptr)), true)
+-
+-#define __get_user_allowed(x, ptr) \
+-	__get_user_nocheck((x), (ptr), sizeof(*(ptr)), false)
+-#define __put_user_allowed(x, ptr) \
+-	__put_user_nocheck((__typeof__(*(ptr)))(x), (ptr), sizeof(*(ptr)), false)
++	__put_user_nocheck((__typeof__(*(ptr)))(x), (ptr), sizeof(*(ptr)))
+ 
+ #define __get_user_inatomic(x, ptr) \
+ 	__get_user_nosleep((x), (ptr), sizeof(*(ptr)))
+@@ -167,7 +161,7 @@ extern long __put_user_bad(void);
+ 		: "r" (x), "b" (addr), "i" (-EFAULT), "0" (err))
+ #endif /* __powerpc64__ */
+ 
+-#define __put_user_size_allowed(x, ptr, size, retval)		\
++#define __put_user_size(x, ptr, size, retval)			\
+ do {								\
+ 	retval = 0;						\
+ 	switch (size) {						\
+@@ -179,28 +173,14 @@ do {								\
+ 	}							\
+ } while (0)
+ 
+-#define __put_user_size(x, ptr, size, retval)			\
+-do {								\
+-	allow_write_to_user(ptr, size);				\
+-	__put_user_size_allowed(x, ptr, size, retval);		\
+-	prevent_write_to_user(ptr, size);			\
+-} while (0)
+-
+-#define __put_user_nocheck(x, ptr, size, do_allow)			\
++#define __put_user_nocheck(x, ptr, size)			\
+ ({								\
+ 	long __pu_err;						\
+ 	__typeof__(*(ptr)) __user *__pu_addr = (ptr);		\
+-	__typeof__(*(ptr)) __pu_val = (x);			\
+-	__typeof__(size) __pu_size = (size);			\
+-								\
+ 	if (!is_kernel_addr((unsigned long)__pu_addr))		\
+ 		might_fault();					\
+-	__chk_user_ptr(__pu_addr);				\
+-	if (do_allow)								\
+-		__put_user_size(__pu_val, __pu_addr, __pu_size, __pu_err);	\
+-	else									\
+-		__put_user_size_allowed(__pu_val, __pu_addr, __pu_size, __pu_err); \
+-								\
++	__chk_user_ptr(ptr);					\
++	__put_user_size((x), __pu_addr, (size), __pu_err);	\
+ 	__pu_err;						\
+ })
+ 
+@@ -208,13 +188,9 @@ do {								\
+ ({									\
+ 	long __pu_err = -EFAULT;					\
+ 	__typeof__(*(ptr)) __user *__pu_addr = (ptr);			\
+-	__typeof__(*(ptr)) __pu_val = (x);				\
+-	__typeof__(size) __pu_size = (size);				\
+-									\
+ 	might_fault();							\
+-	if (access_ok(VERIFY_WRITE, __pu_addr, __pu_size))			\
+-		__put_user_size(__pu_val, __pu_addr, __pu_size, __pu_err); \
+-									\
++	if (access_ok(VERIFY_WRITE, __pu_addr, size))			\
++		__put_user_size((x), __pu_addr, (size), __pu_err);	\
+ 	__pu_err;							\
+ })
+ 
+@@ -222,12 +198,8 @@ do {								\
+ ({								\
+ 	long __pu_err;						\
+ 	__typeof__(*(ptr)) __user *__pu_addr = (ptr);		\
+-	__typeof__(*(ptr)) __pu_val = (x);			\
+-	__typeof__(size) __pu_size = (size);			\
+-								\
+-	__chk_user_ptr(__pu_addr);				\
+-	__put_user_size(__pu_val, __pu_addr, __pu_size, __pu_err); \
+-								\
++	__chk_user_ptr(ptr);					\
++	__put_user_size((x), __pu_addr, (size), __pu_err);	\
+ 	__pu_err;						\
+ })
+ 
+@@ -274,7 +246,7 @@ extern long __get_user_bad(void);
+ 		: "b" (addr), "i" (-EFAULT), "0" (err))
+ #endif /* __powerpc64__ */
+ 
+-#define __get_user_size_allowed(x, ptr, size, retval)		\
++#define __get_user_size(x, ptr, size, retval)			\
+ do {								\
+ 	retval = 0;						\
+ 	__chk_user_ptr(ptr);					\
+@@ -289,30 +261,17 @@ do {								\
+ 	}							\
+ } while (0)
+ 
+-#define __get_user_size(x, ptr, size, retval)			\
+-do {								\
+-	allow_read_from_user(ptr, size);			\
+-	__get_user_size_allowed(x, ptr, size, retval);		\
+-	prevent_read_from_user(ptr, size);			\
+-} while (0)
+-
+-#define __get_user_nocheck(x, ptr, size, do_allow)			\
++#define __get_user_nocheck(x, ptr, size)			\
+ ({								\
+ 	long __gu_err;						\
+ 	unsigned long __gu_val;					\
+ 	__typeof__(*(ptr)) __user *__gu_addr = (ptr);	\
+-	__typeof__(size) __gu_size = (size);			\
+-								\
+-	__chk_user_ptr(__gu_addr);				\
++	__chk_user_ptr(ptr);					\
+ 	if (!is_kernel_addr((unsigned long)__gu_addr))		\
+ 		might_fault();					\
+ 	barrier_nospec();					\
+-	if (do_allow)								\
+-		__get_user_size(__gu_val, __gu_addr, __gu_size, __gu_err);	\
+-	else									\
+-		__get_user_size_allowed(__gu_val, __gu_addr, __gu_size, __gu_err); \
++	__get_user_size(__gu_val, __gu_addr, (size), __gu_err);	\
+ 	(x) = (__typeof__(*(ptr)))__gu_val;			\
+-								\
+ 	__gu_err;						\
+ })
+ 
+@@ -337,15 +296,12 @@ do {								\
+ 	long __gu_err = -EFAULT;					\
+ 	unsigned long  __gu_val = 0;					\
+ 	__typeof__(*(ptr)) __user *__gu_addr = (ptr);		\
+-	__typeof__(size) __gu_size = (size);				\
+-									\
+ 	might_fault();							\
+-	if (access_ok(VERIFY_READ, __gu_addr, __gu_size)) {		\
++	if (access_ok(VERIFY_READ, __gu_addr, (size))) {		\
+ 		barrier_nospec();					\
+-		__get_user_size(__gu_val, __gu_addr, __gu_size, __gu_err); \
++		__get_user_size(__gu_val, __gu_addr, (size), __gu_err);	\
+ 	}								\
+ 	(x) = (__force __typeof__(*(ptr)))__gu_val;				\
+-									\
+ 	__gu_err;							\
+ })
+ 
+@@ -354,13 +310,10 @@ do {								\
+ 	long __gu_err;						\
+ 	unsigned long __gu_val;					\
+ 	__typeof__(*(ptr)) __user *__gu_addr = (ptr);	\
+-	__typeof__(size) __gu_size = (size);			\
+-								\
+-	__chk_user_ptr(__gu_addr);				\
++	__chk_user_ptr(ptr);					\
+ 	barrier_nospec();					\
+-	__get_user_size(__gu_val, __gu_addr, __gu_size, __gu_err); \
++	__get_user_size(__gu_val, __gu_addr, (size), __gu_err);	\
+ 	(x) = (__force __typeof__(*(ptr)))__gu_val;			\
+-								\
+ 	__gu_err;						\
+ })
+ 
+@@ -411,9 +364,8 @@ extern unsigned long copy_in_user(void __user *to, const void __user *from,
+ static inline unsigned long __copy_from_user_inatomic(void *to,
+ 		const void __user *from, unsigned long n)
+ {
+-	unsigned long ret;
+ 	if (__builtin_constant_p(n) && (n <= 8)) {
+-		ret = 1;
++		unsigned long ret = 1;
+ 
+ 		switch (n) {
+ 		case 1:
+@@ -486,39 +438,20 @@ static inline unsigned long __copy_to_user(void __user *to,
+ 	return __copy_to_user_inatomic(to, from, size);
+ }
+ 
+-unsigned long __arch_clear_user(void __user *addr, unsigned long size);
++extern unsigned long __clear_user(void __user *addr, unsigned long size);
+ 
+ static inline unsigned long clear_user(void __user *addr, unsigned long size)
+ {
+-	unsigned long ret = size;
+ 	might_fault();
+-	if (likely(access_ok(VERIFY_WRITE, addr, size))) {
+-		allow_write_to_user(addr, size);
+-		ret = __arch_clear_user(addr, size);
+-		prevent_write_to_user(addr, size);
+-	}
+-	return ret;
+-}
+-
+-static inline unsigned long __clear_user(void __user *addr, unsigned long size)
+-{
+-	return clear_user(addr, size);
++	if (likely(access_ok(VERIFY_WRITE, addr, size)))
++		return __clear_user(addr, size);
++	return size;
+ }
+ 
+ extern long strncpy_from_user(char *dst, const char __user *src, long count);
+ extern __must_check long strlen_user(const char __user *str);
+ extern __must_check long strnlen_user(const char __user *str, long n);
+ 
+-
+-#define user_access_begin()	do { } while (0)
+-#define user_access_end()	prevent_user_access(NULL, NULL, ~0ul)
+-
+-#define unsafe_op_wrap(op, err) do { if (unlikely(op)) goto err; } while (0)
+-#define unsafe_get_user(x, p, e) unsafe_op_wrap(__get_user_allowed(x, p), e)
+-#define unsafe_put_user(x, p, e) unsafe_op_wrap(__put_user_allowed(x, p), e)
+-#define unsafe_copy_to_user(d, s, l, e) \
+-	unsafe_op_wrap(__copy_to_user_inatomic(d, s, l), e)
+-
+ #endif  /* __ASSEMBLY__ */
+ #endif /* __KERNEL__ */
+ 
+diff --git a/arch/x86/kernel/vmlinux.lds.S b/arch/x86/kernel/vmlinux.lds.S
+index 6c6bc7f4ba..2b4fee3da2 100644
+--- a/arch/x86/kernel/vmlinux.lds.S
++++ b/arch/x86/kernel/vmlinux.lds.S
+@@ -34,14 +34,14 @@ OUTPUT_FORMAT(CONFIG_OUTPUT_FORMAT, CONFIG_OUTPUT_FORMAT, CONFIG_OUTPUT_FORMAT)
+ #ifdef CONFIG_X86_32
+ OUTPUT_ARCH(i386)
+ ENTRY(phys_startup_32)
+-jiffies = jiffies_64;
+ #else
+ OUTPUT_ARCH(i386:x86-64)
+ ENTRY(phys_startup_64)
+-jiffies_64 = jiffies;
+ #endif
+ 
+-#if defined(CONFIG_X86_64)
++jiffies = jiffies_64;
++
++#if defined(CONFIG_X86_64) && defined(CONFIG_DEBUG_RODATA)
+ /*
+  * On 64-bit, align RODATA to 2MB so we retain large page mappings for
+  * boundaries spanning kernel text, rodata and data sections.
+diff --git a/arch/xtensa/Kconfig b/arch/xtensa/Kconfig
+index bdad9be4a7..8a0ebb1713 100644
+--- a/arch/xtensa/Kconfig
++++ b/arch/xtensa/Kconfig
+@@ -18,7 +18,7 @@ config XTENSA
+ 	select HAVE_DMA_ATTRS
+ 	select HAVE_EXIT_THREAD
+ 	select HAVE_FUNCTION_TRACER
+-	select HAVE_FUTEX_CMPXCHG if !MMU
++	select HAVE_FUTEX_CMPXCHG if !MMU && FUTEX
+ 	select HAVE_IRQ_TIME_ACCOUNTING
+ 	select HAVE_OPROFILE
+ 	select HAVE_PERF_EVENTS
+diff --git a/drivers/android/binder.c b/drivers/android/binder.c
+index 1ca285ece6..fefdb36eca 100644
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -553,6 +553,7 @@ struct binder_proc {
+ 	struct task_struct *tsk;
+ 	struct files_struct *files;
+ 	struct mutex files_lock;
++	const struct cred *cred;
+ 	struct hlist_node deferred_work_node;
+ 	int deferred_work;
+ 	bool is_dead;
+@@ -2516,7 +2517,7 @@ static int binder_translate_binder(struct flat_binder_object *fp,
+ 		ret = -EINVAL;
+ 		goto done;
+ 	}
+-	if (security_binder_transfer_binder(proc->tsk, target_proc->tsk)) {
++	if (security_binder_transfer_binder(proc->cred, target_proc->cred)) {
+ 		ret = -EPERM;
+ 		goto done;
+ 	}
+@@ -2562,7 +2563,7 @@ static int binder_translate_handle(struct flat_binder_object *fp,
+ 				  proc->pid, thread->pid, fp->handle);
+ 		return -EINVAL;
+ 	}
+-	if (security_binder_transfer_binder(proc->tsk, target_proc->tsk)) {
++	if (security_binder_transfer_binder(proc->cred, target_proc->cred)) {
+ 		ret = -EPERM;
+ 		goto done;
+ 	}
+@@ -2646,7 +2647,7 @@ static int binder_translate_fd(int fd,
+ 		ret = -EBADF;
+ 		goto err_fget;
+ 	}
+-	ret = security_binder_transfer_file(proc->tsk, target_proc->tsk, file);
++	ret = security_binder_transfer_file(proc->cred, target_proc->cred, file);
+ 	if (ret < 0) {
+ 		ret = -EPERM;
+ 		goto err_security;
+@@ -3031,8 +3032,14 @@ static void binder_transaction(struct binder_proc *proc,
+ 			goto err_dead_binder;
+ 		}
+ 		e->to_node = target_node->debug_id;
+-		if (security_binder_transaction(proc->tsk,
+-						target_proc->tsk) < 0) {
++		if (WARN_ON(proc == target_proc)) {
++			return_error = BR_FAILED_REPLY;
++			return_error_param = -EINVAL;
++			return_error_line = __LINE__;
++			goto err_invalid_target_handle;
++		}
++		if (security_binder_transaction(proc->cred,
++						target_proc->cred) < 0) {
+ 			return_error = BR_FAILED_REPLY;
+ 			return_error_param = -EPERM;
+ 			return_error_line = __LINE__;
+@@ -3562,10 +3569,17 @@ static int binder_thread_write(struct binder_proc *proc,
+ 				struct binder_node *ctx_mgr_node;
+ 				mutex_lock(&context->context_mgr_node_lock);
+ 				ctx_mgr_node = context->binder_context_mgr_node;
+-				if (ctx_mgr_node)
++				if (ctx_mgr_node) {
++					if (ctx_mgr_node->proc == proc) {
++						binder_user_error("%d:%d context manager tried to acquire desc 0\n",
++								  proc->pid, thread->pid);
++						mutex_unlock(&context->context_mgr_node_lock);
++						return -EINVAL;
++					}
+ 					ret = binder_inc_ref_for_node(
+ 							proc, ctx_mgr_node,
+ 							strong, NULL, &rdata);
++				}
+ 				mutex_unlock(&context->context_mgr_node_lock);
+ 			}
+ 			if (ret)
+@@ -4555,6 +4569,7 @@ static void binder_free_proc(struct binder_proc *proc)
+ 	BUG_ON(!list_empty(&proc->delivered_death));
+ 	binder_alloc_deferred_release(&proc->alloc);
+ 	put_task_struct(proc->tsk);
++	put_cred(proc->cred);
+ 	binder_stats_deleted(BINDER_STAT_PROC);
+ 	kfree(proc);
+ }
+@@ -4757,7 +4772,7 @@ static int binder_ioctl_set_ctx_mgr(struct file *filp,
+ 		ret = -EBUSY;
+ 		goto out;
+ 	}
+-	ret = security_binder_set_context_mgr(proc->tsk);
++	ret = security_binder_set_context_mgr(proc->cred);
+ 	if (ret < 0)
+ 		goto out;
+ 	if (uid_valid(context->binder_context_mgr_uid)) {
+@@ -5078,6 +5093,7 @@ static int binder_open(struct inode *nodp, struct file *filp)
+ 	atomic_set(&proc->tmp_ref, 0);
+ 	get_task_struct(current->group_leader);
+ 	proc->tsk = current->group_leader;
++	proc->cred = get_cred(filp->f_cred);
+ 	mutex_init(&proc->files_lock);
+ 	INIT_LIST_HEAD(&proc->todo);
+ 	if (binder_supported_policy(current->policy)) {
+diff --git a/drivers/base/firmware_class.c b/drivers/base/firmware_class.c
+index c1093c0d4d..b01fed2d3d 100644
+--- a/drivers/base/firmware_class.c
++++ b/drivers/base/firmware_class.c
+@@ -1303,7 +1303,7 @@ static int assign_firmware_buf(struct firmware *fw, struct device *device,
+ /* called from request_firmware() and request_firmware_work_func() */
+ static int _request_firmware(struct fw_desc *desc)
+ {
+-	struct firmware *fw;
++	struct firmware *fw = NULL;
+ 	long timeout;
+ 	int ret;
+ 
+diff --git a/drivers/base/power/main.c b/drivers/base/power/main.c
+index 4192e46eda..7759033c88 100644
+--- a/drivers/base/power/main.c
++++ b/drivers/base/power/main.c
+@@ -1365,13 +1365,17 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
+ 	}
+ 
+ 	/*
+-	 * If a device configured to wake up the system from sleep states
+-	 * has been suspended at run time and there's a resume request pending
+-	 * for it, this is equivalent to the device signaling wakeup, so the
+-	 * system suspend operation should be aborted.
++	 * Wait for possible runtime PM transitions of the device in progress
++	 * to complete and if there's a runtime resume request pending for it,
++	 * resume it before proceeding with invoking the system-wide suspend
++	 * callbacks for it.
++	 *
++	 * If the system-wide suspend callbacks below change the configuration
++	 * of the device, they must disable runtime PM for it or otherwise
++	 * ensure that its runtime-resume callbacks will not be confused by that
++	 * change in case they are invoked going forward.
+ 	 */
+-	if (pm_runtime_barrier(dev) && device_may_wakeup(dev))
+-		pm_wakeup_event(dev, 0);
++	pm_runtime_barrier(dev);
+ 
+ 	if (pm_wakeup_pending()) {
+ 		pm_get_active_wakeup_sources(suspend_abort,
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index a3abe6e89e..d0d04c0256 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -880,7 +880,7 @@ static ssize_t mm_stat_show(struct device *dev,
+ 			zram->limit_pages << PAGE_SHIFT,
+ 			max_used << PAGE_SHIFT,
+ 			(u64)atomic64_read(&zram->stats.same_pages),
+-			pool_stats.pages_compacted,
++			atomic_long_read(&pool_stats.pages_compacted),
+ 			(u64)atomic64_read(&zram->stats.huge_pages));
+ 	up_read(&zram->init_lock);
+ 
+diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
+index 3a1cac486e..72c8584b6d 100644
+--- a/drivers/block/zram/zram_drv.h
++++ b/drivers/block/zram/zram_drv.h
+@@ -21,7 +21,6 @@
+ 
+ #include "zcomp.h"
+ 
+-#define SECTOR_SHIFT		9
+ #define SECTORS_PER_PAGE_SHIFT	(PAGE_SHIFT - SECTOR_SHIFT)
+ #define SECTORS_PER_PAGE	(1 << SECTORS_PER_PAGE_SHIFT)
+ #define ZRAM_LOGICAL_BLOCK_SHIFT 12
+diff --git a/drivers/clk/qcom/clk-rcg2.c b/drivers/clk/qcom/clk-rcg2.c
+index aa29e2bf80..f22e07e879 100644
+--- a/drivers/clk/qcom/clk-rcg2.c
++++ b/drivers/clk/qcom/clk-rcg2.c
+@@ -268,13 +268,8 @@ static int _freq_tbl_determine_rate(struct clk_hw *hw,
+ 
+ 	clk_flags = clk_hw_get_flags(hw);
+ 	p = clk_hw_get_parent_by_index(hw, index);
+-	if (!p)
+-		return -EINVAL;
+-
+ 	if (clk_flags & CLK_SET_RATE_PARENT) {
+ 		if (f->pre_div) {
+-			if (!rate)
+-				rate = req->rate;
+ 			rate /= 2;
+ 			rate *= f->pre_div + 1;
+ 		}
+diff --git a/drivers/hid/hid-core.c b/drivers/hid/hid-core.c
+index cd6c067d81..907dae7918 100644
+--- a/drivers/hid/hid-core.c
++++ b/drivers/hid/hid-core.c
+@@ -196,18 +196,6 @@ static unsigned hid_lookup_collection(struct hid_parser *parser, unsigned type)
+ 	return 0; /* we know nothing about this usage type */
+ }
+ 
+-/*
+- * Concatenate usage which defines 16 bits or less with the
+- * currently defined usage page to form a 32 bit usage
+- */
+-
+-static void complete_usage(struct hid_parser *parser, unsigned int index)
+-{
+-	parser->local.usage[index] &= 0xFFFF;
+-	parser->local.usage[index] |=
+-		(parser->global.usage_page & 0xFFFF) << 16;
+-}
+-
+ /*
+  * Add a usage to the temporary parser table.
+  */
+@@ -551,7 +539,7 @@ static int hid_parser_local(struct hid_parser *parser, struct hid_item *item)
+  * usage value."
+  */
+ 
+-static void hid_concatenate_usage_page(struct hid_parser *parser)
++static void hid_concatenate_last_usage_page(struct hid_parser *parser)
+ {
+ 	int i;
+ 
+@@ -1512,7 +1500,9 @@ int hid_report_raw_event(struct hid_device *hid, int type, u8 *data, u32 size,
+ 
+ 	rsize = hid_compute_report_size(report);
+ 
+-	if (rsize > HID_MAX_BUFFER_SIZE)
++	if (report_enum->numbered && rsize >= HID_MAX_BUFFER_SIZE)
++		rsize = HID_MAX_BUFFER_SIZE - 1;
++	else if (rsize > HID_MAX_BUFFER_SIZE)
+ 		rsize = HID_MAX_BUFFER_SIZE;
+ 
+ 	if (csize < rsize) {
+diff --git a/drivers/hid/hid-input.c b/drivers/hid/hid-input.c
+index 070eb25160..c033d12070 100644
+--- a/drivers/hid/hid-input.c
++++ b/drivers/hid/hid-input.c
+@@ -998,9 +998,15 @@ mapped:
+ 	if (!bit)
+ 		return;
+ 
+-	if (device->driver->input_mapped && device->driver->input_mapped(device,
+-				hidinput, field, usage, &bit, &max) < 0)
+-		goto ignore;
++	if (device->driver->input_mapped &&
++	    device->driver->input_mapped(device, hidinput, field, usage,
++					 &bit, &max) < 0) {
++		/*
++		 * The driver indicated that no further generic handling
++		 * of the usage is desired.
++		 */
++		return;
++	}
+ 
+ 	set_bit(usage->type, input->evbit);
+ 
+diff --git a/drivers/md/dm-req-crypt.c b/drivers/md/dm-req-crypt.c
+index 0ec61ee586..6cc7bcb06d 100644
+--- a/drivers/md/dm-req-crypt.c
++++ b/drivers/md/dm-req-crypt.c
+@@ -45,7 +45,6 @@
+ #define KEY_SIZE_XTS 32
+ #define AES_XTS_IV_LEN 16
+ #define MAX_MSM_ICE_KEY_LUT_SIZE 32
+-#define SECTOR_SIZE 512
+ #define MIN_CRYPTO_TRANSFER_SIZE (4 * 1024)
+ 
+ #define DM_REQ_CRYPT_ERROR -1
+diff --git a/drivers/md/dm.c b/drivers/md/dm.c
+index 92e7550e24..13945aee9e 100644
+--- a/drivers/md/dm.c
++++ b/drivers/md/dm.c
+@@ -2303,7 +2303,6 @@ static void dm_init_md_queue(struct mapped_device *md)
+ 	 * - must do so here (in alloc_dev callchain) before queue is used
+ 	 */
+ 	md->queue->queuedata = md;
+-	md->queue->backing_dev_info->congested_data = md;
+ }
+ 
+ static void dm_init_old_md_queue(struct mapped_device *md)
+@@ -2314,6 +2313,7 @@ static void dm_init_old_md_queue(struct mapped_device *md)
+ 	/*
+ 	 * Initialize aspects of queue that aren't relevant for blk-mq
+ 	 */
++	md->queue->backing_dev_info->congested_data = md;
+ 	md->queue->backing_dev_info->congested_fn = dm_any_congested;
+ 	blk_queue_bounce_limit(md->queue, BLK_BOUNCE_ANY);
+ }
+diff --git a/drivers/mmc/core/mmc.c b/drivers/mmc/core/mmc.c
+index 33ba64e12f..b1678ec5e4 100644
+--- a/drivers/mmc/core/mmc.c
++++ b/drivers/mmc/core/mmc.c
+@@ -416,6 +416,10 @@ static int mmc_decode_ext_csd(struct mmc_card *card, u8 *ext_csd)
+ 
+ 		/* EXT_CSD value is in units of 10ms, but we store in ms */
+ 		card->ext_csd.part_time = 10 * ext_csd[EXT_CSD_PART_SWITCH_TIME];
++		/* Some eMMC set the value too low so set a minimum */
++		if (card->ext_csd.part_time &&
++		    card->ext_csd.part_time < MMC_MIN_PART_SWITCH_TIME)
++			card->ext_csd.part_time = MMC_MIN_PART_SWITCH_TIME;
+ 
+ 		/* Sleep / awake timeout in 100ns units */
+ 		if (sa_shift > 0 && sa_shift <= 0x17)
+diff --git a/drivers/mmc/core/sdio_cis.c b/drivers/mmc/core/sdio_cis.c
+index 7367806479..aeae5a2ccd 100644
+--- a/drivers/mmc/core/sdio_cis.c
++++ b/drivers/mmc/core/sdio_cis.c
+@@ -33,6 +33,9 @@ static int cistpl_vers_1(struct mmc_card *card, struct sdio_func *func,
+ 	char **buffer, *string;
+ 	size_t buf_size = 0;
+ 
++	if (size < 2)
++		return 0;
++
+ 	/* Find all null-terminated (including zero length) strings in
+ 	   the TPLLV1_INFO field. Trailing garbage is ignored. */
+ 	buf += 2;
+diff --git a/drivers/mmc/host/sdhci.c b/drivers/mmc/host/sdhci.c
+index e4b3fe747c..82bfc9df04 100644
+--- a/drivers/mmc/host/sdhci.c
++++ b/drivers/mmc/host/sdhci.c
+@@ -1298,10 +1298,6 @@ static u16 sdhci_get_preset_value(struct sdhci_host *host)
+ 	u16 preset = 0;
+ 
+ 	switch (host->timing) {
+-	case MMC_TIMING_MMC_HS:
+-	case MMC_TIMING_SD_HS:
+-		preset = sdhci_readw(host, SDHCI_PRESET_FOR_HIGH_SPEED);
+-		break;
+ 	case MMC_TIMING_UHS_SDR12:
+ 		preset = sdhci_readw(host, SDHCI_PRESET_FOR_SDR12);
+ 		break;
+@@ -1457,25 +1453,24 @@ clock_set:
+ }
+ EXPORT_SYMBOL_GPL(sdhci_set_clock);
+ 
+-static void sdhci_set_power_reg(struct sdhci_host *host, unsigned char mode,
+-				unsigned short vdd)
++static void sdhci_set_power(struct sdhci_host *host, unsigned char mode,
++			    unsigned short vdd)
+ {
+ 	struct mmc_host *mmc = host->mmc;
++	u8 pwr = 0;
+ 
+-	spin_unlock_irq(&host->lock);
+-	mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, vdd);
+-	spin_lock_irq(&host->lock);
++	if (!IS_ERR(mmc->supply.vmmc)) {
++		spin_unlock_irq(&host->lock);
++		mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, vdd);
++		spin_lock_irq(&host->lock);
+ 
+-	if (mode != MMC_POWER_OFF)
+-		sdhci_writeb(host, SDHCI_POWER_ON, SDHCI_POWER_CONTROL);
+-	else
+-		sdhci_writeb(host, 0, SDHCI_POWER_CONTROL);
+-}
++		if (mode != MMC_POWER_OFF)
++			sdhci_writeb(host, SDHCI_POWER_ON, SDHCI_POWER_CONTROL);
++		else
++			sdhci_writeb(host, 0, SDHCI_POWER_CONTROL);
+ 
+-void sdhci_set_power(struct sdhci_host *host, unsigned char mode,
+-		     unsigned short vdd)
+-{
+-	u8 pwr = 0;
++		return;
++	}
+ 
+ 	if (mode != MMC_POWER_OFF) {
+ 		switch (1 << vdd) {
+@@ -1488,12 +1483,6 @@ void sdhci_set_power(struct sdhci_host *host, unsigned char mode,
+ 			break;
+ 		case MMC_VDD_32_33:
+ 		case MMC_VDD_33_34:
+-		/*
+-		 * 3.4 ~ 3.6V are valid only for those platforms where it's
+-		 * known that the voltage range is supported by hardware.
+-		 */
+-		case MMC_VDD_34_35:
+-		case MMC_VDD_35_36:
+ 			pwr = SDHCI_POWER_330;
+ 			break;
+ 		default:
+@@ -1553,20 +1542,6 @@ void sdhci_set_power(struct sdhci_host *host, unsigned char mode,
+ 			mdelay(10);
+ 	}
+ }
+-EXPORT_SYMBOL_GPL(sdhci_set_power);
+-
+-static void __sdhci_set_power(struct sdhci_host *host, unsigned char mode,
+-			      unsigned short vdd)
+-{
+-	struct mmc_host *mmc = host->mmc;
+-
+-	if (host->ops->set_power)
+-		host->ops->set_power(host, mode, vdd);
+-	else if (!IS_ERR(mmc->supply.vmmc))
+-		sdhci_set_power_reg(host, mode, vdd);
+-	else
+-		sdhci_set_power(host, mode, vdd);
+-}
+ 
+ /*****************************************************************************\
+  *                                                                           *
+@@ -1870,7 +1845,9 @@ void sdhci_set_uhs_signaling(struct sdhci_host *host, unsigned timing)
+ 		ctrl_2 |= SDHCI_CTRL_UHS_SDR104;
+ 	else if (timing == MMC_TIMING_UHS_SDR12)
+ 		ctrl_2 |= SDHCI_CTRL_UHS_SDR12;
+-	else if (timing == MMC_TIMING_UHS_SDR25)
++	else if (timing == MMC_TIMING_SD_HS ||
++		 timing == MMC_TIMING_MMC_HS ||
++		 timing == MMC_TIMING_UHS_SDR25)
+ 		ctrl_2 |= SDHCI_CTRL_UHS_SDR25;
+ 	else if (timing == MMC_TIMING_UHS_SDR50)
+ 		ctrl_2 |= SDHCI_CTRL_UHS_SDR50;
+@@ -2559,7 +2536,7 @@ static int sdhci_execute_tuning(struct mmc_host *mmc, u32 opcode)
+ 		spin_lock_irqsave(&host->lock, flags);
+ 
+ 		if (!host->tuning_done) {
+-			pr_debug(DRIVER_NAME ": Timeout waiting for "
++			pr_info(DRIVER_NAME ": Timeout waiting for "
+ 				"Buffer Read Ready interrupt during tuning "
+ 				"procedure, falling back to fixed sampling "
+ 				"clock\n");
+@@ -4103,13 +4080,11 @@ int sdhci_add_host(struct sdhci_host *host)
+ 	if (host->ops->get_min_clock)
+ 		mmc->f_min = host->ops->get_min_clock(host);
+ 	else if (host->version >= SDHCI_SPEC_300) {
+-		if (host->clk_mul)
++		if (host->clk_mul) {
++			mmc->f_min = (host->max_clk * host->clk_mul) / 1024;
+ 			max_clk = host->max_clk * host->clk_mul;
+-		/*
+-		 * Divided Clock Mode minimum clock rate is always less than
+-		 * Programmable Clock Mode minimum clock rate.
+-		 */
+-		mmc->f_min = host->max_clk / SDHCI_MAX_DIV_SPEC_300;
++		} else
++			mmc->f_min = host->max_clk / SDHCI_MAX_DIV_SPEC_300;
+ 	} else
+ 		mmc->f_min = host->max_clk / SDHCI_MAX_DIV_SPEC_200;
+ 
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 85edd5ae5f..4e87186150 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3475,23 +3475,16 @@ bool ath10k_mac_tx_frm_has_freq(struct ath10k *ar)
+ static int ath10k_mac_tx_wmi_mgmt(struct ath10k *ar, struct sk_buff *skb)
+ {
+ 	struct sk_buff_head *q = &ar->wmi_mgmt_tx_queue;
+-	int ret = 0;
+-
+-	spin_lock_bh(&ar->data_lock);
+ 
+-	if (skb_queue_len(q) == ATH10K_MAX_NUM_MGMT_PENDING) {
++	if (skb_queue_len_lockless(q) >= ATH10K_MAX_NUM_MGMT_PENDING) {
+ 		ath10k_warn(ar, "wmi mgmt tx queue is full\n");
+-		ret = -ENOSPC;
+-		goto unlock;
++		return -ENOSPC;
+ 	}
+ 
+-	__skb_queue_tail(q, skb);
++	skb_queue_tail(q, skb);
+ 	ieee80211_queue_work(ar->hw, &ar->wmi_mgmt_tx_work);
+ 
+-unlock:
+-	spin_unlock_bh(&ar->data_lock);
+-
+-	return ret;
++	return 0;
+ }
+ 
+ static enum ath10k_mac_tx_path
+diff --git a/drivers/net/wireless/ath/ath10k/txrx.c b/drivers/net/wireless/ath/ath10k/txrx.c
+index 9852c5d511..beeb6be069 100644
+--- a/drivers/net/wireless/ath/ath10k/txrx.c
++++ b/drivers/net/wireless/ath/ath10k/txrx.c
+@@ -99,6 +99,8 @@ int ath10k_txrx_tx_unref(struct ath10k_htt *htt,
+ 
+ 	info = IEEE80211_SKB_CB(msdu);
+ 	memset(&info->status, 0, sizeof(info->status));
++	info->status.rates[0].idx = -1;
++
+ 	trace_ath10k_txrx_tx_unref(ar, tx_done->msdu_id);
+ 
+ 	if (tx_done->status == HTT_TX_COMPL_STATE_DISCARD) {
+diff --git a/drivers/of/Kconfig b/drivers/of/Kconfig
+index 60efdd584d..e06ac5166b 100644
+--- a/drivers/of/Kconfig
++++ b/drivers/of/Kconfig
+@@ -123,4 +123,8 @@ config OF_BATTERYDATA
+ 	help
+ 	  OpenFirmware BatteryData accessors
+ 
++config OF_DMA_DEFAULT_COHERENT
++	# arches should select this if DMA is coherent by default for OF devices
++	bool
++
+ endif # OF
+diff --git a/drivers/scsi/ufs/ufshcd.c b/drivers/scsi/ufs/ufshcd.c
+index e82d2ec4f4..63f2686467 100644
+--- a/drivers/scsi/ufs/ufshcd.c
++++ b/drivers/scsi/ufs/ufshcd.c
+@@ -3653,10 +3653,10 @@ static int __ufshcd_query_descriptor(struct ufs_hba *hba,
+ 		goto out_unlock;
+ 	}
+ 
+-	hba->dev_cmd.query.descriptor = NULL;
+ 	*buf_len = be16_to_cpu(response->upiu_res.length);
+ 
+ out_unlock:
++	hba->dev_cmd.query.descriptor = NULL;
+ 	mutex_unlock(&hba->dev_cmd.lock);
+ out:
+ 	ufshcd_release_all(hba);
+@@ -6708,20 +6708,17 @@ static int ufshcd_eh_device_reset_handler(struct scsi_cmnd *cmd)
+ {
+ 	struct Scsi_Host *host;
+ 	struct ufs_hba *hba;
+-	unsigned int tag;
+ 	u32 pos;
+ 	int err;
+-	u8 resp = 0xF;
+-	struct ufshcd_lrb *lrbp;
++	u8 resp = 0xF, lun;
+ 	unsigned long flags;
+ 
+ 	host = cmd->device->host;
+ 	hba = shost_priv(host);
+-	tag = cmd->request->tag;
+ 
+ 	ufshcd_print_cmd_log(hba);
+-	lrbp = &hba->lrb[tag];
+-	err = ufshcd_issue_tm_cmd(hba, lrbp->lun, 0, UFS_LOGICAL_RESET, &resp);
++	lun = ufshcd_scsi_to_upiu_lun(cmd->device->lun);
++	err = ufshcd_issue_tm_cmd(hba, lun, 0, UFS_LOGICAL_RESET, &resp);
+ 	if (err || resp != UPIU_TASK_MANAGEMENT_FUNC_COMPL) {
+ 		if (!err)
+ 			err = resp;
+@@ -7566,7 +7563,8 @@ static int ufshcd_probe_hba(struct ufs_hba *hba)
+ 			ufshcd_init_icc_levels(hba);
+ 
+ 		/* Add required well known logical units to scsi mid layer */
+-		if (ufshcd_scsi_add_wlus(hba))
++		ret = ufshcd_scsi_add_wlus(hba);
++		if (ret)
+ 			goto out;
+ 
+ 		/* Initialize devfreq after UFS device is detected */
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+index 1f4a1f02a2..e882691156 100644
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -718,4 +718,7 @@ if SPI_SLAVE
+ 
+ endif # SPI_SLAVE
+ 
++config SPI_DYNAMIC
++	def_bool ACPI || OF_DYNAMIC || SPI_SLAVE
++
+ endif # SPI
+diff --git a/drivers/spi/spi.c b/drivers/spi/spi.c
+index 32afddd164..ef5be778ee 100644
+--- a/drivers/spi/spi.c
++++ b/drivers/spi/spi.c
+@@ -1881,6 +1881,47 @@ struct spi_master *__spi_alloc_controller(struct device *dev,
+ }
+ EXPORT_SYMBOL_GPL(__spi_alloc_controller);
+ 
++static void devm_spi_release_master(struct device *dev, void *master)
++{
++	spi_master_put(*(struct spi_master **)master);
++}
++
++/**
++ * devm_spi_alloc_master - resource-managed spi_alloc_master()
++ * @dev: physical device of SPI master
++ * @size: how much zeroed driver-private data to allocate
++ * Context: can sleep
++ *
++ * Allocate an SPI master and automatically release a reference on it
++ * when @dev is unbound from its driver.  Drivers are thus relieved from
++ * having to call spi_master_put().
++ *
++ * The arguments to this function are identical to spi_alloc_master().
++ *
++ * Return: the SPI master structure on success, else NULL.
++ */
++struct spi_master *devm_spi_alloc_master(struct device *dev, unsigned int size)
++{
++	struct spi_master **ptr, *master;
++
++	ptr = devres_alloc(devm_spi_release_master, sizeof(*ptr),
++			   GFP_KERNEL);
++	if (!ptr)
++		return NULL;
++
++	master = spi_alloc_master(dev, size);
++	if (master) {
++		master->devm_allocated = true;
++		*ptr = master;
++		devres_add(dev, ptr);
++	} else {
++		devres_free(ptr);
++	}
++
++	return master;
++}
++EXPORT_SYMBOL_GPL(devm_spi_alloc_master);
++
+ #ifdef CONFIG_OF
+ static int of_spi_register_master(struct spi_master *master)
+ {
+diff --git a/drivers/tty/serial/msm_serial.c b/drivers/tty/serial/msm_serial.c
+index 37d5fe98fb..5b1e2a16dc 100644
+--- a/drivers/tty/serial/msm_serial.c
++++ b/drivers/tty/serial/msm_serial.c
+@@ -1666,7 +1666,9 @@ static void __msm_console_write(struct uart_port *port, const char *s,
+ 		writel_relaxed_no_log(*buffer, tf);
+ 		i += num_chars;
+ 	}
+-	spin_unlock(&port->lock);
++
++	if (locked)
++		spin_unlock(&port->lock);
+ }
+ 
+ static void msm_console_write(struct console *co, const char *s,
+diff --git a/drivers/usb/core/hub.c b/drivers/usb/core/hub.c
+index aa79d38d34..170d3781ee 100644
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -3446,9 +3446,6 @@ int usb_port_resume(struct usb_device *udev, pm_message_t msg)
+ 		 * sequence.
+ 		 */
+ 		status = hub_port_status(hub, port1, &portstatus, &portchange);
+-
+-		/* TRSMRCY = 10 msec */
+-		usleep_range(10000, 10500);
+ 	}
+ 
+  SuspendCleared:
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index 8222f1b8ee..8b9c145238 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -916,6 +916,9 @@ static void dwc3_core_exit_mode(struct dwc3 *dwc)
+ 		/* do nothing */
+ 		break;
+ 	}
++
++	/* de-assert DRVVBUS for HOST and OTG mode */
++	dwc3_set_mode(dwc, DWC3_GCTL_PRTCAP_DEVICE);
+ }
+ 
+ /* XHCI reset, resets other CORE registers as well, re-init those */
+diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
+index 0c82a2db13..7483594d44 100644
+--- a/drivers/usb/gadget/composite.c
++++ b/drivers/usb/gadget/composite.c
+@@ -2377,6 +2377,7 @@ void composite_suspend(struct usb_gadget *gadget)
+ 	cdev->suspended = 1;
+ 	spin_unlock_irqrestore(&cdev->lock, flags);
+ 
++	usb_gadget_set_selfpowered(gadget);
+ 	usb_gadget_vbus_draw(gadget, 2);
+ }
+ 
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index 7c5368e429..74cbcb3c84 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -1820,7 +1820,6 @@ static struct config_group *gadgets_make(
+ 	mutex_init(&gi->lock);
+ 	INIT_LIST_HEAD(&gi->string_list);
+ 	INIT_LIST_HEAD(&gi->available_func);
+-	spin_lock_init(&gi->spinlock);
+ 
+ 	composite_init_dev(&gi->cdev);
+ 	gi->cdev.desc.bLength = USB_DT_DEVICE_SIZE;
+diff --git a/drivers/usb/gadget/function/f_fs.c b/drivers/usb/gadget/function/f_fs.c
+index a6ac9ad5fe..bec01f0591 100644
+--- a/drivers/usb/gadget/function/f_fs.c
++++ b/drivers/usb/gadget/function/f_fs.c
+@@ -1130,13 +1130,14 @@ ffs_epfile_open(struct inode *inode, struct file *file)
+ 	ffs_log("exit:state %d setup_state %d flag %lu", epfile->ffs->state,
+ 		epfile->ffs->setup_state, epfile->ffs->flags);
+ 
+-	return 0;
++	return stream_open(inode, file);
+ }
+ 
+ static int ffs_aio_cancel(struct kiocb *kiocb)
+ {
+ 	struct ffs_io_data *io_data = kiocb->private;
+ 	struct ffs_epfile *epfile = kiocb->ki_filp->private_data;
++	unsigned long flags;
+ 	int value;
+ 
+ 	ENTER();
+@@ -1144,14 +1145,14 @@ static int ffs_aio_cancel(struct kiocb *kiocb)
+ 	ffs_log("enter:state %d setup_state %d flag %lu", epfile->ffs->state,
+ 		epfile->ffs->setup_state, epfile->ffs->flags);
+ 
+-	spin_lock_irq(&epfile->ffs->eps_lock);
++	spin_lock_irqsave(&epfile->ffs->eps_lock, flags);
+ 
+ 	if (likely(io_data && io_data->ep && io_data->req))
+ 		value = usb_ep_dequeue(io_data->ep, io_data->req);
+ 	else
+ 		value = -EINVAL;
+ 
+-	spin_unlock_irq(&epfile->ffs->eps_lock);
++	spin_unlock_irqrestore(&epfile->ffs->eps_lock, flags);
+ 
+ 	ffs_log("exit: value %d", value);
+ 
+@@ -1846,11 +1847,15 @@ static void ffs_data_clear(struct ffs_data *ffs)
+ 				__func__, ffs, ffs->gadget, ffs->flags);
+ 	BUG_ON(ffs->gadget);
+ 
+-	if (ffs->epfiles)
++	if (ffs->epfiles) {
+ 		ffs_epfiles_destroy(ffs->epfiles, ffs->eps_count);
++		ffs->epfiles = NULL;
++	}
+ 
+-	if (ffs->ffs_eventfd)
++	if (ffs->ffs_eventfd) {
+ 		eventfd_ctx_put(ffs->ffs_eventfd);
++		ffs->ffs_eventfd = NULL;
++	}
+ 
+ 	kfree(ffs->raw_descs_data);
+ 	kfree(ffs->raw_strings);
+@@ -1891,6 +1896,10 @@ static void ffs_data_reset(struct ffs_data *ffs)
+ 
+ 	ffs_log("exit: state %d setup_state %d flag %lu", ffs->state,
+ 		ffs->setup_state, ffs->flags);
++
++	ffs->ms_os_descs_ext_prop_count = 0;
++	ffs->ms_os_descs_ext_prop_name_len = 0;
++	ffs->ms_os_descs_ext_prop_data_len = 0;
+ }
+ 
+ 
+diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index 06b1a78fdc..a1332f77f1 100644
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -1664,6 +1664,11 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
+ 	ncm_string_defs[0].id = 0;
+ 	usb_free_all_descriptors(f);
+ 
++	if (atomic_read(&ncm->notify_count)) {
++		usb_ep_dequeue(ncm->notify, ncm->notify_req);
++		atomic_set(&ncm->notify_count, 0);
++	}
++
+ 	kfree(ncm->notify_req->buf);
+ 	usb_ep_free_request(ncm->notify, ncm->notify_req);
+ 
+diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
+index b4db634b84..60f07ee86b 100644
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -278,7 +278,7 @@ static struct usb_endpoint_descriptor fs_epout_desc = {
+ 
+ 	.bEndpointAddress = USB_DIR_OUT,
+ 	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
++	.wMaxPacketSize = cpu_to_le16(1023),
+ 	.bInterval = 1,
+ };
+ 
+@@ -287,7 +287,7 @@ static struct usb_endpoint_descriptor hs_epout_desc = {
+ 	.bDescriptorType = USB_DT_ENDPOINT,
+ 
+ 	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
++	.wMaxPacketSize = cpu_to_le16(1024),
+ 	.bInterval = 4,
+ };
+ 
+@@ -355,7 +355,7 @@ static struct usb_endpoint_descriptor fs_epin_desc = {
+ 
+ 	.bEndpointAddress = USB_DIR_IN,
+ 	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
++	.wMaxPacketSize = cpu_to_le16(1023),
+ 	.bInterval = 1,
+ };
+ 
+@@ -364,7 +364,7 @@ static struct usb_endpoint_descriptor hs_epin_desc = {
+ 	.bDescriptorType = USB_DT_ENDPOINT,
+ 
+ 	.bmAttributes = USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ASYNC,
+-	/* .wMaxPacketSize = DYNAMIC */
++	.wMaxPacketSize = cpu_to_le16(1024),
+ 	.bInterval = 4,
+ };
+ 
+@@ -468,12 +468,10 @@ static void set_ep_max_packet_size(const struct f_uac2_opts *uac2_opts,
+ 		ssize = uac2_opts->c_ssize;
+ 	}
+ 
+-	max_size_bw = num_channels(chmask) * ssize *
+-		((srate / (factor / (1 << (ep_desc->bInterval - 1)))) + 1);
+-	ep_desc->wMaxPacketSize = cpu_to_le16(min_t(u16, max_size_bw,
+-						    max_size_ep));
+-
+-	return 0;
++	max_packet_size = num_channels(chmask) * ssize *
++		DIV_ROUND_UP(srate, factor / (1 << (ep_desc->bInterval - 1)));
++	ep_desc->wMaxPacketSize = cpu_to_le16(min_t(u16, max_packet_size,
++				le16_to_cpu(ep_desc->wMaxPacketSize)));
+ }
+ 
+ static int
+diff --git a/drivers/usb/gadget/function/u_serial.c b/drivers/usb/gadget/function/u_serial.c
+index fa674f98e6..7e003fcd2e 100644
+--- a/drivers/usb/gadget/function/u_serial.c
++++ b/drivers/usb/gadget/function/u_serial.c
+@@ -782,6 +782,9 @@ static int gs_start_io(struct gs_port *port)
+ 
+ 	/* unblock any pending writes into our circular buffer */
+ 	if (started) {
++		gs_start_tx(port);
++		/* Unblock any pending writes into our circular buffer, in case
++		 * we didn't in gs_start_tx() */
+ 		tty_wakeup(port->port.tty);
+ 	} else {
+ 		gs_free_requests(ep, head, &port->read_allocated);
+diff --git a/drivers/usb/host/xhci.c b/drivers/usb/host/xhci.c
+index 947f32d154..80e3e2d6af 100644
+--- a/drivers/usb/host/xhci.c
++++ b/drivers/usb/host/xhci.c
+@@ -1062,6 +1062,7 @@ int xhci_resume(struct xhci_hcd *xhci, bool hibernated)
+ 	struct usb_hcd		*secondary_hcd;
+ 	int			retval = 0;
+ 	bool			comp_timer_running = false;
++	bool			pending_portevent = false;
+ 
+ 	if (!hcd->state || !xhci->suspended)
+ 		return 0;
+diff --git a/drivers/video/console/vgacon.c b/drivers/video/console/vgacon.c
+index da9ae99fc1..e5231dd55e 100644
+--- a/drivers/video/console/vgacon.c
++++ b/drivers/video/console/vgacon.c
+@@ -180,6 +180,155 @@ static inline void vga_set_mem_top(struct vc_data *c)
+ 	write_vga(12, (c->vc_visible_origin - vga_vram_base) / 2);
+ }
+ 
++#ifdef CONFIG_VGACON_SOFT_SCROLLBACK
++/* software scrollback */
++static void *vgacon_scrollback;
++static int vgacon_scrollback_tail;
++static int vgacon_scrollback_size;
++static int vgacon_scrollback_rows;
++static int vgacon_scrollback_cnt;
++static int vgacon_scrollback_cur;
++static int vgacon_scrollback_save;
++static int vgacon_scrollback_restore;
++
++static void vgacon_scrollback_init(int pitch)
++{
++	int rows = CONFIG_VGACON_SOFT_SCROLLBACK_SIZE * 1024/pitch;
++
++	if (vgacon_scrollback) {
++		vgacon_scrollback_cnt  = 0;
++		vgacon_scrollback_tail = 0;
++		vgacon_scrollback_cur  = 0;
++		vgacon_scrollback_rows = rows - 1;
++		vgacon_scrollback_size = rows * pitch;
++	}
++}
++
++static void vgacon_scrollback_startup(void)
++{
++	vgacon_scrollback = kcalloc(CONFIG_VGACON_SOFT_SCROLLBACK_SIZE, 1024, GFP_NOWAIT);
++	vgacon_scrollback_init(vga_video_num_columns * 2);
++}
++
++static void vgacon_scrollback_update(struct vc_data *c, int t, int count)
++{
++	void *p;
++
++	if (!vgacon_scrollback_size || c->vc_num != fg_console)
++		return;
++
++	p = (void *) (c->vc_origin + t * c->vc_size_row);
++
++	while (count--) {
++		scr_memcpyw(vgacon_scrollback + vgacon_scrollback_tail,
++			    p, c->vc_size_row);
++		vgacon_scrollback_cnt++;
++		p += c->vc_size_row;
++		vgacon_scrollback_tail += c->vc_size_row;
++
++		if (vgacon_scrollback_tail >= vgacon_scrollback_size)
++			vgacon_scrollback_tail = 0;
++
++		if (vgacon_scrollback_cnt > vgacon_scrollback_rows)
++			vgacon_scrollback_cnt = vgacon_scrollback_rows;
++
++		vgacon_scrollback_cur = vgacon_scrollback_cnt;
++	}
++}
++
++static void vgacon_restore_screen(struct vc_data *c)
++{
++	vgacon_scrollback_save = 0;
++
++	if (!vga_is_gfx && !vgacon_scrollback_restore) {
++		scr_memcpyw((u16 *) c->vc_origin, (u16 *) c->vc_screenbuf,
++			    c->vc_screenbuf_size > vga_vram_size ?
++			    vga_vram_size : c->vc_screenbuf_size);
++		vgacon_scrollback_restore = 1;
++		vgacon_scrollback_cur = vgacon_scrollback_cnt;
++	}
++}
++
++static int vgacon_scrolldelta(struct vc_data *c, int lines)
++{
++	int start, end, count, soff;
++
++	if (!lines) {
++		c->vc_visible_origin = c->vc_origin;
++		vga_set_mem_top(c);
++		return 1;
++	}
++
++	if (!vgacon_scrollback)
++		return 1;
++
++	if (!vgacon_scrollback_save) {
++		vgacon_cursor(c, CM_ERASE);
++		vgacon_save_screen(c);
++		vgacon_scrollback_save = 1;
++	}
++
++	vgacon_scrollback_restore = 0;
++	start = vgacon_scrollback_cur + lines;
++	end = start + abs(lines);
++
++	if (start < 0)
++		start = 0;
++
++	if (start > vgacon_scrollback_cnt)
++		start = vgacon_scrollback_cnt;
++
++	if (end < 0)
++		end = 0;
++
++	if (end > vgacon_scrollback_cnt)
++		end = vgacon_scrollback_cnt;
++
++	vgacon_scrollback_cur = start;
++	count = end - start;
++	soff = vgacon_scrollback_tail - ((vgacon_scrollback_cnt - end) *
++					 c->vc_size_row);
++	soff -= count * c->vc_size_row;
++
++	if (soff < 0)
++		soff += vgacon_scrollback_size;
++
++	count = vgacon_scrollback_cnt - start;
++
++	if (count > c->vc_rows)
++		count = c->vc_rows;
++
++	if (count) {
++		int copysize;
++
++		int diff = c->vc_rows - count;
++		void *d = (void *) c->vc_origin;
++		void *s = (void *) c->vc_screenbuf;
++
++		count *= c->vc_size_row;
++		/* how much memory to end of buffer left? */
++		copysize = min(count, vgacon_scrollback_size - soff);
++		scr_memcpyw(d, vgacon_scrollback + soff, copysize);
++		d += copysize;
++		count -= copysize;
++
++		if (count) {
++			scr_memcpyw(d, vgacon_scrollback, count);
++			d += count;
++		}
++
++		if (diff)
++			scr_memcpyw(d, s, diff * c->vc_size_row);
++	} else
++		vgacon_cursor(c, CM_MOVE);
++
++	return 1;
++}
++#else
++#define vgacon_scrollback_startup(...) do { } while (0)
++#define vgacon_scrollback_init(...)    do { } while (0)
++#define vgacon_scrollback_update(...)  do { } while (0)
++
+ static void vgacon_restore_screen(struct vc_data *c)
+ {
+ 	if (c->vc_origin != c->vc_visible_origin)
+@@ -216,6 +365,7 @@ static int vgacon_scrolldelta(struct vc_data *c, int lines)
+ 	vga_set_mem_top(c);
+ 	return 1;
+ }
++#endif /* CONFIG_VGACON_SOFT_SCROLLBACK */
+ 
+ static const char *vgacon_startup(void)
+ {
+@@ -412,7 +562,10 @@ static const char *vgacon_startup(void)
+ 	vgacon_xres = screen_info.orig_video_cols * VGA_FONTWIDTH;
+ 	vgacon_yres = vga_scan_lines;
+ 
+-	vga_init_done = 1;
++	if (!vga_init_done) {
++		vgacon_scrollback_startup();
++		vga_init_done = 1;
++	}
+ 
+ 	return display_desc;
+ }
+@@ -422,17 +575,11 @@ static void vgacon_init(struct vc_data *c, int init)
+ 	struct uni_pagedir *p;
+ 
+ 	/*
+-	 * We cannot be loaded as a module, therefore init will be 1
+-	 * if we are the default console, however if we are a fallback
+-	 * console, for example if fbcon has failed registration, then
+-	 * init will be 0, so we need to make sure our boot parameters
+-	 * have been copied to the console structure for vgacon_resize
+-	 * ultimately called by vc_resize.  Any subsequent calls to
+-	 * vgacon_init init will have init set to 0 too.
++	 * We cannot be loaded as a module, therefore init is always 1,
++	 * but vgacon_init can be called more than once, and init will
++	 * not be 1.
+ 	 */
+ 	c->vc_can_do_color = vga_can_do_color;
+-	c->vc_scan_lines = vga_scan_lines;
+-	c->vc_font.height = c->vc_cell_height = vga_video_font_height;
+ 
+ 	/* set dimensions manually if init != 0 since vc_resize() will fail */
+ 	if (init) {
+@@ -441,6 +588,8 @@ static void vgacon_init(struct vc_data *c, int init)
+ 	} else
+ 		vc_resize(c, vga_video_num_columns, vga_video_num_lines);
+ 
++	c->vc_scan_lines = vga_scan_lines;
++	c->vc_font.height = vga_video_font_height;
+ 	c->vc_complement_mask = 0x7700;
+ 	if (vga_512_chars)
+ 		c->vc_hi_font_mask = 0x0800;
+@@ -578,32 +727,32 @@ static void vgacon_cursor(struct vc_data *c, int mode)
+ 		switch (c->vc_cursor_type & 0x0f) {
+ 		case CUR_UNDERLINE:
+ 			vgacon_set_cursor_size(c->vc_x,
+-					       c->vc_cell_height -
+-					       (c->vc_cell_height <
++					       c->vc_font.height -
++					       (c->vc_font.height <
+ 						10 ? 2 : 3),
+-					       c->vc_cell_height -
+-					       (c->vc_cell_height <
++					       c->vc_font.height -
++					       (c->vc_font.height <
+ 						10 ? 1 : 2));
+ 			break;
+ 		case CUR_TWO_THIRDS:
+ 			vgacon_set_cursor_size(c->vc_x,
+-					       c->vc_cell_height / 3,
+-					       c->vc_cell_height -
+-					       (c->vc_cell_height <
++					       c->vc_font.height / 3,
++					       c->vc_font.height -
++					       (c->vc_font.height <
+ 						10 ? 1 : 2));
+ 			break;
+ 		case CUR_LOWER_THIRD:
+ 			vgacon_set_cursor_size(c->vc_x,
+-					       (c->vc_cell_height * 2) / 3,
+-					       c->vc_cell_height -
+-					       (c->vc_cell_height <
++					       (c->vc_font.height * 2) / 3,
++					       c->vc_font.height -
++					       (c->vc_font.height <
+ 						10 ? 1 : 2));
+ 			break;
+ 		case CUR_LOWER_HALF:
+ 			vgacon_set_cursor_size(c->vc_x,
+-					       c->vc_cell_height / 2,
+-					       c->vc_cell_height -
+-					       (c->vc_cell_height <
++					       c->vc_font.height / 2,
++					       c->vc_font.height -
++					       (c->vc_font.height <
+ 						10 ? 1 : 2));
+ 			break;
+ 		case CUR_NONE:
+@@ -614,7 +763,7 @@ static void vgacon_cursor(struct vc_data *c, int mode)
+ 			break;
+ 		default:
+ 			vgacon_set_cursor_size(c->vc_x, 1,
+-					       c->vc_cell_height);
++					       c->vc_font.height);
+ 			break;
+ 		}
+ 		break;
+@@ -625,13 +774,13 @@ static int vgacon_doresize(struct vc_data *c,
+ 		unsigned int width, unsigned int height)
+ {
+ 	unsigned long flags;
+-	unsigned int scanlines = height * c->vc_cell_height;
++	unsigned int scanlines = height * c->vc_font.height;
+ 	u8 scanlines_lo = 0, r7 = 0, vsync_end = 0, mode, max_scan;
+ 
+ 	raw_spin_lock_irqsave(&vga_lock, flags);
+ 
+ 	vgacon_xres = width * VGA_FONTWIDTH;
+-	vgacon_yres = height * c->vc_cell_height;
++	vgacon_yres = height * c->vc_font.height;
+ 	if (vga_video_type >= VIDEO_TYPE_VGAC) {
+ 		outb_p(VGA_CRTC_MAX_SCAN, vga_video_port_reg);
+ 		max_scan = inb_p(vga_video_port_val);
+@@ -686,9 +835,9 @@ static int vgacon_doresize(struct vc_data *c,
+ static int vgacon_switch(struct vc_data *c)
+ {
+ 	int x = c->vc_cols * VGA_FONTWIDTH;
+-	int y = c->vc_rows * c->vc_cell_height;
++	int y = c->vc_rows * c->vc_font.height;
+ 	int rows = screen_info.orig_video_lines * vga_default_font_height/
+-		c->vc_cell_height;
++		c->vc_font.height;
+ 	/*
+ 	 * We need to save screen size here as it's the only way
+ 	 * we can spot the screen has been resized and we need to
+@@ -712,6 +861,7 @@ static int vgacon_switch(struct vc_data *c)
+ 			vgacon_doresize(c, c->vc_cols, c->vc_rows);
+ 	}
+ 
++	vgacon_scrollback_init(c->vc_size_row);
+ 	return 0;		/* Redrawing not needed */
+ }
+ 
+@@ -1129,7 +1279,7 @@ static int vgacon_adjust_height(struct vc_data *vc, unsigned fontheight)
+ 				cursor_size_lastto = 0;
+ 				c->vc_sw->con_cursor(c, CM_DRAW);
+ 			}
+-			c->vc_font.height = c->vc_cell_height = fontheight;
++			c->vc_font.height = fontheight;
+ 			vc_resize(c, 0, rows);	/* Adjust console size */
+ 		}
+ 	}
+@@ -1183,20 +1333,12 @@ static int vgacon_resize(struct vc_data *c, unsigned int width,
+ 	if ((width << 1) * height > vga_vram_size)
+ 		return -EINVAL;
+ 
+-	if (user) {
+-		/*
+-		 * Ho ho!  Someone (svgatextmode, eh?) may have reprogrammed
+-		 * the video mode!  Set the new defaults then and go away.
+-		 */
+-		screen_info.orig_video_cols = width;
+-		screen_info.orig_video_lines = height;
+-		vga_default_font_height = c->vc_cell_height;
+-		return 0;
+-	}
+ 	if (width % 2 || width > screen_info.orig_video_cols ||
+ 	    height > (screen_info.orig_video_lines * vga_default_font_height)/
+-	    c->vc_cell_height)
+-		return -EINVAL;
++	    c->vc_font.height)
++		/* let svgatextmode tinker with video timings and
++		   return success */
++		return (user) ? 0 : -EINVAL;
+ 
+ 	if (CON_IS_VISIBLE(c) && !vga_is_gfx) /* who knows */
+ 		vgacon_doresize(c, width, height);
+@@ -1252,6 +1394,7 @@ static int vgacon_scroll(struct vc_data *c, int t, int b, int dir,
+ 	oldo = c->vc_origin;
+ 	delta = lines * c->vc_size_row;
+ 	if (dir == SM_UP) {
++		vgacon_scrollback_update(c, t, lines);
+ 		if (c->vc_scr_end + delta >= vga_vram_end) {
+ 			scr_memcpyw((u16 *) vga_vram_base,
+ 				    (u16 *) (oldo + delta),
+diff --git a/fs/ext2/xattr.c b/fs/ext2/xattr.c
+index 022b0a2d3b..01f4d0d325 100644
+--- a/fs/ext2/xattr.c
++++ b/fs/ext2/xattr.c
+@@ -55,6 +55,7 @@
+ 
+ #include <linux/buffer_head.h>
+ #include <linux/init.h>
++#include <linux/printk.h>
+ #include <linux/slab.h>
+ #include <linux/mbcache2.h>
+ #include <linux/quotaops.h>
+diff --git a/fs/ext4/inode.c b/fs/ext4/inode.c
+index fd1f6cd1cc..280f6c1b7a 100644
+--- a/fs/ext4/inode.c
++++ b/fs/ext4/inode.c
+@@ -3385,9 +3385,15 @@ static ssize_t ext4_direct_IO(struct kiocb *iocb, struct iov_iter *iter,
+ 	size_t count = iov_iter_count(iter);
+ 	ssize_t ret;
+ 
++	if (iov_iter_rw(iter) == READ) {
++		loff_t size = i_size_read(inode);
++
++		if (offset >= size)
++			return 0;
++	}
++
+ #if defined(CONFIG_EXT4_FS_ENCRYPTION) && \
+ !defined(CONFIG_EXT4_FS_ICE_ENCRYPTION)
+-
+ 	if (ext4_encrypted_inode(inode) && S_ISREG(inode->i_mode))
+ 		return 0;
+ #endif
+diff --git a/fs/ext4/ioctl.c b/fs/ext4/ioctl.c
+index 0b8e9873dd..fb750dc138 100644
+--- a/fs/ext4/ioctl.c
++++ b/fs/ext4/ioctl.c
+@@ -615,8 +615,6 @@ resizefs_out:
+ 		    sizeof(range)))
+ 			return -EFAULT;
+ 
+-		range.minlen = max((unsigned int)range.minlen,
+-				   q->limits.discard_granularity);
+ 		ret = ext4_trim_fs(sb, &range, flags);
+ 		if (ret < 0)
+ 			return ret;
+diff --git a/fs/ext4/mballoc.c b/fs/ext4/mballoc.c
+index 9c1207e0fb..c15cb259c9 100644
+--- a/fs/ext4/mballoc.c
++++ b/fs/ext4/mballoc.c
+@@ -5231,6 +5231,7 @@ out:
+ int ext4_trim_fs(struct super_block *sb, struct fstrim_range *range,
+ 			unsigned long blkdev_flags)
+ {
++	struct request_queue *q = bdev_get_queue(sb->s_bdev);
+ 	struct ext4_group_info *grp;
+ 	ext4_group_t group, first_group, last_group;
+ 	ext4_grpblk_t cnt = 0, first_cluster, last_cluster;
+diff --git a/fs/ext4/namei.c b/fs/ext4/namei.c
+index d518511ca1..313a61626d 100644
+--- a/fs/ext4/namei.c
++++ b/fs/ext4/namei.c
+@@ -2099,6 +2099,13 @@ static int ext4_add_entry(handle_t *handle, struct dentry *dentry,
+ 		retval = ext4_dx_add_entry(handle, &fname, dir, inode);
+ 		if (!retval || (retval != ERR_BAD_DX_DIR))
+ 			goto out;
++		/* Can we just ignore htree data? */
++		if (ext4_has_metadata_csum(sb)) {
++			EXT4_ERROR_INODE(dir,
++				"Directory has corrupted htree index.");
++			retval = -EFSCORRUPTED;
++			goto out;
++		}
+ 		ext4_clear_inode_flag(dir, EXT4_INODE_INDEX);
+ 		dx_fallback++;
+ 		ext4_mark_inode_dirty(handle, dir);
+diff --git a/fs/ext4/xattr.c b/fs/ext4/xattr.c
+index 2b7f487ddf..596851e5b9 100644
+--- a/fs/ext4/xattr.c
++++ b/fs/ext4/xattr.c
+@@ -592,17 +592,15 @@ ext4_xattr_release_block(handle_t *handle, struct inode *inode,
+ 		 * from a race where someone else frees the block (and releases
+ 		 * its journal_head) before we are done dirtying the buffer. In
+ 		 * nojournal mode this race is harmless and we actually cannot
+-		 * call ext4_handle_dirty_xattr_block() with locked buffer as
++		 * call ext4_handle_dirty_metadata() with locked buffer as
+ 		 * that function can call sync_dirty_buffer() so for that case
+ 		 * we handle the dirtying after unlocking the buffer.
+ 		 */
+ 		if (ext4_handle_valid(handle))
+-			error = ext4_handle_dirty_xattr_block(handle, inode,
+-							      bh);
++			error = ext4_handle_dirty_metadata(handle, inode, bh);
+ 		unlock_buffer(bh);
+ 		if (!ext4_handle_valid(handle))
+-			error = ext4_handle_dirty_xattr_block(handle, inode,
+-							      bh);
++			error = ext4_handle_dirty_metadata(handle, inode, bh);
+ 		if (IS_SYNC(inode))
+ 			ext4_handle_sync(handle);
+ 		dquot_free_block(inode, EXT4_C2B(EXT4_SB(inode->i_sb), 1));
+diff --git a/fs/f2fs/checkpoint.c b/fs/f2fs/checkpoint.c
+index 1e27252368..7d7d5dae15 100644
+--- a/fs/f2fs/checkpoint.c
++++ b/fs/f2fs/checkpoint.c
+@@ -244,6 +244,8 @@ int f2fs_ra_meta_pages(struct f2fs_sb_info *sbi, block_t start, int nrpages,
+ 					blkno * NAT_ENTRY_PER_BLOCK);
+ 			break;
+ 		case META_SIT:
++			if (unlikely(blkno >= TOTAL_SEGS(sbi)))
++				goto out;
+ 			/* get sit block addr */
+ 			fio.new_blkaddr = current_sit_addr(sbi,
+ 					blkno * SIT_ENTRY_PER_BLOCK);
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+index a714f43067..aa8a31be2e 100644
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -759,7 +759,8 @@ static void __setattr_copy(struct inode *inode, const struct iattr *attr)
+ 	if (ia_valid & ATTR_MODE) {
+ 		umode_t mode = attr->ia_mode;
+ 
+-		if (!in_group_p(inode->i_gid) && !capable(CAP_FSETID))
++		if (!in_group_p(inode->i_gid) &&
++			!capable_wrt_inode_uidgid(inode, CAP_FSETID))
+ 			mode &= ~S_ISGID;
+ 		set_acl_inode(inode, mode);
+ 	}
+diff --git a/fs/fs-writeback.c b/fs/fs-writeback.c
+index 0d3f6622f1..0ce7ff7a2c 100644
+--- a/fs/fs-writeback.c
++++ b/fs/fs-writeback.c
+@@ -2103,9 +2103,6 @@ void __mark_inode_dirty(struct inode *inode, int flags)
+ 	    (dirtytime && (inode->i_state & I_DIRTY_INODE)))
+ 		return;
+ 
+-	if (unlikely(block_dump > 1))
+-		block_dump___mark_inode_dirty(inode);
+-
+ 	spin_lock(&inode->i_lock);
+ 	if (dirtytime && (inode->i_state & I_DIRTY_INODE))
+ 		goto out_unlock_inode;
+diff --git a/fs/overlayfs/inode.c b/fs/overlayfs/inode.c
+index ab0225fd6e..230af81436 100644
+--- a/fs/overlayfs/inode.c
++++ b/fs/overlayfs/inode.c
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/fs.h>
+ #include <linux/slab.h>
++#include <linux/cred.h>
+ #include <linux/xattr.h>
+ #include "overlayfs.h"
+ 
+@@ -91,6 +92,7 @@ int ovl_permission(struct inode *inode, int mask)
+ 	struct ovl_entry *oe;
+ 	struct dentry *alias = NULL;
+ 	struct inode *realinode;
++	const struct cred *old_cred;
+ 	struct dentry *realdentry;
+ 	bool is_upper;
+ 	int err;
+diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
+index f2450ddd04..5e5c443591 100644
+--- a/fs/proc/meminfo.c
++++ b/fs/proc/meminfo.c
+@@ -29,7 +29,10 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
+ 	unsigned long committed;
+ 	long cached;
+ 	long available;
++	unsigned long pagecache;
++	unsigned long wmark_low = 0;
+ 	unsigned long pages[NR_LRU_LISTS];
++	struct zone *zone;
+ 	int lru;
+ 
+ /*
+diff --git a/include/linux/compiler-gcc.h b/include/linux/compiler-gcc.h
+index bce8a8f5b5..f901c5d738 100644
+--- a/include/linux/compiler-gcc.h
++++ b/include/linux/compiler-gcc.h
+@@ -145,12 +145,6 @@
+ 
+ #if GCC_VERSION < 30200
+ # error Sorry, your compiler is too old - please upgrade it.
+-#elif defined(CONFIG_ARM64) && GCC_VERSION < 50100 && !defined(__clang__)
+-/*
+- * https://gcc.gnu.org/bugzilla/show_bug.cgi?id=63293
+- * https://lore.kernel.org/r/20210107111841.GN1551@shell.armlinux.org.uk
+- */
+-# error Sorry, your version of GCC is too old - please use 5.1 or newer.
+ #endif
+ 
+ #if GCC_VERSION < 30300
+diff --git a/include/linux/hugetlb.h b/include/linux/hugetlb.h
+index d03194174a..151ff61419 100644
+--- a/include/linux/hugetlb.h
++++ b/include/linux/hugetlb.h
+@@ -92,7 +92,7 @@ void free_huge_page(struct page *page);
+ void hugetlb_fix_reserve_counts(struct inode *inode, bool restore_reserve);
+ extern struct mutex *hugetlb_fault_mutex_table;
+ u32 hugetlb_fault_mutex_hash(struct hstate *h, struct address_space *mapping,
+-				pgoff_t idx, unsigned long address);
++				pgoff_t idx);
+ 
+ pte_t *huge_pmd_share(struct mm_struct *mm, unsigned long addr, pud_t *pud);
+ 
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 16843b9b6d..235f7d2651 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -2381,7 +2381,6 @@ extern void thread_group_cputime_adjusted(struct task_struct *p, cputime_t *ut,
+  */
+ #define PF_WAKE_UP_IDLE 0x00000002	/* try to wake up on an idle CPU */
+ #define PF_EXITING	0x00000004	/* getting shut down */
+-#define PF_EXITPIDONE	0x00000008	/* pi exit done on shut down */
+ #define PF_VCPU		0x00000010	/* I'm a virtual CPU */
+ #define PF_WQ_WORKER	0x00000020	/* I'm a workqueue worker */
+ #define PF_FORKNOEXEC	0x00000040	/* forked but didn't exec */
+diff --git a/include/linux/spi/spi.h b/include/linux/spi/spi.h
+index 01cf8b6ac6..6549a311da 100644
+--- a/include/linux/spi/spi.h
++++ b/include/linux/spi/spi.h
+@@ -430,6 +430,9 @@ struct spi_master {
+ 	/* flag indicating this is an SPI slave controller */
+ 	bool			slave;
+ 
++	/* flag indicating this is a non-devres managed controller */
++	bool			devm_allocated;
++
+ 	/* lock and mutex for SPI bus locking */
+ 	spinlock_t		bus_lock_spinlock;
+ 	struct mutex		bus_lock_mutex;
+@@ -594,6 +597,8 @@ static inline struct spi_master *spi_alloc_slave(struct device *host,
+ 
+ 	return __spi_alloc_controller(host, size, true);
+ }
++extern struct spi_master *
++devm_spi_alloc_master(struct device *dev, unsigned int size);
+ 
+ extern int spi_register_master(struct spi_master *master);
+ extern int devm_spi_register_master(struct device *dev,
+diff --git a/include/linux/wait.h b/include/linux/wait.h
+index 55cfdd4669..ecf60469b8 100644
+--- a/include/linux/wait.h
++++ b/include/linux/wait.h
+@@ -219,30 +219,6 @@ static inline void wake_up_pollfree(wait_queue_head_t *wq_head)
+ 	__cond || !__ret;						\
+ })
+ 
+-/**
+- * wake_up_pollfree - signal that a polled waitqueue is going away
+- * @wq_head: the wait queue head
+- *
+- * In the very rare cases where a ->poll() implementation uses a waitqueue whose
+- * lifetime is tied to a task rather than to the 'struct file' being polled,
+- * this function must be called before the waitqueue is freed so that
+- * non-blocking polls (e.g. epoll) are notified that the queue is going away.
+- *
+- * The caller must also RCU-delay the freeing of the wait_queue_head, e.g. via
+- * an explicit synchronize_rcu() or call_rcu(), or via SLAB_TYPESAFE_BY_RCU.
+- */
+-static inline void wake_up_pollfree(wait_queue_head_t *wq_head)
+-{
+-	/*
+-	 * For performance reasons, we don't always take the queue lock here.
+-	 * Therefore, we might race with someone removing the last entry from
+-	 * the queue, and proceed while they still hold the queue lock.
+-	 * However, rcu_read_lock() is required to be held in such cases, so we
+-	 * can safely proceed with an RCU-delayed free.
+-	 */
+-	if (waitqueue_active(wq_head))
+-		__wake_up_pollfree(wq_head);
+-}
+ 
+ 
+ #define ___wait_is_interruptible(state)					\
+diff --git a/include/net/af_unix.h b/include/net/af_unix.h
+index ace81e7a7a..79f2e1ccfc 100644
+--- a/include/net/af_unix.h
++++ b/include/net/af_unix.h
+@@ -8,7 +8,7 @@
+ 
+ void unix_inflight(struct user_struct *user, struct file *fp);
+ void unix_notinflight(struct user_struct *user, struct file *fp);
+-void unix_gc_barrier(void);
++void unix_destruct_scm(struct sk_buff *skb);
+ void unix_gc(void);
+ void wait_for_unix_gc(void);
+ struct sock *unix_get_socket(struct file *filp);
+diff --git a/include/sound/compress_driver.h b/include/sound/compress_driver.h
+index e3d4b7c3cc..07555417fa 100644
+--- a/include/sound/compress_driver.h
++++ b/include/sound/compress_driver.h
+@@ -82,6 +82,7 @@ struct snd_compr_stream {
+ 	enum snd_compr_direction direction;
+ 	bool metadata_set;
+ 	bool next_track;
++	bool partial_drain;
+ 	void *private_data;
+ 	struct snd_soc_pcm_runtime *be;
+ };
+diff --git a/include/sound/rawmidi.h b/include/sound/rawmidi.h
+index 3e0171ea47..afffa75635 100644
+--- a/include/sound/rawmidi.h
++++ b/include/sound/rawmidi.h
+@@ -76,6 +76,7 @@ struct snd_rawmidi_runtime {
+ 	size_t avail_min;	/* min avail for wakeup */
+ 	size_t avail;		/* max used buffer for wakeup */
+ 	size_t xruns;		/* over/underruns counter */
++	int buffer_ref;		/* buffer reference count */
+ 	/* misc */
+ 	spinlock_t lock;
+ 	struct mutex realloc_mutex;
+diff --git a/kernel/cpu_pm.c b/kernel/cpu_pm.c
+index 996e829e57..38dcb7c1c0 100644
+--- a/kernel/cpu_pm.c
++++ b/kernel/cpu_pm.c
+@@ -159,7 +159,7 @@ EXPORT_SYMBOL_GPL(cpu_pm_exit);
+  */
+ int cpu_cluster_pm_enter(unsigned long aff_level)
+ {
+-	int nr_calls;
++	int nr_calls = 0;
+ 	int ret = 0;
+ 
+ 	read_lock(&cpu_pm_notifier_lock);
+diff --git a/kernel/events/uprobes.c b/kernel/events/uprobes.c
+index 0401c2bd3f..93f70912d3 100644
+--- a/kernel/events/uprobes.c
++++ b/kernel/events/uprobes.c
+@@ -1695,6 +1695,9 @@ static int is_trap_at_addr(struct mm_struct *mm, unsigned long vaddr)
+ 	uprobe_opcode_t opcode;
+ 	int result;
+ 
++	if (WARN_ON_ONCE(!IS_ALIGNED(vaddr, UPROBE_SWBP_INSN_SIZE)))
++		return -EINVAL;
++
+ 	pagefault_disable();
+ 	result = __get_user(opcode, (uprobe_opcode_t __user *)vaddr);
+ 	pagefault_enable();
+diff --git a/kernel/exit.c b/kernel/exit.c
+index bceb8237d2..babbc3c0a1 100644
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -393,7 +393,7 @@ static void exit_mm(struct task_struct *tsk)
+ 	struct core_state *core_state;
+ 	int mm_released;
+ 
+-	mm_release(tsk, mm);
++	exit_mm_release(tsk, mm);
+ 	if (!mm)
+ 		return;
+ 	sync_mm_rss(mm);
+@@ -709,16 +709,7 @@ void do_exit(long code)
+ 	 */
+ 	if (unlikely(tsk->flags & PF_EXITING)) {
+ 		pr_alert("Fixing recursive fault but reboot is needed!\n");
+-		/*
+-		 * We can do this unlocked here. The futex code uses
+-		 * this flag just to verify whether the pi state
+-		 * cleanup has been done or not. In the worst case it
+-		 * loops once more. We pretend that the cleanup was
+-		 * done as there is no way to return. Either the
+-		 * OWNER_DIED bit is set by now or we push the blocked
+-		 * task into the wait for ever nirwana as well.
+-		 */
+-		tsk->flags |= PF_EXITPIDONE;
++		futex_exit_recursive(tsk);
+ 		set_current_state(TASK_UNINTERRUPTIBLE);
+ 		schedule();
+ 	}
+@@ -728,13 +719,6 @@ void do_exit(long code)
+ 	sched_exit(tsk);
+ 	schedtune_exit_task(tsk);
+ 
+-	/*
+-	 * tsk->flags are checked in the futex code to protect against
+-	 * an exiting task cleaning up the robust pi futexes.
+-	 */
+-	smp_mb();
+-	raw_spin_unlock_wait(&tsk->pi_lock);
+-
+ 	if (unlikely(in_atomic())) {
+ 		pr_info("note: %s[%d] exited with preempt_count %d\n",
+ 			current->comm, task_pid_nr(current),
+diff --git a/kernel/futex.c b/kernel/futex.c
+index 94d59a4fed..5990a8f95a 100644
+--- a/kernel/futex.c
++++ b/kernel/futex.c
+@@ -494,46 +494,6 @@ static u64 get_inode_sequence_number(struct inode *inode)
+ 	}
+ }
+ 
+-/*
+- * Generate a machine wide unique identifier for this inode.
+- *
+- * This relies on u64 not wrapping in the life-time of the machine; which with
+- * 1ns resolution means almost 585 years.
+- *
+- * This further relies on the fact that a well formed program will not unmap
+- * the file while it has a (shared) futex waiting on it. This mapping will have
+- * a file reference which pins the mount and inode.
+- *
+- * If for some reason an inode gets evicted and read back in again, it will get
+- * a new sequence number and will _NOT_ match, even though it is the exact same
+- * file.
+- *
+- * It is important that match_futex() will never have a false-positive, esp.
+- * for PI futexes that can mess up the state. The above argues that false-negatives
+- * are only possible for malformed programs.
+- */
+-static u64 get_inode_sequence_number(struct inode *inode)
+-{
+-	static atomic64_t i_seq;
+-	u64 old;
+-
+-	/* Does the inode already have a sequence number? */
+-	old = atomic64_read(&inode->i_sequence);
+-	if (likely(old))
+-		return old;
+-
+-	for (;;) {
+-		u64 new = atomic64_add_return(1, &i_seq);
+-		if (WARN_ON_ONCE(!new))
+-			continue;
+-
+-		old = atomic64_cmpxchg_relaxed(&inode->i_sequence, 0, new);
+-		if (old)
+-			return old;
+-		return new;
+-	}
+-}
+-
+ /**
+  * get_futex_key() - Get parameters which are the keys for a futex
+  * @uaddr:	virtual address of the futex
+diff --git a/kernel/locking/rtmutex.c b/kernel/locking/rtmutex.c
+index 8edf418464..532986d821 100644
+--- a/kernel/locking/rtmutex.c
++++ b/kernel/locking/rtmutex.c
+@@ -1308,19 +1308,6 @@ static inline int __rt_mutex_slowtrylock(struct rt_mutex *lock)
+ 	return ret;
+ }
+ 
+-static inline int __rt_mutex_slowtrylock(struct rt_mutex *lock)
+-{
+-	int ret = try_to_take_rt_mutex(lock, current, NULL);
+-
+-	/*
+-	 * try_to_take_rt_mutex() sets the lock waiters bit
+-	 * unconditionally. Clean this up.
+-	 */
+-	fixup_rt_mutex_waiters(lock);
+-
+-	return ret;
+-}
+-
+ /*
+  * Slow path try-lock function:
+  */
+diff --git a/kernel/locking/spinlock_debug.c b/kernel/locking/spinlock_debug.c
+index 38cbf86203..989991f00d 100644
+--- a/kernel/locking/spinlock_debug.c
++++ b/kernel/locking/spinlock_debug.c
+@@ -53,19 +53,19 @@ EXPORT_SYMBOL(__rwlock_init);
+ 
+ static void spin_dump(raw_spinlock_t *lock, const char *msg)
+ {
+-	struct task_struct *owner = NULL;
++	struct task_struct *owner = READ_ONCE(lock->owner);
+ 
+-	if (lock->owner && lock->owner != SPINLOCK_OWNER_INIT)
+-		owner = lock->owner;
++	if (owner == SPINLOCK_OWNER_INIT)
++		owner = NULL;
+ 	printk(KERN_EMERG "BUG: spinlock %s on CPU#%d, %s/%d\n",
+ 		msg, raw_smp_processor_id(),
+ 		current->comm, task_pid_nr(current));
+ 	printk(KERN_EMERG " lock: %pS, .magic: %08x, .owner: %s/%d, "
+ 			".owner_cpu: %d\n",
+-		lock, lock->magic,
++		lock, READ_ONCE(lock->magic),
+ 		owner ? owner->comm : "<none>",
+ 		owner ? task_pid_nr(owner) : -1,
+-		lock->owner_cpu);
++		READ_ONCE(lock->owner_cpu));
+ #ifdef CONFIG_DEBUG_SPINLOCK_BITE_ON_BUG
+ 	msm_trigger_wdog_bite();
+ #elif defined(CONFIG_DEBUG_SPINLOCK_PANIC_ON_BUG)
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 8791408c8d..41e4c4d87e 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -3786,7 +3786,8 @@ void rt_mutex_setprio(struct task_struct *p, int prio)
+ 	if (dl_prio(prio)) {
+ 		struct task_struct *pi_task = rt_mutex_get_top_task(p);
+ 		if (!dl_prio(p->normal_prio) ||
+-		    (pi_task && dl_entity_preempt(&pi_task->dl, &p->dl))) {
++		    (pi_task && dl_prio(pi_task->prio) &&
++		     dl_entity_preempt(&pi_task->dl, &p->dl))) {
+ 			p->dl.dl_boosted = 1;
+ 			queue_flag |= ENQUEUE_REPLENISH;
+ 		} else
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index af21389466..391ec29c71 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -14,6 +14,7 @@
+ #include "tune.h"
+ 
+ int sched_rr_timeslice = RR_TIMESLICE;
++int sysctl_sched_rr_timeslice = (MSEC_PER_SEC / HZ) * RR_TIMESLICE;
+ 
+ static int do_sched_rt_period_timer(struct rt_bandwidth *rt_b, int overrun);
+ 
+diff --git a/kernel/sched/wait.c b/kernel/sched/wait.c
+index e4424ad658..7565a0219e 100644
+--- a/kernel/sched/wait.c
++++ b/kernel/sched/wait.c
+@@ -12,6 +12,7 @@
+ #include <linux/eventpoll.h>
+ #include <linux/hash.h>
+ #include <linux/kthread.h>
++#include <linux/poll.h>
+ 
+ void __init_waitqueue_head(wait_queue_head_t *q, const char *name, struct lock_class_key *key)
+ {
+diff --git a/kernel/time/hrtimer.c b/kernel/time/hrtimer.c
+index af882e020c..b6a817ddd1 100644
+--- a/kernel/time/hrtimer.c
++++ b/kernel/time/hrtimer.c
+@@ -860,7 +860,8 @@ static int enqueue_hrtimer(struct hrtimer *timer,
+ 
+ 	base->cpu_base->active_bases |= 1 << base->index;
+ 
+-	timer->state |= HRTIMER_STATE_ENQUEUED;
++	/* Pairs with the lockless read in hrtimer_is_queued() */
++	WRITE_ONCE(timer->state, timer->state | HRTIMER_STATE_ENQUEUED);
+ 
+ 	return timerqueue_add(&base->active, &timer->node);
+ }
+@@ -905,7 +906,8 @@ out:
+ 	* We need to preserve PINNED state here, otherwise we may end up
+ 	* migrating pinned hrtimers as well.
+ 	*/
+-	timer->state = newstate | (timer->state & HRTIMER_STATE_PINNED);
++	/* Pairs with the lockless read in hrtimer_is_queued() */
++	WRITE_ONCE(timer->state, newstate | (timer->state & HRTIMER_STATE_PINNED));
+ }
+ 
+ /*
+diff --git a/kernel/trace/blktrace.c b/kernel/trace/blktrace.c
+index 0f9c09bbaa..baa82e3ab2 100644
+--- a/kernel/trace/blktrace.c
++++ b/kernel/trace/blktrace.c
+@@ -782,11 +782,15 @@ void blk_trace_shutdown(struct request_queue *q)
+ static void blk_add_trace_rq(struct request_queue *q, struct request *rq,
+ 			     unsigned int nr_bytes, u32 what)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct task_struct *tsk = current;
+ 
+-	if (likely(!bt))
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
++	if (likely(!bt)) {
++		rcu_read_unlock();
+ 		return;
++	}
+ 
+ 	/*
+ 	 * Use the bio context for all events except ISSUE and
+@@ -811,6 +815,7 @@ static void blk_add_trace_rq(struct request_queue *q, struct request *rq,
+ 		__blk_add_trace(bt, blk_rq_pos(rq), nr_bytes,
+ 				rq->cmd_flags, what, rq->errors, 0, NULL, tsk);
+ 	}
++	rcu_read_unlock();
+ }
+ 
+ static void blk_add_trace_rq_abort(void *ignore,
+@@ -860,11 +865,15 @@ static void blk_add_trace_rq_complete(void *ignore,
+ static void blk_add_trace_bio(struct request_queue *q, struct bio *bio,
+ 			      u32 what, int error)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct task_struct *tsk = current;
+ 
+-	if (likely(!bt))
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
++	if (likely(!bt)) {
++		rcu_read_unlock();
+ 		return;
++	}
+ 
+ 	/*
+ 	 * Not all the pages in the bio are dirtied by the same task but
+@@ -877,6 +886,7 @@ static void blk_add_trace_bio(struct request_queue *q, struct bio *bio,
+ 
+ 	__blk_add_trace(bt, bio->bi_iter.bi_sector, bio->bi_iter.bi_size,
+ 			bio->bi_rw, what, error, 0, NULL, tsk);
++	rcu_read_unlock();
+ }
+ 
+ static void blk_add_trace_bio_bounce(void *ignore,
+@@ -921,11 +931,14 @@ static void blk_add_trace_getrq(void *ignore,
+ 	if (bio)
+ 		blk_add_trace_bio(q, bio, BLK_TA_GETRQ, 0);
+ 	else {
+-		struct blk_trace *bt = q->blk_trace;
++		struct blk_trace *bt;
+ 
++		rcu_read_lock();
++		bt = rcu_dereference(q->blk_trace);
+ 		if (bt)
+ 			__blk_add_trace(bt, 0, 0, rw, BLK_TA_GETRQ, 0, 0,
+ 					NULL, current);
++		rcu_read_unlock();
+ 	}
+ }
+ 
+@@ -937,28 +950,36 @@ static void blk_add_trace_sleeprq(void *ignore,
+ 	if (bio)
+ 		blk_add_trace_bio(q, bio, BLK_TA_SLEEPRQ, 0);
+ 	else {
+-		struct blk_trace *bt = q->blk_trace;
++		struct blk_trace *bt;
+ 
++		rcu_read_lock();
++		bt = rcu_dereference(q->blk_trace);
+ 		if (bt)
+ 			__blk_add_trace(bt, 0, 0, rw, BLK_TA_SLEEPRQ,
+ 					0, 0, NULL, current);
++		rcu_read_unlock();
+ 	}
+ }
+ 
+ static void blk_add_trace_plug(void *ignore, struct request_queue *q)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
+ 	if (bt)
+ 		__blk_add_trace(bt, 0, 0, 0, BLK_TA_PLUG, 0, 0, NULL,
+ 				current);
++	rcu_read_unlock();
+ }
+ 
+ static void blk_add_trace_unplug(void *ignore, struct request_queue *q,
+ 				    unsigned int depth, bool explicit)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
+ 	if (bt) {
+ 		__be64 rpdu = cpu_to_be64(depth);
+ 		u32 what;
+@@ -971,15 +992,18 @@ static void blk_add_trace_unplug(void *ignore, struct request_queue *q,
+ 		__blk_add_trace(bt, 0, 0, 0, what, 0, sizeof(rpdu), &rpdu,
+ 				current);
+ 	}
++	rcu_read_unlock();
+ }
+ 
+ static void blk_add_trace_split(void *ignore,
+ 				struct request_queue *q, struct bio *bio,
+ 				unsigned int pdu)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct task_struct *tsk = current;
+ 
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
+ 	if (bt) {
+ 		__be64 rpdu = cpu_to_be64(pdu);
+ 
+@@ -992,6 +1016,7 @@ static void blk_add_trace_split(void *ignore,
+ 				bio->bi_iter.bi_size, bio->bi_rw, BLK_TA_SPLIT,
+ 				bio->bi_error, sizeof(rpdu), &rpdu, tsk);
+ 	}
++	rcu_read_unlock();
+ }
+ 
+ /**
+@@ -1011,12 +1036,16 @@ static void blk_add_trace_bio_remap(void *ignore,
+ 				    struct request_queue *q, struct bio *bio,
+ 				    dev_t dev, sector_t from)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct blk_io_trace_remap r;
+ 	struct task_struct *tsk = current;
+ 
+-	if (likely(!bt))
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
++	if (likely(!bt)) {
++		rcu_read_unlock();
+ 		return;
++	}
+ 
+ 	r.device_from = cpu_to_be32(dev);
+ 	r.device_to   = cpu_to_be32(bio->bi_bdev->bd_dev);
+@@ -1030,6 +1059,7 @@ static void blk_add_trace_bio_remap(void *ignore,
+ 	__blk_add_trace(bt, bio->bi_iter.bi_sector, bio->bi_iter.bi_size,
+ 			bio->bi_rw, BLK_TA_REMAP, bio->bi_error,
+ 			sizeof(r), &r, tsk);
++	rcu_read_unlock();
+ }
+ 
+ /**
+@@ -1050,12 +1080,16 @@ static void blk_add_trace_rq_remap(void *ignore,
+ 				   struct request *rq, dev_t dev,
+ 				   sector_t from)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct blk_io_trace_remap r;
+ 	struct task_struct *tsk = current;
+ 
+-	if (likely(!bt))
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
++	if (likely(!bt)) {
++		rcu_read_unlock();
+ 		return;
++	}
+ 
+ 	r.device_from = cpu_to_be32(dev);
+ 	r.device_to   = cpu_to_be32(disk_devt(rq->rq_disk));
+@@ -1069,6 +1103,7 @@ static void blk_add_trace_rq_remap(void *ignore,
+ 	__blk_add_trace(bt, blk_rq_pos(rq), blk_rq_bytes(rq),
+ 			rq_data_dir(rq), BLK_TA_REMAP, !!rq->errors,
+ 			sizeof(r), &r, tsk);
++	rcu_read_unlock();
+ }
+ 
+ /**
+@@ -1086,11 +1121,15 @@ void blk_add_driver_data(struct request_queue *q,
+ 			 struct request *rq,
+ 			 void *data, size_t len)
+ {
+-	struct blk_trace *bt = q->blk_trace;
++	struct blk_trace *bt;
+ 	struct task_struct *tsk = current;
+ 
+-	if (likely(!bt))
++	rcu_read_lock();
++	bt = rcu_dereference(q->blk_trace);
++	if (likely(!bt)) {
++		rcu_read_unlock();
+ 		return;
++	}
+ 
+ 	if (bio_has_data(rq->bio) && rq->bio->bi_io_vec &&
+ 	    rq->bio->bi_io_vec->bv_page &&
+@@ -1103,6 +1142,7 @@ void blk_add_driver_data(struct request_queue *q,
+ 	else
+ 		__blk_add_trace(bt, blk_rq_pos(rq), blk_rq_bytes(rq), 0,
+ 				BLK_TA_DRV_DATA, rq->errors, len, data, tsk);
++	rcu_read_unlock();
+ }
+ EXPORT_SYMBOL_GPL(blk_add_driver_data);
+ 
+diff --git a/kernel/trace/trace.c b/kernel/trace/trace.c
+index 26520fe10c..a67f792fb9 100644
+--- a/kernel/trace/trace.c
++++ b/kernel/trace/trace.c
+@@ -1577,10 +1577,13 @@ void trace_stop_cmdline_recording(void);
+ 
+ static int trace_save_cmdline(struct task_struct *tsk)
+ {
+-	unsigned pid, idx;
++	unsigned tpid, idx;
+ 
+-	if (!tsk->pid || unlikely(tsk->pid > PID_MAX_DEFAULT))
+-		return 0;
++	/* treat recording of idle task as a success */
++	if (!tsk->pid)
++		return 1;
++
++	tpid = tsk->pid & (PID_MAX_DEFAULT - 1);
+ 
+ 	preempt_disable();
+ 	/*
+@@ -1594,26 +1597,15 @@ static int trace_save_cmdline(struct task_struct *tsk)
+ 		return 0;
+ 	}
+ 
+-	idx = savedcmd->map_pid_to_cmdline[tsk->pid];
++	idx = savedcmd->map_pid_to_cmdline[tpid];
+ 	if (idx == NO_CMDLINE_MAP) {
+ 		idx = (savedcmd->cmdline_idx + 1) % savedcmd->cmdline_num;
+ 
+-		/*
+-		 * Check whether the cmdline buffer at idx has a pid
+-		 * mapped. We are going to overwrite that entry so we
+-		 * need to clear the map_pid_to_cmdline. Otherwise we
+-		 * would read the new comm for the old pid.
+-		 */
+-		pid = savedcmd->map_cmdline_to_pid[idx];
+-		if (pid != NO_CMDLINE_MAP)
+-			savedcmd->map_pid_to_cmdline[pid] = NO_CMDLINE_MAP;
+-
+-		savedcmd->map_cmdline_to_pid[idx] = tsk->pid;
+-		savedcmd->map_pid_to_cmdline[tsk->pid] = idx;
+-
++		savedcmd->map_pid_to_cmdline[tpid] = idx;
+ 		savedcmd->cmdline_idx = idx;
+ 	}
+ 
++	savedcmd->map_cmdline_to_pid[idx] = tsk->pid;
+ 	set_cmdline(idx, tsk->comm);
+ 	savedcmd->map_cmdline_to_tgid[idx] = tsk->tgid;
+ 	arch_spin_unlock(&trace_cmdline_lock);
+@@ -1637,16 +1629,16 @@ static void __trace_find_cmdline(int pid, char comm[])
+ 		return;
+ 	}
+ 
+-	if (pid > PID_MAX_DEFAULT) {
+-		strcpy(comm, "<...>");
+-		return;
++	tpid = pid & (PID_MAX_DEFAULT - 1);
++	map = savedcmd->map_pid_to_cmdline[tpid];
++	if (map != NO_CMDLINE_MAP) {
++		tpid = savedcmd->map_cmdline_to_pid[map];
++		if (tpid == pid) {
++			strlcpy(comm, get_saved_cmdlines(map), TASK_COMM_LEN);
++			return;
++		}
+ 	}
+-
+-	map = savedcmd->map_pid_to_cmdline[pid];
+-	if (map != NO_CMDLINE_MAP)
+-		strlcpy(comm, get_saved_cmdlines(map), TASK_COMM_LEN - 1);
+-	else
+-		strcpy(comm, "<...>");
++	strcpy(comm, "<...>");
+ }
+ 
+ void trace_find_cmdline(int pid, char comm[])
+diff --git a/mm/memblock.c b/mm/memblock.c
+index 77f54e032c..e39ef2fe5c 100644
+--- a/mm/memblock.c
++++ b/mm/memblock.c
+@@ -193,6 +193,14 @@ __memblock_find_range_top_down(phys_addr_t start, phys_addr_t end,
+  *
+  * Find @size free area aligned to @align in the specified range and node.
+  *
++ * When allocation direction is bottom-up, the @start should be greater
++ * than the end of the kernel image. Otherwise, it will be trimmed. The
++ * reason is that we want the bottom-up allocation just near the kernel
++ * image so it is highly likely that the allocated memory and the kernel
++ * will reside in the same node.
++ *
++ * If bottom-up allocation failed, will try to allocate memory top-down.
++ *
+  * RETURNS:
+  * Found address on success, 0 on failure.
+  */
+@@ -200,6 +208,8 @@ phys_addr_t __init_memblock memblock_find_in_range_node(phys_addr_t size,
+ 					phys_addr_t align, phys_addr_t start,
+ 					phys_addr_t end, int nid, ulong flags)
+ {
++	phys_addr_t kernel_end, ret;
++
+ 	/* pump up @end */
+ 	if (end == MEMBLOCK_ALLOC_ACCESSIBLE)
+ 		end = memblock.current_limit;
+diff --git a/mm/zsmalloc.c b/mm/zsmalloc.c
+index 284ffce844..174c08cf52 100644
+--- a/mm/zsmalloc.c
++++ b/mm/zsmalloc.c
+@@ -2284,11 +2284,13 @@ static unsigned long zs_can_compact(struct size_class *class)
+ 	return obj_wasted * class->pages_per_zspage;
+ }
+ 
+-static void __zs_compact(struct zs_pool *pool, struct size_class *class)
++static unsigned long __zs_compact(struct zs_pool *pool,
++				   struct size_class *class)
+ {
+ 	struct zs_compact_control cc;
+ 	struct zspage *src_zspage;
+ 	struct zspage *dst_zspage = NULL;
++	unsigned long pages_freed = 0;
+ 
+ 	spin_lock(&class->lock);
+ 	while ((src_zspage = isolate_zspage(class, true))) {
+@@ -2318,7 +2320,7 @@ static void __zs_compact(struct zs_pool *pool, struct size_class *class)
+ 		putback_zspage(class, dst_zspage);
+ 		if (putback_zspage(class, src_zspage) == ZS_EMPTY) {
+ 			free_zspage(pool, class, src_zspage);
+-			pool->stats.pages_compacted += class->pages_per_zspage;
++			pages_freed += class->pages_per_zspage;
+ 		}
+ 		spin_unlock(&class->lock);
+ 		cond_resched();
+@@ -2329,12 +2331,15 @@ static void __zs_compact(struct zs_pool *pool, struct size_class *class)
+ 		putback_zspage(class, src_zspage);
+ 
+ 	spin_unlock(&class->lock);
++
++	return pages_freed;
+ }
+ 
+ unsigned long zs_compact(struct zs_pool *pool)
+ {
+ 	int i;
+ 	struct size_class *class;
++	unsigned long pages_freed = 0;
+ 
+ 	for (i = zs_size_classes - 1; i >= 0; i--) {
+ 		class = pool->size_class[i];
+diff --git a/net/bluetooth/hci_core.c b/net/bluetooth/hci_core.c
+index b9d6b76675..f88076f55c 100644
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -3472,14 +3472,10 @@ EXPORT_SYMBOL(hci_register_dev);
+ /* Unregister HCI device */
+ void hci_unregister_dev(struct hci_dev *hdev)
+ {
+-	int id;
+-
+ 	BT_DBG("%pK name %s bus %d", hdev, hdev->name, hdev->bus);
+ 
+ 	hci_dev_set_flag(hdev, HCI_UNREGISTER);
+ 
+-	id = hdev->id;
+-
+ 	write_lock(&hci_dev_list_lock);
+ 	list_del(&hdev->list);
+ 	write_unlock(&hci_dev_list_lock);
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+index 7cfbf04351..60cddf0b36 100644
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -4400,6 +4400,7 @@ static void hci_loglink_complete_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 		return;
+ 
+ 	hchan->handle = le16_to_cpu(ev->handle);
++	hchan->amp = true;
+ 
+ 	BT_DBG("hcon %pK mgr %pK hchan %pK", hcon, hcon->amp_mgr, hchan);
+ 
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+index 35dddd882e..820c78945e 100644
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -403,6 +403,9 @@ static void l2cap_chan_timeout(struct work_struct *work)
+ 	BT_DBG("chan %pK state %s", chan, state_to_string(chan->state));
+ 
+ 	mutex_lock(&conn->chan_lock);
++	/* __set_chan_timer() calls l2cap_chan_hold(chan) while scheduling
++	 * this work. No need to call l2cap_chan_hold(chan) here again.
++	 */
+ 	l2cap_chan_lock(chan);
+ 
+ 	if (chan->state == BT_CONNECTED || chan->state == BT_CONFIG)
+@@ -4904,10 +4907,8 @@ void __l2cap_physical_cfm(struct l2cap_chan *chan, int result)
+ 	BT_DBG("chan %pK, result %d, local_amp_id %d, remote_amp_id %d",
+ 	       chan, result, local_amp_id, remote_amp_id);
+ 
+-	if (chan->state == BT_DISCONN || chan->state == BT_CLOSED) {
+-		l2cap_chan_unlock(chan);
++	if (chan->state == BT_DISCONN || chan->state == BT_CLOSED)
+ 		return;
+-	}
+ 
+ 	if (chan->state != BT_CONNECTED) {
+ 		l2cap_do_create(chan, result, local_amp_id, remote_amp_id);
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+index c432443684..6c127f4ac3 100644
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1189,6 +1189,7 @@ static int l2cap_sock_release(struct socket *sock)
+ {
+ 	struct sock *sk = sock->sk;
+ 	int err;
++	struct l2cap_chan *chan;
+ 
+ 	BT_DBG("sock %pK, sk %pK", sock, sk);
+ 
+@@ -1226,12 +1227,15 @@ static void l2cap_sock_cleanup_listen(struct sock *parent)
+ 		BT_DBG("child chan %pK state %s", chan,
+ 		       state_to_string(chan->state));
+ 
++		l2cap_chan_hold(chan);
+ 		l2cap_chan_lock(chan);
++
+ 		__clear_chan_timer(chan);
+ 		l2cap_chan_close(chan, ECONNRESET);
+-		l2cap_chan_unlock(chan);
+-
+ 		l2cap_sock_kill(sk);
++
++		l2cap_chan_unlock(chan);
++		l2cap_chan_put(chan);
+ 	}
+ }
+ 
+@@ -1316,6 +1320,9 @@ static void l2cap_sock_teardown_cb(struct l2cap_chan *chan, int err)
+ 	struct sock *sk = chan->data;
+ 	struct sock *parent;
+ 
++	if (!sk)
++		return;
++
+ 	BT_DBG("chan %pK state %s", chan, state_to_string(chan->state));
+ 
+ 	/* This callback can be called both for server (BT_LISTEN)
+@@ -1485,8 +1492,10 @@ static void l2cap_sock_destruct(struct sock *sk)
+ {
+ 	BT_DBG("sk %pK", sk);
+ 
+-	if (l2cap_pi(sk)->chan)
++	if (l2cap_pi(sk)->chan) {
++		l2cap_pi(sk)->chan->data = NULL;
+ 		l2cap_chan_put(l2cap_pi(sk)->chan);
++	}
+ 
+ 	if (l2cap_pi(sk)->rx_busy_skb) {
+ 		kfree_skb(l2cap_pi(sk)->rx_busy_skb);
+diff --git a/net/bluetooth/sco.c b/net/bluetooth/sco.c
+index e5f2296f5d..4c20ceaf30 100644
+--- a/net/bluetooth/sco.c
++++ b/net/bluetooth/sco.c
+@@ -282,15 +282,11 @@ static int sco_send_frame(struct sock *sk, void *buf, int len,
+ 
+ 	BT_DBG("sk %pK len %d", sk, len);
+ 
+-	skb = bt_skb_send_alloc(sk, len, msg->msg_flags & MSG_DONTWAIT, &err);
++	skb = bt_skb_send_alloc(sk, len, msg_flags & MSG_DONTWAIT, &err);
+ 	if (!skb)
+ 		return err;
+ 
+-	if (memcpy_from_msg(skb_put(skb, len), msg, len)) {
+-		kfree_skb(skb);
+-		return -EFAULT;
+-	}
+-
++	memcpy(skb_put(skb, len), buf, len);
+ 	hci_send_sco(conn->hcon, skb);
+ 
+ 	return len;
+@@ -391,8 +387,7 @@ static void sco_sock_cleanup_listen(struct sock *parent)
+  */
+ static void sco_sock_kill(struct sock *sk)
+ {
+-	if (!sock_flag(sk, SOCK_ZAPPED) || sk->sk_socket ||
+-	    sock_flag(sk, SOCK_DEAD))
++	if (!sock_flag(sk, SOCK_ZAPPED) || sk->sk_socket)
+ 		return;
+ 
+ 	BT_DBG("sk %pK state %d", sk, sk->sk_state);
+@@ -702,6 +697,7 @@ static int sco_sock_sendmsg(struct socket *sock, struct msghdr *msg,
+ 			    size_t len)
+ {
+ 	struct sock *sk = sock->sk;
++	void *buf;
+ 	int err;
+ 
+ 	BT_DBG("sock %pK, sk %pK", sock, sk);
+diff --git a/net/core/dev.c b/net/core/dev.c
+index 3a4c9b70dc..c205193cab 100644
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -188,7 +188,7 @@ static DEFINE_SPINLOCK(napi_hash_lock);
+ static unsigned int napi_gen_id = NR_CPUS;
+ static DEFINE_READ_MOSTLY_HASHTABLE(napi_hash, 8);
+ 
+-static seqcount_t devnet_rename_seq;
++static DECLARE_RWSEM(devnet_rename_sem);
+ 
+ static inline void dev_base_seq_inc(struct net *net)
+ {
+diff --git a/net/core/netpoll.c b/net/core/netpoll.c
+index 0df609b696..8f445f6e83 100644
+--- a/net/core/netpoll.c
++++ b/net/core/netpoll.c
+@@ -28,7 +28,6 @@
+ #include <linux/slab.h>
+ #include <linux/export.h>
+ #include <linux/if_vlan.h>
+-#include <net/dsa.h>
+ #include <net/tcp.h>
+ #include <net/udp.h>
+ #include <net/addrconf.h>
+@@ -179,7 +178,7 @@ static void poll_napi(struct net_device *dev)
+ {
+ 	struct napi_struct *napi;
+ 
+-	list_for_each_entry_rcu(napi, &dev->napi_list, dev_list) {
++	list_for_each_entry(napi, &dev->napi_list, dev_list) {
+ 		if (napi->poll_owner != smp_processor_id() &&
+ 		    spin_trylock(&napi->poll_lock)) {
+ 			poll_one_napi(napi);
+@@ -678,19 +677,6 @@ int netpoll_setup(struct netpoll *np)
+ 	}
+ 	dev_hold(ndev);
+ 
+-	/* bring up DSA management network devices up first */
+-	for_each_netdev(net, dev) {
+-		if (!netdev_uses_dsa(dev))
+-			continue;
+-
+-		err = dev_change_flags(dev, dev->flags | IFF_UP);
+-		if (err < 0) {
+-			np_err(np, "%s failed to open %s\n",
+-			       np->dev_name, dev->name);
+-			goto put;
+-		}
+-	}
+-
+ 	if (netdev_master_upper_dev_get(ndev)) {
+ 		np_err(np, "%s is a slave device, aborting\n", np->dev_name);
+ 		err = -EBUSY;
+diff --git a/net/core/skbuff.c b/net/core/skbuff.c
+index 5be50933c5..b7734f91ab 100644
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -429,7 +429,11 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int len,
+ 	if (IS_ENABLED(CONFIG_FORCE_ALLOC_FROM_DMA_ZONE))
+ 		gfp_mask |= GFP_DMA;
+ 
+-	if ((len > SKB_WITH_OVERHEAD(PAGE_SIZE)) ||
++	/* If requested length is either too small or too big,
++	 * we use kmalloc() for skb->head allocation.
++	 */
++	if (len <= SKB_WITH_OVERHEAD(1024) ||
++	    len > SKB_WITH_OVERHEAD(PAGE_SIZE) ||
+ 	    (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
+ 		skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
+ 		if (!skb)
+diff --git a/net/ipv4/fib_trie.c b/net/ipv4/fib_trie.c
+index 484577c019..e3fdd7ac20 100644
+--- a/net/ipv4/fib_trie.c
++++ b/net/ipv4/fib_trie.c
+@@ -1696,7 +1696,7 @@ struct fib_table *fib_trie_unmerge(struct fib_table *oldtb)
+ 	while ((l = leaf_walk_rcu(&tp, key)) != NULL) {
+ 		struct key_vector *local_l = NULL, *local_tp = NULL;
+ 
+-		hlist_for_each_entry_rcu(fa, &l->leaf, fa_list) {
++		hlist_for_each_entry(fa, &l->leaf, fa_list) {
+ 			struct fib_alias *new_fa;
+ 
+ 			if (local_tb->tb_id != fa->tb_id)
+diff --git a/net/ipv4/icmp.c b/net/ipv4/icmp.c
+index c947f3586d..358d9dabda 100644
+--- a/net/ipv4/icmp.c
++++ b/net/ipv4/icmp.c
+@@ -270,7 +270,7 @@ bool icmp_global_allow(void)
+ 	if (delta >= HZ / 50) {
+ 		incr = sysctl_icmp_msgs_per_sec * delta / HZ ;
+ 		if (incr)
+-			icmp_global.stamp = now;
++			WRITE_ONCE(icmp_global.stamp, now);
+ 	}
+ 	credit = min_t(u32, icmp_global.credit + incr, sysctl_icmp_msgs_burst);
+ 	if (credit) {
+@@ -280,7 +280,7 @@ bool icmp_global_allow(void)
+ 		credit = max_t(int, credit - prandom_u32_max(3), 0);
+ 		rc = true;
+ 	}
+-	icmp_global.credit = credit;
++	WRITE_ONCE(icmp_global.credit, credit);
+ 	spin_unlock(&icmp_global.lock);
+ 	return rc;
+ }
+diff --git a/net/ipv4/ip_gre.c b/net/ipv4/ip_gre.c
+index 0093a62d5a..d7356590b1 100644
+--- a/net/ipv4/ip_gre.c
++++ b/net/ipv4/ip_gre.c
+@@ -574,7 +574,7 @@ static void gre_fb_xmit(struct sk_buff *skb, struct net_device *dev,
+ 		goto err_free_rt;
+ 
+ 	flags = tun_info->key.tun_flags & (TUNNEL_CSUM | TUNNEL_KEY);
+-	build_header(skb, tunnel_hlen, flags, htons(ETH_P_TEB),
++	build_header(skb, tunnel_hlen, flags, proto,
+ 		     tunnel_id_to_key(tun_info->key.tun_id), 0);
+ 
+ 	df = key->tun_flags & TUNNEL_DONT_FRAGMENT ?  htons(IP_DF) : 0;
+diff --git a/net/ipv4/ping.c b/net/ipv4/ping.c
+index cab1887d78..c3f808602b 100644
+--- a/net/ipv4/ping.c
++++ b/net/ipv4/ping.c
+@@ -803,6 +803,9 @@ static int ping_v4_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
+ 			   inet_sk_flowi_flags(sk), faddr, saddr, 0, 0,
+ 			   sk->sk_uid);
+ 
++	fl4.fl4_icmp_type = user_icmph.type;
++	fl4.fl4_icmp_code = user_icmph.code;
++
+ 	security_sk_classify_flow(sk, flowi4_to_flowi(&fl4));
+ 	rt = ip_route_output_flow(net, &fl4, sk);
+ 	if (IS_ERR(rt)) {
+diff --git a/net/ipv6/inet6_connection_sock.c b/net/ipv6/inet6_connection_sock.c
+index d55eda4922..ab9eda00dd 100644
+--- a/net/ipv6/inet6_connection_sock.c
++++ b/net/ipv6/inet6_connection_sock.c
+@@ -89,7 +89,7 @@ struct dst_entry *inet6_csk_route_req(const struct sock *sk,
+ 	fl6->flowi6_uid = sk->sk_uid;
+ 	security_req_classify_flow(req, flowi6_to_flowi(fl6));
+ 
+-	dst = ip6_dst_lookup_flow(sk, fl6, final_p);
++	dst = ip6_dst_lookup_flow(sock_net(sk), sk, fl6, final_p);
+ 	if (IS_ERR(dst))
+ 		return NULL;
+ 
+diff --git a/net/ipv6/syncookies.c b/net/ipv6/syncookies.c
+index cc80f97c59..2133cc5e6a 100644
+--- a/net/ipv6/syncookies.c
++++ b/net/ipv6/syncookies.c
+@@ -232,7 +232,7 @@ struct sock *cookie_v6_check(struct sock *sk, struct sk_buff *skb)
+ 		fl6.flowi6_uid = sk->sk_uid;
+ 		security_req_classify_flow(req, flowi6_to_flowi(&fl6));
+ 
+-		dst = ip6_dst_lookup_flow(sk, &fl6, final_p);
++		dst = ip6_dst_lookup_flow(sock_net(sk), sk, &fl6, final_p);
+ 		if (IS_ERR(dst))
+ 			goto out_free;
+ 	}
+diff --git a/net/netlink/genetlink.c b/net/netlink/genetlink.c
+index 8336c9607a..3fc00c320a 100644
+--- a/net/netlink/genetlink.c
++++ b/net/netlink/genetlink.c
+@@ -1007,63 +1007,11 @@ static struct genl_multicast_group genl_ctrl_groups[] = {
+ 	{ .name = "notify", },
+ };
+ 
+-static int genl_bind(struct net *net, int group)
+-{
+-	int i, err = 0;
+-
+-	down_read(&cb_lock);
+-	for (i = 0; i < GENL_FAM_TAB_SIZE; i++) {
+-		struct genl_family *f;
+-
+-		list_for_each_entry(f, genl_family_chain(i), family_list) {
+-			if (group >= f->mcgrp_offset &&
+-			    group < f->mcgrp_offset + f->n_mcgrps) {
+-				int fam_grp = group - f->mcgrp_offset;
+-
+-				if (!f->netnsok && net != &init_net)
+-					err = -ENOENT;
+-				else if (f->mcast_bind)
+-					err = f->mcast_bind(net, fam_grp);
+-				else
+-					err = 0;
+-				break;
+-			}
+-		}
+-	}
+-	up_read(&cb_lock);
+-
+-	return err;
+-}
+-
+-static void genl_unbind(struct net *net, int group)
+-{
+-	int i;
+-
+-	down_read(&cb_lock);
+-	for (i = 0; i < GENL_FAM_TAB_SIZE; i++) {
+-		struct genl_family *f;
+-
+-		list_for_each_entry(f, genl_family_chain(i), family_list) {
+-			if (group >= f->mcgrp_offset &&
+-			    group < f->mcgrp_offset + f->n_mcgrps) {
+-				int fam_grp = group - f->mcgrp_offset;
+-
+-				if (f->mcast_unbind)
+-					f->mcast_unbind(net, fam_grp);
+-				break;
+-			}
+-		}
+-	}
+-	up_read(&cb_lock);
+-}
+-
+ static int __net_init genl_pernet_init(struct net *net)
+ {
+ 	struct netlink_kernel_cfg cfg = {
+ 		.input		= genl_rcv,
+ 		.flags		= NL_CFG_F_NONROOT_RECV,
+-		.bind		= genl_bind,
+-		.unbind		= genl_unbind,
+ 	};
+ 
+ 	/* we'll bump the group number right afterwards */
+diff --git a/net/sched/sch_prio.c b/net/sched/sch_prio.c
+index 58324cde80..81ea3a87bc 100644
+--- a/net/sched/sch_prio.c
++++ b/net/sched/sch_prio.c
+@@ -162,6 +162,7 @@ prio_reset(struct Qdisc *sch)
+ 
+ 	for (prio = 0; prio < q->bands; prio++)
+ 		qdisc_reset(q->queues[prio]);
++	sch->qstats.backlog = 0;
+ 	sch->q.qlen = 0;
+ 	q->enable_flow = 1;
+ }
+diff --git a/net/sctp/protocol.c b/net/sctp/protocol.c
+index 4f912ea070..4f70cb6332 100644
+--- a/net/sctp/protocol.c
++++ b/net/sctp/protocol.c
+@@ -210,7 +210,6 @@ int sctp_copy_local_addr_list(struct net *net, struct sctp_bind_addr *bp,
+ 			 * sock as well as the remote peer.
+ 			 */
+ 			if ((((AF_INET == addr->a.sa.sa_family) &&
+-			      (copy_flags & SCTP_ADDR4_ALLOWED) &&
+ 			      (copy_flags & SCTP_ADDR4_PEERSUPP))) ||
+ 			    (((AF_INET6 == addr->a.sa.sa_family) &&
+ 			      (copy_flags & SCTP_ADDR6_ALLOWED) &&
+@@ -256,7 +255,6 @@ static void sctp_v4_from_sk(union sctp_addr *addr, struct sock *sk)
+ 	addr->v4.sin_family = AF_INET;
+ 	addr->v4.sin_port = 0;
+ 	addr->v4.sin_addr.s_addr = inet_sk(sk)->inet_rcv_saddr;
+-	memset(addr->v4.sin_zero, 0, sizeof(addr->v4.sin_zero));
+ }
+ 
+ /* Initialize sk->sk_rcv_saddr from sctp_addr. */
+@@ -308,7 +306,6 @@ static void sctp_v4_dst_saddr(union sctp_addr *saddr, struct flowi4 *fl4,
+ 	saddr->v4.sin_family = AF_INET;
+ 	saddr->v4.sin_port = port;
+ 	saddr->v4.sin_addr.s_addr = fl4->saddr;
+-	memset(saddr->v4.sin_zero, 0, sizeof(saddr->v4.sin_zero));
+ }
+ 
+ /* Compare two addresses exactly. */
+@@ -331,7 +328,6 @@ static void sctp_v4_inaddr_any(union sctp_addr *addr, __be16 port)
+ 	addr->v4.sin_family = AF_INET;
+ 	addr->v4.sin_addr.s_addr = htonl(INADDR_ANY);
+ 	addr->v4.sin_port = port;
+-	memset(addr->v4.sin_zero, 0, sizeof(addr->v4.sin_zero));
+ }
+ 
+ /* Is this a wildcard address? */
+@@ -415,8 +411,7 @@ static sctp_scope_t sctp_v4_scope(union sctp_addr *addr)
+ 		retval = SCTP_SCOPE_LINK;
+ 	} else if (ipv4_is_private_10(addr->v4.sin_addr.s_addr) ||
+ 		   ipv4_is_private_172(addr->v4.sin_addr.s_addr) ||
+-		   ipv4_is_private_192(addr->v4.sin_addr.s_addr) ||
+-		   ipv4_is_test_198(addr->v4.sin_addr.s_addr)) {
++		   ipv4_is_private_192(addr->v4.sin_addr.s_addr)) {
+ 		retval = SCTP_SCOPE_PRIVATE;
+ 	} else {
+ 		retval = SCTP_SCOPE_GLOBAL;
+@@ -434,15 +429,14 @@ static void sctp_v4_get_dst(struct sctp_transport *t, union sctp_addr *saddr,
+ {
+ 	struct sctp_association *asoc = t->asoc;
+ 	struct rtable *rt;
+-	struct flowi _fl;
+-	struct flowi4 *fl4 = &_fl.u.ip4;
++	struct flowi4 *fl4 = &fl->u.ip4;
+ 	struct sctp_bind_addr *bp;
+ 	struct sctp_sockaddr_entry *laddr;
+ 	struct dst_entry *dst = NULL;
+ 	union sctp_addr *daddr = &t->ipaddr;
+ 	union sctp_addr dst_saddr;
+ 
+-	memset(&_fl, 0x0, sizeof(_fl));
++	memset(fl4, 0x0, sizeof(struct flowi4));
+ 	fl4->daddr  = daddr->v4.sin_addr.s_addr;
+ 	fl4->fl4_dport = daddr->v4.sin_port;
+ 	fl4->flowi4_proto = IPPROTO_SCTP;
+@@ -460,11 +454,8 @@ static void sctp_v4_get_dst(struct sctp_transport *t, union sctp_addr *saddr,
+ 		 &fl4->saddr);
+ 
+ 	rt = ip_route_output_key(sock_net(sk), fl4);
+-	if (!IS_ERR(rt)) {
++	if (!IS_ERR(rt))
+ 		dst = &rt->dst;
+-		t->dst = dst;
+-		memcpy(fl, &_fl, sizeof(_fl));
+-	}
+ 
+ 	/* If there is no association or if a source address is passed, no
+ 	 * more validation is required.
+@@ -527,33 +518,27 @@ static void sctp_v4_get_dst(struct sctp_transport *t, union sctp_addr *saddr,
+ 		odev = __ip_dev_find(sock_net(sk), laddr->a.v4.sin_addr.s_addr,
+ 				     false);
+ 		if (!odev || odev->ifindex != fl4->flowi4_oif) {
+-			if (!dst) {
++			if (!dst)
+ 				dst = &rt->dst;
+-				t->dst = dst;
+-				memcpy(fl, &_fl, sizeof(_fl));
+-			} else {
++			else
+ 				dst_release(&rt->dst);
+-			}
+ 			continue;
+ 		}
+ 
+ 		dst_release(dst);
+ 		dst = &rt->dst;
+-		t->dst = dst;
+-		memcpy(fl, &_fl, sizeof(_fl));
+ 		break;
+ 	}
+ 
+ out_unlock:
+ 	rcu_read_unlock();
+ out:
+-	if (dst) {
++	t->dst = dst;
++	if (dst)
+ 		pr_debug("rt_dst:%pI4, rt_src:%pI4\n",
+-			 &fl->u.ip4.daddr, &fl->u.ip4.saddr);
+-	} else {
+-		t->dst = NULL;
++			 &fl4->daddr, &fl4->saddr);
++	else
+ 		pr_debug("no route\n");
+-	}
+ }
+ 
+ /* For v4, the source address is cached in the route entry(dst). So no need
+diff --git a/net/socket.c b/net/socket.c
+index e71022820f..d802296b9c 100644
+--- a/net/socket.c
++++ b/net/socket.c
+@@ -3389,3 +3389,49 @@ int sockev_unregister_notify(struct notifier_block *nb)
+ 	return blocking_notifier_chain_unregister(&sockev_notifier_list, nb);
+ }
+ EXPORT_SYMBOL(sockev_unregister_notify);
++
++/* This routine returns the IP overhead imposed by a socket i.e.
++ * the length of the underlying IP header, depending on whether
++ * this is an IPv4 or IPv6 socket and the length from IP options turned
++ * on at the socket. Assumes that the caller has a lock on the socket.
++ */
++u32 kernel_sock_ip_overhead(struct sock *sk)
++{
++	struct inet_sock *inet;
++	struct ip_options_rcu *opt;
++	u32 overhead = 0;
++	bool owned_by_user;
++#if IS_ENABLED(CONFIG_IPV6)
++	struct ipv6_pinfo *np;
++	struct ipv6_txoptions *optv6 = NULL;
++#endif /* IS_ENABLED(CONFIG_IPV6) */
++
++	if (!sk)
++		return overhead;
++
++	owned_by_user = sock_owned_by_user(sk);
++	switch (sk->sk_family) {
++	case AF_INET:
++		inet = inet_sk(sk);
++		overhead += sizeof(struct iphdr);
++		opt = rcu_dereference_protected(inet->inet_opt,
++						owned_by_user);
++		if (opt)
++			overhead += opt->opt.optlen;
++		return overhead;
++#if IS_ENABLED(CONFIG_IPV6)
++	case AF_INET6:
++		np = inet6_sk(sk);
++		overhead += sizeof(struct ipv6hdr);
++		if (np)
++			optv6 = rcu_dereference_protected(np->opt,
++							  owned_by_user);
++		if (optv6)
++			overhead += (optv6->opt_flen + optv6->opt_nflen);
++		return overhead;
++#endif /* IS_ENABLED(CONFIG_IPV6) */
++	default: /* Returns 0 overhead if the socket is not ipv4 or ipv6 */
++		return overhead;
++	}
++}
++EXPORT_SYMBOL(kernel_sock_ip_overhead);
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index e5de922a13..2c09eadfa9 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -1528,80 +1528,6 @@ out:
+ 	return err;
+ }
+ 
+-static void unix_detach_fds(struct scm_cookie *scm, struct sk_buff *skb)
+-{
+-	int i;
+-
+-	scm->fp = UNIXCB(skb).fp;
+-	UNIXCB(skb).fp = NULL;
+-
+-	for (i = scm->fp->count-1; i >= 0; i--)
+-		unix_notinflight(scm->fp->user, scm->fp->fp[i]);
+-}
+-
+-static void unix_destruct_scm(struct sk_buff *skb)
+-{
+-	struct scm_cookie scm;
+-	memset(&scm, 0, sizeof(scm));
+-	scm.pid  = UNIXCB(skb).pid;
+-	if (UNIXCB(skb).fp)
+-		unix_detach_fds(&scm, skb);
+-
+-	/* Alas, it calls VFS */
+-	/* So fscking what? fput() had been SMP-safe since the last Summer */
+-	scm_destroy(&scm);
+-	sock_wfree(skb);
+-}
+-
+-/*
+- * The "user->unix_inflight" variable is protected by the garbage
+- * collection lock, and we just read it locklessly here. If you go
+- * over the limit, there might be a tiny race in actually noticing
+- * it across threads. Tough.
+- */
+-static inline bool too_many_unix_fds(struct task_struct *p)
+-{
+-	struct user_struct *user = current_user();
+-
+-	if (unlikely(user->unix_inflight > task_rlimit(p, RLIMIT_NOFILE)))
+-		return !capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN);
+-	return false;
+-}
+-
+-#define MAX_RECURSION_LEVEL 4
+-
+-static int unix_attach_fds(struct scm_cookie *scm, struct sk_buff *skb)
+-{
+-	int i;
+-	unsigned char max_level = 0;
+-
+-	if (too_many_unix_fds(current))
+-		return -ETOOMANYREFS;
+-
+-	for (i = scm->fp->count - 1; i >= 0; i--) {
+-		struct sock *sk = unix_get_socket(scm->fp->fp[i]);
+-
+-		if (sk)
+-			max_level = max(max_level,
+-					unix_sk(sk)->recursion_level);
+-	}
+-	if (unlikely(max_level > MAX_RECURSION_LEVEL))
+-		return -ETOOMANYREFS;
+-
+-	/*
+-	 * Need to duplicate file references for the sake of garbage
+-	 * collection.  Otherwise a socket in the fps might become a
+-	 * candidate for GC while the skb is not yet queued.
+-	 */
+-	UNIXCB(skb).fp = scm_fp_dup(scm->fp);
+-	if (!UNIXCB(skb).fp)
+-		return -ENOMEM;
+-
+-	for (i = scm->fp->count - 1; i >= 0; i--)
+-		unix_inflight(scm->fp->user, scm->fp->fp[i]);
+-	return max_level;
+-}
+-
+ static void unix_peek_fds(struct scm_cookie *scm, struct sk_buff *skb)
+ {
+ 	scm->fp = scm_fp_dup(UNIXCB(skb).fp);
+@@ -1645,7 +1571,8 @@ static void unix_peek_fds(struct scm_cookie *scm, struct sk_buff *skb)
+ 	 * (*) A -> B where B is on the queue of A or B is on the queue of C
+ 	 * which is on the queue of listening socket A.
+ 	 */
+-	unix_gc_barrier();
++	spin_lock(&unix_gc_lock);
++	spin_unlock(&unix_gc_lock);
+ }
+ 
+ static int unix_scm_to_skb(struct scm_cookie *scm, struct sk_buff *skb, bool send_fds)
+diff --git a/net/unix/garbage.c b/net/unix/garbage.c
+index f70278115b..4d283e26d8 100644
+--- a/net/unix/garbage.c
++++ b/net/unix/garbage.c
+@@ -206,12 +206,6 @@ void wait_for_unix_gc(void)
+ 	wait_event(unix_gc_wait, gc_in_progress == false);
+ }
+ 
+-void unix_gc_barrier(void)
+-{
+-	spin_lock(&unix_gc_lock);
+-	spin_unlock(&unix_gc_lock);
+-}
+-
+ /* The external entry point: unix_gc() */
+ void unix_gc(void)
+ {
+diff --git a/net/wireless/util.c b/net/wireless/util.c
+index 5df29a4387..2b22e42d27 100644
+--- a/net/wireless/util.c
++++ b/net/wireless/util.c
+@@ -1921,3 +1921,48 @@ bool cfg80211_is_gratuitous_arp_unsolicited_na(struct sk_buff *skb)
+ 	return false;
+ }
+ EXPORT_SYMBOL(cfg80211_is_gratuitous_arp_unsolicited_na);
++
++/* Layer 2 Update frame (802.2 Type 1 LLC XID Update response) */
++struct iapp_layer2_update {
++	u8 da[ETH_ALEN];	/* broadcast */
++	u8 sa[ETH_ALEN];	/* STA addr */
++	__be16 len;		/* 6 */
++	u8 dsap;		/* 0 */
++	u8 ssap;		/* 0 */
++	u8 control;
++	u8 xid_info[3];
++} __packed;
++
++void cfg80211_send_layer2_update(struct net_device *dev, const u8 *addr)
++{
++	struct iapp_layer2_update *msg;
++	struct sk_buff *skb;
++
++	/* Send Level 2 Update Frame to update forwarding tables in layer 2
++	 * bridge devices */
++
++	skb = dev_alloc_skb(sizeof(*msg));
++	if (!skb)
++		return;
++	msg = (struct iapp_layer2_update *)skb_put(skb, sizeof(*msg));
++
++	/* 802.2 Type 1 Logical Link Control (LLC) Exchange Identifier (XID)
++	 * Update response frame; IEEE Std 802.2-1998, 5.4.1.2.1 */
++
++	eth_broadcast_addr(msg->da);
++	ether_addr_copy(msg->sa, addr);
++	msg->len = htons(6);
++	msg->dsap = 0;
++	msg->ssap = 0x01;	/* NULL LSAP, CR Bit: Response */
++	msg->control = 0xaf;	/* XID response lsb.1111F101.
++				 * F=0 (no poll command; unsolicited frame) */
++	msg->xid_info[0] = 0x81;	/* XID format identifier */
++	msg->xid_info[1] = 1;	/* LLC types/classes: Type 1 LLC */
++	msg->xid_info[2] = 0;	/* XID sender's receive window size (RW) */
++
++	skb->dev = dev;
++	skb->protocol = eth_type_trans(skb, dev);
++	memset(skb->cb, 0, sizeof(skb->cb));
++	netif_rx_ni(skb);
++}
++EXPORT_SYMBOL(cfg80211_send_layer2_update);
+diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
+index daa128cb4b..518f7db5dc 100644
+--- a/net/xfrm/xfrm_user.c
++++ b/net/xfrm/xfrm_user.c
+@@ -600,23 +600,9 @@ static struct xfrm_state *xfrm_state_construct(struct net *net,
+ 				   attrs[XFRMA_ALG_COMP])))
+ 		goto error;
+ 
+-	if (attrs[XFRMA_ENCAP]) {
+-		x->encap = kmemdup(nla_data(attrs[XFRMA_ENCAP]),
+-				   sizeof(*x->encap), GFP_KERNEL);
+-		if (x->encap == NULL)
+-			goto error;
+-	}
+-
+ 	if (attrs[XFRMA_TFCPAD])
+ 		x->tfcpad = nla_get_u32(attrs[XFRMA_TFCPAD]);
+ 
+-	if (attrs[XFRMA_COADDR]) {
+-		x->coaddr = kmemdup(nla_data(attrs[XFRMA_COADDR]),
+-				    sizeof(*x->coaddr), GFP_KERNEL);
+-		if (x->coaddr == NULL)
+-			goto error;
+-	}
+-
+ 	xfrm_mark_get(attrs, &x->mark);
+ 
+ 	if (attrs[XFRMA_OUTPUT_MARK])
+diff --git a/scripts/Makefile b/scripts/Makefile
+index 636cd11637..3237f4406a 100644
+--- a/scripts/Makefile
++++ b/scripts/Makefile
+@@ -27,14 +27,10 @@ UNAME_S := $(shell uname -s)
+ 
+ HOSTCFLAGS_sortextable.o = -I$(srctree)/tools/include
+ HOSTCFLAGS_asn1_compiler.o = -I$(srctree)/include
+-ifeq ($(UNAME_S),Darwin)
+-OPENSSL_PREFIX := $(shell brew --prefix openssl)
+-HOSTLOADLIBES_sign-file = -L$(OPENSSL_PREFIX)/lib -lcrypto
+-HOSTLOADLIBES_extract-cert = -L$(OPENSSL_PREFIX)/lib -lcrypto
+-else
+-HOSTLOADLIBES_sign-file = $(HOSTLDFLAGS) -lcrypto
+-HOSTLOADLIBES_extract-cert = $(HOSTLDFLAGS) -lcrypto
+-endif
++HOSTCFLAGS_sign-file.o = $(CRYPTO_CFLAGS)
++HOSTLOADLIBES_sign-file = $(CRYPTO_LIBS)
++HOSTCFLAGS_extract-cert.o = $(CRYPTO_CFLAGS)
++HOSTLOADLIBES_extract-cert = $(CRYPTO_LIBS)
+ 
+ always		:= $(hostprogs-y) $(hostprogs-m)
+ 
+diff --git a/scripts/setlocalversion b/scripts/setlocalversion
+index aa010f522c..4f752b0448 100755
+--- a/scripts/setlocalversion
++++ b/scripts/setlocalversion
+@@ -78,6 +78,7 @@ scm_version()
+ 				printf '%s%s%s' -g "`git show-ref -s --abbrev --tags $tag 2>/dev/null`" $commit
+ 			# If we don't have a tag at all we print -g{commitish}.
+ 			else
++				head="$(echo $head | cut -c1-12)"
+ 				printf '%s%s' -g $head
+ 			fi
+ 		fi
+diff --git a/sound/core/compress_offload.c b/sound/core/compress_offload.c
+index 1fbd29c70c..6352bf07cb 100644
+--- a/sound/core/compress_offload.c
++++ b/sound/core/compress_offload.c
+@@ -703,6 +703,9 @@ static int snd_compr_stop(struct snd_compr_stream *stream)
+ 
+ 	retval = stream->ops->trigger(stream, SNDRV_PCM_TRIGGER_STOP);
+ 	if (!retval) {
++		/* clear flags and stop any drain wait */
++		stream->partial_drain = false;
++		stream->metadata_set = false;
+ 		stream->runtime->state = SNDRV_PCM_STATE_SETUP;
+ 		wake_up(&stream->runtime->sleep);
+ 		stream->runtime->total_bytes_available = 0;
+@@ -793,6 +796,7 @@ static int snd_compr_partial_drain(struct snd_compr_stream *stream)
+ 	if (stream->next_track == false)
+ 		return -EPERM;
+ 
++	stream->partial_drain = true;
+ 	retval = stream->ops->trigger(stream, SND_COMPR_TRIGGER_PARTIAL_DRAIN);
+ 
+ 	stream->next_track = false;
+diff --git a/sound/core/pcm.c b/sound/core/pcm.c
+index 8239ebc934..0268572c8b 100644
+--- a/sound/core/pcm.c
++++ b/sound/core/pcm.c
+@@ -858,7 +858,11 @@ EXPORT_SYMBOL(snd_pcm_new_internal);
+ static void free_chmap(struct snd_pcm_str *pstr)
+ {
+ 	if (pstr->chmap_kctl) {
+-		snd_ctl_remove(pstr->pcm->card, pstr->chmap_kctl);
++		struct snd_card *card = pstr->pcm->card;
++
++		down_write(&card->controls_rwsem);
++		snd_ctl_remove(card, pstr->chmap_kctl);
++		up_write(&card->controls_rwsem);
+ 		pstr->chmap_kctl = NULL;
+ 	}
+ 	if (pstr->vol_kctl) {
+diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
+index d6dc5666a6..9408bf8fb8 100644
+--- a/sound/core/pcm_native.c
++++ b/sound/core/pcm_native.c
+@@ -587,6 +587,10 @@ static int snd_pcm_hw_params(struct snd_pcm_substream *substream,
+ 					LONG_MAX - runtime->buffer_size)
+ 		runtime->boundary *= 2;
+ 
++	/* clear the buffer for avoiding possible kernel info leaks */
++	if (runtime->dma_area && !substream->ops->copy)
++		memset(runtime->dma_area, 0, runtime->dma_bytes);
++
+ 	snd_pcm_timer_resolution_change(substream);
+ 	snd_pcm_set_state(substream, SNDRV_PCM_STATE_SETUP);
+ 
+diff --git a/sound/core/rawmidi.c b/sound/core/rawmidi.c
+index 337683fe65..89ae6ea6ea 100644
+--- a/sound/core/rawmidi.c
++++ b/sound/core/rawmidi.c
+@@ -108,17 +108,6 @@ static void snd_rawmidi_input_event_work(struct work_struct *work)
+ 		runtime->event(runtime->substream);
+ }
+ 
+-/* buffer refcount management: call with runtime->lock held */
+-static inline void snd_rawmidi_buffer_ref(struct snd_rawmidi_runtime *runtime)
+-{
+-	runtime->buffer_ref++;
+-}
+-
+-static inline void snd_rawmidi_buffer_unref(struct snd_rawmidi_runtime *runtime)
+-{
+-	runtime->buffer_ref--;
+-}
+-
+ static int snd_rawmidi_runtime_create(struct snd_rawmidi_substream *substream)
+ {
+ 	struct snd_rawmidi_runtime *runtime;
+@@ -137,7 +126,7 @@ static int snd_rawmidi_runtime_create(struct snd_rawmidi_substream *substream)
+ 		runtime->avail = 0;
+ 	else
+ 		runtime->avail = runtime->buffer_size;
+-	if ((runtime->buffer = kzalloc(runtime->buffer_size, GFP_KERNEL)) == NULL) {
++	if ((runtime->buffer = kmalloc(runtime->buffer_size, GFP_KERNEL)) == NULL) {
+ 		kfree(runtime);
+ 		return -ENOMEM;
+ 	}
+@@ -1297,7 +1286,6 @@ static long snd_rawmidi_kernel_write1(struct snd_rawmidi_substream *substream,
+ 			return -EAGAIN;
+ 		}
+ 	}
+-	snd_rawmidi_buffer_ref(runtime);
+ 	while (count > 0 && runtime->avail > 0) {
+ 		count1 = runtime->buffer_size - runtime->appl_ptr;
+ 		if (count1 > count)
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+index 57561f8c12..5845a3d530 100644
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -49,8 +49,8 @@ static bool snd_soc_dai_stream_valid(struct snd_soc_dai *dai, int stream)
+ 	else
+ 		codec_stream = &dai->driver->capture;
+ 
+-	/* If the codec specifies any rate at all, it supports the stream. */
+-	return codec_stream->rates;
++	/* If the codec specifies any channels at all, it supports the stream */
++	return codec_stream->channels_min;
+ }
+ 
+ static const struct snd_pcm_hardware no_host_hardware = {
+diff --git a/sound/usb/mixer.c b/sound/usb/mixer.c
+index 6d150e4013..e94267aa4c 100644
+--- a/sound/usb/mixer.c
++++ b/sound/usb/mixer.c
+@@ -1062,6 +1062,14 @@ static void volume_control_quirks(struct usb_mixer_elem_info *cval,
+ 						(cval->control << 8) | 2, 7936);
+ 		break;
+ 
++	case USB_ID(0x0495, 0x3042): /* ESS Technology Asus USB DAC */
++		if ((strstr(kctl->id.name, "Playback Volume") != NULL) ||
++			strstr(kctl->id.name, "Capture Volume") != NULL) {
++			cval->min >>= 8;
++			cval->max = 0;
++			cval->res = 1;
++		}
++		break;
+ 	}
+ }
+ 
+diff --git a/sound/usb/usbaudio.h b/sound/usb/usbaudio.h
+index ad8e098258..2c70e0961e 100644
+--- a/sound/usb/usbaudio.h
++++ b/sound/usb/usbaudio.h
+@@ -66,6 +66,8 @@ struct snd_usb_audio {
+ 	void (*disconnect_cb)(struct snd_usb_audio *chip);
+ };
+ 
++#define USB_AUDIO_IFACE_UNUSED	((void *)-1L)
++
+ #define usb_audio_err(chip, fmt, args...) \
+ 	dev_err(&(chip)->dev->dev, fmt, ##args)
+ #define usb_audio_warn(chip, fmt, args...) \
