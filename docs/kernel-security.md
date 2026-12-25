@@ -51,6 +51,29 @@ build uses Android's GCC 4.9, as Meta's does, and the check is left out of the r
 adjustment") and its `need_barrier_p` stack ties in `aarch64_expand_epilogue()` (checked 2026-12-25). Clang or a newer GCC
 would be a project of its own.
 
+### Platform drivers that QEMU does not have (2026-12-25)
+
+The first image with CIP's fixes crashed on the headset 1.57 s after its start: `dwc3_remove()`, run for a deferred probe, read a
+register of the USB controller with its clocks off (synchronous external abort). Compile and QEMU checks cannot see that, so every
+change of the merge and of CIP to code this phone chip probes was read again for its probe, defer and remove paths:
+
+- dwc3 (`core.c`): 1da25d34b2 writes the port mode in `dwc3_core_exit_mode()`, which `dwc3_remove()` calls; Qualcomm's dwc3-msm
+  powers and clocks the core and drives VBUS itself. Taken out of the resolution: the cause of the crash.
+- driver core (`dd.c`): `really_probe()` returning -EBUSY when a device has resources before its probe (4.4.2xx) would leave such a
+  device without a driver where Meta's tree only warns; which of the vendor drivers would meet it is not known: Meta's warning kept.
+- driver core (`core.c`): CIP's `device_lock()` in `uevent_show()` left out (above).
+- cpufreq: 4.4.223 holds `policy->rwsem` again across a governor's exit (a039c41fb7); Meta's tree drops it there for Qualcomm's
+  interactive governor and its schedutil, whose tunables do not have the separate sysfs callbacks that needs: Meta's kept.
+- read and kept as they are: UFS (`ufshcd_hold()` in atomic context returns -EAGAIN, which Meta's `queuecommand` already turns
+  into a retry; the LUN of the device reset; a probe error now returned), regulators (alias list locked, `of_node_put()`; no
+  nesting with the list lock), SPMI (`remove` may be absent), SPI and I2C registration (device added after the IDR entry), pinctrl
+  (map names copied, a deferred `pinctrl_free()` outside the maps lock), GPIO, clocks (notifier unregister), power supply (wakeup
+  set after `device_add()`), extcon, thermal, of (`interrupts` parsing, reserved memory overlap check), the media controller
+  (`media_devnode` allocated on its own; the cameras use only `media_device_register()`), V4L2 and videobuf2, ION (`kmap` count
+  limit), the IOMMU core, the arch timer's event stream divider, cpuidle and devfreq registration, runtime and system sleep PM.
+- not changed by the merge or by CIP at all: UFS PHY, MDSS/DSI, kgsl (but our two Qualcomm fixes) and its IOMMU, icnss, the smb2
+  charger and usb-pd, PON, spi/i2c-msm, the cameras (msm_cam), venus, ADSP/glink/pil, the SyncBoss driver, fan and haptics.
+
 ### What 4.4.206 to 4.4.302 changes in paths measured here
 
 To know before measuring on the headset. Nothing in arm64 entry, Spectre or KPTI code (only a Cortex-A55 erratum, not this CPU).
@@ -122,7 +145,7 @@ change but Bluetooth's `%pK` context), one file per area, in this order (they ma
 | `sec-cip-usb.patch` | 22 (core, hub, xHCI, gadget: NCM, u_ether, u_serial, configfs, composite, RNDIS) |
 | `sec-cip-input.patch` | 18 (HID, evdev, uinput, input core) |
 | `sec-cip-sound.patch` | 27 (ALSA core, USB audio, ASoC) |
-| `sec-cip-drivers.patch` | 85 (driver core, tty, SCSI generic, device mapper, ACPI, PCI, I2C, regulators, PPP, bonding...) |
+| `sec-cip-drivers.patch` | 84 (driver core, tty, SCSI generic, device mapper, ACPI, PCI, I2C, regulators, PPP, bonding...) |
 | `sec-cip-arch.patch` | 1 (arm64 cacheinfo) |
 | `sec-cip-other.patch` | 25 (fixes whose first file is a header) |
 
@@ -135,6 +158,8 @@ Left out, to be decided on the headset (behaviour on a measured path, or real de
   CPUs (SteamVR's, the tracking's, the display's).
 - 39bdf0444b "mm, oom: do not trigger out_of_memory from the #PF": changes what happens when memory runs out, the headset's most
   common freeze.
+- 3aab177a1b "drivers: core: synchronize really_probe() and dev_uevent()": its `device_lock()` in `uevent_show()` deadlocked
+  in mainline, which replaced it (15fffc6a5624); CIP's 4.4 has only the first.
 - Bluetooth pairing and signalling: e4f665d8a1 (BR/EDR signalling packets over 48 bytes refused), 9505183adb and a610ec150f (SMP
   responder MITM handling), 4d41ec44b9 and 3b5767ddcc (encryption key size checks on incoming connections): each may refuse a
   real device; to try with the WMR controllers and a gamepad first.

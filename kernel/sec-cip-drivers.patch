@@ -74,8 +74,6 @@ Upstream commit, commit in CIP's linux-4.4.y-st, CVE, author: title
     Roman Smirnov: fbmon: prevent division by zero in fb_videomode_from_videomode()
   f8bbc07ac535 87478afa3 CVE-2024-27013
     Lei Chen: tun: limit printing rate when illegal packet received by tun dev
-  c0a40097f0bc 3aab177a1 CVE-2024-39501
-    Dirk Behme: drivers: core: synchronize really_probe() and dev_uevent()
   a83e1385b780 c5c5b28cc CVE-2024-40984
     Raju Rangoju: ACPICA: Revert "ACPICA: avoid Info: mapping multiple BARs. Your kernel is fine."
   adec57ff8e66 4a51a2ca9 CVE-2024-42090
@@ -640,22 +638,10 @@ index 71059e32be..74c0be8b7b 100644
  }
  EXPORT_SYMBOL_GPL(__class_register);
 diff --git a/drivers/base/core.c b/drivers/base/core.c
-index 87e836f00c..6697ad0ed5 100644
+index 87e836f00c..a8e04187cc 100644
 --- a/drivers/base/core.c
 +++ b/drivers/base/core.c
-@@ -404,8 +404,11 @@ static ssize_t uevent_show(struct device *dev, struct device_attribute *attr,
- 	if (!env)
- 		return -ENOMEM;
- 
-+	/* Synchronize with really_probe() */
-+	device_lock(dev);
- 	/* let the kset specific function add its keys */
- 	retval = kset->uevent_ops->uevent(kset, &dev->kobj, env);
-+	device_unlock(dev);
- 	if (retval)
- 		goto out;
- 
-@@ -1221,6 +1224,7 @@ done:
+@@ -1221,6 +1221,7 @@ done:
  	device_pm_remove(dev);
  	dpm_sysfs_remove(dev);
   DPMError:
@@ -804,7 +790,7 @@ index bba54422d2..a27cd2165a 100644
  
  out_unlock_reading:
 diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
-index ce93f49e03..2d42453ca3 100644
+index 496a73e5bc..2ab9c4e6ec 100644
 --- a/drivers/cpufreq/cpufreq.c
 +++ b/drivers/cpufreq/cpufreq.c
 @@ -1152,7 +1152,7 @@ static struct cpufreq_policy *cpufreq_policy_alloc(unsigned int cpu)
