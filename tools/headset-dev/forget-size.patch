@@ -1,0 +1,21 @@
+diff --git a/src/vklayer-steamvr/quest1_compose.c b/src/vklayer-steamvr/quest1_compose.c
+index 112d58a..514a59e 100644
+--- a/src/vklayer-steamvr/quest1_compose.c
++++ b/src/vklayer-steamvr/quest1_compose.c
+@@ -1087,6 +1087,16 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
+ 	memset(out, 0, sizeof(*out));
+ 	out->buf = -1;
+ 	pthread_mutex_lock(&qmc.lock);
++	// TEST ONLY (tools/headset-dev/forget-size.patch, for startmon.py): the next stream is a SteamVR's first one again
++	static uint64_t looked;
++	if (!qmc.n && now_ns() - looked > 200000000ull) {
++		looked = now_ns();
++		if (unlink("/tmp/q1-forget-size") == 0) {
++			atomic_store(&qcp_frame_w, 0);
++			atomic_store(&qcp_frame_h, 0);
++			LOG("stream: TEST: the picture's size forgotten\n");
++		}
++	}
+ 	if (qmc.n && now_ns() - qmc.want_ns > QMC_IDLE_NS)
+ 		qmc_release_locked(sc);
+ 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
