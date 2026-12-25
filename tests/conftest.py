@@ -4,7 +4,6 @@ The tests run on any PC (Linux, macOS, Windows), without the headset: Python cod
 is built from Python with the host's compiler and run there. A test that needs a tool the PC lacks (gcc, g++) is
 skipped, not failed. Nothing here touches a headset, adb or fastboot.
 """
-import ctypes
 import os
 import shutil
 import subprocess
@@ -16,29 +15,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "installer"))
 
 
-DISKS = ("ext4", "btrfs", "xfs", "f2fs", "overlay")
-
-
-def sync_disks():
-    """os.sync() for the file systems of a disk or an image that this process sees, one by one."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    with open("/proc/self/mounts") as f:
-        points = [x.split()[1].encode().decode("unicode_escape") for x in f if x.split()[2] in DISKS]
-    for at in points:
-        try:
-            fd = os.open(at, os.O_RDONLY)
-        except OSError:
-            continue
-        libc.syncfs(fd)
-        os.close(fd)
+NO_GLOBAL_SYNC = os.path.join(ROOT, "tests", "no_global_sync")
 
 
 @pytest.fixture(autouse=True)
 def no_global_sync(monkeypatch):
     """The installer ends its steps with os.sync(), which waits for every file system of the PC, those of others too: one FUSE
-    mount without an answer, and the run stood still for good (2026-12-25, in WSL: a dozen of them, unkillable)."""
+    mount without an answer, and the run stood still for good (2026-12-25, in WSL: a dozen of them, unkillable). Here and in the
+    Python programs that a test starts ("build" is one), it is the disks' own."""
     if sys.platform == "linux":
-        monkeypatch.setattr(os, "sync", sync_disks)
+        code = os.path.join(NO_GLOBAL_SYNC, "sitecustomize.py")
+        real = os.sync
+        with open(code, encoding="utf-8") as f:
+            exec(compile(f.read(), code, "exec"), {"__name__": "sitecustomize"})
+        ours, os.sync = os.sync, real
+        monkeypatch.setattr(os, "sync", ours)
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [NO_GLOBAL_SYNC, os.environ.get("PYTHONPATH")])))
 
 
 @pytest.fixture
