@@ -3740,7 +3740,7 @@ size expected (`quest1_picture_size.h`).
 | --- | --- | --- | --- | --- |
 | with, 1 | 103.5 | **98.5** (12.5 s) | 86 | 67 ms |
 | without, 1 | 99.2 | **49.3** (5.5 s) | 33 | 183 ms |
-| without, 2 | not read | **52.2** (4.6 s) | 46 | 96 ms |
+| without, 2 | 98.7 | **52.2** (4.6 s) | 46 | 96 ms |
 | with, 2 | 103.2 | **93.8** (6.9 s) | 81 | 74 ms |
 | with, 3 | 100.0 | **90.0** (5.3 s) | 81 | 67 ms |
 | without, 3 | 100.0 | **52.1** (4.7 s) | 47 | 87 ms |
@@ -3748,6 +3748,10 @@ size expected (`quest1_picture_size.h`).
 Three against three, no overlap: the drop is mostly gone, not wholly (0.9 to 1.3 s of each start under the rate). In the first turn vrcompositor's threads hardly waited for a CPU (its render thread
 ran 67 % and waited 1 %), so SteamVR's web page did not take it from them there. After the first picture the stream's pictures came 101 to 103 times a second in both, and vrcompositor's
 own frames with the menu open about 35 times: another subject, the change does nothing to it. Not measured: a start at 80 Hz, which of SteamVR's pages works in that time.
+
+**Open: the first picture may come later with the change.** In a SteamVR's first streams of both benches it was shown 5.3, 6.9, 7.4 and 12.5 s after the connection with it, 4.6, 4.7 and 5.5 s
+without; the first picture was decoded after 5.0 to 12.3 s against 1.9 to 3.6 s. The later streams of a SteamVR do not show it (1.5 to 1.9 s with, 2.1 to 4.0 s without). Four starts against
+three, and the cause is not looked for yet.
 
 About the first table:
 
