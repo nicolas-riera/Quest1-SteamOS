@@ -110,6 +110,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   opened again with the controller's button: when it shows, until when Steam's pages paint. Both with the CPU per thread, the
   GPU's busy share and vrcompositor's rate, about half a minute for two rounds. No probe and no restart (Steam's debugging port is on
   in every installation), all undone at the end, with a time limit. Copy it, `cdplib.py` and `vrsettings.py` into one folder.
+- `accept.py [SECONDS] [SCENE...]` (as root, `cdplib.py` and `vrsettings.py` beside it): a stream as somebody uses it: the menu closed, the dashboard with the PC's
+  page, Steam's page used, SteamVR's settings scrolled, the room view behind each, and all again with a spectator. "ok" or "FAIL" a scene against the panels' rate. What it needs
+  running first is at its top. No worn check before it passes. docs/performance.md, 2026-12-25.
 - `cdplib.py`: Steam's pages and a small client of Chromium's debugging protocol, used by `uibench.py`, `vrsettings.py` and
   `panels.py`; copy it next to them.
 - `upload-probe-memtrim.patch`: a test build of src/memtrim that logs each upload of Steam's browser process into an
