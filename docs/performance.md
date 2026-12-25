@@ -4,6 +4,70 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-25 (noon): SteamVR's settings scrolled over a stream at 104 Hz
+
+The one kind of scene that `accept.py` still failed: 98 to 99.5 pictures a second with the dashboard, 90 to 95 with the room view, with or without a spectator, and 50 to 750
+late commits in 9 s. Four causes, in the order found, each from the GPU's own trace (kgsl) or Monado's "late commit" lines, on one boot and by turns.
+
+**1. The panel went back and forth between vrcompositor and Monado.** One turn of the wheel: Monado's warp 3.2 ms, 5.4 for a little more than 0.1 s, 3.2 again, 16 times
+of 16. A big panel is left out of vrcompositor's eyes and read by Monado (`quest1_pagecut.c`), which has to know the texture of the draw by its descriptor set. The sets were in
+a table of 1024 places, one a set. The set of a panel that stands still is written once, and any other that fell on its place took it: the settings were vrcompositor's again until their next
+picture. It costs 2 ms of warp or 4 to 10 of vrcompositor's jobs, and the panel's text changed its sharpness each time. The table grows now (`struct q1_sizes`).
+
+**2. Read by Monado, the page's full size is twice what the panels show.** 1860x2048 texels, not compressed, 2.05 for each pixel: three reads a pixel that lie apart in memory, in
+the one job that has a deadline. vrcompositor makes the half size of each of these pictures anyway, in the same memory. The warp reads that one when there are 1.72 texels a pixel or more
+(back at 1.6): 6.6 -> 5.6 ms at rest with the room view, 5.4 -> 4.5 without.
+
+It is also the closer picture. Bilinear reads at 2 texels a pixel leave texels out: thin strokes flicker as the head moves. Simulated against the same text
+filtered as it should be (error of 255, and sharpness, 1 = the ideal's):
+
+| Texels a pixel | Full size | Half size | As vrcompositor draws it |
+| --- | --- | --- | --- |
+| 1.5 | 9.3, 1.17 | 13.2, 0.80 | |
+| 1.87 | 12.9, 1.21 | 11.0, 0.85 | 26.2, 0.46 |
+| 2.4 | 17.6 | 9.1, 0.93 | |
+
+**Only when the half size holds the same picture** (`quest1_page_ring.h`). Steam's page has as many texels, 1.95 to 2.1 a pixel, but it is one texture that Steam draws into again and again without a word to
+vrcompositor: no level was made in 500 passes while the library scrolled. The half size would be an old picture. SteamVR's own pages have two textures in
+turn, each with its levels made before it is shown; the layer counts that and says so with each frame (`q1d_page::levels`).
+
+**3. The half size was one draw of 2.6 to 4 ms, and the GPU cannot be taken from a draw.** Monado's warps that came at the start of such a batch began 1.9 to 4 ms after they were
+asked for. It is drawn in eight strips now, a render pass each (`quest1_strips.h`): nothing of vrcompositor's holds a warp for more than 1.7 ms any more.
+
+**4. With the GPU full, a period is too short for the warps that take the longest.** At 104 Hz the tick comes right after a vsync and the commit has to be there before the next: 9.6 ms for a
+mesh (0.9), the wait for the GPU (0.3 to 1.5) and the warp (5.3). Now and then the mesh takes 2 ms, or all of them are long at once, and the commit is 0.1 to 1 ms late. That one costs three: it
+shows a vsync late, the next commit waits for it in the kernel, and the tick after has nothing to do. So after a commit that took all but 1.3 ms of the period the ticks come 1 ms *before* the
+vsync, for 2 s after the last such one (`q1_tick_early`): a warp then has 10.6 ms. The head's pose is 1.3 ms older meanwhile; with nothing close to its limit all is as before.
+
+Room view, settings scrolled, 6 s each, one boot, in this order:
+
+| | Pictures a second | Late | Warp, ms |
+| --- | ---: | ---: | ---: |
+| before | 88.0 | 366 | 6.96 |
+| all four | 103.0 | 0 | 5.28 |
+| without the early ticks | 99.8 | 25 | 5.25 |
+| all four | 102.0 | 0 | 5.35 |
+| before | 90.6 | 541 | 6.64 |
+
+`accept.py`'s four scenes, 9 s each, one run of a test build with the four changes (17 % of battery). The figures before are two runs of the same day; the second may have had a spectator in
+all of its scenes (below):
+
+| Settings scrolled | Before: pictures a second | Late | Now | Late | Warp now, ms | Spectator now, pictures a second |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Dashboard | 99.5, 98.2 | 55, 91 | 103.1 | 0 | 4.03 | |
+| Room view | 90.2, 93.3 | 751, 497 | 100.5 | 18 | 5.20 | |
+| Dashboard, spectator | 91.7, 95.7 | | 103.2 | 0 | 4.28 | 34.3 |
+| Room view, spectator | 91.2, 91.4 | | 100.0 | 0 | 5.17 | 24.6 |
+
+The two with the room view are still under the 101.6 that `accept.py` asks for. In the last one the panels had 103.7 warps a second and no late commit: vrlink handed over 100 to 101 pictures
+a second. Why is open. Not measured yet: a second run, the other ten scenes with these changes, and snapshots of the half size and of the strips.
+
+**Dead ends.** The panel always drawn by vrcompositor ("drawpage"): 102.7 with the dashboard, but 94.3 with the room view, and text at half the sharpness. An opaque panel taken for one without
+reading its alpha: 0.3 ms at most. The web page's own GPU work is 0.05 to 0.2 ms a vsync, and three CPUs of arithmetic beside it change nothing; memory traffic of 2 GB/s adds 0.4 to 0.5 ms to the warp.
+
+**The bench left a spectator behind**: the test encoder, stopped by a signal, leaves its request, and Monado went on making the spectator's picture. Scenes said to be without one, in every
+run after the first, had it. `accept.py` takes the request away now.
+
 ## 2026-12-25: a full GPU that made itself slower
 
 Worn at 104 Hz, just after the numbers below: better than ever, and fragile. The dashboard in use over a stream fell to 35 to 50 frames a second, more so with Remote Play's

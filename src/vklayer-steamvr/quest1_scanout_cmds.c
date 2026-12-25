@@ -547,6 +547,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdPipelineBarrier(VkCommandBuffer cb, VkPi
 			LOG("trace:   image %p layout %d -> %d access 0x%x -> 0x%x\n", (void *)im[i].image, im[i].oldLayout,
 			    im[i].newLayout, im[i].srcAccessMask, im[i].dstAccessMask);
 	}
+	qpg_note_levels(ni, im); // (quest1_pagecut.c)
 	for (uint32_t i = 0; qs_scene_on && i < ni; i++) {
 		if (im[i].oldLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
 		    im[i].newLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)

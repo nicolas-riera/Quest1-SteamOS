@@ -193,6 +193,7 @@ struct q1d_msg
 	struct q1d_page
 	{
 		uint32_t place;
+		uint32_t levels; //!< 1: the texture's half-size level is as new as its full size (quest1_page_ring.h)
 		struct q1d_page_half half[2];
 	} page;
 	//! Q1D_PAGE: the image, for Monado to make the same one over the same memory (VkImageCreateInfo's values; the size and type of the

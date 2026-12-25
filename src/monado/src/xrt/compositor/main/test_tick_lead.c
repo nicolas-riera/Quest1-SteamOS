@@ -58,6 +58,21 @@ main(void)
 		q1_tick_lead(&n, true, P60);
 	}
 	CHECK(q1_tick_lead(&n, true, P60) == Q1_TICK_LEAD_STREAM_NS);
+	// ticks that come early: after a commit close to its vsync, until two seconds went by without one
+	const int64_t s = 1000000000, busy = P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS;
+	int64_t until = 0, now = 5 * s;
+	CHECK(!q1_tick_early(&until, 0, busy, P104, now));
+	CHECK(!q1_tick_early(&until, 7100000, busy, P104, now)); // the room view and a stream, at rest
+	CHECK(q1_tick_early(&until, 9100000, busy, P104, now));
+	CHECK(q1_tick_early(&until, 7100000, busy, P104, now + s));
+	CHECK(q1_tick_early(&until, 8800000, busy, P104, now + s)); // (one more close one)
+	CHECK(q1_tick_early(&until, 7100000, busy, P104, now + 5 * s / 2));
+	CHECK(!q1_tick_early(&until, 7100000, busy, P104, now + 3 * s));
+	// a game alone, whose tick comes later on purpose, and 72 Hz, which has the time: never
+	CHECK(!q1_tick_early(&until, 9600000, P104 - Q1_TICK_AFTER_VSYNC_NS, P104, now));
+	CHECK(!q1_tick_early(&until, 13500000, Q1D_TICK_LEAD_NS, P72, now));
+	CHECK(q1_tick_early(&until, 10500000, P90 - Q1_TICK_AFTER_VSYNC_BUSY_NS, P90, now));
+	CHECK(!q1_tick_early(&until, 0, Q1D_TICK_LEAD_NS, P72, now) && until == 0);
 	if (fails == 0) {
 		printf("ok\n");
 	}
