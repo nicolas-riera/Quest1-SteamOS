@@ -124,6 +124,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `accept.py [SECONDS] [SCENE...]` (as root, `cdplib.py` and `vrsettings.py` beside it): a stream as somebody uses it: the menu closed, the dashboard with the PC's
   page, Steam's page used, SteamVR's settings scrolled, the room view behind each, and all again with a spectator. "ok" or "FAIL" a scene against the panels' rate. What it needs
   running first is at its top. No worn check before it passes. docs/performance.md, 2026-12-25.
+  `accept.py alone [SECONDS] [SCENE...]`: the headset by itself, no stream and no PC: the menu closed, Steam's page still and used, SteamVR's settings, the room view behind
+  each, the desktop still and with a terminal that never stops.
 - `soak.py MINUTES [LOG]` (as root, `accept.py` beside it): the same stream used for an hour and more, a line a minute; at the end what grew by the hour (files,
   threads, memory, GPU memory of each program).
 - `cdplib.py`: Steam's pages and a small client of Chromium's debugging protocol, used by `uibench.py`, `vrsettings.py` and

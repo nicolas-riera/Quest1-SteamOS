@@ -57,3 +57,21 @@ def test_the_spectator_leaves_nothing_behind(accept, tmp_path, monkeypatch):
     b.scenes = lambda tag="": None
     b.with_spectator()
     assert not left.exists() and b.results == [True]
+
+
+def test_the_desktops_own_shell_is_found_and_its_whole_environment(accept, tmp_path, monkeypatch):
+    """What runs in the desktop needs the environment of that desktop, not that of another shell of Plasma's."""
+    envs = {"/proc/11/environ": b"XDG_RUNTIME_DIR=/run/user/1000\0DISPLAY=:0\0", "/proc/12/environ": b"A=b=c\0XDG_RUNTIME_DIR=/run/user/1000/nested_plasma\0WAYLAND_DISPLAY=w\0"}
+    real = open
+
+    def fake(path, *a, **k):
+        if str(path).startswith("/proc/1"):
+            f = tmp_path / "environ"
+            f.write_bytes(envs[path])
+            return real(f, *a, **k)
+        return real(path, *a, **k)
+    monkeypatch.setattr("builtins.open", fake)
+    monkeypatch.setattr(accept, "sh", lambda *a, **k: "11\n12\n")
+    assert accept.Desktop.shell() == {"A": "b=c", "XDG_RUNTIME_DIR": "/run/user/1000/nested_plasma", "WAYLAND_DISPLAY": "w"}
+    monkeypatch.setattr(accept, "sh", lambda *a, **k: "11\n")
+    assert accept.Desktop.shell() is None

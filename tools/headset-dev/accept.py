@@ -11,6 +11,9 @@ Before: a stream runs (vrstream), the panels lit (AGENTS.md, section 6), the hea
 (`/tmp/quest1-ctrl-press`, "connected"), `/tmp/q1-webdebug` made before SteamVR started, the play area's walls as the owner has them.
 `cdplib.py` and `vrsettings.py` beside it; the spectator needs src/v4l2shim/venctest.c built as /usr/local/bin/q1-venctest-bench.
 
+accept.py alone [SECONDS] [SCENE...]: the headset by itself, no stream and no PC: vrcompositor's own frames, with the menu closed, Steam's page still
+and used, SteamVR's settings, the room view, the desktop (Plasma) still, with a terminal that never stops, and closed. Before: the same but the stream.
+
 A line each: new pictures a second (mean, least of 2 s), late commits, the warp's GPU time, page faults of the GPU, vrcompositor's own rate, the
 spectator's. FAIL: more than 2 under the panels' rate, or 8 in some 2 s, or the scene could not be set up: it is then not measured."""
 import json
@@ -171,6 +174,49 @@ LONGEST = """(async () => {
 })()"""
 
 
+class Desktop:
+    """SteamOS's desktop mode, opened as Steam's "+" menu does (steamos-nested-desktop, docs/desktop.md)"""
+    UNIT = "q1-accept-desktop"
+
+    @staticmethod
+    def shell():
+        """the environment of the desktop's own shell, once it is there"""
+        for p in sh("pgrep", "-x", "plasmashell").split():
+            try:
+                with open("/proc/%s/environ" % p, "rb") as f:
+                    env = dict(x.split("=", 1) for x in f.read().decode("utf-8", "replace").split("\0") if "=" in x)
+            except OSError:
+                continue
+            if env.get("XDG_RUNTIME_DIR", "").endswith("nested_plasma"):
+                return env
+        return None
+
+    def open(self):
+        sh("systemctl", "reset-failed", self.UNIT)
+        sh("systemd-run", "-q", "--unit", self.UNIT, "--uid=steamos", "--gid=steamos", "-p", "KillMode=mixed", "-E", "HOME=/home/steamos", "-E", "DISPLAY=:1",
+           "-E", "XDG_RUNTIME_DIR=/run/user/1000", "-E", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", "/usr/local/bin/steamos-nested-desktop")
+        return sh("systemctl", "is-active", self.UNIT).strip() == "active"
+
+    def ready(self, wait):
+        for _ in range(wait):
+            if self.shell():
+                return True
+            time.sleep(1)
+        return False
+
+    def run(self, *command):
+        env = self.shell()
+        if not env:
+            return False
+        subprocess.Popen(["runuser", "-u", "steamos", "--", "env", "-i"] + ["%s=%s" % x for x in env.items()] + list(command),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(4)
+        return True
+
+    def close(self):
+        sh("systemctl", "stop", self.UNIT)
+
+
 class Bench:
     def __init__(self, seconds, want, rate):
         self.seconds, self.want, self.rate = seconds, want, rate
@@ -279,6 +325,27 @@ class Bench:
             if self.ui:
                 self.settings(False)
 
+    def alone(self):
+        """what somebody does without a PC"""
+        def scroll():
+            self.ui.act("scroll", 2.0)
+        for view, on in (("", False), ("passthrough, ", True)):
+            self.scene(view + "menu closed", lambda: dash(False) and room(on))
+            self.scene(view + "Steam still", lambda: room(on) and dash(True) and self.window(True))
+            self.scene(view + "Steam used", lambda: room(on) and dash(True) and self.window(True), self.use_steam)
+            self.scene(view + "VR settings scrolled", lambda: room(on) and dash(True) and self.settings(), scroll)
+            if self.ui:
+                self.settings(False)
+        d = Desktop()
+        try:
+            self.scene("the desktop opens", lambda: room(False) and dash(True) and d.open())
+            self.scene("desktop still", lambda: d.ready(40))
+            self.scene("desktop, a terminal that scrolls", lambda: d.ready(5) and d.run("konsole", "-e", "sh", "-c", "while :; do ls -l /usr/lib; done"))
+            self.scene("desktop, menu closed", lambda: dash(False))
+        finally:
+            d.close()
+        self.scene("Steam used after the desktop", lambda: dash(True) and self.window(True), self.use_steam)
+
     def with_spectator(self):
         log = open("/tmp/q1-accept-spectator.log", "w")
         p = subprocess.Popen(["runuser", "-u", "steamos", "--", "env", "LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so", "timeout", "170",
@@ -301,10 +368,12 @@ class Bench:
 
 def main():
     args = sys.argv[1:]
+    alone = args[:1] == ["alone"]
+    args = args[alone:]
     seconds = int(args.pop(0)) if args and args[0].isdigit() else 8
     want = [a.replace("_", " ") for a in args]
-    if not sh("pgrep", "-x", "vrlinkrunthread").strip():
-        sys.exit("no stream runs")
+    if bool(sh("pgrep", "-x", "vrlinkrunthread").strip()) == alone:
+        sys.exit("a stream runs" if alone else "no stream runs")
     m = re.findall(r"panels run at ([\d.]+) Hz", sh("journalctl", "-u", "monado", "-b", "--no-pager", "-o", "cat", "-g", "panels run at"))
     b = Bench(seconds, want, float(m[-1]) if m else 104)
     if os.path.exists(SPECTATED):
@@ -313,8 +382,13 @@ def main():
         walls = re.findall(r'CollisionBoundsFadeDistance"\s*:\s*([\d.]+)', f.read())
     with open("/sys/class/power_supply/battery/capacity") as f:
         print("the panels at %.1f Hz, walls %s, battery %s" % (b.rate, "/".join(walls) or "as SteamVR has them", f.read().strip()), flush=True)
-    b.scenes()
-    if not want or any("spect" in x for x in want):
+    if alone:
+        b.alone()
+    else:
+        b.scenes()
+    if alone:
+        pass
+    elif not want or any("spect" in x for x in want):
         b.with_spectator()
     room(False)
     if b.hand:
