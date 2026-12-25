@@ -131,6 +131,9 @@ public:
 	//! the bytes of a target's row, and (a target of our own, after Draw) its pixels
 	size_t Pitch(int target) const { return targets_[target].pitch; }
 	const uint8_t *Pixels(int target) const { return targets_[target].map; }
+	//! triangles given to the GPU for the last Draw, and those of the four meshes
+	uint32_t Drawn() const { return drawn_ / 3; }
+	uint32_t Triangles() const { return (part_[0][kParts] + part_[1][kParts] + part_[2][kParts] + part_[3][kParts]) / 3; }
 
 	//! Draws both eyes' pictures (target -1: not this one) and waits for them. img: the four raw pictures (null = this camera is
 	//! left out); vertex: for each camera kVerts inverse distances, as q1cam_depth_views has them (all null = as last time).
@@ -167,6 +170,7 @@ public:
 		b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 		camsReady_ = true;
+		drawn_ = 0;
 		for (int e = 0; e < 2; e++)
 			if (target[e] >= 0)
 				DrawEye(eye[e], targets_[target[e]], img);
@@ -190,6 +194,20 @@ private:
 	{
 		float dir[3], at[2], inside; //!< inside: pixels to the edge of what the lens lights
 	};
+	//! A mesh's triangles by what its camera gives there the first time round (roomview_warp_share.glsl): all of it (most of
+	//! them), all of it somewhere, some at most, nothing
+	enum Part { kWhole, kSome, kFaint, kNothing, kParts };
+	static const int kStrip = 8; //!< quads
+	static int PartOf(const Vertex &a, const Vertex &b, const Vertex &c)
+	{
+		// the share follows the least of these; each is linear over a triangle, so its corners say what it does inside
+		float low = 1e9f, high = 1e9f;
+		const auto side = [&](float x, float y, float z) { low = std::min({low, x, y, z}), high = std::min(high, std::max({x, y, z})); };
+		side(a.at[0] * kW, b.at[0] * kW, c.at[0] * kW), side(kW - a.at[0] * kW, kW - b.at[0] * kW, kW - c.at[0] * kW);
+		side(a.at[1] * kH, b.at[1] * kH, c.at[1] * kH), side(kH - a.at[1] * kH, kH - b.at[1] * kH, kH - c.at[1] * kH);
+		side(a.inside, b.inside, c.inside);
+		return low >= 44.1f ? kWhole : high <= 4 ? kNothing : high < 43.9f ? kFaint : kSome;
+	}
 	struct Push
 	{
 		float from[4], view[4], look[4];
@@ -215,6 +233,9 @@ private:
 	// before, and only what it covers wholly is in the depth buffer: there the GPU skips every later draw, where it fades (its
 	// picture's rim) they add what is missing. Drawn over each other whole, the four took 12 ms
 	// a frame for both eyes (2026-12-17).
+	// Most of the rest was the triangles, not the pixels (5.4 of 8.8 ms, 2026-12-25), so each draw has only those that can add something:
+	// the second time round none that gave all there was the first time, in the depth only what can cover, and the first
+	// camera's middle, with nothing under it, at once in both.
 	void DrawEye(const Eye &eye, const Target &t, const uint8_t *const img[4])
 	{
 		VkClearValue clear[2] = {};
@@ -235,7 +256,7 @@ private:
 			for (int n = 0; n < 4; n++) {
 				const int c = eye.order[n];
 				slice++;
-				if (!img[c] || !count_[c])
+				if (!img[c] || !part_[c][kParts])
 					continue;
 				Push p{};
 				for (int i = 0; i < 3; i++)
@@ -247,11 +268,21 @@ private:
 				const VkDeviceSize off[2] = {(VkDeviceSize)c * kVerts * sizeof(Vertex), (VkDeviceSize)c * kDepthBytes};
 				vkCmdBindVertexBuffers(cmd_, 0, 2, vb, off);
 				vkCmdBindIndexBuffer(cmd_, indices_.buffer, (VkDeviceSize)c * kMaxIndices * 2, VK_INDEX_TYPE_UINT16);
-				for (VkPipeline pl : {depthOnly_, blend_}) {
+				const auto draw = [&](VkPipeline pl, Part first, Part end) {
+					if (part_[c][end] == part_[c][first])
+						return;
 					vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
 					// after the pipeline: Mesa's software driver loses for a stage what came before the first pipeline with it
 					vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
-					vkCmdDrawIndexed(cmd_, count_[c], 1, 0, 0, 0);
+					vkCmdDrawIndexed(cmd_, part_[c][end] - part_[c][first], 1, part_[c][first], 0, 0);
+					drawn_ += part_[c][end] - part_[c][first];
+				};
+				if (round) {
+					draw(depthOnly_, kSome, kParts), draw(blend_, kSome, kParts);
+				} else if (slice) {
+					draw(depthOnly_, kWhole, kFaint), draw(blend_, kWhole, kNothing);
+				} else {
+					draw(depthOnly_, kSome, kFaint), draw(solid_, kWhole, kSome), draw(blend_, kSome, kNothing);
 				}
 			}
 		vkCmdEndRenderPass(cmd_);
@@ -391,15 +422,25 @@ private:
 					dirs_[c][i][k] = ok[i] ? (float)d[k] : 0.0f;
 				v[i] = {{(float)d[0], (float)d[1], (float)d[2]}, {(float)(px / kW), (float)(py / kH)}, kLens - (float)hypot(px - centre[c][0], py - centre[c][1])};
 			}
-			uint16_t *const first = (uint16_t *)indices_.map + (size_t)c * kMaxIndices, *o = first;
-			for (int y = 0; y + 1 < kRows; y++)
-				for (int x = 0; x + 1 < kCols; x++) {
-					const int a = y * kCols + x, b = a + kCols;
-					if (ok[a] && ok[a + 1] && ok[b] && ok[b + 1])
-						for (int i : {a, a + 1, b, a + 1, b + 1, b})
-							*o++ = (uint16_t)i;
-				}
-			count_[c] = (uint32_t)(o - first);
+			std::vector<uint16_t> part[kParts];
+			for (int from = 0; from + 1 < kCols; from += kStrip) // in strips: the GPU still has the row above's vertices then
+				for (int y = 0; y + 1 < kRows; y++)
+					for (int x = from; x < std::min(from + kStrip, kCols - 1); x++) {
+						const int a = y * kCols + x, b = a + kCols;
+						if (!ok[a] || !ok[a + 1] || !ok[b] || !ok[b + 1])
+							continue;
+						const int two[2][3] = {{a, a + 1, b}, {a + 1, b + 1, b}};
+						for (const auto &t : two) {
+							std::vector<uint16_t> &p = part[PartOf(v[t[0]], v[t[1]], v[t[2]])];
+							p.insert(p.end(), {(uint16_t)t[0], (uint16_t)t[1], (uint16_t)t[2]});
+						}
+					}
+			uint32_t at = 0;
+			for (int i = 0; i < kParts; i++) {
+				std::copy(part[i].begin(), part[i].end(), (uint16_t *)indices_.map + (size_t)c * kMaxIndices + at);
+				part_[c][i] = at, at += (uint32_t)part[i].size();
+			}
+			part_[c][kParts] = at;
 		}
 		const float(*const dirs[4])[3] = {dirs_[0], dirs_[1], dirs_[2], dirs_[3]};
 		surface_.Configure(dirs, camPos_);
@@ -557,9 +598,12 @@ private:
 		gi.pMultisampleState = &ms, gi.pDepthStencilState = &ds, gi.pColorBlendState = &cb, gi.pDynamicState = &dy, gi.layout = layout_, gi.renderPass = pass_;
 		if (Bad(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &depthOnly_), "the depth pipeline"))
 			return false;
-		st[1].module = mod[1], ds.depthWriteEnable = VK_FALSE;
+		st[1].module = mod[1], ba.colorWriteMask = VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_A_BIT;
+		if (Bad(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &solid_), "the solid pipeline"))
+			return false;
+		ds.depthWriteEnable = VK_FALSE;
 		// front to back: each draw takes a share of what is left (1 - alpha so far)
-		ba.blendEnable = VK_TRUE, ba.colorWriteMask = VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_A_BIT;
+		ba.blendEnable = VK_TRUE;
 		ba.srcColorBlendFactor = ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
 		ba.dstColorBlendFactor = ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE, ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_ADD;
 		if (Bad(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &blend_), "the blend pipeline"))
@@ -583,7 +627,8 @@ private:
 	Buffer staging_, vertices_, depths_, indices_;
 	HeadSurface surface_;
 	float dirs_[4][kVerts][3];
-	uint32_t count_[4] = {}; //!< indices of each camera's mesh
+	uint32_t part_[4][kParts + 1] = {}; //!< each camera's mesh: where the indices of its parts start, and end
+	uint32_t drawn_ = 0;
 	VkImage cams_ = VK_NULL_HANDLE, depth_ = VK_NULL_HANDLE;
 	VkDeviceMemory camsMem_ = VK_NULL_HANDLE, depthMem_ = VK_NULL_HANDLE;
 	VkImageView camsView_ = VK_NULL_HANDLE, depthView_ = VK_NULL_HANDLE;
@@ -595,7 +640,7 @@ private:
 	VkDescriptorPool setPool_ = VK_NULL_HANDLE;
 	VkDescriptorSet set_ = VK_NULL_HANDLE;
 	VkPipelineLayout layout_ = VK_NULL_HANDLE;
-	VkPipeline depthOnly_ = VK_NULL_HANDLE, blend_ = VK_NULL_HANDLE;
+	VkPipeline depthOnly_ = VK_NULL_HANDLE, solid_ = VK_NULL_HANDLE, blend_ = VK_NULL_HANDLE;
 	std::vector<Target> targets_;
 
 #define Q1_VK_MEMBER(f) PFN_##f f = nullptr;
