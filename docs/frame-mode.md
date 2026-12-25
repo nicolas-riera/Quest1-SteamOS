@@ -534,3 +534,33 @@ only reported. It also runs as `steamos` instead of root: all it writes is that 
 program of the user's put in its place. Tests: `tests/test_frame_settings.py`. On the headset
 (2026-12-22) SteamVR starts with the new unit, at two boots and after two restarts, its logs in memory as before. Not tried
 there: a file cut short.
+
+## 2026-12-25: a charger too slow, Steam's "!" on the battery
+
+Asked by the user: the Steam Frame shows a "!" on its battery when it is plugged in and does not charge fast enough; here
+it never did.
+
+**What Steam does** (read in the client's files):
+
+- `steamclient.so` reads `/run/vpower/ac_status` and knows three words: `Disconnected`, `Connected` and `Connected slow`
+  (AC states 1, 2 and 3; anything else is 0). Disassembled: the battery manager's reader of `/run/vpower`.
+- The interface draws state 3 as a yellow "!" beside the bolt, and **opens a dialog** each time the state becomes 3
+  (`SystemPowerStore.OnBatteryStateChanged`; "slow charger" in the quick menu's battery line too). In VR the headset's
+  battery in the dashboard's bar is Steam's state, not SteamVR's properties.
+- On the Frame the writer of `/run/vpower` is Valve's `deckard_charge_daemon` (package `deckard-charger`, Frame 0.5.9,
+  disassembled): it says `Connected slow` when the USB-C contract's voltage times its current is under 40 W. It does not
+  compare charging with discharging.
+
+**Here**: q1-battery only ever wrote `Connected` or `Disconnected`. 40 W is the Frame's charger; the Quest 1's own is far
+below it, so that rule would mark every charger. q1-battery says `Connected slow` when the battery **drains with a charger
+in**: `battery/current_now`, smoothed over about a minute, over 100 mA out of the battery, at least a minute after the
+charger came. `battery_status` is then `Discharging` and the time Steam shows is the time left. It ends at once when
+the charger goes, and otherwise only after the battery has gained for 5 minutes (each new start is a new dialog). Never
+with a full battery or with the charger's input switched off by software (`input_suspend`).
+
+**The current's sign**, measured on the headset (2026-12-25) on a PC's USB port (USB_CDP, input limited to 775 mA):
+`battery/current_now` -370 to -960 mA for 60 s while `charge_counter` fell by 11 mAh and the level from 85 to 84 %. So
+negative is out of the battery there, whatever `status` says (`Charging` all along); `bms/current_now` is the same number
+with the other sign. Before the change q1-battery published `Connected` and `Charging` in that state.
+
+Tests: `tests/test_slow_charger.py` runs the rule on made-up currents, and the whole script once.
