@@ -61,15 +61,13 @@ q1d_period_ok(int64_t period_ns)
 {
 	return period_ns > 9000000 && period_ns < 18000000;
 }
-//! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
-//! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
+//! What the rate `hz` really is, in mHz. SteamVR gets its rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take
+//! them here. Always the same: as measured, until 2026-12-25, they moved by 0.1 to 0.5 Hz in the first seconds at a rate, the driver wrote each
+//! into SteamVR's setting, and vrcompositor took each for a change of rate, with a fade to black and back.
 static inline uint32_t
-q1d_rate_mhz(uint32_t hz, int64_t period_ns)
+q1d_rate_mhz(uint32_t hz)
 {
-	int64_t p = q1d_real_period_ns(hz);
-	if (period_ns > p * 98 / 100 && period_ns < p * 102 / 100) {
-		p = period_ns;
-	}
+	const int64_t p = q1d_real_period_ns(hz);
 	return (uint32_t)((1000000000000ll + p / 2) / p);
 }
 

@@ -39,12 +39,12 @@ struct q1_modes
 	uint32_t mhz[Q1D_RATES]; //!< as they are, in mHz
 };
 
-//! `rates` and `period_ns` as in Monado's page (struct q1d_vsync); an older Monado has no list, or something else there
-static inline void q1_modes_make(struct q1_modes *m, const uint32_t rates[Q1D_RATES], int64_t period_ns)
+//! `rates` as in Monado's page (struct q1d_vsync); an older Monado has no list, or something else there
+static inline void q1_modes_make(struct q1_modes *m, const uint32_t rates[Q1D_RATES])
 {
 	memset(m, 0, sizeof(*m));
 	m->hz[0] = Q1D_HZ_BASE;
-	m->mhz[0] = q1d_rate_mhz(Q1D_HZ_BASE, period_ns);
+	m->mhz[0] = q1d_rate_mhz(Q1D_HZ_BASE);
 	m->n = 1;
 	if (rates[0] != Q1D_HZ_BASE)
 		return;
@@ -52,12 +52,12 @@ static inline void q1_modes_make(struct q1_modes *m, const uint32_t rates[Q1D_RA
 	for (int i = 1; i < Q1D_RATES && rates[i] > (i > 1 ? rates[i - 1] : 0) && rates[i] != Q1D_HZ_BASE &&
 	                q1d_period_ok(q1d_real_period_ns(rates[i])); i++) {
 		m->hz[m->n] = rates[i];
-		m->mhz[m->n++] = q1d_rate_mhz(rates[i], period_ns);
+		m->mhz[m->n++] = q1d_rate_mhz(rates[i]);
 	}
 }
 
 //! The rate of the mode a present names, by its place in the list; 0: not one of ours
-static inline uint32_t q1_modes_hz(const struct q1_modes *m, uint64_t i) { return i < m->n ? m->hz[i] : 0; }
+static inline uint32_t q1_modes_hz(const struct q1_modes *m, uint64_t i) { return i < m->n && i < Q1D_RATES ? m->hz[i] : 0; }
 
 static inline uint32_t q1_modes_nearest(const struct q1_modes *m, uint32_t mhz)
 {
