@@ -210,6 +210,33 @@ def names_back(path, node, name):
         return None
 
 
+def pacman_share(prog, amount, sizes):
+    """on_line for pacman (sysroot.enter): `amount` of prog as it installs the packages of sizes {name: bytes}, then runs
+    their hooks. It writes "installing foo..." without a count when its output is not a terminal: the line looked for until
+    2026-12-25 never came, so the bar stood still for the 80 s of the unpacking and jumped at its end. A package counts for
+    its size, once pacman goes on to the next thing: samba is the last one and takes half a minute. A quarter is the hooks'."""
+    packages, total = amount * 3 // 4, max(sum(sizes.values()), 1)
+    state = {"name": None, "size": 0, "packages": 0, "hooks": 0}
+
+    def on_line(line):
+        new = re.match(r"(?:installing|upgrading|reinstalling|downgrading) (\S+?)\.\.\.", line)
+        hook = re.match(r"\(\s*(\d+)/(\d+)\) ", line)
+        if not (new or hook or line.startswith(":: Running post-transaction hooks")):
+            return
+        if state["name"] in sizes:
+            state["size"] += sizes[state["name"]]
+            part = packages * min(state["size"], total) // total
+            prog.add(part - state["packages"])
+            state["packages"] = part
+        state["name"] = new.group(1) if new else None
+        if hook:
+            part = (amount - packages) * int(hook.group(1)) // max(int(hook.group(2)), 1)
+            if part > state["hooks"]:
+                prog.add(part - state["hooks"])
+                state["hooks"] = part
+    return on_line
+
+
 class Context:
     """One install or update. tree: this version's source tree; pre: the prebuilt manifest's files; local: a folder with
     our binaries to take instead of downloading them (development, CI)."""
@@ -386,11 +413,7 @@ class Context:
                 # again after ("ours")
                 self.originals(m, self.ours_record())
                 sysroot.put(names, "\n".join(d["NAME"][0] for d in todo) + "\n")
-                step = prog.total / 2 / len(todo)
-
-                def on_line(line):  # "(12/367) installing foo"
-                    if re.match(r"\(\s*\d+/\d+\) (installing|upgrading|reinstalling)", line):
-                        prog.add(int(step))
+                on_line = pacman_share(prog, prog.total // 2, {d["NAME"][0]: int(d["ISIZE"][0]) for d in todo})
                 # --overwrite: an interrupted run's files, and ours that a package brings now (ours are put back after).
                 # again: all of them once more, so that the hooks of the ones that were done run too
                 if again or got:

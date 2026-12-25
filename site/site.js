@@ -245,41 +245,29 @@
     img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + tile.dataset.steam + '/library_600x900.jpg';
   });
 
-  // the contributors, asked from GitHub and kept some hours (it allows 60 requests an hour to an address); no answer,
-  // no section
+  // the contributors, asked from GitHub at each visit, two minutes apart at least (it allows 60 requests an hour to an address). The last
+  // answer is shown until the new one is there, and without one (it was all there was for 6 h: a new contributor was not seen, 2026-12-25)
   var section = document.getElementById('people'), board = section.querySelector('ul'), folk = [], width = 0;
-  function hash(text) {
-    var x = 2166136261;
-    for (var i = 0; i < text.length; i++) x = Math.imul(x ^ text.charCodeAt(i), 16777619);
-    return x >>> 0;
-  }
-  // One bubble a cell, moved inside its cell by its name's hash: placed a bit at random, the same at each visit, never
-  // over one another (the float's 4 px are counted). Every other row is shifted.
   function place() {
     width = board.clientWidth;
     if (!width) return;
-    var per = Math.max(2, Math.min(folk.length, Math.floor(width / 150))), cell = Math.min(190, width / per), high = folk.length > per ? 172 : 230;
-    var rows = Math.ceil(folk.length / per), most = Math.log(1 + Math.max.apply(null, folk.map(function (c) { return c.contributions; })));
+    var cloud = q1Place(folk, width); // people.js
     all('li', board).forEach(function (li, i) {
-      var c = folk[i], x = hash(c.login), size = Math.round(64 + 48 * Math.log(1 + c.contributions) / (most || 1));
-      var row = Math.floor(i / per), here = row === rows - 1 ? folk.length - row * per : per;
-      var box = Math.min(cell - 16, 130), slack = cell - box - 8, tall = size + 32;
-      var shift = rows > 1 && here === per ? (row % 2 ? 1 : -1) * Math.min(20, (width - per * cell) / 2) : 0;
-      li.style.width = box + 'px';
-      li.style.left = (width - here * cell) / 2 + (i % per) * cell + 4 + slack * ((x % 1000) / 999) + shift + 'px';
-      li.style.top = row * high + 6 + (high - tall - 12) * (((x >>> 10) % 1000) / 999) + 'px';
-      var img = li.querySelector('img');
-      img.width = img.height = size;
+      var at = cloud.at[i], img = li.querySelector('img');
+      li.style.width = at.box + 'px';
+      li.style.left = at.x + 'px';
+      li.style.top = at.y + 'px';
+      img.width = img.height = at.size;
     });
-    board.style.height = rows * high + 'px';
+    board.style.height = cloud.height + 'px';
   }
   function show(list) {
     folk = q1People(list);
-    if (!folk.length) return;
+    if (!folk.length || typeof q1Place !== 'function') return; // (people.js can still be the browser's old one, for some minutes after an update)
     board.textContent = '';
     folk.forEach(function (c) {
       var li = document.createElement('li'), a = document.createElement('a'), img = new Image(), name = document.createElement('span');
-      var x = hash(c.login);
+      var x = q1Hash(c.login);
       a.href = c.html_url;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
@@ -288,7 +276,7 @@
       img.alt = '';
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
-      img.src = c.avatar_url + (c.avatar_url.indexOf('?') < 0 ? '?' : '&') + 's=184';
+      img.src = c.avatar_url + (c.avatar_url.indexOf('?') < 0 ? '?' : '&') + 's=280';
       name.textContent = c.login;
       a.appendChild(img);
       a.appendChild(name);
@@ -301,14 +289,16 @@
   (function () {
     var kept = null;
     try { kept = JSON.parse(localStorage.getItem('q1-contributors')); } catch (e) { /* nothing kept */ }
-    if (kept && Date.now() - kept.at < 6 * 3600e3) { show(kept.list); return; }
+    if (kept) show(kept.list);
+    if (kept && Math.abs(Date.now() - kept.at) < 2 * 60e3) return;
     fetch('https://api.github.com/repos/nicolas-riera/Quest1-SteamOS/contributors?per_page=100')
       .then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (list) {
-        show(list);
-        try { localStorage.setItem('q1-contributors', JSON.stringify({ at: Date.now(), list: q1People(list) })); } catch (e) { /* not kept */ }
+        list = q1People(list);
+        if (JSON.stringify(list) !== JSON.stringify(folk)) show(list); // the same ones stay where they are
+        try { localStorage.setItem('q1-contributors', JSON.stringify({ at: Date.now(), list: list })); } catch (e) { /* not kept */ }
       })
-      .catch(function () { if (kept) show(kept.list); });
+      .catch(function () { /* what was kept stays */ });
   })();
   addEventListener('resize', function () { if (board.clientWidth !== width && folk.length) place(); });
 

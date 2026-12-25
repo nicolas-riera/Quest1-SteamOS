@@ -78,6 +78,14 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - **SteamVR's refresh rate from a script**: a rate written into `steamvr/preferredRefreshRate` counts as chosen only while the headset is worn
   (`src/steamvr-quest1/rate_choice.h`; docs/direct-scanout.md, "one choice, one change"), or `driver_quest1` puts the last one back within half a
   second. `QUEST1_IGNORE_PROX=1` counts as worn: Monado then keeps no `/tmp/quest1-unworn`. Written into the file with SteamVR stopped it always counts.
+- `startmon.py NAME HZ[r]...`: what a stream's start costs, in steps of 0.1 s: the panels' new pictures, the longest gap, the worst second, who has the CPUs
+  and the GPU, faults and swap. Needs a test build of Monado (`tick-record.patch`: what every vsync showed) and, but for `104r`, one of the layer
+  (`forget-size.patch`: the next stream is a SteamVR's first one again).
+  Who ran and who waited for a CPU comes from `schedrec.c` (built as `/root/b/schedrec`), every 0.1 s by the kernel's own count.
+- `firstpicture.py NAME...`: how long a SteamVR's first stream takes to the picture that stays, with the PC's first packet, the first decoded frame and vrlink's requests to begin again
+  apart. The first start after the PC's SteamVR was closed is the PC's time: throw it away.
+- `startpages.py OUT [SECONDS]`: what each of SteamVR's web pages does as a stream starts: script, style, layout, paints, and the dashboard's functions by their time.
+- `powerups.py N OUT`: N changes of the panels to 104 Hz during a stream: one power-up each, the vsyncs as they came, and the display clocks at the moment #181 strikes.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
@@ -191,6 +199,12 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   the luma of snapshots from the switch (black, then the room); `recstate.py STATEFILE SECONDS` logs the room view's
   record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.
   Used on 2026-12-13 (docs/passthrough.md, "The first passthrough after a restart").
+- `roomview-black.py SECONDS [--snap]` (root; over ssh: `python3 -u - 60 < roomview-black.py`): each time the room view goes black while it is on,
+  the late picture before it and what the provider was waiting for, from vrcompositor's own times (its memory, read only); and how old the
+  picture shown is. `roomview-late.patch`: a test build of q1-ptprovider that holds pictures back, draws blocks in place of the room and writes
+  down where each picture's time went. docs/passthrough.md, "Black for a late picture".
+- `roomview-place.py motion FILE`, `check T0` (root): whether a picture of the room view that is kept stays with the room as the head turns, in pixels against the
+  dashboard in the same snapshot: a made-up head for `headplay.c`, and blocks of gray for the cameras, so no picture of the room is made.
 - `vsizes/vsizes.sh [SECONDS]`: Chromium plays hardware-decoded H264 videos of five sizes in turn (made with the
   headset's ffmpeg, served from 127.0.0.1); counts the layer's failed NV12 imports and Chromium's GPU process restarts,
   both 0 when imports work (issue #82).

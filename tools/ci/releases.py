@@ -7,7 +7,9 @@
     releases.py candidate DIR                 puts a packed folder in the test version (the prerelease "test")
     releases.py fetch TAG DIR                 a version's files, checked
     releases.py mark STATE DIR                GitHub's verdict on the packed folder DIR: success or failure
-    releases.py draft [--version V]           the test version as a draft release, unchanged, if nothing speaks against it: its
+    releases.py ready --tried COMMIT          everything that would refuse a draft, asked before the PC apps are built; prints the
+                                              release's number and the commit they are built from
+    releases.py draft --tried COMMIT --app..  the test version as a draft release, unchanged, if nothing speaks against it: its
                                               text, title and number can then be edited on GitHub, which publishes it
     releases.py accept TAG LOGIN              a release that was just published: withdrawn if it is not what was tested, or if
                                               LOGIN is not a code owner
@@ -35,10 +37,12 @@ FILES = BINARIES + ("tree.zip",)
 MANIFEST = "manifest.json"
 # the PC app, the pictures of its mockup and the website: 14 MB of the 20 of a tree that each headset downloads
 NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup", ":(exclude)site")
-# the PC app, attached to a release once it is ready (draft --app FILE, by these names), not part of the manifest. The first
-# lines of a release's text are a button for each one attached: nobody has to look for it in the list of files at the end
-APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux", "E95420"),
-        "Quest1-SteamOS.dmg": ("macOS", "555555")}
+# the PC app, attached to each release (draft --app FILE, by these names), not part of the manifest. The first lines of a
+# release's text are a button for each: nobody has to look for it in the list of files at the end
+APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux GUI", "E95420"),
+        "q1steamos": ("Linux CLI", "E95420"), "Quest1-SteamOS.dmg": ("macOS", "555555")}
+# what is new in the next release, written by hand; its first line is "# " and the release's number
+NOTES = os.path.join(ROOT, "docs", "release-notes.md")
 TEST = "test"
 VERDICT = "whole-system"    # the commit status that full-image.yml sets on a version it tested
 UNIT = "pr-checks.yml"
@@ -219,8 +223,12 @@ def refusals(manifest_sha, commit, verdict, unit, on_main, tried, released):
     """Everything that speaks against releasing the test version; nothing known counts as against."""
     state, said = verdict
     out = []
+    # (a version's name on a headset, "3-013cf18", does too)
+    tried = tried.strip().rsplit("-", 1)[-1].lower()
     if not tried:
         out.append("nobody says they ran it on a headset: what GitHub tests has no panels, tracking or SteamVR")
+    elif len(tried) < 7 or not commit.startswith(tried):
+        out.append("%s was run on a headset, but the test version is %s now" % (tried, commit[:7]))
     if not on_main:
         out.append("%s is not on main" % commit[:7])
     if unit != "success":
@@ -234,13 +242,43 @@ def refusals(manifest_sha, commit, verdict, unit, on_main, tried, released):
     return out
 
 
-def notes_for(commit, before):
-    """The subjects of the commits since the last release."""
-    if not before:
-        return "First release, built from %s." % commit
-    subjects = git("log", "--no-merges", "--format=- %s", "%s..%s" % (before, commit)).splitlines()
-    more = ["- and %d more" % (len(subjects) - 100)] if len(subjects) > 100 else []
-    return "\n".join(["Since the last release:", "", *subjects[:100], *more, "", "Built from %s." % commit])
+def written():
+    with open(NOTES, encoding="utf-8") as f:
+        return f.read()
+
+
+def read_notes(text):
+    """docs/release-notes.md: (the number it is about, its text)."""
+    first, _, rest = text.strip().partition("\n")
+    said = first.removeprefix("# ").strip()
+    if not first.startswith("# ") or numbers("v" + said) is None:
+        raise Refused("the first line of docs/release-notes.md is not the release's number: # 1.2.3")
+    # (a release's text keeps each line's end on GitHub, unlike a page of the repository: a paragraph is one line there)
+    return said, re.sub(r"(?<=\S)\n(?=\s*[^\s#*>|-])\s*", " ", rest.strip())
+
+
+TEXT = """%(buttons)s**New here?** Download the app for your PC, plug the headset in and follow it. **Installing erases the headset**: the app \
+offers a backup first, and can bring Horizon OS back. On macOS, [the first start needs one more step](%(site)s/blob/main/app/README.md#macos).
+
+**SteamOS is on your headset already?** Steam's settings, "Check for updates".
+
+%(news)s
+
+---
+
+Use it at your own risk. This project is not affiliated with Meta or Valve. A problem? [Open an issue](%(site)s/issues) or come to \
+[the Discord](https://discord.gg/YsuQsVcck8).
+
+%(built)s"""
+
+
+def text_for(repo, tag, commit, before, news):
+    """A release's text: the buttons, what never changes, and what docs/release-notes.md says is new. before: the last one's tag."""
+    site = "https://github.com/" + repo
+    built = "Built from %s." % commit
+    if before:
+        built = "[Every change since %s](%s/compare/%s...%s). %s" % (before, site, before, tag, built)
+    return TEXT % {"buttons": buttons(repo, tag, APPS), "site": site, "news": news, "built": built}
 
 
 def buttons(repo, tag, apps):
@@ -250,13 +288,14 @@ def buttons(repo, tag, apps):
         if name in apps:
             system, colour = APPS[name]
             out.append("[![Download for %s](https://img.shields.io/badge/Download_for-%s-%s?style=for-the-badge)]"
-                       "(https://github.com/%s/releases/download/%s/%s)" % (system, system, colour, repo, tag, name))
+                       "(https://github.com/%s/releases/download/%s/%s)" % (system, system.replace(" ", "_"), colour, repo, tag, name))
     return " ".join(out) + "\n\n" if out else ""
 
 
 def relink(text, repo, tag):
-    """The buttons after the draft's number was changed on GitHub: they hold the one it had."""
-    return re.sub(r"(github\.com/%s/releases/download/)[^/\s)]+/" % re.escape(repo), lambda m: m.group(1) + tag + "/", text)
+    """The links after the draft's number was changed on GitHub: they hold the one it had."""
+    text = re.sub(r"(github\.com/%s/releases/download/)[^/\s)]+/" % re.escape(repo), lambda m: m.group(1) + tag + "/", text)
+    return re.sub(r"(github\.com/%s/compare/[^\s)]+?\.\.\.)[^\s)]+" % re.escape(repo), lambda m: m.group(1) + tag, text)
 
 
 def stable(hub):
@@ -269,28 +308,50 @@ def is_on_main(commit):
     return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "origin/main"]).returncode == 0
 
 
-def draft(hub, version="", tried=False, apps=(), on_main=is_on_main, notes=notes_for):
-    unknown = [a for a in map(os.path.basename, apps) if a not in APPS]
-    if unknown:
-        raise Refused("not a name of the PC app: %s (%s)" % (", ".join(unknown), ", ".join(APPS)))
+# what a release is made of: main's when it is made (the same paths as prebuilt.yml's, and the PC app, which alone makes no new
+# test version)
+MADE_OF = ("src", "kernel", "initrd", "recon/kernel.config", "installer", "device", "tools/build-boot.sh", "tools/build-native.sh",
+           "tools/native-deps.txt", "app")
+
+
+def left_behind(commit):
+    """What of a release changed on main since this commit, as folders and files of the repository's first level."""
+    return sorted({p.split("/")[0] for p in git("diff", "--name-only", commit, "origin/main", "--", *MADE_OF).splitlines()})
+
+
+def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_behind, text=None):
+    """The test version, fetched into folder, with nothing against it: (its tag, commit, the last release's tag, what is new)."""
     all_ = hub.releases()
     waiting = [r["tag"] for r in all_ if r["draft"]]
     if waiting:
         raise Refused("there is a draft already, publish it or delete it first: %s" % ", ".join(waiting))
-    tag = next_version([r["tag"] for r in all_], version)
+    said, news = read_notes(written() if text is None else text)
+    tag = next_version([r["tag"] for r in all_], version or said)
+    if tag != "v" + said:
+        raise Refused("docs/release-notes.md is about %s, not %s" % (said, tag))
+    commit, released = fetch(hub, TEST, folder)["commit"], {}
+    for r in stable(hub)[:1]:
+        with tempfile.TemporaryDirectory() as o:
+            hub.download(r["tag"], MANIFEST, o)
+            released[read_manifest(o)["commit"]] = r["tag"]
+    why = refusals(sha256(os.path.join(folder, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
+                   tried, released)
+    if on_main(commit) and behind(commit):
+        why.append("a release is what main holds, and main has changed since %s: %s. If no newer test version is on its way, run "
+                   "\"prebuilt\" from the Actions tab" % (commit[:7], ", ".join(behind(commit))))
+    if why:
+        raise Refused("\n".join(why))
+    return tag, commit, next(iter(released.values()), None), news
+
+
+def draft(hub, version="", tried="", apps=(), **kw):
+    names = [os.path.basename(a) for a in apps]
+    if sorted(names) != sorted(APPS):
+        raise Refused("a release has these PC apps: %s; not: %s" % (", ".join(APPS), ", ".join(names) or "none"))
     with tempfile.TemporaryDirectory() as t:
-        man = fetch(hub, TEST, t)
-        commit, msha = man["commit"], sha256(os.path.join(t, MANIFEST))
-        released = {}
-        for r in stable(hub)[:1]:
-            with tempfile.TemporaryDirectory() as o:
-                hub.download(r["tag"], MANIFEST, o)
-                released[read_manifest(o)["commit"]] = r["tag"]
-        why = refusals(msha, commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit), tried, released)
-        if why:
-            raise Refused("\n".join(why))
-        hub.create(tag, commit, tag, buttons(hub.repo, tag, [os.path.basename(a) for a in apps]) +
-                   notes(commit, next(iter(released), None)), "draft")
+        tag, commit, before, news = ready(hub, t, version, tried, **kw)
+        msha = sha256(os.path.join(t, MANIFEST))
+        hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before, news), "draft")
         try:
             hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *apps)
             with tempfile.TemporaryDirectory() as o:
@@ -317,7 +378,7 @@ def accept(hub, tag, login, on_main=is_on_main, text=None):
         with tempfile.TemporaryDirectory() as t:
             commit = fetch(hub, tag, t)["commit"]
             why = refusals(sha256(os.path.join(t, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
-                           True, {})
+                           commit, {})
             if why:
                 raise Refused("\n".join(why))
         text = hub.notes(tag)
@@ -395,22 +456,24 @@ def main():
     p.add_argument("state", choices=("success", "failure"))
     p.add_argument("dir")
     p.add_argument("--url", default="")
-    p = sub.add_parser("draft")
-    p.add_argument("--version", default="")
-    p.add_argument("--tried-on-a-headset", action="store_true")
-    p.add_argument("--app", action="append", default=[], help="a PC app to attach: " + ", ".join(APPS))
+    for n in ("ready", "draft"):
+        p = sub.add_parser(n)
+        p.add_argument("--version", default="", help="as 1.2.3 (default: the one docs/release-notes.md is about)")
+        p.add_argument("--tried", default="", help="the commit someone ran on a headset")
+    p.add_argument("--app", action="append", default=[], help="a PC app to attach, all of them: " + ", ".join(APPS))
     p = sub.add_parser("accept")
     p.add_argument("tag")
     p.add_argument("login")
     sub.add_parser("last")
-    sub.add_parser("next").add_argument("--version", default="")
     sub.add_parser("owner").add_argument("login")
     for n in ("withdraw", "verify"):
         sub.add_parser(n).add_argument("tag")
     a = ap.parse_args()
     try:
-        if a.cmd == "next":  # the PC app is built with the number its release will have
-            print(next_version([r["tag"] for r in GitHub().releases()], a.version).lstrip("v"))
+        if a.cmd == "ready":  # the PC app is built with the number its release will have, from the commit that was tested
+            with tempfile.TemporaryDirectory() as t:
+                tag, commit, _, _ = ready(GitHub(), t, a.version, a.tried)
+            print("version=%s\ncommit=%s" % (tag[1:], commit))
             return
         if a.cmd == "pack":
             print(json.dumps(pack(a.files, a.out, a.commit, a.root), indent=1))
@@ -432,7 +495,7 @@ def main():
         elif a.cmd == "accept":
             accept(GitHub(), a.tag, a.login)
         elif a.cmd == "draft":
-            tag = draft(GitHub(), a.version, a.tried_on_a_headset, a.app)
+            tag = draft(GitHub(), a.version, a.tried, a.app)
             if os.environ.get("GITHUB_OUTPUT"):
                 with open(os.environ["GITHUB_OUTPUT"], "a") as f:
                     f.write("tag=%s\n" % tag)

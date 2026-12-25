@@ -1,7 +1,7 @@
 # The PC app
 
-Installs SteamOS on an Oculus Quest and looks after it: one program for Windows (`Quest1-SteamOS.exe`), one for Linux
-(`Quest1-SteamOS-x86_64.AppImage`, a window, and a command line when it is given a command) and one for macOS
+Installs SteamOS on an Oculus Quest and looks after it: one program for Windows (`Quest1-SteamOS.exe`), two for Linux
+(`Quest1-SteamOS-x86_64.AppImage`, the window; `q1steamos`, the command line, which needs no screen and none of its libraries) and one for macOS
 (`Quest1-SteamOS.dmg`, Apple silicon and Intel; [not tried on a Mac](#macos) by anyone yet). Rust; the window is made with
 [Slint](https://slint.dev), nothing of a browser. What it looks like and why: [docs/app.md](../docs/app.md). What it starts on the
 headset: [installer/README.md](../installer/README.md).
@@ -13,7 +13,8 @@ headset: [installer/README.md](../installer/README.md).
 | `ui/` | the pages (Slint): `theme.slint` holds every colour, `app.slint` what the program and the pages tell each other |
 | `lang/` | one JSON file per language |
 | `src/gui.rs` | the window: which page shows, what a button does |
-| `src/cli.rs` | the command line (Linux) |
+| `src/cli.rs` | the command line (Linux). `cargo build --no-default-features` makes it alone, without the feature `window` |
+| `src/words.rs` | what the window and the command line say with the same words |
 | `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, back up SteamOS, restore), `backup` (the file, of Horizon OS or of SteamOS), `saves` (the games' saves, there and back), `headset` (one that runs SteamOS), `web` (the releases) |
 | `src/film.rs`, `src/sound.rs`, `src/covers.rs` | the two films of the first page (AV1), the boot animation's sound (Vorbis), the games behind a long work |
 | `src/tips.rs` | the tips shown while an installation runs: their order, how long each stays |
@@ -78,8 +79,12 @@ made of (`licences.py`), shown by the app's settings. Slint is used under its ro
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
 
-GitHub builds and tests it on Windows, Linux and macOS for each change (`pr-checks.yml`), and attaches it to a release
-(`release.yml`, the box "app").
+GitHub builds and tests it on Windows, Linux and macOS for each change (`pr-checks.yml`), and attaches it to each release
+(`release.yml`).
+
+## Linux
+
+Both files have to be made executable once: `chmod +x q1steamos`, then `./q1steamos` says what it can do.
 
 ## macOS
 

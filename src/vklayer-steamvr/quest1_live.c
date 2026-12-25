@@ -324,6 +324,7 @@ static bool ql_picture(const struct q1_poses *p, uint32_t n)
 	}
 	if (s >= 0) {
 		qmc.lent |= 1u << s; // (from here on: the copy goes into it)
+		qmc.blank = false;
 		qmc.want_ns = now_ns();
 	}
 	struct qwd_over over = {.fb = s >= 0 ? qmc.b[s].srgb_fb : VK_NULL_HANDLE};

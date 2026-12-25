@@ -66,6 +66,9 @@ def test_no_core_with_the_logs_off(tmp_path, conf, written):
                RUNDIR=str(tmp_path), PROC=str(tmp_path / "proc"))
     subprocess.run(["sh", str(tmp_path / "q1-core"), "42", "11", "1000", "vrserver"], input=b"memory", env=env, check=True)
     cores = list((tmp_path / "cores").glob("core.*"))
+    if not written:
+        assert cores == [] and not (tmp_path / "kmsg").exists()  # no line in the kernel's log either
+        return
     # a full disk under the test drops it too: only then may a wanted core be missing
     if "low disk" not in (tmp_path / "kmsg").read_text():
         assert len(cores) == written

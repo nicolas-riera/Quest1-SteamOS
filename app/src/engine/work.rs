@@ -19,21 +19,22 @@ pub const ROOM: u64 = 300_000_000;
 /// What an installation downloads.
 pub const DOWNLOAD: u64 = 2_900_000_000;
 
-/// The steps of an installation: name, seconds measured on the headset (2026-12-23). Their widths on the bar.
+/// The steps of an installation: name, seconds measured on the headset (2026-12-23, three installations in the app's log). Their
+/// widths on the bar, and how fast it creeps in one that says nothing (Course::tick).
 pub const INSTALL: &[(&str, f64)] = &[
     ("files", 5.0),
-    ("boot", 45.0),
-    ("prep", 5.0),
+    ("boot", 40.0),
+    ("prep", 9.0),
     ("holo", 21.0),
-    ("pkgs", 120.0),
-    ("frame", 80.0),
+    ("pkgs", 127.0),
+    ("frame", 45.0), // (41, 38, and 130 once: Valve's server)
     ("steam", 36.0),
     ("meta", 19.0),
-    ("hands", 6.0),
-    ("ours", 26.0),
-    ("finish", 4.0),
+    ("hands", 9.0),
+    ("ours", 27.0),
+    ("finish", 3.0),
     ("flash", 70.0),
-    ("first", 48.0),
+    ("first", 46.0),
 ];
 /// Measured on the headset, 2026-12-23.
 pub const REPAIR: &[(&str, f64)] = &[
@@ -60,44 +61,113 @@ enum Flash {
     Slot,
 }
 
-/// Where a work is: what the bars show. Fed with the events, it knows nothing of a window.
+/// Where a work is: what the bars show. Fed with the events and with the time that goes by, it knows nothing of a window.
+///
+/// A bar that stands still looks like a headset that hangs: pacman unpacked for 80 s without a word to the app, and the bar then
+/// jumped by a tenth (2026-12-23, the user took it for stuck). So a step that says nothing creeps by itself (tick), fast at first
+/// and ever slower, never to its end. What the headset says is then spread over what is left of the step: the bar neither goes
+/// back nor waits for the real figure to catch up. It is done here, on the PC, so that a headset with an older installer has it too.
 #[derive(Debug, Clone)]
 pub struct Course {
     pub steps: Vec<(String, f64)>,
     pub at: usize,
+    /// What is shown of the step, 0..1.
     pub part: f64,
     pub done: u64,
     pub total: u64,
     pub ended: bool,
+    /// Seconds that one unit of the steps' weights usually takes: 1 where the weights are seconds.
+    pub scale: f64,
+    /// What the step last said of itself, 0..1, and the seconds since it said something new.
+    real: f64,
+    quiet: f64,
+    /// What is shown of the next step, between the end of one and the start of the other.
+    lead: f64,
+    /// The bar never goes back, even when a step that was not planned takes its place (the battery's charge).
+    floor: f64,
 }
+
+/// A step that goes on never shows its end.
+const NOT_YET: f64 = 0.97;
+/// A step's own words come at most twice a second: after this much without new ones it creeps.
+const QUIET: f64 = 1.5;
 
 impl Course {
     pub fn new(steps: &[(&str, f64)]) -> Course {
-        Course { steps: steps.iter().map(|(n, w)| (n.to_string(), *w)).collect(), at: 0, part: 0.0, done: 0, total: 0, ended: false }
+        let steps = steps.iter().map(|(n, w)| (n.to_string(), *w)).collect();
+        Course { steps, at: 0, part: 0.0, done: 0, total: 0, ended: false, scale: 1.0, real: 0.0, quiet: 0.0, lead: 0.0, floor: 0.0 }
+    }
+
+    /// Other steps, known only once the work has begun: what is shown stays.
+    pub fn replan(&mut self, steps: Vec<(String, f64)>, scale: f64) {
+        let shown = self.value();
+        (self.steps, self.scale) = (steps, scale);
+        (self.at, self.real, self.quiet, self.lead, self.floor) = (0, 0.0, 0.0, 0.0, 0.0);
+        self.part = (shown * self.sum() / self.steps[0].1).min(NOT_YET);
+    }
+
+    /// `dt` more seconds went by while the work goes on (not while the headset is away, nor once it failed).
+    pub fn tick(&mut self, dt: f64) {
+        if self.ended || self.steps.is_empty() {
+            return;
+        }
+        self.quiet += dt;
+        // (how long it has been creeping)
+        let creeps = self.quiet - QUIET;
+        if creeps <= 0.0 {
+            return;
+        }
+        let dt = dt.min(creeps);
+        // between two steps (the headset formats its storage, it restarts), the next one's beginning
+        let (at, part, end) = match self.part >= 1.0 {
+            true if self.at + 1 < self.steps.len() => (self.at + 1, &mut self.lead, 0.2),
+            true => return,
+            false => (self.at, &mut self.part, NOT_YET),
+        };
+        // what is left to `end` goes as tau / (tau + time): three quarters of the step in the time it usually takes
+        let tau = (self.steps[at].1 * self.scale / 3.0).max(5.0);
+        *part += (end - *part).max(0.0) * dt / (tau + creeps);
     }
 
     pub fn event(&mut self, e: &Event) {
         match e {
             Event::Start(n) => {
+                self.floor = self.value();
+                let next = self.at + 1;
+                (self.real, self.quiet) = (0.0, 0.0);
                 if let Some(i) = self.place(n) {
-                    (self.at, self.part, self.done, self.total) = (i, 0.0, 0, 0);
+                    // (crept into before it started, or said to start twice)
+                    let lead = if i == next {
+                        self.lead
+                    } else if i == self.at && self.part < 1.0 {
+                        self.part
+                    } else {
+                        0.0
+                    };
+                    (self.at, self.part, self.done, self.total) = (i, lead, 0, 0);
                 } else {
                     // one that is not always there (the battery's charge): it takes its place before the next one
                     let at = if self.part >= 1.0 { self.at + 1 } else { self.at };
                     self.steps.insert(at, (n.clone(), 20.0));
                     (self.at, self.part, self.done, self.total) = (at, 0.0, 0, 0);
                 }
+                self.lead = 0.0;
             }
             Event::Progress(n, done, total) if *total > 0 => {
                 if self.steps.get(self.at).is_some_and(|(s, _)| s == n) {
-                    // a bar never goes back within a step
-                    self.part = self.part.max((*done as f64 / *total as f64).min(1.0));
+                    let real = (*done as f64 / *total as f64).min(1.0);
+                    if real > self.real {
+                        // what is left of the bar for what was left of the work: it may have crept ahead of the step's words
+                        let part = self.part + (1.0 - self.part) * (real - self.real) / (1.0 - self.real);
+                        self.part = self.part.max(part.min(NOT_YET));
+                        (self.real, self.quiet) = (real, 0.0);
+                    }
                     (self.done, self.total) = (*done, *total);
                 }
             }
             Event::Done(n) => {
                 if let Some(i) = self.steps.iter().skip(self.at).position(|(s, _)| s == n).map(|i| i + self.at).or_else(|| self.place(n)) {
-                    (self.at, self.part) = (i, 1.0);
+                    (self.at, self.part, self.quiet, self.lead) = (i, 1.0, 0.0, 0.0);
                 }
             }
             _ => {}
@@ -121,7 +191,8 @@ impl Course {
 
     pub fn value(&self) -> f64 {
         let before: f64 = self.steps[..self.at].iter().map(|s| s.1).sum();
-        (before + self.steps[self.at].1 * self.part) / self.sum()
+        let next = self.steps.get(self.at + 1).map_or(0.0, |s| s.1 * self.lead);
+        ((before + self.steps[self.at].1 * self.part + next) / self.sum()).max(self.floor)
     }
 
     pub fn fill(&self, i: usize) -> f64 {
@@ -253,7 +324,6 @@ impl Work {
                 if s > 150 {
                     return Err(Fault::Told("err-installer", Vec::new()));
                 }
-                tell(Event::Progress("boot".into(), s.min(19), 20));
                 self.stop.sleep(800)?;
             }
             tell(Event::Done("boot".into()));
@@ -599,11 +669,9 @@ impl Work {
                 (self.tell)(Event::Done("first".into()));
                 return Ok(());
             }
-            let s = start.elapsed().as_secs();
-            if s > 420 {
+            if start.elapsed().as_secs() > 420 {
                 return Err(Fault::Told("err-first-start", Vec::new()));
             }
-            (self.tell)(Event::Progress("first".into(), s.min(85), 88));
             self.stop.sleep(1500)?;
         }
     }
@@ -1175,6 +1243,97 @@ mod tests {
         }
         assert!((last - 1.0).abs() < 1e-9);
         assert!(c.left(500.0) < 1.0);
+    }
+
+    /// The window ticks five times a second (gui.rs, State::creep).
+    fn wait(c: &mut Course, seconds: f64, mut see: impl FnMut(&Course)) {
+        for _ in 0..(seconds * 5.0).round() as usize {
+            c.tick(0.2);
+            see(c);
+        }
+    }
+
+    #[test]
+    fn a_silent_step_is_never_still() {
+        let mut c = Course::new(INSTALL);
+        c.event(&Event::Done("holo".into()));
+        c.event(&Event::Start("pkgs".into()));
+        let mut seen = vec![c.value()];
+        wait(&mut c, 180.0, |c| {
+            assert!(c.part < 1.0 && c.fill(c.at) < 1.0);
+            seen.push(c.value());
+        });
+        assert!(seen.windows(2).all(|w| w[1] >= w[0]), "it never goes back");
+        // every two seconds (ten ticks) it moved, to the very end of three minutes
+        assert!(seen.windows(11).all(|w| w[10] > w[0]));
+        // fast at first and ever slower: each half minute brings less than the one before
+        let gains: Vec<f64> = (0..6).map(|i| seen[(i + 1) * 150] - seen[i * 150]).collect();
+        assert!(gains.windows(2).all(|w| w[1] < w[0]), "{gains:?}");
+        assert!(c.part > 0.7 && c.part < NOT_YET, "{}", c.part);
+    }
+
+    #[test]
+    fn what_a_step_says_is_spread_over_what_is_left_of_it() {
+        let mut c = Course::new(INSTALL);
+        c.event(&Event::Start("pkgs".into()));
+        c.event(&Event::Progress("pkgs".into(), 1, 10));
+        assert!((c.part - 0.1).abs() < 1e-9, "with nothing crept, the headset's own figure: {}", c.part);
+        wait(&mut c, 60.0, |_| {});
+        let crept = c.part;
+        assert!(crept > 0.4);
+        // real figures that are behind what is shown: it goes on from there at once, without a jump
+        c.event(&Event::Progress("pkgs".into(), 2, 10));
+        assert!(c.part > crept && c.part < crept + 0.1, "{}", c.part);
+        // as long as they come, nothing else moves the bar
+        let held = c.part;
+        wait(&mut c, 1.0, |c| assert_eq!(c.part, held));
+        // all of the bytes, and the step goes on (pacman's hooks): not its end
+        c.event(&Event::Progress("pkgs".into(), 10, 10));
+        wait(&mut c, 180.0, |c| assert!(c.part < 1.0));
+        c.event(&Event::Done("pkgs".into()));
+        assert_eq!(c.part, 1.0);
+    }
+
+    #[test]
+    fn it_ends_only_when_the_work_ends() {
+        let mut c = Course::new(INSTALL);
+        for (n, _) in INSTALL {
+            c.event(&Event::Start(n.to_string()));
+            wait(&mut c, 180.0, |c| assert!(c.value() < 1.0, "{n}"));
+            if *n != "first" {
+                c.event(&Event::Done(n.to_string()));
+                // between two steps too: the next one's beginning, and no further
+                let before = c.value();
+                wait(&mut c, 30.0, |c| assert!(c.value() < 1.0));
+                assert!(c.value() > before, "{n}");
+                assert!(c.value() < before + INSTALL.iter().map(|s| s.1).fold(0.0, f64::max) / 400.0);
+            }
+        }
+        assert!(c.left(3000.0) >= 0.0 && c.left(3000.0) < 200.0, "{}", c.left(3000.0));
+        c.end();
+        assert_eq!(c.value(), 1.0);
+        wait(&mut c, 10.0, |c| assert_eq!(c.value(), 1.0));
+    }
+
+    #[test]
+    fn steps_that_were_not_planned_do_not_take_it_back() {
+        let mut c = Course::new(&[("prep", 1.0), ("pkgs", 19.0)]);
+        c.scale = 30.0;
+        wait(&mut c, 40.0, |_| {});
+        let before = c.value();
+        assert!(before > 0.02 && before < 0.05, "{before}");
+        // the update's plan, its weights in bytes
+        c.replan(vec![("prep".into(), 1e8), ("pkgs".into(), 1e9), ("finish".into(), 1e8)], 150.0 / 1.2e9);
+        assert!((c.value() - before).abs() < 1e-9);
+        c.event(&Event::Start("prep".into()));
+        assert!((c.value() - before).abs() < 1e-9);
+        wait(&mut c, 30.0, |_| {});
+        assert!(c.value() > before);
+        let mut c = Course::new(INSTALL);
+        c.event(&Event::Done("boot".into()));
+        let before = c.value();
+        c.event(&Event::Start("charge".into()));
+        assert!(c.value() >= before);
     }
 
     #[test]

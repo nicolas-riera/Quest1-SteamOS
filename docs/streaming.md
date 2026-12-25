@@ -3714,3 +3714,59 @@ power saving after an association, on the headset (the fault is read in the sour
   associations each from a fresh start, gave the same good figures. Not the load, Bluetooth, power saving or a scan.
 - The driver could be told of optional PMF (`wlan_hdd_cfg80211_set_privacy()`, a new kernel): WPA2/WPA3 networks could then use them.
 - A stream ends when its network is joined anew; a short loss should only freeze it.
+
+## 2026-12-25: The headset's frame rate while a stream starts
+
+Worn, over Wi-Fi: "when vrlink is launched the headset's fps drop; once the stream runs, it is smooth". From vrlink's connection to its first picture (1 to 7 s) vrcompositor's frames,
+which hold the menu, the controllers and the laser, came 48 to 68 times a second at 104 Hz.
+
+**One cause.** Monado puts a stream's picture under vrcompositor's frames in buffers of the picture's size, and until the first picture of a SteamVR's life that size was not known. Meanwhile
+vrcompositor drew Steam's page and the surroundings into both eyes itself, which Monado does for it otherwise. In the journal of the day's starts the two kinds are told apart by one line ("scene mode: a
+stream's or an app's frames"): 50 to 68 new frames a second in twelve first streams, 88 and 91 in the only two later ones with a 2 s report in that time. The buffers are now made in the
+size expected (`quest1_picture_size.h`).
+
+**Measured** with `tools/headset-dev/startmon.py` (panels lit, the recorded head, two moving controllers, the dashboard, room view as set), new frames a second between vrlink's connection and the first picture:
+
+| | before the press | without the change | with it |
+| --- | --- | --- | --- |
+| 104 Hz, a SteamVR's real first stream | 98 | 48 (1.5 s, no picture came) | 91 (7.4 s) |
+| 104 Hz, the size forgotten by a test switch | 102 without, 83 to 87 with | 63 | 62, 61, 61 |
+| 90 Hz, the same | 90 | 48 | 69, 65 |
+| 72 Hz, the same | 72 | 52 | 68, 66 |
+
+**Real first streams at 104 Hz, by turns** (the same evening, SteamVR and Steam started anew before each):
+
+| turn | before the press | vrlink's connection to the first picture | worst second | longest gap |
+| --- | --- | --- | --- | --- |
+| with, 1 | 103.5 | **98.5** (12.5 s) | 86 | 67 ms |
+| without, 1 | 99.2 | **49.3** (5.5 s) | 33 | 183 ms |
+| without, 2 | 98.7 | **52.2** (4.6 s) | 46 | 96 ms |
+| with, 2 | 103.2 | **93.8** (6.9 s) | 81 | 74 ms |
+| with, 3 | 100.0 | **90.0** (5.3 s) | 81 | 67 ms |
+| without, 3 | 100.0 | **52.1** (4.7 s) | 47 | 87 ms |
+
+Three against three, no overlap: the drop is mostly gone, not wholly (0.9 to 1.3 s of each start under the rate). In the first turn vrcompositor's threads hardly waited for a CPU (its render thread
+ran 67 % and waited 1 %), so SteamVR's web page did not take it from them there. After the first picture the stream's pictures came 101 to 103 times a second in both, and vrcompositor's
+own frames with the menu open about 35 times: another subject, the change does nothing to it. Not measured: a start at 80 Hz, which of SteamVR's pages works in that time.
+
+**Does the first picture come later with the change? Not shown.** The first count said 5.0 to 12.3 s from the connection to the first decoded frame with it, 1.9 to 3.6 s without. Read again
+with the PC's `driver_vrlink.txt` and the headset's journal of the day's other starts, that comparison does not hold:
+
+- The 12.3 s are the PC's: its SteamVR was not running and started at vrlink's connection. In six of the day's thirteen first streams without the change the first packet came 3.3 to 6.6 s after vrlink's
+  start and the frame 0.14 to 0.3 s after the packet, with no request of vrlink's to begin again: the PC's side too, as far as the headset can tell.
+- Without the change the first decoded frame was not the start: the picture came to the panels 1.0 to 3.6 s after it (1.9 s decoded, then nothing until 5.5 s), with it 0.15 to 0.4 s after.
+- The picture on the panels, the PC's SteamVR running: 5.3 and 6.9 s with the change, 4.6, 4.7 and 5.5 s without. (7.4 s with it in the first bench, whose PC log is gone.) The day's thirteen first streams without it: 1.3 to 12.8 s, the middle one 4.0 s.
+- The change's code waits for nothing of vrlink's and nothing of vrlink's waits for it: the decoder's size, vrlink's connection and the 16 buffers made ahead are as before. It makes its three buffers
+  (16 MB each) at the connection, not at the first picture, and vrcompositor draws twice the frames meanwhile: more memory and CPU at that time, which could make vrlink lose more. vrlink asked the PC to begin
+  again 18 and 35 times with the change and 6 to 11 without, so this is not excluded either.
+
+What takes the time in a first stream with the PC ready, with or without the change: the decoder's first sequence is "insufficient", its buffers took 0.9 to 1.1 s in four of the thirteen (0.14 to 0.7 s in later streams), vrlink
+gives up on it and opens a second decoder. `tools/headset-dev/firstpicture.py` counts to the picture that stays, with the first packet apart; three starts each way are still to be measured with it.
+
+About the first table:
+
+- One start a row without the change, one to three with it: enough for 72 and 90, not for 104. There the runs with the change began with less already (vrcompositor alone had 100 % of the GPU before the press), so
+  the two columns cannot be compared.
+- With the change vrcompositor's part of the GPU in that time is 75 to 79 % instead of 96 to 101 (but for the real first stream: 98 %), and its frames are still fewer than the panels'. **What holds it then is not known**:
+  the sampler of the processes was held up itself in those moments. SteamVR's web page (120 to 180 % of a CPU) and Steam's (75 to 185 %) are the busiest.
+- A headset at 72 or 90 has the panels dark for 0.6 s about a second after the first picture: the PC asks for 104.

@@ -346,6 +346,8 @@ pub const APP_FILE: &str = if cfg!(windows) {
     "Quest1-SteamOS.exe"
 } else if cfg!(target_os = "macos") {
     "Quest1-SteamOS.dmg"
+} else if cfg!(not(feature = "window")) {
+    "q1steamos"
 } else {
     "Quest1-SteamOS-x86_64.AppImage"
 };

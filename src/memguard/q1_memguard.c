@@ -57,6 +57,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
 #include "q1_webtrim.h"
 
 #ifndef LOW_MB
@@ -357,7 +358,8 @@ static double now_s(void)
 int main(void)
 {
 	static char meminfo[4096], vmstat[16384];
-	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	// with `quest1-log off` to stderr only, which that switch keeps out of the journal (device/q1-log.py)
+	kmsg = q1_log_enabled(Q1_LOG_CONF) ? open("/dev/kmsg", O_WRONLY | O_CLOEXEC) : -1;
 	if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
 		say("mlockall failed, running anyway\n");
 	struct sched_param sp = {.sched_priority = 1};

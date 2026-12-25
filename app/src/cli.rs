@@ -98,6 +98,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     o.rest.splice(0..0, words.into_iter().skip(1));
+    crate::update::clean();
     if settings::running().is_none() && settings::updating().is_none() {
         own_update();
     }
@@ -311,6 +312,7 @@ impl Cli {
             led: Mutex::new(None),
             before: Mutex::new((0, 0)),
             kept: Mutex::new(None),
+            crept: Mutex::new((Instant::now(), false)),
         });
         let b = bar.clone();
         let tell: Tell = Arc::new(move |e| b.event(e));
@@ -373,7 +375,7 @@ impl Cli {
         let (serial, system, version) = if headset::link() == headset::Link::On {
             let serial = self.there()?;
             let k = headset::state()?;
-            (serial, System::SteamOS, crate::gui::name(&k.release, &k.version))
+            (serial, System::SteamOS, crate::words::name(&k.release, &k.version))
         } else {
             let d = self.pick()?;
             let v = meta::versions(&d).map(|v| v.name).unwrap_or_default();
@@ -388,7 +390,7 @@ impl Cli {
         let (w, bar) = self.work(&serial, &[("saves", saves::Sum::of(&h).seconds())], copy_name);
         let r = w.put_saves(&p, system, &self.set.backups);
         bar.end(r.is_ok());
-        println!("{} {}\n{}", good("✓"), good(&t("saves-back")), crate::gui::back_text(&r?));
+        println!("{} {}\n{}", good("✓"), good(&t("saves-back")), crate::words::back_text(&r?));
         Ok(())
     }
 
@@ -421,7 +423,7 @@ impl Cli {
         if f.need() == Need::System {
             let from = f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default();
             println!("\n{}\n\n{}", bold(&t("meta-first")), t("meta-first-text"));
-            println!("  Horizon OS {from} → {}, {}, {}", meta::NAME, bytes(meta::SIZE), tf("minutes", &[&crate::gui::meta_minutes().to_string()]));
+            println!("  Horizon OS {from} → {}, {}, {}", meta::NAME, bytes(meta::SIZE), tf("minutes", &[&crate::words::meta_minutes().to_string()]));
             if kept.is_some() {
                 println!("  {}. {}", good(&tf("meta-keeps", &[&from])), tf("meta-keeps-text", &[&from]));
             }
@@ -462,8 +464,8 @@ impl Cli {
         println!("{}\n", t("pads-skip-text"));
         let tell: Tell = Arc::new(|e| match e {
             Event::Pads(p) => {
-                for l in crate::gui::pad_lines(&p) {
-                    println!("  {} {:<20} {}", if l.ok { good("✓") } else { warn("…") }, l.name, l.state);
+                for (name, state, ok) in crate::words::pad_lines(&p) {
+                    println!("  {} {:<20} {}", if ok { good("✓") } else { warn("…") }, name, state);
                 }
                 println!();
             }
@@ -544,7 +546,7 @@ impl Cli {
             let r = w.give_saves(&p);
             bar.end(r.is_ok());
             match r {
-                Ok(b) => println!("{} {}\n{}", good("✓"), good(&t("saves-back")), crate::gui::back_text(&b)),
+                Ok(b) => println!("{} {}\n{}", good("✓"), good(&t("saves-back")), crate::words::back_text(&b)),
                 Err(e) => println!("{}\n{}", warn(&tf("saves-failed", &[&said(&e)])), blue(&format!("q1steamos saves \"{}\"", p.display()))),
             }
         }
@@ -715,7 +717,7 @@ impl Cli {
             );
             return Ok(());
         };
-        let name = crate::gui::name(&k.release, &k.version);
+        let name = crate::words::name(&k.release, &k.version);
         let next = web::release(self.channel()).ok().filter(|r| web::offers(r, &k.release, &k.version)).map(|r| r.name());
         println!("  {:<11} {}", bold(&t("battery")), if k.charging { tf("charging", &[&k.battery.to_string()]) } else { format!("{} %", k.battery) });
         println!("  {:<11} {}", bold(&t("storage")), tf("of", &[&bytes(k.used), &format!("{storage} {}", t("unit-gb"))]));
@@ -726,7 +728,7 @@ impl Cli {
             next.as_ref().map_or(String::new(), |n| format!(", {}", blue(&tf("version-next", &[n]))))
         );
         if !k.failed.is_empty() {
-            println!("\n{}", warn(&tf("reverted-help", &[&crate::gui::name("", &k.failed), &name])));
+            println!("\n{}", warn(&tf("reverted-help", &[&crate::words::name("", &k.failed), &name])));
         }
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
@@ -785,7 +787,7 @@ impl Cli {
             println!("{}\n{}\n", bold(&r.title), r.news);
             (self.channel(), r.name())
         };
-        let name = crate::gui::name(&k.release, &k.version);
+        let name = crate::words::name(&k.release, &k.version);
         println!("{}\n", tf("update-keeps", &[&name]));
         self.agree(&t("cli-update-now"))?;
         let (w, bar) =
@@ -806,7 +808,7 @@ impl Cli {
         if k.previous.is_empty() {
             return Err(Fault::Other("there is no version before this one".into()));
         }
-        self.agree(&tf("rollback-effect", &[&crate::gui::name(&k.previous_release, &k.previous)]))?;
+        self.agree(&tf("rollback-effect", &[&crate::words::name(&k.previous_release, &k.previous)]))?;
         headset::rollback(&who)
     }
 
@@ -854,7 +856,7 @@ impl Cli {
             return Err(e);
         }
         if headset::link() == headset::Link::On {
-            let version = headset::state().map(|k| crate::gui::name(&k.release, &k.version)).unwrap_or_default();
+            let version = headset::state().map(|k| crate::words::name(&k.release, &k.version)).unwrap_or_default();
             self.keep_saves(&serial, System::SteamOS, &version)?;
         }
         println!("{} {}", bad(&t("confirm")), t(if first { "horizon-warning-kept" } else { "horizon-warning" }));
@@ -918,7 +920,7 @@ fn step_name(n: &str) -> String {
 }
 
 fn copy_name(n: &str) -> String {
-    crate::gui::step_name(n)
+    crate::words::step_name(n)
 }
 
 /// The bar of the window, in characters: one part per step, the LED's colour, what goes through the cable.
@@ -931,12 +933,17 @@ struct Bar {
     before: Mutex<(u64, u64)>,
     /// The backup of SteamOS that was made on the way.
     kept: Mutex<Option<PathBuf>>,
+    /// When the bar last moved by itself, and whether the headset is away.
+    crept: Mutex<(Instant, bool)>,
 }
 
 const WIDE: usize = 48;
 
 impl Bar {
     fn event(&self, e: Event) {
+        if let Event::Lost(away) | Event::Away(away) = &e {
+            self.crept.lock().unwrap().1 = *away;
+        }
         match &e {
             Event::Headset(s) => settings::of(s),
             Event::Led(c) => *self.led.lock().unwrap() = *c,
@@ -967,7 +974,13 @@ impl Bar {
             return;
         }
         d.0 = Instant::now();
-        let c = self.c.lock().unwrap();
+        let mut c = self.c.lock().unwrap();
+        // (drawn as often as the headset's LED is read, so it creeps here too)
+        let mut crept = self.crept.lock().unwrap();
+        if !crept.1 && !c.ended {
+            c.tick(crept.0.elapsed().as_secs_f64().min(10.0));
+        }
+        crept.0 = Instant::now();
         let out = agent::CABLE.out.load(Ordering::Relaxed);
         let mut b = self.before.lock().unwrap();
         let rate = (out - b.0.min(out)) as f64 / dt.max(0.05);
@@ -993,7 +1006,7 @@ impl Bar {
 
     fn cells(&self, c: &Course) -> String {
         let sum: f64 = c.steps.iter().map(|s| s.1).sum();
-        let [r, g, b] = self.led.lock().unwrap().map(crate::gui::shown).unwrap_or([91, 184, 255]);
+        let [r, g, b] = self.led.lock().unwrap().map(crate::words::shown).unwrap_or([91, 184, 255]);
         let mut s = String::new();
         for (i, (_, w)) in c.steps.iter().enumerate() {
             let n = ((w / sum * WIDE as f64).round() as usize).max(1);

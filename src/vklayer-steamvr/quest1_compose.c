@@ -40,6 +40,7 @@
 
 #include "quest1_keep_view.h"
 #include "quest1_picture.h"
+#include "quest1_picture_size.h"
 
 static _Atomic int qmc_219; //!< vrcompositor's distortion shader is 2.19.3's (quest1_compat_modules.c)
 static bool qd_is_distortion(VkPipeline p); // quest1_compat_pipelines.c
@@ -116,6 +117,7 @@ static struct
 	unsigned frames, nopic, noview, made_log;
 	struct qkv kv; //!< the last view of each half, for the frames that have none (qmc_keep_view)
 	uint64_t log_ns;
+	bool blank;       //!< nothing was ever copied into the buffers there are: they may go at any frame's end (quest1_picture_size.h)
 	bool pictured;    //!< Monado has a picture that came by itself, on this connection and in these buffers
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
 	uint64_t made_ns; //!< when the last buffer was made
@@ -246,6 +248,7 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	}
 	qmc.w = w;
 	qmc.h = h;
+	qmc.blank = !qmc.n || qmc.blank;
 	qmc.n++;
 	qmc.made_ns = now_ns();
 	return true;
@@ -303,8 +306,8 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	pthread_mutex_lock(&sc->mutex);
 	bool monado = sc->mon_sock >= 0;
 	pthread_mutex_unlock(&sc->mutex);
-	if (!monado || !w || !h)
-		return false; // (until the first copy, the old way: its size is then known)
+	if (!monado)
+		return false;
 	pthread_mutex_lock(&qmc.lock);
 	const bool fits = !qmc.n || (qmc.w == w && qmc.h == h);
 	if (qmc.failed && !qmc.n && now_ns() - qmc.failed_ns > QMC_IDLE_NS)
@@ -315,6 +318,8 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	if (ok)
 		qmc.want_ns = now_ns();
 	qmc.misfits = fits ? 0 : qmc.misfits + 1;
+	if (q1_picture_wrong(fits, qmc.blank))
+		qmc.want_ns = 0; // (qmc_frame_locked frees them at this frame's end)
 	const uint32_t bh = qmc.h;
 	pthread_mutex_unlock(&qmc.lock);
 	if (!fits) {
@@ -328,7 +333,9 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 
 static bool qmc_want(struct qd_swapchain *sc)
 {
-	return qmc_want_size(sc, atomic_load(&qcp_frame_w), atomic_load(&qcp_frame_h));
+	uint32_t w, h;
+	q1_picture_size(atomic_load(&qcp_frame_w), atomic_load(&qcp_frame_h), &w, &h);
+	return qmc_want_size(sc, w, h);
 }
 
 //! The same for a frame of an app of the headset's own.
@@ -400,8 +407,10 @@ static int qmc_take(VkFramebuffer *fb, uint32_t w, uint32_t h)
 {
 	pthread_mutex_lock(&qmc.lock);
 	int s = qmc.w == w && qmc.h == h ? qmc_free_locked() : -1; // (the first picture of a new size: vrcompositor's own copy)
-	if (s >= 0)
+	if (s >= 0) {
 		*fb = qmc.b[s].fb;
+		qmc.blank = false;
+	}
 	qmc.taken = s + 1;
 	pthread_mutex_unlock(&qmc.lock);
 	return s;
@@ -827,6 +836,7 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	const VkFramebuffer fb = s >= 0 ? qmc.b[s].fb : VK_NULL_HANDLE;
 	struct qwd_over over = {.fb = s >= 0 ? qmc.b[s].srgb_fb : VK_NULL_HANDLE};
 	const uint32_t w = qmc.w, h = qmc.h;
+	qmc.blank = false;
 	pthread_mutex_unlock(&qmc.lock);
 	const uint32_t *eye = qap.eye;
 	if (h != 2 * (eye[1] + 2 * Q1_APP_EDGE) || w != eye[0])

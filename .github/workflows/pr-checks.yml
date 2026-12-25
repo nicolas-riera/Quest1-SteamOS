@@ -146,6 +146,12 @@ jobs:
       - run: sh app/build.sh
       # the engine, the languages, the films; then every page drawn once (its own window, on Linux in a virtual screen)
       - run: cd app && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
+      # q1steamos: it starts, and asks for no library of a screen
+      - if: runner.os == 'Linux'
+        run: |
+          (cd app && cargo test --locked --no-default-features && cargo clippy --locked --no-default-features --all-targets -- -D warnings)
+          app/q1steamos --help
+          if ldd app/q1steamos | grep -i -E "fontconfig|freetype|X11|xkb|wayland|libGL"; then exit 1; fi
       - if: runner.os == 'Linux'
         run: cd app && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1400x900x24" cargo run --locked --example gallery -- pages 1280x800 en && test "$(ls pages | wc -l)" -ge 30
       # macOS has a screen of its own; the pages are kept for a person to look at

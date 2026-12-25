@@ -1195,6 +1195,110 @@ So it is the fast clear of the coarse depth, and it takes the pass's own clear t
 Encore's engine's faults of the same kind are few (3 of vrcompositor's in that session) and are not changed by this: the passes are theirs.
 Why the address loses its upper half, and only from some moment of some sessions on, is not known.
 
+## Black for a late picture (2026-12-25)
+
+User, worn: while the passthrough is on it goes off and on again by itself, a black flash and then the fade; "when the headset lags, the
+passthrough lags; when the passthrough lags, black flash". Right in every part.
+
+**The rule, in vrcompositor** (2.19.3, read in its disassembly). At each of its frames it takes the picture marked ready, if there is one, and
+notes when it did. As it draws the room view it compares: more than **0.2 s** since the last picture taken (0x1777a8, the constant at 0x46f8f0) and
+it forgets when the room view appeared (0x1777b0), and with that forgotten it draws nothing (0x176808): black, since what the room replaces is
+not drawn either. The next picture sets the time anew, and the fade of an opening runs again, 0.25 s (0x176830). So neither the provider nor
+vrcompositor logs anything, as noted on 2026-11-10. It counts from when it took a picture, not from the picture's capture.
+
+**Seen as it happened**, on the installed version, worn, at 90 Hz as Steam Link's window opened (`tools/headset-dev/roomview-black.py`, which reads
+vrcompositor's two times): the pictures came every 44 ms in the median, then
+
+```
+16:09:33.166 BLACK nothing drawn: the last picture is 220 ms old; records 0102 0102
+16:09:33.184 late  the next picture 222 ms after the last one
+16:09:33.185 back  after 20 ms of black, its fade begins
+```
+
+22 ms past the limit, for 20 ms of black and 250 ms of fade.
+
+**The fix.** `q1-ptprovider` marks the newest picture's record ready again once it has been vrcompositor's for 60 ms (`roomview_keep.h`), from a
+thread of its own that waits for nothing else. vrcompositor takes the same picture once more, with the same capture pose, and places it for the
+head's pose of the frame it draws, as it does with any picture. Nothing is copied or drawn, and nothing happens while the pictures come in time.
+When the cameras stop for good (2 s without a picture) the room view's data is disabled, as before.
+`test_roomview_keep.cpp` plays vrcompositor's part, at 3 to 104 frames a second, with pictures 90 ms to 1.5 s late: never dark, no record drawn
+over while it is shown; without this, black at 230 ms already.
+
+**Two pictures late for one.** The provider looked whether the ring's slot had been written anew only after the wait for the GPU. The ring has 4
+slots: a picture that waited longer than that was drawn, then thrown away, and the next one waited as long. It now looks right after its copy,
+before anything that waits.
+
+**Kept with the room, not with the head.** Read in the same function, 0x176640, which runs for each eye of each of vrcompositor's frames, whether a
+picture was taken for it or not:
+
+- the way from the room to the eye (`_m1`) is made there from the head's pose of that frame, whole, its place with its turn (0x1768a8: inverted, times
+  the record's +144, which q1-ptprovider leaves at the identity);
+- the way from the room to the picture (`_m3`) is the inverse of the record's +48, the camera's pose at the capture (0x1775e0), worked out once as the
+  picture was taken, from the record alone (0x174fcc to 0x17530c);
+- between the two is the depth's mesh, in the room. Taking the same record again writes the same numbers again and sets the time it was taken;
+  the fade's start is only set when there is none (0x175058). Nothing in there is smoothed from one picture to the next.
+
+So the picture is drawn onto the room where it was taken, and seen from where the head is now. When the next one comes, only what moved in the room jumps, and what
+the head's own move uncovers behind near things.
+
+**What it lacks after a turn.** The picture of an eye reaches 96 degrees to each side and 72 up and down, and vrcompositor stretches its edge beyond. An eye's view of
+94 x 100 degrees, turned since the capture (nominal calibration, computed):
+
+| Turned by | Sideways | Up | Down |
+| --- | --- | --- | --- |
+| 16 degrees (0.2 s at 80 degrees a second) | all there | 1.7 % black, at the top | all there |
+| 24 (0.3 s) | all there | 4.9 % black, 0.3 % stretched | 0.3 % stretched |
+| 30 | all there | 5.4 % black, 3.1 % stretched | 3.1 % stretched |
+
+Within 30 degrees of the middle of the view nothing is missing but 0.4 % at 30 degrees up.
+
+**What makes them late.** The cameras give 25 pictures a second on 50 Hz mains (30 on 60 Hz: docs/tracking-6dof.md), so one every 40 ms is all there is, and 44 ms
+at 90 Hz is every one of them. The provider made one at a time: it waited for the head's pose (15 ms at most), then the depth (25 ms), did its own work, then
+waited for the GPU, where its job queues behind vrcompositor's on the same ring (quest1_gpu_ring.h). Whenever that came to more than 40 ms the cameras' next
+picture was missed, and the one after came as late.
+
+- **Two on their way.** The next picture is made while the GPU has the one before, and a thread gives them to vrcompositor in turn (`RoomviewGpu::Submit`, `Wait`). Six
+  records an eye in place of four, 5 MB more.
+- **Nothing is waited for past the next frame set's time**, 26 ms after this one's arrival. A depth that is not there by then is the last one, turned to this picture's
+  head, as it was already when it came late.
+- **A picture without its pose was dropped without a word** since each eye has its own (2026-12-17): the count behind "camera frames dropped: no capture pose" could no longer
+  move. So that line's absence from older logs says nothing. It is counted again.
+
+When pictures were late the journal says why, one line in 10 s at most: `ptprovider: late pictures in 10 s: ... the longest without a new one ... ms, whose picture
+waited ... for the GPU`.
+
+**On the headset, 2026-12-25, 20:01 to 20:17**, both by turns on the same boot, nobody wearing it, a replayed head, two controllers, 104 Hz. "Before" is main's source;
+both have the test hooks of `roomview-late.patch`. 25 s a scene in SteamVR's home, 30 over a stream; the ages are the picture's since its capture.
+
+| Scene | | Blacks | Dark, of the time | New pictures a second | Age: median / 95 % / worst, ms | Longest between two taken, ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Home, one picture in 40 held back 260 ms (12 s) | before | 6 | 5.2 % | 22 | 75 / 256 / 357 | 319 |
+| | now | 0 | 0 | 23 | 74 / 275 / 348 | 68 |
+| Home, dashboard closed | before | 0 | 0 | 25 | 73 / 92 / 104 | 58 |
+| | now | 0 | 0 | 25 | 72 / 91 / 113 | 68 |
+| Home, dashboard open | before | 6 | 0.5 % | 13 | 161 / 243 / 369 | 240 |
+| | now | 0 | 0 | 18 | 191 / 273 / 338 | 77 |
+| Stream, dashboard closed | before | 18 | 7.6 % | 16 | 130 / 363 / 646 | 462 |
+| | now | 0 | 0 | 22 | 112 / 390 / 615 | 116 |
+| Stream, dashboard open, Steam in use | before, twice | 33, 29 | 25, 48 % | 6, 4 | 248 / 1008 / 1854, 363 / 1468 / 2140 | 1736, 1938 |
+| | now, twice | 0, 0 | 0, 0 | 15, 15 | 270 / 389 / 530, 297 / 685 / 1071 | 116, 173 |
+
+("Longest between two taken" counts a picture taken again. The lateness made by hand is the same before and now: one picture 260 ms late, black before, not now.)
+
+What it cost the rest, before and now: the stream's pictures 100.8 and 101.6 a second with the dashboard closed, 98.6 and 95.4 against 98.2 and 96.6 with it open;
+vrcompositor's frames, which hold the controllers, 33.3 and 34.0, then 29.3 and 25.9 against 28.0 and 26.4; in the home with the dashboard 103.5 and 103.0
+(worst 6 s: 103.2 and 102.0). Nothing beyond what two runs of the same differ by, but for that last one.
+
+**The kept picture's place**, head turned while it was kept (blocks for the cameras, against the dashboard in the same snapshot): turned by 7 degrees it moved 92 px and
+the dashboard 88, region by region -2 to +6 px apart; tilted by 7, the same to the pixel in the two regions that can be compared; 3 cm aside, 14 px and 19, which depends on how far
+each is. Fastened to the head it would not have moved: that is what a new picture of the blocks does, 0 px. While the head swings the test was wrong
+(it compared with a picture taken at another angle); corrected in the tool, not run again.
+
+**Dead end: the provider's threads real-time** (SCHED_RR 1), same scene, one run: 5 blacks, 125 ms in all, the stream at 93.3 pictures a second and vrcompositor at 21.8. Not kept.
+
+**What is left is the GPU.** In the last scene a picture waits 160 to 170 ms for it in the median (its pose 16, the depth none, our own work 6), for a job that takes 6 ms alone. Before, one at a time, it was
+115 ms, and then many were thrown away. So the room is 0.3 s behind what moves in it there, though not behind the head. Only a smaller job, or less beside it, shortens that.
+
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
@@ -1258,7 +1362,8 @@ left moved to the GitHub issues on 2026-12-15.
   black flash and a second fade, then fine (user). Find what restarts it (vrcompositor's roomview log, q1-ptprovider).
 - Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
   2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
-  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
+  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens. (Found 2026-12-25: "Black
+  for a late picture", above.)
 - Depth artifacts left at object edges (user, worn, 2026-12-01, after the confirmed measurements): the grid is
   64 x 48 (~2.2 degrees a cell) and the mesh 3.75 degrees, so an edge is a ramp a few degrees wide; a finer mesh
   showed more noise. Edges need their own handling (snap the mesh across a depth step instead of blending it).

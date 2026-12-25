@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the PC app for the system it runs on: app/Quest1-SteamOS.exe on Windows (Git Bash, Visual Studio's C++ tools),
-# app/Quest1-SteamOS-x86_64.AppImage on Linux (x86_64: window and command line), or app/Quest1-SteamOS.dmg on macOS (one bundle for
-# Apple silicon and Intel). All need Rust, nasm, curl, Python 3; Linux also libfontconfig1-dev and pkg-config, macOS Xcode's command
+# app/Quest1-SteamOS-x86_64.AppImage (the window) and app/q1steamos (the command line alone) on Linux (x86_64), or
+# app/Quest1-SteamOS.dmg on macOS (one bundle for Apple silicon and Intel). All need Rust, nasm, curl, Python 3; Linux also libfontconfig1-dev and pkg-config, macOS Xcode's command
 # line tools and Rust's two Apple targets. Google's platform-tools (adb, fastboot) are fetched, checked and put inside; never
 # committed.
 # usage: app/build.sh [version]        app/build.sh tools: fetches platform-tools only
@@ -78,7 +78,7 @@ E
 	ls -la Quest1-SteamOS.dmg
 	exit
 fi
-# one file for any distribution; run by the name q1steamos (a link), or with a command, it is the command line
+# the window: one file for any distribution (given a command, it is the command line too)
 TOOL=1.9.1 TOOLSUM=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 RT=20251108 RTSUM=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 W=$(mktemp -d)
@@ -101,4 +101,7 @@ Icon=quest1-steamos
 Categories=Utility;
 E
 ARCH=x86_64 "$W/tool" --appimage-extract-and-run --no-appstream --runtime-file "$W/runtime" "$W/app" Quest1-SteamOS-x86_64.AppImage >/dev/null
-ls -la Quest1-SteamOS-x86_64.AppImage
+# the command line alone: no library of a screen, so that it runs over ssh and on a server too
+cargo build --release --locked --no-default-features
+install -m755 "$T/release/quest1-steamos" q1steamos
+ls -la Quest1-SteamOS-x86_64.AppImage q1steamos

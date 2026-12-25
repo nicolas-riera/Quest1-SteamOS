@@ -75,15 +75,19 @@ def test_a_game_that_somebody_closed_is_no_failure_and_a_steamvr_that_runs_answe
         // the engine's two processes, and nothing else that encore-cli started
         if (fork() == 0) {
             prctl(PR_SET_NAME, "encore-engine");
-            if (fork() == 0) setpgid(0, 0);
+            prctl(PR_SET_PDEATHSIG, SIGKILL);  // nothing of a test that was stopped stays
+            if (fork() == 0) prctl(PR_SET_PDEATHSIG, SIGKILL), setpgid(0, 0);
             for (;;) pause();
         }
         const pid_t other = fork();
-        if (!other) for (;;) pause();
-        for (;; usleep(10000)) {
-            int n = 0;
-            for (const auto& p : programs()) n += p.name == "encore-engine";
-            if (n == 2) break;
+        if (!other) { prctl(PR_SET_PDEATHSIG, SIGKILL); for (;;) pause(); }
+        for (;; usleep(10000)) {  // ours alone: another run of this test may be on
+            pid_t keeper = 0;
+            int games = 0;
+            const auto now = programs();
+            for (const auto& p : now) if (p.name == "encore-engine" && p.parent == getpid()) keeper = p.pid;
+            for (const auto& p : now) games += keeper && p.parent == keeper;
+            if (games == 1) break;
         }
         kill_engine(getpid());
         int status;

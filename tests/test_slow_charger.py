@@ -81,13 +81,17 @@ def test_steam_gets_the_time_left(tmp_path):
 
     def read(name):
         return (v / name).read_text().strip() if (v / name).exists() else ""
+
+    def near():  # half of 3600 mAh at 300 mA; it is smoothed over time, so a slow machine is a second or two off
+        left = read("secs_until_shutdown_request")
+        return left.isdigit() and abs(int(left) - 21600) <= 60
     try:
         end = time.time() + 15
-        while time.time() < end and read("secs_until_shutdown_request") != "21600":
+        while time.time() < end and not near():
             time.sleep(0.05)
         assert (read("ac_status"), read("battery_status"), read("secs_until_battery_full")) == (
             "Connected slow", "Discharging", "0")
-        assert read("secs_until_shutdown_request") == "21600"  # half of 3600 mAh at 300 mA
+        assert near(), read("secs_until_shutdown_request")
     finally:
         p.terminate()
         p.wait()

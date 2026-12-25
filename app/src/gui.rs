@@ -1,14 +1,15 @@
 //! The graphical app: takes what the engine says to the pages, and what the pages ask to the engine. Everything here runs on the
 //! window's thread; the works run on their own and come back through `post`.
 use crate::engine::backup::System;
-use crate::engine::meta::{self, Need, Side, Versions};
+use crate::engine::meta::{self, Need, Versions};
 use crate::engine::saves::{self, Back, Sum};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Known as Row, Look, Main, Pad, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, flow, logs, sound, sys, tips};
+pub use crate::words::{back_text, capital, meta_minutes, name, shown, step_key, step_name};
+use crate::{covers, film, flow, logs, sound, sys, tips, words};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
@@ -74,6 +75,13 @@ struct State {
     job: Option<(Job, Stop)>,
     course: Course,
     since: Instant,
+    /// Moves the bars while their works say nothing (Course::tick).
+    creep: slint::Timer,
+    crept: Instant,
+    /// The job's cable is out, or it waits for the headset to come back: nothing creeps then.
+    away: bool,
+    /// The bar of the page Update, while an update is made.
+    updating: Option<Arc<Mutex<Course>>>,
     log: Vec<String>,
     parts: Rc<VecModel<Part>>,
     meter: (u64, u64, Instant, f64, f64),
@@ -1225,11 +1233,44 @@ impl State {
         self.course = Course::new(steps);
         self.since = Instant::now();
         self.log.clear();
-        self.unplugged = false;
+        (self.unplugged, self.away) = (false, false);
         self.ui().global::<App>().set_backup_away(false);
         self.parts.set_vec(parts(&self.course, true));
         logs::line(&format!("{job:?} starts"));
         self.show_course();
+        self.creeps();
+    }
+
+    /// The bars' own moves, for as long as there is a work.
+    fn creeps(&mut self) {
+        self.crept = Instant::now();
+        self.creep.start(slint::TimerMode::Repeated, Duration::from_millis(200), || {
+            with(|s| s.creep());
+        });
+    }
+
+    fn creep(&mut self) {
+        let dt = self.crept.elapsed().as_secs_f64().min(1.0);
+        self.crept = Instant::now();
+        if self.job.is_none() && self.updating.is_none() {
+            return self.creep.stop();
+        }
+        // (the controllers' wait is for the person, not for a work)
+        if self.job.as_ref().is_some_and(|j| j.0 != Job::Pads) && !self.unplugged && !self.away {
+            self.course.tick(dt);
+            self.show_course();
+        }
+        if let Some(bar) = &self.updating {
+            let v = {
+                let mut c = bar.lock().unwrap();
+                c.tick(dt);
+                c.value()
+            };
+            let ui = self.ui();
+            let a = ui.global::<App>();
+            a.set_job_value(v as f32);
+            a.set_job_detail(percent(v).into());
+        }
     }
 
     /// The engine's side of the job that was just started: what happens there comes back here.
@@ -1273,8 +1314,7 @@ impl State {
         let a = ui.global::<App>();
         a.set_led_live(c.is_some() && !STILL.load(Ordering::Relaxed)); // (its colours pulse)
         if let Some(c) = c {
-            let [r, g, b] = shown(c);
-            a.set_led(slint::Color::from_rgb_u8(r, g, b));
+            led_colours(&a, c);
         }
     }
 
@@ -1285,6 +1325,7 @@ impl State {
         match &e {
             Event::Lost(lost) => return self.lost(*lost),
             Event::Away(away) => {
+                self.away = *away;
                 self.ui().global::<App>().set_backup_away(*away);
                 if *away {
                     notify(&t("backup-away"), &t("backup-away-wait"));
@@ -2006,7 +2047,12 @@ impl State {
         let channel = if self.of_built { web::Channel::Local } else { self.channel() };
         let name = self.next_name();
         let who = self.who();
-        let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
+        // until the headset says what it has to make, the bar creeps through a first twentieth of it
+        let mut first = Course::new(&[("prep", 1.0), ("pkgs", 19.0)]);
+        first.scale = 30.0;
+        let bar = Arc::new(Mutex::new(first));
+        self.updating = Some(bar.clone());
+        self.creeps();
         let tell: Tell = Arc::new(move |e| {
             let mut c = bar.lock().unwrap();
             if let Event::Plan(p) = &e {
@@ -2015,7 +2061,9 @@ impl State {
                 let mut s = vec![("prep".to_string(), sum * 0.1)];
                 s.extend(p.iter().map(|(n, w)| (n.clone(), w.max(sum * 0.02))));
                 s.push(("finish".into(), sum * 0.1));
-                c.steps = s;
+                // (their sizes: an update of a few components takes a few minutes in all)
+                let all = s.iter().map(|x| x.1).sum::<f64>();
+                c.replan(s, 150.0 / all);
             }
             c.event(&e);
             let (v, step) = (c.value(), c.step().to_string());
@@ -2037,6 +2085,7 @@ impl State {
         std::thread::spawn(move || {
             let r = headset::update(&who, channel, tell, Stop::default());
             post(move |s| {
+                s.updating = None;
                 let ui = s.ui();
                 let a = ui.global::<App>();
                 match r {
@@ -2113,49 +2162,14 @@ fn some(r: engine::Res<PathBuf>) -> engine::Res<Option<PathBuf>> {
     }
 }
 
-/// What came of saves that were put back, as people read it.
-pub fn back_text(b: &Back) -> String {
-    let games = |key: &str, n: usize| (n > 0).then(|| tf(key, &[&tf("saves-games", &[&n.to_string()])]));
-    let first = if b.encore { games("saves-wait", b.games) } else { Some(format!("{}.", capital(&tf("saves-games", &[&b.games.to_string()])))) };
-    let old = b.replaced.is_some().then(|| t("saves-replaced"));
-    let part = b.partial.then(|| t("saves-not-all"));
-    [first, games("saves-partly", b.partly.len()), games("saves-missing", b.missing.len()), part, old].into_iter().flatten().collect::<Vec<_>>().join("\n")
-}
-
 /// The same on the headset's page, where its day is enough.
 fn last_backup(h: &backup::Head) -> String {
     format!("{}, {}", tf("last-backup", &[h.day()]), h.title())
 }
 
-/// A line's first word: "serial number ..." is written for the middle of a sentence.
-pub fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 /// The last characters of a serial number: enough to tell two headsets apart.
 fn end_of(serial: &str) -> &str {
     serial.get(serial.len().saturating_sub(5)..).unwrap_or_default()
-}
-
-/// Both controllers, seen or not: (its name, how it is, whether it is up to date).
-pub fn pad_lines(pads: &[meta::Pad]) -> Vec<Pad> {
-    let line = |(side, name)| {
-        // (of two on the same side, the one that is not done)
-        let p = pads.iter().filter(|p| p.side == side).min_by_key(|p| p.fits());
-        let state = match p {
-            Some(p) if p.fits() => t("up-to-date"),
-            Some(p) if p.old() => tf("pad-old", &[&p.version()]),
-            _ => t("pad-unseen"),
-        };
-        Pad { name: t(name).into(), state: state.into(), ok: p.is_some_and(|p| p.fits()) }
-    };
-    [(Side::Left, "pad-left"), (Side::Right, "pad-right")].into_iter().map(line).collect()
-}
-
-/// What Meta's update takes, in minutes.
-pub fn meta_minutes() -> u32 {
-    (meta::STEPS.iter().map(|s| s.1).sum::<f64>() / 60.0).ceil() as u32 + 3 // (and the controllers)
 }
 
 fn row(d: &scan::Device) -> Device {
@@ -2168,9 +2182,9 @@ fn row(d: &scan::Device) -> Device {
     }
 }
 
-/// A version as people know it: its release's number, else the short name of what it was built from.
-pub fn name(release: &str, version: &str) -> String {
-    if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
+/// Both controllers, as the page's lines.
+pub fn pad_lines(pads: &[meta::Pad]) -> Vec<Pad> {
+    words::pad_lines(pads).into_iter().map(|(name, state, ok)| Pad { name: name.into(), state: state.into(), ok }).collect()
 }
 
 /// Whether the headset's version is this commit, as short as everywhere: "3-a52196b" is a52196b.
@@ -2178,34 +2192,49 @@ fn runs(version: &str, commit: &str) -> bool {
     !commit.is_empty() && name("", version) == commit
 }
 
-pub fn step_name(n: &str) -> String {
-    t(&step_key(n))
+/// The LED's colour, given to the window: one for each theme (ui/setup.slint takes the one of the theme that is on).
+pub fn led_colours(a: &App, c: [u8; 3]) {
+    let of = |dark| {
+        let [r, g, b] = bar_colour(c, dark);
+        slint::Color::from_rgb_u8(r, g, b)
+    };
+    a.set_led(of(true));
+    a.set_led_light(of(false));
 }
 
-/// Its string.
-fn step_key(n: &str) -> String {
-    let own = format!("step-{n}");
-    if t(&own) != own {
-        return own;
+/// The bar's colour while the headset's LED is `c`. On the dark theme the LED's own. On the light one it could not be seen: the
+/// white of the fade, the yellow and the green were as light as the page (2026-12-25). There white becomes a slate blue, so that
+/// the fade still goes from grey to blue with the LED, and whatever is too light is darkened, its hue kept, until it stands
+/// 3:1 from the bar's track and more from the page.
+pub fn bar_colour(c: [u8; 3], dark: bool) -> [u8; 3] {
+    let c = shown(c);
+    if dark {
+        return c;
     }
-    match n {
-        "saves" => "saves",
-        "copy" => "backup-copy",
-        "check" => "backup-check",
-        "erase" => "op-erase",
-        "system" => "op-system",
-        "sysfiles" => "op-system-files",
-        "stock" => "op-stock",
-        "data" => "op-data",
-        _ => "op-restart",
-    }
-    .into()
+    const SLATE: [u8; 3] = [0x4d, 0x6f, 0x96];
+    // (how white it is: 0 for a pure colour)
+    let white = *c.iter().min().unwrap() as f32 / (*c.iter().max().unwrap()).max(1) as f32;
+    let mixed: [f32; 3] = std::array::from_fn(|i| linear(c[i]) * (1.0 - white) + linear(SLATE[i]) * white);
+    let less = (LIGHT_MOST / luminance(mixed)).min(1.0);
+    // (rounded down: never above)
+    mixed.map(|v| {
+        let v = v * less;
+        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (s * 255.0) as u8
+    })
 }
 
-/// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
-pub fn shown(c: [u8; 3]) -> [u8; 3] {
-    let top = *c.iter().max().unwrap() as f32;
-    if top < 1.0 { [0x24, 0x36, 0x4b] } else { c.map(|v| (v as f32 * 255.0 / top) as u8) }
+/// The light theme's track is 0.566: 3:1 from it is 0.155 at most.
+const LIGHT_MOST: f32 = 0.15;
+
+/// sRGB to light, and its brightness as the eye has it (WCAG's).
+fn linear(v: u8) -> f32 {
+    let s = v as f32 / 255.0;
+    if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+}
+
+fn luminance(l: [f32; 3]) -> f32 {
+    0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
 }
 
 /// A folder as people read it: "Documents\Quest1-SteamOS", or the whole of it when it is somewhere else.
@@ -2953,6 +2982,10 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             job: None,
             course: Course::new(work::INSTALL),
             since: Instant::now(),
+            creep: slint::Timer::default(),
+            crept: Instant::now(),
+            away: false,
+            updating: None,
             log: Vec::new(),
             parts,
             meter: (0, 0, Instant::now(), 0.0, 0.0),
@@ -3190,6 +3223,38 @@ fn update_first(first: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_is_seen_in_every_colour_of_the_led() {
+        // the page's own colours, from the theme
+        let theme = include_str!("../ui/theme.slint");
+        let of = |name: &str, dark: bool| {
+            let line = theme.lines().find(|l| l.contains(&format!("> {name}: dark ?"))).unwrap();
+            let hex = line.split('#').nth(if dark { 1 } else { 2 }).unwrap();
+            let v = u32::from_str_radix(&hex[..6], 16).unwrap();
+            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+        };
+        let contrast = |a: [u8; 3], b: [u8; 3]| {
+            let (a, b) = (luminance(a.map(linear)), luminance(b.map(linear)));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        // the installer's LED (installer/agent.py): from white to blue at 70, the rainbow, and green or red at the end
+        let mut leds: Vec<[u8; 3]> = (0..=100u32).map(|k| [(70 * (100 - k) / 100) as u8, (70 - 50 * k / 100) as u8, 70]).collect();
+        for x in 0..=70 {
+            leds.extend([[70, x, 0], [70 - x, 70, 0], [0, 70, x], [0, 70 - x, 70], [x, 0, 70], [70, 0, 70 - x]]);
+        }
+        for c in leds {
+            assert_eq!(bar_colour(c, true), shown(c), "the dark theme is as it was");
+            let light = bar_colour(c, false);
+            for page in ["track", "panel", "bg"] {
+                let k = contrast(light, of(page, false));
+                assert!(k >= 3.0, "{c:?} shows as {light:?}: {k:.2} from {page}");
+            }
+        }
+        // the fade keeps its two ends apart: a grey and a blue
+        let (white, blue) = (bar_colour([70, 70, 70], false), bar_colour([0, 20, 70], false));
+        assert!(blue[2] as i32 - blue[0] as i32 > white[2] as i32 - white[0] as i32 + 80, "{white:?} {blue:?}");
+    }
 
     #[test]
     fn the_version_it_runs_is_no_update() {
