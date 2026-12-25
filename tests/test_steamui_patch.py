@@ -8,10 +8,14 @@ and SetOptions in Steam's SharedJSContext and drops that one protobuf field. Thi
 messages in the two protobuf shapes; the headset's NetworkManager accepting the profile is checked on the device.
 """
 import base64
+import importlib.util
 import json
 import re
 import shutil
+import socket
+import struct
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -265,3 +269,289 @@ def test_device_property_listeners_left_alone_when_they_look_different(tmp_path)
     out = listeners(tmp_path, patch=text)
     assert "no-device-properties" in out["state"].split()
     assert out["click"] == [90, 90]
+
+
+def service():
+    spec = importlib.util.spec_from_file_location("steamui_patch", PATCHER)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def node(tmp_path, script):
+    exe = shutil.which("node")
+    if not exe:
+        pytest.skip("no node")
+    (tmp_path / "t.js").write_text(script, encoding="utf-8")
+    r = subprocess.run([exe, str(tmp_path / "t.js")], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+# --- one that fails takes no other with it, and the journal says what each did ---
+
+def test_a_part_that_fails_is_alone(tmp_path):
+    """After an update of Steam a hook may throw: the others are applied all the same."""
+    broken = patch_text().replace("const input = window.SteamClient?.Input", "window.Gone.further(); const input = window.SteamClient?.Input")
+    assert broken != patch_text()
+    script = HARNESS % (json.dumps([LO, USB]), json.dumps(broken), json.dumps([]))
+    assert node(tmp_path, script)[0] == "patched error patched patched patched patched"
+
+
+def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
+    m, lines = service(), []
+    monkeypatch.setattr(m, "STEAM", str(tmp_path))
+    (tmp_path / "package").mkdir()
+    (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1797911173"\n')
+    r = m.Report(lines.append)
+    r.started("ws://a")
+    r.parts("wait patched patched patched wait no-motion-smoothing")
+    assert len(lines) == 4 and all(x.startswith("Steam 1797911173: ") for x in lines)
+    assert sum(x.endswith(": applied") for x in lines) == 3 and ": not needed: " in lines[3]
+    r.parts("ok ok ok ok wait no-motion-smoothing")
+    r.parts("ok ok ok ok wait no-motion-smoothing")
+    assert len(lines) == 5 and lines[4] == "Steam 1797911173: %s: applied" % m.PARTS[0]
+    r.waits[m.PARTS[4]] -= m.WAIT_S + 1
+    r.parts("ok ok ok ok wait no-motion-smoothing")
+    r.parts("ok ok ok ok wait no-motion-smoothing")
+    assert len(lines) == 6 and m.PARTS[4] + ": not found: " in lines[5]
+    r.parts("ok ok no-device-properties ok patched no-motion-smoothing")
+    assert m.PARTS[2] + ": not found: " in lines[6] and lines[7].endswith(m.PARTS[4] + ": applied")
+    r.parts("wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    assert len(lines) == 8
+    # an update, and Steam starts again: its version, and every line again
+    (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
+    del lines[:]
+    r.started("ws://b")
+    r.parts("exception: SyntaxError")
+    assert len(lines) == 6 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
+
+
+# --- the dashboard's page at 1280x720 ---
+
+ENUM = b"e[e.TransparentParentWindow=4194304]=`TransparentParentWindow`,e[e.DisableDPIScale=%s]=`DisableDPIScale`,e[e.ForceBrowserVisible=16777216]=`x`"
+USES = b"browserType:no.EBrowserType_OpenVROverlay,eCreationFlags:Ko.DisableDPIScale,strVROverlayKey:`a`+(b?Ko.DisableDPIScale:0)"
+
+
+@pytest.mark.parametrize("text, value", [
+    (ENUM % b"8388608", 8388608),                                               # Steam 1797911173
+    (ENUM.replace(b"e[e.", b"$t[$t.") % b"8388608", 8388608),                    # another variable
+    (ENUM % b"16777216", 16777216),                                             # another value
+    (ENUM % b"0x800000", 8388608), (ENUM % b"1<<23", 8388608), (ENUM % b"8.388608e6", 8388608), (ENUM % b"1e3", 0),
+    (b'e[ e["DisableDPIScale"] = 8388608 ] = "DisableDPIScale"', 8388608),       # not minified
+    (b"const f={Hidden:16,DisableDPIScale:8388608,x:1}", 8388608),               # an object
+    (ENUM % b"8388608" + b";" + ENUM % b"8388608", 8388608),                    # twice the same
+    (ENUM % b"8388608" + b";" + ENUM % b"4096", 0),                             # two values
+    (ENUM % b"8388609", 0), (ENUM % b"0", 0), (ENUM % b"2147483648", 0), (ENUM % b"1<<99999", 0),
+    (ENUM.replace(b"DisableDPIScale", b"NoDPIScale") % b"8388608", 0),           # gone
+    (b"", 0),                                                                    # only used, its value elsewhere
+])
+def test_the_flags_value_comes_from_steams_scripts(tmp_path, text, value):
+    m = service()
+    (tmp_path / "steamui" / "sub").mkdir(parents=True)
+    (tmp_path / "steamui" / "empty.js").write_bytes(b"")
+    (tmp_path / "steamui" / "chunk~1.js").write_bytes(USES)
+    (tmp_path / "steamui" / "sub" / "chunk~2.js").write_bytes(b"var a=1;" + text + b";var b=2;")
+    got, why = m.flag_value(str(tmp_path))
+    assert got == value and (why is None) == bool(value)
+
+
+def test_the_flag_is_not_remembered_across_an_update(tmp_path):
+    m = service()
+    (tmp_path / "steamui").mkdir()
+    f = tmp_path / "steamui" / "chunk~1.js"
+    f.write_bytes(ENUM % b"8388608")
+    assert m.flag_value(str(tmp_path))[0] == 8388608
+    f.write_bytes(ENUM % b"4096")
+    assert m.flag_value(str(tmp_path))[0] == 4096
+    assert m.flag_value(str(tmp_path / "nothing")) == (0, "Steam's scripts have no flag DisableDPIScale")
+
+
+OPENS = r"""
+const opened = [];
+globalThis.window = { open(url, ...more) { opened.push([url, ...more]); return this === window ? 'popup' : 'other'; } };
+const states = [];
+for (const code of %s) states.push(eval(code));
+const back = %s.map((u) => window.open(u, 'n', 'f'));
+console.log(JSON.stringify([states, opened, back, window.open.__q1PageScale]));
+"""
+MAIN = "valve.steam.gamepadui.main"
+FLAG = 8388608
+
+
+def opens(tmp_path, urls, flags=(FLAG,)):
+    text = service().PAGE_SCALE
+    return node(tmp_path, OPENS % (json.dumps([text.replace("0 /* DisableDPIScale */", str(f)) for f in flags]), json.dumps(urls)))
+
+
+def test_only_the_dashboards_page_is_opened_with_the_flag(tmp_path):
+    a = "about:blank?createflags=%d&pid=1&browserType=2&vrOverlayKey=%s&useragent=x"
+    others = [a % (0, MAIN + "menu"), a % (0, "valve.steam.gamepadui.bar"), "about:blank", "about:blank?createflags=0", None]
+    urls = [a % (0, MAIN), a % (2, MAIN), a % (FLAG, MAIN), (a % (0, MAIN)).replace("vrOverlayKey", "overlay"), *others]
+    states, opened, back, st = opens(tmp_path, urls, flags=(FLAG, FLAG))
+    assert [o[0] for o in opened] == [a % (FLAG, MAIN), a % (FLAG + 2, MAIN), a % (FLAG, MAIN),
+                                      (a % (FLAG, MAIN)).replace("vrOverlayKey", "overlay"), *others]
+    assert all(o[1:] == ["n", "f"] for o in opened) and set(back) == {"popup"}
+    assert st["opened"] == 4 and st["why"] == ""
+
+
+def test_a_window_without_its_flags_opens_as_steam_asked(tmp_path):
+    url = "about:blank?browserType=2&vrOverlayKey=" + MAIN
+    _, opened, back, st = opens(tmp_path, [url])
+    assert opened == [[url, "n", "f"]] and back == ["popup"] and "createflags" in st["why"]
+
+
+class FakePage:
+    """The page of Steam's scripts as PageScale uses it: one that is loaded again runs what was registered for that"""
+
+    def __init__(self, m):
+        self.m, self.scripts, self.n, self.flag, self.opened, self.why, self.calls = m, {}, 0, None, 0, "", []
+
+    def call(self, method, **params):
+        self.calls.append(method)
+        if method == "Page.addScriptToEvaluateOnNewDocument":
+            self.n += 1
+            self.scripts[str(self.n)] = params["source"]
+            return {"identifier": str(self.n)}
+        if method == "Page.removeScriptToEvaluateOnNewDocument":
+            del self.scripts[params["identifier"]]
+        return {}
+
+    def run(self, code):
+        self.flag = int(re.search(r"FLAG = (\d+)", code)[1])
+
+    def load_again(self):
+        self.flag, self.opened = None, 0
+        for code in self.scripts.values():
+            self.run(code)
+
+    def evaluate(self, code):
+        if "FLAG = " in code:
+            self.run(code)
+        elif code.endswith("flag = 0"):
+            self.flag = 0 if self.flag is not None else None
+            return None
+        return "" if self.flag is None else json.dumps({"flag": self.flag, "opened": self.opened, "why": self.why})
+
+
+@pytest.fixture
+def scale(monkeypatch):
+    m, lines = service(), []
+    monkeypatch.setattr(m, "steam_version", lambda: "1")
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    r = m.Report(lines.append)
+    r.started("a")
+    s = m.PageScale(r)
+    s.now, s.flags, s.reads = None, (FLAG, None), 0
+    s.main_page = lambda: s.now
+
+    def value():
+        s.reads += 1
+        return s.flags
+    monkeypatch.setattr(m, "flag_value", value)
+    return s, FakePage(m), lines
+
+
+def test_the_patch_is_there_before_any_window_also_when_the_page_is_loaded_again(scale):
+    s, p, lines = scale
+    s.install(p, True)
+    assert p.flag == FLAG and not lines
+    p.opened, s.now = 1, [1280, 720, 1]
+    s.look(p)
+    s.look(p)
+    assert len(lines) == 1 and lines[0].endswith(": applied, 1280x720 with the flag %d" % FLAG)
+    p.opened, s.now = 2, [1280, 720, 1]  # SteamVR started again: the same page of scripts opens it anew
+    s.look(p)
+    assert len(lines) == 1
+    p.load_again()
+    assert p.flag == FLAG  # (before the service has looked)
+    s.flags, s.opened = (4096, None), 0  # Steam's files changed under it
+    s.install(p, False)
+    assert p.flag == 4096 and len(p.scripts) == 1
+    p.load_again()
+    assert p.flag == 4096
+
+
+def test_what_cannot_be_applied_is_said_once_and_left(scale):
+    s, p, lines = scale
+    s.flags = (0, "Steam's scripts have no flag DisableDPIScale")
+    s.install(p, True)
+    for _ in range(50):
+        s.look(p)
+    assert len(lines) == 1 and "not found, it stays at 1920x1080: Steam's scripts have no flag" in lines[0]
+    assert not p.scripts and s.reads == 1
+
+
+def test_a_flag_that_goes_with_an_update_is_not_used_any_more(scale):
+    s, p, lines = scale
+    s.install(p, True)
+    p.load_again()
+    s.flags = (0, "Steam's scripts have no flag DisableDPIScale")
+    s.install(p, False)
+    assert p.flag == 0 and not p.scripts and len(lines) == 1
+
+
+def test_a_page_that_was_open_already_is_left_open(scale):
+    s, p, lines = scale
+    s.now = [1280, 720, 1.5]
+    s.install(p, True)
+    s.look(p)
+    assert len(lines) == 1 and lines[0].endswith("from its next opening") and p.flag == FLAG
+    p.opened, s.now = 1, [1280, 720, 1]
+    s.look(p)
+    assert len(lines) == 2 and ": applied, 1280x720" in lines[1]
+
+
+@pytest.mark.parametrize("why, now, says", [("its window is opened without createflags", [1280, 720, 1.5], "without createflags"),
+                                            ("", [1280, 720, 1.5], "its scale is 1.5 with the flag")])
+def test_a_window_that_took_no_notice(scale, why, now, says):
+    s, p, lines = scale
+    s.install(p, True)
+    p.opened, p.why, s.now = 1, why, now
+    s.look(p)
+    s.look(p)
+    assert len(lines) == 1 and says in lines[0] and "1920x1080" in lines[0]
+
+
+def test_the_connection_stays_through_silence_pings_and_pieces():
+    """The page's connection lasts for hours: a wait that ends in the middle of a frame must lose nothing."""
+    m = service()
+    srv = socket.create_server(("127.0.0.1", 0))
+    go = threading.Event()
+    seen = []
+
+    def frame(data, kind=1, last=True):
+        n = len(data)
+        return bytes([(0x80 if last else 0) | kind]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n)) + data
+
+    def serve():
+        c, _ = srv.accept()
+        got = b""
+        while b"\r\n\r\n" not in got:
+            got += c.recv(4096)
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n" + frame(b"beat", 9))
+        big = frame(json.dumps({"method": "Page.frameNavigated", "params": {"x": "y" * 300}}).encode())
+        c.sendall(big[:150])
+        go.wait(5)
+        c.sendall(big[150:])
+        c.settimeout(5)
+        got = b""
+        while b"\x8a" not in got[:1] or len(got) < 10 + 6:  # the pong (masked, 4 bytes), then the call
+            got += c.recv(4096)
+        seen.append(got[0])
+        c.sendall(frame(b'{"method":"A"}') + frame(b'{"id":1,', last=False) + frame(b'"result":{"ok":1}}', 0) + frame(b"", 8))
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    p = m.Page("ws://127.0.0.1:%d/devtools/page/1" % srv.getsockname()[1], timeout=0.3)
+    with pytest.raises(socket.timeout):
+        p.message()
+    go.set()
+    p.s.settimeout(5)
+    assert p.message()["params"]["x"] == "y" * 300
+    assert p.call("Page.enable") == {"ok": 1} and p.events == [{"method": "A"}]
+    with pytest.raises(OSError):
+        p.message()
+    p.close()
+    t.join(5)
+    srv.close()
+    assert seen == [0x8A]

@@ -228,8 +228,8 @@ COMPONENTS = {
     "image-turn": dict(owns=["tools/ci/image_turn.py"], build=None, tests=["tests/test_image_turn.py"],
                        headset="nothing (GitHub's runs)"),
     "releases": dict(owns=["tools/ci/releases.py", "tools/ci/prebuilt_plan.py", "tools/ci/next_version.sh",
-                           "tools/ci/sources_check.py"], build=None,
-                     tests=["tests/test_releases.py", "tests/test_prebuilt_plan.py"], headset="nothing (GitHub's releases)"),
+                           "tools/ci/sources_check.py", "tools/ci/steamui_check.py"], build=None,
+                     tests=["tests/test_releases.py", "tests/test_prebuilt_plan.py", "tests/test_steamui_check.py"], headset="nothing (GitHub's releases)"),
     "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
                         headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }
