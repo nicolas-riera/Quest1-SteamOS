@@ -135,6 +135,16 @@ public:
 	uint32_t Drawn() const { return drawn_ / 3; }
 	uint32_t Triangles() const { return (part_[0][kParts] + part_[1][kParts] + part_[2][kParts] + part_[3][kParts]) / 3; }
 
+	//! Two pictures at a time: one is prepared while the GPU has the other. Each has its own buffers; the GPU draws them in turn.
+	static const int kJobs = 2;
+	//! Copies the four raw pictures (null: left alone) for the next Submit of this job, which then does not look at them any more (loaded).
+	void Load(const uint8_t *const img[4], int job = 0)
+	{
+		for (int c = 0; c < 4; c++)
+			if (img[c])
+				memcpy(job_[job].staging.map + (size_t)c * kW * kH, img[c], (size_t)kW * kH);
+	}
+
 	//! Draws both eyes' pictures (target -1: not this one) and waits for them. img: the four raw pictures (null = this camera is
 	//! left out); vertex: for each camera kVerts inverse distances, as q1cam_depth_views has them (all null = as last time).
 	//! turn: row-major 3 x 3, the head frame of these pictures -> that of the last ones (null: the same); from: that of the pictures
@@ -142,14 +152,23 @@ public:
 	bool Draw(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2], const float *turn = nullptr,
 	          const float *from = nullptr)
 	{
+		Load(img);
+		return Submit(img, vertex, eye, target, turn, from) && Wait();
+	}
+	//! Draw without the wait. The job's targets are drawn when its Wait returns, which another thread may do; until then it is not to be used again.
+	//! Load has the pictures already.
+	bool Submit(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2], const float *turn = nullptr,
+	            const float *from = nullptr, int job = 0)
+	{
+		Job &j = job_[job];
 		VkBufferImageCopy cp[4];
 		uint32_t copies = 0;
 		if (vertex[0] || vertex[1] || vertex[2] || vertex[3])
-			Surface(vertex, turn, from);
+			surface_.Build(vertex, turn, from);
+		Distances(j);
 		for (int c = 0; c < 4; c++) {
 			if (!img[c])
 				continue;
-			memcpy(staging_.map + (size_t)c * kW * kH, img[c], (size_t)kW * kH);
 			VkBufferImageCopy r{};
 			r.bufferOffset = (VkDeviceSize)c * kW * kH;
 			r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)c, 1}, r.imageExtent = {(uint32_t)kW, (uint32_t)kH, 1};
@@ -157,29 +176,33 @@ public:
 		}
 		VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 		bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-		vkBeginCommandBuffer(cmd_, &bi);
+		vkBeginCommandBuffer(j.cmd, &bi);
 		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		b.image = cams_, b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 4};
 		b.oldLayout = camsReady_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 		b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+		vkCmdPipelineBarrier(j.cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 		if (copies)
-			vkCmdCopyBufferToImage(cmd_, staging_.buffer, cams_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copies, cp);
+			vkCmdCopyBufferToImage(j.cmd, j.staging.buffer, cams_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copies, cp);
 		b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-		vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+		vkCmdPipelineBarrier(j.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 		camsReady_ = true;
 		drawn_ = 0;
 		for (int e = 0; e < 2; e++)
 			if (target[e] >= 0)
-				DrawEye(eye[e], targets_[target[e]], img);
-		vkEndCommandBuffer(cmd_);
+				DrawEye(j, eye[e], targets_[target[e]], img);
+		vkEndCommandBuffer(j.cmd);
 		VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-		si.commandBufferCount = 1, si.pCommandBuffers = &cmd_;
-		if (Bad(vkQueueSubmit(queue_, 1, &si, fence_), "a submit") || Bad(vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 10000000000ull), "a fence"))
+		si.commandBufferCount = 1, si.pCommandBuffers = &j.cmd;
+		return !Bad(vkQueueSubmit(queue_, 1, &si, j.fence), "a submit");
+	}
+	bool Wait(int job = 0)
+	{
+		if (Bad(vkWaitForFences(dev_, 1, &job_[job].fence, VK_TRUE, 10000000000ull), "a fence"))
 			return false;
-		vkResetFences(dev_, 1, &fence_);
+		vkResetFences(dev_, 1, &job_[job].fence);
 		return true;
 	}
 
@@ -189,7 +212,7 @@ private:
 	static constexpr float kLens = 320;
 	static const VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	static const int kMaxIndices = (kCols - 1) * (kRows - 1) * 6;
-	static const int kDepthBytes = kVerts * 4; //!< a camera's part of depths_: two 16-bit numbers a vertex, the first one used
+	static const int kDepthBytes = kVerts * 4; //!< a camera's part of a job's depths: two 16-bit numbers a vertex, the first one used
 	struct Vertex
 	{
 		float dir[3], at[2], inside; //!< inside: pixels to the edge of what the lens lights
@@ -218,6 +241,12 @@ private:
 		VkDeviceMemory memory = VK_NULL_HANDLE;
 		uint8_t *map = nullptr;
 	};
+	struct Job //!< what a picture on its way needs of its own
+	{
+		Buffer staging, depths;
+		VkCommandBuffer cmd = VK_NULL_HANDLE;
+		VkFence fence = VK_NULL_HANDLE;
+	};
 	struct Target
 	{
 		VkImage image = VK_NULL_HANDLE;
@@ -236,7 +265,7 @@ private:
 	// Most of the rest was the triangles, not the pixels (5.4 of 8.8 ms, 2026-12-25), so each draw has only those that can add something:
 	// the second time round none that gave all there was the first time, in the depth only what can cover, and the first
 	// camera's middle, with nothing under it, at once in both.
-	void DrawEye(const Eye &eye, const Target &t, const uint8_t *const img[4])
+	void DrawEye(const Job &j, const Eye &eye, const Target &t, const uint8_t *const img[4])
 	{
 		VkClearValue clear[2] = {};
 		clear[0].color.float32[0] = clear[0].color.float32[2] = 128 / 255.0f; // neutral chroma; G and A start empty
@@ -244,15 +273,15 @@ private:
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
 		rb.renderPass = pass_, rb.framebuffer = t.fb, rb.renderArea.extent = {(uint32_t)kW, (uint32_t)kH};
 		rb.clearValueCount = 2, rb.pClearValues = clear;
-		vkCmdBeginRenderPass(cmd_, &rb, VK_SUBPASS_CONTENTS_INLINE);
+		vkCmdBeginRenderPass(j.cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
 		const VkClearAttachment depth{VK_IMAGE_ASPECT_DEPTH_BIT, 0, clear[1]}; // (not by the render pass: see there)
 		const VkClearRect all{rb.renderArea, 0, 1};
-		vkCmdClearAttachments(cmd_, 1, &depth, 1, &all);
-		vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
+		vkCmdClearAttachments(j.cmd, 1, &depth, 1, &all);
+		vkCmdBindDescriptorSets(j.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
 		// The whole picture, always. Beyond it vrcompositor stretches its edge, so an edge left undrawn (black) came into view
 		// on fast head turns (until 2026-12-18 the provider drew only to 64 degrees on the nose side; issue #112).
 		const VkRect2D part{{0, 0}, {(uint32_t)kW, (uint32_t)kH}};
-		vkCmdSetScissor(cmd_, 0, 1, &part);
+		vkCmdSetScissor(j.cmd, 0, 1, &part);
 		const int slices = 8;
 		int slice = -1;
 		for (int round = 0; round < 2; round++)
@@ -267,17 +296,17 @@ private:
 				p.from[3] = (float)slice / slices;
 				p.view[0] = focal_ / (kW / 2), p.view[1] = focal_ / (kH / 2), p.view[2] = 0.999f / slices, p.view[3] = eye.gain[c];
 				p.look[0] = (float)c, p.look[1] = round ? 0.0f : 1.0f;
-				const VkBuffer vb[2] = {vertices_.buffer, depths_.buffer};
+				const VkBuffer vb[2] = {vertices_.buffer, j.depths.buffer};
 				const VkDeviceSize off[2] = {(VkDeviceSize)c * kVerts * sizeof(Vertex), (VkDeviceSize)c * kDepthBytes};
-				vkCmdBindVertexBuffers(cmd_, 0, 2, vb, off);
-				vkCmdBindIndexBuffer(cmd_, indices_.buffer, (VkDeviceSize)c * kMaxIndices * 2, VK_INDEX_TYPE_UINT16);
+				vkCmdBindVertexBuffers(j.cmd, 0, 2, vb, off);
+				vkCmdBindIndexBuffer(j.cmd, indices_.buffer, (VkDeviceSize)c * kMaxIndices * 2, VK_INDEX_TYPE_UINT16);
 				const auto draw = [&](VkPipeline pl, Part first, Part end) {
 					if (part_[c][end] == part_[c][first])
 						return;
-					vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+					vkCmdBindPipeline(j.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
 					// after the pipeline: Mesa's software driver loses for a stage what came before the first pipeline with it
-					vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
-					vkCmdDrawIndexed(cmd_, part_[c][end] - part_[c][first], 1, part_[c][first], 0, 0);
+					vkCmdPushConstants(j.cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
+					vkCmdDrawIndexed(j.cmd, part_[c][end] - part_[c][first], 1, part_[c][first], 0, 0);
 					drawn_ += part_[c][end] - part_[c][first];
 				};
 				if (round) {
@@ -288,16 +317,15 @@ private:
 					draw(depthOnly_, kSome, kFaint), draw(solid_, kWhole, kSome), draw(blend_, kSome, kNothing);
 				}
 			}
-		vkCmdEndRenderPass(cmd_);
+		vkCmdEndRenderPass(j.cmd);
 	}
 
-	// the cameras' depth -> their vertices' distances
-	void Surface(const uint16_t *const vertex[4], const float *turn, const float *from = nullptr)
+	// the surface -> the cameras' vertices' distances
+	void Distances(Job &j)
 	{
-		surface_.Build(vertex, turn, from);
 		for (int c = 0; c < 4; c++) {
 			const uint16_t *inv = surface_.Vertices(c);
-			uint32_t *o = (uint32_t *)(depths_.map + (size_t)c * kDepthBytes);
+			uint32_t *o = (uint32_t *)(j.depths.map + (size_t)c * kDepthBytes);
 			for (int i = 0; i < kVerts; i++)
 				o[i] = inv[i];
 		}
@@ -389,7 +417,10 @@ private:
 		VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
 		ca.commandPool = cmdPool_, ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ca.commandBufferCount = 1;
 		VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-		return !Bad(vkAllocateCommandBuffers(dev_, &ca, &cmd_), "a command buffer") && !Bad(vkCreateFence(dev_, &fi, nullptr, &fence_), "a fence");
+		for (Job &j : job_)
+			if (Bad(vkAllocateCommandBuffers(dev_, &ca, &j.cmd), "a command buffer") || Bad(vkCreateFence(dev_, &fi, nullptr, &j.fence), "a fence"))
+				return false;
+		return true;
 	}
 
 	bool Make(Buffer &b, VkDeviceSize size, VkBufferUsageFlags usage)
@@ -409,9 +440,11 @@ private:
 
 	bool Buffers(const RayFn &ray, const float centre[4][2])
 	{
-		if (!Make(staging_, (VkDeviceSize)4 * kW * kH, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
-		    !Make(vertices_, (VkDeviceSize)4 * kVerts * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
-		    !Make(depths_, (VkDeviceSize)4 * kDepthBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
+		for (Job &j : job_)
+			if (!Make(j.staging, (VkDeviceSize)4 * kW * kH, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
+			    !Make(j.depths, (VkDeviceSize)4 * kDepthBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
+				return false;
+		if (!Make(vertices_, (VkDeviceSize)4 * kVerts * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
 		    !Make(indices_, (VkDeviceSize)4 * kMaxIndices * 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
 			return false;
 		for (int c = 0; c < 4; c++) {
@@ -449,7 +482,9 @@ private:
 		surface_.Configure(dirs, camPos_);
 		const std::vector<uint16_t> room(kVerts, (uint16_t)(Q1CAM_VIEW_SCALE / 3)); // until there is a depth
 		const uint16_t *const all[4] = {room.data(), room.data(), room.data(), room.data()};
-		Surface(all, nullptr);
+		surface_.Build(all, nullptr, nullptr);
+		for (Job &j : job_)
+			Distances(j);
 		surface_.Reset();
 		return true;
 	}
@@ -629,9 +664,8 @@ private:
 	VkDevice dev_ = VK_NULL_HANDLE;
 	VkQueue queue_ = VK_NULL_HANDLE;
 	VkCommandPool cmdPool_ = VK_NULL_HANDLE;
-	VkCommandBuffer cmd_ = VK_NULL_HANDLE;
-	VkFence fence_ = VK_NULL_HANDLE;
-	Buffer staging_, vertices_, depths_, indices_;
+	Job job_[kJobs];
+	Buffer vertices_, indices_;
 	HeadSurface surface_;
 	float dirs_[4][kVerts][3];
 	uint32_t part_[4][kParts + 1] = {}; //!< each camera's mesh: where the indices of its parts start, and end

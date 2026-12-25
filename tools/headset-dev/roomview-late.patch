@@ -1,0 +1,69 @@
+TEST ONLY, for q1-ptprovider (docs/passthrough.md, "Black for a late picture"); never commit it applied. The files are made as steamos:
+ - "MS EVERY" in /tmp/q1-pt-late: one picture of the room view in EVERY comes MS ms later;
+ - /tmp/q1-pt-hold: no new picture while it is there (2 s: the room view ends);
+ - PT_PATTERN=6: blocks of gray in place of the cameras, for roomview-place.py;
+ - /run/ptflash/stages, when that folder is there: when each picture arrived, was taken, had its pose, its depth, went to the GPU, was given.
+
+diff --git a/src/camtap/ptprovider.cpp b/src/camtap/ptprovider.cpp
+index 2515328..44e639f 100644
+--- a/src/camtap/ptprovider.cpp
++++ b/src/camtap/ptprovider.cpp
+@@ -79,6 +79,28 @@ static int64_t NowNs()
+ 
+ static void OnSig(int) { g_quit = 1; }
+ 
++// TEST ONLY: "MS EVERY" in /tmp/q1-pt-late: a picture in EVERY comes MS later
++static void TestLate()
++{
++	static int count;
++	int ms = 0, every = 0;
++	if (FILE *f = fopen("/tmp/q1-pt-late", "r")) {
++		if (fscanf(f, "%d %d", &ms, &every) == 2 && every > 0 && ++count % every == 0)
++			usleep(std::min(ms, 1500) * 1000);
++		fclose(f);
++	}
++}
++// TEST ONLY: a line a picture in /run/ptflash/stages: arrival, our start, pose, depth, submitted, published (CLOCK_MONOTONIC, us)
++static void TestStages(const int64_t *at, int n)
++{
++	static FILE *f = fopen("/run/ptflash/stages", "a");
++	if (!f)
++		return;
++	for (int i = 0; i < n; i++)
++		fprintf(f, "%lld ", (long long)(at[i] / 1000));
++	fputc('\n', f), fflush(f);
++}
++
+ static bool Running(const char *comm)
+ {
+ 	bool found = false;
+@@ -750,6 +772,8 @@ int main()
+ 			l.unlock();
+ 			const bool drawn = gpu.Wait(f.job);
+ 			f.times.Did(Late::Gpu);
++			TestLate();
++			f.times.Did(Late::Gpu), TestStages(f.times.at, 6);
+ 			l.lock();
+ 			if (!drawn) {
+ 				fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
+@@ -765,6 +789,10 @@ int main()
+ 	const int64_t period = 1000000000LL / hz;
+ 	int64_t next = NowNs();
+ 	while (!g_quit) {
++		if (access("/tmp/q1-pt-hold", F_OK) == 0) { // TEST ONLY: no new picture while it is there
++			usleep(2000);
++			continue;
++		}
+ 		int64_t now = NowNs();
+ 		if (now - lastBeat > 1000000000LL) { // keep the producer (libq1camtap) awake
+ 			lastBeat = now;
+@@ -873,6 +901,9 @@ int main()
+ 				if (pattern == 5)
+ 					WriteYuv(im, [&](int x, int y) { return gridLuma[c][(size_t)y * kW + x]; },
+ 					         [&](int x, int y) { return gridRed[c][(size_t)y * kW + x] != 0; });
++				else if (pattern == 6) // TEST ONLY: blocks of 20 pixels, each of a gray of its own
++					WriteYuv(im, [](int x, int y) { return (uint8_t)(30 + ((x / 20 * 7919u ^ y / 20 * 104729u) * 2654435761u >> 24) * 200 / 255); },
++					         [](int, int) { return false; });
+ 				else if (pattern >= 3) { // the whole buffer filled with one RGBA value (3: 255,0,0,255; 4: 0,0,255,255)
+ 					for (size_t o = 0; o + 4 <= im.len; o += 4)
+ 						im.map[o] = pattern == 3 ? 255 : 0, im.map[o + 1] = 0, im.map[o + 2] = pattern == 3 ? 0 : 255,
