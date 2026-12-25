@@ -50,6 +50,7 @@
 #include "common/process.h"
 #include "common/saves_migration.h"
 #include "encore/kernel.h"
+#include "encore/outcome.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
 #include "encore/sideload.h"
@@ -537,26 +538,34 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   download::Manager assets(here.data, [] {}, {}, false);  // files a game asks for while it runs
   if (account) assets.set_account(key);
   const auto on_demand = download::asset_launcher_handler(assets, here.data, here.games, install->directory, key);
-  Process process;
   const auto engine = paths::executable().parent_path() / "encore-engine";
-  process.spawn(engine,
-                {"--game", install->directory.string(), "--package", install->plan.package, "--log", log.string(), "--account", key,
-                 "--parent-pid", std::to_string(current_process_id())},
-                console, false,
-                [&](const Json& request) {
-                  const auto op = str(request, "op");
-                  // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
-                  if (op == "asset.download" && (!install->plan.assets_complete || install->plan.local)) return Json{{"ok", false}};
-                  if (op.starts_with("asset.")) return on_demand(request);
-                  if (op == "launch_details") return Json{{"details", launch_details_json(LaunchDetails{})}};  // from the library, as pressed there
-                  if (op == "launch_other_app") return Json{{"success", false}};
-                  return broker->handle(request);
-                },
-                environment, unset);
-  say({{"started", true}, {"log", log.string()}});
   std::optional<int> exit;
-  for (bool asked = false; !(exit = process.wait(250));)
-    if (stopping && !asked) asked = process.request_stop();
+  for (int starts = 1;; ++starts) {
+    Process process;
+    const auto since = std::chrono::steady_clock::now();
+    process.spawn(engine,
+                  {"--game", install->directory.string(), "--package", install->plan.package, "--log", log.string(), "--account", key,
+                   "--parent-pid", std::to_string(current_process_id())},
+                  console, false,
+                  [&](const Json& request) {
+                    const auto op = str(request, "op");
+                    // without Meta's full list, whether a file is paid for is unknown: it is not fetched (docs/quest-games.md, "Ownership")
+                    if (op == "asset.download" && (!install->plan.assets_complete || install->plan.local)) return Json{{"ok", false}};
+                    if (op.starts_with("asset.")) return on_demand(request);
+                    if (op == "launch_details") return Json{{"details", launch_details_json(LaunchDetails{})}};  // from the library, as pressed there
+                    if (op == "launch_other_app") return Json{{"success", false}};
+                    return broker->handle(request);
+                  },
+                  environment, unset);
+    if (starts == 1) say({{"started", true}, {"log", log.string()}});
+    for (bool asked = false; !(exit = process.wait(250));)
+      if (stopping && !asked) asked = process.request_stop();
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - since).count();
+    if (stopping || !encore::Outcome::again(*exit, long(seconds), starts)) break;
+    venture::log::warn("play", "The game stood still {} s after its start: started again", seconds);
+    library::rotate_log(log);  // the log of the start that failed stays, as the one before
+    library::rotate_log(console);
+  }
   const auto tail = runtime_failure_tail(log, console);
   if (library::refused_entitlement(log)) throw Failure("not-owned", "The game closed: Meta says that this account does not own it");
   if (*exit && !stopping) throw Failure(encore::error_word(tail, "stopped"), library::runtime_failure(tail, *exit));

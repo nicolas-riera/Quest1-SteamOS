@@ -1091,3 +1091,47 @@ def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
 def test_games_run_at_the_headsets_own_rate():
     """72 frames a second at the most, at 90 Hz too, until 2026-12-24."""
     assert "VENTURE_FRAME_RATE" not in (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+
+
+def test_a_game_that_stands_still_in_its_collector_is_ended_and_started_again_once(build_native):
+    """encore/still.h: all stopped threads and the main one where they were 6 s before, the main one waiting. Nothing else is a standstill:
+    not a load without frames, not a long collection, not the dashboard. And encore-cli starts it again once, if it was only starting."""
+    exe = build_native('#include "encore/still.h"\n#include "encore/outcome.h"\n#include <cassert>\n' + r"""
+    using encore::GuestPlace, encore::Still;
+    int main() {
+        const GuestPlace main_waits{1000, 0x6a00fa2298, 0x55c1500860, true, false, true}, held{1040, 0x6a00ee6070, 0x56bf6015b0, false, true, true};
+        const std::vector<GuestPlace> stuck{{1, 0, 0}, main_waits, {1001, 1, 2, false, false, true}, held};
+        auto after = [](std::vector<GuestPlace> a, std::vector<GuestPlace> b, int seconds = 20, bool excluded = false) {  // when it says so, or -1
+            Still s;
+            assert(!s.poll(0, 500, false, [] { return std::vector<GuestPlace>{}; }));
+            for (int t = 0; t <= seconds; ++t) if (s.poll(t, 500, excluded, [&] { return t < 9 ? a : b; })) {
+                assert(!s.poll(t + 60, 500, excluded, [&] { return b; }));  // once
+                return t;
+            }
+            return -1;
+        };
+        assert(after(stuck, stuck) == 12);
+        assert(after(stuck, stuck, 11) == -1 && after(stuck, stuck, 60, true) == -1);
+        auto other = stuck;
+        other[2].pc = 9;  // a thread that nobody stopped goes on: no sign of life of the game's
+        assert(after(stuck, other) == 12);
+        auto works = stuck;
+        works[1].waiting = false;  // a collection that takes long
+        assert(after(works, works, 60) == -1);
+        auto moves = stuck;
+        moves[1].sp -= 64;
+        assert(after(stuck, moves, 17) == -1);
+        const std::vector<GuestPlace> loads{main_waits, {1001, 1, 2, false, false, true}};  // nobody stopped: a load, a dialogue
+        assert(after(loads, loads, 60) == -1 && after({}, {}, 60) == -1);
+        Still s;  // frames come: from the beginning
+        std::uint64_t frames = 1;
+        for (int t = 0; t < 200; ++t) assert(!s.poll(t, frames += t % 5 == 0, false, [&] { return stuck; }));
+        using encore::Outcome;
+        assert(Outcome::again(Outcome::kStandsStill, 40, 1) && !Outcome::again(Outcome::kStandsStill, 40, 2));
+        assert(!Outcome::again(Outcome::kStandsStill, 600, 1) && !Outcome::again(0, 40, 1) && !Outcome::again(1, 40, 1));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src")))
+    subprocess.run([exe], check=True)
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    loop = cli[cli.index("for (int starts = 1;; ++starts)"):]
+    # not after the player closed it, and the failed start's log is kept
+    assert loop.index("if (stopping || !encore::Outcome::again(") < loop.index("library::rotate_log(log)") < loop.index("runtime_failure_tail")
