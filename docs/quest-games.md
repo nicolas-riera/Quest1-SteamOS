@@ -305,11 +305,18 @@ controllers, 13 s a scene, one run each [M]:
 | alone; with the spectator | 71.6; 71.5 | 71.9 with the spectator |
 | room view; with the spectator | 51.2; 50.0 | 65.2; 58.6 |
 | dashboard, Steam's pages changed and scrolled; with the spectator | 56.8; 35.6 | 68.7; 66.5 |
-| SteamVR's settings scrolled; with the spectator | 68.2; 58.8 | 64.8; 53.0 |
+| SteamVR's settings open, still; with the spectator | 68.2; 58.8 | 64.8; 53.0 |
 
-(The dashboard in turn has a stall of 2.7 s in it, below. Another run beside the wait had 65.5, 53.6, 65.5 and 58.7 in the last four.) SteamVR's settings are the one scene that is not better for it. The spectator had 35.8 to 35.9 pictures a second everywhere, Monado no late commit.
+(The dashboard in turn has a stall of 2.7 s in it, below. Another run beside the wait had 65.5, 53.6, 65.5 and 58.7 in the last four.) SteamVR's settings are the one scene that is not better for it, and it was not what it was called: see below. The spectator had 35.8 to 35.9 pictures a second everywhere, Monado no late commit.
 
-**What still keeps these scenes from 72 is the GPU**, 95 to 98 % busy with the dashboard in use, in ms of each 13.9: the game 5.5, Monado's warp 3.4, vrcompositor 1.6, Steam's page 1.5, the engine's copy 0.8 [M]. Nearly every slow frame of the game's waits at its end, for SteamVR; hardly one for memory.
+**SteamVR's settings really scrolled: 39 to 46 frames a second** (2026-12-25) [M]. The bench had scrolled down only, a page of 105 pixels stood still after its first second. With the page going up and down all the time, vrcompositor at 69 to 72: the game had 43.7, 46.4 and 43.6
+alone, 39.3, 42.3, 40.5 and 38.9 with the spectator. The still page gave 63 to 65 and 52 to 60 in the same hour. The GPU is 83 to 92 % busy in the second that was traced, in ms of each 13.9: the warp 3.2 to 4.7, the game 3.1 to 3.8, vrcompositor 2.9 to 4.3 (1.9 to 2.3 with the still page),
+vrwebhelper, which draws the page, 0.35 to 0.4. Nearly every slow frame waits in xrEndFrame. This is now the worst scene known, and open.
+
+vrwebhelper waiting for the GPU while three of its submissions are on their way (branch perf/hold-104, meant for its pages 370 pictures behind, 3.3 ms each) does nothing for it: 46.4 and 43.6 with it against 43.7 alone, 40.5 and 38.9 against 39.3 and 42.3 with the spectator, and it draws the same 53 to 65
+batches a second either way. Whether it was behind at all in these runs was not looked at. Not kept.
+
+**What still keeps the dashboard's scenes from 72 is the GPU**, 95 to 98 % busy with the dashboard in use, in ms of each 13.9: the game 5.5, Monado's warp 3.4, vrcompositor 1.6, Steam's page 1.5, the engine's copy 0.8 [M]. Nearly every slow frame of the game's waits at its end, for SteamVR; hardly one for memory.
 
 **The size a song is drawn at.** Beat Saber's song has 1008x1120 an eye here: its menu draws 1.2 times what it is told, so it is told 1/1.2 of 1216x1344 ("The field of view"). Told the whole size, as Horizon OS did, the song has 1216x1344 and 65 to 69 frames a second alone, 52 with the room view
 [M, `VENTURE_EYE_SCALE=off`]. Foveation is what the game asks for, level 3 of 4, and works.
@@ -406,7 +413,8 @@ with none of them: the engine's 32-bit side has no Vulkan [R].
 **Said before the download** (2026-12-25). Such a game of the store was downloaded whole, and refused at its start only (seen with one, a free demo). What Venture's code reads of Meta's answers has
 nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
 requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. The page then says "32-bit apps do not run" and offers no "Install". An end
-that does not come, or cannot be read, holds nothing up. Made-up APKs [T]; **Meta's servers not asked yet**, it takes a signed-in headset.
+that does not come, or cannot be read, holds nothing up. Made-up APKs [T], and Meta's servers [M]: a 32-bit demo is refused after 3 s and nothing of it is written; 7 of the first 32 games of a
+library's 75 for this headset are 32-bit. The question takes 2 to 5 s for most, 33 s once.
 
 ## Ownership
 
@@ -509,7 +517,11 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   Steam [T], not on the headset: the names and arguments of Steam's functions are from memory [G].
 - **What an uninstalled game takes with it** (2026-12-25), besides its files, cache and pictures: its empty folders and its last two logs (`encore/leftovers.h`), and the 72 Hz that `driver_quest1`
   wrote for it in SteamVR's settings ("72, whatever the panels run at"). When its entry leaves SteamVR's manifest, `encore-setup.py` has SteamVR forget it (`vrdash forget KEY`), or changes the file itself
-  while SteamVR is down. Its saves stay, the time its trial was played, and what else was set for it in SteamVR [T]; not on the headset yet.
+  while SteamVR is down. Its saves stay, the time its trial was played, and what else was set for it in SteamVR [T]. On the headset, SteamVR running [M]: a game installed, run and
+  uninstalled leaves none of these, and the other game's rate stays.
+
+  That game was the second to run at all here, a small 64-bit one made with Unity (204 MB, 960 to 1180 MB of its memory swapped out), at Horizon OS's 1216x1344 an eye, in its first scene: 57 to 65 frames a second alone in three runs, 54 to 71 with the spectator in four, and in one run 43 and 40 with the
+  room view, 43 and 34 with the dashboard, whose pages hardly changed in that run. Its picture was looked at once, in a snapshot; it was not played.
 - A game started from Steam has no window of ours: `encore play ID`, with the same question to Meta. If it does not run, the window opens on its page with the
   reason.
 - Words in the 29 languages: `src/q1lang/lang`, `encore.*`.
@@ -702,7 +714,7 @@ vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds a
 `encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.
 
 **Does it tremble more?** How far from the time a frame's pose was made for the frame is shown, from the driver's own reports (it makes one when its prediction moved by 3 ms or more), in the menu: at 104 Hz with the lock 0.1 ms on average, spread 12.2; at 72 Hz without it 0.1 and 11.5. No worse. But in both the driver's
-prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the hands and the head's movement shift is not [G]. Open.
+prediction goes up and down between 26 and 83 ms and does not settle, in a game that keeps its rate. The turns of the head are made right by Monado; what the head's movement shifts is not [G]. What does it, and what was done: [direct-scanout.md](direct-scanout.md), "the pose prediction glides".
 
 ## The start of a game
 

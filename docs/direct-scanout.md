@@ -200,6 +200,90 @@ net motion over 50 ms, the largest prediction error) and o took estimates 0.7 de
 head turned less than 5 deg/s over each of the two 50 ms spans before the frame's pose time. What remains is the
 warp's own limit: it turns the image, it does not move the eyes (tilting moves them sideways by centimetres).
 
+### 2026-12-25: the pose prediction glides
+
+In Beat Saber's menu the prediction went up and down between 26 and 83 ms, at 72 Hz as at 104 with the lock (quest-games.md, "Does it
+tremble more?"). Read in the code and in the logs we have, then modelled; **not measured on the headset yet**.
+
+**Whose estimate it is.** Ours. driver_quest1 gives vrcompositor the head's pose already predicted and without velocities, so vrcompositor
+adds nothing to it. It is the head's only: the controllers and the hands are given to SteamVR with their velocities and a time, and
+SteamVR predicts them itself. A wrong prediction of the head is made right by Monado's warp for its turning; for its movement it is not, and
+all that is near shifts, the hands too.
+
+**Why it does not settle.** With a steady path from the pose to the panels it settles, in the model, at 72 and at 104 Hz. With a path that comes
+and goes by a period it swings as it was seen to: 22 to 79 ms with one or two periods for 0.4 s, every 2 s. In a log of the game
+from 2026-12-24, 21 of the 30 reports of late frames are of 9 ms and more, and 23 of the 36 of early ones just over the 5 ms that make a report: the frames
+get early little by little, then late by a period at once.
+
+**What moves the path in a game** [M], the same day, Beat Saber with the recorded head, each frame's times written by bench builds of the
+driver and of Monado. In a song at 72 Hz hardly anything does: 34 to 39 ms, and the prediction settles. While the game loads and in its menu,
+(1) vrcompositor's frame is late for 0.3 to 1 s when the scene changes or the GPU is full, and (2) Monado's waiting frame, "Open: the waiting frame"
+below. And at 90 and 104 Hz with the lock, all the time, (3) the panels' own rate: "72 in other panels" below.
+
+**What the correction added.** Each slip is a step in the picture, and nothing can be done about it here: it is known 0.2 s later. But the
+prediction then followed in one step, a second one, and a third when the path came back. Steps of more than 4 ms per minute in the model, at 72 Hz, those
+of the path and those the prediction added, and the error's spread (a script of that day, not kept; the test below has the same paths):
+
+| the path | before | glides | spread before, glides |
+| --- | --- | --- | --- |
+| a period late for 0.2 s, every 2 s | 49 + 31 | 50 + 0 | 5.0, 5.5 ms |
+| one or two for 0.4 s | 50 + 43 | 50 + 0 | 9.0, 9.8 |
+| for 1 s | 37 + 35 | 38 + 0 | 5.5, 5.9 |
+| for 4 s, every 8 s | 9 + 12 | 9 + 0 | 3.2, 3.5 |
+| early little by little, a period in 3.5 s | 17 + 48 | 17 + 0 | 4.9, 5.3 |
+| the same in 1 s | 59 + 119 | 59 + 0 | 6.0, 6.4 |
+
+So the prediction moves by 0.07 ms per ms now (`q1_pose_predict_glide`): a movement is 7 % faster or slower for the 0.2 s that a period takes. The
+range it goes through stays as wide: it follows the path. Waiting until a slip has lasted 2, 4 or 6 averages was tried in the model too: steps
+mostly stay (0 to 40 a minute), and with slips of 1 s and more the poses are wrong by more (5.5 ms to 6.5, 7.1, 7.5).
+
+**Made up for twice.** After a report Monado left 24 frames out, those that still have the old prediction. The wait is a time: up to 90 ms from the pose to the panels, 100
+until the file is written, ~140 until the driver has read it. 24 frames are 334 ms at 72 Hz but 231 at 104. It is 340 ms now, and the glide's
+time. This is a fault of its own, not the cause of the swing: at 72 Hz the swing was the same.
+
+`test_pose_age.c` runs both sides on made-up frame times at 72, 90 and 104 Hz; it fails with the step, and with 231 ms.
+
+**On the headset** [M], 2026-12-25, Beat Saber with the recorded head, one run each at 72 Hz. Steps over 4 ms a minute that the prediction added: 28 while the game loads and in its menu, 4 in
+the song and its scenes; with the glide none. The path's own, 106 and 149 a minute in the two runs, stay. The error's spread while it loads was 6.7 ms in the one run and 10.1 with the glide, but the runs differ: replayed on the
+frames of either run, the glide costs 0.7 and 2.0 ms there and 0.1 to 0.2 in the song. The replay of the old rule on the first run gives what that run had (30 steps for 28).
+
+### 2026-12-25: 72 in other panels, the pose for the vsync that shows it
+
+A Quest game has 72 frames a second whatever the panels' rate (quest-games.md, "72, whatever the panels run at"). They are made evenly and shown at the panels' vsyncs, so from one frame to the next the way from the
+pose to the panels is up to a period longer or shorter: at 104 Hz by more than 4 ms at nearly every frame. The prediction is an average, and was right for none of them. Monado's warp makes the head's turning right; its movement it does not.
+
+So while that lock runs beside another rate, `driver_quest1` predicts the pose for the panels' own moment nearest to now + the prediction (`q1_pose_at_vsync`; Monado's vsync page, and half a period after the vsync, when Monado says a picture is
+shown). The prediction still glides; only the moment is chosen. Never earlier than the frame before's, 20 to 90 ms ahead; without the page, or with one older than 0.5 s, it is as before.
+
+By turns on the headset [M], the same day, the glide in all of them; the last 39 s of a song, alone and with the spectator:
+
+| Panels | | steps over 4 ms a minute | error, mean and spread | new frames, late commits |
+| --- | --- | ---: | ---: | --- |
+| 104 Hz | now + the prediction | 4075, 4092 | -0.4 ms, 3.0; -0.5, 3.0 | 71.7, 71.7 fps; 0 |
+| 104 Hz | the panels' moment | 612, 743 | -0.6, 2.5; -0.5, 2.8 | 71.7, 71.8; 0 |
+| 90 Hz | now + the prediction | 1080, 1089 | -0.5, 3.3; -0.3, 3.3 | 71.7, 71.7; 0 |
+| 90 Hz | the panels' moment | 338, 166 | -0.4, 2.2; -0.2, 1.6 | 71.8, 71.8; 0 |
+
+While the game loads and in its menu: at 104 Hz 925 and 1012 against 1453 and 1394, at 90 Hz nothing gained (606 and 483 against 509 and 460), vrcompositor's late frames are the steps there. What is left in a song is a prediction near the edge between two
+vsyncs. **At 72 Hz in 72 it is not used**: the way is the same for each frame, and that edge makes more steps than it takes away (replayed: 37 to 67 a minute). 80 Hz: made-up frames only [T]. Nobody has looked at it yet: what a person would see is something near, while
+the head moves sideways.
+
+### Open: the waiting frame after a load
+
+Monado lets one frame wait when two come in a period (`quest1_frame_queue.h`), and every frame is then a period late. It keeps doing so while more than 6 % of
+the last 256 ticks or so found no new frame, until fewer than 2 % do. Loading takes the share to 18 % [M]. From there that mean needs 3.6 s x ln(18 / 2), 8 s and more,
+while nothing is late any more: in a run at 72 Hz the frame was kept from second 19 to 43, though from 29 on there were 0 to 2 ticks a second without a frame (7 and 3 in
+two of them).
+
+**What would end it**: 144 ticks in a row that each brought a frame, the share set to 2 % then. On the arrivals and ticks of that run, 58 s of start and menu, a replay [G] has 12.6 % of the frames a
+period late instead of 22.8, and 88 irregular steps a minute instead of 69 (each time it catches up, a frame is skipped). Nothing changes in the song. At 104 Hz with the lock 16.8 % instead of 17.1:
+4 ticks in 13 have no frame there by design. **The replay is not the headset**: as the rule is, it finds 929 late frames where there were 1352. A direction, no amounts.
+Fewer ticks than 144 bring back what was mended on 2026-12-24, the rule that changes its mind: with 5 % of the ticks empty at random, at 104 Hz, 0.1 changes a minute now, 0.6 with 144, 7 with 72, 12 with 36.
+Counting a stall of the loading as one late frame does nothing (20.9 %).
+
+Not done for now: it gains some seconds after a load, nothing at 104 Hz, and this queue is what was unsteady the day before. Missing: a trace of a stream. The
+rule is the same for all of vrcompositor's frames, so a stream and the dashboard can meet it after any busy moment; with the dashboard over a song at 72 Hz no frame waited.
+
 ### 2026-11-07 evening: the warp ticks just before the vsync, display time 18 ms
 
 Worn with the 3 ms display time the user found the re-projection laggy when turning the head. Two findings:

@@ -261,12 +261,21 @@ bool XrBackend::LocateAhead(DriverPose_t &pose, XrPosef *xrPose)
 	pose.deviceIsConnected = true;
 	pose.result = TrackingResult_Running_OK;
 
-	XrTime when = Now() + (XrTime)predictNs;
-	{
-		timespec mono;
-		clock_gettime(CLOCK_MONOTONIC, &mono);
-		lastWhenNs = (int64_t)mono.tv_sec * 1000000000ll + mono.tv_nsec + (int64_t)predictNs;
+	timespec mono;
+	clock_gettime(CLOCK_MONOTONIC, &mono);
+	const int64_t monoNs = (int64_t)mono.tv_sec * 1000000000ll + mono.tv_nsec;
+	uint64_t ahead = predictNs;
+	if (!predictFixed) {
+		ahead = (uint64_t)(q1_pose_predict_glide(ahead / 1e6, predictToNs / 1e6, (monoNs - lastAheadNs) / 1e6) * 1e6);
+		predictNs = ahead;
 	}
+	lastAheadNs = monoNs;
+	int64_t vsync = 0, period = 0, lockAt, lockPeriod;
+	uint64_t count;
+	if (predictFixed || !q1_lock_clock(RateLock(), monoNs, &lockAt, &lockPeriod, &count) || !RealVsync(&vsync, &period, &count))
+		vsync = 0;
+	lastWhenNs = q1_pose_at_vsync(monoNs, (int64_t)ahead, vsync, period, lastWhenNs);
+	XrTime when = Now() + (XrTime)(lastWhenNs - monoNs);
 	XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
 	if (XR_FAILED(pxrLocateSpace(view, local, when, &loc)) ||
 	    !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {

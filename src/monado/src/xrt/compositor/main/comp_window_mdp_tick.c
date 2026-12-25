@@ -197,7 +197,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			st->age_ms_sum += age;
 			st->age_n++;
 			double report;
-			if (q1_pose_age_add(&D->pose_age, age, &report)) {
+			if (q1_pose_age_add(&D->pose_age, now, age, &report)) {
 				pose_age_tell(report);
 			}
 		}
