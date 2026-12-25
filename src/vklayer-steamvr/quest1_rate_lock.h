@@ -77,12 +77,13 @@ static inline void q1_lock_tick(struct q1_rate_lock *l, int64_t at, int64_t peri
 {
 	if (!period && !__atomic_load_n(&l->period_ns, __ATOMIC_RELAXED))
 		return;
-	__atomic_store_n(&l->seq, l->seq + 1, __ATOMIC_RELAXED);
+	const uint32_t s = l->seq | 1; // odd already: a vrcompositor died in the middle of this, and the page outlives it
+	__atomic_store_n(&l->seq, s, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	__atomic_store_n(&l->vblank_ns, at, __ATOMIC_RELAXED);
 	__atomic_store_n(&l->period_ns, period, __ATOMIC_RELAXED);
 	__atomic_store_n(&l->count, l->count + 1, __ATOMIC_RELAXED);
-	__atomic_store_n(&l->seq, l->seq + 1, __ATOMIC_RELEASE);
+	__atomic_store_n(&l->seq, s + 1, __ATOMIC_RELEASE);
 }
 
 //! The driver: vrcompositor's last vblank and how many there were; false: ask the panels

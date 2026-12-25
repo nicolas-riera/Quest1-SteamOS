@@ -65,6 +65,9 @@ int main(void)
 	// a writer that died in the middle of it does not hold the driver
 	l->seq = 7;
 	CHECK(!q1_lock_clock(d, now, &v, &p, &c));
+	// nor the next one's clock
+	q1_lock_tick(l, now, 13924000);
+	CHECK(q1_lock_clock(d, now, &v, &p, &c) && v == now);
 
 	CHECK(q1_lock_game_hz(104, 0) == 72 && q1_lock_game_hz(72, 0) == 72 && q1_lock_game_hz(60, 0) == 60);
 	CHECK(q1_lock_game_hz(60, 71.82f) == 60 && q1_lock_game_hz(90, 59.85f) == 72); // the panels' rate was changed since
