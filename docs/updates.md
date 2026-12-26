@@ -298,6 +298,11 @@ same rule. The version then starts on trial, as any other. On the headset: 3 min
 From the micro Linux it begins with the file system itself (`e2fsck -f -y`): nothing else checks it. Added after that run, not timed on
 the headset yet.
 
+**A version that failed, beside Meta's boot image (2026-12-26, read in the code)**: with a system that is started from a PC, `boot_a` and `boot_b`
+hold Meta's image. When a new version did not start there, the one before came back, but putting the boot partitions in order refused
+Meta's image (rightly) and ended the clean-up: an error at each start, and the failed version kept its gigabytes. A partition that
+does not hold our image is now left as it is, and the rest is done.
+
 ## The first installer's system
 
 It is the version called `legacy`: `/usr`, `/etc`... at the top of the file system. An update makes the new version beside

@@ -1027,6 +1027,28 @@ def test_metas_boot_image_is_never_overwritten(world):
     assert world.boot().id == "2-a2a2a2a"
 
 
+def test_a_trial_that_failed_is_put_in_order_beside_metas_boot_image(world, monkeypatch):
+    """The same layout, and the new version does not start: each start after it ended in an error, and the version stayed."""
+    import bootimg
+    import update
+    old, metas = world.sr().current(), b"ANDROID!" + b"\1" * 8192
+    for s in ("a", "b"):
+        with open(os.path.join(world.parts, "boot_" + s), "wb") as f:
+            f.write(metas)
+    assert world.make(2) == 0, read(world.tmp + "/log")
+    for _ in range(4):
+        b = world.boot()
+    assert b.id == old and world.sr().get("failed")[0] == "2-a2a2a2a"
+    monkeypatch.setattr(bootimg, "PARTS", world.parts)
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "a")
+    monkeypatch.setattr(update.Sysroot, "running", lambda self: old)
+    update.confirm(types.SimpleNamespace(top=world.top, device=None, timeout=1, steady=0))
+    assert not world.sr().valid("2-a2a2a2a") and world.sr().current() == old
+    for s in ("a", "b"):
+        with open(os.path.join(world.parts, "boot_" + s), "rb") as f:
+            assert f.read() == metas
+
+
 # --- a release that is replaced while it is installed (issue #171) -----------------------------------------------------
 
 def everything(w, vid):
