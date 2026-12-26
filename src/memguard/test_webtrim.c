@@ -49,6 +49,18 @@ int main(void)
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++) // less for a game, and never one without the other
 		assert(!WEBTRIM_UNITS[i].keep_mb == !WEBTRIM_UNITS[i].game_keep_mb && WEBTRIM_UNITS[i].game_keep_mb <= WEBTRIM_UNITS[i].keep_mb);
 	assert(WEBTRIM_GAME_MB <= WEBTRIM_WANTED_MAX_MB);
+	// a game that takes memory faster than what is cold is compressed makes room itself, down to what it works with, until there is some
+	assert(gamebrake_high(0, 1200, GAMEBRAKE_BELOW_MB, 1100 * mb) == -1);
+	assert(gamebrake_high(0, 1200, GAMEBRAKE_BELOW_MB - 1, 1100 * mb) == (1100 - GAMEBRAKE_STEP_MB) * mb);
+	assert(gamebrake_high(1, 1200, GAMEBRAKE_UNTIL_MB - 1, 1100 * mb) == (1100 - GAMEBRAKE_STEP_MB) * mb); // no going back and forth
+	assert(gamebrake_high(1, 1200, GAMEBRAKE_UNTIL_MB, 1100 * mb) == -1);
+	assert(gamebrake_high(1, 1200, 50, (GAMEBRAKE_KEEP_MB + 10) * mb) == GAMEBRAKE_KEEP_MB * mb);
+	assert(gamebrake_high(1, 1200, 50, GAMEBRAKE_KEEP_MB * mb) == -1);
+	assert(gamebrake_high(1, 0, 50, 1100 * mb) == -1); // no game: Steam is never held back
+	// little memory: the two games of 2026-12-26 stay (5.7 GB of swap free, 45 storage faults a second), and what is a danger ends as soon as before
+	assert(!low_ends(2, 2, 5700, 45) && !low_ends(5, 2, 5700, 45));
+	assert(low_ends(2, 2, 5700, LOW_FAULTS) && low_ends(2, 2, LOW_SWAP_MB - 1, 0) && low_ends(LOW_LONG_S, 2, 5700, 0));
+	assert(!low_ends(1.5, 2, 0, 9999));
 	puts("ok");
 	return 0;
 }

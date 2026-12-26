@@ -2325,7 +2325,7 @@ page allocator instead of the pools.
 Less memory used does not stop someone from opening one more thing. Linux 4.4 has no PSI, the kernel's OOM killer
 acts only once nothing at all can be reclaimed (long after the headset stopped answering), and Holo has no lmkd.
 `q1-memguard` (device/holo-perf.sh, built by tools/build-native.sh) reads `/proc/meminfo` and `/proc/vmstat` twice a
-second. When MemAvailable stays under 80 MB for 2 s, or under 200 MB while pages are read back from storage at 2000
+second. When MemAvailable stays under 80 MB for 2 s (12 s when nothing says danger, since 2026-12-26: quest-games.md, "Memory"), or under 200 MB while pages are read back from storage at 2000
 major faults a second or more for 3 s, it kills the biggest app process with at least 100 MB resident. Apps are
 flatpak apps (exe under `/app/`: Chromium) and games from Steam's library (exe under `steamapps/`); an app's child
 processes go first, so a Chromium tab goes before the browser. Steam, SteamVR, Monado, Meta's tracking and the

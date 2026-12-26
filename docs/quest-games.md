@@ -438,6 +438,19 @@ Beat Saber, one song, the panels at 104 Hz and SteamVR at 72, the recorded head,
 
 **Tried and left out: the frame's end on another thread** (`VENTURE_XR_ASYNC_END`, 0.8 ms of the render thread's): 68 to 71 pictures a second with it and 65 to 72 without, by turns in one song. A first comparison, a start of the game each, had said 61 and 69: the first start after SteamVR's is the slow one.
 
+### Two pictures over the whole view (2026-12-26)
+
+**Phantom: Covert Ops had 3 pictures a second while it loaded, and never got out of that state.** The GPU was busy all the time, and not with the game: Monado's warp took 8 to 10 ms of each 13.9 instead of 2.3, vrcompositor 2.9, the game 0.4; vrcompositor had 25 frames a second [M, `gpuexcl.py`]. The game hands
+over its scene at half its brightness, with a colour scale of 2, and its menus as a second picture as large as the view [M, its layers written down]. SteamVR's OpenXR has no colour scale, so the engine drew the scene by itself and handed it over as a translucent panel before each eye, and everything on the panels went through it, blended in linear light at each pixel, at
+every frame of the panels. The two are drawn in one now, once for each of the game's frames, and SteamVR is given one picture for the eyes, as from any game; a picture whose scale makes it transparent, as a fade between two, is left out (`encore/one_picture.h`, patch 33). Venture keeps them apart for a headset's runtime that is not ours.
+
+Started from Steam, the panels at 104 Hz, nobody wearing it [M]:
+
+| | shown a second | vrcompositor | Monado's warp |
+| --- | ---: | ---: | ---: |
+| before | 2.8 to 3.0 | 21 to 31 | 8.3 to 10.2 ms |
+| drawn in one | 49 to 62 | 71.8 | 2.6 to 2.7 ms |
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
@@ -556,9 +569,19 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - `encore-run` asks for 1500 MB before the engine starts, and memguard makes them of the interfaces, at once.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
-- Under 80 MB, or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
+- Under 80 MB when that is a danger (2026-12-26, below), or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
 - **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
   Not done: to be decided with the first game that needs it.
+
+**A game that takes memory faster than it is compressed (2026-12-26).** The Synth Riders demo and Pistol Whip, started from Steam, were ended 13 and 24 s after they came in front, before their first page: `q1-memguard` saw 49 and 65 MB available for 2 s. That was no danger: 5.7 GB
+of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from storage [M]. The interfaces had nothing left to give (21 and 123 MB), and the game took 50 MB a second, faster than the kernel compresses. Two changes:
+
+- **The game makes room itself.** Under 220 MB available, and until there are 320, `memory.high` of the cgroup of Steam's processes, where the game is, goes 64 MB a second under what they hold, never under 300 MB: the game's own cold pages are compressed, and what takes more there does that work first (`gamebrake_high`,
+  `src/memguard/q1_webtrim.h`).
+- **Little memory alone ends nothing for 12 s.** After 2 s as before with less than 512 MB of swap free or 400 pages a second read from storage (`low_ends`); a game that loads reads 100 to 200 of its own files.
+
+Synth Riders, started four times from Steam with 609 to 1222 MB available, was ended in none, and showed 62 to 71 pictures a second in its menu 100 s later, with 291 to 327 MB available; the least on the way was 45 [M]. (With 600 MB kept for it and 150 pages a second, one start of two was ended.) **Pistol Whip does not fit**: ended 45 s after its start with 58 MB available (issue #211), when the game and Steam together held 577 MB: the rest is its textures,
+which cannot be compressed.
 
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads

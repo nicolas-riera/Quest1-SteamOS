@@ -7,7 +7,7 @@
 // headset stopped answering. Android has lmkd for that; Holo has nothing.
 //
 // Every half second this reads /proc/meminfo and /proc/vmstat. When MemAvailable stays under LOW_MB for LOW_S
-// seconds, or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
+// seconds and that is a danger (low_ends in q1_webtrim.h, since 2026-12-26), or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
 // average over the last THRASH_S seconds (major faults, less those served by zram: see storage_faults), it kills the biggest app (resident memory, at least
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
 // from Steam's library (their exe under a steamapps/ folder) or from Encore (its engine runs them). An app's child processes go first (a Chromium tab is a
@@ -258,6 +258,33 @@ static void set_low(const char *cgroup, long mb)
 	write_str(path, val);
 }
 
+//! In a child: brings a cgroup's memory (its memory.current, `used` now) down to `high`, by writers side by side at a normal priority. A write of
+//! memory.high under the usage reclaims down to it there and then, in the writer.
+static void reclaim_to(const char *current, const char *memory_high, long long used, long long high, int writers)
+{
+	const struct sched_param normal = {.sched_priority = 0};
+	sched_setscheduler(0, SCHED_OTHER, &normal);
+	setpriority(PRIO_PROCESS, 0, 10);
+	// a game's step is large: several writers, each on a CPU of its own, share it in small ones and look at the usage
+	// before each. In one write each they went far past it: 700 MB to 4 instead of 300 (2026-12-25)
+	const long long step = (long long)WEBTRIM_STEP_MB << 20;
+	char val[64];
+	pid_t other = 1;
+	for (int i = 1; i < writers && other > 0; i++)
+		other = fork();
+	for (long long left = (used - high) / writers; left > 0 && read_into(current, val, sizeof(val)) > 0; left -= step) {
+		const long long now = atoll(val);
+		if (now <= high)
+			break;
+		snprintf(val, sizeof(val), "%lld", now - step > high ? now - step : high);
+		write_str(memory_high, val);
+	}
+	if (other == 0)
+		_exit(0);
+	while (wait(NULL) > 0)
+		;
+}
+
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
 //! shown, and a step of its trimming if memory is short while it is hidden.
 static void webtrim(double t, long avail_mb)
@@ -265,7 +292,8 @@ static void webtrim(double t, long avail_mb)
 	static double hidden_since;
 	static int trimming[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
-	static int gaming;
+	static int gaming, braking;
+	static pid_t braker;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16];
@@ -342,37 +370,38 @@ static void webtrim(double t, long avail_mb)
 		}
 		if (high < 0)
 			continue;
-		// A write of memory.high under the usage reclaims down to it there and then, in the writer: a child at a
-		// normal priority, since this process is real time. The limit goes right after, so that the UI's own
-		// allocations are never held back.
+		// In a child, since this process is real time. The limit goes right after, so that the UI's own allocations are never held back.
 		const pid_t pid = fork();
 		if (pid == 0) {
-			const struct sched_param normal = {.sched_priority = 0};
-			sched_setscheduler(0, SCHED_OTHER, &normal);
-			setpriority(PRIO_PROCESS, 0, 10);
-			// a game's step is large: several writers, each on a CPU of its own, share it in small ones and look at the usage
-			// before each. In one write each they went far past it: 700 MB to 4 instead of 300 (2026-12-25)
-			const int writers = wanted > 0 ? WEBTRIM_GAME_WRITERS : 1;
-			const long long step = (long long)WEBTRIM_STEP_MB << 20;
-			pid_t other = 1;
-			for (int i = 1; i < writers && other > 0; i++)
-				other = fork();
-			for (long long left = (used - high) / writers; left > 0 && read_into(path, val, sizeof(val)) > 0; left -= step) {
-				const long long now = atoll(val);
-				if (now <= high)
-					break;
-				snprintf(val, sizeof(val), "%lld", now - step > high ? now - step : high);
-				write_str(high_path, val);
-			}
-			if (other == 0)
-				_exit(0);
-			while (wait(NULL) > 0)
-				;
+			reclaim_to(path, high_path, used, high, wanted > 0 ? WEBTRIM_GAME_WRITERS : 1);
 			_exit(write_str(high_path, "max") == 0 ? 0 : 1);
 		}
 		reclaimer[u] = pid > 0 ? pid : 0;
 	}
 	gaming = wanted > 0;
+
+	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
+	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
+	char val[64];
+	if (braker > 0 && waitpid(braker, NULL, WNOHANG) != 0)
+		braker = 0;
+	if (braker > 0 || read_into(main_used, val, sizeof(val)) < 0)
+		return;
+	const long long used = atoll(val), high = gamebrake_high(braking, wanted, avail_mb, used);
+	if ((high >= 0) != braking) {
+		braking = high >= 0;
+		say("a game's own memory %s (%lld MB, %ld MB available)\n", braking ? "makes room" : "is left alone again", used >> 20, avail_mb);
+		if (!braking)
+			write_str(main_high, "max");
+	}
+	if (high < 0)
+		return;
+	braker = fork(); // (a child: the writer is the one that reclaims)
+	if (braker == 0) {
+		reclaim_to(main_used, main_high, used, high, 2);
+		snprintf(val, sizeof(val), "%lld", high);
+		_exit(write_str(main_high, val) == 0 ? 0 : 1);
+	}
 }
 
 static double now_s(void)
@@ -394,6 +423,7 @@ int main(void)
 
 	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d storage faults/s for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S);
+	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
 	double low_since = 0, thrash_since = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};
@@ -418,7 +448,7 @@ int main(void)
 
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
-		const int low = low_since && t - low_since >= LOW_S;
+		const int low = low_since && low_ends(t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
 		if ((avail_mb < THRASH_MB * 3 / 4 || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {

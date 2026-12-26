@@ -119,4 +119,34 @@ static inline long long webtrim_step(int hidden, double hidden_for_s, long avail
 	return used - step > keep ? used - step : keep;
 }
 
+// A game that takes memory faster than the kernel compresses what is cold: the web UIs have nothing left to give, and MemAvailable falls by 50 MB a
+// second. 2026-12-26: Synth Riders and Pistol Whip were ended so while they loaded (49 and 65 MB available for 2 s), with 5.7 GB of swap free, a
+// ratio of 5 in zram and 31 to 45 storage faults a second, which is no danger at all. The game makes room itself now: memory.high of the cgroup it is in
+// (Steam's processes', "main") goes under what that holds, so its own cold pages are compressed and whatever takes more memory there does that work
+// first. It goes away as soon as there is room. A game that has loaded does not notice: it takes no more.
+#define GAMEBRAKE_BELOW_MB 220
+#define GAMEBRAKE_UNTIL_MB 320
+#define GAMEBRAKE_STEP_MB 64
+#define GAMEBRAKE_KEEP_MB 300 // not under this. With 600 one start of Synth Riders in two was still ended, 535 MB held and 53 available
+
+//! The memory.high (bytes) of the cgroup that a game is in, or -1 for none. braking: it has one now.
+static inline long long gamebrake_high(int braking, long wanted_mb, long avail_mb, long long used)
+{
+	const long long keep = (long long)GAMEBRAKE_KEEP_MB << 20, high = used - ((long long)GAMEBRAKE_STEP_MB << 20);
+	if (wanted_mb <= 0 || avail_mb >= (braking ? GAMEBRAKE_UNTIL_MB : GAMEBRAKE_BELOW_MB) || used <= keep)
+		return -1;
+	return high > keep ? high : keep;
+}
+
+// Little memory available is a danger with nowhere to put more (the swap is full), with programs read back from storage, or when it lasts.
+#define LOW_SWAP_MB 512
+#define LOW_FAULTS 400 // (a game that loads reads 100 to 200 a second of its own files)
+#define LOW_LONG_S 12
+
+//! Whether MemAvailable under LOW_MB for low_s seconds ends the biggest app; after LOW_S at the earliest.
+static inline int low_ends(double low_s, double low_min_s, long swap_free_mb, double storage_faults_s)
+{
+	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= LOW_FAULTS || low_s >= LOW_LONG_S);
+}
+
 #endif
