@@ -105,8 +105,9 @@ static int app_ended(vr::IVRApplications *apps, const char *key)
 	       std::chrono::steady_clock::now() < until)
 		std::this_thread::sleep_for(kLook);
 	printf("vrdash: %s ended, state %d\n", key, int(state));
-	if (state == vr::EVRSceneApplicationState_None && !vr::VROverlay()->IsDashboardVisible())
-		vr::VROverlay()->ShowDashboard("");
+	vr::IVROverlay *ov = vr::VROverlay(); // none: SteamVR went at the same time (it crashed here, 2026-12-26)
+	if (ov && state == vr::EVRSceneApplicationState_None && !ov->IsDashboardVisible())
+		ov->ShowDashboard("");
 	return 0;
 }
 
@@ -141,7 +142,10 @@ static int forget_rate(const char *key)
 		return 1;
 	}
 	vr::EVRSettingsError e = vr::VRSettingsError_None;
-	vr::VRSettings()->RemoveKeyInSection(key, "preferredRefreshRate", &e);
+	vr::IVRSettings *settings = vr::VRSettings();
+	if (!settings)
+		return 1;
+	settings->RemoveKeyInSection(key, "preferredRefreshRate", &e);
 	vr::VR_Shutdown();
 	return e != vr::VRSettingsError_None;
 }
@@ -155,6 +159,8 @@ static int close_dashboard()
 		return 1;
 	}
 	vr::IVROverlay *ov = vr::VROverlay();
+	if (!ov)
+		return 1;
 	bool open = ov->IsDashboardVisible();
 	printf("vrdash: dashboard visible: %d\n", open);
 	// only when it is open: the button would open a closed one
@@ -227,6 +233,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	vr::IVROverlay *ov = vr::VROverlay();
+	if (!ov)
+		return 1;
 	if (!hide && !app && wait_s > 0) {
 		const auto from = std::chrono::steady_clock::now();
 		vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid;

@@ -1171,11 +1171,12 @@ enum EVRSettingsError { VRSettingsError_None };
 struct IVRSettings {
     void RemoveKeyInSection(const char *s, const char *k, EVRSettingsError *e) { said(std::string("unset ") + s + "/" + k); *e = VRSettingsError_None; }
 };
-inline IVRSettings *VRSettings() { static IVRSettings s; return &s; }
+inline IVRSettings *VRSettings() { static IVRSettings s; return getenv("GONE") ? nullptr : &s; }
 inline void VR_Init(EVRInitError *e, EVRApplicationType) { *e = VRInitError_None; }
 inline void VR_Shutdown() {}
 inline const char *VR_GetVRInitErrorAsEnglishDescription(EVRInitError) { return ""; }
-inline IVROverlay *VROverlay() { static IVROverlay o; return &o; }
+// GONE: SteamVR has ended since VR_Init
+inline IVROverlay *VROverlay() { static IVROverlay o; return getenv("GONE") ? nullptr : &o; }
 inline IVRApplications *VRApplications() { static IVRApplications a; return &a; }
 }
 """
@@ -1204,6 +1205,10 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
     manifest.write_text('{"applications": []}')  # the last game was uninstalled
     assert run("manifest", str(manifest)) == (0, ["remove %s" % manifest])
     assert run("forget", "steam.app.7") == (0, ["unset steam.app.7/preferredRefreshRate"])
+    # SteamVR ends in the same second: an answer, not a crash (2026-12-26)
+    assert run("end", "steam.app.7", GONE="1") == (0, ["cancel steam.app.7"])
+    for args in (["forget", "steam.app.7"], ["close"], ["--wait", "1"], ["hide"]):
+        assert run(*args, GONE="1") == (1, []), args
     # a game starts: SteamVR is told so until the application before it has ended; it is not Steam's program that asks (2.1 s each time)
     manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
     assert run("launch", "steam.app.7", str(manifest), SteamAppId="7") == (0, ["remove %s" % manifest, "add %s" % manifest, "launch steam.app.7"])
