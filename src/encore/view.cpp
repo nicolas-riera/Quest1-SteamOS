@@ -249,7 +249,7 @@ void View::head(const Model &m)
 	const std::string title = m.page == Page::About ? words("about") : m.page == Page::Files ? words("add")
 				  : m.page == Page::Downloads ? words("downloads") : m.page == Page::Game ? "" : "Encore";
 	text(x, 23, title, 30, Text, 0, true);
-	if (m.page == Page::Downloads)
+	if (m.page == Page::Downloads || m.page == Page::Ask)
 		return;
 	double right = W - Margin;
 	if (m.page != Page::About && m.page != Page::Files) {
@@ -438,6 +438,8 @@ void View::game(const Model &m)
 	fact("size", g.installed ? size_text(g.bytes) : g.size ? size_text(g.size) : "");
 	fact("free", m.free ? size_text(m.free) : "");
 	fact("version", g.installed ? g.version : "");
+	if (const Tested *t = m.tested_of(g))
+		tested(*t, Margin, y0 + h + 28, w);
 	if (g.trial)
 		fact("trial", std::to_string((g.trial + 59) / 60) + " min");
 	y += 14;
@@ -475,6 +477,67 @@ void View::game(const Model &m)
 	}
 	if (!g.error.empty())
 		text(x, y + 6, words("error." + g.error), 20, Bad, rw, false, 0, 3);
+}
+
+void View::tested(const Tested &t, double x, double y, double width)
+{
+	text(x, y, words("tested"), 24, Text, width, true);
+	auto number = [](double v) { return std::to_string(long(std::lround(v))); };
+	const std::pair<const char *, std::string> facts[] = {
+	    {"testedSessions", number(t.sessions)},
+	    {"testedFps", t.fps < 0 ? "" : number(t.fps)},
+	    {"testedLow", t.low < 0 ? "" : number(t.low)},
+	    {"testedCrashes", t.crashes < 0 ? "" : number(t.crashes) + " %"},
+	};
+	const double column = std::min(width, 440.0); // one column: the longest labels, in any language, have their room
+	double fy = y + 40;
+	for (auto &[key, value] : facts) {
+		if (value.empty())
+			continue;
+		text(x, fy, words(key), 20, Dim, column - 90);
+		text(x + column, fy, value, 20, Text, 80, false, 2);
+		fy += 34;
+	}
+}
+
+//! The question of the first start: two buttons alike, neither of them the page's main one
+void View::ask(const Model &m)
+{
+	const double x = W / 2, width = std::min(W - 2 * Margin, 860.0);
+	double y = Head + 40;
+	y += text(x, y, words("askTitle"), 32, Text, width, true, 1, 3) + 36;
+	y += text(x, y, words("askSent"), 22, Text, width, false, 1, 5) + 24;
+	y += text(x, y, words("askPrivacy"), 22, Text, width, false, 1, 4) + 48;
+	if (const char *wait = m.loading()) {
+		waiting(x, y, words(wait));
+		return;
+	}
+	const std::string yes = words("askYes"), no = words("askNo");
+	const double both = std::max({280.0, text_width(yes, 20, true) + 48, text_width(no, 20, true) + 48});
+	button(x - both - 12, y, yes, Act::Answer, 0, both, m.busy.empty(), 1);
+	button(x + 12, y, no, Act::Answer, 0, both, m.busy.empty(), 0);
+}
+
+void View::reports(const Model &m, double y)
+{
+	const bool idle = m.busy.empty();
+	if (const char *wait = m.busy == "reports" ? m.loading() : nullptr) {
+		waiting(W / 2, y, words(wait));
+		return;
+	}
+	const bool on = m.reports == "yes";
+	const std::string label = words("reportsTitle"), yes = words("reportsOn"), no = words("reportsOff");
+	const double each = std::max({100.0, text_width(yes, 20, true) + 48, text_width(no, 20, true) + 48}), label_width = text_width(label, 20, false) + 24;
+	double x = (W - label_width - 2 * each - 12) / 2;
+	text(x, y + 13, label, 20, Text);
+	x += label_width;
+	x += button(x, y, yes, Act::Reports, on ? 1 : 0, each, idle, 1) + 12;
+	button(x, y, no, Act::Reports, on ? 0 : 1, each, idle, 0);
+	if (m.report_id.empty())
+		return;
+	y += 72;
+	y += text(W / 2, y, words("reportsId") + "  " + grouped(m.report_id), 20, Text, W - 2 * Margin, false, 1) + 12;
+	text(W / 2, y, words("reportsRemoval", "\ngithub.com/nicolas-riera/Quest1-SteamOS"), 20, Text, W - 4 * Margin, false, 1, 4); // the address on a line of its own
 }
 
 //! The APKs and ZIPs that are on the headset, newest first: one press installs
@@ -580,7 +643,7 @@ void View::downloads(const Model &m)
 
 void View::about(const Model &m)
 {
-	double y = H / 2 - 230;
+	double y = m.reports.empty() ? H / 2 - 230 : Head + 16; // the reports' switch needs the room
 	mark(W / 2 - 60, y, 120);
 	text(W / 2, y + 140, "Encore", 34, Text, 0, true, 1);
 	y += 206;
@@ -595,7 +658,10 @@ void View::about(const Model &m)
 			const std::string out = words("signOut");
 			button(W / 2 - (text_width(out, 20, true) + 48) / 2, y + 40, out, Act::SignOut, 0, 0, m.busy.empty());
 		}
+		y += 120;
 	}
+	if (!m.reports.empty())
+		reports(m, y);
 }
 
 void View::draw(cairo_t *c, double w, double h, const Model &m)
@@ -612,6 +678,7 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 	case Page::About: about(m); break;
 	case Page::Files: files(m); break;
 	case Page::Downloads: downloads(m); break;
+	case Page::Ask: ask(m); break;
 	default: middle(m);
 	}
 	// over the library's top row, which scrolls under it

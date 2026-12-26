@@ -413,7 +413,11 @@ impl Cli {
             c => c.name().into(),
         });
         println!();
-        self.erase()?;
+        if let Err(e) = self.erase() {
+            // after a backup it is in the installer, where neither adb nor fastboot would find it again
+            work::leave(serial);
+            return Err(e);
+        }
         settings::set_running(None);
         self.go(serial, storage, kept, saves)
     }

@@ -503,3 +503,10 @@ session kept its installed layer, so they establish no change in frame rate or m
 submission; before that, `vkGetSemaphoreFdKHR` answers -1 (read in the blob, 0x7c340). SteamVR shares timeline semaphores, which the layer emulates, so nothing had asked;
 the engine for Quest games does ([quest-games.md](quest-games.md)), and got -1 on the headset. The layer now waits until no queued submission signals that semaphore
 (`wait_signal_submitted`, `tests/test_layer_syncfd.py`). It compiles; it has not run on the headset yet.
+
+## 2026-12-26: SteamVR's end waited for the battery thread (read in the code)
+
+The thread that reads the batteries lets go of its lock while it reads, then sleeps 10 s. What came during the read woke nobody: a
+controller's or a hand's change showed up to 10 s late, and SteamVR's end, when it fell there, waited these 10 s for the
+thread. It now looks at whether something came before it sleeps (`tests/test_battery_poller.py`: 20 s before for a change and an end during two
+reads, no wait now). Not measured on a headset.

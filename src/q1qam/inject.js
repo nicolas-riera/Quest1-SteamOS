@@ -228,16 +228,16 @@
       const [led, setLed] = React.useState(null);
       const pend = React.useRef({});
       const tm = React.useRef(null);
+      const go = () => { const p = pend.current; pend.current = {}; api('POST', '/led', p).catch(() => {}); };
       React.useEffect(() => {
         api('GET', '/led').then((r) => setLed(r.ok && !r.j.err ? r.j : null)).catch(() => setLed(null));
-        return () => clearTimeout(tm.current);
+        return () => { clearTimeout(tm.current); if (Object.keys(pend.current).length) go(); }; // the menu closed within the 300 ms
       }, []);
       // sliders send a value per step: one request 300 ms after the last change
       const send = (patch, now) => {
         setLed((l) => ({ ...l, ...patch }));
         Object.assign(pend.current, patch);
         clearTimeout(tm.current);
-        const go = () => { const p = pend.current; pend.current = {}; api('POST', '/led', p).catch(() => {}); };
         if (now) go(); else tm.current = setTimeout(go, 300);
       };
       // the LED's colour now, 4 times a second while this section is shown; the dot is repainted only when it changes
@@ -448,7 +448,7 @@
         if (!rk) return 0;
         let f = rootEl[rk];
         while (f.return) f = f.return;
-        const st = [f];
+        const st = [f], ours = new Set();
         while (st.length) {
           const x = st.pop();
           if (x.sibling) st.push(x.sibling);
@@ -474,6 +474,7 @@
               if (!w && isButton(t)) { w = wrapper(t); wrappers.set(t, w); }
               if (w && t !== w && !t.__q1qamOrig) { S.swapped.push([fb, t]); fb.type = w; n++; }
               else if (isYe(t)) { S.swapped.push([fb, t]); fb.type = W; fb.elementType = W; n++; }
+              if (fb.type.__q1qamOrig || fb.type === W) ours.add(fb);
             }
             // an element already built with the old type (the popup's contents, not mounted yet)
             for (const p of [fb.memoizedProps, fb.pendingProps]) {
@@ -481,6 +482,8 @@
             }
           }
         }
+        // Only those that are still there are put back by deinit: the others would keep their page in memory for as long as Steam runs
+        S.swapped = [...new Map(S.swapped.filter(([fb]) => ours.has(fb)).map((s) => [s[0], s])).values()];
       } catch (e) { note('rescan:', e.message); }
       S.swappedTotal = (S.swappedTotal || 0) + n;
       return n;

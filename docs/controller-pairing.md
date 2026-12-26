@@ -199,3 +199,10 @@ Checked:
 * Unit tests: test_pair_list.cpp, test_touch_controllers.js and tests/test_settings_page.py (every setting in one group).
 
 **Not checked**: the page in the headset, the laser on its buttons, and a real Forget.
+
+## SteamVR ends with the page open (2026-12-26, read in the code)
+
+`q1pairing` outlives SteamVR, and the window that Steam's page had opened outlived it too: with a place free, the backend went on looking
+for controllers in bursts, and each burst stops the input of the one that is connected (`q1pair_trigger.h`), until the page was
+opened and left again. The end of SteamVR now closes the window as leaving the page does (`Pairing::Ended`). `tests/test_pairing_session.py`
+runs it on `PairTrigger`: before, a burst started 10 s after the end of the last one. Not tried on a headset.

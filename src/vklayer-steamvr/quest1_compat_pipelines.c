@@ -695,7 +695,7 @@ static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool c
 	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES, k = 0;
 	while (k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && qd_named_pipes[i].pipe != p)
 		i = (i + 1) % QD_NAMED_PIPES, k++;
-	if (k < QD_NAMED_PIPES) { // (a destroyed one keeps its place, for those put after it: its handle may come back)
+	if (k < QD_NAMED_PIPES) {
 		qd_named_pipes[i].pipe = p;
 		qd_named_pipes[i].name = name;
 		qd_named_pipes[i].stride = stride;
@@ -704,6 +704,33 @@ static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool c
 		qd_named_pipes[i].ctrls = look != NULL;
 		if (look)
 			qd_named_pipes[i].look = *look;
+	}
+	pthread_mutex_unlock(&qd_named_lock);
+}
+
+//! vkDestroyPipeline. Those put after it move up, so that they are still found (as qbm_forget, quest1_backdrop.c). A destroyed one kept its
+//! place: after QD_NAMED_PIPES different handles no new pipeline was known any more, until SteamVR restarted.
+static void qd_named_forget(VkPipeline p)
+{
+	if (!p)
+		return;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES, k = 0;
+	while (k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && qd_named_pipes[i].pipe != p)
+		i = (i + 1) % QD_NAMED_PIPES, k++;
+	if (k < QD_NAMED_PIPES && qd_named_pipes[i].pipe) {
+		unsigned free_at = i;
+		for (k = 1; k < QD_NAMED_PIPES; k++) {
+			i = (i + 1) % QD_NAMED_PIPES;
+			if (!qd_named_pipes[i].pipe)
+				break;
+			const unsigned home = (unsigned)(((uint64_t)qd_named_pipes[i].pipe >> 4) * 2654435761u) % QD_NAMED_PIPES;
+			if ((i - home) % QD_NAMED_PIPES >= (i - free_at) % QD_NAMED_PIPES) {
+				qd_named_pipes[free_at] = qd_named_pipes[i];
+				free_at = i;
+			}
+		}
+		memset(&qd_named_pipes[free_at], 0, sizeof(qd_named_pipes[free_at]));
 	}
 	pthread_mutex_unlock(&qd_named_lock);
 }
@@ -891,7 +918,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p,
 	if (plain)
 		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
-	qd_named_put(p, NULL, 0, false, Q1W_NONE, NULL);
+	qd_named_forget(p);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 

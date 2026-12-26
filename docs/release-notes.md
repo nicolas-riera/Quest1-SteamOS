@@ -16,3 +16,4 @@ One line for each thing that somebody can use since then, added with the change 
 - **Filters in Encore's library**: all the games, the installed ones or the others
 - **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there
 - **A downloads page in Encore**: what is being downloaded, and what was installed or failed since Encore was opened
+- **Performance reports in Encore**: with your yes, how your games ran is sent without your name, and a game's page shows how it runs for others

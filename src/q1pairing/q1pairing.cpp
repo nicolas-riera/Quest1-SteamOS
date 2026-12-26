@@ -618,6 +618,15 @@ struct Pairing
 		SendState(true);
 	}
 
+	//! SteamVR is gone, and with it who would have closed the window: the backend lives on, and with a slot free it went on looking for
+	//! controllers, at the price of the others' input. Nobody is there to be told.
+	void Ended()
+	{
+		if (pairing)
+			be->StopScan(true);
+		pairing = false;
+	}
+
 	void Loop()
 	{
 		static char buf[65536];
@@ -689,6 +698,7 @@ int main(int argc, char **argv)
 		Log("registered mailbox %s: %d", k_requestMailbox, r);
 		p.SendState(true);
 		p.Loop();
+		p.Ended();
 		mb->UndoRegisterMailbox(p.handle);
 		VR_Shutdown();
 	}
