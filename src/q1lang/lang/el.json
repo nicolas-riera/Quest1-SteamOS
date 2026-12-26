@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Εγκατάσταση APK",
  "encore.noFiles": "Δεν βρέθηκε αρχείο APK ή ZIP",
+ "encore.apkFolder": "Βάλτε τα αρχεία APK ή ZIP στο {0}",
+ "encore.apkUsb": "Βρίσκονται και αρχεία σε μονάδα USB",
  "encore.downloads": "Λήψεις",
  "encore.downloadsNone": "Καμία λήψη",
  "encore.downloadStopped": "Διακόπηκε",

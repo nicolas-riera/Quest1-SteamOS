@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "APKをインストール",
  "encore.noFiles": "APKまたはZIPファイルがありません",
+ "encore.apkFolder": "APKまたはZIPファイルは {0} に入れてください",
+ "encore.apkUsb": "USBドライブのファイルも検出されます",
  "encore.downloads": "ダウンロード",
  "encore.downloadsNone": "ダウンロードはありません",
  "encore.downloadStopped": "中止しました",

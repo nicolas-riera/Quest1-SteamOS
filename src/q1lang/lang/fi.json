@@ -144,6 +144,8 @@
  "encore.mb": "{0} Mt",
  "encore.add": "Asenna APK",
  "encore.noFiles": "APK- tai ZIP-tiedostoja ei löytynyt",
+ "encore.apkFolder": "Laita APK- tai ZIP-tiedostot kansioon {0}",
+ "encore.apkUsb": "Myös USB-muistin tiedostot löytyvät",
  "encore.downloads": "Lataukset",
  "encore.downloadsNone": "Ei latauksia",
  "encore.downloadStopped": "Keskeytetty",

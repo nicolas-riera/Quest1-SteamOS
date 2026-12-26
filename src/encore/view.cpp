@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -560,13 +561,22 @@ void View::files(const Model &m)
 	}
 	if (!m.error.empty())
 		y0 += text(x, y0 + 6, words("error." + m.error), 20, Bad, w, false, 0, 3) + 24;
+	// where to put a file, said with the list and without it (encore-setup.py also looks elsewhere in the home folder)
+	const char *home = std::getenv("HOME");
+	const std::string folder = words("apkFolder", std::string(home && *home ? home : "/home/steamos") + "/Downloads");
 	if (m.files.empty()) {
-		if (const char *wait = m.loading())
+		if (const char *wait = m.loading()) {
 			waiting(W / 2, H / 2 - 32, words(wait));
-		else
-			text(W / 2, H / 2 - 20, words("noFiles"), 24, Dim, w, false, 1, 2);
+		} else {
+			double y = H / 2 - 40;
+			y += text(W / 2, y, words("noFiles"), 24, Dim, w, false, 1, 2) + 20;
+			y += text(W / 2, y, folder, 20, Text, w, false, 1, 3) + 8;
+			text(W / 2, y, words("apkUsb"), 20, Dim, w, false, 1, 2);
+		}
 		return;
 	}
+	y0 += text(x, y0, folder, 20, Text, w, false, 0, 3) + 4;
+	y0 += text(x, y0, words("apkUsb"), 20, Dim, w, false, 0, 2) + 16;
 	const double h = 64, gap = 10;
 	scroll_max = std::max(0.0, y0 + m.files.size() * (h + gap) - gap + Margin - H);
 	scroll = std::clamp(scroll, 0.0, scroll_max);

@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "ติดตั้ง APK",
  "encore.noFiles": "ไม่พบไฟล์ APK หรือ ZIP",
+ "encore.apkFolder": "วางไฟล์ APK หรือ ZIP ไว้ใน {0}",
+ "encore.apkUsb": "ไฟล์ในไดรฟ์ USB ก็จะถูกค้นพบด้วย",
  "encore.downloads": "ดาวน์โหลด",
  "encore.downloadsNone": "ไม่มีการดาวน์โหลด",
  "encore.downloadStopped": "หยุดแล้ว",

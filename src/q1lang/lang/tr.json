@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "APK yükle",
  "encore.noFiles": "APK veya ZIP dosyası bulunamadı",
+ "encore.apkFolder": "APK veya ZIP dosyalarınızı {0} klasörüne koyun",
+ "encore.apkUsb": "USB sürücüdeki dosyalar da bulunur",
  "encore.downloads": "İndirmeler",
  "encore.downloadsNone": "İndirme yok",
  "encore.downloadStopped": "Durduruldu",

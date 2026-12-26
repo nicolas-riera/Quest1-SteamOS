@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "APK telepítése",
  "encore.noFiles": "Nem található APK- vagy ZIP-fájl",
+ "encore.apkFolder": "Tedd az APK- vagy ZIP-fájljaidat ide: {0}",
+ "encore.apkUsb": "Az USB-meghajtón lévő fájlok is megjelennek",
  "encore.downloads": "Letöltések",
  "encore.downloadsNone": "Nincs letöltés",
  "encore.downloadStopped": "Leállítva",

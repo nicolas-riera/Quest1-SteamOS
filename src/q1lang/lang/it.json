@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Installa un APK",
  "encore.noFiles": "Nessun file APK o ZIP trovato",
+ "encore.apkFolder": "Metti i tuoi file APK o ZIP in {0}",
+ "encore.apkUsb": "Vengono trovati anche i file su un'unità USB",
  "encore.downloads": "Download",
  "encore.downloadsNone": "Nessun download",
  "encore.downloadStopped": "Interrotto",

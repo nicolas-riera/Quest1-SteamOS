@@ -524,6 +524,13 @@ def test_every_word_the_app_shows_exists_and_no_other(root):
     assert set(re.findall(r'Refused\("([\w-]+)"', python)) <= errors | {"usage", "cancelled"}
 
 
+def test_the_apk_page_says_where_the_files_go(root):
+    for file in Path(root, "src/q1lang/lang").glob("*.json"):
+        words = json.loads(file.read_text(encoding="utf-8"))
+        assert "{0}" in words.get("encore.apkFolder", "") and words.get("encore.apkUsb"), file.name
+    assert {"apkFolder", "apkUsb"} <= used_words()
+
+
 # --- the engine's folder
 def test_encore_runs_on_our_kernel_only(root):
     """Both programs ask for the kernel's name before anything else, and it is the name that our kernel is built with."""

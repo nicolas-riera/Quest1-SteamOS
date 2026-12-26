@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "安裝 APK",
  "encore.noFiles": "找不到 APK 或 ZIP 檔案",
+ "encore.apkFolder": "請將 APK 或 ZIP 檔案放入 {0}",
+ "encore.apkUsb": "USB 隨身碟中的檔案也找得到",
  "encore.downloads": "下載",
  "encore.downloadsNone": "沒有下載",
  "encore.downloadStopped": "已停止",

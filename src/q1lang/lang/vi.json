@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Cài đặt APK",
  "encore.noFiles": "Không tìm thấy tệp APK hoặc ZIP",
+ "encore.apkFolder": "Đặt tệp APK hoặc ZIP vào {0}",
+ "encore.apkUsb": "Tệp trên ổ USB cũng được tìm thấy",
  "encore.downloads": "Tải xuống",
  "encore.downloadsNone": "Không có mục tải xuống",
  "encore.downloadStopped": "Đã dừng",

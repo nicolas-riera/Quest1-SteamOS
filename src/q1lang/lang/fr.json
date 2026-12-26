@@ -144,6 +144,8 @@
  "encore.mb": "{0} Mo",
  "encore.add": "Installer un APK",
  "encore.noFiles": "Aucun fichier APK ou ZIP trouvé",
+ "encore.apkFolder": "Placez vos fichiers APK ou ZIP dans {0}",
+ "encore.apkUsb": "Les fichiers d'une clé USB sont aussi trouvés",
  "encore.downloads": "Téléchargements",
  "encore.downloadsNone": "Aucun téléchargement",
  "encore.downloadStopped": "Arrêté",

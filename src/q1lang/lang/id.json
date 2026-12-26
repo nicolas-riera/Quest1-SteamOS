@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Pasang APK",
  "encore.noFiles": "Tidak ada file APK atau ZIP",
+ "encore.apkFolder": "Taruh file APK atau ZIP Anda di {0}",
+ "encore.apkUsb": "File di drive USB juga ditemukan",
  "encore.downloads": "Unduhan",
  "encore.downloadsNone": "Tidak ada unduhan",
  "encore.downloadStopped": "Dihentikan",

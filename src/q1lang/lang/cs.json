@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Nainstalovat APK",
  "encore.noFiles": "Nenalezen žádný soubor APK ani ZIP",
+ "encore.apkFolder": "Uložte soubory APK nebo ZIP do složky {0}",
+ "encore.apkUsb": "Najdou se i soubory na USB disku",
  "encore.downloads": "Stahování",
  "encore.downloadsNone": "Žádná stahování",
  "encore.downloadStopped": "Zastaveno",

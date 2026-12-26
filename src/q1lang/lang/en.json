@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Install an APK",
  "encore.noFiles": "No APK or ZIP file found",
+ "encore.apkFolder": "Put your APK or ZIP files in {0}",
+ "encore.apkUsb": "Files on a USB drive are found too",
  "encore.downloads": "Downloads",
  "encore.downloadsNone": "No downloads",
  "encore.downloadStopped": "Stopped",

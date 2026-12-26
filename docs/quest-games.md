@@ -703,7 +703,9 @@ nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours
 2026-12-24 (the owner's request: ALVR, WiVRn, ports of games made for the Quest 1, "not piracy"). `encore-cli add PATH [OBB...]`
 takes an APK, a folder or a ZIP that holds one with its expansion files; the app lists those of the headset's home folder
 (Downloads, what was copied from a PC: [pc-access.md](pc-access.md)) and of USB storage, newest first, and installs the one
-pressed. **No Meta account is needed**, to install, start or remove, unless Meta's store sells the app. Code:
+pressed. The page names the folder to use (`~/Downloads`) and says that USB storage is looked into, on the empty list and above
+a full one (2026-12-26: it did not say where the files must be). **No Meta account is needed**, to install, start or
+remove, unless Meta's store sells the app. Code:
 `src/questgames/files/src/encore/sideload.h` (the installation), `sideload_rules.h` (the decisions), `signature.h`.
 
 - **Read from the APK itself**: package, label, icon, version, minSdk, ABI, `com.oculus.supportedDevices`, what makes it a VR app

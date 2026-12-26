@@ -144,6 +144,8 @@
  "encore.mb": "{0} МБ",
  "encore.add": "Встановити APK",
  "encore.noFiles": "Файлів APK або ZIP не знайдено",
+ "encore.apkFolder": "Покладіть файли APK або ZIP у {0}",
+ "encore.apkUsb": "Файли на USB-накопичувачі теж буде знайдено",
  "encore.downloads": "Завантаження",
  "encore.downloadsNone": "Немає завантажень",
  "encore.downloadStopped": "Зупинено",

@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Инсталиране на APK",
  "encore.noFiles": "Не са намерени APK или ZIP файлове",
+ "encore.apkFolder": "Поставете APK или ZIP файловете си в {0}",
+ "encore.apkUsb": "Намират се и файловете на USB устройство",
  "encore.downloads": "Изтегляния",
  "encore.downloadsNone": "Няма изтегляния",
  "encore.downloadStopped": "Спряно",

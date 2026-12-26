@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "Instalează un APK",
  "encore.noFiles": "Nu s-a găsit niciun fișier APK sau ZIP",
+ "encore.apkFolder": "Pune fișierele APK sau ZIP în {0}",
+ "encore.apkUsb": "Sunt găsite și fișierele de pe o unitate USB",
  "encore.downloads": "Descărcări",
  "encore.downloadsNone": "Nicio descărcare",
  "encore.downloadStopped": "Oprită",

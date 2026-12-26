@@ -144,6 +144,8 @@
  "encore.mb": "{0} MB",
  "encore.add": "APK 설치",
  "encore.noFiles": "APK 또는 ZIP 파일이 없습니다",
+ "encore.apkFolder": "APK 또는 ZIP 파일을 {0}에 넣으세요",
+ "encore.apkUsb": "USB 드라이브의 파일도 검색됩니다",
  "encore.downloads": "다운로드",
  "encore.downloadsNone": "다운로드 없음",
  "encore.downloadStopped": "중단됨",
