@@ -238,7 +238,7 @@ impl Store {
     /// Every report, one JSON object a line.
     pub fn export(&self, out: &mut dyn std::io::Write) -> Result<(), Box<dyn std::error::Error>> {
         let mut q = self.db.prepare("SELECT * FROM reports ORDER BY day, id")?;
-        let names: Vec<String> = q.column_names().iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = q.column_names().map(str::to_string).collect();
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let mut object = serde_json::Map::new();

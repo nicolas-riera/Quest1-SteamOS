@@ -12,6 +12,7 @@ proxy tried in front of it.
 
 ```sh
 cargo test
+cargo audit                # clean on 2026-12-26
 cargo build --release      # target/release/reports-server.exe
 ```
 
