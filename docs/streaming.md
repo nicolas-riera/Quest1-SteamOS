@@ -3847,6 +3847,10 @@ strong one alone shakes one hand, when a real gamepad is one body that both hand
 (`quest1_streamovr.c`): it now gives both controllers the stronger of the two (`quest1_pad_rumble.h`). Tried with a stand-in for Valve's library, nothing
 vibrating: both actions get each vibration, both get the stop, other actions go through. To be felt during a stream.
 
+Worn the same day, the left one still vibrated alone: SDL's gamepad code asks for the C function table (`FnTable:IVRInput_010`), and only the C++
+interface was hooked, so the journal never had "the gamepad's vibration goes to both controllers". Both are hooked now (`tests/test_stream_rumble.py`
+runs the shim on a stand-in for each); not tried on the headset yet.
+
 ## 2026-12-26: the VA-API driver when its table of objects is full (read in the code)
 
 `src/vaapi` holds 4096 objects at most. Past that, `vaCreateContext`, `vaCreateBuffer` and the others said success with an id that is none, and
