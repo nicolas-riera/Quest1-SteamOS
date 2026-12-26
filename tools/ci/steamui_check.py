@@ -1,19 +1,16 @@
 #!/usr/bin/python3
 """steamui_check.py [CHANNEL...]: does the Steam client that Valve gives out now still have everything device/q1-steamui-patch.py hooks?
 
-The headset takes Steam's updates by itself, and a hook that is gone leaves Steam as Valve ships it: nothing breaks, but the dashboard's page
-is drawn at 1920x1080 again, or the keyboard types nothing. This says so the day Valve changes it. It reads the client's scripts from Valve's
-update server (43 MB, checked against the manifest's hash) in memory, and writes and keeps nothing of them. The flag's value is read
-by the service's own function. A name that is there is no proof that the patch works, one that is gone is a proof that it does not:
+The headset takes Steam's updates by itself, and a hook that is gone leaves Steam as Valve ships it: nothing breaks, but the keyboard
+types nothing, or the Wi-Fi does not connect. This says so the day Valve changes it. It reads the client's scripts from Valve's
+update server (43 MB, checked against the manifest's hash) in memory, and writes and keeps nothing of them. A name that is there is no proof that the patch works, one that is gone is a proof that it does not:
 the headset's journal has the last word (`journalctl -u q1-steamui-patch`)."""
 import hashlib
 import importlib.util
 import io
 import json
-import os
 import re
 import sys
-import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -47,17 +44,10 @@ def package(manifest):
 def check(m, scripts):
     """`scripts`: the texts, bytes. {patch: what is missing, or None}"""
     left = {name: set(words) for name, words in m.SCRIPTS_SAY.items()}
-    with tempfile.TemporaryDirectory() as d:  # (only the ones that name the flag: flag_value reads files)
-        os.mkdir(d + "/steamui")
-        for i, text in enumerate(scripts):
-            for words in left.values():
-                words -= {w for w in words if w.encode() in text}
-            if b"DisableDPIScale" in text:
-                Path(d, "steamui", "%d.js" % i).write_bytes(text)
-        why = m.flag_value(d)[1]
-    out = {name: "gone from the scripts: " + ", ".join(sorted(words)) if words else None for name, words in left.items()}
-    out[m.PAGE_SIZE] = out[m.PAGE_SIZE] or why
-    return out
+    for text in scripts:
+        for words in left.values():
+            words -= {w for w in words if w.encode() in text}
+    return {name: "gone from the scripts: " + ", ".join(sorted(words)) if words else None for name, words in left.items()}
 
 
 def main():

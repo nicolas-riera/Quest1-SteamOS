@@ -55,26 +55,16 @@ callbacks come and go. 2 s after the last of these, one at a time, a listener no
 others are asked for anew, as each render did: what a SteamVR restart does to an old listener is not known. The values
 themselves are read as before.
 
-The dashboard's page is drawn at 1280x720 (issue #47, 2026-12-25; docs/steam-gpu.md). Steam makes it 1920x1080, 1280x720 CSS pixels at a scale
-of 1.5: two texels for each pixel of the panels, and each frame of the page costs the GPU and the CPUs by its texels, which they lack most
-while a stream or a game runs. Steam's scripts open that window with window.open, its overlay's key and its creation flags in the address;
-the patch adds DisableDPIScale, a flag they use themselves for the friends' remote video. So that it holds from one Steam to the next:
-- the flag's value is read from Steam's own scripts, each time Steam starts or loads its page again (100 MB, 0.1 to 0.4 s);
-- the window is known by its overlay's key, which SteamVR has to know too, whatever the parameter with it is called;
-- the wrapper is there before the page's first script, also when the page is loaded again (Page.addScriptToEvaluateOnNewDocument, which
-  lasts as long as its connection: that one stays open), so before any window is opened;
-- whatever is missing or doubtful, the window opens as Steam asked, at 1920x1080.
+The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
 and stands alone (one that fails takes no other with it). The journal has a line for each, with Steam's version: applied, not needed, or not
 found and why; then Steam is as Valve ships it. `journalctl -u q1-steamui-patch | grep "not found"` says what an update broke."""
-import base64, glob, http.client, json, mmap, os, re, socket, struct, threading, time, urllib.request
+import base64, glob, http.client, json, os, re, socket, struct, time, urllib.request
 
 PORT = 8080
 TARGET = 'SharedJSContext'
 STEAM = os.path.expanduser('~/.local/share/Steam')
-MAIN_TITLE = 'SteamVR'  # the dashboard's page
-PAGE_SIZE = "the dashboard's page at 1280x720"
 # PATCH's parts, in their order, and what each of their answers means
 PARTS = ('no VR overlay browser for each game', "the VR keyboard in Steam's pages", 'one listener for a device property',
          'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch')
@@ -90,7 +80,6 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('RegisterForDevicePropertyChange',), ('band_filter', 'SetOptions'),
                                ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
                                ('VRPathProperties', 'motion_smoothing_value'))))
-SCRIPTS_SAY[PAGE_SIZE] = ('createflags=', 'valve.steam.gamepadui.main', 'DisableDPIScale')
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -324,79 +313,6 @@ PATCH = r'''(() => {
 })()'''
 
 
-# The wrapper around window.open: FLAG is DisableDPIScale's value. It returns what it knows, and is there once
-PAGE_SCALE = r"""(() => {
-  const FLAG = 0 /* DisableDPIScale */, KEY = 'valve.steam.gamepadui.main';  // (vrdash waits for the same overlay)
-  if (typeof window.open !== 'function') return null;
-  const old = window.open.__q1PageScale;
-  if (old) { old.flag = FLAG; return JSON.stringify(old); }
-  const st = { flag: FLAG, opened: 0, why: '', since: Date.now(), at: 0 }, orig = window.open;
-  const value = (p) => { const v = p.slice(p.indexOf('=') + 1); try { return decodeURIComponent(v); } catch (e) { return v; } };
-  const wrapped = function (url, ...more) {
-    try {
-      const q = typeof url === 'string' ? url.indexOf('?') : -1, parts = q < 0 ? [] : url.slice(q + 1).split('&');
-      if (parts.some((p) => p.includes('=') && value(p) === KEY)) {
-        const k = parts.findIndex((p) => /^createflags=\d+$/i.test(p));
-        st.opened++;
-        st.at = Date.now();
-        st.why = k < 0 ? 'its window is opened without createflags' : '';
-        if (k >= 0) {
-          const e = parts[k].indexOf('=') + 1;
-          parts[k] = parts[k].slice(0, e) + ((Number(parts[k].slice(e)) | st.flag) >>> 0);
-          url = url.slice(0, q + 1) + parts.join('&');
-        }
-      }
-    } catch (e) { st.why = String(e); }
-    return orig.call(this, url, ...more);
-  };
-  wrapped.__q1PageScale = st;
-  window.open = wrapped;
-  return JSON.stringify(st);
-})()"""
-
-NUMBER = rb'(0[xX][0-9a-fA-F]+|[0-9]+\s*<<\s*[0-9]+|[0-9]+(?:\.[0-9]+)?(?:[eE]\+?[0-9]+)?)(?![\w.$])'
-# as TypeScript's enums come out, whatever the variable: e[e.DisableDPIScale=8388608]=...; or an object's own: {DisableDPIScale:8388608}.
-# A use of it, Ko.DisableDPIScale, has no number behind it, or one that is not its own (a?Ko.DisableDPIScale:0).
-FLAG_SAYS = (re.compile(rb'(?:\.\s*|\[\s*["\'`])DisableDPIScale(?:["\'`]\s*\])?\s*=\s*' + NUMBER),
-             re.compile(rb'[{,]\s*["\'`]?DisableDPIScale["\'`]?\s*:\s*' + NUMBER))
-
-
-def number(text):
-    """A number as a minifier writes it: 8388608, 0x800000, 1<<23, 8.388608e6"""
-    if b'<<' in text:
-        a, b = text.split(b'<<')
-        return int(a) << min(int(b), 64)
-    if text[:2] in (b'0x', b'0X'):
-        return int(text, 16)
-    v = float(text)
-    return int(v) if v == int(v) else -1
-
-
-def flag_value(steam=None):
-    """(DisableDPIScale's value in the scripts of the Steam that is installed now, None), or (0, why it cannot be used)"""
-    values, seen = set(), False
-    for f in glob.glob((steam or STEAM) + '/steamui/**/*.js', recursive=True):
-        try:
-            with open(f, 'rb') as h, mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                i = m.find(b'DisableDPIScale')
-                while i >= 0:
-                    seen = True
-                    near = m[max(0, i - 8):i + 80]
-                    for says in FLAG_SAYS:
-                        values.update(number(x[1]) for x in says.finditer(near))
-                    i = m.find(b'DisableDPIScale', i + 1)
-        except (OSError, ValueError):  # (an empty file, or one that goes as Steam updates)
-            continue
-    if not values:
-        return 0, "Steam's scripts %s" % ('do not say the value of DisableDPIScale' if seen else 'have no flag DisableDPIScale')
-    if len(values) > 1:
-        return 0, "Steam's scripts give DisableDPIScale two values, %s" % ' and '.join(map(str, sorted(values)))
-    v = values.pop()
-    if v <= 0 or v & (v - 1) or v >= 1 << 31:
-        return 0, 'DisableDPIScale is no single flag, %d' % v
-    return v, None
-
-
 def steam_version(steam=None):
     """The installed client's, from its newest manifest"""
     try:
@@ -411,20 +327,18 @@ class Report:
     """The journal: a line for each patch at each start of Steam, and another one when its answer changes"""
 
     def __init__(self, say=lambda text: print('q1-steamui-patch: ' + text, flush=True)):
-        self.say, self.lock = say, threading.Lock()
+        self.say = say
         self.browser, self.version, self.told, self.waits = None, '?', {}, {}
 
     def started(self, browser):
         """`browser`: what tells one start of Steam from another"""
-        with self.lock:
-            if browser != self.browser:
-                self.browser, self.version, self.told, self.waits = browser, steam_version(), {}, {}
+        if browser != self.browser:
+            self.browser, self.version, self.told, self.waits = browser, steam_version(), {}, {}
 
     def tell(self, name, what):
-        with self.lock:
-            if self.told.get(name) != what:
-                self.told[name] = what
-                self.say('Steam %s: %s: %s' % (self.version, name, what))
+        if self.told.get(name) != what:
+            self.told[name] = what
+            self.say('Steam %s: %s: %s' % (self.version, name, what))
 
     def parts(self, state):
         """PATCH's answer"""
@@ -445,7 +359,7 @@ class Page:
     def __init__(self, ws_url, timeout=5.0):
         hostport, path = ws_url.split('//', 1)[1].split('/', 1)
         host, port = hostport.split(':')
-        self.buf, self.id, self.events = b'', 0, []
+        self.buf, self.id = b'', 0
         self.s = socket.create_connection((host, int(port)), timeout=timeout)
         try:
             key = base64.b64encode(os.urandom(16)).decode()
@@ -509,8 +423,6 @@ class Page:
             m = self.message()
             if m.get('id') == self.id:
                 return m.get('result', {})
-            if 'method' in m:
-                self.events.append(m)
 
     def evaluate(self, expr):
         r = self.call('Runtime.evaluate', expression=expr, returnByValue=True)
@@ -535,110 +447,8 @@ def page(title):
     return next((t['webSocketDebuggerUrl'] for t in ask('') if t.get('title') == title and t.get('webSocketDebuggerUrl')), None)
 
 
-def known(state):
-    """The wrapper's state from its JSON, None when it is not there"""
-    return json.loads(state) if isinstance(state, str) and state.startswith('{') else None
-
-
-def drawn_large(now):
-    """Is a page [width, height, scale] drawn at Steam's 1920x1080? One that took the flag is 1280 pixels wide, also when Steam's own
-    interface scale is on it: 1347 wide at 0.95 (2026-12-26)"""
-    return now[0] * now[2] > 1300
-
-
-class PageScale:
-    """Keeps the wrapper around window.open in the page that opens Steam's windows, and says what came of it"""
-
-    def __init__(self, report):
-        self.report, self.opened, self.script = report, 0, None
-
-    def not_found(self, why):
-        self.report.tell(PAGE_SIZE, 'not found, it stays at 1920x1080: ' + why)
-
-    def main_page(self):
-        """[width, height, scale] of the dashboard's page as it is, None: not open"""
-        try:
-            url = page(MAIN_TITLE)
-            return json.loads(evaluate(url, 'JSON.stringify([innerWidth, innerHeight, devicePixelRatio])')) if url else None
-        except (OSError, ValueError, TypeError, http.client.HTTPException):
-            return None
-
-    def install(self, p, first):
-        """In the page that is there, and in each one that takes its place. The flag is read anew"""
-        flag, why = flag_value()
-        if self.script:
-            p.call('Page.removeScriptToEvaluateOnNewDocument', identifier=self.script)
-            self.script = None
-        if not flag:
-            p.evaluate('if (window.open.__q1PageScale) window.open.__q1PageScale.flag = 0')
-            return self.not_found(why)
-        code = PAGE_SCALE.replace('0 /* DisableDPIScale */', str(flag))
-        self.script = p.call('Page.addScriptToEvaluateOnNewDocument', source=code).get('identifier')
-        st = known(p.evaluate(code))
-        if st is None:
-            return self.not_found("no window.open in the page of Steam's scripts")
-        if first and not st['opened']:
-            now = self.main_page()
-            if now and drawn_large(now):  # (this service came after it: nothing is closed under the hands of who uses it)
-                self.report.tell(PAGE_SIZE, 'ready, but the page was open already: from its next opening')
-
-    def look(self, p, settle=3.0):
-        """Now and then: was the window opened, and how did it come out?"""
-        st = known(p.evaluate('window.open.__q1PageScale ? JSON.stringify(window.open.__q1PageScale) : ""'))
-        if not st or st['opened'] <= self.opened:
-            self.opened = st['opened'] if st else 0
-            return
-        self.opened = st['opened']
-        if not st['flag']:
-            return
-        if st['why']:
-            return self.not_found(st['why'])
-        time.sleep(settle)
-        now = self.main_page()
-        if now and drawn_large(now):
-            self.not_found('its scale is %s with the flag %d too' % (now[2], st['flag']))
-        elif now:
-            self.report.tell(PAGE_SIZE, 'applied, %dx%d with the flag %d' % (round(now[0] * now[2]), round(now[1] * now[2]), st['flag']))
-
-    def follow(self, url, wait=5.0):
-        """As long as the page's connection lasts"""
-        p = Page(url)
-        try:
-            self.script, self.opened = None, 0
-            p.call('Page.enable')
-            self.install(p, True)
-            while True:
-                try:
-                    p.s.settimeout(wait)
-                    p.events.append(p.message())
-                except socket.timeout:
-                    pass
-                p.s.settimeout(5.0)
-                # loaded again, maybe with other files: the wrapper is there already, with the flag of before
-                again = [e for e in p.events if e.get('method') == 'Page.frameNavigated' and not e['params']['frame'].get('parentId')]
-                p.events.clear()
-                if again:
-                    self.opened = 0
-                    self.install(p, False)
-                self.look(p)
-        finally:
-            p.close()
-
-    def run(self):
-        while True:
-            try:
-                self.report.started(ask('/version')['webSocketDebuggerUrl'])
-                url = page(TARGET)
-                if url:
-                    self.follow(url)
-            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-                pass  # (Steam is not up, or went)
-            time.sleep(0.5)
-
-
 def main():
     report = Report()
-    threading.Thread(target=PageScale(report).run, daemon=True).start()
     while True:
         state = 'no Steam UI'
         try:

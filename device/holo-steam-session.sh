@@ -54,6 +54,10 @@ if [ "${QUEST1_STEAM_GPU:-1}" = 1 ]; then
 	export STEAM_CEF_GPU_CMD_PREFIX=steam-webhelper-gpu
 	set -- -cef-disable-gpu-sandbox ${QUEST1_STEAM_CEF_ARGS--cef-disable-xcomposite-workaround} "$@"
 fi
+# Every window at a scale of 1, not 1.5: the dashboard's page is 1280x720, 1.4 texels for a pixel of the panels, and costs the GPU half. Steam's
+# own option, so that the web pages in that window (the store, a sign-in) have its scale too (docs/performance.md, 2026-12-26). Only with a
+# SteamVR that holo-steamvr.sh told of it: the bar and the menus would be a third smaller.
+grep -qsF '/*quest1 scale 1*/' /opt/steamvr/resources/webinterface/dashboard/*.js && set -- "$@" -disablehighdpi
 # Steam's VR UI: the webhelper browser process hands it to SteamVR (vrclient: OPAQUE_FD textures
 # and timeline semaphores shared with vrcompositor), so its Vulkan must be the Adreno's: libhybris
 # TLS, quest1_vkshim with the SteamVR compat layer, Steam's bundled libvulkan redirected to the

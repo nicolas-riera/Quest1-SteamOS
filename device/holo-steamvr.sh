@@ -289,6 +289,33 @@ else:
             count += 1
     print("the refresh rates' text: %d of SteamVR's language files written" % count)
 PY
+
+# Steam's windows at a scale of 1 (docs/performance.md, 2026-12-26). SteamVR makes the bar, the menus and the keyboard of Steam as large as they
+# have pixels, by one number: 0.167 m for the bar's 120 rows, which are 80 at Steam's own scale of 1.5. steam-q1 starts Steam with
+# -disablehighdpi when it finds the mark this leaves: 80 rows. A SteamVR with other code stays as it is, and Steam with it.
+python3 - "$R" <<'PY'
+import glob, os, re, sys
+MARK = "/*quest1 scale 1*/"
+size = re.compile(r"(MetersPerPixel\)&&void 0!==[\w$]+\?[\w$]+:)\.167/120(?=\*)")
+found = 0
+for p in sorted(glob.glob(os.path.join(sys.argv[1], "resources/webinterface/dashboard/*.js"))):
+    s = open(p, encoding="utf-8", newline="").read()
+    if MARK in s:
+        found += 1
+        continue
+    new = size.sub(lambda m: m.group(1) + MARK + ".167/80", s)
+    if new == s:
+        continue
+    found += 1
+    st = os.stat(p)
+    with open(p + ".new", "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+    os.chmod(p + ".new", st.st_mode)
+    os.replace(p + ".new", p)
+    print("edited:", os.path.basename(p), "(the size of Steam's windows)")
+if not found:
+    print("the size of Steam's windows: not this SteamVR's code, Steam keeps its scale of 1.5", file=sys.stderr)
+PY
 # our words in the headset's language (src/q1lang, docs/headset-languages.md): the settings page, the desktop's name
 L=$(dirname "$0")/../src/q1lang
 install -d -m 755 "$ROOT/usr/local/lib/q1lang/lang"

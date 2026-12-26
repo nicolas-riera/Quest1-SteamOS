@@ -185,7 +185,14 @@ Checked on the headset, nobody wearing it:
 **Tried, not kept: the last pass of each page frame, whose picture nobody seems to read** (docs/steam-gpu.md, 2026-12-23), left out by the Vulkan shim. By turns, 12 s each: 5.6 and 5.5 ms of GPU a page frame
 without, 5.2 and 5.5 with. No proven gain, and whether the pass was left out at all was not seen in the log.
 
-Still at a scale of 1.5: the bar (1200x80 CSS pixels), its popups (300x1024), the frame's menu (300x800), the notifications (340x80), the keyboard (854x279), the footer (600x40), tooltips (400x40), the volume (250x100).
+**2026-12-26, worn: that flag broke the web pages in this window**, Meta's sign-in and Steam's own store: far too large, only their bottom left part to be seen. Steam draws a web page inside its
+window (a BrowserView) at 1.5 whatever the window's scale (read in steamwebhelper: a VR view's scale is a constant unless its own flag says otherwise, and nothing gives a view that flag), and copies it as if it had the
+window's. Smaller bounds made it worse: the copy then took rows of 853 pixels from a picture of 1280. The flag and its wrapper are gone. Steam has an option for all of it, `-disablehighdpi` ("disables high-DPI
+support in CEF"): every window and view has a scale of 1. SteamVR sizes the bar, the menus and the keyboard by their pixels, with one number for all (`m_fVRGamepadUI_MetersPerPixel`, 0.167 m for the
+bar's 120 rows); they came out a third smaller, and `holo-steamvr.sh` makes that number 0.167 m for 80. Read on the headset with it: 1280x720 as vrcompositor gets the page's texture. SteamVR's guided tour gives a few
+offsets in those pixels: its hints stand up to half as far again from what they point at.
+
+Until then, still at a scale of 1.5: the bar (1200x80 CSS pixels), its popups (300x1024), the frame's menu (300x800), the notifications (340x80), the keyboard (854x279), the footer (600x40), tooltips (400x40), the volume (250x100).
 In texels, all of them together 2.4 times the page's at 1280x720; the bar and the frame's menu, which are open beside it, 0.8. What they cost the GPU was not measured: they are
 drawn when they change.
 
