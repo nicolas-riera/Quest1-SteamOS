@@ -995,6 +995,14 @@ start [M, the engine's log]:
 Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
 nothing starts without the yes, as before.
 
+## Venture 0.3.3 (2026-12-26)
+
+The engine is made from Venture 0.3.3 (2026-12-25) instead of 0.3.2.1. All our patches applied as they were, and nothing in `cut.txt` had gone. What our build needed: zlib-ng, which now unpacks what a game reads from its APK, and three variants of the texture
+shaders. What it brings to games here [R]: pages that a game gives back are discarded by one call and stay readable meanwhile; each call of the game into the engine has one function call less; string lengths, directory listings and SQLite reads are faster; Vulkan textures are uploaded with fewer copies.
+
+On the headset, by turns [M]. Beat Saber, one song, twice each: 70.9 to 72.0 pictures a second made on 0.3.3 and 71.0 to 72.0 on 0.3.2.1, 222 to 230 % of a CPU on both: no gain there. The menu of the Synth Riders demo, started from Steam, 100 s after the start, shown a second: 69.2 and 70.0, 69.6 and 70.2, 59.2 and
+56.3 on 0.3.3; 61.8 and 61.1, 57.2 and 61.7 on 0.3.2.1, whose third start gave no figure. Better on average, but one start varies by as much. The headset downloads Venture's archive again (64 MB) as Encore is opened after the update; a game started from Steam before that opens it.
+
 ## Building
 
 **On GitHub, for every headset** (2026-12-25; until then Encore was only where it had been copied by hand): `tools/build-encore.sh` makes `encore-engine` and `encore-cli` on

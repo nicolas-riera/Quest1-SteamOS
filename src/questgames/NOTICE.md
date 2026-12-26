@@ -5,7 +5,7 @@ the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). The
 and has no code of this folder's in it; the two speak to each other as separate programs (a command line, lines of JSON).
 
 - **Source**: [Venture](https://github.com/Villagers654/Venture), "the Meta Quest emulator", by Villagers654 and its contributors.
-  Version 0.3.2.1, commit `5da065b56b2f75c611ae90c720a9495024ccc05d` (2026-12-23), archive SHA-256 in [upstream](upstream).
+  Version 0.3.3, commit `c5432a1fc509b2a7de7116a0cfd1b19a0159bf00` (2026-12-25), archive SHA-256 in [upstream](upstream).
 - **It is not copied here.** `build.sh` downloads that commit and makes our version of it, so its files keep their copyright
   lines as their authors wrote them. Venture's own list of the work it is built on (`LICENSES/THIRD_PARTY_NOTICES.md` there:
   musl, the Android Open Source Project, Dynarmic and others) stays true for what is kept.

@@ -5,7 +5,7 @@
 # in the program: no translator of ARM code (src/jit), no 32-bit games, no Steam API, no launcher, no window on a desktop, no
 # Windows, no Android host. The Java half (jars, JRE), ANGLE and FFmpeg are not built: they come from Venture's own release of
 # the same version (build.sh).
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.25)
 project(EncoreEngine LANGUAGES C CXX ASM)
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
   message(FATAL_ERROR "The engine runs a game's arm64 code on the CPU itself: build for arm64")
@@ -95,6 +95,16 @@ FetchContent_MakeAvailable(nlohmann_json curl SDL3 zlib miniz miniaudio mimalloc
 target_compile_definitions(mimalloc-static PRIVATE MI_SEGMENT_SHIFT=22)
 target_compile_definitions(zlibstatic PUBLIC _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE=1)
 target_include_directories(zlibstatic SYSTEM PUBLIC "${zlib_SOURCE_DIR}" "${zlib_BINARY_DIR}")
+# zlib-ng beside zlib, by its own names (zng_): it unpacks what a game reads from its APK (android/asset_inflater.cpp, since 0.3.3)
+block()
+  foreach(off BUILD_SHARED_LIBS ZLIB_ALIASES ZLIB_COMPAT WITH_GZFILEOP WITH_NATIVE_INSTRUCTIONS)
+    set(${off} OFF)
+  endforeach()
+  set(WITH_RUNTIME_CPU_DETECTION ON)
+  from_github(venture_zlib_ng zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz
+    f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1 SYSTEM EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(venture_zlib_ng)
+endblock()
 include(src/runtime/gfx/Dependencies.cmake)  # Khronos' registries and headers, the ASTC decoder
 
 # --- generated sources
@@ -137,9 +147,12 @@ shader(${xr}/color.frag color_passthrough_ms_frag ${v10} -DMULTISAMPLE=1 -DPASST
 shader(${xr}/layer.frag color_layer_frag ${v10})
 set(vks src/runtime/hle/vulkan/shaders)
 shader(${vks}/decode.comp texture_decode ${v10})
+shader(${vks}/decode.comp texture_decode_address ${v10} -DTEXTURE_ADDRESS)
 shader(${vks}/etc2_decode.comp etc2_decode ${v10})
+shader(${vks}/etc2_decode.comp etc2_decode_address ${v10} -DTEXTURE_ADDRESS)
 shader(${vks}/depth_convert.comp texture_depth ${v10})
 shader(${vks}/bc7_encode.comp texture_bc7 ${v10})
+shader(${vks}/bc7_encode.comp texture_bc7_address ${v10} -DTEXTURE_ADDRESS)
 shader(${vks}/subpass_probe.vert subpass_probe_vert ${v10})
 shader(${vks}/subpass_probe_write.frag subpass_probe_write_frag ${v10})
 shader(${vks}/subpass_probe_read.frag subpass_probe_read_frag ${v10})
@@ -195,7 +208,7 @@ target_precompile_headers(encore_shared PRIVATE $<$<COMPILE_LANGUAGE:CXX>:<nlohm
 file(GLOB own_errno CONFIGURE_DEPENDS src/runtime/android/*.cpp src/runtime/hle/libandroid/*.cpp src/runtime/hle/libcamera2ndk/*.cpp
   src/runtime/hle/libmediandk/*.cpp)
 set_source_files_properties(${own_errno} src/runtime/audio/audio.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-target_link_libraries(encore_shared PUBLIC nlohmann_json::nlohmann_json CURL::libcurl zlibstatic miniz OpenSSL::Crypto Threads::Threads
+target_link_libraries(encore_shared PUBLIC nlohmann_json::nlohmann_json CURL::libcurl zlibstatic zlib-ng::zlibstatic miniz OpenSSL::Crypto Threads::Threads
   OpenXR::headers ${CMAKE_DL_LIBS})
 target_link_libraries(encore-cli PRIVATE encore_shared)
 target_link_options(encore-cli PRIVATE -pie)

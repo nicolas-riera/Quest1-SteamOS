@@ -34,10 +34,10 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.2.1"
+VERSION = "0.3.3"
 URL = "https://github.com/Villagers654/Venture/releases/download/v%s/Venture-%s-linux-aarch64.tar.gz" % (VERSION, VERSION)
-SHA256 = "4f956ca160a177ef8f100cf72c16f12187ccb09becdcb5867c0883b7c66df332"
-SIZE = 67427092
+SHA256 = "84df52171abf7e5b632f06f49eb0e3380a4a331a1630dfaf25fd7904f8dc3421"
+SIZE = 67479868
 NEEDED = re.compile(r"(java/.+|licenses/.+|LICENSE|venture-(framework|java-bridge)\.jar|lib(EGL|GLESv2)\.so|"
                     r"lib(avcodec|avformat|avutil|swresample|swscale)\.so\.\d+|libsqlite3\.so\.0)\Z")
 OURS = ("encore-engine", "encore-cli")
