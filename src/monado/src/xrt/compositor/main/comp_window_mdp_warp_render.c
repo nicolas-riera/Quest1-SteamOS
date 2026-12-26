@@ -408,7 +408,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 		pics[h] = b;
 	}
-	const int keyed = st->buf < 0 || st->key < 1 || st->key > 6 ? WARP_KEY_NONE : st->baked ? WARP_KEY_BAKED : WARP_KEYED;
+	int keyed = st->buf < 0 || st->key < 1 || st->key > 6 ? WARP_KEY_NONE : st->baked ? WARP_KEY_BAKED : WARP_KEYED;
 	struct direct_buf *rooms[2] = {NULL, NULL}; // the room view behind the keyed picture, when the layer drew it apart
 	for (int h = 0; h < 2 && keyed; h++) {
 		const uint32_t from = st->half[h].room;
@@ -416,6 +416,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		if (b != NULL && b->ahb != NULL && (b->image != VK_NULL_HANDLE || warp_import(t, b, false))) {
 			rooms[h] = b;
 		}
+	}
+	// (its room behind both eyes, and no colour work: what a room view over a stream is)
+	if (keyed == WARP_KEY_BAKED && st->srgb && st->trivial && rooms[0] != NULL && rooms[1] != NULL && P->comp[WARP_KEY_PLAIN][0] != VK_NULL_HANDLE &&
+	    P->comp[WARP_KEY_PLAIN][2] != VK_NULL_HANDLE && P->comp[WARP_KEY_PLAIN][3] != VK_NULL_HANDLE && P->comp_inner[WARP_KEY_PLAIN][0] != VK_NULL_HANDLE) {
+		keyed = WARP_KEY_PLAIN;
 	}
 	// a panel of SteamVR's left out of the frame (quest1_page.h): read from its own texture, in the same pass
 	const struct q1d_page *pg = &D->latest_frame.page;

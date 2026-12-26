@@ -349,13 +349,13 @@ int main(void)
 		float cw[8] = {1, 1, 1, 0, 1, 1, 1, 0};
 		if (work)
 			memcpy(cw, (float[8]){0.8f, 0.7f, 0.9f, 1, 0.95f, 1, 0.9f, 0.02f}, sizeof(cw)), memcpy(push + 16, cw, sizeof(cw));
-		for (int baked = room != 0; baked < 2; baked++) {
-			const VkBool32 sv[6] = {VK_TRUE, VK_FALSE, empty, inner, VK_FALSE, (VkBool32)baked};
-			VkSpecializationMapEntry me[6];
-			for (uint32_t i = 0; i < 6; i++)
+		for (int baked = room != 0; baked < (room && !work ? 3 : 2); baked++) { // 2: the short way (PLAIN)
+			const VkBool32 sv[8] = {VK_TRUE, VK_FALSE, empty, inner, VK_FALSE, baked > 0, VK_FALSE, baked == 2};
+			VkSpecializationMapEntry me[8];
+			for (uint32_t i = 0; i < 8; i++)
 				me[i] = (VkSpecializationMapEntry){i, i * sizeof(VkBool32), sizeof(VkBool32)};
-			const VkSpecializationInfo si = {6, me, sizeof(sv), sv};
-			draw(&out, pipeline(vs, fs, &si, pl, true), pl, set[1 + baked], push, sizeof(push), mesh, is);
+			const VkSpecializationInfo si = {8, me, sizeof(sv), sv};
+			draw(&out, pipeline(vs, fs, &si, pl, true), pl, set[1 + (baked > 0)], push, sizeof(push), mesh, is);
 			int worst = 0, at = 0, far = 0;
 			float w[3], ww[3] = {0};
 			for (int i = 0; i < W * H; i++) {

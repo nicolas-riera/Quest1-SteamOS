@@ -4,6 +4,24 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-26: the room view behind a stream at 104 Hz
+
+Issue #207. The simulated stream with the PC's key colour, so that the room is seen all around it, the recorded head, two controllers, nobody wearing it, 8 s a scene. With the **menu closed** the GPU was full: Monado's warp took 5.9 to 6.7 ms of the 9.6 that a frame has, the stream's copy 3.3, and vrcompositor made 5 to 10
+frames a second [M]. A stream without the key, behind which no room shows: 3.1 and 2.2.
+
+**The shader held too much at once.** With the key taken out as the picture is copied, a pixel is the picture over the room under the overlays. `quest1_compose_spv.h` asked at each pixel which of them shows, to spare reads and the colour work; but what the largest of its branches holds is kept for every pixel, and the Adreno then runs few of them side by
+side. A variant without questions (`PLAIN`) reads each once and blends in linear light, with polynomials in the place of the powers: 0.9 of a step of 255 off at the most, by a simulation in half floats. `test_key_shaders.c` renders it on a software device beside the composition worked out step by step: as meant in all 80 cases.
+It is used when no colour work is asked for and the room is behind both eyes.
+
+| Menu closed, room view | The stream's pictures a second | Monado's warp, ms | vrcompositor | GPU busy |
+| --- | --- | --- | --- | --- |
+| before, two runs | 87.6, 97.7 | 6.4, 6.0 | 7.4, 9.5 | 99, 100 % |
+| the short way, seven runs | 100.6, 98.8, 97.1, 100.8, 99.8; 83.4, 82.8 | 4.0 to 4.1; 6.4, 6.7 | 34.6 to 51.9; 5.5, 4.7 | 83 to 89; 100 % |
+
+Two of its runs stayed as before, not explained: they were the first two after another restart of the bench, with Steam's page still being drawn. **With the menu open nothing changed**: 72 to 85 pictures a second, 6.2 to 7.0 ms, vrcompositor at 5 to 10. There, half of the panels' cells have something of the overlays in them and need nine reads a pixel.
+
+**Tried and left out**: the same for the panel read from its own texture (`quest1_page_spv.h`), the polynomials alone in the old way, and in the stream's copy (`nv12_key.frag`). None gave a gain, and the last put colours up to 22 steps off at the key's edges, which the test caught.
+
 ## 2026-12-25 (night): a game gets the menus' memory as it starts
 
 `q1-memguard` already made room for Encore's games (`encore-wants-mb`), 32 MB a second and only once the dashboard was hidden. SteamVR hides it at the game's first picture, and by then the game

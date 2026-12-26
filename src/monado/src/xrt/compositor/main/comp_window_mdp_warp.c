@@ -912,16 +912,18 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[7] = {{5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
+	VkSpecializationMapEntry me[8] = {{5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {0, 0, sizeof(VkBool32)},
 	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
-	                                  {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}};
-	for (int k = 0; k < 12; k++) {
-		VkBool32 sv[6] = {k / 4 != WARP_KEY_NONE, (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3), lift,
-		                  k / 4 == WARP_KEY_BAKED};
-		VkSpecializationInfo si = {6, me, sizeof(sv), sv};
+	                                  {4, 4 * sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {6, 6 * sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {7, 7 * sizeof(VkBool32), sizeof(VkBool32)}};
+	for (int k = 0; k < 16; k++) {
+		VkBool32 sv[8] = {k / 4 != WARP_KEY_NONE, (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3), lift,
+		                  k / 4 >= WARP_KEY_BAKED, VK_FALSE, k / 4 == WARP_KEY_PLAIN};
+		VkSpecializationInfo si = {8, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -935,9 +937,9 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			P->comp[k / 4][k % 4] = VK_NULL_HANDLE;
 		}
 	}
-	for (int k = 0; k < 6; k++) {
-		VkBool32 sv[6] = {k / 2 != WARP_KEY_NONE, (VkBool32)(k % 2), VK_FALSE, VK_TRUE, lift, k / 2 == WARP_KEY_BAKED};
-		VkSpecializationInfo si = {6, me, sizeof(sv), sv};
+	for (int k = 0; k < 8; k++) {
+		VkBool32 sv[8] = {k / 2 != WARP_KEY_NONE, (VkBool32)(k % 2), VK_FALSE, VK_TRUE, lift, k / 2 >= WARP_KEY_BAKED, VK_FALSE, k / 2 == WARP_KEY_PLAIN};
+		VkSpecializationInfo si = {8, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -951,10 +953,9 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
 		}
 	}
-	me[6] = (VkSpecializationMapEntry){6, 6 * sizeof(VkBool32), sizeof(VkBool32)};
-	for (int k = 0; k < 6; k++) {
-		VkBool32 sv[7] = {k / 2 != WARP_KEY_NONE, VK_FALSE, (VkBool32)(k % 2), VK_TRUE, lift, k / 2 == WARP_KEY_BAKED, VK_TRUE};
-		VkSpecializationInfo si = {7, me, sizeof(sv), sv};
+	for (int k = 0; k < 8; k++) {
+		VkBool32 sv[8] = {k / 2 != WARP_KEY_NONE, VK_FALSE, (VkBool32)(k % 2), VK_TRUE, lift, k / 2 >= WARP_KEY_BAKED, VK_TRUE, k / 2 == WARP_KEY_PLAIN};
+		VkSpecializationInfo si = {8, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -1179,25 +1180,13 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES + 6 + 1] = {&P->warp, &P->hud};
-	all[26 + WARP_PAGE_PIPES] = &P->ctrls;
-	for (int k = 0; k < 12; k++) {
-		all[2 + k] = &P->comp[k / 4][k % 4];
-	}
-	for (int k = 0; k < 6; k++) {
-		all[14 + k] = &P->comp_inner[k / 2][k % 2];
-	}
-	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
-		all[20 + k] = &P->page[k / 3][k % 3];
-	}
-	for (int k = 0; k < 6; k++) {
-		all[20 + WARP_PAGE_PIPES + k] = &P->comp_core[k / 2][k % 2];
-	}
-	for (int k = 0; k < 27 + WARP_PAGE_PIPES; k++) {
-		if (*all[k] != VK_NULL_HANDLE) {
-			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
+	_Static_assert(sizeof(*P) % sizeof(VkPipeline) == 0, "nothing but pipelines in it");
+	VkPipeline *all = (VkPipeline *)P;
+	for (size_t k = 0; k < sizeof(*P) / sizeof(VkPipeline); k++) {
+		if (all[k] != VK_NULL_HANDLE) {
+			vk->vkDestroyPipeline(vk->device, all[k], NULL);
 		}
-		*all[k] = VK_NULL_HANDLE;
+		all[k] = VK_NULL_HANDLE;
 	}
 }
 
@@ -1215,13 +1204,13 @@ warp_lift_ready(struct mdp_target *t)
 	const struct warp_pipes *off = &V->pipes[0];
 	struct warp_pipes *on = &V->pipes[1];
 	bool ok = warp_make_pipes(t, true) && (off->hud == VK_NULL_HANDLE || on->hud != VK_NULL_HANDLE);
-	for (int k = 0; k < 12; k++) {
+	for (int k = 0; k < 16; k++) {
 		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
 	}
 	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
 		ok = ok && (off->page[k / 3][k % 3] == VK_NULL_HANDLE || on->page[k / 3][k % 3] != VK_NULL_HANDLE);
 	}
-	for (int k = 0; k < 6; k++) {
+	for (int k = 0; k < 8; k++) {
 		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
 		ok = ok && (off->comp_core[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_core[k / 2][k % 2] != VK_NULL_HANDLE);
 	}

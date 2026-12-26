@@ -249,12 +249,12 @@ struct warp_pipes
 	VkPipeline hud;  //!< head-locked overlays over the re-projected frame (warp_render)
 	//! Steam Link VR's picture under the frame (warp_render), by [enum warp_key][0, 1 head-locked overlays, 2 an empty
 	//! frame, 3 its inner cells (warp_split_inner)]
-	VkPipeline comp[3][4];
+	VkPipeline comp[4][4];
 	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [enum
 	//! warp_key][head-locked overlays]
-	VkPipeline comp_inner[3][2];
+	VkPipeline comp_inner[4][2];
 	//! the cells wholly in the inset, where it alone shows (warp_split_core), by [enum warp_key][the frame holds nothing there]
-	VkPipeline comp_core[3][2];
+	VkPipeline comp_core[4][2];
 	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture, one with its key taken out
 	//! under it][enum warp_page_pipe]
 #define WARP_PAGE_PIPES 12
@@ -267,6 +267,7 @@ enum warp_key
 	WARP_KEY_NONE = 0,
 	WARP_KEYED = 1,     //!< the picture holds the PC's key colour
 	WARP_KEY_BAKED = 2, //!< ... it was taken out as it was copied: premultiplied, with an alpha (q1d_stream's `baked`)
+	WARP_KEY_PLAIN = 3, //!< ... with no colour work asked for and the room view apart: the short way of quest1_compose_spv.h
 };
 
 enum warp_page_pipe
