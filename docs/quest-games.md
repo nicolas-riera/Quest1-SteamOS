@@ -639,6 +639,18 @@ can help [G: the log had no stack of the main thread]. It did not come back in 1
 So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
 headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
+## Hands (2026-12-26)
+
+Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers too, the controllers are placed wrong, and the game does not clearly see that I went over to my hands".
+
+- **The size.** SteamVR gives no hand mesh, so the engine makes the hand that a game draws, and upstream's is 12.5 cm from the wrist to the middle finger's tip, all bones 2.5 cm long. It has a grown-up's 18.7 cm now, with the bones' usual lengths (`encore/hand_shape.h`),
+  also for the hand that holds a controller. The size told to the game (`XrHandTrackingScaleFB`) is measured on the knuckles, no longer on the palm's first joints, whose place differs from one runtime to the next.
+- **The change to hands.** Our driver keeps one device for a hand, whatever it holds, so SteamVR says "Touch controller" all along, and the engine hides the tracked hands of somebody who holds controllers. For a game that tracks hands, a hand whose device has no render model is a free one now: its interaction profile is
+  empty, the game hears the event of a Quest and gets the hands (`encore/free_hands.h`, patch 35). A game that does not track hands goes on with the pinch as its trigger.
+- The controllers' rotation: not found yet.
+
+On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
+
 ## 32-bit games
 
 **How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's

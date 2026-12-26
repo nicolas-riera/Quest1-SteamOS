@@ -1,0 +1,199 @@
+A hand that put its controller down holds none for a game that tracks hands (encore/free_hands.h), and the hand a game is given to draw has the size of
+a hand (encore/hand_shape.h).
+
+--- a/src/runtime/hle/openxr/controller_layer.cpp
++++ b/src/runtime/hle/openxr/controller_layer.cpp
+@@ -3,12 +3,14 @@
+ #include "common/log.h"
+ #include "core/wait.h"
+ #include "core/xr_call_trace.h"
++#include "encore/free_hands.h"
+ #include "xr/bindings.h"
+ #include "xr/clock.h"
+ #include "xr/grip_toggle.h"
+ #include "xr/haptic_output.h"
+ #include "xr/haptic_sequence.h"
+ #include "xr/menu_chord.h"
++#include "xr/openvr_devices.h"
+ #include "xr/system_keyboard.h"
+ #include <algorithm>
+ #include <cmath>
+@@ -222,6 +224,7 @@
+   XrSession session{};
+   std::array<XrPath, 2> profiles{};
+   bool profiles_stale = true;
++  encore::FreeHands free_hands;
+   std::uint64_t syncs = 0;
+   std::array<std::array<InputState, input_count>, 2> inputs{};
+   // The player's tuning (shape_inputs): toggles by hand and Quest row, and the
+@@ -948,8 +951,21 @@
+     L.profiles[std::size_t(hand)] =
+         XR_SUCCEEDED(::xrGetCurrentInteractionProfile(session, L.hands[std::size_t(hand)], &profile))
+             ? profile.interactionProfile : XR_NULL_PATH;
++    if (L.free_hands.free[std::size_t(hand)]) L.profiles[std::size_t(hand)] = XR_NULL_PATH;
+   }
+ }
++// A hand that put its controller down, or took it again: the game hears that its interaction profile changed (encore/free_hands.h).
++void follow_free_hands() {
++  auto& L = layer();
++  if (!L.free_hands.update(venture::monotonic_ns(), !state().hands.empty(), venture::xr::openvr_free_hands)) return;
++  L.profiles_stale = true;
++  XrEventDataBuffer buffer{XR_TYPE_EVENT_DATA_BUFFER};
++  auto& change = reinterpret_cast<XrEventDataInteractionProfileChanged&>(buffer);
++  change = {XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED, nullptr,
++            state().reconnect.guest ? state().reconnect.guest : session().handle};
++  state().events.push_back(buffer);
++  log::info("xr", "Hands without a controller: left {}, right {}", L.free_hands.free[0], L.free_hands.free[1]);
++}
+ const Value* stored(XrSession session, const XrActionStateGetInfo* info, XrActionType type, XrResult& result) {
+   auto& L = layer();
+   result = XR_SUCCESS;
+@@ -1485,6 +1501,7 @@
+     if (XR_FAILED(result)) return result;
+     if (result != XR_SUCCESS) active.clear();  // not focused: every action inactive
+     ++L.syncs;
++    follow_free_hands();
+     if (result == XR_SUCCESS && (L.profiles_stale || L.syncs % 128 == 1)) {
+       L.profiles_stale = false;
+       refresh_profiles(session);
+@@ -1598,6 +1615,10 @@
+   std::lock_guard lock(state().mutex);
+   if (!valid_handle(handle, "XrSession")) return XR_ERROR_HANDLE_INVALID;
+   if (XR_FAILED(validate_struct(out, XR_TYPE_INTERACTION_PROFILE_STATE))) return XR_ERROR_VALIDATION_FAILURE;
++  if (const int hand = hand_of(path); hand >= 0 && layer().free_hands.free[std::size_t(hand)]) {
++    out->interactionProfile = XR_NULL_PATH;
++    return XR_SUCCESS;
++  }
+   const auto result = ::xrGetCurrentInteractionProfile(host_session(handle), path, out);
+   if (XR_SUCCEEDED(result) && out->interactionProfile) {
+     build_plans();
+--- a/src/runtime/xr/hands.cpp
++++ b/src/runtime/xr/hands.cpp
+@@ -1,4 +1,5 @@
+ #include "xr/hands.h"
++#include "encore/hand_shape.h"
+ #include "xr/math.h"
+ #include <algorithm>
+ #include <cmath>
+@@ -14,7 +15,6 @@
+     r = 0.007f;
+   m.parents[0] = XR_HAND_JOINT_WRIST_EXT;
+   m.parents[1] = XR_HAND_JOINT_MAX_ENUM_EXT;
+-  m.joints[0].position = {0, 0, -0.04f};
+   m.radii[0] = 0.025f;
+   m.radii[1] = 0.022f;
+   const float handed = left ? 1.0f : -1.0f;
+@@ -22,21 +22,25 @@
+   const int lengths[]{4, 5, 5, 5, 5};
+   for (int finger = 0; finger < 5; ++finger) {
+     int start = starts[finger];
+-    float x = handed * (finger == 0 ? 0.032f : (0.027f - 0.018f * (finger - 1)));
+     for (int k = 0; k < lengths[finger]; ++k) {
+       int j = start + k;
+       m.parents[j] = static_cast<XrHandJointEXT>(k ? j - 1 : 1);
+-      m.joints[j].position = {x + handed * (finger == 0 ? 0.012f * k : 0), 0,
+-                              -0.025f - 0.025f * k - (finger == 2 ? 0.008f : 0)};
+       m.radii[j] = 0.009f - 0.0012f * k;
+     }
+   }
++  // Encore: the bones' lengths of a grown-up's hand (encore/hand_shape.h)
++  for (std::size_t j = 0; j < m.joints.size(); ++j)
++    m.joints[j].position = {handed * encore::kHand[j].x, 0, -encore::kHand[j].z};
+   // XR_EXT_hand_tracking: each joint's -Z points along its bone toward the
+-  // tip. The thumb steps sideways as it extends, so its frames turn about +Y
+-  // onto that bone; runtimes' thumb rotations then drive this skeleton as-is.
+-  const float thumb = -handed * std::atan2(0.012f, 0.025f);
+-  for (int j = 2; j <= 5; ++j)
+-    m.joints[j].orientation = {0, std::sin(thumb / 2), 0, std::cos(thumb / 2)};
++  // tip, so its frame turns about +Y onto that bone (a tip as the bone before
++  // it); runtimes' rotations then drive this skeleton as-is.
++  for (int finger = 0; finger < 5; ++finger)
++    for (int k = 0; k < lengths[finger]; ++k) {
++      const int j = starts[finger] + std::min(k, lengths[finger] - 2);
++      const auto a = m.joints[j].position, b = m.joints[j + 1].position;
++      const float turn = std::atan2(a.x - b.x, a.z - b.z);
++      m.joints[starts[finger] + k].orientation = {0, std::sin(turn / 2), 0, std::cos(turn / 2)};
++    }
+   // Six-sided bone segments with simple rigid skin weights. This intentionally
+   // modest asset supplies consistent bind geometry for compatibility APIs.
+   constexpr int sides = 6;
+@@ -115,6 +119,11 @@
+     const auto p = joints[j].position;
+     joints[j + 1] = {q, {p.x + offset.x, p.y + offset.y, p.z + offset.z}};
+   };
++  // (Encore: each bone as long as the model's)
++  const auto bone = [&](int j) {
++    const auto a = model.joints[j].position, b = model.joints[j + 1].position;
++    return XrVector3f{0, 0, -length({b.x - a.x, b.y - a.y, b.z - a.z})};
++  };
+   const auto thumb = pitch(-pinch * 0.66f);
+   for (int k = 0; k < 3; ++k) {
+     constexpr float index[]{0.35f, 0.94f, 1.44f};
+@@ -124,17 +133,16 @@
+     const XrQuaternionf yaw{0, std::sin(spread / 2), 0, std::cos(spread / 2)};
+     const auto opposed = multiply(yaw, thumb);
+     segment(XR_HAND_JOINT_THUMB_METACARPAL_EXT + k, opposed,
+-            rotate(opposed, {0, 0, -std::hypot(0.012f, 0.025f)}));
++            rotate(opposed, bone(XR_HAND_JOINT_THUMB_METACARPAL_EXT + k)));
+     const auto pointing = pitch(-pinch * index[k]);
+-    segment(XR_HAND_JOINT_INDEX_PROXIMAL_EXT + k, pointing, rotate(pointing, {0, 0, -0.025f}));
++    segment(XR_HAND_JOINT_INDEX_PROXIMAL_EXT + k, pointing, rotate(pointing, bone(XR_HAND_JOINT_INDEX_PROXIMAL_EXT + k)));
+     // The middle, ring and little fingers have the same bend and bone lengths.
+     const auto curled = pitch(-curl * grasp[k]);
+-    const auto offset = rotate(curled, {0, 0, -0.025f});
+     for (int start : {XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT, XR_HAND_JOINT_RING_PROXIMAL_EXT,
+                       XR_HAND_JOINT_LITTLE_PROXIMAL_EXT})
+-      segment(start + k, curled, offset);
++      segment(start + k, curled, rotate(curled, bone(start + k)));
+   }
+-  const auto wrist = compose(grip.pose, {{0, 0, 0, 1}, {0, 0, 0.04f}});
++  const auto wrist = compose(grip.pose, {{0, 0, 0, 1}, {0, 0, encore::kHand[0].z}});
+   for (std::size_t j = 0; j < joints.size(); ++j)
+     out.jointLocations[j] = {grip.locationFlags, compose(wrist, joints[j]), model.radii[j]};
+   out.isActive = XR_TRUE;
+@@ -214,7 +222,7 @@
+   // curl. This scale belongs to our independent fallback mesh, not a vendor
+   // sensor calibration. XR_FB_hand_tracking_mesh defines override 1 as bind size.
+   float measured = 0, bind = 0;
+-  for (int index : {6, 11, 16, 21}) {
++  for (int index : encore::kKnuckles) {
+     if (!valid_joint(joints, index)) continue;
+     const auto p = joints.jointLocations[index].pose.position;
+     const auto b = model.joints[index].position;
+--- a/src/runtime/xr/openvr_devices.cpp
++++ b/src/runtime/xr/openvr_devices.cpp
+@@ -70,6 +70,22 @@
+   return out;
+ }
+ 
++std::array<bool, 3> openvr_free_hands() {
++  std::array<bool, 3> out{};
++  const auto* system = system_table();
++  if (!system) return out;
++  out[0] = true;
++  for (int hand = 0; hand < 2; ++hand) {
++    const auto device = system->device_for_role(hand ? kRightHand : kLeftHand);
++    if (device == kInvalidDevice || !system->connected(device)) continue;
++    char name[256]{};
++    std::int32_t error = 0;
++    const auto size = system->string(device, kRenderModelName, name, sizeof(name), &error);
++    out[std::size_t(hand) + 1] = !error && size <= 1;
++  }
++  return out;
++}
++
+ std::optional<bool> openvr_right_menu() {
+   // IVRSystem_022::GetControllerState, VRControllerState_t. OpenVR preserves
+   // its original 4-byte packing on Linux and macOS.
+--- a/src/runtime/xr/openvr_devices.h
++++ b/src/runtime/xr/openvr_devices.h
+@@ -11,6 +11,9 @@
+ // process. SteamVR's OpenXR runtime is that client; no other runtime loads it,
+ // and both stay "" there. VR_Init never runs here: it must not in an OpenXR process.
+ std::array<std::string, 2> openvr_controller_render_models();
++// Encore: {known, left, right}: a tracked hand is the device of that hand, with no controller in it (encore/free_hands.h). It is connected, and its
++// render model is empty.
++std::array<bool, 3> openvr_free_hands();
+ // No value when the runtime does not supply legacy controller state.
+ std::optional<bool> openvr_right_menu();
+ }  // namespace venture::xr
