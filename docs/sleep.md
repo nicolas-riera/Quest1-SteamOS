@@ -502,3 +502,15 @@ speakers on. (`holo-audio output speaker` brought the sound back at once.)
 
 Now a wake brings the whole of the sound back as soon as one suspend was tried, refused or not. Checked by a unit test
 (`tests/test_sleep.py`), not yet by a refused suspend on the headset.
+
+## 2026-12-26: what refuses a suspend with -16 is a packet (#186)
+
+The kernel says -EBUSY with no device when a wakeup comes while the devices go down (`pm_wakeup_pending`). The sleep log now names it: the
+interrupt (`/sys/power/pm_wakeup_irq`) and the wakeup sources that had an event since the attempt began. An older driver failure's name, which
+the kernel keeps for ever, is no longer taken for the newest one's.
+
+Eight sleeps of 30 s in a row, Wi-Fi connected, on a charger: all suspended, CPUs awake 40 to 76 %. Nearly every refusal, and most of the resumes, were
+`Edge WLAN_CE_2` with `qcom_rx_wakelock`: the Wi-Fi received something. (`qpnp,fg` and `ssusb` come with it each time: they have an event
+at every resume.) So nothing is broken in the suspend itself. It costs what it costs for ten minutes: the Wi-Fi is off after that, and the
+nights measured had the CPUs awake 0.2 %. Not measured on battery that day. What the packets are, and whether the chip could keep them to itself, is
+left to #186.
