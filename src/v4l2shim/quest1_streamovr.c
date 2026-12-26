@@ -1,6 +1,7 @@
 // libquest1_streamovr.so: libopenvr_api.so for Steam's stream client, and for it only (it is found under that name in
 // /usr/local/lib/quest1-streamclient, first in the client's library path, see quest1_streamclient.c). Everything goes
-// to Valve's libopenvr_api.so next to the client, except DestroyOverlay on a dashboard overlay, and the wait for SteamVR's next frame.
+// to Valve's libopenvr_api.so next to the client, except DestroyOverlay on a dashboard overlay, the wait for SteamVR's next frame, and
+// a gamepad's vibration (quest1_pad_rumble.h).
 //
 // Why DestroyOverlay (2026-12-12, SteamVR 2.19.3): vrcompositor frees a texture twice when a client destroys a dashboard overlay that
 // the dashboard has drawn. The dashboard's slot for that overlay holds vrcompositor's own copy of the overlay's
@@ -37,6 +38,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_pad_rumble.h"
 #include "quest1_stream_pace.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -249,6 +251,69 @@ static void *overlay_table(void *t)
 	return r;
 }
 
+// The client's own C++ interface for the controllers (openvr.h 2.5.1): its virtual functions in their order, GetActionHandle the 3rd,
+// TriggerHapticVibrationAction the 22nd. The object is given a copy of its table with those two; Valve's library stays as it is.
+#define INPUT_VERSION "IVRInput_010"
+#define INPUT_FUNCTIONS 32
+#define SLOT_ACTION_HANDLE 2
+#define SLOT_VIBRATE 21
+typedef int (*action_handle_t)(void *, const char *, uint64_t *);
+typedef int (*vibrate_t)(void *, uint64_t, float, float, float, float, uint64_t);
+static action_handle_t real_action_handle;
+static vibrate_t real_vibrate;
+static uint64_t motor_action[2]; // the strong one (left controller), the weak one (right)
+static struct q1_rumble motor[2];
+
+static int action_handle(void *self, const char *name, uint64_t *handle)
+{
+	const int e = real_action_handle(self, name, handle);
+	if (!e && name && handle) {
+		pthread_mutex_lock(&lock);
+		if (!strcmp(name, "/actions/virtualgamepad/out/haptic_left"))
+			motor_action[0] = *handle;
+		else if (!strcmp(name, "/actions/virtualgamepad/out/haptic_right"))
+			motor_action[1] = *handle;
+		pthread_mutex_unlock(&lock);
+	}
+	return e;
+}
+
+static int vibrate(void *self, uint64_t action, float start_s, float duration_s, float frequency, float amplitude, uint64_t device)
+{
+	pthread_mutex_lock(&lock);
+	const int side = action && action == motor_action[1];
+	const uint64_t other = motor_action[!side];
+	if (!action || action != motor_action[side] || !other || start_s > 0) {
+		pthread_mutex_unlock(&lock);
+		return real_vibrate(self, action, start_s, duration_s, frequency, amplitude, device);
+	}
+	const struct q1_rumble r = q1_rumble_both(motor, side, (struct q1_rumble){0, duration_s, frequency, amplitude}, now_ns());
+	pthread_mutex_unlock(&lock);
+	static bool said;
+	if (!said && r.amplitude > 0) {
+		said = true;
+		fprintf(stderr, "quest1_streamovr: the gamepad's vibration goes to both controllers\n");
+	}
+	real_vibrate(self, other, 0, r.duration_s, r.frequency, r.amplitude, device);
+	return real_vibrate(self, action, 0, r.duration_s, r.frequency, r.amplitude, device);
+}
+
+static void input_object(void *object)
+{
+	static void *copy[2 + INPUT_FUNCTIONS]; // (what C++ keeps before the functions comes first)
+	pthread_mutex_lock(&lock);
+	void ***table_of = object;
+	if (*table_of != copy + 2) {
+		memcpy(copy, *table_of - 2, sizeof(copy));
+		real_action_handle = (action_handle_t)copy[2 + SLOT_ACTION_HANDLE];
+		real_vibrate = (vibrate_t)copy[2 + SLOT_VIBRATE];
+		copy[2 + SLOT_ACTION_HANDLE] = (void *)action_handle;
+		copy[2 + SLOT_VIBRATE] = (void *)vibrate;
+		*table_of = copy + 2;
+	}
+	pthread_mutex_unlock(&lock);
+}
+
 EXPORT void *VR_GetGenericInterface(const char *version, int *err)
 {
 	load();
@@ -263,6 +328,8 @@ EXPORT void *VR_GetGenericInterface(const char *version, int *err)
 		return overlay_table(p);
 	if (p && version && !strcmp(version, SYSTEM_TABLE))
 		get_float = (get_float_t)((void **)p)[SLOT_GET_FLOAT];
+	if (p && version && !strcmp(version, INPUT_VERSION))
+		input_object(p);
 	return p;
 }
 

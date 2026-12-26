@@ -48,6 +48,7 @@ NATIVE = [
     ("src/v4l2shim/test_late_start.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_own_pace.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_stream_pace.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_pad_rumble.c", "c", ["-std=gnu11", "-lm"]),
     ("src/v4l2shim/test_late_frame.c", "c", ["-std=gnu11"]),
     ("src/q1denoise/test_denoise.c", "c", ["-std=gnu11", "-lm"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),

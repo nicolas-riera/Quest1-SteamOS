@@ -3838,3 +3838,11 @@ in a row). With each eye cleared whole ("wholeeye" in `/tmp/quest1-layer`) the v
 
 **Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open; Monado can darken the
 picture itself with one multiplication, once the layer hands it the alpha.
+
+## 2026-12-26: a gamepad's vibration in both hands (#197)
+
+The user, with the Touch controllers as the gamepad of a 2D stream (BALL x PIT): the left one alone vibrates. Steam's client gives a gamepad's
+strong motor to the left controller and its weak one to the right (`/actions/virtualgamepad/out/haptic_left`, `haptic_right`); a game that uses the
+strong one alone shakes one hand, when a real gamepad is one body that both hands hold. The client's `libopenvr_api.so` is ours already
+(`quest1_streamovr.c`): it now gives both controllers the stronger of the two (`quest1_pad_rumble.h`). Tried with a stand-in for Valve's library, nothing
+vibrating: both actions get each vibration, both get the stop, other actions go through. To be felt during a stream.
