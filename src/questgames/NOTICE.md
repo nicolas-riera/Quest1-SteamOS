@@ -15,7 +15,7 @@ and has no code of this folder's in it; the two speak to each other as separate 
   - `files/`: files of ours, added or put in the place of Venture's, under the same licence;
   - `files/CMakeLists.txt`: our build, for the headset's CPU alone.
 - **Used unchanged, from Venture's own release of that version**, which the headset downloads from Venture's page: the Java half
-  (`venture-framework.jar`, `venture-java-bridge.jar`, dex2jar, ASM), the Temurin JRE 21, ANGLE, FFmpeg (LGPL) and SQLite. Their licences are in
+  (`venture-java-bridge.jar`, dex2jar, ASM; `venture-framework.jar` gets the empty methods named in `src/encore/encore-setup.py`, on the headset), the Temurin JRE 21, ANGLE, FFmpeg (LGPL) and SQLite. Their licences are in
   that archive (`licenses/`) and are kept beside them.
 
 Who gets our binaries gets their source here: this folder, and the commit above.

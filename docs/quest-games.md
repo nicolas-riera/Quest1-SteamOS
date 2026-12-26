@@ -64,7 +64,7 @@ Started from Steam, the panels at 104 Hz and SteamVR at 72, panels lit, nobody w
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | bound by the CPU, issue #213 |
 | Pistol Whip | - | needs more memory than there is, issue #211 |
-| Jurassic World | - | an Android method that Venture lacks, issue #212 |
+| Jurassic World | - | an Android method that Venture lacks, issue #212: added since, "A method that Venture lacks", below |
 | SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | 32-bit: refused before the download |
 
 ## Why Venture, and why not as it is
@@ -1079,6 +1079,14 @@ A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does
 **Now** the engine asks again every 250 ms, for 35 s at most (34 s after SteamVR's start the same game worked), and only then goes on as before
 (`patches/38-host-gpu.patch`, `encore/host_gpu.h`). It does not ask again once SteamVR has gone. The log says `named its Vulkan GPU after N ms`. A runtime that always refuses the
 query makes a game start 35 s later. Not run on the headset yet: that SteamVR answers a program which asked too early is what is left to see there.
+
+### A method that Venture lacks (2026-12-26)
+
+Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java
+half (`venture-framework.jar`), which we use as it is released, does not, and there it has nothing to do: `PowerManager` says that the mode is not supported. **Now**
+`encore-setup.py` adds it, empty, to its copy of that file when it puts the engine together (`EMPTY_METHODS`: a line for each method of this kind). The
+downloaded file stays as it came, nothing is downloaded again, and a Venture that has the method is left alone. [T]: Java's verifier takes the class and a
+game's call goes through. Not run on the headset: whether Jurassic World then opens, or lacks something else, is to be seen there.
 
 ## Venture 0.3.3 (2026-12-26)
 
