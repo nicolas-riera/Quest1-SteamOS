@@ -14,6 +14,7 @@ other**: a report with a key more, a key less or a key twice is refused. `null` 
 | Key | Type and range | What it is |
 | --- | --- | --- |
 | `format` | the number 1 | this format |
+| `headset` | string, 32 of `0-9 a-f` | a random number of the headset's reports (below) |
 | `package` | string, 3 to 100: parts of `A-Z a-z 0-9 _` joined by dots, at least two, the first starting with a letter | the game's Android package |
 | `version_code` | integer, 0 to 2147483647 | the game's version |
 | `system` | string, 1 to 24 of `A-Z a-z 0-9 . _ + -` | the version of SteamOS on the headset: the release's number, else the first 7 characters of its commit |
@@ -36,7 +37,7 @@ other**: a report with a key more, a key less or a key twice is refused. `null` 
 An example:
 
 ```json
-{"format":1,"package":"com.example.game","version_code":42,"system":"0.1.0","engine":"0.3.3","seconds":1230,
+{"format":1,"headset":"3f9c0a5e7b1d4c2e8a6f0b9d1c3e5a7f","package":"com.example.game","version_code":42,"system":"0.1.0","engine":"0.3.3","seconds":1230,
  "fps_mean":71.4,"fps_low1":52.0,"fps_low01":31.0,"stall_ms":180,"late_percent":1.3,"end":"closed",
  "settings":{"panel_hz":72,"eye_width":1216,"eye_height":1344,"spectator":false,"room_view":false,
              "dashboard_percent":3,"input":"controllers"}}
@@ -45,14 +46,30 @@ An example:
 The first 10 s of a game's pictures (its loading) and the time the dashboard is over it are in none of the frame numbers.
 A session under 60 s is sent only when it ended by a crash; the server refuses one otherwise.
 
+## The headset's random number
+
+So that the server can tell how many headsets a game's numbers come from, and its owner can group one headset's reports,
+each report carries `headset`: **128 random bits, made on the headset when its user says yes, from nothing of the
+device**. It is kept in a file of its own and written in no log. Switching the reports off and on again, or reinstalling,
+makes a new one.
+
+What this means, said plainly to the user and here: **reports hold no name, account or device number, but the reports of
+one headset can be told to be of the same one.**
+
+The server keeps only a SHA-256 digest of the number: a copy of its database does not let anybody delete another's
+reports. The public summary never shows a number, nor anything of a single headset.
+
+**Deleting one's reports**: `POST /v1/forget` with `{"headset":"..."}` deletes every report of that number. Having the
+number is the proof. The answer is `204` whether or not there was anything.
+
 ## What is never sent
 
 No serial number, device or installation identifier, account, Steam or Meta identifier, name, IP address, path, log,
-date or time of day. Nothing links two reports of one headset on purpose.
+date or time of day.
 
 - The server stamps the **day** (UTC) on a report as it takes it, and nothing finer. It sees the sender's address, as any
   server does, keeps it in memory to limit how much one sender can post, and never writes it.
-- What the format cannot rule out: an unusual set of settings and game versions is a weak fingerprint.
+- What the format cannot rule out: the settings and games of a headset's reports together say something about it.
 - A game brought as an APK file is not reported: its package name can be that of somebody's own app.
 
 ## What the server answers
@@ -61,15 +78,20 @@ date or time of day. Nothing links two reports of one headset on purpose.
 | --- | --- |
 | `POST /v1/report` | `204` taken. `400` not this format, `413` too long, `429` too many, `503` no room or too busy. No detail |
 | `GET /v1/summary` | `200`, the JSON below. `429`, `503` |
+| `POST /v1/forget` | `204` done. `400`, `413`, `429`, `503` |
 
 ```json
 {"format":1,"games":{"com.example.game":{"sessions":12,"fps_mean":70.9,"fps_low1":51.0,"late_percent":1.6,"crash_percent":8}}}
 ```
 
-A game is in it from `min_sessions` reports on (5). `sessions` counts its kept reports, the newest 500 at most;
-`fps_mean`, `fps_low1` and `late_percent` are medians of those that have the number (`null` with none); `crash_percent` is
-the share that ended by `crash`, `memory` or `still`. Reports have no account behind them: they can be lies, and the
+A game is in it from reports of `min_headsets` different headsets on (5). `sessions` counts its kept reports, the newest
+2000 at most. Each headset counts once: `fps_mean`, `fps_low1` and `late_percent` are the median, over the headsets, of
+each headset's own median (`null` with none); `crash_percent` is the mean, over the headsets, of the share of each one's
+sessions that ended by `crash`, `memory` or `still`. Reports have no account behind them: they can be lies, and the
 project's own word for a game (a file of this repository, not made yet) goes over the summary.
+
+The owner of the server sees every report, grouped by headset under a made-up label, on a page that is reachable from the
+server's own machine only (`server/reports/README.md`).
 
 ## The headset's side
 
