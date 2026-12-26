@@ -13,7 +13,7 @@
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
 #     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch
 #     + kernel/wifi-wpa3-reconnect.patch + kernel/boot-bench-short.patch
-#     + kernel/sec-*.patch (security, docs/kernel-security.md), config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/sec-*.patch (security, docs/kernel-security.md) + kernel/ether-unplug.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
@@ -167,6 +167,8 @@ kernel() {
 		cip-sound cip-drivers cip-arch cip-other; do
 		git -C kernel apply "$P/kernel/sec-$s.patch"
 	done
+	# the cable pulled while the USB network sends: one of those fixes, on Meta's driver, took the whole headset down (issue #269)
+	git -C kernel apply "$P/kernel/ether-unplug.patch"
 	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
 	LEPTON=/dev/null
 	if [ -n "${Q1_LEPTON:-}" ]; then
@@ -199,6 +201,8 @@ kernel() {
 	export LOCALVERSION=
 
 	if [ "$1" = vm ]; then
+		# the made-up USB port has no DMA: arm64 maps nothing for it, and its device was never seen (tools/vm/unplug.c needs it)
+		sed -i 's/^\ths_hcd->has_tt = 1;$/&\n\ths_hcd->self.uses_dma = 0;/' kernel/drivers/usb/gadget/udc/dummy_hcd.c
 		rm -rf out-vm && mkdir out-vm
 		make -C kernel O=$W/out-vm defconfig >/dev/null
 		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" "$LEPTON" | tr -d '\r' >> out-vm/.config

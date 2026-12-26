@@ -71,7 +71,7 @@ if a[1] in ("run", "cuts"):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs bash")
-@pytest.mark.parametrize("broken", ["", "update", "trial", "after", "keep", "back", "back2"])
+@pytest.mark.parametrize("broken", ["", "unplug", "update", "trial", "after", "keep", "back", "back2"])
 def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     import shutil
     import subprocess
@@ -79,6 +79,8 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     d.mkdir(parents=True)
     shutil.copy(os.path.join(ROOT, "tools/vm/scenarios.sh"), str(d))
     (d / "vm.py").write_text(FAKE)
+    (d / "unplug.sh").write_text('#!/bin/sh\n[ "$BROKEN" != unplug ] && echo "ok  unplugged" || { echo "FAILED unplug: Kernel panic"; exit 1; }\n')
+    (d / "unplug.sh").chmod(0o755)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "qemu-img").write_text("#!/bin/sh\nexit 0\n")
     (tmp_path / "bin" / "qemu-img").chmod(0o755)
@@ -90,4 +92,4 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     if broken:
         assert r.returncode == 1 and "FAILED %s:" % broken in r.stdout and "Kernel panic" in r.stdout
     else:
-        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 8, r.stdout + r.stderr
+        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 9, r.stdout + r.stderr

@@ -1,0 +1,118 @@
+usb: gadget: u_ether: the cable pulled while packets are on their way
+
+A headset whose USB network was in use (Steam Link VR over the cable, the PC app) froze as the cable was pulled, then started again: a NULL
+pointer in tx_complete(). CIP's fix for CVE-2026-31728 (kernel/sec-cip-usb.patch) makes gether_disconnect() clear dev->port_usb before it takes
+back the requests that are queued, each of which ends in tx_complete(). Linux' own does not look at port_usb; Meta's, which can put
+several packets in a transfer, does. The same in eth_start_xmit(), which another CPU may be in. Both keep the link they began with now: it
+lives as long as the function (f_ncm), whatever the cable does.
+
+Ours: neither Linux nor CIP has this code. tools/vm/unplug.c shows it in a virtual machine. Applied after the kernel/sec-*.patch.
+
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -490,6 +490,7 @@
+ 	struct net_device *net = dev->net;
+ 	struct usb_request *new_req;
+ 	struct usb_ep *in;
++	struct gether *link;
+ 	int length;
+ 	int retval;
+ 
+@@ -509,13 +510,18 @@
+ 	}
+ 	dev->net->stats.tx_packets++;
+ 
++	/* NULL once gether_disconnect() has begun: it then takes back what is
++	 * on its way, which ends here. Not under dev->lock: eth_stop() holds it.
++	 */
++	link = READ_ONCE(dev->port_usb);
++
+ 	spin_lock(&dev->req_lock);
+ 	list_add_tail(&req->list, &dev->tx_reqs);
+ 
+-	if (dev->port_usb->multi_pkt_xfer) {
++	if (link && link->multi_pkt_xfer) {
+ 		dev->no_tx_req_used--;
+ 		req->length = 0;
+-		in = dev->port_usb->in_ep;
++		in = link->in_ep;
+ 
+ 		if (!list_empty(&dev->tx_reqs)) {
+ 			new_req = container_of(dev->tx_reqs.next,
+@@ -527,8 +533,8 @@
+ 
+ 				/* NCM requires no zlp if transfer is
+ 				 * dwNtbInMaxSize */
+-				if (dev->port_usb->is_fixed &&
+-					length == dev->port_usb->fixed_in_len &&
++				if (link->is_fixed &&
++					length == link->fixed_in_len &&
+ 					(length % in->maxpacket) == 0)
+ 					new_req->zero = 0;
+ 				else
+@@ -609,12 +615,15 @@
+ 	struct usb_request	*req = NULL;
+ 	unsigned long		flags;
+ 	struct usb_ep		*in;
++	struct gether		*link;
+ 	u16			cdc_filter;
+ 
+ 	spin_lock_irqsave(&dev->lock, flags);
+-	if (dev->port_usb) {
+-		in = dev->port_usb->in_ep;
+-		cdc_filter = dev->port_usb->cdc_filter;
++	/* the cable may go from here on: dev->port_usb is then NULL */
++	link = dev->port_usb;
++	if (link) {
++		in = link->in_ep;
++		cdc_filter = link->cdc_filter;
+ 	} else {
+ 		in = NULL;
+ 		cdc_filter = 0;
+@@ -628,7 +637,7 @@
+ 	}
+ 
+ 	/* Allocate memory for tx_reqs to support multi packet transfer */
+-	if (dev->port_usb->multi_pkt_xfer && !dev->tx_req_bufsize)
++	if (link->multi_pkt_xfer && !dev->tx_req_bufsize)
+ 		alloc_tx_buffer(dev);
+ 
+ 	/* apply outgoing CDC or RNDIS filters */
+@@ -687,7 +696,7 @@
+ 			/* Multi frame CDC protocols may store the frame for
+ 			 * later which is not a dropped frame.
+ 			 */
+-			if (dev->port_usb->supports_multi_frame)
++			if (link->supports_multi_frame)
+ 				goto multiframe;
+ 			goto drop;
+ 		}
+@@ -697,7 +706,7 @@
+ 	dev->tx_skb_hold_count++;
+ 	spin_unlock_irqrestore(&dev->req_lock, flags);
+ 
+-	if (dev->port_usb->multi_pkt_xfer) {
++	if (link->multi_pkt_xfer) {
+ 		memcpy(req->buf + req->length, skb->data, skb->len);
+ 		req->length = req->length + skb->len;
+ 		length = req->length;
+@@ -727,8 +736,8 @@
+ 	req->complete = tx_complete;
+ 
+ 	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
+-	if (dev->port_usb->is_fixed &&
+-	    length == dev->port_usb->fixed_in_len &&
++	if (link->is_fixed &&
++	    length == link->fixed_in_len &&
+ 	    (length % in->maxpacket) == 0)
+ 		req->zero = 0;
+ 	else
+@@ -764,7 +773,7 @@
+ 	}
+ 
+ 	if (retval) {
+-		if (!dev->port_usb->multi_pkt_xfer)
++		if (!link->multi_pkt_xfer)
+ 			dev_kfree_skb_any(skb);
+ drop:
+ 		dev->net->stats.tx_dropped++;

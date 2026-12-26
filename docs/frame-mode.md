@@ -591,6 +591,9 @@ invisible more often than shown, and the room setup showed its points on the flo
 name not valid`: it asks for the system's locale, `LANG` is `en_US.UTF-8`, and Holo's root has no locale but `C.utf8`. The development image had
 them; a fresh installation did not. SteamVR starts the page again, and what it draws is then lost.
 
+**The same night, a third one, and it is real**: the headset froze as the cable was pulled during a stream over it (#270), a crash of the kernel in the USB
+network's driver ([kernel-security.md](kernel-security.md), "What the cable showed"). 0.1.0 has it, and the PC app uses that network: likely the tester's fault too, not proven.
+
 Seen again on a bench, the page crashed through Chromium's debugger: after one crash the dashboard's bar was missing; after four, the open settings
 were in none of ten snapshots, and the room setup's circle and panel in one of two. Not the cause, each tried: the transfer ring taken
 round during the setup, the graphics process lost, the end of a stream.

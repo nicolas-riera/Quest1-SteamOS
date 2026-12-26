@@ -3,6 +3,7 @@
 #   1. quest1-update makes the next version while the power is cut CUTS times (3), then to its end;
 #   2. that version starts, cannot run well (SteamVR and Meta's services need the headset): the one before comes back by itself;
 #   3. the same version, found good: it is kept over a restart, and `quest1-update rollback` goes back.
+# First, the kernel alone: the USB cable pulled while its network sends (unplug.sh).
 # USERDATA.raw: a file installed by installer/update.py fresh; PACKED, NEXT: folders of releases.py pack, the installed version
 # and the next one. Logs in WORK. Needs qemu-system-aarch64, qemu-img, sgdisk, losetup.
 set -euo pipefail
@@ -10,6 +11,7 @@ RAW=$1 PACKED=$2 NEXT=$3 KERNEL=$4 W=$5
 HERE=$(cd "$(dirname "$0")" && pwd); TREE=$HERE/../..
 PORT=${PORT:-8124}; CUTS=${CUTS:-3}
 mkdir -p "$W/share"
+"$HERE/unplug.sh" "$KERNEL" "$W"
 id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"][:7])' "$NEXT/manifest.json")
 python3 "$HERE/vm.py" disk "$W/base.raw" "$RAW" "$PACKED/boot-native-holo.img"
 python3 "$HERE/vm.py" initrd "$W/rd.gz" "$PACKED/boot-native-holo.img" --tree "$TREE"

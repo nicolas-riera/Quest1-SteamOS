@@ -204,3 +204,20 @@ stay on: Steam's sandbox, bubblewrap, Flatpak, FEX and Lepton need them.
   everything in files not built here.
 - af_unix: CVE-2026-64109 (`unix_stream_data_wait`): its author says the fix does not suit kernels before 6.5.
 - kgsl: "Make sure that pool pages don't have any extra references" (95fc4fff573f): not found on Qualcomm's msm-4.4 branches.
+
+## 2026-12-27 What the cable showed: a fix of Linux' on a driver of Meta's (#270)
+
+The owner pulled the cable during a Steam Link VR stream over it: the picture froze, nothing answered, the headset started again. pstore had it:
+`Unable to handle kernel NULL pointer dereference at virtual address 00000114`, `tx_complete+0x88`, from `gether_disconnect` ← `ncm_disable` ← `composite_disconnect`.
+
+`sec-cip-usb.patch` (CVE-2026-31728, 2026-12-25) clears `dev->port_usb` at the beginning of `gether_disconnect()` instead of its end. The endpoints are disabled
+after that, and each packet still queued ends in `tx_complete()`. In Linux that function does not read `port_usb`. In Meta's tree it does (`multi_pkt_xfer`: several packets
+in one transfer), and so does `eth_start_xmit()` in twelve places, without the lock. The patch applied without a reject, compiled, and the network worked: only the cable pulled
+while something is being sent shows it.
+
+**Fix**: `kernel/ether-unplug.patch`. Both functions keep the link they began with. The order of the CVE's fix stays.
+
+**Checked** in a virtual machine with the headset's kernel and `dummy_hcd` as the cable (`tools/vm/unplug.sh`, now the first of `scenarios.sh`): without the patch the same crash, at the
+same address, the first time; with it 30 times in a row, sending all along, no warning.
+
+**What to remember**: a published fix is written for Linux' file. Where Meta changed that file, read who else uses what the fix moves.

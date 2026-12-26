@@ -40,3 +40,14 @@ def test_what_it_sets(tmp_path, patched):
     if patched:
         assert said.read_text() == "WINNCM\n" and (tmp_path / "os_desc/use").read_text() == "1\n"
         assert (tmp_path / "os_desc/qw_sign").read_text() == "MSFT100\n" and (tmp_path / "os_desc/c.1").exists() | (tmp_path / "os_desc/c.1").is_symlink()
+
+
+def test_the_cable_pulled_while_the_network_sends():
+    """One of CIP's fixes clears dev->port_usb before the queued packets end, and Meta's driver read it there: the headset froze (issue #269). Built after
+    those fixes, our patch leaves no such read in the two functions. tools/vm/unplug.sh pulls the cable in a virtual machine."""
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert build.index('apply "$P/kernel/sec-$s.patch"') < build.index('apply "$P/kernel/ether-unplug.patch"')
+    patch = open("%s/kernel/ether-unplug.patch" % ROOT, encoding="utf-8").read().split("\n--- a/", 1)[1]
+    was, now = (len(re.findall(r"^[ %s].*dev->port_usb->" % sign, patch, re.M)) for sign in "-+")
+    assert was == 12 and now == 0
+    assert '"$HERE/unplug.sh"' in open("%s/tools/vm/scenarios.sh" % ROOT, encoding="utf-8").read()
