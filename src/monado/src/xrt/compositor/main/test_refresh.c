@@ -647,6 +647,44 @@ test_period(void)
 	CHECK(e.hz == 72 && e.period == (double)q1d_real_period_ns(72));
 }
 
+//! The panels at another rate from one power-up on, seen badly: every other vsync missed, or each timestamp late by up to a tenth of a period in turn.
+//! Neither has a single period to 2 % in it, and the new rate was then never measured (90 to 104 Hz, 2026-12-25)
+static void
+test_seen_badly(void)
+{
+	const uint32_t rates[Q1D_RATES] = {72, 60, 80, 90, 104};
+	for (int a = 0; a < 5; a++) {
+		for (int b = 0; b < 5; b++) {
+			for (int how = 0; how < 3; how++) {
+				if (how == 0 && rates[a] == 90 && rates[b] == 60) {
+					continue; // (two periods at 60 are three at 90: nothing tells them apart)
+				}
+				struct q1_vsync_est e;
+				q1_vsync_start(&e, rates[a], 0);
+				int64_t ts = 1000 * MS;
+				for (int i = 0; i < 200; i++) {
+					q1_vsync_add(&e, ts += q1d_real_period_ns(rates[a]), rates);
+				}
+				CHECK(e.hz == rates[a]);
+				ts += 630 * MS; // powered down and up
+				const int64_t per = q1d_real_period_ns(rates[b]);
+				int n = 0;
+				for (; n < 100 && e.hz != rates[b]; n++) {
+					ts += how == 0 ? 2 * per : per;
+					q1_vsync_add(&e, ts + (how == 1 && n % 2 ? per * 7 / 100 : 0) + (how == 2 ? per * (n * 7 % 5) / 50 : 0), rates);
+				}
+				CHECK(n <= 24);
+				// and it stays there, seen as badly
+				for (int i = 0; i < 1000; i++, n++) {
+					ts += how == 0 ? 2 * per : per;
+					q1_vsync_add(&e, ts + (how == 1 && n % 2 ? per * 7 / 100 : 0) + (how == 2 ? per * (n * 7 % 5) / 50 : 0), rates);
+					CHECK(e.hz == rates[b]);
+				}
+			}
+		}
+	}
+}
+
 static void
 test_vsync_from(void)
 {
@@ -677,6 +715,7 @@ main(void)
 	test_declared_fails();
 	test_came_up_wrong();
 	test_period();
+	test_seen_badly();
 	if (fails == 0) {
 		printf("ok\n");
 	}

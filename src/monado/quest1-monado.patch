@@ -12691,10 +12691,10 @@ index 0000000..df2c2e1
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..5b9adaa
+index 0000000..b6a6d2e
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,525 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -12790,6 +12790,10 @@ index 0000000..5b9adaa
 +
 +//! So many periods in a row of another rate, and it is the rate now
 +#define Q1_VSYNC_OTHER 3
++//! ... or so many vsyncs that lie on another rate's grid and not on this one's. One period at a time has to be right to 2 %: at 90 to 104 Hz as a
++//! stream started the panels showed 10 to 11 pictures in each 0.1 s for 1.6 s, "104" was never measured, and Monado took them for panels that had
++//! come up wrong: down and up again, a second dark moment for nothing (2026-12-25)
++#define Q1_VSYNC_SEEN 9
 +
 +struct q1_vsync_est
 +{
@@ -12798,12 +12802,32 @@ index 0000000..5b9adaa
 +	int64_t prev;      //!< the previous vsync
 +	uint32_t other;    //!< periods in a row that were another rate's,
 +	uint32_t other_hz; //!< ... this one's
++	int64_t seen[Q1_VSYNC_SEEN]; //!< the last vsyncs, the newest first
++	uint32_t seen_n;
 +};
 +
 +static inline bool
 +q1_vsync_near(double d, double period)
 +{
 +	return d > period * 0.98 && d < period * 1.02;
++}
++
++//! Whether the vsyncs seen are the panels' at that `period`: each a whole number of periods after the one before, to an eighth of one (a timestamp is taken by
++//! an interrupt, which a busy CPU has late), and all of them together to 1 %.
++static inline bool
++q1_vsync_fits(const struct q1_vsync_est *e, double period)
++{
++	double periods = 0;
++	for (uint32_t i = 0; i + 1 < Q1_VSYNC_SEEN; i++) {
++		const double d = (double)(e->seen[i] - e->seen[i + 1]);
++		const double k = (double)(int64_t)(d / period + 0.5);
++		if (k < 1 || d - k * period > period / 8 || k * period - d > period / 8) {
++			return false;
++		}
++		periods += k;
++	}
++	const double all = (double)(e->seen[0] - e->seen[Q1_VSYNC_SEEN - 1]) / periods;
++	return all > period * 0.99 && all < period * 1.01;
 +}
 +
 +static inline void
@@ -12828,6 +12852,22 @@ index 0000000..5b9adaa
 +		return prev <= 0 ? 1 : 0;
 +	}
 +	const double d = (double)(ts - prev);
++	if (d > 4.5 * e->period) { // (they were off, or powered down and up: another rate may begin here)
++		e->seen_n = 0;
++	}
++	memmove(e->seen + 1, e->seen, sizeof(e->seen) - sizeof(e->seen[0]));
++	e->seen[0] = ts;
++	e->seen_n += e->seen_n < Q1_VSYNC_SEEN;
++	if (e->seen_n == Q1_VSYNC_SEEN && !q1_vsync_fits(e, e->period)) {
++		for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
++			const double period = (double)q1d_real_period_ns(rates[i]);
++			if (rates[i] != e->hz && q1_vsync_fits(e, period)) {
++				q1_vsync_start(e, rates[i], 0);
++				e->prev = ts;
++				return (uint32_t)(d / period + 0.5);
++			}
++		}
++	}
 +	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80, six are five at 60
 +	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 +		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
@@ -15970,10 +16010,10 @@ index 0000000..67a8433
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..882e043
+index 0000000..109e8fa
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,723 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -16623,6 +16663,44 @@ index 0000000..882e043
 +	CHECK(e.hz == 72 && e.period == (double)q1d_real_period_ns(72));
 +}
 +
++//! The panels at another rate from one power-up on, seen badly: every other vsync missed, or each timestamp late by up to a tenth of a period in turn.
++//! Neither has a single period to 2 % in it, and the new rate was then never measured (90 to 104 Hz, 2026-12-25)
++static void
++test_seen_badly(void)
++{
++	const uint32_t rates[Q1D_RATES] = {72, 60, 80, 90, 104};
++	for (int a = 0; a < 5; a++) {
++		for (int b = 0; b < 5; b++) {
++			for (int how = 0; how < 3; how++) {
++				if (how == 0 && rates[a] == 90 && rates[b] == 60) {
++					continue; // (two periods at 60 are three at 90: nothing tells them apart)
++				}
++				struct q1_vsync_est e;
++				q1_vsync_start(&e, rates[a], 0);
++				int64_t ts = 1000 * MS;
++				for (int i = 0; i < 200; i++) {
++					q1_vsync_add(&e, ts += q1d_real_period_ns(rates[a]), rates);
++				}
++				CHECK(e.hz == rates[a]);
++				ts += 630 * MS; // powered down and up
++				const int64_t per = q1d_real_period_ns(rates[b]);
++				int n = 0;
++				for (; n < 100 && e.hz != rates[b]; n++) {
++					ts += how == 0 ? 2 * per : per;
++					q1_vsync_add(&e, ts + (how == 1 && n % 2 ? per * 7 / 100 : 0) + (how == 2 ? per * (n * 7 % 5) / 50 : 0), rates);
++				}
++				CHECK(n <= 24);
++				// and it stays there, seen as badly
++				for (int i = 0; i < 1000; i++, n++) {
++					ts += how == 0 ? 2 * per : per;
++					q1_vsync_add(&e, ts + (how == 1 && n % 2 ? per * 7 / 100 : 0) + (how == 2 ? per * (n * 7 % 5) / 50 : 0), rates);
++					CHECK(e.hz == rates[b]);
++				}
++			}
++		}
++	}
++}
++
 +static void
 +test_vsync_from(void)
 +{
@@ -16653,6 +16731,7 @@ index 0000000..882e043
 +	test_declared_fails();
 +	test_came_up_wrong();
 +	test_period();
++	test_seen_badly();
 +	if (fails == 0) {
 +		printf("ok\n");
 +	}
