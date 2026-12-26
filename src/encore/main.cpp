@@ -294,7 +294,8 @@ int main(int argc, char **argv)
 	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + "/encore/filter";
 	m.filter = load_filter(filter_file);
 	Covers covers;
-	Child child, browser, steam, front;
+	Child child, browser, steam, front, summary;
+	double summarised = -1; // when everybody's reports were last asked for
 	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
 	v.cover = [&](const Game &g, double w) { return covers.get(g, w); };
 	v.words.load(env("ENCORE_WORDS", "/usr/local/lib/q1lang/lang/en.json"), v.words.words);
@@ -334,6 +335,8 @@ int main(int argc, char **argv)
 		case Act::OpenDownload: run(m.open_download(hit.arg)); break;
 		case Act::Pick: run(m.add(hit.arg)); break;
 		case Act::About: m.about(); break;
+		case Act::Answer: run(m.answer(hit.arg != 0)); break;
+		case Act::Reports: run(m.send_reports(hit.arg != 0)); break;
 		case Act::Filter:
 			m.filter = Filter(hit.arg), v.scroll = 0;
 			save_filter(filter_file, m.filter);
@@ -454,15 +457,21 @@ int main(int argc, char **argv)
 		// SteamVR closed the dashboard as the game was to start
 		if (m.front_due && !front.pid)
 			m.front_due = false, front.start({"python3", Lib + "/encore-setup.py", "front"});
-		pollfd p[6] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},
-			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0}};
+		// What everybody's reports say of the games, only with a server (encore-cli keeps it, and asks it once an hour at
+		// most): in a program of its own, which nothing here waits for
+		if (!m.reports.empty() && !summary.pid && m.busy != "play" &&
+		    (summarised < 0 || (m.page == Page::Game && seconds() - summarised > 3600)))
+			summarised = seconds(), summary.start({Lib + "/encore-run", "reports", "summary"});
+		pollfd p[7] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},
+			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0},
+			       {summary.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
 		// a page that glides is drawn 60 times a second and a spinner 20; with neither, nothing wakes this program
 		int wait = v.spins.empty() ? -1 : 50;
 		if (glide.on)
 			wait = std::max(1, int((stepped + Frame - seconds()) * 1000));
-		if (!poll(p, 6, dirty ? 0 : wait) && !dirty && !glide.on)
+		if (!poll(p, 7, dirty ? 0 : wait) && !dirty && !glide.on)
 			draw(true);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
@@ -482,6 +491,8 @@ int main(int argc, char **argv)
 			again = false, open_page();
 		if (p[5].revents)
 			front.read_lines([](const std::string &) {});
+		if (p[6].revents)
+			summary.read_lines([&](const std::string &s) { m.summary(Json::parse(s)), dirty = true; });
 		if (p[4].revents)
 			steam.read_lines([&](const std::string &s) { steam_free |= bool(Json::parse(s)["entries"]); });
 		if (p[2].revents && !covers.cli.read_lines([&](const std::string &s) { dirty |= covers.line(Json::parse(s)); }))
@@ -492,5 +503,6 @@ int main(int argc, char **argv)
 		child.stop();
 	browser.stop();
 	covers.cli.stop();
+	summary.stop();
 	return 0;
 }

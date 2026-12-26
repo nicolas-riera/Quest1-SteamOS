@@ -1,0 +1,80 @@
+Encore: a game's pictures counted for its performance report (encore/perf.h, docs/game-reports.md). encore-cli gives the file
+in ENCORE_PERF only with the user's yes; without it each picture costs one test of a pointer. No thread, no lock of its own,
+nothing written to a disk.
+--- a/src/runtime/xr/session.cpp
++++ b/src/runtime/xr/session.cpp
+@@ -5,6 +5,8 @@
+ #include "xr/system_keyboard.h"
+ #include "xr/stats_overlay.h"
+ #include "encore/outcome.h"
++#include "encore/perf.h"
++#include "xr/openvr_devices.h"
+ #include "platform/thread_priority.h"
+ #include "encore/rules.h"
+ #include "xr/backdrop.h"
+@@ -54,6 +56,37 @@
+ std::atomic<XrImages *> images{nullptr};
+ std::atomic<FrameObserver> frame_observer{nullptr};
+ std::atomic<DisplayObserver> display_observer{nullptr};
++// Encore: the game's performance report (encore/perf.h, docs/game-reports.md). Without one (no ENCORE_PERF: the reports are off)
++// a picture costs one test of a pointer. The host's focus, from its own events (the game is not told of a short dip, focus_dips.h):
++// while SteamVR's is elsewhere (its dashboard, the headset off) no picture counts as the game's.
++std::atomic<bool> perf_away{false}, perf_broken{false};
++// One picture that SteamVR took. The session's mutex is held: one thread writes the counters.
++void count_picture(encore::Perf& perf, std::int64_t now, std::int64_t period, const XrFrameEndInfo& info) {
++  if (perf_broken.load(std::memory_order_relaxed)) {
++    perf_broken.store(false, std::memory_order_relaxed);
++    perf.pause();
++  }
++  const bool away = perf_away.load(std::memory_order_relaxed);
++  perf.frame(std::uint64_t(now), std::uint64_t(period), away);
++  if (away) return;
++  for (std::uint32_t i = 0; i < info.layerCount; ++i)
++    if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
++      const auto* projection = reinterpret_cast<const XrCompositionLayerProjection*>(info.layers[i]);
++      if (projection->viewCount && projection->views) {
++        const auto& extent = projection->views[0].subImage.imageRect.extent;
++        perf.eye_width = std::uint32_t(extent.width);
++        perf.eye_height = std::uint32_t(extent.height);
++      }
++      break;
++    }
++  // hands or controllers: what was in them for most of the session, looked at every few seconds
++  static unsigned pictures = 0, hands = 0, controllers = 0;
++  if (pictures++ % 256) return;
++  const auto free = venture::xr::openvr_free_hands();
++  if (!free[0]) return;
++  ++(free[1] || free[2] ? hands : controllers);
++  perf.input = hands > controllers ? 2 : 1;
++}
+ void report_metrics(XrSession session) {
+   auto& host = host_xr();
+   if (!host.enabled_extensions.contains("XR_META_performance_metrics")) return;
+@@ -161,6 +194,10 @@
+ void Session::note_host_stop(const XrEventDataBuffer& event) {
+   if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) return;
+   const auto& changed = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
++  if (changed.session == handle) {  // Encore: for the performance report
++    perf_away = changed.state != XR_SESSION_STATE_FOCUSED;
++    perf_broken = true;
++  }
+   if (changed.session != handle || changed.state != XR_SESSION_STATE_STOPPING || guest_exit_requested || host_stop_requested) return;
+   if (!host_ended.exchange(true)) log::info("xr", "SteamVR asks the game to end");
+ }
+@@ -871,6 +908,7 @@
+   if (XR_SUCCEEDED(result)) {
+     running = false;
+     reset_frames();
++    perf_broken = true;  // Encore: the time until the next session's first picture is no stall
+   }
+   return result;
+ }
+@@ -1426,6 +1464,8 @@
+       const auto period = display_timing.period.load();
+       hitches.submitted(now, period);
+       session_timeline::frame_submitted(now, period);
++      // Encore
++      if (encore::Perf* perf = encore::perf_here()) count_picture(*perf, now, period, *info);
+       if (const auto* guest = GuestThread::current()) {
+         frame_path::frame_ended(guest->tid(), now, period);
+         capture::frame(guest->tid(), now, period);

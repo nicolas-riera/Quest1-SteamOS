@@ -14,6 +14,10 @@
 //   encore-cli art                        fetches pictures: on stdin a line for each game, "ID" (one for the library's page) or
 //                                         "ID all" (every kind); {"art": ID} when one came, {"looked": ID} when done with it
 //   encore-cli play ID [--log-level N]    asks Meta whether the account owns it, starts it, waits; stops it at SIGTERM
+//   encore-cli reports [on|off|send|summary]
+//                                         the performance reports (docs/game-reports.md): the user's yes or no and the number
+//                                         of the headset's reports, what waits to be sent, and everybody's numbers.
+//                                         {"available": false} and nothing done while there is no server's address
 //
 // The last line has "ok": true, or "error" (a word of kErrors, which the app translates) and "text" (English, for the log).
 // The account's token is never printed, never on a command line, and stays in files of mode 0600 (common/secret_store.h).
@@ -56,6 +60,7 @@
 #include "encore/leftovers.h"
 #include "encore/logs.h"
 #include "encore/outcome.h"
+#include "encore/perf_play.h"
 #include "encore/quit.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
@@ -192,8 +197,17 @@ int add(const Here& here, const std::vector<fs::path>& picked) {
 Json game_line(const meta::Game& g, const library::Install* install) {
   Json j{{"id", g.id}, {"name", g.name}, {"publisher", g.publisher}};
   if (g.trial_seconds) j["trial"] = g.trial_seconds;
+  if (!g.package.empty()) j["package"] = g.package;  // what the reports' summary knows a game by
   if (install) j["install"] = {{"version", install->plan.version}, {"bytes", install->bytes}, {"complete", install->complete}};
   return j;
+}
+
+// What the window knows of the reports: nothing without a server's address.
+void say_reports(Json& out, const encore::Reporting& reporting) {
+  const char* word = reporting.word();
+  if (!word) return;
+  out["reports"] = word;
+  if (const auto id = reporting.reports().id()) out["report_id"] = *id;
 }
 
 int status(const Here& here) {
@@ -214,6 +228,7 @@ int status(const Here& here) {
   Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}, {"art", here.art.string()}};
   if (auto a = here.account())
     out["account"] = a->second.display_name.empty() ? a->second.alias : a->second.display_name;
+  say_reports(out, encore::Reporting(here.data));
   say(out);
   return 0;
 }
@@ -477,6 +492,45 @@ int art(const Here& here) {
   return 0;
 }
 
+int reports(const Here& here, const std::string& word) {
+  const encore::Reporting reporting(here.data);
+  const encore::Post post = [](const std::string& url, const fs::path& file) { return encore::curl_post(url, file); };
+  if (!word.empty() && word != "on" && word != "off" && word != "send" && word != "summary") {
+    say({{"error", "usage"}, {"text", "reports [on|off|send|summary]"}});
+    return 2;
+  }
+  if (!reporting.available()) {
+    say({{"ok", true}, {"available", false}});
+    return 0;
+  }
+  Json out{{"ok", true}, {"available", true}};
+  if ((word == "on" || word == "off") && !reporting.say(word == "on")) throw Failure("stopped", "The answer cannot be written");
+  if (word == "send") reporting.send(post);
+  if (word == "summary") {
+    const auto text = reporting.summary([](const std::string& url, const fs::path& file) { return encore::curl_get(url, file); }, time(nullptr));
+    if (text) out["games"] = field(Json::parse(*text), "games");
+  }
+  say_reports(out, reporting);
+  say(out);
+  return 0;
+}
+
+// What a report of this start says beside what the engine counted.
+encore::ReportFacts report_facts(const library::Install& install, long seconds, time_t began) {
+  encore::ReportFacts facts;
+  facts.package = install.plan.package;
+  facts.version_code = static_cast<long long>(number(Json(install.plan.version_code)));
+  try {
+    const auto system = paths::read_json("/usr/lib/quest1/components.json");
+    facts.system = encore::system_version(str(system, "release"), str(system, "commit"));
+  } catch (const std::exception&) {  // no report without it
+  }
+  facts.engine = encore::first_word(paths::executable().parent_path() / "encore.stamp");
+  facts.seconds = seconds;
+  facts.room_view = encore::touched_since("/dev/shm/quest1-roomview.shown", began);
+  return facts;
+}
+
 // One start of a game at a time. One that still ends (a second start right after "Quit") is waited for.
 std::unique_ptr<FileLock> only_start(const fs::path& file) {
   for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);;) {
@@ -582,9 +636,17 @@ int play(const Here& here, const std::string& id, const std::string& level) {
   encore::wait_helper(announced, std::chrono::seconds(9));  // the app before this one ends first
   if (stopping) throw Failure("cancelled", "Stopped");
   const auto began = time(nullptr);
+  const encore::Reporting reporting(here.data);
   for (int starts = 1;; ++starts) {
     Process process;
     const auto since = std::chrono::steady_clock::now();
+    const auto start_time = time(nullptr);
+    // what the engine counts its pictures into, for the report of this start (encore/perf.h); without one it counts nothing
+    const auto perf = reporting.begin(install->plan.local, getpid());
+    auto variables = environment;
+    auto removed = unset;
+    if (perf.empty()) removed.push_back("ENCORE_PERF");
+    else variables.push_back({"ENCORE_PERF", perf});
     process.spawn(engine,
                   {"--game", install->directory.string(), "--package", install->plan.package, "--log", log.string(), "--account", key,
                    "--parent-pid", std::to_string(current_process_id())},
@@ -598,7 +660,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
                     if (op == "launch_other_app") return Json{{"success", false}};
                     return broker->handle(request);
                   },
-                  environment, unset);
+                  variables, removed);
     encore::start_vrdash({"hold", vr_key, std::to_string(getpid())});  // "Up next" to the first frame; ends by itself
     if (starts == 1) say({{"started", true}, {"log", log.string()}});
     std::optional<std::chrono::steady_clock::time_point> asked;
@@ -613,6 +675,13 @@ int play(const Here& here, const std::string& id, const std::string& level) {
       }
     }
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - since).count();
+    if (!perf.empty()) {
+      // not the game's end: Meta refused it, or SteamVR itself went away
+      const bool games = !library::refused_entitlement(log) && (!*exit || stopping || encore::steamvr_runs());
+      if (reporting.end(perf, report_facts(*install, long(seconds), start_time), *exit, stopping != 0,
+                        encore::ended_for_memory(start_time), games))
+        encore::spawn_alone(paths::executable().string(), {"reports", "send"});
+    }
     if (stopping || !encore::Outcome::again(*exit, long(seconds), starts)) break;
     venture::log::warn("play", "The game stood still {} s after its start: started again", seconds);
     library::rotate_log(log);  // the log of the start that failed stays, as the one before
@@ -657,6 +726,7 @@ int main(int argc, char** argv) {
     // the version made for this headset, not a newer Quest's
     meta::set_store_headset("MONTEREY");
     if (command == "status") return status(here);
+    if (command == "reports") return reports(here, id);
     if (command == "sign-in") return sign_in(here);
     if (command == "sign-out") return sign_out(here);
     if (command == "library") return list(here);

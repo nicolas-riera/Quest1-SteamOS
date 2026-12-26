@@ -166,7 +166,7 @@ COMPONENTS = {
     "encore": dict(owns=["src/encore/"], build="holo", tests=["src/encore/test_model.cpp", "src/encore/test_art.cpp", "tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_quest_saves.py"],
                    headset="the window in the dashboard, Meta's sign-in page, a game's entry in Steam"),
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)
-    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_quest_saves.py"],
+    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_quest_saves.py", "src/questgames/test/test_perf.cpp"],
                        headset="a game: picture, tracking, controllers, sound, memory"),
     "memguard": dict(owns=["src/memguard/"], build="host", lang=C,
                      entries=[("src/memguard/q1_memguard.c", ["-std=gnu11"])],
