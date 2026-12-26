@@ -71,6 +71,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_appring.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_walls.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_ctrls_fit.c", "c", ["-std=gnu11", "-O2", "-lm"]),
+    ("src/vklayer-steamvr/test_lazy_ring.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/steamvr-quest1/test_ctrl_pose.c", "c", ["-std=gnu11", "-O2", "-pthread", "-lm"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_backdrop.c", "c", ["-std=gnu11", "-lm"]),

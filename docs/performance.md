@@ -1662,6 +1662,14 @@ clicks. Before: MemAvailable down to 186 MB as the stream started, major faults 
 every window through it) until its process ended: the take from behind only moves pages to where the writer goes
 next. GPU memory is never swapped.
 
+(2026-12-26: four seconds, and the second of the take from behind, are too short for vrcompositor. Worn, on a fresh installation: the left Touch
+controller had holes and see-through triangles, more or fewer with the distance and the angle, with the layer's drawing of the controllers and with
+vrcompositor's own; its model and texture files were whole, its geometry and colours in the layer's copy too. That is one level of its texture read as zeros. The
+log of that start has the GPU's queue standing still from 18:46:40.1 to 42.9, just as the controllers' textures were written: longer than the second after
+which a new run takes the pages of one 32 MB behind. The same had happened on 2026-12-05, when the take had no age at all. vrcompositor now asks for ten
+seconds for both (`take_ms`, the ioctl's old pad; `lazy_trim_times`); Steam's browser keeps the short times, it goes round its ring all the time. The cause is
+read from the logs and the code; it was not reproduced, and the fix has not been seen on a headset yet.)
+
 **IOCTL_KGSL_LAZY_TRIM** (kernel/kgsl-lazy.patch) gives the idle part back. In the calling process's lazy rings, a
 1 MiB run the CPU has not touched for `age_ms` loses its CPU mapping (its pages stay); a CPU touch maps the same pages
 back through the lazy fault path, which marks the run in use; a run still unmapped `age_ms` later goes back to the

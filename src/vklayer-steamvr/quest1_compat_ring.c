@@ -38,12 +38,40 @@ static bool called_from_vrclient(void)
  * want of memory with Steam, SteamVR and a stream running. Once a second this thread asks the kernel for that: a 1 MiB
  * run the CPU has not touched for 2 s loses its CPU mapping, and if nothing touches it in the next 2 s either (a touch
  * maps it back, contents kept), its pages go back to the system and the GPU sees the scratch page there again.
+ * (vrcompositor's: lazy_trim_times)
  */
 struct lazy_trim_args {
 	uint32_t age_ms;
-	uint32_t pad;
+	uint32_t take_ms; /* how old a run must be before a new one takes its pages (0: 1 s) */
 	uint64_t freed; /* out: bytes given back */
 };
+
+/*
+ * vrcompositor's own: ten seconds, both ways. It fills its ring in one burst at SteamVR's start (the skyboxes, the
+ * controllers' 16 MB textures), and the GPU copies it only when its queue moves: on a headset's first start
+ * (2026-12-26) that queue stood still for 2.6 s in the middle of it. A run given up before its copy is read as zeros:
+ * the left controller had holes for as long as SteamVR ran, more or fewer with the distance (one level of its
+ * texture). What it costs: 40 to 60 MB for ten seconds instead of four, once a start. Steam's browser goes round its
+ * ring all the time and keeps the short times.
+ */
+#define LAZY_SLOW_MS 5000
+
+//! Asks once. A kernel from before take_ms (2026-12-26) refuses it: then without
+static int lazy_trim(int fd, struct lazy_trim_args *t)
+{
+	const int r = ioctl(fd, _IOWR(0x09, 0x59, struct lazy_trim_args), t);
+	if (r == 0 || errno != EINVAL || !t->take_ms)
+		return r;
+	t->take_ms = 0;
+	return ioctl(fd, _IOWR(0x09, 0x59, struct lazy_trim_args), t);
+}
+
+static struct lazy_trim_args lazy_trim_times(const char *program)
+{
+	if (strcmp(program, "vrcompositor") == 0)
+		return (struct lazy_trim_args){ .age_ms = LAZY_SLOW_MS, .take_ms = 2 * LAZY_SLOW_MS };
+	return (struct lazy_trim_args){ .age_ms = 2000 };
+}
 
 static void *lazy_trim_thread(void *arg)
 {
@@ -52,8 +80,8 @@ static void *lazy_trim_thread(void *arg)
 	pthread_setname_np(pthread_self(), "q1-lazytrim");
 	for (;;) {
 		sleep(1);
-		struct lazy_trim_args t = { .age_ms = 2000 };
-		if (ioctl(fd, _IOWR(0x09, 0x59, struct lazy_trim_args), &t) != 0) {
+		struct lazy_trim_args t = lazy_trim_times(program_invocation_short_name);
+		if (lazy_trim(fd, &t) != 0) {
 			LOG("lazy ring trim: not in this kernel (%s)\n", strerror(errno));
 			return NULL;
 		}
@@ -102,7 +130,11 @@ static void lazy_hint(VkDeviceSize size)
 		}
 	}
 	if (fd >= 0 && ioctl(fd, _IOW(0x09, 0x58, a), &a) == 0) {
-		LOG("vrclient's %llu MB ring backed on first touch\n", (unsigned long long)(size >> 20));
+		struct lazy_trim_args t = lazy_trim_times(program_invocation_short_name); // before the ring is written
+		const uint32_t asked = t.take_ms;
+		const bool known = lazy_trim(fd, &t) == 0 && t.take_ms == asked;
+		LOG("vrclient's %llu MB ring backed on first touch%s\n", (unsigned long long)(size >> 20),
+		    known ? "" : " (this kernel takes its pages back after a second)");
 		lazy_trim_start(fd);
 	}
 }
