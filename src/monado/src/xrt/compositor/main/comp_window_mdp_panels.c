@@ -309,6 +309,21 @@ static void
 apply_pcc(struct mdp_target *t, float pct)
 {
 	float k = powf(pct / 100.0f, 1.0f / 2.2f); // PCC works on gamma-encoded values
+	if (t->fade_ns != 0) { // SteamVR's first picture comes up after the boot logo
+		const int64_t now = os_monotonic_get_ns();
+		if (t->fade_dark && q1_fade_dark(now - t->fade_ns, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED),
+		                                 __atomic_load_n(&mdp_refresh.want, __ATOMIC_RELAXED))) {
+			// (still dark)
+		} else if (t->fade_dark) {
+			t->fade_dark = false;
+			t->fade_ns = now;
+		}
+		const int64_t since = now - t->fade_ns;
+		k *= t->fade_dark ? 0 : q1_fade_in(since);
+		if (!t->fade_dark && since >= Q1_FADE_IN_NS) {
+			t->fade_ns = 0;
+		}
+	}
 	// The left DSPP drives the framebuffer's left half, which is the right eye's panel (the fb is turned by 180
 	// degrees).
 	static const uint32_t split[2] = {MDSS_PP_SPLIT_RIGHT_ONLY, MDSS_PP_SPLIT_LEFT_ONLY};
@@ -358,6 +373,10 @@ poll_brightness_locked(struct mdp_target *t)
 {
 	static int64_t last_ns;
 	int64_t now = os_monotonic_get_ns();
+	if (t->unblanked && t->fade_ns != 0) {
+		apply_pcc(t, brightness_wanted());
+		return;
+	}
 	if (!t->unblanked || now - last_ns < 500 * U_TIME_1MS_IN_NS) {
 		return;
 	}
@@ -431,11 +450,35 @@ take_splash_locked(struct mdp_target *t, bool blank)
 		return;
 	}
 	struct stat st;
+	bool faded = false;
+	if (!blank) {
+		// the logo goes dark first (quest1_splash_fade.h)
+		int f = open(Q1_FADE_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+		if (f >= 0) {
+			close(f);
+			for (int ms = 0; !faded && ms < Q1_FADE_WAIT_MS; ms += 4) {
+				os_nanosleep(4 * U_TIME_1MS_IN_NS);
+				faded = access(Q1_FADE_FILE, F_OK) != 0;
+			}
+			unlink(Q1_FADE_FILE);
+		}
+	}
 	// q1splash holds the lock during playback and while changing panel power.
 	if (flock(fd, LOCK_EX) == 0 && fstat(fd, &st) == 0 && st.st_nlink > 0) {
 		unlink(MDP_SPLASH_HOLD);
 		unlink(MDP_SPLASH_OFF);
 		U_LOG_W("mdp: panels taken over from the boot animation%s", blank ? ", headset not worn: off" : "");
+		if (faded) {
+			// Powered down here, up again by set_panels_locked, both in the dark. Since the bootloader the panels run on its timings: the kernel
+			// took them over lit (its "continuous splash") and writes its own, prefetch included, with the first change of rate: an
+			// underrun of both interfaces 33 ms after it, and the owner saw the whole screen flash white, at that one only (2026-12-27).
+			// After a power-up they are the kernel's from the start.
+			if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_HSYNC_SUSPEND) < 0) {
+				U_LOG_E("mdp: FBIOBLANK after the boot logo: %s", strerror(errno));
+			}
+			t->fade_ns = os_monotonic_get_ns();
+			t->fade_dark = true;
+		}
 		if (blank) {
 			t->unblanked = true; // lit by q1splash
 			set_panels_locked(t, false);

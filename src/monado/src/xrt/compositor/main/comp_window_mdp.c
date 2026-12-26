@@ -38,6 +38,7 @@
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
 #include "quest1_refresh.h"
+#include "quest1_splash_fade.h"
 #include "quest1_tick_lead.h"
 #include "quest1_warp_cover.h"
 #include "quest1_pose_age.h"
@@ -708,6 +709,8 @@ struct mdp_target
 	bool prox_covered;   //!< What the sensor said last. Protected by vsync_thread's mutex.
 	int64_t prox_off_ns; //!< When it said uncovered. Protected by vsync_thread's mutex.
 	bool standby;   //!< MDP_STANDBY exists. Protected by vsync_thread's mutex.
+	int64_t fade_ns; //!< since when the brightness comes up after the boot logo, 0: it does not. Protected by vsync_thread's mutex.
+	bool fade_dark;  //!< ... it is held black until the panels run at SteamVR's rate; fade_ns is then the takeover. Same.
 	bool splash_done; //!< MDP_SPLASH_HOLD is gone or was taken. Protected by vsync_thread's mutex.
 
 	bool external;               //!< Another process scans out (external_scanout_active).

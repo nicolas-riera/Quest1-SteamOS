@@ -96,7 +96,7 @@ COMPONENTS = {
                           "src/monado/src/xrt/compositor/main/test_frame_queue.c", "src/monado/src/xrt/compositor/main/test_tick_lead.c", "src/monado/src/xrt/compositor/main/test_warp_cover.c",
                           "src/monado/src/xrt/compositor/main/test_page.c", "src/monado/src/xrt/compositor/main/test_warp_soa.c", "src/monado/src/xrt/compositor/main/test_picture.c", "src/monado/src/xrt/compositor/main/test_ctrls.c",
                           "src/monado/src/xrt/compositor/main/test_pose_age.c", "src/monado/src/xrt/compositor/main/test_refresh.c",
-                          "src/monado/src/xrt/compositor/main/test_black_lift.c",
+                          "src/monado/src/xrt/compositor/main/test_black_lift.c", "src/monado/src/xrt/compositor/main/test_splash_fade.c",
                           "src/monado/src/xrt/compositor/main/test_lift_shaders.c", "tests/test_black_lift.py"],
                    headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
     "q1track": dict(owns=["src/q1track/"], build="holo",

@@ -108,6 +108,21 @@ History of measurements, fixes and open points as they were written in docs/todo
   GStreamer only sees the plugins the movie needs, with a registry of its own (device/holo-bootsplash.sh):
   scanning all of them opened the venus decoder, whose open waits ~60 s for its firmware, so the 30 s unit was
   killed before the registry was written and no boot showed anything (2026-11-11).
+- **From the logo to SteamVR** (2026-12-26, issue #257): the owner missed the fade between the two. It had never been ours: vrcompositor fades to black and
+  back at a change of refresh rate, and the panels go from 72 to 90 Hz 0.3 s after Monado takes them over; the driver told it not to on 2026-12-25 (85e3e78e,
+  for the Quest games' sake). Now Monado, when SteamVR has its first picture, makes `/run/quest1-splash-fade` and waits (0.6 s at most); q1splash
+  shows the logo darker at each vsync, to black in 18 of them, and unlinks the file; Monado takes the panels and lets the brightness come up over 0.4 s with
+  the panels' colour gains (`quest1_splash_fade.h`, used by both). At any rate, and at the headset's start alone.
+  Worn (2026-12-26): the fade is there, and the whole screen flashed white as SteamVR came. It is the change of rate again, 0.25 s after the takeover, in the
+  middle of the fade (seen on 2026-12-21 too, "at the movie's 60 Hz"); vrcompositor's own fade had hidden it. The panels now stay black until they run
+  at the rate SteamVR asks for, and the brightness comes up after that.
+  Worn again: still white, now during the fade (2026-12-27). The takeover comes with Monado's own first picture, SteamVR's follows 0.3 to 1.3 s later (three starts), and until it
+  no rate is asked for, which was read as "nothing to wait for". The dark lasts until SteamVR's first picture and its rate now, 4 s at most. What SteamVR draws is not white:
+  its first pictures, photographed from Monado's output, have a mean of 11 to 31 of 255 and under 1 % near white.
+  Worn a third time: still there, with the change of rate in the dark. And the owner found the rest: only the first change to 90 Hz since the start does it. The display engine counts one
+  underrun on each interface, 33 ms after that request, and none at the next five changes. The kernel takes the panels over lit from the bootloader (`cont_splash_enabled`), and then leaves out
+  its own timings and prefetch (`mdss_mdp_video_ctx_setup`); the first change of rate writes them all at once. So once the logo is dark Monado powers the panels down and up, still in the dark.
+  With it, on the headset: no underrun at the first change to 90 Hz (one at each start before), 0.56 s more of black. Worn (2026-12-27): no flash.
 - The boot logo (2026-12-05, user: the Meta logo stayed until the panels went black, then the animation came; wanted:
   the Steam Frame logo "exactly where and at the distance the boot animation starts", and no black in between). The
   first ~2 s of Meta's logo are XBL's, signed, and stay: XBL and ABL are never touched. Then the bootloader's frame
@@ -576,6 +591,9 @@ voltage falls as it takes over), or Steam, which switches the headset off when `
 from the current of the moment, and nothing kept a wrong one from Steam for 5 s.
 
 - q1-battery never says less than 30 s for each percent left (the whole battery in 50 min: 4.7 A, more than the headset draws).
+**The same night, a third one, and it is real**: the headset froze as the cable was pulled during a stream over it (#270), a crash of the kernel in the USB
+network's driver ([kernel-security.md](kernel-security.md), "What the cable showed"). 0.1.0 has it, and the PC app uses that network: likely the tester's fault too, not proven.
+
 - `/var/log/quest1-power.log` (64 KB, one older copy, in the report): each time the charger comes or goes, four lines over 15 s with the level, the voltage, the current and the
   time told to Steam, written through to the disk. A headset that goes off again says which of the two it was: a voltage that collapses, or a time near 0.
 
@@ -590,9 +608,6 @@ invisible more often than shown, and the room setup showed its points on the flo
 "Spinning up keyboard" in `vrwebhelper_main.txt`: opening SteamVR's keyboard from the page. `std::runtime_error: locale::facet::_S_create_c_locale
 name not valid`: it asks for the system's locale, `LANG` is `en_US.UTF-8`, and Holo's root has no locale but `C.utf8`. The development image had
 them; a fresh installation did not. SteamVR starts the page again, and what it draws is then lost.
-
-**The same night, a third one, and it is real**: the headset froze as the cable was pulled during a stream over it (#270), a crash of the kernel in the USB
-network's driver ([kernel-security.md](kernel-security.md), "What the cable showed"). 0.1.0 has it, and the PC app uses that network: likely the tester's fault too, not proven.
 
 Seen again on a bench, the page crashed through Chromium's debugger: after one crash the dashboard's bar was missing; after four, the open settings
 were in none of ten snapshots, and the room setup's circle and panel in one of two. Not the cause, each tried: the transfer ring taken

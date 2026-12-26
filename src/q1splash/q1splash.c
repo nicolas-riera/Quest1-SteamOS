@@ -43,6 +43,8 @@
 #endif
 #include <linux/msm_mdp_ext.h>
 
+#include "../monado/src/xrt/compositor/main/quest1_splash_fade.h"
+
 extern void *android_dlopen(const char *filename, int flag);
 extern void *android_dlsym(void *handle, const char *symbol);
 
@@ -208,7 +210,28 @@ static int begin_handoff(void)
 // The last frame (in @p last) stays lit for Monado (HOLD_FILE); the panels are off while OFF_FILE exists (headset
 // not worn). True if Monado took the panels over; false if the hold ended (timeout, SIGTERM) with the panels
 // still ours: the caller blanks them, with the lock held (@p lit: they are still on).
-static bool hold_last_frame(int fb, const struct buffer *last, int lock_fd, bool *lit_out)
+//! SteamVR has a picture: the last frame goes dark on the two buffers in turn, a step a vsync (a commit does not wait for it).
+static void fade_out(int fb, struct buffer bufs[2], int last, uint8_t *frame, int w, int h)
+{
+	uint32_t *px = (uint32_t *)frame, *whole = malloc((size_t)w * h * 4);
+	if (whole) {
+		memcpy(whole, px, (size_t)w * h * 4);
+		for (int i = 1; i <= Q1_FADE_OUT_FRAMES && !stop; i++) {
+			const uint32_t m = q1_fade_out_gain(i);
+			for (int k = 0; k < w * h; k++)
+				px[k] = q1_fade_pixel(whole[k], m);
+			last ^= 1;
+			if (draw(&bufs[last], frame, w, h) < 0 || commit(fb, &bufs[last]) < 0)
+				break;
+			usleep(13000);
+		}
+		free(whole);
+	}
+	printf("q1splash: the logo went dark\n");
+	unlink(Q1_FADE_FILE);
+}
+
+static bool hold_last_frame(int fb, struct buffer bufs[2], int at, uint8_t *frame, int w, int h, int lock_fd, bool *lit_out)
 {
 	*lit_out = true;
 	// Monado's take_splash_locked waits on this same inode before its first commit.
@@ -226,15 +249,20 @@ static bool hold_last_frame(int fb, const struct buffer *last, int lock_fd, bool
 				// off as Monado does it (HSYNC_SUSPEND keeps the fan running); on: the panels lose the frame
 				if (ioctl(fb, FBIOBLANK, off ? FB_BLANK_HSYNC_SUSPEND : FB_BLANK_UNBLANK) < 0)
 					perror("q1splash: FBIOBLANK");
-				if (!off && commit(fb, last) < 0)
+				if (!off && commit(fb, &bufs[at]) < 0)
 					fprintf(stderr, "q1splash: the last frame could not be shown again\n");
 				lit = *lit_out = !off;
 				printf("q1splash: headset %s, panels %s\n", off ? "removed" : "worn", off ? "off" : "on");
 			}
 			flock(lock_fd, LOCK_UN);
 		}
-		usleep(100000);
-		left_ms -= 100;
+		if (lit && access(Q1_FADE_FILE, F_OK) == 0 && flock(lock_fd, LOCK_EX) == 0) {
+			if (fstat(lock_fd, &st) == 0 && st.st_nlink > 0)
+				fade_out(fb, bufs, at, frame, w, h);
+			flock(lock_fd, LOCK_UN);
+		}
+		usleep(20000);
+		left_ms -= 20;
 	}
 	while (flock(lock_fd, LOCK_EX) < 0 && errno == EINTR)
 		;
@@ -410,7 +438,7 @@ int main(int argc, char **argv)
 	printf("q1splash: %d frames shown, %d failed commits, %d late (longest gap %.0f ms, before frame %d)\n", frames, fails,
 	       late, max_gap * 1000, max_at);
 	bool lit = true;
-	if (frames > 0 && !stop && hold_last_frame(fb, &bufs[cur ^ 1], lock_fd, &lit)) {
+	if (frames > 0 && !stop && hold_last_frame(fb, bufs, cur ^ 1, frame, w, h, lock_fd, &lit)) {
 		// Monado's now: no commit or blank from here (our buffers stay referenced by the display until its
 		// first commit replaces them)
 		printf("q1splash: panels handed over with the last frame\n");

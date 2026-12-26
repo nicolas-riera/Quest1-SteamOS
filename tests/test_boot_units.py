@@ -526,7 +526,7 @@ def test_splash_first_commit_waits_for_movie(tmp_path):
     if sys.platform != "linux" or not cc:
         pytest.skip("Linux flock test needs a host C compiler")
     src = read(Path(ROOT) / "src/q1splash/q1splash.c")
-    hold = src[src.index("static bool hold_last_frame"):src.index("static size_t read_full")]
+    hold = src[src.index("//! SteamVR has a picture"):src.index("static size_t read_full")]
     begin = src[src.index("static int begin_handoff"):src.index("// The last frame (in")]
     harness = r"""
 #include <assert.h>
@@ -542,9 +542,17 @@ def test_splash_first_commit_waits_for_movie(tmp_path):
 #include <linux/fb.h>
 #define HOLD_FILE "hold"
 #define OFF_FILE "off"
-struct buffer { int unused; };
+#include <stdint.h>
+#include <string.h>
+#include "quest1_splash_fade.h"
+#undef Q1_FADE_FILE
+#define Q1_FADE_FILE "fade"
+struct buffer { uint32_t shows; };
 static bool stop;
-static int commit(int fd, const struct buffer *b) { abort(); }
+static int commits;
+static uint32_t shown;
+static int draw(struct buffer *b, const uint8_t *f, int w, int h) { memcpy(&b->shows, f, 4); return 0; }
+static int commit(int fd, const struct buffer *b) { commits++; assert(b->shows <= shown); shown = b->shows; return 0; }
 static void notify_ready(void) {
     int fd = open(HOLD_FILE, O_RDWR);
     assert(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
@@ -561,19 +569,27 @@ int main(void) {
     assert(child >= 0);
     if (!child) {
         close(lock_fd);
+        // as Monado: the logo is asked to go dark, and the panels are taken once it is
+        close(open(Q1_FADE_FILE, O_WRONLY | O_CREAT, 0644));
+        while (!access(Q1_FADE_FILE, F_OK))
+            usleep(1000);
         assert(!flock(other, LOCK_EX));
         assert(!unlink(HOLD_FILE));
         _exit(0);
     }
     close(other);
     bool lit;
-    assert(hold_last_frame(-1, NULL, lock_fd, &lit));
+    struct buffer bufs[2] = {{0xffffffff}, {0xffffffff}};
+    uint32_t logo = 0xffffffff;
+    shown = logo;
+    assert(hold_last_frame(-1, bufs, 0, (uint8_t *)&logo, 1, 1, lock_fd, &lit));
+    assert(commits == Q1_FADE_OUT_FRAMES && shown == 0xff000000);
     int status;
     assert(waitpid(child, &status, 0) == child && status == 0);
     return 0;
 }
 """
-    subprocess.run([cc, "-x", "c", "-", "-o", "handoff"], input=harness, text=True,
+    subprocess.run([cc, "-I", str(Path(ROOT) / "src/monado/src/xrt/compositor/main"), "-x", "c", "-", "-o", "handoff"], input=harness, text=True,
                    cwd=tmp_path, check=True, timeout=15)
     subprocess.run(["./handoff"], cwd=tmp_path, check=True, timeout=5)
 

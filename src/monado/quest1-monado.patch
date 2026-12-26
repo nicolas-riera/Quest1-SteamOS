@@ -414,10 +414,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..ee82692
+index 0000000..b020f2f
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1621 @@
+@@ -0,0 +1,1624 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -458,6 +458,7 @@ index 0000000..ee82692
 +#include "quest1_cpu_floor.h"
 +#include "quest1_frame_queue.h"
 +#include "quest1_refresh.h"
++#include "quest1_splash_fade.h"
 +#include "quest1_tick_lead.h"
 +#include "quest1_warp_cover.h"
 +#include "quest1_pose_age.h"
@@ -1128,6 +1129,8 @@ index 0000000..ee82692
 +	bool prox_covered;   //!< What the sensor said last. Protected by vsync_thread's mutex.
 +	int64_t prox_off_ns; //!< When it said uncovered. Protected by vsync_thread's mutex.
 +	bool standby;   //!< MDP_STANDBY exists. Protected by vsync_thread's mutex.
++	int64_t fade_ns; //!< since when the brightness comes up after the boot logo, 0: it does not. Protected by vsync_thread's mutex.
++	bool fade_dark;  //!< ... it is held black until the panels run at SteamVR's rate; fade_ns is then the takeover. Same.
 +	bool splash_done; //!< MDP_SPLASH_HOLD is gone or was taken. Protected by vsync_thread's mutex.
 +
 +	bool external;               //!< Another process scans out (external_scanout_active).
@@ -2866,10 +2869,10 @@ index 0000000..0f8d7a2
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
 new file mode 100644
-index 0000000..2135b35
+index 0000000..70bf655
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,678 @@
+@@ -0,0 +1,721 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3181,6 +3184,21 @@ index 0000000..2135b35
 +apply_pcc(struct mdp_target *t, float pct)
 +{
 +	float k = powf(pct / 100.0f, 1.0f / 2.2f); // PCC works on gamma-encoded values
++	if (t->fade_ns != 0) { // SteamVR's first picture comes up after the boot logo
++		const int64_t now = os_monotonic_get_ns();
++		if (t->fade_dark && q1_fade_dark(now - t->fade_ns, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED),
++		                                 __atomic_load_n(&mdp_refresh.want, __ATOMIC_RELAXED))) {
++			// (still dark)
++		} else if (t->fade_dark) {
++			t->fade_dark = false;
++			t->fade_ns = now;
++		}
++		const int64_t since = now - t->fade_ns;
++		k *= t->fade_dark ? 0 : q1_fade_in(since);
++		if (!t->fade_dark && since >= Q1_FADE_IN_NS) {
++			t->fade_ns = 0;
++		}
++	}
 +	// The left DSPP drives the framebuffer's left half, which is the right eye's panel (the fb is turned by 180
 +	// degrees).
 +	static const uint32_t split[2] = {MDSS_PP_SPLIT_RIGHT_ONLY, MDSS_PP_SPLIT_LEFT_ONLY};
@@ -3230,6 +3248,10 @@ index 0000000..2135b35
 +{
 +	static int64_t last_ns;
 +	int64_t now = os_monotonic_get_ns();
++	if (t->unblanked && t->fade_ns != 0) {
++		apply_pcc(t, brightness_wanted());
++		return;
++	}
 +	if (!t->unblanked || now - last_ns < 500 * U_TIME_1MS_IN_NS) {
 +		return;
 +	}
@@ -3303,11 +3325,35 @@ index 0000000..2135b35
 +		return;
 +	}
 +	struct stat st;
++	bool faded = false;
++	if (!blank) {
++		// the logo goes dark first (quest1_splash_fade.h)
++		int f = open(Q1_FADE_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++		if (f >= 0) {
++			close(f);
++			for (int ms = 0; !faded && ms < Q1_FADE_WAIT_MS; ms += 4) {
++				os_nanosleep(4 * U_TIME_1MS_IN_NS);
++				faded = access(Q1_FADE_FILE, F_OK) != 0;
++			}
++			unlink(Q1_FADE_FILE);
++		}
++	}
 +	// q1splash holds the lock during playback and while changing panel power.
 +	if (flock(fd, LOCK_EX) == 0 && fstat(fd, &st) == 0 && st.st_nlink > 0) {
 +		unlink(MDP_SPLASH_HOLD);
 +		unlink(MDP_SPLASH_OFF);
 +		U_LOG_W("mdp: panels taken over from the boot animation%s", blank ? ", headset not worn: off" : "");
++		if (faded) {
++			// Powered down here, up again by set_panels_locked, both in the dark. Since the bootloader the panels run on its timings: the kernel
++			// took them over lit (its "continuous splash") and writes its own, prefetch included, with the first change of rate: an
++			// underrun of both interfaces 33 ms after it, and the owner saw the whole screen flash white, at that one only (2026-12-27).
++			// After a power-up they are the kernel's from the start.
++			if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_HSYNC_SUSPEND) < 0) {
++				U_LOG_E("mdp: FBIOBLANK after the boot logo: %s", strerror(errno));
++			}
++			t->fade_ns = os_monotonic_get_ns();
++			t->fade_dark = true;
++		}
 +		if (blank) {
 +			t->unblanked = true; // lit by q1splash
 +			set_panels_locked(t, false);
@@ -4621,7 +4667,7 @@ index 0000000..afcae00
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..d1af1df
+index 0000000..b91003c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
 @@ -0,0 +1,498 @@
@@ -5125,7 +5171,7 @@ index 0000000..d1af1df
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..9c76388
+index 0000000..a7ef5a7
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
 @@ -0,0 +1,1610 @@
@@ -15202,7 +15248,7 @@ index 0000000..eb2db43
 +}
 diff --git a/src/xrt/compositor/main/test_lift_shaders.c b/src/xrt/compositor/main/test_lift_shaders.c
 new file mode 100644
-index 0000000..e422dbf
+index 0000000..127a2e5
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_lift_shaders.c
 @@ -0,0 +1,425 @@
@@ -21054,7 +21100,7 @@ index 0000000..0219caa
 +}
 diff --git a/src/xrt/compositor/main/quest1_page_spv.h b/src/xrt/compositor/main/quest1_page_spv.h
 new file mode 100755
-index 0000000..d5f6389
+index 0000000..8c22744
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_page_spv.h
 @@ -0,0 +1,1088 @@
@@ -25596,5 +25642,113 @@ index 0000000..3771ce0
 +		CHECK(fabsf(on.v[1][7] - 0.5f * (was + 1)) < 1e-6f);
 +	}
 +	printf(fails ? "%d checks failed\n" : "ok\n", fails);
++	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/quest1_splash_fade.h b/src/xrt/compositor/main/quest1_splash_fade.h
+new file mode 100755
+index 0000000..a681705
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_splash_fade.h
+@@ -0,0 +1,59 @@
++// quest1_splash_fade.h: the fade between the boot animation's last frame (the Steam logo) and SteamVR's first picture.
++// Used by q1splash (src/q1splash), which darkens the logo, and by Monado, which brightens what comes after it.
++//
++// Until 2026-12-25 vrcompositor's own fade at a change of refresh rate happened to come at that moment: the panels go from 72 to 90 Hz 0.3 s after
++// Monado takes them over. Told not to fade there any more (85e3e78e, for the Quest games' sake), it left a cut (issue #257). This one is ours: at any
++// rate, and at the start alone.
++//
++// Monado makes Q1_FADE_FILE when SteamVR has a picture to show, and waits; q1splash shows the logo darker at each vsync, to black, and unlinks it.
++// Then Monado takes the panels and lets the brightness come up. No q1splash there any more, or an older one: Monado goes on after Q1_FADE_WAIT_MS.
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define Q1_FADE_FILE "/run/quest1-splash-fade"
++#define Q1_FADE_OUT_FRAMES 18  //!< q1splash's, at the boot's 72 Hz: a quarter of a second
++#define Q1_FADE_IN_NS 400000000
++#define Q1_FADE_WAIT_MS 600    //!< q1splash looks every 20 ms
++
++//! 0 to 1 as x goes from 0 to 1, slow at both ends; of the encoded values (sRGB, or the panels' colour gains), so even to the eye
++static inline float
++q1_fade(float x)
++{
++	return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
++}
++
++//! Black for longer, `ns` after the takeover? The panels flash white, whatever is on them but black, when their rate changes (worn, 2026-12-21 and
++//! 2026-12-26), and SteamVR's is asked for with its first pictures: 72 to 90 Hz took 0.25 to 0.36 s. hz: what they run at, measured; want: what is
++//! asked for, 0 until SteamVR's first picture, each of which says its rate. Until 2026-12-27 that 0 was taken for "nothing to wait for": the
++//! brightness came up after 0.1 s and the rate changed in the middle of it, white. Not beyond Q1_FADE_DARK_MAX_NS: a rate may not come (seen: 3.2 s,
++//! asked for three times).
++#define Q1_FADE_DARK_NS 100000000
++#define Q1_FADE_DARK_MAX_NS 4000000000
++static inline bool
++q1_fade_dark(int64_t ns, uint32_t hz, uint32_t want)
++{
++	const uint32_t off = hz > want ? hz - want : want - hz;
++	return ns < Q1_FADE_DARK_NS || ((want == 0 || off > 1) && ns < Q1_FADE_DARK_MAX_NS);
++}
++
++//! What the panels' gains are multiplied by, `ns` after Monado took them over from the logo
++static inline float
++q1_fade_in(int64_t ns)
++{
++	return q1_fade((float)ns / (float)Q1_FADE_IN_NS);
++}
++
++//! A pixel of the logo (RGBA, 8 bits each) in frame i of Q1_FADE_OUT_FRAMES, 1 to that: the last one is black. m: q1_fade_out_gain(i)
++static inline uint32_t
++q1_fade_out_gain(int i)
++{
++	return (uint32_t)(256 * (1 - q1_fade((float)i / Q1_FADE_OUT_FRAMES)) + 0.5f);
++}
++
++static inline uint32_t
++q1_fade_pixel(uint32_t p, uint32_t m)
++{
++	return 0xff000000 | (((p & 0xff00ff) * m >> 8) & 0xff00ff) | (((p & 0xff00) * m >> 8) & 0xff00);
++}
+diff --git a/src/xrt/compositor/main/test_splash_fade.c b/src/xrt/compositor/main/test_splash_fade.c
+new file mode 100755
+index 0000000..b07ac3a
+--- /dev/null
++++ b/src/xrt/compositor/main/test_splash_fade.c
+@@ -0,0 +1,37 @@
++// quest1_splash_fade.h: from the logo to black and from black to SteamVR's picture, with no step back and no jump.
++#include "quest1_splash_fade.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c) ((c) ? (void)0 : (void)(fails++, printf("line %d: %s\n", __LINE__, #c)))
++
++int
++main(void)
++{
++	CHECK(q1_fade_out_gain(0) == 256 && q1_fade_out_gain(Q1_FADE_OUT_FRAMES) == 0);
++	for (int i = 1; i <= Q1_FADE_OUT_FRAMES; i++) {
++		const uint32_t a = q1_fade_out_gain(i - 1), b = q1_fade_out_gain(i);
++		CHECK(b < a && a - b < 26); // (a tenth of the whole at most in one frame)
++	}
++	CHECK(q1_fade_pixel(0x80ff8040, 256) == 0xffff8040);
++	CHECK(q1_fade_pixel(0xffff8040, 128) == 0xff7f4020);
++	CHECK(q1_fade_pixel(0xffffffff, 0) == 0xff000000);
++
++	// black until the panels' rate is the one asked for
++	const int64_t ms = 1000000;
++	CHECK(q1_fade_dark(0, 72, 0) && q1_fade_dark(99 * ms, 72, 72) && !q1_fade_dark(100 * ms, 72, 72));
++	CHECK(q1_fade_dark(100 * ms, 72, 0) && q1_fade_dark(3000 * ms, 72, 0) && !q1_fade_dark(4000 * ms, 72, 0)); // no picture of SteamVR's yet
++	CHECK(q1_fade_dark(300 * ms, 72, 90) && q1_fade_dark(330 * ms, 80, 90) && !q1_fade_dark(360 * ms, 90, 90) && !q1_fade_dark(360 * ms, 71, 72));
++	CHECK(q1_fade_dark(3999 * ms, 72, 104) && !q1_fade_dark(4000 * ms, 72, 104)); // one that does not come
++
++	CHECK(q1_fade_in(0) == 0 && q1_fade_in(Q1_FADE_IN_NS) == 1 && q1_fade_in(10ll * Q1_FADE_IN_NS) == 1);
++	float was = 0;
++	for (int64_t t = 0; t <= Q1_FADE_IN_NS; t += 11000000) {
++		const float now = q1_fade_in(t);
++		CHECK(now >= was && now - was < 0.05f);
++		was = now;
++	}
++	printf(fails ? "%d failed\n" : "ok\n", fails);
 +	return fails != 0;
 +}
