@@ -72,6 +72,11 @@ is in the **Advanced view**, in three groups:
   erased it, the keyboard closed and opened again; with it closed the call still goes to XTest. Desktop mode and
   apps' overlays never take that path (their overlay key is not a Steam popup's). Checked worn 2026-12-15 (user):
   typing works in Steam's search field and in a Wi-Fi password.
+- 2026-12-26 (the owner, then a tester at the Wi-Fi password: the keyboard types nothing until it is closed and opened again): the patch above went by
+  the last status it was told, and Steam tells it only when the keyboard opens or closes. Of a keyboard that was open already as the patch ran (Steam's page
+  is loaded again now and then, above all in the first setup) it knew nothing, and sent the keys to XTest. Made again on the headset by
+  putting that status back to "closed" with the password dialog open: no key arrives, and all do once the keyboard is opened again. A key now goes to
+  SteamVR unless the page was told that this keyboard types elsewhere. That it is what the two saw is likely, not proven: neither has a log of the moment.
 - 2026-12-21: Wi-Fi from Steam's UI and its first-run setup could not connect to a protected network. In Frame mode
   the UI gives a new profile `band_filter` "no6" ("Limit Connection to Lower Bands"), which the image's
   NetworkManager 1.54.2 rejects (`802-11-wireless.band: 'no6' is not a valid band`), so no profile was saved

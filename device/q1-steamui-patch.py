@@ -126,7 +126,9 @@ PATCH = r'''(() => {
     const vr = { '\x01': '\n', '\x02': '\b', '\x03': '\x1B[D', '\x04': '\x1B[C', '\x05': '\x1B[A', '\x06': '\x1B[B' };
     const orig = input.ControllerKeyboardSendText;
     input.ControllerKeyboardSendText = function (key) {
-      if (st.open && st.dispatch && typeof key === 'string' && key !== '')
+      // A key comes from a keyboard that is open. One that this page was not told of (it was open before this ran) counts too: its keys
+      // went nowhere until it was closed and opened again, in the middle of a Wi-Fi password (2026-12-26)
+      if ((st.dispatch || !st.open) && typeof key === 'string' && key !== '')
         return kb.SendText(vr[key] ?? key);
       return orig.apply(this, arguments);
     };

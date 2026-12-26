@@ -91,7 +91,7 @@ globalThis.window = {
   overlayStore: new OverlayStore(),
   SteamClient: {
     Input: { ControllerKeyboardSendText(k) { return k; } },
-    OpenVR: { Keyboard: { RegisterForStatus() {}, SendText() {} },
+    OpenVR: { Keyboard: { RegisterForStatus(fn) { globalThis.keyboardStatus = fn; }, SendText(k) { calls.push(['vr', k]); } },
       DeviceProperties: { RegisterForDevicePropertyChange() { return { unregister() {} }; } } },
     System: { Network: { Device: device } },
   },
@@ -153,6 +153,19 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
     assert base64.b64decode(out[5][2]) == big + ld(7, big)
     assert out[6][1] == "setoptions" and out[6][3] == 3
     assert base64.b64decode(out[6][2]) == ld(2, varint(1, 42) + varint(2, 1))
+
+
+def test_a_key_is_typed_whatever_the_page_was_told_of_the_keyboard(tmp_path):
+    """A keyboard that was open before the patch ran typed nothing until it was opened again (2026-12-26)."""
+    script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), "[]")
+    script = script.rsplit("console.log", 1)[0] + """
+const input = window.SteamClient.Input, type = (k) => { calls.length = 0; const r = input.ControllerKeyboardSendText(k); return calls.length ? calls[0] : ['x11', r]; };
+const got = [type('a'), type('\\x02')];                 // nothing was told
+keyboardStatus(true, 13, '', 0, true); got.push(type('b'), type('\\x01'));
+keyboardStatus(true, 13, '', 0, false); got.push(type('c'));   // it types elsewhere: as Steam does it
+keyboardStatus(false, 13, '', 0, true); got.push(type('d'), type(''));
+console.log(JSON.stringify(got));"""
+    assert node(tmp_path, script) == [["vr", "a"], ["vr", "\b"], ["vr", "b"], ["vr", "\n"], ["x11", "c"], ["vr", "d"], ["x11", ""]]
 
 
 def test_usb_link_is_not_a_network(tmp_path):
