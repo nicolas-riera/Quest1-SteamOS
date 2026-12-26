@@ -137,7 +137,7 @@ COMPONENTS = {
                   headset="a WMR controller paired over Bluetooth: its reports, calibration and orientation"),
     "q1sense": dict(owns=["src/q1sense/"], build=None, tests=["src/q1sense/test_q1sense.cpp"],
                     headset="PS VR2 Sense controllers (issue #80): none at hand; the parser is linked with nothing yet"),
-    "q1perfhud": dict(owns=["src/q1perfhud/"], build="sdk", tests=["src/q1perfhud/test_launch_watch.cpp"],
+    "q1perfhud": dict(owns=["src/q1perfhud/"], build="sdk", tests=["src/q1perfhud/test_launch_watch.cpp", "src/q1perfhud/test_frame_gpu.cpp"],
                       headset="the HUD in VR; a game that fails to start leaves the dashboard"),
     "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=["src/q1desktop/test_pointer_still.cpp", "src/q1desktop/test_phys_pointer.cpp", "tests/test_app_icon.py", "tests/test_overlay_upload.py"],
                       headset="the desktop in VR; a mouse and a keyboard on the desktop and on an app"),
@@ -216,7 +216,7 @@ COMPONENTS = {
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_wifi_power.py", "tests/test_wifi_keys.py", "tests/test_wifi_watch.py", "tests/test_sleep.py", "tests/test_fan_bye.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_steam_scale.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_desktop.py", "tests/test_pc_access.py", "tests/test_quest_saves.py"], headset="every script runs on the headset only"),
-    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py", "tests/test_wifi_wpa3.py"],
+    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py", "tests/test_refresh_rate.py", "tests/test_vidc_buffers.py", "tests/test_wifi_wpa3.py", "tests/test_fex_kernel.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_vrsettings.py", "tests/test_panels.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",
                                                       "tools/headset-dev/test_wmrrec.c", "tests/test_hzrates.py", "tests/test_head_tools.py", "tests/test_lepton_prep.py", "tests/test_accept.py", "tests/test_soak.py"], headset=None),

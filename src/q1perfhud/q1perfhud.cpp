@@ -4,7 +4,8 @@
 // reads the same file and draws the numbers itself. Levels follow mangohud's presets, which Steam asks for when the
 // client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-frame-perf.sh sets them):
 //   0 hidden   1 FPS   2 + frame times, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
-// Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected, GPU times) and the
+// Without an application the frames are SteamVR's own, and what only an application has is left out.
+// Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' GPU times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
 // texture pushed as a 32-bit TGA through SetOverlayFromFile (the path that does not leak, camoverlay.cpp).
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
@@ -12,6 +13,7 @@
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.
 // It also ends game launches that died before connecting to SteamVR (launch_watch.h): of our tools it is the one always
 // connected, so this costs no process.
+#include "frame_gpu.h"
 #include "launch_watch.h"
 
 #include <openvr.h>
@@ -336,6 +338,7 @@ int main(int argc, char **argv)
 	ReadCpu(cpu0);
 	Compositor_CumulativeStats prev = {};
 	bool havePrev = false;
+	uint32_t lastFrame = 0;
 	double prevT = Now();
 	std::string lastText;
 	std::vector<uint8_t> px;
@@ -377,26 +380,41 @@ int main(int argc, char **argv)
 			VRCompositor()->GetCumulativeStats(&st, sizeof(st));
 			haveStats = true;
 		}
-		double fps = 0, appGpu = 0, cmpGpu = 0, reproj = 0, drops = 0;
+		// half a second at 104 Hz, and what a late turn of this loop needs more
+		static Compositor_FrameTiming timing[96];
+		static GpuFrame frame[96];
+		int frames = 0;
+		if (haveStats) {
+			timing[0].m_nSize = sizeof(timing[0]);
+			frames = (int)std::min<uint32_t>(96, VRCompositor()->GetFrameTimings(timing, 96));
+		}
+		for (int i = 0; i < frames; i++)
+			frame[i] = {timing[i].m_nFrameIndex, timing[i].m_flSystemTimeInSeconds,
+			            timing[i].m_flPreSubmitGpuMs + timing[i].m_flPostSubmitGpuMs, timing[i].m_flCompositorRenderGpuMs};
+		const GpuFigures gpu = GpuOf(frame, frames, lastFrame);
+		double fps = 0, reproj = 0, drops = 0;
 		if (haveStats && havePrev && dt > 0 && st.m_nPid == prev.m_nPid) {
 			double sub = (double)(st.m_nNumFrameSubmits - prev.m_nNumFrameSubmits);
 			double pres = (double)(st.m_nNumFramePresents - prev.m_nNumFramePresents);
 			fps = sub / dt;
-			if (sub > 0) {
-				appGpu = (st.m_flSumApplicationGPUTimeMS - prev.m_flSumApplicationGPUTimeMS) / sub;
-				cmpGpu = (st.m_flSumCompositorGPUTimeMS - prev.m_flSumCompositorGPUTimeMS) / sub;
-			}
 			if (pres > 0)
 				reproj = 100.0 * (st.m_nNumReprojectedFrames - prev.m_nNumReprojectedFrames) / pres;
 			drops = (double)(st.m_nNumDroppedFrames - prev.m_nNumDroppedFrames);
 		}
+		const bool app = haveStats && st.m_nPid != 0;
+		if (!app)
+			fps = gpu.rate;
 		prev = st;
 		havePrev = haveStats;
 		L.push_back(Fmt("FPS %.0f", fps));
 		if (level >= 2) {
 			L.push_back(Fmt("FRAME %.1f MS", fps > 0 ? 1000.0 / fps : 0.0));
-			L.push_back(Fmt("GPU APP %.1f CMP %.1f MS", appGpu, cmpGpu));
-			L.push_back(Fmt("REPROJ %.0f%%", reproj));
+			if (app) {
+				L.push_back(Fmt("GPU APP %.1f CMP %.1f MS", gpu.app, gpu.compositor));
+				L.push_back(Fmt("REPROJ %.0f%%", reproj));
+			} else {
+				L.push_back(Fmt("GPU CMP %.1f MS", gpu.compositor));
+			}
 		}
 		if (level >= 3) {
 			Cpu c1;

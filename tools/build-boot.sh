@@ -25,6 +25,7 @@
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
 #        (Q1_LEPTON=1 with "kernel" or "vm": a TEST kernel with what Android containers need, docs/lepton-prep.md)
+#        (Q1_FEX=1 with "kernel" or "vm": a TEST kernel with ID register reads and MAP_FIXED_NOREPLACE, docs/games-scouting.md)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
 #        build-boot.sh vm <workdir> <kernel-out dir>          (Image.vm: the same kernel for QEMU's virt machine, tools/vm)
@@ -171,6 +172,13 @@ kernel() {
 	if [ -n "${Q1_LEPTON:-}" ]; then
 		git -C kernel apply "$P/kernel/fuse-userns.patch"
 		LEPTON=$P/kernel/lepton.config
+	fi
+	# TEST kernel for FEX and Proton (issue #69): EL0 reads of the ID registers, and MAP_FIXED_NOREPLACE.
+	# A release has neither: untested on the actual HMD (docs/games-scouting.md).
+	if [ -n "${Q1_FEX:-}" ]; then
+		cp "$P/kernel/cpuid_emul.c" kernel/arch/arm64/kernel/cpuid_emul.c
+		git -C kernel apply "$P/kernel/cpuid-emul.patch"
+		git -C kernel apply "$P/kernel/mmap-fixed-noreplace.patch"
 	fi
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
