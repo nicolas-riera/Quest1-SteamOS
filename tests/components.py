@@ -45,7 +45,7 @@ COMPONENTS = {
     "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
                            entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"]),
                                     ("src/steamvr-quest1/vrdash.cpp", ["-std=c++17"])],
-                           tests=["src/steamvr-quest1/test_lens_model.cpp",
+                           tests=["src/steamvr-quest1/test_lens_model.cpp", "tests/test_battery_poller.py",
                                   "src/steamvr-quest1/test_chaperone_show.cpp",
                                   "src/steamvr-quest1/test_chaperone_anchor.cpp",
                                   "src/steamvr-quest1/test_floor_height.cpp",
