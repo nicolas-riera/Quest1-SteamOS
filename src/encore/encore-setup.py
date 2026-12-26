@@ -18,6 +18,7 @@ Venture's release of the same version has: the Java half, the JRE, ANGLE, FFmpeg
 that only those who use Encore download, checked against the hash below."""
 import base64
 import errno
+import glob
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -324,6 +325,7 @@ def callback(url):
 # --- Steam: its library follows what is installed, with nothing to press
 STATE = os.path.join(DATA, "steam.json")  # what was added: {"app" or a game's number: Steam's number}
 APP = "app"
+STEAM = os.path.expanduser("~/.local/share/Steam")
 # Steam's own functions, those that its page "Add a non-Steam game" and Decky's plugins call, in the page that holds them. Each
 # may be gone in a new Steam: then `missing`, and the older way (a file and a steam:// link), which can add but not remove.
 JS = """(async (op) => {
@@ -346,6 +348,11 @@ JS = """(async (op) => {
   await set("SetShortcutExe", op.exe);
   await set("SetShortcutStartDir", op.dir);
   await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
+  const S = window.appStore, has = () => S.GetAppOverviewByAppID(id);
+  if (S && S.GetAppOverviewByAppID) {  // a number is no proof: with nobody signed in Steam gives one too, and keeps nothing
+    for (let i = 0; i < 20 && !has(); i++) await wait(500);
+    if (!has()) return {lost: true};
+  }
   return {id};
 })(%s)"""
 
@@ -358,6 +365,21 @@ def steam_library():
         raise ConnectionError("Steam's interface is not up")
     ws = q.WS(page["webSocketDebuggerUrl"])
     return lambda **op: q.evaluate(ws, JS % json.dumps(op), wait=30) or {"missing": True}
+
+
+def signed_in(steam=None):
+    """Has somebody signed in to Steam on this headset? Its library is an account's: before the first one there is none to add to."""
+    try:
+        with open(os.path.join(steam or STEAM, "config/loginusers.vdf"), encoding="utf-8", errors="replace") as f:
+            return '"AccountName"' in f.read()
+    except OSError:
+        return False
+
+
+def never_kept(steam=None):
+    """No account here has a list of non-Steam games. Steam writes one with the first entry and keeps it when that is taken out by
+    hand: without one, what we noted as added was lost (2026-12-26: added at an installation's first start, before the sign-in)."""
+    return not glob.glob(os.path.join(glob.escape(steam or STEAM), "userdata/*/config/shortcuts.vdf"))
 
 
 def installed():
@@ -553,6 +575,8 @@ def follow(want, state, ask, by_link):
             state[key] = None
             yield
             continue
+        if new.get("lost"):
+            continue  # not noted: the next pass adds it
         state[key] = new["id"]
         yield
 
@@ -585,6 +609,8 @@ def entries(end):
         fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time; the second sees what the first did
         while True:
             try:
+                if not signed_in():
+                    raise ConnectionError("nobody is signed in")
                 ask = steam_library()
                 break
             except Exception as e:  # not up yet, or without its debug port: the next opening of Encore tries again
@@ -595,6 +621,8 @@ def entries(end):
             with open(STATE, encoding="utf-8") as f:
                 state = json.load(f)
         except (OSError, ValueError):
+            state = {}
+        if never_kept():
             state = {}
         want = {APP: {"name": "Encore"}, **installed()}
         for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice

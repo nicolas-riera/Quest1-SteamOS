@@ -275,10 +275,53 @@ def test_an_entry_gets_its_pictures_when_they_come(setup):
     assert len(drawn) == 5
 
 
+def test_an_entry_that_steam_did_not_keep_is_not_noted(setup):
+    state, answers = {}, [{"lost": True}, {"id": 7}]
+    assert list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None)) == [] and state == {}
+    list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None))
+    assert state == {"app": 7}
+
+
+def account(setup, monkeypatch, tmp_path, signed_in=True, shortcuts=True):
+    steam = tmp_path / "steam"
+    (steam / "config").mkdir(parents=True, exist_ok=True)
+    (steam / "userdata/1/config").mkdir(parents=True, exist_ok=True)
+    if signed_in:
+        (steam / "config/loginusers.vdf").write_text('"users" { "1" { "AccountName" "x" } }')
+    if shortcuts:
+        (steam / "userdata/1/config/shortcuts.vdf").write_bytes(b"\0shortcuts\0\x08\x08")
+    monkeypatch.setattr(setup, "STEAM", str(steam))
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="fcntl")
-def test_no_entry_waits_for_a_picture(setup, monkeypatch, capsys):
+def test_encores_entry_waits_for_an_account_and_a_lost_one_comes_back(setup, monkeypatch, tmp_path):
+    """2026-12-26: added at an installation's first start, before anybody had signed in. Steam kept nothing, and it was noted as added."""
+    steam = Steam()
+    monkeypatch.setattr(setup, "steam_library", lambda: steam)
+    monkeypatch.setattr(setup, "installed", lambda: {})
+    monkeypatch.setattr(setup, "dress", lambda want, state, ask: None)
+    monkeypatch.setattr(setup, "register", lambda want, state: None)
+    account(setup, monkeypatch, tmp_path, signed_in=False, shortcuts=False)
+    with pytest.raises(setup.Refused):
+        setup.entries(0)
+    assert not steam.library and not os.path.exists(setup.STATE)
+    # one of before this: noted, and no account ever had a list
+    Path(setup.STATE).write_text('{"app": 2467191556}')
+    account(setup, monkeypatch, tmp_path, shortcuts=False)
+    setup.entries(0)
+    assert [n for n, _ in steam.library.values()] == ["Encore"]
+    # taken out by hand: the list is there, and it stays out
+    account(setup, monkeypatch, tmp_path)
+    steam.library.clear()
+    setup.entries(0)
+    assert not steam.library
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fcntl")
+def test_no_entry_waits_for_a_picture(setup, monkeypatch, capsys, tmp_path):
     import fcntl
     steam, order = Steam(), []
+    account(setup, monkeypatch, tmp_path)
     monkeypatch.setattr(setup, "steam_library", lambda: steam)
     monkeypatch.setattr(setup, "installed", lambda: {"10001": {"name": "One"}})
     monkeypatch.setattr(setup, "dress", lambda want, state, ask: order.append("dress %d" % len(steam.library)))
