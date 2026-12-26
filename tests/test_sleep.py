@@ -581,6 +581,29 @@ def test_suspend_stats(tmp_path):
                                      "last_failed_errno": "-16"}
 
 
+def test_the_log_names_what_refused_a_suspend(tmp_path):
+    """-EBUSY with no device is a wakeup that came while the devices went down: the log said "refused ? -16" (#186)."""
+    ns = load()
+    stats, sources = tmp_path / "suspend_stats", tmp_path / "wakeup_sources"
+    old = "success: 3\nfail: 1\nfailed_suspend: 0\nfailed_suspend_noirq: %d\nfailures:\n  last_failed_dev:\tuart\n  last_failed_errno:\t-16\n"
+    row = "name\tactive_count\tevent_count\twakeup_count\texpire_count\tactive_since\n%s"
+    rows = "wlan  \t1\t%d\t0\t0\t0\nbattery\t1\t5\t0\t0\t0\n"
+    ns.update(SUSPEND_STATS=str(stats), WAKEUP_SOURCES=str(sources), irq_name=lambda irq: "Edge WLAN_CE_2")
+    stats.write_text(old % 1)
+    sources.write_text(row % (rows % 7))
+    before, failures = ns["wakeup_events"](), ns["driver_failures"]()
+    assert before == {"wlan": 7, "battery": 5} and failures == 1
+    sources.write_text(row % (rows % 9))
+    assert ns["refused_by"](before, failures) == "wlan -16"  # not "uart", an older failure's name
+    ns["read"] = lambda path, default="", read=ns["read"]: "57" if path.endswith("pm_wakeup_irq") else read(path, default)
+    assert ns["refused_by"](before, failures) == "Edge WLAN_CE_2+wlan -16"
+    stats.write_text(old % 2)
+    assert ns["refused_by"](before, failures) == "uart -16"
+    w = World([(30, "button")])
+    w.ns["suspend"] = lambda: (False, "wlan -16")
+    assert "kept awake by {'refused wlan -16': " in w.run(tmp_path)
+
+
 def powerbutton():
     ns = {"__name__": "test"}
     exec(helper("frame-mode", "quest1-powerbutton"), ns)

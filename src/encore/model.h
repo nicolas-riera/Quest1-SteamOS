@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,13 +18,28 @@ struct Game {
 	bool installed = false, partial = false, checked = false;
 	bool local = false; // brought as an APK: known by its package name, no listing of Meta's
 	std::string version;
+	std::string package; // its Android package: what the reports' summary knows it by
 	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
 	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
 	//! That was an answer about the game itself: installing it is not offered, and it is not asked again
 	bool refused() const { return error == "no-version" || error == "not-owned" || error == "32-bit" || error == "cpu"; }
 };
 
-enum class Page { Start, Engine, SignIn, Library, Game, About, Files, Downloads };
+enum class Page { Start, Engine, SignIn, Library, Game, About, Files, Downloads, Ask };
+
+//! What everybody's performance reports say of a game (docs/game-reports.md); a number below 0: not known
+struct Tested {
+	int sessions = 0;
+	double fps = -1, low = -1, crashes = -1;
+};
+//! A number of 32 digits in groups of 4, to be read and copied by hand
+inline std::string grouped(const std::string &id)
+{
+	std::string s;
+	for (size_t i = 0; i < id.size(); i += 4)
+		s += (i ? " " : "") + id.substr(i, 4);
+	return s;
+}
 
 //! Which of the games the library shows: one long list was not practical to look through (#219)
 enum class Filter { All, Installed, NotInstalled };
@@ -93,6 +109,43 @@ struct Model {
 	std::string show_id, show_error; // a game that Steam started and that did not run: its page, with the reason
 	bool front_due = false; // a game did not run, or not to its end: the window that says why is brought in front (main.cpp)
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
+	//! The performance reports, as encore-cli says: "yes", "no", "nothing" (not asked yet); empty: there is no server, and
+	//! nothing of them shows
+	std::string reports;
+	//! The number of this headset's reports, once there was a yes: what the project removes them by
+	std::string report_id;
+	std::map<std::string, Tested> tested; // by package
+
+	//! The answer to the question of the first start
+	Command answer(bool yes) { return page == Page::Ask ? send_reports(yes) : Command(); }
+	//! On or off, on the About page
+	Command send_reports(bool on)
+	{
+		if (!busy.empty() || reports.empty())
+			return {};
+		return begin("reports", "", {"cli", "reports", on ? "on" : "off"});
+	}
+	//! The line of `encore-cli reports summary`
+	void summary(const Json &j)
+	{
+		if (!j.has("games"))
+			return;
+		tested.clear();
+		for (auto &[package, g] : j["games"].fields) {
+			auto number = [&g = g](const char *key) { return g[key].kind == Json::Number ? std::clamp(g[key].number, 0.0, 1e6) : -1.0; };
+			const Tested t{int(number("sessions")), number("fps_mean"), number("fps_low1"), number("crash_percent")};
+			if (t.sessions > 0)
+				tested[package] = t;
+		}
+	}
+	//! None for an APK that was brought: its package may be anybody's
+	const Tested *tested_of(const Game &g) const
+	{
+		if (reports.empty() || g.local || g.package.empty())
+			return nullptr;
+		auto i = tested.find(g.package);
+		return i == tested.end() ? nullptr : &i->second;
+	}
 
 	//! The games the library shows, by their place in `games`. A download that stopped half way is not installed.
 	std::vector<int> shown() const
@@ -109,7 +162,7 @@ struct Model {
 	{
 		if (busy.empty())
 			return nullptr;
-		if (busy == "sign-out")
+		if (busy == "sign-out" || busy == "reports")
 			return "loading";
 		switch (page) {
 		case Page::Start: return "loading";
@@ -355,6 +408,10 @@ private:
 			error = word;
 			art = j["art"].text;
 			account = j["account"].text;
+			reports = j["reports"].text;
+			report_id = j["report_id"].text;
+			// once, as the window opens; a game that did not run says why first, and the question waits for the next time
+			const bool ask = reports == "nothing" && show_id.empty() && (page == Page::Start || page == Page::Engine);
 			// what is installed can be seen before Meta answers, and without an account
 			games.clear();
 			chosen = -1;
@@ -368,6 +425,18 @@ private:
 				if (!show_id.empty() && games[i].id == show_id)
 					chosen = int(i), page = Page::Game, games[i].error = show_error, front_due = true;
 			show_id.clear();
+			if (ask) {
+				page = Page::Ask;
+				return {};
+			}
+			return account.empty() ? Command() : begin("library", "", {"cli", "library"});
+		}
+		if (what == "reports") {
+			if (ok && j.has("reports"))
+				reports = j["reports"].text, report_id = j["report_id"].text;
+			if (page != Page::Ask)
+				return {};
+			page = Page::Library; // answered, or the answer could not be written: asked again at the next start
 			return account.empty() ? Command() : begin("library", "", {"cli", "library"});
 		}
 		if (what == "sign-in") {
@@ -502,6 +571,7 @@ private:
 		g.trial = uint64_t(i["trial"].number);
 		g.installed = bool(complete);
 		g.local = bool(i["local"]);
+		g.package = i["package"].text;
 		g.bytes = uint64_t(i["bytes"].number);
 		games.push_back(std::move(g));
 	}

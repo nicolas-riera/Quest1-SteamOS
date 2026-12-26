@@ -99,7 +99,7 @@ struct image {
 struct dec;
 struct context {
 	struct obj o;
-	struct config *cfg;
+	struct config cfg; // a copy: the app may destroy the config, and decode on
 	uint32_t w, h;
 	struct surface *target;
 	// the picture being made
@@ -662,8 +662,8 @@ static size_t make_sps(const struct context *c, uint8_t *out, size_t max)
 {
 	const VAPictureParameterBufferH264 *p = &c->pic;
 	struct bw b = {0};
-	uint32_t profile = c->cfg->profile == VAProfileH264ConstrainedBaseline ? 66
-	                   : c->cfg->profile == VAProfileH264Main             ? 77
+	uint32_t profile = c->cfg.profile == VAProfileH264ConstrainedBaseline ? 66
+	                   : c->cfg.profile == VAProfileH264Main             ? 77
 	                                                                      : 100;
 	put(&b, profile, 8);
 	put(&b, profile == 66 ? 0x40 : 0, 8); // constraint_set1 for constrained baseline
@@ -737,7 +737,7 @@ static size_t make_pps(const struct context *c, uint32_t pps_id, uint8_t *out, s
 	put(&b, p->pic_fields.bits.constrained_intra_pred_flag, 1);
 	put(&b, p->pic_fields.bits.redundant_pic_cnt_present_flag, 1);
 	bool lists = c->have_iq && !flat(&c->iq);
-	if (c->cfg->profile == VAProfileH264High || lists || p->second_chroma_qp_index_offset != p->chroma_qp_index_offset) {
+	if (c->cfg.profile == VAProfileH264High || lists || p->second_chroma_qp_index_offset != p->chroma_qp_index_offset) {
 		put(&b, p->pic_fields.bits.transform_8x8_mode_flag, 1);
 		put(&b, lists, 1);
 		if (lists) {
@@ -832,6 +832,10 @@ static VAStatus CreateConfig(VADriverContextP ctx, VAProfile p, VAEntrypoint e, 
 	c->profile = p;
 	c->entry = e;
 	*id = obj_add(DRV(ctx), c, O_CONFIG);
+	if (*id == VA_INVALID_ID) {
+		free(c);
+		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+	}
 	return VA_STATUS_SUCCESS;
 }
 
@@ -1027,7 +1031,7 @@ static VAStatus CreateContext(VADriverContextP ctx, VAConfigID cfg, int w, int h
 	struct context *x = calloc(1, sizeof(*x));
 	if (!x)
 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
-	x->cfg = c;
+	x->cfg = *c;
 	x->w = (uint32_t)w;
 	x->h = (uint32_t)h;
 	if (c->entry == VAEntrypointVLD) {
@@ -1038,6 +1042,11 @@ static VAStatus CreateContext(VADriverContextP ctx, VAConfigID cfg, int w, int h
 		}
 	}
 	*id = obj_add(DRV(ctx), x, O_CONTEXT);
+	if (*id == VA_INVALID_ID) {
+		dec_close(x->dec);
+		free(x);
+		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+	}
 	return VA_STATUS_SUCCESS;
 }
 
@@ -1073,6 +1082,11 @@ static VAStatus CreateBuffer(VADriverContextP ctx, VAContextID cid, VABufferType
 	if (data)
 		memcpy(b->data, data, (size_t)size * count);
 	*id = obj_add(DRV(ctx), b, O_BUFFER);
+	if (*id == VA_INVALID_ID) {
+		free(b->data);
+		free(b);
+		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+	}
 	return VA_STATUS_SUCCESS;
 }
 
@@ -1166,12 +1180,12 @@ static VAStatus RenderPicture(VADriverContextP ctx, VAContextID cid, VABufferID 
 			return VA_STATUS_ERROR_INVALID_BUFFER;
 		switch (b->type) {
 		case VAPictureParameterBufferType:
-			if (x->cfg->profile == VAProfileVP9Profile0) {
+			if (x->cfg.profile == VAProfileVP9Profile0) {
 				if (b->size >= sizeof(x->vp9)) {
 					memcpy(&x->vp9, b->data, sizeof(x->vp9));
 					x->have_pic = true;
 				}
-			} else if (x->cfg->entry == VAEntrypointVLD && b->size >= sizeof(x->pic)) {
+			} else if (x->cfg.entry == VAEntrypointVLD && b->size >= sizeof(x->pic)) {
 				memcpy(&x->pic, b->data, sizeof(x->pic));
 				x->have_pic = true;
 			}
@@ -1189,7 +1203,7 @@ static VAStatus RenderPicture(VADriverContextP ctx, VAContextID cid, VABufferID 
 			}
 			break;
 		case VASliceParameterBufferType:
-			if (x->cfg->profile == VAProfileVP9Profile0)
+			if (x->cfg.profile == VAProfileVP9Profile0)
 				break; // one slice, the whole frame
 			if (b->size < sizeof(VASliceParameterBufferH264) || !grow((void **)&x->sp, &x->cap_sp, b->count, sizeof(*x->sp)))
 				return VA_STATUS_ERROR_ALLOCATION_FAILED;
@@ -1198,7 +1212,7 @@ static VAStatus RenderPicture(VADriverContextP ctx, VAContextID cid, VABufferID 
 			x->nsp = b->count;
 			break;
 		case VASliceDataBufferType: {
-			if (x->cfg->profile == VAProfileVP9Profile0) {
+			if (x->cfg.profile == VAProfileVP9Profile0) {
 				size_t len = (size_t)b->size * b->count;
 				uint32_t capb = (uint32_t)x->cap_bits;
 				if (!grow((void **)&x->bits, &capb, len, 1))
@@ -1289,13 +1303,13 @@ static VAStatus EndPicture(VADriverContextP ctx, VAContextID cid)
 	struct context *x = obj_get(DRV(ctx), cid, O_CONTEXT);
 	if (!x || !x->target)
 		return VA_STATUS_ERROR_INVALID_CONTEXT;
-	if (x->cfg->entry == VAEntrypointVideoProc) {
+	if (x->cfg.entry == VAEntrypointVideoProc) {
 		if (x->have_vpp)
 			vpp_blit(DRV(ctx), x);
 		x->target = NULL;
 		return VA_STATUS_SUCCESS;
 	}
-	if (x->cfg->profile == VAProfileVP9Profile0)
+	if (x->cfg.profile == VAProfileVP9Profile0)
 		return vp9_end(x);
 	if (!x->have_pic || !x->nslices) {
 		x->target = NULL;
@@ -1457,7 +1471,15 @@ static VAStatus image_new(VADriverContextP ctx, struct surface *s, uint32_t w, u
 	}
 	i->buf = obj_add(DRV(ctx), b, O_BUFFER);
 	im->derived_from = from;
-	i->image_id = obj_add(DRV(ctx), im, O_IMAGE);
+	i->image_id = i->buf == VA_INVALID_ID ? VA_INVALID_ID : obj_add(DRV(ctx), im, O_IMAGE);
+	if (i->image_id == VA_INVALID_ID) {
+		if (i->buf != VA_INVALID_ID)
+			obj_del(DRV(ctx), i->buf);
+		free(b->data);
+		free(b);
+		free(im);
+		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+	}
 	*out = *i;
 	return VA_STATUS_SUCCESS;
 }
