@@ -686,6 +686,27 @@ def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
     assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
 
 
+def test_the_desktop_weighs_less_than_what_is_worn(tmp_path, monkeypatch):
+    """Its group is made and given to the user, who enters it as the desktop starts; no pass takes anybody out of it."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    ns["CPU_M"] = str(tmp_path)
+    d = tmp_path / ns["DESKTOP"]
+    d.mkdir()
+    for name, value in (("cpu.shares", "1024"), ("cpu.rt_period_us", "1000000"), ("cpu.rt_runtime_us", "0"), ("cgroup.procs", "55")):
+        (d / name).write_text(value + "\n")
+    owned = []
+    monkeypatch.setattr(ns["os"], "chown", lambda p, u, g: owned.append((p, u, g)), raising=False)
+    ns["desktop"]()
+    assert int((d / "cpu.shares").read_text()) < 1024 and int((d / "cpu.rt_runtime_us").read_text()) > 0
+    assert [(Path(p), u, g) for p, u, g in owned] == [(d / "cgroup.procs", 1000, 1000)] and (d / "cgroup.procs").read_text() == "55\n"
+    assert ns["DESKTOP"] not in ns["STEAMUI"]  # (whose passes move out what they do not know)
+    # every program of the desktop is started after it
+    script = read(DEVICE / "steamos-nested-desktop")
+    enter = script.index("/run/q1cpu/%s/cgroup.procs" % ns["DESKTOP"])
+    assert enter < script.index("\nXvfb ") and "|| true" in script[enter:script.index("\n", enter)]
+
+
 def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
     """Every thread of Encore's engine, while it runs; Steam's two groups stay as they are (device/holo-cpuset.sh)."""
     ns = {}

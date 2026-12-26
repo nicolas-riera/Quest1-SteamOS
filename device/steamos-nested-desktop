@@ -18,6 +18,8 @@ case "${XDG_RUNTIME_DIR:-}" in */nested_plasma) exit 0 ;; esac
 # 50-55 fps for half a minute, every missing frame an image jump (user, 2026-11-09). Its frames and input may lag
 # instead.
 renice -n 10 -p $$ >/dev/null 2>&1 || true
+# That counts within a session only, and each application is one: all of them together in a group that weighs less (device/holo-cpuset.sh)
+echo $$ 2>/dev/null > /run/q1cpu/desktop/cgroup.procs || true
 
 # Remove the performance overlay, it meddles with some tasks
 unset LD_PRELOAD

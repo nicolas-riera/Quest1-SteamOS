@@ -543,6 +543,32 @@ Two things to know:
 - `QUEST1_WARP_USAGE=0`, which snapshots of the panels need, takes the compression off the warp's target: 6 ms instead of 4, and 1,400 late frames a
   minute. Take it out again before measuring anything.
 
+## 2026-12-26: the desktop weighed as much as what is worn
+
+Issue #208. The owner, worn: a stream at 90 Hz, the desktop with Discover and Chromium's three tabs; Steam's interface broke as the dashboard was opened and its
+tab changed, and came back by itself.
+
+**The load again, on the bench** (panels lit, nobody wearing it): the stream simulator at 90 Hz, the desktop, Discover, Chromium with three heavy pages, and every
+10 s the dashboard's other tab. No program ended in 4 runs, so the crash itself was not seen again. But Steam's page did not answer for up to a minute, and the stream
+showed 1 to 19 pictures a second. The GPU was 33 % busy; all eight CPUs were full, and 3000 to 9000 pages a second came back from zram while 600 MB
+counted as available.
+
+**The weight.** The kernel shares a CPU between sessions, and each application that Plasma starts is one: the desktop's nice 10 counted inside each only. Plasma,
+Chromium and Discover were three services against SteamVR and the stream's client. The desktop now has a CPU group with a quarter of a service's weight, which
+its start script enters (`device/holo-cpuset.sh`). By turns of 13 s, two each, on one boot:
+
+| | Stream, pictures a second | Steam's page answers, median | at worst | the stream's client waits for a CPU |
+| --- | ---: | ---: | ---: | ---: |
+| before | 18.3, 18.6 | 73 ms | 4.3 s | 105 % |
+| the desktop's group | 28.2, 22.5 | 53 ms | 1.4 s | 76 % |
+| `vm.swappiness` 100 for 160 | 12.7, 11.8 | 178 ms | 6.4 s | 109 % |
+| both | 16.7, 20.4 | 77 ms | 1.1 s | 100 % |
+
+(The waits are of all its threads together. The simulator's threads are ordinary ones; vrlink's own are realtime, so a real stream suffers less.) A swappiness of 100 makes it
+worse and stays out.
+
+Left: it is still far from a smooth stream. All of this does not fit in 4 GB, and what comes back from zram takes its CPU time in every program.
+
 ## 2026-12-26: a thin dark rectangle on Steam's page, that moved with the head
 
 The owner, worn: a very thin black rectangle on the dashboard, that moves as the head does. A picture of the panels

@@ -102,6 +102,14 @@
 # of each 100 ms on a CPU, so that a game that spins leaves the rest a tenth. The game's start is seen by a path unit, not by
 # the timer, up to 30 s later.
 #
+# The desktop has a fourth group, "desktop", with a quarter of a service's weight (2026-12-26, issue #208). The nice 10 it starts with counts among
+# its own threads only: each application that Plasma starts is a session, so an autogroup, and Plasma, Chromium and Discover together weighed as three
+# services against the stream's client and SteamVR. steamos-nested-desktop goes into the group as it starts and all that it starts is born there; a pass
+# only makes the group and gives it to the user. Over a simulated stream at 90 Hz with Discover and Chromium's three heavy tabs, every CPU full and
+# the tab of the dashboard changed every 10 s, by turns of 13 s, twice: the stream showed 18.5 pictures a second before and 25.4 with it, and Steam's page
+# answered in 4.3 s at worst before, 1.4 with it. With CPUs to spare a weight changes nothing. The sound's threads of its applications are realtime: a
+# small budget for them, as the game's.
+#
 # CPU 6 for the thread that draws a game's picture, since 2026-12-26 (the engine gives it to it, as CPU 7 to the one that waits for the frames,
 # questgames' files/src/encore/frame_thread.h): on 4-6 it still waited 16 % of the time, pushed off 3000 times a second by realtime threads that run
 # for some microseconds each. While a game's thread has that CPU alone, a pass keeps every other realtime thread of userspace off it too, and gives
@@ -139,6 +147,7 @@ DRAW_CPU = 6
 # the thread that tells the GPU process
 CPU_M = "/run/q1cpu"
 STEAMUI = {"steamui-main": "4096", "steamui": "4096", "game": "4096"}
+DESKTOP, DESKTOP_SHARES, DESKTOP_RT_US = "desktop", "256", ("100000", "4000")  # it goes in there itself (steamos-nested-desktop)
 GAME = "encore-engine"  # a Quest game (src/encore)
 GAME_PROGRAMS = (GAME, "encore-cli")  # and what starts it: its children are born in its group
 RT_US = ("100000", "90000")  # the group's realtime threads: a period, and how much of it they may take of a CPU
@@ -331,6 +340,22 @@ def steamui(procs, games=()):
                     pass  # exited meanwhile
 
 
+def desktop():
+    """The desktop's group, which it enters by itself: nobody is moved in or out here."""
+    d = "%s/%s" % (CPU_M, DESKTOP)
+    try:
+        if not os.path.isdir(d):
+            if os.system("mountpoint -q " + CPU_M) != 0:
+                return
+            os.makedirs(d, exist_ok=True)
+        for name, value in (("cpu.shares", DESKTOP_SHARES), ("cpu.rt_period_us", DESKTOP_RT_US[0]), ("cpu.rt_runtime_us", DESKTOP_RT_US[1])):
+            if open(d + "/" + name).read().strip() != value:
+                open(d + "/" + name, "w").write(value)
+        os.chown(d + "/cgroup.procs", 1000, 1000)
+    except OSError:
+        pass
+
+
 def weigh(pid):
     """A process of the tracking's: its scheduling group before Steam's on their CPUs."""
     try:
@@ -398,6 +423,7 @@ def run(full, passes):
             move(pid, "ui")
     widen(procs)
     steamui(procs, games)
+    desktop()
     keep_rt_off(games)
     total = 0
     for _ in range(passes):
