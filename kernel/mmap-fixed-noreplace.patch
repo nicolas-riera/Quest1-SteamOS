@@ -1,0 +1,47 @@
+MAP_FIXED_NOREPLACE (Linux 4.17, a4ff8e8620d3): mmap at a given address, or -EEXIST if that
+range is already mapped. 4.4 ignores the flag, so FEX takes the 39-bit address space for a
+larger one and stops (docs/games-scouting.md).
+
+The overlap check is find_vma_intersection, as later kernels do: 4.17's first version only
+looked at the start of the range.
+
+Only a test kernel has this (Q1_FEX=1).
+
+diff --git a/include/uapi/asm-generic/mman-common.h b/include/uapi/asm-generic/mman-common.h
+--- a/include/uapi/asm-generic/mman-common.h
++++ b/include/uapi/asm-generic/mman-common.h
+@@ -25,6 +25,8 @@
+ # define MAP_UNINITIALIZED 0x0		/* Don't support this flag */
+ #endif
+ 
++#define MAP_FIXED_NOREPLACE	0x100000	/* MAP_FIXED which does not unmap the range already there */
++
+ /*
+  * Flags for mlock
+  */
+diff --git a/mm/mmap.c b/mm/mmap.c
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -1367,6 +1367,10 @@
+ 		if (!(file && path_noexec(&file->f_path)))
+ 			prot |= PROT_EXEC;
+ 
++	/* force arch specific MAP_FIXED handling in get_unmapped_area */
++	if (flags & MAP_FIXED_NOREPLACE)
++		flags |= MAP_FIXED;
++
+ 	if (!(flags & MAP_FIXED))
+ 		addr = round_hint_to_min(addr);
+ 
+@@ -1390,6 +1394,11 @@
+ 	if (offset_in_page(addr))
+ 		return addr;
+ 
++	if (flags & MAP_FIXED_NOREPLACE) {
++		if (find_vma_intersection(mm, addr, addr + len))
++			return -EEXIST;
++	}
++
+ 	/* Do simple checking here so the lower-level routines won't have
+ 	 * to. we assume access permissions have been handled by the open
+ 	 * of the memory object, so we don't do any here.

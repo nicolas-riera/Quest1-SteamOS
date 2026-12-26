@@ -1,0 +1,75 @@
+"""The test kernel of issue #69: ID register reads and MAP_FIXED_NOREPLACE. A release has neither
+(docs/games-scouting.md). The Kryo itself is the headset's."""
+import os
+import re
+
+
+def test_a_release_kernel_has_nothing_of_fex(root):
+    build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
+    block = re.search(r"\n\tif \[ -n \"\$\{Q1_FEX:-\}\" \]; then\n(.*?)\n\tfi\n", build, re.S)
+    assert block, "build-boot.sh has no Q1_FEX block"
+    body = block.group(1)
+    assert "cpuid_emul.c" in body and "cpuid-emul.patch" in body and "mmap-fixed-noreplace.patch" in body
+    rest = re.sub(r"(?m)^\s*#.*$", "", build.replace(block.group(0), ""))
+    assert "cpuid_emul.c" not in rest and "cpuid-emul.patch" not in rest
+    assert "mmap-fixed-noreplace.patch" not in rest
+    for folder in (".github", os.path.join("tools", "ci"), "installer"):
+        for d, _, files in os.walk(os.path.join(root, folder)):
+            for f in files:
+                with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
+                    assert "Q1_FEX" not in h.read(), f
+
+
+def test_id_register_reads_hide_the_emulated_atomics(root):
+    text = open(os.path.join(root, "kernel", "cpuid_emul.c"), encoding="utf-8").read()
+    assert "ID_AA64ISAR0_ATOMICS_SHIFT" in text
+    assert re.search(r"SYS_ID_AA64ISAR0_EL1:.*?ATOMICS_SHIFT", text, re.S)
+    patch = open(os.path.join(root, "kernel", "cpuid-emul.patch"), encoding="utf-8").read()
+    added = [l for l in patch.splitlines() if l.startswith("+")]
+    assert any("HWCAP_CPUID" in l for l in added)
+    assert any("cpuid_emul.o" in l for l in added)
+    assert any("cpuid_emul_sys64" in l for l in added)
+
+
+def test_map_fixed_noreplace_fails_when_the_range_is_taken(root):
+    patch = open(os.path.join(root, "kernel", "mmap-fixed-noreplace.patch"), encoding="utf-8").read()
+    added = [l for l in patch.splitlines() if l.startswith("+")]
+    assert any("MAP_FIXED_NOREPLACE" in l and "0x100000" in l for l in added)
+    assert any("find_vma_intersection" in l for l in added)
+    assert any("-EEXIST" in l for l in added)
+
+
+def _hunk_counts_match(patch):
+    """A hunk header whose counts are wrong is a corrupt patch: git apply then refuses the file."""
+    lines = patch.splitlines()
+    i = 0
+    hunks = 0
+    while i < len(lines):
+        m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", lines[i])
+        if not m:
+            i += 1
+            continue
+        old_want = int(m.group(2) or "1")
+        new_want = int(m.group(4) or "1")
+        i += 1
+        old = new = 0
+        while i < len(lines) and not lines[i].startswith("@@") and not lines[i].startswith("diff "):
+            line = lines[i]
+            if line.startswith("\\"):
+                pass
+            elif line.startswith("+"):
+                new += 1
+            elif line.startswith("-"):
+                old += 1
+            else:
+                old += 1
+                new += 1
+            i += 1
+        assert (old, new) == (old_want, new_want), (m.group(0), old, new)
+        hunks += 1
+    assert hunks
+
+
+def test_the_kernel_patches_are_well_formed(root):
+    for name in ("cpuid-emul.patch", "mmap-fixed-noreplace.patch"):
+        _hunk_counts_match(open(os.path.join(root, "kernel", name), encoding="utf-8").read())
