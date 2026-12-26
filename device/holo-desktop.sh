@@ -16,6 +16,22 @@ D=$(cd "$(dirname "$0")" && pwd)
 install -Dm755 "$D/steamos-nested-desktop" /usr/local/bin/steamos-nested-desktop
 [ -x /usr/local/bin/q1desktop ] || echo "holo-desktop: /usr/local/bin/q1desktop missing (tools/build-native.sh)" >&2
 
+# kwin gives its fake input interface, by which q1desktop types what SteamVR's keyboard sends (kwin_keys.h), to the
+# program that a desktop entry names.
+cat > /usr/share/applications/quest1-desktop-input.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=SteamVR's keyboard in the desktop
+Exec=/usr/local/bin/q1desktop
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
+EOF
+# kwin types what its layout has a key for: spare keys give every layout the characters of all the others (quest1-xkb.py).
+# System-wide: the user's own ~/.config/kxkbrc holds the layout (from Steam's language, or KDE's settings).
+python3 "$D/quest1-xkb.py" /etc/xkb
+kwriteconfig6 --file /etc/xdg/kxkbrc --group Layout --key Options quest1:spare
+kwriteconfig6 --file /etc/xdg/kxkbrc --group Layout --key ResetOldOptions true
+
 if [ -d /usr/share/plasma/look-and-feel/com.valve.vapor.deck.desktop ]; then
 	kwriteconfig6 --file /etc/xdg/kdeglobals --group KDE --key LookAndFeelPackage "com.valve.vapor.deck.desktop"
 else

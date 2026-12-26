@@ -567,3 +567,23 @@ On the headset (2026-12-25, same port, 0.43 A out of the battery, a stream at 10
 new script's start. Steam's "!" and its dialog have not been looked at there.
 
 Tests: `tests/test_slow_charger.py` runs the rule on made-up currents, and the whole script once.
+
+## 2026-12-26: SteamVR's pages that flicker, a room setup without its circle: the system's languages (#195, #196)
+
+The user, after two hours (streams, the desktop, Steam): all that SteamVR's own page draws (the VR settings, its banners) was
+invisible more often than shown, and the room setup showed its points on the floor, without the circle and the panel with its buttons.
+
+**Cause.** The page (`systemui`, a process of `vrwebhelper`) had crashed four times in two minutes, each time one second after
+"Spinning up keyboard" in `vrwebhelper_main.txt`: opening SteamVR's keyboard from the page. `std::runtime_error: locale::facet::_S_create_c_locale
+name not valid`: it asks for the system's locale, `LANG` is `en_US.UTF-8`, and Holo's root has no locale but `C.utf8`. The development image had
+them; a fresh installation did not. SteamVR starts the page again, and what it draws is then lost.
+
+Seen again on a bench, the page crashed through Chromium's debugger: after one crash the dashboard's bar was missing; after four, the open settings
+were in none of ten snapshots, and the room setup's circle and panel in one of two. Not the cause, each tried: the transfer ring taken
+round during the setup, the graphics process lost, the end of a stream.
+
+**Fix.** `device/holo-locale.sh` makes the locales of Steam's languages (31, 47 MB). They come in our archive (9 MB there): 80 s of four CPUs on
+the headset otherwise. With them, the same keyboard opens and the page stays. They also give the desktop's programs the user's own language and dates.
+
+**Not fixed.** A page that crashes for another reason still comes back broken. Ending `vrwebhelper` makes it whole again, and
+takes vrcompositor with it (twice of twice): worse than the fault while a game or a stream runs.

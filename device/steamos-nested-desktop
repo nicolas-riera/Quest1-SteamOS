@@ -91,6 +91,9 @@ fi
 # Steam starts apps with the C locale here: the system's
 [ -r /etc/locale.conf ] && . /etc/locale.conf && export LANG
 
+# Quest 1: the Deck's "Return to Gaming Mode", which installations before 2026-12-26 put on the desktop
+grep -qs switch-to-game-mode ~/Desktop/Return.desktop && rm -f ~/Desktop/Return.desktop
+
 # Create a new XDG_RUNTIME_DIR
 NEW_XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR/nested_plasma
 trap cleanup EXIT
@@ -119,6 +122,7 @@ trap '' USR1
 # the overlay's name in the headset's language (src/q1lang)
 Q1D_NAME=${Q1D_NAME:-$(python3 /usr/local/lib/q1lang/q1lang.py get desktop.name 2>/dev/null)}
 Q1D_NAME=${Q1D_NAME:-Desktop} \
+Q1D_WAYLAND=$NEW_XDG_RUNTIME_DIR/wayland-0 \
 LD_PRELOAD=/opt/hybris/lib/libbionictls.so \
 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib \
 QUEST1_STEAMVR_COMPAT=1 \

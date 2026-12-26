@@ -28,6 +28,7 @@ noto-fonts-cjk
 bluez bluez-utils
 # desktop mode (holo-desktop.sh): nested Plasma and the Frame's desktop apps
 plasma-desktop plasma-workspace kwin dolphin konsole discover flatpak systemsettings plasma-pa plasma-nm
+plasma-systemmonitor
 bluedevil xdg-desktop-portal-kde polkit-kde-agent kio-extras breeze breeze-icons kde-gtk-config
 kdeplasma-addons vlc qt6-virtualkeyboard libxtst
 # VLC's decoders for H.264, HEVC, MPEG-4... (libavcodec): Arch splits them out of vlc, which then plays no H.264

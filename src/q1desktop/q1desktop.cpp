@@ -6,12 +6,14 @@
 //    only the changed rows are copied (alpha forced opaque) into a Vulkan image given to SetOverlayTexture.
 //    Nothing is copied while the dashboard is hidden or the screen is idle.
 //  - input: the dashboard laser (overlay mouse events), the trackpad/stick scroll and the SteamVR keyboard
-//    (control bar keyboard button) become XTest events on that Xvfb, and so do real mice and keyboards (phys_input.h).
+//    (control bar keyboard button) become XTest events on that Xvfb, and so do real mice and keyboards (phys_input.h);
+//    the keyboard's characters go to the nested kwin itself when it takes them (kwin_keys.h).
 // Usage (as steamos, SteamVR running): DISPLAY=:2 q1desktop <xwd file>
 // Env: Q1D_KEY (valve.plasma.desktopmode), Q1D_NAME (Desktop), Q1D_WIDTH (overlay width in m, 2.67 like the
 // Frame), Q1D_ICON (dashboard thumbnail, png), Q1D_HZ (max uploads per second, 60), Q1D_SHOW=0 (don't open
-// the dashboard on it at start), Q1D_DEBUG=1.
+// the dashboard on it at start), Q1D_WAYLAND (the nested kwin's socket, a path), Q1D_DEBUG=1.
 // Exits when the overlay is closed from its control bar (exit 0) or SteamVR quits (exit 1).
+#include "kwin_keys.h"
 #include "q1overlay.h"
 
 #include <X11/extensions/Xdamage.h>
@@ -59,6 +61,8 @@ int main(int argc, char **argv)
 	Window root = DefaultRootWindow(xi.dpy);
 	XDamageCreate(xi.dpy, root, XDamageReportRawRectangles);
 	x_find_scratch(xi);
+	KwinKeys kwin(getenv("Q1D_WAYLAND"));
+	xi.type = [&](KeySym ks) { return kwin.type((uint32_t)ks); };
 
 	Xwd fb = xwd_open(argv[1]);
 	DBG("framebuffer %ux%u stride %u %s\n", fb.width, fb.height, fb.stride, fb.bgr ? "BGRX" : "RGBX");

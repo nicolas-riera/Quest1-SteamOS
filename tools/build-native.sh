@@ -290,7 +290,7 @@ gcc -std=gnu11 -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o $D/usr/loc
 gcc -std=gnu11 -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o $D/usr/local/lib/libquest1_steamhold.so "$R/src/steamhold/steamhold.c"
 # desktop mode: a nested Plasma's Xvfb as the SteamVR overlay gamescope would make (device/holo-desktop.sh)
 cd "$R/src/q1desktop"
-g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1desktop q1desktop.cpp $OVR -ldl -lX11 -lXdamage -lXtst -linput -ludev
+g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1desktop q1desktop.cpp $OVR -ldl -lX11 -lXdamage -lXtst -linput -ludev -lwayland-client -lxkbcommon
 # apps started by Steam ("+" menu): each in its own overlay, Steam's X display covered (device/holo-desktop.sh)
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1apps q1apps.cpp $OVR -ldl -lX11 -lX11-xcb -lxcb -lXext -lXdamage \
 	-lXfixes -lXcomposite -lXtst -linput -ludev
@@ -338,6 +338,11 @@ fetch_tar $FASTFETCH $FASTFETCH_SHA256 $S/fastfetch
 install -Dm755 $S/fastfetch/usr/bin/fastfetch $D/usr/local/bin/fastfetch
 install -Dm644 $S/fastfetch/usr/share/licenses/fastfetch/LICENSE $D/usr/local/share/licenses/fastfetch/LICENSE
 install -Dm644 $S/fastfetch/usr/share/bash-completion/completions/fastfetch $D/usr/local/share/bash-completion/completions/fastfetch
+
+step locales
+# the system's languages (47 MB, 9 in the archive): 80 s of all the headset's fast cores otherwise (device/holo-locale.sh)
+Q1_LOCALE_ROOT=$D sh "$R/device/holo-locale.sh" install
+rm -f $D/etc/locale.gen; rmdir $D/etc 2>/dev/null || true
 
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include

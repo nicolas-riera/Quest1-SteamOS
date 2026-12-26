@@ -393,6 +393,8 @@ REQUIRED = [
     ("usr/local/lib/libVkLayer_quest1_steamvr_compat.so", "file", "the Vulkan layer (component ours)"),
     ("usr/lib/quest1-native.json", "file", "the native archive's manifest"),
     ("usr/local/bin/fastfetch", "exec", "fastfetch's own arm64 build (component ours)"),
+    ("usr/lib/locale/locale-archive", "file", "the system's languages (component ours, else holo-locale.sh)"),
+    ("usr/bin/plasma-systemmonitor", "exec", "KDE's System Monitor (packages.txt)"),
     ("usr/local/lib/encore/encore-app", "exec", "Encore (component ours)"),
     ("usr/local/lib/encore/encore-engine", "exec", "Encore's engine (tools/build-encore.sh, component ours)"),
     ("usr/local/lib/encore/encore-cli", "exec", "Encore's engine (tools/build-encore.sh, component ours)"),

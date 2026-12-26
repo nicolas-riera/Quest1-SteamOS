@@ -950,3 +950,25 @@ Keep hardware decoding for mpv only if it drops no more than software and takes 
 **Close #54 as it is.** VP9 is in the driver (YouTube is kept on H.264 by choice), FFmpeg and VLC use venus, and the two
 items left would serve no program of the image: GStreamer has no user here, and other VA-API programs stop at the missing
 DRM node or at llvmpipe. If someone asks for mpv, test 3 alone settles it, and `v4l2m2m-copy` needs no new code.
+
+## 2026-12-26: what is typed on SteamVR's keyboard, whatever the layouts (#199, #201)
+
+The user, after a new installation: Steam's keyboard in AZERTY, KDE's layout French, and the desktop typed `q` for `a`. `fastfetch` was "not
+found" for the same reason: the terminal got `fqstfetch`.
+
+**Cause.** `q1desktop` sent each character as the key that makes it on the desktop's X display, which is always a US one. The nested kwin
+takes that key and reads it with a layout of its own (`~/.config/kxkbrc`). Valve's `plasma-sync-steam-language.sh` sets that one from Steam's
+language at the first start of the desktop, so everyone whose Steam is not in English had it.
+
+**Fix.** kwin 6.5 takes characters themselves (`org_kde_kwin_fake_input` version 6, `keyboard_keysym`) and finds the key, Shift and AltGr
+included. `src/q1desktop/kwin_keys.h` gives it those of SteamVR's keyboard; `quest1-desktop-input.desktop` is what lets it. kwin finds only what the
+layout in use has, though: no `é` on a US one, no Latin letter at all on a Russian one. So `device/quest1-xkb.py` writes an XKB
+option for every layout (`/etc/xkb`, on in `/etc/xdg/kxkbrc`): spare keys above 255, which no keyboard has, with the 925 characters that the
+layouts of Steam's languages may need. The layout's own keys come first. X knows no key above 255: an X11 program in the desktop
+gets the characters of the layout alone. Chinese and Korean are not there.
+
+Checked on the headset, desktop restarted with each layout, a line typed into Konsole through the installed program's path:
+`azertyAZ12;éèàçùñßä@#{€Жщґα` arrives whole with KDE in French, US, German and Russian. Real keyboards still go by KDE's layout.
+
+Also since then: no "Return to Gaming Mode" on the desktop (#200: the Deck's; the installer leaves it out, and the desktop's start takes it away where
+it is), and System Monitor is installed (#202).

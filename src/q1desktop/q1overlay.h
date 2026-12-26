@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <functional>
 #include <string>
 #include <vector>
 #include "phys_input.h"
@@ -575,6 +576,7 @@ struct XInput {
 	PointerStill still;       // the moves that go out (pointer_still.h)
 	int laser_x = 0, laser_y = 0; // the laser now
 	PhysInput phys;          // real mice and keyboards
+	std::function<bool(KeySym)> type; // a character typed without X keys (q1desktop: kwin_keys.h); false: not typed
 };
 
 static void x_find_scratch(XInput &xi)
@@ -648,7 +650,8 @@ static void x_type(XInput &xi, const char *s, size_t n)
 		case 0x7f: ks = XK_Delete; break;
 		default: ks = c < 0x100 ? c : 0x01000000 | c; break;
 		}
-		x_key(xi, ks);
+		if (!xi.type || !xi.type(ks))
+			x_key(xi, ks);
 	}
 }
 

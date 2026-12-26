@@ -129,6 +129,7 @@ touch /usr/lib/clock-epoch
 rm -f /etc/udev/hwdb.bin
 sh holo-frame-mode.sh install
 sh holo-passthrough.sh install
+sh holo-locale.sh install
 sh holo-perf.sh
 sh holo-cpuset.sh
 sh holo-battery.sh install

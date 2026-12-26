@@ -451,8 +451,11 @@ class Context:
 
     # the Frame's own copy is replaced by ours (device/steamos-nested-desktop in /usr/local/bin), it has no sddm, and the
     # theme service only tells the Frame apart from the Deck: device/holo-desktop.sh does its job
+    # Nor the Deck's "Return to Gaming Mode" on the desktop, which a script put back at each start: the desktop is a window of
+    # SteamVR here (2026-12-26, #200).
     KDE_SKIP = ("usr/bin/steamos-nested-desktop", "etc/sddm.conf.d/", "usr/lib/systemd/",
-                "usr/lib/steamos/steamos-set-plasma-theme")
+                "usr/lib/steamos/steamos-set-plasma-theme", "etc/skel/Desktop/",
+                "etc/xdg/plasma-workspace/env/set-return-icon.sh")
 
     def kde_presets(self, im):
         """The Frame's desktop mode look and entries, package steamdeck-kde-presets (not in Holo's repositories), file by
