@@ -3868,3 +3868,11 @@ these was seen on the headset; each follows from the code, and has a test that f
   missing from a frame), the eyes' images (32).
 - **The hands' shared file**: a vrserver killed in the middle of a write left its number odd for good, and nobody read it any more.
 - **Monado's frame times** were found one period at a time from the panels' last vsync: 2 million steps a frame after three days unworn.
+
+## 2026-12-26: pipelines the layer no longer knew (read in the code)
+
+The layer keeps the name of each pipeline it changes in a table of 256 places (`qd_named_pipes`, `quest1_compat_pipelines.c`). A destroyed one
+kept its place, so after 256 different handles in one process a new pipeline found none: the walls, the controllers' look and the
+passes that go by the name were drawn as SteamVR has them, until it restarted. A destroyed one now gives its place back
+(`qd_named_forget`), as in `quest1_backdrop.c`. `tests/test_layer_tables.py` runs the table with 20000 pipelines, 100 at a time: before, the
+first that was not known came after 254. Not measured on a headset, nor how long a session takes to get there.
