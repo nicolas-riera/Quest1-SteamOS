@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -33,6 +34,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 
 VERSION = "0.3.3"
 URL = "https://github.com/Villagers654/Venture/releases/download/v%s/Venture-%s-linux-aarch64.tar.gz" % (VERSION, VERSION)
@@ -41,6 +43,9 @@ SIZE = 67479868
 NEEDED = re.compile(r"(java/.+|licenses/.+|LICENSE|venture-(framework|java-bridge)\.jar|lib(EGL|GLESv2)\.so|"
                     r"lib(avcodec|avformat|avutil|swresample|swscale)\.so\.\d+|libsqlite3\.so\.0)\Z")
 OURS = ("encore-engine", "encore-cli")
+# methods of Android's that Venture's Java half lacks and that have nothing to do here: a game that calls one is ended (#212)
+FRAMEWORK = "venture-framework.jar"
+EMPTY_METHODS = (("android/view/Window.class", "setSustainedPerformanceMode", "(Z)V", 2),)  # 2: the slots of `this` and its argument
 
 LIB = os.environ.get("ENCORE_LIB", "/usr/local/lib/encore")
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "encore")
@@ -63,8 +68,8 @@ def say(**line):
 
 
 def identity(lib=LIB):
-    """This version of the engine: the release it is made from and our two programs."""
-    h = hashlib.sha256(SHA256.encode())
+    """This version of the engine: the release it is made from, what we add to it and our two programs."""
+    h = hashlib.sha256((SHA256 + repr(EMPTY_METHODS)).encode())
     for name in OURS:
         try:
             with open(os.path.join(lib, name), "rb") as f:
@@ -95,11 +100,61 @@ def ready():
     return True
 
 
+def with_method(data, name, kind, slots):
+    """The class file `data` with one more public method, which returns nothing and does nothing; as it was if it has it."""
+    def u2(at):
+        return struct.unpack_from(">H", data, at)[0]
+
+    texts, at, i, count = {}, 10, 1, u2(8)
+    while i < count:
+        tag = data[at]
+        if tag == 1:
+            texts[i] = data[at + 3:at + 3 + u2(at + 1)]
+            at += 3 + u2(at + 1)
+        else:
+            at += {5: 9, 6: 9, 7: 3, 8: 3, 15: 4, 16: 3, 19: 3, 20: 3}.get(tag, 5)
+        i += 2 if tag in (5, 6) else 1  # a long or a double takes two numbers
+    pool = at
+    at += 8 + 2 * u2(at + 6)
+    for members in ("fields", "methods"):
+        many, start = u2(at), at
+        at += 2
+        for _ in range(many):
+            if members == "methods" and (texts[u2(at + 2)], texts[u2(at + 4)]) == (name.encode(), kind.encode()):
+                return data
+            attributes = u2(at + 6)
+            at += 8
+            for _ in range(attributes):
+                at += 6 + struct.unpack_from(">I", data, at + 2)[0]
+    added = b"".join(b"\x01" + struct.pack(">H", len(t)) + t for t in (name.encode(), kind.encode(), b"Code"))
+    code = struct.pack(">HHIBHH", 0, slots, 1, 0xB1, 0, 0)  # 0xB1: return
+    method = struct.pack(">HHHHHI", 1, count, count + 1, 1, count + 2, len(code)) + code
+    return (data[:8] + struct.pack(">H", count + 3) + data[10:pool] + added + data[pool:start] + struct.pack(">H", many + 1)
+            + data[start + 2:at] + method + data[at:])
+
+
+def complete(jar):
+    """Venture's Java half with EMPTY_METHODS. Only the classes concerned are written again, at the end: a zip is read by its index."""
+    new = jar + ".new"
+    shutil.copyfile(jar, new)  # `jar` is a link to the release's own file, which stays as it came
+    with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
+        for entry, name, kind, slots in EMPTY_METHODS:
+            info = z.getinfo(entry)
+            data = z.read(info)
+            more = with_method(data, name, kind, slots)
+            if more != data:
+                z.filelist.remove(info)
+                del z.NameToInfo[entry]
+                z.writestr(entry, more)
+    os.replace(new, jar)
+
+
 def assemble(source, target):
     """target: the release's files (source), as links, and our two programs, copied: they find the rest beside themselves."""
     new = target + ".new"
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(source, new, copy_function=os.link)
+    complete(os.path.join(new, FRAMEWORK))
     for name in OURS:
         shutil.copy2(os.path.join(LIB, name), os.path.join(new, name))
         os.chmod(os.path.join(new, name), 0o755)
@@ -159,7 +214,7 @@ def unpack(archive, folder):
             with tar.extractfile(member) as src, open(path, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)
             os.chmod(path, 0o755 if member.mode & 0o100 else 0o644)
-    for name in ("venture-framework.jar", "java/jdk/lib/server/libjvm.so", "libGLESv2.so"):
+    for name in (FRAMEWORK, "java/jdk/lib/server/libjvm.so", "libGLESv2.so"):
         if not os.path.exists(os.path.join(new, name)):
             raise Refused("download", "%s is missing in the release" % name)
     shutil.rmtree(folder, ignore_errors=True)
