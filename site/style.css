@@ -321,6 +321,7 @@ html:not(.js) .lang { display: none; }
 
 .get { background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: clamp(32px, 6vw, 64px) 20px; text-align: center; }
 .get h2 { margin-bottom: 24px; }
+.get .actions + .actions { margin-top: 24px; }
 .get > p:last-child { margin-top: 24px; color: var(--dim); }
 
 /* the contributors: bubbles placed by site.js, floating a little */
