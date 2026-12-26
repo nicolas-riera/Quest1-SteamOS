@@ -301,6 +301,7 @@ static void free_bufs(struct enc *e, int q)
 	}
 }
 
+#define ENC_GRAVE 4
 static void forget(struct enc *e)
 {
 	pthread_mutex_lock(&lock);
@@ -315,7 +316,15 @@ static void forget(struct enc *e)
 	free_bufs(e, CAP);
 	if (e->ion >= 0)
 		close(e->ion);
-	free(e);
+	// The struct itself goes ENC_GRAVE closes later: find() reads it without a lock, after taking it from encs[], for every call the
+	// shim sees (as q1dec_forget, quest1_vdec.c)
+	static struct enc *grave[ENC_GRAVE];
+	static unsigned grave_n;
+	pthread_mutex_lock(&lock);
+	struct enc *old = grave[grave_n % ENC_GRAVE];
+	grave[grave_n++ % ENC_GRAVE] = e;
+	pthread_mutex_unlock(&lock);
+	free(old);
 }
 
 static int qof(uint32_t type)
