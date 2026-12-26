@@ -3819,6 +3819,14 @@ device unit starts them now and nothing waits for them, docs/pc-access.md.)
 Also: `sys-subsystem-net-devices-usb0.device` had `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
 never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.
 
+## 2026-12-26: two updates of one buffer that lost each other (read in the code)
+
+Between two render passes that it makes one, `quest1_rpmerge.c` holds back `vkCmdUpdateBuffer` and records it before the passes, one range a buffer.
+Two updates of the same buffer became the range from the first to the last. With bytes in between that no update had written,
+that range could not be copied, and both were lost ("its update is lost" in the layer's log): the draw then used the data of the frame before.
+Such a second update now ends the merge, as anything else that cannot wait does. `tests/test_layer_merged_updates.py` runs `rm_update` on two
+parts of a buffer; how often vrcompositor does it is not known, and nothing was measured on a headset.
+
 ## 2026-12-24: a hot headset powers off with its fan at full speed
 
 Asked by the owner: cool a hot headset while it shuts down. **Not yet run on the headset.**
