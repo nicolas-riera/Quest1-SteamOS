@@ -585,6 +585,12 @@ int main(void)
 	// (a test that sees nothing proves nothing)
 	if (hits[0] < 20000 || hits[1] < 500 || hits[2] < 100 || behind < 3000)
 		printf("only %u, %u and %u places of the body, the laser and the dot in view, %u behind a panel\n", hits[0], hits[1], hits[2], behind), fails++;
+	// a texture goes long after the last frame that had it (the laser's, its dashboard closed): its set must not be the next one's with that handle
+	const uint64_t old = qkd.set[0].view, reads = atomic_exchange(&qk_reads, 0);
+	qkd_gone(old);
+	if (!old || qkd_has_set(old))
+		printf("a texture that is gone keeps its descriptor set\n"), fails++;
+	atomic_store(&qk_reads, reads);
 	// a mesh goes: no part of it is drawn any more
 	qkd_gone((uint64_t)body.vb);
 	if (qk.now.n || qk.ready || qkd_picture((int64_t)now_ns()))

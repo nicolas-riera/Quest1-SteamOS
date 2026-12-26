@@ -41,7 +41,7 @@ static struct
 	VkDescriptorPool sets;
 	struct
 	{
-		uint64_t view;
+		_Atomic uint64_t view; //!< (written with `use` held)
 		VkDescriptorSet set;
 	} set[QKD_SETS];
 	unsigned nset;
@@ -81,10 +81,22 @@ static struct
 	uint64_t gpu, age, log_ns;
 } qkd = {PTHREAD_MUTEX_INITIALIZER};
 
-//! A buffer or a view of vrcompositor's is written again, or goes: not while the GPU reads it here, and no more after it
+//! There is a descriptor set for this view (qkd_set). Without the lock: a picture holds it for as long as the GPU takes
+static bool qkd_has_set(uint64_t view)
+{
+	for (unsigned i = 0; i < QKD_SETS; i++)
+		if (atomic_load(&qkd.set[i].view) == view)
+			return view != 0;
+	return false;
+}
+
+//! A buffer or a view of vrcompositor's is written again, or goes: not while the GPU reads it here, and no more after it.
+//! A view's set outlives the frames that had it. Until 2026-12-26 it was only looked for when the last frames read the view: SteamVR loads the
+//! laser again each time its dashboard opens, and drops the old one after frames without a laser. Its set stayed, for a texture that was gone, and
+//! was taken for the next one that got the same handle: the laser was there every other time (seen by the owner).
 static void qkd_gone(uint64_t handle)
 {
-	if (!qkd.started || !(atomic_load(&qk_reads) & qk_bit(handle)))
+	if (!qkd.started || (!(atomic_load(&qk_reads) & qk_bit(handle)) && !qkd_has_set(handle)))
 		return;
 	bool ours = false;
 	pthread_mutex_lock(&qk.lock);
