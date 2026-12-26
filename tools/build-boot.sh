@@ -11,7 +11,8 @@
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
-#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch + kernel/boot-bench-short.patch
+#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch
+#     + kernel/wifi-wpa3-reconnect.patch + kernel/boot-bench-short.patch
 #     + kernel/sec-*.patch (security, docs/kernel-security.md), config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -155,6 +156,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/panel-60hz.patch"
 	# WPA3 Wi-Fi: wpa_supplicant asks for it as "WPA version 3", which Meta's cfg80211 refused (issue #178)
 	git -C kernel apply "$P/kernel/wifi-wpa3-version.patch"
+	# ... and an access point that forgot the saved key gets the password exchange again
+	git -C kernel apply "$P/kernel/wifi-wpa3-reconnect.patch"
 	# security fixes that Meta's 4.4 lacks and that something can reach here: from the air, the network, or any program (issue #179,
 	# docs/kernel-security.md). One file per area; the header says what, from where, and which CVE
 	# then CIP's fixes after 4.4.302, one file per area, as published (each may touch files of the ones before it)

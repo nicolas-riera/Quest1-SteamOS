@@ -35,7 +35,7 @@
  "enc-cancel": "İptal",
  "enc-credit": "Encore'un Meta ile bağlantısı yoktur. Oyun motoru, Villagers654 ve katkıda bulunanların Venture projesinden yapılmıştır (GPL-3.0-or-later). Uygulamanın kendisi MIT lisanslıdır.",
  "enc-d1": "Meta'nın sayfasından giriş yap: kütüphane, hesabındaki Quest 1 sürümü olan oyunları gösterir. Ya da kendi APK'nı kur. Encore kütüphanesi yalnızca yüklü oyunları gösterebilir, indirmelerin de kendi sayfası var.",
- "enc-d2": "Oyunun kodu doğrudan başlığın işlemcisinde, başlığın kendi grafik sürücüsüyle çalışır.",
+ "enc-d2": "Oyunun kodu doğrudan başlığın işlemcisinde, başlığın kendi grafik sürücüsüyle çalışır. Kabul edersen Encore bir oyunun nasıl çalıştığını adın olmadan gönderir ve oyunun sayfası başkalarında nasıl çalıştığını gösterir.",
  "enc-d3": "Kurulan her oyun orada adı ve görselleriyle yer alır, kaldırdığında da silinir.",
  "enc-d4": "Penceresi kapandıktan sonra Encore'dan hiçbir şey çalışmaya devam etmez.",
  "enc-free": "Boş alan",

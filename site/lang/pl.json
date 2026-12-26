@@ -35,7 +35,7 @@
  "enc-cancel": "Anuluj",
  "enc-credit": "Encore nie jest powiązane z Metą. Silnik gry powstał z Venture, autorstwa Villagers654 i współtwórców, na licencji GPL-3.0-or-later. Sama aplikacja ma licencję MIT.",
  "enc-d1": "Zaloguj się na stronie Mety: biblioteka pokazuje gry z twojego konta, które mają wersję na Quest 1. Albo zainstaluj własny plik APK. Biblioteka Encore może pokazywać tylko zainstalowane gry, a pobieranie ma własną stronę.",
- "enc-d2": "Kod gry działa na procesorze samych gogli, z ich własnym sterownikiem graficznym.",
+ "enc-d2": "Kod gry działa na procesorze samych gogli, z ich własnym sterownikiem graficznym. Jeśli się zgodzisz, Encore wysyła informację, jak działała gra, bez twojego imienia, a strona gry pokazuje, jak działa u innych.",
  "enc-d3": "Każda zainstalowana gra dostaje tam swój wpis z nazwą i obrazami, a traci go po odinstalowaniu.",
  "enc-d4": "Po zamknięciu okna nic z Encore nie działa dalej.",
  "enc-free": "Wolne miejsce",

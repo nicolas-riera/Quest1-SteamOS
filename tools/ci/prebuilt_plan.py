@@ -16,7 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import releases  # noqa: E402
 
 BOOT = ("kernel/", "initrd/", "recon/kernel.config", "installer/", "tools/build-boot.sh")
-NATIVE = ("src/", "initrd/q1charger.c", "device/q1-vrapi-extract.sh", "tools/build-native.sh", "tools/native-deps.txt")
+NATIVE = ("src/", "initrd/q1charger.c", "device/q1-vrapi-extract.sh", "tools/build-native.sh", "tools/build-encore.sh",
+          "tools/native-deps.txt")
 
 
 def touches(paths, changed):

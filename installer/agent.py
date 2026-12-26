@@ -222,6 +222,10 @@ def run_job(name, cmd, env=None):
         threading.Thread(target=led_fade, args=(done,), daemon=True).start()
     try:
         run_proc(cmd, env)
+    except Exception as e:  # else the job runs for ever for the app, and no other one starts until the headset restarts
+        with lock:
+            lines.append("the job ended: %s" % e)
+        state.update(rc=-1, error=state.get("error") or {"message": str(e)}, state="failed")
     finally:
         done.set()
 
@@ -235,7 +239,10 @@ def run_proc(cmd, env):
             lines.append(l.rstrip("\n"))
         for kind in ("result", "error"):
             if l.startswith("@%s {" % kind):
-                state[kind] = json.loads(l.split(" ", 1)[1])
+                try:
+                    state[kind] = json.loads(l.split(" ", 1)[1])
+                except ValueError:  # another process of the job wrote into the line: it is in the output as it came
+                    pass
     rc = p.wait()
     if A:
         try:

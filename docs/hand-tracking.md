@@ -864,7 +864,24 @@ the pictures' median went from 255 to 80. Worn, in the same sunny room: "it's fi
 
 Left open: with a light source in view, the 98th percentile stays at 255, and the exposure sits at its floor. A darker
 room with a lamp in view may then give dark hands. A percentile that ignores the brightest spots, or the median, would
-handle that; to be measured worn before changing it.
+handle that; to be measured worn before changing it. (Done on 2026-12-26, below.)
+
+### 2026-12-26 A light in view no longer darkens the hands
+
+Issue #221: by day the hands are lost more often. Worn, facing a window, both hands moving in front, four durations at gain 1,
+9 s each, forwards then backwards (18 s a setting: a short run, one person, one room):
+
+| Duration | Pictures' median, 98th percentile | Left tracked | Right tracked |
+| --- | --- | --- | --- |
+| 0.45 ms | 57-60, 136-255 | 81.0 % | 85.0 % |
+| 0.9 ms | 77-79, 221-255 | 87.5 % | 100 % |
+| 1.8 ms | 115, 255 | 96.5 % | 100 % |
+| 3.6 ms | 147, 255 | 96.7 % | 100 % |
+
+The automatic setting was at 0.33-0.45 ms there right after, and at its floor (0.05 ms) for a moment, the user reporting that only the
+direct sun still lost the hands. A clipped window costs the hands nothing, dark pictures do. So the median now holds the exposure from below: 110,
+up to 1.8 ms at gain 1 (`EXPO_MEDIAN`, `EXPO_MEDIAN_S`). Beyond that the 98th percentile alone decides, as before: nothing changes in
+a dark room. Not measured: the sun on the hands themselves, which the longer exposure may clip.
 
 ## 2026-12-23 The hand simulator, a drawing that runs ahead of the samples
 

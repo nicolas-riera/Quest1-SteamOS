@@ -348,7 +348,7 @@ def is_on_main(commit):
 # what a release is made of: main's when it is made (the same paths as prebuilt.yml's, and the PC app, which alone makes no new
 # test version)
 MADE_OF = ("src", "kernel", "initrd", "recon/kernel.config", "installer", "device", "tools/build-boot.sh", "tools/build-native.sh",
-           "tools/native-deps.txt", "app")
+           "tools/build-encore.sh", "tools/native-deps.txt", "app")
 
 
 def left_behind(commit):

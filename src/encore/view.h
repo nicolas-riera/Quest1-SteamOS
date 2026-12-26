@@ -11,7 +11,7 @@
 #include "model.h"
 #include "pull.h"
 
-enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick, Filter, Downloads, OpenDownload };
+enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick, Filter, Downloads, OpenDownload, Answer, Reports };
 
 struct Hit {
 	double x, y, w, h;
@@ -73,4 +73,9 @@ private:
 	void about(const Model &m);
 	void files(const Model &m);
 	void downloads(const Model &m);
+	void ask(const Model &m);
+	//! The reports' switch and number on the About page, from y down
+	void reports(const Model &m, double y);
+	//! What everybody's reports say of the game, from y down
+	void tested(const Tested &t, double x, double y, double width);
 };

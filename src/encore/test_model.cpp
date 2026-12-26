@@ -35,8 +35,77 @@ static Model listed()
 	return m;
 }
 
+// The performance reports: the question once, the switch and the reports' number, and what everybody's reports say of a game
+static const char *Engine = R"({"ok":true})";
+static std::string status(const char *reports)
+{
+	return std::string(R"({"ok":true,"account":"A","installed":[{"id":"10001","name":"One","package":"a.b","complete":true}])") +
+	       (reports ? std::string(R"(,"reports":")") + reports + "\"}" : "}");
+}
+static Model opened(const char *reports, std::string *next = nullptr, const char *show = "")
+{
+	Model m;
+	m.show_id = show;
+	m.start();
+	answer(m, Engine);
+	const std::string c = answer(m, status(reports).c_str());
+	if (next)
+		*next = c;
+	return m;
+}
+static void test_reports()
+{
+	std::string next;
+	{ // without a server nothing shows and nothing is asked
+		Model m = opened(nullptr, &next);
+		assert(m.page == Page::Library && next == "cli library" && m.reports.empty());
+		m.about();
+		assert(line(m.send_reports(true)) == "" && line(m.answer(true)) == "");
+		m.summary(Json::parse(R"({"games":{"a.b":{"sessions":9}}})"));
+		assert(!m.tested_of(m.games[0]));
+	}
+	for (bool yes : {true, false}) { // the question comes before the library, and once answered never again
+		Model m = opened("nothing", &next);
+		assert(m.page == Page::Ask && next == "" && m.busy.empty() && !m.loading());
+		m.back();
+		assert(m.page == Page::Ask);
+		assert(line(m.answer(yes)) == (yes ? "cli reports on" : "cli reports off"));
+		assert(std::string(m.loading()) == "loading" && line(m.answer(!yes)) == "");
+		assert(answer(m, yes ? R"({"ok":true,"reports":"yes"})" : R"({"ok":true,"reports":"no"})") == "cli library");
+		assert(m.page == Page::Library && m.reports == (yes ? "yes" : "no"));
+	}
+	{ // an answer that could not be kept does not hold the window
+		Model m = opened("nothing");
+		m.answer(true);
+		assert(answer(m, R"({"error":"stopped"})") == "cli library" && m.page == Page::Library && m.reports == "nothing");
+	}
+	assert((opened("no", &next).page == Page::Library && next == "cli library"));
+	assert(opened("nothing", &next, "10001").page == Page::Game); // why a game did not run comes first
+	{ // the switch, and the number the project removes reports by: it stays when they are off
+		Model m = opened("yes");
+		answer(m, R"({"ok":true,"games":[{"id":"10001","name":"One","package":"a.b"}]})");
+		m.about();
+		assert(line(m.send_reports(false)) == "cli reports off");
+		assert(answer(m, R"({"ok":true,"reports":"no","report_id":"0123456789abcdef0123456789abcdef"})") == "");
+		assert(m.reports == "no" && m.page == Page::About && m.report_id.size() == 32);
+		assert(grouped(m.report_id) == "0123 4567 89ab cdef 0123 4567 89ab cdef" && grouped("").empty());
+		assert(line(m.send_reports(true)) == "cli reports on");
+	}
+	{ // "Tested": by the game's package, never for an APK that was brought
+		Model m = opened("yes");
+		m.summary(Json::parse(R"({"ok":true,"games":{"a.b":{"sessions":12,"fps_mean":70.9,"fps_low1":null,"crash_percent":8},"c.d":{"sessions":0}}})"));
+		const Tested *t = m.tested_of(m.games[0]);
+		assert(t && t->sessions == 12 && t->fps == 70.9 && t->low < 0 && t->crashes == 8 && m.tested.size() == 1);
+		m.games[0].local = true;
+		assert(!m.tested_of(m.games[0]));
+		m.summary(Json::parse(R"({"ok":true})")); // no news is not an empty summary
+		assert(m.tested.size() == 1);
+	}
+}
+
 int main()
 {
+	test_reports();
 	// a page pulled by a laser: a press that trembles is a press, a pull scrolls and presses nothing
 	Pull p;
 	assert(p.move(300, 40, 500) == 40 && !p.release()); // nothing held

@@ -540,6 +540,12 @@ def known(state):
     return json.loads(state) if isinstance(state, str) and state.startswith('{') else None
 
 
+def drawn_large(now):
+    """Is a page [width, height, scale] drawn at Steam's 1920x1080? One that took the flag is 1280 pixels wide, also when Steam's own
+    interface scale is on it: 1347 wide at 0.95 (2026-12-26)"""
+    return now[0] * now[2] > 1300
+
+
 class PageScale:
     """Keeps the wrapper around window.open in the page that opens Steam's windows, and says what came of it"""
 
@@ -573,7 +579,7 @@ class PageScale:
             return self.not_found("no window.open in the page of Steam's scripts")
         if first and not st['opened']:
             now = self.main_page()
-            if now and now[2] != 1:  # (this service came after it: nothing is closed under the hands of who uses it)
+            if now and drawn_large(now):  # (this service came after it: nothing is closed under the hands of who uses it)
                 self.report.tell(PAGE_SIZE, 'ready, but the page was open already: from its next opening')
 
     def look(self, p, settle=3.0):
@@ -589,10 +595,10 @@ class PageScale:
             return self.not_found(st['why'])
         time.sleep(settle)
         now = self.main_page()
-        if now and now[2] != 1:
+        if now and drawn_large(now):
             self.not_found('its scale is %s with the flag %d too' % (now[2], st['flag']))
         elif now:
-            self.report.tell(PAGE_SIZE, 'applied, %dx%d with the flag %d' % (now[0], now[1], st['flag']))
+            self.report.tell(PAGE_SIZE, 'applied, %dx%d with the flag %d' % (round(now[0] * now[2]), round(now[1] * now[2]), st['flag']))
 
     def follow(self, url, wait=5.0):
         """As long as the page's connection lasts"""

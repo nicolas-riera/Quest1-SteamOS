@@ -193,6 +193,7 @@ public:
 			running = true;
 			thread = std::thread([this] { Run(); });
 		}
+		changed = true;
 		cv.notify_all(); // publish at once
 	}
 
@@ -202,6 +203,7 @@ public:
 		if (hand[which] == on)
 			return;
 		hand[which] = on;
+		changed = true;
 		cv.notify_all();
 	}
 
@@ -228,6 +230,7 @@ private:
 		pthread_setname_np(pthread_self(), "quest1 battery");
 		std::unique_lock<std::mutex> lock(mutex);
 		while (running) {
+			changed = false;
 			lock.unlock();
 			Status s[Quest1Battery_Count];
 			bool valid[Quest1Battery_Count] = {true, false, false};
@@ -243,7 +246,8 @@ private:
 					continue;
 				Publish((Quest1BatteryDevice)i, s[i]);
 			}
-			cv.wait_for(lock, std::chrono::seconds(10));
+			// (what came while the batteries were read, without the lock, woke nobody: SteamVR's end then waited 10 s for this thread)
+			cv.wait_for(lock, std::chrono::seconds(10), [this] { return !running || changed; });
 		}
 	}
 
@@ -274,6 +278,7 @@ private:
 	std::condition_variable cv;
 	std::thread thread;
 	bool running = false;
+	bool changed = false; //!< since the last look, under the mutex
 	PropertyContainerHandle_t container[Quest1Battery_Count] = {k_ulInvalidPropertyContainer,
 	                                                            k_ulInvalidPropertyContainer,
 	                                                            k_ulInvalidPropertyContainer};
