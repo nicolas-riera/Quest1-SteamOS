@@ -112,6 +112,8 @@ FRAME = {
 # The port's own choices (driver selection, Adreno 540 performance), set only where the key is absent:
 # a value the user changes in SteamVR's settings stays. Looks (colors, background, tint) are left to the user.
 PORT = {
+    # the laser works on the dashboard's windows that were taken out of it (SteamVR's default is off; the owner, 2026-12-26)
+    "dashboard": {"inputCaptureEnabled": True},
     "steamvr": {
         "forcedDriver": "quest1",
         "requireHmd": True,

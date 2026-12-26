@@ -165,3 +165,10 @@ def test_a_full_storage_does_not_keep_steamvr_from_starting(root, tmp_path, monk
     monkeypatch.setattr(os, "replace", lambda *a: (_ for _ in ()).throw(AssertionError("written again")))
     scope["main"]()
     assert (os.stat(p).st_mtime_ns, p.read_text()) == before
+
+
+def test_the_laser_works_on_undocked_windows(root):
+    """On by default here whatever SteamVR's default, and the user's own choice stays: only an absent key is written (issue #209)."""
+    frame, port = frame_settings(root)
+    assert port["dashboard"]["inputCaptureEnabled"] is True
+    assert "inputCaptureEnabled" not in frame["dashboard"]
