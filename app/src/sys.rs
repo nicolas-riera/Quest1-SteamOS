@@ -173,11 +173,17 @@ mod os {
 
     /// A string of the registry.
     pub fn reg(key: &str, name: &str) -> Option<String> {
-        let o = quiet("reg").args(["query", key, "/v", name]).output().ok()?;
-        let s = String::from_utf8_lossy(&o.stdout).into_owned();
-        let l = s.lines().find(|l| l.trim_start().starts_with(name))?;
-        let at = l.find("REG_")?;
-        Some(l[at..].split_once(char::is_whitespace)?.1.trim().to_string())
+        // (not from reg.exe: it writes in the console's code page, and an accent of a folder's name was lost)
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+        let (key, name) = (wide(key.strip_prefix(r"HKCU\")?), wide(name));
+        let mut b = vec![0u16; 4096];
+        let mut size = (b.len() * 2) as u32;
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        let e = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size)
+        };
+        let n = b.iter().position(|c| *c == 0)?;
+        (e == 0 && n > 0).then(|| String::from_utf16_lossy(&b[..n]))
     }
 
     pub fn language() -> String {
@@ -298,13 +304,21 @@ mod os {
         }
         told(0.85);
         // as an administrator: Windows' question comes from here
-        let script = format!(
-            "$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{}\" /install'; exit $p.ExitCode",
-            inf.display()
-        );
-        let s = quiet("powershell").args(["-NoProfile", "-Command", &script]).status().map_err(|e| crate::engine::plain(&e))?;
+        let s = quiet("powershell").args(["-NoProfile", "-Command", &driver_script(&inf)]).status().map_err(|e| crate::engine::plain(&e))?;
         // 259: it is there already; 3010: done, a restart of the PC would be welcome
         if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
+    }
+
+    /// The path is in a string of PowerShell's, which any of its quotes ends: O'Brien's folder.
+    pub fn driver_script(inf: &Path) -> String {
+        let mut path = String::new();
+        for c in inf.to_string_lossy().chars() {
+            path.push(c);
+            if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+                path.push(c);
+            }
+        }
+        format!("$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{path}\" /install'; exit $p.ExitCode")
     }
 
     pub fn allow_usb() -> Result<(), String> {
@@ -622,5 +636,23 @@ mod tests {
         let mut c = Command::new("ssh");
         c.args(["-o", "UserKnownHostsFile \"/a b/hosts\"", "it's $HOME"]);
         assert_eq!(shell_script(&c), "#!/bin/sh\nexec 'ssh' '-o' 'UserKnownHostsFile \"/a b/hosts\"' 'it'\\''s $HOME'\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_registry_keeps_its_accents() {
+        let key = format!(r"HKCU\Software\Quest1-SteamOS-test-{}", std::process::id());
+        let run = |args: &[&str]| assert!(quiet("reg").args(args).output().unwrap().status.success());
+        run(&["add", &key, "/v", "Personal", "/t", "REG_EXPAND_SZ", "/d", r"%USERPROFILE%\Données d'été", "/f"]);
+        let got = (os::reg(&key, "Personal"), os::reg(&key, "Other"));
+        run(&["delete", &key, "/f"]);
+        assert_eq!(got, (Some(r"%USERPROFILE%\Données d'été".into()), None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_quote_in_the_users_name_does_not_end_the_drivers_path() {
+        let s = os::driver_script(Path::new(r"D:\O'Brien\a.inf"));
+        assert!(s.contains(r#"-ArgumentList '/add-driver "D:\O''Brien\a.inf" /install';"#), "{s}");
     }
 }
