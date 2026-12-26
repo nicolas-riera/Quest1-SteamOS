@@ -129,7 +129,7 @@ int main() {
   facts.end = "closed";
   assert(!report_text(headset, facts, &got));  // under a minute
   facts.seconds = 600;
-  for (const char* bad : {"", "game", "com..a", "com.a.", "1com.a", "com.a b", "com.a\"", "/home/x.y"}) {
+  for (const char* bad : {"", "game", "com..a", "com.a.", "1com.a", "com.a b", "com.a\"", "/srv/x.y"}) {
     facts.package = bad;
     assert(!report_text(headset, facts, &got));
   }

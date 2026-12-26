@@ -245,14 +245,14 @@ fn the_senders_header_is_believed_from_the_proxy_alone() {
     // no proxy named: a made-up header buys nothing
     let s = Running::start(limits(""));
     let got: Vec<u16> =
-        (0..4).map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 10.0.0.{i}\r\n"), &body(i))).collect();
+        (0..4).map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 198.51.100.{i}\r\n"), &body(i))).collect();
     assert_eq!(got, [204, 204, 429, 429]);
     // the proxy named: its last value is the sender, whatever the sender itself put before it
     let s = Running::start(limits("127.0.0.1"));
     let got: Vec<u16> =
-        (0..4).map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 10.0.0.{i}, 10.9.9.9\r\n"), &body(i))).collect();
+        (0..4).map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 198.51.100.{i}, 203.0.113.9\r\n"), &body(i))).collect();
     assert_eq!(got, [204, 204, 429, 429]);
-    assert_eq!(post(s.at, "/v1/report", "X-Forwarded-For: 10.1.1.1\r\n", &body(7)), 204);
+    assert_eq!(post(s.at, "/v1/report", "X-Forwarded-For: 203.0.113.1\r\n", &body(7)), 204);
 }
 
 #[test]
