@@ -90,6 +90,29 @@ def test_a_failure_says_why(ag):
     assert js["state"] == "failed" and js["error"]["message"] == "no version before"
 
 
+def test_a_job_that_cannot_start_ends(ag, monkeypatch):
+    """No memory for its process: the job stayed "running", and every later one was refused until the headset restarted."""
+    popen = subprocess.Popen
+
+    def none(*a, **kw):
+        raise OSError(12, "Cannot allocate memory")
+    monkeypatch.setattr(agent.subprocess, "Popen", none)
+    # (a time limit of its own: such a job was followed for ever)
+    seen = []
+    t = threading.Thread(target=lambda: seen.append(remote.follow(ag, "/update", {})), daemon=True)
+    t.start()
+    t.join(20)
+    assert seen and seen[0]["state"] == "failed" and "Cannot allocate memory" in seen[0]["error"]["message"]
+    monkeypatch.setattr(agent.subprocess, "Popen", popen)
+    assert remote.follow(ag, "/update", {})["state"] == "done"
+
+
+def test_a_line_that_another_process_wrote_into(ag):
+    (ag.tmp / "update.py").write_text("""print('@result {"id": "1-a", "comwarning: a hook')\nprint('@result {"id": "2-b"}')""")
+    js = remote.follow(ag, "/update", {})
+    assert js["state"] == "done" and js["result"] == {"id": "2-b"}
+
+
 def test_a_web_page_starts_nothing(ag):
     """A page open in the PC's browser can post to the headset's address; the browser names the page in Origin."""
     r = urllib.request.Request("http://%s:%d/install" % (ag.host, ag.port), data=b'{"wipe": true}', headers={"Origin": "https://example.com"})
