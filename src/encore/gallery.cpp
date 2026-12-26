@@ -197,6 +197,31 @@ int main(int argc, char **argv)
 		m.open(0), m.play();
 		return m;
 	};
+	pages["25-downloads"] = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.line(Json::parse(R"({"ok":true,"bytes":967000000})")), m.ended();
+		m.games.push_back({}), m.games.back().id = "10009", m.games.back().name = "A Very Long Name for a Very Small Game About Trains";
+		m.open(int(m.games.size()) - 1), m.ended(), m.install();
+		m.line(Json::parse(R"({"error":"space"})")), m.ended();
+		m.open(3), m.ended(), m.install(), m.cancel(), m.ended();
+		m.open(4), m.ended(), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		m.show_downloads();
+		return m;
+	};
+	pages["26-no-downloads"] = [=] {
+		Model m = listed();
+		m.show_downloads();
+		return m;
+	};
+	pages["27-library-downloading"] = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		m.back();
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

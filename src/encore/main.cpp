@@ -293,7 +293,6 @@ int main(int argc, char **argv)
 	View v;
 	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + "/encore/filter";
 	m.filter = load_filter(filter_file);
-	double library_scroll = 0;
 	Covers covers;
 	Child child, browser, steam, front;
 	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
@@ -329,16 +328,10 @@ int main(int argc, char **argv)
 		case Act::Play: run(m.play()); break;
 		case Act::Remove: run(m.remove()); break;
 		case Act::Cancel: run(m.cancel()); break;
-		case Act::Back:
-			if (m.page == Page::Files)
-				v.scroll = library_scroll;
-			m.back();
-			break;
-		case Act::AddApk:
-			if (m.page == Page::Library)
-				library_scroll = v.scroll, v.scroll = 0;
-			run(m.pick());
-			break;
+		case Act::Back: m.back(); break;
+		case Act::AddApk: run(m.pick()); break;
+		case Act::Downloads: m.show_downloads(); break;
+		case Act::OpenDownload: run(m.open_download(hit.arg)); break;
 		case Act::Pick: run(m.add(hit.arg)); break;
 		case Act::About: m.about(); break;
 		case Act::Filter:
@@ -386,7 +379,7 @@ int main(int argc, char **argv)
 	Glide glide;
 	const double Frame = 1.0 / 60;
 	double stepped = 0; // when the glide was last moved on
-	Page glided = m.page;
+	Places places;
 	while (!quit) {
 		while (XPending(dpy)) {
 			XEvent e;
@@ -438,8 +431,10 @@ int main(int argc, char **argv)
 		}
 		if (quit) // nothing else may come: the poll below would hold the closed window until the pointer moves
 			break;
-		if (m.page != glided) // another page has its own place
-			glided = m.page, glide.stop();
+		if (int(m.page) != places.page) { // another page has its own place
+			v.scroll = places.turn(int(m.page), int(Page::Library), v.scroll);
+			glide.stop(), dirty = true;
+		}
 		if (glide.on) {
 			if (const double now = seconds(); now - stepped >= Frame * .9) {
 				v.scroll = glide.step(v.scroll, now - stepped);

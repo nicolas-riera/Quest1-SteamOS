@@ -3,6 +3,21 @@
 #include <algorithm>
 #include <cmath>
 
+//! Which page the view's scroll is of: the library keeps its place while another page is shown, any other starts at its top.
+struct Places {
+	int page = -1;
+	double library = 0;
+	double turn(int to, int library_page, double scroll)
+	{
+		if (to == page)
+			return scroll;
+		if (page == library_page)
+			library = scroll;
+		page = to;
+		return to == library_page ? library : 0;
+	}
+};
+
 //! The wheel (or a controller's stick) by `by` pixels. On a page that does not scroll the library keeps its place.
 inline double wheel(double now, double by, double most) { return most > 0 ? std::clamp(now + by, 0.0, most) : now; }
 

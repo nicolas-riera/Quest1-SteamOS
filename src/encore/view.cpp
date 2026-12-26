@@ -240,21 +240,35 @@ void View::picture(const Game &g, double x, double y, double w, double h, double
 void View::head(const Model &m)
 {
 	double x = Margin;
-	if (m.page == Page::Game || m.page == Page::About || (m.page == Page::Files && m.busy != "add")) {
+	if (m.page == Page::Game || m.page == Page::About || m.page == Page::Downloads || (m.page == Page::Files && m.busy != "add")) {
 		x += button(x, 18, words("back"), Act::Back) + 24;
 	} else {
 		mark(x, 20, 48);
 		x += 64;
 	}
 	const std::string title = m.page == Page::About ? words("about") : m.page == Page::Files ? words("add")
-				  : m.page == Page::Game ? "" : "Encore";
+				  : m.page == Page::Downloads ? words("downloads") : m.page == Page::Game ? "" : "Encore";
 	text(x, 23, title, 30, Text, 0, true);
-	if (m.page == Page::About || m.page == Page::Files)
+	if (m.page == Page::Downloads)
 		return;
 	double right = W - Margin;
-	const std::string label = words("about");
-	right -= text_width(label, 20, true) + 48;
-	button(right, 18, label, Act::About);
+	if (m.page != Page::About && m.page != Page::Files) {
+		const std::string label = words("about");
+		right -= text_width(label, 20, true) + 48;
+		button(right, 18, label, Act::About);
+		right -= 16;
+	}
+	if (m.page != Page::Start && m.page != Page::Engine) { // the downloads are one press away from wherever one is
+		std::string label = words("downloads");
+		double width = 0;
+		if (!m.downloads.empty() && m.downloads.front().state == Download::Active) {
+			width = text_width(label + "  100 %", 20, true) + 48; // it does not move as the number grows
+			label += "  " + percent(m.downloads.front().done, m.downloads.front().total);
+		}
+		width = std::max(width, text_width(label, 20, true) + 48);
+		right -= width;
+		button(right, 18, label, Act::Downloads, 0, width);
+	}
 	if (m.page != Page::Library || (m.account.empty() && m.games.empty()))
 		return; // signed out with nothing installed: both ways in are in the middle
 	const bool in = !m.account.empty();
@@ -514,6 +528,56 @@ void View::files(const Model &m)
 	cairo_restore(cr);
 }
 
+//! What was downloaded since the window opened, the one under way first
+void View::downloads(const Model &m)
+{
+	const double x = Margin, w = W - 2 * Margin, y0 = Head + 16, h = 96, gap = 10;
+	if (m.downloads.empty()) {
+		text(W / 2, H / 2 - 20, words("downloadsNone"), 24, Dim, w, false, 1, 2);
+		return;
+	}
+	scroll_max = std::max(0.0, y0 + m.downloads.size() * (h + gap) - gap + Margin - H);
+	scroll = std::clamp(scroll, 0.0, scroll_max);
+	cairo_save(cr);
+	cairo_rectangle(cr, 0, y0 - 2, W, H - y0 + 2);
+	cairo_clip(cr);
+	for (int i = 0; i < int(m.downloads.size()); i++) {
+		const auto &d = m.downloads[i];
+		const double y = y0 + i * (h + gap) - std::round(scroll);
+		if (y > H || y + h < y0)
+			continue;
+		const bool active = d.state == Download::Active;
+		bool there = false; // a game of the library has its page to go to
+		for (auto &g : m.games)
+			there |= g.id == d.id;
+		const bool over = there && py >= y0 && px >= x && px < x + w && py >= y && py < y + h;
+		box(x, y, w, h, 10, over ? Hover : Panel);
+		const double from = std::max(y, y0);
+		if (there && y + h > from)
+			hits.push_back({x, from, w, y + h - from, Act::OpenDownload, i});
+		const std::string c = words("cancel");
+		const double wc = std::max(180.0, text_width(c, 20, true) + 48), inner = w - 40 - (active ? wc + 20 : 160);
+		text(x + 20, y + 16, d.name, 22, Text, inner, true);
+		if (active) {
+			const std::string state = words("installing") + "  " + percent(d.done, d.total);
+			text(x + 20, y + 50, state, 18, Text, inner);
+			bar(x + 20, y + 78, inner, d.total ? double(d.done) / d.total : 0);
+			if (y >= y0) // not through the title bar's edge
+				button(x + w - 20 - wc, y + 22, c, Act::Cancel, 0, wc, !m.stopping);
+			continue;
+		}
+		const std::string state = d.state == Download::Done ? words("installed")
+				  : d.state == Download::Stopped ? words("downloadStopped") : words("error." + d.error);
+		text(x + 20, y + 52, state, 18, d.state == Download::Done ? Good : d.state == Download::Failed ? Bad : Dim, w - 40);
+		if (d.bytes) {
+			bool big;
+			const std::string n = size_number(d.bytes, big);
+			text(x + w - 20, y + 18, words(big ? "gb" : "mb", n), 20, Dim, 0, false, 2);
+		}
+	}
+	cairo_restore(cr);
+}
+
 void View::about(const Model &m)
 {
 	double y = H / 2 - 230;
@@ -547,6 +611,7 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 	case Page::Game: game(m); break;
 	case Page::About: about(m); break;
 	case Page::Files: files(m); break;
+	case Page::Downloads: downloads(m); break;
 	default: middle(m);
 	}
 	// over the library's top row, which scrolls under it

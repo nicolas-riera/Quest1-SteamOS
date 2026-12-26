@@ -174,6 +174,61 @@ int main()
 	p.press(300, 400);
 	assert(p.move(200, 400, 0) == 400 && p.move(100, 400, 0) == 400 && !p.release());
 
+	// the downloads since the start: under way first, then how each ended
+	m = listed();
+	assert(m.downloads.empty());
+	m.open(2), answer(m, R"({"ok":true,"bytes":900})");
+	m.install();
+	assert(m.downloads.size() == 1 && m.downloads[0].state == Download::Active && m.downloads[0].name == "Three");
+	m.line(Json::parse(R"({"done":1,"total":9})"));
+	assert(m.downloads[0].done == 1 && m.downloads[0].total == 9);
+	m.show_downloads(), m.back();
+	assert(m.page == Page::Game);
+	m.show_downloads();
+	assert(answer(m, R"({"error":"space"})") == "" && m.page == Page::Downloads);
+	assert(m.downloads[0].state == Download::Failed && m.downloads[0].error == "space");
+	assert(m.open_download(0).none() && m.page == Page::Game && m.current()->id == "10003");
+	m.back();
+	assert(m.page == Page::Downloads); // where its page was opened from
+	m.back();
+	assert(m.page == Page::Library); // and not round to that page again
+	m.open(2), m.install(), m.cancel();
+	answer(m, R"({"error":"cancelled"})");
+	assert(m.downloads.size() == 1 && m.downloads[0].state == Download::Stopped); // the same game once
+	m.install();
+	answer(m, R"({"ok":true,"bytes":901})");
+	assert(m.downloads[0].state == Download::Done && m.downloads[0].bytes == 901);
+	m.remove(), m.remove();
+	answer(m, R"({"ok":true})");
+	assert(m.downloads.empty()); // uninstalled: it is not "installed" there either
+	// an APK has its name from the file, then its own; who watches it from the downloads is not moved
+	m.back();
+	m.pick(), answer(m, R"({"ok":true,"files":[{"path":"/srv/a.apk","name":"Downloads/a.apk","size":5}]})");
+	m.add(0);
+	assert(m.downloads.size() == 1 && m.downloads[0].name == "Downloads/a.apk");
+	m.show_downloads(), m.back();
+	assert(m.page == Page::Files);
+	m.show_downloads();
+	answer(m, R"({"ok":true,"id":"org.example.port","name":"Port","bytes":5})");
+	assert(m.page == Page::Downloads && m.downloads[0].name == "Port" && m.downloads[0].id == "org.example.port");
+	m.back();
+	assert(m.page == Page::Library);
+	// signed out by Meta in the middle of one: it failed
+	m = listed();
+	m.open(2), m.ended(), m.install();
+	answer(m, R"({"error":"signed-out"})");
+	assert(m.downloads[0].state == Download::Failed);
+
+	// each page has its own place; the library's is found again
+	{
+		Places places;
+		assert(places.turn(3, 3, 0) == 0);
+		assert(places.turn(3, 3, 250) == 250);
+		assert(places.turn(7, 3, 250) == 0);
+		assert(places.turn(4, 3, 60) == 0);
+		assert(places.turn(3, 3, 0) == 250);
+	}
+
 	// the stick's notches: the page goes there over time, without a step, and stops
 	{
 		auto run = [](double dt, double &worst) { // three notches 0.1 s apart, drawn every dt

@@ -722,6 +722,9 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   until the thing is there or has failed; a progress bar with a total takes over (`Model::loading`). It turns 20 times a second and only its own place is
   drawn again; with none on the page nothing wakes the program. A game's page opened while another question ran now asks its own when that one ends:
   its size never came.
+- **Downloads** (2026-12-26, #219): a button on every page but the start's and the engine's, with the percentage of what is under way, opens what was
+  downloaded or installed since the window opened: that one first, with its bar and "Cancel", then those that ended, installed, stopped or failed with the
+  reason. A press on a game of the library opens its page. The list is not kept: it goes with the window, as a download does.
 - **The library is scrolled by pulling it**, or with the stick (`pull.h`). The stick arrives as a mouse wheel's notches: `q1apps` asks SteamVR for
   discrete scroll events and presses X's buttons 4 and 5 (`q1overlay.h`). Each notch was drawn at once, 90 pixels further, and the page stood until the
   next: it jumped (#219). The page now goes to where the notches point over time, as a damped spring (`Glide`), at most 60 drawings a second, at whole
