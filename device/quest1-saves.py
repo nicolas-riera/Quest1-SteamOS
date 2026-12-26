@@ -10,6 +10,7 @@ PACKAGE/private/... (/data/data/PACKAGE). The app runs this as root by ssh; ever
 so that a link among them leads nowhere that user could not go. What is a save is decided here as in app/src/engine/saves.rs:
 tests/saves_cases.json checks both.
 """
+import errno
 import io
 import json
 import os
@@ -76,7 +77,10 @@ def files(at, name):
         for n in sorted(names):
             p = os.path.join(d, n)
             rel = os.path.relpath(p, at)
-            s = os.lstat(p)
+            try:
+                s = os.lstat(p)
+            except FileNotFoundError:  # a game that runs took it away
+                continue
             inside = "/".join((name.split("/", 1)[1], rel)) if "/" in name else rel
             if os.path.islink(p) or not os.path.isfile(p):
                 continue
@@ -128,7 +132,14 @@ def get(all_, out):
         for p, (fs, _) in all_.items():
             for name, path, _, when in fs:
                 # (read whole first: a game that runs may write it meanwhile)
-                with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+                try:
+                    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                except OSError as e:
+                    # gone since it was listed (a game's temporary file), or a link now: the other saves are still wanted
+                    if e.errno not in (errno.ENOENT, errno.ELOOP):
+                        raise
+                    continue
+                with open(fd, "rb") as f:
                     data = f.read(BIG + 1)
                 if runs(data) or len(data) > BIG:
                     continue

@@ -115,6 +115,36 @@ def test_what_encore_has(tmp_path, capsys):
     assert qs.put(str(tmp_path / "other"), out) == {"games": 2} if (tmp_path / "other").mkdir() is None else None
 
 
+@posix
+def test_a_file_that_goes_away_meanwhile_costs_only_itself(tmp_path):
+    """A game that runs replaces its temporary files: the tar of every game ended there."""
+    at = "data/data/users/k1/" + GAME + "/external-data/files/"
+    write(tmp_path, {at + "a.tmp": b"a", at + "b.sav": b"b", at + "c.sav": b"c", at + "d.sav": b"d"})
+    all_ = qs.games(str(tmp_path))
+    (tmp_path / (at + "a.tmp")).unlink()
+    (tmp_path / (at + "c.sav")).unlink()
+    (tmp_path / (at + "c.sav")).symlink_to("/etc/passwd")
+    out = io.BytesIO()
+    qs.get(all_, out)
+    out.seek(0)
+    with tarfile.open(fileobj=out) as t:
+        assert {m.name: t.extractfile(m).read() for m in t} == {GAME + "/data/files/b.sav": b"b", GAME + "/data/files/d.sav": b"d"}
+
+
+@posix
+def test_a_file_that_goes_away_while_they_are_listed(tmp_path, monkeypatch):
+    at = "data/data/users/k1/" + GAME + "/external-data/files/"
+    write(tmp_path, {at + "a.tmp": b"a", at + "b.sav": b"b"})
+    real = os.lstat
+
+    def lstat(p, **kw):
+        if str(p).endswith("a.tmp"):
+            raise FileNotFoundError(p)
+        return real(p, **kw)
+    monkeypatch.setattr(qs.os, "lstat", lstat)
+    assert [f[0] for f in qs.games(str(tmp_path))[GAME][0]] == ["data/files/b.sav"]
+
+
 HARNESS = r"""
 #include "encore/saves.h"
 #include <iostream>
