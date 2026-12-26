@@ -78,7 +78,7 @@ pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
         ("restart", 20.0),
     ];
     if system == System::SteamOS {
-        steps.push(("first", 45.0)); // (it says when it runs; Horizon OS does not)
+        steps.push(("steamos", 45.0)); // (it says when it runs; Horizon OS does not)
     }
     steps
 }

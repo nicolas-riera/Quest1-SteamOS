@@ -42,9 +42,23 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   of one. A bootloader that does not say it is asked five times, then the work stops before anything is flashed.
 - **A headset that waits in the installer when the app closes** restarts only if it holds something whole: after a restore that was
   cut, it stays there, and the restore can be made again ("Keep SteamOS first" still ticked: there is none any more, it goes on without).
-- **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
+- **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`), once it moves: before its first work the installer says white
+  while the LED is still the charge's orange (2026-12-26), and the bar keeps the app's blue. **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
+  Since 2026-12-26 every work that goes through the installer shows the cable, not an installation alone: a backup, a restore, a repair, the way
+  back to the version before and to Horizon OS. The games' saves alone go by ssh or adb, where the app counts nothing: no cable there, one at
+  rest would be untrue.
+- **An installation that was cut is offered again at the next start, unless its headset runs Horizon OS** with this PC allowed in (2026-12-26): it was
+  set up again since, or nothing of it was ever erased. The app then forgets that installation and opens on its first page. A tester who had gone back to
+  Horizon OS found the failed installation of the last time at each start.
+- **Beside the step's name, the package that the headset installs just now**, and "this may take a bit" once nothing new came for 10 s (2026-12-26, asked by a
+  tester: samba, the last one, is half a minute). Not in a narrow window. The details follow their last line; scrolled up, they stand still until one
+  is back at their end.
+- **The rows "Backup" and "Game saves" of the headset's page say how many there are** (2026-12-26): what "Restore" lists behind each, so the backups of this
+  headset's SteamOS, and the files of saves in the folder. Nothing until the folder has answered.
+- **"Back up SteamOS first", before Horizon OS, says when the last backup was made** and is not ticked when that one is less than 3 hours old (2026-12-26:
+  it was offered again, 13 minutes of it, to somebody who had just made one).
 - **The bar never stands still** (2026-12-25, an installation looked stuck while samba was unpacked, then jumped by a tenth). The
   cause: pacman writes "installing samba..." with no count when its output is not a terminal, and `installer/parts.py` waited for
   "(12/367) installing": nothing moved from the end of the downloads to the end of the step, 78 s in the logs of 2026-12-23. Now the

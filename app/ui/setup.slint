@@ -346,15 +346,77 @@ component Work-card inherits Card {
     PartsBar { parts: App.parts; fill: root.fill; value: App.value; }
     HorizontalLayout {
         spacing: 24px;
-        Label { text: App.step-name; font-size: 18px; font-weight: 600; horizontal-stretch: 1; }
+        Label { text: App.step-name; font-size: 18px; font-weight: 600; horizontal-stretch: 0; }
+        // in the room that the others leave, and not in a narrow window: a line of its own took the tips' place
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            Label { x: 0; width: 100%; height: 100%; visible: parent.width >= 120px; text: App.step-more; font-size: 18px; color: Theme.dim; wrap: no-wrap; overflow: elide; vertical-alignment: top; }
+        }
         Label { text: App.step-detail; font-size: 18px; color: Theme.dim; horizontal-alignment: right; }
     }
     @children
 }
 
+// The USB cable, live: a dot is real data on its way (src/flow.rs). It comes out of one end, speeds up a little, slows down and
+// goes into the other. When the system asks for less motion there are none: the line that carries data takes their colour.
+component Dots inherits Rectangle {
+    in property <[duration]> going; // how long each takes
+    in property <bool> back;
+    in property <color> tint;
+    in property <length> size;
+    for takes in root.going : Rectangle {
+        property <float> at;
+        property <float> grown: min(1, at * 8, (1 - at) * 8);
+        // half of the way goes at an even speed: a quarter faster than that in the middle, no more
+        property <float> way: at / 2 + at * at * (3 - 2 * at) / 2;
+        property <float> along: root.back ? 1 - way : way;
+        animate at { duration: takes; easing: linear; }
+        init => { self.at = 1; }
+        x: root.size / 2 + (root.width - root.size) * along - self.width / 2;
+        width: root.size * grown;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.tint;
+        opacity: self.grown * 0.8;
+    }
+}
+
+component Cable inherits Rectangle {
+    property <bool> reads: App.cable-reads; // the way that does the work has the larger dots
+    vertical-stretch: 0;
+    background: Theme.panel;
+    border-radius: 6px;
+    accessible-role: image;
+    accessible-label: T.usb-link + App.usb-out + " / " + App.usb-in;
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px; // the pictures at the ends of the lines: what the dots come out of
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Label { text: "PC"; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } Icon { source: @image-url("icons/pc.svg"); width: 36px; height: 32px; tint: Theme.text; } } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Label { text: App.usb-out + " →"; font-size: 14px; color: Theme.dim; wrap: no-wrap; }
+            Rectangle {
+                height: 28px;
+                clip: true;
+                Rectangle { y: 8px; height: 2px; background: Theme.still && App.usb-out-on ? (root.reads ? Theme.dim : Theme.accent) : Theme.border; }
+                Rectangle { y: 19px; height: 2px; background: Theme.still && App.usb-in-on ? (root.reads ? Theme.accent : Theme.dim) : Theme.border; }
+                Dots { x: 0; y: 9px - self.size / 2; width: 100%; height: self.size; size: root.reads ? 4px : 6px; going: App.dots-out; tint: root.reads ? Theme.dim : Theme.accent; }
+                Dots { x: 0; y: 20px - self.size / 2; width: 100%; height: self.size; size: root.reads ? 6px : 4px; going: App.dots-in; back: true; tint: root.reads ? Theme.accent : Theme.dim; }
+            }
+            Label { text: "← " + App.usb-in; font-size: 14px; color: Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
+        }
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Icon { source: @image-url("icons/headset.svg"); width: 40px; height: 32px; tint: Theme.text; } Label { text: T.headset-short; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } } }
+    }
+}
+
 export component Backing-up-page inherits Body {
     gap: 16px;
     Work-card { title: App.saves-only ? T.saves-keeping : T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
+    if App.cable : Cable { }
     Notice { title: T.do-not-unplug; }
     Filler { }
     Buttons { Button { text: T.cancel; solid: true; clicked => { App.cancel-asks = true; } } }
@@ -424,63 +486,10 @@ export component Confirm-page inherits Body {
     }
 }
 
-// The USB cable, live: a dot is real data on its way (src/flow.rs). It comes out of one end, speeds up a little, slows down and
-// goes into the other. When the system asks for less motion there are none: the line that carries data takes their colour.
-component Dots inherits Rectangle {
-    in property <[duration]> going; // how long each takes
-    in property <bool> back;
-    in property <color> tint;
-    in property <length> size;
-    for takes in root.going : Rectangle {
-        property <float> at;
-        property <float> grown: min(1, at * 8, (1 - at) * 8);
-        // half of the way goes at an even speed: a quarter faster than that in the middle, no more
-        property <float> way: at / 2 + at * at * (3 - 2 * at) / 2;
-        property <float> along: root.back ? 1 - way : way;
-        animate at { duration: takes; easing: linear; }
-        init => { self.at = 1; }
-        x: root.size / 2 + (root.width - root.size) * along - self.width / 2;
-        width: root.size * grown;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: root.tint;
-        opacity: self.grown * 0.8;
-    }
-}
-
-component Cable inherits Rectangle {
-    vertical-stretch: 0;
-    background: Theme.panel;
-    border-radius: 6px;
-    accessible-role: image;
-    accessible-label: T.usb-link + App.usb-out + " / " + App.usb-in;
-    HorizontalLayout {
-        padding: 16px;
-        padding-left: 24px;
-        padding-right: 24px;
-        spacing: 8px; // the pictures at the ends of the lines: what the dots come out of
-        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Label { text: "PC"; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } Icon { source: @image-url("icons/pc.svg"); width: 36px; height: 32px; tint: Theme.text; } } }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            Label { text: App.usb-out + " →"; font-size: 14px; color: Theme.dim; wrap: no-wrap; }
-            Rectangle {
-                height: 28px;
-                clip: true;
-                Rectangle { y: 8px; height: 2px; background: Theme.still && App.usb-out-on ? Theme.accent : Theme.border; }
-                Rectangle { y: 19px; height: 2px; background: Theme.still && App.usb-in-on ? Theme.dim : Theme.border; }
-                Dots { x: 0; y: 6px; width: 100%; height: 6px; size: 6px; going: App.dots-out; tint: Theme.accent; }
-                Dots { x: 0; y: 18px; width: 100%; height: 4px; size: 4px; going: App.dots-in; back: true; tint: Theme.dim; }
-            }
-            Label { text: "← " + App.usb-in; font-size: 14px; color: Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
-        }
-        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Icon { source: @image-url("icons/headset.svg"); width: 40px; height: 32px; tint: Theme.text; } Label { text: T.headset-short; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } } }
-    }
-}
-
 component Details inherits Rectangle {
     vertical-stretch: 0;
     property <bool> open <=> App.details-open;
-    function turn() { root.open = !root.open; App.read-log(); }
+    function turn() { root.open = !root.open; App.log-follows = true; log.to-end(); App.read-log(); }
     background: Theme.deep;
     border-radius: 6px;
     VerticalLayout {
@@ -507,8 +516,14 @@ component Details inherits Rectangle {
                 height: 188px;
                 content-width: self.width;
                 content-height: max(self.height, lines.preferred-height);
-                // the last line stays in sight
+                // the last line stays in sight, unless somebody scrolled up (a binding alone ends at the first turn of the wheel)
                 content-y: min(0px, self.height - self.content-height);
+                function to-end() { self.content-y = min(0px, self.height - self.content-height); }
+                changed content-height => { if (App.log-follows) { self.to-end(); } }
+                flicked => {
+                    App.log-follows = self.content-y <= self.height - self.content-height + 8px;
+                    if (App.log-follows) { App.read-log(); }
+                }
                 lines := Text { width: log.width; text: App.log; font-family: Theme.mono; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
             }
             HorizontalLayout {
@@ -717,6 +732,7 @@ export component Operation-page inherits Body {
     gap: 16px;
     Title { text: App.operation-title; }
     if !App.operation-done : Work-card { }
+    if !App.operation-done && App.cable : Cable { }
     if !App.operation-done && App.backup-away : Notice { title: T.backup-away; text: T.backup-away-wait; tint: Theme.warn; spinning: true; }
     if !App.operation-done : Notice { title: T.do-not-unplug; }
     if App.operation-done : Notice { text: App.operation-end; tint: Theme.good; }
