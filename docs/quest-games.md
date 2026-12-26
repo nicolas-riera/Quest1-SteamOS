@@ -926,6 +926,13 @@ pinch too) go there instead of `/input/system` (`src/steamvr-quest1/quest_game.h
 A game runs while the process whose PID `encore-run` leaves in `$XDG_RUNTIME_DIR/encore-game` is `encore-cli`: a crash or a killed launcher leaves nothing
 stuck. The driver looks three times a second. A press goes where it began. Not run on the headset yet.
 
+## The thumbstick's click (2026-12-26)
+
+Phantom: Covert Ops (VrApi) asks for a click of the thumbstick to reset the view, and nothing happened (#217). VrApi has two bits for it: `ovrButton_Joystick`, and
+the hand's own `ovrButton_LThumb` or `ovrButton_RThumb`. The engine set the first alone. The Quest sets both: of the open source games that ran there
+through VrApi, RTCWQuest reads the first and ioq3quest the second. **Now** both are set, in the state and in the capabilities (`patches/37-stick-click.patch`,
+`encore/vrapi_buttons.h`). Which of the two Phantom reads is not known, and it has not run on the headset with this. Hand Physics Lab (OpenXR) is not concerned: its cause is open.
+
 ## WMR controllers
 
 A game is told it has Touch controllers; on SteamVR's side the engine binds what each controller has (`common/controls.h` of Venture's, `kProfiles`). The G2 has the

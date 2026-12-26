@@ -1,0 +1,28 @@
+A click of the thumbstick sets the hand's own bit too, which a VrApi game may be the one to read (encore/vrapi_buttons.h).
+
+--- a/src/runtime/hle/vrapi/input.cpp
++++ b/src/runtime/hle/vrapi/input.cpp
+@@ -1,4 +1,5 @@
+ #include "xr/menu_chord.h"
++#include "encore/vrapi_buttons.h"
+ #include "xr/grip_toggle.h"
+ #include "core/av_telemetry.h"
+ #include "xr/haptic_output.h"
+@@ -467,7 +468,7 @@
+     caps->haptic_max = 256;
+     caps->haptic_ms = 4;
+     caps->buttons =
+-        0x20000000 | 0x04000000 | 0x80000000 | (id == 1 ? 0x100 | 0x200 | 0x100000 : 1 | 2);
++        0x20000000 | 0x04000000 | encore::vrapi_stick_click(id == 2) | (id == 1 ? 0x100 | 0x200 | 0x100000 : 1 | 2);
+     caps->touches = 0x40 | 0x20 | (id == 1 ? 4 | 8 : 1 | 2);
+     if (gear_vr_era()) {
+       // VrApi before 1.16 knew only the Gear VR controller: orientation, a hand,
+@@ -544,7 +545,7 @@
+     if (resolved && resolved->toggles[std::size_t(Quest::trigger)])
+       remote->trigger = (trigger_pressed = toggled(Quest::trigger, trigger_pressed)) ? 1.f : 0.f;
+     remote->buttons =
+-        (a ? (hand ? 1u : 0x100u) : 0u) | (b ? (hand ? 2u : 0x200u) : 0u) | (click ? 0x80000000u : 0u) |
++        (a ? (hand ? 1u : 0x100u) : 0u) | (b ? (hand ? 2u : 0x200u) : 0u) | (click ? encore::vrapi_stick_click(hand) : 0u) |
+         ((button(i.menu, hand) || (!hand && venture::xr::menu_chord_pulse(session().handle))) ? 0x100000u : 0u) |
+         (trigger_pressed ? 0x20000000u : 0u) | (grip_pressed ? 0x04000000u : 0u);
+     // A touch row's buttons reach the touch actions through touch_bindings; its pad halves here.
