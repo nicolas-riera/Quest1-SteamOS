@@ -64,7 +64,7 @@ Started from Steam, the panels at 104 Hz and SteamVR at 72, panels lit, nobody w
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | bound by the CPU, issue #213 |
 | Pistol Whip | - | needs more memory than there is, issue #211 |
-| Jurassic World | - | an Android method that Venture lacks, issue #212 |
+| Jurassic World | 83 to 88 | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "A method that Venture lacks", below) |
 | SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | 32-bit: refused before the download |
 
 ## Why Venture, and why not as it is
@@ -1083,6 +1083,18 @@ A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does
 (`patches/38-host-gpu.patch`, `encore/host_gpu.h`). It does not ask again once SteamVR has gone. The log says `named its Vulkan GPU after N ms`. A runtime that always refuses the
 query makes a game start 35 s later. On the headset [R] (Kizuna AI - Touch the Beat!), started as `vrserver` appears: SteamVR names its GPU after 6.5 to 6.8 s and the
 game is in front 26 to 28 s after its start, three times out of three; the engine before this had no picture after 80 s.
+
+### A method that Venture lacks (2026-12-26)
+
+Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java
+half (`venture-framework.jar`), which we use as it is released, does not, and there it has nothing to do: `PowerManager` says that the mode is not supported. **Now**
+`encore-setup.py` adds it, empty, to its copy of that file when it puts the engine together (`EMPTY_METHODS`: a line for each method of this kind). The
+downloaded file stays as it came, nothing is downloaded again, and a Venture that has the method is left alone. [T]: Java's verifier takes the class and a
+game's call goes through.
+
+On the headset the same evening (unworn, panels lit): the engine is put together again in 0.7 s with nothing downloaded, and the game runs on, 83 to 88 of its
+pictures shown a second for over a minute, with no missing method. It has nothing to show, though: its films and sounds come from its publisher's server
+(`cdn.felixandpaul.com`), whose certificate is somebody else's now, from a PC as well. So it stays unusable, for a reason that is not ours.
 
 ## Venture 0.3.3 (2026-12-26)
 

@@ -8,11 +8,13 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -38,7 +40,19 @@ def setup(tmp_path, monkeypatch):
     return m
 
 
-FILES = {"java/jdk/lib/server/libjvm.so": b"jvm", "java/jdk/bin/java": b"java", "venture-framework.jar": b"f",
+def java_half():
+    """A Java half with an empty class Window, as javac writes one without a constructor, and a file beside it."""
+    pool = b"".join(b"\x01" + struct.pack(">H", len(t)) + t for t in (b"android/view/Window", b"java/lang/Object"))
+    window = (b"\xca\xfe\xba\xbe" + struct.pack(">HHH", 0, 65, 7) + pool + b"\x07\0\x01\x07\0\x02" + b"\x05" + bytes(8)
+              + struct.pack(">HHHHHHH", 0x21, 3, 4, 0, 0, 0, 0))
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("android/view/Window.class", window)
+        z.writestr("NOTICE", b"theirs")
+    return raw.getvalue()
+
+
+FILES = {"java/jdk/lib/server/libjvm.so": b"jvm", "java/jdk/bin/java": b"java", "venture-framework.jar": java_half(),
          "venture-java-bridge.jar": b"b", "libGLESv2.so": b"gl", "libEGL.so": b"egl", "libavcodec.so.62": b"av", "LICENSE": b"gpl",
          "licenses/angle/LICENSE": b"bsd", "venture": b"their launcher", "venture-runtime": b"their engine", "share/x.svg": b"logo"}
 
@@ -103,6 +117,53 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     assert setup.main(["check"]) == 0
     assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
     assert setup.main(["remove"]) == 0 and not engine.exists()
+
+
+@posix
+def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, capsys):
+    """Jurassic World ended on NoSuchMethodError: Window.setSustainedPerformanceMode (#212)."""
+    _, asked = release(setup, monkeypatch, tmp_path)
+    assert setup.main(["get"]) == 0
+    jar, own = Path(setup.ENGINE, setup.FRAMEWORK), Path(setup.DATA, "engine/venture-" + setup.VERSION, setup.FRAMEWORK)
+    with zipfile.ZipFile(jar) as z:
+        assert sorted(z.namelist()) == ["NOTICE", "android/view/Window.class"] and z.testzip() is None
+        assert b"setSustainedPerformanceMode" in z.read("android/view/Window.class") and z.read("NOTICE") == b"theirs"
+    assert own.read_bytes() == FILES["venture-framework.jar"]  # the release's own file stays as it came
+    # an engine put together before this: again, with nothing to download
+    Path(setup.ENGINE, "encore.stamp").write_text("%s %s\n" % (setup.VERSION, "0" * 64))
+    shutil.copy(own, jar)
+    assert setup.main(["check"]) == 0 and len(asked) == 1 and jar.read_bytes() != own.read_bytes()
+
+
+@pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="needs a JDK")
+def test_java_runs_the_added_method(setup, tmp_path):
+    """A class of javac's with what a constant pool can hold, through a jar and Java's own verifier."""
+    def java(tool, *args):
+        r = subprocess.run([tool, *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    entry, name, kind, slots = setup.EMPTY_METHODS[0]
+    window = tmp_path / "Window.java"
+    body = """package android.view; public class Window { public static final long A = 1L << 40; double b = 2.5; float c = 3f;
+        public long sum(int x) { Runnable r = () -> b++; r.run(); return A + x + (long) b; } public void flags(boolean on) {} %s }"""
+    game = tmp_path / "Game.java"
+    game.write_text("""public class Game extends android.view.Window { public static void main(String[] a) { var w = new Game();
+        w.setSustainedPerformanceMode(true); System.out.println("goes on " + (w.sum(1) - android.view.Window.A)); } }""")
+    window.write_text(body % "public void setSustainedPerformanceMode(boolean on) {}")
+    assert java("javac", "-d", "out", "Window.java", "Game.java")[0] == 0
+    full = (tmp_path / "out" / entry).read_bytes()
+    assert setup.with_method(full, name, kind, slots) == full  # a Venture that has it is left alone
+    window.write_text(body % "")
+    assert java("javac", "-d", "without", "Window.java")[0] == 0
+    jar = tmp_path / "half.jar"
+    with zipfile.ZipFile(jar, "w") as z:
+        z.write(tmp_path / "without" / entry, entry)
+    (tmp_path / "out" / entry).unlink()
+    run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
+    assert "NoSuchMethodError" in java(*run)[1]
+    setup.complete(str(jar))
+    code, text = java(*run)
+    assert code == 0 and "goes on 4" in text, text
 
 
 @posix
