@@ -28,7 +28,10 @@ def test_id_register_reads_hide_the_emulated_atomics(root):
     added = [l for l in patch.splitlines() if l.startswith("+")]
     assert any("HWCAP_CPUID" in l for l in added)
     assert any("cpuid_emul.o" in l for l in added)
-    assert any("cpuid_emul_sys64" in l for l in added)
+    # below Armv8.4 such a read is an undefined instruction. Taken as a trapped system register it stayed a SIGILL, and glibc
+    # makes one in each program once HWCAP_CPUID is there: not even init started (QEMU, 2026-12-26; tools/vm/fexcheck.c)
+    assert "register_undef_hook(&mrs_hook)" in text and "0xd5380000" in text
+    assert not any("traps.c" in l for l in patch.splitlines())
 
 
 def test_map_fixed_noreplace_fails_when_the_range_is_taken(root):

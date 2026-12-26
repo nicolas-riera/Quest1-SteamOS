@@ -133,8 +133,18 @@ Kryo. `openat2` stays out: the scout marked it risky.
 
 `tests/test_fex_kernel.py` checks that a release build applies neither, that the patches still say those things, and
 that each hunk's line counts match its header.
-What only the headset (or the QEMU kernel) can show: `MRS` of `ID_AA64ISAR0_EL1` no longer SIGILLs, `/proc/cpuinfo`
-has `cpuid`, the Atomic field is 0, and `mmap` with the flag returns `-EEXIST` on a taken range.
+
+**In QEMU the same evening** (`Q1_FEX=1 tools/build-boot.sh vm`, a Cortex-A72 and an A76; `tools/vm/fexcheck.c`):
+
+- As first written, no program started: init ended on SIGILL. Below Armv8.4 the CPU reports an EL0 read of these registers as an undefined
+  instruction, and the patch waited for it among the trapped system registers (`do_sysinstr`). With `HWCAP_CPUID` announced, glibc makes such a read
+  in every program, before `main`. It is an undef hook now, as in Linux 4.11.
+- The registers read as they should, a reserved one as 0; `SCTLR_EL1` and a write are still SIGILL. `Atomic` is 0 on a CPU that has it, and
+  `/proc/cpuinfo` has `cpuid`.
+- `MAP_FIXED_NOREPLACE` on a taken range, on its end and across its beginning: `EEXIST`, and what was there stays. On a free one: that address.
+  Past the 39 bits: `ENOMEM`, which is what FEX looks for.
+
+Not known: the Kryo itself, FEX and Proton.
 
 ## #69: x86 games
 

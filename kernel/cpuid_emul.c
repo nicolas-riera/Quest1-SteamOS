@@ -14,9 +14,9 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <asm/cputype.h>
-#include <asm/esr.h>
 #include <asm/ptrace.h>
 #include <asm/sysreg.h>
+#include <asm/traps.h>
 
 #define SYS_MPIDR_SAFE_VAL	(1UL << 31)
 
@@ -99,37 +99,37 @@ static u64 read_id_reg(u32 id)
 }
 
 /*
- * do_sysinstr (traps.c) calls this for every EL0 MSR/MRS. Returns 0 when the
- * read was emulated, 1 to leave the trap as it was (SIGILL).
+ * An undef hook, as Linux 4.11 has it (its mrs_hook): below Armv8.4 an EL0 read of these registers comes as an
+ * undefined instruction, not as a trapped system register access (ESR_ELx_EC_SYS64, do_sysinstr). Returns 0 when
+ * the read was emulated, 1 to leave the instruction undefined (SIGILL).
  */
-int cpuid_emul_sys64(unsigned int esr, struct pt_regs *regs)
+static int emulate_mrs(struct pt_regs *regs, u32 insn)
 {
-	u32 id, rt;
+	u32 id = insn & 0x1fffe0; /* op0 to op2, where sys_reg() has them */
+	u32 rt = insn & 0x1f;
 	u64 val;
 
-	if (!user_mode(regs))
-		return 1;
-	if ((esr & ESR_ELx_SYS64_ISS_DIR_MASK) != ESR_ELx_SYS64_ISS_DIR_READ)
-		return 1;
-
-	id = sys_reg((esr & ESR_ELx_SYS64_ISS_OP0_MASK) >> ESR_ELx_SYS64_ISS_OP0_SHIFT,
-		     (esr & ESR_ELx_SYS64_ISS_OP1_MASK) >> ESR_ELx_SYS64_ISS_OP1_SHIFT,
-		     (esr & ESR_ELx_SYS64_ISS_CRN_MASK) >> ESR_ELx_SYS64_ISS_CRN_SHIFT,
-		     (esr & ESR_ELx_SYS64_ISS_CRM_MASK) >> ESR_ELx_SYS64_ISS_CRM_SHIFT,
-		     (esr & ESR_ELx_SYS64_ISS_OP2_MASK) >> ESR_ELx_SYS64_ISS_OP2_SHIFT);
 	if (!is_emulated(id))
 		return 1;
 
 	val = read_id_reg(id);
-	rt = (esr & ESR_ELx_SYS64_ISS_RT_MASK) >> ESR_ELx_SYS64_ISS_RT_SHIFT;
 	if (rt != 31)
 		regs->regs[rt] = val;
 	regs->pc += 4;
 	return 0;
 }
 
+static struct undef_hook mrs_hook = {
+	.instr_mask = 0xfff80000, /* mrs xt, s3_0_... */
+	.instr_val = 0xd5380000,
+	.pstate_mask = PSR_MODE_MASK,
+	.pstate_val = PSR_MODE_EL0t,
+	.fn = emulate_mrs,
+};
+
 static int __init cpuid_emul_init(void)
 {
+	register_undef_hook(&mrs_hook);
 	pr_info("cpuid_emul: EL0 reads of the CPU ID registers\n");
 	return 0;
 }
