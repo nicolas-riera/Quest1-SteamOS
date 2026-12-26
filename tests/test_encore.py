@@ -665,6 +665,17 @@ def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
     assert "follow_free_hands();" in added and "encore::kKnuckles" in added
 
 
+def test_a_click_of_the_thumbstick_sets_both_of_vrapis_bits(build_native):
+    """encore/vrapi_buttons.h: ovrButton_Joystick and the hand's own ovrButton_LThumb or RThumb, in the state and the capabilities."""
+    exe = build_native('#include "encore/vrapi_buttons.h"\nint main() {\n'
+                       "static_assert(encore::vrapi_stick_click(false) == 0x80000400u && encore::vrapi_stick_click(true) == 0x80000004u); }",
+                       flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/37-stick-click.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+    assert "click ? encore::vrapi_stick_click(hand)" in added and "| encore::vrapi_stick_click(id == 2) |" in added
+
+
 def test_both_of_a_games_apis_follow_a_recenter():
     """OpenXR's and VrApi's spaces are made again once SteamVR has recentered (patches/13-recenter.patch)."""
     patch = (GAMES / "patches/13-recenter.patch").read_text(encoding="utf-8")
