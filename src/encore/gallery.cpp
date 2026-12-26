@@ -168,6 +168,17 @@ int main(int argc, char **argv)
 		m.ended();
 		return m;
 	};
+	pages["18-installed-only"] = [=] {
+		Model m = listed();
+		m.filter = Filter::Installed;
+		return m;
+	};
+	pages["19-nothing-installed"] = [] {
+		Model m = with({R"({"ok":true})", "END", R"({"ok":true,"account":"Alex","installed":[],"free":31200000000})", "END",
+				R"({"ok":true,"games":[{"id":"10003","name":"The Clockmaker's Attic"}]})", "END"});
+		m.filter = Filter::Installed;
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

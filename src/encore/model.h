@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,28 @@ struct Game {
 };
 
 enum class Page { Start, Engine, SignIn, Library, Game, About, Files };
+
+//! Which of the games the library shows: one long list was not practical to look through (#219)
+enum class Filter { All, Installed, NotInstalled };
+static const char *const FilterNames[] = {"all", "installed", "not-installed"}; // as the file keeps the choice
+
+//! The choice is kept from one start to the next; anything else in the file, or no file, is all the games.
+inline Filter load_filter(const std::string &file)
+{
+	std::ifstream f(file);
+	std::string name;
+	f >> name;
+	for (int i = 0; i < 3; i++)
+		if (name == FilterNames[i])
+			return Filter(i);
+	return Filter::All;
+}
+inline void save_filter(const std::string &file, Filter filter)
+{
+	std::error_code e; // nowhere to write it: the choice lasts as long as the window
+	std::filesystem::create_directories(std::filesystem::path(file).parent_path(), e);
+	std::ofstream(file) << FilterNames[int(filter)] << '\n';
+}
 
 //! An APK or a ZIP on the headset that can be installed (encore-setup.py files)
 struct File {
@@ -45,6 +69,7 @@ struct Model {
 	std::vector<File> files;
 	std::string adding; // the file that is being installed
 	int chosen = -1;
+	Filter filter = Filter::All;
 	uint64_t free = 0;
 	bool listed = false; // Meta answered since the start
 	std::string error;   // of the page: the engine, the account, the library
@@ -58,6 +83,15 @@ struct Model {
 	bool front_due = false; // a game did not run, or not to its end: the window that says why is brought in front (main.cpp)
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
+	//! The games the library shows, by their place in `games`. A download that stopped half way is not installed.
+	std::vector<int> shown() const
+	{
+		std::vector<int> v;
+		for (size_t i = 0; i < games.size(); i++)
+			if (filter == Filter::All || games[i].installed == (filter == Filter::Installed))
+				v.push_back(int(i));
+		return v;
+	}
 	//! An empty library says "Loading" or that it is empty; after a failure Meta answered nothing, and it says neither.
 	bool says_what_is_listed() const { return listed || error.empty() || busy == "library"; }
 

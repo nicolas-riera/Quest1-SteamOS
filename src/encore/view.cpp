@@ -310,15 +310,25 @@ void View::library(const Model &m)
 			bar(W / 2 - 260, H / 2 + 30, 520, double(m.done) / m.total);
 		return;
 	}
-	const int rows = (int(m.games.size()) + across - 1) / across;
+	// the filters stay at the top while the games scroll under them
+	double fx = Margin;
+	const char *filters[] = {"filterAll", "filterInstalled", "filterNotInstalled"};
+	for (int i = 0; i < 3; i++)
+		fx += button(fx, y0, words(filters[i]), Act::Filter, int(m.filter) == i ? 1 : 0, 180, true, i) + 12;
+	y0 += 76;
+	const std::vector<int> shown = m.shown();
+	if (shown.empty()) // before Meta answers, only what is installed is known
+		text(W / 2, H / 2 - 20, words(m.listed ? "filterNone" : "loading"), 24, Dim, W - 2 * Margin, false, 1);
+	const int rows = (int(shown.size()) + across - 1) / across;
 	scroll_max = std::max(0.0, y0 + rows * (h + gap) - gap + Margin - H);
 	scroll = std::clamp(scroll, 0.0, scroll_max);
 	cairo_save(cr);
 	cairo_rectangle(cr, 0, y0 - 8, W, H - y0 + 8);
 	cairo_clip(cr);
-	for (int i = 0; i < int(m.games.size()); i++) {
+	for (int n = 0; n < int(shown.size()); n++) {
+		const int i = shown[n];
 		const auto &g = m.games[i];
-		const double x = Margin + i % across * (w + gap), y = y0 + i / across * (h + gap) - scroll;
+		const double x = Margin + n % across * (w + gap), y = y0 + n / across * (h + gap) - scroll;
 		if (y > H || y + h < y0)
 			continue;
 		const bool over = py >= y0 && px >= x && px < x + w && py >= y && py < y + h;

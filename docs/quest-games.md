@@ -715,6 +715,8 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
 - **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
   opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
   version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
+- **Filters** (2026-12-26, #219): All, Installed, Not installed, as buttons above the games, which stay there while the games scroll. One long list was not
+  practical to look through. A download that stopped half way counts as not installed. The choice is kept in `~/.local/share/encore/filter`.
 - **The library is scrolled by pulling it**, or with the stick (`pull.h`).
 - `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
   one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages

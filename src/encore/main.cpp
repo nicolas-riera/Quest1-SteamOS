@@ -290,6 +290,8 @@ int main(int argc, char **argv)
 
 	Model m;
 	View v;
+	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + "/encore/filter";
+	m.filter = load_filter(filter_file);
 	double library_scroll = 0;
 	Covers covers;
 	Child child, browser, steam, front;
@@ -338,6 +340,10 @@ int main(int argc, char **argv)
 			break;
 		case Act::Pick: run(m.add(hit.arg)); break;
 		case Act::About: m.about(); break;
+		case Act::Filter:
+			m.filter = Filter(hit.arg), v.scroll = 0;
+			save_filter(filter_file, m.filter);
+			break;
 		default: return;
 		}
 		dirty = true;

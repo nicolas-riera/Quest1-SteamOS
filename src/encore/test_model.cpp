@@ -212,6 +212,23 @@ int main()
 	m.refresh();
 	assert(m.says_what_is_listed());
 
+	// the filters: a download that stopped half way is not installed, and the choice is found again
+	m = listed();
+	assert(m.shown() == std::vector<int>({0, 1, 2}));
+	m.filter = Filter::Installed;
+	assert(m.shown() == std::vector<int>({0}));
+	m.filter = Filter::NotInstalled;
+	assert(m.shown() == std::vector<int>({1, 2}));
+	const std::string kept = "test_model.filter.d/encore/filter";
+	assert(load_filter(kept) == Filter::All);
+	save_filter(kept, Filter::NotInstalled);
+	assert(load_filter(kept) == Filter::NotInstalled);
+	save_filter(kept, Filter::Installed);
+	assert(load_filter(kept) == Filter::Installed);
+	std::ofstream(kept) << "games of another version";
+	assert(load_filter(kept) == Filter::All);
+	std::filesystem::remove_all("test_model.filter.d");
+
 	bool big;
 	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);
 	assert(size_number(1430000000, big) == "1.4" && big);

@@ -480,6 +480,7 @@ def used_words():
     words = set(re.findall(r'words\((?:[^()"]*\? )?"([\w.]+)"', view)) | set(re.findall(r': "(\w+)"[,)]', view))
     words -= {"Encore"}  # its name, the same in every language
     words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
+    words |= set(re.findall(r'"(filter[A-Z]\w+)"', view))
     return {w for w in words if w != "error."}
 
 
