@@ -1,6 +1,6 @@
 import { Theme, Ease, Look } from "theme.slint";
 import { App, Page, Headset, Stop, Device, CheckLine, Choice, Known, Pad } from "app.slint";
-import { Title-bar, Steps, Tabs, Settings } from "bars.slint";
+import { Title-bar, Steps, Tabs, Settings, Cancel-asks } from "bars.slint";
 import { Label, Part } from "widgets.slint";
 import { App-update-page, Welcome-page, Driver-page, Connect-page, Choose-page, Wrong-page, Checks-page, Locked-page, Backup-page,
     Backing-up-page, Backup-stopped-page, Meta-offer-page, Meta-updating-page, Meta-stopped-page, Pads-page, Confirm-page, Installing-page, Stopped-page, Done-page, Operation-page } from "setup.slint";
@@ -165,6 +165,12 @@ export component Main inherits Window {
         opacity: root.dark;
         TouchArea { enabled: App.intro > 0; clicked => { App.skip-intro(); } }
         Image { width: min(240px, min(root.width, root.height) * 0.4); height: self.width; source: App.boot; }
+    }
+    Cancel-asks {
+        y: 44px;
+        height: root.height - 44px;
+        // (a backup that ends meanwhile takes the question away)
+        open: App.cancel-asks && (root.now == Page.backing-up || (root.now == Page.operation && App.operation-cancels && !App.operation-done));
     }
     Settings { y: 44px; height: root.height - 44px; }
     Title-bar { y: 0; }

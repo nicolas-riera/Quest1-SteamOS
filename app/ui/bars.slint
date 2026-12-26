@@ -1,6 +1,6 @@
 import { Theme, Ease } from "theme.slint";
 import { App, Page } from "app.slint";
-import { Icon, Track, Follow, Button, Select, Check, Label } from "widgets.slint";
+import { Icon, Track, Follow, Button, Kind, Select, Check, Label } from "widgets.slint";
 import { T } from "@strings";
 
 component Window-button inherits Rectangle {
@@ -200,6 +200,44 @@ component Row inherits Rectangle {
 }
 
 // Settings, over any page: closed by the cross, Escape, the gear or a click outside.
+// Nothing that was copied for minutes goes at one press (2026-12-26). Escape, or a click beside it, goes on with the work.
+export component Cancel-asks inherits Rectangle {
+    in property <bool> open;
+    visible: self.opacity > 0.01;
+    opacity: open ? 1 : 0;
+    animate opacity { duration: 200ms; easing: ease-out; }
+    background: #0a1018b8;
+    changed open => { if (open) { scope.focus(); } else { scope.clear-focus(); } }
+    TouchArea { enabled: root.open; clicked => { App.cancel-asks = false; } }
+    scope := FocusScope {
+        enabled: root.open;
+        focus-on-click: false;
+        key-pressed(e) => { if (e.text == Key.Escape) { App.cancel-asks = false; return accept; } reject }
+        Rectangle {
+            width: min(520px, root.width - 32px);
+            height: col.preferred-height;
+            y: (parent.height - self.height) / 2 + (root.open ? 0px : 12px);
+            animate y { duration: 300ms; easing: Ease.soft; }
+            background: Theme.bg;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea { }
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 24px;
+                spacing: 24px;
+                Label { text: T.cancel-sure; font-size: 24px; font-weight: 600; }
+                FlexboxLayout {
+                    spacing: 12px;
+                    Button { text: T.cancel-no; kind: Kind.primary; enabled: root.open; clicked => { App.cancel-asks = false; } }
+                    Button { text: T.cancel-yes; kind: Kind.danger; enabled: root.open; clicked => { App.cancel-asks = false; App.cancel-backup(); } }
+                }
+            }
+        }
+    }
+}
+
 export component Settings inherits Rectangle {
     property <bool> open: App.settings-open;
     visible: self.opacity > 0.01;

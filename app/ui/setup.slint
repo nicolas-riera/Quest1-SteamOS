@@ -332,7 +332,8 @@ export component Backup-page inherits Body {
 
 component Work-card inherits Card {
     in property <string> title;
-    in property <color> fill: Theme.accent;
+    // the headset's LED, whatever the work is: a backup, a restore and the way back to Horizon OS stayed blue (2026-12-26)
+    in property <color> fill: !App.led-live ? Theme.accent : Theme.dark ? App.led : App.led-light;
     in property <color> text-colour: Theme.text;
     pad: 32px;
     gap: 16px;
@@ -356,7 +357,7 @@ export component Backing-up-page inherits Body {
     Work-card { title: App.saves-only ? T.saves-keeping : T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
     Notice { title: T.do-not-unplug; }
     Filler { }
-    Buttons { Button { text: T.cancel; solid: true; clicked => { App.cancel-backup(); } } }
+    Buttons { Button { text: T.cancel; solid: true; clicked => { App.cancel-asks = true; } } }
 }
 
 export component Backup-stopped-page inherits Body {
@@ -555,7 +556,7 @@ component Tips inherits Rectangle {
 
 export component Installing-page inherits Body {
     gap: 16px;
-    work := Work-card { title: T.installing; fill: !App.led-live ? Theme.accent : Theme.dark ? App.led : App.led-light; }
+    work := Work-card { title: T.installing; }
     cable := Cable { }
     VerticalLayout {
         // (a window too low for the whole page goes without the tips; the details, opened, scroll as before)
@@ -720,7 +721,7 @@ export component Operation-page inherits Body {
     if !App.operation-done : Notice { title: T.do-not-unplug; }
     if App.operation-done : Notice { text: App.operation-end; tint: Theme.good; }
     Filler { }
-    if !App.operation-done && App.operation-cancels : Buttons { Button { text: T.cancel; clicked => { App.cancel-backup(); } } }
+    if !App.operation-done && App.operation-cancels : Buttons { Button { text: T.cancel; clicked => { App.cancel-asks = true; } } }
     if App.operation-done : HorizontalLayout {
         alignment: start;
         spacing: 12px;

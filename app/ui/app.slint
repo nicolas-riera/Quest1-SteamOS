@@ -208,6 +208,7 @@ export global App {
     callback use-backup();
     callback pick-folder();
     callback open-folder();
+    in-out property <bool> cancel-asks; // "Cancel" was pressed, or the window closed: nothing stops before the answer
     callback cancel-backup();
     callback retry-backup();
     callback install();

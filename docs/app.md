@@ -53,6 +53,10 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   figure the step creeps by itself, three quarters of it in its usual time, ever slower, never its end (97 %); between two steps,
   the beginning of the next. What the headset says later is spread over what is left of the step, so the bar neither goes back nor
   waits. A headset that is lost or a step that fails stops it at once. The steps' widths were measured again (`work::INSTALL`).
+- **Every work's bar has the LED's colour** (2026-12-26). Only the installation's had it: while SteamOS was backed up the headset faded from white to blue,
+  or through the rainbow, and the bar stayed blue. The colour is now the default of the one card that a backup, a restore, a repair and the way back share.
+- **A backup asks before it stops** (2026-12-26): "Cancel", and the window closed in the middle of it, stopped it at one press. Escape, or a click beside the
+  question, goes on; the copy runs meanwhile, and a backup that ends takes the question away.
 - **On the light theme the bar's colour is the LED's made dark enough to be seen** (2026-12-25, `bar_colour`, `src/gui.rs`). The
   LED's own could not: at the fade's white the filled part was lost in the white card, and yellow and green were hardly there. White
   becomes a slate blue, so the fade still goes from grey to blue with the LED, and a colour that is too light is darkened, its hue

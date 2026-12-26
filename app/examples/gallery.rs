@@ -497,7 +497,17 @@ fn main() {
             a.set_operation_cancels(true);
             a.set_at_work(true);
         })),
+        // (the bar in the LED's colour, and the question before anything stops)
+        ("keeping-led", Page::Operation, Box::new(|a| {
+            gui::led_colours(a, [255, 128, 0]);
+            a.set_led_live(true);
+        })),
+        ("keeping-cancel", Page::Operation, Box::new(|a| {
+            a.set_led_live(false);
+            a.set_cancel_asks(true);
+        })),
         ("kept", Page::Operation, Box::new(|a| {
+            a.set_cancel_asks(false);
             a.set_at_work(false);
             a.set_operation_title(t("steamos-kept").into());
             a.set_operation_end(format!("Oculus Quest 1PEXAMPLE04F2A 2026-12-24 SteamOS 1.1, {}", bytes(9_300_000_000)).into());

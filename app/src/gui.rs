@@ -1250,6 +1250,7 @@ impl State {
         self.log.clear();
         (self.unplugged, self.away) = (false, false);
         self.ui().global::<App>().set_backup_away(false);
+        self.ui().global::<App>().set_cancel_asks(false);
         self.parts.set_vec(parts(&self.course, true));
         logs::line(&format!("{job:?} starts"));
         self.show_course();
@@ -2812,7 +2813,7 @@ fn wire(ui: &Main) {
         ui.global::<App>().set_maximised(on);
     }));
     a.on_close(window(|ui| {
-        if !ui.global::<App>().get_locked_open() {
+        if !ui.global::<App>().get_locked_open() && !close_asks(&ui.global::<App>()) {
             let _ = slint::quit_event_loop();
         }
     }));
@@ -2838,13 +2839,22 @@ fn wire(ui: &Main) {
     // Alt+F4, the task bar: not in the middle of an installation
     let w = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if w.upgrade().is_some_and(|ui| ui.global::<App>().get_locked_open()) {
+        if w.upgrade().is_some_and(|ui| ui.global::<App>().get_locked_open() || close_asks(&ui.global::<App>())) {
             slint::CloseRequestResponse::KeepWindowShown
         } else {
             let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         }
     });
+}
+
+/// The window is closed in the middle of a backup: the question of its button "Cancel" comes up, and the window stays.
+fn close_asks(a: &App) -> bool {
+    let backing_up = with(|s| s.job.as_ref().is_some_and(|(j, _)| matches!(j, Job::Backup | Job::Keep))).unwrap_or(false);
+    if backing_up {
+        a.set_cancel_asks(true);
+    }
+    backing_up
 }
 
 /// The desktop moves or resizes the window from here on, and on Linux it keeps the mouse for that: on Wayland the button's release never comes
@@ -3266,6 +3276,20 @@ fn update_first(first: bool) {
 mod tests {
     use super::*;
 
+    /// Of the pages' sources: no button stops a backup by itself, and only an installation that stopped has a bar of another colour than the LED's.
+    #[test]
+    fn a_backup_stops_after_a_question_and_every_work_shows_the_led() {
+        let (bars, setup) = (include_str!("../ui/bars.slint"), include_str!("../ui/setup.slint"));
+        let headset = include_str!("../ui/headset.slint");
+        let stops = |s: &str| s.matches("App.cancel-backup()").count();
+        assert_eq!((stops(bars), stops(setup), stops(headset)), (1, 0, 0));
+        assert_eq!(setup.matches("App.cancel-asks = true").count(), setup.matches("text: T.cancel;").count());
+        let card = setup.split("component Work-card ").nth(1).unwrap().split("\n}").next().unwrap();
+        assert!(card.contains("fill: !App.led-live ? Theme.accent : Theme.dark ? App.led : App.led-light;"));
+        let own: Vec<_> = setup.split("Work-card {").skip(1).filter(|s| s[..s.find('}').unwrap()].contains("fill:")).collect();
+        assert!(own.len() == 1 && own[0].contains("Theme.danger"), "{own:?}");
+    }
+
     #[test]
     fn the_bar_is_seen_in_every_colour_of_the_led() {
         // the page's own colours, from the theme
@@ -3620,6 +3644,9 @@ mod tests {
         assert_eq!(app.get_steamos_size().as_str(), tf("at-most", &[&bytes(with(|s| s.steamos_size().unwrap().file).unwrap())]));
         with(|s| s.operate(Job::Keep, None));
         assert!(app.get_operation_cancels() && !app.get_locked_open());
+        // closed in the middle of it: the question, and the work goes on
+        assert!(!app.get_cancel_asks() && close_asks(&app) && app.get_cancel_asks());
+        app.set_cancel_asks(false);
         let done = |sc: &mut scan::Scanner| {
             for _ in 0..600 {
                 look(sc);
