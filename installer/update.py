@@ -82,8 +82,11 @@ def where(base=None, channel=None):
 
 def get_manifest(base=None, channel=None):
     base, release = where(base, channel)
-    man = json.loads(read_url(base + "manifest.json"))
-    if not re.fullmatch("[0-9a-f]{40}", man.get("commit", "")) or "tree.zip" not in man.get("files", {}):
+    try:
+        man = json.loads(read_url(base + "manifest.json"))
+    except ValueError:  # a network that answers with a page of its own (a hotel's, a proxy's)
+        man = None
+    if not isinstance(man, dict) or not re.fullmatch("[0-9a-f]{40}", man.get("commit", "")) or "tree.zip" not in man.get("files", {}):
         raise Error("%smanifest.json is not one this installer can use" % base)
     man.update(base=base, release=release, channel=channel)
     return man

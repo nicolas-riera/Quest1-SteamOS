@@ -513,6 +513,16 @@ def test_which_version_a_headset_asks_for(tmp_path, monkeypatch, capsys):
         update.where()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="installer/update.py is Linux only")
+@pytest.mark.parametrize("answer", ["<html>Sign in to the Wi-Fi</html>", "", "[]", "null", '{"commit": "x"}'])
+def test_what_is_no_manifest_is_said(monkeypatch, answer):
+    """A network with a page of its own answers with it: an Error, that the app and Steam show, not a traceback."""
+    import update
+    monkeypatch.setattr(update, "read_url", lambda u: answer)
+    with pytest.raises(update.Error, match="is not one this installer can use"):
+        update.get_manifest(base="http://x/y")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
 def test_a_made_up_next_version(tmp_path):
     if not shutil.which("git") or subprocess.run(["git", "-C", ROOT, "rev-parse"], capture_output=True).returncode:
