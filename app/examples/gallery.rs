@@ -459,7 +459,8 @@ fn main() {
                 a.set_update_title(format!("SteamOS {} 2378d5e", t("channel-dev")).into());
             }),
         ),
-        ("help", Page::Help, Box::new(|_| {})),
+        ("help-aside", Page::Help, Box::new(|a| a.set_aside(true))), // (opened from an installation that stopped)
+        ("help", Page::Help, Box::new(|a| a.set_aside(false))),
         ("dead", Page::Dead, Box::new(|_| {})),
         ("horizon", Page::Horizon, Box::new(|a| {
             a.set_can_keep(true);

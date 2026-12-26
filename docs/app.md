@@ -28,7 +28,9 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   An installation that had ended without the app seeing it (a first start that took too long, a PC that went off) is not made again:
   "Resume" finds SteamOS running, or on the headset, and only does what was left (`work.rs`, `made`).
 - **An installation that stopped does not hold the window** (2026-12-24): beside "Resume", "Help" leads to the ways out that go on with
-  nothing (a new installation, Horizon OS, a backup), and the tabs are free from there. The app comes back to that page at its next start as long as
+  nothing (a new installation, Horizon OS, a backup), and the tabs are free from there. "Back" on "Help" returns to the installation as it was, for as
+  long as nothing else was begun (2026-12-26: somebody pressed "Help", the installation was gone from the window, and only a new start of the app brought
+  it back). With the cable out "Help" can be read too, until the headset is there again; the button did nothing. The app comes back to that page at its next start as long as
   the headset holds nothing whole: Horizon OS or a backup put back ends that installation too, in the window and in the terminal
   (`settings::whole`). Before, "Resume" was still offered afterwards, and would have erased what had just been put back.
 - **"Install again" on a headset where Horizon OS is** goes through the checks and the backup, like a first one.

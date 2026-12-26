@@ -191,6 +191,7 @@ export global App {
     in-out property <int> look;
     in-out property <bool> logs: true;
     in property <bool> at-work;          // a page that must not be left: no tabs, no first start
+    in property <bool> aside;            // Help was opened from an installation that stopped: it has a way back to it
 
     callback start();
     callback already();

@@ -255,11 +255,11 @@ export component Help-page inherits Body {
         clip: true;
         VerticalLayout {
             Help-row { first: true; name: T.dead; clicked => { App.go(Page.dead); } }
-            Help-row { name: T.repair-steamos; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; open: root.open == 1; fold => { root.open = root.open == 1 ? 0 : 1; } acted => { App.repair(); } }
-            Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != ""; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
-            Help-row { name: T.restore-steamos; fate: T.erases; clicked => { App.go(Page.restore); } }
-            Help-row { name: T.reinstall; fate: T.erases; clicked => { App.reinstall(); } }
-            Help-row { name: T.to-horizon; fate: T.erases; clicked => { App.go(Page.horizon); } }
+            Help-row { name: T.repair-steamos; enabled: !App.at-work; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; open: root.open == 1; fold => { root.open = root.open == 1 ? 0 : 1; } acted => { App.repair(); } }
+            Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != "" && !App.at-work; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
+            Help-row { name: T.restore-steamos; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.restore); } }
+            Help-row { name: T.reinstall; enabled: !App.at-work; fate: T.erases; clicked => { App.reinstall(); } }
+            Help-row { name: T.to-horizon; enabled: !App.at-work; fate: T.erases; clicked => { App.go(Page.horizon); } }
         }
     }
     Card {
@@ -276,6 +276,8 @@ export component Help-page inherits Body {
         }
     }
     Filler { }
+    // (to the installation that it was opened from)
+    if App.aside : HorizontalLayout { alignment: start; Button { text: T.back; kind: Kind.primary; clicked => { App.back(); } } }
 }
 
 export component Dead-page inherits Body {

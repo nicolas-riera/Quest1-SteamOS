@@ -120,6 +120,8 @@ struct State {
     picked_backup: Option<PathBuf>,
     /// The system it brings back.
     picked_title: String,
+    /// Help was opened from an installation that stopped: the way back to it.
+    aside: Option<Aside>,
     /// The backups of SteamOS that the page Restore offers, the last one first.
     steamos: Vec<(backup::Head, PathBuf)>,
     /// The page that Restore was opened from: in the middle of an installation, it is about the headset that is installed.
@@ -209,6 +211,14 @@ pub fn look(ui: &Main, n: i32) {
         2 => Look::Light,
         _ => Look::System,
     });
+}
+
+/// What an installation that stopped goes on with: State's own four, as they were when Help was opened.
+struct Aside {
+    pick: Option<scan::Device>,
+    backup: Option<PathBuf>,
+    saves: Option<PathBuf>,
+    again: bool,
 }
 
 /// Where a page stands on the way through an installation: (part, how far in it), (0, 0) outside of it.
@@ -312,6 +322,10 @@ impl State {
             return;
         }
         self.page = to;
+        let looks = [Page::Help, Page::Dead, Page::Horizon, Page::Restore, Page::Headset, Page::Update, Page::Keep, Page::Saves];
+        if !looks.contains(&to) {
+            self.aside = None; // (something else began, or it is back)
+        }
         let ui = self.ui();
         self.front_b = !self.front_b;
         if way == 0 {
@@ -376,6 +390,7 @@ impl State {
             matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped | Page::MetaStopped) || (self.page == Page::Checks && self.failing()),
         );
         a.set_at_work(self.at_work());
+        a.set_aside(self.aside.is_some());
         a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| !matches!(j, Job::Backup | Job::Pads | Job::Keep)));
     }
 
@@ -468,7 +483,7 @@ impl State {
             Page::Headset | Page::Update | Page::Help => self.headset(),
             // (only when that changes: the page can be read with a headset that runs)
             Page::Dead if news && (self.on() || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
-                let to = if self.on() { Page::Headset } else { Page::Help };
+                let to = if self.on() && self.aside.is_none() { Page::Headset } else { Page::Help };
                 self.turn(to, 0);
             }
             Page::Keep | Page::Horizon | Page::Saves => self.headset(),
@@ -2286,6 +2301,12 @@ fn wire(ui: &Main) {
         with(|s| {
             let to = match s.page {
                 Page::Backup => Page::Checks,
+                Page::Help if s.aside.is_some() => {
+                    if let Some(was) = s.aside.take() {
+                        (s.pick, s.backup, s.saves, s.again) = (was.pick, was.backup, was.saves, was.again);
+                    }
+                    Page::Stopped
+                }
                 Page::Keep | Page::Saves => Page::Headset,
                 Page::Restore => s.restore_from,
                 Page::Confirm if s.again => Page::Help,
@@ -2453,9 +2474,14 @@ fn wire(ui: &Main) {
     a.on_go(|p| {
         with(|s| {
             // (the headset's page offered to start SteamOS in the middle of a restore, 2026-12-23)
-            // From an installation that stopped, to Help alone: a click there says what the user wants instead
-            if s.at_work() && !(p == Page::Help && s.page == Page::Stopped && s.job.is_none()) {
+            // From an installation that stopped, to Help alone, and from there back to it (until 2026-12-26 there was no way back, and with the cable out the
+            // button did nothing). A work that waits for its headset still runs: Help then only says what to do when the headset does not start
+            let reads = |p| matches!(p, Page::Help | Page::Dead);
+            if s.at_work() && !(p == Page::Help && s.page == Page::Stopped) && !(s.aside.is_some() && reads(p) && reads(s.page)) {
                 return;
+            }
+            if s.page == Page::Stopped {
+                s.aside = Some(Aside { pick: s.pick.clone(), backup: s.backup.clone(), saves: s.saves.clone(), again: s.again });
             }
             s.ui().global::<App>().set_operation_why("".into());
             if p == Page::Horizon {
@@ -3029,6 +3055,7 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             picked_title: String::new(),
             steamos: Vec::new(),
             restore_from: Page::Headset,
+            aside: None,
             kept: None,
             shown_used: Default::default(),
             saves: running.and_then(|r| r.saves.clone()).filter(|p| backup::there(p)),
@@ -3443,7 +3470,34 @@ mod tests {
         app.invoke_go(Page::Headset);
         assert_eq!(page(), Page::Stopped, "it would offer to start what is half there");
         app.invoke_go(Page::Help);
-        assert_eq!((page(), with(|s| s.at_work()).unwrap()), (Page::Help, false));
+        assert_eq!((page(), with(|s| s.at_work()).unwrap(), app.get_aside()), (Page::Help, false, true));
+        // ... and back to it, as it was, whatever was looked at meanwhile (somebody "couldn't find a way back", 2026-12-26)
+        app.invoke_go(Page::Headset);
+        assert_eq!((page(), app.get_aside()), (Page::Headset, true), "the tabs are free, for another headset");
+        app.invoke_go(Page::Help);
+        with(|s| (s.saves, s.again) = (Some("saves".into()), true));
+        app.invoke_back();
+        app.invoke_go(Page::Help);
+        app.invoke_go(Page::Dead);
+        app.invoke_go(Page::Help);
+        with(|s| (s.saves, s.again, s.backup) = (None, false, Some("another".into())));
+        app.invoke_back();
+        assert_eq!((page(), app.get_aside()), (Page::Stopped, false));
+        assert_eq!(with(|s| (s.saves.clone(), s.again, s.backup.clone())).unwrap(), (None, false, None), "what it had when Help was opened the second time");
+        // the cable came out: the work waits for the headset, and Help is there to read
+        with(|s| s.start(Job::Install, work::INSTALL));
+        with(|s| s.lost(true));
+        app.invoke_go(Page::Help);
+        assert_eq!((page(), app.get_aside(), app.get_at_work()), (Page::Help, true, true));
+        app.invoke_go(Page::Dead);
+        assert_eq!(page(), Page::Dead);
+        app.invoke_go(Page::Horizon);
+        assert_eq!(page(), Page::Dead, "nothing else is begun beside it");
+        with(|s| s.lost(false));
+        assert_eq!((page(), app.get_aside()), (Page::Installing, false), "it goes on by itself");
+        with(|s| s.job = None);
+        with(|s| s.stopped(StopKind::Failed, String::new(), String::new()));
+        app.invoke_go(Page::Help);
         // once Horizon OS is back, that installation is not gone on with: it would erase it. Another headset's still is
         for (whose, stays) in [("A1", false), ("B1", true)] {
             settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true }));
