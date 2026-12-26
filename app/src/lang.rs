@@ -148,4 +148,12 @@ mod tests {
             assert_eq!(ALL[index(system)].0, file, "{system}");
         }
     }
+
+    #[test]
+    fn every_language_can_be_chosen() {
+        // (by its file's name, as the settings keep it: "uwu-plus" was read as uwu of the country "plus")
+        for (code, _) in ALL.iter() {
+            assert_eq!(ALL[index(code)].0, *code);
+        }
+    }
 }
