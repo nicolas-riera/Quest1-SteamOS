@@ -302,6 +302,9 @@ cat > "$ROOT/usr/local/bin/steamvr-q1" <<'Q1EOF'
 # steamvr-q1 [program args]: run a SteamVR program (default vrserver) on the Quest 1:
 # hybris GPU env, Monado as the OpenXR runtime for driver_quest1, Vulkan through quest1_vkshim
 # + the compat layer (timeline semaphores etc.)
+# The time zone by its name, for SteamVR's web pages too: why is in steam-q1 (holo-steam-session.sh, 2026-12-26)
+z=$(readlink /etc/localtime)
+case "$z" in */zoneinfo/?*) export TZ=":${z#*/zoneinfo/}" ;; esac
 S=/opt/steamvr/bin/linuxarm64
 export QUEST1_STEAMVR_COMPAT=1
 export QUEST1_COMPAT_SPIRV=${QUEST1_COMPAT_SPIRV:-}

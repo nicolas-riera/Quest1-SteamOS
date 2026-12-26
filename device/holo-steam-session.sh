@@ -27,6 +27,11 @@ set -e
 cat > /usr/local/bin/steam-q1 <<'EOF'
 #!/bin/bash
 # Launch the arm64 Steam client the way the Frame RUNSTEAM.sh does (links + env), with our args.
+# The time zone by its name. Every service has TZ=:/etc/localtime (holo-perf.sh), and Chromium's ICU takes what follows the colon for
+# the zone's name: "Etc/Unknown" in Steam's pages, and those that show a date in it crashed ("RangeError: Invalid time zone
+# specified", an update's notes, 2026-12-26). TZ stays set: without it a crash could hang (holo-perf.sh)
+z=$(readlink /etc/localtime)
+case "$z" in */zoneinfo/?*) export TZ=":${z#*/zoneinfo/}" ;; esac
 S=$HOME/.local/share/Steam
 mkdir -p ~/.steam
 ln -sTfn $S ~/.steam/steam; ln -sTfn $S ~/.steam/root

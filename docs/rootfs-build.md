@@ -461,6 +461,14 @@ written once would go stale when the user picks a zone. Checked on a running hea
 time zone" line and the bar drew. An earlier try that seemed to need `/etc/timezone` did not restart SteamVR, so the
 dashboard had not reloaded. Not checked on a freshly flashed image.
 
+**2026-12-26, the zone by its name.** Every service has `TZ=:/etc/localtime` (`device/holo-perf.sh`). Chromium's ICU takes
+what follows the colon for the zone's name: measured on the headset, `ucal_getDefaultTimeZone` answered
+"/etc/localtime", Steam's pages saw "Etc/Unknown", and clicking an update's patch notes crashed the page
+("RangeError: Invalid time zone specified: Etc/Unknown"). With `:Europe/Paris`, `:America/Argentina/Buenos_Aires`,
+`:UTC` and `:Etc/GMT+3` it answers the right name. So the `steam-q1` and `steamvr-q1` launchers export `TZ=:<name>`, read
+from the `/etc/localtime` link (`tests/test_default_time_zone.py`). TZ stays set: without it a crash handler could hang.
+Steam's page itself has not been seen with this change yet.
+
 ## The development headset brought to the repository's state (2026-12-21)
 
 Until now the development headset had been changed piece by piece, by hand and by single `device/` scripts; many

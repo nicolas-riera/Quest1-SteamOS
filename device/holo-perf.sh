@@ -393,7 +393,8 @@ EOF
 # lock held, Steam's crash handler (crashhandler.so) called localtime() in the signal handler and waited on that lock
 # forever, and every thread that stamps a log line then waited on tzset_lock, the render loop with them. Without the
 # malloc, the handler gets to the end, the process dies and SteamVR starts again. The cost: a time zone changed while
-# running applies to a service after its restart.
+# running applies to a service after its restart. Chromium's ICU reads this value as a zone's name, so the steam-q1 and
+# steamvr-q1 launchers give the zone by its name instead: with the path, Steam's pages crashed on a date (2026-12-26).
 install -d /etc/systemd/system.conf.d
 printf '[Manager]\nDefaultEnvironment=TZ=:/etc/localtime\n' > /etc/systemd/system.conf.d/quest1-tz.conf
 
