@@ -417,7 +417,7 @@ new file mode 100644
 index 0000000..ee82692
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1619 @@
+@@ -0,0 +1,1621 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -1673,9 +1673,11 @@ index 0000000..ee82692
 +	if (!external_scanout_active(t)) {
 +		return true;
 +	}
-+	// No frame of ours: keep the panels and the GPU clock as if we were presenting.
++	// No frame of ours: keep the panels and the GPU clock as if we were presenting. Panels that are dark, or hold the boot animation's last
++	// picture, are lit by the layer's first frame (direct_tick) once the layer is connected: lit here, they were black until it came, 3.5 s
++	// at a start with the headset on (2026-12-26, issue #227).
 +	os_thread_helper_lock(&t->vsync_thread);
-+	if (t->worn) {
++	if (t->worn && (t->unblanked || t->direct.client_fd < 0)) {
 +		t->last_present_ns = os_monotonic_get_ns();
 +		set_panels_locked(t, true);
 +	}
@@ -4622,7 +4624,7 @@ new file mode 100644
 index 0000000..d1af1df
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,498 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4729,6 +4731,14 @@ index 0000000..d1af1df
 +	if (__atomic_exchange_n(&mdp_refresh.changed, 0, __ATOMIC_ACQUIRE)) {
 +		D->need_refresh = true; // the kernel changes the rate after a commit
 +	}
++	warp_read_knobs(D, now);
++	os_thread_helper_lock(&t->vsync_thread);
++	const bool lit = t->unblanked;
++	os_thread_helper_unlock(&t->vsync_thread);
++	if (!lit) {
++		warp_prepare(t);
++		now = os_monotonic_get_ns();
++	}
 +	os_thread_helper_lock(&t->vsync_thread);
 +	bool worn = t->worn;
 +	// just put on: a frame made since, or none for MDP_PUTON_WAIT_NS (the newest one may be from the idle 2 a second)
@@ -4742,7 +4752,6 @@ index 0000000..d1af1df
 +	}
 +	bool on = t->unblanked && worn;
 +	os_thread_helper_unlock(&t->vsync_thread);
-+	warp_read_knobs(D, now);
 +	if (vsync > 0 && on) {
 +		if (D->prev_vsync > 0 && vsync - D->prev_vsync > period * 3 / 2) {
 +			D->stats.gaps += (uint32_t)((vsync - D->prev_vsync + period / 2) / period) - 1;
@@ -5119,7 +5128,7 @@ new file mode 100644
 index 0000000..9c76388
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1590 @@
+@@ -0,0 +1,1610 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -6709,6 +6718,26 @@ index 0000000..9c76388
 +	}
 +	U_LOG_W("mdp: warp: lens distortion here (%s): view 0 tangents l %.3f r %.3f u %.3f d %.3f", WARP_LENS_FILE,
 +	        D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]);
++}
++
++//! Call with D->lock held, while the panels show nothing of ours: the warp's objects are made as soon as vrcompositor's buffers are there. Made
++//! at the first frame shown, they held it for 1.5 to 3.2 s (12 starts on 2026-12-26), so the first time the headset was put on after a start the
++//! panels stayed black that long (user: "one or two seconds before anything shows"), and a start with the headset on ended with it.
++static void
++warp_prepare(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	bool there = false;
++	for (int i = 0; i < Q1D_MAX_IMAGES && !D->vk.ready && !there; i++) {
++		there = D->buf[i][1].ahb != NULL;
++	}
++	if (!there) {
++		return;
++	}
++	warp_lens_setup(t);
++	if (D->lens || !D->knobs.off) {
++		warp_init(t);
++	}
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644

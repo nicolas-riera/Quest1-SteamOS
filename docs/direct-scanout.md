@@ -4,6 +4,20 @@ How SteamVR's frames reach the Quest 1 panels, and the plan for smooth head moti
 renders below 72 fps.
 
 
+## 2026-12-26: the first picture, up to three seconds late (issue #227)
+
+The owner: "when I put the headset on, a good second or two pass before there is anything on the panels". Their log: the proximity sensor at 13:06:19.32,
+the panels lit 43 ms later, the first picture at 13:06:21.82. In between Monado made its warp's objects (lens mesh, buffers, a dozen pipelines), which it
+did at the first picture it had to show: 1.5 to 3.2 s in 7 starts of that day. So it was the first time after each start of SteamVR, not each time.
+
+- **Made as soon as the layer's buffers are there** (`warp_prepare`), while the panels show nothing of ours. On the headset: ready 3.2 s after the layer
+  connected, panels dark, nobody wearing it.
+- **A start with the headset on** showed what else was wrong: `target_check_ready` lit the panels when the layer connected, before any picture. The boot
+  animation's last picture went away at 24.2 s and the first one came at 27.7 s: 3.5 s of black. The panels are lit by the layer's first frame now
+  (`direct_tick`): the logo stays until 28.10 s, the picture is there at 28.12 s.
+- `tests/test_monado_first_picture.py`. Worn: the panels are lit 0.40 s after the sensor when they were powered down and 0.12 s when they were
+  only dark, with no late picture; the wearer says it is much better.
+
 ## 2026-12-24: the VR apps that run on the headset itself were black
 
 Found with the first Quest game's engine, then with SteamVR's own OpenXR test (`helloxr`): 72 frames a second, no error, and nothing but black

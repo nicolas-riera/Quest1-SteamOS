@@ -1253,9 +1253,11 @@ target_check_ready(struct comp_target *ct)
 	if (!external_scanout_active(t)) {
 		return true;
 	}
-	// No frame of ours: keep the panels and the GPU clock as if we were presenting.
+	// No frame of ours: keep the panels and the GPU clock as if we were presenting. Panels that are dark, or hold the boot animation's last
+	// picture, are lit by the layer's first frame (direct_tick) once the layer is connected: lit here, they were black until it came, 3.5 s
+	// at a start with the headset on (2026-12-26, issue #227).
 	os_thread_helper_lock(&t->vsync_thread);
-	if (t->worn) {
+	if (t->worn && (t->unblanked || t->direct.client_fd < 0)) {
 		t->last_present_ns = os_monotonic_get_ns();
 		set_panels_locked(t, true);
 	}

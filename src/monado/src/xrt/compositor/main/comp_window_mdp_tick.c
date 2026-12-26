@@ -104,6 +104,14 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 	if (__atomic_exchange_n(&mdp_refresh.changed, 0, __ATOMIC_ACQUIRE)) {
 		D->need_refresh = true; // the kernel changes the rate after a commit
 	}
+	warp_read_knobs(D, now);
+	os_thread_helper_lock(&t->vsync_thread);
+	const bool lit = t->unblanked;
+	os_thread_helper_unlock(&t->vsync_thread);
+	if (!lit) {
+		warp_prepare(t);
+		now = os_monotonic_get_ns();
+	}
 	os_thread_helper_lock(&t->vsync_thread);
 	bool worn = t->worn;
 	// just put on: a frame made since, or none for MDP_PUTON_WAIT_NS (the newest one may be from the idle 2 a second)
@@ -117,7 +125,6 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 	}
 	bool on = t->unblanked && worn;
 	os_thread_helper_unlock(&t->vsync_thread);
-	warp_read_knobs(D, now);
 	if (vsync > 0 && on) {
 		if (D->prev_vsync > 0 && vsync - D->prev_vsync > period * 3 / 2) {
 			D->stats.gaps += (uint32_t)((vsync - D->prev_vsync + period / 2) / period) - 1;

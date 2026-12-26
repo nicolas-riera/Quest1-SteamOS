@@ -1588,3 +1588,23 @@ warp_lens_setup(struct mdp_target *t)
 	U_LOG_W("mdp: warp: lens distortion here (%s): view 0 tangents l %.3f r %.3f u %.3f d %.3f", WARP_LENS_FILE,
 	        D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]);
 }
+
+//! Call with D->lock held, while the panels show nothing of ours: the warp's objects are made as soon as vrcompositor's buffers are there. Made
+//! at the first frame shown, they held it for 1.5 to 3.2 s (12 starts on 2026-12-26), so the first time the headset was put on after a start the
+//! panels stayed black that long (user: "one or two seconds before anything shows"), and a start with the headset on ended with it.
+static void
+warp_prepare(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	bool there = false;
+	for (int i = 0; i < Q1D_MAX_IMAGES && !D->vk.ready && !there; i++) {
+		there = D->buf[i][1].ahb != NULL;
+	}
+	if (!there) {
+		return;
+	}
+	warp_lens_setup(t);
+	if (D->lens || !D->knobs.off) {
+		warp_init(t);
+	}
+}

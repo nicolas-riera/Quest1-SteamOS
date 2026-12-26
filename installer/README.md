@@ -330,6 +330,11 @@ for a database the packages already hold: Holo's own copy in `/etc` is removed a
 tracking ready at 12 s instead of 32). Eight starts of SteamVR and Steam in the welcome after it, panels on: 70 to 72 fps each time, Steam
 started once, nothing crashed.
 
+**2026-12-26, a first start replayed** on version 9db4788, for a tester whose panels went black after the logo (#214): room, map, calibration, play area
+and SteamVR's settings put aside, panels on. Tracking with a position at 14 s, first picture at 27.7 s, 72 fps, no failed unit, nothing crashed: what a
+new headset lacks is not what made theirs black. (`q1trackd` has to be stopped too before a room is put back by hand: running, it takes the anchors'
+file for another map's and deletes it.)
+
 **2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
 the phone sign-in over Bluetooth included, and Steam Link VR worked.
 
