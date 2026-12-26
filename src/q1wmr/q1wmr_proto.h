@@ -30,6 +30,8 @@ constexpr uint16_t kVendor = 0x045e;
 
 inline uint32_t KindOf(uint16_t vendor, uint16_t product)
 {
+	if (vendor == 0x054c && (product == 0x0e45 || product == 0x0e46))
+		return Q1WMR_KIND_SENSE;
 	if (vendor != kVendor)
 		return Q1WMR_KIND_NONE;
 	switch (product) {
