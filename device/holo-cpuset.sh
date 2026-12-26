@@ -100,6 +100,12 @@
 # 2026-12-24). This kernel (RT_GROUP_SCHED) refuses a realtime thread to a group without a budget, and the sound's too: 90 %
 # of each 100 ms on a CPU, so that a game that spins leaves the rest a tenth. The game's start is seen by a path unit, not by
 # the timer, up to 30 s later.
+#
+# CPU 6 for the thread that draws a game's picture, since 2026-12-26 (the engine gives it to it, as CPU 7 to the one that waits for the frames,
+# questgames' files/src/encore/frame_thread.h): on 4-6 it still waited 16 % of the time, pushed off 3000 times a second by realtime threads that run
+# for some microseconds each. While a game's thread has that CPU alone, a pass keeps every other realtime thread of userspace off it too, and gives
+# it back after the game. Beat Saber, one song, by turns of 11 s: 70.2 pictures a second shown with it and 67.6 without, vrcompositor at 71.8 and no
+# frame of Monado's late in both. The engine writes to the path unit's file as it takes the CPU, so the pass comes at once.
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -126,6 +132,8 @@ TRACKING_NICE = "-10"
 SOFTIRQ = ("ksoftirqd/7", -10)
 # the Wi-Fi's receive CPU, kept free of userspace realtime threads (see holo-cpuset.sh)
 WIFI_CPU = 7
+# the CPU of the thread that draws a game's picture, while there is one (see holo-cpuset.sh)
+DRAW_CPU = 6
 # Steam's UI path in two cpu cgroups (see holo-cpuset.sh): where, their weights, the threads besides the main threads,
 # the thread that tells the GPU process
 CPU_M = "/run/q1cpu"
@@ -326,9 +334,27 @@ def weigh(pid):
         pass  # exited meanwhile
 
 
-def keep_rt_off():
-    """CPU 7 out of the affinity of every userspace realtime thread in `rest` that has other CPUs (see holo-cpuset.sh)."""
+def draws(games):
+    """Whether a thread of a game has CPU 6 alone."""
+    for pid in games:
+        try:
+            tids = os.listdir("/proc/%s/task" % pid)
+        except OSError:
+            continue
+        for t in tids:
+            try:
+                if os.sched_getaffinity(int(t)) == {DRAW_CPU}:
+                    return True
+            except OSError:
+                pass  # exited meanwhile
+    return False
+
+
+def keep_rt_off(games=()):
+    """CPU 7 out of the affinity of every userspace realtime thread in `rest` that has other CPUs, and CPU 6 while a game draws there (see
+    holo-cpuset.sh)."""
     n = 0
+    off = {WIFI_CPU, DRAW_CPU} if draws(games) else {WIFI_CPU}
     for pid in os.listdir("/proc"):
         if not pid.isdigit() or target(pid) != "rest":
             continue
@@ -342,8 +368,11 @@ def keep_rt_off():
                 if os.sched_getscheduler(int(t)) & ~os.SCHED_RESET_ON_FORK not in (os.SCHED_FIFO, os.SCHED_RR):
                     continue
                 cpus = os.sched_getaffinity(int(t))
-                if WIFI_CPU in cpus and len(cpus) > 1:
-                    os.sched_setaffinity(int(t), cpus - {WIFI_CPU})
+                want = cpus - off or cpus
+                if DRAW_CPU not in off and cpus == {4, 5}:
+                    want = {4, 5, DRAW_CPU}  # the game is over
+                if want != cpus:
+                    os.sched_setaffinity(int(t), want)
                     n += 1
             except OSError:
                 pass  # exited meanwhile
@@ -360,7 +389,7 @@ def run(full, passes):
             move(pid, "ui")
     widen(procs)
     steamui(procs, games)
-    keep_rt_off()
+    keep_rt_off(games)
     total = 0
     for _ in range(passes):
         n = 0

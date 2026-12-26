@@ -754,8 +754,11 @@ static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
 		    numbers[0], numbers[1], numbers[2], done[0], done[1], done[2], qap.take.shown, (long long)qap.reader.count, d ? (unsigned long long)d->sent : 0ull,
 		    d ? (unsigned long long)d->done : 0ull, (long long)qap.reader.off);
 	}
-	if (qap.take.doubt_ns != doubt)
-		qap.reader.votes = 0; // (what was learnt led there)
+	// What was learnt led there, or a hitch did. It is no longer sure of itself, but it stays until a frame says otherwise: in a game that keeps
+	// each vsync the last submission has the same age at every frame, maybe never one that votes, and with nothing known 50 to 59 pictures of 71 were
+	// shown until its next hitch (2026-12-26). q1_take believes it again once it has proved right.
+	if (qap.take.doubt_ns > doubt && qap.reader.votes > Q1_DONE_VOTES)
+		qap.reader.votes = Q1_DONE_VOTES;
 	doubt = qap.take.doubt_ns;
 	qap_newest += s != Q1_TAKE_LAST && s != own;
 	qap_last += s == Q1_TAKE_LAST;

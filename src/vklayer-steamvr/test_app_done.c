@@ -238,6 +238,22 @@ static void test_doubt(void)
 		q1_took(&k, p[s].number, t);
 	}
 	CHECK(k.doubts == 0);
+	// the hitches of a song that loads cost its first seconds at most, not the 32 s they had added up to; and one bad frame starts the proof anew
+	for (unsigned doubts = 1; doubts <= 7; doubts++) {
+		k = (struct q1_take){.doubts = doubts < 6 ? doubts : 6, .doubt_ns = t + 32000 * MS};
+		q1_took(&k, n - 1, t);
+		int own = 0, bad = doubts == 7 ? 50 : -1;
+		for (int i = 0; i < 1000; i++, n++) {
+			struct q1_take_pic p[3];
+			for (uint32_t b = 0; b < 3; b++) // the newest is not finished: a frame that believes takes the one before
+				p[(n - b) % 3] = (struct q1_take_pic){n - b, b && i != bad ? Q1_DONE_YES : Q1_DONE_NOT};
+			const uint32_t s = q1_take(&k, p, n % 3, t += 14 * MS);
+			own += s == n % 3;
+			if (s != Q1_TAKE_LAST)
+				q1_took(&k, p[s].number, t);
+		}
+		CHECK(own == (int)(36u << (doubts < 3 ? doubts : 3)) - 1 + (bad + 1));
+	}
 }
 
 //! The game, its GPU, vrclient's ring and vrcompositor in any order, the page between them: no frame reads a texture that is not finished or that
@@ -319,7 +335,8 @@ static void test_ring(void)
 					break;
 				}
 				CHECK(none || ((unsigned)v >= last && (unsigned)v <= finished));
-				CHECK(none || (unsigned)v == announced || p[announced % 3].done == Q1_DONE_NOT); // no newer one was finished
+				// no newer one was finished, but for the older of two that were both never shown
+				CHECK(none || (unsigned)v == announced || p[announced % 3].done == Q1_DONE_NOT || (v == (int)announced - 1 && (unsigned)v > last));
 				took_newest += (unsigned)v > own;
 				reading = last = (unsigned)v;
 				q1_took(&take, p[s].number, now);
@@ -342,8 +359,46 @@ static void test_ring(void)
 		printf("%u newest, %u last\n", took_newest, took_last), failed = 1;
 }
 
+//! A game at the panels' rate whose pictures are finished about as the frames look, `at` before them on average, some a little earlier or later: each is
+//! shown once. And the frame of age that this costs is given back as soon as they are finished well before.
+static void test_same_rate(void)
+{
+	for (int at = -3; at <= 3; at++) {
+		struct q1_take k = {0};
+		const int64_t period = 13888889;
+		uint64_t start = 5000 * MS;
+		unsigned r = 7, shown = 0, twice = 0, old = 0;
+		int64_t done[3200];
+		for (int n = 0; n < 3200; n++) {
+			r = r * 1103515245u + 12345u;
+			const int64_t jitter = ((int64_t)((r >> 16) % 4001) - 2000) * 1000; // 2 ms each way
+			done[n] = n * period - at * 1000000 + (n < 1000 ? jitter : -6000000);
+		}
+		uint32_t before = 0;
+		for (int f = 10; f < 3000; f++) {
+			const int64_t t = f * period;
+			struct q1_take_pic p[3];
+			for (int b = 0; b < 3; b++) // (picture f is there at frame f, finished or not)
+				p[(f - b) % 3] = (struct q1_take_pic){(uint32_t)(f - b), done[f - b] <= t ? Q1_DONE_YES : Q1_DONE_NOT};
+			const uint32_t s = q1_take(&k, p, (uint32_t)f % 3, start + (uint64_t)t);
+			if (s == Q1_TAKE_LAST) {
+				twice += f < 1000;
+				continue;
+			}
+			CHECK(p[s].done == Q1_DONE_YES);
+			shown += f < 1000 && p[s].number != before;
+			old += f >= 1010 + (int)Q1_TAKE_BEHIND && p[s].number != (uint32_t)f;
+			before = p[s].number;
+			q1_took(&k, before, start + (uint64_t)t);
+		}
+		CHECK(shown >= 980 && twice <= 10); // of 990: a quarter of them was lost, as many shown twice
+		CHECK(!old);
+	}
+}
+
 int main(void)
 {
+	test_same_rate();
 	test_count();
 	test_numbers();
 	test_take();

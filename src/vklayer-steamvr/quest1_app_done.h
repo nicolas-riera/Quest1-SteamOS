@@ -133,6 +133,12 @@ static inline void q1_done_look(struct q1_done_reader *r, const struct q1_app_pa
 // Which picture a frame takes: the newest of the ring's last two that is finished. Never one that is proven unfinished, never one older than the last
 // one shown.
 //
+// But with both finished and the older one never shown, that one first: the next frame has the other. A game that keeps each vsync finishes its pictures
+// at the same moment of every frame, and when that is about the moment a frame looks, two are there at one and none at the next: 71.7 pictures a second
+// made, 9 of them never shown and as many shown twice (Beat Saber, 2026-12-26). It costs one frame of age, for as long as it serves: once Q1_TAKE_BEHIND
+// frames in a row had a newer finished one than they showed, nothing came late meanwhile, and the next frame goes to the newest. (To wait longer when it
+// was needed again soon after showed no more pictures.)
+//
 // This reads no texture that the game may be drawing into. vrclient draws picture n into the texture of n-3 once vrcompositor has signalled the end of
 // its first frame at which n-2 or a later one was there (quest1_appring.h). So with v the newest, until this frame has ended the game draws v+1 at
 // most, into the texture of v-2, and v is safe; v-1 is too, unless a frame before this one had v there already: then v+2 may be under way in its
@@ -141,9 +147,13 @@ static inline void q1_done_look(struct q1_done_reader *r, const struct q1_app_pa
 #define Q1_TAKE_LAST 3u               // the copy that the last frame showed, once more
 #define Q1_TAKE_LAST_NS 400000000ull  // for so long after it was made at most: its view is kept for 500 ms (quest1_keep_view.h). A fence later than
                                       // that is a GPU that hangs or a game that died, and a frozen picture must not stay for it
+#define Q1_TAKE_BEHIND 72u            // a second of a game's
 #define Q1_TAKE_LASTS 6               // so many frames in a row without a new picture though the game went on: a long hitch, or what is known of its
 #define Q1_TAKE_DOUBT_NS 500000000ull // pictures is wrong. Nothing is believed for so long, and twice as long each time it comes again (64 times at most),
 #define Q1_TAKE_GOOD 300              // until so many frames in a row went well. A hitch as a game loads had cost 5 s of the old way each time.
+#define Q1_TAKE_PROOF 36u             // It ends sooner once the frames, looked at meanwhile, all had a finished picture: this many in a row, twice as many each
+                                      // time it comes again (8 times at most). The hitches of a song that loads had added up to 32 s of the old way: 57
+                                      // pictures a second shown in the song's first half, 67 in the rest (2026-12-26)
 
 struct q1_take_pic
 {
@@ -161,6 +171,7 @@ struct q1_take
 	uint64_t doubt_ns; //!< nothing is believed until then
 	unsigned doubts;   //!< how often that came
 	unsigned good;     //!< frames in a row that had a finished picture
+	unsigned behind;   //!< frames in a row that showed the older of two finished ones
 };
 
 //! The place in the ring that this frame's copy is made from, or Q1_TAKE_LAST. p: the ring's three by their places, own: the frame's place in it
@@ -174,8 +185,11 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 	if (second)
 		t->there = p[newest].number;
 	t->any = true;
-	if (now < t->doubt_ns || p[own].done == Q1_DONE_UNKNOWN)
+	if (p[own].done == Q1_DONE_UNKNOWN) {
+		if (now < t->doubt_ns)
+			t->good = 0; // (no proof)
 		return own;
+	}
 	for (uint32_t i = 0; i < 3; i++) {
 		const bool safe = i == newest || (second && p[newest].number - p[i].number == 1);
 		if (safe && p[i].done == Q1_DONE_YES && (!last || (int32_t)(p[i].number - t->shown) >= 0) &&
@@ -185,9 +199,20 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 	if (best < 3) {
 		if (++t->good >= Q1_TAKE_GOOD)
 			t->doubts = 0;
-		return best;
+		if (now < t->doubt_ns && t->good < Q1_TAKE_PROOF << (t->doubts < 3 ? t->doubts : 3))
+			return own;
+		t->doubt_ns = 0;
+		uint32_t older = best;
+		for (uint32_t i = 0; i < 3; i++)
+			if (last && best == newest && second && p[newest].number - p[i].number == 1 && p[i].done == Q1_DONE_YES &&
+			    (int32_t)(p[i].number - t->shown) > 0)
+				older = i;
+		t->behind = older != best && t->behind < Q1_TAKE_BEHIND ? t->behind + 1 : 0;
+		return t->behind ? older : best;
 	}
 	t->good = 0;
+	if (now < t->doubt_ns)
+		return own;
 	if (last && (++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - t->shown) < 3))
 		return Q1_TAKE_LAST;
 	if (last) {

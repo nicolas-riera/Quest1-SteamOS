@@ -1209,10 +1209,25 @@ def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(bui
         void* after = nullptr;
         assert(!pthread_create(&t, &own, of_the_game, &before) && !pthread_join(t, &after));
         assert(before == 1 && long(after) == every && cpus() == 1);
+        // the thread that ends the frames has another one, and what it starts has every CPU too
+        int second = last - 1;
+        while (!CPU_ISSET(second, &s)) --second;
+        std::thread([&] {
+            assert(encore::take_frame_cpu(second) && cpus() == 1 && sched_getcpu() == second);
+            std::thread([&] { assert(cpus() == every && !encore::take_frame_cpu(second)); }).join();
+            pthread_t u;
+            assert(!pthread_create(&u, &own, of_the_game, &before) && !pthread_join(u, &after));
+            assert(before == 1 && long(after) == every && cpus() == 1);
+        }).join();
     }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
     subprocess.run([exe], check=True)
     patch = (GAMES / "patches/21-frame-threads.patch").read_text(encoding="utf-8")
-    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(true\);", patch, re.M)
+    assert re.search(r"^\+.*encore::any_cpu\(\)", patch, re.M) and re.search(r"^\+  platform::frame_thread\(platform::FrameWork::waits\);", patch, re.M)
+    assert re.search(r"^\+  platform::frame_thread\(platform::FrameWork::ends\);", patch, re.M)
+    # the CPU it takes is the one that q1-cpuset clears (device/holo-cpuset.sh), and its path unit is told
+    cpuset = Path(ROOT, "device/holo-cpuset.sh").read_text(encoding="utf-8")
+    assert re.search(r"kFrameCpu = 7, kDrawCpu = 6;", (GAMES / "files/src/encore/frame_thread.h").read_text(encoding="utf-8"))
+    assert "\nDRAW_CPU = 6\n" in cpuset and "/encore-game" in patch and "PathChanged=/run/user/1000/encore-game" in cpuset
 
 
 @posix

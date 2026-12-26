@@ -1,18 +1,19 @@
 A game's main and render threads run before every ordinary thread of the system, as on Horizon OS, and the one that waits for the
-frames has a CPU to itself (docs/quest-games.md, "A frame's time").
+frames has a CPU to itself, as has the one that ends them (docs/quest-games.md, "A frame's time").
 
 diff --git a/src/runtime/platform/thread_priority.h b/src/runtime/platform/thread_priority.h
 --- a/src/runtime/platform/thread_priority.h
 +++ b/src/runtime/platform/thread_priority.h
-@@ -71,6 +71,11 @@
+@@ -71,6 +71,12 @@
  // Linux nice range [-20,19]; returns zero or a negative Linux errno.
  int set_thread_priority(std::int32_t tid, int nice);
  int get_thread_priority(std::int32_t tid, int* nice);
 +// Encore: called by each thread that waits for or ends the display's frames, once a frame. The game's main and render threads
 +// go before every ordinary thread of the system, as on Horizon OS (SCHED_FIFO on the big cores): the lowest realtime priority,
 +// so that SteamVR's and the audio's threads still go first. Known by what they do, since few games name them; not while it loads.
-+// The one that waits for the frames has a CPU of its own (encore/frame_thread.h).
-+void frame_thread(bool waits = false);
++// The one that waits for the frames has a CPU of its own, and so has the one that ends them (encore/frame_thread.h).
++enum class FrameWork { helps, waits, ends };
++void frame_thread(FrameWork work = FrameWork::helps);
  // Restrict a bound guest thread to these host logical CPUs (indices as
  // host_cpus() reports them); an empty list or every CPU lifts the restriction.
  // Zero or a negative Linux errno.
@@ -45,12 +46,12 @@ diff --git a/src/runtime/platform/posix/thread_priority.cpp b/src/runtime/platfo
  #endif
    current_entry = entry.get();
    state.ids[tid] = std::move(entry);
-@@ -291,6 +296,24 @@
+@@ -291,6 +296,28 @@
      current_entry->priority.reset(); current_entry = it->second->previous; state.ids.erase(it);
      apply_pending_thread_priority();
    }
 +}
-+void frame_thread([[maybe_unused]] bool waits) {
++void frame_thread([[maybe_unused]] FrameWork work) {
 +#ifdef __linux__
 +  thread_local int frames = 0;
 +  if (frames >= 72 || ++frames < 72) return;
@@ -63,9 +64,13 @@ diff --git a/src/runtime/platform/posix/thread_priority.cpp b/src/runtime/platfo
 +    error = sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &lowest) ? errno : 0;
 +  char name[16] = "";
 +  pthread_getname_np(pthread_self(), name, sizeof(name));
++  const int cpu = work == FrameWork::waits ? encore::kFrameCpu : encore::kDrawCpu;
++  const bool own = work != FrameWork::helps && !error && !std::getenv("ENCORE_ANY_CPU") && encore::take_frame_cpu(cpu);
++  // q1-cpuset looks again (device/holo-cpuset.sh, q1-cpuset-game.path): it clears that CPU of the others
++  if (const char* run = std::getenv("XDG_RUNTIME_DIR"); own && run)
++    if (const int fd = open((std::string(run) + "/encore-game").c_str(), O_WRONLY | O_APPEND | O_CLOEXEC); fd >= 0) close(fd);
 +  log::info("scheduling", "Frame thread {}: SCHED_FIFO {}{}{}", name, lowest.sched_priority,
-+            error ? " refused, error " + std::to_string(error) : std::string(),
-+            waits && !error && !std::getenv("ENCORE_ANY_CPU") && encore::take_frame_cpu() ? ", CPU 7" : "");
++            error ? " refused, error " + std::to_string(error) : std::string(), own ? ", CPU " + std::to_string(cpu) : std::string());
 +#endif
  }
  int get_thread_priority(std::int32_t tid, int* nice) {
@@ -93,7 +98,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
  }
  XrResult Session::wait(const XrFrameWaitInfo *info, XrFrameState *out, WaitPhase wait_phase) {
    xr_call_trace::Call trace("session.xrWaitFrame");
-+  platform::frame_thread(true);
++  platform::frame_thread(platform::FrameWork::waits);
    return trace.finish([&]() -> XrResult {
    std::unique_lock lock(mutex);
    if (wait_in_progress)
@@ -101,7 +106,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
  }
  XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> owned,
                        std::function<void()> completed) {
-+  platform::frame_thread();
++  platform::frame_thread(platform::FrameWork::ends);
    xr_call_trace::Call trace("session.xrEndFrame");
    return trace.finish([&]() -> XrResult {
    if (info) { trace.display(info->displayTime); trace.layers(info->layerCount); }

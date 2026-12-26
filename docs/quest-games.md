@@ -413,6 +413,32 @@ Beat Saber, one song, 104 Hz with SteamVR at 72, the recorded head, panels lit, 
 
 What is shown is now what the game makes, less one or two a second. It still makes 60 to 71 in this song and not 72 throughout: the next thing to look at.
 
+### A CPU for the thread that draws, and both of two pictures (2026-12-26)
+
+**Correction to the table above:** SteamVR has the panels at 72 Hz in a game of Encore's whatever rate is set (`quest1_rate_lock.h`), so these songs, "104 Hz" by the setting, ran at 72.
+
+**Where the game's time went.** The render thread ran 58 to 63 % of the time in the song and **stood ready without a CPU for 15 to 17 %**, 2 ms of each frame, though it is `SCHED_FIFO` (`/proc/PID/task/TID/schedstat`) [M]. The scheduler's trace says
+why: 3000 times a second it is pushed off by realtime threads that go first and run for some microseconds, SteamVR's, Monado's, the sound's, the driver's. The kernel wakes each of them on the CPU where it ran last, though another of the three is idle. So that thread has CPU 6 alone, as the
+one that waits for the frames has CPU 7: the engine gives it to the thread that ends the frames (`encore/frame_thread.h`), and `q1-cpuset` keeps every other realtime thread of userspace on 4 and 5 for as long as a game's thread is there. It waits 0.3 % now. The game makes 71.2 to 71.9 pictures a second in every turn, the
+spectator on or off; before, 65 to 71.6. vrcompositor stays at 71.8 and Monado has no frame late. A fifth of the pushes were the bench's own (the recorded head is a realtime thread): it runs on the tracking's CPUs since.
+
+**Then the pictures that were made and never shown**, 16 to 31 in 5 s. At the same rate, game and panels keep their distance: when the GPU ends the pictures at about the moment the frames look, one frame finds two of them and the next none. A frame that finds two finished ones, neither shown yet, now
+shows the older one and the next frame the other (`q1_take`). That is one frame of age, as long as it serves: after a second without a late picture the newest is shown again. (Up to eight seconds of patience when it was needed again soon after made no difference.)
+
+**What was learnt of the pictures is kept.** A hitch, as a song loads or ends, had vrcompositor's own choice back for up to 32 s, and at times for good: in a game that keeps each vsync the last submission has the same age at every frame, half a millisecond for minutes in the record of one song, and only frames 7 to
+13 ms after one vote. Now it is believed again as soon as enough frames in a row bear it out, and forgotten only when a frame contradicts it.
+
+Beat Saber, one song, the recorded head, panels lit, nobody wearing it, turns of 11 s with two reports of 5 s each [M]; a row is one start of the game:
+
+| | made a second | shown a second | never shown, in 5 s |
+| --- | --- | --- | --- |
+| before, alone | 70.8 to 71.5 | 65.8, 69.4, 68.0, 67.4, 67.0, 68.0 | 11 to 29 |
+| the CPU, alone | 71.2 to 71.8 | 67.2, 66.8, 68.6, 67.8, 65.6, 66.4 | 16 to 31 |
+| the CPU, both pictures, alone | 71.6 to 72.0 | 70.0, 70.2, 70.0, 70.6, 70.6, 70.0, 70.8, 70.2 | 4 to 9 |
+| the same, with the spectator | 70.8 to 72.0 | 68.0, 69.6, 71.0, 70.4, 69.8, 68.8 | 4 to 12 |
+
+**Tried and left out: the frame's end on another thread** (`VENTURE_XR_ASYNC_END`, 0.8 ms of the render thread's): 68 to 71 pictures a second with it and 65 to 72 without, by turns in one song. A first comparison, a start of the game each, had said 61 and 69: the first start after SteamVR's is the slow one.
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture

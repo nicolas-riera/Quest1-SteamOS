@@ -724,6 +724,31 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
     assert moved == [(tmp_path.name, "22")]
 
 
+def test_the_thread_that_draws_a_game_has_a_cpu_alone():
+    """The realtime threads leave CPU 6 while a game's thread has it to itself, and get it back after the game (device/holo-cpuset.sh)."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    fifo, reset, other = 1, 0x40000000, 0
+    # the game: the thread that waits, the one that draws, another realtime one, a worker; SteamVR's, the sound's, an ordinary thread; the tracking's
+    have = {20: ({7}, fifo | reset), 21: ({6}, fifo | reset), 22: ({4, 5, 6, 7}, fifo), 23: ({4, 5, 6, 7}, other),
+            30: ({4, 5, 6}, fifo), 31: ({4, 5, 6, 7}, 2 | reset), 32: ({4, 5, 6, 7}, other), 40: ({0, 1, 2, 3}, fifo)}
+    tasks = {"/proc": ["20", "30", "40", "self"], "/proc/20/task": ["20", "21", "22", "23"], "/proc/30/task": ["30", "31", "32"], "/proc/40/task": ["40"]}
+    ns["target"] = lambda pid: "tracking" if pid == "40" else "rest"
+    ns["os"] = types.SimpleNamespace(listdir=lambda p: tasks[p], sched_getaffinity=lambda t: set(have[t][0]), sched_getscheduler=lambda t: have[t][1],
+                                     sched_setaffinity=lambda t, c: have.update({t: (set(c), have[t][1])}),
+                                     SCHED_RESET_ON_FORK=reset, SCHED_FIFO=fifo, SCHED_RR=2)
+    before = dict(have)
+    ns["keep_rt_off"](["20"])
+    assert {t: c for t, (c, _) in have.items()} == {20: {7}, 21: {6}, 22: {4, 5}, 23: {4, 5, 6, 7}, 30: {4, 5}, 31: {4, 5}, 32: {4, 5, 6, 7}, 40: {0, 1, 2, 3}}
+    assert ns["keep_rt_off"](["20"]) == 0  # and it stays so
+    ns["keep_rt_off"]([])
+    assert have[30][0] == have[31][0] == {4, 5, 6} and have[32] == before[32] and have[40] == before[40]
+    # a game without such a thread (one that waits and draws in turn has CPU 7): as without a game
+    have[21] = ({4, 5, 6}, fifo)
+    ns["keep_rt_off"](["20"])
+    assert have[21][0] == have[30][0] == {4, 5, 6}
+
+
 def test_steams_pages_may_use_the_trackings_cpus():
     """Steam's GPU process waited three times as long as it ran beside a 104 Hz stream, with CPUs 0-3 half idle (2026-12-24): its threads
     go there too, all but the pages' main threads, which keep CPU 7; the tracking keeps 0-3 to itself against everything else."""
