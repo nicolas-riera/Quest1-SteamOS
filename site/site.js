@@ -15,6 +15,10 @@
     try { localStorage.setItem('q1-theme', root.dataset.theme); } catch (e) { /* not kept */ }
   });
 
+  // the download of the visitor's own system stands out (Windows' does without this file; a phone or a headset has none of its own)
+  var here = navigator.userAgent, os = /Android|iPhone|iPad|Quest/.test(here) ? '' : /Macintosh/.test(here) ? 'mac' : /Linux|X11/.test(here) ? 'linux' : '';
+  if (os) all('#versions a').forEach(function (a) { a.classList.toggle('primary', a.dataset.os === os); });
+
   // An underline that goes to its place on a damped spring, as the app's bars do (ui/widgets.slint, Follow).
   function glider(box) {
     var mark = document.createElement('i');

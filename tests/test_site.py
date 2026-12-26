@@ -129,6 +129,19 @@ def test_what_a_search_engine_reads():
     assert [loc.text for loc in sitemap.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")] == [base]
 
 
+def test_the_downloads_are_the_files_of_a_release():
+    """One button a file that a release publishes (tools/ci/releases.py), always of the last one; the README has the same."""
+    source = (SITE.parent / "tools/ci/releases.py").read_text(encoding="utf-8")
+    files = set(re.findall(r'"([^"]+)": \(', source[source.index("APPS = {"):source.index("}", source.index("APPS = {"))]))
+    assert len(files) == 4
+    last = r"https://github\.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/([\w.-]+)"
+    page = text("index.html")
+    buttons = re.search(r'<p class="actions" id="versions">(.*?)</p>', page, re.S)[1]
+    assert sorted(re.findall('href="' + last + '"', buttons)) == sorted(files)
+    assert '<a class="btn primary" href="#get" data-i="dl">' in page  # the way there, at the top
+    assert set(re.findall(last, (SITE.parent / "README.md").read_text(encoding="utf-8"))) == files
+
+
 # theme.js with a made-up browser: what it picks, what it keeps, what it leaves in the address
 _THEME = """
 const [file, cases] = [process.argv[1], JSON.parse(process.argv[2])];
