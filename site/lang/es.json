@@ -34,7 +34,7 @@
  "enc-bytes": "967 MB",
  "enc-cancel": "Cancelar",
  "enc-credit": "Encore no está afiliado a Meta. Su motor de juego está hecho a partir de Venture, de Villagers654 y sus colaboradores, bajo GPL-3.0-or-later. La aplicación en sí tiene licencia MIT.",
- "enc-d1": "Inicia sesión en la página de Meta: la biblioteca muestra los juegos de tu cuenta que tienen versión para el Quest 1. O instala un APK tuyo.",
+ "enc-d1": "Inicia sesión en la página de Meta: la biblioteca muestra los juegos de tu cuenta que tienen versión para el Quest 1. O instala un APK tuyo. La biblioteca de Encore puede mostrar solo los juegos instalados, y sus descargas tienen su propia página.",
  "enc-d2": "El código del juego se ejecuta en el propio procesador del visor, con el controlador gráfico del visor.",
  "enc-d3": "Cada juego instalado tiene ahí su ficha, con su nombre y sus imágenes, y la pierde cuando lo desinstalas.",
  "enc-d4": "Al cerrar su ventana, nada de Encore sigue en marcha.",

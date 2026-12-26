@@ -34,7 +34,7 @@
  "enc-bytes": "967 MB",
  "enc-cancel": "Annuller",
  "enc-credit": "Encore har ingen forbindelse til Meta. Spilmotoren er lavet ud fra Venture, af Villagers654 og bidragyderne, under GPL-3.0-or-later. Selve appen har MIT-licens.",
- "enc-d1": "Log ind på Metas side: biblioteket viser de spil på din konto, der findes til Quest 1. Eller installer din egen APK.",
+ "enc-d1": "Log ind på Metas side: biblioteket viser de spil på din konto, der findes til Quest 1. Eller installer din egen APK. Encores bibliotek kan nøjes med at vise de installerede spil, og dets downloads har deres egen side.",
  "enc-d2": "Spillets kode kører på headsettets egen processor, med headsettets egen grafikdriver.",
  "enc-d3": "Hvert installeret spil får sin post dér, med navn og billeder, og mister den, når du afinstallerer det.",
  "enc-d4": "Når vinduet er lukket, kører intet af Encore videre.",
