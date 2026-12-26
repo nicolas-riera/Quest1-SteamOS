@@ -931,7 +931,8 @@ stuck. The driver looks three times a second. A press goes where it began. Not r
 Phantom: Covert Ops (VrApi) asks for a click of the thumbstick to reset the view, and nothing happened (#217). VrApi has two bits for it: `ovrButton_Joystick`, and
 the hand's own `ovrButton_LThumb` or `ovrButton_RThumb`. The engine set the first alone. The Quest sets both: of the open source games that ran there
 through VrApi, RTCWQuest reads the first and ioq3quest the second. **Now** both are set, in the state and in the capabilities (`patches/37-stick-click.patch`,
-`encore/vrapi_buttons.h`). Which of the two Phantom reads is not known, and it has not run on the headset with this. Hand Physics Lab (OpenXR) is not concerned: its cause is open.
+`encore/vrapi_buttons.h`). Tried on the headset with nobody wearing it and simulated clicks [R]: Phantom's "reset camera" page goes on with a click
+with or without this change, so what stopped it when it was worn is something else, still open like Hand Physics Lab's (OpenXR, not concerned by these bits).
 
 ## WMR controllers
 
@@ -1078,7 +1079,8 @@ A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does
 `xrGetVulkanGraphicsDevice2KHR`; the engine took the only GPU there is and went on, and `xrCreateSession` was then refused because that query had never succeeded.
 **Now** the engine asks again every 250 ms, for 35 s at most (34 s after SteamVR's start the same game worked), and only then goes on as before
 (`patches/38-host-gpu.patch`, `encore/host_gpu.h`). It does not ask again once SteamVR has gone. The log says `named its Vulkan GPU after N ms`. A runtime that always refuses the
-query makes a game start 35 s later. Not run on the headset yet: that SteamVR answers a program which asked too early is what is left to see there.
+query makes a game start 35 s later. On the headset [R] (Kizuna AI - Touch the Beat!), started as `vrserver` appears: SteamVR names its GPU after 6.5 to 6.8 s and the
+game is in front 26 to 28 s after its start, three times out of three; the engine before this had no picture after 80 s.
 
 ## Venture 0.3.3 (2026-12-26)
 
