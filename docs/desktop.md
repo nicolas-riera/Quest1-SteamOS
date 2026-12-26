@@ -972,3 +972,13 @@ Checked on the headset, desktop restarted with each layout, a line typed into Ko
 
 Also since then: no "Return to Gaming Mode" on the desktop (#200: the Deck's; the installer leaves it out, and the desktop's start takes it away where
 it is), and System Monitor is installed (#202).
+
+## 2026-12-26: an app's icon, and the windows it leaves (read in the code)
+
+- The sizes in `_NET_WM_ICON` are the app's word. `q1apps` multiplied them as they came: a width of 2 and a height of 0xffffffff made a step of
+  zero, and the loop never ended, with every app's window in the dashboard frozen. They are checked against what is left of the property
+  first, and a property that is not of 32 bits is not read (`best_icon`, `tests/test_app_icon.py`).
+- An app that maps a new main window had the entries of its old ones dropped without `XDamageDestroy` and `XFreePixmap`: the X server kept
+  the pictures of these windows until `q1apps` ended. Both ways out now go through `win_free`.
+
+Not tried on a headset.
