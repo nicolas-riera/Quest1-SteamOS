@@ -222,6 +222,46 @@ int main(int argc, char **argv)
 		m.back();
 		return m;
 	};
+	// the performance reports: what a server's address brings
+	const char *unasked = R"({"ok":true,"account":"Alex","installed":[],"free":31200000000,"reports":"nothing"})";
+	auto said = [=](const char *yes_no) {
+		Model m = listed();
+		m.reports = yes_no;
+		m.report_id = "3f9c0a5e7b1d4c2e8a6f0b9d1c3e5a7f";
+		m.summary(Json::parse(R"({"games":{"com.example.lanterns":{"sessions":128,"fps_mean":71.4,"fps_low1":52,"late_percent":1,"crash_percent":8},
+		    "com.example.attic":{"sessions":7,"fps_mean":59.6,"fps_low1":31,"late_percent":4,"crash_percent":0}}})"));
+		m.games[0].package = "com.example.lanterns", m.games[2].package = "com.example.attic";
+		return m;
+	};
+	pages["28-ask"] = [=] { return with({R"({"ok":true})", "END", unasked, "END"}); };
+	pages["29-about-reports"] = [=] {
+		Model m = said("yes");
+		m.about();
+		return m;
+	};
+	pages["30-about-reports-off"] = [=] {
+		Model m = said("no");
+		m.about();
+		return m;
+	};
+	pages["31-about-never-asked-yes"] = [=] {
+		Model m = said("no");
+		m.report_id.clear();
+		m.about();
+		return m;
+	};
+	pages["32-game-tested-installed"] = [=] {
+		Model m = said("yes");
+		m.open(0);
+		return m;
+	};
+	pages["33-game-tested"] = [=] {
+		Model m = said("no");
+		m.open(2);
+		m.line(Json::parse(R"({"ok":true,"version":"1.1","bytes":967000000,"free":31200000000})"));
+		m.ended();
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

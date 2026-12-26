@@ -3,8 +3,10 @@
 Issue #222. How a game ran, sent at the end of a session by a headset whose user said yes, gathered by a small server
 (`server/reports`) and shown on the game's page in Encore as "Tested". This page is the contract between the two sides.
 
-**State (2026-12-26)**: the format, the server and the headset's measuring code, tested on a PC only. The engine does not
-call the measuring yet, Encore does not ask yet, and the server's address is empty: **nothing is sent**.
+**State (2026-12-26)**: the format, the server, the measuring, `encore-cli`, the engine (patch 36) and Encore's window are
+joined, tested on a PC only; **nothing has run on the headset**. The server answers at `https://nicalay2.fr/EncoreAPI`
+(`kReportsUrl`, set the same day): a build with this asks its user once, and sends only after a yes. The address is a
+constant of the program: no file or environment variable changes it, and the tests never send there.
 
 ## What is sent
 
@@ -49,18 +51,19 @@ A session under 60 s is sent only when it ended by a crash; the server refuses o
 ## The headset's random number
 
 So that the server can tell how many headsets a game's numbers come from, and its owner can group one headset's reports,
-each report carries `headset`: **128 random bits, made on the headset when its user says yes, from nothing of the
-device**. It is kept in a file of its own and written in no log. Switching the reports off and on again, or reinstalling,
-makes a new one.
+each report carries `headset`: **128 random bits, made on the headset when its user first says yes, from nothing of the
+device**. It is kept in a file of its own and written in no log. Reinstalling makes a new one; switching the reports off does
+not: the number stays, and nothing is counted nor sent meanwhile (what waited is thrown away).
 
 What this means, said plainly to the user and here: **reports hold no name, account or device number, but the reports of
 one headset can be told to be of the same one.**
 
-The server keeps only a SHA-256 digest of the number: a copy of its database does not let anybody delete another's
-reports. The public summary never shows a number, nor anything of a single headset.
+**Removing one's reports** (2026-12-26): no route deletes over the network, so that nobody can delete another's. Encore's
+About page shows the number, the report ID, in groups of 4; its user contacts the project with it
+(github.com/nicolas-riera/Quest1-SteamOS), and the owner removes them from the admin page. The question of the first start
+says so.
 
-**Deleting one's reports**: `POST /v1/forget` with `{"headset":"..."}` deletes every report of that number. Having the
-number is the proof. The answer is `204` whether or not there was anything.
+The public summary never shows a number, nor anything of a single headset.
 
 ## What is never sent
 
@@ -78,7 +81,6 @@ date or time of day.
 | --- | --- |
 | `POST /v1/report` | `204` taken. `400` not this format, `413` too long, `429` too many, `503` no room or too busy. No detail |
 | `GET /v1/summary` | `200`, the JSON below. `429`, `503` |
-| `POST /v1/forget` | `204` done. `400`, `413`, `429`, `503` |
 
 ```json
 {"format":1,"games":{"com.example.game":{"sessions":12,"fps_mean":70.9,"fps_low1":51.0,"late_percent":1.6,"crash_percent":8}}}
@@ -100,23 +102,45 @@ server's own machine only (`server/reports/README.md`).
   what was counted survives a game that crashes.
 - `.../encore/perf_report.h`: the numbers, the report's text, how a session ended.
 - `.../encore/perf_send.h`: the yes or no, the queue (20 reports at most, two tries each) and `curl` over https.
-  `kReportsUrl` there is empty until there is a server: then nothing is written nor sent.
+  `kReportsUrl` there is the server's address; empty, nothing is written nor sent.
 
 Cost of the counting (2026-12-26, `src/questgames/test/test_perf.cpp` on an x86 PC under WSL): 23 to 29 ns a picture with the
 clock's reading, about 2 µs of each second at 72 Hz, and 1.3 KB of memory. **Not measured on the headset.**
 
-## Still to be joined
+## Where it is joined (2026-12-26)
 
-- **`encore-cli`** (`encore/cli.cpp`, `play`): with `kReportsUrl` set, a yes and a game of Meta's store (not a brought APK),
-  `perf_create` a file `/dev/shm/encore-perf-<pid>` before each start of the engine and give its path as `ENCORE_PERF`;
-  when the engine has ended, `perf_take`, `report_text` with `perf_end`, `Reports::keep`, and
-  `spawn_alone(<encore-cli>, {"reports", "send"})`. New commands `reports`, `reports on|off|delete|send` (`send` calls
-  `Reports::send` with `curl_post`).
-- **The engine**, where a picture is counted (`outcome().frames`, patches 07 and 23): `perf_map()` once, then
-  `Perf::frame(monotonic ns, the frame's predictedDisplayPeriod, session not focused)`; `Perf::pause()` when the session
-  stops; the eye's size and hands or controllers into the same `Perf`.
-- `system`: `release`, else the first 7 characters of `commit`, of `/usr/lib/quest1/components.json`. `room_view`:
-  `/dev/shm/quest1-roomview.shown` touched since the start. `spectator`: no source found yet, `null`.
-- **Encore's window**: the question at the first start, the switch, "delete my reports" (offered before switching off
-  too: off forgets the number, and then they cannot be asked for), "Tested" on a game's page from one cached summary.
+- **`encore-cli play`** (`encore/cli.cpp`, with `encore/perf_play.h`): with an address, a yes and a game of Meta's store,
+  each start of the engine gets a file of its own, `/dev/shm/encore-perf-<pid>`, named in `ENCORE_PERF` (any other
+  `ENCORE_PERF` is taken away). When the engine has ended: the report is made and queued, and `encore-cli reports send` runs
+  on its own. Nothing is reported when the end says nothing of the game: Meta refused it, or SteamVR itself went away.
+- **`encore-cli reports [on|off|send|summary]`**: one JSON line, `{"ok", "available", "reports": "yes"|"no"|"nothing", "report_id"}`;
+  without an address `{"ok": true, "available": false}` and nothing done. `status` has `"reports"` only with an address.
+  One sender at a time (a lock in the reports' folder). `curl` runs without what a game's start preloads. The address holds a
+  path: `/v1/report` and `/v1/summary` come after it.
+- **The engine** (`patches/36-perf-reports.patch`, `xr/session.cpp`): each picture that SteamVR took is counted. While
+  SteamVR's focus is elsewhere (the host's own events: dashboard, headset off) no picture counts as the game's, and that
+  time is `dashboard_percent`; the gap on the way back is no stall. The eye's size is the game's own projection layer;
+  hands or controllers are looked at every 256th picture, and the most seen wins. Without `ENCORE_PERF`, a picture costs
+  one test of a pointer; with it, no thread, no file written to a disk, no lock of its own.
+- **The report**: `system` from `/usr/lib/quest1/components.json` (`release`, else 7 characters of `commit`; without that
+  file no report), `engine` from the engine folder's `encore.stamp`, `room_view` from `/dev/shm/quest1-roomview.shown`
+  written since the start, `spectator` `null` (no source yet).
+- **Encore's window**: the question once, as the window opens (not when a game that did not run is being explained), before
+  the library, with two buttons alike; closing without an answer asks again next time. On the About page, On and Off, and
+  once there was a yes the report ID with the line that says how to have the reports removed.
+- **"Tested"** on a game's page (not for a brought APK): sessions, mean frames a second, slowest 1 %, crashed or froze, by
+  the game's package, from `encore-cli reports summary`, which the window runs beside everything else. The summary is kept
+  in Encore's data folder and asked at most once an hour, over https, 1 MiB at most. **It is fetched whatever the user
+  answered** (nothing of the user goes with it but the address it comes from).
+
+Checked on a PC (2026-12-26): `test_perf.cpp` (the counting, the texts, `perf_play.h`, the sending against a local server),
+`test_model.cpp` (the pages' flows), `test_encore.py` (patch 36's counting built with stand-ins, the words), pictures of the
+pages (`gallery.cpp`, pages 28 to 33); `xr/session.cpp` and `encore/cli.cpp` compile for arm64 with the engine's settings.
+**Not done**: a full engine build, anything on the headset, a report sent to the real server.
+
+## Still to come
+
+- The website and the PC app's tips.
+- A measurement on the headset, with reports on and off.
 - The project's own word for a game (a file in the repository) over the summary.
+- `spectator`.

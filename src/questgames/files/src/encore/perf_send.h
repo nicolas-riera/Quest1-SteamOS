@@ -1,6 +1,7 @@
 // perf_send.h: the user's yes or no, the headset's random number, the reports that wait and their sending over https
 // (docs/game-reports.md). Everything is in one folder, <Encore's data>/reports, mode 0700:
-//   id        the number, 32 hex digits: there is one only after a yes
+//   id        the number, 32 hex digits: made at the first yes, and kept when the reports are switched off, so that its
+//             reports can still be asked to be removed (the project does it, by this number)
 //   no        the user said no
 //   queue/    at most 20 reports: NAME.json not tried, NAME.again tried once
 // Nothing of it is ever written in a log.
@@ -32,9 +33,9 @@
 extern char** environ;
 
 namespace encore {
-// The server's address, "https://host" with no slash at its end. EMPTY until there is a server: nothing is then asked,
-// counted, written nor sent.
-inline constexpr const char* kReportsUrl = "";
+// The server's address, "https://host" or "https://host/path", with no slash at its end. Empty: nothing is asked, counted,
+// written nor sent. The tests give their own (perf_play.h): none may reach this one.
+inline constexpr const char* kReportsUrl = "https://nicalay2.fr/EncoreAPI";
 inline constexpr std::size_t kWaiting = 20;
 
 enum class Answer { taken, refused, later };  // refused: it would be refused again
@@ -77,9 +78,9 @@ class Reports {
   }
   Said said() const {
     std::error_code e;
-    return id() ? Said::yes : std::filesystem::exists(dir_ / "no", e) ? Said::no : Said::nothing;
+    return std::filesystem::exists(dir_ / "no", e) ? Said::no : id() ? Said::yes : Said::nothing;
   }
-  // Yes: a number is made if there is none. No: the number and what waits go; the next yes makes another.
+  // Yes: a number is made if there is none. No: what waits goes; the number stays.
   bool say(bool yes) const {
     std::error_code e;
     std::filesystem::create_directories(dir_ / "queue", e);
@@ -90,7 +91,6 @@ class Reports {
       const auto made = random_hex();
       return made && write_private(dir_ / "id", *made + "\n");
     }
-    std::filesystem::remove(dir_ / "id", e);
     std::filesystem::remove_all(dir_ / "queue", e);
     return write_private(dir_ / "no", "");
   }
@@ -123,7 +123,7 @@ class Reports {
   // Sends what waits. A report gets two tries; without a network the rest is not tried.
   void send(const std::string& url, const Post& post) const {
     if (url.empty() || said() != Said::yes) return;
-    const Held held(dir_ / "lock", LOCK_EX | LOCK_NB);
+    const Held held(dir_ / "lock");
     if (!held) return;  // another one sends them: a game that ended as the one before was still being told
     std::error_code e;
     for (const auto& file : queue()) {
@@ -140,26 +140,12 @@ class Reports {
     }
   }
 
-  // Asks the server to delete every report of this number. True: it did.
-  bool forget(const std::string& url, const Post& post) const {
-    const auto mine = id();
-    if (url.empty() || !mine) return false;
-    const Held held(dir_ / "lock", LOCK_EX);  // not while a report is on its way: it would stay at the server
-    const auto file = dir_ / "forget";
-    if (!write_private(file, "{\"headset\":\"" + *mine + "\"}")) return false;
-    const bool done = post(url + "/v1/forget", file) == Answer::taken;
-    std::error_code e;
-    std::filesystem::remove(file, e);
-    if (done) std::filesystem::remove_all(dir_ / "queue", e);
-    return done;
-  }
-
  private:
-  // One sender at a time, and no deleting beside it.
+  // One sender at a time.
   struct Held {
     int fd;
-    Held(const std::filesystem::path& file, int how) : fd(open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) {
-      if (fd >= 0 && flock(fd, how)) close(fd), fd = -1;
+    explicit Held(const std::filesystem::path& file) : fd(open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) {
+      if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB)) close(fd), fd = -1;
     }
     Held(const Held&) = delete;
     ~Held() {

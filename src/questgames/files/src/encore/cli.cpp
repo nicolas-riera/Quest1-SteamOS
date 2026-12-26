@@ -14,10 +14,10 @@
 //   encore-cli art                        fetches pictures: on stdin a line for each game, "ID" (one for the library's page) or
 //                                         "ID all" (every kind); {"art": ID} when one came, {"looked": ID} when done with it
 //   encore-cli play ID [--log-level N]    asks Meta whether the account owns it, starts it, waits; stops it at SIGTERM
-//   encore-cli reports [on|off|delete|send|summary]
-//                                         the performance reports (docs/game-reports.md): the user's yes or no, their deletion
-//                                         at the server, what waits to be sent, and everybody's numbers. {"available": false}
-//                                         and nothing done while there is no server's address
+//   encore-cli reports [on|off|send|summary]
+//                                         the performance reports (docs/game-reports.md): the user's yes or no and the number
+//                                         of the headset's reports, what waits to be sent, and everybody's numbers.
+//                                         {"available": false} and nothing done while there is no server's address
 //
 // The last line has "ok": true, or "error" (a word of kErrors, which the app translates) and "text" (English, for the log).
 // The account's token is never printed, never on a command line, and stays in files of mode 0600 (common/secret_store.h).
@@ -202,6 +202,14 @@ Json game_line(const meta::Game& g, const library::Install* install) {
   return j;
 }
 
+// What the window knows of the reports: nothing without a server's address.
+void say_reports(Json& out, const encore::Reporting& reporting) {
+  const char* word = reporting.word();
+  if (!word) return;
+  out["reports"] = word;
+  if (const auto id = reporting.reports().id()) out["report_id"] = *id;
+}
+
 int status(const Here& here) {
   Json games = Json::array();
   std::map<std::string, meta::Game> known;
@@ -220,7 +228,7 @@ int status(const Here& here) {
   Json out{{"ok", true}, {"installed", games}, {"free", fs::space(here.data).available}, {"art", here.art.string()}};
   if (auto a = here.account())
     out["account"] = a->second.display_name.empty() ? a->second.alias : a->second.display_name;
-  if (const char* word = encore::Reporting(here.data).word()) out["reports"] = word;
+  say_reports(out, encore::Reporting(here.data));
   say(out);
   return 0;
 }
@@ -487,8 +495,8 @@ int art(const Here& here) {
 int reports(const Here& here, const std::string& word) {
   const encore::Reporting reporting(here.data);
   const encore::Post post = [](const std::string& url, const fs::path& file) { return encore::curl_post(url, file); };
-  if (!word.empty() && word != "on" && word != "off" && word != "delete" && word != "send" && word != "summary") {
-    say({{"error", "usage"}, {"text", "reports [on|off|delete|send|summary]"}});
+  if (!word.empty() && word != "on" && word != "off" && word != "send" && word != "summary") {
+    say({{"error", "usage"}, {"text", "reports [on|off|send|summary]"}});
     return 2;
   }
   if (!reporting.available()) {
@@ -497,13 +505,12 @@ int reports(const Here& here, const std::string& word) {
   }
   Json out{{"ok", true}, {"available", true}};
   if ((word == "on" || word == "off") && !reporting.say(word == "on")) throw Failure("stopped", "The answer cannot be written");
-  if (word == "delete" && !reporting.forget(post)) throw Failure("offline", "The reports' server did not delete them");
   if (word == "send") reporting.send(post);
   if (word == "summary") {
     const auto text = reporting.summary([](const std::string& url, const fs::path& file) { return encore::curl_get(url, file); }, time(nullptr));
     if (text) out["games"] = field(Json::parse(*text), "games");
   }
-  out["reports"] = reporting.word();
+  say_reports(out, reporting);
   say(out);
   return 0;
 }

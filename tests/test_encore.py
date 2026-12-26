@@ -504,6 +504,7 @@ def used_words():
     words -= {"Encore"}  # its name, the same in every language
     words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
     words |= set(re.findall(r'"(filter[A-Z]\w+)"', view))
+    words |= set(re.findall(r'"((?:ask|reports|tested)[A-Z]\w+|tested)"', view))
     model = (ENCORE / "model.h").read_text(encoding="utf-8")
     waits = model[model.index("const char *loading()"):model.index("//! An empty library")]  # shown as words(wait)
     words |= set(re.findall(r'(?:return|\?|nullptr :) "(\w+)"', waits))
@@ -1510,13 +1511,19 @@ def test_pictures_with_a_colour_scale_are_drawn_in_one(build_native):
 
 
 # --- performance reports (docs/game-reports.md)
-def test_no_report_without_the_owners_address_and_nothing_else_turns_them_on():
-    """The address is a constant of the program, empty: encore-cli gives Reporting no other, and no variable or file is read for one."""
+def test_reports_go_to_the_projects_server_and_nothing_else_names_another():
+    """The address is a constant of the program: encore-cli gives Reporting no other, and no variable or file is read for one."""
     cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
     assert re.findall(r"encore::Reporting \w+(?:\(([^)]*)\))", cli) and set(re.findall(r"Reporting(?: \w+)?\(([^)]*)\)", cli)) == {"here.data"}
     send = (GAMES / "files/src/encore/perf_send.h").read_text(encoding="utf-8")
     play = (GAMES / "files/src/encore/perf_play.h").read_text(encoding="utf-8")
-    assert 'kReportsUrl = "";' in send and "getenv" not in send + play
+    assert 'kReportsUrl = "https://nicalay2.fr/EncoreAPI";' in send and "getenv" not in send + play
+    # no test sends there: each gives Reporting an address of its own, but for the one look at the constant
+    test = (GAMES / "test/test_perf.cpp").read_text(encoding="utf-8")
+    args = re.findall(r"Reporting(?: \w+)?\(([^)]*)\)", test)
+    assert [a for a in args if "," not in a] == ['tmp / "real"'] and "const Reporting off(data, \"\");" in test
+    # nobody can delete reports over the network: the project does it, by the number the About page shows
+    assert "forget" not in send + play + cli
     # the engine counts only into the file that this start named: another one's ENCORE_PERF is taken away
     assert 'removed.push_back("ENCORE_PERF")' in cli and 'variables.push_back({"ENCORE_PERF", perf})' in cli
 

@@ -139,7 +139,7 @@ int main() {
   facts.system = "a b";
   assert(!report_text(headset, facts, &got) && !report_text("abc", {"com.a.b", 1, "1", "1", 600, "closed", {}, {}}, &got));
 
-  // yes, no, a new number each yes
+  // yes, no, one number
   const Reports reports(tmp / "data");
   assert(reports.said() == Said::nothing && !reports.id() && !reports.keep(text));
   assert(reports.say(true) && reports.said() == Said::yes);
@@ -147,8 +147,10 @@ int main() {
   assert(report_headset(first) && reports.say(true) && *reports.id() == first);
   struct stat st{};
   assert(stat((tmp / "data/reports/id").c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
-  assert(reports.keep(text) && reports.say(false) && reports.said() == Said::no && !reports.id() && reports.queue().empty());
-  assert(reports.say(true) && *reports.id() != first);
+  // off: what waits goes, the number stays (it is how its reports can be asked to be removed)
+  assert(reports.keep(text) && reports.say(false) && reports.said() == Said::no && *reports.id() == first && reports.queue().empty());
+  assert(!reports.keep(text));
+  assert(reports.say(true) && *reports.id() == first);
 
   // 20 wait at most; two tries each; nothing without an address
   for (int i = 0; i < 25; ++i) assert(reports.keep(text));
@@ -156,7 +158,7 @@ int main() {
   int posts = 0;
   const auto answering = [&](Answer a) { return [&posts, a](const std::string&, const fs::path&) { return ++posts, a; }; };
   reports.send("", answering(Answer::taken));
-  assert(posts == 0 && std::string(kReportsUrl).empty());
+  assert(posts == 0);
   reports.send("https://x", answering(Answer::later));
   assert(posts == 1 && reports.queue().size() == 20);
   for (int i = 0; i < 40; ++i) reports.send("https://x", answering(Answer::later));
@@ -182,16 +184,19 @@ int main() {
   }
   assert(spawn_alone("/bin/sh", {"-c", "true"}));
 
-  // encore-cli's part (perf_play.h). Without an address nothing is asked, counted, written nor sent, whatever the folder says
+  // encore-cli's part (perf_play.h). The program's address is the project's server, over https: looked at, never asked from here
+  assert(std::string(kReportsUrl) == "https://nicalay2.fr/EncoreAPI" && Reporting(tmp / "real").url() == kReportsUrl);
+  assert(!fs::exists(tmp / "real"));
+  // Without an address nothing is asked, counted, written nor sent, whatever the folder says
   {
     const auto data = tmp / "cli", shm = tmp / "shm";
     fs::create_directories(shm);
     int asked_server = 0;
     const Post never = [&](const std::string&, const fs::path&) { return ++asked_server, Answer::taken; };
     const Get nothing = [&](const std::string&, const fs::path&) { return ++asked_server, false; };
-    const Reporting off(data);  // as the program is made: kReportsUrl
+    const Reporting off(data, "");
     assert(!off.available() && !off.word() && !off.say(true) && off.begin(false, 1, shm.string()).empty());
-    assert(!off.forget(never) && !off.summary(nothing, 100000));
+    assert(!off.summary(nothing, 100000));
     off.send(never);
     assert(!fs::exists(data) && !asked_server);
     assert(Reports(data).say(true) && Reports(data).keep(text));  // a yes and a report left from another build
@@ -199,7 +204,8 @@ int main() {
     assert(off.begin(false, 1, shm.string()).empty() && !off.word() && !asked_server && fs::is_empty(shm));
     fs::remove_all(data);
 
-    const Reporting on(data, "https://x");
+    // (an address with a path before /v1)
+    const Reporting on(data, "https://x/EncoreAPI");
     assert(on.available() && std::string(on.word()) == "nothing" && on.begin(false, 1, shm.string()).empty());  // not asked yet
     assert(on.say(false) && std::string(on.word()) == "no" && on.begin(false, 1, shm.string()).empty());
     assert(on.say(true) && std::string(on.word()) == "yes");
@@ -229,7 +235,8 @@ int main() {
     // one sender at a time
     assert(on.say(true) && on.reports().keep(text));
     int inside = 0;
-    on.send([&](const std::string&, const fs::path&) {
+    on.send([&](const std::string& url, const fs::path&) {
+      assert(url == "https://x/EncoreAPI/v1/report");
       ++inside;
       on.send([&](const std::string&, const fs::path&) { return ++asked_server, Answer::taken; });
       return Answer::taken;
@@ -240,7 +247,7 @@ int main() {
     int gets = 0;
     std::string body = "{\"games\":{}}";
     const Get get = [&](const std::string& url, const fs::path& file) {
-      assert(url == "https://x/v1/summary");
+      assert(url == "https://x/EncoreAPI/v1/summary");
       ++gets;
       return !body.empty() && write_private(file, body);
     };

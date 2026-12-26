@@ -51,7 +51,6 @@ class Reporting {
     return said == Said::yes ? "yes" : said == Said::no ? "no" : "nothing";
   }
   bool say(bool yes) const { return available() && reports_.say(yes); }
-  bool forget(const Post& post) const { return available() && reports_.forget(url_, post); }
   void send(const Post& post) const { reports_.send(url_, post); }
 
   // Before an engine's start: the file it counts into (its ENCORE_PERF), or nothing. `local`: brought as an APK, never reported.
@@ -66,8 +65,8 @@ class Reporting {
     if (file.empty()) return false;
     Perf counted;
     if (!perf_take(file, counted) || !games || !available()) return false;
-    const auto id = reports_.id();  // switched off while the game ran: there is none
-    if (!id) return false;
+    const auto id = reports_.id();
+    if (!id || reports_.said() != Said::yes) return false;  // switched off while the game ran
     facts.end = perf_end(status, asked, for_memory);
     const auto text = report_text(*id, facts, &counted);
     return text && reports_.keep(*text);
