@@ -354,10 +354,13 @@ int main(int argc, char **argv)
 	run(m.start());
 
 	// the page as it is; `moving` alone: only the places where something turns, the rest of the window stays
-	auto draw = [&](bool moving) {
+	auto seconds = [] {
 		timespec t;
 		clock_gettime(CLOCK_MONOTONIC, &t);
-		v.now = t.tv_sec + t.tv_nsec / 1e9;
+		return t.tv_sec + t.tv_nsec / 1e9;
+	};
+	auto draw = [&](bool moving) {
+		v.now = seconds();
 		covers.folder = m.art;
 		covers.kept = m.busy == "play" ? 0 : Covers::Kept;
 		if (m.pictures_due)
@@ -380,6 +383,10 @@ int main(int argc, char **argv)
 
 	Hit down{0, 0, 0, 0, Act::Nothing, 0};
 	Pull pull;
+	Glide glide;
+	const double Frame = 1.0 / 60;
+	double stepped = 0; // when the glide was last moved on
+	Page glided = m.page;
 	while (!quit) {
 		while (XPending(dpy)) {
 			XEvent e;
@@ -403,11 +410,14 @@ int main(int argc, char **argv)
 			}
 			case LeaveNotify: v.px = v.py = -1, dirty = true; break;
 			case ButtonPress:
-				if (e.xbutton.button == 1)
+				if (e.xbutton.button == 1) {
+					glide.stop(); // a hand on the page holds it
 					down = v.at(e.xbutton.x, e.xbutton.y), pull.press(e.xbutton.y, v.scroll);
-				else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
-					v.scroll = wheel(v.scroll, e.xbutton.button == 4 ? -90 : 90, v.scroll_max);
-					dirty = true;
+				} else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
+					const bool still = !glide.on;
+					glide.push(v.scroll, e.xbutton.button == 4 ? -90 : 90, v.scroll_max);
+					if (still && glide.on)
+						stepped = seconds() - Frame; // it moves in the very next drawing
 				}
 				break;
 			case ButtonRelease:
@@ -428,6 +438,14 @@ int main(int argc, char **argv)
 		}
 		if (quit) // nothing else may come: the poll below would hold the closed window until the pointer moves
 			break;
+		if (m.page != glided) // another page has its own place
+			glided = m.page, glide.stop();
+		if (glide.on) {
+			if (const double now = seconds(); now - stepped >= Frame * .9) {
+				v.scroll = glide.step(v.scroll, now - stepped);
+				stepped = now, dirty = true;
+			}
+		}
 		if (dirty) {
 			dirty = false;
 			draw(false);
@@ -445,8 +463,11 @@ int main(int argc, char **argv)
 			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		// a spinner turns 20 times a second; with none on the page, nothing wakes this program
-		if (!poll(p, 6, dirty ? 0 : v.spins.empty() ? -1 : 50) && !dirty)
+		// a page that glides is drawn 60 times a second and a spinner 20; with neither, nothing wakes this program
+		int wait = v.spins.empty() ? -1 : 50;
+		if (glide.on)
+			wait = std::max(1, int((stepped + Frame - seconds()) * 1000));
+		if (!poll(p, 6, dirty ? 0 : wait) && !dirty && !glide.on)
 			draw(true);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))

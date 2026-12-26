@@ -174,6 +174,43 @@ int main()
 	p.press(300, 400);
 	assert(p.move(200, 400, 0) == 400 && p.move(100, 400, 0) == 400 && !p.release());
 
+	// the stick's notches: the page goes there over time, without a step, and stops
+	{
+		auto run = [](double dt, double &worst) { // three notches 0.1 s apart, drawn every dt
+			Glide g;
+			double at = 0, time = 0, next = 0;
+			int notches = 0;
+			worst = 0;
+			do {
+				if (notches < 3 && time >= next - 1e-9)
+					g.push(at, 90, 1000), notches++, next += .1;
+				const double to = g.step(at, dt);
+				assert(to >= at - 1e-9 && to <= 270 + 1e-9); // never back, never past
+				worst = std::max(worst, to - at), at = to, time += dt;
+				assert(time < 2);
+			} while (g.on || notches < 3);
+			assert(at == 270);
+			return time;
+		};
+		double worst60, worst20;
+		const double fast = run(1.0 / 60, worst60), slow = run(.05, worst20);
+		assert(worst60 < 30);                    // a notch was 90 at once
+		assert(std::abs(fast - slow) < .15);     // the same move on a slow headset, in fewer drawings
+		Glide g;
+		g.push(0, -90, 500);
+		assert(!g.on && g.step(0, 1) == 0); // at the top already
+		g.push(400, 90, 0);
+		assert(!g.on); // a page that does not scroll keeps the library's place
+		g.push(0, 900, 500);
+		assert(g.to == 500 && g.step(0, 10) == 500 && !g.on); // a long stall ends where it was going
+		g.push(0, 90, 500);
+		double at = g.step(0, .05);
+		g.push(at, -90, 500); // back: the goal moves, the page follows
+		for (int i = 0; i < 200 && g.on; i++)
+			at = g.step(at, 1.0 / 60);
+		assert(!g.on && at == 0);
+	}
+
 	// "Get" pressed twice before the page was drawn again starts one program
 	m = Model();
 	m.start(), answer(m, R"({"error":"engine"})");

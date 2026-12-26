@@ -361,7 +361,7 @@ void View::library(const Model &m)
 	for (int n = 0; n < int(shown.size()); n++) {
 		const int i = shown[n];
 		const auto &g = m.games[i];
-		const double x = Margin + n % across * (w + gap), y = y0 + n / across * (h + gap) - scroll;
+		const double x = Margin + n % across * (w + gap), y = y0 + n / across * (h + gap) - std::round(scroll); // whole pixels: text and pictures do not shimmer
 		if (y > H || y + h < y0)
 			continue;
 		const bool over = py >= y0 && px >= x && px < x + w && py >= y && py < y + h;
@@ -498,7 +498,7 @@ void View::files(const Model &m)
 	cairo_clip(cr);
 	for (int i = 0; i < int(m.files.size()); i++) {
 		const auto &f = m.files[i];
-		const double y = y0 + i * (h + gap) - scroll;
+		const double y = y0 + i * (h + gap) - std::round(scroll);
 		if (y > H || y + h < y0)
 			continue;
 		const bool over = py >= y0 && px >= x && px < x + w && py >= y && py < y + h;
