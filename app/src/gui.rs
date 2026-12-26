@@ -117,6 +117,8 @@ struct State {
     /// One of this headset that the PC has already.
     found: Option<PathBuf>,
     log_due: bool,
+    /// The package that the headset installs just now.
+    task: String,
     picked_backup: Option<PathBuf>,
     /// The system it brings back.
     picked_title: String,
@@ -1272,6 +1274,8 @@ impl State {
         self.course = Course::new(steps);
         self.since = Instant::now();
         self.log.clear();
+        self.task.clear();
+        self.ui().global::<App>().set_log_follows(true);
         (self.unplugged, self.away) = (false, false);
         self.ui().global::<App>().set_backup_away(false);
         self.ui().global::<App>().set_cancel_asks(false);
@@ -1404,8 +1408,16 @@ impl State {
                 }
                 return;
             }
-            Event::Log(l) => self.note(l.clone()),
-            Event::Start(n) => self.note(en(&step_key(n), &[])),
+            Event::Log(l) => {
+                if let Some(t) = work::task(l) {
+                    self.task = t.into();
+                }
+                self.note(l.clone());
+            }
+            Event::Start(n) => {
+                self.task.clear();
+                self.note(en(&step_key(n), &[]));
+            }
             Event::Done(n) => self.note(en("line-done", &[&en(&step_key(n), &[])])),
             _ => {}
         }
@@ -1450,6 +1462,10 @@ impl State {
         self.log_due = false;
         let ui = self.ui();
         let a = ui.global::<App>();
+        // somebody reads further up: the text waits for them to come back to its end, where it goes on
+        if a.get_details_open() && !a.get_log_follows() {
+            return;
+        }
         a.set_log(if a.get_details_open() { self.log.join("\n").into() } else { "".into() });
     }
 
@@ -1471,6 +1487,8 @@ impl State {
         a.set_percent(percent(c.value()).into());
         a.set_remains(if c.ended { "".into() } else { remains(c.left(self.since.elapsed().as_secs_f64())).into() });
         a.set_step_name(step_name(c.step()).into());
+        let long = if c.long() && self.job.is_some() && !self.unplugged { t("takes-long") } else { String::new() };
+        a.set_step_more([self.task.as_str(), &long].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ").into());
         // seconds of a wait and percents of a battery are no sizes
         let sized = c.total > 1_000_000;
         a.set_step_detail(if sized { tf("of", &[&bytes(c.done), &bytes(c.total)]) } else { String::new() }.into());
@@ -1682,7 +1700,7 @@ impl State {
         let folder = (job == Job::Keep || first).then(|| self.settings.backups.clone());
         let mut steps: Vec<(&str, f64)> = match (job, &backup) {
             (Job::Horizon | Job::Restore, Some(b)) => engine::backup::steps(b),
-            (Job::Keep, _) => backup::keep_steps(self.steamos_size()).into_iter().chain([("first", 45.0)]).collect(),
+            (Job::Keep, _) => backup::keep_steps(self.steamos_size()).into_iter().chain([("steamos", 45.0)]).collect(),
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
             (Job::Rollback, _) => work::ROLLBACK.to_vec(),
             _ => work::REPAIR.to_vec(),
@@ -3110,6 +3128,7 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             pads_asked: false,
             found: None,
             log_due: false,
+            task: String::new(),
         })
     });
 }
@@ -3500,6 +3519,38 @@ mod tests {
             assert_eq!(app.get_cable_reads(), matches!(job, Job::Backup | Job::Keep), "{job:?}: which way does the work");
         }
         app.set_saves_only(false);
+        // what the headset installs just now is beside the step's name, and after a while that it takes long
+        with(|s| {
+            s.start(Job::Install, work::INSTALL);
+            let shows = |s: &mut State| {
+                s.show_course();
+                s.ui().global::<App>().get_step_more().to_string()
+            };
+            s.event(Event::Start("pkgs".into()));
+            assert_eq!(shows(s), "");
+            s.event(Event::Log("installing samba...".into()));
+            assert_eq!(shows(s), "samba");
+            s.course.tick(11.0);
+            assert_eq!(shows(s), format!("samba · {}", t("takes-long")));
+            s.event(Event::Log(":: Running post-transaction hooks...".into()));
+            s.event(Event::Progress("pkgs".into(), 9, 10));
+            assert_eq!(shows(s), "", "it goes on");
+            // the details follow the last line, and stand still while somebody reads further up
+            let ui = s.ui();
+            let a = ui.global::<App>();
+            a.set_details_open(true);
+            s.show_log();
+            assert!(a.get_log().contains("post-transaction"));
+            a.set_log_follows(false);
+            s.note("another line".into());
+            s.show_log();
+            assert!(!a.get_log().contains("another line"));
+            a.set_log_follows(true);
+            s.show_log();
+            assert!(a.get_log().contains("another line"));
+            a.set_details_open(false);
+            s.job = None;
+        });
 
         // the first start on another PC: from each page of the setup, without a click, and for good
         for p in SETUP {
@@ -3951,6 +4002,7 @@ mod tests {
             ("stock", 0.0),
             ("restart", 0.0),
             ("saves", 0.0),
+            ("steamos", 0.0),
         ]) {
             assert!(!step_name(n).starts_with("step-") && !step_name(n).starts_with("op-"), "{n}");
         }

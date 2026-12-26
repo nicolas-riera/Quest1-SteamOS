@@ -48,10 +48,10 @@ pub const REPAIR: &[(&str, f64)] = &[
     ("ours", 21.0),
     ("finish", 4.0),
     ("flash", 12.0),
-    ("first", 30.0),
+    ("steamos", 30.0),
 ];
 /// Back to the version before, on a headset that does not start.
-pub const ROLLBACK: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("sysfiles", 5.0), ("flash", 10.0), ("first", 30.0)];
+pub const ROLLBACK: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("sysfiles", 5.0), ("flash", 10.0), ("steamos", 30.0)];
 
 /// Where the boot image goes: a new system's (Android's is erased, half a minute a slot), both slots, or the one in use.
 #[derive(Clone, Copy, PartialEq)]
@@ -91,11 +91,18 @@ pub struct Course {
 const NOT_YET: f64 = 0.97;
 /// A step's own words come at most twice a second: after this much without new ones it creeps.
 const QUIET: f64 = 1.5;
+/// After this much, the window says that it takes a while: samba, the last of the packages, is half a minute of it.
+const LONG: f64 = 10.0;
 
 impl Course {
     pub fn new(steps: &[(&str, f64)]) -> Course {
         let steps = steps.iter().map(|(n, w)| (n.to_string(), *w)).collect();
         Course { steps, at: 0, part: 0.0, done: 0, total: 0, ended: false, scale: 1.0, real: 0.0, quiet: 0.0, lead: 0.0, floor: 0.0 }
+    }
+
+    /// Nothing new came of this step for a while.
+    pub fn long(&self) -> bool {
+        self.quiet > LONG && !self.ended
     }
 
     /// Other steps, known only once the work has begun: what is shown stays.
@@ -426,7 +433,7 @@ impl Work {
         drop(i);
         let p = kept?;
         // (the backup is there, also when this takes longer than it should)
-        if let Err(e) = self.first_start(&who) {
+        if let Err(e) = self.in_steamos(&who) {
             self.log(e.english());
         }
         Ok(p)
@@ -450,7 +457,7 @@ impl Work {
         (self.tell)(Event::Done("restart".into()));
         let who = i.agent.who().to_string();
         drop(i);
-        if system == System::SteamOS { self.first_start(&who) } else { Ok(()) }
+        if system == System::SteamOS { self.in_steamos(&who) } else { Ok(()) }
     }
 
     /// Horizon OS as new: the headset takes Meta's last system from Meta's own server. `keep`: as above.
@@ -520,7 +527,7 @@ impl Work {
         self.flash(&i.agent, Flash::Both)?;
         let who = i.agent.who().to_string();
         drop(i);
-        self.first_start(&who)
+        self.in_steamos(&who)
     }
 
     /// A headset that does not start, back to the version before (one that starts does it itself: headset.rs).
@@ -532,7 +539,7 @@ impl Work {
         self.flash(&i.agent, Flash::Slot)?;
         let who = i.agent.who().to_string();
         drop(i);
-        self.first_start(&who)
+        self.in_steamos(&who)
     }
 
     /// Starts a job on the headset, or takes the one that runs, and follows it to its end. The work goes on there whatever happens
@@ -666,11 +673,20 @@ impl Work {
 
     /// The headset said it itself: SteamOS runs.
     fn first_start(&self, who: &str) -> Res<()> {
-        (self.tell)(Event::Start("first".into()));
+        self.starts(who, "first")
+    }
+
+    /// The same for a SteamOS that ran before: it was backed up, put back, repaired.
+    fn in_steamos(&self, who: &str) -> Res<()> {
+        self.starts(who, "steamos")
+    }
+
+    fn starts(&self, who: &str, step: &str) -> Res<()> {
+        (self.tell)(Event::Start(step.into()));
         let start = Instant::now();
         loop {
             if runs(who) {
-                (self.tell)(Event::Done("first".into()));
+                (self.tell)(Event::Done(step.into()));
                 return Ok(());
             }
             if start.elapsed().as_secs() > 420 {
@@ -742,6 +758,12 @@ fn mine(serial: &str, others: &[String], s: &String, product: impl Fn(&str) -> O
 /// is erased (`begun`), and while the new one is made.
 fn made(begun: bool, info: &Value) -> bool {
     begun && info["system"] == "steamos" && info["state"] != "running"
+}
+
+/// What pacman is at, from its line: the package's name, or nothing once it is through with them. None: the line does not say.
+pub fn task(l: &str) -> Option<&str> {
+    let name = ["installing ", "upgrading ", "reinstalling ", "downgrading "].iter().find_map(|v| l.strip_prefix(v)).and_then(|l| l.strip_suffix("..."));
+    name.filter(|n| !n.contains(' ')).or_else(|| l.starts_with(":: Running post-transaction hooks").then_some(""))
 }
 
 /// A line of the headset's work, as an event. What only its own log needs is left out.
@@ -942,6 +964,9 @@ mod tests {
         assert_eq!(parse(r#"@step {"step": "ours", "status": "start"}"#), Some(Event::Start("ours".into())));
         assert_eq!(parse(r#"@progress {"step": "ours", "done": 1, "total": 2}"#), Some(Event::Progress("ours".into(), 1, 2)));
         assert_eq!(parse("a line"), Some(Event::Log("a line".into())));
+        assert_eq!((task("installing samba..."), task("upgrading gtk-update-icon-cache...")), (Some("samba"), Some("gtk-update-icon-cache")));
+        assert_eq!((task(":: Running post-transaction hooks..."), task("installing the boot image...")), (Some(""), None));
+        assert_eq!((task("checking keyring..."), task("( 5/22) Creating temporary files...")), (None, None));
         assert_eq!(parse(r#"@tunnel {"to": "x"}"#), None);
         assert_eq!(parse("Optional dependencies for vlc"), None);
         assert_eq!(parse(&"x".repeat(9000)), Some(Event::Log("x".repeat(300))));

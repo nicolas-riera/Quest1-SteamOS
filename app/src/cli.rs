@@ -605,7 +605,7 @@ impl Cli {
             return Err(e);
         }
         let _awake = sys::keep_awake();
-        let steps: Vec<_> = backup::keep_steps(size).into_iter().chain([("first", 45.0)]).collect();
+        let steps: Vec<_> = backup::keep_steps(size).into_iter().chain([("steamos", 45.0)]).collect();
         let (w, bar) = self.work(serial, &steps, copy_name);
         let r = w.back_up(&folder);
         bar.end(r.is_ok());

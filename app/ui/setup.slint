@@ -346,7 +346,14 @@ component Work-card inherits Card {
     PartsBar { parts: App.parts; fill: root.fill; value: App.value; }
     HorizontalLayout {
         spacing: 24px;
-        Label { text: App.step-name; font-size: 18px; font-weight: 600; horizontal-stretch: 1; }
+        Label { text: App.step-name; font-size: 18px; font-weight: 600; horizontal-stretch: 0; }
+        // in the room that the others leave, and not in a narrow window: a line of its own took the tips' place
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            Label { x: 0; width: 100%; height: 100%; visible: parent.width >= 120px; text: App.step-more; font-size: 18px; color: Theme.dim; wrap: no-wrap; overflow: elide; vertical-alignment: top; }
+        }
         Label { text: App.step-detail; font-size: 18px; color: Theme.dim; horizontal-alignment: right; }
     }
     @children
@@ -482,7 +489,7 @@ export component Confirm-page inherits Body {
 component Details inherits Rectangle {
     vertical-stretch: 0;
     property <bool> open <=> App.details-open;
-    function turn() { root.open = !root.open; App.read-log(); }
+    function turn() { root.open = !root.open; App.log-follows = true; log.to-end(); App.read-log(); }
     background: Theme.deep;
     border-radius: 6px;
     VerticalLayout {
@@ -509,8 +516,14 @@ component Details inherits Rectangle {
                 height: 188px;
                 content-width: self.width;
                 content-height: max(self.height, lines.preferred-height);
-                // the last line stays in sight
+                // the last line stays in sight, unless somebody scrolled up (a binding alone ends at the first turn of the wheel)
                 content-y: min(0px, self.height - self.content-height);
+                function to-end() { self.content-y = min(0px, self.height - self.content-height); }
+                changed content-height => { if (App.log-follows) { self.to-end(); } }
+                flicked => {
+                    App.log-follows = self.content-y <= self.height - self.content-height + 8px;
+                    if (App.log-follows) { App.read-log(); }
+                }
                 lines := Text { width: log.width; text: App.log; font-family: Theme.mono; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
             }
             HorizontalLayout {

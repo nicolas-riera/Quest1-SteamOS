@@ -51,6 +51,9 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **An installation that was cut is offered again at the next start, unless its headset runs Horizon OS** with this PC allowed in (2026-12-26): it was
   set up again since, or nothing of it was ever erased. The app then forgets that installation and opens on its first page. A tester who had gone back to
   Horizon OS found the failed installation of the last time at each start.
+- **Beside the step's name, the package that the headset installs just now**, and "this may take a bit" once nothing new came for 10 s (2026-12-26, asked by a
+  tester: samba, the last one, is half a minute). Not in a narrow window. The details follow their last line; scrolled up, they stand still until one
+  is back at their end.
 - **The bar never stands still** (2026-12-25, an installation looked stuck while samba was unpacked, then jumped by a tenth). The
   cause: pacman writes "installing samba..." with no count when its output is not a terminal, and `installer/parts.py` waited for
   "(12/367) installing": nothing moved from the end of the downloads to the end of the step, 78 s in the logs of 2026-12-23. Now the

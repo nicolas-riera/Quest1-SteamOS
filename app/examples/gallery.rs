@@ -345,7 +345,8 @@ fn main() {
                 a.set_value(value);
                 a.set_percent(percent.clone().into());
                 a.set_remains(tf("remains", &["5"]).into());
-                a.set_step_name(t("step-frame").into());
+                a.set_step_name(t("step-pkgs").into());
+                a.set_step_more(format!("samba · {}", t("takes-long")).into());
                 a.set_step_detail(detail.clone().into());
                 a.set_again(false);
                 a.set_local("".into());
@@ -490,7 +491,7 @@ fn main() {
         ("keeping", Page::Operation, Box::new(move |a| {
             a.set_step(0);
             a.set_wall_opacity(0.0);
-            let mut c = Course::new(&[("files", 5.0), ("boot", 45.0), ("copy", 330.0), ("check", 20.0), ("first", 45.0)]);
+            let mut c = Course::new(&[("files", 5.0), ("boot", 45.0), ("copy", 330.0), ("check", 20.0), ("steamos", 45.0)]);
             c.event(&Event::Start("copy".into()));
             c.event(&Event::Progress("copy".into(), 5_400_000_000, 13_200_000_000));
             a.set_parts(model(gui::parts(&c, true)));
@@ -500,6 +501,7 @@ fn main() {
             a.set_step_detail(tf("of", &[&bytes(c.done), &bytes(c.total)]).into());
             a.set_operation_title(t("keeping-steamos").into());
             a.set_remains(tf("remains", &["5"]).into());
+            a.set_step_more("".into());
             a.set_operation_cancels(true);
             a.set_at_work(true);
             cable(a, less);
