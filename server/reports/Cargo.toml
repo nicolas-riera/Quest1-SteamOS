@@ -1,0 +1,28 @@
+[package]
+name = "reports-server"
+description = "Takes and summarizes the performance reports of Quest games (docs/game-reports.md)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+httparse = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Services"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+overflow-checks = true
+# (unwinding is kept: a panic ends one connection, not the server)
+panic = "unwind"
