@@ -38,7 +38,6 @@ pub struct Limits {
     config: Config,
     posts: HashMap<IpAddr, Window>,
     gets: HashMap<IpAddr, Window>,
-    forgets: HashMap<IpAddr, Window>,
     games: HashMap<u64, Window>,
     all_posts: Window,
     hasher: RandomState,
@@ -71,7 +70,6 @@ impl Limits {
             config,
             posts: HashMap::new(),
             gets: HashMap::new(),
-            forgets: HashMap::new(),
             games: HashMap::new(),
             all_posts: Window { since: Instant::now(), n: 0 },
             hasher: RandomState::new(),
@@ -93,9 +91,5 @@ impl Limits {
 
     pub fn get(&mut self, ip: IpAddr, now: Instant) -> bool {
         take(&mut self.gets, ip, now, self.config.gets_per_client_hour)
-    }
-
-    pub fn forget(&mut self, ip: IpAddr, now: Instant) -> bool {
-        take(&mut self.forgets, ip, now, self.config.forgets_per_client_hour)
     }
 }

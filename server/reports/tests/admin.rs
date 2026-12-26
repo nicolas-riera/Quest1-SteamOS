@@ -190,3 +190,20 @@ fn another_name_or_a_proxy_is_turned_away_and_the_public_port_has_no_page() {
     let same = Config { port: 40_111, admin_port: Some(40_111), ..config() };
     assert!(reports_server::server::Server::bind(same, folder()).is_err());
 }
+
+#[test]
+fn the_id_that_encore_shows_finds_its_headset_and_no_other() {
+    let p = start();
+    save_password(&p.s.dir, PASSWORD).unwrap();
+    p.report(0xabc, "com.example.a");
+    p.report(2, "com.example.b");
+    let (cookie, _) = p.sign_in();
+    let groups = "0000-0000-0000-0000-0000-0000-0000-0ABC";
+    for id in [headset(0xabc), groups.into(), groups.replace('-', "+")] {
+        let page = p.get(&format!("/?headset={id}"), &cookie);
+        assert!(page.contains("1 reports") && page.contains("com.example.a") && !page.contains("com.example.b"), "{id}");
+    }
+    for id in [headset(3), "abc".into(), format!("{}zz", headset(2))] {
+        assert!(p.get(&format!("/?headset={id}"), &cookie).contains("0 reports"), "{id}");
+    }
+}

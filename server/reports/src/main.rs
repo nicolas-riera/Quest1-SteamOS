@@ -8,6 +8,7 @@ const USAGE: &str = "reports-server COMMAND [--dir FOLDER]
   stats                      how many reports, and the database's check
   delete --package NAME      a game's reports
   delete --day YYYY-MM-DD    a day's reports (UTC)
+  delete --headset ID        the reports of the headset whose Encore shows this ID
   export                     every report, one JSON object a line
   backup FILE                a copy of the database, also while the server runs";
 
@@ -64,6 +65,13 @@ fn command(mut args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         ["delete", "--day", day] => {
             let day = store::parse_day(day).ok_or("a day is YYYY-MM-DD")?;
             println!("{} deleted", open()?.delete_day(day)?);
+        }
+        ["delete", "--headset", id] => {
+            let digest = store::digest_of_id(id);
+            if digest.is_empty() {
+                return Err("an ID is 32 digits, 0 to 9 and a to f".into());
+            }
+            println!("{} deleted", open()?.delete_headset(&digest)?);
         }
         ["export"] => open()?.export(&mut std::io::stdout().lock())?,
         ["backup", file] => open()?.backup(file)?,

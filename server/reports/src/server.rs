@@ -84,6 +84,11 @@ impl Drop for Place {
     }
 }
 
+/// The address in a proxy's header. IIS writes the port with it: `203.0.113.9:51234`, `[2001:db8::1]:51234`.
+fn address(v: &str) -> Option<IpAddr> {
+    v.parse().ok().or_else(|| v.parse::<SocketAddr>().ok().map(|a| a.ip())).or_else(|| v.strip_prefix('[')?.strip_suffix(']')?.parse().ok())
+}
+
 /// The second argument is the peer's address on the public door, and the door's own port on the owner's.
 type Answer = fn(&Server, &Request, &mut TcpStream, SocketAddr, Instant) -> Option<Response>;
 
@@ -213,7 +218,7 @@ impl Server {
         request
             .header(&self.config.client_header)
             .and_then(|v| v.rsplit(',').next())
-            .and_then(|v| v.trim().parse().ok())
+            .and_then(|v| address(v.trim()))
             .unwrap_or(peer)
     }
 
@@ -235,12 +240,8 @@ impl Server {
                     Some(self.summary(now))
                 }
             }
-            ("POST", path @ ("/v1/report" | "/v1/forget")) => {
-                let allowed = {
-                    let limits = &mut lock(&self.state).limits;
-                    if path == "/v1/report" { limits.post(client, now) } else { limits.forget(client, now) }
-                };
-                if !allowed {
+            ("POST", "/v1/report") => {
+                if !lock(&self.state).limits.post(client, now) {
                     return status(429);
                 }
                 if !request.is("application/json") || !request.has_length {
@@ -250,9 +251,9 @@ impl Server {
                     return status(413);
                 }
                 let body = request.body(stream, until)?;
-                status(if path == "/v1/report" { self.take(client, &body, now) } else { self.forget(&body) })
+                status(self.take(client, &body, now))
             }
-            (_, "/v1/summary" | "/v1/report" | "/v1/forget") => status(405),
+            (_, "/v1/summary" | "/v1/report") => status(405),
             _ => status(404),
         }
     }
@@ -284,14 +285,6 @@ impl Server {
                 crate::log(&self.dir, &format!("a report could not be written: {e}"));
                 503
             }
-        }
-    }
-
-    fn forget(&self, body: &[u8]) -> u16 {
-        let Some(headset) = report::parse_forget(body) else { return 400 };
-        match self.with_store(|s| s.delete_headset(&crate::digest(&headset))) {
-            Some(Ok(_)) => 204,
-            _ => 503,
         }
     }
 

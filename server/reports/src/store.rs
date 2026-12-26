@@ -73,6 +73,12 @@ fn text(v: ValueRef<'_>) -> String {
     }
 }
 
+/// The digest of an ID as Encore shows it (32 digits, in groups); of anything else, what matches no headset.
+pub fn digest_of_id(shown: &str) -> String {
+    let id: String = shown.chars().filter(|c| c.is_ascii_hexdigit()).map(|c| c.to_ascii_lowercase()).collect();
+    if id.len() == 32 && shown.chars().all(|c| c.is_ascii_hexdigit() || c == ' ' || c == '-') { digest(&id) } else { String::new() }
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -197,17 +203,19 @@ impl Store {
     }
 
     /// Reports by headset then day, for the admin page: (how many match, those of the page).
+    /// `headset`: a digest, or the ID that Encore shows its user, who gave it to have their reports removed.
     pub fn list(&self, f: &Filter, skip: u64, take: u32) -> rusqlite::Result<(u64, Vec<Row>)> {
-        const WHERE: &str = "(?1 = '' OR headset = ?1) AND (?2 = '' OR package = ?2)
+        const WHERE: &str = "(?1 = '' OR headset IN (?1, ?5)) AND (?2 = '' OR package = ?2)
             AND (?3 = '' OR CAST(version_code AS TEXT) = ?3) AND (?4 = '' OR ending = ?4)";
-        let p = params![f.headset, f.package, f.version_code, f.ending];
+        let shown = digest_of_id(&f.headset);
+        let p = params![f.headset, f.package, f.version_code, f.ending, shown];
         let all: i64 = self.db.query_row(&format!("SELECT count(*) FROM reports WHERE {WHERE}"), p, |r| r.get(0))?;
         let mut q = self.db.prepare(&format!(
-            "SELECT id, day, headset, {} FROM reports WHERE {WHERE} ORDER BY headset, day DESC, id LIMIT ?5 OFFSET ?6",
+            "SELECT id, day, headset, {} FROM reports WHERE {WHERE} ORDER BY headset, day DESC, id LIMIT ?6 OFFSET ?7",
             COLUMNS.join(", ")
         ))?;
         let rows = q
-            .query_map(params![f.headset, f.package, f.version_code, f.ending, take, skip as i64], |r| {
+            .query_map(params![f.headset, f.package, f.version_code, f.ending, shown, take, skip as i64], |r| {
                 Ok(Row {
                     id: r.get(0)?,
                     day: day_text(r.get(1)?),

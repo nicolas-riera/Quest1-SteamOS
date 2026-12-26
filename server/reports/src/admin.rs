@@ -168,7 +168,7 @@ fn table(f: &Filter, at: u32, all: u64, rows: &[Row], csrf: &str) -> String {
         "<h1>Performance reports</h1><form class=\"line\" method=\"post\" action=\"/logout\">{}<button>Sign out</button></form>\
          <form method=\"get\" action=\"/\">{}{}{}<label>ending <select name=\"ending\">",
         hidden("csrf", csrf),
-        hidden("headset", &f.headset),
+        input("headset", &f.headset),
         input("package", &f.package),
         input("version_code", &f.version_code)
     );

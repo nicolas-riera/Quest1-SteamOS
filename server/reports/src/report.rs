@@ -110,17 +110,3 @@ pub fn parse(body: &[u8]) -> Option<Report> {
         && within(&s.dashboard_percent, 0, 100);
     ok.then_some(r)
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Forget {
-    headset: String,
-}
-
-/// The number of `POST /v1/forget`.
-pub fn parse_forget(body: &[u8]) -> Option<String> {
-    let v: Value = serde_json::from_slice(body).ok()?;
-    v.as_object()?;
-    let f: Forget = serde_json::from_slice(body).ok()?;
-    headset(&f.headset).then_some(f.headset)
-}

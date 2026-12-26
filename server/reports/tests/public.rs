@@ -128,12 +128,11 @@ fn the_parser_bears_random_damage() {
         if let Some(r) = report::parse(&b) {
             assert!(report::package(&r.package) && report::headset(&r.headset) && r.seconds <= 86_400);
         }
-        let _ = report::parse_forget(&b);
     }
 }
 
 #[test]
-fn only_the_three_routes_and_only_clean_requests() {
+fn only_the_two_routes_and_only_clean_requests() {
     let s = Running::start(config());
     let st = |r: &str| status(&raw(s.at, r.as_bytes()));
     assert_eq!(st("GET / HTTP/1.1\r\n\r\n"), 404);
@@ -197,21 +196,17 @@ fn the_summary_counts_a_headset_once_and_shows_a_game_from_five_on() {
 }
 
 #[test]
-fn a_headset_deletes_its_own_reports_and_guessing_is_slow() {
+fn nobody_deletes_anything_over_the_network() {
     let s = Running::start(config());
-    for n in [1, 2] {
-        assert_eq!(post(s.at, "/v1/report", "", &report(n, "com.example.game", 70.0, "closed")), 204);
+    assert_eq!(post(s.at, "/v1/report", "", &report(1, "com.example.game", 70.0, "closed")), 204);
+    let its_own = format!("{{\"headset\":\"{}\"}}", headset(1));
+    for path in ["/v1/forget", "/v1/delete", "/delete", "/v1/report/1"] {
+        assert_eq!(post(s.at, path, "", &its_own), 404, "{path}");
     }
-    let ask = |h: &str| post(s.at, "/v1/forget", "", &format!("{{\"headset\":\"{h}\"}}"));
-    // the digest, which is all that the database has, deletes nothing
-    assert_eq!(ask(&reports_server::digest(&headset(1))), 204);
-    assert_eq!(count(&s.dir), 2);
-    assert_eq!(ask(&headset(1)), 204);
-    assert_eq!(count(&s.dir), 1);
-    assert_eq!(ask("1"), 400);
-    assert_eq!(post(s.at, "/v1/forget", "", "[\"00000000000000000000000000000002\"]"), 400);
-    assert_eq!(ask(&headset(3)), 204, "the same answer with nothing to delete");
-    assert_eq!(ask(&headset(2)), 429, "five an hour");
+    assert_eq!(status(&raw(s.at, b"DELETE /v1/report HTTP/1.1
+Host: x
+
+")), 405);
     assert_eq!(count(&s.dir), 1);
 }
 
@@ -253,6 +248,17 @@ fn the_senders_header_is_believed_from_the_proxy_alone() {
         (0..4).map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 198.51.100.{i}, 203.0.113.9\r\n"), &body(i))).collect();
     assert_eq!(got, [204, 204, 429, 429]);
     assert_eq!(post(s.at, "/v1/report", "X-Forwarded-For: 203.0.113.1\r\n", &body(7)), 204);
+    // IIS writes the port too, another one at each connection: one sender all the same, and not everybody's
+    let s = Running::start(limits("127.0.0.1"));
+    let got: Vec<u16> = (0..3)
+        .map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: 203.0.113.9:{}\r\n", 50_000 + i), &body(i)))
+        .collect();
+    assert_eq!(got, [204, 204, 429]);
+    assert_eq!(post(s.at, "/v1/report", "X-Forwarded-For: 203.0.113.1:50000\r\n", &body(7)), 204);
+    let v6: Vec<u16> = (0..3)
+        .map(|i| post(s.at, "/v1/report", &format!("X-Forwarded-For: [2001:db8::{i}]:{}\r\n", 50_000 + i), &body(i)))
+        .collect();
+    assert_eq!(v6, [204, 204, 429], "one /64 is one sender");
 }
 
 #[test]
