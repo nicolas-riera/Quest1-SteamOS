@@ -643,6 +643,8 @@ int play(const Here& here, const std::string& id, const std::string& level) {
     const auto start_time = time(nullptr);
     // what the engine counts its pictures into, for the report of this start (encore/perf.h); without one it counts nothing
     const auto perf = reporting.begin(install->plan.local, getpid());
+    const auto note = here.data / "own-gles.tries";
+    const auto noted = encore::note_of(note);
     auto variables = environment;
     auto removed = unset;
     if (perf.empty()) removed.push_back("ENCORE_PERF");
@@ -674,6 +676,7 @@ int play(const Here& here, const std::string& id, const std::string& level) {
         encore::kill_engine(getpid());
       }
     }
+    encore::take_back_note({*exit, stopping != 0}, note, noted);
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - since).count();
     if (!perf.empty()) {
       // not the game's end: Meta refused it, or SteamVR itself went away

@@ -8,7 +8,9 @@
 
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +55,19 @@ inline const char* ending_word(const Ending& e, std::string_view log) {
   if (e.status == 128 + SIGKILL) return e.for_memory ? "memory" : nullptr;
   const char* word = error_word(engine_errors(log), "stopped");
   return e.steamvr_runs && std::string_view(word) == "headset" ? "stopped" : word;
+}
+
+// The note of the starts that failed with the headset's own OpenGL driver (gfx/native_gles_rules.h), as it was before this start: a game that
+// somebody closed, SteamVR, q1-memguard or itself says nothing of the driver. One that showed pictures has no note left.
+inline void take_back_note(const Ending& e, const std::filesystem::path& note, const std::string& before) {
+  std::error_code none;
+  if (!(e.asked || !e.status || e.status == 128 + SIGKILL) || !std::filesystem::exists(note, none)) return;
+  if (before.empty()) std::filesystem::remove(note, none);
+  else std::ofstream(note, std::ios::trunc) << before;
+}
+inline std::string note_of(const std::filesystem::path& note) {
+  std::ifstream in(note);
+  return {std::istreambuf_iterator<char>(in), {}};
 }
 
 struct Program {

@@ -14,10 +14,14 @@
 namespace venture::gfx::native_gles {
 // A driver that crashes takes the game with it, before anything can be said. So each start is noted in a file and struck out
 // once pictures were shown; after three that were not, ANGLE. A new engine tries again: the note names the one it is about.
+// A start that somebody ended says nothing: encore-cli puts the note back (encore/ending.h). And a start with ANGLE is noted as a fourth:
+// when that one failed too, the driver is asked again. (2026-12-26: a slow game closed three times while it loaded left ANGLE for good, for
+// every game, and with that none started any more.)
 struct Tries {
   int count = 0;
 };
 inline constexpr int kTries = 3;
+inline constexpr int failed_starts(int noted) { return noted > kTries ? 0 : noted; }
 inline Tries read_tries(std::string_view text, std::string_view engine) {
   const auto space = text.find(' ');
   if (space == text.npos || space == 0 || space > 3 || text.substr(space + 1) != engine) return {};

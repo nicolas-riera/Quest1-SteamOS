@@ -151,7 +151,8 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | foveation on the shared memory | the game's request is ignored |
 | every way to share, or anything before it | ANGLE |
 
-A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
+A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE. A start that somebody ended does not count (2026-12-26): `encore-cli` puts the note back as it was. And ANGLE is not for good: when a start with it shows no picture either, the next one asks the driver again.
+Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (an open issue): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,

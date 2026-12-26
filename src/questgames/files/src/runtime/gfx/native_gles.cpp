@@ -275,7 +275,7 @@ std::filesystem::path found_file() { return paths::data_dir() / "own-gles.found"
 // the driver that the finds are about: an update of the headset's own system brings another one under the same engine
 std::filesystem::path driver_file() { return paths::data_dir() / "own-gles.driver"; }
 bool may_try() {
-  before = read_tries(contents(tries_file()), engine_id()).count;
+  before = failed_starts(read_tries(contents(tries_file()), engine_id()).count);
   return before < kTries;
 }
 
@@ -412,6 +412,7 @@ bool start() {
     remembers = wanted != "native" && !all_checks;
     if (remembers && !may_try()) {
       step(std::format("left alone: {} starts with it ended before a picture ({})", kTries, tries_file().string()));
+      write_note(kTries + 1);
       return;
     }
     const auto begin = std::chrono::steady_clock::now();

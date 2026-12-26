@@ -768,6 +768,38 @@ def test_both_of_a_games_apis_follow_a_recenter():
     assert "encore::origin_at_head(head, false)" in added
 
 
+def test_a_game_that_was_closed_says_nothing_of_the_driver(build_native, tmp_path):
+    """Closed three times while it loaded, a slow game had left the headset's own driver for ANGLE, for every game (2026-12-26)."""
+    exe = build_native('#include "encore/ending.h"\n#include <cassert>\n' + r"""
+    int main(int, char** argv) {
+        const std::filesystem::path note = argv[1];
+        const auto starts = [&] { std::ofstream(note, std::ios::trunc) << "1 a-1"; };  // the engine's note, as it begins
+        using encore::take_back_note;
+        for (encore::Ending closed : {encore::Ending{143, true}, {0, false}, {128 + SIGKILL, false}}) {
+          const auto before = encore::note_of(note);
+          assert(before.empty());
+          starts();
+          take_back_note(closed, note, before);
+          assert(!std::filesystem::exists(note));
+        }
+        // one that crashed counts, and the next one that is closed leaves that count
+        starts();
+        take_back_note({128 + SIGSEGV, false}, note, "");
+        const auto before = encore::note_of(note);
+        assert(before == "1 a-1");
+        std::ofstream(note, std::ios::trunc) << "2 a-1";
+        take_back_note({143, true}, note, before);
+        assert(encore::note_of(note) == "1 a-1");
+        // pictures were shown: the note is gone, and stays gone
+        std::filesystem::remove(note);
+        take_back_note({143, true}, note, before);
+        assert(!std::filesystem::exists(note));
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe, str(tmp_path / "own-gles.tries")], check=True, timeout=10)
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    assert cli.index("encore::note_of(note)") < cli.index("process.spawn(engine") < cli.index("encore::take_back_note(")
+
+
 def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
     exe = build_native('#include "gfx/native_gles_rules.h"\n#include <cassert>\n' + r"""
     int main() {
@@ -776,6 +808,8 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         assert(read_tries("", "a-1").count == 0 && read_tries("2 a-1", "a-1").count == 2 && read_tries("3 a-0", "a-1").count == 0);
         assert(read_tries("x a-1", "a-1").count == 0 && read_tries("99999 a-1", "a-1").count == 0 && read_tries("2", "").count == 0);
         assert(read_tries(write_tries({3}, "a-1"), "a-1").count == kTries);
+        // a start with ANGLE is noted as one more: when it showed nothing either, the driver is asked again
+        assert(failed_starts(kTries) == kTries && failed_starts(kTries + 1) == 0 && failed_starts(2) == 2);
         // what the checks found, for the same engine alone
         Found f;
         f.sharing = {0, 1, -1, 3, 4, -1, -1, 6};
