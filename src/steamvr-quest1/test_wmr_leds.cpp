@@ -122,8 +122,42 @@ static void TestPhase()
 	}
 }
 
+//! a PS VR2 Sense: one flash a cycle, so a phase past its range stops there and is not put on a train's next flash
+static void TestOneFlash()
+{
+	Phase p(5000, 0), train;
+	p.Step(-15000, true, 1), train.Step(-15000, true, 1);
+	for (int i = 0; i < 400; i++) { // the light always better later
+		const int a = p.Step(p.Kept() + (i % 2 ? 700 : -700), true, i % 2 ? 1 : 0.5);
+		CHECK(a >= -20000 && a <= -10000);
+	}
+	CHECK(p.Kept() == -10000 - Phase::kDither);
+	for (int i = 0; i < 400; i++) // and back when it is better earlier
+		p.Step(p.Kept() + (i % 2 ? 700 : -700), true, i % 2 ? 0.5 : 1);
+	CHECK(p.Kept() == -20000 + Phase::kDither);
+	p.Reset();
+	CHECK(p.Kept() == 0 && p.Step(-15000, true, 1) >= -20000);
+
+	// The clock's reading jumps while it is worn: 5 ms either side were too few (2026-12-26, on a pair: it stayed at the end, half
+	// the LEDs seen). A flash of 2.1 ms, the light what the exposure got of it.
+	for (const int jump : {4000, 7000, -7000, 10000}) {
+		Phase q(Phase::kRange, 0);
+		int asked[3] = {-15000, -15000, -15000}, late = 0;
+		double light = 0;
+		for (int i = 0; i < 1200; i++) {
+			const int best = i < 200 ? -15000 : -15000 + jump, used = asked[2];
+			const double l = std::max(0.0, std::min(1.0, (1250 - fabs(used - best)) / 400.0));
+			asked[2] = asked[1], asked[1] = asked[0], asked[0] = q.Step(used, l > 0.1, l);
+			if (i >= 900)
+				late += l > 0.1, light += l / 300;
+		}
+		CHECK(late > 285 && light > 0.8);
+	}
+}
+
 int main()
 {
+	TestOneFlash();
 	TestPhase();
 	// the packet that lights a frame set was asked for two frame sets before: the loop must not hunt
 	for (const double d : {0.3, 0.5, 0.8, 1.2, 2.0}) {

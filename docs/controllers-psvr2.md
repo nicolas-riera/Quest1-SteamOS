@@ -1,13 +1,14 @@
 # PlayStation VR2 Sense controllers (issue #80)
 
-Scouted 2026-12-25 from public sources only. **No controller is at hand: nothing here was tried on one.**
+Scouted 2026-12-25 from public sources only, then made to work on a contributor's pair on 2026-12-26: "In SteamVR" below says what works.
+The sections before "Measured on a pair" are the study as it was written, before any controller was at hand.
 
 Marks: **[R]** read in source code (ours, or Monado's at the commit in `src/q1sense/NOTICE.md`), **[M]** measured or reported
 by others (link), **[G]** guessed.
 
 ## Verdict
 
-Doable, with one big "if" and one piece missing.
+Doable, with one big "if" (settled: the cameras see the LEDs) and one piece missing (since measured).
 
 - No wall was found on the link or the protocol: Monado drives them on Linux from an ordinary Bluetooth host, with no
   secret, key exchange of its own or challenge [R]. The input report ends with an 8-byte field Monado names `aes_cmac`: the
@@ -15,7 +16,7 @@ Doable, with one big "if" and one piece missing.
 - **The if:** that the Quest 1's cameras see the LEDs well enough. No wavelength was found published. Monado's author
   corrected the LED places with recordings from a Rift CV1's camera [R], so an infrared camera made for another headset sees
   them; the Quest's own have not been tried [G].
-- **The missing piece:** a LED model (17 places and normals) that we may publish. See "The LED model".
+- **The missing piece:** a LED model (17 places and normals) that we may publish. See "The LED model, measured".
 
 Done means 6DoF in SteamVR. Buttons and orientation alone (3DoF) is a much smaller first stage. A community wiki says that
 is all Monado's users get [M: [vronlinux](https://vronlinux.org/docs/hardware/psvr2/)], although the source now has a
@@ -147,7 +148,91 @@ Addresses and serial numbers stay out of what is sent to us.
 
 Steps 1 to 3 can also be done on any Linux PC with Bluetooth.
 
+## Measured on a pair (November 2026, by a contributor)
+
+On a Quest 1 under Horizon OS, with a program of their own; on SteamOS nothing has been run yet.
+
+- **The cameras see the LEDs** [M]: sharp dots on all four, at the controller frames' 38 us exposure there. This settles step 4's first half.
+- **The firmware takes a cycle of about 33 ms** [M]: flashes of 2.1 ms, 3000 ppm off the cameras' 30 a second, came into view
+  every ~11 s, as that difference gives. On a PC, 19.2 ms was kept to well under 1 us.
+- The LEDs light only from whole settings: the cycle, the flash's length, a new sequence number and a time. "All off" needs a cycle too [M].
+- At about 30 cm a camera sees 4 to 6 LEDs of a ring, so the tracker's limits have to go down with 17 LEDs [M].
+- Calibration (feature 0x05) reads well over Bluetooth. Setting the rate (0x08) failed, but that was Android's Bluetooth, which never answers
+  a HID SET_REPORT: to try again with BlueZ [M].
+
+**The LED model** was measured afterwards: see below. The measurements above used Sony's numbers through Monado's header; nothing of it is here.
+
+## The LED model, measured (2026-12-26)
+
+`src/q1sense/q1sense_leds.h`, from the Quest 1's own cameras: way 1 above, without naming the LEDs. The right controller was turned by hand
+for 80 s in front of the headset. What was recorded: the light spots of the four cameras, the head's poses and the IMU's samples, no picture.
+
+- **Solved from nothing**: spots followed from frame to frame, the controller's orientation from its IMU, its heading, its place in each frame
+  and the LEDs' places left open. A stretch of 2.5 s gave 14 LEDs, all of it 17. The spread of the cameras gives the scale.
+- **How good**: the recording's two halves, solved apart, are 0.36 mm from each other (median; 0.74 at worst). The left controller, solved from
+  its own 80 s, is 0.61 mm from the right one's mirror image (1.0 at worst).
+- **Which way each shines**: from the directions it was seen from and those it should have been seen from and was not. Three recordings.
+- **Where the IMU is**: from the accelerometer against the places the cameras gave, for each hand. It is not mirrored: 10 mm to a side.
+- **Checked against Monado's table** once the places were fixed, and none was moved toward it: 0.60 mm (median, 1.07 at worst) and 3 degrees.
+  Through the tracker, the two find a controller as often. The check did show that the left IMU's place, first taken from too little,
+  was wrong; it was measured again from the left controller's own recording.
+- Not checked: another pair. How much they differ from one to the next is not known.
+
+## In SteamVR (2026-12-26)
+
+- **q1wmrd reads them** (`RunSense`, `src/q1sense/q1sense_motion.h`) into the WMR controllers' slots, as one more kind, so the hand switch,
+  the hotswap, the tracker and Meta's stand-in are the same code. Their hidraw nodes are root's now, as the WMR ones.
+- **driver_quest1 gives them as Touch controllers**: the same buttons and touches (Square / Cross is X / A, Triangle / Circle Y / B, Create Menu).
+  Options, which a Touch controller lacks, is `/input/options` in a profile of their own (`quest1_sense_profile.json`), and how close the
+  fingers are is `/input/grip_sensor` and `/input/trigger_sensor`: just held, the grip one reads 0.7 to 1, so it moves the skeleton's fingers and
+  is not the grip's value. Their serials are not the WMR ones': Steam Link VR's shim moves those by 10 cm into the Touch's frame, where
+  these are already.
+- **Render models**: the Touch's, or the two folders `playstation_vr2_sense_left` and `_right` when the user puts them into
+  `/home/steamos/rendermodels`. `src/steamvr-quest1/sensemodel.py` makes them from the user's own PS VR2 app; none is in this repository.
+- **The parser holds on a pair** [M]: every button, touch and axis, no report refused in several minutes, 100 to 125 a second, gaps up to 65 ms.
+- **The IMU** is 45 degrees about x from the controller's axes, measured on a pair held level and then pointed up. Gyroscope and accelerometer
+  share their axes.
+- **The flash** is asked for at each frame set, a cycle of 33.3 ms from an absolute time, 2.1 ms long; the driver's phase search (`wmr_leds.h`)
+  finds the exposure. It may go 12 ms either side, as for the WMR ones: the clock's reading moves by several ms while worn. With 5 ms it
+  came to the end of its range and stayed there, about 10 LEDs seen instead of 20 (2026-12-26).
+- **The IMU's samples are 4 ms older than their time says**, against the cameras. Shaken at 30 rad/s that is 7 degrees. Taken off, a left
+  controller turned and shaken for 80 s was found in 88 % of the frame sets instead of 78, a right one swung in 63 instead of 59, as few
+  false ones (six replays each, a twelfth of the blobs left out at random).
+- **Where the handle is** around the IMU (`wmr_pose.h`): from our LEDs laid on the shell of the PS VR2 app's render
+  model, 1.9 mm off in the mean. Worn, the hands are where they should be.
+- **Asked every 8 ms** (an output report) a controller's samples come at 265 a second instead of 147, 5.5 ms late (median) instead of 11: the
+  Bluetooth chip fetches reports when it has something to send, as with the WMR ones.
+
+### The tracker's settings (2026-12-26)
+
+Chosen on 55 s of blobs, head poses and IMU samples (no picture) of a pair swung, aimed up and turned back at the wearer, replayed through
+the tracker. Each setting ran twice: on the recording, and with the controllers' own blobs taken out, where whatever is found is a lamp or a
+reflection. These were chosen with Monado's LED model, on the headset only, before ours was measured.
+
+| | Found | False |
+| --- | --- | --- |
+| The WMR controllers' settings, 0.2 m shown by the IMU | 63 % | 13 % |
+| LEDs seen up to 89 degrees from their normal | 70 % | 1.8 % |
+| the same, a search's score 4 higher (**in use**) | 69 % | 1.0 % |
+| looser residuals (1.2 and 0.9 px), looked for up to 10 cm off | 77 % | 21 % |
+
+- The loose ones were tried first, on the first column alone: worn, the controller followed lamps and was thrown by metres. Count both.
+- Less noise in the filter, since the IMU carries a controller four times better than it says, was no help either.
+- A new track checked against the IMU's double integral refused as many true ones (69 to 55 %) as it kept false ones out.
+- **Above the head it is not followed**, the ring towards the cameras (worn). The LEDs are in the pictures: with them switched off the upper left
+  camera lost about 3 of its spots and the upper right 4 or 5 (roughly: the head moved in between). A search wants 5 to 7. The cause is not
+  proven. Tried without effect: spots of up to 500 px instead of 150, and a hinted search's score of 22 when two cameras have three LEDs each;
+  lower scores there gave 3 to 8 % false. A strong lamp was in the upper cameras' view too.
+- **Up close** (under about 30 cm) it was lost: the limits were in pixels, and a LED's spot and a millimetre's error in its place both grow as it
+  comes near. Under 35 cm they now grow too, and a spot may have 600 px (`SenseTuning`, the Sense only). On a recording of it brought to the
+  headset (60 s): 52 % of the frame sets instead of 42, 121 fixes at 20 to 30 cm instead of 15, 0.6 % false; on the swung pair's 71 % instead
+  of 69. Either change alone gave next to nothing. Nearer than 20 cm it is still seldom found.
+  Worn, the same day: it can be brought somewhat closer than before, and is still lost nearer than that.
+- Held still, a fix counts for 6 mm at best: 0.07 mm of shake instead of 0.20 (median).
+- Worn with our LED model and the two timings above, 2026-12-26: both hands followed through fast swings and found again after hard shaking.
+  One pair, one room.
+
 ## Not checked
 
-The wavelength; the firmware's behaviour with a 33 ms cycle; Steam's and SDL's handling of these ids; the PC's controller
-type string; `docs/development.md`'s index does not list this page yet.
+The wavelength; Steam's and SDL's handling of these ids; the PC's controller
+type string; another pair than the one measured; closer than 20 cm and above the head, where they are still lost.

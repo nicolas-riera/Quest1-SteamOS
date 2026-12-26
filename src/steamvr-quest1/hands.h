@@ -62,5 +62,8 @@ bool Read(int h, Frame *f);
 //! A hand holding nothing, fingers curled by 0..1 (thumb, index, middle, ring, pinky): for a controller's skeleton.
 //! False until the skeleton resources are loaded.
 bool CurledBones(int h, const float curl[5], vr::VRBoneTransform_t out[kBones]);
+//! The same hand holding a controller: those bones have the wrist at the origin, and SteamVR takes the origin for the controller's raw pose,
+//! 16 cm in front of the wrist.
+bool HoldingBones(int h, const float curl[5], vr::VRBoneTransform_t out[kBones]);
 
 } // namespace q1hands

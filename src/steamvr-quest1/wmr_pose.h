@@ -13,6 +13,8 @@
 #endif
 #include <cstdint>
 
+#include "../q1wmr/q1wmr_shm.h"
+
 namespace q1wmrpose {
 
 struct Q
@@ -47,14 +49,14 @@ inline Pose Compose(const Pose &a, const Pose &b) // b in a's frame
 }
 
 // [kind: Q1WMR_KIND_*, q1wmr_shm.h][hand]
-static const Pose kAim[4][2] = {
+static const Pose kAim[Q1WMR_KINDS][2] = {
     {},
     {{{0.994056, 0, 0.108867, 0}, {-0.014322, 0.018838, 0}}, {{0.994056, 0, -0.108867, 0}, {0.014322, 0.018838, 0}}},
     {{{0.971366, -0.076448, -0.017649, 0.224258}, {-0.020508, 0.018774, 0}},
      {{0.971366, -0.076448, 0.017649, -0.224258}, {0.020508, 0.018774, 0}}},
     {{{1, 0, 0, 0}, {0, 0, 0}}, {{1, 0, 0, 0}, {0, 0, 0}}},
 };
-static const Pose kAimGrip[4][2] = {
+static const Pose kAimGrip[Q1WMR_KINDS][2] = {
     {},
     {{{0.953717, 0.300706, 0, 0}, {0, -0.026310, 0.078693}}, {{0.953717, 0.300706, 0, 0}, {0, -0.026310, 0.078693}}},
     {{{0.953717, 0.300706, 0, 0}, {0, -0.079738, -0.035449}}, {{0.953717, 0.300706, 0, 0}, {0, -0.079738, -0.035449}}},
@@ -66,6 +68,11 @@ static const Pose kAimGrip[4][2] = {
 //! in that frame.
 inline Pose GripInBody(uint32_t kind, int hand, const V &ring)
 {
+	// The Sense is a Touch controller to SteamVR: the pose wanted is the Touch's raw one, whose aim is 39 degrees down from its
+	// -z (openxr_aim in both controllers' render models). Its IMU is in the handle, (-5, -5, 104) mm in that frame. From the
+	// LEDs laid on the shell of the PS VR2 app's model, the same for both hands to 2 mm (2026-12-26).
+	if (kind == Q1WMR_KIND_SENSE)
+		return {{0.923880, 0.382683, 0, 0}, {0.005, 0.0771, -0.0700}};
 	return Compose(Compose(Pose{Q{}, ring}, kAim[kind][hand]), kAimGrip[kind][hand]);
 }
 

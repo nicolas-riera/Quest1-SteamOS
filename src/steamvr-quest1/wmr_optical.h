@@ -288,8 +288,13 @@ struct Params
 	int maxTries = 2000;       //!< candidates a search may try
 	int maxShifts = 150;       //!< and a track
 	double blobPx = 0.5;       //!< a blob's place is this good (one standard deviation)
+	double nearM = 0;          //!< m: closer than this the limits in pixels grow as the LEDs do (Near)
 	double maxTilt = 0.14;     //!< a pose whose tilt is further from the IMU's is refused
 };
+
+//! How much wider the limits in pixels are for a LED this far away. Its place on the controller is known to about a millimetre and
+//! its spot is as big as the LED: both are more pixels up close.
+inline double Near(double nearM, double dist) { return dist < nearM ? nearM / std::max(dist, 0.05) : 1; }
 
 //! How sure the orientation given to a search or a track is: the inverse of its variance about each world axis (1/rad^2)
 struct OriInfo
@@ -334,7 +339,7 @@ inline double RayAngle(const V3 &a, const V3 &b) { return atan2(a.Cross(b).Norm(
 
 //! Matches each LED a camera can see to the nearest free blob within radiusPx (each blob once: nearest pairs first).
 inline void MatchLeds(const Pose &P, const std::vector<Led> &leds, const std::vector<View> &views, double radiusPx,
-                      double facing, std::vector<Match> &out)
+                      double facing, double nearM, std::vector<Match> &out)
 {
 	out.clear();
 	struct Cand
@@ -347,7 +352,8 @@ inline void MatchLeds(const Pose &P, const std::vector<Led> &leds, const std::ve
 		const View &vw = views[v];
 		// both rays are unit: within radiusPx means a cosine above this one, so a dot product turns most pairs away
 		// before the angle's atan2 (2026-12-20: 12 % of the optical thread on the headset, in this loop)
-		const double lim = radiusPx / vw.f, cosLim = lim < M_PI ? cos(lim) - 1e-9 : -2;
+		const double radius = radiusPx * Near(nearM, (P.p - vw.centre).Norm());
+		const double lim = radius / vw.f, cosLim = lim < M_PI ? cos(lim) - 1e-9 : -2;
 		for (size_t i = 0; i < leds.size(); i++) {
 			V3 x, dir;
 			if (Seen(P, leds[i], vw.centre, x, dir) < facing)
@@ -356,7 +362,7 @@ inline void MatchLeds(const Pose &P, const std::vector<Led> &leds, const std::ve
 				if (vw.owner[b] >= 0 || dir.Dot(vw.rays[b]) < cosLim)
 					continue;
 				const double px = RayAngle(dir, vw.rays[b]) * vw.f;
-				if (px < radiusPx)
+				if (px < radius)
 					cand.push_back({px, Match{(int)v, (int)b, (int)i}});
 			}
 		}
@@ -413,13 +419,12 @@ inline void CholeskySolve(const double L[6][6], const double b[6], double x[6])
 
 /*
  * The most likely pose given the matched blobs (each good to blobPx) and the orientation known beforehand (prior, as sure
- * as info says): Gauss-Newton. r.pose is refined in place; r.rmsPx and r.cov are set.
+ * as info says): Gauss-Newton. r.pose is refined in place; r.rmsPx (as if at arm's length: Near) and r.cov are set.
  */
 inline void Refine(Result &r, const std::vector<Led> &leds, const std::vector<View> &views, const M3 &prior, const OriInfo &info,
                    const Params &prm, int iterations = 6)
 {
 	Pose &P = r.pose;
-	const double w2 = 1 / (prm.blobPx * prm.blobPx);
 	double L[6][6] = {};
 	for (int it = 0; it <= iterations; it++) {
 		double A[6][6] = {}, g[6] = {};
@@ -428,6 +433,7 @@ inline void Refine(Result &r, const std::vector<Led> &leds, const std::vector<Vi
 			const V3 rl = P.R * leds[mm.led].pos, to = P.p + rl - vw.centre;
 			const double dist = to.Norm();
 			const V3 d = to * (1 / dist), b = vw.rays[mm.blob];
+			const double sigma = prm.blobPx * Near(prm.nearM, dist), w2 = 1 / (sigma * sigma);
 			// residual: the LED's ray minus the blob's, in the blob ray's tangent plane (two axes), in pixels
 			const V3 e1 = b.Cross(fabs(b.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)).Unit(), e2 = b.Cross(e1);
 			for (const V3 &e : {e1, e2}) {
@@ -472,7 +478,8 @@ inline void Refine(Result &r, const std::vector<Led> &leds, const std::vector<Vi
 	double sq = 0;
 	for (const Match &mm : r.matches) {
 		const View &vw = views[mm.view];
-		const double a = RayAngle((P.p + P.R * leds[mm.led].pos - vw.centre).Unit(), vw.rays[mm.blob]) * vw.f;
+		const V3 to = P.p + P.R * leds[mm.led].pos - vw.centre;
+		const double a = RayAngle(to.Unit(), vw.rays[mm.blob]) * vw.f / Near(prm.nearM, to.Norm());
 		sq += a * a;
 	}
 	r.rmsPx = r.matches.empty() ? 0 : sqrt(sq / r.matches.size());
@@ -495,9 +502,8 @@ inline double LedVisibility(double cosAngle)
 
 //! How much likelier (natural log) the blobs are with the controller at this pose than as stray lights: each LED that
 //! should show counts for its blob (how close, against how crowded that image is), or against when it has none.
-inline double Score(const Result &r, const std::vector<Led> &leds, const std::vector<View> &views)
+inline double Score(const Result &r, const std::vector<Led> &leds, const std::vector<View> &views, double nearM)
 {
-	const double sigma = 0.6; // px
 	double s = 0;
 	std::vector<int> blobOf(leds.size() * views.size(), -1);
 	for (const Match &m : r.matches)
@@ -517,7 +523,7 @@ inline double Score(const Result &r, const std::vector<Led> &leds, const std::ve
 				continue;
 			const double p = c < 0 ? 0.02 : std::max(0.02, 0.75 * LedVisibility(c)); // 0.75: the hand, a dim LED
 			if (b >= 0) {
-				const double a = RayAngle(dir, vw.rays[b]) * vw.f;
+				const double a = RayAngle(dir, vw.rays[b]) * vw.f, sigma = 0.6 * Near(nearM, (x - vw.centre).Norm()); // px
 				s += log(p / (2 * M_PI * sigma * sigma) / stray) - a * a / (2 * sigma * sigma);
 			} else {
 				s += log(1 - p);
@@ -534,7 +540,7 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	Result r;
 	r.pose = start;
 	for (double radius : {prm.searchPx, prm.matchPx, prm.matchPx}) {
-		MatchLeds(r.pose, leds, views, radius, prm.facing, r.matches);
+		MatchLeds(r.pose, leds, views, radius, prm.facing, prm.nearM, r.matches);
 		if (r.matches.size() < 3)
 			return r;
 		Refine(r, leds, views, prior, info, prm);
@@ -544,19 +550,19 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	r.ok = r.tiltErr <= prm.maxTilt;
 	// and how far the orientation is from the one known beforehand
 	const V3 e = Log(r.pose.R * prior.T());
-	r.score = Score(r, leds, views) - ((e.x * e.x + e.z * e.z) * info.tilt + e.y * e.y * info.yaw) / 2;
+	r.score = Score(r, leds, views, prm.nearM) - ((e.x * e.x + e.z * e.z) * info.tilt + e.y * e.y * info.yaw) / 2;
 	return r;
 }
 
 //! How many LEDs a candidate pose explains (within px) in one view (only), or in all but one (skip)
 inline int CountExplained(const Pose &P, const std::vector<Led> &leds, const std::vector<View> &views, double px, double facing,
-                          const View *only = nullptr, const View *skip = nullptr)
+                          double nearM, const View *only = nullptr, const View *skip = nullptr)
 {
 	int n = 0;
 	for (const View &vw : views) {
 		if (vw.rays.empty() || (only && &vw != only) || &vw == skip)
 			continue;
-		const double lim2 = px * px / (vw.f * vw.f), cosLim = 1 - lim2 / 2;
+		const double lim = px * Near(nearM, (P.p - vw.centre).Norm()) / vw.f, cosLim = 1 - lim * lim / 2;
 		for (const Led &l : leds) {
 			V3 x, dir;
 			if (Seen(P, l, vw.centre, x, dir) < facing)
@@ -679,10 +685,10 @@ inline Result Search(const M3 &imu, double tiltSigma, const std::vector<Led> &le
 						if (Seen(P, leds[pr.i], vw.centre, x, dir) < prm.facing || Seen(P, leds[pr.j], vw.centre, x, dir) < prm.facing)
 							continue;
 						tries++;
-						int count = CountExplained(P, leds, views, prm.searchPx, prm.facing, &vw);
+						int count = CountExplained(P, leds, views, prm.searchPx, prm.facing, prm.nearM, &vw);
 						if (count < 3)
 							continue;
-						count += CountExplained(P, leds, views, prm.searchPx, prm.facing, nullptr, &vw);
+						count += CountExplained(P, leds, views, prm.searchPx, prm.facing, prm.nearM, nullptr, &vw);
 						if (count >= 4 && best.Wants(count))
 							best.Add(count, P);
 					}
@@ -711,7 +717,7 @@ inline Result Track(const Pose &predicted, const std::vector<Led> &leds, const s
                     double radiusPx, const Params &prm)
 {
 	Candidates best(prm.candidates);
-	best.Add(CountExplained(predicted, leds, views, prm.searchPx, prm.facing), predicted);
+	best.Add(CountExplained(predicted, leds, views, prm.searchPx, prm.facing, prm.nearM), predicted);
 	std::vector<V3> tried{predicted.p};
 	for (const View &vw : views) {
 		const double lim2 = radiusPx * radiusPx / (vw.f * vw.f), cosLim = 1 - lim2 / 2;
@@ -733,7 +739,7 @@ inline Result Track(const Pose &predicted, const std::vector<Led> &leds, const s
 				if ((int)tried.size() >= prm.maxShifts)
 					continue;
 				tried.push_back(P.p);
-				const int n = CountExplained(P, leds, views, prm.searchPx, prm.facing);
+				const int n = CountExplained(P, leds, views, prm.searchPx, prm.facing, prm.nearM);
 				if (best.Wants(n))
 					best.Add(n, P);
 			}

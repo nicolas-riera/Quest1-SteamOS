@@ -225,6 +225,50 @@ static void TestBlobs()
 			best = std::min(best, hypot(p.x - (60 + 45 * i), p.y - 250.4));
 		CHECK(best < 0.5);
 	}
+
+	// a LED held close: a spot too large for one at arm's length
+	for (auto &row : img)
+		for (uint8_t &p : row)
+			p = 4;
+	for (int y = -10; y <= 10; y++)
+		for (int x = -10; x <= 10; x++)
+			if (x * x + y * y <= 100)
+				img[200 + y][300 + x] = 200;
+	f.Find(&img[0][0], 640, 480, 640, b);
+	CHECK(b.empty());
+	f.Find(&img[0][0], 640, 480, 640, b, q1blobs::Limits{600, 36});
+	CHECK(b.size() == 1 && hypot(b[0].x - 300, b[0].y - 200) < 0.3);
+}
+
+//! LEDs that are a millimetre or two from where the model has them: no matter at arm's length, too far off in pixels up close
+static void TestNear()
+{
+	const std::vector<Led> model = Ring(1);
+	std::vector<Led> real = model;
+	g_seed = 5;
+	for (Led &l : real)
+		l.pos = l.pos + V3(N(), N(), N()) * 0.001;
+	Params arm, close;
+	close.nearM = 0.35;
+	auto fit = [&](double dist, const Params &prm) {
+		View v;
+		v.cam = &g_cam[0], v.f = g_cam[0].f, v.centre = g_cam[0].t, v.worldFromCam = g_cam[0].R;
+		Pose P;
+		P.R = Turn(0.4, 0.3, 0);
+		P.p = v.centre + v.worldFromCam * V3(0, 0, dist) - P.R * kRing[1];
+		for (const Led &l : real) {
+			V3 x, d;
+			if (Seen(P, l, v.centre, x, d) > 0.2)
+				v.rays.push_back(d), v.amplitude.push_back(100), v.owner.push_back(-1);
+		}
+		const std::vector<View> views{v};
+		return Fit(P, model, views, P.R, OriInfo{1e3, 1e3}, prm);
+	};
+	const Result far0 = fit(0.6, arm), far1 = fit(0.6, close), near0 = fit(0.15, arm), near1 = fit(0.15, close);
+	CHECK(far0.rmsPx < 0.6 && far0.rmsPx == far1.rmsPx && far0.score == far1.score); // unchanged beyond nearM
+	CHECK(near0.rmsPx > 0.6);
+	CHECK(near1.rmsPx < 0.6 && near1.inliers >= near0.inliers && near1.score > near0.score);
+	CHECK(SenseTuning().prm.nearM > 0 && SenseTuning().bigSpots && !Tuning().prm.nearM && !Tuning().bigSpots);
 }
 
 //! The tiles' medians by counting give what std::nth_element gave (the finder's output must not change)
@@ -319,6 +363,7 @@ int main()
 	TestSound();
 	Cameras();
 	TestBlobs();
+	TestNear();
 	V3 lamps[40];
 	g_seed = 99;
 	for (V3 &l : lamps)

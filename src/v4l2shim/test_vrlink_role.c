@@ -39,6 +39,10 @@ int main(void)
 	CHECK(quest1_vrlink_role("WindowsMR: 0x045E/0x065D", NULL) == OTHER);
 	CHECK(quest1_vrlink_role("Some tracker", "LHR-Left") == OTHER); // only our own serials
 	CHECK(quest1_vrlink_role(NULL, NULL) == OTHER);
+	// a PS VR2 Sense: its hand from its model, its pose left as it is (the Touch's frame already)
+	CHECK(quest1_vrlink_role("PlayStation VR2 Sense (Left)", "QUEST1-Sense-Left") == LEFT);
+	CHECK(quest1_vrlink_role("PlayStation VR2 Sense (Right)", "QUEST1-Sense-Right") == RIGHT);
+	CHECK(!quest1_vrlink_is_wmr("QUEST1-Sense-Left"));
 	CHECK(quest1_vrlink_is_wmr("QUEST1-WMR-Left") && !quest1_vrlink_is_wmr("VRLINKQ1_Controller_Left") &&
 	      !quest1_vrlink_is_wmr(NULL));
 	// A WMR grip, as driver_quest1 gives it, turned into the Touch's raw frame: that raw frame's openxr_grip

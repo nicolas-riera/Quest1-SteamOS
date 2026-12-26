@@ -94,6 +94,9 @@ public:
 	//! the IMU's orientation: how fast its heading and its tilt stray (radians a second, and per radian turned)
 	double yawRate = 0.001, yawTurn = 0.005, tiltRate = 0.002, tiltTurn = 0.003, tiltMax = 0.05;
 	double yawMax = 3;
+	//! A fix's place is no better than this (the head's pose, the cameras' calibration), m; and than stillFixM while the
+	//! controller is held still, less and less so up to stillGyro (rad/s): its errors are then all there is to see
+	double fixM = 0.001, stillFixM = 0.001, stillGyro = 0.5;
 
 	void Imu(const ImuSample &s)
 	{
@@ -151,7 +154,7 @@ public:
 		if (!StateAt(tc, s, imu, g) || !s.started)
 			return 0;
 		const V3 d = r.pose.p - s.p;
-		return sqrt(std::max(0.0, d.Dot(Inverse(Sum(s.pp, FixCov(r))) * d)));
+		return sqrt(std::max(0.0, d.Dot(Inverse(Sum(s.pp, FixCov(r, 0))) * d)));
 	}
 
 	//! A fix at a past capture time. fresh: the filter starts again from it (a search's). False when no sample is old
@@ -169,7 +172,7 @@ public:
 		State tmp;
 		if (!StateAt(tc, tmp, imu, g))
 			return false;
-		const M3 R = FixCov(r);
+		const M3 R = FixCov(r, std::max(0.0, 1 - g.Norm() / stillGyro));
 		if (fresh || !s.started) {
 			const bool had = s.started;
 			const V3 b = s.b;
@@ -234,14 +237,15 @@ private:
 	static constexpr double kMostBias = 2; //!< m/s^2: the accelerometer's scale and a tilt of 5 degrees make 1
 	static constexpr double kRestGyro = 0.12, kRestAcc = 0.5; //!< rad/s, m/s^2: a hand holding it still stays under
 
-	static M3 FixCov(const Result &r)
+	//! held: 1 held still, 0 turning
+	M3 FixCov(const Result &r, double held) const
 	{
 		M3 R;
 		for (int i = 0; i < 3; i++)
 			for (int j = 0; j < 3; j++)
 				R.m[i][j] = r.cov[3 + i][3 + j];
 		for (int i = 0; i < 3; i++)
-			R.m[i][i] += 1e-6; // 1 mm: the head's pose, the cameras' calibration
+			R.m[i][i] += pow(fixM + (stillFixM - fixM) * held, 2);
 		return R;
 	}
 

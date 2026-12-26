@@ -48,16 +48,47 @@ struct Belief
 	bool operator()(const Result &r) const { return r.ok && r.inliers >= inliers && r.rmsPx <= rmsPx && r.score >= score; }
 };
 
+//! How a kind of controller is looked for
+struct Tuning
+{
+	Params prm;
+	Belief tracked{4, 0.9, 10}, hinted{5, 0.6, 22}, free{7, 0.6, 32}, doubtful{6, 0.6, 24};
+	double trackMaxSigma = 0.06; //!< m: looked for where the filter has it while it is this sure
+	double shownSigma = 0.06;    //!< m: and shown there, by the IMU alone, before it is said to be out of sight
+	double stillFixM = HandFilter().stillFixM;
+	bool bigSpots = false;       //!< its LEDs are larger than kMaxArea up close (wmr.cpp)
+	void Set(HandFilter &f) const { f.stillFixM = stillFixM; }
+};
+
+//! The PS VR2 Sense: 17 LEDs behind a plastic that spreads their light, seen from almost beside them. Chosen on a recording of a
+//! pair swung, aimed up and turned back at the wearer (55 s, 2026-12-26), twice over: as it is, and with the controllers' own blobs
+//! taken out, where whatever is found is a lamp or a reflection. As here 69 % of the frame sets and 1 % false; with the WMR ones'
+//! angle 63 and 13. Looser residuals (1.2 and 0.9 px, 10 cm) found 77 %, and 21 % false: worn, the controller was thrown by metres.
+inline Tuning SenseTuning()
+{
+	Tuning t;
+	t.prm.facing = 0.02;
+	t.hinted.score = 26, t.free.score = 36;
+	// Its IMU carries it well: with the fixes held back it was 16 mm off after 0.5 s (median; 82 when faster than 1 m/s), a quarter
+	// of what the filter says. So it is shown for longer without one.
+	t.shownSigma = 0.2;
+	// Few LEDs, and not the same ones from one frame set to the next: held still it shook by 0.20 mm (median), 0.07 with this.
+	t.stillFixM = 0.006;
+	// Held close its LEDs are wide spots, and a millimetre in their places more than a pixel: with the limits of arm's length it was
+	// lost there. On a recording of it brought to the headset (60 s): 52 % of the frame sets instead of 42, 121 fixes at 20 to 30 cm
+	// instead of 15, as few false ones. Either change alone does little.
+	t.prm.nearM = 0.35, t.bigSpots = true;
+	return t;
+}
+
 class Tracker
 {
 public:
-	Params prm;
-	Belief tracked{4, 0.9, 10}, hinted{5, 0.6, 22}, free{7, 0.6, 32}, doubtful{6, 0.6, 24};
+	Tuning tuning[2];
 	//! against what is known (a heading it was followed with, a place it can't have left so fast): a controller at rest,
 	//! its LEDs dark, once took 8 LEDs of the other one 25 cm away, 155 degrees off its own heading
 	Belief strong{10, 0.6, 50};
 	int searches = 0;            //!< run by the last Step
-	double trackMaxSigma = 0.06; //!< m: looked for where the filter has it while it is this sure
 	double reachM = 1.25;        //!< from the head: Microsoft's limit
 	double apartM = 0.05;        //!< two rings' centres can't be closer (they are 12 cm wide)
 
@@ -94,7 +125,7 @@ public:
 		Estimate e[2];
 		bool known[2];
 		for (int h = 0; h < 2; h++)
-			known[h] = todo[h] && filter[h].Predict(t, e[h]) && e[h].posSigma < trackMaxSigma;
+			known[h] = todo[h] && filter[h].Predict(t, e[h]) && e[h].posSigma < tuning[h].trackMaxSigma;
 		const int first = known[1] && (!known[0] || e[1].posSigma < e[0].posSigma);
 		for (const int h : {first, 1 - first})
 			if (known[h]) {
@@ -103,8 +134,8 @@ public:
 				for (const View &v : views)
 					dist = std::min(dist, (e[h].pose.p - v.centre).Norm());
 				const double radius = std::max(6.0, std::min(40.0, 191 * 3 * e[h].posSigma / std::max(0.1, dist)));
-				const Result r = Track(e[h].pose, leds[h], views, info, radius, prm);
-				if (tracked(r) && Place(h, r, views, out, false) && filter[h].Innovation(t, r) < 5)
+				const Result r = Track(e[h].pose, leds[h], views, info, radius, tuning[h].prm);
+				if (tuning[h].tracked(r) && Place(h, r, views, out, false) && filter[h].Innovation(t, r) < 5)
 					Take(h, r, Sighting::kTracked, views, t, out);
 			}
 		// a doubtful pose of the frame set before, looked for where it was
@@ -113,8 +144,8 @@ public:
 				Pose p;
 				p.R = RotY(pendingYaw[h]) * imu[h], p.p = pendingP[h];
 				if (t - pendingNs[h] < 100000000) {
-					const Result r = Track(p, leds[h], views, OriInfo{1 / (0.03 * 0.03), 1 / (0.03 * 0.03)}, 25, prm);
-					if (hinted(r) && Place(h, r, views, out, true))
+					const Result r = Track(p, leds[h], views, OriInfo{1 / (0.03 * 0.03), 1 / (0.03 * 0.03)}, 25, tuning[h].prm);
+					if (tuning[h].hinted(r) && Place(h, r, views, out, true))
 						Take(h, r, Sighting::kFree, views, t, out);
 				}
 				pendingNs[h] = 0;
@@ -148,7 +179,7 @@ public:
 				continue;
 			if (!Place(h, found[h], views, out, true))
 				continue;
-			if (w == Sighting::kFree && !free(found[h])) {
+			if (w == Sighting::kFree && !tuning[h].free(found[h])) {
 				pendingNs[h] = t, pendingP[h] = found[h].pose.p, pendingYaw[h] = YawBetween(found[h].pose.R, imu[h]);
 				continue;
 			}
@@ -178,6 +209,7 @@ private:
 	//! since it was found, the more it takes (a wrong first pose must not keep the right one out: 2026-12-20, 60 s lost)
 	bool Outweighs(int h, const Result &r) const
 	{
+		const Belief &free = tuning[h].free;
 		return strong(r) || (free(r) && r.score > free.score + trust[h]);
 	}
 	//! a search: with the heading last known while it is, every third time with any (it may be wrong)
@@ -190,12 +222,12 @@ private:
 		const M3 ori = oriented ? e.pose.R : imu;
 		const double tilt = oriented ? std::max(0.01, std::min(0.035, 2 * e.tiltSigma)) : 0.035, none = 0;
 		if (oriented && filter[h].Heading(t, yaw, sigma) && sigma < 0.35 && misses[h] % 3 != 2) {
-			r = Search(ori, tilt, leds[h], views, prm, &none, 3 * sigma + 0.05, (unsigned)misses[h]);
-			return hinted(r) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kHinted : Sighting::kNone;
+			r = Search(ori, tilt, leds[h], views, tuning[h].prm, &none, 3 * sigma + 0.05, (unsigned)misses[h]);
+			return tuning[h].hinted(r) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kHinted : Sighting::kNone;
 		}
-		r = Search(ori, tilt, leds[h], views, prm, nullptr, M_PI, (unsigned)misses[h]);
+		r = Search(ori, tilt, leds[h], views, tuning[h].prm, nullptr, M_PI, (unsigned)misses[h]);
 		// doubtful ones only once a heading is known: the same lamps give the same wrong pose on the next frame set too
-		return (free(r) || (oriented && doubtful(r))) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kFree : Sighting::kNone;
+		return (tuning[h].free(r) || (oriented && tuning[h].doubtful(r))) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kFree : Sighting::kNone;
 	}
 	//! whether the controller can be there: within reach, not inside the other one nor a Touch controller, and seen well
 	//! enough for a pose next to a Touch controller (search: found by a search, not tracked from where it was)

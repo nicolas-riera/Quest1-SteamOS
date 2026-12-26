@@ -10,6 +10,8 @@
 //   to the next, and for a moment without any, with the IMU (wmr_fusion.h). Lost for longer, the controller is held where
 //   it was, its orientation still the IMU's, as Windows does. From 2026-12-19 Meta's tracking service did it, the WMR
 //   controllers in the Touch controllers' place: it took one for the other, and the Touch controllers were lost with it.
+// The PlayStation VR2 Sense ones (docs/controllers-psvr2.md) come the same way and are given as Touch controllers, whose
+// buttons and touches they have.
 // Poses are in the OpenXR local space, as the Touch controllers' (Quest1FrameApply puts them in SteamVR's raw one).
 // LEDs: their brightness is set at every frame set from what the cameras see of them, as on Windows (wmr_leds.h).
 // Haptics: SteamVR's vibration events go to q1wmrd through the shared memory (amplitude, duration, a counter).
@@ -22,6 +24,8 @@
 #include "../q1wmr/q1wmr_shm_map.h"
 #include "camera.h"
 #include "chaperone_frame.h"
+#include "controller_kind.h"
+#include "hands.h"
 #include "quest1_camera_ring.h"
 #include "wmr_blobs.h"
 #include "wmr_leds.h"
@@ -70,7 +74,7 @@ void WLog(const char *fmt, ...)
 		VRDriverLog()->Log(buf);
 }
 
-const char *const kKindName[4] = {"", "reference", "odyssey", "g2"};
+const char *const kKindName[Q1WMR_KINDS] = {"", "reference", "odyssey", "g2", "sense"};
 
 enum Comp
 {
@@ -93,11 +97,19 @@ enum Comp
 	C_PAD_LOWER_TOUCH,
 	C_PAD_UPPER_CLICK,
 	C_PAD_UPPER_TOUCH,
+	C_PRIMARY_TOUCH, // the Sense's
+	C_SECONDARY_TOUCH,
+	C_TRIGGER_TOUCH,
+	C_GRIP_TOUCH,
+	C_STICK_TOUCH,
+	C_GRIP_SENSOR, // how close the fingers are to the grip button and to the trigger
+	C_TRIGGER_SENSOR,
 	C_COUNT
 };
 bool IsScalar(int c)
 {
-	return c == C_TRIGGER_VALUE || c == C_GRIP_VALUE || c == C_STICK_X || c == C_STICK_Y || c == C_PAD_X || c == C_PAD_Y;
+	return c == C_TRIGGER_VALUE || c == C_GRIP_VALUE || c == C_STICK_X || c == C_STICK_Y || c == C_PAD_X || c == C_PAD_Y ||
+	       c == C_GRIP_SENSOR || c == C_TRIGGER_SENSOR;
 }
 
 class WmrController : public ITrackedDeviceServerDriver
@@ -106,7 +118,9 @@ public:
 	WmrController(int hand, uint32_t kind) : hand(hand), kind(kind), role(hand)
 	{
 		// one device per hand and kind (wmr.cpp, Loop): the reference design's serial as before
-		serial = std::string("QUEST1-WMR-") + (hand ? "Right" : "Left") +
+		// (a Sense is no "QUEST1-WMR-": Steam Link VR's shim moves those from the grip to the Touch's frame, where it is already;
+		// its hand was 10 cm too far forward on the PC, 2026-12-26)
+		serial = std::string(kind == Q1WMR_KIND_SENSE ? "QUEST1-Sense-" : "QUEST1-WMR-") + (hand ? "Right" : "Left") +
 		         (kind == Q1WMR_KIND_ODYSSEY ? "-Odyssey" : kind == Q1WMR_KIND_G2 ? "-G2" : "");
 	}
 	virtual ~WmrController() = default;
@@ -117,20 +131,28 @@ public:
 		id = objectId;
 		PropertyContainerHandle_t c = VRProperties()->TrackedDeviceToPropertyContainer(id);
 		CVRPropertyHelpers *p = VRProperties();
-		const bool g2 = kind == Q1WMR_KIND_G2;
-		static const char *const model[4] = {"", "WindowsMR: 0x045E/0x065B", "WindowsMR: 0x045E/0x065D",
-		                                     "WindowsMR: 0x045E/0x066A"};
+		const bool g2 = kind == Q1WMR_KIND_G2, sense = kind == Q1WMR_KIND_SENSE;
+		const char *const model[Q1WMR_KINDS] = {"", "WindowsMR: 0x045E/0x065B", "WindowsMR: 0x045E/0x065D",
+		                                      "WindowsMR: 0x045E/0x066A",
+		                                      hand ? "PlayStation VR2 Sense (Right)" : "PlayStation VR2 Sense (Left)"};
 		p->SetStringProperty(c, Prop_ModelNumber_String, model[kind]);
 		p->SetStringProperty(c, Prop_SerialNumber_String, Serial());
-		p->SetStringProperty(c, Prop_ManufacturerName_String, "WindowsMR");
+		p->SetStringProperty(c, Prop_ManufacturerName_String, sense ? "Sony" : "WindowsMR");
 		p->SetStringProperty(c, Prop_TrackingSystemName_String, "quest1");
-		char rm[64];
+		char rm[128];
 		snprintf(rm, sizeof(rm), "{quest1}quest1_wmr_%s_%s", kKindName[kind], hand ? "right" : "left");
+		if (sense) {
+			const std::string own = q1kind::SenseRenderModel(!hand);
+			const bool have = access(("/opt/quest1-steamvr/quest1/resources/rendermodels/" + own + "/" + own + ".json").c_str(), R_OK) == 0;
+			snprintf(rm, sizeof(rm), "%s", have ? ("{quest1}" + own).c_str() : q1kind::RenderModel(q1kind::QUEST1, !hand));
+		}
 		p->SetStringProperty(c, Prop_RenderModelName_String, rm);
 		p->SetStringProperty(c, Prop_RegisteredDeviceType_String, (std::string("quest1/") + Serial()).c_str());
 		p->SetStringProperty(c, Prop_InputProfilePath_String,
-		                     g2 ? "{quest1}/input/quest1_wmr_g2_profile.json" : "{quest1}/input/quest1_wmr_profile.json");
-		p->SetStringProperty(c, Prop_ControllerType_String, g2 ? "hpmotioncontroller" : "holographic_controller");
+		                     sense ? "{quest1}/input/quest1_sense_profile.json" // the Touch's and Options
+		                     : g2  ? "{quest1}/input/quest1_wmr_g2_profile.json" : "{quest1}/input/quest1_wmr_profile.json");
+		p->SetStringProperty(c, Prop_ControllerType_String,
+		                     sense ? "oculus_touch" : g2 ? "hpmotioncontroller" : "holographic_controller");
 		p->SetInt32Property(c, Prop_ControllerRoleHint_Int32, Role(role));
 		p->SetBoolProperty(c, Prop_DeviceCanPowerOff_Bool, false);
 		p->SetBoolProperty(c, Prop_WillDriftInYaw_Bool, false);
@@ -138,11 +160,13 @@ public:
 		for (auto &h : comp)
 			h = k_ulInvalidInputComponentHandle;
 		in->CreateBooleanComponent(c, "/input/system/click", &comp[C_SYSTEM]);
-		in->CreateBooleanComponent(c, "/input/application_menu/click", &comp[C_MENU]);
+		in->CreateBooleanComponent(c, !sense ? "/input/application_menu/click" : hand ? "/input/options/click" : "/input/menu/click", &comp[C_MENU]);
 		in->CreateScalarComponent(c, "/input/trigger/value", &comp[C_TRIGGER_VALUE], VRScalarType_Absolute,
 		                          VRScalarUnits_NormalizedOneSided);
-		in->CreateBooleanComponent(c, "/input/trigger/click", &comp[C_TRIGGER_CLICK]);
-		in->CreateBooleanComponent(c, "/input/grip/click", &comp[C_GRIP_CLICK]);
+		if (!sense) {
+			in->CreateBooleanComponent(c, "/input/trigger/click", &comp[C_TRIGGER_CLICK]);
+			in->CreateBooleanComponent(c, "/input/grip/click", &comp[C_GRIP_CLICK]);
+		}
 		// Steam Link VR reads the Touch's grip, a value: without it the reference controller's grip did nothing on the PC
 		// (user, 2026-12-20)
 		in->CreateScalarComponent(c, "/input/grip/value", &comp[C_GRIP_VALUE], VRScalarType_Absolute,
@@ -152,9 +176,30 @@ public:
 		in->CreateScalarComponent(c, "/input/joystick/y", &comp[C_STICK_Y], VRScalarType_Absolute,
 		                          VRScalarUnits_NormalizedTwoSided);
 		in->CreateBooleanComponent(c, "/input/joystick/click", &comp[C_STICK_CLICK]);
-		if (g2) {
+		if (g2 || sense) {
 			in->CreateBooleanComponent(c, hand ? "/input/a/click" : "/input/x/click", &comp[C_PRIMARY]);
 			in->CreateBooleanComponent(c, hand ? "/input/b/click" : "/input/y/click", &comp[C_SECONDARY]);
+			if (sense) {
+				in->CreateBooleanComponent(c, hand ? "/input/a/touch" : "/input/x/touch", &comp[C_PRIMARY_TOUCH]);
+				in->CreateBooleanComponent(c, hand ? "/input/b/touch" : "/input/y/touch", &comp[C_SECONDARY_TOUCH]);
+				in->CreateBooleanComponent(c, "/input/trigger/touch", &comp[C_TRIGGER_TOUCH]);
+				in->CreateBooleanComponent(c, "/input/grip/touch", &comp[C_GRIP_TOUCH]);
+				in->CreateBooleanComponent(c, "/input/joystick/touch", &comp[C_STICK_TOUCH]);
+				in->CreateScalarComponent(c, "/input/grip_sensor/value", &comp[C_GRIP_SENSOR], VRScalarType_Absolute,
+				                          VRScalarUnits_NormalizedOneSided);
+				in->CreateScalarComponent(c, "/input/trigger_sensor/value", &comp[C_TRIGGER_SENSOR], VRScalarType_Absolute,
+				                          VRScalarUnits_NormalizedOneSided);
+				// the hand, as the Touch controllers' (controllers.cpp): for the fingers
+				const float held[5] = {0.3f, 0.7f, 0.8f, 0.8f, 0.8f};
+				vr::VRBoneTransform_t bones[q1hands::kBones];
+				if (!q1hands::HoldingBones(hand, held, bones) ||
+				    in->CreateSkeletonComponent(c, hand ? "/input/skeleton/right" : "/input/skeleton/left",
+				                                hand ? "/skeleton/hand/right" : "/skeleton/hand/left", "/pose/raw",
+				                                VRSkeletalTracking_Partial, bones, q1hands::kBones, &skeleton) != VRInputError_None) {
+					skeleton = k_ulInvalidInputComponentHandle;
+					WLog("quest1: Sense %s controller: no hand skeleton\n", hand ? "right" : "left");
+				}
+			}
 		} else {
 			in->CreateScalarComponent(c, "/input/trackpad/x", &comp[C_PAD_X], VRScalarType_Absolute,
 			                          VRScalarUnits_NormalizedTwoSided);
@@ -216,6 +261,23 @@ public:
 		else
 			VRDriverInput()->UpdateBooleanComponent(comp[c], v != 0, 0);
 	}
+	//! The hand's fingers (thumb, index, middle, ring, pinky; 0 straight, 1 closed), smoothed; an update a time
+	void Fingers(const float target[5])
+	{
+		if (!activated || skeleton == k_ulInvalidInputComponentHandle)
+			return;
+		bool moved = false;
+		for (int i = 0; i < 5; i++) {
+			curl[i] += 0.5f * (target[i] - curl[i]);
+			moved |= std::fabs(curl[i] - curlSent[i]) > 0.01f;
+		}
+		vr::VRBoneTransform_t bones[q1hands::kBones];
+		if (!moved || !q1hands::HoldingBones(hand, curl, bones))
+			return;
+		memcpy(curlSent, curl, sizeof(curl));
+		for (const auto range : {VRSkeletalMotionRange_WithController, VRSkeletalMotionRange_WithoutController})
+			VRDriverInput()->UpdateSkeletonComponent(skeleton, range, bones, q1hands::kBones);
+	}
 	void Publish(const DriverPose_t &p)
 	{
 		{
@@ -241,6 +303,8 @@ public:
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 
 private:
+	VRInputComponentHandle_t skeleton = k_ulInvalidInputComponentHandle;
+	float curl[5] = {}, curlSent[5] = {-1, -1, -1, -1, -1}; //!< update thread's
 	VRInputComponentHandle_t comp[C_COUNT];
 	float last[C_COUNT];
 	std::mutex poseLock;
@@ -275,7 +339,7 @@ std::atomic<WmrController *> g_dev[2] = {{nullptr}, {nullptr}};
 //! One device per hand and kind, made when that kind first connects and kept for the driver's life (vrserver holds the
 //! pointer). One per hand alone kept the first kind's render model and input profile: after wmrfake's G2 and Odyssey, the
 //! user's reference controllers were shown as a G2 and an Odyssey (2026-12-20).
-WmrController *g_devs[2][4] = {};
+WmrController *g_devs[2][Q1WMR_KINDS] = {};
 
 //! Sets the LEDs' pulse q1wmrd asks each controller for (0: none)
 void SetLeds(int hand, uint32_t pulse)
@@ -528,7 +592,7 @@ private:
 
 bool Live(const q1wmr_controller &s, int64_t nowNs)
 {
-	return s.connected && s.kind >= Q1WMR_KIND_REFERENCE && s.kind <= Q1WMR_KIND_G2 && nowNs - s.time_ns < 1000000000;
+	return s.connected && s.kind >= Q1WMR_KIND_REFERENCE && s.kind < Q1WMR_KINDS && nowNs - s.time_ns < 1000000000;
 }
 
 //! The head at a capture, in the OpenXR local space
@@ -635,6 +699,7 @@ void OpticalLoop()
 	std::vector<q1opt::View> views;
 	q1opt::Tracker tracker;
 	TouchModels touchModels;
+	const double kTouchFacing = q1opt::Params().facing;
 	constexpr double kTouchPx = 4; // Meta's pose at the capture, interpolated: a few pixels
 	q1wmrleds::Brightness bright[2];
 	q1wmrleds::Phase phase[2];
@@ -686,11 +751,12 @@ void OpticalLoop()
 		}
 		const double t0 = Now();
 		views.clear();
+		const bool bigSpots = tracker.tuning[0].bigSpots || tracker.tuning[1].bigSpots;
 		for (uint32_t i = 0; i < slot->ncams && i < Q1CAM_MAX_CAMS; i++) {
 			const q1cam_ring_cam &rc = slot->cam[i];
 			if (!rc.present || rc.cam_id >= Q1CAM_MAX_CAMS || !camOk[rc.cam_id] || rc.width != 640 || rc.height != 480)
 				continue;
-			finder.Find(px + rc.offset, 640, 480, (int)rc.stride, blobs);
+			finder.Find(px + rc.offset, 640, 480, (int)rc.stride, blobs, bigSpots ? q1blobs::Limits{600, 36} : q1blobs::Limits());
 			q1opt::View v;
 			v.cam = &cams[rc.cam_id];
 			v.f = v.cam->f;
@@ -721,7 +787,11 @@ void OpticalLoop()
 			if (epoch[h] != g_epoch[h].load()) // in use again after a time put aside: started afresh
 				epoch[h] = g_epoch[h].load(), was[h] = false;
 			if (live[h] != was[h]) {
-				tracker.Forget(h), feed[h].Reset(), bright[h].Reset(), phase[h].Reset(), SetPhase(h, 0);
+				const bool sense = c[h].kind == Q1WMR_KIND_SENSE;
+				tracker.Forget(h), feed[h].Reset(), bright[h].Reset(), SetPhase(h, 0);
+				tracker.tuning[h] = sense ? q1opt::SenseTuning() : q1opt::Tuning();
+				tracker.tuning[h].Set(tracker.filter[h]);
+				phase[h] = sense ? q1wmrleds::Phase(q1wmrleds::Phase::kRange, 0) : q1wmrleds::Phase(); // one flash a cycle
 				if (live[h]) {
 					std::vector<q1opt::Led> leds;
 					for (uint32_t i = 0; i < c[h].led_count && i < Q1WMR_MAX_LEDS; i++) {
@@ -772,14 +842,14 @@ void OpticalLoop()
 				const std::vector<q1opt::Led> &l = models[f];
 				if (l.empty())
 					continue;
-				q1touch::Mark(tp, l, views, kTouchPx, tracker.prm.facing, false, seen[f], hit[f]);
+				q1touch::Mark(tp, l, views, kTouchPx, kTouchFacing, false, seen[f], hit[f]);
 				st.touchSeen[h][f] += seen[f], st.touchHit[h][f] += hit[f];
 				if (best < 0 || hit[f] * seen[best] > hit[best] * seen[f])
 					best = f;
 			}
 			if (best >= 0 && seen[best] >= 3 && 2 * hit[best] >= seen[best]) {
 				int s, k;
-				q1touch::Mark(tp, models[best], views, kTouchPx, tracker.prm.facing, true, s, k);
+				q1touch::Mark(tp, models[best], views, kTouchPx, kTouchFacing, true, s, k);
 				a.searchLeds = a.trackLeds = 0; // its LEDs are out: only a ring inside it is refused
 				st.touchKept[h][best]++;
 			}
@@ -853,11 +923,11 @@ void OpticalLoop()
 void Pressed(int hand, const q1wmr_controller &s, Quest1WmrIn &in)
 {
 	const uint32_t b = s.buttons;
-	const bool g2 = s.kind == Q1WMR_KIND_G2;
+	const bool sense = s.kind == Q1WMR_KIND_SENSE, g2 = s.kind == Q1WMR_KIND_G2 || sense; // face buttons, no trackpad
 	in.button = (b & (Q1WMR_BTN_HOME | Q1WMR_BTN_MENU | Q1WMR_BTN_STICK | Q1WMR_BTN_SQUEEZE)) || s.trigger >= 0.5f ||
-	            s.squeeze >= 0.5f || (g2 ? (b & (Q1WMR_BTN_PRIMARY | Q1WMR_BTN_SECONDARY)) != 0 : (b & Q1WMR_BTN_PAD_CLICK) != 0);
-	in.what = (b & Q1WMR_BTN_HOME) ? "Windows button" : (b & Q1WMR_BTN_MENU) ? "menu button"
-	          : s.trigger > 0.05f ? "trigger" : (b & Q1WMR_BTN_SQUEEZE) || s.squeeze > 0.05f ? "grip"
+	            (s.squeeze >= 0.5f && !sense) || (g2 ? (b & (Q1WMR_BTN_PRIMARY | Q1WMR_BTN_SECONDARY)) != 0 : (b & Q1WMR_BTN_PAD_CLICK) != 0);
+	in.what = (b & Q1WMR_BTN_HOME) ? (sense ? "PS button" : "Windows button") : (b & Q1WMR_BTN_MENU) ? "menu button"
+	          : s.trigger > 0.05f ? "trigger" : (b & Q1WMR_BTN_SQUEEZE) || (s.squeeze > 0.05f && !sense) ? "grip"
 	          : (b & Q1WMR_BTN_STICK) || s.stick[0] * s.stick[0] + s.stick[1] * s.stick[1] > 0.06f ? "thumbstick"
 	          : g2 && (b & Q1WMR_BTN_PRIMARY) ? (hand ? "A" : "X") : g2 && (b & Q1WMR_BTN_SECONDARY) ? (hand ? "B" : "Y")
 	          : !g2 && (b & (Q1WMR_BTN_PAD_CLICK | Q1WMR_BTN_PAD_TOUCH)) ? "trackpad" : nullptr;
@@ -867,7 +937,7 @@ void Pressed(int hand, const q1wmr_controller &s, Quest1WmrIn &in)
 //! took it is not the game's)
 void Update(WmrController *d, const q1wmr_controller &s, double now, bool hold)
 {
-	const bool g2 = d->kind == Q1WMR_KIND_G2;
+	const bool sense = d->kind == Q1WMR_KIND_SENSE, g2 = d->kind == Q1WMR_KIND_G2 || sense;
 	const uint32_t b = hold ? 0 : s.buttons;
 	if (hold) {
 		for (int c = 0; c < C_COUNT; c++)
@@ -878,15 +948,28 @@ void Update(WmrController *d, const q1wmr_controller &s, double now, bool hold)
 	d->Set(C_MENU, (b & Q1WMR_BTN_MENU) ? 1 : 0);
 	d->Set(C_TRIGGER_VALUE, s.trigger);
 	d->Set(C_TRIGGER_CLICK, s.trigger > 0.9f ? 1 : 0);
-	const bool grip = (b & Q1WMR_BTN_SQUEEZE) || s.squeeze > 0.9f;
+	const bool grip = (b & Q1WMR_BTN_SQUEEZE) || (s.squeeze > 0.9f && !sense); // (the Sense's fingers close: held, not gripped)
 	d->Set(C_GRIP_CLICK, grip ? 1 : 0);
-	d->Set(C_GRIP_VALUE, g2 ? s.squeeze : grip ? 1 : 0);
+	d->Set(C_GRIP_VALUE, g2 && !sense ? s.squeeze : grip ? 1 : 0);
 	d->Set(C_STICK_X, s.stick[0]);
 	d->Set(C_STICK_Y, s.stick[1]);
 	d->Set(C_STICK_CLICK, (b & Q1WMR_BTN_STICK) ? 1 : 0);
 	if (g2) {
 		d->Set(C_PRIMARY, (b & Q1WMR_BTN_PRIMARY) ? 1 : 0);
 		d->Set(C_SECONDARY, (b & Q1WMR_BTN_SECONDARY) ? 1 : 0);
+		d->Set(C_PRIMARY_TOUCH, (b & Q1WMR_BTN_PRIMARY_TOUCH) ? 1 : 0);
+		d->Set(C_SECONDARY_TOUCH, (b & Q1WMR_BTN_SECONDARY_TOUCH) ? 1 : 0);
+		d->Set(C_TRIGGER_TOUCH, (b & Q1WMR_BTN_TRIGGER_TOUCH) ? 1 : 0);
+		d->Set(C_GRIP_TOUCH, (b & Q1WMR_BTN_SQUEEZE_TOUCH) ? 1 : 0);
+		d->Set(C_STICK_TOUCH, (b & Q1WMR_BTN_STICK_TOUCH) ? 1 : 0);
+		if (sense) {
+			d->Set(C_GRIP_SENSOR, s.squeeze);
+			d->Set(C_TRIGGER_SENSOR, s.pad[0]);
+			const uint32_t thumb = Q1WMR_BTN_PRIMARY_TOUCH | Q1WMR_BTN_SECONDARY_TOUCH | Q1WMR_BTN_STICK_TOUCH;
+			const float grip = b & Q1WMR_BTN_SQUEEZE ? 1.0f : 0.9f * s.squeeze;
+			const float fingers[5] = {b & thumb ? 0.6f : 0.0f, std::max(0.5f * s.pad[0], 0.5f * (s.trigger > 0) + 0.5f * s.trigger), grip, grip, grip};
+			d->Fingers(fingers);
+		}
 	} else {
 		const bool touch = b & Q1WMR_BTN_PAD_TOUCH;
 		d->Set(C_PAD_X, touch ? s.pad[0] : 0);
@@ -967,6 +1050,11 @@ public:
 		p.qWorldFromDriverRotation.w = p.qRotation.w = p.qDriverFromHeadRotation.w = 1;
 		p.deviceIsConnected = true;
 		const double now = Now();
+		if (s.kind != kind) {
+			kind = s.kind;
+			tuning = kind == Q1WMR_KIND_SENSE ? q1opt::SenseTuning() : q1opt::Tuning();
+			tuning.Set(filter);
+		}
 		q1opt::Estimate e;
 		const bool known = filter.Predict(NowNs(), e);
 		// The IMU carries it while it is sure of it (about 0.4 s in motion). Then, given to Meta's tracking as its hand's
@@ -974,7 +1062,7 @@ public:
 		// of sight (user, 2026-12-20). Without (Meta's tracking has another controller for that hand, or none yet), it
 		// is held where it was, its orientation still the IMU's, as Windows does. (From 2026-12-20 evening to that night
 		// it was kept with the head by a model of ours, wmr_lost.h: not Meta's, the user refused it.)
-		const bool sure = known && e.posSigma < kSureM;
+		const bool sure = known && e.posSigma < tuning.shownSigma;
 		q1opt::Pose meta;
 		bool metaTracked = false;
 		double metaAge;
@@ -987,7 +1075,7 @@ public:
 		const bool metaValid = metaHas && metaAge < 0.25;
 		if (metaValid && metaTracked)
 			metaSeenAt = now;
-		if (sure && metaTracked && metaAge < 0.02) {
+		if (sure && e.posSigma < kSureM && metaTracked && metaAge < 0.02) {
 			link.Learn(e.pose, meta), off.push_back(link.Off(e.pose, meta)), raw.push_back((meta.p - e.pose.p).Norm());
 			Quest1WmrIn other;
 			if (Quest1WmrRead(!d->hand, other) && other.havePlace) // is it on the other hand's controller?
@@ -1090,6 +1178,8 @@ private:
 	q1opt::V3 lostAt; //!< where it was shown at the last change of source
 	q1vt::Shown shown;
 	q1vt::Link link;
+	uint32_t kind = 0;
+	q1opt::Tuning tuning; //!< its kind's
 	std::vector<double> off; //!< Meta's pose from ours, through the link, since the last log line
 	std::vector<double> raw; //!< the same, before the link
 	std::vector<double> rawOther; //!< Meta's pose from the other hand's controller

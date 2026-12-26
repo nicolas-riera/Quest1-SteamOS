@@ -106,6 +106,10 @@ inline const char *OwnRenderModel(Kind kind, bool left)
 	return left ? "quest1_controller_left" : "quest1_controller_right";
 }
 
+//! The PS VR2 Sense's own model: two folders the user puts into /home/steamos/rendermodels (our resources have links to them), the PS VR2
+//! app's through sensemodel.py. Sony's, so not in our files; its frame, aim and grip are the Touch's.
+inline const char *SenseRenderModel(bool left) { return left ? "playstation_vr2_sense_left" : "playstation_vr2_sense_right"; }
+
 //! The tip (the dashboard's laser) of the render model, left controller, relative to /pose/raw: degrees about x,
 //! metres (the right one mirrors x). SteamVR's oculus_quest_controller_left.json, oculus_quest2_controller_left.json and
 //! oculus_quest_plus_controller_left.json; their openxr_aim, openxr_grip and handgrip are the same, and the Quest 3's tip

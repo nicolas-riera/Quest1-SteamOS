@@ -87,7 +87,9 @@ public:
 	static constexpr int kHold = 2;        //!< frame sets on each phase looked at
 	static constexpr int kProbe[16] = {0, 1500, 0, -1500, 0, 3000, 0, -3000, 0, 4500, 0, -4500, 0, 6000, 0, -6000};
 
-	void Reset() { *this = Phase(); }
+	//! range: us it may go either side of the first; period: us between the flashes of a train, 0 when there is one
+	explicit Phase(int range = kRange, int period = kPeriod) : range(range), period(period) {}
+	void Reset() { *this = Phase(range, period); }
 	//! The phase kept, us from the exposure (0: not known yet)
 	int Kept() const { return centre; }
 	bool Looking() const { return unseen >= kHuntAfter; }
@@ -103,26 +105,29 @@ public:
 		unseen = seen ? 0 : unseen + 1;
 		if (unseen >= kHuntAfter) {
 			n[0] = n[1] = 0, sum[0] = sum[1] = 0;
-			return Clamp(centre + kProbe[(looked++ / kHold) % 16]);
+			const int k = looked++ / kHold, v = kProbe[k % 16];
+			// without a train's next flash to meet, every other round goes on to the ends of the range
+			const int beyond = period || k % 32 < 16 || !v ? 0 : v > 0 ? 6000 : -6000;
+			return Clamp(centre + v + beyond);
 		}
 		if (looked) { // found while looking: where it was found
 			looked = 0;
 			if (used)
-				centre = Clamp(used);
+				centre = Centre(used);
 			return Ask();
 		}
 		int d = used ? used - centre : 0; // within half a period: an asked phase may be on the train's next flash (Clamp)
-		if (d > kPeriod / 2)
-			d -= kPeriod;
-		else if (d < -kPeriod / 2)
-			d += kPeriod;
+		if (d > period / 2)
+			d -= period;
+		else if (d < -period / 2)
+			d += period;
 		const int side = d > kDither / 2 ? 0 : d < -kDither / 2 ? 1 : -1;
 		if (side >= 0 && (seen || unseen < kInView)) {
 			sum[side] += seen ? light : 0, n[side]++;
 			if (n[0] >= kSamples && n[1] >= kSamples) {
 				const double a = sum[0] / n[0], b = sum[1] / n[1];
 				if (a + b > 0)
-					centre = Clamp(centre + (int)std::lround(kGain * (a - b) / (a + b)));
+					centre = Centre(centre + (int)std::lround(kGain * (a - b) / (a + b)));
 				n[0] = n[1] = 0, sum[0] = sum[1] = 0;
 			}
 		}
@@ -132,17 +137,23 @@ public:
 private:
 	int Clamp(int v) const
 	{
-		if (v < home - kRange)
-			v += kPeriod;
-		else if (v > home + kRange)
-			v -= kPeriod;
+		if (v < home - range)
+			v = period ? v + period : home - range;
+		else if (v > home + range)
+			v = period ? v - period : home + range;
 		return std::max(-30000, std::min(-1, v)); // what q1wmrd takes
+	}
+	//! One flash a cycle: the range has ends, and the phase kept stays off them, or only one side is asked for and it never leaves
+	int Centre(int v) const
+	{
+		return period ? Clamp(v) : std::max(home - range + kDither, std::min(home + range - kDither, Clamp(v)));
 	}
 	int Ask()
 	{
 		flip = !flip;
 		return Clamp(centre + (flip ? kDither : -kDither));
 	}
+	int range, period;
 	int home = 0, centre = 0, unseen = 0, looked = 0, n[2] = {};
 	double sum[2] = {};
 	bool flip = false;
