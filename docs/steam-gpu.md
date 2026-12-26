@@ -12,6 +12,80 @@ GL_RENDERER: ANGLE (Qualcomm, Vulkan 1.1.128 (Adreno (TM) 540 (0x05040001)), Qua
 ```
 
 
+## 2026-12-26: Chromium flags, and what still holds Steam's VR UI
+
+Desk notes for [#47](https://github.com/nicolas-riera/Quest1-SteamOS/issues/47). The headset was not on USB for this
+pass: the numbers below are those already on this page and in [performance.md](performance.md) ("Steam's page at
+1280x720", 2026-12-25). Nothing new was measured.
+
+Steam's VR interface is CEF 126 (`steamwebhelper`), drawn off-screen and handed to SteamVR as overlays. The GPU
+process draws with ANGLE Vulkan on the Adreno. Chromium reads each frame back; the browser uploads it; vrclient
+copies it into the overlay; Monado samples that texture in the warp. The panels can stay at 72-104 Hz while the
+page itself updates much more slowly. That is the chop: scrolling and hover only look as smooth as new page frames.
+
+Over a 104 Hz stream, with the library moved every page frame (performance.md, 2026-12-25):
+
+| Page size | Page frames/s | GPU per page frame | Time until the frame is done |
+| --- | ---: | ---: | ---: |
+| 1920x1080 | ~10 | ~12.5 ms | 85-90 ms |
+| 1280x720 | ~16 | ~6.4 ms | 26-31 ms |
+
+A click still waits 1.8-2.9 s to settle, mostly Valve's React on one core. After the 720p change, the main thread
+of Steam's GPU process runs 50 % of the time and waits for a CPU another 36 %. Pinning that thread to CPU 7 gave
+16.4 instead of 16.3 frames a second.
+
+### Chromium flags
+
+Asked about: `--enable-gpu`, `--enable-gpu-rasterization`, `--enable-zero-copy`, `--enable-accelerated-2d-canvas`,
+`--enable-accelerated-video-decode`.
+
+| Flag | Worth trying? | Why |
+| --- | --- | --- |
+| `--enable-gpu` | No | For headless Chromium, which otherwise uses SwiftShader. Steam is not headless. GPU compositing already runs. |
+| `--enable-gpu-rasterization` | Unlikely | Linux already has `DefaultEnableGpuRasterization`. The launcher already sets `--gpu-rasterization-msaa-sample-count=0`, and a 2026-12-03 trace saw every Steam GPU pass at 1 sample. |
+| `--enable-zero-copy` | A small A/B at most | Tile raster into GPU memory. Steam's VR pages are off-screen: the GPU process still reads each frame back, then the browser uploads it. Zero-copy raster does not skip that path. |
+| `--enable-accelerated-2d-canvas` | No | Already the default when GPU compositing works. Steam's UI is HTML/CSS. |
+| `--enable-accelerated-video-decode` | No for the Steam UI | Current Chromium has no enable switch; decode is on unless `--disable-accelerated-video-decode`. Steam already probes the venus decoder. The library pages are not video-limited. |
+
+Most of these belong on steamwebhelper's command line. `steam-webhelper-gpu` only starts the GPU process.
+`--enable-zero-copy` is the only one that could change raster cost, and this Adreno stack has already shown
+corruption when memory paths change: check the picture, not only the frame rate.
+
+Flags that already matter here: Steam's `--use-angle=vulkan`, the ANGLE workarounds, `--avoid_stencil_buffers`,
+the GPU memory caps. Flatpak Chromium also has `--use-vulkan` and VA-API. Steam itself is not on Skia Vulkan
+(`-cef-use-vulkan`).
+
+A flag dump on the headset (`logs/webhelper_gpu.txt`) would confirm Canvas, Rasterization and Video Decode already
+say hardware-accelerated. That was not done in this pass.
+
+### What is still worth doing
+
+1. Trace the GPU-process main thread: which CPUs it runs on, whether it waits for a CPU or is blocked in a GPU
+   fence or readback. Scheduling helps only in the first case.
+2. Drop the last pass of each page frame, whose picture nobody seems to read (2026-12-23 on this page). A first
+   skip was too broad and showed an old picture. Identifying that one image is still a GPU saving, especially at
+   720p where a page frame is ~6.4 ms. A later try (performance.md, 2026-12-25) left no proven gain.
+3. Draw the other Steam windows at scale 1. The dashboard page is 1280x720; the bar, popups, quick menu, keyboard
+   and notifications are still at 1.5. Together they are about 2.4 times the page in texels, and they redraw when
+   they change.
+4. Stop redrawing the whole page for a small change. Chromium gives no damage rectangles, so a pulsing focus
+   outline still costs a full composite, readback and upload.
+5. Take the CPU copies out of the overlay path. A GPU-buffer handoff would be the large win, and the dangerous
+   one: earlier ANGLE and shared-texture attempts hung the GPU until the import layout was fixed.
+
+Poor bets: more `--enable-gpu*` switches; raising Steam to vrcompositor's GPU priority (Steam got faster, the
+compositor fell to 44-57 fps); patching Valve's React; skipping visible CSS.
+
+| Target | Realistic? |
+| --- | --- |
+| Page from ~16 fps toward ~24-30 while scrolling | Yes, if (1)-(4) land |
+| Overlay latency well under 100 ms | Yes, mainly from (5), partly from (1) |
+| Steam UI as smooth as the 72 Hz world, over a 104 Hz stream | Unlikely without a shared-texture path and spare GPU |
+| Clicks that settle in well under a second | Only a little; most of that time is Valve's JS |
+
+Suggested start, once the headset is on USB: the GPU-process main-thread trace, then the unread last pass and the
+1.5-scale chrome windows.
+
 ## 2026-12-24: an extension named twice, and the heap written past its end
 
 The first Quest game's engine tried on the headset died as it made its Vulkan instance: "malloc(): smallbin double linked list corrupted", another

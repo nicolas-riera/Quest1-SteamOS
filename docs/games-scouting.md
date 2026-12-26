@@ -20,6 +20,104 @@ it corrects two things here: the FUSE change as tried was a way to root, and Lep
 Memory decides which titles, more than anything above: with the dashboard hidden, 1.08-1.23 GB are available
 ([performance.md](performance.md), 2026-12-21).
 
+## 2026-12-26: FEX, Wine, the translation layers, and what they can gain
+
+Desk notes for [#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69). The headset was not on USB: nothing
+of Proton, FEX or a PC game was timed in this pass. Marks as above. The only Proton game recorded on the device is
+The WereCleaner (Proton 11.0 ARM64): it launched, drew nothing, and quit ([performance.md](performance.md),
+2026-12-25) [R]. Why is not known. "Balatro at 4 fps" is a report, not a measurement from this tree.
+
+### The stack
+
+A Windows Steam game on this port is Proton ARM64, as on the Steam Frame: Wine is native ARM64, and FEX translates
+only the game's x86 code (`libarm64ecfex.dll`, `libwow64fex.dll`) [R]. Linux x86 games need FEX's Linux side and
+the three kernel additions of the table below.
+
+On Proton, FEX's OpenGL and Vulkan thunks matter little: Wine's graphics DLLs are already ARM64 [R]. Thunks matter
+for Linux x86 games, and only if the host library is on the GPU.
+
+Wine is already the right shape. What still costs:
+
+| Item | State | What to do |
+| --- | --- | --- |
+| CPU features | No `HWCAP_CPUID`. FEX assumes no AES, CRC32, SHA. The Kryo has CRC and crypto [R] | ID register reads, ~50 lines, already scouted |
+| Atomics | Valve/Armada Proton is `armv8.2-a`. LSE traps ~140 ns each [R] | rebuild Proton and FEX for `armv8-a` |
+| Sync | No ntsync, no `futex_waitv`. Scout: server-side synchronization [P] | `futex_waitv` later, only if a profile shows the server |
+| Ruby | `_isatty` lacks x86 code in ARM64EC Wine [R] | the Quest 2 port's fix, in a Proton we build |
+| WineD3D | Direct3D through OpenGL | host GL is llvmpipe. No way out |
+
+### Translation layers
+
+| Game API | Layer that can work here | Status |
+| --- | --- | --- |
+| Direct3D 8-11 | DXVK-Sarek, Vulkan 1.1 | The path. Valve's DXVK wants 1.3, geometry shaders, BC, `multiViewport` [R] |
+| Direct3D 12 | VKD3D-Proton | Impossible on this GPU [R] |
+| Vulkan | Wine's `winevulkan` to our `libvulkan.so.1` | Best case, once the container sees the GPU. Most 3D titles still need BC [R] |
+| OpenGL | Wine to host GL | Host GL is llvmpipe. Zink did not start [R] |
+
+The Vulkan 1.3 layer does not unlock DXVK 2.x: that still wants geometry shaders, BC, `multiViewport` and buffer
+device address ([vulkan13.md](vulkan13.md)) [R]. Sarek's limits are BC and geometry shaders.
+
+BC: `textureCompressionBC` is false; ETC2 and ASTC are true [R]. Sarek reports BC as unsupported and does not
+decode. Decode to ETC2 in our Vulkan library. RGBA8 decode is 4-8 times the memory and does not fit in 4 GB [R].
+
+OpenGL on `:1` is llvmpipe. Chromium already draws through ANGLE on Vulkan. A Wine OpenGL path through ANGLE, or a
+real host GL, is the generic GL fix [G]. Until then Love2D, many 2D titles, and WineD3D stay on the CPU.
+
+Steam's container must still see `/opt/hybris`, `/system`, `/vendor`, `/apex` and our `libvulkan.so.1`. Chromium's
+Flatpak already solved the same three problems (`src/bionictls/bionicprops.c`) [R].
+
+### Balatro, as a report
+
+Balatro is Love2D: LuaJIT and OpenGL [R]. Two costs stack [G]:
+
+1. Host OpenGL is llvmpipe. VLC's OpenGL output was 250 % of a core for 1080p60 ([streaming.md](streaming.md)).
+2. LuaJIT writes x86 machine code at runtime. FEX then translates that generated code (`mtrack`). A related
+   emulator reported Balatro at 2 fps until it ran a native LuaJIT, then 30 fps [R, that project's notes].
+
+DXVK does not help: Balatro is not Direct3D. FEX presets, `SMCChecks=full`, or more affinity will not make a
+Love2D game on llvmpipe smooth. Confirm on the headset: Proton or Linux FEX, `GL_RENDERER`, the Love2D process's
+CPU, and whether SteamVR is up.
+
+### FEX in general
+
+Yes, FEX still has CPU headroom here. Many games will then hit the GPU, OpenGL, or 4 GB of RAM [G].
+
+Worth doing: Proton and FEX built for `armv8-a`; ID register reads; a current FEX with Vector and Memcpy TSO off
+(FEX 2406 defaults) [R]; Vulkan thunks once our library is in the container; CPU placement; a JIT cache that fits
+in RAM.
+
+Leave TSO fully off only as a per-game experiment: FEX says that is incorrect emulation [R]. `SMCChecks=full` is
+slower.
+
+### Expected gains
+
+No Proton title has been timed while playing on this headset. Most of the work above is about drawing at all.
+
+| Change | If the game already draws | If it does not |
+| --- | --- | --- |
+| GPU in the container, DXVK-Sarek, window present | Little, if it already reached the Adreno | 0 to playable, for D3D 8-11 the GPU can draw [G] |
+| GPU OpenGL | Large, if the game is on llvmpipe | GL games leave the CPU path [G] |
+| BC to ETC2 | Textures fit | Most 3D catalogues look right and fit in 4 GB [G] |
+| `armv8-a` Proton/FEX | A fraction of a core to more, unmeasured for a game | Nothing, if the GPU path is missing |
+| ID registers | Small, except crypto-heavy code [G] | Same |
+| Wine sync | Only if a profile shows the wineserver | Same |
+| Vulkan 1.3 layer | None for Sarek | None for DXVK 2 or D3D12 [R] |
+
+Anchors already measured here: LSE `ldaddal` ~140 ns, idle SteamVR ~100,000 traps a second (~0.08 of a core)
+([performance.md](performance.md)); Chromium on llvmpipe vs the Adreno, 25 vs 60 fps ([steam-gpu.md](steam-gpu.md));
+QuakeQuest at 71 fps once Monado composited it ([quest-games.md](quest-games.md)). An `armv8-a` rebuild's fps gain
+is unknown until `lse_emul` is counted around a real game. If a title traps at SteamVR's idle rate, the save is on
+the order of a tenth of a core [G].
+
+Guesses, until a title is profiled, and only if the game fits in memory: a light 2D D3D9 game with uncompressed
+textures can be playable after Sarek and the container bind; OpenGL 2D stays poor until host GL is on the GPU;
+3D D3D with BC waits on ETC2; D3D12 and geometry shaders stay out. A well-built stack will not make this Adreno
+540 and 4 GB behave like a Steam Frame.
+
+Order still standing: the plan of "#69" below. First number worth collecting: a D3D9 triangle, then one small 2D
+title: fps, `lse_emul` count, FEX thread CPU, GPU busy, `/proc/meminfo`.
+
 ## #69: x86 games
 
 ### Two ways, only one worth starting with
