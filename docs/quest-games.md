@@ -51,6 +51,22 @@ export OURS=$PWD/bin
 ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitted" and the seconds of CPU beside the run before
 ```
 
+## Which games were tried (2026-12-26)
+
+Started from Steam, the panels at 104 Hz and SteamVR at 72, panels lit, nobody wearing it, in the first scene that a game shows by itself, 1 to 2 minutes after its start [M]. Nobody has played them but Beat Saber. The memory guard and the engine are those of that day.
+
+| | Shown a second | |
+| --- | --- | --- |
+| Beat Saber | 71 to 72 (menu); 69 to 71 (a song) | played by the owner |
+| Smash Drums (demo) | 66 to 71 | |
+| Kizuna AI - Touch the Beat! | 58 to 70 | |
+| Synth Riders (demo) | 58 to 72 | one start varies as much as this |
+| Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | "Two pictures over the whole view", below |
+| Space Slurpies | 26 to 30 | bound by the CPU, issue #213 |
+| Pistol Whip | - | needs more memory than there is, issue #211 |
+| Jurassic World | - | an Android method that Venture lacks, issue #212 |
+| SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | 32-bit: refused before the download |
+
 ## Why Venture, and why not as it is
 
 [lepton-prep.md](lepton-prep.md) (branch `feat/lepton-prep`) compared the ways: a Quest game wants Meta's VR library, Meta's platform library and Android's own;
