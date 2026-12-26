@@ -1,5 +1,6 @@
 //! The server of the Quest games' performance reports. The contract is docs/game-reports.md, the threats README.md.
 
+pub mod admin;
 pub mod config;
 pub mod http;
 pub mod limit;

@@ -1,9 +1,10 @@
-use reports_server::{config::Config, server::Server, store};
+use reports_server::{admin, config::Config, server::Server, store};
 use std::path::PathBuf;
 
 const USAGE: &str = "reports-server COMMAND [--dir FOLDER]
   install | uninstall        the Windows service (from an administrator's prompt)
   run                        the server, in this window
+  set-password               the admin page's password, asked here and not shown
   stats                      how many reports, and the database's check
   delete --package NAME      a game's reports
   delete --day YYYY-MM-DD    a day's reports (UTC)
@@ -46,6 +47,14 @@ fn command(mut args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         ["uninstall"] => reports_server::win::uninstall()?,
         #[cfg(windows)]
         ["service"] => reports_server::win::service(dir.clone())?,
+        ["set-password"] => {
+            let first = rpassword::prompt_password("New password (12 characters or more, not shown): ")?;
+            if rpassword::prompt_password("Once more: ")? != first {
+                return Err("the two differ: nothing changed".into());
+            }
+            admin::save_password(&dir, &first)?;
+            println!("The password is set; every session is ended.");
+        }
         ["stats"] => {
             let s = open()?;
             let (all, today) = s.counts(store::today())?;

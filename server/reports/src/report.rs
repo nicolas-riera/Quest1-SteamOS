@@ -97,7 +97,7 @@ pub fn parse(body: &[u8]) -> Option<Report> {
         && version(&r.system)
         && version(&r.engine)
         && r.seconds <= 86_400
-        && r.seconds % 10 == 0
+        && r.seconds.is_multiple_of(10)
         && (r.seconds >= 60 || r.end == End::Crash)
         && within(&r.fps_mean, 0.0, 200.0)
         && within(&r.fps_low1, 0.0, 200.0)

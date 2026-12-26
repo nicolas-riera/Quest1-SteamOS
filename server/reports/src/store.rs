@@ -141,7 +141,7 @@ impl Store {
             broken: usize,
             numbers: [Vec<f64>; 3],
         }
-        fn median(v: &mut Vec<f64>) -> Option<f64> {
+        fn median(v: &mut [f64]) -> Option<f64> {
             v.sort_by(f64::total_cmp);
             let n = v.len();
             (n > 0).then(|| (v[(n - 1) / 2] + v[n / 2]) / 2.0)
