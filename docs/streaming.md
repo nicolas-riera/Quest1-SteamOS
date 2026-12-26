@@ -3846,3 +3846,10 @@ strong motor to the left controller and its weak one to the right (`/actions/vir
 strong one alone shakes one hand, when a real gamepad is one body that both hands hold. The client's `libopenvr_api.so` is ours already
 (`quest1_streamovr.c`): it now gives both controllers the stronger of the two (`quest1_pad_rumble.h`). Tried with a stand-in for Valve's library, nothing
 vibrating: both actions get each vibration, both get the stop, other actions go through. To be felt during a stream.
+
+## 2026-12-26: the VA-API driver when its table of objects is full (read in the code)
+
+`src/vaapi` holds 4096 objects at most. Past that, `vaCreateContext`, `vaCreateBuffer` and the others said success with an id that is none, and
+what they had made was lost: for a context, with its decoder open. They now give it back and say so. A context also keeps a copy of its config:
+an app may destroy the config first, which the API allows, and the decoder then read freed memory. `tests/test_vaapi.py` runs both; not tried on
+a headset.
