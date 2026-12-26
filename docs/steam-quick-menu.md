@@ -329,3 +329,12 @@ day, SteamVR no longer writes `handTracking` to `steamvr.vrsettings` (it writes 
 The paired Touch controllers were listed under the hands button, served by q1qamd's `/controllers`. Removed the same day: the
 owner wants them in the VR settings, on the "Oculus Quest" page (docs/controller-pairing.md, "The controllers on the "Oculus
 Quest" page").
+
+## 2026-12-26: the LED's last change, and what `deinit` keeps (read in the code)
+
+- A slider of the LED's page sends its value 300 ms after it last moved. Closing the menu within these 300 ms cancelled it: the LED stayed on
+  the value before. What is held back is now sent as the page goes.
+- `S.swapped`, the list of what `deinit` puts back, got a new entry each time that Steam mounted the menu again, and none ever left: each
+  kept a page that is gone in memory. `rescan` now keeps only those it still finds.
+
+Both have a test in `src/q1qam/test_inject.js` (51 entries after 50 menus before, 1 now). Not tried in Steam's client.
