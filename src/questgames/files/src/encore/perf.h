@@ -98,6 +98,12 @@ inline Perf* perf_map(const char* file = std::getenv("ENCORE_PERF")) {
   return perf_is(*p) ? p : nullptr;
 }
 
+// The counters of this process's session, mapped on the first call. Without ENCORE_PERF every call is one test of nullptr.
+inline Perf* perf_here() {
+  static Perf* const p = perf_map();
+  return p;
+}
+
 // encore-cli, when the engine has ended: the counters, and the file goes.
 inline bool perf_take(const std::string& file, Perf& out) {
   const int fd = open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);

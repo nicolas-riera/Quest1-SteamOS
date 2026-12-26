@@ -12,7 +12,7 @@
 #include <set>
 #include <thread>
 
-#include "../files/src/encore/perf_send.h"
+#include "../files/src/encore/perf_play.h"
 
 using namespace encore;
 namespace fs = std::filesystem;
@@ -52,7 +52,9 @@ static std::pair<int, std::thread> serve_once(const char* answer, std::string& a
   return {ntohs(a.sin_port), std::thread([s, answer, &asked] {
             const int c = accept(s, nullptr, nullptr);
             char buf[4096];
-            while (asked.find('}') == asked.npos) {
+            const char* until = asked == "GET" ? "\r\n\r\n" : "}";
+            asked.clear();
+            while (asked.find(until) == asked.npos) {
               const auto got = recv(c, buf, sizeof(buf), 0);
               if (got <= 0) break;
               asked.append(buf, std::size_t(got));
@@ -179,6 +181,110 @@ int main() {
     assert(asked.find("POST /v1/report ") == 0 && asked.find("User-Agent: encore\r\n") != asked.npos);
   }
   assert(spawn_alone("/bin/sh", {"-c", "true"}));
+
+  // encore-cli's part (perf_play.h). Without an address nothing is asked, counted, written nor sent, whatever the folder says
+  {
+    const auto data = tmp / "cli", shm = tmp / "shm";
+    fs::create_directories(shm);
+    int asked_server = 0;
+    const Post never = [&](const std::string&, const fs::path&) { return ++asked_server, Answer::taken; };
+    const Get nothing = [&](const std::string&, const fs::path&) { return ++asked_server, false; };
+    const Reporting off(data);  // as the program is made: kReportsUrl
+    assert(!off.available() && !off.word() && !off.say(true) && off.begin(false, 1, shm.string()).empty());
+    assert(!off.forget(never) && !off.summary(nothing, 100000));
+    off.send(never);
+    assert(!fs::exists(data) && !asked_server);
+    assert(Reports(data).say(true) && Reports(data).keep(text));  // a yes and a report left from another build
+    off.send(never);
+    assert(off.begin(false, 1, shm.string()).empty() && !off.word() && !asked_server && fs::is_empty(shm));
+    fs::remove_all(data);
+
+    const Reporting on(data, "https://x");
+    assert(on.available() && std::string(on.word()) == "nothing" && on.begin(false, 1, shm.string()).empty());  // not asked yet
+    assert(on.say(false) && std::string(on.word()) == "no" && on.begin(false, 1, shm.string()).empty());
+    assert(on.say(true) && std::string(on.word()) == "yes");
+    assert(on.begin(true, 1, shm.string()).empty());  // an APK that was brought
+    const auto run = [&](int status, bool stop, bool memory, bool games) {
+      const auto perf = on.begin(false, 7, shm.string());
+      Perf* counting = perf_map(perf.c_str());
+      assert(counting);
+      std::uint64_t at = 1000 * ms;
+      for (int i = 0; i < 1000; ++i) counting->frame(at += period, period, false);
+      ReportFacts facts{"com.example.game", 42, "0.1.0", "0.3.3", 600};
+      const bool kept = on.end(perf, facts, status, stop, memory, games);
+      assert(!fs::exists(perf));
+      return kept;
+    };
+    assert(run(0, false, false, true) && on.reports().queue().size() == 1);
+    assert(read(on.reports().queue()[0]).find("\"end\":\"closed\"") != std::string::npos);
+    assert(!run(1, false, false, false) && on.reports().queue().size() == 1);  // not the game's end
+    fs::remove(on.reports().queue()[0]);
+    assert(run(128 + SIGKILL, false, true, true) && read(on.reports().queue()[0]).find("\"end\":\"memory\"") != std::string::npos);
+    assert(!on.end("", {}, 0, false, false));
+    // switched off while the game ran: nothing is kept
+    const auto perf = on.begin(false, 8, shm.string());
+    assert(on.say(false) && !on.end(perf, {"com.example.game", 1, "1", "1", 600}, 0, false, false) && !fs::exists(perf));
+    assert(on.reports().queue().empty());
+
+    // one sender at a time
+    assert(on.say(true) && on.reports().keep(text));
+    int inside = 0;
+    on.send([&](const std::string&, const fs::path&) {
+      ++inside;
+      on.send([&](const std::string&, const fs::path&) { return ++asked_server, Answer::taken; });
+      return Answer::taken;
+    });
+    assert(inside == 1 && !asked_server && on.reports().queue().empty());
+
+    // the summary: asked at most once an hour, the last one kept when the server does not answer
+    int gets = 0;
+    std::string body = "{\"games\":{}}";
+    const Get get = [&](const std::string& url, const fs::path& file) {
+      assert(url == "https://x/v1/summary");
+      ++gets;
+      return !body.empty() && write_private(file, body);
+    };
+    assert(*on.summary(get, 10000) == body && gets == 1);
+    body = "{\"games\":{\"a.b\":{}}}";
+    assert(*on.summary(get, 10000 + 3599) == "{\"games\":{}}" && gets == 1);
+    assert(*on.summary(get, 10000 + 3600) == body && gets == 2);
+    body.clear();
+    assert(*on.summary(get, 20000) == "{\"games\":{\"a.b\":{}}}" && gets == 3);
+    assert(on.summary(get, 20001) && gets == 3);  // a failed try counts too
+
+    assert(system_version("0.1.0", "abcdef0123") == "0.1.0" && system_version("", "abcdef0123") == "abcdef0");
+    assert(write_private(tmp / "stamp", "0.3.3 0123abc\n") && first_word(tmp / "stamp") == "0.3.3");
+    assert(touched_since((tmp / "stamp").c_str(), time(nullptr) - 5) && !touched_since((tmp / "stamp").c_str(), time(nullptr) + 5));
+    assert(!touched_since((tmp / "no").c_str(), 0));
+  }
+
+  // curl's GET: the whole answer into the file, and nothing of an error
+  {
+    const auto into = tmp / "summary";
+    for (const auto& [answer, got_it] : {std::pair{"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", true},
+                                         std::pair{"HTTP/1.1 503 Busy\r\nContent-Length: 2\r\n\r\n{}", false},
+                                         std::pair{"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\n\r\n{}", false}}) {
+      std::string asked = "GET";
+      auto [port, server] = serve_once(answer, asked);
+      const bool ok = curl_get("http://127.0.0.1:" + std::to_string(port) + "/v1/summary", into, "=http");
+      server.join();
+      assert(ok == got_it && fs::exists(into) == got_it && asked.find("GET /v1/summary ") == 0);
+      fs::remove(into);
+    }
+  }
+
+  // curl is the system's: without what a game's start preloads
+  {
+    fs::create_directories(tmp / "bin");
+    assert(write_private(tmp / "bin/curl", "#!/bin/sh\n[ -z \"$LD_LIBRARY_PATH$LD_PRELOAD\" ] && printf 204 || printf 500\n"));
+    chmod((tmp / "bin/curl").c_str(), 0700);
+    const std::string path = std::getenv("PATH");
+    setenv("PATH", ((tmp / "bin").string() + ":" + path).c_str(), 1);
+    setenv("LD_LIBRARY_PATH", "/nowhere", 1);
+    assert(curl_post("https://x/v1/report", body) == Answer::taken);
+    unsetenv("LD_LIBRARY_PATH");
+    setenv("PATH", path.c_str(), 1);
+  }
 
   // what one picture's count costs
   Perf cost;

@@ -9,6 +9,7 @@
 
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -121,6 +123,8 @@ class Reports {
   // Sends what waits. A report gets two tries; without a network the rest is not tried.
   void send(const std::string& url, const Post& post) const {
     if (url.empty() || said() != Said::yes) return;
+    const Held held(dir_ / "lock", LOCK_EX | LOCK_NB);
+    if (!held) return;  // another one sends them: a game that ended as the one before was still being told
     std::error_code e;
     for (const auto& file : queue()) {
       const auto answer = post(url + "/v1/report", file);
@@ -140,6 +144,7 @@ class Reports {
   bool forget(const std::string& url, const Post& post) const {
     const auto mine = id();
     if (url.empty() || !mine) return false;
+    const Held held(dir_ / "lock", LOCK_EX);  // not while a report is on its way: it would stay at the server
     const auto file = dir_ / "forget";
     if (!write_private(file, "{\"headset\":\"" + *mine + "\"}")) return false;
     const bool done = post(url + "/v1/forget", file) == Answer::taken;
@@ -150,26 +155,42 @@ class Reports {
   }
 
  private:
+  // One sender at a time, and no deleting beside it.
+  struct Held {
+    int fd;
+    Held(const std::filesystem::path& file, int how) : fd(open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) {
+      if (fd >= 0 && flock(fd, how)) close(fd), fd = -1;
+    }
+    Held(const Held&) = delete;
+    ~Held() {
+      if (fd >= 0) close(fd);
+    }
+    explicit operator bool() const { return fd >= 0; }
+  };
   std::filesystem::path dir_;
 };
 
-// curl: https only, no redirection followed, no ~/.curlrc (-q, which must come first), five seconds at most. The number is in
-// the file, not on the command line. `protocols`: the tests' server has no TLS.
-inline Answer curl_post(const std::string& url, const std::filesystem::path& file, const char* protocols = "=https") {
+// curl: https only, no redirection followed, no ~/.curlrc (-q, which must come first), five seconds at most. `words`: what
+// else it is told; the answer's status, 0 without one. `protocols`: the tests' server has no TLS. Without what Encore's game
+// has preloaded and its library path (encore-run): curl is the system's.
+inline int curl_status(std::vector<std::string> words, const char* protocols) {
   int out[2];
-  if (pipe(out)) return Answer::later;
+  if (pipe(out)) return 0;
   for (int fd : out) fcntl(fd, F_SETFD, FD_CLOEXEC);
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_adddup2(&actions, out[1], 1);
   posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
   posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-  const std::string body = "@" + file.string();
-  const char* args[] = {"curl",  "-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "--proto", protocols,
-                        "--user-agent", "encore", "-H", "Content-Type: application/json", "--data-binary", body.c_str(), "--url",
-                        url.c_str(), nullptr};
+  words.insert(words.begin(), {"curl", "-q", "-s", "-w", "%{http_code}", "--max-time", "5", "--proto", protocols, "--user-agent", "encore"});
+  std::vector<char*> args, env;
+  for (auto& w : words) args.push_back(w.data());
+  args.push_back(nullptr);
+  for (char** e = environ; *e; ++e)
+    if (std::strncmp(*e, "LD_PRELOAD=", 11) && std::strncmp(*e, "LD_LIBRARY_PATH=", 16)) env.push_back(*e);
+  env.push_back(nullptr);
   pid_t pid = 0;
-  const bool started = posix_spawnp(&pid, "curl", &actions, nullptr, const_cast<char**>(args), environ) == 0;
+  const bool started = posix_spawnp(&pid, "curl", &actions, nullptr, args.data(), env.data()) == 0;
   posix_spawn_file_actions_destroy(&actions);
   close(out[1]);
   char code[8] = {};
@@ -183,9 +204,26 @@ inline Answer curl_post(const std::string& url, const std::filesystem::path& fil
     }
   }
   close(out[0]);
-  const int status = std::atoi(code);
+  return std::atoi(code);
+}
+
+// The number is in the file, not on the command line.
+inline Answer curl_post(const std::string& url, const std::filesystem::path& file, const char* protocols = "=https") {
+  const int status = curl_status({"-o", "/dev/null", "-H", "Content-Type: application/json", "--data-binary", "@" + file.string(), "--url", url},
+                                 protocols);
   if (status == 204) return Answer::taken;
   return status == 400 || status == 413 ? Answer::refused : Answer::later;
+}
+
+inline constexpr std::uintmax_t kSummaryMost = 1 << 20;
+// The summary into `file`: true when it came whole and is no larger than a megabyte.
+inline bool curl_get(const std::string& url, const std::filesystem::path& file, const char* protocols = "=https") {
+  std::error_code e;
+  const int status = curl_status({"-o", file.string(), "--max-filesize", std::to_string(kSummaryMost), "--url", url}, protocols);
+  const auto size = std::filesystem::file_size(file, e);
+  if (status == 200 && !e && size <= kSummaryMost) return true;
+  std::filesystem::remove(file, e);
+  return false;
 }
 
 // Starts `program words...` on its own, in a session of its own: the sending goes on when the game's start is over.

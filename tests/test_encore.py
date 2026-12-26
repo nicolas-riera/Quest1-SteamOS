@@ -1507,3 +1507,68 @@ def test_pictures_with_a_colour_scale_are_drawn_in_one(build_native):
         assert(!fades({&half}) && !fades({&scene, &over}) && !fades({&scene, &gone}) && !fades({&scene, &menu}) && !fades({nullptr}));
     }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src")))
     subprocess.run([exe], check=True)
+
+
+# --- performance reports (docs/game-reports.md)
+def test_no_report_without_the_owners_address_and_nothing_else_turns_them_on():
+    """The address is a constant of the program, empty: encore-cli gives Reporting no other, and no variable or file is read for one."""
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    assert re.findall(r"encore::Reporting \w+(?:\(([^)]*)\))", cli) and set(re.findall(r"Reporting(?: \w+)?\(([^)]*)\)", cli)) == {"here.data"}
+    send = (GAMES / "files/src/encore/perf_send.h").read_text(encoding="utf-8")
+    play = (GAMES / "files/src/encore/perf_play.h").read_text(encoding="utf-8")
+    assert 'kReportsUrl = "";' in send and "getenv" not in send + play
+    # the engine counts only into the file that this start named: another one's ENCORE_PERF is taken away
+    assert 'removed.push_back("ENCORE_PERF")' in cli and 'variables.push_back({"ENCORE_PERF", perf})' in cli
+
+
+def test_the_engine_counts_a_games_pictures_for_its_report(build_native):
+    """What patch 36 adds to the engine's session, built with stand-ins for OpenXR: a picture while SteamVR's focus is elsewhere
+    is not the game's, the eye's size is the game's own, and hands or controllers are what it mostly had."""
+    patch = (GAMES / "patches/36-perf-reports.patch").read_text(encoding="utf-8")
+    added = "".join(line[1:] + "\n" for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    counting = added[:added.index("void count_picture")] + added[added.index("void count_picture"):added.index("\n}\n", added.index("void count_picture")) + 3]
+    counting = counting.replace('#include "encore/perf.h"\n#include "xr/openvr_devices.h"\n', "")
+    assert "if (encore::Perf* perf = encore::perf_here()) count_picture(*perf, now, period, *info);" in added
+    exe = build_native(r"""
+    #include <array>
+    #include <atomic>
+    #include <cassert>
+    #include "encore/perf.h"
+    struct XrExtent2Di { int width, height; };
+    struct XrView { struct { struct { XrExtent2Di extent; } imageRect; } subImage; };
+    enum { XR_TYPE_COMPOSITION_LAYER_PROJECTION = 35 };
+    struct XrCompositionLayerBaseHeader { int type; };
+    struct XrCompositionLayerProjection { int type; unsigned viewCount; const XrView* views; };
+    struct XrFrameEndInfo { unsigned layerCount; const XrCompositionLayerBaseHeader* const* layers; };
+    std::array<bool, 3> devices{true, false, false};
+    namespace venture::xr { std::array<bool, 3> openvr_free_hands() { return devices; } }
+    """ + counting + r"""
+    int main() {
+      XrView view{};
+      view.subImage.imageRect.extent = {1216, 1344};
+      const XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION, 1, &view};
+      const XrCompositionLayerBaseHeader* layers[] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
+      const XrFrameEndInfo info{1, layers};
+      encore::Perf perf;
+      const std::int64_t period = 13888889;
+      std::int64_t now = 1000000;
+      const auto pictures = [&](int n) { while (n--) count_picture(perf, now += period, period, info); };
+      pictures(1000);  // 10 s of loading are in there
+      const auto counted = perf.frames;
+      assert(counted > 0 && perf.eye_width == 1216 && perf.eye_height == 1344 && perf.input == 1 && perf.panel_hz == 72);
+      perf_away = true, perf_broken = true;  // the dashboard
+      view.subImage.imageRect.extent = {64, 64};
+      pictures(100);
+      assert(perf.frames == counted && perf.covered_ns == 100 * std::uint64_t(period) && perf.eye_width == 1216);
+      perf_away = false, perf_broken = true;
+      now += 60000000000;  // nothing came for a minute
+      view.subImage.imageRect.extent = {1216, 1344};
+      pictures(2);
+      assert(perf.frames == counted + 1 && perf.longest_ns == std::uint64_t(period));
+      devices = {true, true, true};
+      pictures(256 * 2);
+      assert(perf.input == 1);  // controllers for longer
+      pictures(256 * 10);
+      assert(perf.input == 2);
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=30)
