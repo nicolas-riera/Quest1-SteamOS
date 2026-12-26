@@ -134,6 +134,18 @@ A new connection right after a cut one is refused once (status 30, "try again la
 have). `tools/headset-dev/wpa3-try.sh` joins such a network for some seconds and comes back, on a kernel without the patch too (`shim`). Have the headset on USB:
 where the network only has WPA3, such a kernel does not come back by itself.
 
+**A network that came back and refused** (2026-12-26, a tester's logs, WPA3 by the driver's "F4" line). Joined 2 s after the start; 90 s later the access point sent
+everybody away and was gone for 17 s; then each of 110 associations in 5 minutes was refused with status 1, "unspecified failure". What
+the driver's source says of it:
+
+- once joined with WPA3, the driver keeps the key and skips the password exchange the next time (open authentication, with the key's
+  name). An access point that restarted does not know that name. The driver forgets the key on status 53 only, "invalid PMKID";
+- it left wpa_supplicant's RSN Extension element (244, hex F4) out of the association request, while the handshake after it repeats
+  that element and an access point may compare both.
+
+`kernel/wifi-wpa3-reconnect.patch`: any refusal while a key is saved drops it and tries once more with the password; the element is sent.
+**Not proven to be his fault's cause**: a refused association looks the same either way in those logs, and his access point is not here.
+
 ## The clock (2026-12-20)
 
 The Quest has no battery-backed clock: the RTC reads 1972, and nothing set the date after boot. On a headset flashed from

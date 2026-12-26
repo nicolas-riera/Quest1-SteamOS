@@ -1,0 +1,57 @@
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
+@@ -21022,6 +21022,17 @@
+ 					return status;
+ 				break;
+ 			}
++		case 244:
++			/*
++			 * quest1: the RSN Extension element. wpa_supplicant says in it that it knows WPA3's hash-to-element, and
++			 * repeats it in the 4-way handshake, where an access point compares both. It was left out of the
++			 * association request ("UNKNOWN IE: F4").
++			 */
++			status = wlan_hdd_add_assoc_ie(adapter, genie - 2,
++						       eLen + 2);
++			if (status)
++				return status;
++			break;
+ 		default:
+ 			hdd_err("UNKNOWN IE: %X", elementId);
+ 			/* when Unknown IE is received we break
+--- a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
+@@ -10391,6 +10391,7 @@
+ 	struct csr_roam_session *session_ptr;
+ 	struct csr_roam_connectedinfo *prev_connect_info;
+ 	tPmkidCacheInfo pmksa_entry;
++	uint32_t pmkid_index;
+ 	uint32_t len = 0, roamId = 0, reason_code = 0;
+ 	bool is_dis_pending;
+ 	bool use_same_bss = false;
+@@ -10476,12 +10477,21 @@
+ 	 * bss fail and supplicant issues connect request back to the same
+ 	 * AP.
+ 	 */
+-	if (reason_code == eSIR_MAC_INVALID_PMKID) {
+-		sme_warn("Assoc reject from BSSID:%pM due to invalid PMKID",
++	qdf_mem_zero(&pmksa_entry, sizeof(pmksa_entry));
++	qdf_mem_copy(&pmksa_entry.BSSID.bytes,
++		     &session_ptr->joinFailStatusCode.bssId,
++		     sizeof(tSirMacAddr));
++	/*
++	 * quest1: not only for "invalid PMKID". With a saved WPA3 key the password exchange is skipped, and an access point
++	 * that restarted since does not know that key: some refuse with "unspecified failure" (1), and the same key was
++	 * tried for ever.
++	 */
++	if (reason_code == eSIR_MAC_INVALID_PMKID ||
++	    (pSmeJoinRsp->statusCode == eSIR_SME_ASSOC_REFUSED &&
++	     csr_lookup_pmkid_using_bssid(pMac, session_ptr, &pmksa_entry,
++					  &pmkid_index))) {
++		sme_warn("Assoc reject from BSSID:%pM with a saved PMKID",
+ 			 session_ptr->joinFailStatusCode.bssId);
+-		qdf_mem_copy(&pmksa_entry.BSSID.bytes,
+-			     &session_ptr->joinFailStatusCode.bssId,
+-			     sizeof(tSirMacAddr));
+ 		sme_roam_del_pmkid_from_cache(mac_handle, session_ptr->sessionId,
+ 					      &pmksa_entry, false);
+ 		retry_same_bss = true;
