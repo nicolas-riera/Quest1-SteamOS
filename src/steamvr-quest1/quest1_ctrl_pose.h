@@ -21,7 +21,7 @@
 struct q1_ctrl_pose
 {
 	int64_t at_ns;   //!< CLOCK_MONOTONIC: when the hand was, or is meant to be, there
-	uint32_t valid;  //!< SteamVR draws it
+	uint32_t valid;  //!< the layer may draw it (q1_ctrl_drawable)
 	float q[4];      //!< w, x, y, z (DriverPose_t::qRotation)
 	float pos[3], vel[3]; //!< m, m/s
 	float ang[3];    //!< rad/s, in the frame of q
@@ -73,6 +73,10 @@ struct q1_ctrl_poses
 		__atomic_thread_fence(__ATOMIC_ACQUIRE); \
 		(ok) = s_ != 0 && !(s_ & 1u) && __atomic_load_n(&(e)->seq, __ATOMIC_RELAXED) == s_; \
 	} while (0)
+
+//! May the layer draw what this device shows? Not a tracked hand's laser: it has no place in the hand, as its ray comes from the shoulder
+//! (controllers_update.cpp). Drawn as a controller's, at a place kept from an earlier frame, it stayed behind and jumped (worn, 2026-12-26)
+static inline bool q1_ctrl_drawable(bool pose_valid, bool connected, bool on_hand) { return pose_valid && connected && !on_hand; }
 
 static inline void q1_ctrl_put(struct q1_ctrl_poses *t, int hand, const struct q1_ctrl_pose *p)
 {

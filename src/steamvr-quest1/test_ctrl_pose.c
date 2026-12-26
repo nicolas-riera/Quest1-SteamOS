@@ -106,6 +106,9 @@ int main(void)
 	CHECK(late <= 2 && poses >= looks - 2 && poses <= looks + 2);
 	t.reader_ns = now - 200000000; // (it stopped)
 	CHECK(q1_ctrl_next(&t, now, per) == now + per);
+	// the layer draws a controller and its laser, not a tracked hand's: that one is not fixed in the hand
+	CHECK(q1_ctrl_drawable(true, true, false) && !q1_ctrl_drawable(true, true, true));
+	CHECK(!q1_ctrl_drawable(false, true, false) && !q1_ctrl_drawable(true, false, false));
 	printf(fails ? "%d checks failed\n" : "ok\n", fails);
 	return fails != 0;
 }

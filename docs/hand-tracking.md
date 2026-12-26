@@ -1360,3 +1360,14 @@ nothing then; and since both modes carry the CONTROLLER frames, switching no lon
   `hands_mode()` is global. Whether the PC's SteamVR takes one hand device and one controller at once has not been tried, and
   Valve's Android client may never send that **[G]**. To try without this camera mode: a fake hand on one side only
   (`tools/headset-dev/vrlink-fakehand.patch`) with the shim's per-side change, in a stream.
+
+## 2026-12-26 The laser of a hand is SteamVR's again
+
+Worn: "with hand tracking, the pointer in SteamVR only teleports to a random position every half second". Since the night before, the layer draws the
+controllers and their laser itself at each vsync (docs/performance.md, 2026-12-25 "the controllers and their laser at the panels' rate"), from the newest pose
+and the place where each part sits in the hand. A controller's laser has such a place. A tracked hand's has none: its ray goes from the shoulder through the
+hand (section 13), so its place in the hand changes with every movement. The layer kept one and took a new one only from a frame as still as the last, or
+after 250 ms of disagreement: the laser stayed behind, then jumped. In the log the hand's laser had a "seat" up to 68 mm from the pose, a controller's 0 to 2.
+
+The driver now tells the layer of no drawable device while the pointer is a hand's (`q1_ctrl_drawable`, quest1_ctrl_pose.h): vrcompositor draws that laser,
+at its own rate, as before that night. Read from the code and the log, with a test of the rule (`test_ctrl_pose.c`); not seen worn yet.

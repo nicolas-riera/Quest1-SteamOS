@@ -588,7 +588,7 @@ public:
 			return;
 		q1_ctrl_pose s{};
 		s.at_ns = (int64_t)((MonoSeconds() + p.poseTimeOffset) * 1e9);
-		s.valid = p.poseIsValid && p.deviceIsConnected;
+		s.valid = q1_ctrl_drawable(p.poseIsValid, p.deviceIsConnected, pointerOnHand);
 		const HmdQuaternion_t &q = p.qRotation, &d = p.qDriverFromHeadRotation;
 		const float qf[4] = {(float)q.w, (float)q.x, (float)q.y, (float)q.z}, df[4] = {(float)d.w, (float)d.x, (float)d.y, (float)d.z};
 		memcpy(s.q, qf, sizeof(qf));
