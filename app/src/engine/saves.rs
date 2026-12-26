@@ -140,10 +140,10 @@ impl Pack {
         &mut self.games[i]
     }
 
-    /// `path`: "data/files/x". What runs is not taken.
-    fn add(&mut self, package: &str, path: &str, data: &[u8], time: u64) -> Res<()> {
+    /// `path`: "data/files/x". What runs is not taken: false.
+    fn add(&mut self, package: &str, path: &str, data: &[u8], time: u64) -> Res<bool> {
         if runs(data) {
-            return Ok(());
+            return Ok(false);
         }
         let mut h = tar::Header::new_gnu();
         h.set_size(data.len() as u64);
@@ -154,7 +154,7 @@ impl Pack {
         g.files += 1;
         g.bytes += data.len() as u64;
         g.private |= path.starts_with("private/");
-        Ok(())
+        Ok(true)
     }
 
     fn end(mut self, serial: &str, system: System, version: &str) -> Res<PathBuf> {
@@ -458,9 +458,11 @@ impl Android<'_> {
                 let places: Vec<_> = some.iter().map(|f| (place(&g.package, &f.path), f.size)).collect();
                 for (f, data) in some.iter().zip(self.read(&places)?) {
                     match data {
+                        // (only what is in the file: a restore removes what it says was taken)
                         Some(d) => {
-                            pack.add(&g.package, &f.path, &d, f.time)?;
-                            taken.insert((g.package.clone(), f.path.clone()));
+                            if pack.add(&g.package, &f.path, &d, f.time)? {
+                                taken.insert((g.package.clone(), f.path.clone()));
+                            }
                         }
                         None => pack.game(&g.package).left += 1,
                     }
@@ -562,7 +564,7 @@ impl Work {
                     self.stop.check()?;
                     done += data.len() as u64;
                     tell(Event::Progress("saves".into(), done, total));
-                    pack.add(package, path, &data, time)
+                    pack.add(package, path, &data, time).map(|_| ())
                 })
             })
             .map_err(old)?;
@@ -652,7 +654,10 @@ impl Work {
             let to = place(package, path);
             std::fs::write(&temp, &data)?;
             let f = File::options().write(true).open(&temp)?;
-            let _ = f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(time));
+            // (the time is the file's word: one that no clock can hold is left out)
+            if let Some(t) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(time)) {
+                let _ = f.set_modified(t);
+            }
             drop(f);
             tools::adb(&self.serial, &["push", &temp.to_string_lossy(), &to], 60 + data.len() as u64 / 1_000_000).map_err(|e| a.gone(e))?;
             if a.sums(&quote(&to))?.get(&to).is_none_or(|s| *s != hex(&Sha256::digest(&data))) {
@@ -790,6 +795,41 @@ mod tests {
         assert_eq!((all(&d).len(), old.parent().unwrap()), (2, d.join(REPLACED).as_path()));
         w.put_saves(&old, System::Horizon, &d).unwrap();
         assert_eq!((at(&f, &slot), at(&f, &format!("{data}/Slots/auto.sav"))), (Some(b"new game".to_vec()), Some(b"auto".to_vec())));
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn what_is_not_in_the_copy_is_never_removed() {
+        let d = folder("not-in-the-copy");
+        let f = plug(&[("A1", At::Android)]);
+        f.change(|q| q[0].packages = vec![GAME]);
+        let data = "/sdcard/Android/data/com.example.game/files";
+        let (save, plugin) = (format!("{data}/a.sav"), format!("{data}/plugin.bin"));
+        on(&f, &[(&save, b"first")]);
+        let p = work("A1").keep_saves(System::Horizon, "", &d).unwrap();
+        // the game has a program of its own since then: it is in no copy
+        on(&f, &[(&save, b"second"), (&plugin, b"\x7fELF")]);
+        assert_eq!(work("A1").put_saves(&p, System::Horizon, &d).unwrap().games, 1);
+        assert_eq!((at(&f, &save), at(&f, &plugin)), (Some(b"first".to_vec()), Some(b"\x7fELF".to_vec())));
+        // and it is all that the game has: there is nothing to keep, which is no reason to stop
+        f.change(|q| _ = q[0].sdcard.remove(&save));
+        assert_eq!(work("A1").put_saves(&p, System::Horizon, &d).unwrap().games, 1);
+        assert_eq!((at(&f, &save), at(&f, &plugin)), (Some(b"first".to_vec()), Some(b"\x7fELF".to_vec())));
+        drop(f);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_time_that_no_clock_holds() {
+        let d = folder("time");
+        let f = plug(&[("A1", At::Android)]);
+        f.change(|q| q[0].packages = vec![GAME]);
+        let mut pack = Pack::new(&d).unwrap();
+        assert!(pack.add(GAME, "data/files/a.sav", b"a", u64::MAX).unwrap());
+        let p = pack.end("A1", System::Horizon, "").unwrap();
+        assert_eq!(work("A1").put_saves(&p, System::Horizon, &d).unwrap().games, 1);
+        assert_eq!(at(&f, "/sdcard/Android/data/com.example.game/files/a.sav"), Some(b"a".to_vec()));
         drop(f);
         std::fs::remove_dir_all(d).unwrap();
     }

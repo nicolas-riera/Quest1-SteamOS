@@ -165,6 +165,10 @@ What is kept, what cannot be, and where it goes: [quest-games.md](quest-games.md
 - **At any time**, "Game saves" on the headset's page, with SteamOS or with Horizon OS: "Back up" makes a file, "Restore" lists those of the folder, or takes another one.
 - On the command line, `saves` makes a file and `saves FILE` puts one back; `install` and `stock` ask.
 
+**What a copy leaves out stays (2026-12-26, read in the code)**: a restore first removes what the game has now, and it counted as copied the
+programs (ELF, dex, scripts) that a copy leaves out. They were in no copy, and gone. Only what is in the file is removed. A file's
+time that no clock can hold no longer ends the restore either. Tested on the made-up headset of the app's tests.
+
 ## Several headsets (2026-12-24)
 
 - **The list.** A headset that runs SteamOS joins it as it is plugged in; so does one that was just installed. With a second headset, known or
