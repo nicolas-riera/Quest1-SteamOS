@@ -250,6 +250,16 @@ pub struct Installer {
     _led: Led,
 }
 
+/// What the installer says of its LED before it has written it: white, while the LED still has the colour of the charge, orange
+/// (2026-12-26, seen for the minutes in which the PC reads a backup again before the headset is asked for anything).
+const LED_UNTOUCHED: [u8; 3] = [70, 70, 70];
+
+/// The LED's colour, once it is known to be that: the first one that is not the white above.
+fn lit(seen: &mut bool, c: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    *seen |= c.is_some_and(|c| c != LED_UNTOUCHED);
+    c.filter(|_| *seen)
+}
+
 /// Reads the LED several times a second as long as it lives.
 struct Led(Arc<AtomicBool>);
 
@@ -258,11 +268,12 @@ impl Led {
         let end = Arc::new(AtomicBool::new(false));
         let mine = end.clone();
         std::thread::spawn(move || {
+            let mut seen = false;
             while !mine.load(Ordering::Relaxed) {
                 match agent.get("/led") {
                     Ok(v) => {
                         let c: Vec<u8> = v["rgb"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()).map(|x| x.min(255) as u8).collect();
-                        tell(Event::Led(<[u8; 3]>::try_from(c).ok()));
+                        tell(Event::Led(lit(&mut seen, <[u8; 3]>::try_from(c).ok())));
                         std::thread::sleep(Duration::from_millis(80));
                     }
                     Err(_) => {
@@ -1381,6 +1392,14 @@ mod tests {
         wait(&mut c, 180.0, |c| assert!(c.part < 1.0));
         c.event(&Event::Done("pkgs".into()));
         assert_eq!(c.part, 1.0);
+    }
+
+    #[test]
+    fn the_led_is_believed_once_it_moves() {
+        let mut seen = false;
+        assert_eq!((lit(&mut seen, Some([70, 70, 70])), lit(&mut seen, None)), (None, None), "orange, for whoever looks at the headset");
+        assert_eq!(lit(&mut seen, Some([60, 63, 70])), Some([60, 63, 70]));
+        assert_eq!(lit(&mut seen, Some([70, 70, 70])), Some([70, 70, 70]), "the fade's own white");
     }
 
     #[test]

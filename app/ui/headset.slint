@@ -129,7 +129,11 @@ export component Headset-page inherits Body {
         FlexboxLayout {
             spacing: 12px;
             alignment: space-between;
-            Label { text: T.part-backup; font-size: 20px; font-weight: 600; color: App.can-keep ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: T.part-backup; font-size: 20px; font-weight: 600; color: App.can-keep ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+                Label { text: App.backup-count; font-size: 20px; color: Theme.dim; wrap: no-wrap; vertical-alignment: center; }
+            }
             HorizontalLayout {
                 spacing: 12px;
                 Button { text: T.restore; enabled: App.can-keep; clicked => { App.go(Page.restore); } }
@@ -142,7 +146,11 @@ export component Headset-page inherits Body {
         FlexboxLayout {
             spacing: 12px;
             alignment: space-between;
-            Label { text: T.saves; font-size: 20px; font-weight: 600; color: App.can-saves ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: T.saves; font-size: 20px; font-weight: 600; color: App.can-saves ? Theme.text : Theme.dim; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
+                Label { text: App.saves-count; font-size: 20px; color: Theme.dim; wrap: no-wrap; vertical-alignment: center; }
+            }
             HorizontalLayout {
                 spacing: 12px;
                 Button { text: T.restore; enabled: App.can-saves; clicked => { App.go(Page.saves); } }

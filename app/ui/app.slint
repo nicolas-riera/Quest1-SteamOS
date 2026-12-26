@@ -180,6 +180,8 @@ export global App {
     in property <[Choice]> steamos-choices;
     in property <bool> steamos-ready: true;   // false while they are looked for
     in-out property <int> steamos-index;
+    in property <string> backup-count;   // how many there are to put back; "" until they are counted
+    in property <string> saves-count;
     in property <bool> can-keep;         // the headset can be asked for one, or have one put back
     in-out property <bool> keep-first;   // before Horizon OS
     in property <string> keep-first-text;

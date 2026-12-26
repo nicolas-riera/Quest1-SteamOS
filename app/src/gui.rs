@@ -104,6 +104,11 @@ struct State {
     forgotten: Vec<String>,
     /// The last backup of each headset of the list, by its day and what it holds.
     backup_days: HashMap<String, String>,
+    /// How many backups of its SteamOS each headset has, and how many files of games' saves there are: what "Restore" will list.
+    backup_counts: HashMap<String, usize>,
+    /// When the last backup of this headset's SteamOS was made, for the page that erases it.
+    steamos_made: String,
+    saves_count: Option<usize>,
     /// The headset the job is about, "" until it says its number.
     job_who: String,
     restarting: Option<Instant>, // the app restarted it
@@ -826,7 +831,9 @@ impl State {
         let time = size.map(|_| tf("minutes", &[&((seconds / 60.0).ceil() as u32).to_string()]));
         let file = size.map(|s| tf("at-most", &[&bytes(s.file)]));
         let more = file.iter().chain(&time).cloned().collect::<Vec<_>>().join(", ");
-        a.set_keep_first_text(if more.is_empty() { t("keep-first") } else { format!("{} ({more})", t("keep-first")) }.into());
+        let first = if more.is_empty() { t("keep-first") } else { format!("{} ({more})", t("keep-first")) };
+        let last = Some(&self.steamos_made).filter(|m| !m.is_empty()).map(|m| tf("last-backup", &[m]));
+        a.set_keep_first_text([Some(first), last].into_iter().flatten().collect::<Vec<_>>().join(" · ").into());
         a.set_steamos_size(file.unwrap_or("…".into()).into());
         a.set_steamos_time(time.unwrap_or("…".into()).into());
         a.set_backup_dir(short(&self.settings.backups).into());
@@ -841,6 +848,29 @@ impl State {
                     a.set_steamos_room(no.to_string().into());
                     a.set_keep_first(false); // (it would only stop there: the way back stays one click)
                 }
+            });
+        });
+    }
+
+    /// Was its SteamOS backed up just now? The page that erases it says when, and does not ask for another one after a recent one.
+    fn look_for_kept(&mut self) {
+        self.steamos_made.clear();
+        let serial = self.who();
+        if serial.is_empty() {
+            return;
+        }
+        let (folder, last) = (self.settings.backups.clone(), self.settings.backups_of(&serial));
+        std::thread::spawn(move || {
+            let Some((h, _)) = backup::latest(serial.clone(), folder, last, Some(System::SteamOS)) else { return };
+            post(move |s| {
+                if s.page != Page::Horizon || s.who() != serial {
+                    return;
+                }
+                if h.made >= sys::local_stamp(work::now().saturating_sub(RECENT)) {
+                    s.ui().global::<App>().set_keep_first(false);
+                }
+                s.steamos_made = h.made;
+                s.show_keep();
             });
         });
     }
@@ -2037,6 +2067,9 @@ impl State {
         a.set_serial(serial.into());
         let about = [if chosen.is_empty() { String::new() } else { tf("serial-number", &[&chosen]) }, self.backup_days.get(&chosen).cloned().unwrap_or_default()];
         a.set_about(about.iter().filter(|p| !p.is_empty()).map(|p| capital(p)).collect::<Vec<_>>().join(" · ").into());
+        let count = |n: Option<usize>| n.map_or(String::new(), |n| n.to_string());
+        a.set_backup_count(count(self.backup_counts.get(&chosen).copied()).into());
+        a.set_saves_count(count(self.saves_count).into());
         let rows = all.iter().map(|(serial, known)| {
             let device = self.seen.devices.iter().find(|d| d.serial == *serial);
             let (state, there) = match device.map(|d| d.mode) {
@@ -2066,10 +2099,17 @@ impl State {
         let all: Vec<_> = self.all().into_iter().map(|(s, _)| (self.settings.backups_of(&s), s)).filter(|(_, s)| !s.is_empty()).collect();
         let folder = self.settings.backups.clone();
         std::thread::spawn(move || {
-            let days: HashMap<_, _> =
-                all.into_iter().filter_map(|(last, s)| Some((s.clone(), last_backup(&backup::latest(s, folder.clone(), last, None)?.0)))).collect();
+            let (mut days, mut counts) = (HashMap::new(), HashMap::new());
+            for (last, s) in all {
+                let its = backup::all(s.clone(), folder.clone(), last, None);
+                counts.insert(s.clone(), its.iter().filter(|b| b.0.system == System::SteamOS).count());
+                if let Some((h, _)) = its.first() {
+                    days.insert(s, last_backup(h));
+                }
+            }
+            let saves = saves::all(&folder).len();
             post(move |s| {
-                s.backup_days = days;
+                (s.backup_days, s.backup_counts, s.saves_count) = (days, counts, Some(saves));
                 s.show_list();
             });
         });
@@ -2229,6 +2269,9 @@ fn some(r: engine::Res<PathBuf>) -> engine::Res<Option<PathBuf>> {
         r => r.map(Some),
     }
 }
+
+/// Seconds: a backup of SteamOS younger than this is not offered again before it is erased.
+const RECENT: u64 = 3 * 3600;
 
 /// The same on the headset's page, where its day is enough.
 fn last_backup(h: &backup::Head) -> String {
@@ -2540,6 +2583,7 @@ fn wire(ui: &Main) {
             if p == Page::Horizon {
                 s.ui().global::<App>().set_keep_first(true);
                 s.look_for_choices();
+                s.look_for_kept();
                 let who = s.who();
                 s.saves = None;
                 s.look_for_saves(s.on().then_some((who, System::SteamOS)));
@@ -3105,6 +3149,9 @@ fn begin(ui: &Main, s: Settings, running: Option<&Running>, dev: bool) {
             missed: 0,
             forgotten: Vec::new(),
             backup_days: HashMap::new(),
+            backup_counts: HashMap::new(),
+            steamos_made: String::new(),
+            saves_count: None,
             job_who: String::new(),
             restarting: None,
             asked: None,
@@ -3799,20 +3846,31 @@ mod tests {
         done(&mut sc);
         assert_eq!((page(), app.get_operation_done(), app.get_operation_folder(), f.at("A1")), (Page::Operation, true, true, At::SteamOS));
         assert!(app.get_operation_end().contains("SteamOS 1.0.0"), "{}", app.get_operation_end());
-        let kept = with(|s| s.settings.steamos_backups["A1"].clone()).unwrap();
-        // the way back, without another backup: SteamOS' own is not offered for it
-        with(|s| {
-            s.turn(Page::Horizon, 1);
-            s.look_for_choices();
-        });
+        // the headset's page says how many there are to put back
+        with(|s| s.turn(Page::Headset, 1));
         for _ in 0..200 {
-            if app.get_horizon_ready() {
+            if app.get_backup_count() == "1" {
+                break;
+            }
+            look(&mut sc);
+        }
+        assert_eq!((app.get_backup_count().as_str(), app.get_saves_count().as_str()), ("1", "0"));
+        with(|s| s.turn(Page::Operation, 0));
+        let kept = with(|s| s.settings.steamos_backups["A1"].clone()).unwrap();
+        // the way back, without another backup: SteamOS' own is not offered for it, and the page knows that it was just made
+        app.invoke_go(Page::Horizon);
+        assert!(page() == Page::Horizon && app.get_keep_first(), "until the folder has answered");
+        let made = with(|s| s.steamos_made.clone());
+        assert_eq!(made.as_deref(), Some(""));
+        for _ in 0..200 {
+            if app.get_horizon_ready() && !app.get_keep_first() {
                 break;
             }
             look(&mut sc);
         }
         assert_eq!((app.get_horizon_ready(), app.get_horizon_choices().row_count()), (true, 1), "as new, and nothing else");
-        app.set_keep_first(false);
+        let made = with(|s| s.steamos_made.clone()).unwrap();
+        assert!(!app.get_keep_first() && made.len() == 16 && app.get_keep_first_text().ends_with(&tf("last-backup", &[&made])), "{}", app.get_keep_first_text());
         with(|s| s.operate(Job::Horizon, None));
         done(&mut sc);
         assert_eq!((f.at("A1"), chosen().1), (At::Android, 0));

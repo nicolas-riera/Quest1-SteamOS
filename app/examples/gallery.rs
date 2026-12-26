@@ -136,6 +136,8 @@ fn main() {
             a.set_update_title(tf("version-out", &["1.1"]).into());
             a.set_built("".into());
             a.set_can_keep(!matches!(h, Headset::Away | Headset::Horizon));
+            a.set_backup_count("3".into());
+            a.set_saves_count("12".into());
         })
     };
     let good = checks(&ok, 1 << 40, true);
@@ -473,7 +475,7 @@ fn main() {
             a.set_keep_first(true);
             a.set_steamos_size(tf("at-most", &[&bytes(11_600_000_000)]).into());
             a.set_steamos_time(tf("minutes", &["9"]).into());
-            a.set_keep_first_text(format!("{} ({}, {})", t("keep-first"), tf("at-most", &[&bytes(11_600_000_000)]), tf("minutes", &["9"])).into());
+            a.set_keep_first_text(format!("{} ({}, {}) · {}", t("keep-first"), tf("at-most", &[&bytes(11_600_000_000)]), tf("minutes", &["9"]), tf("last-backup", &["2026-12-24 15:02"])).into());
         })),
         ("keep", Page::Keep, Box::new(|_| {})),
         ("keep-no-room", Page::Keep, Box::new(|a| a.set_steamos_room(tf("room-low", &[&bytes(5_200_000_000), &bytes(11_600_000_000)]).into()))),
