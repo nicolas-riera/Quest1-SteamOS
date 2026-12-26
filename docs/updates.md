@@ -78,7 +78,9 @@ A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [sta
 (`stable` is a name it does not know, shown as it is), and the test version is `preview`, not `beta`, because Steam asks for
 `beta` by itself once its own client is on a beta. Checked in the Steam client on the headset: both names listed, Preview taken
 in 1.3 s and Stable again. Since 2026-12-23 `beta` is kept as a name of its own for the releases: Steam's simple menu always has it, and
-showed no choice at all while the client was on a beta and the system said `rel`. The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
+showed no choice at all while the client was on a beta and the system said `rel`. Steam's check also asks for a BIOS
+(`jupiter-biosupdate check`), after its client and the system: without that helper it ended as failed with both up to date (seen by the
+owner, 2026-12-26). Ours says that there is none (7, as `steamos-update`; not seen in Steam yet). The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
 (`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
 than what it has.
 

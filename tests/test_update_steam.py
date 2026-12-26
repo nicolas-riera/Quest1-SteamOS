@@ -148,3 +148,11 @@ def test_units():
     c = text.split("quest1-carry.service <<'EOF'")[1].split("EOF")[0]
     assert "Before=sysinit.target" in c and "DefaultDependencies=no" in c
     assert "sh holo-update.sh install" in open(os.path.join(ROOT, "device", "install-image.sh"), encoding="utf-8").read()
+
+
+@posix
+def test_there_is_no_bios_to_update(tmp_path):
+    """Without the helper Steam said that its check for updates had failed, everything being up to date (2026-12-26)."""
+    p = helper(tmp_path, "jupiter-biosupdate")
+    assert subprocess.run(["sh", p, "check"], timeout=20).returncode == 7
+    assert subprocess.run(["sh", p], timeout=20).returncode == 0

@@ -138,6 +138,15 @@ done
 EOF
 chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
+# Steam's "Check for updates" asks for a new BIOS too, after its client and the system. Without this helper the check ended as failed with
+# both of them up to date (the user, 2026-12-26; Steam's systemmanager.txt: "jupiter-biosupdate check' returned: 127", "update
+# check error"). There is none for this headset: 7, up to date, as steamos-update says it
+cat > /usr/bin/steamos-polkit-helpers/jupiter-biosupdate <<'EOF'
+#!/bin/sh
+# Quest 1 (holo-update.sh): no BIOS that Steam could update
+[ "$1" != check ] || exit 7
+EOF
+chmod 755 /usr/bin/steamos-polkit-helpers/jupiter-biosupdate
 
 # --- a new version's first starts -----------------------------------------------------------------------------------
 # At every start, not only for a version on trial: it also tells the bootloader that this one runs, without which a headset stops
