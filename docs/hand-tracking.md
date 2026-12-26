@@ -1231,8 +1231,8 @@ a touch or a button, moving the controller did nothing.
 
 - **Held is told from lying by about half of what was measured**: an RMS over 0.008 with a tilt over 0.02 (`kTremorRms`, `kTremorWanderDeg`), 4 and 2
   times what the lying one showed. Without a tilt (a controller never seen by the cameras) the 0.015 stay.
-- **A controller that is moved before any hand was taken brings the controllers back** (`TakenAlong`): 0.5 rad/s for 0.1 s, once it was heard
-  still. With a hand in use, a touch or a button alone, as before.
+- **A controller that is moved while a hand seen beside one is what keeps the hands from coming** brings the controllers back (`TakenAlong`):
+  0.5 rad/s for 0.1 s, once it was heard still. With a hand in use, or none in sight, a touch or a button alone, as before (the owner's rule).
 
 `test_hand_hold.cpp` has the measured figures. Not known: a controller on a desk that is typed on (synthetic only), the Windows Mixed Reality
 ones (same thresholds, not measured), whether libossdk's turn rate wakes with the controller soon enough for `TakenAlong`.

@@ -14,7 +14,8 @@
  *   through q1handsd, as the start of a use (controller_events), never a level.
  *   A try also ends when a hand stays where a controller was put down (it holds it, hand_hold.h), but only while no hand
  *   has become a device: the controllers are still the ones shown then, so nothing switches for the user. The same goes for
- *   a controller that is moved then (hand_hold.h, TakenAlong): asleep, it stayed frozen in place (user, 2026-12-26).
+ *   a controller that is moved then with a hand seen beside one (hand_hold.h, TakenAlong): asleep, it stayed frozen in place
+ *   (user, 2026-12-26). With no hand in sight, or one in use, never.
  * - a try that ends without any hand having become a device is not made again before a controller moves (user,
  *   2026-12-02: holding a controller still, the mode went back and forth every second).
  */
@@ -233,9 +234,12 @@ void State::UpdateMode(double now)
 				break;
 			}
 			const bool taken = hands[0].everActive || hands[1].everActive;
-			const bool moved = c.along.Step(now, c.ctrlAwake, c.angSpeed, taken);
-			if (c.wmrAlong.Step(now, c.wmr.connected && !c.wmr.asleep, c.wmr.angSpeed, taken) || moved) {
-				toControllers(h, "moved, no hand taken yet");
+			// a hand is seen beside a controller: that is why none is taken (a second: it is often lost around one, and as it moves)
+			// Never when the hands were asked for by hand
+			const bool there = !manualHands && now - std::max(hands[0].nearAt, hands[1].nearAt) < 1.0;
+			const bool moved = c.along.Step(now, c.ctrlAwake, c.angSpeed, taken, there);
+			if (c.wmrAlong.Step(now, c.wmr.connected && !c.wmr.asleep, c.wmr.angSpeed, taken, there) || moved) {
+				toControllers(h, "moved, with a hand at it");
 				break;
 			}
 			if (c.holding && !taken) {

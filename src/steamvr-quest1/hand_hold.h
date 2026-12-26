@@ -210,9 +210,10 @@ public:
 	}
 };
 
-//! A controller taken along during a try for the hands, before any hand was taken: it is still the one shown, asleep and so
+//! A controller taken along during a try for the hands that a hand at a controller holds up: it is still the one shown, asleep and so
 //! frozen where it was. 2026-12-26 (user, worn): a controller held still froze in place until it was touched, 7 s once. Only
-//! until a hand is taken: from then on a touch or a button alone brings the controllers back (user, 2026-12-23). It has to be
+//! while no hand is taken and one is seen beside a controller (user: "only when it is not to switch because the hands are at the
+//! controllers"): else a touch or a button alone brings the controllers back (user, 2026-12-23). It has to be
 //! heard still first (a rate that stopped at some value says nothing), then turn for kTakenS: a knock on the table is shorter.
 constexpr double kTakenStill = 0.2, kTakenTurn = 0.5, kTakenS = 0.1; //!< rad/s, rad/s, s
 class TakenAlong
@@ -222,11 +223,11 @@ class TakenAlong
 
 public:
 	void Reset() { still = false, since = 0; }
-	bool Step(double now, bool heard, double turn, bool handTaken)
+	bool Step(double now, bool heard, double turn, bool handTaken, bool handThere)
 	{
 		if (heard && turn < kTakenStill)
 			still = true;
-		if (!heard || !still || handTaken || turn < kTakenTurn) {
+		if (!heard || !still || handTaken || !handThere || turn < kTakenTurn) {
 			since = 0;
 			return false;
 		}

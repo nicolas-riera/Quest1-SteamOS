@@ -168,11 +168,11 @@ static void TestWorn()
 }
 
 //! When a controller turning as turn(t) is taken along in a try for the hands; -1: not within 3 s
-template <class T> static double AlongAfter(T turn, bool heard = true, bool handTaken = false)
+template <class T> static double AlongAfter(T turn, bool heard = true, bool handTaken = false, bool handThere = true)
 {
 	TakenAlong a;
 	for (double t = 0; t < 3; t += 1.0 / 90)
-		if (a.Step(100 + t, heard, turn(t), handTaken))
+		if (a.Step(100 + t, heard, turn(t), handTaken, handThere))
 			return t;
 	return -1;
 }
@@ -183,6 +183,7 @@ static void TestAlong()
 	const double t = AlongAfter(lifted);
 	CHECK(t >= 1 + kTakenS && t < 1.15 + kTakenS);
 	CHECK(AlongAfter(lifted, true, true) < 0); // a hand is taken: a touch or a button only
+	CHECK(AlongAfter(lifted, true, false, false) < 0); // no hand at a controller: the same
 	CHECK(AlongAfter(lifted, false) < 0);
 	CHECK(AlongAfter([](double) { return 0.05; }) < 0);
 	CHECK(AlongAfter([](double) { return 0.9; }) < 0); // a rate that stopped there as it went to sleep
