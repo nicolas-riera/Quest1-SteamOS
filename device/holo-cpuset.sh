@@ -95,6 +95,7 @@
 #
 # A Quest game's engine (Encore, src/encore) has a third group, "game", with the same weight (2026-12-24, not measured
 # yet): without one, all its threads together weigh as much as one background service. All its threads: engines have as many workers as cores.
+# Known by the file it runs, not by its process' name: an Unreal game calls itself "MainThread-UE4" and had no group (Phantom, 2026-12-26).
 # Its main and render threads are SCHED_FIFO 1 (the engine asks, questgames' patch 21), as Horizon OS had them on the big cores, below
 # SteamVR's and Monado's: with nice -10 in this group they still waited 14 % of the time for a CPU, 3 % this way (Beat Saber,
 # 2026-12-24). This kernel (RT_GROUP_SCHED) refuses a realtime thread to a group without a budget, and the sound's too: 90 %
@@ -235,6 +236,14 @@ def comm(pid):
         return None
 
 
+def program(pid):
+    """The file it runs: a game names its process as it likes (Unreal's are "MainThread-UE4": such a game had no group, 2026-12-26)."""
+    try:
+        return os.path.basename(os.readlink("/proc/%s/exe" % pid)).split(" ")[0]  # (" (deleted)" after an update)
+    except OSError:
+        return None
+
+
 def webhelpers():
     """Steam's webhelper processes: {pid: (renderer?, [tids])}; a Quest game's engine under GAME, if one runs."""
     out = {}
@@ -248,7 +257,7 @@ def webhelpers():
                     os.setpriority(os.PRIO_PROCESS, int(pid), SOFTIRQ[1])
             except OSError:
                 pass
-        if c in GAME_PROGRAMS:
+        if program(pid) in GAME_PROGRAMS:
             out.setdefault(GAME, []).append(pid)
         if c != WEBHELPER:
             continue

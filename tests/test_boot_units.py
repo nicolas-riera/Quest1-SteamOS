@@ -698,7 +698,9 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
         (tmp_path / group / "cpu.rt_runtime_us").write_text("0\n")
     proc = {"/proc": ["10", "19", "20", "self"], "/proc/10/task": ["10"], "/proc/19/task": ["19"], "/proc/20/task": ["20", "21", "22"]}
     monkeypatch.setattr(ns["os"], "listdir", lambda p: proc[p])
-    ns["comm"] = lambda pid: {"10": "bash", "19": "encore-cli", "20": "encore-engine"}.get(pid)
+    ns["comm"] = lambda pid: {"10": "bash", "19": "encore-cli", "20": "MainThread-UE4"}.get(pid)  # (as an Unreal game names itself)
+    exe = {"/proc/10/exe": "/usr/bin/bash", "/proc/19/exe": "/e/current/encore-cli", "/proc/20/exe": "/e/current/encore-engine (deleted)"}
+    monkeypatch.setattr(ns["os"], "readlink", lambda p: exe[p])
     moved = []
     real = open
 
