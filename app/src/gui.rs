@@ -115,7 +115,7 @@ struct State {
     asked: Option<Instant>,      // when the headset's state was last asked for
     asking: bool,                // ... and it has not answered yet
     release: Option<web::Release>,
-    release_for: Option<(web::Channel, Instant)>,
+    release_for: Option<Asked>,
     /// Development: the version built on this PC (web::pack), and whether the page Update shows that one.
     built: Option<String>,
     of_built: bool,
@@ -271,6 +271,25 @@ fn remains(seconds: f64) -> String {
 /// On the way to an installation, before a headset is taken for it: a headset that runs SteamOS ends it as soon as it is plugged in.
 fn free_setup(p: Page, working: bool) -> bool {
     !working && matches!(p, Page::Welcome | Page::Driver | Page::Connect | Page::Choose | Page::Wrong)
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// When GitHub was asked what is out, for which channel, and what the headset ran then ("": not known yet).
+struct Asked {
+    channel: web::Channel,
+    at: Instant,
+    version: String,
+}
+
+/// Is that answer too old to offer anything? After an hour, and as soon as the headset runs something else: updated by itself, it would be
+/// offered the version before its own (2026-12-26, #260). A headset that says its version for the first time changed nothing.
+fn old(asked: &mut Option<Asked>, channel: web::Channel, version: &str, now: Instant) -> bool {
+    let Some(a) = asked.as_mut() else { return true };
+    if a.version.is_empty() {
+        a.version = version.into();
+    }
+    a.channel != channel || now.saturating_duration_since(a.at) > HOUR || (!version.is_empty() && a.version != version)
 }
 
 /// A headset that runs SteamOS said who it is: it is in the list from now on. True when its page opens by itself: it is new, and the app
@@ -1935,6 +1954,7 @@ impl State {
         settings::save(&self.settings);
         if self.settings.chosen == k.serial {
             self.known = Some(k);
+            self.look_for_release();
         }
         if opens {
             self.arrive();
@@ -1944,18 +1964,30 @@ impl State {
 
     fn headset(&mut self) {
         self.ask();
+        self.look_for_release();
+        self.show_headset();
+    }
+
+    /// What is out, asked of GitHub again when the answer is old.
+    fn look_for_release(&mut self) {
         let c = self.channel();
-        if self.release_for.is_none_or(|(f, a)| f != c || a.elapsed() > Duration::from_secs(3600)) {
-            self.release_for = Some((c, Instant::now()));
-            std::thread::spawn(move || {
-                let r = web::release(c);
-                post(move |s| {
+        let version = self.known.as_ref().map(|k| k.version.clone()).unwrap_or_default();
+        if !old(&mut self.release_for, c, &version, Instant::now()) {
+            return;
+        }
+        let at = Instant::now();
+        if self.release_for.replace(Asked { channel: c, at, version }).is_some_and(|a| a.channel != c || a.at.elapsed() < HOUR) {
+            self.release = None; // (another channel, or another version on the headset, which may be later than the one known)
+        }
+        std::thread::spawn(move || {
+            let r = web::release(c);
+            post(move |s| {
+                if s.release_for.as_ref().is_some_and(|a| a.at == at) {
                     s.release = r.ok();
                     s.show_headset();
-                });
+                }
             });
-        }
-        self.show_headset();
+        });
     }
 
     fn show_headset(&self) {
@@ -3392,6 +3424,21 @@ mod tests {
     }
 
     #[test]
+    fn what_is_out_is_asked_again_when_the_headset_was_updated() {
+        use web::Channel::{Stable, Test};
+        let now = Instant::now();
+        let asked = |version: &str| Some(Asked { channel: Test, at: now, version: version.into() });
+        assert!(old(&mut None, Test, "", now));
+        let mut a = asked("");
+        assert!(!old(&mut a, Test, "", now) && !old(&mut a, Test, "14-9db4788", now)); // it says its version: the same answer holds
+        assert!(old(&mut a, Test, "15-03289b6", now)); // updated from Steam's menu, the app left open
+        let mut a = asked("15-03289b6");
+        assert!(!old(&mut a, Test, "15-03289b6", now) && !old(&mut a, Test, "", now)); // unplugged for a moment
+        assert!(old(&mut a, Stable, "15-03289b6", now));
+        assert!(!old(&mut a, Test, "15-03289b6", now + HOUR) && old(&mut a, Test, "15-03289b6", now + HOUR + Duration::from_secs(1)));
+    }
+
+    #[test]
     fn every_work_through_the_installer_shows_the_cable() {
         let setup = include_str!("../ui/setup.slint");
         let has = |page: &str| setup.split(&format!("component {page} ")).nth(1).unwrap().split("\n}").next().unwrap().contains("Cable { }");
@@ -3534,7 +3581,7 @@ mod tests {
         let open = |page: Page| {
             begin(&ui, fresh.clone(), None, false);
             with(|s| {
-                s.release_for = Some((web::Channel::Stable, Instant::now())); // (nothing is asked of GitHub)
+                s.release_for = Some(Asked { channel: web::Channel::Stable, at: Instant::now(), version: String::new() }); // (nothing is asked of GitHub)
                 s.page = page;
             });
             scan::Scanner::default()
