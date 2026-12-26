@@ -3822,3 +3822,19 @@ layer does not know as such: they were drawn whole in each frame, and the game h
 
 **Left:** the PC sends 60 a second whatever the panels' rate, so at 90 Hz a picture stays for one refresh, then two. `--framerate 90` for the client changes nothing.
 The PC's log says "maximum capture: 1920x1080 -nan(ind) FPS": the client tells it no valid rate. Not looked into yet.
+
+## 2026-12-26: Dark blocks at the picture's edge while the menu is open
+
+Seen in snapshots of the panels with the stream simulator (2026-12-26, found while the controllers' work was checked; the build of 2026-12-25 had them too): with the
+dashboard open, or closing, the picture was darker by steps of the warp's cells along its edge, around the inset and here and there, at other moments all of it, at others none.
+
+**Cause.** SteamVR darkens the PC's picture behind its menu with the colour it clears an eye's overlays to: black with an alpha of about a half, no draw. Since
+2026-12-24 (`quest1_eyerect.c`) such an eye is cleared in parts, to nothing, and whole only now and then, as SteamVR asked. So the veil stayed where nothing had been
+cleared since, and Monado, told that nothing was drawn there, reads the overlays only in the cells that need it: those at the picture's edge and the inset's.
+
+**Fix.** A frame that lies over a stream's picture is cleared to nothing in both ways (`qer_clear_to_nothing`). 16 snapshots each, the menu opened and closed and the
+settings opened: 5 with blocks and 1 darker in parts before, none after (12 of them can be compared, the room view came on in the others: two presses of the bench's own
+in a row). With each eye cleared whole ("wholeeye" in `/tmp/quest1-layer`) the veil is there in 12 of 16.
+
+**Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open; Monado can darken the
+picture itself with one multiplication, once the layer hands it the alpha.

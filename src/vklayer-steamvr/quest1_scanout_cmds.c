@@ -133,7 +133,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			bool part = false;
 			if (started_eye >= 0 && stw) {
 				const VkClearValue *depth = NULL;
-				int at;
+				int at, color = -1;
 				pthread_mutex_lock(&qs_cbst_lock);
 				e = qs_cbst_get(cb, true);
 				part = (e->compose || e->bd_mode != QBD_FRAME) && asked.offset.x == 0 && asked.offset.y == 0 &&
@@ -143,9 +143,18 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 				pthread_mutex_lock(&qs_scene_lock);
 				for (unsigned i = 0; i < qs_nsfbs; i++)
 					if (qs_scene_fbs[i].fb == (uint64_t)bi->framebuffer && qs_scene_fbs[i].ci.attachmentCount == 2 && bi->clearValueCount == 2)
-						depth = &bi->pClearValues[1 - qs_scene_fbs[i].color];
+						depth = &bi->pClearValues[1 - qs_scene_fbs[i].color], color = (int)qs_scene_fbs[i].color;
 				pthread_mutex_unlock(&qs_scene_lock);
 				part = part && depth && contents == VK_SUBPASS_CONTENTS_INLINE && qh_load_rp(bi->renderPass) != bi->renderPass;
+				if (part) { // the whole of it is cleared now and then: to the same nothing as its parts are
+					memmove(bd_clear, bi->pClearValues, 2 * sizeof(bd_clear[0]));
+					const float veil = qer_clear_to_nothing(bd_clear[color].color.float32);
+					static _Atomic bool told;
+					if (veil > 0 && !atomic_exchange(&told, true))
+						LOG("eyes: SteamVR darkens the picture behind its menu by clearing them to %.2f of black: left out\n", (double)veil);
+					as_meant.pClearValues = bd_clear;
+					depth = &bd_clear[1 - color];
+				}
 				if (qer_eye_start(at, started_eye, part, depth))
 					loaded_idx = at, loaded_eye = started_eye;
 			}

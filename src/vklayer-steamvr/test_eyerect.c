@@ -214,6 +214,10 @@ int main(void)
 			b[k].known = false, memset(color[k], 77, sizeof(color[k])); // something else drew into it
 	}
 	CHECK(rects < frames * 24);
+	{ // the menu's veil: a buffer cleared whole and one cleared in parts hold the same
+		float veil[4] = {0, 0, 0, 0.47f};
+		CHECK(qer_clear_to_nothing(veil) == 0.47f && veil[0] == 0 && veil[1] == 0 && veil[2] == 0 && veil[3] == 0);
+	}
 	if (!fails)
 		printf("ok: %.0f %% of the colour cleared, %.0f %% of the depth, %.1f rectangles a frame\n", 100 * colors / frames / (W * H),
 		       100 * depths / frames / (W * H), (double)rects / frames);

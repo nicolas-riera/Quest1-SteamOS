@@ -166,6 +166,17 @@ static inline unsigned qer_few(struct qer_cells c, int w, int h, struct qhr out[
 	return n;
 }
 
+//! The colour that vrcompositor clears an eye to, made transparent black: what the parts of it are cleared to. Returns the alpha it had. Over a
+//! stream SteamVR darkens the PC's picture behind its menu that way, by an alpha of about a half: cleared so once and in parts afterwards, the
+//! buffer kept it in some cells, the others had none and Monado took them for empty: dark blocks at the picture's edge and around the
+//! inset, that came and went with the menu (2026-12-24 to 26, docs/streaming.md).
+static inline float qer_clear_to_nothing(float c[4])
+{
+	const float veil = c[3];
+	memset(c, 0, 4 * sizeof(c[0]));
+	return veil;
+}
+
 //! What a buffer holds: nothing but transparent black outside of `held`. Not `known`: anything.
 struct qer_buf
 {
