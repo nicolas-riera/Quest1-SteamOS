@@ -1,0 +1,38 @@
+A game started within seconds of SteamVR waits until SteamVR names its GPU (encore/host_gpu.h).
+
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -8,6 +8,7 @@
+ #include "gfx/angle_callbacks.h"
+ #include "gfx/pipeline_trace.h"
+ #include "gfx/gpu_device_internal.h"
++#include "encore/host_gpu.h"
+ #include "encore/rules.h"
+ #include "gfx/queue_probe.h"
+ #include "gfx/robust_access.h"
+@@ -32,6 +33,7 @@
+ #include <optional>
+ #include <stdexcept>
+ #include <string>
++#include <thread>
+ 
+ namespace venture::gfx {
+ namespace {
+@@ -505,8 +507,15 @@
+           XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR};
+       info.systemId = host.system;
+       info.vulkanInstance = instance;
+-      auto r = xr_proc<PFN_xrGetVulkanGraphicsDevice2KHR>(
+-          "xrGetVulkanGraphicsDevice2KHR")(host.instance, &info, out);
++      const auto query = xr_proc<PFN_xrGetVulkanGraphicsDevice2KHR>("xrGetVulkanGraphicsDevice2KHR");
++      const auto asked = encore::ask_host_gpu(
++          [&] { return static_cast<int>(query(host.instance, &info, out)); },
++          [](int result) { return result != XR_ERROR_INSTANCE_LOST; },
++          [](auto pause) { std::this_thread::sleep_for(pause); });
++      const auto r = static_cast<XrResult>(asked.result);
++      if (asked.waited >= encore::kHostGpuAgain)
++        log::info("gfx", "{} {} its Vulkan GPU after {} ms", host.runtime_name,
++                  XR_SUCCEEDED(r) ? "named" : "did not name", asked.waited.count());
+       bool only_gpu = false;
+       if (XR_FAILED(r)) {
+         // The runtime renders on one GPU. When Vulkan lists exactly one
