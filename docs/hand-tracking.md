@@ -1222,14 +1222,15 @@ come, but the controllers freeze in place. In vrserver.txt, five times in a minu
 | | RMS (rad/s) | Tilt (deg) | What followed |
 | --- | --- | --- | --- |
 | Held, taken for one put down | 0.014, 0.022, 0.038, 0.023, 0.015 | 0.33, 0.14, 0.11, 0.11, 0.34 | the hands mode, for 0.7 to 7.4 s |
+| Probably held, a quarter of an hour later | 0.023 | 0.03 | the hands mode |
 | Lying | 0.002 | 0.00-0.01 | |
 
 So the thresholds of 2026-12-23 (0.015 with 0.15, or a tilt of 0.6), which no recording had checked, let a steady hand through. In the
 hands mode the controllers sleep and are drawn where they were; the hand is not taken, being at a controller; and since the way back takes
 a touch or a button, moving the controller did nothing.
 
-- **Held is told from lying by half of what was measured**: an RMS over 0.008 with a tilt over 0.05 (`kTremorRms`, `kTremorWanderDeg`), 4 and 5 times
-  what the lying one showed. Without a tilt (a controller never seen by the cameras) the 0.015 stay.
+- **Held is told from lying by about half of what was measured**: an RMS over 0.008 with a tilt over 0.02 (`kTremorRms`, `kTremorWanderDeg`), 4 and 2
+  times what the lying one showed. Without a tilt (a controller never seen by the cameras) the 0.015 stay.
 - **A controller that is moved before any hand was taken brings the controllers back** (`TakenAlong`): 0.5 rad/s for 0.1 s, once it was heard
   still. With a hand in use, a touch or a button alone, as before.
 

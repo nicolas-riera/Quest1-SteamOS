@@ -154,11 +154,11 @@ static void TestWorn()
 {
 	for (double hz : {90.0, 200.0}) {
 		for (double tremor : {0.02, 0.03, 0.05})
-			for (double sway : {0.11, 0.14, 0.34}) {
+			for (double sway : {0.03, 0.11, 0.14, 0.34}) {
 				Signal g;
 				g.tremor = tremor, g.sway = sway, g.noise = 0.002;
 				const Stillness s = Of(g, hz);
-				CHECK(s.wanderDeg > 0.08 && s.wanderDeg < 0.5 && s.moving);
+				CHECK(s.wanderDeg > 0.02 && s.wanderDeg < 0.5 && s.moving);
 			}
 		Signal lying;
 		lying.noise = 0.002, lying.bias = 0.007;

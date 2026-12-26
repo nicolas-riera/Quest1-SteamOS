@@ -54,12 +54,12 @@ public:
 //! - a tremor (RMS of the turn rate around its mean) with a tilt that wanders at all (kTremorWander) is one too;
 //! - without a tilt (a controller Meta's cameras have not seen yet: only libossdk's turn rate), the tremor alone.
 //! kTremorRms and kTremorWanderDeg are measured (worn, 2026-12-26, docs/hand-tracking.md): a Touch controller held still,
-//! nothing touched, was taken for one put down five times at an RMS of 0.014-0.038 with a tilt of 0.11-0.34 degrees, the
+//! nothing touched, was taken for one put down six times at an RMS of 0.014-0.038 with a tilt of 0.03-0.34 degrees, the
 //! other one lying beside at 0.002 and 0.00-0.01 (0.015 and 0.15 until then). The others rest on synthetic signals.
 constexpr double kBinS = 0.04;
 constexpr double kWindowS = 2.0;
 constexpr double kTremorRms = 0.008;      //!< rad/s
-constexpr double kTremorWanderDeg = 0.05; //!< with a tremor
+constexpr double kTremorWanderDeg = 0.02; //!< with a tremor
 constexpr double kNoTiltRms = 0.015;      //!< rad/s, without a tilt
 constexpr double kWanderDeg = 0.6;        //!< alone
 constexpr double kTurnMean = 0.1;         //!< rad/s: it turns steadily (a WMR gyroscope's bias left over is under 0.04)
