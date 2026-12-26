@@ -692,6 +692,29 @@ def held_wakeup_sources():
     except OSError:
         return []
 
+def wakeup_events():
+    # how many events each source has had since the boot
+    try:
+        with open(WAKEUP_SOURCES) as f:
+            return {c[0]: int(c[2]) for c in map(str.split, f.readlines()[1:]) if len(c) > 5 and c[2].isdigit()}
+    except OSError:
+        return {}
+
+def driver_failures():
+    # suspends that a driver failed: the kernel keeps the last one's name for ever, so its name alone says nothing
+    return sum(map(int, re.findall(r"^\s*failed_suspend\w*:\s*(\d+)", read(SUSPEND_STATS), re.M)))
+
+def refused_by(before, failures):
+    # What refused a suspend: the device whose driver failed, else the wakeup that came while the devices went down
+    # (-EBUSY, and the kernel names nothing: #186): its interrupt, and the sources that had an event since `before`.
+    s = suspend_stats()
+    if driver_failures() > failures and s["last_failed_dev"] != "?":
+        return f"{s['last_failed_dev']} {s['last_failed_errno']}"
+    irq = read("/sys/power/pm_wakeup_irq")
+    now = wakeup_events()
+    names = ([irq_name(irq)] if irq not in ("", "0") else []) + sorted(n for n in now if now[n] > before.get(n, 0))
+    return f"{'+'.join(names[:4]) or '?'} {s['last_failed_errno']}"
+
 def battery():
     online = any(read_int(f"{PSY}/{n}/online") for n in ("usb", "dc"))
     status = read(f"{PSY}/battery/status")
@@ -722,15 +745,16 @@ def soc_low():
     return sum(int(ms) for ms in re.findall(r"actual last sleep\(msec\):\s*(\d+)", read(RPM_STATS)))
 
 def suspend():
-    # (result, irq): result is True once the kernel has suspended and resumed, False if it refused (wakeup pending,
-    # a driver failed to suspend, tasks failed to freeze)
+    # (True, the wakeup's irq) once the kernel has suspended and resumed, (False, what refused) if it refused (wakeup
+    # pending, a driver failed to suspend, tasks failed to freeze)
+    before, failures = wakeup_events(), driver_failures()
     try:
         with open("/sys/power/state", "w") as f:
             f.write("mem")
     except OSError as e:
-        s = suspend_stats()
-        say(f"suspend refused: {e.strerror} (last failed: {s['last_failed_dev']} {s['last_failed_errno']})")
-        return False, None
+        by = refused_by(before, failures)
+        say(f"suspend refused: {e.strerror} ({by})")
+        return False, by
     irq = read("/sys/power/pm_wakeup_irq", "?")
     say(f"resumed (wakeup irq {irq}: {irq_name(irq)})")
     return True, irq
@@ -1466,8 +1490,7 @@ def main():
                     tried = True
                     ok, irq = suspend()
                     if not ok:
-                        s = suspend_stats()
-                        name = f"refused {s['last_failed_dev']} {s['last_failed_errno']}"
+                        name = f"refused {irq}"
                         blockers[name] = blockers.get(name, 0) + 1
                         recent.append(boottime())
                         next_try = elapsed() + (SOON if len(recent) < 3 else RETRY)

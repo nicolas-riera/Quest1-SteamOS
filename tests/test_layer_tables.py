@@ -154,3 +154,50 @@ def test_a_still_panel_stays_known(root, build_native):
     code = code.replace("@OF@", cut(s, "//! Under qpg.lock: the image that `set` has at binding 9", "//! Under qpg.lock: the place of an image"))
     r = subprocess.run([build_native(code, lang="c", flags=["-pthread"])], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout
+
+
+NAMED = r"""
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint64_t VkPipeline;
+enum q1w_kind { Q1W_NONE };
+struct qk_look { int x; };
+@TABLE@
+@NAME@
+int main(void)
+{
+	const VkPipeline mine = 0x7f0010;
+	qd_named_put(mine, "mine", 20, false, Q1W_NONE, NULL);
+	// 100 alive at a time, 20000 in all, spread as a heap spreads them
+	for (uint64_t i = 0; i < 20000; i++) {
+		VkPipeline p = 0x100000 + i * 112;
+		if (p == mine)
+			continue;
+		qd_named_put(p, "new", 32, false, Q1W_NONE, NULL);
+		if (i >= 100) {
+			if (p - 100 * 112 != mine)
+				qd_named_forget(p - 100 * 112);
+			if (qd_pipeline_name(p - 100 * 112))
+				return printf("%d: a destroyed one is known\n", (int)i), 1;
+		}
+		for (uint64_t k = 0; k < 100 && k <= i; k += 7)
+			if (!qd_pipeline_name(p - k * 112))
+				return printf("%d: one that lives is not known\n", (int)i), 1;
+		if (!qd_pipeline_name(mine) || strcmp(qd_pipeline_name(mine), "mine"))
+			return printf("%d: the first one is lost\n", (int)i), 1;
+		qd_named_forget(3); // never put: nothing changes
+	}
+	return 0;
+}
+"""
+
+
+def test_a_new_pipeline_is_known_whatever_was_destroyed(root, build_native):
+    s = (Path(root) / "src/vklayer-steamvr/quest1_compat_pipelines.c").read_text(encoding="utf-8")
+    code = NAMED.replace("@TABLE@", cut(s, "#define QD_NAMED_PIPES", "//! Whether ci draws the play area"))
+    code = code.replace("@NAME@", cut(s, "static const char *qd_pipeline_name(", "//! What of the play area"))
+    r = subprocess.run([build_native(code, lang="c", flags=["-pthread"])], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout

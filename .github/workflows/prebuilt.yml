@@ -20,6 +20,7 @@ on:
       - 'device/**'
       - 'tools/build-boot.sh'
       - 'tools/build-native.sh'
+      - 'tools/build-encore.sh'
       - 'tools/native-deps.txt'
       - 'tools/ci/releases.py'
       - 'tools/ci/prebuilt_plan.py'
@@ -36,6 +37,7 @@ on:
       - 'device/**'
       - 'tools/build-boot.sh'
       - 'tools/build-native.sh'
+      - 'tools/build-encore.sh'
       - 'tools/native-deps.txt'
       - 'tools/ci/releases.py'
       - 'tools/ci/prebuilt_plan.py'
@@ -66,6 +68,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
+        # (with pipefail, which only a shell that is named gets: else a plan that crashed builds nothing, and is green)
+        shell: bash
         run: python3 tools/ci/prebuilt_plan.py plan | tee -a "$GITHUB_OUTPUT"
 
   boot:

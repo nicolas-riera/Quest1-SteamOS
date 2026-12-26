@@ -242,6 +242,48 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
     "60 on Samsung's panels is Meta's own");
   check(await quickMenu([60, 72]) === '60 Hz is experimental.', "60 on AUO's");
 
+  // the menu mounted again and again: only the fibers that are there are kept, and each of these gets its own type back
+  {
+    const live = new Function('Y', 'return function Menu(e){return(0,Y.jsxs)(`div`,{id:`QuickAccess-Menu`,children:[]})}')(jsxRt);
+    const root = { type: null, child: null, sibling: null, return: null };
+    const win = { __q1qamConfig: { port: 1, token: 't', icon: '' } };
+    const mount = () => { root.child = { type: live, elementType: live, child: null, sibling: null, return: root }; return root.child; };
+    const first = mount();
+    await run(all, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }, { window: win, document: { getElementById: () => ({ __reactContainer$1: root }) } });
+    const q = win.__q1qam;
+    check(first.type !== live && q.swapped.length === 1, 'the menu swapped');
+    let last;
+    for (let i = 0; i < 50; i++) { last = mount(); q.rescan(); }
+    check(last.type !== live && q.swapped.length === 1, 'fibers kept after 50 menus: ' + q.swapped.length);
+    last.type = live; // drawn again by React
+    q.rescan();
+    check(last.type !== live && q.swapped.length === 1, 'the same one again: ' + q.swapped.length);
+    q.deinit();
+    check(last.type === live && last.elementType === live, 'its own type is back');
+  }
+
+  // the LED's sliders: a change is sent 300 ms after the last one, and also when the menu closes before
+  {
+    const src = fs.readFileSync(path.join(__dirname, 'inject.js'), 'utf8');
+    const at = src.indexOf('const LedPanel = () => {');
+    const body = src.slice(at + 24, src.indexOf("// the LED's colour now", at));
+    const sent = [], effects = [];
+    let timer = null;
+    const R = { useState: (v) => [v, () => {}], useRef: (v) => ({ current: v }), useEffect: (f) => effects.push(f) };
+    const api = (m, u, p) => { if (m === 'POST') sent.push(p); return new Promise(() => {}); };
+    const send = new Function('React', 'api', 'setTimeout', 'clearTimeout', body + '; return send;')(R, api, (f) => { timer = f; return 1; }, () => { timer = null; });
+    const close = effects[0]();
+    send({ brightness: 10 });
+    send({ brightness: 20, speed: 3 });
+    check(!sent.length && timer, 'held back');
+    close();
+    check(JSON.stringify(sent) === '[{"brightness":20,"speed":3}]' && !timer, 'closed: ' + JSON.stringify(sent));
+    close();
+    send({ brightness: 30 }, true);
+    close();
+    check(sent.length === 2, 'nothing twice: ' + JSON.stringify(sent));
+  }
+
   // Section local to the module, Row from a factory: they must resolve, or the script says which is missing
   const noRow = qamSrc.replace('var iC=due(o_t);', 'var iC=zz;');
   const out2 = String(await run({ [QAM]: noRow, [LIB]: '', [DLG]: '' }, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }));

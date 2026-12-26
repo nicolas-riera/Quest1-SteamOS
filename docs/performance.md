@@ -543,6 +543,20 @@ Two things to know:
 - `QUEST1_WARP_USAGE=0`, which snapshots of the panels need, takes the compression off the warp's target: 6 ms instead of 4, and 1,400 late frames a
   minute. Take it out again before measuring anything.
 
+## 2026-12-26: a thin dark rectangle on Steam's page, that moved with the head
+
+The owner, worn: a very thin black rectangle on the dashboard, that moves as the head does. A picture of the panels
+(`/tmp/quest1-snap-monado`, `QUEST1_WARP_USAGE=0`) had it: a line one pixel wide, about 10 % darker than the page (27 for 30, 38 for 42), where the page's
+edge, drawn by vrcompositor, ends and its inside, read by Monado, begins (2026-12-24, below). That place is an upright rectangle of the eye's buffer, so it
+goes with the head and not with the page.
+
+**Cause.** The frame's buffer holds stored (sRGB) values, and the warp's tap between its last pixel of the page and the empty one beside it is half
+of the stored value: in linear light much less than half, while the page's own texture gives exactly the other half. **Fix**, in the page's shader, just for the cells across the
+rectangle and the pixels at that place: the stored value is taken whole, then its part of the light. `test_lift_shaders.c` draws an even gray panel over the join: 58
+variants, one gray everywhere, where the shader before gave a darker line.
+
+Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size.
+
 ## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
 
 The owner, that night: Steam is "horribly slow" over a stream at 104 Hz, 15 s to the library; it has to be quick **and** the stream at 104 frames
@@ -3819,6 +3833,14 @@ device unit starts them now and nothing waits for them, docs/pc-access.md.)
 Also: `sys-subsystem-net-devices-usb0.device` had `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
 never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.
 
+## 2026-12-26: two updates of one buffer that lost each other (read in the code)
+
+Between two render passes that it makes one, `quest1_rpmerge.c` holds back `vkCmdUpdateBuffer` and records it before the passes, one range a buffer.
+Two updates of the same buffer became the range from the first to the last. With bytes in between that no update had written,
+that range could not be copied, and both were lost ("its update is lost" in the layer's log): the draw then used the data of the frame before.
+Such a second update now ends the merge, as anything else that cannot wait does. `tests/test_layer_merged_updates.py` runs `rm_update` on two
+parts of a buffer; how often vrcompositor does it is not known, and nothing was measured on a headset.
+
 ## 2026-12-24: a hot headset powers off with its fan at full speed
 
 Asked by the owner: cool a hot headset while it shuts down. **Not yet run on the headset.**
@@ -3868,3 +3890,11 @@ these was seen on the headset; each follows from the code, and has a test that f
   missing from a frame), the eyes' images (32).
 - **The hands' shared file**: a vrserver killed in the middle of a write left its number odd for good, and nobody read it any more.
 - **Monado's frame times** were found one period at a time from the panels' last vsync: 2 million steps a frame after three days unworn.
+
+## 2026-12-26: pipelines the layer no longer knew (read in the code)
+
+The layer keeps the name of each pipeline it changes in a table of 256 places (`qd_named_pipes`, `quest1_compat_pipelines.c`). A destroyed one
+kept its place, so after 256 different handles in one process a new pipeline found none: the walls, the controllers' look and the
+passes that go by the name were drawn as SteamVR has them, until it restarted. A destroyed one now gives its place back
+(`qd_named_forget`), as in `quest1_backdrop.c`. `tests/test_layer_tables.py` runs the table with 20000 pipelines, 100 at a time: before, the
+first that was not known came after 254. Not measured on a headset, nor how long a session takes to get there.
