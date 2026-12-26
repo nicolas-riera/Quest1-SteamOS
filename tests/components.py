@@ -124,7 +124,7 @@ COMPONENTS = {
     "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=["src/vaapi/test_vp9.c", "tests/test_vaapi.py"], headset="hardware video decode"),
     "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),
     "q1handviz": dict(owns=["src/q1handviz/"], build="sdk", tests=[], headset="hand tracking"),
-    "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=["src/q1pairing/test_pair_trigger.cpp", "src/q1pairing/test_pair_list.cpp"],
+    "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=["tests/test_pairing_session.py", "src/q1pairing/test_pair_trigger.cpp", "src/q1pairing/test_pair_list.cpp"],
                       headset="controllers (never pair from a test)"),
     "q1-pair-hal": dict(owns=["src/q1pairing/q1pairhal.c", "src/q1pairing/q1hidl.h", "src/q1pairing/test_q1hidl.c"],
                         build="host", lang=C, entries=[("src/q1pairing/q1pairhal.c", ["-std=gnu11"])],
