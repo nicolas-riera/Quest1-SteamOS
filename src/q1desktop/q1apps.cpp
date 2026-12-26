@@ -294,6 +294,24 @@ static std::string window_name(Window w)
 	return name.empty() ? "App" : name;
 }
 
+//! The largest icon up to 256 px of a _NET_WM_ICON of n longs (each: its width, its height, its pixels): where it starts, n for none.
+//! The sizes are the app's word: {2, 0xffffffff} went round for ever, as Xlib's longs carry the sign and the product was -2.
+static unsigned long best_icon(const unsigned long *v, unsigned long n)
+{
+	unsigned long best = n, best_w = 0;
+	for (unsigned long i = 0; i + 2 <= n;) {
+		const unsigned long iw = v[i], ih = v[i + 1], left = n - i - 2;
+		if (!iw || !ih || iw > left || ih > left / iw)
+			break;
+		if (iw <= 256 && iw > best_w) {
+			best = i;
+			best_w = iw;
+		}
+		i += 2 + iw * ih;
+	}
+	return best;
+}
+
 // _NET_WM_ICON (32-bit ARGB, in longs) as the overlay's dashboard thumbnail: the largest up to 256 px
 static bool set_icon(App &a, Window w)
 {
@@ -306,17 +324,9 @@ static bool set_icon(App &a, Window w)
 		return false;
 	}
 	const unsigned long *v = (const unsigned long *)data;
-	unsigned long best = n, best_w = 0;
-	for (unsigned long i = 0; i + 2 <= n;) {
-		unsigned long iw = v[i], ih = v[i + 1];
-		if (!iw || !ih || i + 2 + iw * ih > n)
-			break;
-		if (iw <= 256 && iw > best_w) {
-			best = i;
-			best_w = iw;
-		}
-		i += 2 + iw * ih;
-	}
+	if (format != 32) // (Xlib then gives bytes or shorts, not longs)
+		n = 0;
+	const unsigned long best = best_icon(v, n);
 	bool ok = false;
 	if (best < n) {
 		unsigned long iw = v[best], ih = v[best + 1];
@@ -866,6 +876,15 @@ static void steam_window_gone(Window w)
 		steam_clients.erase(it);
 }
 
+//! What the X server holds for a window that is not followed any more.
+static void win_free(const Win &v)
+{
+	if (v.damage != None)
+		XDamageDestroy(dpy, v.damage);
+	if (v.pixmap != None)
+		XFreePixmap(dpy, v.pixmap);
+}
+
 static void win_mapped(Window w)
 {
 	XWindowAttributes at;
@@ -875,8 +894,14 @@ static void win_mapped(Window w)
 	if (is_steam_window(w)) {
 		XID client = client_of(w);
 		steam_clients.insert(client);
-		for (auto it = wins.begin(); it != wins.end();)
-			it = it->second.client == client ? wins.erase(it) : std::next(it);
+		for (auto it = wins.begin(); it != wins.end();) {
+			if (it->second.client != client) {
+				++it;
+				continue;
+			}
+			win_free(it->second);
+			it = wins.erase(it);
+		}
 		std::vector<Window> gone;
 		for (auto &e : apps)
 			if (e.second.client == client)
@@ -924,10 +949,7 @@ static void win_gone(Window w)
 		return;
 	Win v = it->second;
 	DBG("gone 0x%lx, group 0x%lx\n", w, v.group);
-	if (v.damage != None)
-		XDamageDestroy(dpy, v.damage);
-	if (v.pixmap != None)
-		XFreePixmap(dpy, v.pixmap);
+	win_free(v);
 	wins.erase(it);
 	mark(v.group, v.rect());
 	bool more = false;
