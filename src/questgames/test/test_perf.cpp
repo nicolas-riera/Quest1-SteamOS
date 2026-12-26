@@ -251,6 +251,8 @@ int main() {
       ++gets;
       return !body.empty() && write_private(file, body);
     };
+    assert(on.say(false) && !on.summary(get, 10000) && gets == 0);  // a no: the server never sees this headset's address
+    assert(on.say(true));
     assert(*on.summary(get, 10000) == body && gets == 1);
     body = "{\"games\":{\"a.b\":{}}}";
     assert(*on.summary(get, 10000 + 3599) == "{\"games\":{}}" && gets == 1);

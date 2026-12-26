@@ -130,8 +130,8 @@ clock's reading, about 2 µs of each second at 72 Hz, and 1.3 KB of memory. **No
   once there was a yes the report ID with the line that says how to have the reports removed.
 - **"Tested"** on a game's page (not for a brought APK): sessions, mean frames a second, slowest 1 %, crashed or froze, by
   the game's package, from `encore-cli reports summary`, which the window runs beside everything else. The summary is kept
-  in Encore's data folder and asked at most once an hour, over https, 1 MiB at most. **It is fetched whatever the user
-  answered** (nothing of the user goes with it but the address it comes from).
+  in Encore's data folder and asked at most once an hour, over https, 1 MiB at most. **It is fetched only after a
+  yes**: without one nothing of Encore's reaches the server, not even the address a request comes from.
 
 Checked on a PC (2026-12-26): `test_perf.cpp` (the counting, the texts, `perf_play.h`, the sending against a local server),
 `test_model.cpp` (the pages' flows), `test_encore.py` (patch 36's counting built with stand-ins, the words), pictures of the

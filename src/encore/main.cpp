@@ -457,9 +457,9 @@ int main(int argc, char **argv)
 		// SteamVR closed the dashboard as the game was to start
 		if (m.front_due && !front.pid)
 			m.front_due = false, front.start({"python3", Lib + "/encore-setup.py", "front"});
-		// What everybody's reports say of the games, only with a server (encore-cli keeps it, and asks it once an hour at
+		// What everybody's reports say of the games, only after a yes (encore-cli keeps it, and asks it once an hour at
 		// most): in a program of its own, which nothing here waits for
-		if (!m.reports.empty() && !summary.pid && m.busy != "play" &&
+		if (m.reports == "yes" && !summary.pid && m.busy != "play" &&
 		    (summarised < 0 || (m.page == Page::Game && seconds() - summarised > 3600)))
 			summarised = seconds(), summary.start({Lib + "/encore-run", "reports", "summary"});
 		pollfd p[7] = {{ConnectionNumber(dpy), POLLIN, 0}, {child.out, POLLIN, 0}, {covers.cli.out, POLLIN, 0},

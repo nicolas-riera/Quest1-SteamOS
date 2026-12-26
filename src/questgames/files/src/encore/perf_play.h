@@ -72,9 +72,10 @@ class Reporting {
     return text && reports_.keep(*text);
   }
 
-  // The summary's text as it was last fetched, fetched anew when the last try is an hour old or more.
+  // The summary's text as it was last fetched, fetched anew when the last try is an hour old or more. Only after a yes: nobody
+  // else's address reaches the server.
   std::optional<std::string> summary(const Get& get, std::time_t now) const {
-    if (!available()) return std::nullopt;
+    if (!available() || word() != std::string("yes")) return std::nullopt;
     const auto file = data_ / "summary.json", tried = data_ / "summary.tried";
     std::time_t last = 0;
     std::ifstream(tried) >> last;
