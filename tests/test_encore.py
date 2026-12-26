@@ -1528,6 +1528,7 @@ def test_reports_go_to_the_projects_server_and_nothing_else_names_another():
     assert 'removed.push_back("ENCORE_PERF")' in cli and 'variables.push_back({"ENCORE_PERF", perf})' in cli
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the engine's report lives in shared memory (sys/mman.h), the headset's alone")
 def test_the_engine_counts_a_games_pictures_for_its_report(build_native):
     """What patch 36 adds to the engine's session, built with stand-ins for OpenXR: a picture while SteamVR's focus is elsewhere
     is not the game's, the eye's size is the game's own, and hands or controllers are what it mostly had."""
