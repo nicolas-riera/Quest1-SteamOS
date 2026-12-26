@@ -24,6 +24,15 @@ fn a_report_is_taken_and_the_database_keeps_no_number_and_no_address() {
     assert!(out.contains(&reports_server::digest(&headset(1))), "{out}");
 }
 
+/// The headset's test makes this very text (src/questgames/test/test_perf.cpp).
+#[test]
+fn the_headsets_own_report_is_taken() {
+    let sample = include_str!("sample-report.json").trim_end();
+    assert!(report::parse(sample.as_bytes()).is_some());
+    let s = Running::start(config());
+    assert_eq!(post(s.at, "/v1/report", "", sample), 204);
+}
+
 #[test]
 fn every_shape_that_is_not_a_report_is_refused() {
     let good = report(1, "com.example.game", 71.4, "closed");

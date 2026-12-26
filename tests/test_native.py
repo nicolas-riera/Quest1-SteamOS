@@ -22,6 +22,7 @@ NATIVE = [
     ("src/q1desktop/test_phys_pointer.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_model.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_art.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/questgames/test/test_perf.cpp", "c++", ["-std=gnu++17", "-O2", "-pthread"]),
     ("src/steamvr-quest1/test_chaperone_anchor.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_floor_height.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_stereo_sgm.cpp", "c++", ["-std=gnu++17", "-O2"]),
@@ -156,6 +157,7 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
     "src/vklayer-steamvr/test_rate_lock.c": "the two sides share a page with mmap",

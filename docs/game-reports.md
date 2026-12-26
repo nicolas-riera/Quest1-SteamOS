@@ -102,5 +102,21 @@ server's own machine only (`server/reports/README.md`).
 - `.../encore/perf_send.h`: the yes or no, the queue (20 reports at most, two tries each) and `curl` over https.
   `kReportsUrl` there is empty until there is a server: then nothing is written nor sent.
 
-Cost of the counting: to be measured on the headset; on the PC, `src/questgames/test/test_perf.cpp` prints the time of one
-picture's count.
+Cost of the counting (2026-12-26, `src/questgames/test/test_perf.cpp` on an x86 PC under WSL): 23 to 29 ns a picture with the
+clock's reading, about 2 µs of each second at 72 Hz, and 1.3 KB of memory. **Not measured on the headset.**
+
+## Still to be joined
+
+- **`encore-cli`** (`encore/cli.cpp`, `play`): with `kReportsUrl` set, a yes and a game of Meta's store (not a brought APK),
+  `perf_create` a file `/dev/shm/encore-perf-<pid>` before each start of the engine and give its path as `ENCORE_PERF`;
+  when the engine has ended, `perf_take`, `report_text` with `perf_end`, `Reports::keep`, and
+  `spawn_alone(<encore-cli>, {"reports", "send"})`. New commands `reports`, `reports on|off|delete|send` (`send` calls
+  `Reports::send` with `curl_post`).
+- **The engine**, where a picture is counted (`outcome().frames`, patches 07 and 23): `perf_map()` once, then
+  `Perf::frame(monotonic ns, the frame's predictedDisplayPeriod, session not focused)`; `Perf::pause()` when the session
+  stops; the eye's size and hands or controllers into the same `Perf`.
+- `system`: `release`, else the first 7 characters of `commit`, of `/usr/lib/quest1/components.json`. `room_view`:
+  `/dev/shm/quest1-roomview.shown` touched since the start. `spectator`: no source found yet, `null`.
+- **Encore's window**: the question at the first start, the switch, "delete my reports" (offered before switching off
+  too: off forgets the number, and then they cannot be asked for), "Tested" on a game's page from one cached summary.
+- The project's own word for a game (a file in the repository) over the summary.
