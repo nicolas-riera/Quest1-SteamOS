@@ -339,6 +339,7 @@ def sources():
     for path in find("/sys/fs/pstore/*"):
         yield file(path, 128 << 10)
     yield file("/var/log/quest1-adsp.log", 64 << 10)
+    yield file("/var/log/quest1-power.log", 64 << 10)
     yield file("/userdata/quest1-sleep.log", 64 << 10)
     yield "cores.txt", 4096, lambda left: "".join(os.path.basename(p) + "\n" for p in find("/var/lib/q1-cores/core.*"))
     for path in find("/tmp/quest1-compat-*.log"):

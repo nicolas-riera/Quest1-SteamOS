@@ -568,6 +568,19 @@ new script's start. Steam's "!" and its dialog have not been looked at there.
 
 Tests: `tests/test_slow_charger.py` runs the rule on made-up currents, and the whole script once.
 
+## 2026-12-27: a headset that goes off as it is unplugged (#269)
+
+A tester's headset went off twice at the moment the cable was pulled, with charge left. Their report holds no crash (`pstore` is empty) and
+nothing of the moment itself: the journal is in memory. So the cause is **not known**. Two things could do it: a real loss of power (a worn battery, whose
+voltage falls as it takes over), or Steam, which switches the headset off when `secs_until_shutdown_request` says so. That time is UPower's estimate, made
+from the current of the moment, and nothing kept a wrong one from Steam for 5 s.
+
+- q1-battery never says less than 30 s for each percent left (the whole battery in 50 min: 4.7 A, more than the headset draws).
+- `/var/log/quest1-power.log` (64 KB, one older copy, in the report): each time the charger comes or goes, four lines over 15 s with the level, the voltage, the current and the
+  time told to Steam, written through to the disk. A headset that goes off again says which of the two it was: a voltage that collapses, or a time near 0.
+
+Test: `tests/test_battery_times.py`, `test_the_charger_goes`. Never seen on the development headset.
+
 ## 2026-12-26: SteamVR's pages that flicker, a room setup without its circle: the system's languages (#195, #196)
 
 The user, after two hours (streams, the desktop, Steam): all that SteamVR's own page draws (the VR settings, its banners) was

@@ -53,6 +53,7 @@ trap 'exit 0' TERM INT
 mkdir -p $V
 n=0 full=0 left=0 last= said=3600
 slow=0 avg=0 plugged=0 gain=0
+LOG=/var/log/quest1-power.log was= more=0
 while :; do
 	# The power-supply driver may still be probing. Never publish an
 	# empty reading as zero charge.
@@ -121,7 +122,20 @@ while :; do
 			empty=$said
 		fi
 	fi
+	# Never less than the charge can last: 30 s for each percent (3.9 Ah at 4.7 A, more than the headset draws). An estimate made as the
+	# charger goes is of another current, and at 0 Steam switches the headset off (2026-12-27).
+	[ "$empty" -lt $((level * 30)) ] && empty=$((level * 30))
 	[ "$empty" -lt 60 ] && { [ "$level" -gt 0 ] || [ $st != Discharging ]; } && empty=60
+	# The charger that comes and goes, and the 15 s after it, on the disk: a headset that goes off then takes the journal with it
+	online=$usb$dc
+	[ "$online" != "$was" ] && { [ $n -gt 0 ] || [ ! -s $LOG ]; } && more=4
+	was=$online
+	if [ $more -gt 0 ]; then
+		more=$((more - 1)) volts=
+		{ read -r volts <$P/battery/voltage_now; } 2>/dev/null
+		[ "$(stat -c %s $LOG 2>/dev/null || echo 0)" -gt 65536 ] && mv $LOG $LOG.1
+		echo "$(date '+%F %T') usb/dc $online, $status, $level %, $volts uV, $cur uA, empty in $empty s (UPower $left)" >>$LOG && sync $LOG
+	fi
 	put secs_until_battery_full "$full"
 	put secs_until_shutdown_request "$empty"
 	said=$empty

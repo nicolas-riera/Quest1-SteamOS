@@ -24,6 +24,7 @@ def battery_script(tmp_path, runs):
     script = tmp_path / "q1-battery"
     script.write_text("busctl() { printf 'x 5400\\nx 0\\n'; }\n" + body
                       .replace("/sys/class/power_supply", str(tmp_path)).replace("/run/vpower", str(tmp_path / "v"))
+                      .replace("/var/log/quest1-power.log", str(tmp_path / "power.log"))
                       .replace("/run/systemd/units/invocation:upower.service", str(tmp_path / "upower"))
                       .replace("sleep 5", "sleep 0.2"))
     return script
@@ -79,3 +80,30 @@ def test_it_is_started_again():
     with open(os.path.join(ROOT, "device", "holo-battery.sh"), encoding="utf-8") as f:
         unit = re.search(r"quest1-battery\.service <<'EOF'\n(.*?)\nEOF\n", f.read(), re.S).group(1)
     assert "\nRestart=on-failure\n" in unit
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script for the headset's shell")
+def test_the_charger_goes(tmp_path):
+    """A tester's headset went off as it was unplugged, twice, at 62 %. An estimate far under what the charge can last never reaches Steam, which switches
+    the headset off by it, and what the battery said then is on the disk."""
+    script = battery_script(tmp_path, True)
+    script.write_text(script.read_text().replace("x 5400\\nx 0", "x 0\\nx 3"))  # (UPower: empty in 3 s)
+    p = subprocess.Popen(["sh", str(script)])
+    said, log = tmp_path / "v" / "secs_until_shutdown_request", tmp_path / "power.log"
+
+    def wait(what):
+        end = time.time() + 10
+        while time.time() < end and not what():
+            time.sleep(0.05)
+        assert what() and p.poll() is None
+    try:
+        wait(lambda: log.exists() and log.read_text().count("usb/dc 10, Charging, 50 %") == 4)
+        (tmp_path / "battery" / "status").write_text("Discharging\n")
+        (tmp_path / "usb" / "online").write_text("0\n")
+        wait(lambda: log.read_text().count("usb/dc 00, Discharging, 50 %") == 4)
+        assert said.read_text() == "1500\n" and "(UPower 3)" in log.read_text()
+        time.sleep(0.6)
+        assert log.read_text().count("\n") == 8
+    finally:
+        p.terminate()
+        p.wait()
