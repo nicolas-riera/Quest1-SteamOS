@@ -109,7 +109,7 @@ COMPONENTS = {
                      entries=[("src/v4l2shim/quest1_v4l2.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_streamdrm.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
-                     tests=["src/v4l2shim/test_decode_said.c", "src/v4l2shim/test_late_start.c", "src/v4l2shim/test_own_pace.c",
+                     tests=["tests/test_encoder_forget.py", "src/v4l2shim/test_decode_said.c", "src/v4l2shim/test_late_start.c", "src/v4l2shim/test_own_pace.c",
                             "src/v4l2shim/test_stream_pace.c", "src/v4l2shim/test_pad_rumble.c", "src/v4l2shim/test_late_frame.c",
                             "src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_head_line.c", "src/v4l2shim/test_gate_pool.c",
                             "src/v4l2shim/test_vrlink_tick.c", "src/v4l2shim/test_vrlink_role.c",
