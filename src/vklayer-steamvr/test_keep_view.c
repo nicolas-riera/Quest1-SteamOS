@@ -1,5 +1,6 @@
 // test_keep_view.c: quest1_keep_view.h, the view of Steam Link VR's picture kept over frames that have none
 // (issue #101). Exits 0 when every check passes. Built and run by tests/test_native.py.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -117,6 +118,36 @@ int main(void)
 	key = 0;
 	CHECK(qkv_apply(&r, 0, &off, &key, true, 5056 * ms));
 	CHECK(key == 2);
+
+	// a picture shown again while the head turns: it stays where it is in the world, so the new frame sees it elsewhere
+	struct qkv t;
+	memset(&t, 0, sizeof(t));
+	const float proj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.1f, 0}; // (rows are vectors: w = -z)
+	struct q1d_stream_half s[2];
+	float want[9];
+	for (int i = 0; i < 2; i++) { // the head at 0 degrees, then at 5; the picture was drawn at 0
+		const float a = (float)i * 5.0f * 0.0174532925f, c5 = cosf(a), s5 = sinf(a);
+		const float inv_proj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, -10, 0, 0, -1, 10}, turn[16] = {c5, 0, -s5, 0, 0, 1, 0, 0, s5, 0, c5, 0, 0, 0, 0, 1};
+		const float still[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+		float to_world[16];
+		q1p_mul(inv_proj, turn, to_world);
+		s[i] = i ? none() : view(0.0f);
+		q1p_world(to_world, 0.99999f, s[i].world);
+		float clip[12];
+		q1p_clip(still, proj, clip);
+		q1p_h(s[i].world, clip, i ? want : s[i].h);
+		if (!i)
+			memcpy(s[i].clip, clip, sizeof(clip));
+	}
+	const struct q1d_stream_half first = s[0], own = s[1];
+	key = 0;
+	CHECK(!qkv_apply(&t, 0, &s[0], &key, false, 6000 * ms) && memcmp(&s[0], &first, sizeof(first)) == 0);
+	CHECK(qkv_apply(&t, 0, &s[1], &key, false, 6014 * ms) && s[1].inside[2] == 0.25f);
+	CHECK(memcmp(s[1].world, own.world, sizeof(own.world)) == 0);
+	for (int i = 0; i < 9; i++)
+		CHECK(fabsf(s[1].h[i] - want[i]) < 1e-5f);
+	// ... where the middle of the frame shows the picture 5 degrees beside its own middle, not at it
+	CHECK(fabsf(fabsf(s[1].h[6] / s[1].h[8]) - tanf(5.0f * 0.0174532925f)) < 1e-3f && fabsf(first.h[6] / first.h[8]) < 1e-5f);
 
 	if (!failed)
 		printf("test_keep_view: all checks passed\n");

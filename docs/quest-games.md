@@ -482,6 +482,20 @@ Measured in Beat Saber's menu, unworn, the panels' own pictures taken at such fr
 
 Two measurements before that one had said that nothing was wrong: pictures taken at random fell on ordinary frames, and with the game frozen the panels showed no difference. The one that counts takes its picture at the frame in question.
 
+### A picture shown again trembled (2026-12-26)
+
+**Worn, Phantom: Covert Ops: "the view trembles enormously"** (issue #224), and nobody expects that of a game that is only slow: its picture has a place in the world. A frame that shows the last picture once more took it with the re-projection of the frame before, in which that frame's head is counted
+too. The picture then turned with the head for one frame, and was back in its place at the next. What is kept now is where the picture lies in the world, and each frame puts its own head to it (`quest1_keep_view.h`, `test_keep_view.c`); a stream's picture goes the same way.
+
+Measured in Beat Saber with the recorded head, unworn, panels at 90 Hz: how far a picture shown again was from its place, at the middle of an eye, in pixels of the panel (the menu, then with a load on four CPUs).
+
+| | on average | at most |
+| --- | --- | --- |
+| before | 7 to 13; 11 to 22 | 35; 84 |
+| now | 0; 0 | 0; 0 |
+
+(The first five seconds of the old code, as the game's window appears, are left out: 4510 on average. The new code is measured with its own arithmetic: that the place itself is right is what the unit test checks, with a head turned by 5 degrees.)
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
