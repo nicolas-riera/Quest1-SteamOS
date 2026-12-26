@@ -543,6 +543,20 @@ Two things to know:
 - `QUEST1_WARP_USAGE=0`, which snapshots of the panels need, takes the compression off the warp's target: 6 ms instead of 4, and 1,400 late frames a
   minute. Take it out again before measuring anything.
 
+## 2026-12-26: a thin dark rectangle on Steam's page, that moved with the head
+
+The owner, worn: a very thin black rectangle on the dashboard, that moves as the head does. A picture of the panels
+(`/tmp/quest1-snap-monado`, `QUEST1_WARP_USAGE=0`) had it: a line one pixel wide, about 10 % darker than the page (27 for 30, 38 for 42), where the page's
+edge, drawn by vrcompositor, ends and its inside, read by Monado, begins (2026-12-24, below). That place is an upright rectangle of the eye's buffer, so it
+goes with the head and not with the page.
+
+**Cause.** The frame's buffer holds stored (sRGB) values, and the warp's tap between its last pixel of the page and the empty one beside it is half
+of the stored value: in linear light much less than half, while the page's own texture gives exactly the other half. **Fix**, in the page's shader, just for the cells across the
+rectangle and the pixels at that place: the stored value is taken whole, then its part of the light. `test_lift_shaders.c` draws an even gray panel over the join: 58
+variants, one gray everywhere, where the shader before gave a darker line.
+
+Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size.
+
 ## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
 
 The owner, that night: Steam is "horribly slow" over a stream at 104 Hz, 15 s to the library; it has to be quick **and** the stream at 104 frames
