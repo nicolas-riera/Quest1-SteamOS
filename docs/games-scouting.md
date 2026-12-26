@@ -20,6 +20,24 @@ it corrects two things here: the FUSE change as tried was a way to root, and Lep
 Memory decides which titles, more than anything above: with the dashboard hidden, 1.08-1.23 GB are available
 ([performance.md](performance.md), 2026-12-21).
 
+## 2026-12-26: ID register reads and MAP_FIXED_NOREPLACE, as a test kernel
+
+The two kernel changes the table below calls small and safe are now patches, kept off the release the way Lepton's
+are: `Q1_FEX=1 tools/build-boot.sh kernel ...` ([#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)).
+They apply on Meta's tree after 4.4.302 and our patches. The headset was not on USB: nothing of this has run on the
+Kryo. `openat2` stays out: the scout marked it risky.
+
+- **ID registers** (`kernel/cpuid_emul.c`, `kernel/cpuid-emul.patch`): an EL0 `MRS` of MIDR, MPIDR, REVIDR or an
+  `ID_*` register returns the CPU's value and skips the instruction. `HWCAP_CPUID` is set, so Wine will try the
+  reads. `ID_AA64ISAR0.Atomic` is cleared: LSE is emulated (`kernel/lse_emul.c`) and must not look real.
+- **`MAP_FIXED_NOREPLACE`** (`kernel/mmap-fixed-noreplace.patch`): `mmap` at the given address, or `-EEXIST` if
+  that range is already mapped. The overlap check is `find_vma_intersection`.
+
+`tests/test_fex_kernel.py` checks that a release build applies neither, that the patches still say those things, and
+that each hunk's line counts match its header.
+What only the headset (or the QEMU kernel) can show: `MRS` of `ID_AA64ISAR0_EL1` no longer SIGILLs, `/proc/cpuinfo`
+has `cpuid`, the Atomic field is 0, and `mmap` with the flag returns `-EEXIST` on a taken range.
+
 ## #69: x86 games
 
 ### Two ways, only one worth starting with
@@ -159,8 +177,8 @@ None is needed by today's release. Sizes are of the experiment, not of a reviewe
 | `CONFIG_ANDROID_PARANOID_NETWORK` off | Lepton (pasta) | config | yes for Linux programs; check Meta's tracking service still starts |
 | `CONFIG_SDCARD_FS` off | Lepton (storage) | config | likely; same check |
 | FUSE in user namespaces | Lepton (overlays, storage) | 5 files, +35/-19 | medium: any user may then mount FUSE. Needs a review next to 4.18's 8cb08329b080, 73f03c2b4b52 and 4ad769f3c346 (4.4 has no owner namespace on file systems) |
-| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 11 lines | yes: 4.17's own code |
-| ID register reads | FEX (Linux side); faster Proton | 50 lines | yes; must not announce the emulated atomics as real |
+| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 11 lines | yes: 4.17's own code. Test kernel: `kernel/mmap-fixed-noreplace.patch` (2026-12-26) |
+| ID register reads | FEX (Linux side); faster Proton | 50 lines | yes; must not announce the emulated atomics as real. Test kernel: `kernel/cpuid_emul.c` (2026-12-26) |
 | `openat2`, the subset FEX uses | FEX (Linux side) | 43 lines | risky if programs take it for the whole call: glibc and systemd probe it. Other `resolve` values must keep failing |
 
 ## How it was tried
