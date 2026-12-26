@@ -148,6 +148,47 @@ static void TestMotion()
 	CHECK(!m.At(103).known);
 }
 
+//! Worn, 2026-12-26: the figures of vrserver.txt when a controller held still, nothing touched, was taken for one put down,
+//! and those of the other one, lying beside. As signals: a tremor and a sway that give these figures.
+static void TestWorn()
+{
+	for (double hz : {90.0, 200.0}) {
+		for (double tremor : {0.02, 0.03, 0.05})
+			for (double sway : {0.11, 0.14, 0.34}) {
+				Signal g;
+				g.tremor = tremor, g.sway = sway, g.noise = 0.002;
+				const Stillness s = Of(g, hz);
+				CHECK(s.wanderDeg > 0.08 && s.wanderDeg < 0.5 && s.moving);
+			}
+		Signal lying;
+		lying.noise = 0.002, lying.bias = 0.007;
+		const Stillness s = Of(lying, hz);
+		CHECK(s.rms < 0.004 && s.wanderDeg < 0.02 && !s.moving);
+	}
+}
+
+//! When a controller turning as turn(t) is taken along in a try for the hands; -1: not within 3 s
+template <class T> static double AlongAfter(T turn, bool heard = true, bool handTaken = false)
+{
+	TakenAlong a;
+	for (double t = 0; t < 3; t += 1.0 / 90)
+		if (a.Step(100 + t, heard, turn(t), handTaken))
+			return t;
+	return -1;
+}
+
+static void TestAlong()
+{
+	auto lifted = [](double t) { return t < 1 ? 0.03 : 1.2; };
+	const double t = AlongAfter(lifted);
+	CHECK(t >= 1 + kTakenS && t < 1.15 + kTakenS);
+	CHECK(AlongAfter(lifted, true, true) < 0); // a hand is taken: a touch or a button only
+	CHECK(AlongAfter(lifted, false) < 0);
+	CHECK(AlongAfter([](double) { return 0.05; }) < 0);
+	CHECK(AlongAfter([](double) { return 0.9; }) < 0); // a rate that stopped there as it went to sleep
+	CHECK(AlongAfter([](double t) { return fmod(t, 0.5) < 0.05 ? 2.0 : 0.01; }) < 0); // knocks on the table
+}
+
 static void TestPutDown()
 {
 	const Signal table{};
@@ -255,6 +296,8 @@ static void TestWayBack()
 int main()
 {
 	TestMotion();
+	TestWorn();
+	TestAlong();
 	TestPutDown();
 	// the controllers left shown while the hands come: both go with the first hand taken
 	CHECK(ShowPutDown(true, false, false, false));

@@ -90,6 +90,7 @@ struct Hand
 	q1hand::Stillness still; //!< ... at this update
 	bool unseenPowered = false; //!< never seen by the cameras, but libossdk has its turn rate
 	q1hand::PutDown putDown, wmrPutDown;
+	q1hand::TakenAlong along, wmrAlong; //!< moved during a try for the hands
 	double backUntil = 0;   //!< after the hands: connected, though the cameras do not have it again yet
 	bool backShown = false; //!< ... and drawn where it lies (hand_hold.h, ShowOnWayBack)
 	bool sensedMoving = false; //!< asleep for Meta's tracking, but libossdk hears it move

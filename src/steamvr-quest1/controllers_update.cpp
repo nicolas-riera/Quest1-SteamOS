@@ -13,7 +13,8 @@
  *   motion alone (user, 2026-12-23: "a touch or a button"). In hands mode the controllers sleep: it comes from libossdk
  *   through q1handsd, as the start of a use (controller_events), never a level.
  *   A try also ends when a hand stays where a controller was put down (it holds it, hand_hold.h), but only while no hand
- *   has become a device: the controllers are still the ones shown then, so nothing switches for the user.
+ *   has become a device: the controllers are still the ones shown then, so nothing switches for the user. The same goes for
+ *   a controller that is moved then (hand_hold.h, TakenAlong): asleep, it stayed frozen in place (user, 2026-12-26).
  * - a try that ends without any hand having become a device is not made again before a controller moves (user,
  *   2026-12-02: holding a controller still, the mode went back and forth every second).
  */
@@ -84,6 +85,8 @@ void State::UpdateMode(double now)
 			c.wmrRestPos = {c.wmr.place[0], c.wmr.place[1], c.wmr.place[2]};
 			c.wmrHaveRest = c.wmrActive && c.wmr.havePlace;
 			c.held.Reset();
+			c.along.Reset();
+			c.wmrAlong.Reset();
 			c.holding = false;
 		}
 		figures(why);
@@ -229,7 +232,13 @@ void State::UpdateMode(double now)
 				toControllers(h, c.wmr.what);
 				break;
 			}
-			if (c.holding && !hands[0].everActive && !hands[1].everActive) {
+			const bool taken = hands[0].everActive || hands[1].everActive;
+			const bool moved = c.along.Step(now, c.ctrlAwake, c.angSpeed, taken);
+			if (c.wmrAlong.Step(now, c.wmr.connected && !c.wmr.asleep, c.wmr.angSpeed, taken) || moved) {
+				toControllers(h, "moved, no hand taken yet");
+				break;
+			}
+			if (c.holding && !taken) {
 				toControllers(-1, h ? "the right hand holds a controller" : "the left hand holds a controller", true);
 				break;
 			}
@@ -331,7 +340,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		const double rate[3] = {hf.controllerAngVel, 0, 0};
 		hd.motion.Add(now, rate, nullptr);
 		hd.still = hd.motion.At(now);
-		hd.sensedMoving = hd.still.rms > kTremorRms;
+		hd.sensedMoving = hd.still.rms > kNoTiltRms;
 	} else {
 		hd.sensedMoving = false;
 	}

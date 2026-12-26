@@ -1214,6 +1214,28 @@ ones shown then. Between a Quest 1 and a Quest 2 controller: docs/controllers-na
 `test_hand_hold.cpp` has each fault of the list. The figures' log lines now say "lost while it moved" or "out of sight, moving". Not known: whether
 libossdk goes on hearing a controller out of the cameras' sight (the 10 s do not need it).
 
+## 2026-12-26 The switch, measured worn: a controller held still froze in place
+
+**The fault** (the owner, a fresh installation of 86f3a2f): with a controller held still and nothing on it touched, the hands do not
+come, but the controllers freeze in place. In vrserver.txt, five times in a minute and a half, the other controller lying beside:
+
+| | RMS (rad/s) | Tilt (deg) | What followed |
+| --- | --- | --- | --- |
+| Held, taken for one put down | 0.014, 0.022, 0.038, 0.023, 0.015 | 0.33, 0.14, 0.11, 0.11, 0.34 | the hands mode, for 0.7 to 7.4 s |
+| Lying | 0.002 | 0.00-0.01 | |
+
+So the thresholds of 2026-12-23 (0.015 with 0.15, or a tilt of 0.6), which no recording had checked, let a steady hand through. In the
+hands mode the controllers sleep and are drawn where they were; the hand is not taken, being at a controller; and since the way back takes
+a touch or a button, moving the controller did nothing.
+
+- **Held is told from lying by half of what was measured**: an RMS over 0.008 with a tilt over 0.05 (`kTremorRms`, `kTremorWanderDeg`), 4 and 5 times
+  what the lying one showed. Without a tilt (a controller never seen by the cameras) the 0.015 stay.
+- **A controller that is moved before any hand was taken brings the controllers back** (`TakenAlong`): 0.5 rad/s for 0.1 s, once it was heard
+  still. With a hand in use, a touch or a button alone, as before.
+
+`test_hand_hold.cpp` has the measured figures. Not known: a controller on a desk that is typed on (synthetic only), the Windows Mixed Reality
+ones (same thresholds, not measured), whether libossdk's turn rate wakes with the controller soon enough for `TakenAlong`.
+
 ## 2026-12-24 Multimodal: what keeps a hand and a controller apart (issue #177, read only)
 
 Read in Meta's binaries (trackingservice, the sensors HAL, libsyncboss, `cameramuxmode/config.json`). Nothing below was run.

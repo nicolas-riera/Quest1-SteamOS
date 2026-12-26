@@ -53,12 +53,14 @@ public:
 //!   is a hand;
 //! - a tremor (RMS of the turn rate around its mean) with a tilt that wanders at all (kTremorWander) is one too;
 //! - without a tilt (a controller Meta's cameras have not seen yet: only libossdk's turn rate), the tremor alone.
-//! The thresholds rest on two figures (a controller on a table turns at 0.00-0.01 rad/s, held still at ~0.05) and on
-//! synthetic signals (test_hand_hold.cpp), not on recordings: to check worn (docs/hand-tracking.md).
+//! kTremorRms and kTremorWanderDeg are measured (worn, 2026-12-26, docs/hand-tracking.md): a Touch controller held still,
+//! nothing touched, was taken for one put down five times at an RMS of 0.014-0.038 with a tilt of 0.11-0.34 degrees, the
+//! other one lying beside at 0.002 and 0.00-0.01 (0.015 and 0.15 until then). The others rest on synthetic signals.
 constexpr double kBinS = 0.04;
 constexpr double kWindowS = 2.0;
-constexpr double kTremorRms = 0.015;     //!< rad/s
-constexpr double kTremorWanderDeg = 0.15; //!< with a tremor
+constexpr double kTremorRms = 0.008;      //!< rad/s
+constexpr double kTremorWanderDeg = 0.05; //!< with a tremor
+constexpr double kNoTiltRms = 0.015;      //!< rad/s, without a tilt
 constexpr double kWanderDeg = 0.6;        //!< alone
 constexpr double kTurnMean = 0.1;         //!< rad/s: it turns steadily (a WMR gyroscope's bias left over is under 0.04)
 constexpr double kNoTiltMean = 0.03;      //!< rad/s, the mean turn rate without a tilt
@@ -152,7 +154,7 @@ public:
 		s.rms = sqrt(sq / n);
 		s.moving = tilt ? s.mean > kTurnMean || s.wanderDeg > kWanderDeg ||
 		                      (s.rms > kTremorRms && s.wanderDeg > kTremorWanderDeg)
-		                : s.mean > kNoTiltMean || s.rms > kTremorRms;
+		                : s.mean > kNoTiltMean || s.rms > kNoTiltRms;
 		return s;
 	}
 };
@@ -205,6 +207,32 @@ public:
 		wasAwake = awake;
 		return since && now - since >= QuietNeeded(awake, placeKnown, lay, awakeS, asleepS) &&
 		       (!awake || (m.known && !m.moving));
+	}
+};
+
+//! A controller taken along during a try for the hands, before any hand was taken: it is still the one shown, asleep and so
+//! frozen where it was. 2026-12-26 (user, worn): a controller held still froze in place until it was touched, 7 s once. Only
+//! until a hand is taken: from then on a touch or a button alone brings the controllers back (user, 2026-12-23). It has to be
+//! heard still first (a rate that stopped at some value says nothing), then turn for kTakenS: a knock on the table is shorter.
+constexpr double kTakenStill = 0.2, kTakenTurn = 0.5, kTakenS = 0.1; //!< rad/s, rad/s, s
+class TakenAlong
+{
+	bool still = false;
+	double since = 0;
+
+public:
+	void Reset() { still = false, since = 0; }
+	bool Step(double now, bool heard, double turn, bool handTaken)
+	{
+		if (heard && turn < kTakenStill)
+			still = true;
+		if (!heard || !still || handTaken || turn < kTakenTurn) {
+			since = 0;
+			return false;
+		}
+		if (!since)
+			since = now;
+		return now - since >= kTakenS;
 	}
 };
 
