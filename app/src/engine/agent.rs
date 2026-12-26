@@ -51,8 +51,14 @@ impl Default for Agent {
 
 impl Agent {
     pub fn at(address: SocketAddr) -> Agent {
+        Agent::sending(address, Duration::from_secs(60))
+    }
+
+    /// `send`: the longest that a request's body may take, 4 MB at most: a headset that hangs in the middle of a restore closes nothing.
+    fn sending(address: SocketAddr, send: Duration) -> Agent {
         let http = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(4)))
+            .timeout_send_body(Some(send))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             .timeout_recv_body(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
@@ -250,4 +256,24 @@ pub fn fake(mut answer: impl FnMut(&str, &[u8]) -> (u16, Vec<u8>) + Send + 'stat
         }
     });
     agent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_headset_that_takes_nothing_any_more_ends_the_request() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let agent = Agent::sending(l.local_addr().unwrap(), Duration::from_secs(1));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let _ = tx.send((agent.put("/chunk", &vec![0; 64 << 20]).is_err(), start.elapsed()));
+        });
+        let _open = l.accept().unwrap(); // and never read
+        let (failed, after) = rx.recv_timeout(Duration::from_secs(20)).expect("it still waits");
+        assert!(failed && after < Duration::from_secs(15), "{after:?}");
+    }
 }
