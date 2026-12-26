@@ -84,6 +84,17 @@ def test_kernel_holds_the_speed():
     assert "+			if (!ctx->full)\n+				fan_set_pwm_locked(ctx, 0);" in patch  # panels off too
 
 
+def test_the_panels_power_does_not_stop_the_fan():
+    """kernel/fan-panels.patch: heard on 2026-12-26 at each refresh rate change and restart: off, then on again at the next poll."""
+    build = read("tools", "build-boot.sh")
+    assert build.index('kernel/fan-full.patch"') < build.index('kernel/fan-panels.patch"')
+    patch = read("kernel", "fan-panels.patch")
+    assert "-				fan_set_pwm_locked(ctx, 0);" in patch
+    assert not re.search(r"^\+.*fan_set_pwm_locked\(ctx, 0\)", patch, re.M)
+    # a headset that sleeps still stops it, and the poll runs with the panels off
+    assert "+		want = 0; /* asleep and cool" in read("kernel", "fan-standby.patch")
+
+
 def test_charger_gives_the_fan_back():
     script = read("device", "q1-charge-poweroff.sh")
     assert script.index('echo 0 > "$full"') < script.index("/bin/q1charger --handoff")
