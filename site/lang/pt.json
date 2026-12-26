@@ -35,7 +35,7 @@
  "enc-cancel": "Cancelar",
  "enc-credit": "O Encore não tem ligação à Meta. O motor de jogo é feito a partir do Venture, de Villagers654 e colaboradores, sob GPL-3.0-or-later. A aplicação em si tem licença MIT.",
  "enc-d1": "Inicia sessão na página da Meta: a biblioteca mostra os jogos da tua conta que têm versão para o Quest 1. Ou instala um APK teu. A biblioteca do Encore pode mostrar só os jogos instalados, e as transferências têm a sua própria página.",
- "enc-d2": "O código do jogo corre no próprio processador dos óculos, com o controlador gráfico dos óculos.",
+ "enc-d2": "O código do jogo corre no próprio processador dos óculos, com o controlador gráfico dos óculos. Se concordares, o Encore envia como correu um jogo, sem o teu nome, e a página de um jogo mostra como corre aos outros.",
  "enc-d3": "Cada jogo instalado tem lá a sua entrada, com nome e imagens, e perde-a quando o desinstalas.",
  "enc-d4": "Depois de fechada a janela, nada do Encore continua a correr.",
  "enc-free": "Espaço livre",

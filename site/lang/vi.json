@@ -35,7 +35,7 @@
  "enc-cancel": "Hủy",
  "enc-credit": "Encore không liên kết với Meta. Bộ máy chạy game được làm từ Venture, của Villagers654 và những người đóng góp, theo giấy phép GPL-3.0-or-later. Bản thân ứng dụng theo giấy phép MIT.",
  "enc-d1": "Đăng nhập trên trang của Meta: thư viện hiện các game trong tài khoản của bạn có phiên bản cho Quest 1. Hoặc cài tệp APK của riêng bạn. Thư viện của Encore có thể chỉ hiện các game đã cài đặt, và phần tải xuống có trang riêng.",
- "enc-d2": "Mã của game chạy ngay trên bộ xử lý của kính, với trình điều khiển đồ họa của chính kính.",
+ "enc-d2": "Mã của game chạy ngay trên bộ xử lý của kính, với trình điều khiển đồ họa của chính kính. Nếu bạn đồng ý, Encore gửi thông tin trò chơi đã chạy ra sao, không kèm tên bạn, và trang của trò chơi cho thấy nó chạy thế nào với người khác.",
  "enc-d3": "Mỗi game đã cài có một mục ở đó, kèm tên và hình ảnh, và mất đi khi bạn gỡ cài đặt.",
  "enc-d4": "Khi cửa sổ đã đóng, không còn phần nào của Encore chạy nữa.",
  "enc-free": "Dung lượng trống",
