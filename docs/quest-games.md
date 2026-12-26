@@ -756,7 +756,20 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
 - **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
   opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
   version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
-- **The library is scrolled by pulling it**, or with the stick (`pull.h`).
+- **Filters** (2026-12-26, #219): All, Installed, Not installed, as buttons above the games, which stay there while the games scroll. One long list was not
+  practical to look through. A download that stopped half way counts as not installed. The choice is kept in `~/.local/share/encore/filter`.
+- **Whatever a page waits for, something turns there** (2026-12-26, #219): before, nothing said that the library, a game's page or a game was on its way.
+  A large spinner and its word where the answer will be (on a card over the games when the library is asked again), from the drawing that follows the press
+  until the thing is there or has failed; a progress bar with a total takes over (`Model::loading`). It turns 20 times a second and only its own place is
+  drawn again; with none on the page nothing wakes the program. A game's page opened while another question ran now asks its own when that one ends:
+  its size never came.
+- **Downloads** (2026-12-26, #219): a button on every page but the start's and the engine's, with the percentage of what is under way, opens what was
+  downloaded or installed since the window opened: that one first, with its bar and "Cancel", then those that ended, installed, stopped or failed with the
+  reason. A press on a game of the library opens its page. The list is not kept: it goes with the window, as a download does.
+- **The library is scrolled by pulling it**, or with the stick (`pull.h`). The stick arrives as a mouse wheel's notches: `q1apps` asks SteamVR for
+  discrete scroll events and presses X's buttons 4 and 5 (`q1overlay.h`). Each notch was drawn at once, 90 pixels further, and the page stood until the
+  next: it jumped (#219). The page now goes to where the notches point over time, as a damped spring (`Glide`), at most 60 drawings a second, at whole
+  pixels, and no drawing once it is there.
 - `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
   one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages
   with made-up contents.

@@ -168,6 +168,60 @@ int main(int argc, char **argv)
 		m.ended();
 		return m;
 	};
+	pages["18-installed-only"] = [=] {
+		Model m = listed();
+		m.filter = Filter::Installed;
+		return m;
+	};
+	pages["19-nothing-installed"] = [] {
+		Model m = with({R"({"ok":true})", "END", R"({"ok":true,"account":"Alex","installed":[],"free":31200000000})", "END",
+				R"({"ok":true,"games":[{"id":"10003","name":"The Clockmaker's Attic"}]})", "END"});
+		m.filter = Filter::Installed;
+		return m;
+	};
+	pages["20-loading-start"] = [] { return with({}); };
+	pages["21-loading-library"] = [=] { return with({R"({"ok":true})", "END", status, "END"}); };
+	pages["22-loading-more"] = [=] {
+		Model m = listed();
+		m.refresh();
+		m.line(Json::parse(R"({"done":40,"total":100})"));
+		return m;
+	};
+	pages["23-loading-game"] = [=] {
+		Model m = listed();
+		m.open(2);
+		return m;
+	};
+	pages["24-starting"] = [=] {
+		Model m = listed();
+		m.open(0), m.play();
+		return m;
+	};
+	pages["25-downloads"] = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.line(Json::parse(R"({"ok":true,"bytes":967000000})")), m.ended();
+		m.games.push_back({}), m.games.back().id = "10009", m.games.back().name = "A Very Long Name for a Very Small Game About Trains";
+		m.open(int(m.games.size()) - 1), m.ended(), m.install();
+		m.line(Json::parse(R"({"error":"space"})")), m.ended();
+		m.open(3), m.ended(), m.install(), m.cancel(), m.ended();
+		m.open(4), m.ended(), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		m.show_downloads();
+		return m;
+	};
+	pages["26-no-downloads"] = [=] {
+		Model m = listed();
+		m.show_downloads();
+		return m;
+	};
+	pages["27-library-downloading"] = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		m.back();
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

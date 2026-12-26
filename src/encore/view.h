@@ -11,7 +11,7 @@
 #include "model.h"
 #include "pull.h"
 
-enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick };
+enum class Act { Nothing, GetEngine, SignIn, Page, SignOut, Refresh, Open, Install, Play, Remove, Cancel, Back, About, Close, AddApk, Pick, Filter, Downloads, OpenDownload };
 
 struct Hit {
 	double x, y, w, h;
@@ -31,6 +31,12 @@ struct View {
 	Words words;
 	double px = -1, py = -1, scroll = 0; // the pointer; the library's scroll
 	bool pressed = false;
+	double now = 0; // seconds, of the clock that turns the spinners
+	//! Where the last drawing put something that turns: main.cpp draws those places again, and nothing when there is none
+	struct Spot {
+		double x, y, w, h;
+	};
+	std::vector<Spot> spins;
 	//! A game's picture for a place that wide, or null while it is not there
 	std::function<cairo_surface_t *(const Game &g, double w)> cover;
 	std::vector<Hit> hits;
@@ -54,6 +60,9 @@ private:
 	//! Its width. kind 0: plain, 1: the page's main one, 2: careful
 	double button(double x, double y, const std::string &label, Act act, int kind = 0, double width = 0, bool on = true, int arg = 0);
 	void bar(double x, double y, double w, double part);
+	void spinner(double cx, double cy, double r);
+	//! A large spinner and a word beside it, centred on cx. 64 high.
+	void waiting(double cx, double y, const std::string &word);
 	void mark(double x, double y, double size);
 	void picture(const Game &g, double x, double y, double w, double h, double r);
 	void placed(cairo_surface_t *s, double x, double y, double w, double h);
@@ -63,4 +72,5 @@ private:
 	void game(const Model &m);
 	void about(const Model &m);
 	void files(const Model &m);
+	void downloads(const Model &m);
 };
