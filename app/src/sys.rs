@@ -32,6 +32,45 @@ fn dir(base: PathBuf) -> PathBuf {
     d
 }
 
+/// What the PC sees on USB that may be the headset, as "vendor:product": Meta's (its Android, its boot menu), our systems', and what
+/// Windows could not read ("0000"). For the log; nothing else that is plugged in is named.
+pub fn usb() -> String {
+    #[cfg(test)]
+    if true {
+        return "?".into();
+    }
+    #[cfg(windows)]
+    let seen = quiet("pnputil").args(["/enum-devices", "/connected"]).output().map(|o| headsets(&String::from_utf8_lossy(&o.stdout)));
+    #[cfg(target_os = "macos")]
+    let seen: std::io::Result<Vec<String>> = Err(std::io::ErrorKind::Unsupported.into());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let seen = std::fs::read_dir("/sys/bus/usb/devices").map(|d| {
+        let id = |p: &std::path::Path, n: &str| std::fs::read_to_string(p.join(n)).unwrap_or_default().trim().to_uppercase();
+        let all = d.flatten().map(|e| format!("VID_{}&PID_{}\n", id(&e.path(), "idVendor"), id(&e.path(), "idProduct")));
+        headsets(&all.collect::<String>())
+    });
+    match seen {
+        Ok(v) if v.is_empty() => "no headset".into(),
+        Ok(v) => v.join(" "),
+        Err(_) => "?".into(),
+    }
+}
+
+/// Those of "USB\VID_2833&PID_0081\(its serial number)" that may be a headset, without their numbers.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn headsets(all: &str) -> Vec<String> {
+    let id = |l: &str| {
+        let l = l.to_uppercase();
+        let (vendor, rest) = l.split_once("VID_")?.1.split_once("&PID_")?;
+        let product = rest.get(..4)?;
+        (matches!(vendor, "2833" | "18D1" | "0000") || (vendor, product) == ("1D6B", "0104")).then(|| format!("{vendor}:{product}"))
+    };
+    let mut v: Vec<_> = all.lines().filter_map(id).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// A program run without a window of its own, and without this one's input.
 pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(program);
@@ -582,6 +621,14 @@ mod tests {
         own_env(&mut c);
         let gone: Vec<_> = c.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
         assert_eq!(gone, if cfg!(target_os = "linux") { vec!["APPDIR", "APPIMAGE", "ARGV0", "OWD"] } else { vec![] });
+    }
+
+    #[test]
+    fn the_log_names_a_headset_on_usb_and_nothing_else() {
+        let pnputil = "Instance ID:    USB\\VID_2833&PID_0081\\1SERIAL\r\nInstance ID:  USB\\VID_045E&PID_02D9\\5\r\n\
+            Instance ID: USB\\VID_0000&PID_0002\\6&2\r\nInstance ID: USB\\VID_1D6B&PID_0104&MI_00\\7\r\nInstance ID: USB\\VID_1D6B&PID_0104\\7\r\n";
+        assert_eq!(headsets(pnputil), ["0000:0002", "1D6B:0104", "2833:0081"]);
+        assert!(headsets("USB\\VID_28\r\nHID\\VID_1D6B&PID_0002").is_empty());
     }
 
     #[test]

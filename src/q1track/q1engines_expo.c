@@ -136,7 +136,7 @@ static void expo_frames(const unsigned char *items, size_t n)
 		}
 		a->measured++, a->p50 = p50, a->p98 = p98;
 		if (!a->manual) {
-			const struct expo_pair cur = {a->exposure_s, a->gain}, nx = expo_next(cur, p98);
+			const struct expo_pair cur = {a->exposure_s, a->gain}, nx = expo_next(cur, p50, p98);
 			a->exposure_s = nx.exposure_s, a->gain = nx.gain;
 		}
 	}

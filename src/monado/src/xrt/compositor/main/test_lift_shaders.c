@@ -1,6 +1,7 @@
 // The warp's committed shaders (quest1_warp_spv.h, quest1_compose_spv.h) run on a gray ramp, every variant Monado makes:
 // without the lift the ramp comes out as it went in; with it, as quest1_black_lift.h's function says; beyond the
-// render the panel stays black either way. Runs on any Vulkan device (Mesa's software one will do); without one it
+// render the panel stays black either way. And quest1_page_spv.h's, where the frame's own part of a panel ends and the panel's
+// texture goes on: one even gray, no line between them. Runs on any Vulkan device (Mesa's software one will do); without one it
 // says so and passes.
 // Build: gcc -std=gnu11 -O2 test_lift_shaders.c -o test_lift_shaders -lm -ldl
 #include <stdio.h>
@@ -22,12 +23,18 @@ main(void)
 
 #include "quest1_black_lift.h"
 #include "quest1_compose_spv.h"
+#include "quest1_page_spv.h"
 #include "quest1_warp_spv.h"
 
 // the ramp: 256 texels; the target reads it from 64 texels before its first to 64 after its last, texel by texel
 #define W 384
 #define H 4
 #define EDGE 64
+// the join: a gray panel, of which the frame has nothing from HOLE0 to HOLE1
+#define JOIN 4
+#define GRAY 150
+#define HOLE0 100
+#define HOLE1 156
 
 #define FUNCS(X)                                                                                                       \
 	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
@@ -130,15 +137,18 @@ barrier(VkImage img, VkImageLayout from, VkImageLayout to)
 	                     &b);
 }
 
-//! A 256-texel source: the gray ramp, or one colour (premultiplied gray `g`, alpha `a`)
+//! A 256-texel source: the gray ramp, or one colour (premultiplied gray `g`, alpha `a`), with nothing from x0 to x1
 static VkImageView
-source(bool ramp, int g, int a)
+source(bool ramp, int g, int a, int x0, int x1)
 {
 	uint8_t *p;
 	VkBuffer b = buffer(256 * H * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, (void **)&p);
 	for (int i = 0; i < 256 * H; i++) {
 		memset(p + 4 * i, ramp ? i % 256 : g, 3);
 		p[4 * i + 3] = (uint8_t)a;
+		if (i % 256 >= x0 && i % 256 < x1) {
+			memset(p + 4 * i, 0, 4);
+		}
 	}
 	VkImage img;
 	VkImageView v = image(256, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &img);
@@ -237,11 +247,19 @@ main(void)
 		}
 	}
 
+	// the same, half a texel further: each tap between two texels
+	float *half;
+	VkBuffer hbuf = buffer(4 * 8 * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, (void **)&half);
+	for (int i = 0; i < 4 * 8; i++) {
+		half[i] = v[i] + (i % 8 >= 2 && i % 2 == 0 ? 0.5f / 256.0f : 0.0f);
+	}
+
 	// as warp_init: the frame's sampler has an opaque black border, the overlays' a transparent one, the picture's none
 	VkSampler s_frame = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK);
 	VkSampler s_hud = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK);
 	VkSampler s_pic = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK);
-	VkImageView ramp = source(true, 0, 255), nothing = source(false, 0, 0), black = source(false, 0, 255);
+	VkImageView ramp = source(true, 0, 255, 0, 0), nothing = source(false, 0, 0, 0, 0), black = source(false, 0, 255, 0, 0);
+	VkImageView holed = source(false, GRAY, 255, HOLE0, HOLE1), gray = source(false, GRAY, 255, 0, 0);
 	VkDescriptorSetLayoutBinding b[3];
 	for (uint32_t i = 0; i < 3; i++) {
 		b[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -251,17 +269,17 @@ main(void)
 	                                         .bindingCount = 3, .pBindings = b};
 	VkDescriptorSetLayout dsl;
 	OK(vkCreateDescriptorSetLayout(dev, &dslci, NULL, &dsl));
-	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * 3};
-	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 4,
+	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5 * 3};
+	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 5,
 	                                   .poolSizeCount = 1, .pPoolSizes = &psz};
 	VkDescriptorPool dpool;
 	OK(vkCreateDescriptorPool(dev, &dpci, NULL, &dpool));
 	// the sets: the frame alone; under overlays that show nothing; under an opaque black one; the stream's picture under
-	// a frame that shows nothing
-	VkDescriptorSet set[4];
-	const VkImageView views[4][3] = {{ramp, nothing, nothing}, {ramp, nothing, nothing}, {ramp, black, nothing},
-	                                 {nothing, ramp, nothing}};
-	for (int i = 0; i < 4; i++) {
+	// a frame that shows nothing; a panel under a frame that has a part of it
+	VkDescriptorSet set[5];
+	const VkImageView views[5][3] = {{ramp, nothing, nothing}, {ramp, nothing, nothing}, {ramp, black, nothing},
+	                                 {nothing, ramp, nothing}, {holed, nothing, gray}};
+	for (int i = 0; i < 5; i++) {
 		VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool,
 		                                   .descriptorSetCount = 1, .pSetLayouts = &dsl};
 		OK(vkAllocateDescriptorSets(dev, &dai, &set[i]));
@@ -276,26 +294,28 @@ main(void)
 			vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
 		}
 	}
-	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 28 * sizeof(float)};
+	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float)};
 	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
 	                                   .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
 	VkPipelineLayout pl;
 	OK(vkCreatePipelineLayout(dev, &plci, NULL, &pl));
 
-	const VkShaderModule mods[3][2] = {
+	const VkShaderModule mods[4][2] = {
 	    {module(q1_warp_vert_spv, sizeof(q1_warp_vert_spv)), module(q1_warp_frag_spv, sizeof(q1_warp_frag_spv))},
 	    {module(q1_warp_hudc_vert_spv, sizeof(q1_warp_hudc_vert_spv)),
 	     module(q1_warp_hudc_frag_spv, sizeof(q1_warp_hudc_frag_spv))},
-	    {module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), module(q1_compose_frag_spv, sizeof(q1_compose_frag_spv))}};
+	    {module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), module(q1_compose_frag_spv, sizeof(q1_compose_frag_spv))},
+	    {module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), module(q1_page_frag_spv, sizeof(q1_page_frag_spv))}};
 
 	// the shaders as Monado makes them: the frame, the frame under overlays, then the stream's 16 variants (KEYED, HUD,
-	// EMPTY, INNER: constants 0 to 3)
-	static const char *names[4] = {"the frame", "under overlays", "under an opaque overlay", "the stream"};
+	// EMPTY, INNER: constants 0 to 3), then the panel's across its rectangle (constant 1)
+	static const char *names[5] = {"the frame", "under overlays", "under an opaque overlay", "the stream", "the join"};
 	const float lifts[3] = {0.0f, q1_black_lift(true, 100.0f), q1_black_lift(true, 20.0f)};
 	int run = 0;
-	for (int s = 0; s < 3 + 16; s++) {
-		const int kind = s < 3 ? s : 3, mod = kind == 0 ? 0 : kind < 3 ? 1 : 2, bits = s < 3 ? 0 : s - 3;
-		for (int l = 0; l < 3; l++) {
+	for (int s = 0; s < 3 + 16 + 1; s++) {
+		const int kind = s < 3 ? s : s < 3 + 16 ? 3 : JOIN, mod = kind == 0 ? 0 : kind < 3 ? 1 : kind - 1;
+		const int bits = s < 3 ? 0 : kind == JOIN ? 2 : s - 3;
+		for (int l = 0; l < (kind == JOIN ? 1 : 3); l++) {
 			const float lift = lifts[l];
 			const VkBool32 sv[5] = {bits & 1, bits >> 1 & 1, bits >> 2 & 1, bits >> 3 & 1, lift > 0};
 			VkSpecializationMapEntry me[5];
@@ -310,7 +330,7 @@ main(void)
 			     &si}};
 			VkVertexInputBindingDescription vb[3];
 			VkVertexInputAttributeDescription va[10] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0}};
-			const uint32_t meshes = (uint32_t)mod + 1;
+			const uint32_t meshes = mod < 2 ? (uint32_t)mod + 1 : 3;
 			for (uint32_t i = 0; i < 3; i++) {
 				vb[i] = (VkVertexInputBindingDescription){i, 8 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
 			}
@@ -345,8 +365,8 @@ main(void)
 			// warp_compose_push: the picture's view is the whole picture, no inset, a green key (no gray is one), stored as
 			// it comes; the frame's shaders take the lift alone
 			const float inv = q1_black_lift_inv_knee(lift);
-			const float pc[28] = {0.5f, 0.5f, 0.5f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0.1f, 0.2f, 0, 2, 1, 1, 1, 2, 1, 1, 1, 0,
-			                      256, H, lift, inv};
+			const float pc[32] = {0.5f, 0.5f, 0.5f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0.1f, 0.2f, 0, 2, 1, 1, 1, 2, 1, 1, 1, 0,
+			                      256, H, lift, inv, (HOLE0 - 2.5f) / 256, -99, (HOLE1 + 2.5f) / 256, 99};
 			const float small[2] = {lift, inv};
 			begin();
 			VkClearValue clear = {.color = {.float32 = {0, 0, 0, 1}}};
@@ -359,7 +379,7 @@ main(void)
 			if (kind < 3) {
 				vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(small), small);
 			}
-			VkBuffer bufs[3] = {vbuf, vbuf, vbuf};
+			VkBuffer m = kind == JOIN ? hbuf : vbuf, bufs[3] = {m, m, m};
 			VkDeviceSize offs[3] = {0, 0, 0};
 			vkCmdBindVertexBuffers(cmd, 0, 3, bufs, offs);
 			vkCmdDraw(cmd, 4, 1, 0, 0);
@@ -374,13 +394,13 @@ main(void)
 			for (int i = 0; i < W * H; i++) {
 				const int x = i % W - EDGE;
 				const bool in = x >= 0 && x < 256;
-				if (!in && inner) {
+				if ((!in && inner) || (kind == JOIN && (x < 1 || x > 253))) {
 					continue;
 				}
 				const float level = in && kind != 2 ? (float)x / 255.0f : 0.0f;
-				const int want = !in ? 0 : (int)lroundf(255.0f * q1_black_lift_apply(level, lift));
+				const int want = kind == JOIN ? GRAY : !in ? 0 : (int)lroundf(255.0f * q1_black_lift_apply(level, lift));
 				// exact, but for the rounding between two levels where the curve bends
-				const int slack = in && lift > 0 && level > 0 && level < Q1_BLACK_KNEE * lift ? 1 : 0;
+				const int slack = kind == JOIN ? 2 : in && lift > 0 && level > 0 && level < Q1_BLACK_KNEE * lift ? 1 : 0;
 				for (int k = 0; k < 3; k++) {
 					const int off = abs(out[4 * i + k] - want);
 					worst = off > worst ? off : worst;

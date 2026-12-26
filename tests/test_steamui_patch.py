@@ -513,6 +513,14 @@ def test_a_window_that_took_no_notice(scale, why, now, says):
     assert len(lines) == 1 and says in lines[0] and "1920x1080" in lines[0]
 
 
+def test_steams_own_interface_scale_is_not_taken_for_a_failure(scale):
+    s, p, lines = scale
+    s.install(p, True)
+    p.opened, s.now = 1, [1347, 758, 0.949999988079071]  # as on the headset, 2026-12-26
+    s.look(p)
+    assert len(lines) == 1 and lines[0].endswith(": applied, 1280x720 with the flag %d" % FLAG)
+
+
 def test_the_connection_stays_through_silence_pings_and_pieces():
     """The page's connection lasts for hours: a wait that ends in the middle of a frame must lose nothing."""
     m = service()
