@@ -96,7 +96,8 @@
   function speak(lang) {
     wanted = lang;
     if (lang === 'en') { apply(lang, {}); return; }
-    fetch('lang/' + lang + '.json').then(function (r) { if (!r.ok) throw 0; return r.json(); })
+    // (asked of the server each time, 304 when it did not change: GitHub lets a browser keep it for 10 minutes, and a new button stayed in English)
+    fetch('lang/' + lang + '.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (table) { if (wanted === lang) apply(lang, table); })
       .catch(function () { root.classList.remove('i18n-wait'); });
   }
