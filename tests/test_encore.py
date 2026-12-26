@@ -461,8 +461,12 @@ def test_closing_the_window_ends_the_app_with_nothing_else_to_wake_it(tmp_path):
         time.sleep(2)
         app = subprocess.Popen([str(tmp_path / "app")], env=env)
         time.sleep(3)  # its programs have answered, the window is drawn: nothing happens any more
-        subprocess.run([str(tmp_path / "close")], env=env, check=True, timeout=10)
-        assert app.wait(5) == 0
+        for _ in range(20):  # (2: the window is not there yet, on a machine that is busy)
+            closed = subprocess.run([str(tmp_path / "close")], env=env, timeout=10).returncode
+            if closed != 2:
+                break
+            time.sleep(1)
+        assert closed == 0 and app.wait(5) == 0
     finally:
         for p in (app, x):
             if p and p.poll() is None:
