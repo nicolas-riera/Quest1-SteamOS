@@ -55,19 +55,25 @@ callbacks come and go. 2 s after the last of these, one at a time, a listener no
 others are asked for anew, as each render did: what a SteamVR restart does to an old listener is not known. The values
 themselves are read as before.
 
+What an update brings: under an update that is there, and in the list of the patch notes, Steam shows its newest announcement, of two sources: its
+client's, and SteamOS's for the Steam Frame. The second is not what this headset gets: our system is Quest1-SteamOS, with its releases on GitHub. The
+patch answers that one request (`events/ajaxgetadjacentpartnerevents` for the Frame's own app number) with our releases' texts, and lets
+all others through, the client's notes among them. Under an update of one of the two alone, the other's newest note is left out, or the later of both
+would show (2026-12-26). This program fetches the texts (class Notes); without any there is no note, rather than the Frame's.
+
 The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
 and stands alone (one that fails takes no other with it). The journal has a line for each, with Steam's version: applied, not needed, or not
 found and why; then Steam is as Valve ships it. `journalctl -u q1-steamui-patch | grep "not found"` says what an update broke."""
-import base64, glob, http.client, json, os, re, socket, struct, time, urllib.request
+import base64, calendar, glob, http.client, json, os, re, socket, struct, threading, time, urllib.request
 
 PORT = 8080
 TARGET = 'SharedJSContext'
 STEAM = os.path.expanduser('~/.local/share/Steam')
 # PATCH's parts, in their order, and what each of their answers means
 PARTS = ('no VR overlay browser for each game', "the VR keyboard in Steam's pages", 'one listener for a device property',
-         'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch')
+         'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch', "our updates' own notes")
 ANSWERS = {'patched': 'applied', 'ok': 'applied',
            'no-motion-smoothing': "not needed: SteamVR's settings message has no such field",
            'no-device-properties': 'not found: SteamClient.OpenVR.DeviceProperties is another one',
@@ -79,7 +85,8 @@ ANSWERS = {'patched': 'applied', 'ok': 'applied',
 SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('ControllerKeyboardSendText', 'RegisterForStatus'),
                                ('RegisterForDevicePropertyChange',), ('band_filter', 'SetOptions'),
                                ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
-                               ('VRPathProperties', 'motion_smoothing_value'))))
+                               ('VRPathProperties', 'motion_smoothing_value'),
+                               ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'))))
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -309,8 +316,142 @@ PATCH = r'''(() => {
     state.push('patched');
   }
   });
+  part(() => {
+  // Our releases' notes in the place of the Frame's (see above). __q1Notes.list is filled by Notes.push below, the newest first
+  const XHR = window.XMLHttpRequest;
+  if (typeof XHR?.prototype?.open !== 'function' || !window.UpdateStore) {
+    state.push('wait');
+  } else if (window.__q1Notes) {
+    state.push('ok');
+  } else {
+    const n = window.__q1Notes = { list: [], asked: 0 };
+    const FRAME = '4165890', CLIENT = '593110';  // the app numbers of the Frame's SteamOS notes and of the client's
+    // what there is now: type 1 is the client, 2 the system
+    n.there = (type) => !!window.UpdateStore.m_updater?.m_updateState?.update_check_results?.some((r) => r.type === type && r.available);
+    n.answer = (url) => {
+      const u = new URL(url), q = u.searchParams;
+      if (!u.pathname.endsWith('/events/ajaxgetadjacentpartnerevents/')) return null;
+      const at = q.get('gidevent') || q.get('gidannouncement'), before = +q.get('count_before') || 0, after = +q.get('count_after') || 0;
+      const newest = !at && !before && after === 1;  // the one under an update
+      const none = { success: 1, events: [] };
+      if (q.get('appid') === FRAME && (q.get('require_tags') || '').split(',').includes('patchnotes')) {
+        n.asked++;
+        if (newest && n.there(1) && !n.there(2)) return none;
+        const test = q.get('require_tags').includes('previewchannel');
+        const list = n.list.filter((e) => test || !e.q1_test).map((e) => ({ ...e }));
+        if (test && newest) list.sort((a, b) => b.q1_test - a.q1_test);  // (what that channel is offered)
+        const i = at ? list.findIndex((e) => e.gid === at || e.announcement_body.gid === at) : 0;
+        return { success: 1, events: i < 0 ? [] : list.slice(Math.max(0, i - before), i + after + (at ? 1 : 0)) };
+      }
+      return newest && n.there(2) && !n.there(1) && (q.get('appid') === CLIENT || q.get('clan_accountid')) &&
+        q.get('event_type_filter') === '12,14' ? none : null;
+    };
+    const open = XHR.prototype.open;
+    XHR.prototype.open = function (method, url, ...more) {
+      try {
+        const a = n.answer(String(url));
+        if (a) url = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(a));
+      } catch (e) {}
+      return open.call(this, method, url, ...more);
+    };
+    state.push('patched');
+  }
+  });
   return state.join(' ');
 })()'''
+RELEASES = 'https://api.github.com/repos/nicolas-riera/Quest1-SteamOS/releases?per_page=20'
+
+
+def bbcode(text):
+    """A release's text, Markdown as tools/ci/releases.py and its maintainer write it, in what Steam's announcements are written in. What helps on
+    GitHub alone goes: the buttons, the comments, the part about installing and all after it."""
+    text = re.sub(r'<!--.*?-->|<p\b.*?</p>', '', text.replace('\r\n', '\n'), flags=re.S)
+    text = re.split(r'(?m)^## Install\b', text)[0]
+
+    def inline(s):
+        s = re.sub(r'<br\s*/?>', ' ', s)
+        s = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', s)
+        s = re.sub(r'\[([^\]]+)\]\((https?://[^)\s]+)\)', r'[url="\2"]\1[/url]', s)
+        s = re.sub(r'\*\*(.+?)\*\*', r'[b]\1[/b]', s)
+        return s.replace('`', '')
+    out, items = [], []
+
+    def done():
+        if items:
+            out.append('[list]%s[/list]' % ''.join('[*][p]%s[/p][/*]' % i for i in items))
+            items.clear()
+    for l in text.split('\n'):
+        bullet, title = re.match(r'\s*[-*] +(.+)', l), re.match(r'(#+) +(.+)', l)
+        if bullet:
+            items.append(inline(bullet[1].strip()))
+        elif title:
+            done()
+            out.append('[h%d]%s[/h%d]' % (min(len(title[1]), 3), inline(title[2].strip()), min(len(title[1]), 3)))
+        elif items and l.startswith('  ') and l.strip():
+            items[-1] += ' ' + inline(l.strip())
+        elif l.strip() and not re.fullmatch(r'\s*(-{3,}|\|.*)\s*', l):
+            done()
+            out.append('[p]%s[/p]' % inline(l.strip()))
+    done()
+    return ''.join(out)
+
+
+def announcement(rel):
+    """A release as GitHub's API gives it, in the shape of Steam's announcements (events/ajaxgetadjacentpartnerevents, read on 2026-12-26)"""
+    test = bool(rel.get('prerelease'))
+    # (the test version is one release whose files change)
+    when = calendar.timegm(time.strptime((test and rel.get('updated_at')) or rel['published_at'], '%Y-%m-%dT%H:%M:%SZ'))
+    tag = rel['tag_name']
+    commit = re.search(r'\(([0-9a-f]{7,})\)', rel.get('name') or '')
+    name = 'SteamOS for Quest 1, test version%s' % (' ' + commit[1] if commit else '') if test else 'SteamOS %s for Quest 1' % tag.lstrip('v')
+    gid = '9%018d' % (rel['id'] * 10)
+    body = {'gid': gid[:-1] + '1', 'clanid': '46021498', 'posterid': '0', 'headline': name, 'posttime': when, 'updatetime': when,
+            'body': bbcode(rel.get('body') or ''), 'commentcount': 0, 'tags': ['patchnotes'], 'language': 0, 'hidden': 0, 'forum_topic_id': '0',
+            'event_gid': gid, 'voteupcount': 0, 'votedowncount': 0, 'ban_check_result': 0, 'banned': 0}
+    return {'gid': gid, 'clan_steamid': '103582791475542906', 'event_name': name, 'event_type': 12, 'appid': 4165890, 'server_address': None,
+            'server_password': None, 'rtime32_start_time': when, 'rtime32_end_time': when, 'comment_count': 0, 'creator_steamid': '0',
+            'last_update_steamid': '0', 'event_notes': 'see announcement body', 'jsondata': '{}', 'announcement_body': body, 'published': 1,
+            'hidden': 0, 'rtime32_visibility_start': 0, 'rtime32_visibility_end': 0, 'broadcaster_accountid': 0, 'follower_count': 0,
+            'ignore_count': 0, 'forum_topic_id': '0', 'rtime32_last_modified': when, 'news_post_gid': '0', 'rtime_mod_reviewed': when,
+            'featured_app_tagid': 0, 'referenced_appids': [], 'build_id': 0, 'build_branch': '', 'q1_test': test}
+
+
+class Notes:
+    """Our releases' texts, for the patch: asked of GitHub at the start and each hour, kept for a start without a network"""
+    EVERY_S, AGAIN_S = 3600, 120
+
+    def __init__(self, kept=os.path.expanduser('~/.cache/q1-notes.json')):
+        self.kept, self.next, self.given, self.busy = kept, 0.0, None, False
+        try:
+            with open(kept) as f:
+                self.list = json.load(f)
+        except (OSError, ValueError):
+            self.list = []
+
+    def fetch(self):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(RELEASES, headers={'User-Agent': 'quest1-steamos'}), timeout=20) as r:
+                found = [announcement(x) for x in json.load(r) if not x.get('draft')]
+            self.list = sorted(found, key=lambda e: -e['rtime32_start_time'])
+            os.makedirs(os.path.dirname(self.kept), exist_ok=True)
+            with open(self.kept + '.new', 'w') as f:
+                json.dump(self.list, f)
+            os.replace(self.kept + '.new', self.kept)
+            self.next = time.monotonic() + self.EVERY_S
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+            self.next = time.monotonic() + self.AGAIN_S
+        finally:
+            self.busy = False
+
+    def push(self, url, say):
+        """The texts into Steam's page, when it does not have these yet"""
+        if not self.busy and time.monotonic() >= self.next:
+            self.busy = True
+            threading.Thread(target=self.fetch, daemon=True).start()
+        mark = '%s %d' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list)) if self.list else ''
+        if mark and evaluate(url, 'window.__q1Notes ? window.__q1Notes.mark ?? "" : null') not in (None, mark):
+            evaluate(url, '(() => { const n = window.__q1Notes; if (n) { n.list = %s; n.mark = %s; } })()' % (json.dumps(self.list), json.dumps(mark)))
+            say("our releases' notes", '%d of them' % len(self.list))
 
 
 def steam_version(steam=None):
@@ -448,7 +589,7 @@ def page(title):
 
 
 def main():
-    report = Report()
+    report, notes = Report(), Notes()
     while True:
         state = 'no Steam UI'
         try:
@@ -457,6 +598,7 @@ def main():
             if url:
                 state = evaluate(url, PATCH)
                 report.parts(state)
+                notes.push(url, report.tell)
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             pass  # (Steam is not up, or went)
         time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)

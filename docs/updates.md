@@ -80,9 +80,18 @@ A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [sta
 in 1.3 s and Stable again. Since 2026-12-23 `beta` is kept as a name of its own for the releases: Steam's simple menu always has it, and
 showed no choice at all while the client was on a beta and the system said `rel`. Steam's check also asks for a BIOS
 (`jupiter-biosupdate check`), after its client and the system: without that helper it ended as failed with both up to date (seen by the
-owner, 2026-12-26). Ours says that there is none (7, as `steamos-update`; not seen in Steam yet). The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
+owner, 2026-12-26). Ours says that there is none: 0. **The two helpers do not answer alike**: 7 is "up to date" for `steamos-update` and an update for the BIOS
+(`steamclient.so`: 0 up to date, 7 available, the rest an error). v0.1.0 answered 7, and Steam found an update at each check, right after one too. The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
 (`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
 than what it has.
+
+**What an update brings, in Steam's settings (2026-12-26).** Steam shows its newest announcement under an update, and in its list of patch notes. For the
+system these were the Steam Frame's own, for a SteamOS that this headset does not get. `device/q1-steamui-patch.py` answers that one request with the
+texts of our releases, which it asks of GitHub each hour and keeps for a start without a network; the test version's shows on the test channel. The
+client's notes stay Valve's. Under an update of one of the two alone the other's note is left out. Checked on the headset, with the page's
+state made up and pictures of it: a system update shows ours (test channel: "SteamOS for Quest 1, test version 03289b6"; stable: "SteamOS 0.1.0 for
+Quest 1", and its whole text), an update of the client Valve's "Steam Client Beta - December 23rd", none shows nothing. Not seen yet: a
+real update of ours found by Steam with it.
 
 Until the first release there is nothing to install or update to, except with `--channel test`.
 

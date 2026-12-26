@@ -82,7 +82,10 @@ class HmdSettings {
   toObject(t = !1) { return HmdSettings.toObject(t, this); }
 }
 class Tabs { static M() { return { fields: { tabs: {} } }; } static toObject(t, msg) { return { tabs: 1 }; } }
+class XMLHttpRequest { open(method, url, ...more) { this.opened = [method, url, ...more]; return 'opened'; } }
 globalThis.window = {
+  XMLHttpRequest,
+  UpdateStore: { m_updater: { m_updateState: { update_check_results: [] } } },
   VRPathProperties: [Tabs, HmdSettings],
   SystemNetworkStore: store,
   overlayStore: new OverlayStore(),
@@ -141,8 +144,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -165,7 +168,7 @@ def test_real_networks_stay(tmp_path):
 
 
 def test_waits_for_steam_to_list_the_devices(tmp_path):
-    assert run(tmp_path, [], [])[0].split()[-2] == "wait"
+    assert run(tmp_path, [], [])[0].split()[4] == "wait"
 
 
 def test_motion_smoothing_switch_has_no_value(tmp_path):
@@ -295,7 +298,7 @@ def test_a_part_that_fails_is_alone(tmp_path):
     broken = patch_text().replace("const input = window.SteamClient?.Input", "window.Gone.further(); const input = window.SteamClient?.Input")
     assert broken != patch_text()
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(broken), json.dumps([]))
-    assert node(tmp_path, script)[0] == "patched error patched patched patched patched"
+    assert node(tmp_path, script)[0] == "patched error patched patched patched patched patched"
 
 
 def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
@@ -305,26 +308,26 @@ def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1797911173"\n')
     r = m.Report(lines.append)
     r.started("ws://a")
-    r.parts("wait patched patched patched wait no-motion-smoothing")
-    assert len(lines) == 4 and all(x.startswith("Steam 1797911173: ") for x in lines)
-    assert sum(x.endswith(": applied") for x in lines) == 3 and ": not needed: " in lines[3]
-    r.parts("ok ok ok ok wait no-motion-smoothing")
-    r.parts("ok ok ok ok wait no-motion-smoothing")
-    assert len(lines) == 5 and lines[4] == "Steam 1797911173: %s: applied" % m.PARTS[0]
+    r.parts("wait patched patched patched wait no-motion-smoothing patched")
+    assert len(lines) == 5 and all(x.startswith("Steam 1797911173: ") for x in lines)
+    assert sum(x.endswith(": applied") for x in lines) == 4 and ": not needed: " in lines[3]
+    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    assert len(lines) == 6 and lines[5] == "Steam 1797911173: %s: applied" % m.PARTS[0]
     r.waits[m.PARTS[4]] -= m.WAIT_S + 1
-    r.parts("ok ok ok ok wait no-motion-smoothing")
-    r.parts("ok ok ok ok wait no-motion-smoothing")
-    assert len(lines) == 6 and m.PARTS[4] + ": not found: " in lines[5]
-    r.parts("ok ok no-device-properties ok patched no-motion-smoothing")
-    assert m.PARTS[2] + ": not found: " in lines[6] and lines[7].endswith(m.PARTS[4] + ": applied")
-    r.parts("wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
-    assert len(lines) == 8
+    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    assert len(lines) == 7 and m.PARTS[4] + ": not found: " in lines[6]
+    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok")
+    assert m.PARTS[2] + ": not found: " in lines[7] and lines[8].endswith(m.PARTS[4] + ": applied")
+    r.parts("wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    assert len(lines) == 9
     # an update, and Steam starts again: its version, and every line again
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
     del lines[:]
     r.started("ws://b")
     r.parts("exception: SyntaxError")
-    assert len(lines) == 6 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
+    assert len(lines) == 7 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
 
 
 def test_the_connection_stays_through_silence_pings_and_pieces():
@@ -369,3 +372,120 @@ def test_the_connection_stays_through_silence_pings_and_pieces():
     t.join(5)
     srv.close()
     assert seen == [0x8A]
+
+
+# --- what an update brings: our releases' texts in the place of the Frame's (2026-12-26) ---
+
+RELEASE = {"id": 401, "tag_name": "v0.1.0", "name": "0.1.0", "draft": False, "prerelease": False, "published_at": "2026-12-26T20:10:00Z",
+           "updated_at": "2026-12-26T20:30:00Z",
+           "body": '<p align="center">\n<a href="x">Download</a>\n</p>\r\n<!-- notes -->\n# First **release**\n\nIt runs `SteamVR`.\n\n- one\n  goes on\n'
+                   '- [two](https://example.org/a)\n\n---\nEnd\n\n## Install\n\nPlug it in\n'}
+TEST = dict(RELEASE, id=77, tag_name="test", name="Test version (03289b6)", prerelease=True, published_at="2026-12-15T00:00:00Z",
+            updated_at="2026-12-26T18:00:00Z", body="- newer")
+OLD = dict(RELEASE, id=300, tag_name="v0.0.9", published_at="2026-12-01T00:00:00Z", body="old")
+
+
+def test_a_release_becomes_an_announcement():
+    m = service()
+    e = m.announcement(RELEASE)
+    assert e["announcement_body"]["body"] == ('[h1]First [b]release[/b][/h1][p]It runs SteamVR.[/p][list][*][p]one goes on[/p][/*]'
+                                              '[*][p][url="https://example.org/a"]two[/url][/p][/*][/list][p]End[/p]')
+    assert (e["event_name"], e["rtime32_start_time"], e["q1_test"]) == ("SteamOS 0.1.0 for Quest 1", 1798315800, False)
+    t = m.announcement(TEST)
+    assert t["event_name"] == "SteamOS for Quest 1, test version 03289b6" and t["q1_test"]
+    assert t["rtime32_start_time"] == 1798308000  # when its files changed, not when it was first made
+    gids = [x for r in (RELEASE, TEST, OLD) for x in (m.announcement(r)["gid"], m.announcement(r)["announcement_body"]["gid"])]
+    assert len(set(gids)) == 6 and all(re.fullmatch(r"\d{19}", g) for g in gids)
+
+
+def asked(tmp_path, there, queries, base="https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?"):
+    """The names of the events answered for each query, None for one that goes to Valve"""
+    m = service()
+    notes = sorted((m.announcement(r) for r in (RELEASE, TEST, OLD)), key=lambda e: -e["rtime32_start_time"])
+    script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), "[]")
+    script = script.rsplit("console.log", 1)[0] + """
+window.__q1Notes.list = %s;
+window.UpdateStore.m_updater.m_updateState.update_check_results = %s;
+console.log(JSON.stringify(%s.map((url) => {
+  const x = new XMLHttpRequest();
+  if (x.open('GET', url, true) !== 'opened' || x.opened[0] !== 'GET' || x.opened[2] !== true) throw new Error('not as it was called');
+  if (x.opened[1] === url) return null;
+  const [head, data] = [x.opened[1].slice(0, x.opened[1].indexOf(',')), x.opened[1].slice(x.opened[1].indexOf(',') + 1)];
+  if (head !== 'data:application/json;charset=utf-8') throw new Error(head);
+  const a = JSON.parse(decodeURIComponent(data));
+  if (a.success !== 1) throw new Error('no success');
+  return a.events.map((e) => e.event_name);
+})));""" % (json.dumps(notes), json.dumps([{"type": t, "available": a} for t, a in there]), json.dumps([base + q for q in queries]))
+    return node(tmp_path, script)
+
+
+SYSTEM = "appid=4165890&count_before=0&count_after=%s&require_tags=patchnotes,%s"
+CLIENT = "appid=593110&count_before=0&count_after=1&event_type_filter=12,14"
+OURS, OURS_TEST, OURS_OLD = "SteamOS 0.1.0 for Quest 1", "SteamOS for Quest 1, test version 03289b6", "SteamOS 0.0.9 for Quest 1"
+
+
+def test_each_update_shows_its_own_note(tmp_path):
+    stable, preview = SYSTEM % (1, "stablechannel"), SYSTEM % (1, "previewchannel")
+    q = [stable, preview, CLIENT]
+    assert asked(tmp_path, [(1, False), (2, True)], q) == [[OURS], [OURS_TEST], []]   # ours alone: never the client's newer note
+    assert asked(tmp_path, [(1, True), (2, False)], q) == [[], [], None]              # Steam's alone: Valve's own answer
+    assert asked(tmp_path, [(1, True), (2, True)], q) == [[OURS], [OURS_TEST], None]
+    assert asked(tmp_path, [], q) == [[OURS], [OURS_TEST], None]
+
+
+def test_the_list_of_notes_and_one_of_them(tmp_path):
+    gid = service().announcement(RELEASE)["gid"]
+    q = [SYSTEM % (10, "stablechannel"), SYSTEM % (10, "previewchannel"), SYSTEM % (1, "stablechannel") + "&gidevent=" + gid,
+         SYSTEM % (0, "stablechannel") + "&gidevent=1"]
+    assert asked(tmp_path, [(1, True), (2, False)], q) == [[OURS, OURS_OLD], [OURS, OURS_TEST, OURS_OLD], [OURS, OURS_OLD], []]
+
+
+def test_every_other_request_is_left_alone(tmp_path):
+    there = [(2, True)]
+    assert asked(tmp_path, there, ["appid=440&count_after=1", "appid=4165890&count_after=1", CLIENT.replace("after=1", "after=10")]) == [None] * 3
+    assert asked(tmp_path, there, [SYSTEM % (1, "stablechannel")], "https://store.steampowered.com/events/other/?") == [None]
+    assert asked(tmp_path, there, [""], "/not/a/whole/address") == [None]
+
+
+def test_the_notes_are_kept_and_given_once(tmp_path, monkeypatch):
+    m, page, said = service(), {"mark": ""}, []
+    kept = tmp_path / "c" / "notes.json"
+    n = m.Notes(str(kept))
+    answer = [json.dumps([OLD, dict(RELEASE, draft=True), RELEASE])]
+
+    class Reply:
+        def __init__(self, *a, **k):
+            if not answer[0]:
+                raise OSError("no network")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def read(self, *a):
+            return answer[0]
+    monkeypatch.setattr(m.urllib.request, "urlopen", Reply)
+    n.fetch()
+    assert [e["event_name"] for e in n.list] == [OURS, OURS_OLD] and n.next > m.time.monotonic() + 3000
+    # GitHub away, or with something else to say: the last ones stay, and it is asked again soon
+    for a in ("", '{"message": "rate limit"}', "<html>"):
+        answer[0] = a
+        n.fetch()
+        assert len(n.list) == 2 and not n.busy and n.next < m.time.monotonic() + 200
+    assert len(m.Notes(str(kept)).list) == 2 and m.Notes(str(tmp_path / "none")).list == []
+
+    def evaluate(url, js):
+        if "n.mark =" in js:
+            page["mark"] = json.loads(re.search(r"n\.mark = (\".*?\");", js)[1])
+        return page["mark"]
+    monkeypatch.setattr(m, "evaluate", evaluate)
+    n.push("ws://a", lambda *a: said.append(a))
+    n.push("ws://a", lambda *a: said.append(a))
+    assert len(said) == 1
+    page["mark"] = None  # the page has no patch yet
+    n.push("ws://a", lambda *a: said.append(a))
+    page["mark"] = ""  # loaded again
+    n.push("ws://a", lambda *a: said.append(a))
+    assert len(said) == 2

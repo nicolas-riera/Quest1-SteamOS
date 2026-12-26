@@ -145,11 +145,13 @@ chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
 # Steam's "Check for updates" asks for a new BIOS too, after its client and the system. Without this helper the check ended as failed with
 # both of them up to date (the user, 2026-12-26; Steam's systemmanager.txt: "jupiter-biosupdate check' returned: 127", "update
-# check error"). There is none for this headset: 7, up to date, as steamos-update says it
+# check error"). There is none for this headset: 0, up to date. Its answers are not those of steamos-update, where 7 says so: here 7 is an update
+# (read in steamclient.so, YieldingCheckForUpdateBIOS: 0 up to date, 7 available, anything else an error). v0.1.0 said 7, and Steam found an
+# update at each check, for good ("update available to version ", with no version)
 cat > /usr/bin/steamos-polkit-helpers/jupiter-biosupdate <<'EOF'
 #!/bin/sh
 # Quest 1 (holo-update.sh): no BIOS that Steam could update
-[ "$1" != check ] || exit 7
+exit 0
 EOF
 chmod 755 /usr/bin/steamos-polkit-helpers/jupiter-biosupdate
 

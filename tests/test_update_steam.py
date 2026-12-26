@@ -175,7 +175,8 @@ def test_steam_is_told_the_version_alone(tmp_path, monkeypatch, release, said):
 
 @posix
 def test_there_is_no_bios_to_update(tmp_path):
-    """Without the helper Steam said that its check for updates had failed, everything being up to date (2026-12-26)."""
+    """Without the helper Steam said that its check for updates had failed, everything being up to date (2026-12-26). And 7, which says
+    "up to date" of the system, is an update when Steam asks for a BIOS: v0.1.0 answered it, and Steam always found one."""
     p = helper(tmp_path, "jupiter-biosupdate")
-    assert subprocess.run(["sh", p, "check"], timeout=20).returncode == 7
+    assert subprocess.run(["sh", p, "check"], timeout=20).returncode == 0
     assert subprocess.run(["sh", p], timeout=20).returncode == 0
