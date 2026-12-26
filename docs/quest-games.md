@@ -1072,6 +1072,14 @@ start [M, the engine's log]:
 Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
 nothing starts without the yes, as before.
 
+### A game started with SteamVR (2026-12-26)
+
+A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does not know its output device yet ("failed to get HMD EDID vendor ID"), so it refuses
+`xrGetVulkanGraphicsDevice2KHR`; the engine took the only GPU there is and went on, and `xrCreateSession` was then refused because that query had never succeeded.
+**Now** the engine asks again every 250 ms, for 35 s at most (34 s after SteamVR's start the same game worked), and only then goes on as before
+(`patches/38-host-gpu.patch`, `encore/host_gpu.h`). It does not ask again once SteamVR has gone. The log says `named its Vulkan GPU after N ms`. A runtime that always refuses the
+query makes a game start 35 s later. Not run on the headset yet: that SteamVR answers a program which asked too early is what is left to see there.
+
 ## Venture 0.3.3 (2026-12-26)
 
 The engine is made from Venture 0.3.3 (2026-12-25) instead of 0.3.2.1. All our patches applied as they were, and nothing in `cut.txt` had gone. What our build needed: zlib-ng, which now unpacks what a game reads from its APK, and three variants of the texture

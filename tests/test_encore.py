@@ -676,6 +676,40 @@ def test_a_click_of_the_thumbstick_sets_both_of_vrapis_bits(build_native):
     assert "click ? encore::vrapi_stick_click(hand)" in added and "| encore::vrapi_stick_click(id == 2) |" in added
 
 
+def test_a_steamvr_that_has_just_started_is_asked_for_its_gpu_again(build_native):
+    """encore/host_gpu.h: until it answers, for as long as it may take to start, and never when asking again is no use."""
+    exe = build_native('#include "encore/host_gpu.h"\n#include <cassert>\n' + r"""
+        using namespace std::chrono_literals;
+        struct Clock {
+          using time_point = std::chrono::steady_clock::time_point;
+          static inline time_point t{};
+          static time_point now() { return t; }
+        };
+        int main() {
+          int asked = 0, slept = 0;
+          const auto later = [](int r) { return r != -13; };
+          const auto sleep = [&](std::chrono::milliseconds d) { ++slept; Clock::t += d; };
+          // it answers at once: no wait
+          auto r = encore::ask_host_gpu<Clock>([&] { ++asked; return 0; }, later, sleep);
+          assert(r.result == 0 && r.waited == 0ms && asked == 1 && !slept);
+          // it answers 6 s later
+          const auto ready = Clock::t + 6s;
+          r = encore::ask_host_gpu<Clock>([&] { return Clock::t >= ready ? 0 : -2; }, later, sleep);
+          assert(r.result == 0 && r.waited == 6s);
+          // never: the last answer is given, after the bound
+          r = encore::ask_host_gpu<Clock>([] { return -2; }, later, sleep);
+          assert(r.result == -2 && r.waited >= encore::kHostGpuWait && r.waited < encore::kHostGpuWait + 1s);
+          // SteamVR has gone
+          slept = 0;
+          r = encore::ask_host_gpu<Clock>([] { return -13; }, later, sleep);
+          assert(r.result == -13 && !slept);
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/38-host-gpu.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+    assert "encore::ask_host_gpu(" in added and "result != XR_ERROR_INSTANCE_LOST" in added
+
+
 def test_both_of_a_games_apis_follow_a_recenter():
     """OpenXR's and VrApi's spaces are made again once SteamVR has recentered (patches/13-recenter.patch)."""
     patch = (GAMES / "patches/13-recenter.patch").read_text(encoding="utf-8")
