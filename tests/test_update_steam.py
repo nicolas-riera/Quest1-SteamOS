@@ -151,6 +151,29 @@ def test_units():
 
 
 @posix
+@pytest.mark.parametrize("release,said", [("test", "8b76d8d"), ("v0.1.0", "v0.1.0")])
+def test_steam_is_told_the_version_alone(tmp_path, monkeypatch, release, said):
+    """Steam takes the last word of a check's answer for the version; there was none: "version parse error" (2026-12-26)."""
+    import json
+    import types
+    import update
+    fake = tmp_path / "fake.py"
+    fake.write_text("print('12:00 a log line')\nprint(%r)\n" % json.dumps({"installed": "86f3a2fb04", "available": "8b76d8df4c", "release": release,
+                                                                         "update": True, "ready": False}))
+    monkeypatch.setattr(update, "__file__", str(fake))
+    monkeypatch.setattr(update, "REQUEST", str(tmp_path / "request"))
+    monkeypatch.setattr(update, "STATUS", str(tmp_path / "status.json"))
+
+    def service():
+        while not (tmp_path / "request").exists() or not (tmp_path / "request").read_text().endswith("\n"):
+            time.sleep(0.05)
+        update.serve_request(types.SimpleNamespace())
+    threading.Thread(target=service, daemon=True).start()
+    r = subprocess.run([sys.executable, helper(tmp_path), "check"], capture_output=True, text=True, timeout=60)
+    assert (r.returncode, r.stdout, r.stderr) == (0, said + "\n", "")
+
+
+@posix
 def test_there_is_no_bios_to_update(tmp_path):
     """Without the helper Steam said that its check for updates had failed, everything being up to date (2026-12-26)."""
     p = helper(tmp_path, "jupiter-biosupdate")

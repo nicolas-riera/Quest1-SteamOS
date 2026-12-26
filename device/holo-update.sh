@@ -83,7 +83,12 @@ while True:
     s = status()
     if s.get("request") == me:
         if "rc" in s:
-            if s.get("message"):
+            if op == "check":
+                # Steam takes the last word it gets for the version ("update available to version parse error" without one,
+                # 2026-12-26; read in steamclient.so): that one alone
+                if not s["rc"] and s.get("version"):
+                    print(s["version"])
+            elif s.get("message"):
                 print("steamos-update: " + s["message"], file=sys.stderr if s["rc"] else sys.stdout)
             # offline is not an error to show: the next check will tell
             sys.exit(7 if op == "check" and s["rc"] else s["rc"])

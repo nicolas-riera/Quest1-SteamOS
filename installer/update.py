@@ -859,6 +859,9 @@ def serve_request(a):
             continue
         print(l, end="", flush=True)
         last = l.strip() if l.startswith("quest1-update:") else last
+        if op == "check" and l.startswith('{"installed"'):  # (check's answer)
+            new = json.loads(l)
+            tell["version"] = new["available"][:7] if new["release"] == "test" else new["release"]
     tell.update(rc=p.wait(), message=last)
     put_status()
 
