@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -261,3 +262,41 @@ def test_repair_and_stock(ag, capsys):
     (ag.tmp / "blocks.py").write_text("import sys\nprint('blocks', ' '.join(sys.argv[1:]))\n")
     remote.follow(ag, "/stock", {"wipe": True})
     assert "blocks stock --accept-wipe --device" in capsys.readouterr().out
+
+
+def test_the_installer_says_which_horizon_os_is_there(tmp_path, monkeypatch):
+    """Read in Meta's own system, of the slot in use: a headset that came from its boot menu never said it under Android (#261)."""
+    v7 = tmp_path / "v7"
+    (v7 / "system").mkdir(parents=True)
+    (v7 / "system/build.prop").write_text("# x\nro.build.date.utc=1564600671\nro.build.fingerprint=oculus/vr_monterey/monterey:7.1.1/A/1.2.3:user/release-keys\n")
+    v50 = tmp_path / "v50"
+    v50.mkdir()
+    (v50 / "build.prop").write_text("ro.system.build.date.utc=1722416542\nro.system.build.fingerprint=oculus/vr_monterey/monterey:10/B/4:user/release-keys\n")
+    assert agent.build_of(str(v50 / "build.prop")) == {"build": "oculus/vr_monterey/monterey:10/B/4:user/release-keys", "date": "1722416542"}
+    assert agent.build_of(str(tmp_path / "none")) == {}
+    asked = []
+
+    class Parts:
+        def dev(self, name):
+            asked.append(name)
+            return name
+
+    def run(cmd, **kw):
+        # the mount: what it would show is copied there; nothing is written, and the journal is left alone
+        if cmd[0] == "mount":
+            assert cmd[1:5] == ["-t", "ext4", "-o", "ro,noload"]
+            if cmd[5] == "system_b":
+                shutil.copytree(v7, cmd[6], dirs_exist_ok=True)
+                return subprocess.CompletedProcess(cmd, 0)
+            return subprocess.CompletedProcess(cmd, 32)
+        shutil.rmtree(cmd[1])
+        os.mkdir(cmd[1])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    import bootimg
+    monkeypatch.setattr(agent, "B", Parts())
+    monkeypatch.setattr(agent.subprocess, "run", run)
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: "b")
+    assert agent.horizon() == {"build": "oculus/vr_monterey/monterey:7.1.1/A/1.2.3:user/release-keys", "date": "1564600671"}
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: None)
+    assert agent.horizon() == {} and asked == ["system_b", "system_a"]  # erased: SteamOS was there

@@ -357,13 +357,18 @@ impl Android<'_> {
     /// Android runs and shows its storage: the checks have just restarted it.
     fn wait(&self) -> Res<()> {
         let end = Instant::now() + Duration::from_secs(if cfg!(test) { 2 } else { 180 });
+        let mut stay = super::scan::Stay::default();
         loop {
-            let here = tools::adb_devices().iter().any(|(s, st)| s == self.serial && st == "device");
+            let state = tools::adb_state(self.serial);
+            let here = state == "device";
+            if !here {
+                stay.onward(self.serial);
+            }
             if here && self.sh("[ \"$(getprop sys.boot_completed)\" = 1 ] && [ -d /sdcard/Android ] && echo ready", 10).is_ok_and(|s| s.trim() == "ready") {
                 return Ok(());
             }
             if Instant::now() > end {
-                return Err(Fault::Told(if here { "err-saves-android" } else { "unplugged" }, Vec::new()));
+                return Err(Fault::Told(if here { "err-saves-android" } else if state == "unauthorized" { "connect-2-text" } else { "unplugged" }, Vec::new()));
             }
             self.stop.sleep(1000)?;
         }

@@ -428,7 +428,7 @@ impl Copy<'_> {
                 (self.tell)(Event::Lost(true));
             }
             // (another headset in its bootloader says nothing of this one)
-            if tries > 3 && tools::fastboot_devices().iter().any(|s| super::same(self.agent.who(), s)) {
+            if tries > 3 && super::scan::place(self.agent.who()).is_some_and(|p| p != super::scan::Place::Installer) {
                 return Err(Fault::Told("err-installer", Vec::new()));
             }
             self.stop.sleep(1000)?;

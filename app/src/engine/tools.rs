@@ -199,6 +199,11 @@ pub fn adb_devices() -> Vec<(String, String)> {
     parse_devices(answer.unwrap_or_default().get(8..).unwrap_or(""))
 }
 
+/// What adb says of this one, "" when it does not see it.
+pub fn adb_state(serial: &str) -> String {
+    adb_devices().into_iter().find(|(s, _)| s == serial).map(|(_, st)| st).unwrap_or_default()
+}
+
 fn parse_devices(s: &str) -> Vec<(String, String)> {
     s.lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.trim().to_string())).collect()
 }

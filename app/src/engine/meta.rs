@@ -159,6 +159,11 @@ impl Versions {
         Some(Versions { made: made(&tools::getprop(serial, "ro.build.date.utc")), name, pads: look(serial), build })
     }
 
+    /// As the installer read them in the headset's own system ("horizon" of its /info), where Android could not be asked. None: not there.
+    pub fn told(build: &str, date: &str) -> Option<Versions> {
+        build.contains('/').then(|| Versions { made: made(date), name: name(build), pads: Vec::new(), build: build.into() })
+    }
+
     /// Older than v50? None: it cannot be told.
     fn old(&self) -> Option<bool> {
         if !self.build.contains("/vr_monterey/") {
@@ -196,10 +201,6 @@ fn look(serial: &str) -> Vec<Pad> {
     pads(&tools::adb(serial, &["shell", "dumpsys", "OVRRemoteService"], 10).unwrap_or_default())
 }
 
-fn state(serial: &str) -> String {
-    tools::adb_devices().into_iter().find(|(s, _)| s == serial).map(|(_, st)| st).unwrap_or_default()
-}
-
 /// Seconds, a thousand times shorter in a test.
 fn secs(n: u64) -> Duration {
     if cfg!(test) { Duration::from_millis(n * 2) } else { Duration::from_secs(n) }
@@ -225,7 +226,7 @@ impl Work {
     /// done already is not done twice. The updater writes the slot that is not in use, so a headset that is cut keeps the system it has.
     pub fn update_meta(&self) -> Res<Versions> {
         // (one that has it already is not asked to restart)
-        if state(&self.serial) == "device"
+        if tools::adb_state(&self.serial) == "device"
             && let Some(v) = Versions::read(&self.serial)
             && v.need() != Need::System
         {
@@ -288,7 +289,7 @@ impl Work {
     }
 
     fn level(&self) -> Option<u32> {
-        if state(&self.serial) == "device" {
+        if tools::adb_state(&self.serial) == "device" {
             let d = scan::Device { serial: self.serial.clone(), mode: scan::Mode::Android, product: String::new(), name: String::new(), storage: 0 };
             return super::work::battery(&d);
         }
@@ -303,7 +304,7 @@ impl Work {
         (self.tell)(Event::Start("updater".into()));
         let end = Instant::now() + secs(300);
         let mut asked: Option<Instant> = None;
-        while state(&self.serial) != "sideload" {
+        while tools::adb_state(&self.serial) != "sideload" {
             if Instant::now() > end {
                 return Err(Fault::Told("err-updater", Vec::new()));
             }
@@ -338,7 +339,7 @@ impl Work {
         let mut start = Instant::now();
         let (mut lost, mut asks, mut updater) = (false, false, 0);
         loop {
-            let s = state(&self.serial);
+            let s = tools::adb_state(&self.serial);
             updater = if s == "sideload" { updater + 1 } else { 0 };
             if asks != (s == "unauthorized") {
                 asks = !asks;
@@ -379,18 +380,30 @@ impl Work {
     /// to wait. The headset is kept awake meanwhile, as if it were worn.
     pub fn wait_for_pads(&self) -> Res<Vec<Pad>> {
         let r = self.follow_pads();
-        if state(&self.serial) == "device" {
+        if tools::adb_state(&self.serial) == "device" {
             awake(&self.serial, false);
         }
         r
     }
 
     fn follow_pads(&self) -> Res<Vec<Pad>> {
-        let (mut before, mut same, mut misses) = (None, 0, 0);
+        let (mut before, mut same, mut misses, mut stay, mut asks) = (None, 0, 0, scan::Stay::default(), false);
         loop {
             self.stop.check()?;
-            if state(&self.serial) != "device" {
-                misses += 1;
+            let s = tools::adb_state(&self.serial);
+            if asks != (s == "unauthorized") {
+                asks = !asks;
+                (self.tell)(Event::Asks(asks));
+                if asks && misses >= 4 {
+                    (self.tell)(Event::Lost(false)); // (it is there)
+                    misses = 1;
+                }
+            }
+            if s != "device" {
+                if !asks {
+                    misses += 1;
+                    stay.onward(&self.serial);
+                }
                 if misses == 4 {
                     (self.tell)(Event::Lost(true));
                 }
@@ -506,6 +519,9 @@ mod tests {
         assert_eq!(of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/49713390192800400:user/release-keys", "1674477860", &good), Need::System, "v49");
         assert_eq!(of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/59845030443200410:user/release-keys", "1822416542", &good), Need::Nothing, "a later one");
         assert_eq!(of(LAST, "", &both("1.17.2", "1.14.2")), Need::Pads);
+        // as the installer tells it, from the system's own file
+        assert_eq!(Versions::told(V7, "1564600671").map(|v| (v.need(), v.name)), Some((Need::System, "v7".into())));
+        assert!(Versions::told("", "1564600671").is_none(), "SteamOS is there, or nothing");
         assert_eq!(of(LAST, "", &both("1.17.2", "?")), Need::Nothing, "one that says nothing holds nobody up");
         // nothing readable: nothing asked
         for (b, d) in [("oculus/vr_monterey/monterey:10/x/1.2.3:user/k", ""), ("oculus/vr_monterey/monterey:10/x/1.2.3:user/k", "0"), ("a/b", "1564600671"), ("", "")] {

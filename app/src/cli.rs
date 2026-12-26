@@ -102,7 +102,7 @@ pub fn run(args: &[String]) -> ExitCode {
     if settings::running().is_none() && settings::updating().is_none() {
         own_update();
     }
-    let mut c = Cli { set, o };
+    let mut c = Cli { set, o, version_known: false };
     let r = match command.as_str() {
         "install" => c.install(),
         "resume" => c.resume(),
@@ -191,6 +191,8 @@ fn title(n: u32, part: &str) {
 struct Cli {
     set: Settings,
     o: Options,
+    /// Horizon OS' version was asked for and shown (settings::Running).
+    version_known: bool,
 }
 
 impl Cli {
@@ -323,6 +325,7 @@ impl Cli {
     fn install(&mut self) -> engine::Res<()> {
         title(1, "part-headset");
         let (d, mut f) = self.checks()?;
+        self.version_known = f.meta.is_some();
         title(2, "part-backup");
         let saves = self.keep_saves(&d.serial, System::Horizon, &f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default())?;
         println!("{}\n", bold(&t("backup")));
@@ -510,18 +513,20 @@ impl Cli {
             self.update_meta(&u.serial, &mut f)?;
             self.pads(&u.serial)?;
             settings::set_updating(None);
+            self.version_known = true;
             return self.confirm(&u.serial, u.storage, u.backup, u.saves);
         }
         let r = settings::running().ok_or_else(|| Fault::Told("cli-no-resume", Vec::new()))?;
         self.set.test_versions = r.test;
         self.o.release = !r.dev;
+        self.version_known = r.version_known;
         self.go(&r.serial, 0, r.backup, r.saves)
     }
 
     fn go(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>, saves: Option<PathBuf>) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));
-        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept, saves: saves.clone(), begun: false }));
+        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept.clone(), saves: saves.clone(), begun: false, version_known: self.version_known }));
         // Ctrl+C would leave a headset half written: it is told so instead
         unsafe { libc::signal(libc::SIGINT, no_stop as *const () as libc::sighandler_t) };
         let _awake = sys::keep_awake();
@@ -529,6 +534,16 @@ impl Cli {
         let r = w.install();
         unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
         bar.end(r.is_ok());
+        if let Err(Fault::Told("meta-old", v)) = &r
+            && v.len() == 3
+        {
+            // the installer found an old Horizon OS that Android could not tell of; nothing was erased
+            settings::set_running(None);
+            self.version_known = true;
+            let mut f = Facts { storage, meta: Versions::told(&v[1], &v[2]), ..Default::default() };
+            self.meta(serial, &mut f, kept.clone(), saves.clone())?;
+            return self.go(serial, storage, kept, saves);
+        }
         if let Err(e) = r {
             if matches!(e, Fault::Net(_)) {
                 println!("{}", t("note-net").split(['.', '。']).next().unwrap_or_default());

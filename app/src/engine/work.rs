@@ -4,6 +4,7 @@ use super::agent::{Agent, Tunnels};
 use super::backup::{Copy, System};
 use super::web::{self, Channel};
 use super::meta::{self, Need, Versions};
+use super::scan::{Place, Stay, place};
 use super::{Event, Fault, Res, Stop, Tell, headset, other, scan, tools};
 use crate::lang::{t, tf};
 use crate::sys;
@@ -331,20 +332,26 @@ impl Work {
 
             tell(Event::Start("boot".into()));
             let there = others(&self.serial);
-            let serial = self.bootloader(&self.serial, if headset::link() == headset::Link::Nothing { Vec::new() } else { there })?;
-            super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
-            tools::refill_starts(&serial);
-            tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
-            let mut unseen = Unseen::new(tell, UNSEEN, 300);
-            agent = Agent::of(&serial);
-            while !agent.ours() {
-                // (back in its bootloader: the installer's Linux did not hold)
-                if unseen.over() || unseen.said && tools::fastboot_devices().contains(&serial) {
-                    return Err(Fault::Told("err-installer", Vec::new()));
+            let mut serial = self.bootloader(&self.serial, if headset::link() == headset::Link::Nothing { Vec::new() } else { there })?;
+            let mut tries = 0;
+            agent = loop {
+                super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
+                tools::refill_starts(&serial);
+                let sent = tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60);
+                if sent.is_ok()
+                    && let Some(a) = self.installer_starts(&serial)?
+                {
+                    break a;
                 }
-                self.stop.sleep(800)?;
-            }
-            unseen.back();
+                // the cable was out, or its button was held, and it is somewhere else: until 2026-12-26 the app went on waiting for the
+                // installer, with the headset in front of it
+                tries += 1;
+                if tries == 3 {
+                    return Err(sent.err().unwrap_or(Fault::Told("err-installer", Vec::new())));
+                }
+                self.log("the installer did not start on the headset: once more");
+                serial = self.bootloader(&serial, Vec::new())?;
+            };
             tell(Event::Done("boot".into()));
         }
         // from here on this very one, also when nobody knew its number until now
@@ -363,6 +370,23 @@ impl Work {
         Ok(installer)
     }
 
+    /// The installer that this headset was just sent. None: the headset is there, and it runs something else.
+    fn installer_starts(&self, serial: &str) -> Res<Option<Agent>> {
+        let agent = Agent::of(serial);
+        let (mut unseen, mut stay) = (Unseen::new(&self.tell, UNSEEN, 300), Stay::default());
+        loop {
+            let ours = agent.ours();
+            if ours || stay.at(serial).is_some_and(|p| p != Place::Installer) {
+                unseen.back();
+                return Ok(ours.then_some(agent));
+            }
+            if unseen.over() {
+                return Err(Fault::Told("err-installer", Vec::new()));
+            }
+            self.stop.sleep(800)?;
+        }
+    }
+
     /// The headset in its bootloader, wherever it is now: Android, SteamOS, there already, or on its way to one of them. Its serial
     /// number: one that runs SteamOS only tells it there.
     pub(super) fn bootloader(&self, serial: &str, others: Vec<String>) -> Res<String> {
@@ -372,15 +396,18 @@ impl Work {
         loop {
             // never another device: only the one that was chosen, or what calls itself an Oculus Quest
             if let Some(s) = tools::fastboot_devices().into_iter().find(mine) {
+                unseen.asks(false);
                 unseen.back();
                 return Ok(s);
             }
+            let adb = if serial.is_empty() { String::new() } else { tools::adb_state(serial) };
+            unseen.asks(adb == "unauthorized");
             if unseen.over() {
                 return Err(Fault::Told("err-fastboot", Vec::new()));
             }
             // asked again when it is still there after a while
             if asked.is_none_or(|a| a.elapsed() > Duration::from_secs(40)) {
-                if !serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| s == serial && st == "device") {
+                if ["device", "recovery", "sideload"].contains(&adb.as_str()) {
                     let _ = tools::adb(serial, &["reboot", "bootloader"], 20);
                     asked = Some(Instant::now());
                 } else if super::agent::answers() && Agent::of(serial).ours() {
@@ -521,6 +548,7 @@ impl Work {
             self.log("SteamOS is on the headset already: its boot image only");
             self.job(&i.agent, "/boot", json!({}))?;
         } else {
+            old_horizon(&i.agent.get("/info")?)?;
             let logs = if self.logs { "on" } else { "off" };
             self.job_then(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})), crate::settings::begun)?;
         }
@@ -590,7 +618,7 @@ impl Work {
                         (self.tell)(Event::Lost(true));
                     }
                     // it restarted (its battery ran out, someone held its button): the installer is started on it again
-                    if lost && tools::fastboot_devices().iter().any(|s| super::same(agent.who(), s)) {
+                    if lost && place(agent.who()).is_some_and(|p| p != Place::Installer) {
                         (self.tell)(Event::Lost(false));
                         return Err(Fault::Told("err-installer", Vec::new()));
                     }
@@ -694,13 +722,14 @@ impl Work {
 
     fn starts(&self, who: &str, step: &str) -> Res<()> {
         (self.tell)(Event::Start(step.into()));
-        let start = Instant::now();
+        let (start, mut stay) = (Instant::now(), Stay::default());
         loop {
             if runs(who) {
                 (self.tell)(Event::Done(step.into()));
                 return Ok(());
             }
-            if start.elapsed().as_secs() > 420 {
+            let at = stay.onward(who);
+            if start.elapsed().as_secs() > 420 || at == Some(Place::Android) {
                 return Err(Fault::Told("err-first-start", Vec::new()));
             }
             self.stop.sleep(1500)?;
@@ -724,11 +753,24 @@ struct Unseen<'a> {
     after: Duration,
     end: Duration,
     said: bool,
+    asks: bool,
 }
 
 impl<'a> Unseen<'a> {
     fn new(tell: &'a Tell, after: u64, end: u64) -> Self {
-        Self { tell, start: Instant::now(), after: Duration::from_secs(after), end: Duration::from_secs(end), said: false }
+        Self { tell, start: Instant::now(), after: Duration::from_secs(after), end: Duration::from_secs(end), said: false, asks: false }
+    }
+
+    /// It is there, in Android, which waits for the user's yes to this PC: that is what is said then, and there is time for it.
+    fn asks(&mut self, asks: bool) {
+        if asks {
+            self.back();
+            self.start = Instant::now();
+        }
+        if self.asks != asks {
+            self.asks = asks;
+            (self.tell)(Event::Asks(asks));
+        }
     }
 
     /// Asked at each look that did not find it: is it time to give up?
@@ -763,6 +805,18 @@ fn others(serial: &str) -> Vec<String> {
 /// Oculus Quest and was not there before.
 fn mine(serial: &str, others: &[String], s: &String, product: impl Fn(&str) -> Option<String>) -> bool {
     if serial.is_empty() { !others.contains(s) && product(s).as_deref() == Some(scan::PRODUCT) } else { s == serial }
+}
+
+/// An old Horizon OS that nobody was asked about, on a headset that came from its boot menu: SteamOS would have no tracking at all there, for
+/// good, as the sensors' firmware comes with Horizon OS alone (issue #261). Looked at before anything is erased.
+fn old_horizon(info: &Value) -> Res<()> {
+    let of = |k: &str| info["horizon"][k].as_str().unwrap_or("").to_string();
+    match Versions::told(&of("build"), &of("date")) {
+        Some(v) if v.need() == Need::System && !crate::settings::running().is_some_and(|r| r.version_known) => {
+            Err(Fault::Told("meta-old", vec![v.name, v.build, of("date")]))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Is the SteamOS on the headset the one that this installation made? One that is being installed again still says "steamos" until it
@@ -1027,6 +1081,23 @@ mod tests {
         Work { serial: serial.into(), channel: Channel::Local, logs: true, tell: Arc::new(|_| {}), stop: Stop::default() }
     }
 
+    /// A headset that came from its boot menu never said its version: v28 was installed on, and its sensors never worked (issue #261).
+    #[test]
+    fn an_old_horizon_os_is_told_before_anything_is_erased() {
+        let v28 = "oculus/vr_monterey/monterey:7.1.1/NGI77B/1584980.1.0:user/release-keys";
+        let of = |build: &str, date: &str, known: bool| {
+            crate::settings::set_running(Some(&crate::settings::Running { serial: "A1".into(), version_known: known, ..Default::default() }));
+            let h = json!({"build": build, "date": date});
+            let r = old_horizon(&json!({"system": null, "horizon": h}));
+            crate::settings::set_running(None);
+            r
+        };
+        assert_eq!(of(v28, "1620000000", false), Err(Fault::Told("meta-old", vec!["v28".into(), v28.into(), "1620000000".into()])));
+        assert_eq!(of(v28, "1620000000", true), Ok(()), "the user saw it, and goes on without");
+        assert_eq!(of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/49845030443200410:user/release-keys", "1722416542", false), Ok(()));
+        assert_eq!((of("", "", false), old_horizon(&json!({"system": "partial"}))), (Ok(()), Ok(())), "nothing of Meta's there");
+    }
+
     type Do = fn(&Work) -> Res<()>;
     const ALL: [(&str, Do); 4] = [("install", Work::install), ("repair", Work::repair), ("rollback", Work::rollback), ("stock", |w| w.stock(None))];
 
@@ -1158,6 +1229,75 @@ mod tests {
         assert_eq!(f.at("A1"), At::SteamOS);
         drop(f);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The cable was out as the installer started, and the headset came back in Horizon OS: "plug it back in" stayed for good (2026-12-26).
+    #[test]
+    fn a_headset_that_started_its_own_system_gets_the_installer_again() {
+        for at in [At::Android, At::SteamOS] {
+            let f = plug(&[("A1", at)]);
+            f.change(|q| q[0].strays = 2);
+            assert!(work("A1").installer().is_ok(), "{at:?}");
+            assert_eq!((f.at("A1"), f.done("A1").iter().filter(|c| *c == "boot").count()), (At::Installer, 3), "{at:?}");
+            // one that never holds is said, not tried for ever
+            f.change(|q| (q[0].strays, q[0].at) = (99, at));
+            assert_eq!(work("A1").installer().map(|_| ()), Err(Fault::Told("err-installer", Vec::new())), "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_headset_is_found_wherever_it_is() {
+        let all = [(At::Android, Place::Android), (At::Asking, Place::Asking), (At::Updater, Place::Updater), (At::Bootloader, Place::Bootloader), (At::Installer, Place::Installer), (At::SteamOS, Place::SteamOS)];
+        for (at, is) in all {
+            let _f = plug(&[("A1", at)]);
+            assert_eq!((place("A1"), place("B1")), (Some(is), None), "{at:?}");
+        }
+        let _f = plug(&[("A1", At::Out)]);
+        assert_eq!(place("A1"), None);
+    }
+
+    /// In the middle of a job, its button was held: it is somewhere else, and the page must not go on asking for its cable.
+    #[test]
+    fn a_headset_that_restarts_during_a_job_is_seen_everywhere() {
+        for to in [At::Android, At::Asking, At::Bootloader, At::SteamOS] {
+            let f = plug(&[("A1", At::Installer)]);
+            f.change(|q| q[0].job = ("repair".into(), "running"));
+            f.script(move |q, n| {
+                if n == 5 {
+                    q[0].at = to;
+                }
+            });
+            let r = work("A1").job(&Agent::of("A1"), "/repair", json!({}));
+            assert_eq!(r, Err(Fault::Told("err-installer", Vec::new())), "{to:?}");
+        }
+    }
+
+    /// The restart that was asked for did not reach it: it is sent on, from the bootloader and from the installer.
+    #[test]
+    fn a_headset_that_does_not_start_its_system_is_sent_on() {
+        for at in [At::Bootloader, At::Installer] {
+            let f = plug(&[("A1", at)]);
+            f.change(|q| q[0].steamos = true);
+            work("A1").in_steamos("A1").unwrap();
+            assert_eq!(f.at("A1"), At::SteamOS, "{at:?}");
+        }
+        let _f = plug(&[("A1", At::Android)]);
+        assert_eq!(work("A1").in_steamos("A1"), Err(Fault::Told("err-first-start", Vec::new())), "Meta's system: nothing more will come");
+    }
+
+    #[test]
+    fn a_headset_that_waits_for_a_yes_is_not_said_to_be_unplugged() {
+        let f = plug(&[("A1", At::Asking)]);
+        f.script(|q, _| {
+            if q[0].at == At::Asking && q[0].seen > 5 {
+                q[0].at = At::Android;
+            }
+        });
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let to = said.clone();
+        let w = Work { tell: Arc::new(move |e| to.lock().unwrap().push(e)), ..work("A1") };
+        assert_eq!(w.bootloader("A1", Vec::new()).unwrap(), "A1");
+        assert_eq!(*said.lock().unwrap(), [Event::Asks(true), Event::Asks(false)]);
     }
 
     #[test]

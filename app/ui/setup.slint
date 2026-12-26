@@ -586,7 +586,7 @@ export component Installing-page inherits Body {
 
 export component Stopped-page inherits Body {
     gap: 16px;
-    Title { text: App.stop == Stop.unplugged ? T.unplugged : App.stop == Stop.crashed ? T.crashed : T.stopped; }
+    Title { text: App.stop == Stop.unplugged ? (App.meta-asks ? T.connect-2 : T.unplugged) : App.stop == Stop.crashed ? T.crashed : T.stopped; }
     Work-card {
         fill: Theme.dark ? #e5533d : Theme.danger;
         if App.stop-why != "" : Label { text: App.stop-why; color: Theme.bad; font-weight: 600; }
@@ -692,9 +692,10 @@ export component Pads-page inherits Body {
             }
         }
     }
+    if App.meta-asks : Notice { title: T.connect-2; text: T.connect-2-text; tint: Theme.warn; spinning: true; }
     if App.meta-unplugged : Notice { title: T.unplugged; tint: Theme.warn; spinning: true; }
     if !App.meta-unplugged && App.pads-slow : Notice { text: T.pads-slow; }
-    if !App.meta-unplugged && !App.pads-slow : Waiting { text: T.pads-wait; }
+    if !App.meta-unplugged && !App.meta-asks && !App.pads-slow : Waiting { text: T.pads-wait; }
     Label { text: T.pads-skip-text; }
     Filler { }
     HorizontalLayout { alignment: end; Button { text: T.pads-skip; clicked => { App.skip-pads(); } } }

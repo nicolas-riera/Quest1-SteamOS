@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 pub enum At {
     Android,
     Bootloader,
+    /// Android, which waits for the user's yes to this PC.
+    Asking,
     /// Meta's updater, which waits for a package.
     Updater,
     /// The installer's micro Linux.
@@ -52,6 +54,8 @@ pub struct Quest {
     pub old: bool,
     /// How often adb was asked where it is: a test's clock.
     pub seen: usize,
+    /// So many starts of the installer end in the system that is there: the cable was out, or its button was held.
+    pub strays: usize,
 }
 
 pub type Files = std::collections::BTreeMap<String, (Vec<u8>, u64)>;
@@ -118,6 +122,7 @@ pub fn plug(list: &[(&str, At)]) -> Fake {
         asked: Vec::new(),
         old: false,
         seen: 0,
+        strays: 0,
     });
     *WORLD.lock().unwrap() = Some(World { quests: quests.collect(), ..Default::default() });
     Fake(one)
@@ -172,8 +177,9 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
             }
             let there = |q: &&Quest| q.at == mode;
             let updaters: String = w.quests.iter().filter(|q| adb && q.at == At::Updater).map(|q| format!("{}\tsideload\n", q.serial)).collect();
+            let asking: String = w.quests.iter().filter(|q| adb && q.at == At::Asking).map(|q| format!("{}\tunauthorized\n", q.serial)).collect();
             let l = w.quests.iter().filter(there).map(|q| format!("{}\t{}\n", q.serial, if adb { "device" } else { "fastboot" }));
-            return Ok(updaters + &l.collect::<String>());
+            return Ok(updaters + &asking + &l.collect::<String>());
         }
         let ["-s", serial, args @ ..] = args else { return Err(format!("{args:?}")) };
         let q = w.quests.iter_mut().find(|q| q.serial == *serial && q.at == mode).ok_or("no such device")?;
@@ -208,6 +214,10 @@ pub fn tool(adb: bool, args: &[&str]) -> Result<String, String> {
             ["getvar", ..] | ["shell", ..] => return Ok(String::new()),
             ["reboot", "bootloader"] => q.at = At::Bootloader,
             ["reboot"] => starts(q),
+            ["boot", _] if q.strays > 0 => {
+                q.strays -= 1;
+                starts(q);
+            }
             ["boot", _] => {
                 q.at = At::Installer;
                 if q.job.0 == "restore" {

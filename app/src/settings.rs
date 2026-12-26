@@ -172,6 +172,8 @@ pub struct Running {
     pub saves: Option<PathBuf>,
     /// The headset took the order to erase itself: a whole SteamOS found there later is the one this installation made.
     pub begun: bool,
+    /// Horizon OS' version was on the page: an old one is there because the user wants no update.
+    pub version_known: bool,
 }
 
 /// Meta's update at work, before an installation (engine/meta.rs): what the app needs to go on with it after its end.

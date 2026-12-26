@@ -265,12 +265,22 @@ mod os {
     const DRIVER: &str = "https://securecdn.oculus.com/binaries/download/?id=2987319634674616"; // "Oculus ADB Drivers 2.0"
     const DRIVER_SHA256: &str = "0b075f305bfc50ccd0a145c3247781a82aed12382a63f53bc00f0efd74ad7927";
 
-    /// Windows has one that knows the headset, in Android and in its bootloader (checked once a minute at most).
+    /// What was last found of it, and when.
+    static FOUND: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+
+    /// Does this .inf know the headset in its bootloader? The one below, of 2017, knows no more of a Quest than that; the one that comes with Meta's own programs
+    /// also has Android's PID_0186. Asked for that too, the app never recognised what it had just installed, and went back to the driver's page
+    /// for ever on a PC that had no other (2026-12-26, #266).
+    pub fn knows_headset(inf: &[u8]) -> bool {
+        // (ANSI or UTF-16: without its zeros, both read the same)
+        let t: Vec<u8> = inf.iter().copied().filter(|b| *b != 0).collect();
+        String::from_utf8_lossy(&t).to_uppercase().contains("VID_2833&PID_0081")
+    }
+
+    /// Windows has one that knows the headset (looked at every 5 s until it has).
     pub fn has_driver() -> bool {
-        use std::sync::Mutex;
         use std::time::{Duration, Instant};
-        static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-        let mut last = LAST.lock().unwrap();
+        let mut last = FOUND.lock().unwrap();
         if let Some((at, yes)) = *last
             && (yes || at.elapsed() < Duration::from_secs(5))
         {
@@ -278,12 +288,7 @@ mod os {
         }
         let store = env("SystemRoot").join(r"System32\DriverStore\FileRepository");
         let yes =
-            std::fs::read_dir(store).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("android_winusb.inf_")).any(|e| {
-                // (an .inf is ANSI or UTF-16: without its zeros, both read the same)
-                let t: Vec<u8> = std::fs::read(e.path().join("android_winusb.inf")).unwrap_or_default().into_iter().filter(|b| *b != 0).collect();
-                let t = String::from_utf8_lossy(&t).to_uppercase();
-                t.contains("VID_2833&PID_0186") && t.contains("VID_2833&PID_0081")
-            });
+            std::fs::read_dir(store).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("android_winusb.inf_")).any(|e| knows_headset(&std::fs::read(e.path().join("android_winusb.inf")).unwrap_or_default()));
         *last = Some((Instant::now(), yes));
         yes
     }
@@ -306,7 +311,15 @@ mod os {
         // as an administrator: Windows' question comes from here
         let s = quiet("powershell").args(["-NoProfile", "-Command", &driver_script(&inf)]).status().map_err(|e| crate::engine::plain(&e))?;
         // 259: it is there already; 3010: done, a restart of the PC would be welcome
-        if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
+        if !matches!(s.code(), Some(0 | 259 | 3010)) {
+            return Err(format!("pnputil: {s}"));
+        }
+        // Windows took it: whatever the search finds, the page does not come back
+        if !has_driver() {
+            crate::logs::line(&format!("driver: installed ({s}), and not found in Windows' store"));
+        }
+        *FOUND.lock().unwrap() = Some((std::time::Instant::now(), true));
+        Ok(())
     }
 
     /// The path is in a string of PowerShell's, which any of its quotes ends: O'Brien's folder.
@@ -647,6 +660,16 @@ mod tests {
         let got = (os::reg(&key, "Personal"), os::reg(&key, "Other"));
         run(&["delete", &key, "/f"]);
         assert_eq!(got, (Some(r"%USERPROFILE%\Données d'été".into()), None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_driver_that_is_installed_is_recognised() {
+        // the lines of Meta's two drivers: the one the app installs, and the later one of Meta's programs
+        let (v2, later) = ("USB\\VID_2833&PID_0083&MI_01\nUSB\\VID_2833&PID_0081", "USB\\Vid_2833&Pid_0186&MI_01\nUSB\\Vid_2833&Pid_0081");
+        let wide: Vec<u8> = v2.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(os::knows_headset(v2.as_bytes()) && os::knows_headset(later.as_bytes()) && os::knows_headset(&wide));
+        assert!(!os::knows_headset(b"USB\\VID_18D1&PID_4EE7") && !os::knows_headset(b""), "Google's own, or none");
     }
 
     #[cfg(windows)]

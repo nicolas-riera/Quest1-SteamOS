@@ -380,10 +380,21 @@ fn main() {
             }),
         ),
         (
+            "waits-for-a-yes",
+            Page::Stopped,
+            Box::new(|a| {
+                a.set_stop(Stop::Unplugged);
+                a.set_meta_asks(true);
+                a.set_stop_why("".into());
+                a.set_stop_help(t("connect-2-text").into());
+            }),
+        ),
+        (
             "unplugged",
             Page::Stopped,
             Box::new(|a| {
                 a.set_stop(Stop::Unplugged);
+                a.set_meta_asks(false);
                 a.set_stop_why("".into());
                 a.set_stop_help(t("unplugged-help").into());
             }),

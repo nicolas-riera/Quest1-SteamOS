@@ -1,6 +1,7 @@
 //! What is plugged into the PC, looked at all the time.
 use super::{agent, headset, tools};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -61,6 +62,70 @@ impl Seen {
     /// there was no choice to make: then the one that runs SteamOS or the installer, whatever is plugged in beside it.
     pub fn serial(&self, chosen: &str, steamos: &str) -> String {
         if chosen.is_empty() { self.plugged(steamos).into_iter().next().unwrap_or_default() } else { chosen.into() }
+    }
+}
+
+/// What a headset runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Android,
+    /// Android, which waits for the user's yes.
+    Asking,
+    /// Meta's updater.
+    Updater,
+    Bootloader,
+    Installer,
+    SteamOS,
+}
+
+/// Where this headset is, by every way that there is to see one. Every step that waits for a headset asks it, and not only for what it
+/// waits for: a cable that is pulled, or a button that is held, and it comes back somewhere else (2026-12-26).
+pub fn place(serial: &str) -> Option<Place> {
+    // (a phone, or another headset, is not taken for one whose number is not known)
+    match if serial.is_empty() { String::new() } else { tools::adb_state(serial) }.as_str() {
+        "device" => return Some(Place::Android),
+        "unauthorized" => return Some(Place::Asking),
+        "sideload" | "recovery" => return Some(Place::Updater),
+        _ => {}
+    }
+    if tools::fastboot_devices().iter().any(|s| super::same(serial, s)) {
+        return Some(Place::Bootloader);
+    }
+    if agent::answers() {
+        return agent::Agent::of(serial).ours().then_some(Place::Installer);
+    }
+    (headset::link() == headset::Link::On && headset::run(serial, "true").is_ok()).then_some(Place::SteamOS)
+}
+
+/// A headset is still seen for a moment in what it leaves.
+const STAYS: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 10_000 });
+
+/// Where a headset is, once it stays there.
+#[derive(Default)]
+pub struct Stay(Option<(Place, Instant)>);
+
+impl Stay {
+    pub fn at(&mut self, serial: &str) -> Option<Place> {
+        let now = place(serial)?;
+        let since = match self.0 {
+            Some((p, t)) if p == now => t,
+            _ => Instant::now(),
+        };
+        self.0 = Some((now, since));
+        (since.elapsed() >= STAYS).then_some(now)
+    }
+
+    /// The same for one that must start the system it has: from its bootloader or the installer it is sent on.
+    pub fn onward(&mut self, serial: &str) -> Option<Place> {
+        let at = self.at(serial);
+        match at {
+            Some(Place::Bootloader) if !serial.is_empty() => _ = tools::fastboot(serial, &["reboot"], 30),
+            Some(Place::Installer) => _ = agent::Agent::of(serial).post("/reboot", &serde_json::json!({"target": ""})),
+            _ => return at,
+        }
+        crate::logs::line(&format!("the headset stayed in {:?}: it is told to start its system", at.unwrap()));
+        self.0 = None;
+        at
     }
 }
 

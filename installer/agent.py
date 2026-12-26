@@ -8,7 +8,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
 
     GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
-                                "release": its tag, "previous", "job", "state", "rc", "error", "result"}
+                                "release": its tag, "previous", "horizon": {"build", "date"} of Meta's system when no SteamOS is there, "job", "state", "rc", "error", "result"}
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
                                install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
                                /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version
@@ -33,7 +33,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
-import argparse, colorsys, contextlib, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, threading, time
+import argparse, colorsys, contextlib, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -81,11 +81,49 @@ def mem_total():
 system = {}  # what userdata holds, looked at again after each job
 
 
+def horizon():
+    """Meta's system in the slot in use: {"build", "date"} as its own file says them, {} when there is none (SteamOS erases it). The app
+    looks at the version under Android, and a headset that comes from its boot menu never showed it: an old one was then installed on, and
+    its sensors, whose firmware only Horizon OS updates, stayed too old for SteamOS (issue #261)."""
+    import bootimg
+    top = tempfile.mkdtemp(prefix="quest1-horizon-")
+    try:
+        dev = B.dev("system_" + (bootimg.cmdline_slot() or "a"))
+        if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", dev, top], stderr=subprocess.DEVNULL).returncode:
+            return {}
+        try:
+            for name in ("system/build.prop", "build.prop"):
+                found = build_of(os.path.join(top, name))
+                if found:
+                    return found
+        finally:
+            subprocess.run(["umount", top])
+    except Exception:  # (nothing here is worth an installer that does not start)
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.rmdir(top)
+    return {}
+
+
+def build_of(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            p = dict(l.strip().split("=", 1) for l in f if "=" in l and not l.startswith("#"))
+    except OSError:
+        return {}
+    first = lambda *names: next((p[n] for n in names if p.get(n)), "")
+    build = first("ro.build.fingerprint", "ro.system.build.fingerprint")
+    return {"build": build, "date": first("ro.build.date.utc", "ro.system.build.date.utc")} if build else {}
+
+
 def look():
     import update
     kind, more = update.look(A.userdata)
     system.clear()
     system.update({"system": kind}, **more)
+    if kind is None:
+        system["horizon"] = horizon()
 
 
 # --- the power LED: fades white <-> blue while the headset works, then steady --------------------------------

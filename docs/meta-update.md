@@ -24,6 +24,12 @@ Tags: **[V]** read in Meta's files, or seen on a headset; **[W]** said by Meta's
 | v37 to v47 | 1.17.2 | other builds |
 | v49, and the four builds of v50 | 1.17.2 | the last one |
 
+**What happens without it** (2026-12-26, issue #261, somebody else's headset [V]): it was on v28 and already in its boot menu, so the app could not
+ask Android and said nothing. SteamOS went on it, and the first start showed the dark blue of a tracking that does not run, for good: the sensors HAL ended at each start with
+"Firmware and HAL not version matched. FW: 2.15.1, HAL: 2.28.0". No head, no cameras, no controllers, as one chip has them all. The way out is Horizon OS: its
+`init` runs `fw_init`, which writes the chip's firmware when it is another one, and waits for `vendor.syncbosshal.fw_update_complete` before it shows its
+animation [V], so one start of v50 is enough [?].
+
 So an update is asked for below v50. Every build of v50 has the same firmware as the last one: none is asked for there.
 
 ## What the app does
@@ -31,8 +37,9 @@ So an update is asked for below v50. Every build of v50 has the same firmware as
 1. **The versions**, under Android, without root: `ro.build.fingerprint`, `ro.build.date.utc`, and `dumpsys OVRRemoteService` for the
    controllers. The dates tell old from new, since they count up and the builds' numbers do not always look like it. "v7" comes from a
    table of the builds' branches, made from the version of `VrShell.apk` in each package; a build that is not in it is asked for that
-   version. A headset that does not say its version (in its bootloader, running SteamOS, another answer than these) is let through as
-   before, and the page of the checks has no line about it.
+   version. A headset that does not say its version (in its bootloader, running SteamOS, another answer than these) is let through
+   here, and the page of the checks has no line about it. **The installer then looks at it**, before anything is erased (2026-12-26): it reads
+   `build.prop` in the system of the slot in use, mounted read-only ("horizon" of `GET /info`), and below v50 the app goes to the page of step 2.
 2. **After the backup**, or the no to it, the page that offers the update. "Go on without" is there: it is the owner's headset.
 3. **The package**, 834 MB, the one that the installer reads too (`installer/sources.json`, `meta_ota`), with its sha256. A download that
    is cut goes on where it was, also after the app ended.

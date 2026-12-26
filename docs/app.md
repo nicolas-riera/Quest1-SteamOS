@@ -16,6 +16,12 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   out and in is what helps when the headset shows its boot menu and the PC does not see it (#215). The work goes on by itself when it
   comes, for 10 min (the boot menu) or 5 (the installer). The log then says which of the headset's USB devices the PC has, "0000:…" for one
   that Windows could not read. Not seen on a real PC with that fault: only the tests say it.
+- **A headset that comes back somewhere else** (2026-12-26, #265): the cable was out, or a button was held, and it started its own system. A step
+  used to look only for what it waited for, and said "unplugged" with the headset in front of it. `scan::place` now says where a headset is, by
+  every way there is (Android, its question about USB debugging, Meta's updater, the bootloader, the installer, SteamOS), and each step that waits for one asks
+  it. Once it has stayed there for 10 s: the installer that did not start is started again, three times at most; one whose own system should start is
+  sent on from its bootloader or the installer; in the middle of a job the page says so and "Resume" goes on. Android that waits for a yes to this PC is
+  said as that. Only the tests have seen it: no cable was pulled on a real headset.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
   so the headset restarts there for a moment. "Meta's software" says the version that is on it ("v7"); an old one is no fault, and the room
   and the download asked for count its update in.
@@ -106,7 +112,9 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   and, on the headset's page, for an update (app/README.md, "Installing what you built"), unless it is the one the headset
   runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
-- **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+- **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset in its bootloader (`PID_0081`). Until
+  2026-12-26 Android's `PID_0186` was asked for too, which only a later driver has, of Meta's own programs: a PC without those never got past the page (#266,
+  Windows 10). Once Windows has taken the driver the page does not come back, whatever the search says.
 
 ## What a backup puts back (2026-12-24)
 
@@ -231,7 +239,7 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 ## The design (2026-12-23)
 
 Drawn before any code, page by page, by the project's owner and Claude. The mockup is in French, as it was made; the game covers in
-the background of two pages are replaced by plain tiles here. The app itself speaks the languages of Steam but Arabic, and UwU, two rude ones and a French brainrot one for fun (2026-12-25 and 26), from
+the background of two pages are replaced by plain tiles here. The app itself speaks the languages of Steam but Arabic, and UwU and UwU+, two rude ones and a French brainrot one for fun (2026-12-25 and 26), from
 the JSON files of [`app/lang/`](../app/lang) ([app/README.md](../app/README.md), "A new language").
 
 ### Rules
