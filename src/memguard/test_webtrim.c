@@ -25,14 +25,30 @@ int main(void)
 	assert(webtrim_step(1, long_ago, low, 310 * mb, 300, 0) == 300 * mb);          // never under what it keeps
 	assert(webtrim_step(1, long_ago, low, 300 * mb, 300, 0) == -1);
 	assert(webtrim_step(1, long_ago, low, 200 * mb, 0, 0) == -1);                  // the stream's client: never
-	// a game wants more: at once, up to what it asked, and never while the dashboard is seen
-	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 900) == (700 - WEBTRIM_STEP_MB) * mb);
+	// a game wants more: at once, up to what it asked, and not while the dashboard is seen (but for its start: q1_memguard.c)
+	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 900) == 500 * mb); // all that is missing in one step
+	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 1200) == 300 * mb); // or all that there is
+	assert(webtrim_step(1, 0, 890, 700 * mb, 300, 900) == (700 - WEBTRIM_STEP_MB) * mb);
 	assert(webtrim_step(1, 0, 900, 700 * mb, 300, 900) == -1);
 	assert(webtrim_step(0, 0, 700, 700 * mb, 300, 900) == -1);
 	assert(webtrim_step(1, 0, WEBTRIM_WANTED_MAX_MB, 700 * mb, 300, 999999) == -1); // a file that says anything
 	assert(webtrim_step(1, 0, low, 700 * mb, 300, -5) == -1);
+	// Steam's games, by the arguments of the process it starts them with
+#define IS_GAME(cmd) webtrim_is_game(cmd, sizeof(cmd) - 1)
+	assert(IS_GAME("/x/steam-launch-wrapper\0--\0/x/reaper\0SteamLaunch\0AppId=620980\0--\0/x/proton\0"));
+	assert(!IS_GAME("/x/reaper\0SteamLaunch\0AppId=250820\0--\0/opt/steamvr/vrstartup\0")); // SteamVR
+	assert(!IS_GAME("/x/reaper\0SteamLaunch\0AppId=353370\0--\0/x/streaming_client\0"));   // Steam Link
+	assert(!IS_GAME("/x/reaper\0SteamLaunch\0AppId=620980\0--\0/x/vrlink\0"));             // a stream of a game
+	assert(!IS_GAME("/x/reaper\0SteamLaunch\0AppId=3000000000\0--\0/usr/local/bin/encore\0")); // Encore's window
+	assert(!IS_GAME("/x/steam\0-gamepadui\0"));
+	assert(!IS_GAME("/x/game\0AppId=620980\0")); // not under Steam's launcher
+	assert(!IS_GAME("/x/reaper\0SteamLaunch\0AppId=")); // cut off
+	assert(!webtrim_is_game("", 0)); // a kernel thread, or a process that ended
 	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++)
 		assert(!WEBTRIM_UNITS[i].keep_mb || WEBTRIM_UNITS[i].keep_mb >= 128);
+	for (unsigned i = 0; i < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); i++) // less for a game, and never one without the other
+		assert(!WEBTRIM_UNITS[i].keep_mb == !WEBTRIM_UNITS[i].game_keep_mb && WEBTRIM_UNITS[i].game_keep_mb <= WEBTRIM_UNITS[i].keep_mb);
+	assert(WEBTRIM_GAME_MB <= WEBTRIM_WANTED_MAX_MB);
 	puts("ok");
 	return 0;
 }

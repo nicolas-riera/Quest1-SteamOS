@@ -33,6 +33,7 @@
 #ifndef Q1_WEBTRIM_H
 #define Q1_WEBTRIM_H
 
+#include <stdlib.h>
 #include <string.h>
 
 #define WEBTRIM_FLAG "/run/user/1000/quest1-dashboard-hidden"
@@ -48,6 +49,10 @@
 // when it is nearly too late. The file is /run's, gone at each start of the headset; encore-run takes it away after the game.
 #define WEBTRIM_WANTED "/run/user/1000/encore-wants-mb"
 #define WEBTRIM_WANTED_MAX_MB 1500
+// The same for a game that Steam starts, which writes no such file
+#define WEBTRIM_GAME_MB 1500
+// A game loads faster than steps of 32 MB: for one, a step is all that is missing, reclaimed by this many writers side by side
+#define WEBTRIM_GAME_WRITERS 3
 
 struct webtrim_unit {
 	const char *unit;  //!< its cgroup under WEBTRIM_SLICE
@@ -55,6 +60,7 @@ struct webtrim_unit {
 	const char *exe;   //!< their program (basename of /proc/PID/exe)
 	const char *also;  //!< another unit's cgroup they can start in, or NULL
 	long keep_mb;      //!< what the subgroup keeps in memory when it is trimmed (0: never trimmed)
+	long game_keep_mb; //!< and while a game runs
 	long low_mb;       //!< the subgroup's memory.low while the dashboard is shown
 	long hidden_low_mb; //!< and while it is hidden
 	long main_low_mb;  //!< the memory.low of the unit's "main" subgroup
@@ -62,12 +68,14 @@ struct webtrim_unit {
 };
 
 // Enough for what a hidden UI still touches (its timers, a notification).
+// Less while a game runs (2026-12-25): 150 and 60 MB instead of 300 and 200 left QuakeQuest 553-591 MB at its first frame instead of
+// 370-446, and the first menu opened after it came 0.2 s later (docs/performance.md).
 static const struct webtrim_unit WEBTRIM_UNITS[] = {
-	{"steam.service", "webui", "steamwebhelper", NULL, 300, 0, 0, 0, 8192},
+	{"steam.service", "webui", "steamwebhelper", NULL, 300, 150, 0, 0, 0, 8192},
 	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
 	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
-	{"steam.service", "stream", "vrlink", NULL, 0, 200, 200, 0, 8192},
-	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 300, 0, 64, 0},
+	{"steam.service", "stream", "vrlink", NULL, 0, 0, 200, 200, 0, 8192},
+	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 60, 300, 0, 64, 0},
 };
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's
@@ -80,15 +88,32 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 	return !strncmp(base, exe, n) && (base[n] == 0 || !strcmp(base + n, " (deleted)"));
 }
 
+//! Whether a process is a game of Steam's, from its arguments (/proc/PID/cmdline, each ends with a 0): Steam runs what it starts
+//! under "SteamLaunch AppId=N". SteamVR (250820), Steam Link (353370, 353380) and a stream are none, nor is Encore's window, a shortcut.
+static inline int webtrim_is_game(const char *cmd, size_t n)
+{
+	int launch = 0, game = 0;
+	for (const char *a = cmd; a < cmd + n; a += strlen(a) + 1) {
+		if (!strcmp(a, "SteamLaunch"))
+			launch = 1;
+		else if (!strncmp(a, "AppId=", 6))
+			game = atoll(a + 6) > 0 && strcmp(a + 6, "250820") && strcmp(a + 6, "353370") && strcmp(a + 6, "353380");
+		else if (webtrim_is_web(a, "encore") || webtrim_is_web(a, "vrlink"))
+			return 0;
+	}
+	return launch && game;
+}
+
 //! The memory.high (bytes) of the next step, which reclaims down to it, or -1 for none: the dashboard shown or hidden
 //! for too short a time, enough memory available, or a web UI already down to what it keeps. wanted_mb: what a game asked
 //! for, 0 without one.
 static inline long long webtrim_step(int hidden, double hidden_for_s, long avail_mb, long long used, long keep_mb,
 				     long wanted_mb)
 {
-	const long long keep = (long long)keep_mb << 20, step = (long long)WEBTRIM_STEP_MB << 20;
 	const long wanted = wanted_mb > WEBTRIM_WANTED_MAX_MB ? WEBTRIM_WANTED_MAX_MB : wanted_mb;
 	const long below = wanted > WEBTRIM_BELOW_MB ? wanted : WEBTRIM_BELOW_MB;
+	const long step_mb = wanted > 0 && below - avail_mb > WEBTRIM_STEP_MB ? below - avail_mb : WEBTRIM_STEP_MB;
+	const long long keep = (long long)keep_mb << 20, step = (long long)step_mb << 20;
 	if (!keep || !hidden || hidden_for_s < (wanted > 0 ? 0 : WEBTRIM_AFTER_S) || avail_mb >= below || used <= keep)
 		return -1;
 	return used - step > keep ? used - step : keep;
