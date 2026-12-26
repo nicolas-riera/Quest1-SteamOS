@@ -1411,3 +1411,25 @@ def test_a_game_that_stands_still_in_its_collector_is_ended_and_started_again_on
     loop = cli[cli.index("for (int starts = 1;; ++starts)"):]
     # not after the player closed it, and the failed start's log is kept
     assert loop.index("if (stopping || !encore::Outcome::again(") < loop.index("library::rotate_log(log)") < loop.index("runtime_failure_tail")
+
+
+@posix
+def test_pictures_with_a_colour_scale_are_drawn_in_one(build_native):
+    """encore/one_picture.h: two pictures over the eyes, one of them with a colour scale, are drawn in one; a transparent one is left out."""
+    exe = build_native('#include "encore/one_picture.h"\n#include <cassert>\n#include <initializer_list>\n' + r"""
+    struct V { float x, y, z, w; };
+    struct H { std::int32_t type; V color_scale; std::int32_t src_blend, dst_blend; };
+    int main() {
+        const H scene{1, {1, 1, 1, 1}, 1, 0}, over{1, {1, 1, 1, 1}, 1, 5}, half{1, {.5f, .5f, .5f, .5f}, 1, 5}, gone{1, {0, 0, 0, 0}, 1, 5};
+        const H added{1, {1, 1, 1, 0}, 1, 5}, plain_gone{1, {1, 1, 1, 0}, 2, 5}, inverse{1, {1, 1, 1, 1}, 5, 2}, dark{1, {.2f, .2f, .2f, 1}, 1, 0}, menu{3, {0, 0, 0, 0}, 1, 5};
+        auto fades = [](std::initializer_list<const H*> l) { return encore::one_picture(l.begin(), std::uint32_t(l.size())); };
+        assert(encore::unseen(gone) && encore::unseen(plain_gone));
+        // its colour is added, it covers what is below, or it is no picture for the eyes: it stays
+        assert(!encore::unseen(added) && !encore::unseen(H{1, {0, 0, 0, 0}, 1, 0}) && !encore::unseen(menu) && !encore::unseen(half));
+        assert(fades({&scene, &half}) && fades({&scene, &inverse}) && fades({&dark, &over}));
+        const H twice{1, {2, 2, 2, 1}, 1, 5}, menus{1, {1, 1, 1, 1}, 2, 5};  // Phantom: Covert Ops
+        assert(fades({&twice, &menus}));
+        // one picture alone, two that SteamVR takes as they are, a transparent fade, and a menu over the scene: as before
+        assert(!fades({&half}) && !fades({&scene, &over}) && !fades({&scene, &gone}) && !fades({&scene, &menu}) && !fades({nullptr}));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src")))
+    subprocess.run([exe], check=True)

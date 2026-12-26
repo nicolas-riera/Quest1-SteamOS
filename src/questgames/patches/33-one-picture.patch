@@ -1,0 +1,74 @@
+A game's pictures over the whole view are drawn in one when one of them has a colour scale, and not at all while that makes it transparent
+(encore/one_picture.h).
+
+diff --git a/src/runtime/hle/vrapi/layers.h b/src/runtime/hle/vrapi/layers.h
+--- a/src/runtime/hle/vrapi/layers.h
++++ b/src/runtime/hle/vrapi/layers.h
+@@ -41,9 +41,10 @@
+ // one texture, that request copies it (the desktop mirror's eye goes first).
+ // A layer no host layer shows exactly goes to `drawn` when given (its
+ // placeholder joins `layers`); without it, the error says why (LayerStorage::reason).
++// Encore: `here`: to `drawn` in any case (encore/one_picture.h).
+ XrResult translate_layer(const LayerHeader &, const XrView *eyes, LayerImage, LayerStorage &,
+                          std::vector<const XrCompositionLayerBaseHeader *> &, int first_eye = 0,
+-                         DrawnLayers *drawn = nullptr);
++                         DrawnLayers *drawn = nullptr, bool here = false);
+ // Logs a layer's matrices, rects and rings (debug reports).
+ void log_layer_shape(const LayerHeader &);
+ } // namespace venture::hle::vrapi
+diff --git a/src/runtime/hle/vrapi/layers.cpp b/src/runtime/hle/vrapi/layers.cpp
+--- a/src/runtime/hle/vrapi/layers.cpp
++++ b/src/runtime/hle/vrapi/layers.cpp
+@@ -663,7 +663,7 @@
+ }
+ XrResult translate_layer(const LayerHeader &header, const XrView *eyes, LayerImage image, LayerStorage &dst,
+                          std::vector<const XrCompositionLayerBaseHeader *> &layers, int first_eye,
+-                         DrawnLayers *drawn) {
++                         DrawnLayers *drawn, bool here) {
+   dst.reason = nullptr;
+   // Keep the layer even for an unknown compositor hint.
+   constexpr std::uint32_t known_flags = 2 | 4 | 16 | inhibit_srgb_framebuffer | (1u << 19);
+@@ -675,6 +675,10 @@
+     });
+   }
+   const auto before = layers.size();
++  // Encore: with one in the frame that SteamVR has no layer for, all pictures for the eyes are drawn in one (encore/one_picture.h)
++  if (here && drawn && XR_SUCCEEDED(draw_layer(header, eyes, dst, *drawn, layers))) return XR_SUCCESS;
++  layers.resize(before);
++  dst.reason = nullptr;
+   const auto r = translate_native(header, eyes, image, dst, layers, first_eye);
+   if (XR_SUCCEEDED(r) || !drawn || (r != XR_ERROR_FEATURE_UNSUPPORTED && r != XR_ERROR_VALIDATION_FAILURE))
+     return r;
+diff --git a/src/runtime/hle/vrapi/submit.h b/src/runtime/hle/vrapi/submit.h
+--- a/src/runtime/hle/vrapi/submit.h
++++ b/src/runtime/hle/vrapi/submit.h
+@@ -31,6 +31,7 @@
+ #include "common/log.h"
+ #include "encore/crash.h"
+ #include "core/wait.h"
++#include "encore/one_picture.h"
+ #include "hle/vrapi/layers.h"
+ #include "hle/vrapi/state.h"
+ 
+@@ -122,17 +123,20 @@
+   r = ::xrLocateViews(session().handle, &locate, &vs, 2, &count, eye_offsets);
+   if (XR_FAILED(r) || count != 2)
+     return result(XR_FAILED(r) ? r : XR_ERROR_RUNTIME_FAILURE, "SubmitFrame2 eyes");
++  const bool one = encore::one_picture(frame->layers, frame->layer_count);
+   for (std::uint32_t i = 0; i < frame->layer_count && session().frame.shouldRender; ++i) {
+     const auto *header = frame->layers[i];
+     if (!header)
+       return rejected(invalid, "a null layer");
++    if (encore::unseen(*header)) continue;
+     auto image = [&](TextureSwapChain *token, int slot, Rect rect, int eye, bool bottom_up,
+                      XrSwapchainSubImage &out) {
+       return images.image(token, slot, rect, eye, bottom_up, out);
+     };
+     const auto translated = layers.size();
+     const int first_eye = images.begin_layer(*header, eye_offsets);
+-    r = translate_layer(*header, eye_offsets, image, storage[i], layers, first_eye, images.drawn());
++    r = translate_layer(*header, eye_offsets, image, storage[i], layers, first_eye, images.drawn(),
++                        one && header->type == 1);
+     if (XR_FAILED(r)) {
+       {
+         // Once per process: debug reports carry the rejected layer's shape.
