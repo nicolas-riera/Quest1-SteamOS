@@ -12,6 +12,10 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
 - **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
   started for.
+- **A headset that restarts and does not come back on USB** (its boot menu, the installer) is told after 60 s, on the page of a pulled cable: the cable
+  out and in is what helps when the headset shows its boot menu and the PC does not see it (#215). The work goes on by itself when it
+  comes, for 10 min (the boot menu) or 5 (the installer). The log then says which of the headset's USB devices the PC has, "0000:…" for one
+  that Windows could not read. Not seen on a real PC with that fault: only the tests say it.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
   so the headset restarts there for a moment. "Meta's software" says the version that is on it ("v7"); an old one is no fault, and the room
   and the download asked for count its update in.

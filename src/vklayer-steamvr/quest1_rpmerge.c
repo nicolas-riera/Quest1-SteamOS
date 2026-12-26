@@ -789,8 +789,19 @@ static bool rm_update(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, VkDevice
 		c->dirty[k].lo = off;
 		c->dirty[k].hi = off + size;
 	} else {
-		c->dirty[k].lo = off < c->dirty[k].lo ? off : c->dirty[k].lo;
-		c->dirty[k].hi = off + size > c->dirty[k].hi ? off + size : c->dirty[k].hi;
+		const VkDeviceSize lo = off < c->dirty[k].lo ? off : c->dirty[k].lo;
+		const VkDeviceSize hi = off + size > c->dirty[k].hi ? off + size : c->dirty[k].hi;
+		// rm_settle copies this range as one: with bytes between the two that no update wrote, it could copy neither
+		pthread_mutex_lock(&rm_lock);
+		r = rm_buf_find(b);
+		const bool whole = r && rm_buf_valid(r, lo, hi - lo);
+		pthread_mutex_unlock(&rm_lock);
+		if (!whole) {
+			rm_close(c);
+			return false;
+		}
+		c->dirty[k].lo = lo;
+		c->dirty[k].hi = hi;
 	}
 	c->ver++;
 	return true;
