@@ -520,15 +520,13 @@ public:
 	{
 		CVRPropertyHelpers *p = VRProperties();
 		p->SetStringProperty(container, Prop_ModelNumber_String, q1kind::ModelNumber(quest2, left));
-		// QUEST1_CTRL_MODEL=none: no render model (performance tests); otherwise Oculus' own. The Quest 1's right one
-		// is our copy when mkrendermodel.py made it (SteamVR's has the menu button's glyph on the Oculus button;
-		// the Quest 2's has the logo).
+		// QUEST1_CTRL_MODEL=none: no render model (performance tests); otherwise our copy of Oculus' own when
+		// mkrendermodel.py made it: with the part "status" (statusmesh.py), and the Oculus logo on the Quest 1's button.
 		const char *model = getenv("QUEST1_CTRL_MODEL");
 		bool noModel = model && strcmp(model, "none") == 0;
-		struct stat st;
-		bool ours = !left && !quest2 && stat("/opt/quest1-steamvr/quest1/resources/rendermodels/quest1_controller_right/"
-		                                     "quest1_controller_right.json", &st) == 0;
-		modelName = noModel ? "" : ours ? "{quest1}quest1_controller_right" : q1kind::RenderModel(quest2, left);
+		const std::string own = q1kind::OwnRenderModel(quest2, left);
+		const bool ours = access(("/opt/quest1-steamvr/quest1/resources/rendermodels/" + own + "/" + own + ".json").c_str(), R_OK) == 0;
+		modelName = noModel ? "" : ours ? "{quest1}" + own : q1kind::RenderModel(quest2, left);
 		if (!handModel)
 			p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
 	}

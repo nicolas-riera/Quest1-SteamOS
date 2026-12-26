@@ -196,6 +196,15 @@ public:
 		cv.notify_all(); // publish at once
 	}
 
+	void Hand(Quest1BatteryDevice which, bool on)
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (hand[which] == on)
+			return;
+		hand[which] = on;
+		cv.notify_all();
+	}
+
 	void Shutdown()
 	{
 		{
@@ -228,6 +237,8 @@ private:
 			valid[Quest1Battery_Right] = monado.Query("right", s[Quest1Battery_Right], now);
 			lock.lock();
 			for (int i = 0; i < Quest1Battery_Count; i++) {
+				if (hand[i])
+					s[i] = Status(), valid[i] = true;
 				if (container[i] == k_ulInvalidPropertyContainer || !valid[i] || (known[i] && s[i] == sent[i]))
 					continue;
 				Publish((Quest1BatteryDevice)i, s[i]);
@@ -268,6 +279,7 @@ private:
 	                                                            k_ulInvalidPropertyContainer};
 	Status sent[Quest1Battery_Count];
 	bool known[Quest1Battery_Count] = {};
+	bool hand[Quest1Battery_Count] = {};
 	Monado monado; // used by the poll thread only (and Shutdown after it stopped)
 };
 
@@ -282,6 +294,11 @@ Poller &ThePoller()
 void Quest1BatteryAttach(Quest1BatteryDevice which, PropertyContainerHandle_t container)
 {
 	ThePoller().Attach(which, container);
+}
+
+void Quest1BatteryHand(Quest1BatteryDevice which, bool hand)
+{
+	ThePoller().Hand(which, hand);
 }
 
 void Quest1BatteryShutdown()

@@ -96,6 +96,16 @@ inline const char *RenderModel(Kind kind, bool left)
 	return left ? "oculus_quest_controller_left" : "oculus_quest_controller_right";
 }
 
+//! The copies of them that mkrendermodel.py makes
+inline const char *OwnRenderModel(Kind kind, bool left)
+{
+	if (kind == QUEST3)
+		return left ? "quest1_controller3_left" : "quest1_controller3_right";
+	if (kind == QUEST2)
+		return left ? "quest1_controller2_left" : "quest1_controller2_right";
+	return left ? "quest1_controller_left" : "quest1_controller_right";
+}
+
 //! The tip (the dashboard's laser) of the render model, left controller, relative to /pose/raw: degrees about x,
 //! metres (the right one mirrors x). SteamVR's oculus_quest_controller_left.json, oculus_quest2_controller_left.json and
 //! oculus_quest_plus_controller_left.json; their openxr_aim, openxr_grip and handgrip are the same, and the Quest 3's tip
@@ -112,6 +122,7 @@ inline Tip LeftTip(Kind kind)
 //! The Quest 1 / Quest 2 forms of before (controllers.cpp)
 inline const char *ModelNumber(bool quest2, bool left) { return ModelNumber(quest2 ? QUEST2 : QUEST1, left); }
 inline const char *RenderModel(bool quest2, bool left) { return RenderModel(quest2 ? QUEST2 : QUEST1, left); }
+inline const char *OwnRenderModel(bool quest2, bool left) { return OwnRenderModel(quest2 ? QUEST2 : QUEST1, left); }
 inline Tip LeftTip(bool quest2) { return LeftTip(quest2 ? QUEST2 : QUEST1); }
 
 } // namespace q1kind

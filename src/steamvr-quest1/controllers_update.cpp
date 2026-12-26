@@ -637,8 +637,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// was the pointer itself (on the ray from the shoulder, rolled level), and SteamVR still placed the Touch render
 	// model's components on it, so the virtual controller sat at the knuckles along the ray (docs/hand-tracking.md 13).
 	// Everything but the pose itself is done once per hand sample (~30 a second; the loop runs at 90 Hz).
+	const Quest1BatteryDevice battery = d->left ? Quest1Battery_Left : Quest1Battery_Right;
 	if (useHand) {
 		d->SetHandModel(true);
+		Quest1BatteryHand(battery, true);
 		Quat qs = Mul(qx, Quat{hf.rot[0], hf.rot[1], hf.rot[2], hf.rot[3]});
 		Vec pw = Rotate(qx, {hf.pos[0], hf.pos[1], hf.pos[2]});
 		pw = {pw.x + tx.x, pw.y + tx.y, pw.z + tx.z};
@@ -849,6 +851,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS
 		d->SetHandModel(false);
 		const bool frozen = ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
+		Quest1BatteryHand(battery, !frozen);
 		DriverPose_t p = frozen ? hd.frozen : DriverPose_t{};
 		if (!frozen) {
 			p.qWorldFromDriverRotation.w = 1;
@@ -863,6 +866,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		return;
 	}
 	d->SetHandModel(false);
+	Quest1BatteryHand(battery, false);
 
 	// pose
 	DriverPose_t p{};

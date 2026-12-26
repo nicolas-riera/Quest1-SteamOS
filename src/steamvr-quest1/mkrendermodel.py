@@ -1,16 +1,22 @@
 #!/usr/bin/python3
-# mkrendermodel.py <SteamVR runtime dir> <driver dir>: the right Quest controller's render model, with the Oculus
-# button showing the Oculus logo. SteamVR's oculus_quest_controller_right texture has the menu button's glyph (three
-# bars, as on the left controller) where the right controller's Oculus button is. This copies SteamVR's model into
-# the driver's resources (rendermodels/quest1_controller_right, picked by controllers.cpp when present) and redraws
+# mkrendermodel.py <SteamVR runtime dir> <driver dir>: the Touch controllers' render models (rendermodels/quest1_controller*,
+# picked by controllers.cpp when present), copies of SteamVR's with two changes.
+# Each has the part "status", without which SteamVR left the controllers' icons at its panels' corner (statusmesh.py).
+# The Quest 1's right one has the Oculus logo on its Oculus button. SteamVR's oculus_quest_controller_right texture has the menu button's glyph (three
+# bars, as on the left controller) where the right controller's Oculus button is. This redraws
 # only that glyph in the copy's texture: the bars are painted over with the button face around them, and the logo
 # is taken from SteamVR's Quest 2 controller (oculus_quest2_controller_right, its Oculus button), at the same size
 # relative to the button, in the bars' colour. Nothing else changes: same meshes, animations and specular map.
 # Made on the headset from the installed SteamVR: none of Valve's files are in this repository.
 # Pure Python (no PIL on Holo): PNG decode and encode with zlib.
-import json, os, shutil, struct, sys, zlib
+import json, os, re, shutil, struct, sys, zlib
 
-SRC_NAME, NAME = "oculus_quest_controller_right", "quest1_controller_right"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import statusmesh  # noqa: E402 (next to this file)
+
+# SteamVR's model (less its _left or _right), and ours
+MODELS = (("oculus_quest_controller", "quest1_controller"), ("oculus_quest2_controller", "quest1_controller2"),
+          ("oculus_quest_plus_controller", "quest1_controller3"))
 LOGO_NAME = "oculus_quest2_controller_right"
 
 
@@ -173,32 +179,49 @@ def logo_mask(runtime):
     return face_width(rows, bpp, x0, x1, cx, cy), a
 
 
-def main():
-    runtime, driver = sys.argv[1], sys.argv[2]
-    src = os.path.join(runtime, "resources", "rendermodels", SRC_NAME)
-    dst = os.path.join(driver, "resources", "rendermodels", NAME)
+def make(runtime, driver, src_name, name):
+    src = os.path.join(runtime, "resources", "rendermodels", src_name)
+    dst = os.path.join(driver, "resources", "rendermodels", name)
     tmp = dst + ".tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     for f in os.listdir(src):
-        g = f.replace(SRC_NAME, NAME)
-        shutil.copyfile(os.path.join(src, f), os.path.join(tmp, g))
-    model = json.load(open(os.path.join(tmp, NAME + ".json")))
-    model["thumbnail"] = NAME + "_thumbnail.png"
-    json.dump(model, open(os.path.join(tmp, NAME + ".json"), "w"), indent=4)
-    for f in os.listdir(tmp):  # the whole-controller mesh's material library is named after the model
-        if f.endswith(".obj"):
+        shutil.copyfile(os.path.join(src, f), os.path.join(tmp, f.replace(src_name, name)))
+    for f in os.listdir(tmp):  # the files a mesh and a material name
+        if f.endswith((".obj", ".mtl")):
             p = os.path.join(tmp, f)
-            s = open(p).read()
-            open(p, "w").write(s.replace("mtllib " + SRC_NAME + ".mtl", "mtllib " + NAME + ".mtl"))
-    tex = os.path.join(tmp, "right_diff.png")
-    w, h, bpp, rows = png_read(tex)
-    redraw_button(w, h, bpp, rows, uv_box(os.path.join(tmp, "button_enter.obj")), logo_mask(runtime))
-    png_write(tex, w, h, bpp, rows)
+            with open(p, encoding="latin-1", newline="") as g:
+                s = g.read()
+            with open(p, "w", encoding="latin-1", newline="") as g:
+                g.write(re.sub(r"(?m)^(mtllib|map_\w+|bump|norm)([^\r\n]*)", lambda m: m.group(0).replace(src_name, name), s))
+    with open(os.path.join(tmp, name + ".json")) as f:
+        model = json.loads(f.read().replace(src_name, name))
+    with open(os.path.join(tmp, model["components"]["body"]["filename"]), encoding="latin-1") as f:
+        body = f.read()
+    statusmesh.add(tmp, model, *(re.search(r"(?m)^%s\s+(\S+)" % k, body).group(1) for k in ("mtllib", "usemtl")))
+    with open(os.path.join(tmp, name + ".json"), "w") as f:
+        json.dump(model, f, indent=4)
+    if name == "quest1_controller_right":
+        tex = os.path.join(tmp, "right_diff.png")
+        w, h, bpp, pixels = png_read(tex)
+        redraw_button(w, h, bpp, pixels, uv_box(os.path.join(tmp, "button_enter.obj")), logo_mask(runtime))
+        png_write(tex, w, h, bpp, pixels)
     shutil.rmtree(dst, ignore_errors=True)
     os.rename(tmp, dst)
     print("render model", dst)
 
 
+def main():
+    failed = 0
+    for src, name in MODELS:
+        for hand in ("_left", "_right"):
+            try:  # (one that SteamVR no longer has, or has changed: the driver then takes SteamVR's)
+                make(sys.argv[1], sys.argv[2], src + hand, name + hand)
+            except (OSError, ValueError, KeyError, AttributeError, AssertionError) as e:
+                print("render model %s%s: %s: %s" % (name, hand, type(e).__name__, e), file=sys.stderr)
+                failed += 1
+    return 1 if failed == 2 * len(MODELS) else 0
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

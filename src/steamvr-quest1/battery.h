@@ -17,5 +17,9 @@ enum Quest1BatteryDevice
 //! vr::k_ulInvalidPropertyContainer detaches it (Deactivate).
 void Quest1BatteryAttach(Quest1BatteryDevice which, vr::PropertyContainerHandle_t container);
 
+//! While a tracked hand is the device, it has no battery: the PC showed the controller's on the hands during a stream (user,
+//! 2026-12-26, #205).
+void Quest1BatteryHand(Quest1BatteryDevice which, bool hand);
+
 //! Stops the poll thread (provider Cleanup).
 void Quest1BatteryShutdown();

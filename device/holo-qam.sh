@@ -24,7 +24,7 @@ install -d -m 755 $L /usr/local/share/q1qam
 install -m 755 $S/q1qamd $L/q1qamd
 install -m 644 $S/inject.js $L/inject.js
 install -m 755 $S/mkicon.py $L/mkicon.py
-install -m 644 $D/../src/steamvr-quest1/mkrendermodel.py $L/mkrendermodel.py
+install -m 644 $D/../src/steamvr-quest1/mkrendermodel.py $D/../src/steamvr-quest1/statusmesh.py $L/
 # the tab's words (src/q1lang, also installed by holo-steamvr.sh)
 install -d -m 755 /usr/local/lib/q1lang/lang
 install -m 644 $D/../src/q1lang/q1lang.py /usr/local/lib/q1lang/q1lang.py

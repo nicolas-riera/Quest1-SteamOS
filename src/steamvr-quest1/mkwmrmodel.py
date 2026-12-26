@@ -19,6 +19,7 @@ import json, math, os, shutil, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkrendermodel import png_read, png_write  # noqa: E402 (pure-Python PNG, next to this file)
+import statusmesh  # noqa: E402
 
 MODELS = {"reference": "microsoft-mixed-reality", "odyssey": "samsung-odyssey", "g2": "hp-mixed-reality"}
 TRACKPAD_TILT = 7.0  # degrees at the pad's edge when pressed there (SteamVR's WMR trackpads)
@@ -344,6 +345,7 @@ def convert(src, kind, hand, outroot):
         if cname in comps and comps[cname][1]:
             entry["motion"] = comps[cname][1]
         desc["components"][cname] = entry
+    statusmesh.add(out, desc, "material.mtl", "mat")
     # the poses SteamVR and OpenXR apps take from the model
     pp = mdl.node("POINTING_POSE")
     aim = {"origin": [0.0, 0.0, 0.0], "rotate_xyz": [0.0, 0.0, 0.0]}

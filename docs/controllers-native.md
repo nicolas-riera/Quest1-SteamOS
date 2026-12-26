@@ -694,3 +694,21 @@ longer touch chunk overflows nothing): head tracking and the other controllers a
 So the Touch Plus does not take the exchange the Quest 1's SyncBoss offers, and that exchange is in the SyncBoss's firmware, which this
 project does not write. Closed on the host's side. The entry was unpaired and the previous library put back. libq1jedi does not
 use `q1touchplus.h`: with the entry in, Steam's page would list a controller that cannot work.
+
+## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
+
+The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
+settings. They are a controller's side and charge. SteamVR's page draws them on the part `status` of the controller's render model
+(`rendermodel_component_name: "status"`, 2.19.3); the Frame's and the Index's models have it, the Oculus and Windows Mixed Reality ones have not, and the
+icons then stay at the page's corner.
+
+`src/steamvr-quest1/statusmesh.py` adds that part to our models, too small to see: `mkrendermodel.py` now makes copies of SteamVR's six Touch models
+(Quest 1, 2 and 3; 13 s and 32 MB on the headset), `mkwmrmodel.py` has it in ours. Snapshot of the settings after it: no icon.
+
+**Left (#204):** the icons on the controller. On a real patch of the handle's top, as the Frame's, SteamVR drew its whole page (a slice of the
+settings on each handle): it does not cut the picture to the icons there. Why is not known.
+
+## 2026-12-26: hands have no battery (#205)
+
+While a tracked hand is the device, `driver_quest1` says that it has no battery (`Quest1BatteryHand`): SteamVR passed the controller's to the
+PC during a stream, and it showed on the hands. The controller's is back with the controller. To be checked during a stream, with the hands.
