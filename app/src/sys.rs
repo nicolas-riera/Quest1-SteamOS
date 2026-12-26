@@ -314,7 +314,8 @@ mod os {
         if !matches!(s.code(), Some(0 | 259 | 3010)) {
             return Err(format!("pnputil: {s}"));
         }
-        // Windows took it: whatever the search finds, the page does not come back
+        // Windows took it: whatever the search finds, the page does not come back. (What the page found a moment ago, without it, is no answer.)
+        *FOUND.lock().unwrap() = None;
         if !has_driver() {
             crate::logs::line(&format!("driver: installed ({s}), and not found in Windows' store"));
         }
