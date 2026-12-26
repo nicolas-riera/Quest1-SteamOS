@@ -106,6 +106,8 @@ export global App {
     in property <bool> backup-away; // its drive or network share does not answer, in the middle of a restore
     in property <color> led: #ffffff;
     in property <color> led-light: #4d6f96;  // the same on the light theme (gui.rs, bar_colour)
+    in property <bool> cable; // this work's data goes through the cable, where it is counted (gui.rs, by_cable)
+    in property <bool> cable-reads; // a backup: most of it comes from the headset
     in property <string> usb-out;
     in property <string> usb-in;
     in property <[duration]> dots-out;

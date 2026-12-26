@@ -322,6 +322,12 @@ impl State {
             return;
         }
         self.page = to;
+        if matches!(to, Page::BackingUp | Page::Operation) {
+            self.ui().global::<App>().set_cable(self.by_cable()); // (as it comes, and kept while it leaves: nothing jumps)
+        }
+        if matches!(to, Page::BackingUp | Page::Operation | Page::Installing) {
+            self.ui().global::<App>().set_cable_reads(matches!(self.job, Some((Job::Backup | Job::Keep, _))));
+        }
         let looks = [Page::Help, Page::Dead, Page::Horizon, Page::Restore, Page::Headset, Page::Update, Page::Keep, Page::Saves];
         if !looks.contains(&to) {
             self.aside = None; // (something else began, or it is back)
@@ -477,6 +483,7 @@ impl State {
             Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
             Page::Checks => self.check(),
             Page::BackupStopped if self.unplugged && self.job.is_none() && self.here() => self.back_up(),
+            Page::Stopped if self.left_over() => self.start_afresh(),
             Page::Stopped if self.unplugged && self.job.is_none() && (self.here() || self.seen.installer) => self.install(),
             // (it was updated by hand, in the headset)
             Page::MetaOffer | Page::MetaStopped if self.job.is_none() => self.look_at_versions(),
@@ -490,6 +497,23 @@ impl State {
             Page::Restore if !self.in_setup() => self.headset(),
             _ => {}
         }
+    }
+
+    /// The page offers to go on with an installation of another day, and its headset runs Horizon OS with this PC allowed in: somebody set it
+    /// up again since, or nothing of it was ever erased. Until 2026-12-26 each start of the app came back to that page all the same.
+    fn left_over(&self) -> bool {
+        let of = self.pick.as_ref().map_or("", |p| &p.serial);
+        self.job.is_none()
+            && !of.is_empty()
+            && self.ui().global::<App>().get_stop() == StopKind::Crashed
+            && self.seen.devices.iter().any(|d| d.serial == of && d.mode == scan::Mode::Android)
+    }
+
+    fn start_afresh(&mut self) {
+        logs::line("an installation of another day is dropped: its headset runs Horizon OS");
+        settings::set_running(None);
+        (self.pick, self.backup, self.saves) = (None, None, None);
+        self.turn(if self.settings.headsets.is_empty() { Page::Welcome } else { Page::Headset }, 0);
     }
 
     /// The headset in hand is plugged in.
@@ -1477,9 +1501,20 @@ impl State {
         }
     }
 
+    /// The page shows the cable: the installer runs on the headset for this work, and what goes to it and comes back is counted. The
+    /// games' saves alone go by ssh or adb, where nothing counts: a cable at rest there would be untrue.
+    fn by_cable(&self) -> bool {
+        match self.page {
+            Page::Installing => true,
+            Page::BackingUp => !self.ui().global::<App>().get_saves_only(),
+            Page::Operation => matches!(self.job, Some((Job::Repair | Job::Rollback | Job::Horizon | Job::Keep | Job::Restore, _))),
+            _ => false,
+        }
+    }
+
     /// The cable's dots leave and arrive. Nothing runs for them on another page, nor when nothing goes through.
     fn dots(&mut self) {
-        let shown = self.page == Page::Installing && !STILL.load(Ordering::Relaxed);
+        let shown = self.by_cable() && !STILL.load(Ordering::Relaxed);
         let now = self.opened.elapsed().as_secs_f64();
         let mut next: Option<f64> = None;
         for ((flow, model), rate) in self.dots.iter_mut().zip([self.meter.3, self.meter.4]) {
@@ -3291,6 +3326,13 @@ mod tests {
     }
 
     #[test]
+    fn every_work_through_the_installer_shows_the_cable() {
+        let setup = include_str!("../ui/setup.slint");
+        let has = |page: &str| setup.split(&format!("component {page} ")).nth(1).unwrap().split("\n}").next().unwrap().contains("Cable { }");
+        assert!(has("Installing-page") && has("Backing-up-page") && has("Operation-page"));
+    }
+
+    #[test]
     fn the_bar_is_seen_in_every_colour_of_the_led() {
         // the page's own colours, from the theme
         let theme = include_str!("../ui/theme.slint");
@@ -3435,6 +3477,30 @@ mod tests {
         let chosen = || with(|s| (s.settings.chosen.clone(), s.settings.headsets.len())).unwrap();
         let app = ui.global::<App>();
 
+        // the cable shows for what goes through the installer, not for the saves alone, which nothing counts
+        let _ = open(Page::None);
+        for (at, job, saves_only, shows) in [
+            (Page::BackingUp, Job::Backup, false, true),
+            (Page::BackingUp, Job::Backup, true, false),
+            (Page::Operation, Job::Keep, false, true),
+            (Page::Operation, Job::Rollback, false, true),
+            (Page::Operation, Job::Restore, false, true),
+            (Page::Operation, Job::SavesKeep, false, false),
+            (Page::Operation, Job::Repair, false, true),
+            (Page::Operation, Job::SavesPut, false, false),
+            (Page::Operation, Job::Horizon, false, true),
+        ] {
+            app.set_saves_only(saves_only);
+            with(|s| {
+                (s.page, s.job) = (Page::None, Some((job, Stop::default())));
+                s.turn(at, 0);
+                s.job = None;
+            });
+            assert_eq!(app.get_cable(), shows, "{job:?}, the saves alone: {saves_only}");
+            assert_eq!(app.get_cable_reads(), matches!(job, Job::Backup | Job::Keep), "{job:?}: which way does the work");
+        }
+        app.set_saves_only(false);
+
         // the first start on another PC: from each page of the setup, without a click, and for good
         for p in SETUP {
             for list in [vec![("A1", At::SteamOS)], vec![("B1", At::Android), ("A1", At::SteamOS)]] {
@@ -3555,6 +3621,28 @@ mod tests {
         look(&mut sc);
         assert_eq!((chosen(), page()), (("B1".into(), 1), Page::Headset));
         drop(f);
+
+        // the app starts again after an installation that was cut: it is offered to go on with, unless its headset is back in Horizon OS
+        for (whose, at, kind, stays) in [
+            ("A1", At::Android, StopKind::Crashed, false),
+            ("B1", At::Android, StopKind::Crashed, true), // another headset's
+            ("A1", At::Bootloader, StopKind::Crashed, true),
+            ("A1", At::Android, StopKind::Failed, true), // it stopped just now: the page says why
+        ] {
+            let _f = plug(&[("A1", at)]);
+            let mut sc = open(Page::None);
+            settings::set_running(Some(&settings::Running { serial: whose.into(), test: false, dev: false, step: "files".into(), percent: 0, backup: None, saves: None, begun: true }));
+            with(|s| {
+                s.pick = Some(scan::Device { serial: whose.into(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
+                s.stopped(kind, String::new(), String::new());
+            });
+            look(&mut sc);
+            assert_eq!((page() == Page::Stopped, settings::running().is_some()), (stays, stays), "{whose} {kind:?}");
+            if !stays {
+                assert!(page() == Page::Welcome && with(|s| s.pick.is_none()).unwrap(), "from the first page");
+            }
+        }
+        settings::set_running(None);
 
         // installed again from Help while Horizon OS is on it: with the checks and the backup, not at the last question at once
         let f = plug(&[("C1", At::Android)]); // (its own number: what is read of it may come after the next part has begun)

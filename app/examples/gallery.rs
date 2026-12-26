@@ -221,6 +221,7 @@ fn main() {
             Box::new(move |a| {
                 step(2, 0.38, true, false)(a);
                 a.set_wall_opacity(0.3);
+                cable(a, less);
             }),
         ),
         (
@@ -336,6 +337,10 @@ fn main() {
             Page::Installing,
             Box::new(move |a| {
                 step(4, 0.45, true, false)(a);
+                a.set_usb_out(lang::rate(7.1e6).into());
+                a.set_usb_in(lang::rate(1.4e5).into());
+                a.set_usb_out_on(true);
+                a.set_cable_reads(false);
                 a.set_parts(model(running.clone()));
                 a.set_value(value);
                 a.set_percent(percent.clone().into());
@@ -482,8 +487,9 @@ fn main() {
             a.set_backup_made(true);
             a.set_steamos_found(format!("SteamOS 1.1, 2026-12-24 15:02, {}", bytes(9_300_000_000)).into());
         })),
-        ("keeping", Page::Operation, Box::new(|a| {
+        ("keeping", Page::Operation, Box::new(move |a| {
             a.set_step(0);
+            a.set_wall_opacity(0.0);
             let mut c = Course::new(&[("files", 5.0), ("boot", 45.0), ("copy", 330.0), ("check", 20.0), ("first", 45.0)]);
             c.event(&Event::Start("copy".into()));
             c.event(&Event::Progress("copy".into(), 5_400_000_000, 13_200_000_000));
@@ -496,6 +502,7 @@ fn main() {
             a.set_remains(tf("remains", &["5"]).into());
             a.set_operation_cancels(true);
             a.set_at_work(true);
+            cable(a, less);
         })),
         // (the bar in the LED's colour, and the question before anything stops)
         ("keeping-led", Page::Operation, Box::new(|a| {
@@ -554,6 +561,7 @@ fn main() {
             a.set_saves_text(tf("saves-keep", &[&sum(12, 340_000_000).text()]).into());
         })),
         ("backing-up-saves", Page::BackingUp, Box::new(move |a| {
+            a.set_cable(false);
             step(2, 0.2, true, false)(a);
             let mut c = Course::new(&[("saves", 40.0)]);
             c.event(&Event::Start("saves".into()));
@@ -660,6 +668,19 @@ fn main() {
 }
 
 thread_local!(static WAIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+/// The cable of a backup: what is read from the headset, and next to nothing the other way.
+fn cable(a: &App, less: bool) {
+    a.set_cable(true);
+    a.set_cable_reads(true);
+    a.set_usb_out(lang::rate(0.0).into());
+    a.set_usb_in(lang::rate(3.1e7).into());
+    a.set_usb_out_on(false);
+    a.set_dots_out(model(Vec::new()));
+    if !less {
+        a.set_dots_in(model(vec![2900, 3400, 4300, 5400, 7600, 12000]));
+    }
+}
 
 fn sum(games: usize, bytes: u64) -> Sum {
     Sum { games, bytes }
