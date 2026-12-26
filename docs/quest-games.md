@@ -380,7 +380,40 @@ were handed over 1 ms after that moment instead of just before it. What was done
 What these runs do not say: a dashboard that opens pauses this game, so the scenes after it are probably of a paused song; the return to the menu never came for that reason. The bench started the game outside of Steam's cgroup, so `q1-memguard` never kept its memory: that change is still not measured. The bench uses Steam harder than a hand does. A game started
 3 to 5 s after SteamVR gets no session at all ("failed to get HMD EDID vendor ID") and stays black.
 
-### Handed over beside the pick (2026-12-25)
+### The newest finished picture (2026-12-26)
+
+**Worn on 2026-12-26 Beat Saber was "far from" 72**, and the headset's log said what the bench had not: 70 to 71 pictures a second made and 57 shown without the spectator, 48 to 56 made and 43 to 48 shown with it, vrcompositor at 72 all along. Two causes, both found in a song on the bench, at 104 Hz.
+
+**1. The wait "beside the pick" (next section) cost the game its frames.** The game's log names it: 114 to 127 slow frames in each 5 s, all of them 27 ms long, "UnityGfxDeviceW in guest.xrEndFrame". A game that needs just over 13.9 ms misses the window by a little and waits for the next one, two periods for one picture, again and again. In one song, by turns of 11 s:
+
+| pictures made a second | with the wait | without it |
+| --- | ---: | ---: |
+| alone | 51, 52 | 65, 68 |
+| with the spectator | 49, 54 | 67, 66 |
+
+It is out: `pick_hold.h`, `app_pick.h`, the page and patch 32 are gone.
+
+**2. vrcompositor shows a picture that it settled on early, not the newest one.** Without the wait 60 to 80 pictures in 5 s were finished and never shown, as before the wait. So our copy of the game's picture, which is made as the frame is submitted, takes the newest that is finished (`src/vklayer-steamvr/quest1_app_done.h`, `quest1_compose.c`):
+
+- The game's layer counts vrclient's submissions and says in the memory of vrcompositor's semaphore, which both have open anyway, how many are submitted and how many of them the GPU is done with. No file, no change of the engine: any game of the headset's own has it.
+- vrcompositor's layer counts the pictures that come into its ring of three. Which picture is which submission is the distance between the two counts. **None of SteamVR's own numbers could be used**, and three were tried: the picture's number, the number of the frame it is made for, and the value of vrcompositor's semaphore keep their distance to the count in a game that makes one picture a frame (1033 pictures of 1033, at the game's title), and each of them goes astray in a song, where a missed frame uses up a number.
+- A picture is announced up to 3 ms before it is submitted, and one submitted less than 6 ms ago may not be in the frame's ring yet. In between, 7 to 13 ms after a submission, 950 frames of 950 had just the distance [M], so these frames vote for it. As long as it is not known, vrcompositor's own choice stands.
+  Three simpler ways to learn it (eight frames in a row, bounds, two frames that contradict it) each took a wrong one now and then while a song loaded, and did more harm than good after it.
+- Nothing finished that is newer: the last copy once more, turned to the head by Monado, rather than a picture the GPU still works on. Six frames of that while the game goes on mean that what was learnt is wrong; it is then forgotten, and vrcompositor's choice stands for half a second, longer each time it happens again.
+
+The pose, the view and the place come from the picture that is taken, for both eyes the same. That no texture is read which the game may be drawing into: the reasoning is in the header, and `test_app_done.c` runs 6000 games, GPUs and vrcompositors in any order.
+
+Beat Saber, one song, 104 Hz with SteamVR at 72, the recorded head, panels lit, nobody wearing it, 11 s a turn, two reports of 5 s each [M]; the rows are of three starts of the game:
+
+| shown a second (never shown, in 5 s) | alone | with the spectator |
+| --- | --- | --- |
+| as it was: vrcompositor's choice, the wait | 47.1 (11), 49.5 (22), 47.9 (16), 48.9 (11) | 51.5 (39), 44.7 (23), 48.5 (31), 45.5 (11) |
+| vrcompositor's choice, no wait | 56.5 (64), 53.7 (48) | 56.9 (64), 57.7 (61) |
+| **the newest finished one, no wait** | 61.2 (25), 65.2 (20), 51.1 (9), 62.0 (6) | 67.4 (4), 68.0 (7), 65.2 (11), 65.2 (8) |
+
+What is shown is now what the game makes, less one or two a second. It still makes 60 to 71 in this song and not 72 throughout: the next thing to look at.
+
+### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
 and the pick meet, pictures are lost. Three ways, in a model on the traced times (two seconds at each rate: the game's drawing, the GPU's time after it, SteamVR's moment), new pictures in 150 picks and the age of a picture when it is picked, from the moment the game began to draw it:
@@ -430,7 +463,7 @@ The game made 70 to 72 all the while. The display time it is told is 14 to 16 ms
 
 **What is still lost at 90 Hz**, 3 to 7 a second, from traces that hold the uniforms of vrcompositor's pass too. A frame has a picture of its own, settled as vrcompositor begins to make it, and beside it the newest there is; the pass takes the newest only if its number is the frame's (what `q1_app_slot` calls an eye is that number). In 19 of the 22 pictures that no frame showed
 in time, of 422 handed over beside the pick, the picture was there as the newest when the frame was submitted, and the frame showed its own, the one before. That happens more to a picture that comes before vrcompositor's last frame is done on the GPU (12 of 71) than after (10 of 351), and at 90 Hz one frame in ten is done only 4 to 4.7 ms after its pick instead of 1.4.
-But a window from 3 ms on gained nothing. To try next: our copy takes the newest itself, once the GPU is done with it.
+But a window from 3 ms on gained nothing. What was done instead: the section above.
 
 **The dashboard, and 900 MB kept for the game** (90 Hz, Steam's pages used by the bench):
 

@@ -33,7 +33,53 @@ struct submit_job
 	VkFence fence; // internal, when there are timeline signals or binary semaphores to recycle
 	bool fence_lost; // its submission failed: the fence never signals (the completer must not wait for it)
 	bool needs_fence; // owns a binary wait or has a timeline signal
+	uint64_t picture; // the count of the game's picture that this submission fills (quest1_app_done.h), 0: none
 };
+
+//! A game's side of quest1_app_done.h: vrclient's pictures, and in whose memory vrcompositor is told of them
+static struct
+{
+	pthread_mutex_t lock;
+	uint64_t sent, done; //!< vrclient's counts: the last picture submitted, the last one finished
+	struct tsem *page;
+} qad = {PTHREAD_MUTEX_INITIALIZER};
+
+static void qad_submitted(uint64_t count)
+{
+	pthread_mutex_lock(&qad.lock);
+	if (count <= qad.sent) // (another semaphore: it counts from the beginning)
+		qad.done = 0;
+	qad.sent = count;
+	if (qad.page)
+		q1_done_sent(&qad.page->sh->app, (uint32_t)getpid(), qad.sent, qad.done, now_ns());
+	pthread_mutex_unlock(&qad.lock);
+}
+
+//! vrclient waits for a value of vrcompositor's semaphore t: that is the one
+static void qad_page(struct tsem *t)
+{
+	struct tsem *old = NULL;
+	pthread_mutex_lock(&qad.lock);
+	if (qad.sent && qad.page != t) {
+		old = qad.page;
+		atomic_fetch_add(&t->refs, 1);
+		qad.page = t;
+		q1_done_sent(&t->sh->app, (uint32_t)getpid(), qad.sent, qad.done, now_ns());
+	}
+	pthread_mutex_unlock(&qad.lock);
+	if (old)
+		tsem_put(old);
+}
+
+static void qad_finished(uint64_t count)
+{
+	pthread_mutex_lock(&qad.lock);
+	if (count <= qad.sent)
+		qad.done = count;
+	if (qad.page)
+		q1_done_fence(&qad.page->sh->app, (uint32_t)getpid(), qad.done);
+	pthread_mutex_unlock(&qad.lock);
+}
 
 static void job_free(struct submit_job *j)
 {
@@ -299,6 +345,8 @@ static void *completer_main(void *arg)
 			// review). Its signals are given anyway: the waiters go on (the work is lost either way).
 			if (!j->fence_lost)
 				wait_fence(d, d->handle, j->fence);
+			if (j->picture && !j->fence_lost)
+				qad_finished(j->picture);
 			for (uint32_t b = 0; b < j->nbatches; b++)
 				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
 					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
@@ -384,8 +432,20 @@ static void app_ring_waits(struct submit_job *j, const void *from)
 		return;
 	struct batch *x = &j->batches[0];
 	const bool lone = !x->info.commandBufferCount && !x->info.waitSemaphoreCount && !x->info.signalSemaphoreCount && !x->nsignals;
+	if (lone && x->waits[0].sem->old && from_vrclient(from))
+		qad_page(x->waits[0].sem);
 	if (lone)
 		x->waits[0].value = q1_app_ring_wait(x->waits[0].value, lone, x->waits[0].sem->old != NULL, from_vrclient(from));
+}
+
+//! vrclient's submission that signals its own semaphore, with work of its own: it fills a picture. (The signal is at a job's end: job_build.)
+static void app_pictures(struct submit_job *j, const void *from)
+{
+	for (; j; j = j->next) {
+		const struct batch *x = j->nbatches ? &j->batches[j->nbatches - 1] : NULL;
+		if (x && x->nsignals && x->info.commandBufferCount && !x->signals[0].sem->old && from_vrclient(from) && !qdb_vrlink())
+			qad_submitted(j->picture = x->signals[0].value);
+	}
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
@@ -416,6 +476,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 	} while (at < n);
 	if (jobs == 1)
 		app_ring_waits(first, __builtin_return_address(0));
+	app_pictures(first, __builtin_return_address(0));
 	last->app_fence = fence;
 	jobs += qwc_submit(queue, &last, n, submits);
 	su_submit(n, submits);

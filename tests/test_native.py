@@ -149,7 +149,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_rate_lock.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_picture_size.c", "c", ["-std=gnu11"]),
-    ("src/vklayer-steamvr/test_app_pick.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_app_done.c", "c", ["-std=gnu11"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
     ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]
@@ -158,7 +158,6 @@ NATIVE = [
 POSIX_ONLY = {
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
-    "src/vklayer-steamvr/test_app_pick.c": "the two sides share a page with mmap",
     "src/vklayer-steamvr/test_rate_lock.c": "the two sides share a page with mmap",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",

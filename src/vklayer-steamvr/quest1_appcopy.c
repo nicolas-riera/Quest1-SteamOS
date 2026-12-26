@@ -16,7 +16,6 @@
 
 #include "quest1_app_spv.h"
 #include "quest1_appcopy.h"
-#include "quest1_app_pick.h"
 #include "quest1_walls_draw.c"
 
 #define QAP_FRAMES 8 // copies recorded in turn: twice as many as frames can be on their way
@@ -34,6 +33,10 @@ static struct
 	struct q1_sizes img, view; //!< of every image, and of the views that a shader reads as a plain picture
 	struct q1_app app;
 	uint32_t eye[2]; //!< an eye's size in the buffers of now
+	struct q1_done_reader reader; //!< which of the game's pictures are finished (the render thread's own, as what follows)
+	struct tsem *page;            //!< the semaphore in whose memory the game says so
+	struct q1_take take; //!< the picture of the last copy, and whether it has its walls (the render thread's own)
+	bool walls;
 	// the copy
 	VkDevice device;
 	bool ok, tried;

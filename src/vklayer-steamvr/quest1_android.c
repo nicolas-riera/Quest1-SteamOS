@@ -34,6 +34,7 @@ struct AHardwareBuffer;
 #include <time.h>
 
 #include "quest1_appring.h"
+#include "quest1_app_done.h"
 #include "quest1_bionic.h"
 #include "quest1_registry.h"
 

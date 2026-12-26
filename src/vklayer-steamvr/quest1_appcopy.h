@@ -98,11 +98,34 @@ struct q1_app
 };
 
 //! vrcompositor's vertex shader's choice (distort_vs_reproject_layered, 2.19.3): the app's pictures lie in a ring of three; `newest` is the
-//! last one that came, taken when it is of this pass' eye (`its_eye`, `eye`), else the one the frame was made for (`own`).
-static inline uint32_t q1_app_slot(uint32_t newest, uint32_t its_eye, uint32_t eye, uint32_t own)
+//! last one that came, taken when it was made for this very frame (`its_frame`, `frame`: vrcompositor's count of them), else the frame's `own`.
+static inline uint32_t q1_app_slot(uint32_t newest, uint32_t its_frame, uint32_t frame, uint32_t own)
 {
-	const uint32_t s = newest < 3 && its_eye == eye ? newest : own;
+	const uint32_t s = newest < 3 && its_frame == frame ? newest : own;
 	return s < 3 ? s : 2;
+}
+
+//! The layers' uniforms: which picture is the newest, then one after the other what is known of the three
+#define Q1_RING_PICS_AT 16
+#define Q1_RING_PIC 928
+
+//! The same from the pass's uniforms: L the layers', B the eye's, whose floats 96 and 97 are the frame's own picture and its number
+static inline uint32_t q1_app_slot_of(const uint8_t *L, const float *B)
+{
+	uint32_t newest, its_frame = 0, own[2];
+	memcpy(&newest, L, 4);
+	memcpy(own, B + 96, 8);
+	if (newest < 3)
+		memcpy(&its_frame, L + Q1_RING_PICS_AT + newest * Q1_RING_PIC + 8, 4);
+	return q1_app_slot(newest, its_frame, own[1], own[0]);
+}
+
+//! B, a copy of the eye's uniforms, made to say that the frame's picture is the one in `slot`: whatever reads the picture's place, its pose or its
+//! view asks q1_app_slot_of, so all of them are the same picture's.
+static inline void q1_app_take_slot(float *B, uint32_t slot)
+{
+	const uint32_t own[2] = {slot, ~0u}; // (no frame's number: the newest is not taken for being made for this one)
+	memcpy(B + 96, own, 8);
 }
 
 //! A frame that vrcompositor drew itself: whether both eyes' pictures were found, and their size.

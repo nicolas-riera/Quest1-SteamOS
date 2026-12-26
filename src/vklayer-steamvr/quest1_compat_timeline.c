@@ -7,6 +7,7 @@ struct shared_counter
 {
 	_Atomic uint64_t value;
 	_Atomic uint32_t seq; // futex word, bumped on every signal
+	struct q1_app_page app; // vrcompositor's semaphore: which of a game's pictures are finished (quest1_app_done.h)
 };
 
 struct old_counter
