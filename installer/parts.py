@@ -64,6 +64,15 @@ def slim_rules(slim):
     return left_out
 
 
+def slim_for_pacman(slim):
+    """The patterns pacman gets during an install or update: those without exceptions ("!"). The translations' go once the version
+    is made (Context.drop). pacman compares every file it installed with every pattern for its hooks, after the last package and
+    without a word: 35 s on the headset with 11 patterns (2026-12-23), 433 s with the 140 that the languages make (2026-12-26)."""
+    # the folder a "!" pattern stands in (its last "/" can be one of a [set])
+    kept = tuple({re.split(r"[*?[]", p[1:])[0].rpartition("/")[0] + "/" for p in slim if p.startswith("!")})
+    return [p for p in slim if not p.startswith("!") and not (kept and p.startswith(kept))]
+
+
 def words(path):
     with open(path) as f:
         return [w for l in f for w in l.split("#")[0].split()]
@@ -373,7 +382,7 @@ class Context:
                     f.write(raw)
             rmtree(os.path.join(m, sysroot.PACMAN, "db.lck"))
             with open(os.path.join(m, "etc", "pacman.conf")) as f:
-                conf = offline_conf(f.read(), self.slim, s["repos"])
+                conf = offline_conf(f.read(), slim_for_pacman(self.slim), s["repos"])
             with open(os.path.join(m, "etc", "pacman-offline.conf"), "w") as f:
                 f.write(conf)
             os.makedirs(os.path.join(m, "run"), exist_ok=True)

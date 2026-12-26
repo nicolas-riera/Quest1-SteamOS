@@ -283,6 +283,22 @@ def test_the_translations_that_stay():
         assert left_out(path), path
 
 
+def test_pacman_gets_few_patterns_during_an_install():
+    """Its hooks wait for every file times every pattern: 7 minutes on "installing samba..." with the languages' (2026-12-26).
+    What it leaves out is left out by the whole list too, and the languages' patterns are the only ones that wait for drop()."""
+    slim = parts.slim_patterns(SLIM)
+    few = parts.slim_for_pacman(slim)
+    assert len(few) <= 20 < len(slim) and not [p for p in few if p.startswith("!")]
+    left_out = parts.slim_rules(slim)
+    assert all(left_out(p.replace("*", "x")) for p in few)
+    later = [p for p in slim if p not in few and not p.startswith("!")]
+    assert later == ["usr/share/locale/?*", "usr/share/ibus/dicts/emoji-*", "usr/share/plasma/emoji/?*",
+                     "usr/share/qt6/translations/qtwebengine_locales/?*"]
+    assert parts.slim_for_pacman(["a/*", "b/c"]) == ["a/*", "b/c"]
+    with open(os.path.join(ROOT, "installer", "parts.py"), encoding="utf-8") as f:
+        assert "offline_conf(f.read(), slim_for_pacman(self.slim)," in f.read()
+
+
 def test_the_headset_writes_the_same_patterns_to_pacman_conf():
     """holo-update.sh expands slim.txt itself, for later package updates: the same patterns, in the same order."""
     if not shutil.which("awk"):

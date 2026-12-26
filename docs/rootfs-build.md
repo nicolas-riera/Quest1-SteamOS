@@ -308,6 +308,11 @@ About 390 MB a version. The languages kept are Steam's (the PC app's 29, Arabic,
 English; a `{lang}` line of `slim.txt` stands once for each (`parts.slim_patterns`, the awk in `holo-update.sh`, and
 `tests/test_installer_parts.py` holds the two together).
 
+- **During an install or update pacman gets only the 15 patterns without exceptions** (`parts.slim_for_pacman`), and the translations go
+  when the version is finished (`Context.drop`, which already went through the whole list). Before its hooks, pacman compares every file it
+  installed with every pattern, silently, on one core: the installation stood on "installing samba...", the last package, for 35 s
+  with 11 patterns (three installations, 2026-12-23) and for 433 s with the 140 of 2026-12-24 (2026-12-26, seen on the headset: pacman
+  at 100 % of a core, no disk activity). About 330 MB are written and deleted again; the room for them was already asked for.
 - The room comes back once no version has the files: the version before an update keeps them until the next one removes it.
 - A line taken out of `slim.txt` brings nothing back by itself: the package's files return when pacman installs that package
   again (its next version, or a repair, which looks only at what `slim.txt` still allows).
