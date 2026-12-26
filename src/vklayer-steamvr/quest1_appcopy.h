@@ -181,6 +181,16 @@ static inline void q1_app_size(uint32_t w, uint32_t h, uint32_t max_w, uint32_t 
 //! The first row of eye k in the buffer.
 static inline uint32_t q1_app_row(int k, uint32_t eye_h) { return Q1_APP_EDGE + (uint32_t)k * (eye_h + 2 * Q1_APP_EDGE); }
 
+//! What vrcompositor says of an app's picture (`srgb`: its texture gives sRGB values, not linear light) made what is true of the buffer that
+//! Monado gets, which always holds sRGB values. True: the copy has to encode them. For every frame, one that shows the last copy once more too:
+//! until 2026-12-26 that one kept vrcompositor's word, Monado encoded the picture a second time, and a game that was late flashed white.
+static inline bool q1_app_encode(uint32_t *srgb)
+{
+	const bool linear = *srgb == 0;
+	*srgb = 1;
+	return linear;
+}
+
 //! A view of the app's own texture (u0, v0, u1, v1; centre and half size) as one of the buffer.
 static inline void q1_app_place(int k, uint32_t eye_h, uint32_t buf_h, float uv[4], float inside[4])
 {

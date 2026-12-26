@@ -467,6 +467,21 @@ Started from Steam, the panels at 104 Hz, nobody wearing it [M]:
 | before | 2.8 to 3.0 | 21 to 31 | 8.3 to 10.2 ms |
 | drawn in one | 49 to 62 | 71.8 | 2.6 to 2.7 ms |
 
+### A picture shown again was brighter (2026-12-26)
+
+**Worn, in Beat Saber, Phantom: Covert Ops and Hand Physics Lab: the whole picture flashes white, more when the game is late, most with the dashboard open** (issue #216). The game's picture is in linear light for vrcompositor, and our copy of it encodes it for Monado. A frame that
+shows the last copy once more (above: a third of them on the bench, most of them in the worst moments of that session) went on saying "linear", so Monado encoded it a second time. Since 7448974, of the same morning.
+What the buffer holds is said in one place now (`q1_app_encode`, `quest1_appcopy.h`, `test_appcopy.c`).
+
+Measured in Beat Saber's menu, unworn, the panels' own pictures taken at such frames: mean level of the green channel (0 to 255).
+
+| | an ordinary frame | a picture shown again |
+| --- | --- | --- |
+| before | 17.0; 19.8 with the dashboard | **62.3; 52.5** |
+| now | 16.8; 19.6 to 20.0 | 16.8; 19.7 to 20.0 |
+
+Two measurements before that one had said that nothing was wrong: pictures taken at random fell on ordinary frames, and with the game frozen the panels showed no difference. The one that counts takes its picture at the frame in question.
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture

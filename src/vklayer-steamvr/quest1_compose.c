@@ -898,6 +898,7 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	for (int k = 0; k < 2; k++)
 		if (have[k])
 			q1_app_place(k, eye[1], h, st->half[k].uv, st->half[k].inside);
+	const bool encode = q1_app_encode(&st->srgb);
 	if (!have[0] || !have[1]) { // (a frame between two of the app's: the last picture, from where it was last seen, qmc_keep_view)
 		st->buf = last;
 		return true;
@@ -906,11 +907,10 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 		return false;
 	over.n = q1w_app_parts(over.part, eye);
 	over.l = qw_over(cb, pic, over.part, over.n, qwd.ok && over.fb);
-	*extra = qap_record(d, fb, w, h, eye, tex, !st->srgb, over.l ? &over : NULL);
+	*extra = qap_record(d, fb, w, h, eye, tex, encode, over.l ? &over : NULL);
 	if (!*extra)
 		return false;
 	*walls = over.l != NULL;
-	st->srgb = 1; // (encoded by the copy when it was not)
 	st->buf = s;
 	return true;
 }
