@@ -638,11 +638,12 @@ def confirm(a):
                 log("version %s was not kept: %s" % (f[0], " ".join(f[1:])))
                 with lock(sr):
                     slot = bootimg.cmdline_slot()
-                    for s in ("a", "b"):  # both slots start this version again; the one in use last
-                        if s != slot:
+                    # both slots start this version again; the one in use last. One that does not hold our image is left as it is:
+                    # Meta's, with a system started from a PC (ready()), and an error here kept the failed version for good
+                    for s in sorted(("a", "b"), key=lambda s: s == slot):
+                        part = bootimg.partition("boot_" + s)
+                        if part and bootimg.is_ours(bootimg.read(part, 64 << 20)):
                             restore_boot(sr, s)
-                    if slot:
-                        restore_boot(sr, slot)
                     if sr.valid(f[0]) and f[0] not in sr.get("default"):
                         sr.remove(f[0])
             bootimg.runs_well(bootimg.cmdline_slot(), started(sr, bootimg.cmdline_slot()))
