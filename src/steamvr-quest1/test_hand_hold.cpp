@@ -44,6 +44,7 @@ struct Signal
 	double shakeHz = 50;
 	double knock = 0;     // rad/s, 20 ms every 180 ms: typing
 	double noise = 0.005; // rad/s, each axis
+	double tiltOnly = 0;  // degrees, of the tilt alone: the cameras' corrections, which no gyroscope feels
 	double bias = 0;      // rad/s, about the vertical and one other axis
 	double turn = 0;      // rad/s about the vertical
 };
@@ -60,7 +61,8 @@ static void Feed(Motion &m, const Signal &g, double from, double to, double hz, 
 	const double pi = 3.14159265358979323846;
 	for (double t = from; t < to; t += 1 / hz) {
 		const double a = g.sway * pi / 180 * sin(2 * pi * 0.4 * t) - g.tremor / (2 * pi * 8) * cos(2 * pi * 8 * t) -
-		                 g.shake / (2 * pi * g.shakeHz) * cos(2 * pi * g.shakeHz * t) + 0.3;
+		                 g.shake / (2 * pi * g.shakeHz) * cos(2 * pi * g.shakeHz * t) +
+		                 g.tiltOnly * pi / 180 * sin(2 * pi * 0.4 * t) + 0.3;
 		const double da = g.sway * pi / 180 * 2 * pi * 0.4 * cos(2 * pi * 0.4 * t) + g.tremor * sin(2 * pi * 8 * t) +
 		                  g.shake * sin(2 * pi * g.shakeHz * t) + (fmod(t, 0.18) < 0.02 ? g.knock : 0);
 		const double w[3] = {da + g.noise * Noise(),
@@ -160,10 +162,20 @@ static void TestWorn()
 				const Stillness s = Of(g, hz);
 				CHECK(s.wanderDeg > 0.02 && s.wanderDeg < 0.5 && s.moving);
 			}
-		Signal lying;
-		lying.noise = 0.002, lying.bias = 0.007;
-		const Stillness s = Of(lying, hz);
-		CHECK(s.rms < 0.004 && s.wanderDeg < 0.02 && !s.moving);
+		// the steadiest hold measured, 0.006 with 0.09 and 0.18 (#258): taken for one put down with a threshold of 0.008
+		for (double sway : {0.09, 0.18}) {
+			Signal g;
+			g.tremor = 0.006, g.sway = sway, g.noise = 0.002;
+			const Stillness s = Of(g, hz);
+			CHECK(s.rms > 0.0045 && s.rms < 0.0078 && s.moving);
+		}
+		// lying: 0.002-0.003, and a tilt that the cameras correct by up to 0.5 degrees is no hand
+		for (double sway : {0.0, 0.07, 0.5}) {
+			Signal lying;
+			lying.noise = 0.002, lying.bias = 0.007, lying.tiltOnly = sway;
+			const Stillness s = Of(lying, hz);
+			CHECK(s.rms < 0.0035 && !s.moving);
+		}
 	}
 }
 

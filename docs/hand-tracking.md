@@ -1234,6 +1234,18 @@ a touch or a button, moving the controller did nothing.
 - **A controller that is moved while a hand seen beside one is what keeps the hands from coming** brings the controllers back (`TakenAlong`):
   0.5 rad/s for 0.1 s, once it was heard still. With a hand in use, or none in sight, a touch or a button alone, as before (the owner's rule).
 
+**Worn the same evening (03289b6a, #258): still twice in 8 s.** Every line of four worn sessions' vrserver.txt, awake and with the cameras:
+
+| | RMS (rad/s) | Tilt (deg) |
+| --- | --- | --- |
+| Right, taken for one put down, touched 3 and 10 s later | 0.006, 0.006 | 0.09, 0.18 |
+| The other holds of the four sessions | 0.007 to 0.044 | 0.02 to 1.09 |
+| Lying (both controllers; some then left for 30 s with the hands in use) | 0.002, 0.003 | 0.00 to 0.07, 0.23 and 0.51 once each |
+
+The tremor tells them apart, and nothing lies between 0.003 and 0.006; the tilt does not, as the cameras' corrections move it on a table. So
+`kTremorRms` is 0.0045 now. What was held and what lay is read from what followed (a touch, or the hands in use for long), not filmed. A table
+that shakes over it keeps the controllers a little longer, which is the lesser fault. Not worn yet.
+
 `test_hand_hold.cpp` has the measured figures. Not known: a controller on a desk that is typed on (synthetic only), the Windows Mixed Reality
 ones (same thresholds, not measured), whether libossdk's turn rate wakes with the controller soon enough for `TakenAlong`.
 
