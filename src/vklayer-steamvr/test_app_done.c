@@ -238,21 +238,23 @@ static void test_doubt(void)
 		q1_took(&k, p[s].number, t);
 	}
 	CHECK(k.doubts == 0);
-	// the hitches of a song that loads cost its first seconds at most, not the 32 s they had added up to; and one bad frame starts the proof anew
-	for (unsigned doubts = 1; doubts <= 7; doubts++) {
-		k = (struct q1_take){.doubts = doubts < 6 ? doubts : 6, .doubt_ns = t + 32000 * MS};
+	// the hitches of a song that loads cost its first seconds at most, not the 32 s they had added up to. 7: another hitch starts the proof anew. 8: at every
+	// other frame nothing new is finished, which is no reason to doubt
+	for (unsigned doubts = 1; doubts <= 8; doubts++) {
+		k = (struct q1_take){.doubts = doubts < 6 ? doubts : 6, .doubt_ns = t + 32000 * MS, .would = n - 1};
 		q1_took(&k, n - 1, t);
-		int own = 0, bad = doubts == 7 ? 50 : -1;
+		int own = 0;
 		for (int i = 0; i < 1000; i++, n++) {
 			struct q1_take_pic p[3];
-			for (uint32_t b = 0; b < 3; b++) // the newest is not finished: a frame that believes takes the one before
-				p[(n - b) % 3] = (struct q1_take_pic){n - b, b && i != bad ? Q1_DONE_YES : Q1_DONE_NOT};
+			const uint32_t late = doubts == 7 && i >= 50 && i < 56 ? 3 : doubts == 8 && i % 2 ? 2 : 1;
+			for (uint32_t b = 0; b < 3; b++) // the newest is not finished: a frame that believes takes the one before, or the last once more
+				p[(n - b) % 3] = (struct q1_take_pic){n - b, b >= late ? Q1_DONE_YES : Q1_DONE_NOT};
 			const uint32_t s = q1_take(&k, p, n % 3, t += 14 * MS);
 			own += s == n % 3;
 			if (s != Q1_TAKE_LAST)
 				q1_took(&k, p[s].number, t);
 		}
-		CHECK(own == (int)(36u << (doubts < 3 ? doubts : 3)) - 1 + (bad + 1));
+		CHECK(own == (int)(36u << (doubts < 3 ? doubts : 3)) - 1 + (doubts == 7 ? 56 : 0));
 	}
 }
 

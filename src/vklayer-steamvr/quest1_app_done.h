@@ -151,8 +151,8 @@ static inline void q1_done_look(struct q1_done_reader *r, const struct q1_app_pa
 #define Q1_TAKE_LASTS 6               // so many frames in a row without a new picture though the game went on: a long hitch, or what is known of its
 #define Q1_TAKE_DOUBT_NS 500000000ull // pictures is wrong. Nothing is believed for so long, and twice as long each time it comes again (64 times at most),
 #define Q1_TAKE_GOOD 300              // until so many frames in a row went well. A hitch as a game loads had cost 5 s of the old way each time.
-#define Q1_TAKE_PROOF 36u             // It ends sooner once the frames, looked at meanwhile, all had a finished picture: this many in a row, twice as many each
-                                      // time it comes again (8 times at most). The hitches of a song that loads had added up to 32 s of the old way: 57
+#define Q1_TAKE_PROOF 36u             // It ends sooner once so many frames, looked at meanwhile, would have gone well, twice as many each time it comes
+                                      // again (8 times at most). The hitches of a song that loads had added up to 32 s of the old way: 57
                                       // pictures a second shown in the song's first half, 67 in the rest (2026-12-26)
 
 struct q1_take_pic
@@ -165,12 +165,13 @@ struct q1_take
 {
 	uint32_t shown;    //!< the number of the picture of the last copy
 	uint64_t shown_ns; //!< when that was made, 0: none
+	uint32_t would;    //!< the number of the one that would have been taken, while nothing is believed
 	uint32_t there;    //!< the newest picture that was there at a frame
 	bool any;          //!< there was one
-	unsigned lasts;    //!< frames in a row that showed it again
+	unsigned lasts;    //!< frames in a row that showed it again, or would have
 	uint64_t doubt_ns; //!< nothing is believed until then
 	unsigned doubts;   //!< how often that came
-	unsigned good;     //!< frames in a row that had a finished picture
+	unsigned good;     //!< frames since the last such row that was too long
 	unsigned behind;   //!< frames in a row that showed the older of two finished ones
 };
 
@@ -185,41 +186,51 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 	if (second)
 		t->there = p[newest].number;
 	t->any = true;
+	const bool doubting = now < t->doubt_ns;
 	if (p[own].done == Q1_DONE_UNKNOWN) {
-		if (now < t->doubt_ns)
+		if (doubting)
 			t->good = 0; // (no proof)
 		return own;
 	}
+	// While nothing is believed: what would have been shown, for the proof. What is shown meanwhile is vrcompositor's choice, often not finished yet,
+	// and nothing finished is as new as that: by it no proof ever came (53 to 58 pictures of 71 shown for half a minute, 2026-12-26).
+	const uint32_t shown = doubting ? t->would : t->shown;
 	for (uint32_t i = 0; i < 3; i++) {
 		const bool safe = i == newest || (second && p[newest].number - p[i].number == 1);
-		if (safe && p[i].done == Q1_DONE_YES && (!last || (int32_t)(p[i].number - t->shown) >= 0) &&
+		if (safe && p[i].done == Q1_DONE_YES && (!last || (int32_t)(p[i].number - shown) >= 0) &&
 		    (best > 2 || (int32_t)(p[i].number - p[best].number) > 0))
 			best = i;
 	}
 	if (best < 3) {
-		if (++t->good >= Q1_TAKE_GOOD)
-			t->doubts = 0;
-		if (now < t->doubt_ns && t->good < Q1_TAKE_PROOF << (t->doubts < 3 ? t->doubts : 3))
-			return own;
-		t->doubt_ns = 0;
 		uint32_t older = best;
 		for (uint32_t i = 0; i < 3; i++)
-			if (last && best == newest && second && p[newest].number - p[i].number == 1 && p[i].done == Q1_DONE_YES &&
-			    (int32_t)(p[i].number - t->shown) > 0)
+			if (last && best == newest && second && p[newest].number - p[i].number == 1 && p[i].done == Q1_DONE_YES && (int32_t)(p[i].number - shown) > 0)
 				older = i;
 		t->behind = older != best && t->behind < Q1_TAKE_BEHIND ? t->behind + 1 : 0;
-		return t->behind ? older : best;
-	}
-	t->good = 0;
-	if (now < t->doubt_ns)
+		best = t->behind ? older : best;
+		t->lasts = 0;
+		t->would = p[best].number;
+	} else if (last && (++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - shown) < 3)) {
+		best = Q1_TAKE_LAST;
+	} else {
+		t->good = t->lasts = 0;
+		t->would = p[own].number;
+		if (last && !doubting) {
+			t->doubt_ns = now + (Q1_TAKE_DOUBT_NS << t->doubts);
+			t->doubts += t->doubts < 6;
+		}
 		return own;
-	if (last && (++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - t->shown) < 3))
-		return Q1_TAKE_LAST;
-	if (last) {
-		t->doubt_ns = now + (Q1_TAKE_DOUBT_NS << t->doubts);
-		t->doubts += t->doubts < 6;
 	}
-	return own;
+	if (++t->good >= Q1_TAKE_GOOD)
+		t->doubts = 0;
+	if (doubting) {
+		if (t->good < Q1_TAKE_PROOF << (t->doubts < 3 ? t->doubts : 3))
+			return own;
+		t->doubt_ns = 0;
+		if (best != Q1_TAKE_LAST && (int32_t)(p[best].number - t->shown) < 0)
+			return own; // (never back)
+	}
+	return best;
 }
 
 //! The frame's copy was made from picture `number`
@@ -227,7 +238,6 @@ static inline void q1_took(struct q1_take *t, uint32_t number, uint64_t now)
 {
 	t->shown = number;
 	t->shown_ns = now;
-	t->lasts = 0;
 }
 
 #endif

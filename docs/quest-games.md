@@ -415,8 +415,6 @@ What is shown is now what the game makes, less one or two a second. It still mak
 
 ### A CPU for the thread that draws, and both of two pictures (2026-12-26)
 
-**Correction to the table above:** SteamVR has the panels at 72 Hz in a game of Encore's whatever rate is set (`quest1_rate_lock.h`), so these songs, "104 Hz" by the setting, ran at 72.
-
 **Where the game's time went.** The render thread ran 58 to 63 % of the time in the song and **stood ready without a CPU for 15 to 17 %**, 2 ms of each frame, though it is `SCHED_FIFO` (`/proc/PID/task/TID/schedstat`) [M]. The scheduler's trace says
 why: 3000 times a second it is pushed off by realtime threads that go first and run for some microseconds, SteamVR's, Monado's, the sound's, the driver's. The kernel wakes each of them on the CPU where it ran last, though another of the three is idle. So that thread has CPU 6 alone, as the
 one that waits for the frames has CPU 7: the engine gives it to the thread that ends the frames (`encore/frame_thread.h`), and `q1-cpuset` keeps every other realtime thread of userspace on 4 and 5 for as long as a game's thread is there. It waits 0.3 % now. The game makes 71.2 to 71.9 pictures a second in every turn, the
@@ -426,9 +424,10 @@ spectator on or off; before, 65 to 71.6. vrcompositor stays at 71.8 and Monado h
 shows the older one and the next frame the other (`q1_take`). That is one frame of age, as long as it serves: after a second without a late picture the newest is shown again. (Up to eight seconds of patience when it was needed again soon after made no difference.)
 
 **What was learnt of the pictures is kept.** A hitch, as a song loads or ends, had vrcompositor's own choice back for up to 32 s, and at times for good: in a game that keeps each vsync the last submission has the same age at every frame, half a millisecond for minutes in the record of one song, and only frames 7 to
-13 ms after one vote. Now it is believed again as soon as enough frames in a row bear it out, and forgotten only when a frame contradicts it.
+13 ms after one vote. Now it is forgotten only when a frame contradicts it, and believed again as soon as enough frames in a row would have
+gone well by it: what they would have shown is followed meanwhile. (Judged by what was shown instead, vrcompositor's choice, often not finished yet, no proof ever came: 53 to 58 of 71 for the first half minute of one song in five.)
 
-Beat Saber, one song, the recorded head, panels lit, nobody wearing it, turns of 11 s with two reports of 5 s each [M]; a row is one start of the game:
+Beat Saber, one song, the panels at 104 Hz and SteamVR at 72, the recorded head, panels lit, nobody wearing it, turns of 11 s with two reports of 5 s each [M]; a row is one start of the game:
 
 | | made a second | shown a second | never shown, in 5 s |
 | --- | --- | --- | --- |
