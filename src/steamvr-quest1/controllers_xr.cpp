@@ -128,6 +128,9 @@ struct State
 	//! the hands mode may be tried (UpdateMode): false after a try in which no hand became a device, until a
 	//! controller moves again (user, 2026-12-02)
 	bool handsArmed = true;
+	std::atomic<bool> worn{true}; //!< the update thread's own look at /tmp/quest1-unworn
+	q1hand::PutOn putOn;
+	q1hand::Again handsAgain; //!< after a try that a hand at a controller ended
 	//! the hands mode came from the quick menu's button (manual): the controllers vanish at once, and nothing on them
 	//! brings them back before handsCooldownUntil (user, 2026-12-04: they stayed frozen until a hand was tracked, and
 	//! putting them down after the switch brought them back)

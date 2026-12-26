@@ -23,14 +23,35 @@ constexpr double kUnseenQuietS = 10.0;
 //! controllers (the Windows Mixed Reality ones have no touch sensors, so holding one still looked like putting it down).
 //! The hands are only seen once their mode began, so this ends the try: true when the hand is holding the controller.
 //! A hand that became the device already does not count: it may work above a controller on the table.
+//! 2026-12-27 (user, worn, #258): held still, Meta's tracking takes a controller's own trembling out (0.002 rad/s and one tilt: the figures of one on a
+//! table), so the hands' mode is tried, the controller freezes, and in that mode it sends no motion that could end the try. The hand is seen every time,
+//! 12 to 25 cm from it (its palm, not its grip). So one that stays beside a controller, as far from it as before (kBesideMovesM), holds it.
+constexpr double kBesideS = 1.0, kBesideGapS = 0.5, kBesideMovesM = 0.03;
 class HeldStill
 {
 	double since = 0, last = -10;
+	double besideSince = 0, besideLast = -10, nearest = 0, furthest = 0;
+
+	bool Beside(double now, bool handSeen, bool isDevice, double m)
+	{
+		if (isDevice || (handSeen && m > kNearControllerM) || now - besideLast > kBesideGapS)
+			besideSince = 0;
+		if (isDevice || !handSeen || m > kNearControllerM)
+			return false;
+		besideLast = now;
+		nearest = besideSince ? fmin(nearest, m) : m;
+		furthest = besideSince ? fmax(furthest, m) : m;
+		if (!besideSince || furthest - nearest > kBesideMovesM)
+			besideSince = now, nearest = furthest = m;
+		return now - besideSince >= kBesideS;
+	}
 
 public:
-	void Reset() { since = 0, last = -10; }
+	void Reset() { *this = HeldStill(); }
 	bool Step(double now, bool handSeen, bool isDevice, double toControllerM)
 	{
+		if (Beside(now, handSeen, isDevice, toControllerM))
+			return true;
 		if (isDevice || (handSeen && toControllerM > kAtControllerM) || now - last > kHoldGapS)
 			since = 0;
 		if (isDevice || !handSeen || toControllerM > kAtControllerM)
@@ -39,6 +60,46 @@ public:
 		if (since == 0)
 			since = now;
 		return now - since >= kHoldS;
+	}
+};
+
+//! The headset is put on: its user reaches for the controllers, or shows their hands. 2026-12-27 (user, worn): "the controllers were there, I took one, it
+//! flew off, they disappeared, then came back": lying still, they had been left for the hands 0.3 s after the headset was on, and the touch that took one
+//! back made Meta's tracking start again, 0.7 to 2.2 s. So the controllers are what there is at first, live, and the hands wait this long.
+constexpr double kPutOnS = 3.0;
+class PutOn
+{
+	bool was = true;
+	double at = -100;
+
+public:
+	//! True once each time it is put on
+	bool Step(double now, bool worn)
+	{
+		const bool on = worn && !was;
+		was = worn;
+		if (on)
+			at = now;
+		return on;
+	}
+	bool Just(double now) const { return now - at < kPutOnS; }
+};
+
+//! When the hands may be tried again after a hand that held a controller ended a try. A hand that only rested beside one on the table looks the same, so
+//! it is not over until a controller moves, as it was: 5 s later, then 10, 20 and at most every 40 (each try freezes the controllers for 2 s).
+class Again
+{
+	double at = 0, wait = 5;
+
+public:
+	void Moved() { at = 0, wait = 5; }
+	void Held(double now) { at = now + wait, wait = fmin(2 * wait, 40); }
+	bool Due(double now)
+	{
+		if (!at || now < at)
+			return false;
+		at = 0;
+		return true;
 	}
 };
 

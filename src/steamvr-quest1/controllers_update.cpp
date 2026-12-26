@@ -12,12 +12,12 @@
  * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick), never on a
  *   motion alone (user, 2026-12-23: "a touch or a button"). In hands mode the controllers sleep: it comes from libossdk
  *   through q1handsd, as the start of a use (controller_events), never a level.
- *   A try also ends when a hand stays where a controller was put down (it holds it, hand_hold.h), but only while no hand
+ *   A try also ends when a hand stays where a controller was put down, or beside it (it holds it, hand_hold.h), but only while no hand
  *   has become a device: the controllers are still the ones shown then, so nothing switches for the user. The same goes for
  *   a controller that is moved then with a hand seen beside one (hand_hold.h, TakenAlong): asleep, it stayed frozen in place
  *   (user, 2026-12-26). With no hand in sight, or one in use, never.
  * - a try that ends without any hand having become a device is not made again before a controller moves (user,
- *   2026-12-02: holding a controller still, the mode went back and forth every second).
+ *   2026-12-02: holding a controller still, the mode went back and forth every second), or a while has gone by (hand_hold.h, Again).
  */
 // Put down or in a hand: hand_hold.h (Motion). Asleep (Meta's tracking stops a still controller after a while): put
 // down for sure.
@@ -103,6 +103,8 @@ void State::UpdateMode(double now)
 			handsArmed = false;
 			CLog("quest1: hands: %s: waiting for a controller to move before trying again\n",
 			     holding ? "a controller is held still" : "no hand was taken");
+			if (holding)
+				handsAgain.Held(now);
 		}
 		const bool taken = hands[0].everActive || hands[1].everActive;
 		for (Hand &x : hands) {
@@ -139,6 +141,10 @@ void State::UpdateMode(double now)
 	}
 	if (WmrBringsControllersBack(wantHands, wmr, wmrBefore))
 		toControllers(-1, "a WMR controller connected");
+	if (putOn.Step(now, worn) && autoSwitch && wantHands && !manualHands && listed) {
+		toControllers(-1, "the headset is put on");
+		handsArmed = true; // (after kPutOnS)
+	}
 	wmrBefore = wmr;
 	// a press seen once: what is pressed now is the next update's "before"
 	struct Before
@@ -196,9 +202,12 @@ void State::UpdateMode(double now)
 			    ((c.ctrlAwake && c.angSpeed > kPickupAngular) ||
 			     (c.wmrActive && !c.wmr.asleep && c.wmr.angSpeed > kPickupAngular))) {
 				handsArmed = true;
+				handsAgain.Moved();
 				CLog("quest1: hands: %s controller moved: the hands mode may be tried again\n", h ? "right" : "left");
 			}
 		}
+		if (handsAgain.Due(now)) // (the hand may have left the controller since)
+			handsArmed = true;
 		// untouched and still enough to the eye, and the hands kept away by a controller's motion alone: said once each
 		// time it starts, 10 s apart at least
 		bool held = false;
@@ -219,7 +228,7 @@ void State::UpdateMode(double now)
 			whyAt = now;
 			figures("not to the hands, controllers in use");
 		}
-		if (quiet && now - wantChangedAt > 1.0)
+		if (quiet && now - wantChangedAt > 1.0 && !putOn.Just(now))
 			toHands("to the hands, controllers put down");
 	} else {
 		for (int h = 0; h < 2; h++) {

@@ -102,7 +102,7 @@ COMPONENTS = {
     "q1track": dict(owns=["src/q1track/"], build="holo",
                     tests=["src/q1track/q1room_test.c", "src/q1track/test_q1wmrhal.c", "src/q1track/test_q1jedi.c", "src/q1track/test_q1touchplus.c", "src/q1track/test_q1ctlpick.c", "tests/test_pick_wait.py", "tests/test_vtouch_hal.py", "src/q1track/test_q1wmrhal_wait.c",
                            "src/q1track/test_q1engines_expo.c", "src/q1track/test_q1_stick.c",
-                           "src/q1track/test_settle.c", "src/q1track/test_room_head.c", "src/q1track/test_q1hands_wake.c", "src/q1track/test_q1hands_asked.c",
+                           "src/q1track/test_settle.c", "src/q1track/test_room_head.c", "src/q1track/test_q1hands_wake.c", "src/q1track/test_q1hands_asked.c", "src/q1track/test_q1hands_tracked.c",
                            "tests/test_bionic_symbols.py"],
                     headset="Meta's tracking service (bionic-linked)"),
     "v4l2shim": dict(owns=["src/v4l2shim/"], build="host", lang=C,

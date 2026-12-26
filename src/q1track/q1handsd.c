@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "q1hands_shm.h"
+#include "q1hands_tracked.h"
 #include "q1hands_asked.h"
 #include "q1hands_wake.h"
 #include "../steamvr-quest1/handviz_shm.h"
@@ -138,12 +139,7 @@ static void parse_hand(const uint8_t *h, struct q1hands_hand *o)
 	memcpy(o->pinch_occlusion, h + 0x1D4, 20);
 	memcpy(&o->pinch_confidence, h + 0x1E8, 4);
 	memcpy(&o->version, h + 0x1F0, 4);
-	int any = 0;
-	for (int i = 0; i < 5; i++)
-		any |= o->confidence[i] >= 0.0f;
-	float n = o->root_rot[0] * o->root_rot[0] + o->root_rot[1] * o->root_rot[1] + o->root_rot[2] * o->root_rot[2] +
-		  o->root_rot[3] * o->root_rot[3];
-	o->tracked = any && n > 0.9f && n < 1.1f;
+	o->tracked = q1hands_tracked(o->status, o->confidence, o->root_rot);
 }
 
 /* The v72 hands (q1engines in trackingservice, docs/hand-tracking.md 17-18) report a hand scale against another

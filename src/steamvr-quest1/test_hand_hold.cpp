@@ -202,6 +202,34 @@ static void TestAlong()
 	CHECK(AlongAfter([](double t) { return fmod(t, 0.5) < 0.05 ? 2.0 : 0.01; }) < 0); // knocks on the table
 }
 
+//! A try ended by a hand that holds a controller is made again later and later, until a controller moves
+static void TestAgain()
+{
+	Again a;
+	CHECK(!a.Due(1e6));
+	double now = 100;
+	for (double wait : {5., 10., 20., 40., 40.}) {
+		a.Held(now);
+		CHECK(!a.Due(now + wait - 0.1) && a.Due(now + wait) && !a.Due(now + wait + 1));
+		now += wait + 3;
+	}
+	a.Held(now);
+	a.Moved();
+	CHECK(!a.Due(now + 100));
+	a.Held(now);
+	CHECK(a.Due(now + 5));
+}
+
+//! The headset put on: the controllers first, the hands kPutOnS later
+static void TestPutOn()
+{
+	PutOn p;
+	CHECK(!p.Step(10, true) && !p.Just(10)); // SteamVR started with the headset on: nothing waits
+	CHECK(!p.Step(20, false) && !p.Step(30, false));
+	CHECK(p.Step(40, true) && !p.Step(40.1, true));
+	CHECK(p.Just(40.1) && p.Just(40 + kPutOnS - 0.1) && !p.Just(40 + kPutOnS));
+}
+
 static void TestPutDown()
 {
 	const Signal table{};
@@ -321,6 +349,17 @@ int main()
 	auto at = [](double) { return 0.05; };
 	const double held = Until(yes, no, at);
 	CHECK(held >= kHoldS && held < kHoldS + 0.05);
+	// beside it, as far as before: the figures of the worn session of 2026-12-26 (#258)
+	const double beside = Until(yes, no, [](double t) { return 0.17 + 0.01 * sin(9 * t); });
+	CHECK(beside >= kBesideS && beside < kBesideS + 0.05);
+	const double besideHoles = Until([](double t) { return fmod(t, 0.6) < 0.3; }, no, [](double) { return 0.2; });
+	CHECK(besideHoles >= kBesideS && besideHoles < kBesideS + 0.4);
+	// one that leaves the controller it just put down, or works beside it
+	CHECK(Until(yes, no, [](double t) { return 0.14 + 0.1 * t; }) < 0);
+	CHECK(Until(yes, no, [](double t) { return 0.19 + 0.04 * sin(6 * t); }) < 0);
+	CHECK(Until(yes, yes, [](double) { return 0.17; }) < 0);
+	TestAgain();
+	TestPutOn();
 	// away from it, or never seen
 	CHECK(Until(yes, no, [](double) { return 0.30; }) < 0);
 	CHECK(Until(no, no, at) < 0);

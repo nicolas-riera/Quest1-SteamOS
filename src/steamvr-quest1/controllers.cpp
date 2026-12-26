@@ -674,6 +674,7 @@ void State::Loop()
 			std::this_thread::sleep_for(unworn ? std::chrono::nanoseconds(unwornPeriod) : std::chrono::nanoseconds(next - at));
 		}
 		unworn = access("/tmp/quest1-unworn", F_OK) == 0;
+		worn = !unworn;
 		double now = MonoSeconds();
 		if (now >= gameAt) { // a file and a line of /proc, a few times a second
 			gameAt = now + 0.3;

@@ -1244,10 +1244,40 @@ a touch or a button, moving the controller did nothing.
 
 The tremor tells them apart, and nothing lies between 0.003 and 0.006; the tilt does not, as the cameras' corrections move it on a table. So
 `kTremorRms` is 0.0045 now. What was held and what lay is read from what followed (a touch, or the hands in use for long), not filmed. A table
-that shakes over it keeps the controllers a little longer, which is the lesser fault. Not worn yet.
+that shakes over it keeps the controllers a little longer, which is the lesser fault.
+
+**Worn with it (2026-12-26, 23:54, #258): no better, and the figures cannot do it.** A controller held as still as possible showed 0.002 rad/s at a tilt of
+0.00: what one on a table shows, as Meta's tracking takes the trembling out once it holds it for still. Another one had 0.023 with 0.01. Then the controllers froze, and
+lifting one brought the hand: in the hands' mode a Touch controller sends no motion at all (q1handsd has a line for one that turns over 0.5 rad/s; none in four
+sessions), so `TakenAlong` never saw a Touch controller move.
+
+What is seen every time is the hand: "left hand seen, not taken: beside a controller", 0.9 s after each such switch and as long as it lasted. `HeldStill`
+wanted the palm within 12 cm of the controller's place; it is 12 to 25 cm from it. So:
+
+- **A hand that stays beside a controller for a second, as far from it as before (3 cm), holds it**: the try ends, the controllers are live again after about 2 s.
+- A hand that only rests beside a controller on the table looks the same. The hands are therefore tried again without a controller having moved: 5 s
+  later, then 10, 20 and every 40 (`Again`). Until now only a controller that moved allowed it.
+
+- **The headset put on: the controllers first** (`PutOn`). The hands came 0.3 s after it was put on, the controllers lying still; the touch that took one back
+  made Meta's tracking start again (0.7 to 2.2 s), and the controller flew off, vanished and came back. Now the controllers are live as it is put on, and the
+  hands wait 3 s.
+
+**Worn (2026-12-27, the owner): good.** A controller taken at once as the headset is put on, both on the table, one held still in view and on the lap, and
+the changes with the dashboard open. Left: a controller lifted within those 2 s can still bring the hand.
+
+**Measured the same night, not used yet: the gyroscope itself.** The records of a real Touch controller, before Meta's filter, go on in the hands' mode too. Over
+2 s, one on the table has an RMS of 0.0007 to 0.0011 rad/s for minutes on end, whatever the mode. One in use had 0.013 and more. With it the try itself would not be needed.
 
 `test_hand_hold.cpp` has the measured figures. Not known: a controller on a desk that is typed on (synthetic only), the Windows Mixed Reality
 ones (same thresholds, not measured), whether libossdk's turn rate wakes with the controller soon enough for `TakenAlong`.
+
+## 2026-12-27 A lost hand was drawn behind the head: half of the view blue
+
+The owner, worn: "sometimes, as it goes between the hands and the controllers with the dashboard open, half of the view turns blue; I suspect the laser". A
+hand that Meta's tracking has lost (status 4) still comes with a place, the same one each time, 20 cm behind the head, and with a confidence of -1 or -0.0 for each finger. q1handsd took
+any confidence ">= 0" for a tracked hand, and -0.0 is: 21 times in the three minutes of that session. The hand was then drawn from there for a sample or more, and its laser went from behind the
+head through the eyes. Status 4 is no hand now (`src/q1track/q1hands_tracked.h`, `test_q1hands_tracked.c`). That this is what turned the view blue
+was read from the traces, not seen in a picture. Worn with it (2026-12-27, the owner): no blue in the changes with the dashboard open.
 
 ## 2026-12-24 Multimodal: what keeps a hand and a controller apart (issue #177, read only)
 
