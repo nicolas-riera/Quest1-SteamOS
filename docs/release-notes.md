@@ -13,3 +13,6 @@ One line for each thing that somebody can use since then, added with the change 
 - **Real sleep**, with the power button or when the headset is taken off
 - **Updates from Steam's settings**, with the version before kept to go back to
 - **An app for the PC** that installs SteamOS, backs the headset up and can bring Horizon OS back
+- **Filters in Encore's library**: all the games, the installed ones or the others
+- **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there
+- **A downloads page in Encore**: what is being downloaded, and what was installed or failed since Encore was opened

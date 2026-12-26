@@ -174,6 +174,98 @@ int main()
 	p.press(300, 400);
 	assert(p.move(200, 400, 0) == 400 && p.move(100, 400, 0) == 400 && !p.release());
 
+	// the downloads since the start: under way first, then how each ended
+	m = listed();
+	assert(m.downloads.empty());
+	m.open(2), answer(m, R"({"ok":true,"bytes":900})");
+	m.install();
+	assert(m.downloads.size() == 1 && m.downloads[0].state == Download::Active && m.downloads[0].name == "Three");
+	m.line(Json::parse(R"({"done":1,"total":9})"));
+	assert(m.downloads[0].done == 1 && m.downloads[0].total == 9);
+	m.show_downloads(), m.back();
+	assert(m.page == Page::Game);
+	m.show_downloads();
+	assert(answer(m, R"({"error":"space"})") == "" && m.page == Page::Downloads);
+	assert(m.downloads[0].state == Download::Failed && m.downloads[0].error == "space");
+	assert(m.open_download(0).none() && m.page == Page::Game && m.current()->id == "10003");
+	m.back();
+	assert(m.page == Page::Downloads); // where its page was opened from
+	m.back();
+	assert(m.page == Page::Library); // and not round to that page again
+	m.open(2), m.install(), m.cancel();
+	answer(m, R"({"error":"cancelled"})");
+	assert(m.downloads.size() == 1 && m.downloads[0].state == Download::Stopped); // the same game once
+	m.install();
+	answer(m, R"({"ok":true,"bytes":901})");
+	assert(m.downloads[0].state == Download::Done && m.downloads[0].bytes == 901);
+	m.remove(), m.remove();
+	answer(m, R"({"ok":true})");
+	assert(m.downloads.empty()); // uninstalled: it is not "installed" there either
+	// an APK has its name from the file, then its own; who watches it from the downloads is not moved
+	m.back();
+	m.pick(), answer(m, R"({"ok":true,"files":[{"path":"/srv/a.apk","name":"Downloads/a.apk","size":5}]})");
+	m.add(0);
+	assert(m.downloads.size() == 1 && m.downloads[0].name == "Downloads/a.apk");
+	m.show_downloads(), m.back();
+	assert(m.page == Page::Files);
+	m.show_downloads();
+	answer(m, R"({"ok":true,"id":"org.example.port","name":"Port","bytes":5})");
+	assert(m.page == Page::Downloads && m.downloads[0].name == "Port" && m.downloads[0].id == "org.example.port");
+	m.back();
+	assert(m.page == Page::Library);
+	// signed out by Meta in the middle of one: it failed
+	m = listed();
+	m.open(2), m.ended(), m.install();
+	answer(m, R"({"error":"signed-out"})");
+	assert(m.downloads[0].state == Download::Failed);
+
+	// each page has its own place; the library's is found again
+	{
+		Places places;
+		assert(places.turn(3, 3, 0) == 0);
+		assert(places.turn(3, 3, 250) == 250);
+		assert(places.turn(7, 3, 250) == 0);
+		assert(places.turn(4, 3, 60) == 0);
+		assert(places.turn(3, 3, 0) == 250);
+	}
+
+	// the stick's notches: the page goes there over time, without a step, and stops
+	{
+		auto run = [](double dt, double &worst) { // three notches 0.1 s apart, drawn every dt
+			Glide g;
+			double at = 0, time = 0, next = 0;
+			int notches = 0;
+			worst = 0;
+			do {
+				if (notches < 3 && time >= next - 1e-9)
+					g.push(at, 90, 1000), notches++, next += .1;
+				const double to = g.step(at, dt);
+				assert(to >= at - 1e-9 && to <= 270 + 1e-9); // never back, never past
+				worst = std::max(worst, to - at), at = to, time += dt;
+				assert(time < 2);
+			} while (g.on || notches < 3);
+			assert(at == 270);
+			return time;
+		};
+		double worst60, worst20;
+		const double fast = run(1.0 / 60, worst60), slow = run(.05, worst20);
+		assert(worst60 < 30);                    // a notch was 90 at once
+		assert(std::abs(fast - slow) < .15);     // the same move on a slow headset, in fewer drawings
+		Glide g;
+		g.push(0, -90, 500);
+		assert(!g.on && g.step(0, 1) == 0); // at the top already
+		g.push(400, 90, 0);
+		assert(!g.on); // a page that does not scroll keeps the library's place
+		g.push(0, 900, 500);
+		assert(g.to == 500 && g.step(0, 10) == 500 && !g.on); // a long stall ends where it was going
+		g.push(0, 90, 500);
+		double at = g.step(0, .05);
+		g.push(at, -90, 500); // back: the goal moves, the page follows
+		for (int i = 0; i < 200 && g.on; i++)
+			at = g.step(at, 1.0 / 60);
+		assert(!g.on && at == 0);
+	}
+
 	// "Get" pressed twice before the page was drawn again starts one program
 	m = Model();
 	m.start(), answer(m, R"({"error":"engine"})");
@@ -211,6 +303,66 @@ int main()
 	assert(!m.says_what_is_listed());
 	m.refresh();
 	assert(m.says_what_is_listed());
+
+	// the filters: a download that stopped half way is not installed, and the choice is found again
+	m = listed();
+	assert(m.shown() == std::vector<int>({0, 1, 2}));
+	m.filter = Filter::Installed;
+	assert(m.shown() == std::vector<int>({0}));
+	m.filter = Filter::NotInstalled;
+	assert(m.shown() == std::vector<int>({1, 2}));
+	const std::string kept = "test_model.filter.d/encore/filter";
+	assert(load_filter(kept) == Filter::All);
+	save_filter(kept, Filter::NotInstalled);
+	assert(load_filter(kept) == Filter::NotInstalled);
+	save_filter(kept, Filter::Installed);
+	assert(load_filter(kept) == Filter::Installed);
+	std::ofstream(kept) << "games of another version";
+	assert(load_filter(kept) == Filter::All);
+	std::filesystem::remove_all("test_model.filter.d");
+
+	// whatever a page waits for, it says so until it is there or failed
+	auto waits = [](const Model &mm, const char *word) { return mm.loading() && std::string(mm.loading()) == word; };
+	m = Model();
+	m.start();
+	assert(waits(m, "loading"));
+	answer(m, R"({"ok":true})");
+	assert(waits(m, "loading")); // where the account is
+	answer(m, R"({"ok":true,"account":"A","installed":[]})");
+	assert(waits(m, "loading")); // the library
+	answer(m, Library);
+	assert(!m.loading());
+	m.open(2);
+	assert(waits(m, "loading")); // the game's page
+	m.line(Json::parse(R"({"error":"offline"})"));
+	assert(line(m.ended()) == "" && !m.loading()); // failed: said, not turned for ever, not asked again by itself
+	assert(line(m.install()) == "cli install 10003" && waits(m, "installing"));
+	m.line(Json::parse(R"({"done":1,"total":9})"));
+	assert(!m.loading()); // the bar says it now
+	answer(m, R"({"ok":true})");
+	m.play();
+	assert(waits(m, "starting"));
+	m.line(Json::parse(R"({"started":true})"));
+	assert(!m.loading());
+	answer(m, R"({"ok":true})");
+	m.remove(), m.remove();
+	assert(waits(m, "removing"));
+	answer(m, R"({"ok":true})");
+	assert(!m.loading());
+	// a game opened while another one's size is asked: it waits, and is asked when that one ends
+	m = listed();
+	m.games.push_back(m.games[2]), m.games[3].id = "10004";
+	assert(line(m.open(2)) == "cli details 10003");
+	m.back();
+	assert(m.open(3).none() && waits(m, "loading"));
+	assert(answer(m, R"({"ok":true,"bytes":5})") == "cli details 10004" && waits(m, "loading"));
+	assert(answer(m, R"({"ok":true,"bytes":6})") == "" && m.current()->size == 6 && !m.loading());
+	// the same while the library is on its way
+	m = listed();
+	m.refresh();
+	assert(waits(m, "loading"));
+	assert(m.open(2).none() && waits(m, "loading"));
+	assert(answer(m, Library) == "cli details 10003");
 
 	bool big;
 	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);

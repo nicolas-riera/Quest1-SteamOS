@@ -1,4 +1,4 @@
-// quest1_keep_view.h: Steam Link VR's view of the picture kept over the frames that have none (quest1_compose.c,
+// quest1_keep_view.h: a game's, or Steam Link VR's, view of the picture kept over the frames that have none (quest1_compose.c,
 // qmc_keep_view; test_keep_view.c). Needs struct q1d_stream_half (quest1_direct_proto.h) declared first.
 //
 // A frame of vrcompositor with no app layer (its layers' count 0) has no view of the picture: composited by Monado, or
@@ -9,9 +9,16 @@
 // picture of a frame with the room view on showed its key colour, a green flash (user, 2026-12-16). And the picture is
 // always the latest: as the room view comes on, the last view may have no key while the picture is keyed already, so
 // vrlink's word for it counts too (`keyed`, its submits' flag).
+//
+// What is kept is where the picture lies in the world (`clip`), not where a frame saw it (`h`): each frame has a head of its own (`world`), and the two
+// give its `h`. Until 2026-12-26 the old frame's `h` was kept with it: a picture shown again turned with the head for that frame and was back in its
+// place at the next one. A game whose pictures were shown twice trembled as the head turned (worn, Phantom: Covert Ops).
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
+
+#include "../monado/src/xrt/compositor/main/quest1_picture.h"
 
 #define QKV_KEEP_NS 500000000ull //!< a view is kept this long after the last frame that had one
 
@@ -39,7 +46,16 @@ static inline bool qkv_apply(struct qkv *k, int h, struct q1d_stream_half *half,
 		return false;
 	}
 	if (k->last_ns[h] && now >= k->last_ns[h] && now - k->last_ns[h] < QKV_KEEP_NS) {
+		float world[12];
+		bool head = false; // (a frame that says nothing of its head has the last one's)
+		memcpy(world, half->world, sizeof(world));
+		for (int i = 0; i < 12; i++)
+			head |= world[i] != 0.0f;
 		*half = k->last[h];
+		if (head) {
+			memcpy(half->world, world, sizeof(world));
+			q1p_h(world, half->clip, half->h);
+		}
 		*key = k->key[h] || !keyed ? k->key[h] : k->colour ? k->colour : 2; // (green, SteamVR's default)
 		return true;
 	}

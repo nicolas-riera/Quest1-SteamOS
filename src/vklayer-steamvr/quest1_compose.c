@@ -814,6 +814,7 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 	qmc_mul(t2, m0, A);
 	const float z0 = Fu[74] ? 0.99999f : B[98];
 	q1p_world(t1, z0, out->world);
+	q1p_clip(m4, m0, out->clip); // (h is the two together: quest1_keep_view.h)
 	const int col[3] = {0, 1, 3};
 	for (int c = 0; c < 3; c++) {
 		out->h[c] = A[col[c]];
@@ -898,6 +899,7 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	for (int k = 0; k < 2; k++)
 		if (have[k])
 			q1_app_place(k, eye[1], h, st->half[k].uv, st->half[k].inside);
+	const bool encode = q1_app_encode(&st->srgb);
 	if (!have[0] || !have[1]) { // (a frame between two of the app's: the last picture, from where it was last seen, qmc_keep_view)
 		st->buf = last;
 		return true;
@@ -906,11 +908,10 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 		return false;
 	over.n = q1w_app_parts(over.part, eye);
 	over.l = qw_over(cb, pic, over.part, over.n, qwd.ok && over.fb);
-	*extra = qap_record(d, fb, w, h, eye, tex, !st->srgb, over.l ? &over : NULL);
+	*extra = qap_record(d, fb, w, h, eye, tex, encode, over.l ? &over : NULL);
 	if (!*extra)
 		return false;
 	*walls = over.l != NULL;
-	st->srgb = 1; // (encoded by the copy when it was not)
 	st->buf = s;
 	return true;
 }
@@ -1079,12 +1080,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					}
 					st.key = 0; // (vrcompositor's shader keys a stream's only, qd_plain_pipeline)
 				}
-				if (!cap.app) {
-					float world[12]; // (this frame's, whatever view is kept)
-					memcpy(world, st.half[h].world, sizeof(world));
+				if (!cap.app)
 					kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
-					memcpy(st.half[h].world, world, sizeof(world));
-				}
 				if (!cap.empty && !cap.app)
 					qer_cover(cap.idx, h, &st.half[h]);
 			}

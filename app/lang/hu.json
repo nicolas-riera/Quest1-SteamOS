@@ -169,6 +169,7 @@
  "tip-35": "Ez az app megőrzi a Quest-játékaid mentéseit, az Encore pedig átveszi őket.",
  "tip-36": "Mutasd meg másoknak, amit látsz: streameld a headsetet PC-re a Steam Remote Play funkciójával.",
  "tip-37": "A gyorsmenü játék közben kiírhatja a képkockasebességet, a terhelést és a hőmérsékleteket.",
+ "tip-38": "Az Encore könyvtára csak a telepített játékokat is tudja mutatni, a letöltéseknek pedig saját oldaluk van.",
  "confirm": "A headset törlődni fog",
  "backup-done": "A mentés kész és ellenőrizve",
  "backup-none": "Nincs mentés",

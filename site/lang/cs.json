@@ -34,7 +34,7 @@
  "enc-bytes": "967 MB",
  "enc-cancel": "Zrušit",
  "enc-credit": "Encore není s Metou nijak spojené. Herní engine vychází z Venture od Villagers654 a přispěvatelů, pod licencí GPL-3.0-or-later. Samotná aplikace má licenci MIT.",
- "enc-d1": "Přihlas se na stránce Mety: knihovna ukazuje hry na tvém účtu, které mají verzi pro Quest 1. Nebo nainstaluj vlastní APK.",
+ "enc-d1": "Přihlas se na stránce Mety: knihovna ukazuje hry na tvém účtu, které mají verzi pro Quest 1. Nebo nainstaluj vlastní APK. Knihovna Encore umí ukázat jen nainstalované hry a stahování má vlastní stránku.",
  "enc-d2": "Kód hry běží přímo na procesoru headsetu, s jeho vlastním grafickým ovladačem.",
  "enc-d3": "Každá nainstalovaná hra tam dostane svou položku s názvem a obrázky a po odinstalování o ni přijde.",
  "enc-d4": "Po zavření okna už z Encore nic neběží.",

@@ -95,6 +95,11 @@ int main(void)
 		CHECK(fabsf(uv[3] * h - top) < 1e-2f && fabsf(uv[1] * h - top - 1000) < 1e-2f);
 		CHECK(fabsf((in[1] - in[3]) * h - top) < 1e-2f && fabsf((in[1] + in[3]) * h - top - 1000) < 1e-2f);
 	}
+	// a picture in linear light is encoded by its copy, once: the frame that shows that copy again says sRGB too
+	uint32_t first = 0, again = 0, own = 1;
+	CHECK(q1_app_encode(&first) && first == 1);
+	q1_app_encode(&again);
+	CHECK(again == 1 && !q1_app_encode(&own) && own == 1);
 	// another size: the old buffers go once no frame shows them, and not at once again
 	CHECK(!q1_app_refit(0, false, 0, 5000 * ms) && !q1_app_refit(Q1_REFIT_FRAMES - 1, false, 0, 5000 * ms));
 	CHECK(!q1_app_refit(Q1_REFIT_FRAMES, true, 0, 5000 * ms) && q1_app_refit(Q1_REFIT_FRAMES, false, 0, 5000 * ms));

@@ -467,6 +467,35 @@ Started from Steam, the panels at 104 Hz, nobody wearing it [M]:
 | before | 2.8 to 3.0 | 21 to 31 | 8.3 to 10.2 ms |
 | drawn in one | 49 to 62 | 71.8 | 2.6 to 2.7 ms |
 
+### A picture shown again was brighter (2026-12-26)
+
+**Worn, in Beat Saber, Phantom: Covert Ops and Hand Physics Lab: the whole picture flashes white, more when the game is late, most with the dashboard open** (issue #216). The game's picture is in linear light for vrcompositor, and our copy of it encodes it for Monado. A frame that
+shows the last copy once more (above: a third of them on the bench, most of them in the worst moments of that session) went on saying "linear", so Monado encoded it a second time. Since 7448974, of the same morning.
+What the buffer holds is said in one place now (`q1_app_encode`, `quest1_appcopy.h`, `test_appcopy.c`).
+
+Measured in Beat Saber's menu, unworn, the panels' own pictures taken at such frames: mean level of the green channel (0 to 255).
+
+| | an ordinary frame | a picture shown again |
+| --- | --- | --- |
+| before | 17.0; 19.8 with the dashboard | **62.3; 52.5** |
+| now | 16.8; 19.6 to 20.0 | 16.8; 19.7 to 20.0 |
+
+Two measurements before that one had said that nothing was wrong: pictures taken at random fell on ordinary frames, and with the game frozen the panels showed no difference. The one that counts takes its picture at the frame in question.
+
+### A picture shown again trembled (2026-12-26)
+
+**Worn, Phantom: Covert Ops: "the view trembles enormously"** (issue #224), and nobody expects that of a game that is only slow: its picture has a place in the world. A frame that shows the last picture once more took it with the re-projection of the frame before, in which that frame's head is counted
+too. The picture then turned with the head for one frame, and was back in its place at the next. What is kept now is where the picture lies in the world, and each frame puts its own head to it (`quest1_keep_view.h`, `test_keep_view.c`); a stream's picture goes the same way.
+
+Measured in Beat Saber with the recorded head, unworn, panels at 90 Hz: how far a picture shown again was from its place, at the middle of an eye, in pixels of the panel (the menu, then with a load on four CPUs).
+
+| | on average | at most |
+| --- | --- | --- |
+| before | 7 to 13; 11 to 22 | 35; 84 |
+| now | 0; 0 | 0; 0 |
+
+(The first five seconds of the old code, as the game's window appears, are left out: 4510 on average. The new code is measured with its own arithmetic: that the place itself is right is what the unit test checks, with a head turned by 5 degrees.)
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
@@ -610,6 +639,18 @@ can help [G: the log had no stack of the main thread]. It did not come back in 1
 So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
 headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
+## Hands (2026-12-26)
+
+Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers too, the controllers are placed wrong, and the game does not clearly see that I went over to my hands".
+
+- **The size.** SteamVR gives no hand mesh, so the engine makes the hand that a game draws, and upstream's is 12.5 cm from the wrist to the middle finger's tip, all bones 2.5 cm long. It has a grown-up's 18.7 cm now, with the bones' usual lengths (`encore/hand_shape.h`),
+  also for the hand that holds a controller. The size told to the game (`XrHandTrackingScaleFB`) is measured on the knuckles, no longer on the palm's first joints, whose place differs from one runtime to the next.
+- **The change to hands.** Our driver keeps one device for a hand, whatever it holds, so SteamVR says "Touch controller" all along, and the engine hides the tracked hands of somebody who holds controllers. For a game that tracks hands, a hand whose device has no render model is a free one now: its interaction profile is
+  empty, the game hears the event of a Quest and gets the hands (`encore/free_hands.h`, patch 35). A game that does not track hands goes on with the pinch as its trigger.
+- The controllers' rotation: not found yet.
+
+On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
+
 ## 32-bit games
 
 **How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
@@ -715,7 +756,20 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
 - **Only games that have a version for the Quest 1 are shown** (2026-12-24). The library's answer does not say which, and what has none could only fail as it was
   opened. Each game's page is asked once, as a Quest 1, six at a time, behind a bar; the answers are kept for a month, or until the game has a new
   version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
-- **The library is scrolled by pulling it**, or with the stick (`pull.h`).
+- **Filters** (2026-12-26, #219): All, Installed, Not installed, as buttons above the games, which stay there while the games scroll. One long list was not
+  practical to look through. A download that stopped half way counts as not installed. The choice is kept in `~/.local/share/encore/filter`.
+- **Whatever a page waits for, something turns there** (2026-12-26, #219): before, nothing said that the library, a game's page or a game was on its way.
+  A large spinner and its word where the answer will be (on a card over the games when the library is asked again), from the drawing that follows the press
+  until the thing is there or has failed; a progress bar with a total takes over (`Model::loading`). It turns 20 times a second and only its own place is
+  drawn again; with none on the page nothing wakes the program. A game's page opened while another question ran now asks its own when that one ends:
+  its size never came.
+- **Downloads** (2026-12-26, #219): a button on every page but the start's and the engine's, with the percentage of what is under way, opens what was
+  downloaded or installed since the window opened: that one first, with its bar and "Cancel", then those that ended, installed, stopped or failed with the
+  reason. A press on a game of the library opens its page. The list is not kept: it goes with the window, as a download does.
+- **The library is scrolled by pulling it**, or with the stick (`pull.h`). The stick arrives as a mouse wheel's notches: `q1apps` asks SteamVR for
+  discrete scroll events and presses X's buttons 4 and 5 (`q1overlay.h`). Each notch was drawn at once, 90 pixels further, and the page stood until the
+  next: it jumped (#219). The page now goes to where the notches point over time, as a damped spring (`Glide`), at most 60 drawings a second, at whole
+  pixels, and no drawing once it is there.
 - `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
   one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages
   with made-up contents.

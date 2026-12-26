@@ -2543,7 +2543,9 @@ the tsens zones at 74-85 C (0.1 C units, e.g. 848), load average 13-15, and thre
   from userspace is overwritten by the next poll. kernel/fan-curve.patch: from level 1 at 25 C below the trip (60 C; since 2026-12-24 from 55 C, and 36 instead of 40 for the battery)
   up to full at the trip, led by the zone closest to its trip, down by 8 per second at most, never below level 1,
   screen on or off (user: the fan must not stop with the panels); a tripped zone keeps full speed until it is back
-  below its trip by its hysteresis.
+  below its trip by its hysteresis. **2026-12-26:** the driver still set the speed to 0 as the panels were powered down, and the poll put it back within a
+  second: the fan stopped and started again when the headset was taken off, at a change to or from 104 Hz, at each restart of SteamVR (heard by the owner,
+  issue #223). kernel/fan-panels.patch leaves the speed alone there. Between those moments it was steady: 3420 to 3870 rpm over 35 s.
 
 With the governor and the HAL stopped (stream stopped too), the zones went from 74-85 C to 54-56 C within a few
 minutes.

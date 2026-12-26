@@ -34,7 +34,7 @@
  "enc-bytes": "967 MB",
  "enc-cancel": "Abbrechen",
  "enc-credit": "Encore hat keine Verbindung zu Meta. Seine Spiel-Engine stammt von Venture, von Villagers654 und den Mitwirkenden, unter GPL-3.0-or-later. Die App selbst steht unter der MIT-Lizenz.",
- "enc-d1": "Melde dich auf Metas Seite an: Die Bibliothek zeigt die Spiele deines Kontos, die es für die Quest 1 gibt. Oder installiere eine eigene APK.",
+ "enc-d1": "Melde dich auf Metas Seite an: Die Bibliothek zeigt die Spiele deines Kontos, die es für die Quest 1 gibt. Oder installiere eine eigene APK. Encores Bibliothek kann nur die installierten Spiele zeigen, und die Downloads haben eine eigene Seite.",
  "enc-d2": "Der Code eines Spiels läuft direkt auf dem Prozessor des Headsets, mit dem Grafiktreiber des Headsets.",
  "enc-d3": "Jedes installierte Spiel bekommt dort seinen Eintrag, mit Namen und Bildern, und verliert ihn, wenn du es deinstallierst.",
  "enc-d4": "Ist das Fenster geschlossen, läuft nichts von Encore weiter.",

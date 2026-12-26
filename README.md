@@ -96,6 +96,7 @@ Android underneath, and each installed game gets its entry in your Steam library
 - An APK of your own (a streaming client, a port of a game made for the Quest 1...) is taken from the headset's Downloads,
   from what you copied from your PC or from a USB stick: alone, or in a ZIP or a folder with its data files. It needs no Meta
   account, unless Meta's store sells the app: then the account that owns it.
+- The library shows all the games, the installed ones or the others, and a page follows the downloads.
 - Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,
   which is sent the package's name only.
 - 32-bit games, among the oldest, do not run.

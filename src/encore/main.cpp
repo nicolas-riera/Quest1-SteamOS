@@ -18,6 +18,7 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -290,7 +291,8 @@ int main(int argc, char **argv)
 
 	Model m;
 	View v;
-	double library_scroll = 0;
+	const std::string filter_file = env("XDG_DATA_HOME", env("HOME", "/home/steamos") + "/.local/share") + "/encore/filter";
+	m.filter = load_filter(filter_file);
 	Covers covers;
 	Child child, browser, steam, front;
 	bool again = false, steam_free = false; // its entries are done, it only fetches pictures
@@ -326,18 +328,16 @@ int main(int argc, char **argv)
 		case Act::Play: run(m.play()); break;
 		case Act::Remove: run(m.remove()); break;
 		case Act::Cancel: run(m.cancel()); break;
-		case Act::Back:
-			if (m.page == Page::Files)
-				v.scroll = library_scroll;
-			m.back();
-			break;
-		case Act::AddApk:
-			if (m.page == Page::Library)
-				library_scroll = v.scroll, v.scroll = 0;
-			run(m.pick());
-			break;
+		case Act::Back: m.back(); break;
+		case Act::AddApk: run(m.pick()); break;
+		case Act::Downloads: m.show_downloads(); break;
+		case Act::OpenDownload: run(m.open_download(hit.arg)); break;
 		case Act::Pick: run(m.add(hit.arg)); break;
 		case Act::About: m.about(); break;
+		case Act::Filter:
+			m.filter = Filter(hit.arg), v.scroll = 0;
+			save_filter(filter_file, m.filter);
+			break;
 		default: return;
 		}
 		dirty = true;
@@ -346,8 +346,40 @@ int main(int argc, char **argv)
 		m.show_id = show.substr(0, show.find(' ')), m.show_error = show.substr(show.find(' ') + 1);
 	run(m.start());
 
+	// the page as it is; `moving` alone: only the places where something turns, the rest of the window stays
+	auto seconds = [] {
+		timespec t;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		return t.tv_sec + t.tv_nsec / 1e9;
+	};
+	auto draw = [&](bool moving) {
+		v.now = seconds();
+		covers.folder = m.art;
+		covers.kept = m.busy == "play" ? 0 : Covers::Kept;
+		if (m.pictures_due)
+			m.pictures_due = false, covers.due();
+		covers.begin();
+		cairo_t *cr = cairo_create(screen);
+		if (moving) {
+			for (auto &s : v.spins)
+				cairo_rectangle(cr, s.x, s.y, s.w, s.h);
+			cairo_clip(cr);
+		}
+		cairo_push_group(cr); // at once, without a flicker
+		v.draw(cr, w, h, m);
+		cairo_pop_group_to_source(cr);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+		cairo_surface_flush(screen);
+		XFlush(dpy);
+	};
+
 	Hit down{0, 0, 0, 0, Act::Nothing, 0};
 	Pull pull;
+	Glide glide;
+	const double Frame = 1.0 / 60;
+	double stepped = 0; // when the glide was last moved on
+	Places places;
 	while (!quit) {
 		while (XPending(dpy)) {
 			XEvent e;
@@ -371,11 +403,14 @@ int main(int argc, char **argv)
 			}
 			case LeaveNotify: v.px = v.py = -1, dirty = true; break;
 			case ButtonPress:
-				if (e.xbutton.button == 1)
+				if (e.xbutton.button == 1) {
+					glide.stop(); // a hand on the page holds it
 					down = v.at(e.xbutton.x, e.xbutton.y), pull.press(e.xbutton.y, v.scroll);
-				else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
-					v.scroll = wheel(v.scroll, e.xbutton.button == 4 ? -90 : 90, v.scroll_max);
-					dirty = true;
+				} else if (e.xbutton.button == 4 || e.xbutton.button == 5) {
+					const bool still = !glide.on;
+					glide.push(v.scroll, e.xbutton.button == 4 ? -90 : 90, v.scroll_max);
+					if (still && glide.on)
+						stepped = seconds() - Frame; // it moves in the very next drawing
 				}
 				break;
 			case ButtonRelease:
@@ -396,21 +431,19 @@ int main(int argc, char **argv)
 		}
 		if (quit) // nothing else may come: the poll below would hold the closed window until the pointer moves
 			break;
+		if (int(m.page) != places.page) { // another page has its own place
+			v.scroll = places.turn(int(m.page), int(Page::Library), v.scroll);
+			glide.stop(), dirty = true;
+		}
+		if (glide.on) {
+			if (const double now = seconds(); now - stepped >= Frame * .9) {
+				v.scroll = glide.step(v.scroll, now - stepped);
+				stepped = now, dirty = true;
+			}
+		}
 		if (dirty) {
 			dirty = false;
-			covers.folder = m.art;
-			covers.kept = m.busy == "play" ? 0 : Covers::Kept;
-			if (m.pictures_due)
-				m.pictures_due = false, covers.due();
-			covers.begin();
-			cairo_t *cr = cairo_create(screen);
-			cairo_push_group(cr); // at once, without a flicker
-			v.draw(cr, w, h, m);
-			cairo_pop_group_to_source(cr);
-			cairo_paint(cr);
-			cairo_destroy(cr);
-			cairo_surface_flush(screen);
-			XFlush(dpy);
+			draw(false);
 			dirty = covers.next();
 		}
 		// Steam's library follows what is installed; nothing here waits for it
@@ -425,7 +458,12 @@ int main(int argc, char **argv)
 			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		poll(p, 6, dirty ? 0 : -1);
+		// a page that glides is drawn 60 times a second and a spinner 20; with neither, nothing wakes this program
+		int wait = v.spins.empty() ? -1 : 50;
+		if (glide.on)
+			wait = std::max(1, int((stepped + Frame - seconds()) * 1000));
+		if (!poll(p, 6, dirty ? 0 : wait) && !dirty && !glide.on)
+			draw(true);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
 				run(m.ended());

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -21,12 +23,43 @@ struct Game {
 	bool refused() const { return error == "no-version" || error == "not-owned" || error == "32-bit" || error == "cpu"; }
 };
 
-enum class Page { Start, Engine, SignIn, Library, Game, About, Files };
+enum class Page { Start, Engine, SignIn, Library, Game, About, Files, Downloads };
+
+//! Which of the games the library shows: one long list was not practical to look through (#219)
+enum class Filter { All, Installed, NotInstalled };
+static const char *const FilterNames[] = {"all", "installed", "not-installed"}; // as the file keeps the choice
+
+//! The choice is kept from one start to the next; anything else in the file, or no file, is all the games.
+inline Filter load_filter(const std::string &file)
+{
+	std::ifstream f(file);
+	std::string name;
+	f >> name;
+	for (int i = 0; i < 3; i++)
+		if (name == FilterNames[i])
+			return Filter(i);
+	return Filter::All;
+}
+inline void save_filter(const std::string &file, Filter filter)
+{
+	std::error_code e; // nowhere to write it: the choice lasts as long as the window
+	std::filesystem::create_directories(std::filesystem::path(file).parent_path(), e);
+	std::ofstream(file) << FilterNames[int(filter)] << '\n';
+}
 
 //! An APK or a ZIP on the headset that can be installed (encore-setup.py files)
 struct File {
 	std::string path, name;
 	uint64_t bytes = 0;
+};
+
+//! What was downloaded or installed since the window opened (#219): one program runs at a time, so only the first can be under way
+struct Download {
+	enum State { Active, Done, Failed, Stopped };
+	std::string id, name; // an APK has no id until it is installed
+	State state = Active;
+	std::string error;    // Failed: a word of encore-cli's
+	uint64_t done = 0, total = 0, bytes = 0;
 };
 
 //! A program to run: main.cpp adds the path. `stop`: end the one that runs.
@@ -43,8 +76,11 @@ struct Model {
 	std::string art; // the folder of the games' pictures, encore-cli's
 	std::vector<Game> games;
 	std::vector<File> files;
+	std::vector<Download> downloads; // newest first
+	Page before_downloads = Page::Library, came = Page::Library; // where "Back" goes: from the downloads, from a game's page
 	std::string adding; // the file that is being installed
 	int chosen = -1;
+	Filter filter = Filter::All;
 	uint64_t free = 0;
 	bool listed = false; // Meta answered since the start
 	std::string error;   // of the page: the engine, the account, the library
@@ -58,6 +94,45 @@ struct Model {
 	bool front_due = false; // a game did not run, or not to its end: the window that says why is brought in front (main.cpp)
 	bool sure = false; // "Uninstall" was pressed once: a laser presses the wrong button easily
 
+	//! The games the library shows, by their place in `games`. A download that stopped half way is not installed.
+	std::vector<int> shown() const
+	{
+		std::vector<int> v;
+		for (size_t i = 0; i < games.size(); i++)
+			if (filter == Filter::All || games[i].installed == (filter == Filter::Installed))
+				v.push_back(int(i));
+		return v;
+	}
+	//! What the page waits for, as the key of its word; null when it waits for nothing. The view draws something that turns
+	//! there for as long (#219): before, nothing said that anything was on its way. A progress bar that has a total says it itself.
+	const char *loading() const
+	{
+		if (busy.empty())
+			return nullptr;
+		if (busy == "sign-out")
+			return "loading";
+		switch (page) {
+		case Page::Start: return "loading";
+		case Page::Engine: return busy == "engine" && !total ? "engineRun" : nullptr;
+		case Page::SignIn: return url.empty() ? "loading" : nullptr;
+		case Page::Library: return busy == "library" || busy == "status" ? "loading" : nullptr;
+		case Page::Files: return busy == "files" ? "loading" : busy == "add" && !total ? "installing" : nullptr;
+		case Page::Game: {
+			if (chosen < 0 || chosen >= int(games.size()))
+				return nullptr;
+			const Game &g = games[chosen];
+			if (busy_id == g.id && busy == "remove")
+				return "removing";
+			if (busy_id == g.id && busy == "play")
+				return playing ? nullptr : "starting";
+			if (busy_id == g.id && busy == "install")
+				return total ? nullptr : "installing";
+			// its own question, or one that is in the way of it (asked when that one ends)
+			return !g.installed && !g.checked && (busy == "details" || busy == "library") ? "loading" : nullptr;
+		}
+		default: return nullptr;
+		}
+	}
 	//! An empty library says "Loading" or that it is empty; after a failure Meta answered nothing, and it says neither.
 	bool says_what_is_listed() const { return listed || error.empty() || busy == "library"; }
 
@@ -116,6 +191,7 @@ struct Model {
 			return {};
 		error.clear();
 		adding = files[i].name;
+		note("", adding);
 		return begin("add", "", {"cli", "add", files[i].path});
 	}
 	Command open(int i)
@@ -124,6 +200,8 @@ struct Model {
 			return {};
 		chosen = i;
 		sure = false;
+		if (page != Page::Game)
+			came = page == Page::Downloads ? page : Page::Library;
 		page = Page::Game;
 		auto &g = games[i];
 		if (!busy.empty() || g.checked || g.installed)
@@ -137,6 +215,7 @@ struct Model {
 		if (!g || !busy.empty() || g->installed)
 			return {};
 		g->error.clear();
+		note(g->id, g->name);
 		return begin("install", g->id, {"cli", "install", g->id});
 	}
 	Command play()
@@ -171,8 +250,32 @@ struct Model {
 	{
 		if (page == Page::About)
 			page = before;
+		else if (page == Page::Downloads)
+			page = before_downloads == Page::Game && !current() ? Page::Library : before_downloads;
+		else if (page == Page::Game && came == Page::Downloads)
+			page = came, came = Page::Library;
 		else if (page == Page::Game || (page == Page::Files && busy != "add"))
 			page = Page::Library, error.clear();
+	}
+	void show_downloads()
+	{
+		if (page != Page::Downloads)
+			before_downloads = page;
+		page = Page::Downloads;
+	}
+	//! The game of an entry in the downloads, when the library still has it: its page
+	Command open_download(int i)
+	{
+		if (i < 0 || i >= int(downloads.size()))
+			return {};
+		for (size_t g = 0; g < games.size(); g++)
+			if (games[g].id == downloads[i].id) {
+				// "Back" from there comes here, and from here must not lead to a game's page again, round and round
+				if (before_downloads == Page::Game)
+					before_downloads = Page::Library;
+				return open(int(g));
+			}
+		return {};
 	}
 	void about()
 	{
@@ -188,8 +291,11 @@ struct Model {
 			free = uint64_t(j["free"].number);
 		if (j.has("url"))
 			url = j["url"].text;
-		if (j.has("total"))
+		if (j.has("total")) {
 			done = uint64_t(j["done"].number), total = uint64_t(j["total"].number);
+			if (busy == "install" || busy == "add")
+				downloads.front().done = done, downloads.front().total = total;
+		}
 		if (j.has("started"))
 			playing = true;
 		if (j.has("ok") || j.has("error"))
@@ -198,10 +304,33 @@ struct Model {
 	//! The program ended. What to run next, if anything.
 	Command ended()
 	{
+		const std::string id = busy_id;
+		const bool stopped = stopping;
+		Command c = answered();
+		// a game's page opened while another question ran has not asked its own yet, and waited for nothing for ever
+		if (c.none() && !stopped && page == Page::Game)
+			if (const Game *g = current(); g && g->id != id && !g->installed && !g->checked && g->error.empty())
+				return open(chosen);
+		return c;
+	}
+
+private:
+	Command answered()
+	{
 		const std::string what = busy, id = busy_id;
 		Json j = last;
 		const bool ok = bool(j["ok"]), stopped = stopping || j["error"].text == "cancelled";
 		const std::string word = ok || stopped ? "" : j["error"].text.empty() ? "stopped" : j["error"].text;
+		if (what == "install" || what == "add") {
+			if (what == "add" && ok)
+				forget(j["id"].text); // the same app, installed again
+			Download &d = downloads.front();
+			d.state = ok ? Download::Done : stopped ? Download::Stopped : Download::Failed;
+			d.error = word;
+			d.bytes = uint64_t(j["bytes"].number);
+			if (what == "add" && ok)
+				d.id = j["id"].text, d.name = j["name"].text;
+		}
 		busy.clear(), busy_id.clear(), url.clear();
 		done = total = 0;
 		playing = stopping = false;
@@ -274,8 +403,14 @@ struct Model {
 			g.bytes = uint64_t(j["bytes"].number);
 			g.installed = g.local = true;
 			for (size_t i = 0; i < games.size(); i++)
-				if (games[i].id == added)
-					chosen = int(i), page = Page::Game;
+				if (games[i].id == added) {
+					chosen = int(i);
+					// who looks at the downloads stays there, and does not come back to the list of files
+					if (page == Page::Downloads)
+						before_downloads = Page::Library;
+					else
+						page = Page::Game, came = Page::Library;
+				}
 			steam_due = pictures_due = true;
 			return {};
 		}
@@ -322,6 +457,7 @@ struct Model {
 				g->installed = g->partial = false;
 				g->bytes = 0;
 				pictures_due = true; // they went with it; its tile has one again
+				forget(id);          // it is not "installed" any more
 				if (g->local) {      // nothing lists it any more
 					games.erase(games.begin() + (g - games.data()));
 					chosen = -1;
@@ -335,9 +471,22 @@ struct Model {
 		return {};
 	}
 
-private:
 	Json last;
 
+	//! Forgets what an earlier download of that game said; the one under way stays
+	void forget(const std::string &id)
+	{
+		for (size_t i = downloads.size(); i--;)
+			if (!id.empty() && downloads[i].id == id && downloads[i].state != Download::Active)
+				downloads.erase(downloads.begin() + i);
+	}
+	void note(const std::string &id, const std::string &name)
+	{
+		forget(id);
+		Download d;
+		d.id = id, d.name = name;
+		downloads.insert(downloads.begin(), d);
+	}
 	Command begin(const char *what, const std::string &id, std::vector<std::string> args)
 	{
 		busy = what, busy_id = id;

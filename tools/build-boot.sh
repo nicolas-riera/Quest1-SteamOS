@@ -5,7 +5,7 @@
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch + kernel/fan-full.patch
-#     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
+#     + kernel/fan-panels.patch + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/kgsl-map-retry.patch + kernel/kgsl-starve.patch + kernel/vidc-output-buffers.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
@@ -101,6 +101,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/fan-standby.patch"
 	# a hot headset that powers off holds the fan at full speed (/sys/class/hwmon/hwmon*/full)
 	git -C kernel apply "$P/kernel/fan-full.patch"
+	# the panels' power no longer stops the fan for a second (the poll above decides its speed, panels on or off)
+	git -C kernel apply "$P/kernel/fan-panels.patch"
 	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
 	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
 	git -C kernel apply "$P/kernel/ion-pool-cap.patch"

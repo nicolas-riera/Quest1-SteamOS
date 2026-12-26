@@ -34,7 +34,7 @@
  "enc-bytes": "967 Mo",
  "enc-cancel": "Annuler",
  "enc-credit": "Encore n'est pas lié à Meta. Son moteur de jeu vient de Venture, de Villagers654 et ses contributeurs, sous licence GPL-3.0-or-later. L'appli elle-même est sous licence MIT.",
- "enc-d1": "Connecte-toi sur la page de Meta : la bibliothèque montre les jeux de ton compte qui ont une version pour le Quest 1. Ou installe un APK à toi.",
+ "enc-d1": "Connecte-toi sur la page de Meta : la bibliothèque montre les jeux de ton compte qui ont une version pour le Quest 1. Ou installe un APK à toi. La bibliothèque d'Encore peut n'afficher que les jeux installés, et ses téléchargements ont leur propre page.",
  "enc-d2": "Le code du jeu tourne sur le processeur du casque lui-même, avec le pilote graphique du casque.",
  "enc-d3": "Chaque jeu installé y a sa fiche, avec son nom et ses images, et la perd quand tu le désinstalles.",
  "enc-d4": "Une fois sa fenêtre fermée, plus rien d'Encore ne tourne.",

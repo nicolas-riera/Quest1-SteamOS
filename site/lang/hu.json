@@ -34,7 +34,7 @@
  "enc-bytes": "967 MB",
  "enc-cancel": "Mégse",
  "enc-credit": "Az Encore nem áll kapcsolatban a Metával. Játékmotorja a Venture-ből készült (Villagers654 és közreműködői), GPL-3.0-or-later licenccel. Maga az alkalmazás MIT licencű.",
- "enc-d1": "Jelentkezz be a Meta oldalán: a könyvtár a fiókod Quest 1-es változattal rendelkező játékait mutatja. Vagy telepíts saját APK-t.",
+ "enc-d1": "Jelentkezz be a Meta oldalán: a könyvtár a fiókod Quest 1-es változattal rendelkező játékait mutatja. Vagy telepíts saját APK-t. Az Encore könyvtára csak a telepített játékokat is tudja mutatni, a letöltéseknek pedig saját oldaluk van.",
  "enc-d2": "A játék kódja közvetlenül a headset processzorán fut, a headset saját grafikus illesztőprogramjával.",
  "enc-d3": "Minden telepített játék kap ott egy bejegyzést névvel és képekkel, és eltávolításkor el is tűnik.",
  "enc-d4": "Az ablak bezárása után az Encore-ból semmi sem fut tovább.",

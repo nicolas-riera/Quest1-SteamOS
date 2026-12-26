@@ -1,0 +1,23 @@
+--- a/drivers/platform/oculus/vs1-board.c
++++ b/drivers/platform/oculus/vs1-board.c
+@@ -652,13 +652,17 @@ static int fb_notifier_callback(struct notifier_block *self,
+ 		mutex_lock(&ctx->lock);
+ 		if (*blank == FB_BLANK_UNBLANK) {
+ 			ctx->is_screen_on = true;
+-			if (!ctx->full)
++			if (!ctx->full && !ctx->pwm_value)
+ 				fan_set_pwm_locked(ctx, ctx->last_reported_pwm);
+ 		} else if (*blank == FB_BLANK_POWERDOWN ||
+ 		    *blank == FB_BLANK_VSYNC_SUSPEND) {
++			/*
++			 * Quest1-SteamOS: the speed is fan_poll_tz's, panels on or off. It was set to 0 here, and the poll
++			 * put it back within a second: the fan stopped and started again each time the panels were
++			 * powered down (the headset taken off, another refresh rate, a restart of SteamVR; heard by the
++			 * owner, 2026-12-26). A headset that sleeps stops it by `standby`.
++			 */
+ 			ctx->is_screen_on = false;
+-			if (!ctx->full)
+-				fan_set_pwm_locked(ctx, 0);
+ 		}
+ 		mutex_unlock(&ctx->lock);
+ 	}

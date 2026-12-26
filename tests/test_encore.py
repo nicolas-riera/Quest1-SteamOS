@@ -387,6 +387,29 @@ int main(int, char **argv)
 	unlink((to + "/portrait.jpg").c_str());
 	assert(!symlink("/dev/full", (to + "/portrait.jpg").c_str()));
 	assert(art("Paper Lanterns", "", to) == 1);
+	// something turns on the page for as long as it waits, and nothing does after: idle costs nothing
+	Model m;
+	View v;
+	cairo_surface_t *screen = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1280, 800);
+	cairo_t *cr = cairo_create(screen);
+	auto spins = [&] { return v.draw(cr, 1280, 800, m), !v.spins.empty(); };
+	auto say = [&](const char *line) { m.line(Json::parse(line)); return m.ended(); };
+	m.start();
+	assert(spins());
+	say(R"({"ok":true})");
+	say(R"({"ok":true,"account":"A","installed":[]})");
+	assert(spins()); // an empty library on its way
+	say(R"({"ok":true,"games":[{"id":"1","name":"One"}]})");
+	assert(!spins());
+	m.refresh();
+	assert(spins()); // and over games that are there already
+	say(R"({"ok":true,"games":[{"id":"1","name":"One"}]})");
+	m.open(0);
+	assert(spins());
+	say(R"({"error":"offline"})");
+	assert(!spins());
+	cairo_destroy(cr);
+	cairo_surface_destroy(screen);
 	puts("ok");
 }
 """
@@ -480,6 +503,10 @@ def used_words():
     words = set(re.findall(r'words\((?:[^()"]*\? )?"([\w.]+)"', view)) | set(re.findall(r': "(\w+)"[,)]', view))
     words -= {"Encore"}  # its name, the same in every language
     words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
+    words |= set(re.findall(r'"(filter[A-Z]\w+)"', view))
+    model = (ENCORE / "model.h").read_text(encoding="utf-8")
+    waits = model[model.index("const char *loading()"):model.index("//! An empty library")]  # shown as words(wait)
+    words |= set(re.findall(r'(?:return|\?|nullptr :) "(\w+)"', waits))
     return {w for w in words if w != "error."}
 
 
@@ -592,6 +619,49 @@ def test_a_recenter_puts_the_origin_under_the_head(build_native):
         for (const P& o : {floor, local}) assert(near(o.orientation.x, 0) && near(o.orientation.z, 0) && near(heading(o.orientation), pi / 2));
     }""", flags=["-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_hand_without_its_controller_is_a_free_hand(build_native):
+    """encore/free_hands.h: SteamVR is asked four times a second, only for a game that tracks hands, and one that cannot say changes nothing."""
+    exe = build_native('#include "encore/free_hands.h"\n#include <cassert>\n' + r"""
+        int main() {
+          using A = std::array<bool, 3>;
+          encore::FreeHands h;
+          int asked = 0;
+          auto says = [&](A a) { return [&asked, a] { ++asked; return a; }; };
+          std::int64_t t = 1'000'000'000;
+          assert(!h.update(t, true, says({true, false, false})) && asked == 1);
+          assert(!h.update(t + 1'000'000, true, says({true, true, true})) && asked == 1);
+          assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, false})) && h.free[0] && !h.free[1]);
+          assert(!h.update(t += encore::kFreeHandsEvery, true, says({true, true, false})));
+          assert(!h.update(t += encore::kFreeHandsEvery, true, says({false, false, false})) && h.free[0]);
+          assert(h.update(t += encore::kFreeHandsEvery, true, says({true, false, false})) && !h.free[0]);
+          assert(!h.update(t += encore::kFreeHandsEvery, false, says({true, true, true})) && !h.free[1]);
+          // the game gave up its trackers: it gets its controllers back
+          assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, true})) && h.free[1]);
+          asked = 0;
+          assert(h.update(t += encore::kFreeHandsEvery, false, says({true, true, true})) && !h.free[1] && !asked);
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
+    """encore/hand_shape.h: 17 to 20 cm to the middle finger's tip, each finger's joints further and further out, the knuckles 8 to 10 cm away."""
+    exe = build_native('#include "encore/hand_shape.h"\n#include <cassert>\n#include <cmath>\n' + r"""
+        int main() {
+          const auto& h = encore::kHand;
+          assert(h[15].z > .17f && h[15].z < .20f);
+          for (int first : {2, 6, 11, 16, 21})
+            for (int j = first + 1; j < first + (first == 2 ? 4 : 5); ++j) {
+              const float bone = std::hypot(h[j].x - h[j - 1].x, h[j].z - h[j - 1].z);
+              assert(h[j].z > h[j - 1].z && bone > .017f && bone < .065f);
+            }
+          for (int k : encore::kKnuckles) assert(std::hypot(h[k].x, h[k].z) > .08f && std::hypot(h[k].x, h[k].z) < .10f);
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/35-free-hands.patch").read_text(encoding="utf-8")
+    added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+"))
+    assert "follow_free_hands();" in added and "encore::kKnuckles" in added
 
 
 def test_both_of_a_games_apis_follow_a_recenter():

@@ -34,7 +34,7 @@
  "enc-bytes": "967 Mt",
  "enc-cancel": "Peruuta",
  "enc-credit": "Encore ei liity Metaan. Sen pelimoottori on tehty Venturesta (Villagers654 ja muut tekijät), lisenssi GPL-3.0-or-later. Itse sovellus on MIT-lisensoitu.",
- "enc-d1": "Kirjaudu Metan sivulla: kirjasto näyttää tilisi pelit, joista on versio Quest 1:lle. Tai asenna oma APK.",
+ "enc-d1": "Kirjaudu Metan sivulla: kirjasto näyttää tilisi pelit, joista on versio Quest 1:lle. Tai asenna oma APK. Encoren kirjasto voi näyttää vain asennetut pelit, ja latauksilla on oma sivunsa.",
  "enc-d2": "Pelin koodi ajetaan lasien omalla suorittimella ja lasien omalla näytönohjaimen ajurilla.",
  "enc-d3": "Jokainen asennettu peli saa sinne oman kohtansa nimineen ja kuvineen, ja se poistuu, kun poistat pelin.",
  "enc-d4": "Kun ikkuna on suljettu, mitään Encoresta ei jää käyntiin.",
