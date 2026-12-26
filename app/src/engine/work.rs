@@ -317,15 +317,16 @@ impl Work {
             super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
             tools::refill_starts(&serial);
             tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
-            let start = Instant::now();
+            let mut unseen = Unseen::new(tell, UNSEEN, 300);
             agent = Agent::of(&serial);
             while !agent.ours() {
-                let s = start.elapsed().as_secs();
-                if s > 150 {
+                // (back in its bootloader: the installer's Linux did not hold)
+                if unseen.over() || unseen.said && tools::fastboot_devices().contains(&serial) {
                     return Err(Fault::Told("err-installer", Vec::new()));
                 }
                 self.stop.sleep(800)?;
             }
+            unseen.back();
             tell(Event::Done("boot".into()));
         }
         // from here on this very one, also when nobody knew its number until now
@@ -348,12 +349,16 @@ impl Work {
     /// number: one that runs SteamOS only tells it there.
     pub(super) fn bootloader(&self, serial: &str, others: Vec<String>) -> Res<String> {
         let mine = |s: &String| mine(serial, &others, s, |s| tools::getvar(s, "product"));
-        let end = Instant::now() + Duration::from_secs(180);
         let mut asked: Option<Instant> = None;
-        while Instant::now() < end {
+        let mut unseen = Unseen::new(&self.tell, UNSEEN, 600);
+        loop {
             // never another device: only the one that was chosen, or what calls itself an Oculus Quest
             if let Some(s) = tools::fastboot_devices().into_iter().find(mine) {
+                unseen.back();
                 return Ok(s);
+            }
+            if unseen.over() {
+                return Err(Fault::Told("err-fastboot", Vec::new()));
             }
             // asked again when it is still there after a while
             if asked.is_none_or(|a| a.elapsed() > Duration::from_secs(40)) {
@@ -371,7 +376,6 @@ impl Work {
             }
             self.stop.sleep(700)?;
         }
-        Err(Fault::Told("err-fastboot", Vec::new()))
     }
 
     /// Once the installer said it goes back there.
@@ -682,6 +686,46 @@ fn runs(who: &str) -> bool {
     headset::link() == headset::Link::On && (who.is_empty() || !matches!(headset::run(who, "true"), Err(Fault::Told("other-headset", _))))
 }
 
+/// How long a headset that restarts may stay away before the user is told to take the cable out and in: it is on its new screen
+/// long before, and what is late is its USB (#215, a tester's boot menu that Windows never saw).
+const UNSEEN: u64 = 60;
+
+/// A headset that must come back on USB after a restart.
+struct Unseen<'a> {
+    tell: &'a Tell,
+    start: Instant,
+    after: Duration,
+    end: Duration,
+    said: bool,
+}
+
+impl<'a> Unseen<'a> {
+    fn new(tell: &'a Tell, after: u64, end: u64) -> Self {
+        Self { tell, start: Instant::now(), after: Duration::from_secs(after), end: Duration::from_secs(end), said: false }
+    }
+
+    /// Asked at each look that did not find it: is it time to give up?
+    fn over(&mut self) -> bool {
+        if !self.said && self.start.elapsed() >= self.after {
+            self.said = true;
+            crate::logs::line(&format!("the headset is not on USB after {} s; the PC has: {}", self.after.as_secs(), crate::sys::usb()));
+            (self.tell)(Event::Lost(true));
+        }
+        let over = self.start.elapsed() >= self.end;
+        if over {
+            crate::logs::line(&format!("given up after {} s; the PC has: {}", self.end.as_secs(), crate::sys::usb()));
+            self.back();
+        }
+        over
+    }
+
+    fn back(&mut self) {
+        if std::mem::take(&mut self.said) {
+            (self.tell)(Event::Lost(false));
+        }
+    }
+}
+
 /// The headsets that are in their bootloader while this one is known to be somewhere else, when its number is not known: none of
 /// them is it, and one of them would be written in its place.
 fn others(serial: &str) -> Vec<String> {
@@ -901,6 +945,26 @@ mod tests {
         assert_eq!(parse(r#"@tunnel {"to": "x"}"#), None);
         assert_eq!(parse("Optional dependencies for vlc"), None);
         assert_eq!(parse(&"x".repeat(9000)), Some(Event::Log("x".repeat(300))));
+    }
+
+    /// #215: the boot menu was on the headset and never on the PC's USB; the app waited 3 min without a word, then said it did not go there.
+    #[test]
+    fn a_headset_that_does_not_come_back_on_usb_is_told_then_waited_for() {
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let to = said.clone();
+        let tell: Tell = Arc::new(move |e| to.lock().unwrap().push(e));
+        let mut u = Unseen::new(&tell, 60, 600);
+        assert!(!u.over() && said.lock().unwrap().is_empty(), "a restart takes a while");
+        u.back();
+        assert!(said.lock().unwrap().is_empty(), "nothing to take back");
+        u.after = Duration::ZERO;
+        assert!(!u.over() && !u.over());
+        assert_eq!(*said.lock().unwrap(), [Event::Lost(true)]);
+        u.back();
+        assert_eq!(*said.lock().unwrap(), [Event::Lost(true), Event::Lost(false)]);
+        u.end = Duration::ZERO;
+        assert!(u.over());
+        assert_eq!(said.lock().unwrap().last(), Some(&Event::Lost(false)), "the error has its own page");
     }
 
     /// A headset's installer whose last job was `job`, now `state`: what it was asked with POST comes back.
