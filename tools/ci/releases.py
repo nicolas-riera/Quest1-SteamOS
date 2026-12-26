@@ -171,11 +171,20 @@ def check(folder, names=FILES):
     return man
 
 
-def fetch(hub, tag, folder, names=FILES):
+def fetch(hub, tag, folder, names=FILES, tries=1, wait=10):
+    """tries: how often it is asked for. A push to main replaces the test version's files one after the other, for some 15 s: one is missing
+    then, or is not the manifest's (2026-12-26: a run that had passed failed on that at its verdict)."""
     os.makedirs(folder, exist_ok=True)
-    for f in (MANIFEST, *names):
-        hub.download(tag, f, folder)
-    return check(folder, names)
+    for left in range(tries - 1, -1, -1):
+        try:
+            for f in (MANIFEST, *names):
+                hub.download(tag, f, folder)
+            return check(folder, names)
+        except (OSError, Refused) as e:
+            if not left:
+                raise
+            print("%s: asked for again in %d s" % (e, wait), file=sys.stderr)
+            time.sleep(wait)
 
 
 def keep(hub, folder):
@@ -526,7 +535,7 @@ def main():
         elif a.cmd == "candidate":
             candidate(GitHub(), a.dir)
         elif a.cmd == "fetch":
-            print(fetch(GitHub(), a.tag, a.dir)["commit"])
+            print(fetch(GitHub(), a.tag, a.dir, tries=6)["commit"])
         elif a.cmd == "mark":
             GitHub().set_verdict(read_manifest(a.dir)["commit"], a.state,
                                  "manifest " + sha256(os.path.join(a.dir, MANIFEST)), a.url)

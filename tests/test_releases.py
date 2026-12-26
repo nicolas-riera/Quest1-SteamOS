@@ -445,6 +445,29 @@ def test_owners():
     releases.owner("nicolas-riera")  # the repository's own file
 
 
+def test_a_test_version_that_is_being_replaced_is_asked_for_again(w):
+    """The files of a push take the place of the last one's while another run reads them (2026-12-26: "no assets match")."""
+    w.push(1)
+    files, asked = w.hub.rel["test"]["files"], []
+    old, plain = files["installer.img"], w.hub.download
+
+    def download(tag, name, folder):
+        asked.append(name)
+        if name == "installer.img":  # gone, then the new one beside the old manifest, then whole
+            n = asked.count(name)
+            files.pop(name, None)
+            if n > 1:
+                files[name] = b"of the next push" if n == 2 else old
+        plain(tag, name, folder)
+
+    w.hub.download = download
+    assert releases.fetch(w.hub, "test", str(w.tmp / "f"), tries=3, wait=0) == releases.read_manifest(str(w.tmp / "f"))
+    assert asked.count("installer.img") == 3
+    asked.clear()
+    with pytest.raises(OSError):  # and not for ever
+        releases.fetch(w.hub, "test", str(w.tmp / "f"), tries=1, wait=0)
+
+
 def test_keep_takes_back_what_was_not_built(w):
     w.push(1)
     d = w.tmp / "next"
