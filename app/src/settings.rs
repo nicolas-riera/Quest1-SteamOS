@@ -110,6 +110,13 @@ impl Settings {
         self.installed = !self.headsets.is_empty();
     }
 
+    /// Horizon OS was put back on this one. One that is not in the list takes no other one out of it, but one whose number was never kept;
+    /// "": it did not say its number, so it is the one that everything acts on.
+    pub fn left(&mut self, serial: &str) {
+        let who = if serial.is_empty() { self.chosen.clone() } else { self.headsets.iter().map(|k| &k.serial).find(|s| *s == serial).cloned().unwrap_or_default() };
+        self.gone(&who);
+    }
+
     /// The app no longer knows of it; nothing is done to the headset nor to its backups. True when it was the last one: the app is as new.
     pub fn forget(&mut self, serial: &str) -> bool {
         self.gone(serial);
@@ -277,6 +284,26 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         assert!(!text.contains("last_backup") && !text.contains("\"headset\""));
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap().renewed(), s);
+    }
+
+    #[test]
+    fn horizon_os_on_one_that_is_not_in_the_list() {
+        let list = |s: &Settings| s.headsets.iter().map(|k| k.serial.clone()).collect::<Vec<_>>();
+        let mut s = Settings::default();
+        s.saw(k("A", 64));
+        s.chosen = "A".into();
+        s.left("B"); // (installed from another PC)
+        assert_eq!((list(&s), s.chosen.as_str(), s.installed), (vec!["A".to_string()], "A", true));
+        // it did not say its number: the one that is shown
+        s.saw(k("C", 64));
+        s.left("");
+        assert_eq!((list(&s), s.chosen.as_str()), (vec!["C".to_string()], "C"));
+        s.left("C");
+        assert!(list(&s).is_empty() && s.chosen.is_empty() && !s.installed);
+        // one that an older app kept without its number may be any
+        s.saw(k("", 64));
+        s.left("B");
+        assert!(!s.installed);
     }
 
     #[test]

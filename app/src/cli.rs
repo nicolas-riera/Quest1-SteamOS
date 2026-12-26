@@ -878,8 +878,7 @@ impl Cli {
         self.kept(&bar, &serial);
         r?;
         settings::whole(&serial);
-        let gone = if self.set.lists(&serial) { serial } else { self.set.chosen.clone() };
-        self.set.gone(&gone);
+        self.set.left(&serial);
         settings::save(&self.set);
         println!("{} {} {}", good("✓"), good(&t("horizon-back")), t(if from.is_some() { "horizon-back-end" } else { "horizon-new-end" }));
         Ok(())

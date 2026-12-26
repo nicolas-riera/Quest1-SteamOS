@@ -1755,8 +1755,7 @@ impl State {
                     settings::whole(&self.job_who);
                 }
                 if job == Job::Horizon {
-                    let who = if self.settings.lists(&self.job_who) { self.job_who.clone() } else { self.settings.chosen.clone() };
-                    self.settings.gone(&who);
+                    self.settings.left(&self.job_who);
                     settings::save(&self.settings);
                     self.known = None;
                 }
