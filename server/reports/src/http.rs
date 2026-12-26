@@ -128,9 +128,11 @@ pub fn write(stream: &mut TcpStream, response: &Response, until: Instant) {
         429 => "Too Many Requests",
         _ => "Service Unavailable",
     };
+    // same-origin, not no-referrer: with that one a browser sends the admin page's own forms with "Origin: null", and the
+    // sign-in was refused (Edge, 2026-12-26)
     let mut head = format!(
         "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
-         X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n",
+         X-Frame-Options: DENY\r\nReferrer-Policy: same-origin\r\n",
         response.status,
         response.body.len()
     );

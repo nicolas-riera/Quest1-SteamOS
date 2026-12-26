@@ -63,6 +63,16 @@ fn without_a_password_nothing_opens_it() {
     assert!(save_password(&p.s.dir, "short").is_err());
 }
 
+/// "no-referrer" makes a browser send the page's own forms with "Origin: null", which is refused as another site's
+#[test]
+fn a_browser_may_say_where_our_forms_come_from() {
+    let p = start();
+    assert!(p.get("/", "").contains("Referrer-Policy: same-origin\r\n"));
+    let h = &p.host;
+    let null = format!("Host: {h}\r\nOrigin: null\r\nContent-Type: application/x-www-form-urlencoded\r\n");
+    assert_eq!(status(&p.send("POST", "/login", &null, "password=x")), 403);
+}
+
 #[test]
 fn the_password_is_kept_as_argon2id_and_shown_nowhere() {
     let p = start();
