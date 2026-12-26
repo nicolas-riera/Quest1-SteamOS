@@ -140,6 +140,29 @@ void View::bar(double x, double y, double w, double part)
 		box(x, y, std::max(10.0, w * std::min(1.0, part)), 10, 5, Accent);
 }
 
+void View::spinner(double cx, double cy, double r)
+{
+	const double at = std::fmod(now * 5, 2 * M_PI);
+	cairo_set_line_width(cr, r / 4);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	color(cr, Border);
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+	cairo_stroke(cr);
+	color(cr, Accent);
+	cairo_arc(cr, cx, cy, r, at, at + M_PI * .7);
+	cairo_stroke(cr);
+	const double reach = r * 1.25 + 1;
+	spins.push_back({cx - reach, cy - reach, 2 * reach, 2 * reach});
+}
+
+void View::waiting(double cx, double y, const std::string &word)
+{
+	const double r = 26, gap = 24, w = text_width(word, 30, true), all = 2 * r + gap + w;
+	spinner(cx - all / 2 + r, y + 32, r);
+	text(cx - all / 2 + 2 * r + gap, y + 11, word, 30, Text, 0, true);
+}
+
 //! Encore's sign: a play mark, and the arrow that goes round again (encore.svg)
 void View::mark(double x, double y, double s)
 {
@@ -257,13 +280,17 @@ void View::middle(const Model &m)
 	y += 156;
 	const bool engine = m.page == Page::Engine;
 	if (m.page == Page::Start) {
-		text(x, y, words("loading"), 24, Dim, 0, false, 1);
+		if (const char *wait = m.loading())
+			waiting(x, y, words(wait));
 		return;
 	}
 	if (!m.error.empty())
 		text(x, y + 160, words("error." + m.error), 22, Bad, W - 2 * Margin, false, 1, 2);
 	if (engine && m.busy == "engine") {
-		text(x, y, words("engineRun"), 26, Text, 0, true, 1);
+		if (const char *wait = m.loading())
+			waiting(x, y - 16, words(wait));
+		else
+			text(x, y, words("engineRun"), 26, Text, 0, true, 1);
 		bar(x - 260, y + 56, 520, m.total ? double(m.done) / m.total : 0);
 		text(x, y + 78, percent(m.done, m.total), 20, Dim, 0, false, 1);
 		const std::string c = words("cancel");
@@ -277,8 +304,10 @@ void View::middle(const Model &m)
 		const double wa = text_width(a, 20, true) + 48, wc = text_width(c, 20, true) + 48, all = wa + 16 + wc;
 		button(x - all / 2, y + 84, a, Act::Page);
 		button(x - all / 2 + wa + 16, y + 84, c, Act::Cancel, 0, 0, !m.stopping);
+	} else if (const char *wait = m.loading()) {
+		waiting(x, y, words(wait));
 	} else {
-		const std::string in = m.busy.empty() ? words("signIn") : words("loading");
+		const std::string in = words("signIn");
 		button(x - (text_width(in, 20, true) + 48) / 2, y + 40, in, Act::SignIn, 1, 0, m.busy.empty());
 	}
 }
@@ -295,7 +324,8 @@ void View::library(const Model &m)
 		button(W - Margin - text_width(again, 20, true) - 48, y0, again, Act::Refresh, 0, 0, m.busy.empty());
 		y0 += 76;
 	}
-	if (m.games.empty() && m.account.empty()) {
+	const char *wait = m.loading();
+	if (m.games.empty() && m.account.empty() && !wait) {
 		mark(W / 2 - 60, H / 2 - 190, 120);
 		const std::string in = words("signIn"), add = words("add");
 		const double wi = text_width(in, 20, true) + 48, wa = text_width(add, 20, true) + 48, all = wi + 16 + wa;
@@ -304,10 +334,13 @@ void View::library(const Model &m)
 		return;
 	}
 	if (m.games.empty()) {
-		if (m.says_what_is_listed())
-			text(W / 2, H / 2 - 20, words(m.listed ? "empty" : "loading"), 24, Dim, W - 2 * Margin, false, 1);
-		if (m.busy == "library" && m.total) // the first time, each game is asked for
-			bar(W / 2 - 260, H / 2 + 30, 520, double(m.done) / m.total);
+		if (wait) {
+			waiting(W / 2, H / 2 - 50, words(wait));
+			if (m.busy == "library" && m.total) // the first time, each game is asked for
+				bar(W / 2 - 260, H / 2 + 34, 520, double(m.done) / m.total);
+		} else if (m.says_what_is_listed()) {
+			text(W / 2, H / 2 - 20, words("empty"), 24, Dim, W - 2 * Margin, false, 1);
+		}
 		return;
 	}
 	// the filters stay at the top while the games scroll under them
@@ -317,8 +350,8 @@ void View::library(const Model &m)
 		fx += button(fx, y0, words(filters[i]), Act::Filter, int(m.filter) == i ? 1 : 0, 180, true, i) + 12;
 	y0 += 76;
 	const std::vector<int> shown = m.shown();
-	if (shown.empty()) // before Meta answers, only what is installed is known
-		text(W / 2, H / 2 - 20, words(m.listed ? "filterNone" : "loading"), 24, Dim, W - 2 * Margin, false, 1);
+	if (shown.empty() && !wait && m.listed) // before Meta answers, only what is installed is known
+		text(W / 2, H / 2 - 20, words("filterNone"), 24, Dim, W - 2 * Margin, false, 1);
 	const int rows = (int(shown.size()) + across - 1) / across;
 	scroll_max = std::max(0.0, y0 + rows * (h + gap) - gap + Margin - H);
 	scroll = std::clamp(scroll, 0.0, scroll_max);
@@ -350,6 +383,18 @@ void View::library(const Model &m)
 		hits.push_back({x, from, w, y + h - from, Act::Open, i});
 	}
 	cairo_restore(cr);
+	if (wait) { // over the games that are there already: a card in the middle of the view
+		const double cw = std::max(420.0, text_width(words(wait), 30, true) + 160), ch = 120, cx = (W - cw) / 2, cy = (H - ch) / 2;
+		box(cx, cy, cw, ch, 14, Deep);
+		rounded(cr, cx + 1, cy + 1, cw - 2, ch - 2, 14);
+		color(cr, Accent);
+		cairo_set_line_width(cr, 2);
+		cairo_stroke(cr);
+		waiting(W / 2, cy + (m.total ? 16 : 28), words(wait));
+		if (m.total)
+			bar(cx + 40, cy + 92, cw - 80, double(m.done) / m.total);
+		hits.push_back({cx, cy, cw, ch, Act::Nothing, 0}); // a press on it does not open the game behind
+	}
 }
 
 void View::game(const Model &m)
@@ -384,19 +429,24 @@ void View::game(const Model &m)
 	y += 14;
 
 	const bool mine = m.busy_id == g.id, idle = m.busy.empty();
-	if (mine && m.busy == "install") {
+	const char *wait = m.loading();
+	if (wait) {
+		waiting(x + rw / 2, y, words(wait));
+		y += 82;
+		if (mine && (m.busy == "install" || m.busy == "play")) {
+			button(x, y, words(m.busy == "play" ? "quit" : "cancel"), Act::Cancel, 0, rw, !m.stopping);
+			y += 66;
+		}
+	} else if (mine && m.busy == "install") {
 		text(x, y, words("installing"), 20, Text, rw * .6, true);
 		text(x + rw, y, percent(m.done, m.total), 20, Dim, 0, false, 2);
 		bar(x, y + 36, rw, m.total ? double(m.done) / m.total : 0);
 		button(x, y + 66, words("cancel"), Act::Cancel, 0, rw, !m.stopping);
 		y += 132;
 	} else if (mine && m.busy == "play") {
-		text(x, y, words(m.playing ? "running" : "starting"), 20, Text, rw, true);
+		text(x, y, words("running"), 20, Text, rw, true);
 		button(x, y + 42, words("quit"), Act::Cancel, 0, rw, !m.stopping);
 		y += 108;
-	} else if (mine && m.busy == "remove") {
-		button(x, y, words("removing"), Act::Nothing, 0, rw, false);
-		y += 66;
 	} else if (g.installed) {
 		button(x, y, words("play"), Act::Play, 1, rw, idle);
 		button(x, y + 66, words(m.sure ? "removeSure" : "remove"), Act::Remove, 2, rw, idle);
@@ -421,8 +471,12 @@ void View::files(const Model &m)
 	if (m.busy == "add") {
 		const double cx = W / 2;
 		text(cx, H / 2 - 90, m.adding, 24, Text, w, true, 1, 2);
-		text(cx, H / 2 - 20, words("installing") + "  " + percent(m.done, m.total), 20, Dim, 0, false, 1);
-		bar(cx - 260, H / 2 + 20, 520, m.total ? double(m.done) / m.total : 0);
+		if (const char *wait = m.loading()) {
+			waiting(cx, H / 2 - 40, words(wait));
+		} else {
+			text(cx, H / 2 - 20, words("installing") + "  " + percent(m.done, m.total), 20, Dim, 0, false, 1);
+			bar(cx - 260, H / 2 + 20, 520, m.total ? double(m.done) / m.total : 0);
+		}
 		const std::string c = words("cancel");
 		button(cx - (text_width(c, 20, true) + 48) / 2, H / 2 + 60, c, Act::Cancel, 0, 0, !m.stopping);
 		return;
@@ -430,7 +484,10 @@ void View::files(const Model &m)
 	if (!m.error.empty())
 		y0 += text(x, y0 + 6, words("error." + m.error), 20, Bad, w, false, 0, 3) + 24;
 	if (m.files.empty()) {
-		text(W / 2, H / 2 - 20, words(m.busy == "files" ? "loading" : "noFiles"), 24, Dim, w, false, 1, 2);
+		if (const char *wait = m.loading())
+			waiting(W / 2, H / 2 - 32, words(wait));
+		else
+			text(W / 2, H / 2 - 20, words("noFiles"), 24, Dim, w, false, 1, 2);
 		return;
 	}
 	const double h = 64, gap = 10;
@@ -468,8 +525,12 @@ void View::about(const Model &m)
 	y += 20;
 	if (!m.account.empty()) {
 		text(W / 2, y, m.account, 20, Dim, 0, false, 1);
-		const std::string out = words("signOut");
-		button(W / 2 - (text_width(out, 20, true) + 48) / 2, y + 40, out, Act::SignOut, 0, 0, m.busy.empty());
+		if (const char *wait = m.busy == "sign-out" ? m.loading() : nullptr) {
+			waiting(W / 2, y + 32, words(wait));
+		} else {
+			const std::string out = words("signOut");
+			button(W / 2 - (text_width(out, 20, true) + 48) / 2, y + 40, out, Act::SignOut, 0, 0, m.busy.empty());
+		}
 	}
 }
 
@@ -477,6 +538,7 @@ void View::draw(cairo_t *c, double w, double h, const Model &m)
 {
 	cr = c, W = w, H = h;
 	hits.clear();
+	spins.clear();
 	scroll_max = 0;
 	color(cr, Bg);
 	cairo_paint(cr);

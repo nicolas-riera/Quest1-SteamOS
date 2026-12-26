@@ -387,6 +387,29 @@ int main(int, char **argv)
 	unlink((to + "/portrait.jpg").c_str());
 	assert(!symlink("/dev/full", (to + "/portrait.jpg").c_str()));
 	assert(art("Paper Lanterns", "", to) == 1);
+	// something turns on the page for as long as it waits, and nothing does after: idle costs nothing
+	Model m;
+	View v;
+	cairo_surface_t *screen = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1280, 800);
+	cairo_t *cr = cairo_create(screen);
+	auto spins = [&] { return v.draw(cr, 1280, 800, m), !v.spins.empty(); };
+	auto say = [&](const char *line) { m.line(Json::parse(line)); return m.ended(); };
+	m.start();
+	assert(spins());
+	say(R"({"ok":true})");
+	say(R"({"ok":true,"account":"A","installed":[]})");
+	assert(spins()); // an empty library on its way
+	say(R"({"ok":true,"games":[{"id":"1","name":"One"}]})");
+	assert(!spins());
+	m.refresh();
+	assert(spins()); // and over games that are there already
+	say(R"({"ok":true,"games":[{"id":"1","name":"One"}]})");
+	m.open(0);
+	assert(spins());
+	say(R"({"error":"offline"})");
+	assert(!spins());
+	cairo_destroy(cr);
+	cairo_surface_destroy(screen);
 	puts("ok");
 }
 """
@@ -481,6 +504,9 @@ def used_words():
     words -= {"Encore"}  # its name, the same in every language
     words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
     words |= set(re.findall(r'"(filter[A-Z]\w+)"', view))
+    model = (ENCORE / "model.h").read_text(encoding="utf-8")
+    waits = model[model.index("const char *loading()"):model.index("//! An empty library")]  # shown as words(wait)
+    words |= set(re.findall(r'(?:return|\?|nullptr :) "(\w+)"', waits))
     return {w for w in words if w != "error."}
 
 

@@ -92,6 +92,36 @@ struct Model {
 				v.push_back(int(i));
 		return v;
 	}
+	//! What the page waits for, as the key of its word; null when it waits for nothing. The view draws something that turns
+	//! there for as long (#219): before, nothing said that anything was on its way. A progress bar that has a total says it itself.
+	const char *loading() const
+	{
+		if (busy.empty())
+			return nullptr;
+		if (busy == "sign-out")
+			return "loading";
+		switch (page) {
+		case Page::Start: return "loading";
+		case Page::Engine: return busy == "engine" && !total ? "engineRun" : nullptr;
+		case Page::SignIn: return url.empty() ? "loading" : nullptr;
+		case Page::Library: return busy == "library" || busy == "status" ? "loading" : nullptr;
+		case Page::Files: return busy == "files" ? "loading" : busy == "add" && !total ? "installing" : nullptr;
+		case Page::Game: {
+			if (chosen < 0 || chosen >= int(games.size()))
+				return nullptr;
+			const Game &g = games[chosen];
+			if (busy_id == g.id && busy == "remove")
+				return "removing";
+			if (busy_id == g.id && busy == "play")
+				return playing ? nullptr : "starting";
+			if (busy_id == g.id && busy == "install")
+				return total ? nullptr : "installing";
+			// its own question, or one that is in the way of it (asked when that one ends)
+			return !g.installed && !g.checked && (busy == "details" || busy == "library") ? "loading" : nullptr;
+		}
+		default: return nullptr;
+		}
+	}
 	//! An empty library says "Loading" or that it is empty; after a failure Meta answered nothing, and it says neither.
 	bool says_what_is_listed() const { return listed || error.empty() || busy == "library"; }
 
@@ -232,6 +262,19 @@ struct Model {
 	//! The program ended. What to run next, if anything.
 	Command ended()
 	{
+		const std::string id = busy_id;
+		const bool stopped = stopping;
+		Command c = answered();
+		// a game's page opened while another question ran has not asked its own yet, and waited for nothing for ever
+		if (c.none() && !stopped && page == Page::Game)
+			if (const Game *g = current(); g && g->id != id && !g->installed && !g->checked && g->error.empty())
+				return open(chosen);
+		return c;
+	}
+
+private:
+	Command answered()
+	{
 		const std::string what = busy, id = busy_id;
 		Json j = last;
 		const bool ok = bool(j["ok"]), stopped = stopping || j["error"].text == "cancelled";
@@ -369,7 +412,6 @@ struct Model {
 		return {};
 	}
 
-private:
 	Json last;
 
 	Command begin(const char *what, const std::string &id, std::vector<std::string> args)

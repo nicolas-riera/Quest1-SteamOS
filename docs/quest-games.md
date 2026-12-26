@@ -717,6 +717,11 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   version (`not_for_this_headset`, `patches/11-for-this-headset.patch`). A game that Meta did not answer for stays.
 - **Filters** (2026-12-26, #219): All, Installed, Not installed, as buttons above the games, which stay there while the games scroll. One long list was not
   practical to look through. A download that stopped half way counts as not installed. The choice is kept in `~/.local/share/encore/filter`.
+- **Whatever a page waits for, something turns there** (2026-12-26, #219): before, nothing said that the library, a game's page or a game was on its way.
+  A large spinner and its word where the answer will be (on a card over the games when the library is asked again), from the drawing that follows the press
+  until the thing is there or has failed; a progress bar with a total takes over (`Model::loading`). It turns 20 times a second and only its own place is
+  drawn again; with none on the page nothing wakes the program. A game's page opened while another question ran now asks its own when that one ends:
+  its size never came.
 - **The library is scrolled by pulling it**, or with the stick (`pull.h`).
 - `encore` (sh) → `encore-app` (the window) → for each question a process of `encore-cli` or `encore-setup.py`, which answers
   one JSON object a line. `model.h` holds every decision and has no window: `test_model.cpp`. `gallery.cpp` draws the pages

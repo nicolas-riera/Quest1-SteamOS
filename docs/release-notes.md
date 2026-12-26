@@ -14,3 +14,4 @@ One line for each thing that somebody can use since then, added with the change 
 - **Updates from Steam's settings**, with the version before kept to go back to
 - **An app for the PC** that installs SteamOS, backs the headset up and can bring Horizon OS back
 - **Filters in Encore's library**: all the games, the installed ones or the others
+- **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there

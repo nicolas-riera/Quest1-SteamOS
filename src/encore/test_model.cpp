@@ -229,6 +229,49 @@ int main()
 	assert(load_filter(kept) == Filter::All);
 	std::filesystem::remove_all("test_model.filter.d");
 
+	// whatever a page waits for, it says so until it is there or failed
+	auto waits = [](const Model &mm, const char *word) { return mm.loading() && std::string(mm.loading()) == word; };
+	m = Model();
+	m.start();
+	assert(waits(m, "loading"));
+	answer(m, R"({"ok":true})");
+	assert(waits(m, "loading")); // where the account is
+	answer(m, R"({"ok":true,"account":"A","installed":[]})");
+	assert(waits(m, "loading")); // the library
+	answer(m, Library);
+	assert(!m.loading());
+	m.open(2);
+	assert(waits(m, "loading")); // the game's page
+	m.line(Json::parse(R"({"error":"offline"})"));
+	assert(line(m.ended()) == "" && !m.loading()); // failed: said, not turned for ever, not asked again by itself
+	assert(line(m.install()) == "cli install 10003" && waits(m, "installing"));
+	m.line(Json::parse(R"({"done":1,"total":9})"));
+	assert(!m.loading()); // the bar says it now
+	answer(m, R"({"ok":true})");
+	m.play();
+	assert(waits(m, "starting"));
+	m.line(Json::parse(R"({"started":true})"));
+	assert(!m.loading());
+	answer(m, R"({"ok":true})");
+	m.remove(), m.remove();
+	assert(waits(m, "removing"));
+	answer(m, R"({"ok":true})");
+	assert(!m.loading());
+	// a game opened while another one's size is asked: it waits, and is asked when that one ends
+	m = listed();
+	m.games.push_back(m.games[2]), m.games[3].id = "10004";
+	assert(line(m.open(2)) == "cli details 10003");
+	m.back();
+	assert(m.open(3).none() && waits(m, "loading"));
+	assert(answer(m, R"({"ok":true,"bytes":5})") == "cli details 10004" && waits(m, "loading"));
+	assert(answer(m, R"({"ok":true,"bytes":6})") == "" && m.current()->size == 6 && !m.loading());
+	// the same while the library is on its way
+	m = listed();
+	m.refresh();
+	assert(waits(m, "loading"));
+	assert(m.open(2).none() && waits(m, "loading"));
+	assert(answer(m, Library) == "cli details 10003");
+
 	bool big;
 	assert(size_number(0, big) == "0" && !big && size_number(812000000, big) == "812" && !big);
 	assert(size_number(1430000000, big) == "1.4" && big);

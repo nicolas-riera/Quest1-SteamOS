@@ -179,6 +179,24 @@ int main(int argc, char **argv)
 		m.filter = Filter::Installed;
 		return m;
 	};
+	pages["20-loading-start"] = [] { return with({}); };
+	pages["21-loading-library"] = [=] { return with({R"({"ok":true})", "END", status, "END"}); };
+	pages["22-loading-more"] = [=] {
+		Model m = listed();
+		m.refresh();
+		m.line(Json::parse(R"({"done":40,"total":100})"));
+		return m;
+	};
+	pages["23-loading-game"] = [=] {
+		Model m = listed();
+		m.open(2);
+		return m;
+	};
+	pages["24-starting"] = [=] {
+		Model m = listed();
+		m.open(0), m.play();
+		return m;
+	};
 	for (auto &[name, make] : pages) {
 		bool wanted = argc <= 4;
 		for (int i = 4; i < argc; i++)

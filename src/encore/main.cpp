@@ -18,6 +18,7 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -352,6 +353,31 @@ int main(int argc, char **argv)
 		m.show_id = show.substr(0, show.find(' ')), m.show_error = show.substr(show.find(' ') + 1);
 	run(m.start());
 
+	// the page as it is; `moving` alone: only the places where something turns, the rest of the window stays
+	auto draw = [&](bool moving) {
+		timespec t;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		v.now = t.tv_sec + t.tv_nsec / 1e9;
+		covers.folder = m.art;
+		covers.kept = m.busy == "play" ? 0 : Covers::Kept;
+		if (m.pictures_due)
+			m.pictures_due = false, covers.due();
+		covers.begin();
+		cairo_t *cr = cairo_create(screen);
+		if (moving) {
+			for (auto &s : v.spins)
+				cairo_rectangle(cr, s.x, s.y, s.w, s.h);
+			cairo_clip(cr);
+		}
+		cairo_push_group(cr); // at once, without a flicker
+		v.draw(cr, w, h, m);
+		cairo_pop_group_to_source(cr);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+		cairo_surface_flush(screen);
+		XFlush(dpy);
+	};
+
 	Hit down{0, 0, 0, 0, Act::Nothing, 0};
 	Pull pull;
 	while (!quit) {
@@ -404,19 +430,7 @@ int main(int argc, char **argv)
 			break;
 		if (dirty) {
 			dirty = false;
-			covers.folder = m.art;
-			covers.kept = m.busy == "play" ? 0 : Covers::Kept;
-			if (m.pictures_due)
-				m.pictures_due = false, covers.due();
-			covers.begin();
-			cairo_t *cr = cairo_create(screen);
-			cairo_push_group(cr); // at once, without a flicker
-			v.draw(cr, w, h, m);
-			cairo_pop_group_to_source(cr);
-			cairo_paint(cr);
-			cairo_destroy(cr);
-			cairo_surface_flush(screen);
-			XFlush(dpy);
+			draw(false);
 			dirty = covers.next();
 		}
 		// Steam's library follows what is installed; nothing here waits for it
@@ -431,7 +445,9 @@ int main(int argc, char **argv)
 			       {browser.out, POLLIN, 0}, {steam.out, POLLIN, 0}, {front.out, POLLIN, 0}};
 		if (XPending(dpy))
 			continue;
-		poll(p, 6, dirty ? 0 : -1);
+		// a spinner turns 20 times a second; with none on the page, nothing wakes this program
+		if (!poll(p, 6, dirty ? 0 : v.spins.empty() ? -1 : 50) && !dirty)
+			draw(true);
 		if (p[1].revents) {
 			if (!child.read_lines([&](const std::string &s) { m.line(Json::parse(s)); }))
 				run(m.ended());
