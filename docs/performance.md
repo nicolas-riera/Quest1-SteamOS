@@ -4,6 +4,13 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: SteamVR's full-screen picture that nobody draws into
+
+With the direct scanout vrcompositor's three full-screen images are never drawn into nor read: the layer shows pictures of its own. They already shared one memory, 17.6 MB at 2880x1600, which no swap takes. That one now
+gets no pages either: the kernel's rule for SteamVR's upload rings (`kernel/kgsl-lazy.patch`), asked for just before the allocation (`lazy_next`). In vrcompositor's start on the headset the GPU driver's
+`page_alloc` was 389439488 before the allocation and after it. A kernel without the patch gives the pages as before.
+
+
 ## 2026-12-27: three GPU queues where one is used
 
 ANGLE makes a queue for each of its three priorities, protected ones where the driver has protected memory. The Adreno driver takes 4 MB for each queue and 4.06 MB of secure memory for a protected one: 24.2 MB in

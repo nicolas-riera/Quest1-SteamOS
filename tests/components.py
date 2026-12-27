@@ -80,7 +80,7 @@ COMPONENTS = {
                                 "src/vklayer-steamvr/test_readback_direct.c",
                                 "src/vklayer-steamvr/test_layouts.c", "src/vklayer-steamvr/test_sets.c", "src/vklayer-steamvr/test_layoutbind.c", "src/vklayer-steamvr/test_vblank_phase.c", "src/vklayer-steamvr/test_rate.c", "src/vklayer-steamvr/test_rate_lock.c", "src/vklayer-steamvr/test_app_done.c", "src/vklayer-steamvr/test_app_order.c", "src/vklayer-steamvr/test_twin.c", "src/vklayer-steamvr/test_picture_size.c",
                                 "tests/test_layer_bounds.py", "tests/test_layer_macros.py", "tests/test_boot_investigations.py",
-                                "tests/test_vulkan_submit.py", "tests/test_vkshim_exports.py"],
+                                "tests/test_vulkan_submit.py", "tests/test_unused_picture.py", "tests/test_vkshim_exports.py"],
                          headset="vrcompositor's frames, fps, picture placement"),
     "vk13": dict(owns=["src/vk13/"], build="sdk", lang=C,
                  entries=[("src/vk13/vk13.c", ["-std=gnu11"]), ("src/vk13/test/hide11.c", ["-std=gnu11"]),
