@@ -63,32 +63,6 @@
 // large cgroup, the game's. Pistol Whip read 10,000 to 18,000 pages a second back from zram while it loaded with 520 MB "available"; 300 to 4,000 without them.
 #define WEBTRIM_DROP "/proc/sys/vm/drop_caches"
 
-// 2026-12-27: a game that needs nearly all of the memory. Pistol Whip takes 1.4 GB of textures, which are the GPU's and are never swapped, and 1.3 GB of its
-// own, and was ended 45 to 80 s after its start. The web UIs that nobody sees still held some 550 MB, trimmed: textures of hidden pages, their code, their pages in
-// zram. With their processes ended it shows 71.8 pictures a second, with 300 MB available. So before a game is ended for want of memory, they are. Their starters
-// (memtrim.c for Steam's, vrwebhelper.sh for SteamVR's) wait while this file is there; it goes with the game, or as the dashboard is opened, and they are back
-// some seconds later.
-#define WEBAWAY_FILE "/run/quest1-web-away"
-// The menu's button was pressed meanwhile (src/steamvr-quest1/web_away.h): SteamVR does nothing without them. They start again, and stay this long at least
-#define WEBAWAY_ASKED "/run/user/1000/quest1-dashboard-asked"
-#define WEBAWAY_KEPT_S 60
-// Sooner than a game would be ended (THRASH_FAULTS): what a game reads back meanwhile is a stutter
-#define WEBAWAY_FAULTS 100
-// With less than this it does not wait: a game takes 70 MB a second as it loads (Pistol Whip was at 26 MB after the 3 s, before this line)
-#define WEBAWAY_NOW_MB 100
-// A game whose own memory has been pressed into zram for this long in all (gamebrake_high) does not fit: Pistol Whip loaded at a crawl for 36 s with 140 to
-// 200 MB available, and few pages came from storage
-#define WEBAWAY_BRAKED_S 8
-#define WEBAWAY_COOLDOWN_S 6 // their memory takes a moment to come back
-
-//! Whether the web UIs are ended now. short_s: how long MemAvailable has been under THRASH_MB; braked_s: see WEBAWAY_BRAKED_S; ends: whether a program is
-//! about to be ended.
-static inline int webaway_ends(int gaming, int hidden, int away, long avail_mb, double short_s, double storage_faults_s, int braked_s, int ends)
-{
-	return gaming && hidden && !away &&
-	       (ends || avail_mb < WEBAWAY_NOW_MB || braked_s >= WEBAWAY_BRAKED_S || (short_s >= 3 && storage_faults_s >= WEBAWAY_FAULTS));
-}
-
 struct webtrim_unit {
 	const char *unit;  //!< its cgroup under WEBTRIM_SLICE
 	const char *group; //!< the subgroup its processes go to

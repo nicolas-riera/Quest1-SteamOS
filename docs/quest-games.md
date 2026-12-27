@@ -66,8 +66,8 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Hand Physics Lab | | 43 to 45, all that it makes | bound by its own main thread; 51 to 55 with the panels at 60 Hz ("Hand Physics Lab's 45", below) |
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
-| Pistol Whip | - | 71 to 72, its first after 45 s | needs nearly all the memory: "If a game does not fit", below |
-| Gorilla Tag | - | 52 to 67, its first after 66 s | the same, and "Gorilla Tag stood still", below; alone in its first room, no other player |
+| Pistol Whip | - | ended as it loads | does not fit beside Steam yet, issue #211: "If a game does not fit", below |
+| Gorilla Tag | - | - | the same, and "Gorilla Tag stood still", below; 52 to 67 with Steam's menus ended, alone in its first room |
 | Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
 | SweeperVR | | 72 | |
 | First Steps With Hand Tracking | | 71 to 72 | |
@@ -89,7 +89,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | VR Blast | | 29 to 30 | bound by the GPU, by its own making: below |
 | FitXR | | 29 to 43 | bound by its main and render threads |
 | Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
-| Z-Race (demo) | | 51 to 69 | needs nearly all the memory, as Pistol Whip; closed itself before "An app that may not know who plays", below |
+| Z-Race (demo) | | - | does not fit either; closed itself before "An app that may not know who plays", below |
 | Eleven Table Tennis | | - | ends as it loads OVRPlugin on its loading thread, issue #284 |
 | VR Warmup | | - | made with Godot: ends as Venture hands it no `GL` object |
 | VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
@@ -690,7 +690,7 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
 - Under 80 MB when that is a danger (2026-12-26, below), or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
-- **If a game does not fit**, Steam's and SteamVR's web interfaces are ended while it runs (2026-12-27, [performance.md](performance.md), "a game that needs nearly all of the memory has it").
+- **If a game does not fit**, it is ended. Ending Steam's and SteamVR's web interfaces for it was tried on 2026-12-27 and taken out ([performance.md](performance.md), "Steam's menus ended for a game"): they stay beside every game.
 
 **A game that takes memory faster than it is compressed (2026-12-26).** The Synth Riders demo and Pistol Whip, started from Steam, were ended 13 and 24 s after they came in front, before their first page: `q1-memguard` saw 49 and 65 MB available for 2 s. That was no danger: 5.7 GB
 of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from storage [M]. The interfaces had nothing left to give (21 and 123 MB), and the game took 50 MB a second, faster than the kernel compresses. Two changes:

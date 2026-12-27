@@ -34,7 +34,6 @@
 #include "hand_pace.h"
 #include "hands.h"
 #include "quest_game.h"
-#include "web_away.h"
 #include "handviz_shm.h"
 #include "../q1track/q1hands_wake.h"
 #include "../q1track/q1track_shm.h"

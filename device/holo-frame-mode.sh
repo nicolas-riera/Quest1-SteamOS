@@ -449,7 +449,7 @@ while :; do
 	sleep 5
 	# the two are looked up again only once the one found before is gone: a pgrep is 50 ms of CPU (600 tasks)
 	alive "$d" vrdashboard || d=$(pgrep -u steamos -x vrdashboard | head -1)
-	[ -n "$d" ] && { alive "$w" vrwebhelper || w=$(pgrep -u steamos -x 'vrwebhelper.*' | head -1); } # (.sh: it waits for a game's end)
+	[ -n "$d" ] && { alive "$w" vrwebhelper || w=$(pgrep -u steamos -x vrwebhelper | head -1); }
 	if [ -z "$d" ]; then
 		seen=
 	elif [ -n "$w" ]; then
@@ -458,7 +458,7 @@ while :; do
 		echo "vrdashboard-run: the dashboard's vrwebhelper is gone: ending vrdashboard $d (vrserver starts a new one)"
 		kill "$d"; sleep 3; alive "$d" vrdashboard && kill -9 "$d" 2>/dev/null
 		seen=; d=
-		[ -e /run/quest1-web-away ] || (sleep 3; LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 50 /usr/local/bin/vrdash show --wait 45) &
+		(sleep 3; LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 50 /usr/local/bin/vrdash show --wait 45) &
 	fi
 done
 EOW

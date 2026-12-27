@@ -635,7 +635,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// the left button is a running Quest game's (the pinch too); the right Oculus button stays the system's
 	const bool toGame = d->left && hd.menu.ToGame(system > 0, questGame);
 	d->Set(C_SYSTEM_CLICK, toGame ? 0.f : system);
-	hd.awayButton.Update((!toGame && system > 0) || (d->forced[C_SYSTEM_CLICK] && d->forcedValue[C_SYSTEM_CLICK] > 0)); // (a simulated press too)
 	if (d->left)
 		d->Set(C_MENU_CLICK, toGame ? 1.f : 0.f);
 	d->Set(C_PRIMARY_CLICK, bPrimary);

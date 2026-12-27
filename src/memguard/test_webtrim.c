@@ -41,12 +41,6 @@ int main(void)
 	assert(webtrim_wanted("1500\n", "42\n", runs) == 1500 && webtrim_wanted("1500\n", NULL, runs) == 1500);
 	assert(webtrim_wanted("1500\n", "43\n", runs) == 0); // killed with Steam: its files are still there
 	assert(webtrim_wanted(NULL, "42\n", runs) == 0 && webtrim_wanted("", NULL, runs) == 0);
-	// the web UIs go before a game is ended, once, and only unseen while a game runs
-	assert(webaway_ends(1, 1, 0, 300, 0, 0, 0, 1) && webaway_ends(1, 1, 0, 150, 3, WEBAWAY_FAULTS, 0, 0) && webaway_ends(1, 1, 0, WEBAWAY_NOW_MB - 1, 0, 0, 0, 0));
-	assert(webaway_ends(1, 1, 0, 250, 0, 0, WEBAWAY_BRAKED_S, 0));
-	// little memory, and nothing read back: it fits
-	assert(!webaway_ends(1, 1, 0, 150, 3, WEBAWAY_FAULTS - 1, WEBAWAY_BRAKED_S - 1, 0) && !webaway_ends(1, 1, 0, 150, 2.5, 900, 0, 0));
-	assert(!webaway_ends(1, 1, 1, 9, 9, 900, 99, 1) && !webaway_ends(1, 0, 0, 9, 9, 900, 99, 1) && !webaway_ends(0, 1, 0, 9, 9, 900, 99, 1));
 	// Steam's games, by the arguments of the process it starts them with
 #define IS_GAME(cmd) webtrim_is_game(cmd, sizeof(cmd) - 1)
 	assert(IS_GAME("/x/steam-launch-wrapper\0--\0/x/reaper\0SteamLaunch\0AppId=620980\0--\0/x/proton\0"));

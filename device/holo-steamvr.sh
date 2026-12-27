@@ -104,17 +104,6 @@ edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "QUEST1_TRACKEDCAM_SHIM", [
      "fi"),
 ])
 
-# q1-memguard ended the web UIs to make room for a game: vrserver starts this one again at once (WEBAWAY_FILE, src/memguard/q1_webtrim.h)
-edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "quest1-web-away", [
-    ('cd "${SCRIPT_DIR}"', "after",
-     "# Quest 1: a game needs the memory (q1-memguard)\n"
-     "while [ -e /run/quest1-web-away ]; do sleep 0.3; done\n"
-     "# ... and the menu's button was pressed (src/steamvr-quest1/web_away.h)\n"
-     "if rm /run/user/1000/quest1-dashboard-asked 2>/dev/null; then\n"
-     "\tLD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 50 /usr/local/bin/vrdash show --wait 45 &\n"
-     "fi"),
-])
-
 p = os.path.join(R, "resources/safe_mode_driver_whitelist.json")
 s = open(p, newline="").read()
 if "quest1" not in json.loads(s)["drivers"]:

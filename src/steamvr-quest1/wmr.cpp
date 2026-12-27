@@ -31,7 +31,6 @@
 #include "wmr_blobs.h"
 #include "wmr_leds.h"
 #include "wmr_pad.h"
-#include "web_away.h"
 #include "wmr_pose.h"
 #include "wmr_touchleds.h"
 #include "wmr_track.h"
@@ -301,7 +300,6 @@ public:
 	double battery = -1;     //!< update thread: smoothed Battery Strength, 0..1
 	double batteryAt = 0;    //!< update thread: when it was last given to SteamVR
 	double batteryLast = 0;  //!< update thread: the last sample's time
-	q1away::Button awayButton;
 	q1wmrpad::Halves pad;    //!< update thread: the trackpad's half, for Steam Link VR
 	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
@@ -949,7 +947,6 @@ void Update(WmrController *d, const q1wmr_controller &s, double now, bool hold)
 		d->pad.Update(false, 0);
 	} else {
 	d->Set(C_SYSTEM, (b & Q1WMR_BTN_HOME) ? 1 : 0);
-	d->awayButton.Update(b & Q1WMR_BTN_HOME);
 	d->Set(C_MENU, (b & Q1WMR_BTN_MENU) ? 1 : 0);
 	d->Set(C_TRIGGER_VALUE, s.trigger);
 	d->Set(C_TRIGGER_CLICK, s.trigger > 0.9f ? 1 : 0);
