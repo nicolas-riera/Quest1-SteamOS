@@ -95,7 +95,7 @@ def test_an_application_gets_no_more_than_the_semaphores(root):
     src = open(os.path.join(root, LAYER, "quest1_android.c"), encoding="utf-8").read()
     assert set(re.findall(r'^#include "(quest1_\w+\.c)"', src, re.M)) == {
         "quest1_compat_timeline.c", "quest1_compat_submit.c", "quest1_compat_physdev.c", "quest1_compat_sync.c", "quest1_compat_ring.c",
-        "quest1_compat_device.c", "quest1_compat_instance.c"}
+        "quest1_compat_device.c", "quest1_compat_instance.c", "quest1_apporder.c"}
 
 
 DRIVER = r"""

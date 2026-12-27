@@ -731,8 +731,9 @@ static const struct q1_app_page *qap_page(void)
 //! An app's frame, at its submit: whether it takes the newest finished picture in the place of its own, or the last copy once more (quest1_app_done.h). B, the
 //! caller's copy, is made to say so: whatever reads a picture's place, pose or view asks qmc_slot, and gets those of the same one. False: the last
 //! copy. *number: SteamVR's of the picture taken.
-static unsigned qap_newest, qap_last, qap_unproven; //!< for the log (the render thread's): frames that took the newest, the last copy, one not known
-static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
+static unsigned qap_newest, qap_last, qap_unproven, qap_counted; //!< for the log (the render thread's): frames that took the newest, the last copy, one
+                                                                //!< not known; and those whose textures did not tell
+static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, float *B, uint32_t *number)
 {
 	const uint32_t own = qmc_slot(L, B);
 	uint32_t numbers[3];
@@ -740,6 +741,14 @@ static bool qap_take(const uint8_t *L, float *B, uint32_t *number)
 	for (int i = 0; i < 3; i++) // (what is known of each picture starts with its number)
 		memcpy(&numbers[i], L + Q1_RING_PICS_AT + (size_t)i * Q1_RING_PIC, 4);
 	q1_done_look(&qap.reader, qap_page(), numbers, now_ns(), done);
+	VkImageView view[3] = {0};
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_set *e = rm_set_find(set);
+	for (int i = 0; e && i < 3; i++)
+		view[i] = e->app[i].imageView;
+	pthread_mutex_unlock(&rm_lock);
+	qap.take.sure = qov_look(d, qap_page(), view, numbers, now_ns(), done);
+	qap_counted += !qap.take.sure;
 	const struct q1_take_pic p[3] = {{numbers[0], done[0]}, {numbers[1], done[1]}, {numbers[2], done[2]}};
 	pthread_mutex_lock(&qmc.lock);
 	const bool copy = qmc.latest >= 0;
@@ -786,10 +795,10 @@ static void qap_seen(const uint8_t *L, const float *B, bool last)
 	if (since && now - since < 7000000000ull)
 		LOG("an app's own pictures: %.1f a second (%u frames showed the one before again, %u never shown, %u not for as long as the one "
 		    "before, the longest %.0f ms); %u frames took the newest finished one in the place of their own, %u the last once more as theirs was "
-		    "not finished, %u one of which that is not known\n",
+		    "not finished, %u one of which that is not known; %u went by the count\n",
 		    seen.news * 1e9 / (double)(now - since), seen.again, seen.passed, seen.uneven, (double)seen.longest_ns / 1e6, qap_newest, qap_last,
-		    qap_unproven);
-	qap_newest = qap_last = qap_unproven = 0;
+		    qap_unproven, qap_counted);
+	qap_newest = qap_last = qap_unproven = qap_counted = 0;
 	since = now;
 	q1_app_seen_told(&seen);
 }
@@ -1048,7 +1057,7 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				if (cap.app && h == 0) {
-					again = !qap_take(L, B, &number);
+					again = !qap_take(device_of(cb), hc->set, L, B, &number);
 					place = qmc_slot(L, B);
 				} else if (cap.app && !again) {
 					q1_app_take_slot(B, place); // (both eyes the same one)

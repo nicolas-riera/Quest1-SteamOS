@@ -1,0 +1,98 @@
+// quest1_app_order.h: which of a game's three pictures the GPU is done with, from the order in which the game writes its three textures (issue #224).
+//
+// vrcompositor knows a picture by its number, the game by the count of its submission, and nothing says which number is which count. quest1_app_done.h
+// counts both and takes what most frames say for the distance. That was wrong by one in a slow game, whose pictures were then shown half drawn.
+//
+// Here nothing is counted. The game's layer keeps, for each texture, the count of the submission that wrote it last; vrcompositor's knows which texture is
+// at which place. A new number at a place is the picture that its texture was given last, if that one is later than the picture of the number before;
+// else it is not submitted yet. That pair, number and count, is remembered: once the count alone changes, the game has written over the picture.
+//
+// On the headset (Phantom: Covert Ops, 2026-12-26) the numbers come one or two frames after the submission, so up to two of the three textures hold a
+// picture already whose number is not known. (Until then the numbers were taken to come before it.) A number that
+// comes when its texture has been written over already looks like the picture of three later. But a number less its count never goes down, as a frame
+// that the game missed uses up a number and no count: there it would.
+#ifndef QUEST1_APP_ORDER_H
+#define QUEST1_APP_ORDER_H
+
+#include "quest1_app_done.h"
+
+#define Q1_ORDER_LOST 36 // looks in a row with nothing finished: what is remembered is wrong, or the game stands still
+
+//! What is known of the pictures at the three places
+struct q1_order
+{
+	uint32_t number[3];
+	uint64_t wrote[3]; //!< the count of the picture of that number
+	bool there[3];     //!< that is known
+	unsigned lost;
+};
+
+//! number: SteamVR's of the pictures at the three places; wrote: the count of the submission that last wrote each place's texture, 0: not known;
+//! done: the count of the last one finished. False, and nothing said, when the textures do not tell.
+static inline bool q1_order_look(struct q1_order *r, const uint32_t number[3], const uint64_t wrote[3], uint64_t done, enum q1_done out[3])
+{
+	if (!wrote[0] || !wrote[1] || !wrote[2] || wrote[0] == wrote[1] || wrote[1] == wrote[2] || wrote[0] == wrote[2]) {
+		*r = (struct q1_order){0};
+		return false;
+	}
+	int o[3] = {0, 1, 2}; // v-2, v-1, v
+	for (int i = 0; i < 2; i++)
+		for (int k = 0; k < 2 - i; k++)
+			if ((int32_t)(number[o[k + 1]] - number[o[k]]) < 0) {
+				const int t = o[k];
+				o[k] = o[k + 1];
+				o[k + 1] = t;
+			}
+	uint64_t last = 0; // the count of the number before, 0: not known
+	uint32_t last_number = 0;
+	bool any = false;
+	for (int i = 0; i < 3; i++) {
+		const int p = o[i];
+		if (r->number[p] != number[p] || !r->there[p]) {
+			r->number[p] = number[p];
+			r->wrote[p] = wrote[p];
+			// (as numbers go round, so does the difference)
+			r->there[p] = wrote[p] > last && (!last || (int32_t)((number[p] - (uint32_t)wrote[p]) - (last_number - (uint32_t)last)) >= 0);
+		}
+		out[p] = r->there[p] && r->wrote[p] == wrote[p] && wrote[p] <= done ? Q1_DONE_YES : Q1_DONE_NOT;
+		any |= out[p] == Q1_DONE_YES;
+		if (r->there[p])
+			last = r->wrote[p], last_number = number[p];
+	}
+	r->lost = any ? 0 : r->lost + 1;
+	if (r->lost >= Q1_ORDER_LOST)
+		*r = (struct q1_order){0};
+	return true;
+}
+
+//! Which of the game's textures a view of vrcompositor's shows: the kernel is asked once, then it is remembered. `made` goes up with each view, image or
+//! memory that comes or goes there: a handle is used again for another texture (Phantom, as its level began: the loading screen's three
+//! textures were looked at for the rest of the game, and hardly a picture counted as finished).
+struct q1_seen
+{
+	unsigned made;
+	struct q1_seen_one
+	{
+		uint64_t view, tried;
+		uint32_t pid, id;
+		int at; //!< in the game's page, -1: not found
+	} one[24]; //!< (a game has several rings: another one while it loads, or for a layer of its own)
+	unsigned next;
+};
+
+//! What is known of `view`, or an empty place for it (view 0)
+static inline struct q1_seen_one *q1_seen_get(struct q1_seen *s, unsigned made, uint64_t view, uint32_t pid)
+{
+	if (s->made != made) {
+		*s = (struct q1_seen){0};
+		s->made = made;
+	}
+	for (int k = 0; k < 24; k++)
+		if (s->one[k].view && s->one[k].view == view && s->one[k].pid == pid)
+			return &s->one[k];
+	struct q1_seen_one *p = &s->one[s->next++ % 24];
+	*p = (struct q1_seen_one){0};
+	return p;
+}
+
+#endif

@@ -18,6 +18,9 @@
 // itself votes wrong now and then: one that disagrees takes three votes away. Four make it known. Until then, and at a frame that is further off than
 // those two moments explain, nothing changes: vrcompositor's own choice stands.
 //
+// That distance is wrong in a slow game, whose numbers come at another moment (issue #224): since 2026-12-26 the textures say it (quest1_app_order.h),
+// and the count is asked only as long as they do not: another SteamVR, or a game that has just begun.
+//
 // The page lies in the shared memory of a semaphore of vrcompositor's (quest1_compat_timeline.c), which both processes have anyway: no file, and gone
 // with it.
 #ifndef QUEST1_APP_DONE_H
@@ -31,6 +34,15 @@
 #define Q1_DONE_VOTES 4                 // so many make it known; and there are 12 at most
 #define Q1_DONE_STALE_NS 300000000ull // a game that submitted nothing for so long says nothing
 
+#define Q1_APP_TEXTURES 64
+//! One of the textures that the game's pictures are written into (quest1_apporder.c)
+struct q1_app_tex
+{
+	uint32_t id;    //!< 0: none; another one for each texture that ever was there
+	int32_t fd;     //!< its file, in the game's process
+	uint64_t wrote; //!< the count of the last picture written into it, 0: none yet
+};
+
 //! In the memory of vrcompositor's semaphore, all 0 until a game's layer writes there
 struct q1_app_page
 {
@@ -39,6 +51,7 @@ struct q1_app_page
 	uint64_t ns;   //!< of the last picture submitted
 	uint64_t sent; //!< its count
 	uint64_t done; //!< the count of the last one that the GPU is done with
+	struct q1_app_tex tex[Q1_APP_TEXTURES];
 };
 
 enum q1_done { Q1_DONE_UNKNOWN, Q1_DONE_NOT, Q1_DONE_YES };
@@ -139,6 +152,8 @@ static inline void q1_done_look(struct q1_done_reader *r, const struct q1_app_pa
 // frames in a row had a newer finished one than they showed, nothing came late meanwhile, and the next frame goes to the newest. (To wait longer when it
 // was needed again soon after showed no more pictures.)
 //
+// Both of these are the fallback now: which picture is finished is read off the textures where that is possible (quest1_app_order.h, 2026-12-26).
+//
 // This reads no texture that the game may be drawing into. vrclient draws picture n into the texture of n-3 once vrcompositor has signalled the end of
 // its first frame at which n-2 or a later one was there (quest1_appring.h). So with v the newest, until this frame has ended the game draws v+1 at
 // most, into the texture of v-2, and v is safe; v-1 is too, unless a frame before this one had v there already: then v+2 may be under way in its
@@ -168,6 +183,7 @@ struct q1_take
 	uint32_t would;    //!< the number of the one that would have been taken, while nothing is believed
 	uint32_t there;    //!< the newest picture that was there at a frame
 	bool any;          //!< there was one
+	bool sure;         //!< the caller's: what is finished is known from the textures (quest1_app_order.h), so nothing is doubted
 	unsigned lasts;    //!< frames in a row that showed it again, or would have
 	uint64_t doubt_ns; //!< nothing is believed until then
 	unsigned doubts;   //!< how often that came
@@ -186,6 +202,8 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 	if (second)
 		t->there = p[newest].number;
 	t->any = true;
+	if (t->sure)
+		t->doubt_ns = 0;
 	const bool doubting = now < t->doubt_ns;
 	if (p[own].done == Q1_DONE_UNKNOWN) {
 		if (doubting)
@@ -210,7 +228,7 @@ static inline uint32_t q1_take(struct q1_take *t, const struct q1_take_pic p[3],
 		best = t->behind ? older : best;
 		t->lasts = 0;
 		t->would = p[best].number;
-	} else if (last && (++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - shown) < 3)) {
+	} else if (last && (t->sure || ++t->lasts < Q1_TAKE_LASTS || (int32_t)(p[own].number - shown) < 3)) {
 		best = Q1_TAKE_LAST;
 	} else {
 		t->good = t->lasts = 0;

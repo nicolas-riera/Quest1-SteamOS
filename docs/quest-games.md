@@ -152,7 +152,7 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | every way to share, or anything before it | ANGLE |
 
 A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE. A start that somebody ended does not count (2026-12-26): `encore-cli` puts the note back as it was. And ANGLE is not for good: when a start with it shows no picture either, the next one asks the driver again.
-Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (an open issue): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
+Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (#263): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
@@ -496,6 +496,35 @@ Measured in Beat Saber with the recorded head, unworn, panels at 90 Hz: how far 
 | now | 0; 0 | 0; 0 |
 
 (The first five seconds of the old code, as the game's window appears, are left out: 4510 on average. The new code is measured with its own arithmetic: that the place itself is right is what the unit test checks, with a head turned by 5 degrees.)
+
+### Which picture is finished is read off its texture (2026-12-27)
+
+**Phantom: Covert Ops still trembled, "often different in the two eyes"** (issue #224). The count of "The newest finished picture" above takes the distance between SteamVR's numbers and the submissions from what most frames say, and that distance is another one in a game at 35 to 45 pictures a second. It then knew nothing (315 frames of 348 in one trace), or believed one too much:
+finished pictures were passed over, and at other moments one was taken that the GPU still worked on.
+
+**What is known for sure is the texture.** Traced in the game with SteamVR 2.19.3:
+
+- vrcompositor makes three textures and gives them to vrclient, in the game, as files. vrclient draws the game's picture into one of them in a render pass and a submission of its own, right before the submission that signals the picture; no barrier says so.
+- The number of a picture reaches vrcompositor one or two frames **after** the submission, not up to 3 ms before it as it was written above: up to two of the three textures hold a picture already whose number is not known yet.
+
+So (`quest1_app_order.h`, with `quest1_apporder.c` in the game and `quest1_apporder_read.c` in vrcompositor): the game's layer writes, for each texture, the count of the last submission that drew into it, in the page both processes have already. vrcompositor's layer asks the kernel once a texture which of its own is the same file (`kcmp`).
+A new number at a place goes with the count its texture has then, if that count is later than the one of the picture before, and if number less count did not go down: a frame that the game missed uses up a number, never a count. A texture that is drawn into again is no longer the picture of its number. Whatever does not fit is "not finished", never a guess.
+The count of before stays for what has no such page: another SteamVR, the first pictures of a game.
+
+`test_app_order.c` plays 10 000 looks of a game, a GPU and a vrcompositor each at 72, 90, 35 and 20 pictures a second, with numbers that come late and frames missed: none said to be finished too soon, 0.02 % of the finished ones at most not known. On the trace of 300 frames of the real game, a finished picture was known at each.
+
+Measured by turns of 10 s in one start of each game, both ways in one build, panels lit, nobody wearing it, 72 Hz [M]. A probe read each picture's texture as it was taken and its state on the GPU. In the last two columns the GPU was held at 414 MHz, so that Phantom made what it makes in its heavy scenes:
+
+| | Beat Saber, the count | the textures | Phantom, the count | the textures | Phantom slowed, the count | the textures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| taken before the GPU was done with them | 20 of 2859 | 0 of 2158 | 5 of 2146 | 0 of 3215 | 0 of 1472 | 0 of 2158 |
+| shown a second | 70.8 | 71.7 | 69.5 | 71.2 | 40.9 | 40.6 |
+| finished and never shown, in 5 s | 3.7 | 0.3 | 9.8 | 3.0 | 10.0 | 1.6 |
+| the last one once more, as nothing finished was known, in 5 s | 3.7 | 0 | 1.8 | 0 | 103 | 0 |
+| the longest that one picture stayed | 42 ms | 28 ms | 42 ms | 28 ms | 84 ms | 42 ms |
+
+**What this does not say.** In the slowed game neither way took an unfinished picture. What is gone there is the unevenness, pictures that stayed for up to six frames; whether that was the trembling, only somebody who wears it can tell, and the issue stays open until then.
+And the first probe was wrong: it said that three quarters of the pictures changed after they were shown. It took a number to come before its submission, and so read textures again that held a newer picture by then. Of the 499 that nobody had drawn into two frames later, none had changed.
 
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 

@@ -104,5 +104,5 @@ static PFN_vkVoidFunction device_intercept(const char *name)
 	I("vkResetCommandPool", ResetCommandPool)
 	I("vkBeginCommandBuffer", BeginCommandBuffer)
 #undef I
-	return NULL;
+	return qs_enabled() ? NULL : qor_proc(name); // (a game's: quest1_apporder.c)
 }
