@@ -26,6 +26,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 
 ## Fixes
 
+- The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
 - Windows Mixed Reality controllers are no longer lost and found again every few seconds: their lights could miss the cameras

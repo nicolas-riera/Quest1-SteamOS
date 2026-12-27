@@ -177,8 +177,8 @@ relocalization) and while map tracking was bad. Now:
   and put back when the state returns (or at the next driver start if vrserver died while hidden). The playspace
   itself is not changed: it reappears where it was saved. Tested without wearing: writing map-state by hand and by
   synthetic engine lines (q1anchord: bad, lost, relocalizing, tracking in turn), vrserver.txt "chaperone hidden/shown", and the
-  alpha in steamvr.vrsettings (0 while hidden, back after). Not tested: that the compositor really stops drawing the walls
-  live, and the real relocalization after a tracking restart (worn test, docs/todo.md).
+  alpha in steamvr.vrsettings (0 while hidden, back after; what the compositor makes of it: "The walls faint for nothing",
+  2026-12-27). Not tested: the real relocalization after a tracking restart (worn test, docs/todo.md).
 - 2026-12-16 (issue #107): `bad` alone no longer hides the chaperone. Worn while streaming, it was hidden 12 times in 8
   minutes, half of the time, and the user found it gone; in those minutes q1trackd's anchors had kept the room within 8 mm,
   with 0 frame jumps absorbed. While map-state is `bad` the driver now asks q1trackd's shared memory: anchors located and the
@@ -643,3 +643,30 @@ recognized (0.0 to 0.6 in the owner's logs), and large once a frame jump is carr
 `room_apply_head` leaves the angular rates alone (`test_room_head.c`); the controllers' are in the tracking space and are still turned.
 q1engines' fallback pose for the hands took the turn back and used the rate in the wrong frame: corrected with it. Simulated; not yet
 run on the headset.
+
+## The walls faint for nothing (2026-12-27)
+
+"I have no chaperone any more." Two faults of ours, and a button of SteamVR's that says less than it seems to:
+
+- **A submap tried in vain counted as a loss.** Beside the submap it tracks, the engine tries others every second or so: "Starting map
+  tracking on map", then "Validation failed after 0.04 seconds of bad frames. Switching from Validating to NoTracking". `q1anchord` took any "to
+  NoTracking" for a loss. That evening map-state was `lost` for as long as the headset was worn, with 2 of 2 anchors within 1 mm. The rule played
+  again over the log of 2026-12-23 to 27: 923 losses before, 113 with only "from Tracking to NoTracking" as one and "from Validating to Tracking"
+  as its end. Worn from 01:34:24 to 01:36:20: 113 s of 116 lost before, none now.
+- **A real loss in the saved map** hid them too, whatever the anchors said: worn, 2.5 minutes, the anchors within 1 mm, no jump of the frame. It is
+  `bad` now, for which the driver asks the anchors (`chaperone_show.h`). In another map it stays `lost`.
+- **The bar's playspace button shows the walls from Steam's page only.** The owner looked for them with it, as it forces them wherever one stands, and
+  after a visit to the VR settings it no longer did, until SteamVR was started again. In the dashboard's own code (`systemui.js`,
+  `shouldForceBoundsVisible`) a request to force them counts while the page it was made for is the active one, and the button makes its own for
+  `valve.steam.gamepadui.main`: with the VR settings (`system.settings`) as the active page it does nothing. That is Valve's, and it stays. Recorded
+  worn (`IVRChaperone::AreBoundsVisible`): visible twice by the button, not once after the settings.
+
+**Hidden is not invisible.** vrcompositor takes an alpha under 80 for 80: the walls "hidden" with 0 are drawn at 31 % instead of 60 %. It follows the
+setting live (its colour read in its memory: 0.31 and 0.60 as the driver writes it).
+
+To know before the next hunt: without the button the walls show within 0.7 m of an edge (`CollisionBoundsFadeDistance`), fading in, and not while
+SteamVR's "bubble" holds (vrcompositor.txt, `[ChaperoneBubble]`: 40 cm of movement or 5 s end it). `AreBoundsVisible` says no with the headset on a table,
+whatever the state: only worn does it mean something.
+
+Checked worn: a second after a put-on the walls were at 60 %, and stayed so while the engine's tries failed; the owner then had no more trouble with
+them. Not checked worn: a real loss with the second rule.

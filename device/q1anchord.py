@@ -266,7 +266,7 @@ class Engine:
 
     def reset(self):  # a new engine process (trackingservice restart): nothing is known yet
         self.reloc = False  # relocalizing into a saved map (isRelocalizing)
-        self.lost = False  # map tracking lost ("Switching from Tracking to NoTracking")
+        self.lost = False  # map tracking lost ("Switching from Tracking to NoTracking", never "from Validating")
         self.bad = []  # (time, weight) of bad map tracking lines
         self.last_bad = -1e9
         self.good_since = None  # since when the state has been `tracking`
@@ -300,9 +300,12 @@ class Engine:
                 'Switching Map Context' in line:
             self.reloc = False
             self.lost = False
-        elif 'Gained map tracking' in line or 'Starting map tracking on map' in line:
+        # Beside the submap it tracks, the engine tries others all the time: "Starting map tracking on map", then "Validation failed
+        # after 0.04 seconds [...] Switching from Validating to NoTracking". Read as a loss, a try that failed hid the play area for
+        # as long as the headset was worn, the room held within a millimetre (2026-12-27). Nor is a try that starts a recovery.
+        elif 'Gained map tracking' in line or 'from Validating to Tracking' in line:
             self.lost = False
-        elif 'Map tracking lost' in line or 'to NoTracking' in line:
+        elif 'Map tracking lost' in line or 'from Tracking to NoTracking' in line:
             self.lost = True
 
     def is_bad(self, now):
@@ -426,7 +429,9 @@ def main():
                 if saved and last_cur != saved:
                     eng.reloc = False  # the saved map just became the current one
                 if eng.lost:
-                    mstate = 'lost'
+                    # Still in the saved map: q1trackd's anchors tell the driver whether the room is in its place, as while it is
+                    # "bad". Worn on 2026-12-27 it was "lost" for 2.5 minutes, the anchors within 1 mm, the walls almost gone.
+                    mstate = 'bad' if saved else 'lost'
                 elif eng.reloc and saved:  # with no saved map the engine's reloc flag means nothing
                     mstate = 'relocalizing'
                 elif eng.is_bad(now):

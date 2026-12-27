@@ -99,3 +99,36 @@ def test_the_clock_set_by_the_network_is_no_time_worn_without_the_map(running):
 def test_the_clock_set_by_the_network_saves_no_map_of_a_few_seconds(running):
     running.go(60)
     assert running.persisted and running.persisted[0] > 44
+
+
+TRY = "I/[CT]: VegaTrackTracker: Starting map tracking on map. SubmapId Submap id = 2, version = 1 Active contexts: 2"
+FAILED = "W/[CT]: VEGA:MAP_TRACKING_HM: Validation failed after 0.04 seconds of bad frames. Switching from Validating to NoTracking"
+VALID = "I/[CT]: VEGA:MAP_TRACKING_HM: Map valid. succeeded after 0.08 seconds of good frames. Switching from Validating to Tracking."
+LOST = "W/[CT]: VEGA:MAP_TRACKING_HM: Map tracking lost after 5 seconds of bad frames. Switching from Tracking to NoTracking."
+
+
+@pytest.mark.parametrize("lines, lost", [
+    ([VALID, TRY, FAILED, TRY, FAILED], False),  # another submap tried beside the one tracked: worn for minutes, the walls hidden
+    ([VALID, LOST], True),
+    ([VALID, LOST, TRY, FAILED], True),          # tried again, not found
+    ([VALID, LOST, TRY], True),                  # a try that starts has found nothing yet
+    ([VALID, LOST, TRY, FAILED, TRY, VALID, TRY, FAILED], False),
+])
+def test_a_submap_tried_in_vain_is_no_lost_map(anchord, monkeypatch, tmp_path, lines, lost):
+    monkeypatch.setitem(anchord["main"].__globals__, "MAPLOG", str(tmp_path / "none"))
+    engine = anchord["Engine"]()
+    for line in lines:
+        engine.event(line, 1.0)
+    assert engine.lost is lost
+
+
+@pytest.mark.parametrize("saved, current, state", [
+    ("b" * 36, "b" * 36, "bad"),   # in the saved map: the anchors decide (chaperone_show.h), for as long as it lasts
+    ("a" * 36, "b" * 36, "lost"),  # in another one: its frame is not the room's
+    ("", "b" * 36, "lost"),        # none saved: no anchors to ask
+])
+def test_a_loss_in_the_saved_map_is_left_to_the_anchors(anchord, running, monkeypatch, tmp_path, saved, current, state):
+    monkeypatch.setattr(anchord["Engine"], "feed", lambda self, now: self.event(LOST, now))
+    running.saved, running.current = saved, current
+    running.go(30)
+    assert (tmp_path / "MAPSTATE").read_text() == state
