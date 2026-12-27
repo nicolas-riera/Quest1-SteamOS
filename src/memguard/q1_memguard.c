@@ -41,17 +41,21 @@
 // It also puts Steam's and SteamVR's web UIs in a cgroup of their own and, when memory is short while the dashboard is
 // hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
+//
+// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27).
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -60,6 +64,8 @@
 #include <unistd.h>
 
 #include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
+#include "q1_menuhold.h"
+#include "q1_prefetch.h"
 #include "q1_webtrim.h"
 
 #ifndef LOW_MB
@@ -286,6 +292,64 @@ static int is_alive(long pid)
 	return kill((pid_t)pid, 0) == 0 || errno != ESRCH;
 }
 
+static int menus_held; // (q1_menuhold.h)
+static struct prefetch_run runs[PREFETCH_RUNS];
+static struct prefetch had = {.run = runs};
+
+//! The pages of both web UIs that are in memory now.
+static void menus_note(struct prefetch *to)
+{
+	to->n = to->files = 0;
+	to->pages = 0;
+	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
+		char path[192], procs[4096];
+		snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/%s/cgroup.procs", WEBTRIM_UNITS[u].unit, WEBTRIM_UNITS[u].group);
+		if (!WEBTRIM_UNITS[u].keep_mb || read_into(path, procs, sizeof(procs)) <= 0)
+			continue;
+		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n"))
+			prefetch_note(to, atoi(pid));
+	}
+}
+
+static void menus_stop(long avail_mb)
+{
+	menus_held = 1;
+	const int n = menuhold_signal(SIGSTOP);
+	menus_note(&had);
+	say("the menus' web UIs stand still beside a game (%d processes, %ld MB in memory, %ld MB available)\n", n, had.pages >> 8, avail_mb);
+}
+
+static void menus_go_on(long avail_mb)
+{
+	menus_held = 0;
+	const int n = menuhold_signal(SIGCONT);
+	prefetch_start(&had);
+	had.n = 0;
+	say("the menus' web UIs go on (%d processes, %ld MB available)\n", n, avail_mb);
+}
+
+//! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
+//! look. Whether that is so.
+static int menus_wait(int ms)
+{
+	static int fd = -1, watch = -1;
+	if (fd < 0)
+		fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if (fd >= 0 && watch < 0) // (/run/user/1000 comes with the session)
+		watch = inotify_add_watch(fd, "/run/user/1000", IN_CREATE | IN_DELETE | IN_ONLYDIR);
+	if (!menus_held || watch < 0) {
+		usleep((useconds_t)ms * 1000);
+		return 0;
+	}
+	struct pollfd p = {fd, POLLIN, 0};
+	if (poll(&p, 1, ms) <= 0)
+		return 0;
+	char events[4096];
+	while (read(fd, events, sizeof(events)) > 0) {
+	}
+	return access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0;
+}
+
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
 //! shown, and a step of its trimming if memory is short while it is hidden, or while a game wants memory and the
 //! dashboard has stayed shown since that game started.
@@ -298,6 +362,8 @@ static void webtrim(double t, long avail_mb)
 	static pid_t braker;
 	static int seen_hidden;
 	static int was_game;
+	static double left_alone; // since when the dashboard is hidden and nobody has woken the web UIs
+	int steam_game = 0;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16], game[16];
@@ -338,6 +404,7 @@ static void webtrim(double t, long avail_mb)
 					const long size = read_into(link, args, sizeof(args));
 					if (size > 0 && webtrim_is_game(args, (size_t)size)) {
 						wanted = WEBTRIM_GAME_MB;
+						steam_game = 1;
 						break;
 					}
 				}
@@ -379,11 +446,11 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
+		const long keep_mb = !w->keep_mb ? 0 : menus_held ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
 		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
 		// a hide, the player asked for them, and the trim stops.
 		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
-						   hidden ? t - hidden_since : 0, avail_mb, used,
-						   wanted > 0 ? w->game_keep_mb : w->keep_mb, wanted);
+						   hidden ? t - hidden_since : 0, avail_mb, used, keep_mb, wanted);
 		if ((high >= 0) != trimming[u]) {
 			trimming[u] = high >= 0;
 			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,
@@ -431,6 +498,19 @@ static void webtrim(double t, long avail_mb)
 		}
 	}
 
+	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;
+	if (woken)
+		unlink(MENUHOLD_WAKE);
+	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
+	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
+	}
+	if (menuhold_wanted(steam_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+		if (menus_held)
+			menus_go_on(avail_mb);
+		else
+			menus_stop(avail_mb);
+	}
+
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
 	char val[64];
@@ -462,6 +542,14 @@ static double now_s(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+//! Nobody else would let the menus go on.
+static void go_on_and_end(int sig)
+{
+	menuhold_signal(SIGCONT);
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
 int main(void)
 {
 	static char meminfo[4096], vmstat[16384];
@@ -474,6 +562,9 @@ int main(void)
 
 	say("watching: MemAvailable under %d MB for %d s, under %d MB with %d storage faults/s for %d s, or under %d MB with %d for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S, MIRE_MB, MIRE_FAULTS, MIRE_S);
+	signal(SIGTERM, go_on_and_end);
+	signal(SIGINT, go_on_and_end);
+	menuhold_signal(SIGCONT); // (one before this may have been killed while they stood still)
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
 	double low_since = 0, thrash_since = 0, mire = 0, looked_at = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
@@ -481,7 +572,8 @@ int main(void)
 	unsigned int n = 0;
 	int nothing_logged = 0;
 	for (;;) {
-		usleep(POLL_MS * 1000);
+		if (menus_wait(POLL_MS))
+			menus_go_on(field(meminfo, "MemAvailable:") >> 10);
 		if (read_into("/proc/meminfo", meminfo, sizeof(meminfo)) <= 0 ||
 		    read_into("/proc/vmstat", vmstat, sizeof(vmstat)) <= 0)
 			continue;

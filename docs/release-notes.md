@@ -86,6 +86,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The headset no longer stands still for good, until it is switched off, when a game leaves it without memory for a moment
 - The colours and the dark parts of the picture stay the same at 60, 72, 80, 90 and 104 Hz (Samsung screens)
 - Steam shows what an update brings again when a newer version came out since it was found
+- A PC game started on the headset has more memory for itself: Steam's and SteamVR's menus stand still while it runs, and go on at a press of the menu's button
 - Encore: heavy games run faster, Beat Saber's hardest songs have about 58 pictures a second instead of 48: SteamVR gave them only every second frame as soon as the headset was busy
 - Encore: VR Warmup runs, and with it games made with Godot 3, which ended as they started
 - The headset no longer stands still when a Quest game keeps its processors busy without enough memory, and such a game is ended sooner

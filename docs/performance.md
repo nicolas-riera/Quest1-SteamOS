@@ -4,6 +4,32 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: the menus' web pages stand still beside a PC game
+
+A game that Steam started runs, the dashboard is hidden, and yet Steam's and SteamVR's web pages (`steamwebhelper`, `vrwebhelper`, 17 to 20 processes) took 27 % of a core in Sopwith VR, 60 to 150 % for the
+first seconds after the dashboard had closed. Once it has been hidden for 15 s, `q1-memguard` now stops them (SIGSTOP) and takes their memory down to 20 MB for each of the two groups
+(`src/memguard/q1_menuhold.h`): what stands still reads nothing back, as it did at 150 MB. They go on (SIGCONT):
+
+- when the system button is pressed: the driver writes `quest1-menus-wake` before SteamVR hears of the button, for the Touch, the Windows Mixed Reality and the Sense controllers and the hands; `vrdash` does the same;
+- when the dashboard shows by any other way (`quest1-dashboard-hidden` goes), the game ends, or q1-memguard itself ends.
+
+The pages that were in memory as they stopped are read back at once (`src/memguard/q1_prefetch.h`): the processes' own through `process_vm_readv`, a file's with `posix_fadvise`. Never a file's page through
+the process: this kernel makes a private copy of it (94 MB of copies in Steam's pages after two pauses).
+
+| Screens off, a program that only looks like a game, v0.1.0 | Before | Now |
+| --- | --- | --- |
+| available beside it | 1180 MB (trimmed) | 1270 MB |
+| the menu, from the button | 0.28 to 0.33 s | 0.39 to 0.40 s |
+| the first menu page opened in it | 0.9 to 1.4 s | 1.8 to 2.1 s |
+
+Beside Sopwith VR itself the menu came after 0.4 to 0.8 s and its pages after 0.6 to 1.9 s, 2.6 s at the slowest, after a long pause. A page that is stopped just after its birth leaves the menu broken: hence the 15 s.
+
+A Quest game in Encore is left as it was: its pages are trimmed and go on.
+
+**Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
+with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.
+
+
 ## 2026-12-27: a process for the sound service
 
 Chromium runs its sound service as a program of its own. Beside what it does, that process holds 13 to 14 MB for itself, for 2 in use: its copy of what the loader writes into as it starts (9 MB of libcef.so's

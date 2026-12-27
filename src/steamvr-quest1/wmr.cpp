@@ -20,6 +20,7 @@
 
 #include "wmr.h"
 
+#include "../memguard/q1_menuhold.h"
 #include "../q1wmr/q1wmr_shm.h"
 #include "../q1wmr/q1wmr_shm_map.h"
 #include "camera.h"
@@ -257,6 +258,8 @@ public:
 		if (!activated || comp[c] == k_ulInvalidInputComponentHandle || last[c] == v)
 			return;
 		last[c] = v;
+		if (c == C_SYSTEM && v != 0)
+			menuhold_wake(); // it opens the dashboard as it is let go
 		if (IsScalar(c))
 			VRDriverInput()->UpdateScalarComponent(comp[c], v, 0);
 		else

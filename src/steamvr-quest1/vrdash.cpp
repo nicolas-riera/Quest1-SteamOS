@@ -21,6 +21,7 @@
 // has its overlay (key valve.steam.gamepadui.main: the "SteamVR" CEF target, docs/steam-quick-menu.md), and at the latest
 // after S seconds (then as before: shown whatever is there). Looked at every 50 ms since 2026-12-21 (once a second
 // before, up to 1 s more of the boot's black); the dashboard is still asked for once a second at most.
+#include "../memguard/q1_menuhold.h"
 #include "dash_close.h"
 
 #include <openvr.h>
@@ -108,6 +109,7 @@ static int app_ended(vr::IVRApplications *apps, const char *key)
 		std::this_thread::sleep_for(kLook);
 	printf("vrdash: %s ended, state %d\n", key, int(state));
 	vr::IVROverlay *ov = vr::VROverlay(); // none: SteamVR went at the same time (it crashed here, 2026-12-26)
+	menuhold_wake();
 	if (ov && state == vr::EVRSceneApplicationState_None && !ov->IsDashboardVisible())
 		ov->ShowDashboard("");
 	return 0;
@@ -251,6 +253,8 @@ int main(int argc, char **argv)
 	vr::IVROverlay *ov = vr::VROverlay();
 	if (!ov)
 		return 1;
+	if (!hide)
+		menuhold_wake(); // (they may stand still beside a game)
 	if (!hide && !app && wait_s > 0) {
 		const auto from = std::chrono::steady_clock::now();
 		vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid;

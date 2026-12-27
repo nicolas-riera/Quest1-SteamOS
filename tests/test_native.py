@@ -110,6 +110,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_page_ring.c", "c", ["-std=gnu11"]),
     ("src/hangwatch/test_hangwatch.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
+    ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
@@ -193,6 +194,7 @@ POSIX_ONLY = {
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
     "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
+    "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
     # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
     "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",

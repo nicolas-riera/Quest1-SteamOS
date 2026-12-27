@@ -175,7 +175,7 @@ COMPONENTS = {
                       headset="its lines in the kernel log: a thread that spins in real time, one that hangs"),
     "memguard": dict(owns=["src/memguard/"], build="host", lang=C,
                      entries=[("src/memguard/q1_memguard.c", ["-std=gnu11"])],
-                     tests=["tests/test_memguard.py", "src/memguard/test_webtrim.c"],
+                     tests=["tests/test_memguard.py", "src/memguard/test_webtrim.c", "src/memguard/test_menuhold.c"],
                      headset="memory pressure; the web UIs' limit while the dashboard is hidden"),
     "q1denoise": dict(owns=["src/q1denoise/"], build="host", lang=C,
                       entries=[("src/q1denoise/quest1_denoise.c", ["-std=gnu11"])], tests=["src/q1denoise/test_denoise.c"],

@@ -1,5 +1,6 @@
 """Exercise the real victim selection against a temporary proc tree, without the daemon or signals."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -66,7 +67,6 @@ def test_memguard_one_scan(root, tmp_path, build_native):
 def test_webtrim_units_delegate_their_cgroup(root):
     """Each unit whose web UI q1-memguard limits delegates its cgroup with its processes in "main": without it the
     unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     rows = re.findall(r'^\t\{"([\w.-]+\.service)", "(\w+)", "\w+", \{(?:NULL|"[^}]+)\}, ([\d, ]+)\},', header, re.M)
     units = sorted({r[0] for r in rows})
@@ -83,7 +83,6 @@ def test_webtrim_units_delegate_their_cgroup(root):
 
 def test_webtrim_looks_where_a_restarted_web_ui_starts(root):
     """vrserver starts the dashboard again after its web UI ended, in its own unit: q1-memguard looks there too."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     row = re.search(r'"vrwebhelper", \{([^}]+)\}', header)
     also = re.findall(r'"([\w.-]+)"', row.group(1))
@@ -97,7 +96,6 @@ def test_webtrim_looks_where_a_restarted_web_ui_starts(root):
 
 def test_webtrim_flag_is_the_drivers(root):
     """The SteamVR driver writes the file q1-memguard reads, and takes it away when the dashboard opens."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     flag = re.search(r'#define WEBTRIM_FLAG "([^"]+)"', header).group(1)
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
@@ -151,3 +149,16 @@ def test_the_guard_runs_the_script_that_is_installed(root):
     setup = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
     assert '#define WEBTRIM_SHORT "/usr/local/sbin/quest1-gameswap"' in header and "cat > /usr/local/sbin/quest1-gameswap <<'EOF2'" in setup
     assert '#define WEBTRIM_SHORT_STATE "/run/quest1-gameswap"' in header and "S=${Q1_GAMESWAP_STATE:-/run/quest1-gameswap}" in setup
+
+
+def test_the_menus_are_woken_by_every_menu_button(root):
+    """Beside a PC game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
+    each kind of controller, and vrdash before it asks for the dashboard (src/memguard/q1_menuhold.h, 2026-12-27)."""
+    d = Path(root) / "src/steamvr-quest1"
+    for name, button in (("controllers.cpp", "C_SYSTEM_CLICK"), ("wmr.cpp", "C_SYSTEM")):
+        text = (d / name).read_text(encoding="utf-8")
+        assert re.search(r"if \(c == %s && v != 0\)\s*menuhold_wake\(\);.*?UpdateScalarComponent" % button, text, re.S), name
+    vrdash = (d / "vrdash.cpp").read_text(encoding="utf-8")
+    assert vrdash.count("menuhold_wake();") == 2
+    asks = [vrdash.rfind("menuhold_wake();", 0, m.start()) for m in re.finditer(r"->ShowDashboard\(", vrdash)]
+    assert asks and min(asks) > 0
