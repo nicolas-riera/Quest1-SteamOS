@@ -75,3 +75,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play
 - Encore: Hand Physics Lab sees your controllers from the start, its hands no longer point sideways
 - PC app: on a Mac, an installation no longer stops in the middle of its downloads with "Tunnel connection failed"
+- An installation that was interrupted by a restart of the headset no longer stops at 68 % at every Resume: it begins again from the start

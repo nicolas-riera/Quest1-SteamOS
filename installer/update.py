@@ -20,7 +20,7 @@ From the outside:
 --tree DIR and --prebuilt DIR take our sources and binaries from folders instead of the published ones (development, CI).
 
 Progress for the app and Steam: lines "@step {json}", "@progress {json}", "@result {json}"; the rest is a log."""
-import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+import argparse, contextlib, fcntl, glob, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -185,11 +185,25 @@ def label(dev):
     return subprocess.run(["blkid", "-s", "LABEL", "-o", "value", dev], capture_output=True, text=True).stdout.strip()
 
 
+def android_started(dev):
+    """Meta's Android started on a half made install (the headset restarted before the boot image was written): it labels
+    every file of its userdata for SELinux, the top folder first (restorecon, its init.rc), and nothing of ours writes a
+    label. Such a file system is not one to go on with: our kernel has SELinux without a policy and refuses to write a label, so
+    its overlayfs cannot copy a labelled folder up, and "ours" stopped at its first mkdir with errno 95, at every Resume
+    (2026-12-27, a user's headset)."""
+    with looked_at(dev) as sr:
+        return sr is not None and any("security.selinux" in os.listxattr(p) for p in
+                                      [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
+
+
 def format_device(dev):
-    """DEV as an empty file system for the versions. A half made install on it is kept: it goes on."""
+    """DEV as an empty file system for the versions. A half made install on it is kept: it goes on, unless Android has been
+    on it since."""
     if label(dev) == LABEL and half_made(dev):
-        log("going on with the install that was interrupted")
-        return
+        if not android_started(dev):
+            log("going on with the install that was interrupted")
+            return
+        log("Meta's system was started since the install was interrupted: it begins again")
     log("formatting", dev)
     run(*MKFS, dev)
 

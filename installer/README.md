@@ -344,6 +344,16 @@ file for another map's and deletes it.)
 **2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
 the phone sign-in over Bluetooth included, and Steam Link VR worked.
 
+**2026-12-27, errno 95 at every Resume** (a user's interrupted install): `ours`, the first component written through an overlay,
+failed at `mkdir etc/quest1`. Meta's Android starts on a half made install when the headset restarts (its boot image is only
+replaced at the end), and labels userdata (`security.selinux`). Our kernel has SELinux without a policy: it refuses to write a label with
+errno 95, so its overlay cannot copy a labelled `etc` up. Seen on the development headset with a small ext4 image: the same mkdir
+through an overlay passes over a folder without a label and fails with errno 95 over a labelled one. That Android had started on the user's
+headset is concluded from it, not seen. The virtual machine's kernel does not show it: it writes labels.
+The installer image's `update.py` now formats a half made install that carries a label, and begins again: the downloads are lost, nothing
+else was there. The image is the chosen version's own, so an installation of 0.1.1 does not have this. "Factory Reset" in the bootloader's menu
+(power and volume down) and a new install get through there.
+
 ## The app
 
 [`app/`](../app/README.md): Rust, a window on Windows, Linux and macOS (the macOS build, made in CI, was never tried on a Mac), a command line on Linux ([docs/app.md](../docs/app.md)). Its
