@@ -26,14 +26,6 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-> **Status: released, an early version.** [Download the app for the PC](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest):
-> [Windows](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS.exe),
-> [Linux](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS-x86_64.AppImage)
-> ([command line](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/q1steamos)) or
-> [macOS](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/Quest1-SteamOS.dmg) (never tried on a Mac yet).
-> It backs the headset up, installs SteamOS on it in about 8 minutes, and can put Horizon OS back as it was ([installer/](installer/)).
-> The headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update.
-
 ## What works
 
 ### Hardware
