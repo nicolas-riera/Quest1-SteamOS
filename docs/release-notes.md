@@ -21,6 +21,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Performance reports in Encore**: with your yes, how your games ran is sent without your name, and a game's page shows how it runs for others
 - **What each update brings**, in Steam's settings: ours for SteamOS, Valve's for Steam itself
 - **UwU+**, a language of the PC app
+- **Curse of Ra**, a language of the PC app, in hieroglyphs
 - **PlayStation VR2 Sense controllers**, paired over Bluetooth and tracked by the headset's cameras
 - **Dark passthrough**: a switch in the settings shows the room dark, with the lights of your controllers shining in it
 - **The PC app's own versions**, stable or test, chosen in its settings apart from the headset's
