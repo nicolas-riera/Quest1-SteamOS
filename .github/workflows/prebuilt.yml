@@ -1,6 +1,6 @@
 # Builds the test version of the system: the prerelease called "test" on the releases page, with native-arm64.tar.zst,
-# boot-native-holo.img, installer.img, the commit's source tree and manifest.json (tools/ci/releases.py). A push that changes
-# what a headset gets replaces it; the boot images and the binaries are built again only when their sources changed
+# boot-native-holo.img, installer.img, the commit's source tree and manifest.json (tools/ci/releases.py), and the PC app for each system. A
+# push that changes what a headset gets, or the app, replaces it; the images, the binaries and the app are built again only when their sources changed
 # (tools/ci/prebuilt_plan.py). Headsets are not offered it: full-image.yml tests it, then the maintainer releases it, unchanged,
 # with release.yml (docs/updates.md, "From a push to a headset").
 # On a pull request that touches the same paths it builds everything as a check and publishes nothing.
@@ -22,6 +22,9 @@ on:
       - 'tools/build-native.sh'
       - 'tools/build-encore.sh'
       - 'tools/native-deps.txt'
+      # the PC app (a pull request's is built by pr-checks.yml)
+      - 'app/**'
+      - 'tools/ci/app-tools.sh'
       - 'tools/ci/releases.py'
       - 'tools/ci/prebuilt_plan.py'
       - '.github/workflows/prebuilt.yml'
@@ -60,6 +63,7 @@ jobs:
     outputs:
       boot: ${{ steps.plan.outputs.boot }}
       native: ${{ steps.plan.outputs.native }}
+      app: ${{ steps.plan.outputs.app }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -237,16 +241,49 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # as release.yml builds it, without a number: it says "dev", and never offers itself an update
+  app:
+    name: the PC app (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    strategy:
+      matrix:
+        # the older Ubuntu: its C library's age is the oldest system the Linux app runs on
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: sh tools/ci/app-tools.sh
+      - run: sh app/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.os }}
+          path: |
+            app/Quest1-SteamOS.exe
+            app/Quest1-SteamOS-x86_64.AppImage
+            app/q1steamos
+            app/Quest1-SteamOS.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: replace the test version
-    needs: [plan, boot, encore, native]
+    needs: [plan, boot, encore, native, app]
     # a job that was not needed is skipped: its files are taken from the test version as it is. One that failed or was
     # cancelled is neither: old binaries would go out under the new commit. By hand on another branch: a build, no version
     if: >-
       !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
       needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.boot.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.encore.result) &&
-      contains(fromJSON('["success", "skipped"]'), needs.native.result)
+      contains(fromJSON('["success", "skipped"]'), needs.native.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.app.result)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -259,7 +296,15 @@ jobs:
       - uses: actions/download-artifact@v8
         if: needs.boot.result == 'success' || needs.native.result == 'success'
         with:
+          pattern: '{boot-images,native}'
           path: files
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        if: needs.app.result == 'success'
+        with:
+          pattern: app-*
+          path: app-built
           merge-multiple: true
 
       - name: What did not change
@@ -269,4 +314,7 @@ jobs:
         run: python3 tools/ci/releases.py pack files packed
 
       - name: Replace the test version
-        run: python3 tools/ci/releases.py candidate packed
+        run: |
+          args=()
+          for f in app-built/*; do [ ! -f "$f" ] || args+=(--app "$f"); done
+          python3 tools/ci/releases.py candidate packed "${args[@]}"

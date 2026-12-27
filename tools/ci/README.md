@@ -9,7 +9,8 @@
   that prebuilt's end starts. No run of main cancels another (2026-12-22): GitHub shows a cancelled run as a failed one.
   An image run waits for the one in progress; only a third one within its ~20 minutes takes the waiting one's place.
 - `prebuilt_plan.py`: the first job of `prebuilt.yml`: the test version is replaced for every change of what a headset gets, but
-  the kernel and the arm64 binaries are built again only when a file they are built from changed since the test version.
+  the kernel, the arm64 binaries and the PC app (Windows, Linux's two, macOS) are built again only when a file they are built from changed since the
+  test version. A pull request's app is built by `pr-checks.yml` alone.
 - `releases.py`: the test version, the releases, the checks before and after one is published, and their withdrawal
   (docs/updates.md, "From a push to a headset").
 - `sources_check.py`: `sources.yml`, every day: what `installer/sources.json` pins is still on its owner's server.

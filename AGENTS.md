@@ -256,9 +256,10 @@ root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script,
 **A push to `main` never reaches a headset; a release does.** docs/updates.md, "From a push to a headset", has the whole path.
 
 - `.github/workflows/prebuilt.yml` replaces the **test version** (the prerelease `test`) on each push to `main` that touches
-  `src/`, `kernel/`, `initrd/`, `device/`, `installer/` or the build scripts (its `paths` list), and by hand from the Actions
+  `src/`, `kernel/`, `initrd/`, `device/`, `installer/`, `app/` or the build scripts (its `paths` list), and by hand from the Actions
   tab. It builds what changed (`tools/ci/prebuilt_plan.py`): the boot and installer images (`tools/build-boot.sh`,
-  ubuntu-24.04), the arm64 archive (`tools/build-native.sh` in a chroot of Holo's root, on the native arm64 runner).
+  ubuntu-24.04), the arm64 archive (`tools/build-native.sh` in a chroot of Holo's root, on the native arm64 runner), the PC app for
+  Windows, Linux and macOS (`app/build.sh`).
 - `full-image.yml` tests it and writes its verdict on the commit.
 - `release.yml` makes a **release** of the tested files, with checks before and after. **Releasing is a code owner's decision:
   an agent never starts it, publishes a draft, or edits a release unless the user asks for that very release.**

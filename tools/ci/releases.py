@@ -4,7 +4,8 @@
 
     releases.py pack FILES OUT [--commit C]   a version's folder: FILES' binaries, the commit's source tree, manifest.json
     releases.py keep DIR                      the test version's binaries that DIR lacks, checked (nothing changed in them)
-    releases.py candidate DIR                 puts a packed folder in the test version (the prerelease "test")
+    releases.py candidate DIR [--app FILE..]  puts a packed folder in the test version (the prerelease "test"), and the PC apps that were
+                                              built; the others it has stay
     releases.py fetch TAG DIR                 a version's files, checked
     releases.py mark STATE DIR                GitHub's verdict on the packed folder DIR: success or failure
     releases.py ready --tried COMMIT          everything that would refuse a draft, asked before the PC apps are built; prints the
@@ -37,7 +38,7 @@ FILES = BINARIES + ("tree.zip",)
 MANIFEST = "manifest.json"
 # the PC app, the pictures of its mockup and the website: 14 MB of the 20 of a tree that each headset downloads
 NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup", ":(exclude)site")
-# the PC app, attached to each release (draft --app FILE, by these names), not part of the manifest. The first lines of a
+# the PC app, attached to each release and to the test version (--app FILE, by these names), not part of the manifest. The first lines of a
 # release's text are a button for each: nobody has to look for it in the list of files at the end
 APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux GUI", "E95420"),
         "q1steamos": ("Linux CLI", "E95420"), "Quest1-SteamOS.dmg": ("macOS", "555555")}
@@ -85,6 +86,10 @@ class GitHub:
 
     def download(self, tag, name, folder):
         self.gh("release", "download", tag, "-R", self.repo, "-p", name, "-D", folder, "--clobber")
+
+    def assets(self, tag):
+        """The names of its files."""
+        return [a["name"] for a in json.loads(self.gh("release", "view", tag, "-R", self.repo, "--json", "assets"))["assets"]]
 
     def upload(self, tag, *paths):
         self.gh("release", "upload", tag, *paths, "-R", self.repo, "--clobber")
@@ -206,9 +211,12 @@ Headsets are not offered it, except those set to it (`quest1-update channel test
 Built from %s."""
 
 
-def candidate(hub, folder):
+def candidate(hub, folder, apps=()):
     """The test version's files are replaced. Its manifest goes first and comes back last: in between there is no test
-    version to find, rather than one whose files do not match."""
+    version to find, rather than one whose files do not match. apps: the PC apps, all or none (the ones it has are still right)."""
+    names = [os.path.basename(a) for a in apps]
+    if names and sorted(names) != sorted(APPS):
+        raise Refused("the test version has these PC apps: %s; not: %s" % (", ".join(APPS), ", ".join(names)))
     man = check(folder)
     title, notes = "Test version (%s)" % man["commit"][:7], TEST_NOTES % man["commit"]
     if not any(r["tag"] == TEST for r in hub.releases()):
@@ -218,7 +226,7 @@ def candidate(hub, folder):
             hub.delete_asset(TEST, MANIFEST)
         except OSError as e:  # an earlier run stopped here
             print(e, file=sys.stderr)
-    hub.upload(TEST, *[os.path.join(folder, f) for f in FILES])
+    hub.upload(TEST, *[os.path.join(folder, f) for f in FILES], *apps)
     hub.upload(TEST, os.path.join(folder, MANIFEST))
     hub.edit(TEST, "--title", title, "--notes", notes, "--prerelease")
     print("the test version is %s" % man["commit"][:7])
@@ -360,8 +368,7 @@ def is_on_main(commit):
     return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "origin/main"]).returncode == 0
 
 
-# what a release is made of: main's when it is made (the same paths as prebuilt.yml's, and the PC app, which alone makes no new
-# test version)
+# what a release is made of: main's when it is made (the same paths as prebuilt.yml's)
 MADE_OF = ("src", "kernel", "initrd", "recon/kernel.config", "installer", "device", "tools/build-boot.sh", "tools/build-native.sh",
            "tools/build-encore.sh", "tools/native-deps.txt", "app")
 
@@ -500,8 +507,10 @@ def main():
     p.add_argument("out")
     p.add_argument("--commit", default="HEAD")
     p.add_argument("--root", default=ROOT, help="the repository the commit is in")
-    for n in ("keep", "candidate"):
-        sub.add_parser(n).add_argument("dir")
+    sub.add_parser("keep").add_argument("dir")
+    p = sub.add_parser("candidate")
+    p.add_argument("dir")
+    p.add_argument("--app", action="append", default=[], help="a PC app to attach, all of them or none: " + ", ".join(APPS))
     p = sub.add_parser("fetch")
     p.add_argument("tag")
     p.add_argument("dir")
@@ -539,7 +548,7 @@ def main():
         elif a.cmd == "keep":
             keep(GitHub(), a.dir)
         elif a.cmd == "candidate":
-            candidate(GitHub(), a.dir)
+            candidate(GitHub(), a.dir, a.app)
         elif a.cmd == "fetch":
             print(fetch(GitHub(), a.tag, a.dir, tries=6)["commit"])
         elif a.cmd == "mark":

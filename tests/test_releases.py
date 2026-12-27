@@ -268,12 +268,12 @@ def test_what_was_run_on_a_headset_is_what_is_released(w):
 
 
 def test_what_a_release_is_made_of(tmp_path):
-    """The paths whose push makes a new test version, and the app: a release never lacks what main has of them."""
+    """The paths whose push makes a new test version: a release never lacks what main has of them."""
     with open(os.path.join(ROOT, ".github", "workflows", "prebuilt.yml"), encoding="utf-8") as f:
         paths = f.read().split("paths:")[1].split("concurrency")[0].split("# the same builds")[0]
     listed = {l.split("'")[1].removesuffix("/**") for l in paths.splitlines() if l.strip().startswith("- '")}
-    ours = {"tools/ci/releases.py", "tools/ci/prebuilt_plan.py", ".github/workflows/prebuilt.yml"}
-    assert ours < listed and listed - ours | {"app"} == set(releases.MADE_OF)
+    ours = {"tools/ci/releases.py", "tools/ci/prebuilt_plan.py", ".github/workflows/prebuilt.yml", "tools/ci/app-tools.sh"}
+    assert ours < listed and listed - ours == set(releases.MADE_OF)
 
 
 def test_the_text_of_a_release(w):
@@ -364,10 +364,25 @@ def test_each_app_is_built_attached_and_looked_for_under_one_name():
         with open(os.path.join(os.path.dirname(__file__), "..", *p), encoding="utf-8") as f:
             return f.read()
 
-    build, web, flow = read("app", "build.sh"), read("app", "src", "engine", "web.rs"), read(".github", "workflows", "release.yml")
+    build, web = read("app", "build.sh"), read("app", "src", "engine", "web.rs")
+    flows = [read(".github", "workflows", f) for f in ("release.yml", "prebuilt.yml")]
     for name in releases.APPS:
         assert name in build and '"%s"' % name in web, name
-        assert "app/%s\n" % name in flow, name
+        assert all("app/%s\n" % name in f for f in flows), name
+
+
+def test_the_test_version_has_the_apps_of_its_last_change(w):
+    packed = str(w.tmp / "packed1")
+    w.push(1)
+    releases.candidate(w.hub, packed, w.apps())
+    files = w.hub.rel["test"]["files"]
+    assert set(files) == {*releases.FILES, "manifest.json", *releases.APPS}
+    assert not set(releases.APPS) & set(json.loads(files["manifest.json"])["files"])  # no headset downloads them
+    before = {a: files[a] for a in releases.APPS}
+    w.push(2)  # nothing of the app changed: none is built
+    assert {a: w.hub.rel["test"]["files"][a] for a in releases.APPS} == before
+    with pytest.raises(Refused, match="not: q1steamos"):  # one alone would stand beside older ones
+        releases.candidate(w.hub, packed, [str(w.tmp / "q1steamos")])
 
 
 def test_an_upload_that_fails_leaves_no_draft(w):

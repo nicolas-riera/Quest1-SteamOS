@@ -12,18 +12,27 @@ _spec.loader.exec_module(plan)
 
 
 @pytest.mark.parametrize('event, changed, want', [
-    ('push', ['device/holo-perf.sh'], (False, False)),
-    ('push', ['src/q1led/q1led.c', 'docs/power-led.md'], (False, True)),
-    ('push', ['kernel/fan-curve.patch'], (True, False)),
-    ('push', ['installer/update.py'], (True, False)),
-    ('push', ['initrd/q1charger.c'], (True, True)),
-    ('push', ['tools/build-encore.sh'], (False, True)),
-    ('push', [], (False, False)),
-    ('push', None, (True, True)),
-    ('workflow_dispatch', [], (True, True)),
+    ('push', ['device/holo-perf.sh'], (False, False, False)),
+    ('push', ['src/q1led/q1led.c', 'docs/power-led.md'], (False, True, False)),
+    ('push', ['kernel/fan-curve.patch'], (True, False, False)),
+    ('push', ['installer/update.py'], (True, False, False)),
+    ('push', ['initrd/q1charger.c'], (True, True, False)),
+    ('push', ['tools/build-encore.sh'], (False, True, False)),
+    ('push', ['app/src/gui.rs', 'docs/app.md'], (False, False, True)),
+    ('push', ['tools/ci/app-tools.sh'], (False, False, True)),
+    ('push', [], (False, False, False)),
+    ('push', None, (True, True, True)),
+    ('workflow_dispatch', [], (True, True, True)),
+    ('pull_request', ['app/src/gui.rs', 'src/q1led/q1led.c'], (False, True, False)),  # pr-checks.yml builds it there
+    ('pull_request', None, (True, True, False)),
 ])
 def test_plan(event, changed, want):
     assert plan.plan(event, changed) == want
+
+
+def test_a_test_version_without_the_apps_gets_them():
+    assert plan.plan('push', ['device/holo-perf.sh'], apps=False) == (False, False, True)
+    assert plan.plan('pull_request', ['device/holo-perf.sh'], apps=False) == (False, False, False)
 
 
 def test_what_the_builds_run_is_in_the_plan():
@@ -42,7 +51,7 @@ def test_a_plan_that_crashes_fails_its_step():
 
 def test_every_path_exists_and_starts_the_workflow():
     wf = (ROOT / '.github/workflows/prebuilt.yml').read_text(encoding='utf-8')
-    for p in plan.BOOT + plan.NATIVE + ('device/',):
+    for p in plan.BOOT + plan.NATIVE + plan.APP + ('device/',):
         assert (ROOT / p).exists(), p
         top = p if p.endswith('/') else p.split('/')[0] + '/'
         assert f"- '{p.rstrip('/')}/**'" in wf or f"- '{p}'" in wf or f"- '{top}**'" in wf, p

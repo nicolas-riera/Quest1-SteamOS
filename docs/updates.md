@@ -41,7 +41,7 @@ that all versions share. That is why an update can be interrupted, and why going
 | | What happens | Where |
 | --- | --- | --- |
 | 1 | `git push` to `main`: unit tests, the workflows' and the app's checks | `pr-checks.yml` |
-| 2 | What changed is built (kernel and boot images, arm64 binaries; the rest is taken from the test version), and the prerelease `test` gets the new files. A push that only changes `docs/` stops at 1 | `prebuilt.yml` |
+| 2 | What changed is built (kernel and boot images, arm64 binaries, the PC app for its four files; the rest is taken from the test version), and the prerelease `test` gets the new files. A push that only changes `docs/` stops at 1 | `prebuilt.yml` |
 | 3 | The test version is tested as a whole: installed from scratch, checked, started in a container, updated; updated in a virtual machine with the headset's kernel, the power cut three times, then a version that does not run well, one that does, and the way back; and the last release installed, then updated to it. The verdict is written on the commit, with the hash of the files it is about | `full-image.yml` |
 | 4 | Someone runs it on a headset, worn: "Preview" as the system's update channel in Steam's settings (or `quest1-update channel test`), then an update from there | a headset |
 | 5 | **Actions, "release", "Run workflow"**, with the commit that was run in 4: the test version and the PC apps of that commit become a **draft** release. Refused while anything of 1 to 4 is missing or red, when the test version is another one by now, or when main holds something newer. Nobody is told of a draft | `release.yml` |
@@ -69,7 +69,8 @@ that all versions share. That is why an update can be interrupted, and why going
 
 A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
 sources) and the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` (Linux, the window), `q1steamos` (Linux, the command line
-alone) and `Quest1-SteamOS.dmg`. There is no
+alone) and `Quest1-SteamOS.dmg`. The test version has the same files (the app since 2026-12-27: until then a change of the app alone made no new test
+version, and no release could be made before `prebuilt` was run by hand); its app has no number ("dev") and is not offered updates. There is no
 image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
 from its owner.
 
