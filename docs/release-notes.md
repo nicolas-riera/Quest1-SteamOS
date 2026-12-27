@@ -50,6 +50,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: closing a game while it loads, several times, no longer keeps every Quest game from starting
 - Encore: Jurassic World runs
 - A Steam game that leaves the dashboard open no longer has the menus take their memory back while it is still loading
+- Steam can replace or remove Proton again: DXVK-Sarek is a compatibility tool of its own, and Proton's folder is no longer bind-mounted
 - PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
 - PC app: a headset that restarts into another system than expected is found again
 - PC app: something else on your network that has the headset's address is no longer taken for a headset with SteamOS

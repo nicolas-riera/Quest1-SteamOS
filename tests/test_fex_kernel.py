@@ -1,5 +1,5 @@
-"""The test kernel of issue #69: ID register reads and MAP_FIXED_NOREPLACE. A release has neither
-(docs/games-scouting.md). The Kryo itself is the headset's."""
+"""The test kernel of issue #69: ID register reads, MAP_FIXED_NOREPLACE and the openat2 subset.
+A release has none of these (docs/games-scouting.md). The Kryo itself is the headset's."""
 import os
 import re
 
@@ -10,9 +10,11 @@ def test_a_release_kernel_has_nothing_of_fex(root):
     assert block, "build-boot.sh has no Q1_FEX block"
     body = block.group(1)
     assert "cpuid_emul.c" in body and "cpuid-emul.patch" in body and "mmap-fixed-noreplace.patch" in body
+    assert "openat2.patch" in body
     rest = re.sub(r"(?m)^\s*#.*$", "", build.replace(block.group(0), ""))
     assert "cpuid_emul.c" not in rest and "cpuid-emul.patch" not in rest
     assert "mmap-fixed-noreplace.patch" not in rest
+    assert "openat2.patch" not in rest
     for folder in (".github", os.path.join("tools", "ci"), "installer"):
         for d, _, files in os.walk(os.path.join(root, folder)):
             for f in files:
@@ -32,6 +34,30 @@ def test_id_register_reads_hide_the_emulated_atomics(root):
     # makes one in each program once HWCAP_CPUID is there: not even init started (QEMU, 2026-12-26; tools/vm/fexcheck.c)
     assert "register_undef_hook(&mrs_hook)" in text and "0xd5380000" in text
     assert not any("traps.c" in l for l in patch.splitlines())
+
+
+def test_openat2_only_implements_resolve_in_root(root):
+    patch = open(os.path.join(root, "kernel", "openat2.patch"), encoding="utf-8").read()
+    assert "RESOLVE_IN_ROOT" in patch
+    assert "do_file_open_root" in patch
+    assert "__NR_openat2 437" in patch
+    assert "RESOLVE_BENEATH" not in patch.split("+++ b/fs/open.c", 1)[1]
+    # Other resolve bits must fail: glibc and systemd probe the syscall.
+    assert "khow.resolve & ~(u64)RESOLVE_IN_ROOT" in patch
+    assert "khow.flags & ~(u64)VALID_OPEN_FLAGS" in patch
+    assert "khow.mode & ~07777ULL" in patch
+    assert "O_CREAT | __O_TMPFILE" in patch
+    assert "-EINVAL" in patch
+    # FEX's RootFS fd is O_PATH; fdget() rejects FMODE_PATH and returns EBADF.
+    assert "fdget_raw(dfd)" in patch
+    assert "fdf = fdget(dfd)" not in patch
+
+
+def test_hostcflags_stay_off_unless_the_caller_sets_them(root):
+    build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
+    assert "HOSTCFLAGS_Q1=" not in build
+    assert '${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"}' in build
+    assert "OPENSSL_ENGINE_STUBS" in build
 
 
 def test_map_fixed_noreplace_fails_when_the_range_is_taken(root):
@@ -74,5 +100,5 @@ def _hunk_counts_match(patch):
 
 
 def test_the_kernel_patches_are_well_formed(root):
-    for name in ("cpuid-emul.patch", "mmap-fixed-noreplace.patch"):
+    for name in ("cpuid-emul.patch", "mmap-fixed-noreplace.patch", "openat2.patch"):
         _hunk_counts_match(open(os.path.join(root, "kernel", name), encoding="utf-8").read())

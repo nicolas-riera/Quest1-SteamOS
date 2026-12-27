@@ -69,6 +69,11 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	export LD_LIBRARY_PATH=$V:$LD_LIBRARY_PATH
 	export LD_PRELOAD=/opt/hybris/lib/libbionictls.so:$V/libquest1_vkredirect.so${LD_PRELOAD:+:$LD_PRELOAD}
 	export QUEST1_VK_REDIRECT=$V/libvulkan.so.1 QUEST1_VKSHIM_WSI=1 QUEST1_STEAMVR_COMPAT=1
+	# Proton's pressure-vessel hides host /system, /vendor and /apex. libhybris loads the
+	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
+	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
+	# /run/host/usr/local; quest1_vkredirect maps the shim path there.
+	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
 fi
 # Remote Play's hardware encoder (CGameStreamVideoStageV4L2 on /dev/video-enc0) through the msm_vidc translation
 [ -f /usr/local/lib/libquest1_v4l2.so ] && export LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so${LD_PRELOAD:+:$LD_PRELOAD}
@@ -108,6 +113,132 @@ while :; do
 done
 EOF
 chmod 755 /usr/local/bin/steam-q1
+
+# DXVK-Sarek, when it is installed, as a compatibility tool of its own. Steam's Proton
+# folder stays untouched: a bind mount there left Steam unable to replace that Proton
+# (EBUSY, 2026-12-27). Nothing in this repository installs Sarek; without the DLLs this
+# only takes down a bind mount an earlier start left behind. 32-bit games load i386-windows.
+# A Windows game uses the tool only when Steam is told to run it with "Proton with DXVK-Sarek".
+cat > /usr/local/bin/quest1-sarek-tool <<'EOF'
+#!/bin/sh
+# Proton reads DXVK from the directory of the proton script it was started with
+# (os.path.dirname(sys.argv[0])). The script is copied, and only the path down to the
+# DXVK folders is a real directory: a symlink there would send Proton back to its own
+# DLLs. Everything else is a symlink. A recursive walk is not used: the shell function
+# reused its loop variables, and the walk left __pycache__ and linked Proton's top level
+# into it until the path was too long (2026-12-27).
+set -eu
+STEAM=/home/steamos/.local/share/Steam
+SAREK=/usr/local/share/quest1/dxvk-sarek
+TOOL=$STEAM/compatibilitytools.d/quest1-sarek
+
+# A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
+# so once in the journal. Steam lists a tool by its compatibilitytool.vdf, written last but perhaps cut short (disk
+# full): remove it. The next start makes the whole tool again. The folder made by root goes back to Steam's user.
+report() {
+	rc=$?
+	[ "$rc" -ne 0 ] || return 0
+	echo "quest1-sarek-tool: failed (status $rc), no \"Proton with DXVK-Sarek\" until a later Steam start" >&2
+	rm -f "$TOOL/compatibilitytool.vdf" || true
+	[ ! -d "${TOOL%/*}" ] || chown steamos:steamos "${TOOL%/*}" || true
+}
+trap report EXIT
+trap 'exit 124' HUP INT TERM
+
+unmount_old() {
+	for P in "$STEAM"/steamapps/common/Proton*; do
+		for SUB in aarch64-windows i386-windows; do
+			for n in dxgi d3d11 d3d10core d3d9 d3d8; do
+				M="$P/files/lib/wine/dxvk/$SUB/$n.dll"
+				if findmnt -n --mountpoint "$M" >/dev/null; then
+					umount "$M" || true
+				fi
+			done
+		done
+	done
+}
+
+# Symlink each name in src into dst, and leave a name that is already there.
+link_missing() {
+	src=$1
+	dst=$2
+	mkdir -p "$dst"
+	for path in "$src"/*; do
+		[ -e "$path" ] || [ -L "$path" ] || continue
+		name=${path##*/}
+		if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+			continue
+		fi
+		ln -sfn "$path" "$dst/$name"
+	done
+}
+
+# Sarek's Direct3D DLLs are copies. openvr_api_dxvk.dll stays Proton's.
+fill_dxvk() {
+	arch=$1
+	src=$PROTON/files/lib/wine/dxvk/$arch
+	dst=$TOOL/files/lib/wine/dxvk/$arch
+	mkdir -p "$dst"
+	for path in "$src"/*; do
+		[ -e "$path" ] || [ -L "$path" ] || continue
+		base=${path##*/}
+		case "$base" in
+		dxgi.dll|d3d11.dll|d3d10core.dll|d3d9.dll|d3d8.dll)
+			dll=$SAREK/$arch/$base
+			if [ -f "$dll" ]; then
+				cp "$dll" "$dst/$base"
+			else
+				ln -sfn "$path" "$dst/$base"
+			fi
+			;;
+		*) ln -sfn "$path" "$dst/$base" ;;
+		esac
+	done
+}
+
+unmount_old
+[ -f "$SAREK/aarch64-windows/dxgi.dll" ] && [ -f "$SAREK/i386-windows/d3d9.dll" ] || exit 0
+PROTON=
+for P in "$STEAM"/steamapps/common/Proton*; do
+	[ -x "$P/proton" ] && [ -d "$P/files/lib/wine/dxvk" ] && PROTON=$P
+done
+[ -n "$PROTON" ] || exit 0
+rm -rf "$TOOL"
+mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
+cp "$PROTON/proton" "$TOOL/proton"
+cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
+chmod 755 "$TOOL/proton"
+# A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
+if [ -d "$PROTON/__pycache__" ]; then
+	mkdir -p "$TOOL/__pycache__"
+	link_missing "$PROTON/__pycache__" "$TOOL/__pycache__"
+fi
+link_missing "$PROTON" "$TOOL"
+link_missing "$PROTON/files" "$TOOL/files"
+link_missing "$PROTON/files/lib" "$TOOL/files/lib"
+link_missing "$PROTON/files/lib/wine" "$TOOL/files/lib/wine"
+link_missing "$PROTON/files/lib/wine/dxvk" "$TOOL/files/lib/wine/dxvk"
+fill_dxvk aarch64-windows
+fill_dxvk i386-windows
+cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "quest1-sarek"
+    {
+      "install_path" "."
+      "display_name" "Proton with DXVK-Sarek"
+      "from_oslist" "windows"
+      "to_oslist" "linux"
+    }
+  }
+}
+VDF
+chown -R steamos:steamos "$STEAM/compatibilitytools.d"
+EOF
+chmod 755 /usr/local/bin/quest1-sarek-tool
+rm -f /usr/local/bin/quest1-bind-sarek
 # The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
 # (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
 # headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.
@@ -565,6 +696,14 @@ Environment=DISPLAY=:1 HOME=/home/steamos USER=steamos XDG_RUNTIME_DIR=/run/user
 # without it every Flatpak failed ("Failed to get portal proxy": flatpak looks for a bus with dbus-launch)
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
+# FEX looks for the x86 RootFS at /usr/share/guestos/fex-mesa. The tree lives on /userdata
+# (it survives a system update); /usr is the version overlay, so the symlink is remade at each Steam start.
+ExecStartPre=+/bin/sh -c 'mkdir -p /usr/share/guestos; if [ -d /userdata/fex/ArchLinux ]; then ln -sfn /userdata/fex/ArchLinux /usr/share/guestos/fex-mesa; fi'
+# Refresh the Sarek compatibility tool and drop any bind mount left in Proton's folder.
+# Missing Sarek is a no-op. The tool is unused until a game is set to run with it.
+# Steam must start whatever happens to it: "-" ignores its status, and timeout ends a hang or a very slow copy well
+# before systemd's start limit (90 s by default), which would fail the unit even with the "-".
+ExecStartPre=-+/usr/bin/timeout -k 5 30 /usr/local/bin/quest1-sarek-tool
 # a Steam Frame's device-tree model for Steam alone (above)
 BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base/model
 # Steam's VR UI (SteamVR overlays from the webhelper's browser process, steam-q1 above). Steam's xcomposite composer
@@ -572,6 +711,8 @@ BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base
 # GL_EXT_memory_object/semaphore (llvmpipe can't import the Adreno's memory), so it takes its CPU fallback.
 Environment=QUEST1_STEAM_VR=1 QUEST1_STEAM_CEF_ARGS=
 Environment="MESA_EXTENSION_OVERRIDE=-GL_EXT_memory_object -GL_EXT_memory_object_fd -GL_EXT_semaphore -GL_EXT_semaphore_fd"
+# Games inherit this: Proton's container must see the Android partitions libhybris loads (docs/games-scouting.md).
+Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
 # -pipewire: Remote Play captures the screen through the ScreenCast portal (q1screencast above), not with OpenGL
 # -skipinitialbootstrap, as the Frame's RUNSTEAM.sh: the client is already installed (the image's), so it starts
 # without asking Valve's servers first and its first-boot setup (Wi-Fi, then login) runs offline. Without it a fresh
