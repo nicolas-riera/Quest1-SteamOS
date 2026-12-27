@@ -60,6 +60,9 @@ client's, and SteamOS's for the Steam Frame. The second is not what this headset
 patch answers that one request (`events/ajaxgetadjacentpartnerevents` for the Frame's own app number) with our releases' texts, and lets
 all others through, the client's notes among them. Under an update of one of the two alone, the other's newest note is left out, or the later of both
 would show (2026-12-26). This program fetches the texts (class Notes); without any there is no note, rather than the Frame's.
+Asked of GitHub each hour only, they were behind the update: Steam found the test version acfe945 and showed the note of the one before under it,
+"test version 3574971" (2026-12-27). So a version that a check found and that has no text here is asked for at once, and until it is there no
+note is shown under that update, rather than another version's.
 
 The bar of apps under the dashboard marks the selected one with a blue bar of 6 px at the bottom of its button. The others have it too, 6 px lower, out
 of the button. The page is drawn at 0.95 of its size, where the button ends inside a pixel: a blue line of one pixel stayed under each app that was not
@@ -346,6 +349,8 @@ PATCH = r'''(() => {
       if (q.get('appid') === FRAME && (q.get('require_tags') || '').split(',').includes('patchnotes')) {
         n.asked++;
         if (newest && n.there(1) && !n.there(2)) return none;
+        const found = window.UpdateStore.m_updater?.m_updateState?.update_check_results?.find((r) => r.type === 2 && r.available)?.version;
+        if (newest && found && !n.list.some((e) => e.q1_version === found)) return none;  // (its text is on its way)
         const test = q.get('require_tags').includes('previewchannel');
         const list = n.list.filter((e) => test || !e.q1_test).map((e) => ({ ...e }));
         if (test && newest) list.sort((a, b) => b.q1_test - a.q1_test);  // (what that channel is offered)
@@ -443,22 +448,34 @@ def announcement(rel):
             'last_update_steamid': '0', 'event_notes': 'see announcement body', 'jsondata': '{}', 'announcement_body': body, 'published': 1,
             'hidden': 0, 'rtime32_visibility_start': 0, 'rtime32_visibility_end': 0, 'broadcaster_accountid': 0, 'follower_count': 0,
             'ignore_count': 0, 'forum_topic_id': '0', 'rtime32_last_modified': when, 'news_post_gid': '0', 'rtime_mod_reviewed': when,
-            'featured_app_tagid': 0, 'referenced_appids': [], 'build_id': 0, 'build_branch': '', 'q1_test': test}
+            'featured_app_tagid': 0, 'referenced_appids': [], 'build_id': 0, 'build_branch': '', 'q1_test': test,
+            'q1_version': (commit[1][:7] if commit else '') if test else tag}  # as quest1-update names it to Steam (update.py serve_request)
 
 
 class Notes:
-    """Our releases' texts, for the patch: asked of GitHub at the start and each hour, kept for a start without a network"""
+    """Our releases' texts, for the patch: asked of GitHub at the start, each hour and when an update is found that has none here; kept for a
+    start without a network"""
     EVERY_S, AGAIN_S = 3600, 120
 
-    def __init__(self, kept=os.path.expanduser('~/.cache/q1-notes.json')):
-        self.kept, self.next, self.given, self.busy = kept, 0.0, None, False
+    def __init__(self, kept=os.path.expanduser('~/.cache/q1-notes.json'), status='/run/quest1-update/status.json'):
+        self.kept, self.status, self.next, self.given, self.busy, self.last = kept, status, 0.0, None, False, -self.AGAIN_S
         try:
             with open(kept) as f:
                 self.list = json.load(f)
         except (OSError, ValueError):
             self.list = []
 
+    def behind(self):
+        """An update was found (update.py serve_request) whose text is not here"""
+        try:
+            with open(self.status) as f:
+                found = json.load(f).get('version')
+        except (OSError, ValueError, AttributeError):
+            return False
+        return bool(found) and all(e.get('q1_version') != found for e in self.list)
+
     def fetch(self):
+        self.last = time.monotonic()
         try:
             with urllib.request.urlopen(urllib.request.Request(RELEASES, headers={'User-Agent': 'quest1-steamos'}), timeout=20) as r:
                 found = [announcement(x) for x in json.load(r) if not x.get('draft')]
@@ -475,7 +492,9 @@ class Notes:
 
     def push(self, url, say):
         """The texts into Steam's page, when it does not have these yet"""
-        if not self.busy and time.monotonic() >= self.next:
+        now = time.monotonic()
+        # (not more often than AGAIN_S: GitHub answers 60 requests an hour)
+        if not self.busy and (now >= self.next or now >= self.last + self.AGAIN_S and self.behind()):
             self.busy = True
             threading.Thread(target=self.fetch, daemon=True).start()
         mark = '%s %d' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list)) if self.list else ''

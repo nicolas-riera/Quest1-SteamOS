@@ -441,7 +441,7 @@ console.log(JSON.stringify(%s.map((url) => {
   const a = JSON.parse(decodeURIComponent(data));
   if (a.success !== 1) throw new Error('no success');
   return a.events.map((e) => e.event_name);
-})));""" % (json.dumps(notes), json.dumps([{"type": t, "available": a} for t, a in there]), json.dumps([base + q for q in queries]))
+})));""" % (json.dumps(notes), json.dumps([dict(zip(("type", "available", "version"), t)) for t in there]), json.dumps([base + q for q in queries]))
     return node(tmp_path, script)
 
 
@@ -457,6 +457,35 @@ def test_each_update_shows_its_own_note(tmp_path):
     assert asked(tmp_path, [(1, True), (2, False)], q) == [[], [], None]              # Steam's alone: Valve's own answer
     assert asked(tmp_path, [(1, True), (2, True)], q) == [[OURS], [OURS_TEST], None]
     assert asked(tmp_path, [], q) == [[OURS], [OURS_TEST], None]
+
+
+def test_an_update_never_shows_another_versions_note(tmp_path):
+    # 2026-12-27: Steam had found acfe945, and the note under it was that of the test version before
+    stable, preview = SYSTEM % (1, "stablechannel"), SYSTEM % (1, "previewchannel")
+    assert asked(tmp_path, [(2, True, "03289b6")], [preview]) == [[OURS_TEST]]
+    assert asked(tmp_path, [(2, True, "v0.1.0")], [stable]) == [[OURS]]
+    assert asked(tmp_path, [(2, True, "acfe945")], [preview, SYSTEM % (10, "previewchannel")]) == [[], [OURS, OURS_TEST, OURS_OLD]]
+
+
+def test_the_note_of_an_update_that_was_found_is_asked_for_at_once(tmp_path, monkeypatch):
+    m, status, asks = service(), tmp_path / "status.json", []
+    n = m.Notes(str(tmp_path / "notes.json"), str(status))
+    monkeypatch.setattr(m, "evaluate", lambda *a: None)
+    monkeypatch.setattr(m.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: asks.append(1)})())
+    n.list, now = [m.announcement(TEST), m.announcement(RELEASE)], m.time.monotonic()
+
+    def push(last):
+        n.next, n.last, n.busy = now + 3000, now + last, False
+        asks.clear()
+        n.push("ws://a", None)
+        return len(asks)
+    assert push(-600) == 0  # no check was made
+    for found, behind in (("03289b6", 0), ("v0.1.0", 0), (None, 0), ("acfe945", 1), ("v0.1.1", 1)):
+        status.write_text(json.dumps({"op": "check", "rc": 0, "version": found}))
+        assert push(-600) == behind, found
+        assert push(-5) == 0  # just asked: GitHub has a limit
+    status.write_text("[")
+    assert push(-600) == 0
 
 
 def test_the_list_of_notes_and_one_of_them(tmp_path):

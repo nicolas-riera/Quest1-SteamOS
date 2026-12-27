@@ -92,8 +92,10 @@ system these were the Steam Frame's own, for a SteamOS that this headset does no
 texts of our releases, which it asks of GitHub each hour and keeps for a start without a network; the test version's shows on the test channel. The
 client's notes stay Valve's. Under an update of one of the two alone the other's note is left out. Checked on the headset, with the page's
 state made up and pictures of it: a system update shows ours (test channel: "SteamOS for Quest 1, test version 03289b6"; stable: "SteamOS 0.1.0 for
-Quest 1", and its whole text), an update of the client Valve's "Steam Client Beta - December 23rd", none shows nothing. Not seen yet: a
-real update of ours found by Steam with it.
+Quest 1", and its whole text), an update of the client Valve's "Steam Client Beta - December 23rd", none shows nothing.
+The first real update found by Steam with it (2026-12-27) had the note of the version before: Steam had found acfe945, and the texts, 20 min old,
+still said "test version 3574971". A version found by a check that has no text yet now has it asked for within 5 s (every 2 min at most), and no
+note is shown under that update until then. Tested off the headset, not seen on it yet.
 
 Until the first release there is nothing to install or update to, except with `--channel test`.
 
