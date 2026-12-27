@@ -31,7 +31,7 @@ Copy `lang/en.json` to `lang/<code>.json` (`de.json`, `pt-BR.json`), translate t
 translated, or a `{0}` is missing. A system language that needs more than its two letters to find its file (Chinese, the two
 Spanish and Portuguese, Norwegian) is in `src/lang.rs`.
 
-The app speaks the languages of Steam but Arabic, and five for fun, which nothing picks but the language menu: UwU, UwU+ (`uwuplus`), French brainrot (`brainrotfr`), and English
+The app speaks the languages of Steam but Arabic, and six for fun, which nothing picks but the language menu: UwU, UwU+ (`uwuplus`), French brainrot (`brainrotfr`), Curse of Ra (`curseofra`, in hieroglyphs), and English
 and French that insult the user (`rudeen`, `rudefr`: a code that began with `en-` or `fr-` would open the
 plain file). English and French are written by the project; **the others were translated by an AI and nobody of the project reads them: corrections are welcome**, as an issue or a change of the JSON file.
 
