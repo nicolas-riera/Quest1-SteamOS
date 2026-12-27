@@ -32,6 +32,7 @@ static struct rm_set
 	VkDescriptorImageInfo app[3];
 } sets[4];
 static struct rm_set *rm_set_find(VkDescriptorSet s) { return s ? &sets[(uintptr_t)s - 1] : NULL; }
+#include "quest1_app_done.h"
 #include "quest1_appcopy.c"
 
 #define OK(x) \

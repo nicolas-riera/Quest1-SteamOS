@@ -81,6 +81,12 @@ jobs:
           clone https://github.com/KhronosGroup/Vulkan-Headers "$RUNNER_TEMP/sdk/Vulkan-Headers"
           echo "Q1_SDK_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
 
+      # What the layer draws is checked on a real Vulkan driver. Without one these tests are skipped, and two of them had not compiled for a day (2026-12-27)
+      - name: Mesa's software Vulkan driver (lavapipe)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+
       - name: "Every unit test and compile check (python3 -m pytest: tests/, installer/test_*.py, native tests)"
         run: |
           python3 -m pip install --quiet --user --break-system-packages pytest
