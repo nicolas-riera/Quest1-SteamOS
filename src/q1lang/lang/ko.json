@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "패스스루 깊이",
  "settings.passthroughDepth.text": "패스스루 화면의 깊이를 헤드셋 카메라에서 계산합니다(스테레오 매칭). 가까운 물체, 손, 벽이 실제 위치에 보입니다. 꺼짐: 주위의 고정된 구면에 화면을 그립니다(기본값: 켜짐, 1초 안에 적용).",
  "settings.passthroughDark.label": "어두운 패스스루",
- "settings.passthroughDark.text": "컨트롤러를 추적하려고 카메라가 찍는 화면을 보여 줍니다. 방은 어둡고 컨트롤러의 불빛이 그 안에서 빛납니다. 손을 사용할 때는 평소 화면입니다. 기본값은 꺼짐이며 몇 초 안에 적용됩니다.",
+ "settings.passthroughDark.text": "컨트롤러를 추적하려고 카메라가 찍는 화면을 보여 줍니다. 방은 어둡고 컨트롤러의 불빛이 그 안에서 빛납니다. 핸드 트래킹에서는 작동하지 않으며, 이때는 평소 화면이 표시됩니다. 기본값은 꺼짐이며 몇 초 안에 적용됩니다.",
  "settings.reduceBlackSmear.label": "검은색 잔상 줄이기",
  "settings.reduceBlackSmear.text": "머리를 움직일 때 어두운 부분의 잔상이 줄어듭니다. 화면 픽셀은 완전히 꺼진 상태에서 켜지는 속도가 느려서 검은색을 아주 어두운 회색으로 표시합니다. 검은색의 깊이는 줄어듭니다. 기본값은 꺼짐이며 1초 안에 적용됩니다.",
  "settings.headingTracking.label": "추적",

@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "透视深度",
  "settings.passthroughDepth.text": "透视画面的深度来自头显摄像头（立体匹配），使近处物体、双手和墙壁位于实际位置。关闭：画面绘制在环绕你的固定球面上（默认开启；一秒内生效）。",
  "settings.passthroughDark.label": "暗色透视",
- "settings.passthroughDark.text": "显示摄像头为追踪手柄而拍摄的画面：房间很暗，手柄的灯光在其中发亮。使用双手时为普通画面。默认关闭；几秒内生效。",
+ "settings.passthroughDark.text": "显示摄像头为追踪手柄而拍摄的画面：房间很暗，手柄的灯光在其中发亮。不支持手部追踪：此时显示普通画面。默认关闭；几秒内生效。",
  "settings.reduceBlackSmear.label": "减少黑色拖影",
  "settings.reduceBlackSmear.text": "转动头部时暗部拖影更少：由于屏幕像素从完全熄灭状态点亮较慢，黑色会显示为极深的灰色。黑色不如原来纯正。默认关闭；一秒内生效。",
  "settings.headingTracking.label": "追踪",

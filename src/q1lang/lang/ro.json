@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Adâncime în passthrough",
  "settings.passthroughDepth.text": "Vizualizarea passthrough își ia adâncimea din camerele căștii (potrivire stereo), astfel încât obiectele apropiate, mâinile și pereții sunt unde se află cu adevărat. Dezactivat: imaginea este desenată pe o sferă fixă în jurul tău (activat implicit; se aplică într-o secundă).",
  "settings.passthroughDark.label": "Passthrough întunecat",
- "settings.passthroughDark.text": "Arată imaginile pe care camerele le fac pentru a urmări controlerele: camera este întunecată, iar luminile controlerelor strălucesc în ea. Cu mâinile, vizualizarea obișnuită. Dezactivat implicit; se aplică în câteva secunde.",
+ "settings.passthroughDark.text": "Arată imaginile pe care camerele le fac pentru a urmări controlerele: camera este întunecată, iar luminile controlerelor strălucesc în ea. Nu funcționează cu urmărirea mâinilor: atunci apare vizualizarea obișnuită. Dezactivat implicit; se aplică în câteva secunde.",
  "settings.reduceBlackSmear.label": "Reduce dârele în negru",
  "settings.reduceBlackSmear.text": "Zonele întunecate lasă mai puține dâre când miști capul: negrul este afișat ca un gri foarte închis, deoarece pixelii ecranelor se aprind lent din starea complet stinsă. Negrul este mai puțin profund. Dezactivat implicit; se aplică într-o secundă.",
  "settings.headingTracking.label": "Urmărire",

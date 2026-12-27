@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "パススルーの奥行き",
  "settings.passthroughDepth.text": "パススルー映像の奥行きをヘッドセットのカメラから計算します（ステレオマッチング）。近くの物、手、壁が実際の位置に見えます。オフ：周囲の固定した球面に映像を表示します（デフォルトでオン。1秒以内に反映されます）。",
  "settings.passthroughDark.label": "暗いパススルー",
- "settings.passthroughDark.text": "コントローラーの追跡用にカメラが撮る映像を表示します。部屋は暗く、コントローラーの光が浮かび上がります。手を使っているときは通常の映像です。初期設定はオフ。数秒で反映されます。",
+ "settings.passthroughDark.text": "コントローラーの追跡用にカメラが撮る映像を表示します。部屋は暗く、コントローラーの光が浮かび上がります。ハンドトラッキングでは使えず、通常の映像になります。初期設定はオフ。数秒で反映されます。",
  "settings.reduceBlackSmear.label": "黒の尾引きを軽減",
  "settings.reduceBlackSmear.text": "頭を動かしたときに暗い部分が尾を引きにくくなります。パネルの画素は完全な消灯からの点灯が遅いため、黒をごく暗いグレーで表示します。黒の深みは減ります。デフォルトでオフ。1秒以内に反映されます。",
  "settings.headingTracking.label": "トラッキング",

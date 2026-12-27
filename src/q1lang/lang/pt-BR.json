@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Profundidade do passthrough",
  "settings.passthroughDepth.text": "A visão passthrough obtém a profundidade das câmeras do headset (correspondência estéreo), para que objetos próximos, mãos e paredes fiquem onde realmente estão. Desativado: a visão é desenhada em uma esfera fixa ao seu redor (ativado por padrão; vale em um segundo).",
  "settings.passthroughDark.label": "Passthrough escuro",
- "settings.passthroughDark.text": "Mostra as imagens que as câmeras captam para rastrear os controles: a sala fica escura e as luzes dos controles brilham nela. Com as mãos, a visão de sempre. Desativado por padrão; aplica-se em poucos segundos.",
+ "settings.passthroughDark.text": "Mostra as imagens que as câmeras captam para rastrear os controles: a sala fica escura e as luzes dos controles brilham nela. Não funciona com o rastreamento de mãos: nesse caso, aparece a visão de sempre. Desativado por padrão; aplica-se em poucos segundos.",
  "settings.reduceBlackSmear.label": "Reduzir o rastro no preto",
  "settings.reduceBlackSmear.text": "Áreas escuras deixam menos rastro quando você move a cabeça: o preto é mostrado como um cinza muito escuro, porque os pixels das telas demoram a acender quando estão apagados. Os pretos ficam menos profundos. Desativado por padrão; vale em um segundo.",
  "settings.headingTracking.label": "Rastreamento",

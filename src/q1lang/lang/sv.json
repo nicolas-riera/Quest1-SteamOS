@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Djup i passthrough",
  "settings.passthroughDepth.text": "Passthroughvyn får sitt djup från headsetets kameror (stereomatchning), så att nära föremål, händer och väggar ligger där de verkligen är. Av: vyn ritas på en fast sfär runt dig (på som standard; gäller inom en sekund).",
  "settings.passthroughDark.label": "Mörk passthrough",
- "settings.passthroughDark.text": "Visar bilderna som kamerorna tar för att spåra kontrollerna: rummet är mörkt och kontrollernas lampor lyser i det. Med händerna den vanliga vyn. Av som standard; gäller inom några sekunder.",
+ "settings.passthroughDark.text": "Visar bilderna som kamerorna tar för att spåra kontrollerna: rummet är mörkt och kontrollernas lampor lyser i det. Fungerar inte med handspårning: då visas den vanliga vyn. Av som standard; gäller inom några sekunder.",
  "settings.reduceBlackSmear.label": "Minska släp i svart",
  "settings.reduceBlackSmear.text": "Mörka ytor lämnar mindre släp när du rör huvudet: svart visas som mycket mörkgrått, eftersom skärmarnas pixlar tänds långsamt från helt släckt. Svärtan blir mindre djup. Av som standard; gäller inom en sekund.",
  "settings.headingTracking.label": "Spårning",

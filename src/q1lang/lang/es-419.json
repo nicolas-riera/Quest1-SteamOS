@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Profundidad del passthrough",
  "settings.passthroughDepth.text": "La vista passthrough obtiene su profundidad de las cámaras del visor (correspondencia estéreo), para que los objetos cercanos, las manos y las paredes estén donde realmente están. Desactivado: la vista se dibuja sobre una esfera fija a tu alrededor (activado de forma predeterminada; se aplica en un segundo).",
  "settings.passthroughDark.label": "Passthrough oscuro",
- "settings.passthroughDark.text": "Muestra las imágenes que toman las cámaras para seguir los controles: la habitación se ve oscura y las luces de los controles brillan en ella. Con las manos, la vista habitual. Desactivado de forma predeterminada; se aplica en unos segundos.",
+ "settings.passthroughDark.text": "Muestra las imágenes que toman las cámaras para seguir los controles: la habitación se ve oscura y las luces de los controles brillan en ella. No funciona con el seguimiento de manos: en ese caso se muestra la vista habitual. Desactivado de forma predeterminada; se aplica en unos segundos.",
  "settings.reduceBlackSmear.label": "Reducir la estela en los negros",
  "settings.reduceBlackSmear.text": "Las zonas oscuras dejan menos estela al mover la cabeza: el negro se muestra como un gris muy oscuro, porque los píxeles de las pantallas tardan en encenderse desde apagado. Los negros son menos profundos. Desactivado de forma predeterminada; se aplica en un segundo.",
  "settings.headingTracking.label": "Seguimiento",

@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Passthrough depth",
  "settings.passthroughDepth.text": "The passthrough view takes its depth from the headset's own cameras (stereo matching), so near objects, hands and walls sit where they really are. Off: the view is drawn on a fixed sphere around you (on by default; applies within a second).",
  "settings.passthroughDark.label": "Dark passthrough",
- "settings.passthroughDark.text": "Shows the pictures the cameras take to track the controllers: the room is dark, and the controllers' lights shine in it. With your hands in use, the usual view. Off by default; applies within a few seconds.",
+ "settings.passthroughDark.text": "Shows the pictures the cameras take to track the controllers: the room is dark, and the controllers' lights shine in it. Does not work with hand tracking: the usual view shows then. Off by default; applies within a few seconds.",
  "settings.reduceBlackSmear.label": "Reduce black smearing",
  "settings.reduceBlackSmear.text": "Dark areas leave less of a trail when you move your head: black is shown as a very dark gray, because the panels' pixels are slow to light up from fully off. Blacks are less deep. Off by default; applies within a second.",
  "settings.headingTracking.label": "Tracking",

@@ -17,7 +17,7 @@
  "settings.passthroughDepth.label": "Profondità del passthrough",
  "settings.passthroughDepth.text": "La vista passthrough ricava la profondità dalle fotocamere del visore (corrispondenza stereo), così oggetti vicini, mani e pareti sono dove si trovano davvero. Disattivato: la vista è disegnata su una sfera fissa intorno a te (attivo per impostazione predefinita; si applica entro un secondo).",
  "settings.passthroughDark.label": "Passthrough scuro",
- "settings.passthroughDark.text": "Mostra le immagini che le fotocamere scattano per seguire i controller: la stanza è scura e le luci dei controller vi brillano. Con le mani, la vista abituale. Disattivato per impostazione predefinita; si applica in pochi secondi.",
+ "settings.passthroughDark.text": "Mostra le immagini che le fotocamere scattano per seguire i controller: la stanza è scura e le luci dei controller vi brillano. Non funziona con il tracciamento delle mani: in quel caso appare la vista abituale. Disattivato per impostazione predefinita; si applica in pochi secondi.",
  "settings.reduceBlackSmear.label": "Riduci le scie nel nero",
  "settings.reduceBlackSmear.text": "Le zone scure lasciano meno scia quando muovi la testa: il nero è mostrato come un grigio molto scuro, perché i pixel degli schermi sono lenti ad accendersi da spenti. I neri sono meno profondi. Disattivato per impostazione predefinita; si applica entro un secondo.",
  "settings.headingTracking.label": "Tracciamento",
