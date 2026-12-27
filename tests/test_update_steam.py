@@ -61,6 +61,32 @@ sys.exit(%d)
 
 
 @posix
+def test_a_question_of_steams_is_not_an_install(tmp_path):
+    """Steam asks once a start what the helper can do: it was taken for an install, which nobody had asked for (2026-12-27)."""
+    p = helper(tmp_path)
+    for args in (["--supports-duplicate-detection"], ["--enable-duplicate-detection", "--supports-duplicate-detection"], ["--help"],
+                 ["check", "--else"]):
+        r = subprocess.run([sys.executable, p] + args, capture_output=True, text=True, timeout=20)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", ""), args
+        assert not (tmp_path / "request").exists(), args
+
+
+@posix
+@pytest.mark.parametrize("args,op", [([], "install"), (["--enable-duplicate-detection"], "install"), (["check"], "check"),
+                                     (["--enable-duplicate-detection", "check"], "check")])
+def test_what_steam_asks_for(tmp_path, args, op):
+    r = subprocess.Popen([sys.executable, helper(tmp_path)] + args, stdout=subprocess.DEVNULL)
+    try:
+        end, req = time.time() + 15, tmp_path / "request"
+        while time.time() < end and not (req.exists() and req.read_text().endswith("\n")):
+            time.sleep(0.05)
+        assert req.read_text().split()[0] == op
+    finally:
+        r.kill()
+        r.wait()
+
+
+@posix
 def test_the_channel_from_steams_settings(tmp_path, monkeypatch):
     """Steam's list of system channels had "stable" alone: the version being tested was out of its reach (2026-12-22)."""
     import types

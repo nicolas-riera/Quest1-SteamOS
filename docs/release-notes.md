@@ -40,6 +40,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Half of the view no longer turns blue when a hand is lost
 - Steam no longer finds an update that is not there, nor shows the Steam Frame's notes for ours
 - The notes under an update in Steam are those of that update, no longer of the version before
+- Steam's check for updates no longer installs the update by itself, with the settings stuck meanwhile
 - The power menu is no longer empty during the first setup
 - The keyboard types a Wi-Fi password the first time it opens
 - The performance overlay shows the GPU's times outside of games too

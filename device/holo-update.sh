@@ -61,7 +61,13 @@ own: 0 there is one / it is ready for the restart, 7 up to date. Progress lines:
 import json, os, sys, time
 
 D = "/run/quest1-update"
-op = "check" if "check" in sys.argv[1:] else "install"
+# Only a call without a word installs. At its first check after each start Steam asks what this helper can do
+# (--supports-duplicate-detection): taken for an install until 2026-12-27, it installed the update without anybody asking, with Steam's
+# settings waiting for it meanwhile. 1 = it cannot, and Steam checks without that option; one that is not known gets the same answer
+words = [a for a in sys.argv[1:] if a != "--enable-duplicate-detection"]
+if words not in ([], ["check"]):
+    sys.exit(1)
+op = "check" if words else "install"
 me = "%d-%d" % (os.getpid(), time.time())
 
 

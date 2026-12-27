@@ -87,6 +87,15 @@ owner, 2026-12-26). Ours says that there is none: 0. **The two helpers do not an
 (`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
 than what it has.
 
+**Steam's first check after a start installed the update (found and fixed 2026-12-27).** Before that check Steam calls `steamos-update
+--supports-duplicate-detection`, to know whether the helper has that option (`steamclient.so`). Ours took each call without the word `check` for an
+install. With nothing new it ended at once ("up to date" in the journal, 2 s before each check's own line), so nobody saw it. With an update there, on the
+owner's headset: the new version was made without anybody asking for it, Steam's page stayed on its check for 85 s, and meanwhile the settings had no time
+zone and no language to choose (both answer again since the end of the install; that they waited for it is what the times say, not measured apart).
+Steam's own log has no `CSystemManagerApplyUpdateJob`: it had not asked for an install. The helper now installs only when called without a word, and says 1,
+"no such option", to any other question; Steam then checks without it, as it did before. A headset on v0.1.0 has the old helper: its first check after
+a start that finds 0.1.1 installs it that way, about a minute and a half, and it is there at the next restart.
+
 **What an update brings, in Steam's settings (2026-12-26).** Steam shows its newest announcement under an update, and in its list of patch notes. For the
 system these were the Steam Frame's own, for a SteamOS that this headset does not get. `device/q1-steamui-patch.py` answers that one request with the
 texts of our releases, which it asks of GitHub each hour and keeps for a start without a network; the test version's shows on the test channel. The
