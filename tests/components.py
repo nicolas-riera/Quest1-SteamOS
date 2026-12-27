@@ -61,7 +61,7 @@ COMPONENTS = {
                                   "src/steamvr-quest1/test_hand_draw.cpp",
                                   "src/steamvr-quest1/test_controller_kind.cpp", "src/steamvr-quest1/test_rate_choice.cpp",
                                   "tests/test_settings_page.py",
-                                  "tests/test_mkwmrmodel.py", "tests/test_statusmesh.py"],
+                                  "tests/test_mkwmrmodel.py", "tests/test_statusmesh.py", "tests/test_mkrendermodel.py"],
                            headset="tracking, display timing, the lens placement"),
     "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,
                          entries=[("src/vklayer-steamvr/quest1_compat.c",

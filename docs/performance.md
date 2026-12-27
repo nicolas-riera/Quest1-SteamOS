@@ -4,6 +4,19 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: the controllers' textures at 1024
+
+vrcompositor keeps the colour texture of each controller's render model uncompressed, with its mip levels: two of 2048x2048, 21.5 MB each, memory of the GPU that no swap takes,
+in every state, streams and Encore's games too. `mkrendermodel.py`, which already copies SteamVR's Touch models, now writes that texture at 1024x1024: 5.4 MB each, 32 MB less
+(vrcompositor's kgsl memory 376 -> 344 MB, two starts each). PC games made with SteamVR's Unity plugin load the same texture for themselves.
+
+What it costs in sharpness, from the Quest 1 model's mesh: at 2048 it has 5.2 to 12.6 texels for each mm of the controller (8.6 for the median of its surface), at 1024 half of
+that. An eye's picture, 1500 pixels over ~94 degrees, has about 700 / distance in mm: 2.3 pixels for each mm at 30 cm. So the GPU reads the 1024 level at arm's length anyway,
+and the coarsest twentieth of the surface is softer only nearer than ~27 cm. The mean is taken of the light, not of the sRGB values, as the GPU's own mip levels.
+The WMR controllers' textures were 1024 from the start.
+Worn, the controllers looked fine up close.
+
+
 ## 2026-12-27: SteamVR's memory that it never touches
 
 Beside a game, vrcompositor touched 6 of its own 167 MB in 90 s and vrserver 3 of 28 (`clear_refs`, then `Referenced` in `smaps`). It is what their start left over, most of it empty: 146 MB took 11 MB in zram.
