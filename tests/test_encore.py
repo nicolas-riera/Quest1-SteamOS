@@ -1214,7 +1214,7 @@ def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path)
     data = tmp_path / "data"
     for folder in ("games/org.a.b", "games/org.a.b.c/1", "cache/org.a.b", "logs", "accounts/x/org.a.b"):
         (data / folder).mkdir(parents=True)
-    logs = ["org.a.b.log", "org.a.b.prev.log", "org.a.b.out", "org.a.b.prev.out", "org.a.b.c.log", "encore.log"]
+    logs = ["org.a.b.log", "org.a.b.prev.log", "org.a.b.out", "org.a.b.prev.out", "org.a.b.prepare.log", "org.a.b.c.log", "encore.log"]
     for name in logs:
         (data / "logs" / name).write_text("x")
     subprocess.run([exe, data, data / "games", "org.a.b"], check=True)
@@ -1223,6 +1223,77 @@ def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path)
     assert (data / "accounts/x/org.a.b").is_dir()  # the saves
     subprocess.run([exe, data, data / "games", "org.a.b.c"], check=True)
     assert (data / "games/org.a.b.c/1").is_dir()  # not empty: a version that could not be removed is still listed
+
+
+def test_an_installation_does_what_the_first_start_would(build_native, tmp_path):
+    """2026-12-27: YouTube VR's first start converted its Java code for minutes with nothing to see. The engine's own words for that work alone,
+    and not beside another game."""
+    exe = build_native('#include "encore/prepare.h"\n#include <cstdio>\n' + r"""
+    int main(int, char** v) {
+        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr));
+        for (const auto& w : encore::prepare_words("/g/org.a.b/7", "org.a.b", v[2], "/d", 5)) std::puts(w.c_str());
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+
+    def run(account=""):
+        return subprocess.run([exe, str(tmp_path), account], check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+
+    assert run() == ["11", "--prepare", "--game", "/g/org.a.b/7", "--package", "org.a.b", "--parent-pid", "5", "--log", "/d/logs/org.a.b.prepare.log"]
+    assert run("me")[-2:] == ["--account", "me"]
+    (tmp_path / "encore-game").write_text("42\n")
+    assert run()[0] == "11"  # it was killed, and left its file
+    (tmp_path / "42").mkdir()
+    for words, may in ((["/e/encore-cli", "play", "8"], "0"), (["/e/encore-cli", "play", "8", "--log-level", "2"], "0"),
+                       (["/e/encore-cli", "play", "7"], "1"), (["/usr/bin/other", "play", "8"], "1"), (["x"], "1"), ([], "1")):
+        (tmp_path / "42/cmdline").write_bytes(b"".join(w.encode() + b"\0" for w in words))
+        assert run()[0] == may + "1", words
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    for done in ("int install(", "int add("):  # the store's games and those the user brought, once told that they are there
+        body = cli[cli.index(done):]
+        assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")
+
+
+def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
+    """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
+    exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""
+    int main() {
+        int pipes[2];
+        assert(!pipe(pipes));
+        encore::end_the_others();  // no group of its own (a shell's): nobody is touched
+        const pid_t cli = fork();
+        if (!cli) {
+            setsid();
+            if (!fork()) {
+                const pid_t converter = fork();
+                if (!converter) { pause(); _exit(0); }
+                assert(write(pipes[1], &converter, sizeof converter) == sizeof converter);
+                pause();
+            }
+            usleep(200000);
+            encore::end_the_others();
+            _exit(7);
+        }
+        pid_t converter = 0;
+        assert(read(pipes[0], &converter, sizeof converter) == sizeof converter);
+        int status = 0;
+        assert(waitpid(cli, &status, 0) == cli && WIFEXITED(status) && WEXITSTATUS(status) == 7);  // itself goes on
+        close(pipes[1]);
+        char c;
+        assert(read(pipes[0], &c, 1) == 0);  // nobody holds the other end any more
+        std::puts("ok");
+    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=10, start_new_session=True).stdout == "ok\n"
+
+
+def test_the_converter_of_a_games_java_may_take_less_memory(setup, tmp_path):
+    release, linked = tmp_path / "release.class", tmp_path / "linked.class"
+    text = lambda t: b"\x01" + bytes([0, len(t)]) + t  # noqa: E731 (a text in a class file)
+    release.write_bytes(b"\xca\xfe\xba\xbe" + text(b"java") + text(b"-Xmx2g") + text(b"-cp"))
+    os.link(release, linked)
+    setup.lighten(str(linked))
+    assert linked.read_bytes() == b"\xca\xfe\xba\xbe" + text(b"java") + text(b"-Xmx640m") + text(b"-cp")
+    assert b"-Xmx2g" in release.read_bytes()  # the release's own file stays as it came
+    setup.lighten(str(linked))  # nothing to change: as it is
+    assert linked.read_bytes().count(b"-Xmx640m") == 1
 
 
 def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):

@@ -47,6 +47,10 @@ OURS = ("encore-engine", "encore-cli")
 # methods of Android's that Venture's Java half lacks and that have nothing to do here: a game that calls one is ended (#212)
 FRAMEWORK = "venture-framework.jar"
 EMPTY_METHODS = (("android/view/Window.class", "setSustainedPerformanceMode", "(Z)V", 2),)  # 2: the slots of `this` and its argument
+# The program that converts a game's Java code may take 2 GB, and takes them: 1.8 for YouTube VR's 16 MB of code, on a headset that has 4. With 640 MB
+# it held 553 and needed 66 s instead of 63 (2026-12-27)
+CONVERTER = "java/dex/classes/com/venture/dex/ApkCache.class"
+CONVERTER_HEAP = (b"-Xmx2g", b"-Xmx640m")
 
 LIB = os.environ.get("ENCORE_LIB", "/usr/local/lib/encore")
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "encore")
@@ -70,7 +74,7 @@ def say(**line):
 
 def identity(lib=LIB):
     """This version of the engine: the release it is made from, what we add to it and our two programs."""
-    h = hashlib.sha256((SHA256 + repr(EMPTY_METHODS)).encode())
+    h = hashlib.sha256((SHA256 + repr(EMPTY_METHODS) + repr(CONVERTER_HEAP)).encode())
     for name in OURS:
         try:
             with open(os.path.join(lib, name), "rb") as f:
@@ -150,12 +154,26 @@ def complete(jar):
     os.replace(new, jar)
 
 
+def lighten(path):
+    """The converter with CONVERTER_HEAP: a text of a class file has its length before it, and nothing in the file counts from its start."""
+    with open(path, "rb") as f:
+        data = f.read()
+    old, new = (b"\x01" + struct.pack(">H", len(t)) + t for t in CONVERTER_HEAP)
+    if data.count(old) != 1:
+        return  # another Venture: it converts as it does there
+    with open(path + ".new", "wb") as f:  # `path` is a link to the release's own file
+        f.write(data.replace(old, new))
+    os.replace(path + ".new", path)
+
+
 def assemble(source, target):
     """target: the release's files (source), as links, and our two programs, copied: they find the rest beside themselves."""
     new = target + ".new"
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(source, new, copy_function=os.link)
     complete(os.path.join(new, FRAMEWORK))
+    if os.path.exists(os.path.join(new, CONVERTER)):
+        lighten(os.path.join(new, CONVERTER))
     for name in OURS:
         shutil.copy2(os.path.join(LIB, name), os.path.join(new, name))
         os.chmod(os.path.join(new, name), 0o755)

@@ -7,6 +7,7 @@
 //   encore-cli library                    what the account owns, asked of Meta now
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
+//   encore-cli prepare ID                 does now what the first start would do; an installation starts it by itself
 //   encore-cli remove ID                  the game's files, pictures and logs; its saves stay
 //   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
 //                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
@@ -61,6 +62,7 @@
 #include "encore/logs.h"
 #include "encore/outcome.h"
 #include "encore/perf_play.h"
+#include "encore/prepare.h"
 #include "encore/quit.h"
 #include "encore/rules.h"
 #include "encore/saves.h"
@@ -191,6 +193,7 @@ int add(const Here& here, const std::vector<fs::path>& picked) {
   const auto a = encore::sideload::add(here.data, here.games, picked, store_for(here), hooks);
   say({{"ok", true}, {"id", a.id}, {"name", a.label}, {"version", a.version}, {"bytes", a.bytes},
        {"free", fs::space(here.data).available}});
+  encore::spawn_alone(paths::executable().string(), {"prepare", a.id});
   return 0;
 }
 
@@ -404,6 +407,39 @@ int install(const Here& here, const std::string& id) {
   const auto done = here.installed(id);
   if (!done || !done->complete) throw Failure("download", "The files are not complete");
   say({{"ok", true}, {"version", done->plan.version}, {"bytes", done->bytes}, {"package", done->plan.package}});
+  encore::spawn_alone(paths::executable().string(), {"prepare", id});
+  return 0;
+}
+
+// What the first start of a game would do, done now (encore/prepare.h). install and add start it on its own, and nothing waits for it.
+int prepare(const Here& here, const std::string& id) {
+  const FileLock turn(here.data / "locks" / "prepare.lock");
+  const auto account = here.account();
+  fs::create_directories(here.data / "logs");
+  for (;; std::this_thread::sleep_for(std::chrono::seconds(5))) {
+    const auto game = here.installed(id);
+    if (!game || !game->complete) throw Failure("not-installed", "The game is not installed");
+    if (stopping) throw Failure("cancelled", "Stopped");
+    if (!encore::may_prepare(id)) continue;
+    Process process;
+    process.spawn(paths::executable().parent_path() / "encore-engine",
+                  encore::prepare_words(game->directory, game->plan.package, account ? account->first : std::string(), here.data, getpid()),
+                  "/dev/null", false);
+    bool goes_on = true;
+    while (!process.wait(1000)) {
+      if (goes_on && !stopping && encore::may_prepare(id) && fs::exists(game->directory)) continue;
+      if (goes_on) process.request_stop(), encore::end_the_others();
+      else encore::kill_engine(getpid());  // it had a second
+      goes_on = false;
+    }
+    if (goes_on) break;
+    if (!fs::exists(game->directory) && !here.installed(id)) {  // removed meanwhile: what this wrote since goes too
+      std::error_code none;
+      fs::remove_all(here.data / "cache" / game->plan.package / game->directory.filename(), none);
+      encore::remove_leftovers(here.data, here.games, game->plan.package);
+    }
+  }
+  say({{"ok", true}});
   return 0;
 }
 
@@ -737,6 +773,7 @@ int main(int argc, char** argv) {
     if (command == "details") return details(here, id);
     if (command == "add" && argc > 2) return otherwise = "bad-apk", add(here, {argv + 2, argv + argc});
     if (command == "install") return otherwise = "download", install(here, id);
+    if (command == "prepare") return otherwise = "stopped", prepare(here, id);
     if (command == "remove") return otherwise = "remove", remove(here, id);
     if (command == "play") {
       otherwise = "stopped";

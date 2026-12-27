@@ -1161,6 +1161,26 @@ A game started 3 to 5 s after SteamVR stayed black for good (#190). SteamVR does
 query makes a game start 35 s later. On the headset [R] (Kizuna AI - Touch the Beat!), started as `vrserver` appears: SteamVR names its GPU after 6.5 to 6.8 s and the
 game is in front 26 to 28 s after its start, three times out of three; the engine before this had no picture after 80 s.
 
+### A game is prepared as it is installed (2026-12-27)
+
+YouTube VR and Virtuoso had no picture 100 s after their first start [M], and in the reports of others people closed YouTube VR after 120 and 270 s. Nothing was wrong: the first start converts the game's Java code (DEX) for the Java machine and has it
+verified, once for each version of a game. YouTube VR has 16 MB of it, Virtuoso 9, most games of Unity's under 2. Horizon OS did the same work as it installed a game (`dex2oat`).
+
+**Now** `encore-cli install` and `add` start `encore-cli prepare ID` once they have said that the game is there, and nothing waits for it (`encore/prepare.h`). It runs the engine in the mode that Venture has for this work alone (`--prepare`): no window, no SteamVR, at the priority of what may wait. What it writes is what the first start looks for.
+
+- **One at a time** (`locks/prepare.lock`): two at once left 124 MB available. Venture's converter may take 2 GB, and took 1.8 for YouTube VR. `encore-setup.py` gives it 640 MB (`CONVERTER_HEAP`): 553 in use, 66 s instead of 63, and never less than 768 MB available [M].
+- **It gives way to another game**: it ends within 2 s when one starts, its converter too, which is the engine's grandchild and first went on alone with its 550 MB; it begins again after that game.
+- **A game uninstalled meanwhile** leaves nothing of it.
+- A start of the game itself before the end waits for what is left, as before.
+
+| Prepared in, one after the other, just installed [M] | s |
+| --- | --- |
+| YouTube VR | 104 |
+| VR Workout | 62 |
+| Virtuoso | 52 |
+| VR Blast | 23 |
+| Retropolis, Gravity Sketch, Zoe, V-Speedway, MultiBrush, Tiny Castles, Elixir | 5 to 12 |
+
 ### A method that Venture lacks (2026-12-26)
 
 Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java

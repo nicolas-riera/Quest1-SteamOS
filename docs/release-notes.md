@@ -62,3 +62,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The headset no longer freezes and starts again while a game takes more memory than there is: the game is ended, and Encore says why
 - Encore: a game started within seconds after another one no longer runs with SteamVR's menu open over it, much slower than it should
 - The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game
+- Encore: a game is made ready as it is installed, so its first start no longer shows nothing for up to two minutes
