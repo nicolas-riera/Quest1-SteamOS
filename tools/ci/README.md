@@ -87,6 +87,19 @@ boot and installer images passed. Three findings:
   fixed, `test_contents_on_an_empty_root` covers it.
 The container boot ran on that incomplete image: its results are to be read again from the next run.
 
+### Fresh against updated, and what was built against what is installed (2026-12-27)
+
+- `static --native <archive>`: every file of the version's archive of binaries is in the installed system, byte for byte
+  (the shared folders' files in the version's seed; files our scripts edit left out).
+- job `from-release`, last step: `tree` of the system updated from the last release, then a fresh install of the same
+  version into the same file and its `tree`, then `compare`. Our files must be the same; `MAY_DIFFER` in
+  `image_tests.py` says what may not be, with why. That job runs beside `image`, which takes longer.
+- not yet run on GitHub: a first difference there is either a real fault or a new line of `MAY_DIFFER`.
+
+Without a headset, `tests/test_packed.py` checks that each folder of `src/` is built, that each file of the archive is named
+by a script, and that each program of ours a script names is made. On a headset: `tools/headset-dev/parity.py`
+([docs/updates.md](../../docs/updates.md), "Parity").
+
 ## Running a workflow locally (`local-ci.sh`)
 
 From Git Bash on Windows with WSL 2:
