@@ -394,6 +394,78 @@ static void TestTimeSyncPolledFast(double ppm)
 	CHECK(worst < 1.0);
 }
 
+//! A controller put down for a while can start its clock again (worn, 2026-12-27): a sample is never dated after its report came. The
+//! clock then seemed to go on by up to 429 s, and half of that went into the dates for half a second: the driver's filter, given
+//! those, took no other sample for minutes. In SteamVR the controller stood still, its turn too, and only its buttons worked.
+static void TestTimeSyncClockStartsAgain()
+{
+	for (const int64_t was : {30000000000ll, 200000000000ll, 420000000000ll}) { // how long it had run
+		q1wmr::TimeSync clock;
+		const int64_t boot = 1000000000, again = boot + was;
+		int wrong = 0, dated = 0;
+		uint8_t counter = 0;
+		for (int64_t t = again - 20000000000ll; t < again + 20000000000ll; t += 5000000) {
+			const int64_t sample = t + 4000000, arrival = sample + 3000000, from = sample < again ? boot : again;
+			clock.Sent(counter, t);
+			uint8_t b[45] = {0x01};
+			auto put = [&](int at, int64_t ns) {
+				const uint32_t v = (uint32_t)(ns / 100);
+				for (int k = 0; k < 4; k++)
+					b[at + k] = (uint8_t)(v >> (8 * k));
+			};
+			put(29, sample - from);
+			put(41, sample - from - 1000000);
+			b[39] = 0x53, b[40] = counter++;
+			clock.Report(b, arrival);
+			int64_t at;
+			if (!clock.LastSampleNs(arrival, at))
+				continue;
+			dated++;
+			wrong += at > arrival + 1000000 || at < arrival - 50000000;
+		}
+		CHECK(wrong == 0);
+		CHECK(dated > 7900);
+	}
+}
+
+//! Each exposure gets one packet, 24 to 36 ms before its flash and never more than two waiting, whatever the phase the cameras settled on, however late the
+//! frame sets come (12 to 27 ms, measured), one lost now and then, and with the driver's dither and search of the phase (kLedLeadNs has what was measured)
+static void TestEachExposureLit()
+{
+	uint32_t seed = 3;
+	auto rnd = [&](int64_t n) { return (int64_t)((seed = seed * 1103515245u + 12345u) >> 8 & 0xffff) * n / 65536; };
+	for (const int64_t period : {40000000ll, 33333333ll})
+		for (int phase = -28000; phase <= -5000; phase += 500) {
+			const int64_t start = 5000000000ll;
+			q1wmr::Exposures e;
+			std::vector<int> packets(1100);
+			int bad = 0, k = 0;
+			int64_t came = start + 12000000, now = start;
+			std::vector<int64_t> flashes;
+			for (; now < start + 1000 * period; now += 1000000 + rnd(5000000)) { // (the loop: a report every 5 ms)
+				if (now >= came) {
+					if (k % 97 != 96)
+						e.Add(start + k * period + rnd(20000) - 10000);
+					k++, came = start + k * period + 11900000 + rnd(15400000);
+				}
+				const int64_t off = (phase + (k % 2 ? 700 : -700)) * 1000ll, at = e.Due(now, off);
+				if (!at || k < 20) // (the period is not known at first)
+					continue;
+				packets[(at - start + period / 2) / period]++;
+				bad += at + off - now < q1wmr::kLedLeastLeadNs || at + off - now > q1wmr::kLedLeadNs;
+				flashes.push_back(at + off);
+				int waiting = 0;
+				for (size_t i = flashes.size() - std::min<size_t>(flashes.size(), 5); i < flashes.size(); i++)
+					waiting += flashes[i] > now;
+				bad += waiting > 2;
+			}
+			int none = 0, twice = 0;
+			for (int n = 30; n < 990; n++)
+				none += packets[n] == 0, twice += packets[n] > 1;
+			CHECK(none == 0 && twice == 0 && bad == 0);
+		}
+}
+
 //! SAFETY (LedLevel): whatever the driver asks for, the LEDs pulse once a second at most. A pulse: down by a tenth or more
 //! and up again by as much. The worst asked for here: every brightness in turn (2026-12-20), on and off at each exposure,
 //! anything at random, and dark at random.
@@ -575,6 +647,8 @@ int main()
 	TestLedSync();
 	TestLedLevelNeverPulses();
 	TestTimeSync();
+	TestTimeSyncClockStartsAgain();
+	TestEachExposureLit();
 	for (const double ppm : {0.0, 6.0, -6.0, 15.0})
 		TestTimeSyncPolledFast(ppm);
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);

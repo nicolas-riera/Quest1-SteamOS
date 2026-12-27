@@ -94,6 +94,31 @@ q1_ctrl_poses *Quest1SharedPoses()
 	return page;
 }
 
+void Quest1SharePose(int hand, bool wmr, const DriverPose_t &p, bool drawable)
+{
+	q1_ctrl_poses *t = Quest1SharedPoses();
+	static std::mutex one; // (each kind has its thread, and the page one writer a hand)
+	std::lock_guard<std::mutex> l(one);
+	if (!t || wmr != Quest1WmrReplaces(hand))
+		return;
+	timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	q1_ctrl_pose s{};
+	s.at_ns = ts.tv_sec * 1000000000ll + ts.tv_nsec + (int64_t)(p.poseTimeOffset * 1e9);
+	s.valid = q1_ctrl_drawable(p.poseIsValid, p.deviceIsConnected, !drawable);
+	const HmdQuaternion_t &q = p.qRotation, &d = p.qDriverFromHeadRotation;
+	const float qf[4] = {(float)q.w, (float)q.x, (float)q.y, (float)q.z}, df[4] = {(float)d.w, (float)d.x, (float)d.y, (float)d.z};
+	memcpy(s.q, qf, sizeof(qf));
+	memcpy(s.dq, df, sizeof(df));
+	for (int i = 0; i < 3; i++) {
+		s.pos[i] = (float)p.vecPosition[i];
+		s.vel[i] = (float)p.vecVelocity[i];
+		s.ang[i] = (float)p.vecAngularVelocity[i];
+		s.dt[i] = (float)p.vecDriverFromHeadTranslation[i];
+	}
+	q1_ctrl_put(t, hand, &s);
+}
+
 namespace {
 
 using namespace q1hand; // the rigid-transform helpers (hand_draw.h)
@@ -573,33 +598,11 @@ public:
 			std::lock_guard<std::mutex> lock(poseMutex);
 			lastPose = p;
 		}
-		SharePose(p);
+		Quest1SharePose(left ? 0 : 1, false, p, !pointerOnHand);
 		// id read once: Deactivate (another thread) sets it invalid after clearing `activated` (2026-12-12 review)
 		const uint32_t dev = id.load();
 		if (activated && dev != k_unTrackedDeviceIndexInvalid)
 			VRServerDriverHost()->TrackedDevicePoseUpdated(dev, p, sizeof(p));
-	}
-
-	//! ... and to the layer in vrcompositor (quest1_ctrl_pose.h)
-	void SharePose(const DriverPose_t &p)
-	{
-		q1_ctrl_poses *t = Quest1SharedPoses();
-		if (!t)
-			return;
-		q1_ctrl_pose s{};
-		s.at_ns = (int64_t)((MonoSeconds() + p.poseTimeOffset) * 1e9);
-		s.valid = q1_ctrl_drawable(p.poseIsValid, p.deviceIsConnected, pointerOnHand);
-		const HmdQuaternion_t &q = p.qRotation, &d = p.qDriverFromHeadRotation;
-		const float qf[4] = {(float)q.w, (float)q.x, (float)q.y, (float)q.z}, df[4] = {(float)d.w, (float)d.x, (float)d.y, (float)d.z};
-		memcpy(s.q, qf, sizeof(qf));
-		memcpy(s.dq, df, sizeof(df));
-		for (int i = 0; i < 3; i++) {
-			s.pos[i] = (float)p.vecPosition[i];
-			s.vel[i] = (float)p.vecVelocity[i];
-			s.ang[i] = (float)p.vecAngularVelocity[i];
-			s.dt[i] = (float)p.vecDriverFromHeadTranslation[i];
-		}
-		q1_ctrl_put(t, left ? 0 : 1, &s);
 	}
 
 	const bool left;

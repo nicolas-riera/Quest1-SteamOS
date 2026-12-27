@@ -481,6 +481,10 @@ int main(void)
 		any_pose(panel, ahead, 0.1f, 0.1f);
 		memset(&qk.way, 0, sizeof(qk.way));
 		memset(qk.seat, 0, sizeof(qk.seat));
+		for (int k = 0; k < 2; k++) { // (the laser has been there for long)
+			qk.ray[k] = (struct q1k_ray){.have = true, .deg = Q1K_SAME_DEG, .m = Q1K_SAME_M, .seen_ns = now_ns()};
+			memcpy(qk.ray[k].in, tip, sizeof(tip));
+		}
 		memset(qk.dot, 0, sizeof(qk.dot));
 		struct q1_ctrl_pose h = {.valid = 1, .q = {1, 0.05f, 0.1f, -0.05f}, .pos = {0.15f, 1.05f, -0.45f}, .dq = {1, 0.3f, 0, 0}, .dt = {0, 0.01f, 0.02f}};
 		float hq[4] = {1, -0.02f, 0.03f, 0}, hp[3] = {0, 1.3f, 0};

@@ -96,7 +96,8 @@ static struct
 	pthread_mutex_t lock;
 	struct qk_list l[QK_LISTS];
 	struct q1k_way way;
-	struct q1k_seat seat[2];
+	struct q1k_seat seat[2]; //!< where each hand's model sits in it,
+	struct q1k_ray ray[2];   //!< ... and its laser
 	uint64_t dot[4];         //!< textures of quads that were a laser's dot
 	unsigned next_dot;
 	bool ready;              //!< the last frame's were all as known: the next frame's can be left out
@@ -505,6 +506,15 @@ static const char *qk_seat_locked(struct qk_list *l, const struct q1_frame_pose 
 		if (p->kind == QK_DOT) { // (its hand is the one whose laser ends there: below)
 			memcpy(p->model, d, sizeof(d));
 			continue;
+		}
+		if (p->kind == QK_BEAM) {
+			float in[2][12] = {{0}};
+			for (int k = 0; k < 2; k++)
+				if (have[k])
+					q1k_mul(inv[k], d, in[k]);
+			hand = q1k_beam_hand(qk.ray, have, in, pose, t);
+			if (hand < 0)
+				return "a laser in no hand";
 		}
 		if (hand < 0)
 			return "a model in no hand";

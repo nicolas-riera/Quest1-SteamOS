@@ -1282,6 +1282,55 @@ Two faults of `HandFilter` (`wmr_fusion.h`), both ours:
 away. The left one, which "drops as it changes camera" before, was followed in 83 to 92 % of the frame sets of the last 50 s (5 to 71 % before), out
 of sight once; the user no longer sees the fault. The gestures were not the same, so that the filter was its cause too is not proved.
 
+### A controller that stood still, only its buttons working (2026-12-27)
+
+Worn: a WMR controller laid on the wearer's legs for a minute, then taken again, did not move any more, not even turn, while its buttons
+worked. Its IMU's samples came as usual (200 a second, 10 ms old, turning with it). From the second it woke up the optical thread had
+half its usual work: no search was run. Off and on again, it was back.
+
+**Cause.** A controller at rest can start its clock again. `TimeSync` (q1wmr_ledsync.h) counts that clock's 32-bit ticks on: a smaller
+number was read as the counter having gone round, up to 429 s later. The two bounds of the offset were then the old one and one minutes
+away, and half of that went into the samples' dates until the bounds had been crossed for 100 reports, half a second. `HandFilter::Imu` takes no
+sample older than its newest: with that one dated minutes ahead, it took none for as long, in the shown pose's filter and in the
+optical tracker's alike. Without an IMU orientation there is no search either.
+
+**Fix.** A report's ticks that gain more than 0.5 s on the time between two arrivals mean a clock that started again: nothing is kept of the old
+one. And a filter whose newest sample is more than 0.5 s ahead of the one that comes starts afresh. Tests: `TestTimeSyncClockStartsAgain` (the
+clock starting again after 30, 200 and 420 s: no sample is dated after its report), `TestDatedAhead`. Both fail without the fix. That the
+controller's clock did start again is read from the log (the offset's bounds were lost at that second), not seen in its reports.
+
+### Its flashes beside the exposures now and then (2026-12-27)
+
+Worn, the same evening: the controller was lost every few seconds, came back, was lost again; tracked in 30 to 50 % of the frame sets, where half an hour
+before it was in 98 %. The phase was right (-8.9 ms, both sides of the dither lit), but 100 frame sets and the packets sent for them said:
+
+| Packets | |
+|---|---|
+| exposures without any | 16 of 96 |
+| exposures with two | 15 of 96 |
+| left 16 to 20 ms before the flash | 7 of 21 lit their exposure |
+| left 43 to 58 ms before it | 74 of 78 |
+
+**Cause.** q1wmrd sent a packet as a frame set came, for the first exposure whose flash was 12 ms away or more. Frame sets come 12 to 27 ms after their capture, so with
+the phase in some places (near -9 ms at 50 Hz's 25 frame sets a second) the choice fell on the next exposure and on the one after in turn; and 16 ms are
+too few. Near -17 ms, where it had settled before, neither happens: the fault came and went with where the phase settled.
+
+A first fix, never the same exposure twice and 24 ms at least, was no better: once pushed one exposure further it stayed there, 80 ms ahead, with three trains
+waiting in the controller, and 28 of 96 exposures were lit.
+
+**Fix.** The packet leaves by the clock, not by the frame sets: 36 ms before its flash (24 at least), one for each exposure (`Exposures::Due`). On the headset: one packet
+for each of 96 exposures, none of 100 frame sets dark, tracked in 251 frame sets of 251 (243 and 214 in the 20 s before, taken in hand).
+Test: `TestEachExposureLit`, every phase at 25 and 30 frame sets a second.
+
+### Its laser moved with the other hand's Touch controller (2026-12-27)
+
+Worn, in SteamVR's menu, a Touch controller in the left hand and a WMR one in the right: with the Touch one close to the WMR one, or pointing at
+it, the WMR one's laser moved with it. The layer draws the controllers and their laser itself (docs/performance.md), from the poses the
+driver shares (quest1_ctrl_pose.h). Only Touch controllers' were shared: the right hand had none, and the laser went to the nearest hand
+within 30 cm, the left one. Now the controller that has the hand shares its pose, WMR ones and the Sense included (`Quest1SharePose`), so the
+layer draws them at each vsync as well; and a laser belongs to the hand in which it has kept its place for half a second
+(`q1k_beam_hand`). One that keeps its place in neither is left to vrcompositor. Test: `test_ctrls_fit.c`.
+
 ### Tests, and what is not checked
 
 - `tests/test_vtouch_hal.py`: `libq1wmrhal` and `libq1jedi` preloaded as on the headset, over a made-up libsyncboss, HAL and `ovrstub`. No Touch

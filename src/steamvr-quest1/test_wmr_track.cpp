@@ -357,10 +357,31 @@ static void TestSound()
 	CHECK(bad == 0);
 }
 
+//! Samples dated minutes ahead (q1wmr_ledsync.h, TimeSync, until 2026-12-27) do not keep the ones after them out
+static void TestDatedAhead()
+{
+	HandFilter f;
+	int64_t t = 1000000000;
+	auto run = [&](int64_t ahead, int n) {
+		for (int i = 0; i < n; i++) {
+			ImuSample s;
+			s.t = (t += 5000000) + ahead;
+			f.Imu(s);
+		}
+	};
+	M3 imu;
+	run(0, 200);
+	CHECK(f.Orientation(t, imu));
+	run(150000000000ll, 100);
+	run(0, 20);
+	CHECK(f.Orientation(t, imu));
+}
+
 int main()
 {
 	TestKthByCount();
 	TestSound();
+	TestDatedAhead();
 	Cameras();
 	TestBlobs();
 	TestNear();

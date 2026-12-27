@@ -100,6 +100,7 @@ static std::vector<Quest1CamCalib> Cameras()
 	return v;
 }
 std::vector<Quest1CamCalib> Quest1CameraCalibration() { return Cameras(); }
+void Quest1SharePose(int, bool, const DriverPose_t &, bool) {} // (no layer here)
 void Quest1FrameApply(DriverPose_t &p) // the raw space is the local one turned and moved
 {
 	p.qWorldFromDriverRotation = {cos(0.4), 0, sin(0.4), 0};

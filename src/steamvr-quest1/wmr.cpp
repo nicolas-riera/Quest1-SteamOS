@@ -25,6 +25,7 @@
 #include "camera.h"
 #include "chaperone_frame.h"
 #include "controller_kind.h"
+#include "controllers.h"
 #include "hands.h"
 #include "quest1_camera_ring.h"
 #include "wmr_blobs.h"
@@ -284,6 +285,7 @@ public:
 			std::lock_guard<std::mutex> l(poseLock);
 			pose = p;
 		}
+		Quest1SharePose(hand, true, p, true);
 		const uint32_t dev = id.load();
 		if (activated && dev != k_unTrackedDeviceIndexInvalid)
 			VRServerDriverHost()->TrackedDevicePoseUpdated(dev, p, sizeof(p));
@@ -1508,6 +1510,8 @@ void Quest1WmrSetReplaces(int hand, bool replaces)
 	if (g_shm)
 		__atomic_store_n(&g_shm->hand[hand].touch_off, replaces ? 1u : 0u, __ATOMIC_RELEASE);
 }
+
+bool Quest1WmrReplaces(int hand) { return g_replaces[hand]; }
 
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, HmdMatrix34_t &raw)> headAt)
 {

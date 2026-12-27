@@ -29,6 +29,7 @@ bool Quest1WmrConnected(int hand);
 void Quest1WmrSetOtherHand(int hand, bool other);
 //! and it has the place of its hand's Touch controller (q1wmr_shm.h, touch_off)
 void Quest1WmrSetReplaces(int hand, bool replaces);
+bool Quest1WmrReplaces(int hand);
 
 //! One WMR controller as the hands / controllers switch and the hotswap see it (controllers_update.cpp)
 struct Quest1WmrIn

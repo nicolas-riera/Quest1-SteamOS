@@ -133,12 +133,20 @@ struct q1k_seat
 	uint64_t at_ns, off_ns;
 };
 
-//! What a frame says: the model at `in`, the hand moving with `p`'s velocities
-static inline void q1k_seat_look(struct q1k_seat *s, const float in[12], const struct q1_ctrl_pose *p, uint64_t now)
+//! How far off a frame can show what hangs on a hand that moves with `p`'s velocities
+static inline void q1k_slack(const struct q1_ctrl_pose *p, float *deg, float *m)
 {
 	const float v = sqrtf(p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1] + p->vel[2] * p->vel[2]);
 	const float w = sqrtf(p->ang[0] * p->ang[0] + p->ang[1] * p->ang[1] + p->ang[2] * p->ang[2]) * 57.29578f;
-	const float deg = Q1K_SAME_DEG + 2 * w * Q1K_SLACK_S, m = Q1K_SAME_M + 2 * v * Q1K_SLACK_S; // (SteamVR gets half of the velocities)
+	*deg = Q1K_SAME_DEG + 2 * w * Q1K_SLACK_S; // (SteamVR gets half of the velocities)
+	*m = Q1K_SAME_M + 2 * v * Q1K_SLACK_S;
+}
+
+//! What a frame says: the model at `in`, the hand moving with `p`'s velocities
+static inline void q1k_seat_look(struct q1k_seat *s, const float in[12], const struct q1_ctrl_pose *p, uint64_t now)
+{
+	float deg, m;
+	q1k_slack(p, &deg, &m);
 	const bool agrees = s->have && q1k_near(in, s->in, deg + s->deg, m + s->m);
 	if (agrees)
 		s->off_ns = 0;
@@ -157,6 +165,58 @@ static inline void q1k_seat_look(struct q1k_seat *s, const float in[12], const s
 }
 
 static inline bool q1k_seat_sure(const struct q1k_seat *s) { return s->have && s->deg <= Q1K_SURE_DEG && s->m <= Q1K_SURE_M; }
+
+// Whose a laser is. By the hand nearest to where it starts, until 2026-12-27: with a hand's controller unknown to the layer (a Windows Mixed
+// Reality one's poses were not shared), or another one held against its tip, the laser was hung on the wrong hand and moved with it
+// (worn). It sits as firmly in its hand as the model: a hand has it once it has kept its place there for a while, and one that keeps its place
+// in neither is vrcompositor's to draw. (What it is held against does not follow it: a hand that moves away slowly would keep it.)
+
+#define Q1K_BEAM_M 0.3f           //!< it starts no further from its hand
+#define Q1K_BEAM_NS 500000000ull  //!< ... and keeps its place there for so long
+
+struct q1k_ray
+{
+	bool have;
+	float in[12], deg, m; //!< the laser in the hand, and how far off it can be
+	uint64_t from_ns, seen_ns; //!< since when it is there, and when it was last
+};
+
+//! `in`: where a laser is from each hand (have: the hands with a pose). The hand, -1: neither's
+static inline int q1k_beam_hand(struct q1k_ray ray[2], const bool have[2], const float in[2][12], const struct q1_ctrl_pose p[2], uint64_t now)
+{
+	int hand = -1, near = -1;
+	float best = INFINITY, least = Q1K_BEAM_M, deg[2] = {0}, m[2] = {0};
+	for (int k = 0; k < 2; k++) {
+		const float far = have[k] ? sqrtf(in[k][3] * in[k][3] + in[k][7] * in[k][7] + in[k][11] * in[k][11]) : INFINITY;
+		if (!(far < Q1K_BEAM_M))
+			continue;
+		q1k_slack(&p[k], &deg[k], &m[k]);
+		if (far < least)
+			least = far, near = k;
+		float d, s;
+		q1k_apart(in[k], ray[k].in, &d, &s);
+		if (ray[k].have && d <= deg[k] + ray[k].deg && s <= m[k] + ray[k].m && d / Q1K_SURE_DEG + s / Q1K_SURE_M < best)
+			best = d / Q1K_SURE_DEG + s / Q1K_SURE_M, hand = k;
+	}
+	const bool fits = hand >= 0;
+	hand = fits ? hand : near;
+	if (hand < 0)
+		return -1;
+	struct q1k_ray *r = &ray[hand];
+	if (fits) {
+		r->seen_ns = now;
+		if (deg[hand] / Q1K_SURE_DEG + m[hand] / Q1K_SURE_M < r->deg / Q1K_SURE_DEG + r->m / Q1K_SURE_M) {
+			memcpy(r->in, in[hand], sizeof(r->in));
+			r->deg = deg[hand], r->m = m[hand];
+		}
+		return now - r->from_ns >= Q1K_BEAM_NS ? hand : -1;
+	}
+	if (!r->have || now - r->from_ns < Q1K_BEAM_NS || now - r->seen_ns > Q1K_OFF_NS) { // (one that was there for long may only be off for a moment)
+		*r = (struct q1k_ray){.have = true, .deg = deg[hand], .m = m[hand], .from_ns = now, .seen_ns = now};
+		memcpy(r->in, in[hand], sizeof(r->in));
+	}
+	return -1;
+}
 
 // --- the laser -----------------------------------------------------------------------------------------------------------------------
 //

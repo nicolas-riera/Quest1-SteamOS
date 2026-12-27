@@ -141,9 +141,8 @@ static const int64_t kSampleLateNs = 4500000;
 static const int64_t kPollNs = 5000000;
 //! The same for a Sense, an output report at least this often: 265 samples a second instead of 147, 5.5 ms late (median) instead of 11
 static const int64_t kSensePollNs = 8000000;
-//! A packet's flash time is at least this far ahead (Exposures::Target): it crosses Bluetooth first (reports took up
-//! to ~10 ms more than the fastest, 2026-12-18), and the next packet, a frame set later, must not come before it.
-static const int64_t kLedLeadNs = 12000000;
+//! A Sense's settings are sent at least this long before the flash they are for (Exposures::Target)
+static const int64_t kSenseLeadNs = 12000000;
 
 //! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only: asked for without
 //! the pixels (the .times file, touched every second).
@@ -393,7 +392,7 @@ struct Controller
 			if (flash && ring.Poll(exposures) && clock.Known()) {
 				const int16_t asked = __atomic_load_n(&g_shm->led_phase_us[hand], __ATOMIC_ACQUIRE);
 				const int offsetUs = asked < 0 && asked > -30000 ? asked : q1sense::kHomeUs;
-				const int64_t next = exposures.Target(NowNs(), (int64_t)(offsetUs - q1sense::kHomeUs) * 1000, kLedLeadNs);
+				const int64_t next = exposures.Target(NowNs(), (int64_t)(offsetUs - q1sense::kHomeUs) * 1000, kSenseLeadNs);
 				if (next && next != lastSentFor) {
 					out.leds = q1sense::FlashOn(clock, next, offsetUs, exposures.Period(), (uint8_t)(out.leds.sequence + 1));
 					lastSentFor = next, due = true;
@@ -521,7 +520,7 @@ struct Controller
 		q1wmr::LedLevel brightness; // SAFETY: no pulsing light, see there
 		CtlRing ring;
 		uint8_t cmdCounter = 0, syncCounter = 1;
-		int64_t lastKeepalive = 0, lastSentFor = 0, lastFrames = 0;
+		int64_t lastKeepalive = 0, lastFrames = 0;
 		int trains = 0, acked = 0, reports = 0; // since the last log line
 		uint8_t lastTrain = 0;
 		q1wmr::RestDetector rest;
@@ -532,17 +531,17 @@ struct Controller
 			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
 			if (!pulse || asleep)
 				brightness.Dark(NowNs());
-			if (pulse && ring.Poll(exposures)) {
-				const int64_t t = NowNs();
-				lastFrames = t;
+			if (pulse && ring.Poll(exposures))
+				lastFrames = NowNs();
+			if (const int64_t t = NowNs(); pulse && t - lastFrames < 500000000) {
 				// the driver's, from what the cameras see (wmr_leds.h, Phase), else the measured one
 				const int16_t asked = __atomic_load_n(&g_shm->led_phase_us[hand], __ATOMIC_ACQUIRE);
 				const int32_t offsetUs = asked < 0 && asked > -30000 ? asked : (int32_t)(kLedPhaseNs / 1000);
-				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
+				const int64_t next = exposures.Due(t, (int64_t)offsetUs * 1000);
 				uint64_t us;
 				int64_t off, unsure = INT64_MAX;
 				clock.Offset(t, off, &unsure);
-				if (!asleep && next && next != lastSentFor && window.Ready(cmdCounter, t) &&
+				if (!asleep && next && window.Ready(cmdCounter, t) &&
 				    clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					brightness.Lit();
@@ -554,7 +553,6 @@ struct Controller
 					trains++;
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
-						lastSentFor = next;
 						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
 						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, offsetUs, (uint32_t)lit};
 						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);

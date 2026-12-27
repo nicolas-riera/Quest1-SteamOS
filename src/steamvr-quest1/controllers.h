@@ -34,3 +34,7 @@ public:
 
 //! The page in which the layer in vrcompositor reads the controllers' and the head's poses (quest1_ctrl_pose.h); nullptr when it cannot be made
 struct q1_ctrl_poses *Quest1SharedPoses();
+//! A controller's pose as given to SteamVR, for that page: taken from the one that has the hand, the Touch controller or the Windows Mixed
+//! Reality one (wmr). Until 2026-12-27 only Touch ones were there, and the layer drew the WMR one's laser on the other hand's Touch controller.
+//! drawable: q1_ctrl_drawable
+void Quest1SharePose(int hand, bool wmr, const vr::DriverPose_t &p, bool drawable);

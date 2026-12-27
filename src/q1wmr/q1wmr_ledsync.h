@@ -62,6 +62,11 @@ public:
 	void Report(const uint8_t *b, int64_t arrivalNs)
 	{
 		const uint32_t ticks = U32(b + 29), mid = U32(b + 41);
+		// The controller's clock cannot gain on ours by more than a report waited. One that does has started again, as one that
+		// was put down did (worn, 2026-12-27): read as going round it was up to 429 s on, half of that went into the samples' dates
+		// until `crossed` (half a second), and the driver took no sample older than those: the controller stood still.
+		if (have && (int64_t)(uint32_t)(ticks - lastTicks) * 100 > arrivalNs - lastArrival + 500000000)
+			StartAgain();
 		ext = have ? ext + (uint32_t)(ticks - lastTicks) : ticks;
 		if (have && arrivalNs - lastArrival > 200000000)
 			stalledAt = arrivalNs;
@@ -81,6 +86,13 @@ public:
 		crossed = lo.any && At(lo, arrivalNs, 1) > At(hi, arrivalNs, -1) + 1000000 ? crossed + 1 : 0;
 		if (crossed > 100)
 			lo = Bound(), hi = Bound(), crossed = 0;
+	}
+	//! nothing is known of the controller's clock any more, nor which packets it means
+	void StartAgain()
+	{
+		lo = Bound(), hi = Bound(), crossed = 0, have = false, stalledAt = 0;
+		for (int64_t &s : sent)
+			s = 0;
 	}
 	//! offset = monotonic - controller's time, known to `error` at worst; false without a report in the last second
 	bool Offset(int64_t nowNs, int64_t &off, int64_t *error = nullptr) const
@@ -233,6 +245,12 @@ private:
 	bool dark = false;
 };
 
+//! A LED packet leaves this long before its flash (Exposures::Due), and not at all when less than the least is left. Until 2026-12-27 it left as a
+//! frame set came (12 to 27 ms after its capture), for the first exposure whose flash was 12 ms away: measured worn, with the phase near
+//! -9 ms, 16 exposures of 96 got none, 15 two, and one in three of the packets that left 16 to 20 ms ahead lit its exposure, 74 in 78 of those
+//! that left 43 to 58 ms ahead. Too early is as bad: 80 ms ahead, where three wait in the controller, 28 in 96 did.
+constexpr int64_t kLedLeadNs = 36000000, kLedLeastLeadNs = 24000000;
+
 //! The CONTROLLER exposures: 30 a second, the period followed from the frame sets' capture times.
 class Exposures
 {
@@ -263,9 +281,19 @@ public:
 	//! the frames were not lit by the packet thought (the dither's side read off the frame set slipped, the phase loop
 	//! ran to its limit).
 	int64_t Target(int64_t nowNs, int64_t offsetNs, int64_t leadNs) const { return Next(nowNs + leadNs - offsetNs); }
+	//! The exposure whose packet is due now, 0: none yet. Each one once, the ones that no frame set has told of yet among them; asked every few ms.
+	int64_t Due(int64_t nowNs, int64_t offsetNs)
+	{
+		if (!last)
+			return 0;
+		const int64_t at = Next(std::max(nowNs + kLedLeastLeadNs - offsetNs, given + period / 2));
+		if (at + offsetNs - nowNs > kLedLeadNs)
+			return 0;
+		return given = at;
+	}
 
 private:
-	int64_t last = 0, period = 33333333;
+	int64_t last = 0, period = 33333333, given = 0;
 };
 
 //! A controller left still rests by itself: its firmware sends a sample every 50 ms, turns the LEDs off and ignores the

@@ -204,6 +204,36 @@ int main(void)
 		CHECK(q1k_near(s.in, other, 0.1f, 1e-4f));
 	}
 
+	// whose laser: the right hand's, while the left one comes nearer to where it starts than the right one is, points at it, and passes by
+	{
+		int wrong = 0, none = 0, right = 0;
+		for (int known = 0; known < 2; known++) { // (0: the layer has no pose of the right one)
+			struct q1k_ray ray[2] = {{0}};
+			const float tip[2][12] = {{1, 0, 0, 0.01f, 0, 0.8f, 0.6f, 0.02f, 0, -0.6f, 0.8f, -0.03f}, {1, 0, 0, 0, 0, 0.9f, 0.4359f, 0.05f, 0, -0.4359f, 0.9f, -0.14f}};
+			for (int f = 0; f < 900; f++) {
+				const float t = (float)f / 90, c = cosf(2 * t), s = sinf(2 * t), away = f < 200 ? 0.6f : 0.17f + 0.15f * sinf(3 * t);
+				const float at[2][12] = {{c, 0, s, -away, 0, 1, 0, 0.05f, -s, 0, c, -0.14f}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
+				const struct q1_ctrl_pose p[2] = {{.valid = 1, .vel = {0.45f, 0, 0}, .ang = {0, 2, 0}}, {.valid = 1}};
+				const uint64_t now = 1000000000ull + (uint64_t)f * 11111111ull;
+				const bool have[2] = {true, known};
+				for (int whose = f < 200 ? 0 : 1; whose < 2; whose++) { // (the left one has had its own, before)
+					float d[12], in[2][12] = {{0}}, inv[12];
+					q1k_mul(at[whose], tip[whose], d);
+					for (int k = 0; k < 2; k++)
+						if (have[k] && q1k_inv(at[k], inv))
+							q1k_mul(inv, d, in[k]);
+					const int is = q1k_beam_hand(ray, have, in, p, now);
+					wrong += is >= 0 && is != whose;
+					none += is < 0 && known && f >= 260;
+					right += is == 1;
+				}
+			}
+			CHECK(known ? right > 650 : right == 0);
+			CHECK(wrong == 0);
+		}
+		CHECK(none == 0);
+	}
+
 	// the laser: a ray of 1.2 m that ends in the plane z = -1.5, the hand moved and turned by a little
 	for (int k = 0; k < 500; k++) {
 		const float lo[3] = {-0.5f, -0.5f, -1}, hi[3] = {0.5f, 0.5f, 0}, box[3] = {1, 1, 1};

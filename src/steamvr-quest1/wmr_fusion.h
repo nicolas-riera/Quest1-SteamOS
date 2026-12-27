@@ -100,6 +100,8 @@ public:
 
 	void Imu(const ImuSample &s)
 	{
+		if (n && s.t < At(n - 1).in.t - kAheadNs) // those kept are dated ahead, not this one late: they would keep all others out
+			Reset();
 		if (n && s.t <= At(n - 1).in.t)
 			return;
 		Entry e;
@@ -316,6 +318,7 @@ private:
 		return true;
 	}
 
+	static constexpr int64_t kAheadNs = 500000000;
 	static constexpr int64_t kGapNs = 150000000; //!< at rest the controller sends a sample every 50 ms
 	static const int kN = 128; // ~600 ms of samples
 	Entry &At(int i) { return h[i % kN]; }
