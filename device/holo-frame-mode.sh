@@ -449,7 +449,7 @@ while :; do
 	sleep 5
 	# the two are looked up again only once the one found before is gone: a pgrep is 50 ms of CPU (600 tasks)
 	alive "$d" vrdashboard || d=$(pgrep -u steamos -x vrdashboard | head -1)
-	[ -n "$d" ] && { alive "$w" vrwebhelper || w=$(pgrep -u steamos -x 'vrwebhelper(\.sh)?' | head -1); } # (.sh: it waits for a game's end)
+	[ -n "$d" ] && { alive "$w" vrwebhelper || w=$(pgrep -u steamos -x 'vrwebhelper.*' | head -1); } # (.sh: it waits for a game's end)
 	if [ -z "$d" ]; then
 		seen=
 	elif [ -n "$w" ]; then

@@ -708,6 +708,7 @@ again as much for each other way a layer was shown. A chain now belongs to the p
 
 **A layer that the engine draws reads the game's texture itself (2026-12-27).** SteamVR shows no layer around the player (equirect), so the engine draws those into the picture. It read them from a chain of SteamVR's too, which took a copy each frame: V-Speedway's sky is 8192x4096, SteamVR refused its 402 MB every time, and
 nothing of the game was ever shown. On the headset's own OpenGL driver Vulkan sees the game's textures already, so the sky is read where it is (`shared_image`): V-Speedway shows 70 to 71 pictures a second, its first after 37 s [M].
+It then stood upside down, its "LOADING" with it: the game's matrix mirrors the sky, which a Quest shows upright, as it does a cylinder (`patches/42-sky-upright.patch`).
 
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads

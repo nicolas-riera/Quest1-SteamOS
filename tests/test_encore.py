@@ -1332,6 +1332,12 @@ def test_an_app_that_may_not_know_who_plays_gets_user_0():
     assert "entitle" not in "".join(line for line in patch.splitlines() if line[:1] in "+-")
 
 
+def test_a_sky_that_its_matrix_mirrors_is_upright():
+    """V-Speedway's stood upside down, with its "LOADING" (2026-12-27). Venture turned a cylinder back already."""
+    patch = (GAMES / "patches/42-sky-upright.patch").read_text(encoding="utf-8")
+    assert "unmirrored_cylinder(src.tan_angles), head, venture::xr::LayerShape::far_sphere" in patch
+
+
 def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
     """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
     exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""
