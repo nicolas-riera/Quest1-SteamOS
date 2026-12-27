@@ -55,3 +55,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Less memory is lost at each restart of SteamVR: Steam kept pictures of windows that were gone, about 40 MB each time, now less than half of that
 - Encore: a slow game moves more evenly, its pictures are no longer passed over or held for too long
 - A game that was closed no longer stays in the menu as if it was still running
+- The performance overlay shows how long the GPU really works on each picture: in a Quest game it said nearly nothing

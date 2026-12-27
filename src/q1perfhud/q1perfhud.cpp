@@ -3,9 +3,9 @@
 // `mangohudctl toggle reload_config`); neither exists here (gamescope needs Vulkan 1.3, docs/desktop.md), so this
 // reads the same file and draws the numbers itself. Levels follow mangohud's presets, which Steam asks for when the
 // client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-frame-perf.sh sets them):
-//   0 hidden   1 FPS   2 + frame times, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
+//   0 hidden   1 FPS   2 + a frame's time and the GPU's in it, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
 // Without an application the frames are SteamVR's own, and what only an application has is left out.
-// Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' GPU times and the
+// Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
 // texture pushed as a 32-bit TGA through SetOverlayFromFile (the path that does not leak, camoverlay.cpp).
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
@@ -382,16 +382,15 @@ int main(int argc, char **argv)
 		}
 		// half a second at 104 Hz, and what a late turn of this loop needs more
 		static Compositor_FrameTiming timing[96];
-		static GpuFrame frame[96];
+		static FrameAt frame[96];
 		int frames = 0;
 		if (haveStats) {
 			timing[0].m_nSize = sizeof(timing[0]);
 			frames = (int)std::min<uint32_t>(96, VRCompositor()->GetFrameTimings(timing, 96));
 		}
 		for (int i = 0; i < frames; i++)
-			frame[i] = {timing[i].m_nFrameIndex, timing[i].m_flSystemTimeInSeconds,
-			            timing[i].m_flPreSubmitGpuMs + timing[i].m_flPostSubmitGpuMs, timing[i].m_flCompositorRenderGpuMs};
-		const GpuFigures gpu = GpuOf(frame, frames, lastFrame);
+			frame[i] = {timing[i].m_nFrameIndex, timing[i].m_flSystemTimeInSeconds};
+		const double rate = RateOf(frame, frames, lastFrame), busy = GpuLoad();
 		double fps = 0, reproj = 0, drops = 0;
 		if (haveStats && havePrev && dt > 0 && st.m_nPid == prev.m_nPid) {
 			double sub = (double)(st.m_nNumFrameSubmits - prev.m_nNumFrameSubmits);
@@ -403,18 +402,15 @@ int main(int argc, char **argv)
 		}
 		const bool app = haveStats && st.m_nPid != 0;
 		if (!app)
-			fps = gpu.rate;
+			fps = rate;
 		prev = st;
 		havePrev = haveStats;
 		L.push_back(Fmt("FPS %.0f", fps));
 		if (level >= 2) {
 			L.push_back(Fmt("FRAME %.1f MS", fps > 0 ? 1000.0 / fps : 0.0));
-			if (app) {
-				L.push_back(Fmt("GPU APP %.1f CMP %.1f MS", gpu.app, gpu.compositor));
+			L.push_back(Fmt("GPU %.1f MS", GpuMsAFrame(busy, fps)));
+			if (app)
 				L.push_back(Fmt("REPROJ %.0f%%", reproj));
-			} else {
-				L.push_back(Fmt("GPU CMP %.1f MS", gpu.compositor));
-			}
 		}
 		if (level >= 3) {
 			Cpu c1;
@@ -426,7 +422,7 @@ int main(int argc, char **argv)
 			double socTemp = 0;
 			for (const std::string &z : socZones)
 				socTemp = std::max(socTemp, ReadNum(z, 0) / 10.0);
-			L.push_back(Fmt("GPU %.0f%% %.0fMHZ %.0fC", GpuLoad(),
+			L.push_back(Fmt("GPU %.0f%% %.0fMHZ %.0fC", busy,
 					ReadNum("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", 0) / 1e6, gpuTemp));
 			L.push_back(Fmt("CPU %.0f%% %.1f/%.1fGHZ %.0fC", load,
 					ReadNum("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 0) / 1e6,

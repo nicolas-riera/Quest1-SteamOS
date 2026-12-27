@@ -114,6 +114,10 @@ is in the **Advanced view**, in three groups:
   off. Both now take the busy time from `gpu_clock_stats` over the wall time, as src/ksysgpu does (docs/desktop.md).
   Sampled every 2 s over a 90 s panels-on window: 54-58 % from `gpu_clock_stats`, 0 % from `gpu_busy_percentage`;
   `gpubusy_accum` stayed frozen for the whole window and took the 90 s in at the panels' end.
+  2026-12-27: its GPU time a frame is the kernel's busy time (`src/q1perfhud/frame_gpu.h`, issue #259). SteamVR's own figures miss most of the work here. On the dashboard they said 9.3 ms of 11.1 with the GPU 41 % busy; in Beat Saber
+  0.3 ms for the game and 0.1 for SteamVR with the GPU 70 % busy: a Quest game's drawing is on another queue than the one SteamVR times, and Monado puts the picture together.
+  Beside the kernel's counter over the same 7 s: on the dashboard 38 % and `GPU 4.2` to `4.4 MS` of 11.1, in Beat Saber 63 % and `8.4` to `9.0 MS` of 13.9. The line `REPROJ` is still SteamVR's count: 30 to 57 % in that game while the
+  layer counted 1 to 19 repeated pictures in 5 s, so it says little for a Quest game.
 - [H] "Show Perf Overlay in VR" is SteamVR's own graph (`perfcheck/perfGraphInHMD`, `DrawPerfGraph` in
   vrcompositor); nothing to add.
 
