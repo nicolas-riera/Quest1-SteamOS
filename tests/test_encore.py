@@ -1317,6 +1317,21 @@ def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
     assert patch.count("+    const auto chain = ring.host_chain(places.of(&ring, slot), ") == 2
 
 
+def test_a_game_s_queue_is_left_before_its_frame_ends():
+    """Gorilla Tag stood still for good at its first slow frame (2026-12-27): End waited for a thread that needed the queue's lock."""
+    patch = (GAMES / "patches/40-queue-before-end.patch").read_text(encoding="utf-8")
+    assert "+  images.leave_queue();\n   r = session().end(&end, " in patch
+    assert "+    if (guest_queue_.owns_lock()) guest_queue_.unlock();" in patch
+
+
+def test_an_app_that_may_not_know_who_plays_gets_user_0():
+    """The Z-Race demo quit on an error where the headset's own system says yes, 0 and no name (2026-12-27). Whether the account owns it is asked apart."""
+    patch = (GAMES / "patches/41-no-user-id.patch").read_text(encoding="utf-8")
+    assert '+        if (id != "0" && !valid_id(id)) {' in patch
+    assert "-  if (!r.error && !r.user.id) r.error = failure(ErrorCode::invalid_response);" in patch
+    assert "entitle" not in "".join(line for line in patch.splitlines() if line[:1] in "+-")
+
+
 def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
     """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
     exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""

@@ -66,3 +66,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: games that asked for a part of Android that was not there no longer end as they start
 - Encore: games of the Quest's first years take about 80 MB less memory
 - Encore: V-Speedway and other games with a picture all around you no longer stay black
+- Encore: some games no longer stand still for good the first time they are slow
+- Encore: some games no longer close themselves because they were not told who plays

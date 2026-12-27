@@ -368,6 +368,9 @@ batches a second either way. Whether it was behind at all in these runs was not 
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
 
 ### The game's own frames, worn (2026-12-25)
+**Gorilla Tag stood still (2026-12-27).** It passed Meta's check, had its settings from its maker's servers, and showed nothing more: its render thread waited in the frame's End for the host's next frame, and the thread that begins that one waited for the lock of the Vulkan queue, which the render thread held. A Vulkan game of
+VrApi's holds it from the copy of its pictures on; it only came to this when it drew slowly for the first time, as a quick game does not go on beside the wait: Phantom never did. Now the lock is left before End, which takes it itself for the host's own (`patches/40-queue-before-end.patch`).
+
 
 The owner wore it and was far from 72, worst in the menu, with skipped pictures that made the view tremble. Our figure of that hour was 71.8: vrcompositor's rate, which shows a picture at each of its vblanks,
 new or not. SteamVR's own count for the second run: 9847 presents, 5274 dropped, 5111 reprojected.
@@ -766,6 +769,10 @@ Meta's, and the engine tells games and Meta's store that the headset is a Quest 
 break it at any time. The owner decided on 2026-12-24 to publish the source all the same, for this project and this headset alone: `encore-cli` asks
 nothing of Meta, and `encore-engine` starts nothing, on another kernel than ours, `monterey-proteus`, which starts on a Quest 1 alone
 (`encore/kernel.h`; the owner's idea).
+
+**An app that may not know who plays (2026-12-27).** The Z-Race demo closed itself 2 s after its first picture: it had asked who is signed in, and the engine answered with an error. Meta gives an app the player's number only if its maker asked for it (its "Data Use Checkup"); for the others `/me` says yes, with the number 0 and no name, and
+developers [see the same on the headset](https://communityforums.atmeta.com/discussions/dev-tools/metaxr-users-getloggedinuser-always-returning-oculus-id--0-and-empty-name/1178080). Venture took 0 for a broken answer, for this question and for the app's own token. It is passed on now
+(`patches/41-no-user-id.patch`). Thirteen of the 26 games started that day have it so, Hand Physics Lab, Open Brush, Elixir and VR Blast among them [M]. Whether the account owns the game is another question, asked at each start as before.
 
 ## An APK file
 
