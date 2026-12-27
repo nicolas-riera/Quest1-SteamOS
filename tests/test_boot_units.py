@@ -270,6 +270,12 @@ def test_steam_retries_once_quickly_then_backs_off():
         assert setting in lines
 
 
+def test_steam_shares_android_gpu_partitions_with_proton():
+    steam = unit_block(read(STEAM), "steam.service")
+    assert "Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex" in steam
+    assert "quest1-bind-sarek" in steam
+
+
 def test_steam_does_not_wait_for_network_online():
     text = read(STEAM)
     steam = unit_block(text, "steam.service")

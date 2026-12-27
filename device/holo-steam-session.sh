@@ -69,6 +69,11 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	export LD_LIBRARY_PATH=$V:$LD_LIBRARY_PATH
 	export LD_PRELOAD=/opt/hybris/lib/libbionictls.so:$V/libquest1_vkredirect.so${LD_PRELOAD:+:$LD_PRELOAD}
 	export QUEST1_VK_REDIRECT=$V/libvulkan.so.1 QUEST1_VKSHIM_WSI=1 QUEST1_STEAMVR_COMPAT=1
+	# Proton's pressure-vessel hides host /system, /vendor and /apex. libhybris loads the
+	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
+	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
+	# /run/host/usr/local; quest1_vkredirect maps the shim path there.
+	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
 fi
 # Remote Play's hardware encoder (CGameStreamVideoStageV4L2 on /dev/video-enc0) through the msm_vidc translation
 [ -f /usr/local/lib/libquest1_v4l2.so ] && export LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so${LD_PRELOAD:+:$LD_PRELOAD}
@@ -108,6 +113,31 @@ while :; do
 done
 EOF
 chmod 755 /usr/local/bin/steam-q1
+
+# Bind DXVK-Sarek over Proton's DXVK when the Sarek DLLs are installed. Missing Sarek or
+# Proton is a no-op, so a headset without Windows games still starts Steam.
+# 32-bit games such as Reckless Gravity load i386-windows (2026-12-27).
+cat > /usr/local/bin/quest1-bind-sarek <<'EOF'
+#!/bin/sh
+bind_one() {
+	S=$1
+	SUB=$2
+	[ -d "$S" ] || return 0
+	for P in /home/steamos/.local/share/Steam/steamapps/common/Proton*; do
+		D="$P/files/lib/wine/dxvk/$SUB"
+		[ -d "$D" ] || continue
+		for n in dxgi d3d11 d3d10core d3d9 d3d8; do
+			[ -f "$S/$n.dll" ] && [ -f "$D/$n.dll" ] || continue
+			# Proton's directory name has spaces; mountinfo escapes them as \040, findmnt does not.
+			findmnt -n --mountpoint "$D/$n.dll" >/dev/null && continue
+			mount --bind "$S/$n.dll" "$D/$n.dll"
+		done
+	done
+}
+bind_one /usr/local/share/quest1/dxvk-sarek/aarch64-windows aarch64-windows
+bind_one /usr/local/share/quest1/dxvk-sarek/i386-windows i386-windows
+EOF
+chmod 755 /usr/local/bin/quest1-bind-sarek
 # The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
 # (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
 # headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.
@@ -565,6 +595,14 @@ Environment=DISPLAY=:1 HOME=/home/steamos USER=steamos XDG_RUNTIME_DIR=/run/user
 # without it every Flatpak failed ("Failed to get portal proxy": flatpak looks for a bus with dbus-launch)
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
+# FEX looks for the x86 RootFS at /usr/share/guestos/fex-mesa. The tree lives on /userdata
+# (it survives a system update); /usr is the version overlay, so the symlink is remade at each Steam start.
+ExecStartPre=+/bin/sh -c 'mkdir -p /usr/share/guestos; [ -d /userdata/fex/ArchLinux ] && ln -sfn /userdata/fex/ArchLinux /usr/share/guestos/fex-mesa'
+# Proton recopies DXVK into the prefix on every start. Bind our Sarek DLLs over Proton's
+# copies so the prefix gets Vulkan 1.1 DXVK (2026-12-27: STRAFE died in DXVK 2.7
+# dxgi.dll; the Adreno is Vulkan 1.1.128). 32-bit games use the i386 copies.
+# Valve files stay underneath; openvr_api_dxvk.dll is left alone.
+ExecStartPre=+/usr/local/bin/quest1-bind-sarek
 # a Steam Frame's device-tree model for Steam alone (above)
 BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base/model
 # Steam's VR UI (SteamVR overlays from the webhelper's browser process, steam-q1 above). Steam's xcomposite composer
@@ -572,6 +610,8 @@ BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base
 # GL_EXT_memory_object/semaphore (llvmpipe can't import the Adreno's memory), so it takes its CPU fallback.
 Environment=QUEST1_STEAM_VR=1 QUEST1_STEAM_CEF_ARGS=
 Environment="MESA_EXTENSION_OVERRIDE=-GL_EXT_memory_object -GL_EXT_memory_object_fd -GL_EXT_semaphore -GL_EXT_semaphore_fd"
+# Games inherit this: Proton's container must see the Android partitions libhybris loads (docs/games-scouting.md).
+Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
 # -pipewire: Remote Play captures the screen through the ScreenCast portal (q1screencast above), not with OpenGL
 # -skipinitialbootstrap, as the Frame's RUNSTEAM.sh: the client is already installed (the image's), so it starts
 # without asking Valve's servers first and its first-boot setup (Wi-Fi, then login) runs offline. Without it a fresh

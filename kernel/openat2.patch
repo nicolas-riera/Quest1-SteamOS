@@ -1,0 +1,171 @@
+openat2 subset: resolve 0 like openat, RESOLVE_IN_ROOT via file_open_root.
+Other resolve bits return EINVAL so glibc and systemd do not take this for
+the full call. Syscall 437; the table was 435 after pidfd_open.
+diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
+--- a/include/uapi/linux/fcntl.h
++++ b/include/uapi/linux/fcntl.h
+@@ -88,5 +88,18 @@
+ #define AT_STATX_DONT_SYNC	0x4000
+ #define AT_EMPTY_PATH		0x1000	/* Allow empty relative pathname */
+ 
++/* openat2 resolve flags. Only RESOLVE_IN_ROOT is implemented on this kernel. */
++#define RESOLVE_NO_XDEV		0x01
++#define RESOLVE_NO_MAGICLINKS	0x02
++#define RESOLVE_NO_SYMLINKS	0x04
++#define RESOLVE_BENEATH		0x08
++#define RESOLVE_IN_ROOT		0x10
++
++struct open_how {
++	__u64 flags;
++	__u64 mode;
++	__u64 resolve;
++};
++
+ 
+ #endif /* _UAPI_LINUX_FCNTL_H */
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -793,6 +793,9 @@
+ 			     gid_t group, int flag);
+ asmlinkage long sys_openat(int dfd, const char __user *filename, int flags,
+ 			   umode_t mode);
++struct open_how;
++asmlinkage long sys_openat2(int dfd, const char __user *filename,
++			    struct open_how __user *how, size_t usize);
+ asmlinkage long sys_newfstatat(int dfd, const char __user *filename,
+ 			       struct stat __user *statbuf, int flag);
+ asmlinkage long sys_readlinkat(int dfd, const char __user *path, char __user *buf,
+diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd.h
+--- a/include/uapi/asm-generic/unistd.h
++++ b/include/uapi/asm-generic/unistd.h
+@@ -869,9 +869,13 @@
+ __SYSCALL(433, sys_ni_syscall)
+ #define __NR_pidfd_open 434
+ __SYSCALL(__NR_pidfd_open, sys_pidfd_open)
++__SYSCALL(435, sys_ni_syscall)
++__SYSCALL(436, sys_ni_syscall)
++#define __NR_openat2 437
++__SYSCALL(__NR_openat2, sys_openat2)
+ 
+ #undef __NR_syscalls
+-#define __NR_syscalls 435
++#define __NR_syscalls 438
+ 
+ /*
+  * All syscalls below here should go away really,
+diff --git a/fs/open.c b/fs/open.c
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1084,6 +1084,111 @@
+ 	return do_sys_open(dfd, filename, flags, mode);
+ }
+ 
++static long do_sys_open_in_root(int dfd, const char __user *filename,
++				int flags, umode_t mode)
++{
++	struct open_flags op;
++	int fd = build_open_flags(flags, mode, &op);
++	struct filename *tmp;
++	struct file *f;
++	struct path root;
++	struct fd fdf = { .file = NULL };
++
++	if (fd)
++		return fd;
++	if (force_o_largefile())
++		op.open_flag |= O_LARGEFILE;
++
++	tmp = getname(filename);
++	if (IS_ERR(tmp))
++		return PTR_ERR(tmp);
++
++	if (dfd == AT_FDCWD) {
++		get_fs_pwd(current->fs, &root);
++	} else {
++		/* FEX opens the RootFS with O_PATH|O_DIRECTORY. fdget() rejects
++		 * FMODE_PATH (2026-12-27: openat2 then returned EBADF and the
++		 * guest could not load libc.so.6). path_init uses fdget_raw. */
++		fdf = fdget_raw(dfd);
++		if (!fdf.file) {
++			putname(tmp);
++			return -EBADF;
++		}
++		if (!d_can_lookup(fdf.file->f_path.dentry)) {
++			fdput(fdf);
++			putname(tmp);
++			return -ENOTDIR;
++		}
++		root = fdf.file->f_path;
++		path_get(&root);
++	}
++
++	fd = get_unused_fd_flags(flags);
++	if (fd >= 0) {
++		f = do_file_open_root(root.dentry, root.mnt, tmp->name, &op);
++		if (IS_ERR(f)) {
++			put_unused_fd(fd);
++			fd = PTR_ERR(f);
++		} else {
++			fsnotify_open(f);
++			fd_install(fd, f);
++		}
++	}
++	path_put(&root);
++	if (fdf.file)
++		fdput(fdf);
++	putname(tmp);
++	return fd;
++}
++
++
++/*
++ * openat2 subset for FEX (and anything that probes the syscall).
++ *
++ * resolve == 0 behaves like openat. RESOLVE_IN_ROOT uses file_open_root so
++ * the guest RootFS can be a directory fd. Other resolve bits return EINVAL:
++ * glibc and systemd probe openat2, and must not take a partial implementation
++ * for the full call (docs/games-scouting.md).
++ *
++ * 2026-12-27: without this, FEX starts the guest and then cannot load
++ * libc.so.6 (openat2 is ENOSYS, FEX 2612 only falls back on EXDEV).
++ * The dirfd is taken with fdget_raw: FEX opens the RootFS O_PATH.
++ */
++SYSCALL_DEFINE4(openat2, int, dfd, const char __user *, filename,
++		struct open_how __user *, how, size_t, usize)
++{
++	struct open_how khow;
++	size_t i;
++
++	if (usize < sizeof(khow))
++		return -EINVAL;
++	if (copy_from_user(&khow, how, sizeof(khow)))
++		return -EFAULT;
++	for (i = sizeof(khow); i < usize; i++) {
++		char c;
++
++		if (get_user(c, (char __user *)how + i))
++			return -EFAULT;
++		if (c)
++			return -E2BIG;
++	}
++	if (khow.flags & ~0xffffffffULL)
++		return -EINVAL;
++	if (khow.mode & ~0xffffffffULL)
++		return -EINVAL;
++	if (khow.resolve & ~(u64)RESOLVE_IN_ROOT)
++		return -EINVAL;
++
++	if (khow.resolve & RESOLVE_IN_ROOT)
++		return do_sys_open_in_root(dfd, filename, (int)khow.flags,
++					   (umode_t)khow.mode);
++
++	if (force_o_largefile())
++		khow.flags |= O_LARGEFILE;
++	return do_sys_open(dfd, filename, (int)khow.flags, (umode_t)khow.mode);
++}
++
++
+ #ifndef __alpha__
+ 
+ /*

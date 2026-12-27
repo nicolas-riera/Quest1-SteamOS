@@ -29,9 +29,11 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1300,33 +1302,433 @@ static PFN_vkVoidFunction emu_proc(const char *name, PFN_vkVoidFunction next)
 	return next;
 }
 
+// 2026-12-27: 32-bit Wine maps Vulkan memory and then rejects any pointer above 4 GB
+// ("returned mapping ... does not fit 32-bit pointer"). The Adreno 540 blob returns
+// pointers around 0x7d00000000 and has neither VK_KHR_map_memory2 nor
+// VK_EXT_map_memory_placed. Wine uses those two to map at an address it reserved in
+// the 32-bit half. The blob's host-visible mapping can be moved with mremap: a 64 KB
+// mapping moved to 0x20000000, written, and moved back. Report the extensions and
+// place the mapping at the address Wine reserved.
+#define PLACED_SLOTS 8192
+struct placed_mem {
+	VkDeviceMemory mem;
+	VkDeviceSize size;
+	VkDeviceSize span;
+	void *placed;
+	void *original;
+};
+static struct placed_mem placed_tab[PLACED_SLOTS];
+static pthread_mutex_t placed_lock = PTHREAD_MUTEX_INITIALIZER;
+static int placed_driver_has_map2 = -1;
+static int placed_driver_has_placed = -1;
+static PFN_vkEnumerateDeviceExtensionProperties placed_next_enum;
+static PFN_vkGetPhysicalDeviceFeatures2 placed_next_features;
+static PFN_vkGetPhysicalDeviceProperties2 placed_next_properties;
+static PFN_vkAllocateMemory placed_next_alloc;
+static PFN_vkFreeMemory placed_next_free;
+
+static VkDeviceSize placed_page_up(VkDeviceSize n)
+{
+	long page = sysconf(_SC_PAGESIZE);
+	return (n + (VkDeviceSize)page - 1) & ~((VkDeviceSize)page - 1);
+}
+
+static void placed_query(VkPhysicalDevice pd)
+{
+	pthread_mutex_lock(&placed_lock);
+	if (placed_driver_has_map2 < 0) {
+		PFN_vkEnumerateDeviceExtensionProperties e =
+		    (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+		uint32_t n = 0;
+		VkExtensionProperties *p = NULL;
+		placed_driver_has_map2 = 0;
+		placed_driver_has_placed = 0;
+		if (e && e(pd, NULL, &n, NULL) == VK_SUCCESS && n && (p = calloc(n, sizeof(*p))) && e(pd, NULL, &n, p) >= 0) {
+			for (uint32_t i = 0; i < n; i++) {
+				placed_driver_has_map2 |= !strcmp(p[i].extensionName, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
+				placed_driver_has_placed |= !strcmp(p[i].extensionName, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+			}
+		}
+		free(p);
+	}
+	pthread_mutex_unlock(&placed_lock);
+}
+
+static int placed_needed(void)
+{
+	// Unknown until the first enumeration: the hooks have to be in place for that call.
+	return placed_driver_has_map2 != 1 || placed_driver_has_placed != 1;
+}
+
+static struct placed_mem *placed_find(VkDeviceMemory mem)
+{
+	for (uint32_t i = 0; i < PLACED_SLOTS; i++)
+		if (placed_tab[i].mem == mem)
+			return &placed_tab[i];
+	return NULL;
+}
+
+static struct placed_mem *placed_slot(VkDeviceMemory mem)
+{
+	struct placed_mem *free_slot = NULL;
+	for (uint32_t i = 0; i < PLACED_SLOTS; i++) {
+		if (placed_tab[i].mem == mem)
+			return &placed_tab[i];
+		if (!free_slot && placed_tab[i].mem == VK_NULL_HANDLE)
+			free_slot = &placed_tab[i];
+	}
+	return free_slot;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL PlacedEnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char *layer,
+                                                                              uint32_t *count, VkExtensionProperties *props)
+{
+	PFN_vkEnumerateDeviceExtensionProperties down = placed_next_enum;
+	if (!down)
+		down = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+	if (layer)
+		return down(pd, layer, count, props);
+	placed_query(pd);
+	uint32_t n = 0;
+	VkResult r = down(pd, NULL, &n, NULL);
+	if (r != VK_SUCCESS)
+		return r;
+	uint32_t extra = (placed_driver_has_map2 ? 0 : 1) + (placed_driver_has_placed ? 0 : 1);
+	VkExtensionProperties *all = calloc(n + extra, sizeof(*all));
+	if (!all)
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	r = down(pd, NULL, &n, all);
+	if (r < 0) {
+		free(all);
+		return r;
+	}
+	if (!placed_driver_has_map2) {
+		snprintf(all[n].extensionName, sizeof(all[n].extensionName), "%s", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
+		all[n++].specVersion = VK_KHR_MAP_MEMORY_2_SPEC_VERSION;
+	}
+	if (!placed_driver_has_placed) {
+		snprintf(all[n].extensionName, sizeof(all[n].extensionName), "%s", VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+		all[n++].specVersion = VK_EXT_MAP_MEMORY_PLACED_SPEC_VERSION;
+	}
+	if (!props) {
+		*count = n;
+		r = VK_SUCCESS;
+	} else {
+		uint32_t m = *count < n ? *count : n;
+		memcpy(props, all, m * sizeof(*props));
+		*count = m;
+		r = m < n ? VK_INCOMPLETE : VK_SUCCESS;
+	}
+	free(all);
+	return r;
+}
+
+static void placed_fill_features(VkPhysicalDeviceFeatures2 *f)
+{
+	for (VkBaseOutStructure *s = (VkBaseOutStructure *)f; s; s = s->pNext)
+		if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT) {
+			VkPhysicalDeviceMapMemoryPlacedFeaturesEXT *pf = (VkPhysicalDeviceMapMemoryPlacedFeaturesEXT *)s;
+			pf->memoryMapPlaced = VK_TRUE;
+			pf->memoryMapRangePlaced = VK_FALSE;
+			pf->memoryUnmapReserve = VK_TRUE;
+		}
+}
+
+static void placed_fill_properties(VkPhysicalDeviceProperties2 *p)
+{
+	for (VkBaseOutStructure *s = (VkBaseOutStructure *)p; s; s = s->pNext)
+		if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT) {
+			VkPhysicalDeviceMapMemoryPlacedPropertiesEXT *pp = (VkPhysicalDeviceMapMemoryPlacedPropertiesEXT *)s;
+			pp->minPlacedMemoryMapAlignment = (VkDeviceSize)sysconf(_SC_PAGESIZE);
+		}
+}
+
+static VKAPI_ATTR void VKAPI_CALL PlacedGetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)
+{
+	placed_query(pd);
+	struct emu_cut cut = {NULL, NULL};
+	if (!placed_driver_has_placed)
+		cut = emu_unlink(f, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
+	PFN_vkGetPhysicalDeviceFeatures2 down = placed_next_features;
+	if (!down)
+		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(last_instance, "vkGetPhysicalDeviceFeatures2");
+	if (!down)
+		down = (PFN_vkGetPhysicalDeviceFeatures2)down_gipa(last_instance, "vkGetPhysicalDeviceFeatures2KHR");
+	if (down)
+		down(pd, f);
+	emu_relink(cut);
+	if (!placed_driver_has_placed)
+		placed_fill_features(f);
+}
+
+static VKAPI_ATTR void VKAPI_CALL PlacedGetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p)
+{
+	placed_query(pd);
+	struct emu_cut cut = {NULL, NULL};
+	if (!placed_driver_has_placed)
+		cut = emu_unlink(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT);
+	PFN_vkGetPhysicalDeviceProperties2 down = placed_next_properties;
+	if (!down)
+		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(last_instance, "vkGetPhysicalDeviceProperties2");
+	if (!down)
+		down = (PFN_vkGetPhysicalDeviceProperties2)down_gipa(last_instance, "vkGetPhysicalDeviceProperties2KHR");
+	if (down)
+		down(pd, p);
+	emu_relink(cut);
+	if (!placed_driver_has_placed)
+		placed_fill_properties(p);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL PlacedAllocateMemory(VkDevice d, const VkMemoryAllocateInfo *ai,
+                                                           const VkAllocationCallbacks *alloc, VkDeviceMemory *out)
+{
+	PFN_vkAllocateMemory down = placed_next_alloc;
+	if (!down)
+		down = (PFN_vkAllocateMemory)down_gdpa(d, "vkAllocateMemory");
+	VkResult r = down(d, ai, alloc, out);
+	if (r == VK_SUCCESS) {
+		pthread_mutex_lock(&placed_lock);
+		struct placed_mem *e = placed_slot(*out);
+		if (e) {
+			e->mem = *out;
+			e->size = ai->allocationSize;
+			e->placed = NULL;
+			e->original = NULL;
+		}
+		pthread_mutex_unlock(&placed_lock);
+	}
+	return r;
+}
+
+static PFN_vkMapMemory placed_map_fn(VkDevice d)
+{
+	// The memory cache tracks vkMapMemory. A placed map moves the pages, and the cache
+	// would later unmap them at the driver's address. Map through the driver, and keep
+	// the cache's mapped flag clear so a free does not unmap the moved range.
+	(void)d;
+	return (PFN_vkMapMemory)down_gdpa(d, "vkMapMemory");
+}
+
+static PFN_vkUnmapMemory placed_unmap_fn(VkDevice d)
+{
+	return (PFN_vkUnmapMemory)down_gdpa(d, "vkUnmapMemory");
+}
+
+// Move a placed mapping back to the address the driver returned, then unmap it there.
+// Wine keeps the placed range reserved until after vkUnmapMemory2 returns.
+static int placed_restore(VkDevice d, VkDeviceMemory mem)
+{
+	pthread_mutex_lock(&placed_lock);
+	struct placed_mem *e = placed_find(mem);
+	void *placed = e ? e->placed : NULL;
+	void *original = e ? e->original : NULL;
+	VkDeviceSize span = e ? e->span : 0;
+	if (e) {
+		e->placed = NULL;
+		e->original = NULL;
+		e->span = 0;
+	}
+	pthread_mutex_unlock(&placed_lock);
+	if (!placed || !original || !span)
+		return 0;
+	munmap(original, span);
+	void *back = mremap(placed, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, original);
+	if (back == MAP_FAILED) {
+		fprintf(stderr, "quest1_vkshim: placed unmap mremap failed: %s\n", strerror(errno));
+		return -1;
+	}
+	mmap(placed, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+	return 1;
+}
+
+static VKAPI_ATTR void VKAPI_CALL PlacedFreeMemory(VkDevice d, VkDeviceMemory mem, const VkAllocationCallbacks *alloc)
+{
+	// vkFreeMemory unmaps implicitly, and the driver unmaps the address it returned.
+	if (placed_restore(d, mem) > 0) {
+		PFN_vkUnmapMemory unmap = placed_unmap_fn(d);
+		if (unmap)
+			unmap(d, mem);
+	}
+	pthread_mutex_lock(&placed_lock);
+	struct placed_mem *e = placed_find(mem);
+	if (e)
+		memset(e, 0, sizeof(*e));
+	pthread_mutex_unlock(&placed_lock);
+	PFN_vkFreeMemory down = placed_next_free;
+	if (!down)
+		down = (PFN_vkFreeMemory)down_gdpa(d, "vkFreeMemory");
+	down(d, mem, alloc);
+}
+
+static void *placed_info_address(const void *pnext)
+{
+	for (const VkBaseInStructure *s = pnext; s; s = s->pNext)
+		if (s->sType == VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT)
+			return ((const VkMemoryMapPlacedInfoEXT *)s)->pPlacedAddress;
+	return NULL;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemoryMapInfoKHR *info, void **data)
+{
+	PFN_vkMapMemory map = placed_map_fn(d);
+	if (!map)
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	void *want = (info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT) ? placed_info_address(info->pNext) : NULL;
+	// Wine maps the whole allocation at offset 0 and adds the caller's offset afterwards.
+	VkDeviceSize size = info->size;
+	pthread_mutex_lock(&placed_lock);
+	struct placed_mem *e = placed_find(info->memory);
+	VkDeviceSize alloc_size = e ? e->size : 0;
+	pthread_mutex_unlock(&placed_lock);
+	if (size == VK_WHOLE_SIZE)
+		size = alloc_size > info->offset ? alloc_size - info->offset : 0;
+	if (!size)
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	void *ptr = NULL;
+	VkResult r = map(d, info->memory, info->offset, size, 0, &ptr);
+	if (r != VK_SUCCESS || !want) {
+		if (r == VK_SUCCESS)
+			*data = ptr;
+		return r;
+	}
+	VkDeviceSize span = placed_page_up(size);
+	long page = sysconf(_SC_PAGESIZE);
+	if (((uintptr_t)ptr | (uintptr_t)want) & (uintptr_t)(page - 1)) {
+		fprintf(stderr, "quest1_vkshim: placed map address is not page aligned\n");
+		placed_unmap_fn(d)(d, info->memory);
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	}
+	void *moved = mremap(ptr, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, want);
+	if (moved == MAP_FAILED) {
+		fprintf(stderr, "quest1_vkshim: placed map mremap %llu bytes failed: %s\n",
+		        (unsigned long long)span, strerror(errno));
+		placed_unmap_fn(d)(d, info->memory);
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	}
+	// Keep the driver's address reserved so the mapping can be moved back before vkUnmapMemory.
+	if (mmap(ptr, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
+		fprintf(stderr, "quest1_vkshim: placed map could not reserve the driver address: %s\n", strerror(errno));
+		mremap(moved, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, ptr);
+		placed_unmap_fn(d)(d, info->memory);
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	}
+	pthread_mutex_lock(&placed_lock);
+	e = placed_find(info->memory);
+	if (e) {
+		e->placed = moved;
+		e->original = ptr;
+		e->span = span;
+	}
+	pthread_mutex_unlock(&placed_lock);
+	if (!e) {
+		fprintf(stderr, "quest1_vkshim: placed map of untracked memory\n");
+		munmap(ptr, span);
+		mremap(moved, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, ptr);
+		placed_unmap_fn(d)(d, info->memory);
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	}
+	*data = moved;
+	return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL PlacedUnmapMemory2(VkDevice d, const VkMemoryUnmapInfoKHR *info)
+{
+	if (placed_restore(d, info->memory) < 0)
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	PFN_vkUnmapMemory unmap = placed_unmap_fn(d);
+	if (!unmap)
+		return VK_ERROR_MEMORY_MAP_FAILED;
+	unmap(d, info->memory);
+	return VK_SUCCESS;
+}
+
+static PFN_vkVoidFunction placed_proc(const char *name, PFN_vkVoidFunction next)
+{
+	if (!placed_needed())
+		return NULL;
+#define P(n, slot, fn)                                                                                                 \
+	if (!strcmp(name, n)) {                                                                                        \
+		slot = (__typeof__(slot))next;                                                                          \
+		return (PFN_vkVoidFunction)fn;                                                                         \
+	}
+	P("vkEnumerateDeviceExtensionProperties", placed_next_enum, PlacedEnumerateDeviceExtensionProperties)
+	P("vkGetPhysicalDeviceFeatures2", placed_next_features, PlacedGetPhysicalDeviceFeatures2)
+	P("vkGetPhysicalDeviceFeatures2KHR", placed_next_features, PlacedGetPhysicalDeviceFeatures2)
+	P("vkGetPhysicalDeviceProperties2", placed_next_properties, PlacedGetPhysicalDeviceProperties2)
+	P("vkGetPhysicalDeviceProperties2KHR", placed_next_properties, PlacedGetPhysicalDeviceProperties2)
+	P("vkAllocateMemory", placed_next_alloc, PlacedAllocateMemory)
+	P("vkFreeMemory", placed_next_free, PlacedFreeMemory)
+#undef P
+	if (!strcmp(name, "vkMapMemory2") || !strcmp(name, "vkMapMemory2KHR"))
+		return (PFN_vkVoidFunction)PlacedMapMemory2;
+	if (!strcmp(name, "vkUnmapMemory2") || !strcmp(name, "vkUnmapMemory2KHR"))
+		return (PFN_vkVoidFunction)PlacedUnmapMemory2;
+	(void)next;
+	return NULL;
+}
+
+static int placed_ext_ours(const char *name)
+{
+	if (placed_driver_has_map2 != 1 && !strcmp(name, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME))
+		return 1;
+	if (placed_driver_has_placed != 1 && !strcmp(name, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME))
+		return 1;
+	return 0;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                              const VkAllocationCallbacks *alloc, VkDevice *out)
 {
 	// the emulated extensions are not the driver's to enable, nor their feature structure; the others once (quest1_names.h)
 	if (emu_enabled())
 		emu_query(pd);
-	VkDeviceCreateInfo c;
-	const char *names[128];
-	if (ci->enabledExtensionCount <= 128) {
-		c = *ci;
+	placed_query(pd);
+	VkDeviceCreateInfo c = *ci;
+	const char **names = NULL;
+	if (ci->enabledExtensionCount) {
+		names = calloc(ci->enabledExtensionCount, sizeof(*names));
+		if (!names)
+			return VK_ERROR_OUT_OF_HOST_MEMORY;
 		c.enabledExtensionCount = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
-			bool ours = false;
+			bool ours = placed_ext_ours(ci->ppEnabledExtensionNames[i]);
 			for (int k = 0; k < EMU_COUNT; k++)
 				ours |= emu_on(k) && !strcmp(ci->ppEnabledExtensionNames[i], emu_ext[k].name);
 			if (!ours)
 				q1_name_add(names, &c.enabledExtensionCount, ci->ppEnabledExtensionNames[i]);
 		}
 		c.ppEnabledExtensionNames = names;
-		ci = &c;
 	}
+	ci = &c;
 	struct emu_cut pv = {NULL, NULL};
+	struct emu_cut placed = {NULL, NULL};
 	if (emu_on(EMU_PROVOKING_VERTEX))
 		pv = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
+	if (placed_driver_has_placed != 1)
+		placed = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
 	VkResult r = CreateDevice(pd, ci, alloc, out, last_instance);
+	emu_relink(placed);
 	emu_relink(pv);
+	free(names);
 	return r;
+}
+
+// Wrappers already chosen for this name, then the placed-map entry points. MapMemory2 is
+// absent from the driver, so the placed hook has to run even when next is NULL.
+static PFN_vkVoidFunction shim_proc(const char *name, PFN_vkVoidFunction next)
+{
+	next = emu_proc(name, next);
+	PFN_vkVoidFunction w = no_mutable_proc(name, next);
+	if (w)
+		next = w;
+	w = mem_cache_proc(name, next);
+	if (w)
+		next = w;
+	w = cached_proc(name, next);
+	if (w)
+		next = w;
+	w = placed_proc(name, next);
+	return w ? w : next;
 }
 
 
@@ -1340,15 +1742,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
 		return w;
-	PFN_vkVoidFunction next = emu_proc(name, down_gdpa(device, name));
-	PFN_vkVoidFunction nm = no_mutable_proc(name, next);
-	if (nm)
-		return nm;
-	nm = mem_cache_proc(name, next);
-	if (nm)
-		return nm;
-	PFN_vkVoidFunction c = cached_proc(name, next);
-	return c ? c : next;
+	return shim_proc(name, down_gdpa(device, name));
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count,
@@ -1430,22 +1824,13 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 #undef G
 	if (!instance)
 		return NULL;
-	if (strcmp(name, "vkCreateDevice") == 0) {
-		last_instance = instance;
+	last_instance = instance;
+	if (strcmp(name, "vkCreateDevice") == 0)
 		return (PFN_vkVoidFunction)CreateDeviceTrampoline;
-	}
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
 		return w;
-	PFN_vkVoidFunction next = emu_proc(name, down_gipa(instance, name));
-	PFN_vkVoidFunction nm = no_mutable_proc(name, next);
-	if (nm)
-		return nm;
-	nm = mem_cache_proc(name, next);
-	if (nm)
-		return nm;
-	PFN_vkVoidFunction c = cached_proc(name, next);
-	return c ? c : next;
+	return shim_proc(name, down_gipa(instance, name));
 }
 
 #include "quest1_exports.c"

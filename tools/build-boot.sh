@@ -25,7 +25,7 @@
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
 #        (Q1_LEPTON=1 with "kernel" or "vm": a TEST kernel with what Android containers need, docs/lepton-prep.md)
-#        (Q1_FEX=1 with "kernel" or "vm": a TEST kernel with ID register reads and MAP_FIXED_NOREPLACE, docs/games-scouting.md)
+#        (Q1_FEX=1 with "kernel" or "vm": a TEST kernel with ID register reads, MAP_FIXED_NOREPLACE and openat2, docs/games-scouting.md)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
 #        build-boot.sh vm <workdir> <kernel-out dir>          (Image.vm: the same kernel for QEMU's virt machine, tools/vm)
@@ -175,12 +175,13 @@ kernel() {
 		git -C kernel apply "$P/kernel/fuse-userns.patch"
 		LEPTON=$P/kernel/lepton.config
 	fi
-	# TEST kernel for FEX and Proton (issue #69): EL0 reads of the ID registers, and MAP_FIXED_NOREPLACE.
-	# A release has neither: untested on the actual HMD (docs/games-scouting.md).
+	# TEST kernel for FEX and Proton (issue #69): EL0 reads of the ID registers, MAP_FIXED_NOREPLACE,
+	# and the openat2 subset FEX uses for its RootFS. A release has none of these (docs/games-scouting.md).
 	if [ -n "${Q1_FEX:-}" ]; then
 		cp "$P/kernel/cpuid_emul.c" kernel/arch/arm64/kernel/cpuid_emul.c
 		git -C kernel apply "$P/kernel/cpuid-emul.patch"
 		git -C kernel apply "$P/kernel/mmap-fixed-noreplace.patch"
+		git -C kernel apply "$P/kernel/openat2.patch"
 	fi
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
@@ -194,6 +195,10 @@ kernel() {
 	done
 	export ARCH=arm64 CROSS_COMPILE=$W/tc/aarch64-linux-android-4.9/bin/aarch64-linux-android-
 	export CROSS_COMPILE_ARM32=$W/tc/arm-linux-androideabi-4.9/bin/arm-linux-androideabi-
+	# Fedora 45's OpenSSL dropped the ENGINE symbols (extract-cert still calls them). Trusted keys
+	# are empty in this build, so the PKCS#11 path is unused. Passed on the make command line: the
+	# kernel Makefile assigns HOSTCFLAGS itself, so an exported value would be ignored.
+	HOSTCFLAGS_Q1="-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -fcommon -DOPENSSL_ENGINE_STUBS"
 	# the kernel's version string ("Linux version ... (user@host)", /proc/version, uname) would otherwise carry the
 	# build machine's user and host name into the published image (2026-11-29: a local build showed the PC's name)
 	export KBUILD_BUILD_USER=quest1 KBUILD_BUILD_HOST=quest1-steamos
@@ -204,10 +209,10 @@ kernel() {
 		# the made-up USB port has no DMA: arm64 maps nothing for it, and its device was never seen (tools/vm/unplug.c needs it)
 		sed -i 's/^\ths_hcd->has_tt = 1;$/&\n\ths_hcd->self.uses_dma = 0;/' kernel/drivers/usb/gadget/udc/dummy_hcd.c
 		rm -rf out-vm && mkdir out-vm
-		make -C kernel O=$W/out-vm defconfig >/dev/null
+		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1" defconfig >/dev/null
 		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" "$LEPTON" | tr -d '\r' >> out-vm/.config
-		make -C kernel O=$W/out-vm olddefconfig >/dev/null
-		make -C kernel O=$W/out-vm HOSTCFLAGS="-O2 -fcommon -w" -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
+		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1" olddefconfig >/dev/null
+		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1 -w" -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
 			{ grep -E 'error|Error' kernel-vm.log | head -20; exit 1; }
 		cp out-vm/arch/arm64/boot/Image "$KO/Image.vm"
 		return
@@ -216,9 +221,16 @@ kernel() {
 	{ tr -d '\r' < "$P/recon/kernel.config"; tr -d '\r' < "$P/kernel/steamos.config"
 	  tr -d '\r' < "$LEPTON"
 	  echo 'CONFIG_SYSTEM_TRUSTED_KEYS=""'; } > out/.config
-	make -C kernel O=$W/out DTC=/usr/bin/dtc olddefconfig >/dev/null
+	# DTC: the tree's scripts/dtc/dtc needs the host headers; a distro dtc is enough. Override with DTC=
+	if [ -z "${DTC:-}" ]; then
+		if [ -x /usr/bin/dtc ]; then DTC=/usr/bin/dtc
+		elif command -v dtc >/dev/null; then DTC=$(command -v dtc)
+		else echo "dtc not found (install device-tree-compiler or set DTC=)" >&2; exit 1
+		fi
+	fi
+	make -C kernel O=$W/out DTC="$DTC" HOSTCFLAGS="$HOSTCFLAGS_Q1" olddefconfig >/dev/null
 	# about 15 min on a 4-core CI runner: a progress line every 30 s, the log tail on failure
-	make -C kernel O=$W/out DTC=/usr/bin/dtc -j"$(nproc)" Image.gz-dtb > kernel.log 2>&1 & pid=$!
+	make -C kernel O=$W/out DTC="$DTC" HOSTCFLAGS="$HOSTCFLAGS_Q1" -j"$(nproc)" Image.gz-dtb > kernel.log 2>&1 & pid=$!
 	while kill -0 $pid 2>/dev/null; do
 		sleep 30; echo "kernel: $(grep -c '^  CC' kernel.log) files compiled"
 	done
