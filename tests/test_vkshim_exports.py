@@ -65,7 +65,7 @@ def shim(tmp_path_factory):
     out = str(tmp_path_factory.mktemp("vkshim"))
     r = subprocess.run([cc, "-std=gnu11", "-O2", "-w", "-fPIC", "-shared", "-fvisibility=hidden", "-Wl,-soname,libvulkan.so.1",
                         "-Wl,-z,nodelete", "-I" + HEADERS + "/include", "-I" + D + "/../monado/src/xrt/compositor/main",
-                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c",
+                        "-I" + D + "/../monado/src/xrt/compositor/main/msm", "-o", out + "/libvulkan.so.1", D + "/quest1_vkshim.c", D + "/quest1_vkshim_bc.c",
                         D + "/quest1_wsi_x11.c", "-ldl", "-lpthread", "-lxcb", "-lxcb-shm"], capture_output=True, text=True, timeout=300)
     if r.returncode and re.search(r"xcb/\w+\.h|cannot find -lxcb", r.stderr):
         pytest.skip("no xcb headers")
@@ -146,3 +146,16 @@ def test_windows_that_show_nothing(shim, tmp_path, name):
         screen.wait(20)
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
     assert r.stdout.count(", ok") == (7 if name == "steamwebhelper" else 5), r.stdout
+
+
+def test_bc_calls(tmp_path):
+    """The BC textures' part against a driver that only notes what reaches it (test_bc_calls.c)."""
+    cc = find_compiler("c")
+    if not sys.platform.startswith("linux") or not cc or not HEADERS:
+        pytest.skip("needs Linux, a C compiler and Q1_SDK_DIR")
+    exe = str(tmp_path / "bc_calls")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_bc_calls.c", "-pthread"],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-3000:]
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr

@@ -123,7 +123,8 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wn
 	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
-	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \
+	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_vkshim_bc.c \
+	vklayer-steamvr/quest1_wsi_x11.c \
 	-ldl -lpthread -lxcb -lxcb-shm
 cp $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 $D/usr/local/lib/quest1-vk/libvulkan.so.1
 cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vklayer-steamvr/quest1_vkredirect.c -ldl

@@ -20,12 +20,14 @@
 //      QUEST1_VKSHIM_EMULATE=1 device extensions today's ANGLE requires and the blob lacks (see below)
 //      QUEST1_VKSHIM_PLACED=1 placed Vulkan maps for Wine; 0 keeps them off. Unset, they are on only
 //      for a process with WINEPREFIX (Proton). SteamVR, Steam's ANGLE and Encore do not get them.
+//      QUEST1_VKSHIM_BC=1 PC block-compressed textures, rewritten as ETC2 (quest1_vkshim_bc.c)
 #define _GNU_SOURCE // program_invocation_short_name
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
 #include "quest1_readback.h"
 #include "quest1_steamrt.h"
+#include "quest1_vkshim_bc.h"
 #include "quest1_wsi.h"
 
 #include <dlfcn.h>
@@ -1052,6 +1054,7 @@ static PFN_vkVoidFunction mem_cache_proc(const char *name, PFN_vkVoidFunction ne
 // and the readback staging images and the image table stayed: a new device with the same handle could be handed them.
 void shim_device_destroyed(VkDevice device)
 {
+	q1_bc_device_destroyed(device);
 	pthread_mutex_lock(&mc_lock);
 	for (uint32_t i = 0; i < MC_SLOTS; i++) {
 		struct mc_entry *e = &mc_tab[i];
@@ -1785,10 +1788,33 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 		pv = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
 	if (placed_enabled() && placed_driver_has_placed != 1)
 		placed = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
+	// nor are the BC textures that the stage above gives (quest1_vkshim_bc.c)
+	VkBool32 *bc = NULL;
+	VkDeviceCreateInfo without;
+	VkPhysicalDeviceFeatures feats;
+	if (q1_bc_on()) {
+		if (ci->pEnabledFeatures) { // a copy: the program's may be a constant
+			feats = *ci->pEnabledFeatures;
+			feats.textureCompressionBC = VK_FALSE;
+			without = *ci;
+			without.pEnabledFeatures = &feats;
+			ci = &without;
+		}
+		for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext)
+			if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
+			    ((VkPhysicalDeviceFeatures2 *)p)->features.textureCompressionBC)
+				bc = &((VkPhysicalDeviceFeatures2 *)p)->features.textureCompressionBC;
+	}
+	if (bc)
+		*bc = VK_FALSE;
 	VkResult r = CreateDevice(pd, ci, alloc, out, last_instance);
+	if (bc)
+		*bc = VK_TRUE;
 	emu_relink(placed);
 	emu_relink(pv);
 	free(names);
+	if (r == VK_SUCCESS)
+		q1_bc_device(pd, *out, down_gipa, last_instance, down_gdpa);
 	return r;
 }
 
@@ -1820,8 +1846,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev
 		return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
-		return w;
-	return shim_proc(name, down_gdpa(device, name));
+		return q1_bc_proc(name, w);
+	return q1_bc_proc(name, shim_proc(name, down_gdpa(device, name)));
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count,
@@ -1908,8 +1934,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 		return (PFN_vkVoidFunction)CreateDeviceTrampoline;
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
-		return w;
-	return shim_proc(name, down_gipa(instance, name));
+		return q1_bc_proc(name, w);
+	return q1_bc_proc(name, shim_proc(name, down_gipa(instance, name)));
 }
 
 #include "quest1_exports.c"
