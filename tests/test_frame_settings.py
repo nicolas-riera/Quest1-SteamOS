@@ -116,6 +116,24 @@ def test_a_new_installation_shows_the_room(root, tmp_path):
     assert "roomView" not in d["camera"] and "forceFadeOnBadTracking" not in d["steamvr"]
 
 
+def test_the_very_first_start_has_the_settings(root, tmp_path):
+    """SteamVR can start before Steam made its config folder: without these three, the power menu of the first setup is empty (#272)."""
+    import json
+    import os
+    import types
+    script = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    start = script.index("cat > /usr/local/sbin/quest1-frame-settings <<")
+    scope = {"__name__": "quest1_frame_settings"}
+    exec(compile(script[script.index("\n", start) + 1:script.index("\nEOF\n", start)], "quest1-frame-settings", "exec"), scope)
+    if not hasattr(os, "chown"):
+        scope["os"] = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os)}, chown=lambda *a: None)
+    p = tmp_path / "Steam" / "config" / "steamvr.vrsettings"
+    scope.update(P=str(p), LOGS=str(tmp_path / "logs"), PATHS=str(tmp_path / "none"))
+    scope["main"]()
+    dashboard = json.loads(p.read_text())["dashboard"]
+    assert dashboard["allowSystemSleep"] and dashboard["allowSystemShutdown"] and dashboard["allowSystemRestart"]
+
+
 def test_steam_can_set_the_time_zone_and_the_name(root):
     """Steam calls SteamOS's helpers for them: without the first, the zone picked in the setup was lost (2026-12-23)."""
     text = (Path(root) / "device/holo-identity.sh").read_text(encoding="utf-8")

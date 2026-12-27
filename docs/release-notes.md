@@ -34,6 +34,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A controller held very still no longer freezes or gives way to the hands, and one taken as the headset is put on no longer flies off
 - Half of the view no longer turns blue when a hand is lost
 - Steam no longer finds an update that is not there, nor shows the Steam Frame's notes for ours
+- The power menu is no longer empty during the first setup
 - The keyboard types a Wi-Fi password the first time it opens
 - The performance overlay shows the GPU's times outside of games too
 - No more thin blue line under the apps of the dashboard's bar that are not selected

@@ -205,6 +205,9 @@ def logs_in_memory(paths, logs, owner):
 def main():
     was = None
     try:
+        # On a new headset SteamVR can start before Steam made this folder: nothing was written, and the whole first setup ran without
+        # the settings below: an empty power menu (2026-12-27, issue #272, docs/frame-mode.md)
+        os.makedirs(os.path.dirname(P), exist_ok=True)
         if os.path.exists(P) and not os.path.exists(P + ".pre-frame"):
             shutil.copy2(P, P + ".pre-frame")
     except OSError as e:

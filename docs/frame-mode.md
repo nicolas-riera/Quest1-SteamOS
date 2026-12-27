@@ -73,6 +73,15 @@ yet with this client: a stream, Remote Play's spectator view, sound heard, a fre
   Check the dashboard instead: `runuser -u steamos -- touch /tmp/quest1-snap` writes /tmp/quest1-snap.ppm.
 
 
+## An empty power menu in the first setup (2026-12-27, issue #272)
+
+Steam's power menu shows Sleep, Shut down and Restart when SteamVR's `dashboard.allowSystemSleep`, `allowSystemShutdown` and
+`allowSystemRestart` are on, and hides "Restart SteamVR" during the first setup. The Frame has the three in its driver's settings;
+here `quest1-frame-settings` writes them into the user's `steamvr.vrsettings` before each start. On a new headset SteamVR can start
+before Steam made its `config` folder: the script then wrote nothing, said so in the journal only, and SteamVR ran with its own
+defaults, the three off, until its next start. The script makes the folder itself now. Shown by running the script without the folder
+(before: no file; after: the settings), not yet on a newly installed headset. A setup replayed on a headset that has the folder does not show it.
+
 ## Notes moved from the to-do list (2026-11-08): Power
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
