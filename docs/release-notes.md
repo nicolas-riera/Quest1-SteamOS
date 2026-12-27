@@ -1,6 +1,7 @@
 # What each release brings
 
-One line for each thing that somebody can use since then, added with the change that brings it; no fixes. A release's text shows the lines that the release before did not have
+One line for each thing that somebody can use since then, and under "Fixes" one for each fault that they could meet and that is gone, added with the change that brings it, in the
+words of somebody who uses the headset. A release's text shows the lines that the release before did not have
 (`tools/ci/releases.py`), and its maintainer edits it on GitHub. Lines already released stay as they are: a changed one would be shown again.
 
 - **Steam and SteamVR on the headset**, with the Steam Frame's interface
@@ -20,3 +21,25 @@ One line for each thing that somebody can use since then, added with the change 
 - **Performance reports in Encore**: with your yes, how your games ran is sent without your name, and a game's page shows how it runs for others
 - **What each update brings**, in Steam's settings: ours for SteamOS, Valve's for Steam itself
 - **UwU+**, a language of the PC app
+- **PlayStation VR2 Sense controllers**, paired over Bluetooth and tracked by the headset's cameras (experimental)
+- **Dark passthrough**: a switch in the settings shows the room dark, with the lights of your controllers shining in it
+
+## Fixes
+
+- Pulling the USB cable during a stream no longer freezes and restarts the headset
+- A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
+- Windows Mixed Reality controllers are no longer lost and found again every few seconds: their lights could miss the cameras
+- The laser of a Windows Mixed Reality controller no longer moves with the Touch controller held next to it
+- No more white flash as SteamVR starts: the logo fades into it
+- A controller held very still no longer freezes or gives way to the hands, and one taken as the headset is put on no longer flies off
+- Half of the view no longer turns blue when a hand is lost
+- Steam no longer finds an update that is not there, nor shows the Steam Frame's notes for ours
+- The keyboard types a Wi-Fi password the first time it opens
+- The performance overlay shows the GPU's times outside of games too
+- No more thin blue line under the apps of the dashboard's bar that are not selected
+- The time left on the battery can no longer be far too short, which could make Steam switch the headset off
+- Encore: closing a game while it loads, several times, no longer keeps every Quest game from starting
+- Encore: Jurassic World runs
+- PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
+- PC app: a headset that restarts into another system than expected is found again
+- PC app: a headset on an old Horizon OS is offered its update first, as SteamOS had no tracking on it

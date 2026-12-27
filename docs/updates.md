@@ -58,7 +58,7 @@ that all versions share. That is why an update can be interrupted, and why going
 - **Its text makes itself** (`TEXT` in `tools/ci/releases.py`), so that the button can be pressed at any time: a download button for each PC app; what is new; how to install and to update;
   and the accounts that have commits in it, named with an @, from which GitHub draws its row of faces, "Contributors". The first release alone also says that it is the first.
   What is new begins with the maintainer's own part, between two comments that only the editor on GitHub shows. The lines that [release-notes.md](release-notes.md) got since the
-  last release are there to begin with: a change that brings a feature adds its line to that page, and a push of it alone makes no new test version. Then come the
+  last release are there to begin with: a change that brings a feature adds its line to that page, a fix adds one under "Fixes" there, and a push of it alone makes no new test version. Then come the
   pull requests that the release holds.
 - **Its number**, when none is given: 0.1.0 for the first, then the second number goes up with new features, the third without. It stays below 1.0 as long as SteamOS's
   own on the headset does.

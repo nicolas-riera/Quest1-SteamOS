@@ -117,9 +117,11 @@ def w(tmp_path):
         hub, repo, tmp = Hub(), tmp_path / "repo", tmp_path
         page, pages = "# What each release brings\n\nA line each.\n\n", {}
 
-        def push(self, n, tested=True, unit="success", feature=""):
+        def push(self, n, tested=True, unit="success", feature="", fix=""):
             """A push that changes what headsets get, up to full-image.yml's verdict. feature: its line in docs/release-notes.md."""
-            self.page += feature and "- %s\n" % feature
+            top, _, low = self.page.partition("\n## Fixes\n\n")
+            top, low = top + (feature and "- %s\n" % feature), low + (fix and "- %s\n" % fix)
+            self.page = top + (low and "\n## Fixes\n\n" + low)
             (self.repo / "device").mkdir(parents=True, exist_ok=True)
             (self.repo / "device" / "x.sh").write_bytes(b"echo %d\n" % n)
             git(self.repo, "add", ".")
@@ -298,12 +300,24 @@ def test_the_text_of_a_release(w):
     assert tag == "v0.2.1" and "\n\nFixes and improvements.\n\n" in text and "Made by" not in text and "Sleep" not in text
     assert "Pull requests" not in text
 
+    w.push(6, fix="No freeze")  # fixes alone: the third number
+    tag, _ = w.release(7)
+    text = w.hub.rel[tag]["notes"]
+    assert tag == "v0.2.2" and "\n\n### Fixes\n\n- No freeze\n\n<!-- ...to here" in text and "Fixes and improvements" not in text
+    w.push(8, feature="**A desktop**", fix="No flash")
+    tag, _ = w.release(9)
+    text = w.hub.rel[tag]["notes"]
+    assert tag == "v0.3.0" and "\n\n- **A desktop**\n\n### Fixes\n\n- No flash\n\n<!--" in text and "No freeze" not in text
+
 
 def test_the_page_of_features():
     assert releases.features("# Title\n\nwhat it is\n  for\n\n- a\n  b\n- c\n\nafter\n") == ["a b", "c"]
     with open(os.path.join(ROOT, releases.NOTES), encoding="utf-8") as f:
         lines = releases.features(f.read())
-    assert lines and len(set(lines)) == len(lines)
+        f.seek(0)
+        fixed = releases.features(f.read(), fixes=True)
+    assert lines and fixed and len(set(lines + fixed)) == len(lines + fixed)
+    assert releases.features("- a\n\n## Fixes\n\n- b\n") == ["a"] and releases.features("- a\n\n## Fixes\n\n- b\n", fixes=True) == ["b"]
 
 
 def test_the_pull_requests_of_a_release(monkeypatch):

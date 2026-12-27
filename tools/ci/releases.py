@@ -276,10 +276,12 @@ def written(commit="HEAD"):
     return r.stdout.decode("utf-8")
 
 
-def features(text):
-    """The lines of its list, each on one line: a release's text keeps the ends of lines on GitHub, unlike a page of the repository."""
+def features(text, fixes=False):
+    """The lines of its list, or of the one under "Fixes", each on one line: a release's text keeps the ends of lines on GitHub, unlike a page of the
+    repository."""
     out = []
-    for l in text.splitlines():
+    text, _, fixed = text.partition("\n## Fixes\n")
+    for l in (fixed if fixes else text).splitlines():
         if l.startswith("- "):
             out.append(l[2:].strip())
         elif out and l.startswith("  ") and l.strip():
@@ -311,8 +313,9 @@ TEXT = """%(buttons)s%(first)s## What's new
 Use it at your own risk. This project is not affiliated with Meta or Valve."""
 
 
-def text_for(repo, tag, commit, before, news, people, pulls):
-    """A release's text. before: the last one's tag, None for the first. news: features()'s lines, which the maintainer goes over on GitHub.
+def text_for(repo, tag, commit, before, news, people, pulls, fixed=()):
+    """A release's text. before: the last one's tag, None for the first. news: features()'s lines, which the maintainer goes over on GitHub; fixed: those
+    under "Fixes".
     people: who has commits in it. pulls: its pull requests, (number, title, account)."""
     site = "https://github.com/" + repo
     built = "[Built from %s](%s/tree/%s)" % (commit[:7], site, commit)
@@ -321,7 +324,10 @@ def text_for(repo, tag, commit, before, news, people, pulls):
     # (GitHub makes the row of faces "Contributors" below a release's text by itself, from the accounts that the text names with an @)
     by = "**Made by** %s\n\n" % ", ".join("@" + x for x in people) if people else ""
     merged = "\n### Pull requests\n\n%s\n" % "\n".join("- %s by @%s in #%d" % (title, who, n) for n, title, who in pulls) if pulls else ""
-    said = "\n".join("- " + n for n in news) or ("" if pulls else "Fixes and improvements.")
+    said = "\n".join("- " + n for n in news)
+    if fixed:
+        said += "%s### Fixes\n\n%s" % (said and "\n\n", "\n".join("- " + n for n in fixed))
+    said = said or ("" if pulls else "Fixes and improvements.")
     return TEXT % {"buttons": buttons(repo, tag, APPS), "first": "" if before else FIRST, "site": site, "people": by, "built": built,
                    "news": said and "\n%s\n\n" % said, "pulls": merged}
 
@@ -367,7 +373,7 @@ def left_behind(commit):
 
 def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_behind, notes=written):
     """The test version, fetched into folder, with nothing against it: (its tag, commit, the last release's (tag, commit) or two None,
-    what is new)."""
+    what is new, what is fixed)."""
     all_ = hub.releases()
     waiting = [r["tag"] for r in all_ if r["draft"]]
     if waiting:
@@ -377,8 +383,8 @@ def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_beh
         with tempfile.TemporaryDirectory() as o:
             hub.download(r["tag"], MANIFEST, o)
             before = r["tag"], read_manifest(o)["commit"]
-    had = features(notes(before[1])) if before[1] else []
-    news = [n for n in features(notes()) if n not in had]
+    old, page = notes(before[1]) if before[1] else "", notes()
+    news, fixed = ([n for n in features(page, k) if n not in features(old, k)] for k in (False, True))
     tag = next_version([r["tag"] for r in all_], version, bool(news))
     why = refusals(sha256(os.path.join(folder, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
                    tried, {before[1]: before[0]})
@@ -387,7 +393,7 @@ def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_beh
                    "\"prebuilt\" from the Actions tab" % (commit[:7], ", ".join(behind(commit))))
     if why:
         raise Refused("\n".join(why))
-    return tag, commit, before, news
+    return tag, commit, before, news, fixed
 
 
 def draft(hub, version="", tried="", apps=(), **kw):
@@ -395,10 +401,10 @@ def draft(hub, version="", tried="", apps=(), **kw):
     if sorted(names) != sorted(APPS):
         raise Refused("a release has these PC apps: %s; not: %s" % (", ".join(APPS), ", ".join(names) or "none"))
     with tempfile.TemporaryDirectory() as t:
-        tag, commit, before, news = ready(hub, t, version, tried, **kw)
+        tag, commit, before, news, fixed = ready(hub, t, version, tried, **kw)
         msha = sha256(os.path.join(t, MANIFEST))
         hub.create(tag, commit, tag, text_for(hub.repo, tag, commit, before[0], news, hub.people(before[1], commit),
-                                               hub.pulls(before[1], commit)), "draft")
+                                               hub.pulls(before[1], commit), fixed), "draft")
         try:
             hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *apps)
             with tempfile.TemporaryDirectory() as o:
@@ -519,7 +525,7 @@ def main():
     try:
         if a.cmd == "ready":  # the PC app is built with the number its release will have, from the commit that was tested
             with tempfile.TemporaryDirectory() as t:
-                tag, commit, _, _ = ready(GitHub(), t, a.version, a.tried)
+                tag, commit, _, _, _ = ready(GitHub(), t, a.version, a.tried)
             print("version=%s\ncommit=%s" % (tag[1:], commit))
             return
         if a.cmd == "pack":
