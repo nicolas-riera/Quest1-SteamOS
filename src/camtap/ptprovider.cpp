@@ -62,6 +62,7 @@ static const char *const kDarkPath = "/tmp/quest1-passthrough-dark";
 #include "roomview_dark.h"
 #include "roomview_keep.h"
 #include "roomview_seen.h"
+#include "roomview_show.h"
 #include "roomview_steamvr.h"
 
 using namespace vr;
@@ -356,7 +357,7 @@ static void FillDesc(uint8_t *desc, double captureS, const Calib &cal, const Hmd
 	// camera axes): it becomes the shader's _m3, which projects the mesh's points (raw space: driver_quest1 publishes the mesh
 	// with its rawFromMeshPose) into the camera.
 	// +96: DeviceFromCamera alone (head frame): vrcompositor (0x160a80) draws each eye with the camera nearest to it,
-	// comparing these with the eye positions (when params byte 1, state[3], is set: SetShow).
+	// comparing these with the eye positions (when params byte 1, state[3], is set: roomview_show.h).
 	// +144: identity. vrcompositor turns the mesh by X = (+144) * P^-1 (P: the head pose it renders with) into its _m1 (head
 	// -> eye * X): with the identity that is P^-1, raw space -> the head at display, exact for any P. See
 	// docs/passthrough.md, "The view 35 degrees too low" and "The mesh in tracking space".
@@ -411,18 +412,6 @@ static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int64_t until = 0)
 			return false;
 		usleep(500);
 	}
-}
-
-//! The "params" of IVRCameraPassthroughInternal (GetParams/SetParams, vrclient 0x1a49d8/0x1a4bf8) are 5 bytes at state+2: the
-//! compositor shows the roomview while state[2] is set (GetParams(nullptr) returns it, vrcompositor 0x15dda0, called per frame at
-//! 0x9ee6c) and reads state[4] as the "wanted" byte of its snapshot (+830, compared with the running state +837). On the
-//! Steam Frame the driver sets them (passthrough on/off); here the provider does while frames flow. state[3] (snapshot +829)
-//! gives each eye its own camera in the 3D roomview (0x161b98: without it both eyes take the left eye's camera).
-static void SetShow(uint8_t *state, bool on)
-{
-	state[2] = on;
-	state[3] = on;
-	state[4] = on;
 }
 
 //! What made the pictures late while the room view shows, one line in 10 s at most and only when one was (docs/passthrough.md, "Black for a late
@@ -741,7 +730,7 @@ int main()
 		enabled = true;
 		if (!b[4]) {
 			b[4] = 1; // enable only now that a frame is in place
-			SetShow(st, true);
+			roomview::Show(st);
 			printf("ptprovider: roomview data enabled\n");
 			fflush(stdout);
 		}
@@ -1048,8 +1037,8 @@ int main()
 		if (std::lock_guard<std::mutex> l(flights); b[4] && flying.empty() && now - lastFrame > 2000000000LL) {
 			enabled = false;
 			b[4] = 0;
-			SetShow(st, false);
-			printf("ptprovider: no frames for 2 s, disabled\n");
+			roomview::Pause(st);
+			printf("ptprovider: no frames for 2 s, paused\n");
 			fflush(stdout);
 		}
 		if (dump && now - lastDump > 1000000000LL) {
@@ -1088,7 +1077,7 @@ int main()
 	follow.join();
 	again.join();
 	b[4] = 0; // never leave the roomview enabled without a provider
-	SetShow(st, false);
+	roomview::Hide(st);
 	b[0x40] = 0;
 	for (int c = 0; c < 2; c++)
 		for (int k = 0; k < N; k++)

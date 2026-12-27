@@ -1220,7 +1220,7 @@ vrcompositor's two times): the pictures came every 44 ms in the median, then
 **The fix.** `q1-ptprovider` marks the newest picture's record ready again once it has been vrcompositor's for 60 ms (`roomview_keep.h`), from a
 thread of its own that waits for nothing else. vrcompositor takes the same picture once more, with the same capture pose, and places it for the
 head's pose of the frame it draws, as it does with any picture. Nothing is copied or drawn, and nothing happens while the pictures come in time.
-When the cameras stop for good (2 s without a picture) the room view's data is disabled, as before.
+When the cameras stop for good (2 s without a picture) the room view's data is paused ("Black after a sleep", below).
 `test_roomview_keep.cpp` plays vrcompositor's part, at 3 to 104 frames a second, with pictures 90 ms to 1.5 s late: never dark, no record drawn
 over while it is shown; without this, black at 230 ms already.
 
@@ -1454,3 +1454,34 @@ and the owner found nothing wrong. The return to the usual picture with the hand
 - **Depth.** It is still made from the head tracking's pictures: a dark picture takes the last one there is, without
   waiting, turned by the head's motion since.
 - **Brightness.** No matching between the cameras (each gain is 1): there is little to compare in the dark pictures.
+
+## Black after a sleep (2026-12-27)
+
+A tester (0.1.0), then the development headset: put to sleep with the room view shown, the headset woke up with a black one. Tracking, dashboard and
+controllers were fine, turning the room view off and on again changed nothing, and it lasted until SteamVR restarted. The cameras' pictures were
+good all along, in the ring and in `q1-ptprovider`, and vrcompositor took them.
+
+**The cause.** With no camera picture for 2 s, `q1-ptprovider` cleared the three bytes that tell vrcompositor to show the room view, and set them
+again with the next picture. One of them, `state[4]`, is not "show": it says which kind of cameras to use. vrcompositor (2.19.3, 0x175718) compares it
+with the one in use at each frame of a shown room view, and when they differ it frees all the records, lets go of the 14 images it imported and
+imports the same ones again: a second "[CTrackedCamera] Late initialization successful" in its log, at the wake. From then on it draws black. What it still
+reads by then is not known; at both sleeps looked into, the kernel logged GPU page faults of vrcompositor in that very second, at one address, but
+none came in the bench below. With the room view hidden at the time of the pause nothing is compared, so nothing happened.
+
+**The fix.** A pause clears `state[2]` ("show") alone (`src/camtap/roomview_show.h`). `test_roomview_show.cpp` plays vrcompositor's part.
+
+**Measured** on the headset, not worn, panels at their lowest, room view on: the mean brightness of the left / right eye's picture, and how many times
+vrcompositor's log says that it imported the images.
+
+| | shown | cameras off 4 s | on again, 8 s | imports |
+| --- | --- | --- | --- | --- |
+| before | 122 / 140 | 2 / 2 | 19 / 18 | 2 |
+| after | 123 / 140 | 24 / 19 | 123 / 140 | 1 |
+| after, a second time | | | 124 / 141 | 1 |
+| after, a real sleep of 7 s | 123 / 141 | | 146 / 164 | 1 |
+
+Restarting `q1-ptprovider` with the room view shown is no such case: it brings pictures of its own, vrcompositor imports those, and the room is back
+(122 / 140) as soon as the provider is, within 14 s. In the "before" case, once black, the room was still black 5 s after such a restart; it was
+not looked at for longer.
+
+Worn, the owner found it fixed the same night.

@@ -36,6 +36,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The laser of a Windows Mixed Reality controller no longer moves with the Touch controller held next to it
 - No more white flash as SteamVR starts: the logo fades into it
 - A controller held very still no longer freezes or gives way to the hands, and one taken as the headset is put on no longer flies off
+- The room view is no longer black after a sleep, until SteamVR restarts
 - Half of the view no longer turns blue when a hand is lost
 - Steam no longer finds an update that is not there, nor shows the Steam Frame's notes for ours
 - The power menu is no longer empty during the first setup
