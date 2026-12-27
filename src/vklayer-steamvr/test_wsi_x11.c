@@ -1,8 +1,10 @@
 // test_wsi_x11: present through quest1_vkshim's X11 WSI and check the window contents.
 // Resolves everything through dlopen("libvulkan.so.1") + vkGetInstanceProcAddr like ANGLE/volk.
 //   QUEST1_VKSHIM_WSI=1 QUEST1_VKSHIM_LAYER=none LD_LIBRARY_PATH=<shim dir>
-//   LD_PRELOAD=/opt/hybris/lib/libbionictls.so DISPLAY=:2 ./test_wsi_x11 [frames] [reload]
+//   LD_PRELOAD=/opt/hybris/lib/libbionictls.so DISPLAY=:2 ./test_wsi_x11 [frames] [reload|unused]
 // Clears each frame to a different color, then reads the window back with GetImage.
+// unused: also, that a swapchain that never presented gives the memory of its free images back once its window is gone (12 s),
+// and no other does.
 #define VK_USE_PLATFORM_XCB_KHR
 #include <vulkan/vulkan.h>
 #include <xcb/xcb.h>
@@ -12,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define CHECK(x)                                                                                                       \
 	do {                                                                                                           \
@@ -33,6 +36,37 @@ static double now(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+//! Clears a swapchain's image, waits for the GPU and presents it.
+static VkResult paint(PFN_vkGetDeviceProcAddr gdpa, VkQueue q, VkCommandBuffer cmd, VkSwapchainKHR sc, VkImage image, uint32_t idx)
+{
+	DF(BeginCommandBuffer);
+	DF(EndCommandBuffer);
+	DF(CmdPipelineBarrier);
+	DF(CmdClearColorImage);
+	DF(QueueSubmit);
+	DF(QueueWaitIdle);
+	DF(QueuePresentKHR);
+	VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+	VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+	                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, rng};
+	VkClearColorValue col = {{0, 1, 0, 1}};
+	CHECK(BeginCommandBuffer(cmd, &bi));
+	CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+	CmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &col, 1, &rng);
+	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.dstAccessMask = 0;
+	b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+	CHECK(EndCommandBuffer(cmd));
+	VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &cmd, 0, NULL};
+	CHECK(QueueSubmit(q, 1, &si, VK_NULL_HANDLE));
+	CHECK(QueueWaitIdle(q));
+	VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 0, NULL, 1, &sc, &idx, NULL};
+	return QueuePresentKHR(q, &pi);
 }
 
 int main(int argc, char **argv)
@@ -160,6 +194,54 @@ int main(int argc, char **argv)
 	VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
 	VkFence fence;
 	CHECK(CreateFence(dev, &fci, NULL, &fence));
+
+	if (argc > 2 && strcmp(argv[2], "unused") == 0) {
+		// 0: never acquired, window destroyed; 1: the same, its window stays; 2: one image acquired, as Steam does, window destroyed;
+		// 3: one image presented, window destroyed
+		static const VkResult want[4] = {VK_ERROR_OUT_OF_DATE_KHR, VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR, VK_SUCCESS};
+		xcb_window_t w[4];
+		VkSurfaceKHR us[4];
+		VkSwapchainKHR uc[4];
+		VkImage ui[4][8];
+		uint32_t idx, held = 0;
+		for (int k = 0; k < 4; k++) {
+			w[k] = xcb_generate_id(c);
+			xcb_create_window(c, XCB_COPY_FROM_PARENT, w[k], scr->root, 0, 0, W, H, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
+			                  scr->root_visual, 0, NULL);
+			xcb_flush(c);
+			sci.window = w[k];
+			CHECK(CreateXcbSurfaceKHR(inst, &sci, NULL, &us[k]));
+			VkSwapchainCreateInfoKHR u = swci;
+			u.surface = us[k];
+			CHECK(CreateSwapchainKHR(dev, &u, NULL, &uc[k]));
+			n = 8;
+			CHECK(GetSwapchainImagesKHR(dev, uc[k], &n, ui[k]));
+		}
+		CHECK(AcquireNextImageKHR(dev, uc[2], 0, VK_NULL_HANDLE, VK_NULL_HANDLE, &held));
+		CHECK(AcquireNextImageKHR(dev, uc[3], 0, VK_NULL_HANDLE, VK_NULL_HANDLE, &idx));
+		VkResult shown = paint(gdpa, q, cmd, uc[3], ui[3][idx], idx);
+		sleep(1); // the picture reaches window 3 before that goes
+		xcb_destroy_window(c, w[0]);
+		xcb_destroy_window(c, w[2]);
+		xcb_destroy_window(c, w[3]);
+		xcb_flush(c);
+		sleep(12);
+		int bad = shown < 0;
+		for (int k = 0; k < 4; k++) {
+			VkResult got = AcquireNextImageKHR(dev, uc[k], 0, VK_NULL_HANDLE, VK_NULL_HANDLE, &idx);
+			printf("unused %d: acquire %d, %s\n", k, got, got == want[k] ? "ok" : "FAIL");
+			bad |= got != want[k];
+			if (k == 2) { // the image that it had is drawn into and presented all the same
+				got = paint(gdpa, q, cmd, uc[k], ui[k][held], held);
+				printf("unused %d: present %d, %s\n", k, got, got == VK_ERROR_OUT_OF_DATE_KHR ? "ok" : "FAIL");
+				bad |= got != VK_ERROR_OUT_OF_DATE_KHR;
+			}
+			DestroySwapchainKHR(dev, uc[k], NULL);
+			DestroySurfaceKHR(inst, us[k], NULL);
+		}
+		if (bad)
+			return 1;
+	}
 
 	VkClearColorValue col = {{0}};
 	double t0 = now();

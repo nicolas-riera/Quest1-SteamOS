@@ -1,14 +1,50 @@
 // quest1_wsi_x11_swapchains.c: part of quest1_wsi_x11.c (included there, not built alone): the present thread,
 // swapchain creation and destruction, acquire and present.
 
+// A swapchain that never presented, and whose window is gone: nothing can show its images any more. Steam's browser process makes three of
+// 1280x800 at each restart of SteamVR, acquires one image of each, presents none and keeps them: 35 MB of GPU memory each time, which
+// no swap takes (27 images, 106 MB, on 2026-12-27). The images that the app has not acquired give their memory back: it may not touch
+// them, and gets no other, since an acquire says out of date from here on. One that it did acquire stays, as it may still draw into
+// it. The VkImages stay too: the app has their handles. Called and returns with sc->m held.
+static void unused_let_go(struct swapchain *sc)
+{
+	pthread_mutex_unlock(&sc->m);
+	const int gone = window_exists(sc->win) == 0;
+	pthread_mutex_lock(&sc->m);
+	if (!gone || sc->tail || !sc->given || sc->quit)
+		return;
+	sc->out_of_date = 1;
+	sc->let_go = 1;
+	sc->watched = 0;
+	uint32_t freed = 0;
+	for (uint32_t i = 0; i < sc->n; i++) {
+		if (sc->img[i].state != IMG_FREE)
+			continue;
+		sc->d->FreeMemory(sc->d->device, sc->img[i].mem, NULL);
+		sc->img[i].mem = VK_NULL_HANDLE;
+		freed++;
+	}
+	LOG("swapchain %ux%u: nothing presented and window 0x%x is gone, the memory of %u of its %u images is given back\n",
+	    sc->extent.width, sc->extent.height, sc->win, freed, sc->n);
+}
+
 static void *present_thread(void *arg)
 {
 	struct swapchain *sc = arg;
 	struct dev *d = sc->d;
 	pthread_mutex_lock(&sc->m);
 	for (;;) {
-		while (sc->head == sc->tail && !sc->quit)
-			pthread_cond_wait(&sc->cv, &sc->m);
+		while (sc->head == sc->tail && !sc->quit) {
+			if (!sc->watched || sc->tail) {
+				pthread_cond_wait(&sc->cv, &sc->m);
+				continue;
+			}
+			struct timespec t;
+			clock_gettime(CLOCK_MONOTONIC, &t);
+			t.tv_sec += WATCH_S;
+			if (pthread_cond_timedwait(&sc->cv, &sc->m, &t) == ETIMEDOUT)
+				unused_let_go(sc);
+		}
 		if (sc->head == sc->tail)
 			break;
 		uint32_t i = sc->fifo[sc->head % MAX_IMAGES];
@@ -298,6 +334,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	sc->dsock = -1;
 	sc->d = d;
 	sc->s = s;
+	sc->win = s->win;
 	sc->extent = ci->imageExtent;
 	pthread_mutex_init(&sc->m, NULL);
 	pthread_condattr_t ca;
@@ -409,6 +446,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	xcb_create_gc(c, sc->gc, s->win, 0, NULL);
 	setup_shm(sc);
 	xcb_flush(c);
+	sc->watched = window_exists(sc->win) == 1;
 	if (pthread_create(&sc->thread, NULL, present_thread, sc) != 0) {
 		r = VK_ERROR_INITIALIZATION_FAILED;
 		goto fail;
@@ -469,6 +507,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_GetSwapchainImagesKHR(VkDevice device
 		*count = sc->n;
 		return VK_SUCCESS;
 	}
+	pthread_mutex_lock(&sc->m);
+	const int gone = sc->let_go;
+	sc->given = 1;
+	pthread_mutex_unlock(&sc->m);
+	if (gone)
+		return VK_ERROR_OUT_OF_DATE_KHR;
 	uint32_t n = *count < sc->n ? *count : sc->n;
 	for (uint32_t i = 0; i < n; i++)
 		images[i] = sc->img[i].image;

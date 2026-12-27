@@ -28,6 +28,7 @@ struct swapchain {
 	uint32_t magic;
 	struct dev *d;
 	struct surf *s;
+	xcb_window_t win; // s->win, for unused_let_go
 	VkExtent2D extent;
 	uint8_t depth;
 	uint32_t n;
@@ -48,6 +49,9 @@ struct swapchain {
 	uint32_t next_acquire;
 	int quit, thread_started;
 	int suboptimal, out_of_date;
+	int given;   // the app has its images (unused_let_go)
+	int watched; // our own connection sees its window, and nothing was presented yet
+	int let_go;  // the memory of the images it had not acquired was given back
 	uint64_t frames;
 	int x_stale;                     // a frame missed the window: the next one goes whole (quest1_damage.h)
 	int dmg_lost;                    // a present failed: its rectangles are lost, the next one counts as whole (under m)

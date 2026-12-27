@@ -58,7 +58,7 @@ struct webtrim_unit {
 	const char *unit;  //!< its cgroup under WEBTRIM_SLICE
 	const char *group; //!< the subgroup its processes go to
 	const char *exe;   //!< their program (basename of /proc/PID/exe)
-	const char *also;  //!< another unit's cgroup they can start in, or NULL
+	const char *also[2]; //!< other units' cgroups they can start in
 	long keep_mb;      //!< what the subgroup keeps in memory when it is trimmed (0: never trimmed)
 	long game_keep_mb; //!< and while a game runs
 	long low_mb;       //!< the subgroup's memory.low while the dashboard is shown
@@ -71,11 +71,12 @@ struct webtrim_unit {
 // Less while a game runs (2026-12-25): 150 and 60 MB instead of 300 and 200 left QuakeQuest 553-591 MB at its first frame instead of
 // 370-446, and the first menu opened after it came 0.2 s later (docs/performance.md).
 static const struct webtrim_unit WEBTRIM_UNITS[] = {
-	{"steam.service", "webui", "steamwebhelper", NULL, 300, 150, 0, 0, 0, 8192},
+	{"steam.service", "webui", "steamwebhelper", {NULL}, 300, 150, 0, 0, 0, 8192},
 	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
 	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
-	{"steam.service", "stream", "vrlink", NULL, 0, 0, 200, 200, 0, 8192},
-	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 60, 300, 0, 64, 0},
+	{"steam.service", "stream", "vrlink", {NULL}, 0, 0, 200, 200, 0, 8192},
+	// vrserver starts the dashboard again when its web UI ended: until 2026-12-27 that one was never trimmed
+	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", {"quest1-apps.service", "quest1-steamvr.service"}, 200, 60, 300, 0, 64, 0},
 };
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's

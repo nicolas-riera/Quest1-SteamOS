@@ -312,10 +312,11 @@ static void webtrim(double t, long avail_mb)
 		long more = read_into(path, procs + got, sizeof(procs) / 4);
 		got += more > 0 ? more : 0;
 		procs[got] = 0;
-		if (w->also) {
-			snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/cgroup.procs", w->also);
-			if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
-				procs[got] = 0;
+		for (size_t i = 0; i < sizeof(w->also) / sizeof(*w->also) && w->also[i]; i++) {
+			snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/cgroup.procs", w->also[i]);
+			more = read_into(path, procs + got, sizeof(procs) - (size_t)got);
+			got += more > 0 ? more : 0;
+			procs[got] = 0;
 		}
 		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		if (mkdir(path, 0755) < 0 && errno != EEXIST)

@@ -564,6 +564,14 @@ browser on ANGLE, each of Steam's SDL windows gets an EGL window surface, so a s
 - **None of them ever presents.** The WSI now makes an image's host buffer and records its copy at the image's first
   present (`img_ready`), not with the swapchain. Same test with it: after a SteamVR restart, 9 images and 0 buffers;
   the browser 342 MB instead of 413, `page_alloc` 396 instead of 492 MB. A restart costs 36 MB instead of ~108.
+- **Of each three images two give their memory back now** (2026-12-27). Read from Steam's browser process while it ran: of all its
+  1280x800 swapchains whose window was gone, one image was acquired, none was ever presented. 10 s after such a window goes, the
+  images that Steam has not acquired lose their memory (`unused_let_go`); the app may not touch those, and an acquire says out of date from then on.
+  The acquired one stays: Steam may still draw into it, and a GPU page fault there would end its browser process. The window is asked
+  for over a connection of our own, as Steam may have closed its. `test_wsi_x11 60 unused` checks the cases on the headset.
+  Steam started anew, then SteamVR restarted three times, read 65 s after each. Without the change (a first version of it, which gave nothing back): 9, 18
+  and 27 pictures, the browser 336, 379 and 419 MB. With it: 3, 6 and 9, and 312, 332 and 348 MB. So a restart costs 16 to 20 MB instead of about 41. Steam and
+  SteamVR stayed up; the known page faults at `5CF978A00` came at six moments in both runs.
 - Checked: vkcube through the shim (`QUEST1_VKSHIM_DEBUG=1`): frames presented, their sampled pixels non-zero and
   changing, a swapchain recreated after out-of-date; no core.
 - Found on the way: after a good submission, present tested `r != VK_SUCCESS` to replace the image's fence, and `r` was
