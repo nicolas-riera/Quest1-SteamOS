@@ -186,6 +186,23 @@ def test_the_test_version_holds_the_commits_sources(w, tmp_path):
         assert z.read("repo/device/x.sh") == b"echo 1\n"
 
 
+def test_the_test_versions_text_says_what_is_new_since_the_release(w):
+    w.push(1, feature="Out already", fix="Fixed already")
+    w.hub.press_publish(w.draft())
+    w.push(2, feature="A new thing", fix="A sound that was gone")
+    packed = str(w.tmp / "packed2")
+    text = lambda notes: releases.candidate(w.hub, packed, notes=notes) or w.hub.rel["test"]["notes"]  # noqa: E731
+    got = text(lambda c=None: w.pages[c] if c else w.page)
+    assert "## Since v0.1.0\n\n- A new thing\n\n## Fixed since v0.1.0\n\n- A sound that was gone\n\nBuilt from " in got and "already" not in got
+    # the last release's page is not in this clone: no list, rather than the whole page
+    got = text(lambda c=None: "" if c else w.page)
+    assert "- " not in got and "Built from " in got
+
+    def broken(c=None):
+        raise OSError("no git")
+    assert "Built from " in text(broken)
+
+
 def test_headsets_do_not_download_what_only_a_pc_uses():
     """The website came with 9 MB more for each installation and update (2026-12-23)."""
     if not os.path.exists(os.path.join(ROOT, ".git")):

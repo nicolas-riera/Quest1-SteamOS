@@ -355,7 +355,7 @@ PATCH = r'''(() => {
         n.asked++;
         if (newest && n.there(1) && !n.there(2)) return none;
         const found = window.UpdateStore.m_updater?.m_updateState?.update_check_results?.find((r) => r.type === 2 && r.available)?.version;
-        if (newest && found && !n.list.some((e) => e.q1_version === found)) return none;  // (its text is on its way)
+        if (newest && found && found !== n.gone && !n.list.some((e) => e.q1_version === found)) return none;  // (its text is on its way)
         const test = q.get('require_tags').includes('previewchannel');
         const list = n.list.filter((e) => test || !e.q1_test).map((e) => ({ ...e }));
         if (test && newest) list.sort((a, b) => b.q1_test - a.q1_test);  // (what that channel is offered)
@@ -484,13 +484,22 @@ class Notes:
             self.list = []
 
     def behind(self):
-        """An update was found (update.py serve_request) whose text is not here"""
+        """The version of an update that was found (update.py serve_request) and whose text is not here, or None"""
         try:
             with open(self.status) as f:
                 found = json.load(f).get('version')
         except (OSError, ValueError, AttributeError):
-            return False
-        return bool(found) and all(e.get('q1_version') != found for e in self.list)
+            return None
+        return found if found and all(e.get('q1_version') != found for e in self.list) else None
+
+    def gone(self):
+        """That version when no text will come for it: the texts are from well after it was found, so another test version took its
+        place, and that one is what an update installs (2026-12-27: found at 21:24, replaced twice, no note under the update)"""
+        found = self.behind()
+        try:
+            return found if found and os.path.getmtime(self.kept) > os.path.getmtime(self.status) + self.AGAIN_S else None
+        except OSError:
+            return None
 
     def fetch(self):
         self.last = time.monotonic()
@@ -512,12 +521,14 @@ class Notes:
         """The texts into Steam's page, when it does not have these yet"""
         now = time.monotonic()
         # (not more often than AGAIN_S: GitHub answers 60 requests an hour)
-        if not self.busy and (now >= self.next or now >= self.last + self.AGAIN_S and self.behind()):
+        if not self.busy and (now >= self.next or now >= self.last + self.AGAIN_S and self.behind() and not self.gone()):
             self.busy = True
             threading.Thread(target=self.fetch, daemon=True).start()
-        mark = '%s %d' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list)) if self.list else ''
+        gone = self.gone() or ''
+        mark = '%s %d %s' % (self.list[0]['gid'] + str(self.list[0]['rtime32_last_modified']), len(self.list), gone) if self.list else ''
         if mark and evaluate(url, 'window.__q1Notes ? window.__q1Notes.mark ?? "" : null') not in (None, mark):
-            evaluate(url, '(() => { const n = window.__q1Notes; if (n) { n.list = %s; n.mark = %s; } })()' % (json.dumps(self.list), json.dumps(mark)))
+            evaluate(url, '(() => { const n = window.__q1Notes; if (n) { n.list = %s; n.gone = %s; n.mark = %s; } })()' %
+                     (json.dumps(self.list), json.dumps(gone), json.dumps(mark)))
             say("our releases' notes", '%d of them' % len(self.list))
 
 

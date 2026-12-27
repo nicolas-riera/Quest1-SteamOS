@@ -105,6 +105,9 @@ Quest 1", and its whole text), an update of the client Valve's "Steam Client Bet
 The first real update found by Steam with it (2026-12-27) had the note of the version before: Steam had found acfe945, and the texts, 20 min old,
 still said "test version 3574971". A version found by a check that has no text yet now has it asked for within 5 s (every 2 min at most), and no
 note is shown under that update until then. Tested off the headset, not seen on it yet.
+The other way round, the same evening: Steam had found fe3ae0d at 21:24, two pushes replaced that test version, its text never came and no note was shown.
+Texts that are two minutes younger than the find now show whatever version they are of: that one is what the update installs. And the test version's text,
+which only had its commit, lists the lines that docs/release-notes.md got since the last release (`candidate` in `tools/ci/releases.py`).
 
 Until the first release there is nothing to install or update to, except with `--channel test`.
 

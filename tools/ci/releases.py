@@ -208,17 +208,35 @@ def keep(hub, folder):
 TEST_NOTES = """The version being tested for the next release, replaced by each push to main that changes what a headset gets. \
 Headsets are not offered it, except those set to it (`quest1-update channel test`). It may not start.
 
-Built from %s."""
+%sBuilt from %s."""
 
 
-def candidate(hub, folder, apps=()):
+def since(hub, notes):
+    """The last release's (tag, commit) or two None; what is new since, what is fixed since. notes: the page (written)"""
+    before = (None, None)
+    for r in stable(hub)[:1]:
+        with tempfile.TemporaryDirectory() as o:
+            hub.download(r["tag"], MANIFEST, o)
+            before = r["tag"], read_manifest(o)["commit"]
+    old, page = notes(before[1]) if before[1] else "", notes()
+    return (before, *([n for n in features(page, k) if n not in features(old, k)] for k in (False, True)), bool(old))
+
+
+def candidate(hub, folder, apps=(), notes=None):
     """The test version's files are replaced. Its manifest goes first and comes back last: in between there is no test
     version to find, rather than one whose files do not match. apps: the PC apps, all or none (the ones it has are still right)."""
     names = [os.path.basename(a) for a in apps]
     if names and sorted(names) != sorted(APPS):
         raise Refused("the test version has these PC apps: %s; not: %s" % (", ".join(APPS), ", ".join(names)))
     man = check(folder)
-    title, notes = "Test version (%s)" % man["commit"][:7], TEST_NOTES % man["commit"]
+    news = ""
+    try:  # (nothing rather than everything when the last release's page is not in this clone; and never a build without its test version for it)
+        (tag, _), new, fixed, known = since(hub, notes or written)
+        for name, lines in ((("Since %s" % tag, new), ("Fixed since %s" % tag, fixed)) if known else ()):
+            news += "## %s\n\n%s\n\n" % (name, "\n".join("- " + n for n in lines)) if lines else ""
+    except (OSError, ValueError, KeyError) as e:
+        print("no list of what is new: %s" % e, file=sys.stderr)
+    title, notes = "Test version (%s)" % man["commit"][:7], TEST_NOTES % (news, man["commit"])
     if not any(r["tag"] == TEST for r in hub.releases()):
         hub.create(TEST, man["commit"], title, notes, "prerelease")
     else:
@@ -385,13 +403,8 @@ def ready(hub, folder, version="", tried="", on_main=is_on_main, behind=left_beh
     waiting = [r["tag"] for r in all_ if r["draft"]]
     if waiting:
         raise Refused("there is a draft already, publish it or delete it first: %s" % ", ".join(waiting))
-    commit, before = fetch(hub, TEST, folder)["commit"], (None, None)
-    for r in stable(hub)[:1]:
-        with tempfile.TemporaryDirectory() as o:
-            hub.download(r["tag"], MANIFEST, o)
-            before = r["tag"], read_manifest(o)["commit"]
-    old, page = notes(before[1]) if before[1] else "", notes()
-    news, fixed = ([n for n in features(page, k) if n not in features(old, k)] for k in (False, True))
+    commit = fetch(hub, TEST, folder)["commit"]
+    before, news, fixed, _ = since(hub, notes)
     tag = next_version([r["tag"] for r in all_], version, bool(news))
     why = refusals(sha256(os.path.join(folder, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
                    tried, {before[1]: before[0]})

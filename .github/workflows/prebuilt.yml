@@ -295,6 +295,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the last release's notes: what is new since (releases.py candidate)
 
       - uses: actions/download-artifact@v8
         if: needs.boot.result == 'success' || needs.native.result == 'success'

@@ -10,6 +10,7 @@ messages in the two protobuf shapes; the headset's NetworkManager accepting the 
 import base64
 import importlib.util
 import json
+import os
 import re
 import shutil
 import socket
@@ -458,13 +459,14 @@ def test_a_release_becomes_an_announcement():
     assert len(set(gids)) == 6 and all(re.fullmatch(r"\d{19}", g) for g in gids)
 
 
-def asked(tmp_path, there, queries, base="https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?"):
+def asked(tmp_path, there, queries, gone="", base="https://store.steampowered.com/events/ajaxgetadjacentpartnerevents/?"):
     """The names of the events answered for each query, None for one that goes to Valve"""
     m = service()
     notes = sorted((m.announcement(r) for r in (RELEASE, TEST, OLD)), key=lambda e: -e["rtime32_start_time"])
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), "[]")
     script = script.rsplit("console.log", 1)[0] + """
 window.__q1Notes.list = %s;
+window.__q1Notes.gone = %s;
 window.UpdateStore.m_updater.m_updateState.update_check_results = %s;
 console.log(JSON.stringify(%s.map((url) => {
   const x = new XMLHttpRequest();
@@ -475,7 +477,7 @@ console.log(JSON.stringify(%s.map((url) => {
   const a = JSON.parse(decodeURIComponent(data));
   if (a.success !== 1) throw new Error('no success');
   return a.events.map((e) => e.event_name);
-})));""" % (json.dumps(notes), json.dumps([dict(zip(("type", "available", "version"), t)) for t in there]), json.dumps([base + q for q in queries]))
+})));""" % (json.dumps(notes), json.dumps(gone), json.dumps([dict(zip(("type", "available", "version"), t)) for t in there]), json.dumps([base + q for q in queries]))
     return node(tmp_path, script)
 
 
@@ -499,6 +501,9 @@ def test_an_update_never_shows_another_versions_note(tmp_path):
     assert asked(tmp_path, [(2, True, "03289b6")], [preview]) == [[OURS_TEST]]
     assert asked(tmp_path, [(2, True, "v0.1.0")], [stable]) == [[OURS]]
     assert asked(tmp_path, [(2, True, "acfe945")], [preview, SYSTEM % (10, "previewchannel")]) == [[], [OURS, OURS_TEST, OURS_OLD]]
+    # found, and replaced by a newer test version since: the text there is of the one that the update installs
+    assert asked(tmp_path, [(2, True, "acfe945")], [preview], gone="acfe945") == [[OURS_TEST]]
+    assert asked(tmp_path, [(2, True, "acfe945")], [preview], gone="fe3ae0d") == [[]]
 
 
 def test_the_note_of_an_update_that_was_found_is_asked_for_at_once(tmp_path, monkeypatch):
@@ -522,6 +527,28 @@ def test_the_note_of_an_update_that_was_found_is_asked_for_at_once(tmp_path, mon
     assert push(-600) == 0
 
 
+def test_an_update_that_was_replaced_since_shows_the_newer_note(tmp_path, monkeypatch):
+    # 2026-12-27: fe3ae0d found at 21:24, d196c96 its successor: no text for the first ever comes, and there was none under the update
+    m, status, kept, asks, page = service(), tmp_path / "status.json", tmp_path / "notes.json", [], []
+    n = m.Notes(str(kept), str(status))
+    monkeypatch.setattr(m, "evaluate", lambda url, js: page.append(js) or "")
+    monkeypatch.setattr(m.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: asks.append(1)})())
+    n.list = [m.announcement(TEST)]
+    status.write_text(json.dumps({"op": "check", "rc": 0, "version": "fe3ae0d"}))
+    kept.write_text("[]")
+    now, mono = 1798400000, m.time.monotonic()
+    for age, gone in ((-1200, None), (5, None), (300, "fe3ae0d")):  # the texts' age against the find's
+        os.utime(status, (now, now))
+        os.utime(kept, (now + age, now + age))
+        n.next, n.last, n.busy = mono + 3000, mono - 600, False
+        asks.clear(), page.clear()
+        n.push("ws://a", lambda *a: None)
+        assert n.gone() == gone and len(asks) == (gone is None)
+        assert any('n.gone = "%s"' % (gone or "") in js for js in page)
+    status.write_text(json.dumps({"op": "check", "rc": 0, "version": "03289b6"}))
+    assert n.gone() is None and n.behind() is None
+
+
 def test_the_list_of_notes_and_one_of_them(tmp_path):
     gid = service().announcement(RELEASE)["gid"]
     q = [SYSTEM % (10, "stablechannel"), SYSTEM % (10, "previewchannel"), SYSTEM % (1, "stablechannel") + "&gidevent=" + gid,
@@ -532,8 +559,8 @@ def test_the_list_of_notes_and_one_of_them(tmp_path):
 def test_every_other_request_is_left_alone(tmp_path):
     there = [(2, True)]
     assert asked(tmp_path, there, ["appid=440&count_after=1", "appid=4165890&count_after=1", CLIENT.replace("after=1", "after=10")]) == [None] * 3
-    assert asked(tmp_path, there, [SYSTEM % (1, "stablechannel")], "https://store.steampowered.com/events/other/?") == [None]
-    assert asked(tmp_path, there, [""], "/not/a/whole/address") == [None]
+    assert asked(tmp_path, there, [SYSTEM % (1, "stablechannel")], base="https://store.steampowered.com/events/other/?") == [None]
+    assert asked(tmp_path, there, [""], base="/not/a/whole/address") == [None]
 
 
 def test_the_notes_are_kept_and_given_once(tmp_path, monkeypatch):
