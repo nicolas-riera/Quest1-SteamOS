@@ -901,8 +901,7 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   the desktop's handler of such links (`encore-sign-in.desktop`: Chromium, Firefox), and Steam's own browser, always there, which has nothing to open
   them with: its debug port, on this headset alone, tells where the page wants to go. Only the page's navigation is asked for, never what is typed or sent, and only for
   Meta's pages. Not tried yet [G].
-- **Memory**: a game asks for 1500 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces, once as the game starts and
-  after that while nobody sees them, up to that much, instead of under 300 MB (`src/memguard/q1_webtrim.h`; docs/performance.md, 2026-12-25). The engine counts as an app: when memory runs out it goes first.
+- **Memory**: a game asks for 1500 MB in `/run/user/1000/encore-wants-mb`; `q1-memguard` then compresses the web interfaces while the dashboard has stayed shown since that game started, instead of under 300 MB. Shown again after the dashboard was hidden, the player asked for the menus, and that compression stops. Without a game the interfaces keep 300 MB and 200 MB (`src/memguard/q1_webtrim.h`; docs/performance.md, 2026-12-25 and 2026-12-27). The engine counts as an app: when memory runs out it goes first.
 - **Steam's library follows by itself**, with nothing to press: Encore is in it from the first start of Steam (`quest1-encore.service`, once) and behind the
   dashboard's "+"; each installed game has its entry, with its name and pictures, and loses it when it is uninstalled. Added and removed with Steam's own
   functions (`SteamClient.Apps`, those that its own page and Decky's plugins call) through its debug port, as our tab in the quick menu; if a new Steam lacks

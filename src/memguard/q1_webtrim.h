@@ -1,4 +1,5 @@
-// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them (included by q1_memguard.c).
+// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them, and while a game wants
+// the memory and the dashboard has stayed shown since that game started (included by q1_memguard.c).
 //
 // 2026-12-21: with Steam, SteamVR and the dashboard idle, Steam's web processes (steamwebhelper) held ~700 MB and
 // SteamVR's (vrwebhelper) ~290-410 MB, the most of any part of the headset, and what a standalone game (FEX, Lepton)
@@ -45,7 +46,7 @@
 // what one step reclaims, one step a second at most
 #define WEBTRIM_STEP_MB 32
 // A Quest game (src/encore) says here how many MB it wants available, while it runs: 2026-12-24, issue #168. It starts with
-// what is left, and loads for a minute or two: the web UIs nobody sees make room at once and up to that much, instead of
+// what is left, and loads for a minute or two: the web UIs make room at once and up to that much, instead of
 // when it is nearly too late. The file is /run's, gone at each start of the headset; encore-run takes it away after the game.
 #define WEBTRIM_WANTED "/run/user/1000/encore-wants-mb"
 #define WEBTRIM_WANTED_MAX_MB 1500
@@ -105,6 +106,27 @@ static inline long webtrim_wanted(const char *asked, const char *pid, int (*aliv
 {
 	const long mb = asked ? atol(asked) : 0, p = pid ? atol(pid) : 0;
 	return mb > 0 && (p <= 0 || alive(p)) ? mb : 0;
+}
+
+//! Whether the dashboard has been hidden since this game started. Reset as the game starts, and when it ends.
+//! 2026-12-27: shown since the start is a flat game that never closed the dashboard. Hidden and then shown again
+//! is the player asking for the menus, and those are left alone.
+static inline int webtrim_seen_hidden(int seen, int game, int was_game, int hidden)
+{
+	if (!game)
+		return 0;
+	if (!was_game)
+		return hidden;
+	return seen || hidden;
+}
+
+//! Whether the web UIs may be trimmed now. Hidden, the usual rule. While a game wants memory, also while the
+//! dashboard has stayed shown since that game started: 2026-12-27, Reckless Gravity left the dashboard shown, the
+//! start step ended in 3 s, and the menus read their pages back while the game's own buffer was still growing.
+//! Once the dashboard has been hidden and shown again, the player asked for the menus, and the game trim stops.
+static inline int webtrim_trim_now(int hidden, long wanted_mb, int seen_hidden)
+{
+	return hidden || (wanted_mb > 0 && !seen_hidden);
 }
 
 //! Whether a process is a game of Steam's, from its arguments (/proc/PID/cmdline, each ends with a 0): Steam runs what it starts
