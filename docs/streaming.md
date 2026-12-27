@@ -3857,8 +3857,9 @@ multiplication alone left the dark tones 4 steps too light. An alpha that no eye
 | in the copy | 0.29 | 0.28 |
 
 With the menu closed the picture is the same in both. By turns at 104 Hz with the menu open, 1 s of the GPU traced three times in each of four turns: the copies take
-1.59 to 1.66 ms of each 13.9 without it and 1.63 to 1.87 with it, Monado's warp 9.4 to 9.6 and 9.4 to 9.9, the stream 102 to 104 pictures a second in all. Not looked at yet: a keyed picture and a Quest
-game on the headset (the three copies are checked on a PC's software driver, `test_key_shaders.c` and `test_appcopy_gpu.c`), and nobody has worn it.
+1.59 to 1.66 ms of each 13.9 without it and 1.63 to 1.87 with it, Monado's warp 9.4 to 9.6 and 9.4 to 9.9, the stream 102 to 104 pictures a second in all. Beat Saber, its first menu under SteamVR's: 0.29 and 0.29 are left
+with each eye cleared whole, 0.29 and 0.29 in the copy. Not looked at on the headset: a keyed picture (all three copies are checked on a PC's software driver, `test_key_shaders.c` and
+`test_appcopy_gpu.c`). Nobody has worn it.
 
 ## 2026-12-26: a gamepad's vibration in both hands (#197)
 

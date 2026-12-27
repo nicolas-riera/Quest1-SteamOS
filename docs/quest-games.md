@@ -63,7 +63,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Smash Drums (demo) | 66 to 71 | 69 to 72 | |
 | Kizuna AI - Touch the Beat! | 58 to 70 | 70 to 72 | |
 | Synth Riders (demo) | 58 to 72 | 67 to 69 | one start varies as much as this |
-| Hand Physics Lab | | 43 to 45, all that it makes | |
+| Hand Physics Lab | | 43 to 45, all that it makes | bound by its own main thread; 51 to 55 with the panels at 60 Hz ("Hand Physics Lab's 45", below) |
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
 | Pistol Whip | - | its first picture after 61 s, and no other | needs more memory than there is, issue #211 |
@@ -1004,6 +1004,31 @@ stream, the messages a game may show. Licence notices are as they were.
 12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
 is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
 
+### Hand Physics Lab's 45 pictures a second (2026-12-27)
+
+Started from Steam, in its first scene, nobody wearing the headset [M]. The GPU is 64 to 67 % busy. The game's main thread runs 67 to 69 % of the time on CPU 7, which it has alone at 2304 MHz throughout: 15 ms for each picture, where 72 a second leave 13.9. By `perf`, 73 % of that is the game's own
+code, 10 % the engine, 11 % the kernel (6 % to wake the three threads that compute its physics, as the game asks), 5 % SteamVR's client and libc. With nothing of ours in it, it would be just under 13.9.
+
+**Tried and left out: other CPUs for the physics threads.** They run 11 % of the time each and stand ready without a CPU for 24 %, which looked like the cause. By turns in one start, on CPUs 4 to 7, 4 and 5, 4, 5 and 7, 4 to 6, 0 to 5: 43 to 46 pictures a second in all, and the same 24 %.
+
+**With the panels at 60 Hz** it makes 51 to 55 (two turns, after the first seconds), against 44 to 45 at 72 before and between them: fewer to make, and more made. It is the one of these games for which 60 Hz is the better choice in SteamVR's settings.
+
+### A game started right after another (2026-12-27)
+
+**Beat Saber, closed and started again within some seconds, ran at 40 to 48 pictures a second instead of 71** [M]: SteamVR's dashboard was open over it, with Steam's bar alone, and stayed so for the whole game.
+vrcompositor took 4.4 ms of the GPU for each 13.9 instead of 1.1, Monado 3.0 instead of 2.1. It was found because the same games at the same rates had other figures from one bench to the next: those of a second game were wrong.
+
+What happens [M, SteamVR's log and a probe that asks for the dashboard's state every 20 ms]:
+
+1. The first game ends its session 0.6 s before its process ends. SteamVR takes it for one that ran for 0.6 s, and waits 10 s before it opens the dashboard.
+2. The second game is announced meanwhile, which closes the dashboard. Then those 10 s are over: it opens over the game that is loading. To announce the game once more does not close it.
+3. `vrdash close` pressed the button at the game's first picture, and nobody heard it: no controller was awake, SteamVR had learnt of the simulated one in that very moment, and the press of 0.2 s was over
+   before the controller's bindings were there. So this is the player whose hands are followed, or who holds a gamepad.
+
+**Now** the controller comes first, then 1.5 s, then one press, and a second one only after 9 s (`src/steamvr-quest1/dash_close.h`). A press was answered after 2 to 7 s there, as the game loads; pressed again after 1.5 s, a first
+try of this, the button opened what it had just closed. With one press the dashboard closed 4.4 s after it and stayed closed. Phantom: Covert Ops started
+4 s after Beat Saber's end: 70 to 72 pictures a second at 72, 90 and 104 Hz, with the spectator and without, where it had 49 to 67; vrcompositor and Monado take 1.6 and 2.5 ms, as in a first game, where they took 2.5 and 3.4.
+
 **A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
 `additionalFramesToPredict`) [R]. Tried on 2026-12-25 with Beat Saber in a song at 72 Hz, `framesToThrottle` 1 under the game's key: 36.0 fps, every frame shown twice
 (28.2 ms each), 71.8 again without it.
@@ -1033,12 +1058,13 @@ The same for three games on 2026-12-27, started from Steam, in the first scene t
 
 | Panels | Beat Saber, alone; with the spectator | Smash Drums | Phantom: Covert Ops |
 | --- | --- | --- | --- |
-| 72 Hz | 70.6 to 71.0; 71.0 to 71.6 | 71.6 to 71.8; 71.4 to 71.8 | 70.8 to 71.2; **48.9 to 51.5** |
-| 80 Hz | 71.8; 71.6 to 71.8 | 71.0 to 71.8; 71.4 to 71.8 | 65.0 to 66.0; 50.3 to 56.1 |
-| 90 Hz | 71.4 to 71.8; 70.6 to 71.8 | 71.8; 71.6 to 71.8 | 62.2 to 64.4; 52.3 to 54.9 |
-| 104 Hz | 71.0 to 71.6; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.8 | 63.2 to 66.8; 55.6 to 59.3 |
+| 72 Hz | 70.6 to 71.0; 71.0 to 71.6 | 71.6 to 71.8; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.2 |
+| 80 Hz | 71.8; 71.6 to 71.8 | 71.0 to 71.8; 71.4 to 71.8 | not measured again |
+| 90 Hz | 71.4 to 71.8; 70.6 to 71.8 | 71.8; 71.6 to 71.8 | 70.6 to 71.8; 69.8 to 71.4 |
+| 104 Hz | 71.0 to 71.6; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.8 | 70.0 to 71.4; 70.2 to 70.6 |
 
-Two of the three hold it at every rate. Phantom makes fewer pictures itself (none of them is lost), most of all with the spectator.
+Phantom was the second game of its session. In the first run of this table it had 49 to 67 there, and none of that was the rate's or the spectator's: SteamVR's menu was open over it ("A game started right after another", below). It
+is the heaviest of the three: the GPU is 81 to 85 % busy with it, the game itself 7.2 ms of each 13.9, Monado 2.5, vrcompositor 1.6, the spectator 0.2 to 0.3.
 
 vrcompositor had 71.3 to 71.8 frames a second in all of them, in the runs of 2026-12-25. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
 

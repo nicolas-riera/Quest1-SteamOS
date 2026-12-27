@@ -1328,9 +1328,16 @@ typedef uint64_t VROverlayHandle_t;
 static const VROverlayHandle_t k_ulOverlayHandleInvalid = 0;
 static const uint32_t k_unVROverlayMaxNameLength = 128;
 inline void said(const std::string &s) { FILE *f = fopen(getenv("LOG"), "a"); fprintf(f, "%s\n", s.c_str()); fclose(f); }
+inline bool pressed(const char *what) {
+    char line[64] = "";
+    if (FILE *f = fopen(getenv("PRESS"), "r")) { (void)!fgets(line, sizeof line, f); fclose(f); }
+    return std::string(line).find(what) != std::string::npos;
+}
+// AWAKE: it is there from the start, else once it is simulated
+inline bool controller() { static bool there = getenv("AWAKE") != nullptr; return there = there || pressed("connected"); }
 struct IVROverlay {
-    // open until the button was pressed (the file of presses is there)
-    bool IsDashboardVisible() { return getenv("OPEN") && access(getenv("PRESS"), F_OK); }
+    // open until the button was pressed, by a controller that SteamVR has
+    bool IsDashboardVisible() { return getenv("OPEN") && !(pressed("system") && controller()); }
     void ShowDashboard(const char *) { said("show"); }
     EVROverlayError FindOverlay(const char *, VROverlayHandle_t *) { return VROverlayError_UnknownOverlay; }
     bool GetOverlayName(VROverlayHandle_t, char *, uint32_t) { return false; }
@@ -1356,7 +1363,14 @@ struct IVRApplications {
 };
 enum EVREventType { VREvent_Quit = 700 };
 struct VREvent_t { uint32_t eventType; };
-struct IVRSystem { bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; } };
+typedef uint32_t TrackedDeviceIndex_t;
+static const TrackedDeviceIndex_t k_unTrackedDeviceIndexInvalid = 0xffffffff;
+enum ETrackedControllerRole { TrackedControllerRole_RightHand = 2 };
+struct IVRSystem {
+    bool PollNextEvent(VREvent_t *e, uint32_t) { e->eventType = VREvent_Quit; return getenv("QUIT") != nullptr; }
+    TrackedDeviceIndex_t GetTrackedDeviceIndexForControllerRole(ETrackedControllerRole) { return controller() ? 1 : k_unTrackedDeviceIndexInvalid; }
+    bool IsTrackedDeviceConnected(TrackedDeviceIndex_t i) { return i == 1 && controller(); }
+};
 inline IVRSystem *VRSystem() { static IVRSystem s; return &s; }
 enum EVRSettingsError { VRSettingsError_None };
 struct IVRSettings {
@@ -1387,7 +1401,9 @@ def test_vrdash_presses_the_button_only_on_an_open_dashboard_and_names_a_game(bu
         return r.returncode, log.read_text().splitlines()
 
     assert run("close")[0] == 0 and not press.exists()  # closed: the button would open it
-    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right connected 2\nright system 1 0.2\n"
+    assert run("close", OPEN="1", AWAKE="1")[0] == 0 and press.read_text() == "right system 1 0.2\n"
+    press.unlink()  # no controller awake: it comes first, and is heard then (2026-12-27)
+    assert run("close", OPEN="1")[0] == 0 and press.read_text() == "right system 1 0.2\n"
     manifest = tmp_path / "m.vrmanifest"
     manifest.write_text('{"applications": [{"app_key": "steam.app.7"}]}')
     assert run("identify", "42", "steam.app.7", str(manifest)) == (0, ["remove %s" % manifest, "add %s" % manifest, "identify 42 steam.app.7"])

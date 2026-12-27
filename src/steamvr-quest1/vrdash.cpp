@@ -21,6 +21,8 @@
 // has its overlay (key valve.steam.gamepadui.main: the "SteamVR" CEF target, docs/steam-quick-menu.md), and at the latest
 // after S seconds (then as before: shown whatever is there). Looked at every 50 ms since 2026-12-21 (once a second
 // before, up to 1 s more of the boot's black); the dashboard is still asked for once a second at most.
+#include "dash_close.h"
+
 #include <openvr.h>
 #include <signal.h>
 #include <sys/types.h>
@@ -150,6 +152,19 @@ static int forget_rate(const char *key)
 	return e != vr::VRSettingsError_None;
 }
 
+// What our driver takes for a controller's (controllers_xr.cpp)
+static bool simulate(const char *what)
+{
+	FILE *f = fopen(Q1_CTRL_PRESS, "w");
+	if (!f) {
+		perror("vrdash: " Q1_CTRL_PRESS);
+		return false;
+	}
+	fputs(what, f);
+	fclose(f);
+	return true;
+}
+
 static int close_dashboard()
 {
 	vr::EVRInitError err = vr::VRInitError_None;
@@ -165,18 +180,19 @@ static int close_dashboard()
 	printf("vrdash: dashboard visible: %d\n", open);
 	// only when it is open: the button would open a closed one
 	if (open) {
-		FILE *f = fopen(Q1_CTRL_PRESS, "w");
-		if (!f) {
-			perror("vrdash: " Q1_CTRL_PRESS);
-		} else {
-			// the right one: while a Quest game runs the left button is the game's (quest_game.h)
-			fputs("right connected 2\nright system 1 0.2\n", f);
-			fclose(f);
-			const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-			while ((open = ov->IsDashboardVisible()) && std::chrono::steady_clock::now() < until)
-				std::this_thread::sleep_for(kLook);
-			printf("vrdash: dashboard visible: %d\n", open);
-		}
+		vr::IVRSystem *sys = vr::VRSystem();
+		int presses = 0;
+		// the right one: while a Quest game runs the left button is the game's (quest_game.h)
+		open = !q1dash::Close(
+		    [ov] { return ov->IsDashboardVisible(); },
+		    [sys] {
+			    const vr::TrackedDeviceIndex_t i = sys ? sys->GetTrackedDeviceIndexForControllerRole(vr::TrackedControllerRole_RightHand)
+			                                           : vr::k_unTrackedDeviceIndexInvalid;
+			    return i != vr::k_unTrackedDeviceIndexInvalid && sys->IsTrackedDeviceConnected(i);
+		    },
+		    [] { return simulate("right connected 6\n"); }, [&presses] { return simulate("right system 1 0.2\n") && ++presses; },
+		    [](std::chrono::milliseconds t) { std::this_thread::sleep_for(t); }, [] { return std::chrono::steady_clock::now(); });
+		printf("vrdash: dashboard visible: %d, after %d presses\n", open, presses);
 	}
 	vr::VR_Shutdown();
 	return open;
