@@ -187,7 +187,7 @@ android/view/Bare class java/lang/Object
         android.view.Kind.Heard h = s; h.heard(s, 1.5); w.count = 1L << 33; new android.view.Bare();
         System.out.println(s.size() + s.above() + " " + h.more() + s.name + android.view.Kind.BIG + android.view.Kind.values() + s.clone()
         + android.view.Window.last + w.count + (android.view.Bare.class.getSuperclass() == Object.class)); } }""")
-    # the same for javac, which has them of another make
+    # the same for javac, which has them of another make (--release: GitHub's Ubuntu has a javac newer than its java)
     (tmp_path / "Anim.java").write_text("""package android.view; public abstract class Anim extends Above implements Kind.Heard { public String name;
         public Anim(boolean a) {} public Anim(Window w, long a) {} public Anim clone() { return null; } }""")
     (tmp_path / "Set.java").write_text("package android.view; public abstract class Set extends Anim { public Set(int a) { super(true); } public int size() { return 9; } }")
@@ -196,9 +196,9 @@ android/view/Bare class java/lang/Object
     window = tmp_path / "Window.java"
     fields = "public long count; public static Window last = new Window(); "
     window.write_text(body % (fields + " ".join("public %s { throw null; }" % m for m in added.values() if "sum(" not in m)))
-    assert java("javac", "-d", "out", "Above.java", "Window.java", "Anim.java", "Set.java", "Kind.java", "Bare.java", "Game.java") == (0, "")
+    assert java("javac", "--release", "11", "-d", "out", "Above.java", "Window.java", "Anim.java", "Set.java", "Kind.java", "Bare.java", "Game.java") == (0, "")
     window.write_text(body % "")
-    assert java("javac", "-d", "without", "Above.java", "Window.java")[0] == 0
+    assert java("javac", "--release", "11", "-d", "without", "Above.java", "Window.java")[0] == 0
     jar = tmp_path / "half.jar"
     with zipfile.ZipFile(jar, "w") as z:
         for name in ("Window", "Above"):
@@ -849,7 +849,7 @@ def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
     assert "follow_free_hands();" in added and "encore::kKnuckles" in added
 
 
-@pytest.mark.skipif(os.name == "nt", reason="mmap")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux's mmap")
 def test_a_file_that_a_game_maps_is_not_copied(build_native, tmp_path):
     """encore/file_pages.h: the file's own pages up to its last one, a write that stays the game's, a range that is empty again after it, and of a library
     only the pieces that are still the file's."""
@@ -1357,6 +1357,7 @@ def test_an_uninstalled_game_leaves_no_folder_and_no_log(build_native, tmp_path)
     assert (data / "games/org.a.b.c/1").is_dir()  # not empty: a version that could not be removed is still listed
 
 
+@pytest.mark.skipif(os.name == "nt", reason="process groups")
 def test_an_installation_does_what_the_first_start_would(build_native, tmp_path):
     """2026-12-27: YouTube VR's first start converted its Java code for minutes with nothing to see. The engine's own words for that work alone,
     and not beside another game."""
@@ -1422,6 +1423,7 @@ def test_a_sky_that_its_matrix_mirrors_is_upright():
     assert "unmirrored_cylinder(src.tan_angles), head, venture::xr::LayerShape::far_sphere" in patch
 
 
+@pytest.mark.skipif(os.name == "nt", reason="process groups")
 def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
     """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
     exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""

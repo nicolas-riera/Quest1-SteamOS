@@ -257,9 +257,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # (release.yml builds the app again with its number, from what is kept here)
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
+          shared-key: pc-app
       - run: sh tools/ci/app-tools.sh
       # (its commit is its version: the app then knows that it is a test build, app/src/update.rs)
       - run: sh app/build.sh "test-${GITHUB_SHA::7}"

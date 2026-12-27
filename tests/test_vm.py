@@ -34,7 +34,7 @@ def test_the_initramfs_runs_this_trees_init_with_a_job(tmp_path):
     with open(os.path.join(ROOT, "initrd", "init"), encoding="utf-8") as f:
         assert init.replace(vm.HOOK, "") == f.read()
     # the hook comes right before the hand-over to systemd, once everything of init is done
-    assert init.index("q1job.sh ;;") < init.index("exec switch_root /newroot /usr/lib/systemd/systemd") < init.index("q1job.sh ;;") + 60
+    assert vm.HOOK + "\t\texec switch_root /newroot /usr/lib/systemd/systemd" in init and init.count("q1job.sh ;;") == 1
     assert e["rootsel.sh"][1] and e["q1job.sh"][1].startswith(b"#!/run/holo-init/sh")
 
 
@@ -95,3 +95,18 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
         assert r.returncode == 1 and "FAILED %s:" % broken in r.stdout and "Kernel panic" in r.stdout
     else:
         assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 10, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs sh")
+def test_a_version_that_cannot_run_well_is_given_up_sooner_in_the_machine(tmp_path):
+    """q1hurry: 7 min of each run of the image check were quest1-update waiting for a headset (2026-12-27). The real unit is not changed."""
+    import subprocess
+    new = tmp_path / "newroot"
+    (new / "proc").mkdir(parents=True)
+    unit = new / "run/systemd/system/quest1-update-confirm.service.d/vm.conf"
+    script = vm.HOOK.replace("/newroot", str(new))
+    for line, there in (("console=ttyAMA0", False), ("console=ttyAMA0 q1hurry", True)):
+        (new / "proc/cmdline").write_text(line + "\n")
+        subprocess.run(["sh", "-ec", script], check=True, timeout=10)
+        assert unit.exists() == there
+    assert unit.read_text() == "[Service]\nExecStart=\nExecStart=/usr/local/sbin/quest1-update confirm --timeout 60\n"

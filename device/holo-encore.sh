@@ -79,7 +79,9 @@ After=steam.service
 ConditionPathExists=!/home/steamos/.local/share/encore/steam.json
 
 [Service]
-Type=oneshot
+# exec, not oneshot: it waits up to 10 min for somebody to sign in to Steam, and the system was "starting" all that time (2026-12-27: the
+# image check waited for it three times in each run)
+Type=exec
 User=steamos
 Environment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000
 ExecStart=/usr/bin/python3 /usr/local/lib/encore/encore-setup.py steam wait

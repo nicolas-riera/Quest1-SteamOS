@@ -86,7 +86,7 @@ def produced(path, built, scripts):
 
 def named(scripts):
     """Our own files under /usr/local that the device scripts name: programs, libraries they preload or start."""
-    scripts = re.sub(r"(?m)^\s*#.*$", "", scripts)  # a comment may name a hand's install
+    scripts = re.sub(r"(?m)^\s*(#|rm -f ).*$", "", scripts)  # a comment may name a hand's install; one taken away needs no maker
     found = re.findall(r"/usr/local/(?:lib|bin|sbin|libexec)/[\w./+-]*(?:q1|quest1|encore)[\w./+-]*", scripts)
     return {p.rstrip("./") for p in found if not p.endswith(".new")}
 
@@ -107,3 +107,4 @@ def test_the_checks_see_a_fault():
     assert unbuilt(without, ["memguard"]) == ["memguard"]
     assert not produced("/usr/local/lib/libquest1_byhand.so", outputs(script), device_text())
     assert "/usr/local/sbin/q1-byhand" in named("ExecStart=/usr/local/sbin/q1-byhand\n")
+    assert not named("rm -f /usr/local/bin/quest1-of-before\n")

@@ -4,8 +4,8 @@
 #    client, the Steam Frame's SteamVR, Meta's tracking stack and hand tracking files, and our files. Then the checks of
 #    tools/ci/image_tests.py (the boot images, the contents, a boot of the userspace in systemd-nspawn), an update to a made-up
 #    next version, and the same checks on it; then a repair of it with files deleted (tools/ci/repair_check.sh);
-#  - image, last part: updates in a virtual machine with the headset's kernel (tools/vm/scenarios.sh): the power cut in the
-#    middle, a version that does not run well, one that is kept, the way back;
+#  - vm, at the same time, on an installation of its own: updates in a virtual machine with the headset's kernel (tools/vm/scenarios.sh):
+#    the power cut in the middle, a version that does not run well, one that is kept, the way back;
 #  - from-release: the last release installed, then updated to this version: what the headsets out there will do;
 #  - verdict: written on the commit, with the sha256 of the manifest that was tested. release.yml refuses a version without it.
 # There is no Quest 1 emulator: the panels, the tracking and SteamVR are only tested on a headset.
@@ -30,6 +30,7 @@ on:
       - 'tools/ci/image_tests.py'
       - 'tools/headset-dev/parity.py'
       - 'tools/ci/repair_check.sh'
+      - 'tools/ci/test_version.sh'
       - 'tools/vm/**'
       - '.github/workflows/full-image.yml'
 
@@ -91,10 +92,9 @@ jobs:
           retention-days: 3
 
   image:
-    name: install from scratch, update, virtual machine
-    needs: [turn, vm-kernel]
-    # (without its kernel the virtual machine's part fails, the rest is worth having)
-    if: ${{ !cancelled() && needs.turn.outputs.run == 'true' }}
+    name: install from scratch, update, repair
+    needs: turn
+    if: needs.turn.outputs.run == 'true'
     concurrency:
       # one at a time (each downloads ~3 GB): a newer run waits for the one in progress, it does not cancel it
       group: full-image
@@ -118,24 +118,11 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Free disk space, tools
-        run: tools/ci/arm_setup.sh "$Q1" qemu-system-arm qemu-utils gdisk
+        run: tools/ci/arm_setup.sh "$Q1"
 
       - name: The test version
         id: ours
-        run: |
-          python3 tools/ci/releases.py fetch test "$Q1/test"
-          PB=$(jq -r .commit "$Q1/test/manifest.json") HEAD=$(git rev-parse HEAD)
-          echo "### Whole system of $(git rev-parse --short HEAD) ($GITHUB_EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PB" = "$HEAD" ]; then
-            mv "$Q1/test" "$PRE"
-            echo "candidate=$(sha256sum "$PRE/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          else
-            msg="the test version is $PB, not $HEAD: this commit's sources are tested with that one's binaries, and no verdict is given"
-            echo "::warning::$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            python3 tools/ci/releases.py pack "$Q1/test" "$PRE"
-          fi
-          # served as the releases page would, without its caches
-          setsid nohup python3 -m http.server 8123 --bind 127.0.0.1 -d "$PRE" > "$Q1/http.log" 2>&1 &
+        run: tools/ci/test_version.sh fetch
 
       - name: Check the boot and installer images
         run: |
@@ -149,14 +136,8 @@ jobs:
       - name: Install (update.py fresh)
         id: install
         if: ${{ !cancelled() && steps.ours.outcome == 'success' }}
-        timeout-minutes: 180
-        run: |
-          truncate -s 56092471296 "$RAW"  # the 64 GB model's userdata, only what is written takes room
-          LOOP=$(sudo losetup -f --show "$RAW")
-          sudo python3 installer/update.py fresh --device "$LOOP" --accept-wipe --base http://127.0.0.1:8123/ |
-            { grep -v '^@progress' || true; }
-          sudo losetup -d "$LOOP"
-          sync; echo "Storage used by the install: $(du -h "$RAW" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"; df -h /
+        timeout-minutes: 30
+        run: tools/ci/test_version.sh install
 
       - name: Check the file system and its contents
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -172,28 +153,12 @@ jobs:
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
             --raw "$RAW" --work "$TESTS" --timeout 900
 
-      - uses: actions/download-artifact@v8
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        with:
-          name: vm-kernel
-          path: vm-kernel
-
-      # a next version with a changed script and a changed boot image: for the virtual machine, then for the update below
-      - name: Updates in the virtual machine (power cuts, a bad version, a good one, the way back)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 150
-        run: |
-          tools/ci/next_version.sh "$PRE" "$NEXT"
-          sudo env CUTS=3 tools/vm/scenarios.sh "$RAW" "$PRE" "$NEXT" vm-kernel/Image.vm "$Q1/vm" | tee "$Q1/vm.txt"
-          grep "^ok" "$Q1/vm.txt" >> "$GITHUB_STEP_SUMMARY"
-          sudo rm -rf "$Q1/vm"
-
       - name: Update it (update.py install)
         id: update
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 60
         run: |
-          [ -f "$NEXT/manifest.json" ] || tools/ci/next_version.sh "$PRE" "$NEXT"
+          tools/ci/next_version.sh "$PRE" "$NEXT"
           mkdir -p "$PARTS"; for s in a b; do cp "$PRE/boot-native-holo.img" "$PARTS/boot_$s"; done
           setsid nohup python3 -m http.server 8125 --bind 127.0.0.1 -d "$NEXT" > "$Q1/http2.log" 2>&1 &
           sleep 1
@@ -222,6 +187,57 @@ jobs:
           grep "^ok" "$Q1/repair.txt" >> "$GITHUB_STEP_SUMMARY"
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" \
             --version "${{ steps.update.outputs.version }}"
+
+      - name: Delete everything
+        if: always()
+        run: tools/ci/clean_up.sh "$Q1"
+
+  # beside the job above, on an installation of its own (3 min): one after the other they took 45 min, 2026-12-27
+  vm:
+    name: updates in the virtual machine
+    needs: [turn, vm-kernel]
+    concurrency:
+      group: full-image-vm
+      cancel-in-progress: false
+    if: needs.turn.outputs.run == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      candidate: ${{ steps.ours.outputs.candidate }}
+    env:
+      Q1: /var/tmp/q1
+      RAW: /var/tmp/q1/userdata.raw
+      PRE: /var/tmp/q1/ours
+      NEXT: /var/tmp/q1/next
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Free disk space, tools
+        run: tools/ci/arm_setup.sh "$Q1" qemu-system-arm qemu-utils gdisk cpio
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-kernel
+          path: vm-kernel
+
+      - name: The test version
+        id: ours
+        run: tools/ci/test_version.sh fetch
+
+      - name: Install (update.py fresh)
+        timeout-minutes: 30
+        run: tools/ci/test_version.sh install
+
+      # a next version with a changed script and a changed boot image
+      - name: Power cuts, a bad version, a good one, the way back
+        timeout-minutes: 60
+        run: |
+          tools/ci/next_version.sh "$PRE" "$NEXT"
+          sudo env CUTS=3 tools/vm/scenarios.sh "$RAW" "$PRE" "$NEXT" vm-kernel/Image.vm "$Q1/vm" | tee "$Q1/vm.txt"
+          grep "^ok" "$Q1/vm.txt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Delete everything
         if: always()
@@ -305,7 +321,7 @@ jobs:
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot --raw "$RAW" --work "$TESTS" --timeout 900
 
       # what a headset that updates ends with must be what a new one gets (docs/updates.md, "Parity"); the two share the
-      # runner's disk one after the other, and this job ends before the other one (its virtual machine takes longer)
+      # runner's disk one after the other
       - name: A fresh install of the same version, and the two compared
         if: ${{ !cancelled() && steps.update.outcome == 'success' }}
         timeout-minutes: 90
@@ -326,7 +342,7 @@ jobs:
 
   verdict:
     name: verdict on the test version
-    needs: [turn, vm-kernel, image, from-release]
+    needs: [turn, vm-kernel, image, vm, from-release]
     # only on the very files that were tested as they are (image's "candidate")
     if: ${{ !cancelled() && needs.image.outputs.candidate != '' }}
     runs-on: ubuntu-24.04
@@ -336,7 +352,8 @@ jobs:
       statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
-      GOOD: ${{ needs.vm-kernel.result == 'success' && needs.image.result == 'success' && needs.from-release.result == 'success' }}
+      # (vm's files are image's: each job fetched them itself)
+      GOOD: ${{ needs.vm-kernel.result == 'success' && needs.image.result == 'success' && needs.vm.result == 'success' && needs.from-release.result == 'success' && needs.vm.outputs.candidate == needs.image.outputs.candidate }}
     steps:
       - uses: actions/checkout@v7
 

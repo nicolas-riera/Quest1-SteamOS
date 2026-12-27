@@ -891,6 +891,9 @@ def parse_unit_list(text):
     return out
 
 
+SLOW_BOOT_S = 180  # about 70 s in the container
+
+
 def boot_verdict(state, core, failed, expected):
     """(problems that fail the check, failed units not in the allowlist): only a boot that did not finish, a state
     other than running/degraded, or a core unit not active is a problem; hardware units fail in a container."""
@@ -958,6 +961,8 @@ def boot_checks(r, p, t0, timeout):
         state = "did not finish in %d s (%s)" % (timeout, sh("systemctl", "is-system-running")[1].strip())
         _, jobs = sh("systemctl", "list-jobs", "--no-legend", "--plain")
         print("--- jobs still running\n" + jobs, flush=True)
+    if took > SLOW_BOOT_S:  # 676 s until 2026-12-27, for one unit that waited for Steam: nobody saw it in a green run
+        r.warn("a slow boot", "%d s; the slowest: %s" % (took, short(sh("systemd-analyze", "blame", "--no-pager")[1].splitlines(), 5)))
     core = {u: sh("systemctl", "is-active", u)[1].strip() for u in CORE_UNITS}
     failed = [u[0] for u in parse_unit_list(sh("systemctl", "list-units", "--failed", "--plain", "--no-legend")[1])]
     problems, unexpected = boot_verdict(state, core, failed, EXPECTED_FAILED)

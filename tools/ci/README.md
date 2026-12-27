@@ -16,6 +16,7 @@
 - `sources_check.py`: `sources.yml`, every day: what `installer/sources.json` pins is still on its owner's server.
 - `steamui_check.py`: `sources.yml`, every day: the scripts of the Steam client that Valve gives out, and of its beta, still have what
   `device/q1-steamui-patch.py` hooks. Read in memory, nothing kept. Red: an update of Steam is about to undo one of our patches.
+- `test_version.sh`: the test version's files, and a new installation of them: the first steps of `full-image.yml`'s two jobs that need one.
 - `next_version.sh`: a made-up version after a given one, to test an update.
 - `arm_setup.sh`, `clean_up.sh`: the first and last steps of `full-image.yml`'s jobs.
 
@@ -49,11 +50,16 @@ it again, then deletes everything:
    taken from the first green run (2026-12-21, issue #119); a unit outside it is a warning in the summary;
 6. `update.py install` updates it to a made-up next version (a changed script), with files in place of the boot partitions,
    and steps 4 and 5 run on the result, whose root must be the new version;
-7. `tools/vm/scenarios.sh`: the installed system in QEMU with the headset's 4.4 kernel (job `vm-kernel`, kept in GitHub's cache
+7. in a job of its own, beside the others and on its own installation (`vm`), `tools/vm/scenarios.sh`: the installed system in QEMU with the headset's 4.4 kernel (job `vm-kernel`, kept in GitHub's cache
    while `kernel/` does not change): an update with the power cut three times, then that version started by systemd, which
-   cannot run well there, so the one before must come back; then the same version kept, and rolled back;
+   cannot run well there, so the one before must come back; at the same time, on another disk, the same version kept, and rolled back;
 8. the work folder is deleted in an `always()` step, also after a failure or a cancel. Of the installed system nothing is
    uploaded or cached: no Meta or Valve file outlives the run.
+
+**How long it takes.** 47 to 56 min until 2026-12-27, read off the runs: three container boots of 678 s, 600 of them for one unit that waited
+for Steam (`quest1-encore.service`; nothing waits for it now); 420 s until the virtual machine gave up a version that cannot run well there
+(`q1hurry`: 60 s, in that machine only); and one step after the other. A boot over 3 min is a warning of the summary now. The PC app of a
+release (6 to 16 min) starts from the dependencies that `prebuilt.yml` built.
 
 Two more jobs: `from-release` installs the last release with that release's own installer and updates it to the test version
 (nothing to do before the first release), and `verdict` writes success or failure on the commit (status `whole-system`), with the
