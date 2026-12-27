@@ -48,7 +48,6 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The time left on the battery can no longer be far too short, which could make Steam switch the headset off
 - Encore: closing a game while it loads, several times, no longer keeps every Quest game from starting
 - Encore: Jurassic World runs
-- Steam can replace or remove Proton again: DXVK-Sarek is a compatibility tool of its own, and Proton's folder is no longer bind-mounted
 - PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
 - PC app: a headset that restarts into another system than expected is found again
 - PC app: something else on your network that has the headset's address is no longer taken for a headset with SteamOS
