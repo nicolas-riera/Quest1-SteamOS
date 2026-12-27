@@ -1,0 +1,160 @@
+# PC games from Steam, on the headset itself
+
+Small Windows games, VR ones too, run on the headset without a PC (2026-12-27, for
+[#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)). This page is what is built and what was measured. What was found out before, and
+what other kinds of games need, is in [games-scouting.md](games-scouting.md).
+
+**Experimental.** Sopwith VR shows its menu at 26 to 31 pictures a second, by the view. Aperture Hand Lab, tried with earlier builds of these parts, does not get
+through its first level.
+
+## Using it
+
+Valve's "Proton 11.0 (ARM64)" installed from Steam's library (Tools), then for a game: Properties, Compatibility, "Force the use of a specific Steam
+Play compatibility tool", **Proton with DXVK-Sarek**. Steam remembers it. Valve's own Proton in the same place undoes it: nothing of Valve's is changed. What is
+preloaded into a game takes the place of Steam's overlay.
+
+## The layers
+
+```mermaid
+flowchart TB
+  game["Windows game, x86-64<br/>Direct3D 8 to 11, OpenVR"]
+  subgraph container["Steam's container"]
+    tool["<b>q1-proton</b><br/>starts Proton with the parts below"]
+    game
+    subgraph proton["Valve's Proton 11 for arm64, unchanged"]
+      fex["FEX<br/>x86 code to arm64"]
+      wine["Wine<br/>Windows' own functions, arm64"]
+      vrc["vrclient<br/>OpenVR to SteamVR"]
+    end
+    dxvk["<b>DXVK-Sarek + quest1.patch</b><br/>Direct3D to Vulkan 1.1"]
+    games["<b>libquest1_games.so</b><br/>fsync's futex_waitv; the size and rate a VR game is told"]
+    redirect["libquest1_vkredirect.so<br/><b>finds our Vulkan from inside the container</b>"]
+    shim["libvulkan.so.1, our shim<br/><b>BC and 16-bit textures to what the GPU has</b>"]
+  end
+  layer["quest1_compat layer<br/>SteamVR's Vulkan on this driver"]
+  blob["Qualcomm's driver, through libhybris<br/>Vulkan 1.1, Adreno 540"]
+  steamvr["SteamVR, then Monado on the panels"]
+  kernel["Linux 4.4"]
+
+  tool --> game
+  game -- "its code" --> fex
+  game -- "windows, files, threads" --> wine
+  game -- "pictures" --> dxvk
+  game -- "head, hands, eyes" --> vrc
+  wine -- "waits and wake-ups" --> games --> kernel
+  vrc --> games -- "size, rate" --> steamvr
+  dxvk --> redirect --> shim --> layer --> blob --> kernel
+  vrc -- "each eye's picture" --> steamvr
+```
+
+In bold: what is new here. Each part works for every game; none of them knows one by name.
+
+What goes wrong without each part, and what it does about it:
+
+```mermaid
+flowchart LR
+  subgraph start["Starting"]
+    direction LR
+    a1["No Vulkan in the container"] --> a2["look under /run/host"] --> a3["the game starts"]
+    b1["Valve's Direct3D wants Vulkan 1.3"] --> b2["DXVK-Sarek in its place"] --> b3["Direct3D 8 to 11"]
+  end
+  subgraph picture["The picture"]
+    direction LR
+    c1["no BC textures on this GPU"] --> c2["rewritten as ETC2 on upload"] --> c3["textures show"]
+    d1["a NaN test makes all pixels zero"] --> d2["left out for Qualcomm's"] --> d3["no black picture"]
+    e1["draws get each other's data"] --> e2["no dynamic uniform buffers"] --> e3["models hold together"]
+  end
+  subgraph speed["The speed"]
+    direction LR
+    f1["each wait asks wineserver"] --> f2["futex_waitv answered in the game"] --> f3["12.6 % of the main thread to 0.8 %"]
+    g1["7 physics steps a picture"] --> g2["the game is told a lower rate"] --> g3["10 to 14-16 pictures a second"]
+    h1["pictures at 150 %"] --> h2["the driver's own size"] --> h3["a third fewer pixels"]
+  end
+```
+
+| Part | Source | What it is for |
+| --- | --- | --- |
+| The compatibility tool | `quest1-sarek-tool` in `device/holo-steam-session.sh`, `src/steamgames/q1-proton` | A folder of links stands for Proton, with our Direct3D in the place of Valve's, which wants Vulkan 1.3. `q1-proton` starts it with the values a game needs, limits by the memory that is free |
+| Direct3D | `src/steamgames/dxvk` | DXVK-Sarek 1.15.0 (zlib licence), built from its source with `quest1.patch` |
+| Waiting, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
+| Textures | `src/vklayer-steamvr/quest1_vkshim_bc.c` | On with `QUEST1_VKSHIM_BC=1`, which only the tool sets |
+| The container | `src/vklayer-steamvr/quest1_steamrt.h`, `device/holo-steam-session.sh` | It has a `/usr` of its own, ours at `/run/host` |
+
+A game's launch options go before the tool's values: `QUEST1_VR_SIZE=900x1000 %command%` for smaller pictures, `QUEST1_VR_RATE=off`,
+`QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`.
+
+## What each part had to solve
+
+**No Vulkan in the container.** Steam moves the libraries of `LD_PRELOAD` to `/run/host/usr`, but not a path that one of them opens itself: the
+redirect sent `libvulkan.so.1` to a file that is not there. It looks under `/run/host` now, for games with Valve's own Proton too. The driver's folders lie outside
+`/usr` and are shown with `PRESSURE_VESSEL_FILESYSTEMS_RO`.
+
+**No PC textures.** The GPU has none of the BC formats. The shim says that they are there, makes the images in the GPU's own, and rewrites the
+blocks on the CPU as a copy from a buffer is recorded:
+
+| The game's | On the GPU | |
+| --- | --- | --- |
+| BC1 | ETC2 RGB8A1 | the same size: 4x4 texels, 8 or 16 bytes |
+| BC2, BC3, BC7 | ETC2 RGBA8 | |
+| BC4, BC5 | EAC R11, RG11 | signed too |
+| BC6H | E5B9G9R9, signed ones RGBA16F | unpacked: 4 or 8 times the memory |
+| R16, RG16, RGBA16 UNORM | the half float of the same size | this GPU has them for vertices only; off by 1/4096 at most |
+
+The price is a second lossy compression (32 to 47 dB against the BC picture). 2048x2048 takes 25 to 62 ms on the headset. A program that reads such a
+texture back gets it in the GPU's format, or nothing for BC6H; `stderr` says so once. A texture larger than
+`QUEST1_VKSHIM_BC_MAX` is made without its largest mips: Hand Lab's 310 textures take 88 MB at 512, 284 MB at 1024.
+
+**A black picture.** Unity's last blit wrote zero for every pixel. DXVK adds a test ("NaN becomes 0") for drivers that do not promise how they treat
+NaN, and Qualcomm's compiler gets that test wrong after an exact multiplication. Not added for Qualcomm's.
+
+**Parts of models all over the place, flashing.** DXVK binds a descriptor set again with new dynamic offsets for each draw; with this driver the draws
+get each other's data. Plain uniform buffers for Qualcomm's. Found by wearing it: pictures taken one at a time had not been looked at closely enough.
+
+**Queries, 16-bit formats, depth.** The driver has no working host query reset, no `D32_SFLOAT_S8_UINT` and no 16-bit SNORM pictures: the rest of `quest1.patch`,
+with smaller memory chunks for a GPU that shares the system's few gigabytes.
+
+**A large RGBA8 picture that is drawn into and copied** is made as an sRGB one: SteamVR's client copies each eye into a picture of that kind, and between
+UNORM and sRGB this driver takes 16 bytes a texel for the copy, 76 MB in Hand Lab. Views keep the game's own format.
+
+**Physics.** Unity's SteamVR plugin runs one physics step for each refresh of the display that it is told of: seven for each picture of a game at
+10 pictures a second. Told 36 or 24 Hz, Sopwith VR went from 10 to 14-16, its time at the right speed. The rate follows the game's own speed
+(`quest1_games_rate.h`), a third of the panels' at least.
+
+**Waiting.** Proton 11 has "fsync", but it needs `futex_waitv` (Linux 5.16), so each wait went through wineserver: 12.6 % of the main thread's time, 0.8 %
+with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed.
+
+**The picture's size.** SteamVR's automatic resolution gives games 1496x1664 for each eye here, 1.5 times the pixels that the driver recommends, though the range is
+pinned to 100 % ([frame-mode.md](frame-mode.md)). The tool tells a game 1224x1360.
+
+## Measured
+
+Sopwith VR (998660, Unity 2018.3, 64-bit) on v0.1.0 with these parts, started through the tool, its menu and the land around it, the panels on at the lowest brightness,
+nobody wearing the headset:
+
+| Picture for each eye | Pictures a second, windows of 5 s | |
+| --- | --- | --- |
+| 1224x1360, the tool's own | 24.8 (23.8 to 25.5) | 2 minutes |
+| 800x890, `QUEST1_VR_SIZE` | 31.0 (15.8 to 39.8) | 15 minutes |
+| 800x890, another part of the land in view | 26.1 (14.5 to 33.2) | 20 minutes; the means of its minutes 21 to 28 |
+
+- So 26 to 31 at 800x890, by the view: the second run had trees and the sun in it. That is the likely reason, not a proven one: the GPU ran at its full clock
+  throughout. In both, Steam's menu was opened over the game and other tests ran beside it, which is where the lowest windows are.
+- No GPU page fault of the game's in either run, and `q1-memguard` ended none. The kernel's only faults were the known ones of `steamwebhelper` ([steam-gpu.md](steam-gpu.md)).
+- SteamVR lets a game go at a whole fraction of 72 Hz most of the time: 24 or 36. At 900x1000 the main thread worked 28.1 ms for a picture; 36 needs less than 27.8.
+- The gains given above for the physics and the waiting are from the days before the flashing was found: right against each other, but of a scene drawn wrong.
+- 64 pictures of the panels over 8 minutes: the land differs in 0.05 % of its area at most, only the clouds move. With dynamic uniform buffers no two were the same.
+- The buttons of two controllers made by `tools/headset-dev/wmrfake.cpp` reach the game: both pads pressed centre its view.
+- The waiting alone, on the headset: 200,000 hand-overs between processes, three times, none lost, with its first version (in Rust). This one is the same in C: 100,000
+  in `test_games_waitv.c`, in a container; on the headset it ran in the game.
+- Other programs moved from CPU 4-7 to 0-4 give a steady 36 at 800x890, but the tracking then waits for a CPU five times as long (25 % of a core instead of 5 %): not done.
+
+**Not checked:** worn with these parts, with real controllers; a match (its menu wants a hand that aims); sound; a 32-bit game (the libraries are built, none was
+started); multisampling, which the tool switches off; a build in Holo's own root (`tools/build-native.sh` was not run whole: DXVK-Sarek was built by
+`src/steamgames/dxvk/build.sh` in an arm64 Ubuntu, with mingw 13 for Holo's 15).
+
+## Not for this GPU
+
+- **Direct3D 12:** vkd3d-proton needs Vulkan 1.3 and descriptors that can be updated after binding, which do not work here ([vulkan13.md](vulkan13.md)). Most
+  Unity and Unreal games have a Direct3D 11 mode: `-force-d3d11`, `-dx11`.
+- **Geometry shaders and stream output:** the driver has none.
+- **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
