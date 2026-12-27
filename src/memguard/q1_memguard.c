@@ -42,7 +42,8 @@
 // hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
 //
-// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27).
+// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
+// SteamVR holds without touching it is compressed once (q1_vrcold.h).
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -66,6 +67,7 @@
 #include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
 #include "q1_menuhold.h"
 #include "q1_prefetch.h"
+#include "q1_vrcold.h"
 #include "q1_webtrim.h"
 
 #ifndef LOW_MB
@@ -377,6 +379,32 @@ static int menus_wait(int ms)
 	return access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0;
 }
 
+//! SteamVR's own memory that it does not touch, beside a PC game (q1_vrcold.h).
+static void vrcold(double t, int steam_game, long avail_mb)
+{
+	static double since, last = -1;
+	static pid_t packer;
+	const char *const current = WEBTRIM_SLICE VRCOLD_UNIT "/memory.current", *const high_path = WEBTRIM_SLICE VRCOLD_UNIT "/memory.high";
+	char val[64];
+	since = steam_game ? (since ? since : t) : 0;
+	if (!steam_game)
+		last = -1;
+	if (packer > 0 && waitpid(packer, NULL, WNOHANG) != 0)
+		packer = 0;
+	if (packer > 0 || !steam_game || read_into(current, val, sizeof(val)) < 0)
+		return;
+	const long long used = atoll(val), high = vrcold_high(t - since, last < 0 ? -1 : t - last, used);
+	if (high < 0)
+		return;
+	last = t;
+	say("SteamVR's memory that it leaves alone is packed beside a game (%lld MB, %ld MB available)\n", used >> 20, avail_mb);
+	packer = fork(); // (as for the web UIs: this process is real time)
+	if (packer == 0) {
+		reclaim_to(current, high_path, used, high, 1);
+		_exit(write_str(high_path, "max") == 0 ? 0 : 1);
+	}
+}
+
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
 //! shown, and a step of its trimming if memory is short while it is hidden, or while a game wants memory and the
 //! dashboard has stayed shown since that game started.
@@ -546,6 +574,8 @@ static void webtrim(double t, long avail_mb)
 		menus_gpudrop(avail_mb);
 	}
 
+	vrcold(t, steam_game, avail_mb);
+
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
 	char val[64];
@@ -601,6 +631,7 @@ int main(void)
 	signal(SIGINT, go_on_and_end);
 	menuhold_signal(SIGCONT); // (one before this may have been killed while they stood still)
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
+	write_str(WEBTRIM_SLICE VRCOLD_UNIT "/memory.high", "max");       // (or while it packed SteamVR's memory)
 	double low_since = 0, thrash_since = 0, mire = 0, looked_at = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};

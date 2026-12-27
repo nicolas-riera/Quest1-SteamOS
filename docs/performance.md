@@ -4,6 +4,24 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: SteamVR's memory that it never touches
+
+Beside a game, vrcompositor touched 6 of its own 167 MB in 90 s and vrserver 3 of 28 (`clear_refs`, then `Referenced` in `smaps`). It is what their start left over, most of it empty: 146 MB took 11 MB in zram.
+The kernel never packed it, because the unit is protected (`MemoryLow=700M`, for the pages it does work with). `q1-memguard` now asks for it 20 s after a PC game's start (`src/memguard/q1_vrcold.h`):
+`memory.high` goes down to 48 MB in steps, which takes 3 to 5 s, and right after that the limit is gone again.
+
+Panels on, a program that only looks like a game, by the real q1-memguard:
+
+| | before | after |
+| --- | ---: | ---: |
+| vrcompositor / vrserver, in memory | 199 / 53 MB | 62 / 29 MB |
+| pictures a second | 71.8 | 71.4 in the 5 s of the packing, then 71.8 |
+| page faults in the next 90 s | | 10 / 30 |
+
+It gave 165 MB of available memory, measured apart from the menus' pause. As the menu opens some hundred pages come back; it was shown after 0.27 s. The rest stays packed, also after the game. Not touched: the
+tracking (12 of 53 MB in use) and Monado, where a late page would show at once.
+
+
 ## 2026-12-27: the menus' web pages stand still beside a PC game
 
 A game that Steam started runs, the dashboard is hidden, and yet Steam's and SteamVR's web pages (`steamwebhelper`, `vrwebhelper`, 17 to 20 processes) took 27 % of a core in Sopwith VR, 60 to 150 % for the
