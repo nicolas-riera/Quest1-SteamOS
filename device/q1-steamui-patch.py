@@ -61,6 +61,10 @@ patch answers that one request (`events/ajaxgetadjacentpartnerevents` for the Fr
 all others through, the client's notes among them. Under an update of one of the two alone, the other's newest note is left out, or the later of both
 would show (2026-12-26). This program fetches the texts (class Notes); without any there is no note, rather than the Frame's.
 
+The bar of apps under the dashboard marks the selected one with a blue bar of 6 px at the bottom of its button. The others have it too, 6 px lower, out
+of the button. The page is drawn at 0.95 of its size, where the button ends inside a pixel: a blue line of one pixel stayed under each app that was not
+selected (2026-12-27). The patch puts it 2 px lower; the rule is found by what it says, as its classes have other names in each version of Steam.
+
 The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
@@ -73,10 +77,12 @@ TARGET = 'SharedJSContext'
 STEAM = os.path.expanduser('~/.local/share/Steam')
 # PATCH's parts, in their order, and what each of their answers means
 PARTS = ('no VR overlay browser for each game', "the VR keyboard in Steam's pages", 'one listener for a device property',
-         'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch', "our updates' own notes")
+         'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch', "our updates' own notes",
+         'no blue line under an app that is not selected')
 ANSWERS = {'patched': 'applied', 'ok': 'applied',
            'no-motion-smoothing': "not needed: SteamVR's settings message has no such field",
            'no-device-properties': 'not found: SteamClient.OpenVR.DeviceProperties is another one',
+           'no-bar-rule': 'not needed: no such rule in the bar',
            'net-error': 'not found: SteamClient.System.Network.Device is another one',
            'usb-error': "not found: the network store's entries are others",
            'error': 'not found: it failed in this Steam'}
@@ -86,7 +92,8 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('RegisterForDevicePropertyChange',), ('band_filter', 'SetOptions'),
                                ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
                                ('VRPathProperties', 'motion_smoothing_value'),
-                               ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'))))
+                               ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'),
+                               ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'))))
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -357,6 +364,27 @@ PATCH = r'''(() => {
       return open.call(this, method, url, ...more);
     };
     state.push('patched');
+  }
+  });
+  part(() => {
+  // The blue mark of the apps that are not selected, out of sight for good (see above). The bar has its own document, a new one at times
+  const pops = window.g_PopupManager?.m_mapPopups;
+  const doc = pops && [...pops.values()].find((p) => p.m_strName?.startsWith('valve.steam.gamepadui.bar.'))?.m_popup?.document;
+  if (!doc?.head || !doc.styleSheets.length) {
+    state.push('wait');
+  } else if (doc.__q1Bar) {
+    state.push(doc.__q1Bar);
+  } else {
+    const rules = [...doc.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch (e) { return []; } });
+    const low = rules.filter((r) => /:not\(.*::after$/.test(r.selectorText ?? '') && r.style?.transform === 'translateY(6px)');
+    if (!rules.length) { state.push('wait'); return; }  // (its style sheets are still on their way)
+    if (low.length) {
+      const st = doc.createElement('style');
+      st.textContent = low.map((r) => r.selectorText + ' { transform: translateY(8px) !important; }').join('\n');
+      doc.head.appendChild(st);
+    }
+    doc.__q1Bar = low.length ? 'ok' : 'no-bar-rule';
+    state.push(low.length ? 'patched' : 'no-bar-rule');
   }
   });
   return state.join(' ');

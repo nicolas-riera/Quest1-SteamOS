@@ -83,8 +83,15 @@ class HmdSettings {
 }
 class Tabs { static M() { return { fields: { tabs: {} } }; } static toObject(t, msg) { return { tabs: 1 }; } }
 class XMLHttpRequest { open(method, url, ...more) { this.opened = [method, url, ...more]; return 'opened'; } }
+// the bar of apps' own document, with Steam's two rules for its blue mark (2026-12-27)
+const barRule = (selectorText, transform) => ({ selectorText, style: { transform } });
+const bar = { made: [], createElement: () => ({}), head: { appendChild(e) { bar.made.push(e.textContent); } }, styleSheets: [
+  { get cssRules() { throw new Error('another origin'); } },
+  { cssRules: [barRule('.a::after', 'translateY(3px)'), barRule('.a:not(.b):not(:active)::after', 'translateY(6px)'), barRule('.c:not(.d)', 'translateY(6px)'), {}] }] };
 globalThis.window = {
   XMLHttpRequest,
+  g_PopupManager: { m_mapPopups: new Map([[1, { m_strName: 'valve.steam.gamepadui.barpopup.1_uid0', m_popup: {} }],
+    [2, { m_strName: 'valve.steam.gamepadui.bar.64900000_uid0', m_popup: { document: bar } }]]) },
   UpdateStore: { m_updater: { m_updateState: { update_check_results: [] } } },
   VRPathProperties: [Tabs, HmdSettings],
   SystemNetworkStore: store,
@@ -109,6 +116,7 @@ for (const [name, fn, s] of msgs)
   out.push([name, fn === 'Connect' ? device.Connect(s) : device.SetOptions(3, s), ...calls[calls.length - 1].slice(1)]);
 out.push([[...store.m_mapNetworkAccessPoints].filter(([k, e]) => !e.isLoopback).map(([k]) => k), store.m_bIsConnectedToANetwork]);
 out.push(new HmdSettings({ display_brightness_user_value: 0.5, motion_smoothing_value: false }).toObject());
+out.splice(-2, 0, bar.made);
 console.log(JSON.stringify(out));
 """
 
@@ -144,8 +152,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -187,6 +195,11 @@ def test_waits_for_steam_to_list_the_devices(tmp_path):
 def test_motion_smoothing_switch_has_no_value(tmp_path):
     """#59: the switch does nothing here; the quick menu draws it only when the message has the value."""
     assert run(tmp_path, [])[-1] == {"display_brightness_user_value": 0.5}
+
+
+def test_no_blue_line_under_an_app_that_is_not_selected(tmp_path):
+    """Its mark goes 2 px lower, once; the selected app's rule and the page's others are left alone."""
+    assert run(tmp_path, [])[-3] == [".a:not(.b):not(:active)::after { transform: translateY(8px) !important; }"]
 
 
 def test_address_is_the_one_holo_wifi_gives():
@@ -311,7 +324,7 @@ def test_a_part_that_fails_is_alone(tmp_path):
     broken = patch_text().replace("const input = window.SteamClient?.Input", "window.Gone.further(); const input = window.SteamClient?.Input")
     assert broken != patch_text()
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(broken), json.dumps([]))
-    assert node(tmp_path, script)[0] == "patched error patched patched patched patched patched"
+    assert node(tmp_path, script)[0] == "patched error patched patched patched patched patched patched"
 
 
 def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
@@ -321,26 +334,26 @@ def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1797911173"\n')
     r = m.Report(lines.append)
     r.started("ws://a")
-    r.parts("wait patched patched patched wait no-motion-smoothing patched")
+    r.parts("wait patched patched patched wait no-motion-smoothing patched wait")
     assert len(lines) == 5 and all(x.startswith("Steam 1797911173: ") for x in lines)
     assert sum(x.endswith(": applied") for x in lines) == 4 and ": not needed: " in lines[3]
-    r.parts("ok ok ok ok wait no-motion-smoothing ok")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
     assert len(lines) == 6 and lines[5] == "Steam 1797911173: %s: applied" % m.PARTS[0]
     r.waits[m.PARTS[4]] -= m.WAIT_S + 1
-    r.parts("ok ok ok ok wait no-motion-smoothing ok")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
     assert len(lines) == 7 and m.PARTS[4] + ": not found: " in lines[6]
-    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok")
+    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok wait")
     assert m.PARTS[2] + ": not found: " in lines[7] and lines[8].endswith(m.PARTS[4] + ": applied")
-    r.parts("wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    r.parts("wait wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
     assert len(lines) == 9
     # an update, and Steam starts again: its version, and every line again
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
     del lines[:]
     r.started("ws://b")
     r.parts("exception: SyntaxError")
-    assert len(lines) == 7 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
+    assert len(lines) == 8 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
 
 
 def test_the_connection_stays_through_silence_pings_and_pieces():
