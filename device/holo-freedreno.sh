@@ -11,6 +11,11 @@ set -e
 
 if [ ! -e /opt/quest1-freedreno/lib/dri/kgsl_dri.so ]; then
 	echo "holo-freedreno: /opt/quest1-freedreno missing (tools/build-native.sh)" >&2
+else
+	# Register ahead of /usr/lib so Steam's pressure-vessel container imports Freedreno
+	# (libGLX_mesa / libEGL_mesa / libgallium / dri) instead of stock Mesa llvmpipe.
+	echo /opt/quest1-freedreno/lib > /etc/ld.so.conf.d/00-quest1-freedreno.conf
+	ldconfig
 fi
 
 cat > /usr/local/bin/quest1-freedreno-run.new <<'EOF'

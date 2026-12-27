@@ -46,7 +46,6 @@ if [ "${QUEST1_FREEDRENO:-1}" != 0 ] && [ -d /opt/quest1-freedreno/lib/dri ]; th
 	export LIBGL_DRIVERS_PATH=/opt/quest1-freedreno/lib/dri
 	export __EGL_VENDOR_LIBRARY_FILENAMES=/opt/quest1-freedreno/share/glvnd/egl_vendor.d/50_mesa.json
 	export PRESSURE_VESSEL_FILESYSTEMS_RO=/opt/quest1-freedreno
-	export PRESSURE_VESSEL_FILESYSTEMS_RW=/dev/kgsl-3d0
 fi
 # Steam plays its startup movie at every start: unseen in Xvfb, but heard. Empty overrides in
 # config/uioverrides (not one of Steam's verified files) fail to play, which Steam takes as the movie's end.
