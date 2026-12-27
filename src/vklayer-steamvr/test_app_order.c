@@ -1,4 +1,4 @@
-// q1_order_look (quest1_app_order.h): a game played through at several speeds, its numbers known to a frame some time after the submission, or before it; no
+// q1_order_look (quest1_app_order.h): a game played through at several speeds, its numbers known to a frame some time after the submission, no
 // picture may be said finished before the GPU is done with it, and none that is may stay unknown for long.
 #include "quest1_app_order.h"
 
@@ -85,14 +85,26 @@ int main(void)
 	play("90 a second", 11100000, 8 * MS, 24 * MS, 9 * MS, 11100000, 77, 2);
 	play("35 a second", 28500000, 8 * MS, 24 * MS, 20 * MS, 9620000, 0xffffff00u, 25); // (its numbers go through 0)
 	play("20 a second", 50000000, 8 * MS, 24 * MS, 45 * MS, 13900000, 1, 40);
-	play("35 a second, known before", 28500000, -20 * MS, 0, 17 * MS, 9620000, 3, 25);
+	play("72 a second, known late", 13900000, 18 * MS, 34 * MS, 11 * MS, 13900000, 9, 5);
+
+	// Phantom as the trace had it (2026-12-27): its pictures 825 to 837 are the numbers 6060 to 6072, each comes 28 to 30 ms after its submission
+	{
+		static const uint32_t num3[][3] = {{6059, 6060, 6061}, {6062, 6060, 6061}, {6062, 6063, 6061}, {6062, 6063, 6064}, {6065, 6063, 6064},
+		                                   {6065, 6066, 6064}, {6065, 6066, 6067}, {6068, 6066, 6067}, {6068, 6069, 6067}, {6068, 6069, 6070}};
+		static const uint64_t wrote3[][3] = {{827, 828, 826}, {827, 828, 829}, {830, 828, 829}, {830, 831, 829}, {830, 831, 832},
+		                                     {833, 831, 832}, {833, 834, 832}, {833, 834, 835}, {836, 834, 835}, {836, 837, 835}};
+		static const uint64_t done1[] = {827, 828, 829, 830, 831, 832, 833, 834, 835, 836};
+		static const int newest[] = {2, 0, 1, 2, 0, 1, 2, 0, 1, 2};
+		struct q1_order q = {0};
+		enum q1_done e[3];
+		for (int i = 0; i < 10; i++)
+			CHECK(q1_order_look(&q, num3[i], wrote3[i], done1[i], e) && e[newest[i]] == Q1_DONE_YES && e[(newest[i] + 1) % 3] == Q1_DONE_NOT);
+	}
 
 	enum q1_done o[3];
 	struct q1_order r = {0};
 	const uint32_t n[3] = {12, 10, 11}; // v, v-2, v-1
-	// v is not submitted yet: its texture still has the picture of three before
-	CHECK(q1_order_look(&r, n, (uint64_t[]){7, 8, 9}, 9, o) && o[0] == Q1_DONE_NOT && o[1] == Q1_DONE_YES && o[2] == Q1_DONE_YES);
-	// submitted, the GPU at it: what was shown half drawn; then finished
+	// the GPU is at v: what was shown half drawn; then finished
 	CHECK(q1_order_look(&r, n, (uint64_t[]){10, 8, 9}, 9, o) && o[0] == Q1_DONE_NOT && o[2] == Q1_DONE_YES);
 	CHECK(q1_order_look(&r, n, (uint64_t[]){10, 8, 9}, 10, o) && o[0] == Q1_DONE_YES);
 	// the next two in the textures of v-2 and v-1, their numbers not known yet; then the first of them is
@@ -101,11 +113,28 @@ int main(void)
 	// 14 comes when its texture has the picture of 17 already
 	CHECK(q1_order_look(&r, (uint32_t[]){12, 13, 14}, (uint64_t[]){13, 14, 15}, 15, o) && o[2] == Q1_DONE_NOT);
 	// what is remembered is wrong (another game's): it does not stay so
-	r = (struct q1_order){{12, 13, 14}, {110, 111, 112}, {true, true, true}, 0};
+	r = (struct q1_order){{12, 13, 14}, {110, 111, 112}, {true, true, true}, 0, 0, 0};
 	bool back = false;
-	for (int i = 0; i < 2 * Q1_ORDER_LOST; i++)
+	for (int i = 0; i < 2 * Q1_ORDER_LOST + Q1_ORDER_REST; i++)
 		back |= q1_order_look(&r, (uint32_t[]){12, 13, 14}, (uint64_t[]){10, 11, 12}, 12, o) && o[2] == Q1_DONE_YES;
 	CHECK(back);
+	// Phantom, three pictures ahead of its numbers: number k comes when its texture has the picture k + 3. Nothing is finished for the textures, so they are
+	// asked for a moment only, less and less often
+	r = (struct q1_order){0};
+	unsigned asked = 0, finished = 0;
+	for (uint32_t k = 100; k < 100 + 20000; k++) {
+		uint32_t num3[3];
+		uint64_t wrote3[3];
+		for (uint32_t i = 0; i < 3; i++) {
+			num3[(k - i) % 3] = k - i;
+			wrote3[(k - i) % 3] = k - i + 3;
+		}
+		const bool told = q1_order_look(&r, num3, wrote3, k, o);
+		asked += told;
+		finished += told && (o[0] == Q1_DONE_YES || o[1] == Q1_DONE_YES || o[2] == Q1_DONE_YES);
+	}
+	printf("three ahead: the textures decided %u of 20000 looks, %u with a finished picture\n", asked, finished);
+	CHECK(asked - finished < 200);
 	// a view's texture is remembered until a view, an image or a memory comes or goes: its handle may be another texture's then
 	struct q1_seen s = {0};
 	struct q1_seen_one *p = q1_seen_get(&s, 1, 0xabc, 7);
