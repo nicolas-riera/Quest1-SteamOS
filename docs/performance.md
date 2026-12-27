@@ -22,6 +22,29 @@ Two of its runs stayed as before, not explained: they were the first two after a
 
 **Tried and left out**: the same for the panel read from its own texture (`quest1_page_spv.h`), the polynomials alone in the old way, and in the stream's copy (`nv12_key.frag`). None gave a gain, and the last put colours up to 22 steps off at the key's edges, which the test caught.
 
+## 2026-12-27: SteamVR's web UI was never trimmed again after it had ended once
+
+When `vrwebhelper` ends (a crash, memory running out), `vrdashboard-run` ends the dashboard left without it and vrserver starts a new one, in its own cgroup, `quest1-steamvr.service`.
+`q1-memguard` looked for it in `quest1-frame-dashboard.service` and `quest1-apps.service` only, so until SteamVR's next start it never trimmed that one. It looks in
+`quest1-steamvr.service` too now (`also` in `src/memguard/q1_webtrim.h`), once a second, and moves it to its subgroup as it starts. That matters: what a process holds stays counted in the
+cgroup where it took it, so moving one that had run for 100 s freed nothing.
+
+Sopwith VR running, the dashboard hidden, `vrwebhelper` ended by hand before each, read 75 s later, in the order after, before, after, before:
+
+| | before | after |
+| --- | ---: | ---: |
+| Available, MB | 570, 598 | 662, 655 |
+| `vrwebhelper` in memory / in zram, MB (Pss) | 284 / 0, 296 / 0 | 205 / 47, 172 / 98 |
+
+So 57 to 92 MB more between neighbouring runs, and only once `vrwebhelper` has ended and come back: one that never ended is trimmed as before.
+
+The menu opened over the game 0.3 s after it was asked for and was drawn whole, with the service as it is now.
+
+**Tried and left out**, for more memory in a game:
+
+- **Ending `vrwebhelper` as a game starts**, for it to come back smaller: it does not grow (326 to 355 MB over 10 minutes of a game), and 45 s later no more was available than before.
+- **Stopping the new one (SIGSTOP) until the menu is wanted**: 197 to 270 MB more, but the menu did not open within 10 s of being asked for, and was drawn 6 to 8 s after the process went on.
+
 ## 2026-12-25 (night): a game gets the menus' memory as it starts
 
 `q1-memguard` already made room for Encore's games (`encore-wants-mb`), 32 MB a second and only once the dashboard was hidden. SteamVR hides it at the game's first picture, and by then the game

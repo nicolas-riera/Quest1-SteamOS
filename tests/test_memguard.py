@@ -68,7 +68,7 @@ def test_webtrim_units_delegate_their_cgroup(root):
     unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
     import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
-    rows = re.findall(r'^\t\{"([\w.-]+\.service)", "(\w+)", "\w+", (?:NULL|"[\w.-]+"), ([\d, ]+)\},', header, re.M)
+    rows = re.findall(r'^\t\{"([\w.-]+\.service)", "(\w+)", "\w+", \{(?:NULL|"[^}]+)\}, ([\d, ]+)\},', header, re.M)
     units = sorted({r[0] for r in rows})
     assert units == ["quest1-frame-dashboard.service", "steam.service"] and len(rows) == 3
     # the dashboard's subgroups keep the protection its unit has (MemoryLow=): a subgroup with 0 is not protected
@@ -79,6 +79,20 @@ def test_webtrim_units_delegate_their_cgroup(root):
         start = scripts.index("cat > /etc/systemd/system/%s <<" % unit)
         block = scripts[start:scripts.index("\nEOF", start)]
         assert "\nDelegate=memory\n" in block and "\nDelegateSubgroup=main\n" in block, unit
+
+
+def test_webtrim_looks_where_a_restarted_web_ui_starts(root):
+    """vrserver starts the dashboard again after its web UI ended, in its own unit: q1-memguard looks there too."""
+    import re
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    row = re.search(r'"vrwebhelper", \{([^}]+)\}', header)
+    also = re.findall(r'"([\w.-]+)"', row.group(1))
+    assert "quest1-steamvr.service" in also
+    scripts = "".join(p.read_text(encoding="utf-8") for p in (Path(root) / "device").glob("*.sh"))
+    for unit in also:
+        assert "/etc/systemd/system/%s" % unit in scripts, unit
+    size = int(re.search(r"const char \*also\[(\d+)\]", header).group(1))
+    assert len(also) <= size
 
 
 def test_webtrim_flag_is_the_drivers(root):
