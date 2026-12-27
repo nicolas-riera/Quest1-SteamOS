@@ -3857,3 +3857,25 @@ runs the shim on a stand-in for each); not tried on the headset yet.
 what they had made was lost: for a context, with its decoder open. They now give it back and say so. A context also keeps a copy of its config:
 an app may destroy the config first, which the API allows, and the decoder then read freed memory. `tests/test_vaapi.py` runs both; not tried on
 a headset.
+
+## 2026-12-27: black dots in the sky as the PC's picture comes in (issue #271)
+
+Worn: "many small black squares in the picture" while a stream begins, and none after it. Photographs of Monado's output in a real start show them, small dark dots all over the bright sky of the PC's home for about 0.2 s; the owner recognised them there.
+
+**Cause** [M, a test layer that writes down each draw's shader, count and tint]. SteamVR's own home fades out under the PC's picture: the tint of the sky, the floor and the stars goes from an alpha of 1.00 to 0 in half a second. The stars are 9096 small squares of the shader `distort_geom_fresnel_ps`, blended `one, one` for the colour **and for the alpha**.
+At home the sky below them is opaque already. While it fades, the frame's buffer covers more where a star is than beside it, and it is composited over the stream (`stream * (1 - alpha) + colour`): the PC's picture is darkened there, and the star has no light left to put in its place.
+
+**Fix.** While a stream runs that draw's pipeline is a twin that writes no alpha, as for the room view under a keyed stream (`src/vklayer-steamvr/quest1_twin.h`, `test_twin.c`). A star then only adds its light. At home, without a stream, it is drawn as ever.
+
+Real starts of a stream over Wi-Fi, the headset on the table, the sky above the menu alone (1000x360 pixels of one eye), some ten pictures a second. Counted: spots of 1 to 16 pixels a fifth darker than what is around them; some 12 a picture are there without any fault, in a run's steady pictures [M].
+
+| | dark spots in the pictures of the fade |
+| --- | --- |
+| before, two starts | 19, 69, 134, 143, 162; 155, 165 |
+| with the twin, one start | 18 at most in any of its 167 pictures; in the middle of the fade the stars are light on the PC's sky |
+
+Not seen worn yet.
+
+The first try was the shader `motes`, by its name: it is never drawn, and nothing changed.
+
+**A gap in the network** (issue #187), in the same session: all UDP to and from the headset dropped for 5 s, then for 8 s, over Wi-Fi. The stream went on by itself both times, the same vrlink. So it is not the missing packets that end a stream when the headset joins its network again.
