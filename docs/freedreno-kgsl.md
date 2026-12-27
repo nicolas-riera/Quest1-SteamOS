@@ -128,6 +128,26 @@ KGSL priority):
 `zz-measure.conf`, `/tmp/quest1-brightness`, and the temporary memory log were removed afterwards and
 Monado/SteamVR restored cleanly.
 
+## 2026-12-27: Steam container (`pressure-vessel`), Factorio live check, Steam UI A/B, and MIT-SHM + double-buffered `drisw`
+
+- **Steam & `pressure-vessel` integration (`device/holo-freedreno.sh`, `device/holo-steam-session.sh`):**
+  Registering `/opt/quest1-freedreno/lib` in `/etc/ld.so.conf.d/00-quest1-freedreno.conf` + `ldconfig`
+  makes Steam's `SteamLinuxRuntime_4-arm64` (`pressure-vessel`) automatically import Freedreno `FD540`
+  instead of stock `llvmpipe`.
+- **Factorio 2.1.28 (native `arm64`, inside `SteamLinuxRuntime_4-arm64`, alongside SteamVR + Monado):**
+  `Initialised OpenGL:[1] FD540; driver: 3.3 (Core Profile) Mesa 25.2.7` on KGSL context 27 (priority 15 /
+  ring 3), 22.8 FPS presented on `:1` (109.6 KGSL submits/s, GPU 37% at 710 MHz, CPU 73.8%, RSS 425 MB)
+  while `vrcompositor` stayed at 71.2-71.6 FPS (`0.00 frames behind`).
+- **Steam VR UI (`steam-webhelper-gpu`) A/B test on Freedreno (`--use-angle=gl`, OpenGL 3.3 override):**
+  `webhelper_gpu.txt` confirmed `ANGLE (freedreno, FD540, OpenGL 3.3 (Core Profile) Mesa 25.2.7)`, but
+  human-worn inspection showed menu artifacting and more sluggish UI than Meta's Adreno Vulkan blob.
+  Reverted `steam-webhelper-gpu` to Meta's Vulkan blob.
+- **MIT-SHM (`putImageShm2`) + double-buffered ping-pong `drisw` + cached `FD_BO_CACHED_COHERENT`:**
+  Added per-drawable SysV SHM upload (`put_image_shm`) and 2-buffer ping-pong swap in `drisw.c`
+  (`dri_drawable.h`, `dri_drawable.c`), plus writeback-cached `FD_BO_CACHED_COHERENT` (excluding
+  `_FD_BO_NOSYNC` control memory) in `kgsl_bo.c`. Verified Xvfb pixel check PASS, `kwin_wayland` on
+  `FD540`, `glxgears` 160.7 FPS at `1280x720` and 230.2 FPS at `800x600`.
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4
