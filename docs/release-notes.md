@@ -73,3 +73,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - About 240 MB more memory for games, apps and streams: SteamVR opened a page about your controllers at each start, that nobody saw
 - Encore: Pistol Whip runs, with Steam and its menus beside it; the first minute after its logo stays black
 - 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play
+- Encore: Hand Physics Lab sees your controllers from the start, its hands no longer point sideways

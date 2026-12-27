@@ -1,0 +1,52 @@
+A held controller is a touched one from the start, for games that look for free hands until a finger touches something (encore/first_touch.h).
+
+--- a/src/runtime/hle/openxr/controller_layer.cpp
++++ b/src/runtime/hle/openxr/controller_layer.cpp
+@@ -3,6 +3,7 @@
+ #include "common/log.h"
+ #include "core/wait.h"
+ #include "core/xr_call_trace.h"
++#include "encore/first_touch.h"
+ #include "encore/free_hands.h"
+ #include "xr/bindings.h"
+ #include "xr/clock.h"
+@@ -225,6 +226,7 @@
+   std::array<XrPath, 2> profiles{};
+   bool profiles_stale = true;
+   encore::FreeHands free_hands;
++  encore::FirstTouch first_touch;
+   std::uint64_t syncs = 0;
+   std::array<std::array<InputState, input_count>, 2> inputs{};
+   // The player's tuning (shape_inputs): toggles by hand and Quest row, and the
+@@ -686,6 +688,23 @@
+     }
+   }
+ }
++// Encore: a held controller is touched from the start (encore/first_touch.h)
++void touch_first() {
++  auto& L = layer();
++  for (int hand = 0; hand < 2; ++hand) {
++    auto& in = L.inputs[std::size_t(hand)];
++    const bool holds = L.profiles[std::size_t(hand)] && !L.free_hands.free[std::size_t(hand)] && (in[grip_pose].active || in[aim_pose].active);
++    const char* what = nullptr;
++    for (int i : {trigger, squeeze, trigger_press, trigger_touch, squeeze_press, stick_click, stick_touch, primary, primary_touch, secondary,
++                  secondary_touch, menu, thumbrest_touch})
++      if (in[std::size_t(i)].active && in[std::size_t(i)].value > (kInputs[i].type == kFloat ? 0.1f : 0.5f)) what = kInputs[i].label;
++    if (in[stick].active && std::hypot(in[stick].vector.x, in[stick].vector.y) > 0.3f) what = kInputs[stick].label;
++    const auto said = L.first_touch.update(venture::monotonic_ns(), hand, holds, what != nullptr);
++    if (said.first)
++      log::info("xr", "Controllers: first contact of the {} hand: {}, {:.1f} s after it had one", hand ? "right" : "left", what, double(said.after) / 1e9);
++    if (said.touch && in[trigger_touch].active) in[trigger_touch].value = 1;
++  }
++}
+ // Without XR_EXT_dpad_binding: each row's pad halves pressed where the pad is
+ // pressed, merged into the row's fixed inputs beside its other host inputs.
+ void split_pads() {
+@@ -1510,6 +1529,7 @@
+     if (XR_FAILED(venture::xr::monotonic_to_time(venture::monotonic_ns(), &now))) now = 0;
+     if (result == XR_SUCCESS) {
+       read_inputs(session);
++      touch_first();
+       split_pads();
+       shape_inputs(now);
+     }

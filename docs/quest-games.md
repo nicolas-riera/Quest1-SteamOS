@@ -762,8 +762,19 @@ Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers t
   also for the hand that holds a controller. The size told to the game (`XrHandTrackingScaleFB`) is measured on the knuckles, no longer on the palm's first joints, whose place differs from one runtime to the next.
 - **The change to hands.** Our driver keeps one device for a hand, whatever it holds, so SteamVR says "Touch controller" all along, and the engine hides the tracked hands of somebody who holds controllers. For a game that tracks hands, a hand whose device has no render model is a free one now: its interaction profile is
   empty, the game hears the event of a Quest and gets the hands (`encore/free_hands.h`, patch 35). A game that does not track hands goes on with the pinch as its trigger.
-- The controllers' rotation: not found yet. What is known (2026-12-27, made to happen with nobody wearing the headset, two simulated controllers held still and pointing ahead): the grip that the game gets is right, 36 degrees down as a Touch controller's, and its two hands point at each other, a
-  quarter turn off, always the same. Turning the model of the hand as Meta's own lies (its fingers along X) changes nothing. Until a stick or a button is touched the game takes the player for one without controllers ("You use hand tracking").
+- **The controllers' rotation: the game took the player for one with free hands** (2026-12-27, read from inside the running game with the developer interface of a bench engine). Its hands follow either the controllers or the
+  tracked hands, each from its own frame, and those two frames are a quarter turn apart. Which one is up to `OVRInput`, whose controller in use is none until a finger touches something [M]:
+
+  | Two simulated controllers, held still | `InputManager.InputType` | Fingers along the controller's own direction |
+  | --- | --- | --- |
+  | nothing touched, before | 10, hand tracking | 0.22 and 0.11 of 1: they point aside and up |
+  | the trigger of one hand touched for a moment | 5, controllers | 0.93 and 0.97 |
+  | nothing touched, now | 5, controllers | 0.94 and 0.97 |
+
+  The game's log says it too: "SWITCH TO CONTROLLERS", which the log of the worn session does not have in 25 s of play. The engine now says of a hand that holds a controller that its trigger is touched, a quarter of a second every two
+  seconds, until the first real contact (`encore/first_touch.h`, patch 45); a free hand is left alone. **Not known:** why no real contact came in those 25 s, when a touch of one trigger is enough. The engine writes the
+  first one of each hand in the game's log ("first contact of the right hand"), so the next worn session tells.
+  The place itself was right all along: the game has the controllers 39.4 degrees under SteamVR's own pose and 5 cm behind it, which is what Meta's runtime gives, within 3 mm.
 
 On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
 

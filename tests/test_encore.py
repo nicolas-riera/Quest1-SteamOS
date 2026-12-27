@@ -805,6 +805,31 @@ def test_a_hand_without_its_controller_is_a_free_hand(build_native):
     subprocess.run([exe], check=True, timeout=10)
 
 
+def test_a_held_controller_is_touched_from_the_start(build_native):
+    """encore/first_touch.h (#218): a touch now and then until the first real one, none after it, and again once the hand took its controller back."""
+    exe = build_native('#include "encore/first_touch.h"\n#include <cassert>\n' + r"""
+        int main() {
+          encore::FirstTouch f;
+          std::int64_t t = 5'000'000'000;
+          assert(!f.update(t, 0, false, false).touch);  // a free hand touches nothing
+          assert(f.update(t, 1, true, false).touch && !f.update(t, 0, false, false).touch);
+          assert(!f.update(t + encore::kTouchFor, 1, true, false).touch);
+          assert(f.update(t + encore::kTouchEvery, 1, true, false).touch);  // a game that was still loading hears the next
+          const auto real = f.update(t + 7'000'000'000, 1, true, true);
+          assert(!real.touch && real.first && real.after == 7'000'000'000);
+          for (int i = 0; i < 100; ++i) {
+            const auto s = f.update(t + 7'000'000'000 + i * 100'000'000LL, 1, true, i % 2);
+            assert(!s.touch && !s.first);  // from then on the game has what the controller says
+          }
+          assert(!f.update(t + 20'000'000'000, 1, false, false).touch);
+          assert(f.update(t + 21'000'000'000, 1, true, false).touch);
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/45-first-touch.patch").read_text(encoding="utf-8")
+    added = [l[1:].strip() for l in patch.splitlines() if l.startswith("+")]
+    assert "touch_first();" in added and "!L.free_hands.free" in patch
+
+
 def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
     """encore/hand_shape.h: 17 to 20 cm to the middle finger's tip, each finger's joints further and further out, the knuckles 8 to 10 cm away."""
     exe = build_native('#include "encore/hand_shape.h"\n#include <cassert>\n#include <cmath>\n' + r"""
