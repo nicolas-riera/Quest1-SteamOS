@@ -1,0 +1,54 @@
+mm, dts: the memory that only fresh anonymous pages could have, for everybody
+
+224 MB belong to contiguous regions (CMA). Meta's kernel lends them to freshly zeroed anonymous pages only (__GFP_CMA), not to one that comes back from
+swap, and nothing else may have them: files, the GPU's buffers, zram's own memory. With a game that needs more memory than there is (2026-12-27, Pistol
+Whip beside Steam), its pages went to zram and came back elsewhere: the regions stood empty, 215 MB free, while the kernel reclaimed the rest in circles,
+100 MB of program code read back from storage each second.
+
+- 156 MB of them are for protected video (ION's secure display heap), which nothing uses here: the region and its heap are gone from the device tree.
+- An anonymous page read back from swap may go to what is left (the ADSP's, the secure world's), as it could when it was new.
+
+--- a/arch/arm64/boot/dts/oculus/vs1.dtsi
++++ b/arch/arm64/boot/dts/oculus/vs1.dtsi
+@@ -1143,15 +1143,21 @@
+ 	status = "disabled";
+ };
+ 
++/*
++ * SteamOS: no 156 MB kept for protected video (Widevine's decoder and display,
++ * which nothing uses here). The kernel gives such a region to fresh anonymous
++ * pages only: once those had gone to zram it stayed free, and the GPU's and
++ * zram's own memory could not have it while the rest was reclaimed in circles.
++ */
+ / {
+ 	reserved-memory {
+-		secure_display_memory: secure_region {
+-			compatible = "shared-dma-pool";
+-			alloc-ranges = <0 0x00000000 0 0xffffffff>;
+-			reusable;
+-			alignment = <0 0x200000>;
+-			size = <0 0x9c00000>;
+-		};
++		/delete-node/ secure_region;
++	};
++};
++
++&soc {
++	qcom,ion {
++		/delete-node/ qcom,ion-heap@10;
+ 	};
+ };
+ 
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -2561,8 +2561,9 @@
+ 	delayacct_set_flag(DELAYACCT_PF_SWAPIN);
+ 	page = lookup_swap_cache(entry);
+ 	if (!page) {
++		/* SteamOS: an anonymous page again, as free to be in CMA as it was */
+ 		page = swapin_readahead(entry,
+-					GFP_HIGHUSER_MOVABLE, vma, address);
++					GFP_HIGHUSER_MOVABLE | __GFP_CMA, vma, address);
+ 		if (!page) {
+ 			/*
+ 			 * Back out if somebody else faulted in this pte

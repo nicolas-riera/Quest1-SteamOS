@@ -70,3 +70,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: some games no longer close themselves because they were not told who plays
 - Encore: games that had no controllers in your hands have them
 - About 240 MB more memory for games, apps and streams: SteamVR opened a page about your controllers at each start, that nobody saw
+- 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play

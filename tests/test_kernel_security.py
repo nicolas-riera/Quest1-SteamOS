@@ -77,3 +77,12 @@ def test_no_sleep_in_a_notification_with_interrupts_off():
     assert "\n-\tif (!in_interrupt() && mutex_trylock(&kernfs_mutex)) {" in patch
     assert "\n+\tif (!in_atomic() && !irqs_disabled() && mutex_trylock(&kernfs_mutex)) {" in patch
     assert '"$HERE/notify.sh"' in open("%s/tools/vm/scenarios.sh" % ROOT, encoding="utf-8").read()
+
+
+def test_no_memory_is_kept_for_protected_video():
+    """156 MB that only new anonymous pages could use stood empty while the headset ran out of memory (2026-12-27, issue #211)."""
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert build.index('apply "$P/kernel/quest1-kernel.patch"') < build.index('apply "$P/kernel/cma-for-everyone.patch"')
+    patch = open("%s/kernel/cma-for-everyone.patch" % ROOT, encoding="utf-8").read()
+    assert "\n+\t\t/delete-node/ secure_region;" in patch and "\n+\t\t/delete-node/ qcom,ion-heap@10;" in patch
+    assert "\n+\t\t\t\t\tGFP_HIGHUSER_MOVABLE | __GFP_CMA, vma, address);" in patch
