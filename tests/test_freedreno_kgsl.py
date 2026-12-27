@@ -75,6 +75,11 @@ def test_desktop_and_build_wiring():
     install = _read("device/install-image.sh")
     assert "holo-freedreno.sh install" in install
 
+    steam_session = _read("device/holo-steam-session.sh")
+    assert "/opt/quest1-freedreno/lib" in steam_session
+    assert "PRESSURE_VESSEL_FILESYSTEMS_RO=/opt/quest1-freedreno" in steam_session
+    assert "PRESSURE_VESSEL_FILESYSTEMS_RW=/dev/kgsl-3d0" in steam_session
+
     build = _read("tools/build-native.sh")
     assert "quest1-mesa-kgsl.patch" in build
     assert "b40232a642011820211aab5a9cdf754e106b0bce15044bc4496b0ac9615892ad" in build

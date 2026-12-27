@@ -39,6 +39,15 @@ ln -sTfn $S/linux32 ~/.steam/sdk32; ln -sTfn $S/linux64 ~/.steam/sdk64
 ln -sTfn $S/linuxarm64 ~/.steam/sdkarm64; ln -sTfn $S/steamrtarm64 ~/.steam/binarm64
 ln -sTfn $S/ubuntu12_32 ~/.steam/bin32; ln -sTfn $S/ubuntu12_64 ~/.steam/bin64
 export LD_LIBRARY_PATH=$S/steamrtarm64 STEAM_RUNTIME=$S/ubuntu12_32/steam-runtime
+# Quest 1: Freedreno (FD540) OpenGL / GLES over KGSL (docs/freedreno-kgsl.md) so Steam's
+# System Info, shader cache, and OpenGL games use Adreno 540 instead of Mesa llvmpipe.
+if [ "${QUEST1_FREEDRENO:-1}" != 0 ] && [ -d /opt/quest1-freedreno/lib/dri ]; then
+	export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/opt/quest1-freedreno/lib
+	export LIBGL_DRIVERS_PATH=/opt/quest1-freedreno/lib/dri
+	export __EGL_VENDOR_LIBRARY_FILENAMES=/opt/quest1-freedreno/share/glvnd/egl_vendor.d/50_mesa.json
+	export PRESSURE_VESSEL_FILESYSTEMS_RO=/opt/quest1-freedreno
+	export PRESSURE_VESSEL_FILESYSTEMS_RW=/dev/kgsl-3d0
+fi
 # Steam plays its startup movie at every start: unseen in Xvfb, but heard. Empty overrides in
 # config/uioverrides (not one of Steam's verified files) fail to play, which Steam takes as the movie's end.
 mkdir -p $S/config/uioverrides/movies
