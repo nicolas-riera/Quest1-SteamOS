@@ -277,6 +277,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   `/tmp/q1-replay` "S" replays a recorded head (`/tmp/q1hd/headrec.txt`, lines "t qx qy qz qw wx wy wz" of Meta's
   poses, angular rate in the head frame) at Monado's input, its motion scaled by S, so the prediction runs on real
   data. The recording is the user's: keep it local.
+- `paneltone.c`: the display engine's last table held at a flat level (`flat 32`, `flat 200 0 0`), a curve or off, whatever is shown; `loop` takes
+  the same words on stdin. With a camera at a lens it gave `quest1_tone.h` (docs/direct-scanout.md, "the tones at each rate"). `off` at the end, and
+  Monado puts its own table back at the next change of rate.
 - `black-lift-level.patch` (test only, to the headset's Monado tree): with "Reduce black smearing" on,
   `echo "on 6" > /tmp/quest1-black-lift` (as steamos) sets the level black is lifted to, of 255, live: to find worn the
   lowest one that does not smear (docs/direct-scanout.md, 2026-12-23).

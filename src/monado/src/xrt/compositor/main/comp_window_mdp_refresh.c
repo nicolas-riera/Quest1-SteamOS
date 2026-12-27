@@ -28,6 +28,7 @@ static struct
 	uint32_t rates[Q1D_RATES]; //!< the rates the panels take, 72 first, without those that failed (atomic)
 	int on, worn;        //!< the panels are lit; the headset is worn (atomic)
 	int changed;         //!< written to the kernel, which takes it after the next commit: one is needed (atomic)
+	int tones;           //!< the panels are those quest1_tone.h was measured on (atomic)
 	int repower;         //!< the vsync thread is to power the panels down and up (atomic, back to 0 once it has)
 } mdp_refresh = {.hz = Q1D_HZ_BASE, .rates = {Q1D_HZ_BASE}};
 
@@ -121,6 +122,7 @@ refresh_init(void)
 	if (atoi(b) <= 0) {
 		refresh_read(MDP_FB_SYSFS "power_on_fps", b, sizeof(b));
 	}
+	__atomic_store_n(&mdp_refresh.tones, q1_tone_known(info), __ATOMIC_RELAXED);
 	struct q1_refresh *r = &mdp_refresh.r;
 	q1_refresh_start(r, info, (uint32_t)atoi(b), 0);
 	for (uint32_t i = 1; i < r->n; i++) {

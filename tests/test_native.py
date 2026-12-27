@@ -144,6 +144,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_ctrls.c", "c", ["-std=gnu11", "-O2", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_refresh.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_tone.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_splash_fade.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),

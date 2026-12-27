@@ -4,6 +4,50 @@ How SteamVR's frames reach the Quest 1 panels, and the plan for smooth head moti
 renders below 72 fps.
 
 
+## 2026-12-27: the tones at each rate (issue #273)
+
+Worn, the same picture was lighter at 60 Hz than at 72, darker and more contrasted at 80 and 90, and more contrasted again at 104.
+
+**It is the panels.** They are set at the factory for 72 Hz, and Meta's tree has no gamma that goes with a rate (table in "60 Hz, on both makers'
+panels"). The same level gives another light at another rate, and red, green and blue do not move by the same, green the most.
+
+**Measured** on Samsung's panels, the right one, with a webcam (Logitech C110) held against the lens, its exposure and white balance locked. The
+display engine's last table held flat levels on both panels (`tools/headset-dev/paneltone.c`), so nothing before it counts, brightness included. The camera is no light
+meter: no level of light is read from it, each level is only matched with the level of 72 Hz that looks the same to it. Four exposures; the pictures' rows made
+linear first, as the panels flicker in short exposures. 72 Hz measured again after the others: the same within 0.5 level (of 255).
+
+What a level looks like, in levels of 72 Hz (red / green / blue):
+
+| level | 60 Hz | 80 Hz | 90 Hz | 104 Hz |
+| ---: | --- | --- | --- | --- |
+| 24 | +1.0 / +1.8 / +1.1 | -0.9 / -1.2 / -0.8 | -1.9 / -2.3 / -1.5 | -0.7 / -1.6 / -0.6 |
+| 32 | +1.1 / +1.6 / +1.1 | -0.8 / -1.0 / -0.7 | -1.5 / -2.0 / -1.4 | -0.2 / -1.1 / -0.2 |
+| 72 | +1.1 / +1.5 / +1.0 | -0.6 / -0.9 / -0.6 | -1.2 / -1.7 / -1.1 | +0.9 / +0.3 / +1.2 |
+| 112 | +0.8 / +1.1 / +0.9 | -0.7 / -0.9 / -0.7 | -0.9 / -1.4 / -0.9 | +1.9 / +1.5 / +2.3 |
+| 208 | not sure, under 2 | -0.4 / -0.6 / -0.8 | not sure, under 2 | +3.1 / +3.1 / +3.6 |
+
+Two levels at 24 are a fifth of its light, at 208 a fiftieth: that is why the dark parts show it. Under level 14 the panels gave nothing that the camera saw.
+
+**The correction** (`quest1_tone.h`): for each rate a table, for the level of 72 Hz the level that gives the same light at this one. Monado writes it to the display
+engine's PGC (`apply_tone`, `comp_window_mdp_panels.c`) when the measured rate changes and each time the panels are powered up. That stage comes after the PCC, so the
+brightness and the colour gains stay as they are. No GPU time and no memory traffic: the hardware reads its table for each pixel. 72 Hz has none. AUO's panels are left
+alone: nobody measured them.
+
+**Checked through the whole path**: a fixed grey over the whole view, an overlay of SteamVR's, by vrcompositor and Monado to the camera, at 2 % of brightness, so in the
+dark levels. The light's difference from 72 Hz over four greys and three colours, the least and the most:
+
+| | without (the table off) | with |
+| --- | --- | --- |
+| 60 Hz | +5 to +25 % | 0 to +10 % |
+| 80 Hz | -3 to -14 % | -5 to +7 % |
+| 90 Hz | -8 to -26 % | -3 to +7 % |
+| 104 Hz | -17 to +2 % | -9 to +7 % |
+
+What is left is about what the rounding to the panels' 8 bits makes at such levels.
+
+**The left panel** through the same path, its light against 72 Hz: without, 60 Hz +2 to +29 %, 80 Hz -1 to -13 %, 90 Hz -5 to -27 %, 104 Hz -18 to +2 %; with, 0 to +10,
+-5 to +7, -4 to +8 and -9 to +7 %. It moves as the right one does, so one set of tables does for both. One headset was measured; its owner has worn it since and finds the colours right.
+
 ## 2026-12-26: the first picture, up to three seconds late (issue #227)
 
 The owner: "when I put the headset on, a good second or two pass before there is anything on the panels". Their log: the proximity sensor at 13:06:19.32,

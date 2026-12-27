@@ -38,6 +38,7 @@
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
 #include "quest1_refresh.h"
+#include "quest1_tone.h"
 #include "quest1_splash_fade.h"
 #include "quest1_tick_lead.h"
 #include "quest1_warp_cover.h"

@@ -29,6 +29,7 @@
 
 static float panel_gain[2][3] = {{1, 1, 1}, {1, 1, 1}}; //!< per-channel linear gain, [0] left eye, [1] right eye
 static float brightness_set = -1.0f;                    //!< the brightness percent last applied
+static uint32_t tone_hz;                                //!< the rate whose tones the panels have (apply_tone), 0 none yet
 
 //! Reads one panel's uniformity file: its RGB -> XYZ matrix scaled by its white luminance.
 static bool
@@ -348,6 +349,37 @@ apply_pcc(struct mdp_target *t, float pct)
 	brightness_set = pct;
 }
 
+//! Programs both panels' last table (PGC) with the tones of the rate they run at (quest1_tone.h): the light of 72 Hz (taken at the
+//! next commit). After the PCC, so the brightness and the colour gains are in what it is given.
+static void
+apply_tone(struct mdp_target *t)
+{
+	const uint32_t hz = __atomic_load_n(&mdp_refresh.tones, __ATOMIC_RELAXED) != 0
+	                        ? __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED)
+	                        : Q1D_HZ_BASE;
+	if (hz == tone_hz) {
+		return;
+	}
+	tone_hz = hz;
+	static uint32_t table[3][Q1_TONE_LEN];
+	const bool on = q1_tone_table(hz, table);
+	// (the display engine's order: green, blue, red. The driver copies the table even to turn it off)
+	struct mdp_pgc_lut_data_v1_7 d = {.len = Q1_TONE_LEN, .c0_data = table[1], .c1_data = table[2], .c2_data = table[0]};
+	struct msmfb_mdp_pp pp;
+	memset(&pp, 0, sizeof(pp));
+	pp.op = mdp_op_lut_cfg;
+	pp.data.lut_cfg_data.lut_type = mdp_lut_pgc;
+	pp.data.lut_cfg_data.data.pgc_lut_data.version = mdp_pgc_v1_7;
+	pp.data.lut_cfg_data.data.pgc_lut_data.block = MDP_LOGICAL_BLOCK_DISP_0;
+	pp.data.lut_cfg_data.data.pgc_lut_data.flags = MDP_PP_OPS_WRITE | (on ? MDP_PP_OPS_ENABLE : MDP_PP_OPS_DISABLE);
+	pp.data.lut_cfg_data.data.pgc_lut_data.cfg_payload = &d;
+	if (ioctl(t->fb_fd, MSMFB_MDP_PP, &pp) < 0) {
+		U_LOG_W("mdp: cannot set the panels' tones for %u Hz: %s", hz, strerror(errno));
+		return;
+	}
+	U_LOG_W("mdp: the panels' tones: %u Hz, %s", hz, on ? "made those of 72" : "as they are");
+}
+
 /*!
  * mdss brings the panels back at its default backlight (127 of 255) on every unblank, while the
  * LED class keeps showing the last value written: rewriting that same value does nothing. Write
@@ -365,14 +397,19 @@ set_brightness(struct mdp_target *t)
 	write_backlight(level > 1 ? level - 1 : 2);
 	write_backlight(level);
 	apply_pcc(t, brightness_wanted());
+	tone_hz = 0; // (the display engine was off: once more)
+	apply_tone(t);
 }
 
-//! Follows the setting while the panels are on (twice a second). Call with vsync_thread's mutex held.
+//! Follows the setting while the panels are on (twice a second), and their rate at once. Call with vsync_thread's mutex held.
 static void
 poll_brightness_locked(struct mdp_target *t)
 {
 	static int64_t last_ns;
 	int64_t now = os_monotonic_get_ns();
+	if (t->unblanked) {
+		apply_tone(t);
+	}
 	if (t->unblanked && t->fade_ns != 0) {
 		apply_pcc(t, brightness_wanted());
 		return;
