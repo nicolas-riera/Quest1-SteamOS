@@ -7,6 +7,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   runs any risky experiment under a memory limit, a time limit and a watchdog, with a log on /userdata; `lepton-check.sh`, `setup.sh`,
   `lepton-q1`; `userns-caps.c`: the test of `kernel/fuse-userns.patch`.
 - `dis.py BIN ADDR [BEFORE AFTER]`: objdump around an address, adrp+add string references resolved.
+- `parity.py [--native ARCHIVE]`: what the headset has against what the repository installs, read only (docs/updates.md,
+  "Parity"); run it before calling a change done.
 - `snap.sh OUT.png`: snapshot of the next displayed frame, downscaled (camera image: private, never commit).
 - `rsmon.sh SECONDS`: during a room setup test, logs every 2 s the setup step, Monado/driver rates, GPU load,
   vrcompositor CPU, plus 3 snapshots in step 7 (/tmp/rsmon).
