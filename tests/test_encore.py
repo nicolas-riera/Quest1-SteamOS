@@ -829,6 +829,7 @@ def test_both_of_a_games_apis_follow_a_recenter():
     assert "encore::origin_at_head(head, false)" in added
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix's signals")
 def test_a_game_that_was_closed_says_nothing_of_the_driver(build_native, tmp_path):
     """Closed three times while it loaded, a slow game had left the headset's own driver for ANGLE, for every game (2026-12-26)."""
     exe = build_native('#include "encore/ending.h"\n#include <cassert>\n' + r"""
