@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Obraz",
  "settings.passthroughDepth.label": "Głębia w passthrough",
  "settings.passthroughDepth.text": "Widok passthrough czerpie głębię z kamer gogli (dopasowanie stereo), więc bliskie przedmioty, dłonie i ściany są tam, gdzie naprawdę. Wyłączone: widok jest rysowany na stałej kuli wokół ciebie (domyślnie włączone; działa w ciągu sekundy).",
+ "settings.passthroughDark.label": "Ciemny passthrough",
+ "settings.passthroughDark.text": "Pokazuje obrazy, które kamery robią, by śledzić kontrolery: pokój jest ciemny, a światła kontrolerów w nim świecą. Przy użyciu dłoni zwykły widok. Domyślnie wyłączone; działa po kilku sekundach.",
  "settings.reduceBlackSmear.label": "Ogranicz smużenie czerni",
  "settings.reduceBlackSmear.text": "Ciemne obszary mniej smużą przy ruchu głową: czerń jest wyświetlana jako bardzo ciemna szarość, bo piksele ekranów powoli zapalają się od całkowitego wyłączenia. Czerń jest mniej głęboka. Domyślnie wyłączone; działa w ciągu sekundy.",
  "settings.headingTracking.label": "Śledzenie",

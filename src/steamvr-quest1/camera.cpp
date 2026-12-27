@@ -1910,38 +1910,66 @@ public:
 		if (running.exchange(true) || !poseAt)
 			return;
 		this->poseAt = std::move(poseAt);
-		thread = std::thread([this] { Run(); });
+		thread = std::thread([this] { Run(Q1CAM_RING_DEFAULT_PATH, Q1CAM_FRAME_HEADSET); });
+		dark = std::thread([this] { Run(Q1CAM_CTL_RING_PATH, Q1CAM_FRAME_CONTROLLER); });
 	}
 	void Stop()
 	{
 		if (!running.exchange(false))
 			return;
-		if (thread.joinable())
-			thread.join();
+		for (std::thread *t : {&thread, &dark})
+			if (t->joinable())
+				t->join();
+		if (out)
+			munmap(out, sizeof(q1cam_poses)), out = nullptr;
 	}
 
 private:
-	void Run()
+	//! the page the poses go to, made once; null: it cannot be
+	bool Open()
 	{
-		pthread_setname_np(pthread_self(), "quest1 capposes");
+		std::lock_guard<std::mutex> l(one);
+		if (out)
+			return true;
 		int fd = open(Q1CAM_POSES_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 		if (fd < 0 || ftruncate(fd, sizeof(q1cam_poses))) {
 			CLog("quest1 camera: cannot create %s\n", Q1CAM_POSES_PATH);
 			if (fd >= 0)
 				close(fd);
-			return;
+			return false;
 		}
-		auto *out = (q1cam_poses *)mmap(nullptr, sizeof(q1cam_poses), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		void *m = mmap(nullptr, sizeof(q1cam_poses), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		close(fd);
-		if (out == MAP_FAILED)
-			return;
+		if (m == MAP_FAILED)
+			return false;
+		out = (q1cam_poses *)m;
 		out->magic = Q1CAM_POSES_MAGIC;
+		return true;
+	}
+	//! For the frame sets of one ring. The controllers' are followed while the room view is drawn from them (../camtap/roomview_dark.h)
+	void Run(const char *path, uint32_t type)
+	{
+		const bool always = type == Q1CAM_FRAME_HEADSET;
+		pthread_setname_np(pthread_self(), always ? "quest1 capposes" : "quest1 capdark");
+		if (!Open())
+			return;
 		const q1cam_ring_header *hdr = nullptr;
 		size_t hdrLen = 0;
 		uint32_t last = 0;
+		int64_t askedAt = 0;
+		bool wanted = always;
 		while (running) {
+			if (!always && MonoNs() - askedAt > 1000000000LL) {
+				askedAt = MonoNs();
+				EVRSettingsError err = VRSettingsError_None;
+				wanted = VRSettings() && VRSettings()->GetBool("driver_quest1", "passthroughDark", &err) && err == VRSettingsError_None;
+			}
+			if (!wanted) {
+				sleep(1);
+				continue;
+			}
 			if (!hdr) { // the ring appears once the camera producer runs
-				int rfd = open(Q1CAM_RING_DEFAULT_PATH, O_RDONLY | O_CLOEXEC);
+				int rfd = open(path, O_RDONLY | O_CLOEXEC);
 				struct stat st;
 				if (rfd >= 0 && !fstat(rfd, &st) && st.st_size >= (off_t)sizeof(q1cam_ring_header)) {
 					void *m = mmap(nullptr, st.st_size, PROT_READ, MAP_SHARED, rfd, 0);
@@ -1969,11 +1997,12 @@ private:
 				const q1cam_ring_slot &s = hdr->slot[k % hdr->slot_count];
 				uint32_t seq = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
 				int64_t cap = s.capture_mono_ns ? s.capture_mono_ns : s.arrival_mono_ns;
-				const bool headset = s.frame_type == Q1CAM_FRAME_HEADSET || s.frame_type == 0;
+				const bool ours = s.frame_type == type || s.frame_type == 0;
 				HmdMatrix34_t raw;
 				__atomic_thread_fence(__ATOMIC_ACQUIRE);
-				if ((seq & 1) || !cap || !headset || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq || !poseAt(cap, raw))
+				if ((seq & 1) || !cap || !ours || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq || !poseAt(cap, raw))
 					continue;
+				std::lock_guard<std::mutex> l(one);
 				q1cam_pose_entry &e = out->entry[out->count % Q1CAM_POSES_COUNT];
 				__atomic_store_n(&e.seq, e.seq | 1, __ATOMIC_RELAXED); // (| : odd already when a writer died in the middle)
 				__atomic_thread_fence(__ATOMIC_RELEASE);
@@ -1986,11 +2015,12 @@ private:
 		}
 		if (hdr)
 			munmap((void *)hdr, hdrLen);
-		munmap(out, sizeof(q1cam_poses));
 	}
 
 	std::atomic<bool> running{false};
-	std::thread thread;
+	std::thread thread, dark;
+	std::mutex one; //!< the page has one writer at a time
+	q1cam_poses *out = nullptr;
 	std::function<bool(int64_t, HmdMatrix34_t &)> poseAt;
 };
 

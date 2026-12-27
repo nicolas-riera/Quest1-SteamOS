@@ -41,7 +41,7 @@ RENDERER_FILE = "resources/webinterface/dashboard/chunk~1.js"
 GROUPS = {
     "Controllers and hands": ["touchControllers", "ignoreSystemWhileMoving", "handTracking", "handAutoSwitch"],
     "Sound": ["chargeSound", "muteMicUnworn", "muteSoundUnworn"],
-    "Picture": ["passthroughDepth", "reduceBlackSmear"],
+    "Picture": ["passthroughDepth", "passthroughDark", "reduceBlackSmear"],
     "Tracking": ["mainsFrequency", "clearSpatialAnchors"],
     "System": ["wakeOnPutOn", "logs"],
 }

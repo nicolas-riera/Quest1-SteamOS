@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Imagem",
  "settings.passthroughDepth.label": "Profundidade do passthrough",
  "settings.passthroughDepth.text": "A vista passthrough obtém a profundidade a partir das câmaras do visor (correspondência estéreo), para que os objetos próximos, as mãos e as paredes estejam onde realmente estão. Desativado: a vista é desenhada numa esfera fixa à sua volta (ativado por predefinição; aplica-se num segundo).",
+ "settings.passthroughDark.label": "Passthrough escuro",
+ "settings.passthroughDark.text": "Mostra as imagens que as câmaras captam para seguir os comandos: a sala fica escura e as luzes dos comandos brilham nela. Com as mãos, a vista habitual. Desativado por predefinição; aplica-se em poucos segundos.",
  "settings.reduceBlackSmear.label": "Reduzir o arrastamento no preto",
  "settings.reduceBlackSmear.text": "As zonas escuras deixam menos rasto quando move a cabeça: o preto é mostrado como um cinzento muito escuro, porque os píxeis dos ecrãs demoram a acender a partir de desligados. Os pretos ficam menos profundos. Desativado por predefinição; aplica-se num segundo.",
  "settings.headingTracking.label": "Rastreio",

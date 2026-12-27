@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Bilde",
  "settings.passthroughDepth.label": "Dybde i passthrough",
  "settings.passthroughDepth.text": "Passthroughvisningen får dybden fra headsettets kameraer (stereomatching), slik at nære gjenstander, hender og vegger ligger der de faktisk er. Av: visningen tegnes på en fast kule rundt deg (på som standard; gjelder innen et sekund).",
+ "settings.passthroughDark.label": "Mørk passthrough",
+ "settings.passthroughDark.text": "Viser bildene kameraene tar for å spore kontrollerne: Rommet er mørkt, og lysene på kontrollerne skinner i det. Med hendene den vanlige visningen. Av som standard; trer i kraft etter noen sekunder.",
  "settings.reduceBlackSmear.label": "Reduser ettersleping i svart",
  "settings.reduceBlackSmear.text": "Mørke områder etterlater mindre spor når du beveger hodet: svart vises som svært mørk grå, fordi skjermenes piksler bruker tid på å lyse opp fra helt av. Svart blir mindre dyp. Av som standard; gjelder innen et sekund.",
  "settings.headingTracking.label": "Sporing",

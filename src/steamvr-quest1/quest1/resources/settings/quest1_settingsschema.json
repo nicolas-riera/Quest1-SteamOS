@@ -66,6 +66,12 @@
 			"text": "The passthrough view takes its depth from the headset's own cameras (stereo matching), so near objects, hands and walls sit where they really are. Off: the view is drawn on a fixed sphere around you (on by default; applies within a second)."
 		},
 		{
+			"name": "/settings/driver_quest1/passthroughDark",
+			"control": "toggle",
+			"label": "Dark passthrough",
+			"text": "Shows the pictures the cameras take to track the controllers: the room is dark, and the controllers' lights shine in it. With your hands in use, the usual view. Off by default; applies within a few seconds."
+		},
+		{
 			"name": "/settings/driver_quest1/reduceBlackSmear",
 			"control": "toggle",
 			"label": "Reduce black smearing",

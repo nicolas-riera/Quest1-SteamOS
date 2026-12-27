@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Kép",
  "settings.passthroughDepth.label": "Passthrough mélység",
  "settings.passthroughDepth.text": "A passthrough nézet a mélységet a headset kameráiból veszi (sztereó illesztés), így a közeli tárgyak, kezek és falak ott vannak, ahol valójában. Ki: a nézet egy körülötted lévő rögzített gömbre rajzolódik (alapból bekapcsolva; egy másodpercen belül érvénybe lép).",
+ "settings.passthroughDark.label": "Sötét passthrough",
+ "settings.passthroughDark.text": "Azokat a képeket mutatja, amelyeket a kamerák a kontrollerek követéséhez készítenek: a szoba sötét, és a kontrollerek fényei világítanak benne. Kézzel a megszokott nézet. Alapból kikapcsolva; néhány másodpercen belül érvényes.",
  "settings.reduceBlackSmear.label": "Fekete elmosódás csökkentése",
  "settings.reduceBlackSmear.text": "A sötét részek kevésbé húznak csóvát fejmozgáskor: a fekete nagyon sötétszürkeként jelenik meg, mert a kijelzők képpontjai lassan gyulladnak ki teljesen kikapcsolt állapotból. A feketék kevésbé mélyek. Alapból kikapcsolva; egy másodpercen belül érvénybe lép.",
  "settings.headingTracking.label": "Követés",

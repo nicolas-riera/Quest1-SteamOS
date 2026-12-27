@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Hình ảnh",
  "settings.passthroughDepth.label": "Độ sâu passthrough",
  "settings.passthroughDepth.text": "Chế độ passthrough lấy độ sâu từ camera của kính (khớp ảnh lập thể), nên vật ở gần, bàn tay và tường nằm đúng vị trí thật. Tắt: hình được vẽ trên một mặt cầu cố định quanh bạn (bật theo mặc định; có hiệu lực trong một giây).",
+ "settings.passthroughDark.label": "Passthrough tối",
+ "settings.passthroughDark.text": "Hiển thị hình ảnh mà camera chụp để theo dõi tay cầm: căn phòng tối và đèn của tay cầm sáng lên trong đó. Khi dùng tay, chế độ xem thường. Mặc định tắt; áp dụng trong vài giây.",
  "settings.reduceBlackSmear.label": "Giảm nhòe vùng đen",
  "settings.reduceBlackSmear.text": "Vùng tối để lại ít vệt hơn khi bạn quay đầu: màu đen được hiển thị thành xám rất đậm, vì điểm ảnh của màn hình sáng lên chậm từ trạng thái tắt hẳn. Màu đen kém sâu hơn. Tắt theo mặc định; có hiệu lực trong một giây.",
  "settings.headingTracking.label": "Theo dõi chuyển động",

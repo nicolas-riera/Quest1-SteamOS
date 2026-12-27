@@ -62,7 +62,7 @@ Wi-Fi are driven natively.
 | Boot | SteamOS with systemd, no Android underneath; the Steam Frame's logo and boot animation ([frame-mode](docs/frame-mode.md)) |
 | Steam Frame mode | Steam sees the headset as a Steam Frame; its VR UI is the main panel ([frame-mode](docs/frame-mode.md)) |
 | Hand tracking | Hands, pinch to click, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
-| Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
+| Passthrough | The Steam Frame's room view, also during a stream, and a dark view where the controllers' lights shine ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height found by itself, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
 | Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |

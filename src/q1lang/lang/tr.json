@@ -16,6 +16,8 @@
  "settings.headingPicture.label": "Görüntü",
  "settings.passthroughDepth.label": "Passthrough derinliği",
  "settings.passthroughDepth.text": "Passthrough görünümü derinliği başlığın kameralarından alır (stereo eşleştirme); böylece yakın nesneler, eller ve duvarlar gerçekte oldukları yerde durur. Kapalı: görünüm çevrenizdeki sabit bir küreye çizilir (varsayılan olarak açık; bir saniye içinde uygulanır).",
+ "settings.passthroughDark.label": "Karanlık passthrough",
+ "settings.passthroughDark.text": "Kameraların kumandaları takip etmek için çektiği görüntüleri gösterir: oda karanlıktır ve kumandaların ışıkları içinde parlar. Elleriniz kullanımdayken her zamanki görünüm. Varsayılan olarak kapalı; birkaç saniye içinde uygulanır.",
  "settings.reduceBlackSmear.label": "Siyahtaki izlenmeyi azalt",
  "settings.reduceBlackSmear.text": "Başınızı hareket ettirince koyu alanlar daha az iz bırakır: ekran pikselleri tamamen kapalıyken yavaş yandığı için siyah çok koyu bir gri olarak gösterilir. Siyahlar daha az derin olur. Varsayılan olarak kapalı; bir saniye içinde uygulanır.",
  "settings.headingTracking.label": "Takip",

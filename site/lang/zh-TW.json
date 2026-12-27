@@ -78,7 +78,7 @@
  "f3-p": "Touch 控制器支援完整追蹤與震動。也可以空手操作：指向、捏合、點擊。Quest 2、PS VR2 Sense 和 Windows Mixed Reality 控制器也能用，包括 HP Reverb G2 和 Samsung Odyssey。",
  "f3-t": "用控制器，或只用雙手",
  "f4-k": "房間畫面",
- "f4-p": "Steam Frame 的房間畫面，串流時也能用。用 SteamVR 的房間設定來設定地板和邊界。",
+ "f4-p": "Steam Frame 的房間畫面，串流時也能用。用 SteamVR 的房間設定來設定地板和邊界。設定裡的暗色畫面能看到控制器的燈光。",
  "f4-t": "不必取下就能看到房間",
  "f5-k": "桌面模式",
  "f5-p": "頭戴裝置裡的 KDE Plasma，每個應用程式各有視窗。",

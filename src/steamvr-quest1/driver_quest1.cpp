@@ -668,6 +668,8 @@ private:
 		// black shown as the lowest level the panels keep lit: Monado's warp follows /tmp/quest1-black-lift ("on" or
 		// "off"; quest1_black_lift.h, docs/direct-scanout.md)
 		ToggleToFile("reduceBlackSmear", "/tmp/quest1-black-lift", "on\n", writtenBlackLift, "black smearing reduced:");
+		// the room view from the pictures taken for the controllers' LEDs (src/camtap/roomview_dark.h)
+		ToggleToFile("passthroughDark", "/tmp/quest1-passthrough-dark", "on\n", writtenDark, "dark passthrough");
 		{ // the cameras' mains frequency: q1-mains (device/q1-mains.py) follows /tmp/quest1-mains ("auto", "50", "60")
 			int hz = MainsSetting();
 			if (hz != writtenMains) {
@@ -828,6 +830,7 @@ private:
 	float writtenBrightness = -1.0f;
 	int writtenHands = -1;
 	int writtenBlackLift = -1;
+	int writtenDark = -1;
 	int writtenMains = -1;
 	int systemLogs = -1, shownLogs = -1; // /etc/quest1/log.conf's state as last read; the page's as last seen
 };

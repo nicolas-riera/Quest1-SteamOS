@@ -78,7 +78,7 @@
  "f3-p": "Touch-ohjaimet täydellä seurannalla ja värinällä. Tai paljaat kädet: osoita, nipistä, napsauta. Myös Quest 2:n, PS VR2 Sensen ja Windows Mixed Realityn ohjaimet toimivat, kuten HP Reverb G2 ja Samsung Odyssey.",
  "f3-t": "Ohjaimilla tai pelkillä käsillä",
  "f4-k": "Huonenäkymä",
- "f4-p": "Steam Framen huonenäkymä, myös suoratoiston aikana. Aseta lattia ja raja SteamVR:n huoneen määrityksellä.",
+ "f4-p": "Steam Framen huonenäkymä, myös suoratoiston aikana. Aseta lattia ja raja SteamVR:n huoneen määrityksellä. Asetusten tumma näkymä näyttää ohjainten valot.",
  "f4-t": "Näe huone ottamatta laseja pois",
  "f5-k": "Työpöytätila",
  "f5-p": "KDE Plasma lasien sisällä, jokainen sovellus omassa ikkunassaan.",

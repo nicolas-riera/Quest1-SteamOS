@@ -38,6 +38,8 @@
 // whether it shows or not (this provider keeps a frame ready for the next opening), and the depth ran on them all the
 // time: 25-30 % of a core of CPUs 4-7 with no roomview at all (perf, 2026-11-20).
 static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
+//! driver_quest1/passthroughDark ("on" or "off"): written by the driver as it changes
+static const char *const kDarkPath = "/tmp/quest1-passthrough-dark";
 
 #include <algorithm>
 #include <atomic>
@@ -57,6 +59,7 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include "../steamvr-quest1/camera_views.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
 #include "roomview_gpu.h"
+#include "roomview_dark.h"
 #include "roomview_keep.h"
 #include "roomview_seen.h"
 #include "roomview_steamvr.h"
@@ -663,8 +666,12 @@ int main()
 	printf("ptprovider: pool ready, block %d, %d images/camera\n", blk, N);
 	fflush(stdout);
 
-	const q1cam_ring_header *hdr = nullptr;
-	uint32_t last = 0;
+	// the head tracking's pictures, and the controllers' (roomview_dark.h)
+	const struct { const char *path; uint32_t type; } kFrom[2] = {{ringPath, Q1CAM_FRAME_HEADSET}, {Q1CAM_CTL_RING_PATH, Q1CAM_FRAME_CONTROLLER}};
+	const q1cam_ring_header *rings[2] = {};
+	uint32_t lasts[2] = {};
+	roomview::Dark darkView;
+	bool dark = false, wasDark = false;
 	int64_t lastFrame = 0, lastBeat = 0, lastDump = 0, lastIdle = 0;
 	int slot[2] = {0, 0};
 	int64_t lastTake = 0;       // when the compositor last took a frame of ours
@@ -768,28 +775,48 @@ int main()
 		int64_t now = NowNs();
 		if (now - lastBeat > 1000000000LL) { // keep the producer (libq1camtap) awake
 			lastBeat = now;
-			std::string p = std::string(ringPath) + ".want";
-			int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
-			if (fd >= 0) {
-				futimens(fd, nullptr);
-				close(fd);
+			char say[8] = {};
+			if (FILE *f = fopen(kDarkPath, "r")) {
+				if (!fgets(say, sizeof(say), f))
+					say[0] = 0;
+				fclose(f);
+			}
+			dark = !strcmp(say, "on\n");
+			for (int r = 0; r < 1 + dark; r++) { // (the first ones too: the depth is made from them)
+				std::string p = std::string(kFrom[r].path) + ".want";
+				int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+				if (fd >= 0) {
+					futimens(fd, nullptr);
+					close(fd);
+				}
 			}
 		}
-		if (!pattern && !hdr) {
-			int fd = open(ringPath, O_RDONLY | O_CLOEXEC);
+		for (int r = 0; r < 1 + dark && !pattern; r++) {
+			if (rings[r])
+				continue;
+			int fd = open(kFrom[r].path, O_RDONLY | O_CLOEXEC);
 			struct stat s2;
 			if (fd >= 0 && !fstat(fd, &s2) && s2.st_size >= (off_t)sizeof(q1cam_ring_header)) {
 				void *m = mmap(nullptr, s2.st_size, PROT_READ, MAP_SHARED, fd, 0);
 				if (m != MAP_FAILED) {
 					const q1cam_ring_header *h = (const q1cam_ring_header *)m;
 					if (h->magic == Q1CAM_RING_MAGIC && h->version == Q1CAM_RING_VERSION)
-						hdr = h;
+						rings[r] = h;
 					else
 						munmap(m, s2.st_size);
 				}
 			}
 			if (fd >= 0)
 				close(fd);
+		}
+		const uint32_t taken = rings[1] ? __atomic_load_n(&rings[1]->write_count, __ATOMIC_ACQUIRE) : 0;
+		const int from_ = darkView.Use(dark, taken, taken && rings[1]->slot[(taken - 1) % rings[1]->slot_count].cam[0].present, now);
+		const q1cam_ring_header *const hdr = rings[from_];
+		uint32_t &last = lasts[from_];
+		if (wasDark != (from_ == 1)) {
+			wasDark = from_ == 1;
+			printf("ptprovider: the %s pictures\n", wasDark ? "controllers' (dark)" : "head tracking's");
+			fflush(stdout);
 		}
 		// The records to write this frame into. At most one record per camera is ready (1) at a time, the newest frame: the
 		// compositor takes any ready record, and with several it took old ones (up to 1.7 s old, 336 times a minute while it
@@ -888,11 +915,11 @@ int main()
 		} else if (canWrite && hdr) {
 			uint32_t n = __atomic_load_n(&hdr->write_count, __ATOMIC_ACQUIRE);
 			if (n && n != last) {
-				// the newest headset-exposure frame set since the last one (a controller-exposure set often follows it)
+				// the newest frame set of its kind since the last one
 				uint32_t si = (n - 1) % hdr->slot_count;
 				for (uint32_t k = n; k != n - std::min<uint32_t>(n - last, hdr->slot_count); k--) {
 					const q1cam_ring_slot &c = hdr->slot[(k - 1) % hdr->slot_count];
-					if (c.frame_type == Q1CAM_FRAME_HEADSET || c.frame_type == 0) {
+					if (c.frame_type == kFrom[from_].type || c.frame_type == 0) {
 						si = (k - 1) % hdr->slot_count;
 						break;
 					}
@@ -901,7 +928,7 @@ int main()
 				const q1cam_ring_slot &s = hdr->slot[si];
 				uint32_t seq0 = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
 				flight.times.Came(s.arrival_mono_ns, now);
-				if (!(seq0 & 1) && (s.frame_type == Q1CAM_FRAME_HEADSET || s.frame_type == 0)) {
+				if (!(seq0 & 1) && (s.frame_type == kFrom[from_].type || s.frame_type == 0)) {
 					const uint8_t *base = (const uint8_t *)hdr + hdr->header_size + (size_t)si * hdr->slot_bytes;
 					auto camImage = [&](int id, int &stride) -> const uint8_t * {
 						for (uint32_t ci = 0; ci < s.ncams && ci < Q1CAM_MAX_CAMS; ci++) {
@@ -925,7 +952,7 @@ int main()
 					// written anew 4 frame sets later. Until 2026-12-25 the second look came after the wait for the GPU: with it full, a
 					// picture that took longer than that was thrown away, drawn, and the next one was as late.
 					gpu.Load(cam, nextJob);
-					if (cam[0] && cam[2]) {
+					if (cam[0] && cam[2] && !from_) { // (there is little to compare in the dark ones)
 						across.Follow(cam[0], cam[2]);
 						for (int c = 0; c < 2; c++)
 							if (cam[c * 2 + 1])
@@ -952,15 +979,15 @@ int main()
 						}
 					}
 					if (haveHead && cam[0] && cam[2]) {
-						const bool known = depth.Read(cap0, arrived + 26000000);
+						const bool known = depth.Read(cap0, from_ ? now : arrived + 26000000); // (never of the dark ones: the last there is)
 						flight.times.Did(Late::Depth);
 						const uint16_t *vertex[4];
 						for (int i = 0; i < 4; i++)
 							vertex[i] = known ? depth.v.vertex[i] : fixed.data();
 						for (int c = 0; c < 2; c++) { // each eye as bright as its own bottom camera
-							const double other = c ? 1 / across.gain : across.gain;
-							eye[c].gain[c * 2] = 1, eye[c].gain[c * 2 + 1] = (float)topOf[c].gain;
-							eye[c].gain[2 - c * 2] = (float)other, eye[c].gain[3 - c * 2] = (float)(other * topOf[1 - c].gain);
+							const double other = from_ ? 1 : c ? 1 / across.gain : across.gain, top[2] = {from_ ? 1 : topOf[0].gain, from_ ? 1 : topOf[1].gain};
+							eye[c].gain[c * 2] = 1, eye[c].gain[c * 2 + 1] = (float)top[c];
+							eye[c].gain[2 - c * 2] = (float)other, eye[c].gain[3 - c * 2] = (float)(other * top[1 - c]);
 						}
 						const int target[2] = {img[0][slot[0]].target, img[1][slot[1]].target};
 						// the head's turn since the last pictures (the surface is kept around the head, camera_surface.h): last^T now

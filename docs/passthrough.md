@@ -1434,3 +1434,23 @@ arm64 the second read may be done before the copy's own reads, unless a fence st
 one after the odd number. A picture half of one frame and half of the next would have passed as whole (never seen as such).
 `tests/test_seqlocks.py` lists every reader and writer. In `q1-ptprovider`, a GPU failure also left the process alive with
 its picture stopped: it now ends and systemd starts it again.
+
+## The dark view (2026-12-27)
+
+A toggle, "Dark passthrough" (`driver_quest1/passthroughDark`, off by default), draws the room view from the CONTROLLER
+frame sets, the ~40 us exposure Meta's tracking takes for the controllers' LEDs: the room is dark and the LEDs shine.
+Tried on the headset the same day, worn, with a Touch and a Windows Mixed Reality controller: 25 new pictures a second, no error,
+and the owner found nothing wrong. The return to the usual picture with the hands is only checked by the unit test
+(`src/camtap/test_roomview_dark.cpp`).
+
+- **Rings.** The driver writes the setting to `/tmp/quest1-passthrough-dark`. While it says `on`, `q1-ptprovider` wants
+  the controllers' ring (`/dev/shm/quest1-ctlcams`) besides the head tracking's, and draws from it. It asks for it
+  whether the room view shows or not, as for the other one, so camtap copies both while the setting is on.
+- **Fallback.** These frame sets only come while Meta's tracking follows controllers. With none for 0.5 s (hands in use,
+  no controller awake) the head tracking's pictures are drawn again, and the dark ones once they are back
+  (`src/camtap/roomview_dark.h`).
+- **Head pose.** The driver publishes the capture pose of each ring's frame sets, one thread per ring, into the same
+  page: its 16 entries then span about half the time they did.
+- **Depth.** It is still made from the head tracking's pictures: a dark picture takes the last one there is, without
+  waiting, turned by the head's motion since.
+- **Brightness.** No matching between the cameras (each gain is 1): there is little to compare in the dark pictures.

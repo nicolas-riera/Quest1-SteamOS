@@ -78,7 +78,7 @@
  "f3-p": "Touch 手柄支持完整追踪和震动。也可以空手操作：指向、捏合、点击。Quest 2、PS VR2 Sense 和 Windows Mixed Reality 手柄也能用，包括 HP Reverb G2 和 Samsung Odyssey。",
  "f3-t": "用手柄，或只用双手",
  "f4-k": "房间视图",
- "f4-p": "Steam Frame 的房间视图，串流时也能用。用 SteamVR 的房间设置设定地面和边界。",
+ "f4-p": "Steam Frame 的房间视图，串流时也能用。用 SteamVR 的房间设置设定地面和边界。设置里的暗色视图能看到手柄的灯光。",
  "f4-t": "不摘头显也能看到房间",
  "f5-k": "桌面模式",
  "f5-p": "头显内运行 KDE Plasma，每个应用一个窗口。",
