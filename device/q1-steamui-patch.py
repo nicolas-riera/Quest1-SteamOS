@@ -68,6 +68,10 @@ The bar of apps under the dashboard marks the selected one with a blue bar of 6 
 of the button. The page is drawn at 0.95 of its size, where the button ends inside a pixel: a blue line of one pixel stayed under each app that was not
 selected (2026-12-27). The patch puts it 2 px lower; the rule is found by what it says, as its classes have other names in each version of Steam.
 
+A closed game stayed in the dashboard, with "Resume" and "Exit game" (issue #225, 2026-12-27). Steam's page keeps an application among the running ones
+while it is running, or has a window that can get the focus. For a game in VR it is told of one window, number 0, which is none; nothing takes it back as
+the game ends (its state is "ready to play" by then), so the game stayed until the next start of Steam. For the patch only a window with a number is one.
+
 The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
@@ -81,7 +85,7 @@ STEAM = os.path.expanduser('~/.local/share/Steam')
 # PATCH's parts, in their order, and what each of their answers means
 PARTS = ('no VR overlay browser for each game', "the VR keyboard in Steam's pages", 'one listener for a device property',
          'no Wi-Fi band that NetworkManager refuses', 'the USB link is not a network', 'no motion smoothing switch', "our updates' own notes",
-         'no blue line under an app that is not selected')
+         'no blue line under an app that is not selected', 'a closed game is not a running one')
 ANSWERS = {'patched': 'applied', 'ok': 'applied',
            'no-motion-smoothing': "not needed: SteamVR's settings message has no such field",
            'no-device-properties': 'not found: SteamClient.OpenVR.DeviceProperties is another one',
@@ -96,7 +100,8 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('SystemNetworkStore', 'm_mapNetworkAccessPoints', 'isLoopback', 'm_DeviceInfo'),
                                ('VRPathProperties', 'motion_smoothing_value'),
                                ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'),
-                               ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'))))
+                               ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'),
+                               ('SteamUIStore', 'm_WindowStore', 'BHasAppWindow', 'GetAppWindowIDs'))))
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -390,6 +395,19 @@ PATCH = r'''(() => {
     }
     doc.__q1Bar = low.length ? 'ok' : 'no-bar-rule';
     state.push(low.length ? 'patched' : 'no-bar-rule');
+  }
+  });
+  part(() => {
+  // Window 0 is none (see above): a VR game leaves the running ones as it ends
+  const w = window.SteamUIStore?.m_WindowStore;
+  if (typeof w?.BHasAppWindow !== 'function' || typeof w.GetAppWindowIDs !== 'function') {
+    state.push('wait');
+  } else if (w.__q1RealWindows) {
+    state.push('ok');
+  } else {
+    Object.getPrototypeOf(w).BHasAppWindow = function (appid) { return Array.from(this.GetAppWindowIDs(appid) ?? []).some((id) => !!id); };
+    w.__q1RealWindows = true;
+    state.push('patched');
   }
   });
   return state.join(' ');

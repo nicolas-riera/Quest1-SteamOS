@@ -136,6 +136,21 @@ Checked on the headset, Open Brush launched again through Steam: "Starting" at 4
 0), where it stayed stuck before. Not checked: a game that runs normally (none does on the headset yet); the unit test
 covers it.
 
+## 2026-12-27 A closed game leaves the dashboard (issue #225)
+
+Worn, 2026-12-26: "its panel stays in the dashboard, it goes in the end, but that can take very long". It is no panel of SteamVR's (`vrcmd --overlays` has the same list before and after) but Steam's own page, which goes on with "Resume" and "Exit game" for the game that has ended.
+
+**Cause** [M, read in the page of client 1798075442]. `SteamUIStore.ScopeRunningApps` keeps an application among the running ones while its state is running or launching, "or because it has a focusable window". The Steam client tells the page of the windows of each application, and for one in VR that is `[0]`: no window. The page counts the entries of that list.
+Nothing takes the 0 back when the game ends, so the game stays, though its state is "ready to play" by then. A restart of SteamVR did not take it away, one of Steam did. On the Steam Frame gamescope tells of the windows; whether it happens there is not known.
+
+**Fix.** `q1-steamui-patch` has a ninth part: `BHasAppWindow` counts the windows that have a number. A game that has a real one is kept as before.
+
+Beat Saber (Encore), started and closed from Steam, one start of Steam, panels lit, nobody wearing it [M]; its processes were gone 2 to 3 s after the closing each time:
+
+| | as Steam is | with the part |
+| --- | ---: | ---: |
+| still a running game for the page | after 20 s; in another run after 40 s, and after a restart of SteamVR | gone at the look after 3 s |
+
 ## Frame limit
 
 - [H] The Non-VR "Frame Limit" belongs to Steam's gamescope controller (X atoms such as `GAMESCOPE_FPS_LIMIT`,

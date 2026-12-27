@@ -88,8 +88,24 @@ const barRule = (selectorText, transform) => ({ selectorText, style: { transform
 const bar = { made: [], createElement: () => ({}), head: { appendChild(e) { bar.made.push(e.textContent); } }, styleSheets: [
   { get cssRules() { throw new Error('another origin'); } },
   { cssRules: [barRule('.a::after', 'translateY(3px)'), barRule('.a:not(.b):not(:active)::after', 'translateY(6px)'), barRule('.c:not(.d)', 'translateY(6px)'), {}] }] };
+// which applications run, as Steam's page keeps it (SteamUIStore.ScopeRunningApps and its window store, client 1798075442, 2026-12-27)
+class WindowStore {
+  constructor() { this.m_mapAppWindows = new Map(); }
+  SetRunningAppWindowIDs(e, t) { this.m_mapAppWindows.set(e, { appid: e, focusedWindowID: 0, windowids: t }); }
+  GetAppWindowIDs(e) { let t = this.m_mapAppWindows.get(e); return t ? t.windowids : []; }
+  BHasAppWindow(e) { return this.GetAppWindowIDs(e).length != 0; }
+  OnAppNoLongerRunning(e) { this.m_mapAppWindows.delete(e); }
+}
+const ui = {
+  m_WindowStore: new WindowStore(), m_runningAppIDs: [], apps: [],
+  ScopeRunningApps() {
+    const runs = this.apps.filter((e) => e.status == 4 || e.status == 1 || this.m_WindowStore.BHasAppWindow(e.appid)).map((e) => e.appid);
+    for (const e of this.m_runningAppIDs) if (!runs.includes(e)) this.m_WindowStore.OnAppNoLongerRunning(e);
+    return this.m_runningAppIDs = runs;
+  },
+};
 globalThis.window = {
-  XMLHttpRequest,
+  XMLHttpRequest, SteamUIStore: ui,
   g_PopupManager: { m_mapPopups: new Map([[1, { m_strName: 'valve.steam.gamepadui.barpopup.1_uid0', m_popup: {} }],
     [2, { m_strName: 'valve.steam.gamepadui.bar.64900000_uid0', m_popup: { document: bar } }]]) },
   UpdateStore: { m_updater: { m_updateState: { update_check_results: [] } } },
@@ -152,8 +168,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched patched patched patched patched"
-    assert out[1] == "ok ok ok ok ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -324,7 +340,25 @@ def test_a_part_that_fails_is_alone(tmp_path):
     broken = patch_text().replace("const input = window.SteamClient?.Input", "window.Gone.further(); const input = window.SteamClient?.Input")
     assert broken != patch_text()
     script = HARNESS % (json.dumps([LO, USB]), json.dumps(broken), json.dumps([]))
-    assert node(tmp_path, script)[0] == "patched error patched patched patched patched patched patched"
+    assert node(tmp_path, script)[0] == "patched error" + " patched" * (len(service().PARTS) - 2)
+
+
+def test_a_closed_game_is_not_a_running_one(tmp_path):
+    """#225: Steam's page is told of a window 0 for a VR game, which is none, and kept the game for it after its end."""
+    games = """
+const vr = { appid: 7, status: 4 }, flat = { appid: 8, status: 11 };
+ui.apps = [vr, flat];
+ui.m_WindowStore.SetRunningAppWindowIDs(7, [0]);
+ui.m_WindowStore.SetRunningAppWindowIDs(8, [0, 52]);  // (a window of its own, though its process has another number)
+const said = [ui.ScopeRunningApps()];
+vr.status = 11;
+said.push(ui.ScopeRunningApps(), [...ui.m_WindowStore.m_mapAppWindows.keys()]);
+console.log(JSON.stringify(said));
+"""
+    script = HARNESS % (json.dumps([LO, USB]), json.dumps(patch_text()), json.dumps([]))
+    assert node(tmp_path, script.replace("console.log(JSON.stringify(out));", games)) == [[7, 8], [8], [8]]
+    without = script.replace("const out = [eval(patch), eval(patch)];", "const out = ['', ''];")
+    assert node(tmp_path, without.replace("console.log(JSON.stringify(out));", games)) == [[7, 8], [7, 8], [7, 8]]  # (Steam's own)
 
 
 def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
@@ -334,26 +368,26 @@ def test_a_line_for_each_patch_and_start(tmp_path, monkeypatch):
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1797911173"\n')
     r = m.Report(lines.append)
     r.started("ws://a")
-    r.parts("wait patched patched patched wait no-motion-smoothing patched wait")
+    r.parts("wait patched patched patched wait no-motion-smoothing patched wait wait")
     assert len(lines) == 5 and all(x.startswith("Steam 1797911173: ") for x in lines)
     assert sum(x.endswith(": applied") for x in lines) == 4 and ": not needed: " in lines[3]
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
     assert len(lines) == 6 and lines[5] == "Steam 1797911173: %s: applied" % m.PARTS[0]
     r.waits[m.PARTS[4]] -= m.WAIT_S + 1
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
-    r.parts("ok ok ok ok wait no-motion-smoothing ok wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
+    r.parts("ok ok ok ok wait no-motion-smoothing ok wait wait")
     assert len(lines) == 7 and m.PARTS[4] + ": not found: " in lines[6]
-    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok wait")
+    r.parts("ok ok no-device-properties ok patched no-motion-smoothing ok wait wait")
     assert m.PARTS[2] + ": not found: " in lines[7] and lines[8].endswith(m.PARTS[4] + ": applied")
-    r.parts("wait wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
+    r.parts("wait wait wait wait wait wait wait wait wait")  # its page is loaded again, hours later: nothing to say yet
     assert len(lines) == 9
     # an update, and Steam starts again: its version, and every line again
     (tmp_path / "package" / "steam_client_x.manifest").write_text('"linuxarm64"\n{\n\t"version"\t\t"1799999999"\n')
     del lines[:]
     r.started("ws://b")
     r.parts("exception: SyntaxError")
-    assert len(lines) == 8 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
+    assert len(lines) == 9 and all(x.startswith("Steam 1799999999: ") and ": not found: " in x for x in lines)
 
 
 def test_the_connection_stays_through_silence_pings_and_pieces():
