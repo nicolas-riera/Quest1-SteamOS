@@ -31,6 +31,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
   2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
+- `steamsize.py LABEL [restart]`: before and after a change of what Steam holds: memory of each process of Steam's and SteamVR's web UI
+  (its share, its own, swapped, the GPU driver's, of that in queues, secure), the start of Steam until its bar and page are there, and the
+  bar's popup (it needs `popuplat.py` beside it)
 - `steamweight.py LABEL [SECONDS]`: CPU per process and thread (with wakeups), GPU busy and memory by program, Steam's and
   SteamVR's Chromium processes apart by kind.
 - `spectbench.sh LABEL [SECONDS]`: the stream's heavy cases with a controller simulated in each hand, as worn: the stream
