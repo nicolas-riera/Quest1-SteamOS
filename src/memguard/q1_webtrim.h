@@ -1,6 +1,5 @@
-// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them, while a game wants
-// the memory even if the dashboard stays shown, and while less than 1500 MB is available and no stream runs
-// (included by q1_memguard.c).
+// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them, and while a game wants
+// the memory and the dashboard has stayed shown since that game started (included by q1_memguard.c).
 //
 // 2026-12-21: with Steam, SteamVR and the dashboard idle, Steam's web processes (steamwebhelper) held ~700 MB and
 // SteamVR's (vrwebhelper) ~290-410 MB, the most of any part of the headset, and what a standalone game (FEX, Lepton)
@@ -90,31 +89,25 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 	return !strncmp(base, exe, n) && (base[n] == 0 || !strcmp(base + n, " (deleted)"));
 }
 
-//! Whether the web UIs may be trimmed now. Hidden, the usual rule. While a game wants memory, also with the dashboard
-//! shown: 2026-12-27, Reckless Gravity left the dashboard shown, the start step ended in 3 s, and the menus read their
-//! pages back while the game's own buffer was still growing. The same day, with no game and the dashboard shown,
-//! less than 1500 MB available is enough: the menus had grown and idle memory stayed short. A stream is the
-//! exception. Its buttons are drawn by SteamVR's web UI, and compressing that as the stream started stuttered
-//! (2026-12-22), so a stream keeps the hidden-dashboard rule.
-static inline int webtrim_trim_now(int hidden, long wanted_mb, long avail_mb, int streaming)
+//! Whether the dashboard has been hidden since this game started. Reset as the game starts, and when it ends.
+//! 2026-12-27: shown since the start is a flat game that never closed the dashboard. Hidden and then shown again
+//! is the player asking for the menus, and those are left alone.
+static inline int webtrim_seen_hidden(int seen, int game, int was_game, int hidden)
 {
-	if (hidden || wanted_mb > 0)
-		return 1;
-	if (streaming)
+	if (!game)
 		return 0;
-	return avail_mb < WEBTRIM_GAME_MB;
+	if (!was_game)
+		return hidden;
+	return seen || hidden;
 }
 
-//! What the trim step aims for. A game's own ask. With no game and no stream, the same 1500 MB while less than
-//! that is available, so the 30 s wait and the 300 MB threshold of the hidden-dashboard rule do not hold the idle
-//! trim. The keep values stay the ones without a game: the caller passes those, and does not pass this to gamebrake.
-static inline long webtrim_step_wanted(long wanted_mb, long avail_mb, int streaming)
+//! Whether the web UIs may be trimmed now. Hidden, the usual rule. While a game wants memory, also while the
+//! dashboard has stayed shown since that game started: 2026-12-27, Reckless Gravity left the dashboard shown, the
+//! start step ended in 3 s, and the menus read their pages back while the game's own buffer was still growing.
+//! Once the dashboard has been hidden and shown again, the player asked for the menus, and the game trim stops.
+static inline int webtrim_trim_now(int hidden, long wanted_mb, int seen_hidden)
 {
-	if (wanted_mb > 0)
-		return wanted_mb;
-	if (!streaming && avail_mb < WEBTRIM_GAME_MB)
-		return WEBTRIM_GAME_MB;
-	return 0;
+	return hidden || (wanted_mb > 0 && !seen_hidden);
 }
 
 //! Whether a process is a game of Steam's, from its arguments (/proc/PID/cmdline, each ends with a 0): Steam runs what it starts

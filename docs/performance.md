@@ -4,11 +4,13 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
-## 2026-12-27: the menus stay small while less than 1500 MB is free
+## 2026-12-27: trimming the menus with no game, while less than 1500 MB is free
+
+Tried and left out. With no game and the dashboard shown, the rule below held nearly always: this headset has about 1000 MB available when it does nothing, and what it compressed was the menus somebody was looking at. The same pages then went to zram and back.
 
 The game hold still let the menus grow again once no game was running and the dashboard stayed shown. After the Steam browser had been restarted, idle memory with the dashboard shown sat near 1039 MB, Steam's web UI at 369 MB PSS and SteamVR's at 173 MB. The old rule without a game waited until the dashboard had been hidden for 30 s and less than 300 MB was free, and then took 32 MB a step.
 
-`q1-memguard` now keeps both web UIs trimmed whenever less than 1500 MB is available, dashboard shown or not, and with no game. The keep values without a game are unchanged: 300 MB for Steam's web UI, 200 MB for SteamVR's. A game still keeps 150 MB and 60 MB. A stream keeps the old rule: `vrlink` in Steam's cgroup, and the trim only while the dashboard is hidden, after 30 s, under 300 MB. The 30 s wait and the 300 MB threshold do not apply to the new path. One writer reclaims, not the three a game uses. Gamebrake still sees only a real game's ask.
+The trial kept both web UIs trimmed whenever less than 1500 MB was available, dashboard shown or not, and with no game. The keep values without a game were unchanged: 300 MB for Steam's web UI, 200 MB for SteamVR's. A stream kept the old rule. The 30 s wait and the 300 MB threshold did not apply. One writer reclaimed. Gamebrake still saw only a real game's ask.
 
 One boot, kernel 4.4.302-monterey-proteus, dashboard shown, no game, no `vrlink`, brightness left at 17.3. The new binary was installed and only `q1-memguard` was restarted.
 
@@ -33,7 +35,7 @@ Not tried: a stream, a game started from this idle state, or the menus worn.
 
 The rule of 2026-12-25 trimmed the web UIs once as a game started, then only while the dashboard was hidden. Reckless Gravity (15520) left the dashboard shown. On this boot the start step ran, both limits were released within 3 s, and Steam's web UI read back to about 340 MB and SteamVR's to about 150 MB while the game's own buffer was still growing. At `main.exe` 658 MB the headset had 450 MB available; a later sample of the same load reached 417 MB.
 
-`webtrim_trim_now` now keeps that trim for as long as a game wants memory and MemAvailable is under 1500 MB, dashboard shown or not. The keep values are unchanged: 150 MB for Steam's web UI, 60 MB for SteamVR's. After each reclaim `memory.high` still goes back to `max`, so the next second trims again if the menus have read pages back.
+`webtrim_trim_now` now keeps that trim while a game wants memory and the dashboard has stayed shown since that game started, and MemAvailable is under 1500 MB. Hidden and then shown again, the player asked for the menus, and the game trim stops. The keep values are unchanged: 150 MB for Steam's web UI, 60 MB for SteamVR's. After each reclaim `memory.high` still goes back to `max`, so the next second trims again if the menus have read pages back.
 
 One boot, kernel 4.4.302-monterey-proteus of 14:47, the new `q1-memguard`, dashboard shown the whole time, brightness left at 17.3. The menus had not fully returned after the first run of the new binary: idle Steam web 206 MB PSS and SteamVR web 127 MB, against about 330 MB and 150 MB before the earlier run. Reckless was stopped by PID once `main.exe` passed 720 MB. PSS below is the sum of each helper; MemAvailable is from `/proc/meminfo`.
 

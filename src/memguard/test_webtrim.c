@@ -25,23 +25,28 @@ int main(void)
 	assert(webtrim_step(1, long_ago, low, 310 * mb, 300, 0) == 300 * mb);          // never under what it keeps
 	assert(webtrim_step(1, long_ago, low, 300 * mb, 300, 0) == -1);
 	assert(webtrim_step(1, long_ago, low, 200 * mb, 0, 0) == -1);                  // the stream's client: never
-	// a game wants more: at once, up to what it asked. Shown or hidden, memguard asks for that with webtrim_trim_now
-	assert(!webtrim_trim_now(0, 0, WEBTRIM_GAME_MB, 0) && webtrim_trim_now(1, 0, WEBTRIM_GAME_MB, 0));
-	assert(webtrim_trim_now(0, 1500, 700, 0) && webtrim_trim_now(1, 1500, 700, 0));
-	assert(webtrim_step(webtrim_trim_now(0, 1500, 700, 0), 0, 700, 700 * mb, 150, 1500) == 150 * mb);
-	assert(webtrim_step(webtrim_trim_now(0, 0, WEBTRIM_GAME_MB, 0), 0, WEBTRIM_GAME_MB, 700 * mb, 300, 0) == -1);
-	// no game, dashboard shown, less than 1500 MB: trim now, and keep what a web UI keeps without a game
-	assert(webtrim_trim_now(0, 0, WEBTRIM_GAME_MB - 1, 0) && !webtrim_trim_now(0, 0, WEBTRIM_GAME_MB, 0));
-	assert(!webtrim_trim_now(0, 0, 700, 1) && webtrim_trim_now(1, 0, 700, 1)); // a stream: only while hidden
-	assert(webtrim_step_wanted(0, WEBTRIM_GAME_MB - 1, 0) == WEBTRIM_GAME_MB);
-	assert(webtrim_step_wanted(0, WEBTRIM_GAME_MB, 0) == 0 && webtrim_step_wanted(0, 700, 1) == 0);
-	assert(webtrim_step_wanted(900, 700, 1) == 900); // a game's ask is not dropped because a stream runs
-	assert(webtrim_step(webtrim_trim_now(0, 0, 1064, 0), 0, 1064, 376 * mb, 300,
-			    webtrim_step_wanted(0, 1064, 0)) == 300 * mb);
-	assert(webtrim_step(webtrim_trim_now(0, 0, 1064, 0), 0, 1064, 162 * mb, 200,
-			    webtrim_step_wanted(0, 1064, 0)) == -1); // already under what it keeps
-	assert(webtrim_step(webtrim_trim_now(0, 0, 1064, 1), 0, 1064, 376 * mb, 300,
-			    webtrim_step_wanted(0, 1064, 1)) == -1); // a stream, dashboard shown
+	// a game wants more: at once, up to what it asked, while the dashboard has stayed shown since it started
+	assert(!webtrim_trim_now(0, 0, 0) && webtrim_trim_now(1, 0, 0));
+	assert(!webtrim_trim_now(0, 0, WEBTRIM_GAME_MB - 1)); // no game: a shown dashboard is not trimmed for short memory
+	assert(webtrim_trim_now(0, 1500, 0) && webtrim_trim_now(1, 1500, 0));
+	assert(webtrim_step(webtrim_trim_now(0, 1500, 0), 0, 700, 700 * mb, 150, 1500) == 150 * mb);
+	assert(webtrim_step(webtrim_trim_now(0, 0, 0), 0, WEBTRIM_GAME_MB, 700 * mb, 300, 0) == -1);
+	// hidden at some point, then shown again: the player asked for the menus, so no game trim
+	{
+		int seen = webtrim_seen_hidden(0, 1, 0, 0); // starts with the dashboard shown
+		assert(!seen && webtrim_trim_now(0, 1500, seen));
+		seen = webtrim_seen_hidden(seen, 1, 1, 1); // hidden while the game runs
+		assert(seen && webtrim_trim_now(1, 1500, seen));
+		seen = webtrim_seen_hidden(seen, 1, 1, 0); // shown again
+		assert(seen && !webtrim_trim_now(0, 1500, seen));
+		assert(webtrim_step(webtrim_trim_now(0, 1500, seen), 0, 700, 700 * mb, 150, 1500) == -1);
+		seen = webtrim_seen_hidden(seen, 0, 1, 0); // the game ends
+		assert(!seen);
+		seen = webtrim_seen_hidden(seen, 1, 0, 0); // the next game starts shown, and trims again
+		assert(!seen && webtrim_trim_now(0, 1500, seen));
+		seen = webtrim_seen_hidden(0, 1, 0, 1); // a game that starts with the dashboard already hidden
+		assert(seen && !webtrim_trim_now(0, 1500, seen));
+	}
 	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 900) == 500 * mb); // all that is missing in one step
 	assert(webtrim_step(1, 0, 700, 700 * mb, 300, 1200) == 300 * mb); // or all that there is
 	assert(webtrim_step(1, 0, 890, 700 * mb, 300, 900) == (700 - WEBTRIM_STEP_MB) * mb);

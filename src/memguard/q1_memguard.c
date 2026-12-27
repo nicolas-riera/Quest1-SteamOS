@@ -38,7 +38,7 @@
 // waits for storage. What it does goes to the kernel log, which survives a reboot.
 //
 // It also puts Steam's and SteamVR's web UIs in a cgroup of their own and, when memory is short while the dashboard is
-// hidden, while a game wants memory, or while less than 1500 MB is available and no stream runs, has the kernel
+// hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -286,37 +286,9 @@ static void reclaim_to(const char *current, const char *memory_high, long long u
 		;
 }
 
-//! Whether a cgroup's processes include this program. A missing cgroup is none.
-static int cgroup_has_exe(const char *procs_path, const char *exe_name)
-{
-	char procs[12288];
-	const long got = read_into(procs_path, procs, sizeof(procs));
-	if (got < 0)
-		return 0;
-	for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
-		char link[32], exe[512];
-		snprintf(link, sizeof(link), "/proc/%s/exe", pid);
-		const ssize_t n = readlink(link, exe, sizeof(exe) - 1);
-		if (n <= 0)
-			continue;
-		exe[n] = 0;
-		if (webtrim_is_web(exe, exe_name))
-			return 1;
-	}
-	return 0;
-}
-
-//! Steam Link's client, before or after it is moved into the stream cgroup. A stream must not take the idle trim.
-static int webtrim_streaming(void)
-{
-	return cgroup_has_exe(WEBTRIM_SLICE "steam.service/main/cgroup.procs", "vrlink") ||
-	       cgroup_has_exe(WEBTRIM_SLICE "steam.service/.control/cgroup.procs", "vrlink") ||
-	       cgroup_has_exe(WEBTRIM_SLICE "steam.service/stream/cgroup.procs", "vrlink");
-}
-
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
-//! shown, and a step of its trimming if memory is short while it is hidden, while a game wants memory, or while
-//! less than 1500 MB is available and no stream runs.
+//! shown, and a step of its trimming if memory is short while it is hidden, or while a game wants memory and the
+//! dashboard has stayed shown since that game started.
 static void webtrim(double t, long avail_mb)
 {
 	static double hidden_since;
@@ -324,8 +296,9 @@ static void webtrim(double t, long avail_mb)
 	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	static int braking;
 	static pid_t braker;
+	static int seen_hidden;
+	static int was_game;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
-	const int streaming = webtrim_streaming();
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16];
 	long wanted = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? atol(asked) : 0;
@@ -335,8 +308,13 @@ static void webtrim(double t, long avail_mb)
 		snprintf(base, sizeof(base), WEBTRIM_SLICE "%s", w->unit);
 		snprintf(path, sizeof(path), "%s/main/cgroup.procs", base);
 		long got = read_into(path, procs, sizeof(procs) / 2);
-		if (got < 0)
+		if (got < 0) {
+			if (u == 0) { // Steam's unit is gone: a game it started is gone with it
+				seen_hidden = webtrim_seen_hidden(seen_hidden, wanted > 0, was_game, hidden);
+				was_game = wanted > 0;
+			}
 			continue; // stopped, or a unit that does not delegate (an older install)
+		}
 		// and those of its ExecStartPre/Post commands, which systemd keeps in ".control": vrwebhelper is started by
 		// the dashboard unit's `vrdash show`
 		snprintf(path, sizeof(path), "%s/.control/cgroup.procs", base);
@@ -347,6 +325,23 @@ static void webtrim(double t, long avail_mb)
 			snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/cgroup.procs", w->also);
 			if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
 				procs[got] = 0;
+		}
+		if (u == 0) { // a game Steam started, before the cgroup steps that can stop this unit's trim
+			if (wanted <= 0) {
+				char scan[12288];
+				memcpy(scan, procs, (size_t)got + 1);
+				for (char *pid = strtok(scan, "\n"); pid; pid = strtok(NULL, "\n")) {
+					char link[32], args[4096];
+					snprintf(link, sizeof(link), "/proc/%s/cmdline", pid);
+					const long size = read_into(link, args, sizeof(args));
+					if (size > 0 && webtrim_is_game(args, (size_t)size)) {
+						wanted = WEBTRIM_GAME_MB;
+						break;
+					}
+				}
+			}
+			seen_hidden = webtrim_seen_hidden(seen_hidden, wanted > 0, was_game, hidden);
+			was_game = wanted > 0;
 		}
 		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		if (mkdir(path, 0755) < 0 && errno != EEXIST)
@@ -365,13 +360,6 @@ static void webtrim(double t, long avail_mb)
 			exe[n] = 0;
 			if (webtrim_is_web(exe, w->exe))
 				write_str(path, pid);
-			if (wanted <= 0 && u == 0) { // Steam's own processes: a game among them?
-				char args[4096];
-				snprintf(link, sizeof(link), "/proc/%s/cmdline", pid);
-				const long size = read_into(link, args, sizeof(args));
-				if (size > 0 && webtrim_is_game(args, (size_t)size))
-					wanted = WEBTRIM_GAME_MB;
-			}
 		}
 		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		set_low(path, hidden ? w->hidden_low_mb : w->low_mb);
@@ -389,19 +377,15 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		// a game keeps the menus trimmed while it wants memory, seen or not: a flat game leaves the dashboard shown.
-		// With no game, less than 1500 MB available does the same, unless a stream is running. The keep values
-		// without a game stay 300 and 200: the step's aim is separate from what a game wants.
-		const long step_wanted = webtrim_step_wanted(wanted, avail_mb, streaming);
-		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, avail_mb, streaming),
+		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
+		// a hide, the player asked for them, and the trim stops.
+		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
 						   hidden ? t - hidden_since : 0, avail_mb, used,
-						   wanted > 0 ? w->game_keep_mb : w->keep_mb, step_wanted);
+						   wanted > 0 ? w->game_keep_mb : w->keep_mb, wanted);
 		if ((high >= 0) != trimming[u]) {
 			trimming[u] = high >= 0;
 			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,
-			    trimming[u] ? wanted > 0 ? "trimmed for a game"
-					: step_wanted > 0 ? "trimmed, memory is short"
-							  : "trimmed, memory is short and the dashboard hidden"
+			    trimming[u] ? wanted > 0 ? "trimmed for a game" : "trimmed, memory is short and the dashboard hidden"
 					: "no longer trimmed",
 			    used >> 20, avail_mb);
 		}
