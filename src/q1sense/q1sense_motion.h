@@ -56,8 +56,8 @@ struct Motion
 			return false;
 		double a[3], g[3], w[3];
 		for (int i = 0; i < 3; i++) {
-			a[i] = (in.accel[i] - cal.accel_bias[i]) * cal.accel_scale[i];
-			g[i] = (in.gyro[i] - cal.gyro_bias[i]) * cal.gyro_scale[i];
+			a[i] = ((double)in.accel[i] - cal.accel_bias[i]) * cal.accel_scale[i];
+			g[i] = ((double)in.gyro[i] - cal.gyro_bias[i]) * cal.gyro_scale[i];
 		}
 		ToBody(a, acc), ToBody(g, w);
 		fusion.Update(w, acc, any ? std::min(step / 3e6, 0.1) : 0);
