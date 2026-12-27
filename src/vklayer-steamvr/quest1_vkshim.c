@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include "quest1_names.h"
+#include "quest1_onequeue.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -1699,6 +1700,57 @@ static int placed_ext_ours(const char *name)
 	return 0;
 }
 
+// --- one queue for Steam's and SteamVR's browsers (quest1_onequeue.h) ----------------------------------------------------
+// A pointer for each name: behind a KHR name, Android's loader has a function that does nothing for an instance without that extension, and
+// ANGLE's and vrclient's instances are in one process.
+static PFN_vkGetPhysicalDeviceQueueFamilyProperties oq_families;
+static PFN_vkGetPhysicalDeviceQueueFamilyProperties2 oq_families2, oq_families2khr;
+static PFN_vkGetPhysicalDeviceFeatures2 oq_features2, oq_features2khr;
+
+static VKAPI_ATTR void VKAPI_CALL OqFamilies(VkPhysicalDevice pd, uint32_t *n, VkQueueFamilyProperties *f)
+{
+	oq_families(pd, n, f);
+	for (uint32_t i = 0; f && i < *n; i++)
+		onequeue_family(&f[i]);
+}
+
+#define OQ_FAMILIES2(name, real)                                                                                       \
+	static VKAPI_ATTR void VKAPI_CALL name(VkPhysicalDevice pd, uint32_t *n, VkQueueFamilyProperties2 *f)          \
+	{                                                                                                              \
+		real(pd, n, f);                                                                                        \
+		for (uint32_t i = 0; f && i < *n; i++)                                                                 \
+			onequeue_family(&f[i].queueFamilyProperties);                                                  \
+	}
+#define OQ_FEATURES2(name, real)                                                                                       \
+	static VKAPI_ATTR void VKAPI_CALL name(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)                      \
+	{                                                                                                              \
+		real(pd, f);                                                                                           \
+		onequeue_features(f);                                                                                  \
+	}
+OQ_FAMILIES2(OqFamilies2, oq_families2)
+OQ_FAMILIES2(OqFamilies2KHR, oq_families2khr)
+OQ_FEATURES2(OqFeatures2, oq_features2)
+OQ_FEATURES2(OqFeatures2KHR, oq_features2khr)
+
+//! These entry points in place of `next`, or `next`.
+static PFN_vkVoidFunction onequeue_proc(const char *name, PFN_vkVoidFunction next)
+{
+	if (!next || !onequeue_wanted(program_invocation_short_name))
+		return next;
+#define O(n, real, fn)                                                                                                 \
+	if (!strcmp(name, n)) {                                                                                        \
+		real = (__typeof__(real))next;                                                                          \
+		return (PFN_vkVoidFunction)fn;                                                                         \
+	}
+	O("vkGetPhysicalDeviceQueueFamilyProperties", oq_families, OqFamilies)
+	O("vkGetPhysicalDeviceQueueFamilyProperties2", oq_families2, OqFamilies2)
+	O("vkGetPhysicalDeviceQueueFamilyProperties2KHR", oq_families2khr, OqFamilies2KHR)
+	O("vkGetPhysicalDeviceFeatures2", oq_features2, OqFeatures2)
+	O("vkGetPhysicalDeviceFeatures2KHR", oq_features2khr, OqFeatures2KHR)
+#undef O
+	return next;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                              const VkAllocationCallbacks *alloc, VkDevice *out)
 {
@@ -1741,7 +1793,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 // absent from the driver, so the placed hook has to run even when next is NULL.
 static PFN_vkVoidFunction shim_proc(const char *name, PFN_vkVoidFunction next)
 {
-	next = emu_proc(name, next);
+	next = onequeue_proc(name, emu_proc(name, next));
 	PFN_vkVoidFunction w = no_mutable_proc(name, next);
 	if (w)
 		next = w;

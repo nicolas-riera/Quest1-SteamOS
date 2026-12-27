@@ -96,3 +96,18 @@ def test_a_linked_program(shim, tmp_path):
     r = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
     assert "vkCreateXlibSurfaceKHR was called" in r.stderr, r.stderr
+    browser = str(tmp_path / "steamwebhelper")  # the same program by the name of one that gets one queue (quest1_onequeue.h)
+    os.rename(exe, browser)
+    r = subprocess.run([browser], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_one_queue_for_the_browsers(tmp_path):
+    cc = find_compiler("c")
+    if not cc or not HEADERS:
+        pytest.skip("needs a C compiler and Q1_SDK_DIR")
+    exe = str(tmp_path / "onequeue")
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-Werror", "-I" + HEADERS + "/include", "-o", exe, D + "/test_onequeue.c"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=60).stdout == "ok\n"

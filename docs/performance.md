@@ -4,6 +4,16 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: three GPU queues where one is used
+
+ANGLE makes a queue for each of its three priorities, protected ones where the driver has protected memory. The Adreno driver takes 4 MB for each queue and 4.06 MB of secure memory for a protected one: 24.2 MB in
+Steam's browser process and 24.2 in its GPU process, which no swap takes. No page of Steam's asks for another priority or for a protected context. The shim shows both web UIs one queue and no protected memory
+(`src/vklayer-steamvr/quest1_onequeue.h`); ANGLE then puts all three priorities on that one.
+
+By turns, as it was and with one queue, twice each: 56.5 MB of queues to 16.0, of these 24.4 secure to none, both times. The popup opened after 1372, 1143, 1602, 1070, 1049 and 2119 ms as it was, after 1148, 1153,
+887, 1145, 1153 and 1131 with one queue: not slower. What Steam's GPU process holds besides moves by more than these 40 MB from round to round, so "available" does not show them.
+
+
 ## 2026-12-27: Steam's own start: 50 MB of zeros
 
 Steam's client and its browser process talk through two rings of 25 MB in `/dev/shm`. The browser makes them and writes zeros over the whole of each, which are zeros already. After a quarter of an hour the messages
