@@ -12,9 +12,11 @@
 // PERFHUD_DIST (m, 1.0), PERFHUD_X, PERFHUD_Y (m, -0.28 / 0.22: top left of the view), PERFHUD_WIDTH (m, 0.26),
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.
 // It also ends game launches that died before connecting to SteamVR (launch_watch.h): of our tools it is the one always
-// connected, so this costs no process.
+// connected, so this costs no process. For the same reason it turns a ring while the menu is on its way (menu_coming.h).
 #include "frame_gpu.h"
 #include "launch_watch.h"
+#include "menu_coming.h"
+#include "../steamvr-quest1/web_away.h"
 
 #include <openvr.h>
 
@@ -273,6 +275,112 @@ static void WatchLaunches(LaunchWatch &w)
 		perror("perfhud: --end-launch");
 }
 
+static VROverlayHandle_t Picture(const char *key, const std::vector<uint8_t> &px, int size, float width, int order)
+{
+	VROverlayHandle_t h = k_ulOverlayHandleInvalid;
+	const std::string file = std::string("/dev/shm/") + key + ".tga";
+	WriteTga((file + ".tmp").c_str(), file.c_str(), px, size, size);
+	VROverlay()->CreateOverlay(key, "Menu", &h);
+	VROverlay()->SetOverlayWidthInMeters(h, width);
+	VROverlay()->SetOverlayFlag(h, VROverlayFlags_SortWithNonSceneOverlays, true);
+	VROverlay()->SetOverlaySortOrder(h, order);
+	VROverlay()->SetOverlayFromFile(h, file.c_str());
+	return h;
+}
+
+//! Whether a controller points at an overlay, along the ray of SteamVR's own laser (its model's "tip")
+static bool PointedAt(VROverlayHandle_t overlay, VROverlayIntersectionResults_t &hit)
+{
+	TrackedDevicePose_t poses[k_unMaxTrackedDeviceCount];
+	VRSystem()->GetDeviceToAbsoluteTrackingPose(TrackingUniverseStanding, 0, poses, k_unMaxTrackedDeviceCount);
+	for (const ETrackedControllerRole role : {TrackedControllerRole_RightHand, TrackedControllerRole_LeftHand}) {
+		const TrackedDeviceIndex_t i = VRSystem()->GetTrackedDeviceIndexForControllerRole(role);
+		if (i >= k_unMaxTrackedDeviceCount || !poses[i].bPoseIsValid)
+			continue;
+		const auto &p = poses[i].mDeviceToAbsoluteTracking.m;
+		HmdMatrix34_t tip = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+		char model[k_unMaxPropertyStringSize] = "";
+		VRSystem()->GetStringTrackedDeviceProperty(i, Prop_RenderModelName_String, model, sizeof(model));
+		VRControllerState_t state = {};
+		RenderModel_ControllerMode_State_t mode = {};
+		RenderModel_ComponentState_t part;
+		if (*model && VRRenderModels()->GetComponentState(model, k_pch_Controller_Component_Tip, &state, &mode, &part))
+			tip = part.mTrackingToComponentLocal;
+		VROverlayIntersectionParams_t ray = {};
+		ray.eOrigin = TrackingUniverseStanding;
+		for (int r = 0; r < 3; r++) {
+			ray.vSource.v[r] = p[r][0] * tip.m[0][3] + p[r][1] * tip.m[1][3] + p[r][2] * tip.m[2][3] + p[r][3];
+			ray.vDirection.v[r] = -(p[r][0] * tip.m[0][2] + p[r][1] * tip.m[1][2] + p[r][2] * tip.m[2][2]);
+		}
+		if (VROverlay()->ComputeOverlayIntersection(overlay, &ray, &hit))
+			return true;
+	}
+	return false;
+}
+
+//! Half a second, with the ring turned and its cross looked after meanwhile if the menu is on its way
+static void HalfASecond(MenuComing &menu)
+{
+	static const char kGame[] = "/run/user/1000/encore-game";
+	static VROverlayHandle_t ring = k_ulOverlayHandleInvalid, cross = k_ulOverlayHandleInvalid, dot = k_ulOverlayHandleInvalid;
+	static bool shown = false, crossed = false;
+	static Dwell dwell;
+	static HmdMatrix34_t at;
+	if (!menu.Update(!access(q1away::kAway, F_OK), !access(q1away::kAsked, F_OK), VROverlay()->IsDashboardVisible(), Now())) {
+		if (shown)
+			for (VROverlayHandle_t h : {ring, cross, dot})
+				VROverlay()->HideOverlay(h);
+		shown = crossed = menu.ended = false;
+		usleep(500000);
+		return;
+	}
+	if (ring == k_ulOverlayHandleInvalid) {
+		ring = Picture("quest1.menucoming", Ring(128), 128, 0.2f, 91);
+		cross = Picture("quest1.menucross", Cross(128), 128, 0.12f, 92);
+		dot = Picture("quest1.menudot", Dot(32), 32, 0.012f, 93);
+	}
+	if (!shown) { // where the player looks now, and it stays there: a cross that follows the head cannot be pointed at
+		TrackedDevicePose_t head[1];
+		VRSystem()->GetDeviceToAbsoluteTrackingPose(TrackingUniverseStanding, 0, head, 1);
+		const auto &p = head[0].mDeviceToAbsoluteTracking.m;
+		const float n = std::max(0.01f, std::hypot(p[0][2], p[2][2])), bx = p[0][2] / n, bz = p[2][2] / n; // backwards, level
+		at = {{{bz, 0, bx, p[0][3] - 1.2f * bx}, {0, 1, 0, p[1][3] - 0.2f}, {-bx, 0, bz, p[2][3] - 1.2f * bz}}};
+		VROverlay()->SetOverlayTransformAbsolute(cross, TrackingUniverseStanding, &at);
+	}
+	for (int i = 0; i < 20; i++) {
+		const float a = (float)std::fmod(Now(), 1.0) * -2 * (float)M_PI, c = std::cos(a), s = std::sin(a); // a turn a second
+		HmdMatrix34_t m = at;
+		for (int r = 0; r < 3; r++)
+			m.m[r][0] = at.m[r][0] * c + at.m[r][1] * s, m.m[r][1] = at.m[r][1] * c - at.m[r][0] * s;
+		VROverlay()->SetOverlayTransformAbsolute(ring, TrackingUniverseStanding, &m);
+		const long game = i ? 0 : EncoreGame(kGame);
+		if (!shown)
+			VROverlay()->ShowOverlay(ring);
+		if (game && !crossed && !menu.ended)
+			VROverlay()->ShowOverlay(cross), crossed = true;
+		shown = true;
+		VROverlayIntersectionResults_t hit;
+		const bool on = crossed && PointedAt(cross, hit);
+		if (on) {
+			HmdMatrix34_t d = at;
+			for (int r = 0; r < 3; r++)
+				d.m[r][3] = hit.vPoint.v[r];
+			VROverlay()->SetOverlayTransformAbsolute(dot, TrackingUniverseStanding, &d);
+		}
+		if (crossed)
+			on ? VROverlay()->ShowOverlay(dot) : VROverlay()->HideOverlay(dot);
+		const double done = dwell.Update(on, Now());
+		VROverlay()->SetOverlayWidthInMeters(cross, 0.12f + 0.05f * (float)done);
+		if (done >= 1) {
+			if (const long pid = EncoreGame(kGame))
+				kill((pid_t)pid, SIGTERM), fprintf(stderr, "perfhud: the game is ended by the cross\n");
+			VROverlay()->HideOverlay(cross), VROverlay()->HideOverlay(dot); // the ring goes on: the menu comes
+			menu.ended = true;
+		}
+		usleep(25000);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "--end-launch"))
@@ -344,8 +452,9 @@ int main(int argc, char **argv)
 	std::vector<uint8_t> px;
 	const char *tmp = "/dev/shm/q1-perfhud.tga.tmp", *dst = "/dev/shm/q1-perfhud.tga";
 	LaunchWatch launches;
+	MenuComing menu;
 	for (;;) {
-		usleep(500000);
+		HalfASecond(menu);
 		WatchLaunches(launches);
 		if (fixedLevel >= 0) {
 			level = fixedLevel;

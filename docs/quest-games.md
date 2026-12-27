@@ -66,7 +66,8 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Hand Physics Lab | | 43 to 45, all that it makes | bound by its own main thread; 51 to 55 with the panels at 60 Hz ("Hand Physics Lab's 45", below) |
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
-| Pistol Whip | - | its first picture after 61 s, and no other | needs more memory than there is, issue #211 |
+| Pistol Whip | - | 71 to 72, its first after 45 s | needs nearly all the memory: "If a game does not fit", below |
+| Gorilla Tag | - | 52 to 67, its first after 66 s | the same, and "Gorilla Tag stood still", below; alone in its first room, no other player |
 | Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
 | SweeperVR | | 72 | |
 | First Steps With Hand Tracking | | 71 to 72 | |
@@ -74,15 +75,24 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Elixir | | 70 to 71 | |
 | V-Speedway | | 70 to 71 | black before "A layer that the engine draws reads the game's texture itself", below |
 | Ancient Dungeon (beta) | | 70 to 71 | |
+| Demeo | | 72 | |
+| Flight 74 | | 71 | |
+| Hibow | | 69 to 70 | |
 | MultiBrush | | 60 to 71 | |
 | Tiny Castles | | 65 | |
 | Gravity Sketch | | 58 to 59 | |
 | Le Secret de Retropolis | | 48 to 58, of the 63 that it makes | |
+| GOLF+ | | 48 to 72, less as it loads | |
+| SeeSignal (demo) | | 49 to 51 | |
+| Epic Roller Coasters | | 38 to 66, less as it loads | 8 MB left at the least |
 | Open Brush | | 42 to 47 | bound by its own main thread |
 | VR Blast | | 29 to 30 | bound by the GPU, by its own making: below |
+| FitXR | | 29 to 43 | bound by its main and render threads |
 | Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
-| Z-Race (demo) | | - | needs more memory than there is, issue #211 |
+| Z-Race (demo) | | 51 to 69 | needs nearly all the memory, as Pistol Whip; closed itself before "An app that may not know who plays", below |
+| Eleven Table Tennis | | - | ends as it loads OVRPlugin on its loading thread, issue #284 |
 | VR Warmup | | - | made with Godot: ends as Venture hands it no `GL` object |
+| VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
 | YouTube VR | | - | "What Venture lacks of Android", below |
 | Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
 | Neverboard | | - | its servers are gone |
@@ -367,10 +377,10 @@ batches a second either way. Whether it was behind at all in these runs was not 
 **CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
 a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
 
-### The game's own frames, worn (2026-12-25)
 **Gorilla Tag stood still (2026-12-27).** It passed Meta's check, had its settings from its maker's servers, and showed nothing more: its render thread waited in the frame's End for the host's next frame, and the thread that begins that one waited for the lock of the Vulkan queue, which the render thread held. A Vulkan game of
 VrApi's holds it from the copy of its pictures on; it only came to this when it drew slowly for the first time, as a quick game does not go on beside the wait: Phantom never did. Now the lock is left before End, which takes it itself for the host's own (`patches/40-queue-before-end.patch`).
 
+### The game's own frames, worn (2026-12-25)
 
 The owner wore it and was far from 72, worst in the menu, with skipped pictures that made the view tremble. Our figure of that hour was 71.8: vrcompositor's rate, which shows a picture at each of its vblanks,
 new or not. SteamVR's own count for the second run: 9847 presents, 5274 dropped, 5111 reprojected.
@@ -680,8 +690,7 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
 - Under 80 MB when that is a danger (2026-12-26, below), or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
-- **If a game does not fit**: end Steam's web interface while it runs. Steam starts it again within 5 s by itself, so it takes a hold (its start delayed while `encore-wants-mb` exists), and the dashboard then opens late.
-  Not done: to be decided with the first game that needs it.
+- **If a game does not fit**, Steam's and SteamVR's web interfaces are ended while it runs (2026-12-27, [performance.md](performance.md), "a game that needs nearly all of the memory has it").
 
 **A game that takes memory faster than it is compressed (2026-12-26).** The Synth Riders demo and Pistol Whip, started from Steam, were ended 13 and 24 s after they came in front, before their first page: `q1-memguard` saw 49 and 65 MB available for 2 s. That was no danger: 5.7 GB
 of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from storage [M]. The interfaces had nothing left to give (21 and 123 MB), and the game took 50 MB a second, faster than the kernel compresses. Two changes:

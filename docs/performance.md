@@ -22,6 +22,33 @@ Two of its runs stayed as before, not explained: they were the first two after a
 
 **Tried and left out**: the same for the panel read from its own texture (`quest1_page_spv.h`), the polynomials alone in the old way, and in the stream's copy (`nv12_key.frag`). None gave a gain, and the last put colours up to 22 steps off at the key's edges, which the test caught.
 
+## 2026-12-27: a game that needs nearly all of the memory has it
+
+Pistol Whip was ended 45 to 80 s after each start, Gorilla Tag and the Z-Race demo before their first picture (issue #211). What a game takes is its own: Pistol Whip has 1.4 GB of textures, which belong to the GPU and are never swapped, and 1.3 GB beside them. The rest of the system is 1.6 GB, and what could still
+give way in it was what nobody sees while a game runs: Steam's and SteamVR's web UIs. Trimmed to nothing they still held some 550 MB [M]: the textures of their pages, most of them never shown, their code, and their pages in zram.
+
+**Now** `q1-memguard` ends their processes before it ends a game (`webaway_ends`, `src/memguard/q1_webtrim.h`): while a game runs and the dashboard is hidden, under 100 MB available, when the game's own memory has been held back for 8 s in all, when less than 200 have been for 3 s and more than 100 pages a second come back from storage, or when a program was about to be ended. Steam and vrserver start
+them again at once, so their starters wait while `/run/quest1-web-away` is there: Steam's in our library that Steam loads (`src/memtrim`), SteamVR's in its script (`device/holo-steamvr.sh`). The file goes as the game ends or as the dashboard is opened.
+
+Pistol Whip, started from Steam, the panels lit, nobody wearing it [M]:
+
+| | Available when it had loaded | Shown a second |
+| --- | --- | --- |
+| As it was | ended after 45 to 80 s | - |
+| The web UIs' pages on the storage (800 MB, tried and left out) | ended after 76 s | - |
+| Steam's web UI ended | ended after 60 s | - |
+| Both web UIs ended | 300 MB, for as long as it ran | 71.8, no late picture in 5000 |
+
+Gorilla Tag the same way: 133 MB available before, 740 MB two seconds after, 52 to 67 pictures a second.
+
+**What it costs**: the menu. Steam's page answers 6 s after such a game has ended. Over the running game SteamVR does nothing at a press of the menu's button while they are away, so our driver leaves a file at that press (`src/steamvr-quest1/web_away.h`), `q1-memguard` lets them start, and the dashboard opens by itself once Steam's page is
+there: 20.8 and 29.0 s after the press over the Z-Race demo, which went on at 42 to 48 pictures a second with 178 MB available at the least [M, simulated presses; issue #282]. A ring turns in front of the player until it is there, and a cross in it ends the game once a controller has pointed at it for a second (`src/q1perfhud/menu_coming.h`: SteamVR's own laser is for the dashboard alone). They stay for a minute at least. A game that fits never comes to any of this.
+
+**The file cache goes too as a game starts** (`WEBTRIM_DROP`). Each unit and each ssh session that has ended leaves a memory cgroup behind for as long as pages are charged to it, 594 of them after four hours of work on the headset, and what the kernel takes from a cgroup at first is a 4096th of each of its lists: nothing, for a list under 16 MB. So
+530 MB of files that nobody read stayed, counted as available, and all that was needed came from the one large cgroup, the game's. Pistol Whip read 10,000 to 18,000 pages a second back from zram as it loaded with 520 MB "available", 300 to 4,000 without them. How much it brings on a headset that was just started is not measured.
+
+**A game killed with Steam left its wish behind**: `encore-wants-mb` stayed, and the menus were pressed into zram as if a game ran, until the next one. The wish counts while the process that made it lives (`webtrim_wanted`).
+
 ## 2026-12-27: SteamVR's web UI was never trimmed again after it had ended once
 
 When `vrwebhelper` ends (a crash, memory running out), `vrdashboard-run` ends the dashboard left without it and vrserver starts a new one, in its own cgroup, `quest1-steamvr.service`.

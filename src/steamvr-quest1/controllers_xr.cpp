@@ -20,6 +20,7 @@ struct Hand
 	bool systemIgnored = false; //!< this press of the system button is ignored (it began while moving)
 	bool systemWasDown = false;
 	q1game::Press menu; //!< the left button: the game's or the system's (quest_game.h)
+	q1away::Button awayButton;
 	double lastValid = -10;
 	bool wasValid = false;
 	q1kind::Shown kind; //!< which controller it is, the Quest 1's or the Quest 2's

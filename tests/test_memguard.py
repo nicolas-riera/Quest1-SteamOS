@@ -103,3 +103,15 @@ def test_webtrim_flag_is_the_drivers(root):
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert 'kDashboardHidden[] = "%s"' % flag in driver
     assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver
+
+
+def test_steamvr_s_web_ui_waits_for_the_file_that_the_guard_makes(root):
+    """The other starter, Steam's, takes the name from the header itself (src/memtrim)."""
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    file = header.split('#define WEBAWAY_FILE "')[1].split('"')[0]
+    assert "while [ -e %s ]; do" % file in (Path(root) / "device/holo-steamvr.sh").read_text(encoding="utf-8")
+    button = (Path(root) / "src/steamvr-quest1/web_away.h").read_text(encoding="utf-8")
+    asked = header.split('#define WEBAWAY_ASKED "')[1].split('"')[0]
+    assert '*kAway = "%s", *kAsked = "%s"' % (file, asked) in button
+    assert "if rm %s 2>/dev/null" % asked in (Path(root) / "device/holo-steamvr.sh").read_text(encoding="utf-8")
+    assert "access(WEBAWAY_FILE, F_OK)" in (Path(root) / "src/memtrim/quest1_memtrim.c").read_text(encoding="utf-8")

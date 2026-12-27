@@ -17,6 +17,8 @@
 // It also keeps steamwebhelper's browser process from freeing a VR overlay's texture holder twice
 // (quest1_overlayholder.c), and makes its uploads of the VR pages plain copies (quest1_overlayupload.c); both are
 // included below: one translation unit.
+//
+// And it holds back a UI that q1-memguard ended to make room for a game (WEBAWAY_FILE, src/memguard/q1_webtrim.h).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -26,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../memguard/q1_webtrim.h"
 #include "quest1_overlayholder.c"
 #include "quest1_overlayupload.c"
 
@@ -137,6 +140,9 @@ __attribute__((constructor)) static void init(void)
 		}
 	}
 	overlayupload_on = browser;
-	if (browser)
+	if (browser) {
+		while (access(WEBAWAY_FILE, F_OK) == 0) // Steam starts its UI again at once
+			usleep(200000);
 		overlayholder_init();
+	}
 }

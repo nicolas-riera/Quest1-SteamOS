@@ -108,6 +108,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_page_ring.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
+    ("src/q1perfhud/test_menu_coming.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_hold.cpp", "c++", ["-std=c++17"]),
@@ -119,6 +120,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_draw.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_web_away.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_dash_close.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_rate_choice.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
@@ -170,6 +172,8 @@ POSIX_ONLY = {
     "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
+    "src/q1perfhud/test_menu_coming.cpp": "it makes its files in a mkdtemp() folder",
+    "src/steamvr-quest1/test_web_away.cpp": "it makes its files in a mkdtemp() folder",
     "src/vklayer-steamvr/test_rate_lock.c": "the two sides share a page with mmap",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",

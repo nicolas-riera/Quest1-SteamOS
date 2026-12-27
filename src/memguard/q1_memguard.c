@@ -286,6 +286,37 @@ static void reclaim_to(const char *current, const char *memory_high, long long u
 		;
 }
 
+static int is_alive(long pid)
+{
+	return kill((pid_t)pid, 0) == 0 || errno != ESRCH;
+}
+
+static int web_gaming, web_hidden; //!< what webtrim() saw last
+static int web_braked_s;	   //!< the seconds that this game's own memory has been held back
+
+//! The web UIs' processes, ended together (webaway_ends in q1_webtrim.h).
+static void end_web_uis(long avail_mb, double rate)
+{
+	int n = 0;
+	unlink(WEBAWAY_ASKED);
+	const int fd = open(WEBAWAY_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return; // they would be back at once
+	close(fd);
+	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
+		char path[192], procs[8192];
+		if (strcmp(WEBTRIM_UNITS[u].group, "webui"))
+			continue;
+		snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/webui/cgroup.procs", WEBTRIM_UNITS[u].unit);
+		if (read_into(path, procs, sizeof(procs)) <= 0)
+			continue;
+		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n"))
+			n += atoi(pid) > 1 && kill((pid_t)atoi(pid), SIGKILL) == 0;
+	}
+	say("%ld MB available, %.0f storage faults/s: the web UIs make room for a game, %d processes ended until it is over or the dashboard is opened\n", avail_mb,
+	    rate, n);
+}
+
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
 //! shown, and a step of its trimming if memory is short while it is hidden.
 static void webtrim(double t, long avail_mb)
@@ -297,8 +328,9 @@ static void webtrim(double t, long avail_mb)
 	static pid_t braker;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
-	char asked[16];
-	long wanted = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? atol(asked) : 0;
+	char asked[16], game[16];
+	const char *const a = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? asked : NULL;
+	long wanted = webtrim_wanted(a, a && read_into(WEBTRIM_GAME_PID, game, sizeof(game)) > 0 ? game : NULL, is_alive);
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
 		char base[128], path[192], procs[12288], val[64];
@@ -380,7 +412,21 @@ static void webtrim(double t, long avail_mb)
 		}
 		reclaimer[u] = pid > 0 ? pid : 0;
 	}
-	gaming = wanted > 0;
+	static pid_t dropper;
+	if (dropper > 0 && waitpid(dropper, NULL, WNOHANG) != 0)
+		dropper = 0;
+	if (wanted > 0 && !gaming && dropper <= 0) {
+		say("a game starts: the file cache is given back (%ld MB available)\n", avail_mb);
+		dropper = fork();
+		if (dropper == 0) {
+			const struct sched_param normal = {.sched_priority = 0};
+			sched_setscheduler(0, SCHED_OTHER, &normal);
+			_exit(write_str(WEBTRIM_DROP, "1") == 0 ? 0 : 1);
+		}
+	}
+	gaming = web_gaming = wanted > 0;
+	web_hidden = hidden;
+	web_braked_s = gaming && hidden ? web_braked_s + (braking != 0) : 0;
 
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
@@ -426,11 +472,12 @@ int main(void)
 	say("watching: MemAvailable under %d MB for %d s, under %d MB with %d storage faults/s for %d s, or under %d MB with %d for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S, MIRE_MB, MIRE_FAULTS, MIRE_S);
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
-	double low_since = 0, thrash_since = 0, mire = 0, quiet_until = 0, logged_at = 0;
+	double low_since = 0, thrash_since = 0, mire = 0, quiet_until = 0, logged_at = 0, web_kept_until = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
-	int nothing_logged = 0;
+	int nothing_logged = 0, web_away = 0;
+	unlink(WEBAWAY_FILE); // (one before this ended while a game ran)
 	for (;;) {
 		usleep(POLL_MS * 1000);
 		if (read_into("/proc/meminfo", meminfo, sizeof(meminfo)) <= 0 ||
@@ -460,7 +507,24 @@ int main(void)
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
-		if ((!low && !thrash && !mired) || t < quiet_until)
+		const int asked = web_away && access(WEBAWAY_ASKED, F_OK) == 0; // (vrwebhelper.sh takes that file away)
+		if (web_away && (asked || !web_gaming || !web_hidden)) {
+			unlink(WEBAWAY_FILE);
+			web_away = 0;
+			web_kept_until = asked ? t + WEBAWAY_KEPT_S : 0;
+			say("%s: the web UIs start again (%ld MB available)\n", asked ? "the menu is asked for" : "the game is over", avail_mb);
+		}
+		if (t < quiet_until)
+			continue;
+		if (webaway_ends(web_gaming, web_hidden, web_away || t < web_kept_until, avail_mb, thrash_since && n >= WINDOW ? t - thrash_since : 0,
+				 rate, web_braked_s, low || thrash || mired)) {
+			end_web_uis(avail_mb, rate);
+			web_away = 1;
+			low_since = thrash_since = mire = 0;
+			quiet_until = t + WEBAWAY_COOLDOWN_S;
+			continue;
+		}
+		if (!low && !thrash && !mired)
 			continue;
 
 		char comm[64] = "?";

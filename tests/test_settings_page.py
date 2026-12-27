@@ -75,7 +75,7 @@ def install_controls(root, steamvr, component=None):
 
 @pytest.fixture
 def steamvr(tmp_path):
-    edited = "QUEST1_STEAMVR_COMPAT libquest1_texhold QUEST1_TRACKEDCAM_SHIM"  # the other edits' marks: already made
+    edited = "QUEST1_STEAMVR_COMPAT libquest1_texhold QUEST1_TRACKEDCAM_SHIM quest1-web-away"  # the other edits' marks: already made
     for name, text in {"bin/linuxarm64/vrcompositor-launcher.sh": edited, "bin/vrwebhelper/linuxarm64/vrwebhelper.sh": edited,
                        "resources/safe_mode_driver_whitelist.json": '{"drivers": ["quest1"]}', RENDERER_FILE: RENDERER}.items():
         p = tmp_path / name
