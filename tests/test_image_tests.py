@@ -4,6 +4,7 @@ What only a GitHub run checks: the mounts, chroot, ldd, pacman and the container
 """
 import argparse
 import gzip
+import json
 import os
 import stat
 import struct
@@ -305,3 +306,57 @@ def test_expected_failed_are_units_we_install():
     assert it.EXPECTED_FAILED
     for unit in it.EXPECTED_FAILED:
         assert unit in text, unit
+
+
+# --- an updated system against a fresh install ---------------------------------------------------------------------
+
+def tree(files, ours=(), packages=()):
+    return {"files": files, "ours": list(ours), "packages": list(packages)}
+
+
+def test_an_updated_system_that_differs_from_a_fresh_one_fails():
+    same = {"usr/local/bin/tool": "f755:a", "etc/systemd/system/a.service": "f644:b", "usr/share/x.cache": "f644:c"}
+    ours = ["usr/local/bin/tool", "usr/share/applications/ours.desktop"]
+    assert it.compare_trees(tree(same, ours), tree(dict(same), ours)) == ([], [])
+    updated = dict(same, **{"usr/local/bin/tool": "f755:old",              # not renewed
+                            "etc/systemd/system/gone.service": "f644:d",   # left over from the release
+                            "usr/share/applications/ours.desktop": "f644:e",  # recorded as ours, anywhere
+                            "usr/share/x.cache": "f644:other",             # a cache: listed, no failure
+                            "etc/passwd": "f644:f", "etc/ssh/ssh_host_key": "f600:g",
+                            "usr/lib/quest1/components.json": "f644:h"})
+    bad, other = it.compare_trees(tree(same, ours), tree(updated, ours))
+    assert bad == ["/etc/systemd/system/gone.service only in the updated system", "/usr/local/bin/tool differs",
+                   "/usr/share/applications/ours.desktop only in the updated system"]
+    assert other == ["/usr/share/x.cache differs"]
+
+
+def test_compare_reports_and_fails(tmp_path):
+    for name, sig in (("fresh", "f755:a"), ("updated", "f755:b")):
+        (tmp_path / name).write_text(json.dumps(tree({"usr/local/bin/tool": sig})), encoding="utf-8")
+    a = argparse.Namespace(fresh=str(tmp_path / "fresh"), updated=str(tmp_path / "updated"))
+    assert it.cmd_compare(a) == 1
+    a.updated = a.fresh
+    assert it.cmd_compare(a) == 0
+
+
+def test_every_file_of_the_native_archive_must_be_installed(tmp_path):
+    import io
+    import tarfile
+    root, arc = tmp_path / "root", tmp_path / "native.tar"
+    files = {"usr/local/bin/tool": b"tool\n", "data/local/tmp/tap.so": b"tap\n"}
+    with tarfile.open(arc, "w") as t:
+        for name, data in files.items():
+            m = tarfile.TarInfo("./" + name)
+            m.size = len(data)
+            t.addfile(m, io.BytesIO(data))
+    for name, data in files.items():
+        p = root / ("usr/lib/quest1/seed/" + name if name.startswith("data/") else name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    r = it.Report("t")
+    it.check_native(r, str(root), str(arc))
+    assert not r.failed(), r.rows
+    (root / "usr/local/bin/tool").write_bytes(b"older\n")
+    r = it.Report("t")
+    it.check_native(r, str(root), str(arc))
+    assert r.failed() and "/usr/local/bin/tool differs" in r.rows[0][2]

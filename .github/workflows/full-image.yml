@@ -28,6 +28,7 @@ on:
     branches: [main]
     paths:
       - 'tools/ci/image_tests.py'
+      - 'tools/headset-dev/parity.py'
       - 'tools/ci/repair_check.sh'
       - 'tools/vm/**'
       - '.github/workflows/full-image.yml'
@@ -161,7 +162,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 30
         run: |
-          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS"
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" \
+            --native "$PRE/native-arm64.tar.zst"
 
       - name: Boot the userspace in a container
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -301,6 +303,22 @@ jobs:
           V=2-$(jq -r '.commit[:7]' "$PRE/manifest.json")
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" --version "$V"
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot --raw "$RAW" --work "$TESTS" --timeout 900
+
+      # what a headset that updates ends with must be what a new one gets (docs/updates.md, "Parity"); the two share the
+      # runner's disk one after the other, and this job ends before the other one (its virtual machine takes longer)
+      - name: A fresh install of the same version, and the two compared
+        if: ${{ !cancelled() && steps.update.outcome == 'success' }}
+        timeout-minutes: 90
+        run: |
+          sudo python3 tools/ci/image_tests.py tree --raw "$RAW" --work "$TESTS" --out "$Q1/updated.json" \
+            --version "2-$(jq -r '.commit[:7]' "$PRE/manifest.json")"
+          rm -f "$RAW"; truncate -s 56092471296 "$RAW"
+          LOOP=$(sudo losetup -f --show "$RAW")
+          sudo python3 installer/update.py fresh --device "$LOOP" --accept-wipe --base http://127.0.0.1:8126/ours/ |
+            { grep -v '^@progress' || true; }
+          sudo losetup -d "$LOOP"; sync
+          sudo python3 tools/ci/image_tests.py tree --raw "$RAW" --work "$TESTS" --out "$Q1/fresh.json"
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py compare "$Q1/fresh.json" "$Q1/updated.json"
 
       - name: Delete everything
         if: always()

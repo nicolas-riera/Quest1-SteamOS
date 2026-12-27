@@ -414,3 +414,46 @@ python3 tools/vm/vm.py initrd rd.gz boot.img --tree .
 python3 tools/vm/vm.py run base.raw --kernel kernel-out/Image.vm --initrd rd.gz --log boot.log --timeout 600
 python3 tools/vm/vm.py cuts base.raw ... --job update.sh --share DIR --times 9    # the power cut at random moments
 ```
+
+## Parity: the headset, the repository, a fresh install, an update (2026-12-27)
+
+Several times something worked on the development headset only, because a file, a setting or a build had been put there by
+hand. A fresh or an updated headset then lacked it, or had an older one.
+
+| Kind of fault | Seen | What catches it now |
+| --- | --- | --- |
+| State made by hand that no script makes (the `/system` mount point, `/etc/quest1-tracking`, a masked unit, `/usr/bin/steam`) | 2026-11-21, 12-18, 12-23 | `image_tests.py` (its required list, units' programs) for what it names; `parity.py` for the rest, on a headset that has the hand's file |
+| A program built or copied by hand, not in the archive or not installed (Encore, the WMR shim, fastfetch) | 2026-12-19, 12-24, 12-25 | `tests/test_packed.py`; `image_tests.py static --native` (every file of the archive installed); `parity.py` |
+| A binary that only the real build gets wrong (`sqrtf`, atomics) | 2026-11-21, 12-23 | `tests/test_bionic_symbols.py`, the build itself |
+| A script that needs a file a new system has not (`set -e`, Wi-Fi, time zone) | 2026-12-18, 12-20 | the full-image check's fresh install; `tests/test_shell_set_e.py`. What only shows at run time on a first start (boundary, Steam's welcome, settings): **not caught**, installer/README.md says how to replay one |
+| An update that does not renew, or does not remove, what a fresh install would not have | hidden until 2026-12-27 | the fresh-against-updated comparison (below) for what differs since the last release; `parity.py` on an older headset |
+| A file put by hand, later shipped as it was: in no record, so never removed again | 2026-12-27, 168 files on the development headset | `parts.py record()` takes it for ours in the folders where only the install writes; elsewhere `parity.py` lists it |
+| Left in `/run` (a bench's drop-in that makes something work) | often | `parity.py` |
+| A kernel started from RAM instead of the installed one | often | `parity.py` |
+
+Not caught by anything off the headset: what a person wearing it sees, choices made in Steam's or SteamVR's settings (they
+are the user's, in `/home`), and the muted or unmuted state of a device.
+
+### `tools/headset-dev/parity.py`
+
+```sh
+python3 tools/headset-dev/parity.py                                    # the headset on USB, against HEAD
+python3 tools/headset-dev/parity.py --native native-arm64.tar.zst      # the version's own archive: its binaries verified too
+```
+
+It reads only, over ssh, about 10 s. Never `/home`, `/var`, Wi-Fi profiles or keys. Exit status 0: the same; 1: something
+differs; 2: nothing differs but some files could not be verified. What is expected comes from the install's own records on the
+headset (`usr/lib/quest1/manifest.json`: every file our component wrote, with its hash, since 2026-12-27; `ours.json`,
+`files-frame.json`, the seeds, pacman's database) and from the repository; there is no list of files to keep up to date.
+Anything under `/usr` or `/opt` newer than the version was put there after it. A version installed before the manifest
+needs `--native` for its binaries (the release's file: it is checked against the version's key), and the files its scripts
+generate are listed as not verified. The allowlist is in the script, one reason per line.
+
+### Fresh install against update (full-image.yml, job `from-release`)
+
+After the last release was installed and updated to the version under test, that version is installed from scratch on the
+same runner and the two version folders are compared (`image_tests.py tree`, `compare`). A file of ours (recorded by either
+install, or where only the install writes) that differs, is only there once or only there the other time fails; packages,
+Valve's files and caches are listed. A component whose way of being put in place changed without its key changing
+(`parts.py` `RECIPE`) shows here: installed headsets never run it again.
+

@@ -291,6 +291,10 @@ expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. It has r
 A build that compiles proves nothing here. **Check every change on the headset** before you call it done, with a
 measurement, and say what you checked and what you didn't.
 
+- **Parity first and last**: `python3 tools/headset-dev/parity.py` (read only; `--native` with the version's archive) lists
+  what the headset has that the repository would not give it, and the reverse. Before calling something done, nothing is
+  left that you put there by hand: it is in `device/` or `src/`, or it is gone (docs/updates.md, "Parity").
+
 - **Logs**: the layer writes one file per process, e.g. `/tmp/quest1-compat-vrcompositor.log` (its `display:`
   lines give vrcompositor's fps); `journalctl -u monado`, `-u steam`; SteamVR's own logs in `/tmp/steamvr/logs`
   (since 2026-12-22); `/run/q1-restarts.log`. Crashes: `dmesg | grep q1-core` and the compressed dumps in
