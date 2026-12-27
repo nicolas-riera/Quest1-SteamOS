@@ -1385,3 +1385,21 @@ def test_what_a_retry_compares_is_more_than_the_keys(world):
     write(p, json.dumps(src))
     keys2, made2 = of()
     assert keys2 == keys and [c for c in made if made[c] != made2[c]] == ["frame"]
+
+
+def test_what_was_put_there_by_hand_is_taken_for_ours_once_a_version_brings_it(world):
+    """2026-12-27: a file installed by hand and then shipped, byte for byte, was in no record: no update would ever remove
+    it, and an updated headset kept what a fresh one never gets."""
+    w = world
+    assert w.make(1, fresh=True) == 0
+    write(w.root("usr/local/sbin/only-from-2"), "new\n")  # by hand, as version 2 will write it
+    assert w.make(2, valve=2) == 0, read(w.tmp + "/log")
+    w.keep(w.boot().id)
+    with open(w.root("usr/lib/quest1/ours.json")) as f:
+        assert "usr/local/sbin/only-from-2" in json.load(f)["created"]
+    with open(w.root("usr/lib/quest1/manifest.json")) as f:
+        man = json.load(f)
+    assert man["commit"] == w.release(2)[2]
+    import sysroot
+    for rel in ("usr/local/sbin/only-from-2", "usr/local/sbin/tool", "etc/ours.conf"):
+        assert man["files"][rel] == sysroot.signature(w.root(rel))

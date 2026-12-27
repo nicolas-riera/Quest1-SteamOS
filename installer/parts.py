@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
 from q1net import Error, NoRoom, fetch, fetch_any, log, read_url, sha256_file
-from sysroot import OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
+from sysroot import MANIFEST, OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
 
 SENSE = "usr/lib/quest1/rendermodels"  # the PS VR2 Sense controllers' models (sources.json, sense_models)
 
@@ -208,6 +208,10 @@ MIC_NAMES = {"pipewire/pipewire.conf.d/50-quest1-audio.conf": ("quest1-mic", "Qu
              "pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf": (None, "Microphone")}
 # made once per headset, or chosen at the first install (the logs switch): never removed to be made again
 ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections", "quest1/log.conf")
+
+
+# folders in which a file that no package lists is from our install, never the user's or the system's (parts.py record)
+OURS_ALONE = ("usr/local/", "opt/monado/", "opt/hybris/", "opt/quest1-steamvr/", "etc/systemd/system/", "etc/udev/rules.d/")
 
 
 def names_back(path, node, name):
@@ -801,16 +805,28 @@ class Context:
         """A file of /etc that a component of this version replaced: not what the version before had."""
         return rel in self.stale and self.etc_before().get(rel[4:]) != signature(os.path.join(self.dir, rel))
 
+    def package_files(self):
+        """The paths pacman's packages of this version list."""
+        out, db = set(), os.path.join(self.dir, sysroot.PACMAN, "local")
+        for n in os.listdir(db) if os.path.isdir(db) else []:
+            with contextlib.suppress(OSError):
+                with open(os.path.join(db, n, "files"), encoding="utf-8") as f:
+                    out.update(f.read().split("%FILES%\n", 1)[-1].split("\n\n", 1)[0].split("\n"))
+        return out
+
     def record(self, rec):
-        """What our scripts made and what they changed, for the next update; the originals of what they changed."""
+        """What our scripts made and what they changed, for the next update; the originals of what they changed. And the
+        manifest: every file they wrote with what it is, whether or not the record needs it, so that a headset can be
+        compared with what its install put there (tools/headset-dev/parity.py, docs/updates.md, "Parity")."""
         out = {"created": {}, "modified": {}}
+        owned, manifest = self.package_files(), {}
         for rel in sysroot.written(self.upper()):
             etc = rel.startswith("etc/")
             if rel.startswith((OWN + "/", "usr/lib/quest1/")) or rel.endswith((".q1old", ".q1new")) or \
                     (etc and (rel[4:].startswith(ETC_ONCE) or rel[4:] in ETC_EDITED)):
                 continue
             low, up = os.path.join(self.dir, rel), self.upper(rel)
-            sig = signature(up)
+            sig = manifest[rel] = signature(up)
             if not os.path.lexists(low) or rel in rec["created"]:
                 out["created"][rel] = sig if etc else ""
                 continue
@@ -818,6 +834,11 @@ class Context:
             if rel in rec["modified"] and rel not in self.stale and os.path.lexists(o) and signature(o) == sig:
                 continue  # no longer changed by us
             if sig == signature(low) and rel not in rec["modified"]:
+                # The same as what was there, in no record and in no package: somebody had put it there by hand before this
+                # version brought it. Taken for ours, or no later update would ever remove it (the development headset,
+                # 2026-12-27: 168 such files, Encore's and fastfetch among them). Only where nothing but our install writes.
+                if rel.startswith(OURS_ALONE) and rel not in owned:
+                    out["created"][rel] = sig if etc else ""
                 continue
             out["modified"][rel] = sig
             # the original is saved once: what is there after that is ours already (or the user's, in /etc)
@@ -834,6 +855,8 @@ class Context:
         os.makedirs(self.upper(OWN), exist_ok=True)
         with open(self.upper(OURS), "w") as f:
             json.dump(out, f)
+        with open(self.upper(MANIFEST), "w") as f:
+            json.dump({"commit": self.man["commit"], "files": manifest}, f)
 
     # the repository's folders a version keeps: what its scripts and its next update need
     REPO = ("device", "installer", "tools", "src", "initrd", "AGENTS.md", "README.md", "LICENSE")

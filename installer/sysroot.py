@@ -26,6 +26,7 @@ OWN = "usr/lib/quest1"                  # our folder in a version
 PACMAN = OWN + "/pacman"                # its /var/lib/pacman: what is installed belongs to the version
 SEED = OWN + "/seed"                    # its files in the shared folders (rootsel.sh q1_seed)
 OURS = OWN + "/ours.json"               # what our install scripts made and changed
+MANIFEST = OWN + "/manifest.json"       # every file they wrote, with what it is (parts.py record)
 PRISTINE = OWN + "/pristine"            # the files they changed, as their package had them
 CARRY = OWN + "/carry.json"             # what the old version's /etc, /usr/local, /opt held then (carry())
 TRIES = 3
