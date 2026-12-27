@@ -373,6 +373,8 @@ const q1vthal_shm *HalSaid(double now)
 
 // --- the SteamVR device ---------------------------------------------------------------------------------
 
+static bool MetaTracking(); // controllers_xr.cpp
+
 class TouchController : public ITrackedDeviceServerDriver
 {
 public:
@@ -399,7 +401,9 @@ public:
 		                    left ? TrackedControllerRole_LeftHand : TrackedControllerRole_RightHand);
 		p->SetBoolProperty(container, Prop_DeviceProvidesBatteryStatus_Bool, false);
 		p->SetBoolProperty(container, Prop_DeviceCanPowerOff_Bool, false);
-		p->SetBoolProperty(container, Prop_WillDriftInYaw_Bool, true);
+		// Said of every controller until 2026-12-27, from the time of the IMU alone: SteamVR's OpenXR then gives a game the orientation as tracked and
+		// the position as not valid, and the games that look at it drew no controllers (Pistol Whip, Gorilla Tag, Phantom: docs/quest-games.md)
+		p->SetBoolProperty(container, Prop_WillDriftInYaw_Bool, !MetaTracking());
 		// legacy (pre-SteamVR Input) API
 		p->SetInt32Property(container, Prop_Axis0Type_Int32, k_eControllerAxis_Joystick);
 		p->SetInt32Property(container, Prop_Axis1Type_Int32, k_eControllerAxis_Trigger);

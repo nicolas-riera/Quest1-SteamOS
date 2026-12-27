@@ -721,6 +721,24 @@ can help [G: the log had no stack of the main thread]. It did not come back in 1
 So the engine looks for just that (patch 26, `encore/still.h`): no frame for 6 s, threads in the collector's handler, the main one waiting in a call, and all where they were 6 s later. It ends the game then, and `encore-cli` starts it again, once, when it was not three minutes old. Seen on the
 headset with a game made to stand still: ended 12 s after its last frame, started again, and not a third time [M]. The log now also says what is on the stack of a thread without frame records, the main one among them, for the next time.
 
+## The controllers of a game (2026-12-27)
+
+Worn, 2026-12-27: Pistol Whip, Gorilla Tag and Phantom: Covert Ops had no controllers at all. Nothing was drawn in the hands and nothing answered.
+
+Phantom also "makes the screens all black": that is its first page, some green lines on a black ground that ask for a click of the thumbstick. The click did go through on the bench with simulated controllers, before the change below as after it, held in front of the head, with fingers on them or lying aside. So why it does
+not when the headset is worn (issue #217) is not known yet.
+
+**The cause was ours.** `driver_quest1` told SteamVR of every Touch controller that it will drift in yaw (`Prop_WillDriftInYaw_Bool`), a line from the first days, when a controller had its motion sensor alone. SteamVR's OpenXR then gives a game the orientation as tracked and the position as not valid [M]:
+
+| What the game gets for each hand | Before | Now |
+| --- | --- | --- |
+| An OpenXR game, `XrSpaceLocationFlags` | 5 (Pistol Whip) | 15 (Beat Saber, Hand Physics Lab) |
+| A VrApi game, the tracking status | 133 (Gorilla Tag) | 143 (Phantom) |
+
+The position itself was in the answer all the same, so a game that does not look at the flags played as it should (Beat Saber), and one that does had no controllers. The property is said now only for a headset without Meta's tracking.
+
+**Why it was not seen before.** All of the benches counted pictures. The game had said it in its own log at every start: "LEFT Tracking status: False" (Pistol Whip). So a game counts as running only when it is seen to have its controllers: `tools/headset-dev/questgames/inputs.py` reads what the engine gave the game.
+
 ## Hands (2026-12-26)
 
 Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers too, the controllers are placed wrong, and the game does not clearly see that I went over to my hands".
@@ -729,7 +747,8 @@ Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers t
   also for the hand that holds a controller. The size told to the game (`XrHandTrackingScaleFB`) is measured on the knuckles, no longer on the palm's first joints, whose place differs from one runtime to the next.
 - **The change to hands.** Our driver keeps one device for a hand, whatever it holds, so SteamVR says "Touch controller" all along, and the engine hides the tracked hands of somebody who holds controllers. For a game that tracks hands, a hand whose device has no render model is a free one now: its interaction profile is
   empty, the game hears the event of a Quest and gets the hands (`encore/free_hands.h`, patch 35). A game that does not track hands goes on with the pinch as its trigger.
-- The controllers' rotation: not found yet.
+- The controllers' rotation: not found yet. What is known (2026-12-27, made to happen with nobody wearing the headset, two simulated controllers held still and pointing ahead): the grip that the game gets is right, 36 degrees down as a Touch controller's, and its two hands point at each other, a
+  quarter turn off, always the same. Turning the model of the hand as Meta's own lies (its fingers along X) changes nothing. Until a stick or a button is touched the game takes the player for one without controllers ("You use hand tracking").
 
 On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
 

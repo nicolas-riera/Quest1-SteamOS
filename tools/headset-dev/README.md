@@ -316,6 +316,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   of each eye a head turn leaves black, in N snapshots, which it deletes.
 - `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
   `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
+- `questgames/inputs.py FILE`: what a Quest game receives from the controllers, from the engine's record (`VENTURE_AV_TELEMETRY=FILE` in steam.service's
+  environment): the poses of each hand with a position that counts, and the buttons seen. Exits 1 without them. To be run for each game that is
+  called running: a picture and a rate do not show that it has no controllers (docs/quest-games.md, "The controllers of a game").
 - `walls-trace.patch` (test only, `patch -p1`, never commit it applied): the play area's walls over an app's or a stream's picture, once a second in
   vrcompositor's log, and "vrcwalls" in `/tmp/quest1-layer` for vrcompositor's own way (docs/quest-games.md, "The play area's walls").
 - `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the

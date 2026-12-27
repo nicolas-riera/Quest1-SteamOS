@@ -68,3 +68,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: V-Speedway and other games with a picture all around you no longer stay black
 - Encore: some games no longer stand still for good the first time they are slow
 - Encore: some games no longer close themselves because they were not told who plays
+- Encore: games that had no controllers in your hands have them

@@ -93,3 +93,28 @@ def test_a_panel_s_picture_is_turned_upright(root):
     assert struct.unpack(">II", out[16:24]) == (400, 400)
     body = out[out.index(b"IDAT") + 4:]
     assert zlib.decompressobj().decompress(body)[1:1201] == rows[0]
+
+
+def test_a_game_without_the_place_of_its_controllers_is_not_good(root, tmp_path):
+    """questgames/inputs.py: the flags that Pistol Whip (5) and Gorilla Tag (133) got while they drew no controllers, and those they get now."""
+    inputs = load(root, "questgames/inputs")
+
+    def record(api, key, value, hands=("left", "right"), n=20):
+        lines = ['{"kind":"controller_pose","api":"%s","hand":"/user/hand/%s","%s":%d}' % (api, h, key, value if i else 0)
+                 for i in range(n) for h in hands]
+        return lines + ['{"kind":"audio_stats"}', '{"kind":"controller_state","api":"vrapi","hand":"/user/hand/right","buttons":536870912}', '{"kind":"contr']
+
+    assert not inputs.good(inputs.read(record("openxr", "flags", 5))) and inputs.good(inputs.read(record("openxr", "flags", 15)))
+    assert not inputs.good(inputs.read(record("vrapi", "tracking_status", 133))) and inputs.good(inputs.read(record("vrapi", "tracking_status", 143)))
+    assert not inputs.good(inputs.read(record("openxr", "flags", 15, hands=("right",)))) and not inputs.good({})
+    assert inputs.read(record("vrapi", "tracking_status", 143))["right"] == [20, 19, 0x20000000]
+
+
+def test_the_touch_controllers_are_not_said_to_drift(root):
+    """Prop_WillDriftInYaw_Bool takes the position away from every OpenXR game: true only without Meta's tracking."""
+    import re
+
+    for name in ("controllers.cpp", "wmr.cpp"):
+        driver = (Path(root) / "src/steamvr-quest1" / name).read_text(encoding="utf-8")
+        said = re.findall(r"Prop_WillDriftInYaw_Bool, (.*?)\);", driver)
+        assert said and set(said) <= {"!MetaTracking()", "false"}, (name, said)
