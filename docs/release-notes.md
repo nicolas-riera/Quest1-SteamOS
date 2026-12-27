@@ -45,4 +45,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: Jurassic World runs
 - PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
 - PC app: a headset that restarts into another system than expected is found again
+- PC app: something else on your network that has the headset's address is no longer taken for a headset with SteamOS
 - PC app: a headset on an old Horizon OS is offered its update first, as SteamOS had no tracking on it

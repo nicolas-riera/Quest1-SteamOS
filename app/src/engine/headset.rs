@@ -24,11 +24,28 @@ pub enum Link {
     On,
 }
 
-fn open(port: u16) -> bool {
+/// The headset answers there, and not something else with its address: a router, a virtual machine or a proxy of the PC's network. Its ssh was
+/// taken for SteamOS, so a headset still on Horizon OS was shown as installed, and nothing worked (a tester's log, 2026-12-27).
+pub fn open(port: u16) -> bool {
     if cfg!(test) {
         panic!("a test reaches for the headset of this PC");
     }
-    TcpStream::connect_timeout(&format!("{HOST}:{port}").parse().unwrap(), Duration::from_millis(400)).is_ok()
+    let Ok(s) = TcpStream::connect_timeout(&format!("{HOST}:{port}").parse().unwrap(), Duration::from_millis(400)) else { return false };
+    let Ok(own) = s.local_addr() else { return false };
+    if !by_cable(own.ip()) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            crate::logs::line(&format!("{HOST} answers, but it is not the headset: something else on this PC's network has that address"));
+        }
+        return false;
+    }
+    true
+}
+
+/// Is `own`, this PC's end of a connection to HOST, on the headset's cable? The headset gives the PC one address and no other, in SteamOS as in
+/// the installer (device/native-setup.sh, initrd/init, installer/micro-init).
+fn by_cable(own: std::net::IpAddr) -> bool {
+    own == std::net::Ipv4Addr::new(192, 168, 77, 2)
 }
 
 pub fn link() -> Link {
@@ -665,6 +682,24 @@ mod tests {
         assert_eq!(of(Some("/opt/kitty/bin/kitty"))[1], "/opt/kitty/bin/kitty");
         assert_eq!((of(Some("wezterm"))[1].as_str(), of(Some("st -f x"))[1].as_str()), ("wezterm start --", "st -e"));
         assert_eq!((of(Some("")), of(Some(" "))), (all.clone(), all));
+    }
+
+    #[test]
+    fn something_else_with_the_headsets_address_is_not_the_headset() {
+        let by = |a: &str| by_cable(a.parse().unwrap());
+        assert!(by("192.168.77.2"));
+        // a virtual network whose host is this very PC, a router's, one behind the router, a proxy that takes every connection
+        for a in ["192.168.77.1", "192.168.77.100", "192.168.1.20", "198.18.0.1"] {
+            assert!(!by(a), "{a}");
+        }
+        // what the headset gives, in each of the systems that give it
+        for (file, line) in [
+            (include_str!("../../../initrd/init"), "\nend 192.168.77.2\n"),
+            (include_str!("../../../installer/micro-init"), "\nend 192.168.77.2\n"),
+            (include_str!("../../../device/native-setup.sh"), "\nPoolOffset=2\nPoolSize=1\n"),
+        ] {
+            assert!(file.replace('\r', "").contains(line), "{line}");
+        }
     }
 
     #[test]

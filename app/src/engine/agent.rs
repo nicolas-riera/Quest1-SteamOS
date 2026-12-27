@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const PORT: u16 = 8077;
 pub const ADDRESS: &str = "192.168.77.1:8077";
 
 /// Bytes that went through the cable, counted where they pass: the headset's downloads, the images, the backup.
@@ -32,7 +33,7 @@ pub fn answers() -> bool {
     if true {
         return super::fake::installer().is_some();
     }
-    TcpStream::connect_timeout(&ADDRESS.parse().unwrap(), Duration::from_millis(300)).is_ok()
+    super::headset::open(PORT)
 }
 
 #[derive(Clone)]
