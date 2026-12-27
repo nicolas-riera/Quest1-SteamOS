@@ -326,7 +326,9 @@ static void HalfASecond(MenuComing &menu)
 	static bool shown = false, crossed = false;
 	static Dwell dwell;
 	static HmdMatrix34_t at;
-	if (!menu.Update(!access(q1away::kAway, F_OK), !access(q1away::kAsked, F_OK), VROverlay()->IsDashboardVisible(), Now())) {
+	const bool away = !access(q1away::kAway, F_OK);
+	const bool waiting = away && VRApplications()->GetSceneApplicationState() == EVRSceneApplicationState_Waiting;
+	if (!menu.Update(away, !access(q1away::kAsked, F_OK), VROverlay()->IsDashboardVisible(), Now(), waiting)) {
 		if (shown)
 			for (VROverlayHandle_t h : {ring, cross, dot})
 				VROverlay()->HideOverlay(h);
@@ -353,7 +355,7 @@ static void HalfASecond(MenuComing &menu)
 		for (int r = 0; r < 3; r++)
 			m.m[r][0] = at.m[r][0] * c + at.m[r][1] * s, m.m[r][1] = at.m[r][1] * c - at.m[r][0] * s;
 		VROverlay()->SetOverlayTransformAbsolute(ring, TrackingUniverseStanding, &m);
-		const long game = i ? 0 : EncoreGame(kGame);
+		const long game = i || !menu.Menu(Now()) ? 0 : EncoreGame(kGame);
 		if (!shown)
 			VROverlay()->ShowOverlay(ring);
 		if (game && !crossed && !menu.ended)

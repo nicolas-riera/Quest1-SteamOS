@@ -75,3 +75,21 @@ def test_the_black_a_turn_leaves(root):
     ref, cur = e.black(picture(0)), e.black(picture(16))
     assert e.new_black(ref, ref) == [0, 0]
     assert all(abs(x - 9.0) < 0.01 for x in e.new_black(ref, cur))  # a tenth of the columns, of nine tenths of the rows
+
+
+def test_a_panel_s_picture_is_turned_upright(root):
+    """vrcompositor's own picture hid a game that was shown all the time (2026-12-27): the panels' is read, which are scanned upside down."""
+    import struct
+    import zlib
+    p = load(root, "panelsnap")
+    w, h = 2880, 1600
+    px = bytearray(w * h * 3)
+    for x, y, colour in ((300, 300, b"\xff\0\0"), (1098, 1098, b"\0\xff\0"), (1100, 1098, b"\0\0\xff")):  # the last one is out of the middle
+        px[(y * w + x) * 3:(y * w + x) * 3 + 3] = colour
+    rows = p.middle(b"P6\n%d %d\n255\n" % (w, h) + bytes(px))
+    assert len(rows) == 400 and {len(r) for r in rows} == {1200}
+    assert rows[0][:3] == b"\0\xff\0" and rows[-1][-3:] == b"\xff\0\0" and sum(map(sum, rows)) == 510
+    out = p.png(rows)
+    assert struct.unpack(">II", out[16:24]) == (400, 400)
+    body = out[out.index(b"IDAT") + 4:]
+    assert zlib.decompressobj().decompress(body)[1:1201] == rows[0]

@@ -2,6 +2,8 @@
 // WEBAWAY_FILE in src/memguard/q1_webtrim.h), and nothing said so: a ring turns in front of the eyes until it is there. A cross in it ends the game,
 // which is what most open the menu for: pointed at for a second, as SteamVR's own laser is for the dashboard only (tried: an overlay with
 // MakeOverlaysInteractiveIfVisible, of a background application and of an overlay one, 2026-12-27).
+// The ring turns too, with no cross, while such a game loads: SteamVR's own "Waiting..." panel is one of the menus' pages and goes with them, and the view was
+// black for the rest of the loading, up to 50 s in Pistol Whip.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -11,18 +13,23 @@
 
 struct MenuComing {
 	static constexpr double kLongest = 45; //!< a menu that does not come: the ring goes
+	static constexpr double kStalled = 2;  //!< a game without a picture for this long loads (SteamVR's panel comes after as much)
 	bool away = false, ended = false; //!< ended: by the cross
-	double until = 0;
-	//! away: the menus' processes are held back. asked: the button was pressed meanwhile. open: the dashboard is there. true: the ring is shown
-	bool Update(bool awayNow, bool asked, bool open, double now)
+	double until = 0, stalledSince = 0;
+	//! away: the menus' processes are held back. asked: the button was pressed meanwhile. open: the dashboard is there.
+	//! waiting: SteamVR waits for the game's next picture. true: the ring is shown
+	bool Update(bool awayNow, bool asked, bool open, double now, bool waiting = false)
 	{
 		if (until <= now && ((away && !awayNow) || (awayNow && asked)))
 			until = now + kLongest;
 		away = awayNow;
 		if (open)
 			until = 0;
-		return now < until;
+		stalledSince = !awayNow || !waiting ? 0 : stalledSince ? stalledSince : now;
+		return Menu(now) || (stalledSince && now - stalledSince >= kStalled);
 	}
+	//! Whether the menu is what is on its way: only then the cross
+	bool Menu(double now) const { return now < until; }
 };
 
 //! How far the cross is by being pointed at, 0 to 1: at 1 the game is ended

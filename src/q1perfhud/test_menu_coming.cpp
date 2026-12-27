@@ -17,6 +17,11 @@ int main()
 	assert(!m.Update(false, false, true, 25) && !m.Update(false, false, false, 26)); // it is there, and closed again
 	assert(!m.Update(true, false, false, 30) && m.Update(false, false, false, 31)); // the game is over
 	assert(m.Update(false, false, false, 75) && !m.Update(false, false, false, 77)); // a menu that never came
+	assert(!m.Update(false, false, false, 80, true) && !m.Update(false, false, false, 90, true)); // the menus are there: SteamVR's own panel says it
+	assert(!m.Update(true, false, false, 100, true) && !m.Update(true, false, false, 101.5, true)); // a game that needs the memory loads
+	assert(m.Update(true, false, false, 102, true) && m.Update(true, false, false, 150, true) && !m.Menu(150));
+	assert(!m.Update(true, false, false, 150.5, false) && !m.Update(true, false, false, 151, true)); // its picture is there, and one late picture is no loading
+	assert(m.Update(true, true, false, 151.5, true) && m.Menu(151.5));
 	const auto px = Ring(64);
 	const auto alpha = [&](int x, int y) { return px[(y * 64 + x) * 4 + 3]; };
 	assert(px.size() == 64 * 64 * 4 && alpha(32, 32) == 0 && alpha(0, 0) == 0);

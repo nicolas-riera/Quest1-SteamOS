@@ -97,6 +97,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   (`/dev/shm/quest1-spectator`), to find black ones; no picture is kept. Needs a spectator session, or
   `/tmp/quest1-spectator` made by hand as `steamos`.
 - `snapcrop.py OUT.png`: the dashboard panel only, cut from /tmp/quest1-snap.ppm (no room image around it).
+- `panelsnap.py OUT.png`: the middle of what Monado gives the panels, for a Quest game or a stream: vrcompositor's own picture (`/tmp/quest1-snap`)
+  holds neither, and keeps what it drew last. Monado needs `QUEST1_WARP_USAGE=0`.
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
 - `popuplat.py X [ROUNDS] [CLOSE_X]`: clicks Steam's VR bar at CSS x=X over CDP (796 quick settings, 693 streaming,

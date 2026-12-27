@@ -66,6 +66,6 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: games that asked for a part of Android that was not there no longer end as they start
 - Encore: games of the Quest's first years take about 80 MB less memory
 - Encore: V-Speedway and other games with a picture all around you no longer stay black
-- Encore: Pistol Whip and Gorilla Tag run. A game that needs nearly all of the memory closes Steam's menus while it runs: they are back some seconds after it, or after a press of the menu's button, with a cross to end the game meanwhile
+- Encore: Pistol Whip and Gorilla Tag run. A game that needs nearly all of the memory closes Steam's menus while it runs: they are back some seconds after it, or after a press of the menu's button, with a cross to end the game meanwhile. A ring turns while it loads
 - Encore: some games no longer stand still for good the first time they are slow
 - Encore: some games no longer close themselves because they were not told who plays
