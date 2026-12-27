@@ -79,6 +79,17 @@ def test_no_sleep_in_a_notification_with_interrupts_off():
     assert '"$HERE/notify.sh"' in open("%s/tools/vm/scenarios.sh" % ROOT, encoding="utf-8").read()
 
 
+def test_a_message_that_was_not_sent_is_not_waited_for():
+    """One allocation that failed, and the storage slept for good: the headset stood still until it was switched off (worn, 2026-12-27, issue #280)."""
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert 'apply "$P/kernel/rpm-no-memory.patch"' in build
+    patch = open("%s/kernel/rpm-no-memory.patch" % ROOT, encoding="utf-8").read()
+    assert "\n+\t\tif (ret != -EBUSY && ret != -ENOSPC && ret != -ENOMEM)\n+\t\t\tbreak;" in patch
+    assert "\n+\tif (ret < 0) {" in patch and "\n-\twait_for_completion(&elem->ack);" in patch
+    assert "\n+\tif (!wait_for_completion_timeout(&elem->ack, HZ / 10)) {" in patch
+    assert "q1_fail" not in patch  # the failures made on purpose stay out
+
+
 def test_no_memory_is_kept_for_protected_video():
     """156 MB that only new anonymous pages could use stood empty while the headset ran out of memory (2026-12-27, issue #211)."""
     build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()

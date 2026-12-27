@@ -6,7 +6,9 @@ The kernel has neither the hung task detector nor the lockup detector. On 2026-1
 SSH for 35 min while Monado and journald kept running, then froze when the panels came on, and nothing in the log said
 why. Every 5 s this reads /proc and writes to /dev/kmsg only when something is wrong:
   - a user thread in uninterruptible sleep (D) in two samples in a row: its kernel stack (once per thread and
-    minute; kernel threads are left out, many of them idle in D);
+    minute). Kernel threads are left out, some of them idle in D, unless three user threads stand still at once:
+    then the one that they all wait for may be among them (2026-12-27: the storage's wake, behind a lock that the
+    GPU's bus vote held; the log had 150 threads that waited for the storage, and not why);
   - a real-time thread that used more than 80 % of a CPU over the last interval (a spinning RT thread starves the
     per-CPU kworkers of its CPU, and anything waiting for them hangs);
   - a heartbeat once a minute: load, available memory, swap in/out pages a second.
@@ -17,6 +19,7 @@ with its memory locked, so it still runs when normal threads starve it or the di
 import ctypes, os, threading, time
 
 INTERVAL = 5.0
+MOST = 24  # stacks logged in one go
 SLICE, PAUSE = 48, 0.003  # a scan stops for PAUSE s every SLICE files (threads())
 HZ = os.sysconf("SC_CLK_TCK")
 
@@ -106,12 +109,20 @@ def threads():
             # Kernel threads (PF_KTHREAD) are left out of the D check: many idle in uninterruptible sleep.
             state, rt = f[0], f[38] in (b"1", b"2")
             if state == b"D" and int(f[6]) & 0x00200000:
-                state = b"S"
-            if state != b"D" and not rt:
+                state = b"K"
+            if state not in (b"D", b"K") and not rt:
                 continue
             out[int(tid)] = (s[s.find(b"(") + 1:r].decode(errors="replace"), state.decode(), int(f[11]) + int(f[12]),
                              int(f[36]), int(f[37]), int(f[38]), int(pid))
     return out
+
+
+def standing_still(cur, prev, reported, now):
+    """The threads to report: in D in both samples, and not within the last minute. Kernel threads come first, and only
+    with three user threads or more."""
+    both = {s: [t for t, c in cur.items() if c[1] == s and t in prev and prev[t][1] == s] for s in "DK"}
+    kernel = both["K"] if len(both["D"]) >= 3 else []
+    return [t for t in kernel + both["D"] if now - reported.get(t, -1e9) > 60]
 
 
 def vm():
@@ -134,15 +145,19 @@ while True:
     time.sleep(INTERVAL)
     cur, now = threads(), time.monotonic()
     dt = now - prev_t
+    still = standing_still(cur, prev, reported, now)
+    reported.update((tid, now) for tid in still)
+    if len(still) > MOST:  # pstore keeps 128 KB: 150 stacks a minute pushed the start of the hang out of it (2026-12-27)
+        log("%d more threads in D" % (len(still) - MOST))
+    for tid in still[:MOST]:
+        comm, state, *_, pid = cur[tid]
+        stack = read_stack("/proc/%d/task/%d/stack" % (pid, tid)).replace("\n", " | ")
+        log("D for >%.0f s: %s pid %d tid %d wchan %s: %s" %
+            (dt, comm, pid, tid, read("/proc/%d/task/%d/wchan" % (pid, tid)), stack))
     for tid, (comm, state, ticks, cpu, rtprio, policy, pid) in cur.items():
         p = prev.get(tid)
         if not p:
             continue
-        if state == "D" and p[1] == "D" and now - reported.get(tid, -1e9) > 60:
-            reported[tid] = now
-            stack = read_stack("/proc/%d/task/%d/stack" % (pid, tid)).replace("\n", " | ")
-            log("D for >%.0f s: %s pid %d tid %d wchan %s: %s" %
-                (dt, comm, pid, tid, read("/proc/%d/task/%d/wchan" % (pid, tid)), stack))
         if policy in (1, 2):
             use = (ticks - p[2]) / HZ / dt
             if use > 0.8:

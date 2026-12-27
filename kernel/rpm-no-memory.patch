@@ -1,0 +1,223 @@
+soc: qcom: a message to the power controller that finds no memory is not taken for one that was sent
+
+The whole headset stood still for good while Pistol Whip loaded beside Steam (worn, 2026-12-27): every read and write waited, and the storage
+driver said nothing. Waking the storage, or changing a clock's or a bus's speed, sends messages to the power controller (RPM), some 21 for each wake,
+and wakes come four times a second. Each message takes a little memory that it may not wait for (GFP_ATOMIC), and with none left:
+
+- msm_rpm_glink_send_buffer() took every error of glink_tx() but "busy" for a success. The message was never sent, msm_rpm_wait_for_ack() waited
+  for its answer without a limit, and its caller held the lock of all bus votes. The storage's wake wants that lock.
+- the answer, received in an interrupt, was thrown away when no buffer could be had for it, with the same end.
+
+Now: a sender that may sleep tries until it is sent, and one that may not says so to its caller. 16 buffers are kept for answers. An answer that does
+not come within 0.1 s (0.07 ms is usual, 0.29 the longest of 471) is not waited for any more, with a line in the log.
+
+Shown on the headset with failures made on purpose. Before: one lost message, and nothing was read or written again; the stacks are those above
+(kgsl's bus vote in msm_rpm_wait_for_ack, ufshcd_ungate_work behind it). With this: 200 failed sends and 16 lost answers in a row pass unseen; after 60 lost
+answers the headset is slow until they are over, and goes on.
+
+Ours: nothing of it is in Linux, whose driver of this chip is another one.
+
+--- a/drivers/soc/qcom/rpm-smd.c
++++ b/drivers/soc/qcom/rpm-smd.c
+@@ -1080,11 +1080,12 @@
+ 	return id;
+ }
+ 
+-static int msm_rpm_add_wait_list(uint32_t msg_id, bool delete_on_ack)
++static int msm_rpm_add_wait_list(uint32_t msg_id, bool delete_on_ack,
++		bool noirq)
+ {
+ 	unsigned long flags;
+ 	struct msm_rpm_wait_data *data =
+-		kzalloc(sizeof(struct msm_rpm_wait_data), GFP_ATOMIC);
++		kzalloc(sizeof(struct msm_rpm_wait_data), GFP_FLAG(noirq));
+ 
+ 	if (!data)
+ 		return -ENOMEM;
+@@ -1381,30 +1382,41 @@
+ 	int timeout = 50;
+ 
+ 	spin_lock_irqsave(&msm_rpm_data.smd_lock_write, flags);
+-	do {
++	for (;;) {
+ 		ret = glink_tx(glink_data->glink_handle, buf, buf,
+ 					size, GLINK_TX_SINGLE_THREADED);
+-		if (ret == -EBUSY || ret == -ENOSPC) {
+-			if (!noirq) {
+-				spin_unlock_irqrestore(
+-					&msm_rpm_data.smd_lock_write, flags);
+-				cpu_relax();
+-				spin_lock_irqsave(
+-					&msm_rpm_data.smd_lock_write, flags);
+-			} else {
+-				udelay(5);
+-			}
+-			timeout--;
++		if (ret != -EBUSY && ret != -ENOSPC && ret != -ENOMEM)
++			break;
++		/*
++		 * Quest 1: glink_tx() takes a little memory that it may not
++		 * wait for. Without any it sends nothing, which counted as
++		 * sent here, and the caller waited for the answer for ever:
++		 * the storage's wake, for one, and with it everything that
++		 * reads or writes. A caller that may sleep tries until there
++		 * is some again.
++		 */
++		if ((noirq || ret != -ENOMEM) && !--timeout)
++			break;
++		if (noirq) {
++			udelay(5);
++			continue;
++		}
++		spin_unlock_irqrestore(&msm_rpm_data.smd_lock_write, flags);
++		if (ret == -ENOMEM) {
++			pr_warn_ratelimited("no memory to send, trying again\n");
++			usleep_range(500, 1000);
+ 		} else {
+-			ret = 0;
++			cpu_relax();
+ 		}
+-	} while (ret && timeout);
++		spin_lock_irqsave(&msm_rpm_data.smd_lock_write, flags);
++	}
+ 	spin_unlock_irqrestore(&msm_rpm_data.smd_lock_write, flags);
+ 
+-	if (!timeout)
++	if (ret < 0) {
++		pr_err_ratelimited("glink_tx failed: %d\n", ret);
+ 		return 0;
+-	else
+-		return size;
++	}
++	return size;
+ }
+ 
+ static int msm_rpm_send_data(struct msm_rpm_request *cdata,
+@@ -1496,7 +1508,7 @@
+ 		return ret;
+ 	}
+ 
+-	msm_rpm_add_wait_list(msg_id, noack);
++	msm_rpm_add_wait_list(msg_id, noack, noirq);
+ 
+ 	ret = msm_rpm_send_buffer(&cdata->buf[0], msg_size, noirq);
+ 
+@@ -1574,7 +1586,25 @@
+ 	if (!elem)
+ 		return rc;
+ 
+-	wait_for_completion(&elem->ack);
++	/*
++	 * Quest 1: the answer takes 0.07 ms, 0.3 at most. One that was lost
++	 * (no memory to receive it) is not waited for: the request was sent.
++	 */
++	if (!wait_for_completion_timeout(&elem->ack, HZ / 10)) {
++		unsigned long flags;
++		bool lost;
++
++		spin_lock_irqsave(&msm_rpm_list_lock, flags);
++		lost = !elem->ack_recd;
++		if (lost)
++			list_del(&elem->list);
++		spin_unlock_irqrestore(&msm_rpm_list_lock, flags);
++		if (lost) {
++			pr_err("no answer to message %u, going on\n", msg_id);
++			kfree(elem);
++			return 0;
++		}
++	}
+ 	trace_rpm_smd_ack_recvd(0, msg_id, 0xDEADFEED);
+ 
+ 	rc = elem->errno;
+--- a/drivers/soc/qcom/glink_smem_native_xprt.c
++++ b/drivers/soc/qcom/glink_smem_native_xprt.c
+@@ -131,6 +131,14 @@
+ 	char fifo[]; /* tx fifo, then rx fifo */
+ };
+ 
++/*
++ * Quest 1: the power controller's answers (RPM, an edge without intents) are
++ * received in a buffer taken in the interrupt. With no memory left the answer
++ * was thrown away, and whoever waited for it stood still for ever.
++ */
++#define RX_SPARES	16
++#define RX_SPARE_SIZE	128
++
+ /**
+  * struct edge_info - local information for managing a single complete edge
+  * @xprt_if:			The transport interface registered with the
+@@ -178,6 +186,10 @@
+  * @in_ssr:			Signals if this transport is in ssr.
+  * @rx_lock:			Used to serialize concurrent instances of rx
+  *				processing.
++ * @rx_spare:			Quest 1: buffers for what comes when there is no
++ *				memory left, for an edge without intents.
++ *				Protected by @rx_lock.
++ * @rx_spares:			How many @rx_spare holds.
+  * @deferred_cmds:		List of deferred commands that need to be
+  *				processed in process context.
+  * @deferred_cmds_cnt:		Number of deferred commands in queue.
+@@ -218,6 +230,8 @@
+ 	struct srcu_struct use_ref;
+ 	bool in_ssr;
+ 	spinlock_t rx_lock;
++	void *rx_spare[RX_SPARES];
++	int rx_spares;
+ 	struct list_head deferred_cmds;
+ 	uint32_t deferred_cmds_cnt;
+ 	spinlock_t rt_vote_lock;
+@@ -670,6 +684,30 @@
+ }
+ 
+ /**
++ * rx_buffer() - a buffer for data received on an edge without intents
++ * @einfo:	The edge, its rx_lock held.
++ * @size:	Size of the data.
++ *
++ * Return: The buffer, freed with kfree(), or NULL.
++ */
++static void *rx_buffer(struct edge_info *einfo, uint32_t size)
++{
++	void *buf = kmalloc(size, __GFP_ATOMIC | __GFP_HIGH | __GFP_NOWARN);
++
++	if (!buf) {
++		if (size <= RX_SPARE_SIZE && einfo->rx_spares)
++			buf = einfo->rx_spare[--einfo->rx_spares];
++	} else if (einfo->rx_spares < RX_SPARES) {
++		void *spare = kmalloc(RX_SPARE_SIZE,
++					GFP_NOWAIT | __GFP_NOWARN);
++
++		if (spare)
++			einfo->rx_spare[einfo->rx_spares++] = spare;
++	}
++	return buf;
++}
++
++/**
+  * process_rx_data() - process received data from an edge
+  * @einfo:	The edge the data was received on.
+  * @cmd_id:	ID to specify the type of data.
+@@ -699,8 +737,7 @@
+ 		err = true;
+ 	} else if (intent->data == NULL) {
+ 		if (einfo->intentless) {
+-			intent->data = kmalloc(cmd.frag_size,
+-						__GFP_ATOMIC | __GFP_HIGH);
++			intent->data = rx_buffer(einfo, cmd.frag_size);
+ 			if (!intent->data) {
+ 				err = true;
+ 				GLINK_ERR(
+@@ -2600,6 +2637,13 @@
+ 	init_kthread_work(&einfo->kwork, rx_worker);
+ 	init_kthread_worker(&einfo->kworker);
+ 	einfo->intentless = true;
++	while (einfo->rx_spares < RX_SPARES) {
++		void *spare = kmalloc(RX_SPARE_SIZE, GFP_KERNEL);
++
++		if (!spare)
++			break;
++		einfo->rx_spare[einfo->rx_spares++] = spare;
++	}
+ 	einfo->read_from_fifo = memcpy32_fromio;
+ 	einfo->write_to_fifo = memcpy32_toio;
+ 	init_srcu_struct(&einfo->use_ref);
