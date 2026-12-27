@@ -4,6 +4,53 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: the menus stay small while less than 1500 MB is free
+
+The game hold still let the menus grow again once no game was running and the dashboard stayed shown. After the Steam browser had been restarted, idle memory with the dashboard shown sat near 1039 MB, Steam's web UI at 369 MB PSS and SteamVR's at 173 MB. The old rule without a game waited until the dashboard had been hidden for 30 s and less than 300 MB was free, and then took 32 MB a step.
+
+`q1-memguard` now keeps both web UIs trimmed whenever less than 1500 MB is available, dashboard shown or not, and with no game. The keep values without a game are unchanged: 300 MB for Steam's web UI, 200 MB for SteamVR's. A game still keeps 150 MB and 60 MB. A stream keeps the old rule: `vrlink` in Steam's cgroup, and the trim only while the dashboard is hidden, after 30 s, under 300 MB. The 30 s wait and the 300 MB threshold do not apply to the new path. One writer reclaims, not the three a game uses. Gamebrake still sees only a real game's ask.
+
+One boot, kernel 4.4.302-monterey-proteus, dashboard shown, no game, no `vrlink`, brightness left at 17.3. The new binary was installed and only `q1-memguard` was restarted.
+
+MemAvailable and PSS below are the kB figures divided by 1024, the same megabyte `q1-memguard` logs. Cgroup sizes are bytes divided by 1024².
+
+| | before | 8 s after the restart | 15 s later |
+| --- | ---: | ---: | ---: |
+| Available, MB | 1039 | 1057 | 1056 |
+| Steam web cgroup, MB | 366 | 300 | 300 |
+| SteamVR web cgroup, MB | 158 | 158 | 158 |
+| Steam web PSS, MB | 369 | 342 | 341 |
+| SteamVR web PSS, MB | 173 | 173 | 173 |
+
+Steam's web cgroup went from 366 MB to the 300 MB it keeps. The first log line of the new binary said the trim started at 368 MB and 1035 MB available. SteamVR's web UI was already under 200 MB, so it gave nothing. Available rose by about 18 MB. The pages that left the cgroup did not all become available memory. While the cgroup sat on the 300 MB line, the log alternated between trimmed and not trimmed every few seconds; `memory.high` was `max` between those steps.
+
+The bar's quick settings were then opened three times (`popuplat.py 796 3`). The popup was drawn in 1438 ms, then 769 ms, then 609 ms. Closing it took 203, 117 and 132 ms. Available was 1048 MB afterward, Steam's web cgroup 301 MB, brightness still 17.3. An untrimmed opening was not timed on this boot before the change. The earlier hidden-dashboard trim had opened the same popup in 340-590 ms.
+
+Not tried: a stream, a game started from this idle state, or the menus worn.
+
+
+## 2026-12-27: the menus stay small while a Steam game still wants the memory
+
+The rule of 2026-12-25 trimmed the web UIs once as a game started, then only while the dashboard was hidden. Reckless Gravity (15520) left the dashboard shown. On this boot the start step ran, both limits were released within 3 s, and Steam's web UI read back to about 340 MB and SteamVR's to about 150 MB while the game's own buffer was still growing. At `main.exe` 658 MB the headset had 450 MB available; a later sample of the same load reached 417 MB.
+
+`webtrim_trim_now` now keeps that trim for as long as a game wants memory and MemAvailable is under 1500 MB, dashboard shown or not. The keep values are unchanged: 150 MB for Steam's web UI, 60 MB for SteamVR's. After each reclaim `memory.high` still goes back to `max`, so the next second trims again if the menus have read pages back.
+
+One boot, kernel 4.4.302-monterey-proteus of 14:47, the new `q1-memguard`, dashboard shown the whole time, brightness left at 17.3. The menus had not fully returned after the first run of the new binary: idle Steam web 206 MB PSS and SteamVR web 127 MB, against about 330 MB and 150 MB before the earlier run. Reckless was stopped by PID once `main.exe` passed 720 MB. PSS below is the sum of each helper; MemAvailable is from `/proc/meminfo`.
+
+| | earlier, menus read back | menus held |
+| --- | ---: | ---: |
+| Available at the start, MB | 1320 | 1426 |
+| Steam web / SteamVR web while the game grew, MB | 319–376 / 146–151 | 146–198 / 99–108 |
+| `main.exe` 641 MB, available, MB | — | 560 |
+| `main.exe` 658 MB, available, MB | 450 | — |
+| `main.exe` 722 MB, available, MB | — | 470 |
+| later sample, `main.exe` about 725 MB, available, MB | 417 | — |
+
+The menus stayed down with the dashboard shown. Near `main.exe` 650 MB, available was 560 MB against 450 MB before; at `main.exe` 722 MB it was 470 MB, against 417 MB in the later sample of about that size. The game's own buffer still took the rest: available fell from 1426 MB to 470 MB. The first opening of a menu after the game was not timed. Right after the stop the web UIs were at 200 MB and 121 MB, and a minute later they had not returned to the idle size.
+
+Not tried: a game that hides the dashboard, Encore's own `encore-wants-mb`, or the menus worn.
+
+
 ## 2026-12-26: the room view behind a stream at 104 Hz
 
 Issue #207. The simulated stream with the PC's key colour, so that the room is seen all around it, the recorded head, two controllers, nobody wearing it, 8 s a scene. With the **menu closed** the GPU was full: Monado's warp took 5.9 to 6.7 ms of the 9.6 that a frame has, the stream's copy 3.3, and vrcompositor made 5 to 10

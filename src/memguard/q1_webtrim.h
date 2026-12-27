@@ -1,4 +1,6 @@
-// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them (included by q1_memguard.c).
+// q1_webtrim.h: Steam's and SteamVR's web UIs compressed into zram while nobody sees them, while a game wants
+// the memory even if the dashboard stays shown, and while less than 1500 MB is available and no stream runs
+// (included by q1_memguard.c).
 //
 // 2026-12-21: with Steam, SteamVR and the dashboard idle, Steam's web processes (steamwebhelper) held ~700 MB and
 // SteamVR's (vrwebhelper) ~290-410 MB, the most of any part of the headset, and what a standalone game (FEX, Lepton)
@@ -45,7 +47,7 @@
 // what one step reclaims, one step a second at most
 #define WEBTRIM_STEP_MB 32
 // A Quest game (src/encore) says here how many MB it wants available, while it runs: 2026-12-24, issue #168. It starts with
-// what is left, and loads for a minute or two: the web UIs nobody sees make room at once and up to that much, instead of
+// what is left, and loads for a minute or two: the web UIs make room at once and up to that much, instead of
 // when it is nearly too late. The file is /run's, gone at each start of the headset; encore-run takes it away after the game.
 #define WEBTRIM_WANTED "/run/user/1000/encore-wants-mb"
 #define WEBTRIM_WANTED_MAX_MB 1500
@@ -86,6 +88,33 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 	base = base ? base + 1 : path;
 	const size_t n = strlen(exe);
 	return !strncmp(base, exe, n) && (base[n] == 0 || !strcmp(base + n, " (deleted)"));
+}
+
+//! Whether the web UIs may be trimmed now. Hidden, the usual rule. While a game wants memory, also with the dashboard
+//! shown: 2026-12-27, Reckless Gravity left the dashboard shown, the start step ended in 3 s, and the menus read their
+//! pages back while the game's own buffer was still growing. The same day, with no game and the dashboard shown,
+//! less than 1500 MB available is enough: the menus had grown and idle memory stayed short. A stream is the
+//! exception. Its buttons are drawn by SteamVR's web UI, and compressing that as the stream started stuttered
+//! (2026-12-22), so a stream keeps the hidden-dashboard rule.
+static inline int webtrim_trim_now(int hidden, long wanted_mb, long avail_mb, int streaming)
+{
+	if (hidden || wanted_mb > 0)
+		return 1;
+	if (streaming)
+		return 0;
+	return avail_mb < WEBTRIM_GAME_MB;
+}
+
+//! What the trim step aims for. A game's own ask. With no game and no stream, the same 1500 MB while less than
+//! that is available, so the 30 s wait and the 300 MB threshold of the hidden-dashboard rule do not hold the idle
+//! trim. The keep values stay the ones without a game: the caller passes those, and does not pass this to gamebrake.
+static inline long webtrim_step_wanted(long wanted_mb, long avail_mb, int streaming)
+{
+	if (wanted_mb > 0)
+		return wanted_mb;
+	if (!streaming && avail_mb < WEBTRIM_GAME_MB)
+		return WEBTRIM_GAME_MB;
+	return 0;
 }
 
 //! Whether a process is a game of Steam's, from its arguments (/proc/PID/cmdline, each ends with a 0): Steam runs what it starts
