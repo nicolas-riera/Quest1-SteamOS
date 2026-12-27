@@ -66,3 +66,14 @@ def test_linux_4_4_302_comes_from_the_published_incrementals():
     assert order == sorted(order)
     assert "futex-pi-livelock" not in BUILD  # 4.4.302 holds it
     assert "stable-4.4.302-resolution.patch" in DOC
+
+
+def test_no_sleep_in_a_notification_with_interrupts_off():
+    """Meta's kernfs_notify() looked the inode up at once wherever it was called from, and slept under cgroup_file_notify()'s spinlock when memory was
+    short: the headset froze and started again (2026-12-27). tools/vm/notify.sh does it in a virtual machine."""
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert build.index('apply "$P/kernel/sec-$s.patch"') < build.index('apply "$P/kernel/kernfs-notify-atomic.patch"')
+    patch = open("%s/kernel/kernfs-notify-atomic.patch" % ROOT, encoding="utf-8").read()
+    assert "\n-\tif (!in_interrupt() && mutex_trylock(&kernfs_mutex)) {" in patch
+    assert "\n+\tif (!in_atomic() && !irqs_disabled() && mutex_trylock(&kernfs_mutex)) {" in patch
+    assert '"$HERE/notify.sh"' in open("%s/tools/vm/scenarios.sh" % ROOT, encoding="utf-8").read()

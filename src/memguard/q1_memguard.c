@@ -8,7 +8,8 @@
 //
 // Every half second this reads /proc/meminfo and /proc/vmstat. When MemAvailable stays under LOW_MB for LOW_S
 // seconds and that is a danger (low_ends in q1_webtrim.h, since 2026-12-26), or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
-// average over the last THRASH_S seconds (major faults, less those served by zram: see storage_faults), it kills the biggest app (resident memory, at least
+// average over the last THRASH_S seconds (major faults, less those served by zram: see storage_faults), or that goes on for long with more available
+// (mire_since in q1_webtrim.h, since 2026-12-27), it kills the biggest app (resident memory, at least
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
 // from Steam's library (their exe under a steamapps/ folder) or from Encore (its engine runs them). An app's child processes go first (a Chromium tab is a
 // process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
@@ -422,10 +423,10 @@ int main(void)
 	struct sched_param sp = {.sched_priority = 1};
 	sched_setscheduler(0, SCHED_FIFO, &sp);
 
-	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d storage faults/s for %d s\n", LOW_MB, LOW_S,
-	    THRASH_MB, THRASH_FAULTS, THRASH_S);
+	say("watching: MemAvailable under %d MB for %d s, under %d MB with %d storage faults/s for %d s, or under %d MB with %d for %d s\n", LOW_MB, LOW_S,
+	    THRASH_MB, THRASH_FAULTS, THRASH_S, MIRE_MB, MIRE_FAULTS, MIRE_S);
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
-	double low_since = 0, thrash_since = 0, quiet_until = 0, logged_at = 0;
+	double low_since = 0, thrash_since = 0, mire = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
@@ -451,13 +452,15 @@ int main(void)
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && low_ends(t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
+		mire = n >= WINDOW ? mire_since(mire, t, avail_mb, rate) : 0;
+		const int mired = mire && t - mire >= MIRE_S;
 		if ((avail_mb < THRASH_MB * 3 / 4 || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {
 			say("pressure: %ld MB available, swap %ld MB used, %.0f storage faults/s (%d s average)\n", avail_mb,
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
-		if ((!low && !thrash) || t < quiet_until)
+		if ((!low && !thrash && !mired) || t < quiet_until)
 			continue;
 
 		char comm[64] = "?";
@@ -481,7 +484,7 @@ int main(void)
 				fclose(f);
 			}
 		}
-		low_since = thrash_since = 0;
+		low_since = thrash_since = mire = 0;
 		quiet_until = t + COOLDOWN_S;
 	}
 }

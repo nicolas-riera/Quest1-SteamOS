@@ -221,3 +221,25 @@ while something is being sent shows it.
 same address, the first time; with it 30 times in a row, sending all along, no warning.
 
 **What to remember**: a published fix is written for Linux' file. Where Meta changed that file, read who else uses what the fix moves.
+
+## 2026-12-27 A freeze under memory pressure that was the kernel's own fault
+
+The bench had started Pistol Whip, which needs more memory than there is (#211). 60 s later the headset stood still and its watchdog started it again. pstore had, in this order:
+
+- `q1-memguard`, every 10 s for 50 s: 329 to 251 MB available, 426, then 1138, 1058, 2079, 2013 and 3608 pages a second read back from storage;
+- `BUG: scheduling while atomic: SteamWorkerThre`, `__wait_on_freeing_inode` < `find_inode_fast` < `ilookup` < `__notify_kernfs_node` < `kernfs_notify` < `cgroup_file_notify` < `shrink_zone` < `try_to_free_pages`;
+- 7.6 s later `Watchdog bark!`, "last pet" 11 s before, and `SMP: failed to stop secondary CPUs`: one no longer took an interrupt.
+
+**Cause.** Linux' `kernfs_notify()` may be called from any context: it wakes who polls the file and leaves the inode's part to a work item. Meta's tree does that part at once "if not in an interrupt". `cgroup_file_notify()` calls it with a spinlock held and interrupts off, and `ilookup()` waits when it finds the inode while it is being freed.
+That is no rare case but the one of a headset short of memory: inodes are what is freed then, and `memory.events` of a control group is notified each time the group is held back by its `memory.high`, which is how `q1-memguard` makes a game take less. The CPU sleeps with the lock held; the next one that wants it spins for good with its interrupts off.
+
+**Fix**: `kernel/kernfs-notify-atomic.patch`. At once only where it may sleep, else by the work item, as in Linux.
+
+**Checked** in a virtual machine with the headset's kernel (`tools/vm/notify.sh`, in `scenarios.sh` now): processes that enter and leave 64 control groups, their files' inodes made and dropped meanwhile. Without the patch the same `BUG`, by the same way, within 10 s, and the machine is gone; with it 19,970 notifications in 40 s, no warning.
+**Not on the headset yet**: it takes a new boot image.
+
+How many of the freezes under memory pressure before it were this one is not known. Those of 2026-12-12 had another cause (loop0's worker, docs/performance.md).
+
+**The guard was too patient too.** It had seen it all and had no rule for it: its brake kept 250 to 330 MB "available", above every limit, while the programs' own code was read back from storage again and again. Under 400 MB with 1000 such pages a second for 15 s it ends the biggest app now
+(`mire_since`, `src/memguard/q1_webtrim.h`; `test_webtrim.c` has the figures above: 25 s after the first of them instead of never). A Steam start gives 500 to 700 with 1.5 GB available, YouTube over a stream 450.
+On the headset, the same game again with that guard and the old kernel: ended 80 s after its start ("259 MB available, 1515 storage faults/s: ended encore-engine"), 1414 MB available at once, and nothing stood still [M, one run].

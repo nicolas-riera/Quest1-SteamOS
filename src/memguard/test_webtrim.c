@@ -61,6 +61,19 @@ int main(void)
 	assert(!low_ends(2, 2, 5700, 45) && !low_ends(5, 2, 5700, 45));
 	assert(low_ends(2, 2, 5700, LOW_FAULTS) && low_ends(2, 2, LOW_SWAP_MB - 1, 0) && low_ends(LOW_LONG_S, 2, 5700, 0));
 	assert(!low_ends(1.5, 2, 0, 9999));
+	// Pistol Whip on 2026-12-27, as the guard saw it each 10 s until the watchdog: ended within 20 s of the first of these, not after 60
+	static const struct { long mb; double faults; } whip[] = {{329, 426}, {311, 1138}, {283, 1058}, {267, 2079}, {271, 2013}, {251, 3608}};
+	double since = 0, ended = 0;
+	for (double t = 100; t < 160 && !ended; t += 0.5) {
+		const int k = (int)((t - 100) / 10);
+		since = mire_since(since, t, whip[k].mb, whip[k].faults);
+		ended = since && t - since >= MIRE_S ? t : 0;
+	}
+	assert(ended == 125);
+	// what works stays: Steam as it starts, YouTube over a stream, a game's burst as a level loads
+	assert(!mire_since(1, 50, 1500, 5000) && !mire_since(1, 50, 300, 700) && !mire_since(1, 50, 191, 450));
+	since = mire_since(0, 10, 300, 1500);
+	assert(since == 10 && mire_since(since, 20, 300, 1500) == 10 && !mire_since(since, 20.5, 300, 900));
 	puts("ok");
 	return 0;
 }

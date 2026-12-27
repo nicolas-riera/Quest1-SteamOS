@@ -150,4 +150,20 @@ static inline int low_ends(double low_s, double low_min_s, long swap_free_mb, do
 	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= LOW_FAULTS || low_s >= LOW_LONG_S);
 }
 
+// A game that holds more than there is, held back by its brake (above): MemAvailable stays at 250 to 330 MB, which looks like enough, and what gives way
+// is the programs' own code, read back from storage all the time. 2026-12-27, Pistol Whip, 50 s after its start: 1138 storage faults a second, then
+// 1058, 2079, 2013 and 3608 in the next 40 s, no new picture in 25 s, threads in wait for a page for more than 5 s, and the headset started again by
+// its watchdog. Nothing that works does that: Steam's own start gives 500 to 700 with 1.5 GB available, YouTube over a stream 450.
+#define MIRE_MB 400
+#define MIRE_FAULTS 1000
+#define MIRE_S 15
+
+//! Since when it is so, 0: it is not. t: now, since: what this gave the time before. From MIRE_S on the biggest app is ended.
+static inline double mire_since(double since, double t, long avail_mb, double storage_faults_s)
+{
+	if (avail_mb >= MIRE_MB || storage_faults_s < MIRE_FAULTS)
+		return 0;
+	return since ? since : t;
+}
+
 #endif
