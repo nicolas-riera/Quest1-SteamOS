@@ -29,6 +29,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
+- A Windows Mixed Reality controller that is slow to answer when it connects is given the time to start, instead of being reset every second
 - Windows Mixed Reality controllers are no longer lost and found again every few seconds: their lights could miss the cameras
 - The laser of a Windows Mixed Reality controller no longer moves with the Touch controller held next to it
 - No more white flash as SteamVR starts: the logo fades into it

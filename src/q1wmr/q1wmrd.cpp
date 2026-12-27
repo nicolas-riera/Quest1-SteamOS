@@ -49,15 +49,17 @@
 #include "q1wmr_ledsync.h"
 #include "q1wmr_proto.h"
 #include "q1wmr_shm.h"
+#include "q1wmr_start.h"
 
 using namespace q1wmr;
 
 static const char *kCacheDir = "/var/lib/q1wmr";
 static std::atomic<bool> g_stop{false};
 static q1wmr_shm *g_shm = nullptr;
-static std::mutex g_lock;              //!< g_busy, g_handOwner
+static std::mutex g_lock;              //!< g_busy, g_handOwner, g_retries
 static std::set<std::string> g_busy;   //!< hidraw nodes a thread owns
 static std::string g_handOwner[2];     //!< the node that owns each hand's slot
+static Retries g_retries;              //!< controllers that did not start
 
 static void Log(const char *fmt, ...)
 {
@@ -220,6 +222,7 @@ private:
 struct Controller
 {
 	std::string node; //!< hidraw0...
+	std::string connection; //!< its device in sysfs, another one each time it connects
 	uint32_t kind;
 	int hand; //!< 0 left, 1 right
 	int fd = -1;
@@ -237,22 +240,18 @@ struct Controller
 		return n < 0 ? (errno == EAGAIN || errno == EINTR ? 0 : -1) : n;
 	}
 
-	//! A firmware command and its answer (Monado: replies come in ~10 ms, the first can take longer).
+	// (for Ask)
+	bool Write(const uint8_t *d, size_t n) { return write(fd, d, n) == (ssize_t)n; }
+	int64_t Now() const { return NowNs(); }
+	bool Stop() const { return g_stop; }
+
+	//! A firmware command and its answer; why there is none goes to the log.
 	bool Command(uint8_t cmd, uint8_t block, uint32_t addr, uint8_t code, FwAnswer *a)
 	{
-		uint8_t out[kCmdSize];
-		FwCommand(out, cmd, block, addr);
-		if (write(fd, out, sizeof(out)) != (ssize_t)sizeof(out))
-			return false;
-		const int64_t end = NowNs() + 500000000;
-		while (NowNs() < end) {
-			int n = Read(250);
-			if (n < 0)
-				return false;
-			if (n > 0 && ParseFwAnswer(buf, n, code, cmd, a))
-				return true;
-		}
-		return false;
+		const Exchange x = Ask(*this, cmd, block, addr, code, a);
+		if (x.result != Exchange::kAnswered && !g_stop)
+			Log("q1wmrd: %s: command %u, block %u: %s", node.c_str(), cmd, block, x.Text().c_str());
+		return x.result == Exchange::kAnswered;
 	}
 
 	//! A whole firmware block (only the known ones: 0, 2, 3; see q1wmr_proto.h).
@@ -339,7 +338,8 @@ struct Controller
 		return halves == 3 && q1sense::ParseCalibration(data, cal);
 	}
 
-	void RunSense()
+	//! false: it did not start
+	bool RunSense()
 	{
 		fd = open(("/dev/" + node).c_str(), O_RDWR | O_CLOEXEC);
 		q1sense::Motion motion;
@@ -347,7 +347,7 @@ struct Controller
 			Log("q1wmrd: %s: Sense controller: no calibration (%s)", node.c_str(), strerror(errno));
 			if (fd >= 0)
 				close(fd);
-			return;
+			return false;
 		}
 		Log("q1wmrd: %s: %s Sense controller running", node.c_str(), hand ? "right" : "left");
 		WriteSlot(hand, [&](q1wmr_controller *c) {
@@ -464,29 +464,33 @@ struct Controller
 		}
 		Log("q1wmrd: %s: %s Sense controller gone", node.c_str(), hand ? "right" : "left");
 		close(fd);
+		return true;
 	}
 
-	void Run()
+	//! false: it did not start
+	bool Run()
 	{
 		std::string dev = "/dev/" + node;
 		fd = open(dev.c_str(), O_RDWR | O_CLOEXEC);
 		if (fd < 0) {
 			Log("q1wmrd: %s: %s", dev.c_str(), strerror(errno));
-			return;
+			return false;
 		}
 		Config cfg;
-		FwAnswer a;
-		// Monado's start: reset the controller's state, quiesce/restart its tasks, read the configuration
-		if (!Command(kCmdReset, 0, 0, 0x06, &a) || !Command(kCmdQuiesce, 0xc1, 2, 0x06, &a) || !LoadConfig(cfg)) {
-			Log("q1wmrd: %s: start failed", node.c_str());
+		auto failed = [&](const char *what, const Exchange &x) {
+			if (!g_stop)
+				Log("q1wmrd: %s: %s: %s", node.c_str(), what, x.Text().c_str());
+		};
+		if (!ResetController(*this, failed) || !LoadConfig(cfg)) {
 			close(fd);
-			return;
+			return false;
 		}
 		// the status reports, then the IMU in them (Monado's wmr_controller_status_enable_cmd, imu_on_cmd)
 		uint8_t on1[64] = {0x06, 0x03, 0x01, 0x00, 0x02}, on2[64] = {0x06, 0x03, 0x02, 0xe1, 0x02};
 		if (write(fd, on1, 64) != 64 || write(fd, on2, 64) != 64) {
+			Log("q1wmrd: %s: its reports could not be turned on: %s", node.c_str(), strerror(errno));
 			close(fd);
-			return;
+			return false;
 		}
 		Log("q1wmrd: %s: %s controller (kind %u) running, %zu LEDs", node.c_str(), hand ? "right" : "left", kind,
 		    cfg.leds.size());
@@ -673,6 +677,7 @@ struct Controller
 		}
 		Log("q1wmrd: %s: %s controller gone", node.c_str(), hand ? "right" : "left");
 		close(fd);
+		return true;
 	}
 };
 
@@ -686,12 +691,14 @@ static void ControllerThread(Controller c)
 	sp.sched_priority = 20;
 	if (int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
 		Log("q1wmrd: SCHED_FIFO 20: %s, left a normal thread", strerror(e));
-	if (c.kind == Q1WMR_KIND_SENSE)
-		c.RunSense();
-	else
-		c.Run();
+	const bool started = c.kind == Q1WMR_KIND_SENSE ? c.RunSense() : c.Run();
 	WriteSlot(c.hand, [](q1wmr_controller *s) { s->connected = 0; });
 	std::lock_guard<std::mutex> l(g_lock);
+	if (started)
+		g_retries.Started(c.connection);
+	else if (!g_stop)
+		Log("q1wmrd: %s: %s controller: start failed, tried again in %d s", c.node.c_str(), c.hand ? "right" : "left",
+		    g_retries.Failed(c.connection, NowNs()));
 	g_busy.erase(c.node);
 	g_handOwner[c.hand].clear();
 }
@@ -741,13 +748,17 @@ static void Scan()
 		                 : name.find("Left") != std::string::npos ? 0 : name.find("Right") != std::string::npos ? 1 : -1;
 		if (hand < 0)
 			continue;
+		char link[256];
+		const ssize_t len = readlink(("/sys/class/hidraw/" + node + "/device").c_str(), link, sizeof(link));
+		const std::string connection = len > 0 ? std::string(link, (size_t)len) : node;
 		std::lock_guard<std::mutex> l(g_lock);
-		if (g_busy.count(node) || !g_handOwner[hand].empty())
+		if (g_busy.count(node) || !g_handOwner[hand].empty() || !g_retries.Due(connection, NowNs()))
 			continue;
 		g_busy.insert(node);
 		g_handOwner[hand] = node;
 		Controller c;
 		c.node = node;
+		c.connection = connection;
 		c.kind = kind;
 		c.hand = hand;
 		std::thread(ControllerThread, c).detach();

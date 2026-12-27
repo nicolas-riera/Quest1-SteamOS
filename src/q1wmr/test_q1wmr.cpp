@@ -1,10 +1,11 @@
-// Unit test of q1wmr_proto.h, q1wmr_config.h and q1wmr_shm_map.h (the WMR controllers' protocol, calibration, IMU
+// Unit test of q1wmr_proto.h, q1wmr_start.h, q1wmr_config.h and q1wmr_shm_map.h (the WMR controllers' protocol, calibration, IMU
 // fusion, the reader's mapping of q1wmrd's shared memory).
 // g++ -std=c++17 test_q1wmr.cpp && ./a.out
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "q1wmr_ledsync.h"
 #include "q1wmr_proto.h"
 #include "q1wmr_shm_map.h"
+#include "q1wmr_start.h"
 
 using namespace q1wmr;
 
@@ -86,6 +88,87 @@ static void TestFirmware()
 	CHECK(copy[0] == (text[0] ^ kConfigKey[0]) && copy[1024] == (text[1024] ^ kConfigKey[0]));
 	Deobfuscate(copy, sizeof(copy));
 	CHECK(memcmp(copy, text, sizeof(text)) == 0);
+}
+
+//! A controller that answers after `late` ns, or never the commands in `deaf`; its usual reports come every 14 ms meanwhile
+struct FakeController
+{
+	int64_t now = 0, late = 10000000, answerAt = 0;
+	std::set<int> deaf;
+	std::vector<int> asked;
+	int writeError = 0, goneAt = -1, reads = 0;
+	uint8_t buf[256];
+
+	bool Write(const uint8_t *d, size_t n)
+	{
+		if (writeError) {
+			errno = writeError;
+			return false;
+		}
+		CHECK(n == (size_t)kCmdSize && d[0] == 0x06);
+		asked.push_back(d[1]);
+		answerAt = deaf.count(d[1]) ? 0 : now + late;
+		return true;
+	}
+	int Read(int)
+	{
+		if (reads++ == goneAt) {
+			errno = EIO;
+			return -1;
+		}
+		now += 14000000;
+		memset(buf, 0, sizeof(buf));
+		if (answerAt && now >= answerAt) {
+			answerAt = 0;
+			buf[0] = asked.back() == kCmdRead ? 0x02 : 0x06, buf[2] = (uint8_t)asked.back();
+			return kAnswerSize;
+		}
+		buf[0] = 0x01;
+		return 45;
+	}
+	int64_t Now() const { return now; }
+	bool Stop() const { return false; }
+};
+
+static void TestStart()
+{
+	std::vector<std::string> said;
+	auto log = [&](const char *what, const Exchange &x) { said.push_back(std::string(what) + ": " + x.Text()); };
+	// slow to answer (0.5 s was not enough): waited for, and asked once
+	FakeController slow;
+	slow.late = 2000000000;
+	CHECK(ResetController(slow, log) && said.empty());
+	CHECK((slow.asked == std::vector<int>{kCmdReset, kCmdQuiesce}));
+	// no answer to the reset: said, with what came instead, and it goes on
+	FakeController deaf;
+	deaf.deaf = {kCmdReset};
+	CHECK(ResetController(deaf, log) && said.size() == 1 && deaf.asked.size() == 2);
+	CHECK(said.size() == 1 && said[0].find("reset: no answer (2") == 0);
+	CHECK(deaf.now > 3000000000 && deaf.now < 4000000000);
+	// not writable, or gone meanwhile: nothing more is asked
+	said.clear();
+	FakeController shut;
+	shut.writeError = EIO;
+	CHECK(!ResetController(shut, log) && said.size() == 1 && said[0].find("not sent") != std::string::npos);
+	FakeController gone;
+	gone.goneAt = 0;
+	CHECK(!ResetController(gone, log) && gone.asked.size() == 1 && said.size() == 2 && said[1].find("went away") != std::string::npos);
+}
+
+static void TestRetries()
+{
+	Retries r;
+	const std::string one = "0005:045E:065B.0001", again = "0005:045E:065B.0002";
+	int64_t now = 0;
+	int tries = 0;
+	for (; now < 155000000000; now += 1000000000) // the 155 s of the log: 139 tries
+		if (r.Due(one, now))
+			tries++, r.Failed(one, now);
+	CHECK(tries >= 10 && tries <= 15);
+	CHECK(r.Failed(one, now) == 16 && !r.Due(one, now + 15000000000) && r.Due(one, now + 16000000000));
+	CHECK(r.Due(again, now)); // switched off and on: at once
+	r.Started(one);
+	CHECK(r.Due(one, now) && r.Failed(one, now) == 1);
 }
 
 static void TestInput()
@@ -638,6 +721,8 @@ int main()
 	TestRest();
 	TestKinds();
 	TestFirmware();
+	TestStart();
+	TestRetries();
 	TestInput();
 	TestHaptics();
 	TestCalibration();

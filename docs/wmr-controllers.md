@@ -1331,6 +1331,23 @@ within 30 cm, the left one. Now the controller that has the hand shares its pose
 layer draws them at each vsync as well; and a laser belongs to the hand in which it has kept its place for half a second
 (`q1k_beam_hand`). One that keeps its place in neither is left to vrcompositor. Test: `test_ctrls_fit.c`.
 
+### Connected, and never started (2026-12-27)
+
+From the logs of somebody whose WMR controllers did not work (version 0.1.0): a reference controller (0x065b) connected over Bluetooth, and
+q1wmrd's "start failed" 139 times in 155 s, one a second. The other one never connected.
+
+What the log shows is the loop, not its cause. The reset or the restart of the tasks was not answered within 0.5 s, or could not be sent
+(the configuration's failures have their own lines, and none was there); q1wmrd gave up, and a second later reset the controller again, for ever. One that needs
+longer than 0.5 s could never start, and nothing said which it was. Now (`q1wmr_start.h`):
+
+- an answer has 3 s;
+- a controller that does not answer the reset or the restart is still asked for its configuration, the only thing needed from it;
+- the tries come after 1, 2, 4, 8, then every 16 s, and at once when the controller was switched off and on;
+- the log says which command failed, and how: not sent, gone, or no answer and which reports came instead (their number and size only).
+
+Tests: `TestStart` (fails with 0.5 s), `TestRetries`. Not checked with a controller that fails so: none here does. If theirs still does not
+start, their next log says why.
+
 ### Tests, and what is not checked
 
 - `tests/test_vtouch_hal.py`: `libq1wmrhal` and `libq1jedi` preloaded as on the headset, over a made-up libsyncboss, HAL and `ovrstub`. No Touch
