@@ -4,6 +4,16 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: a process for the sound service
+
+Chromium runs its sound service as a program of its own. Beside what it does, that process holds 13 to 14 MB for itself, for 2 in use: its copy of what the loader writes into as it starts (9 MB of libcef.so's
+tables of addresses). Steam's and SteamVR's web UIs have one each. Chromium can keep the service in the browser process (`AudioServiceOutOfProcess` off), and both do so now: Steam's through
+`src/memtrim/quest1_fewprocs.h`, which puts it behind Steam's own list of features, SteamVR's in its start script (`device/holo-steamvr.sh`).
+
+One round each, Steam started anew (SteamVR too for its own): a process of 16 MB fewer in Steam's web UI and one of 19 in SteamVR's; the popup as fast as before. Worn, the menus' sounds
+were as before. Not the network service, which would be 15 MB more: with it in Steam's browser process every TLS handshake failed and no window of Steam's opened.
+
+
 ## 2026-12-27: SteamVR's full-screen picture that nobody draws into
 
 With the direct scanout vrcompositor's three full-screen images are never drawn into nor read: the layer shows pictures of its own. They already shared one memory, 17.6 MB at 2880x1600, which no swap takes. That one now

@@ -16,7 +16,8 @@
 //
 // It also keeps steamwebhelper's browser process from freeing a VR overlay's texture holder twice
 // (quest1_overlayholder.c), and makes its uploads of the VR pages plain copies (quest1_overlayupload.c); both are
-// included below: one translation unit. And that process's message streams with Steam take memory as they are used (quest1_zerostream.h).
+// included below: one translation unit. And that process's message streams with Steam take memory as they are used (quest1_zerostream.h),
+// and it runs its sound service itself (quest1_fewprocs.h).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -26,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_fewprocs.h"
 #include "quest1_overlayholder.c"
 #include "quest1_overlayupload.c"
 #include "quest1_zerostream.h"
@@ -111,7 +113,8 @@ __attribute__((visibility("default"))) int pthread_create(pthread_t *thread, con
 	return r;
 }
 
-__attribute__((constructor)) static void init(void)
+//! (glibc gives a library's constructor the arguments that main gets, the same array)
+__attribute__((constructor)) static void init(int argc, char **argv)
 {
 	char exe[256], cmd[4096];
 	const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
@@ -140,7 +143,8 @@ __attribute__((constructor)) static void init(void)
 	overlayupload_on = browser;
 	if (browser) {
 		overlayholder_init();
-		fprintf(stderr, "q1-memtrim: Steam's message streams %s\n",
+		const int own = fewprocs_arguments(argc, argv);
+		fprintf(stderr, "q1-memtrim: the sound service %s; Steam's message streams %s\n", own ? "in the browser process" : "as it was",
 		        zerostream_init() ? "take memory as used" : "as they were: steamwebhelper is another build");
 	}
 }
