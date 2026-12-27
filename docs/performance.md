@@ -22,6 +22,19 @@ Two of its runs stayed as before, not explained: they were the first two after a
 
 **Tried and left out**: the same for the panel read from its own texture (`quest1_page_spv.h`), the polynomials alone in the old way, and in the stream's copy (`nv12_key.frag`). None gave a gain, and the last put colours up to 22 steps off at the key's edges, which the test caught.
 
+## 2026-12-27: a page nobody had opened, 240 MB
+
+With two controllers on, 239 MB less were available than without (901 -> 663 MB) [M]. SteamVR had a second web process, `vrwebhelper_controllerbinding`: its page of controller bindings, never shown.
+`vrwebhelper_main.txt` says who asked for it: "Spinning up controllerbinding because binding_load_failed was sent to bindingui/overlay", and `vrserver.txt` which one failed: "steam.client (quest1_hmd) has no configured binding", then the same for `oculus_touch`.
+
+Steam's client declares an action manifest with one action, a vibration, and no binding for any device. SteamVR takes that for a failure and opens the page to tell; it stays as long as SteamVR runs. Three things were missing:
+
+- **The headset had no input profile**, unlike the Steam Frame's (`frame_hmd`). With `Prop_InputProfilePath_String` and `quest1_hmd_profile.json` its `default_bindings` are read.
+- **Steam had no binding for our controllers.** `quest1_*_steam_bindings.json`, one for each type, bind nothing: a binding that is there is enough.
+- **The Touch controllers' defaults are SteamVR's own**, as for the menus and Steam Link VR (docs/controllers-native.md): the driver selects ours by the setting `steam.client/oculus_touch_250820_CurrentURL_steamvrinput`.
+
+After it: 824 -> 833 MB as the controllers come, 374 MB of display buffers instead of 486, no second process [M]. `tests/test_input_profiles.py`. The Windows Mixed Reality controllers' files are written alike and were not tried.
+
 ## 2026-12-27: Steam's menus ended for a game, tried and taken out
 
 Pistol Whip was ended 45 to 80 s after each start, Gorilla Tag and the Z-Race demo before their first picture (issue #211). Pistol Whip has 1.4 GB of textures, which belong to the GPU and are never swapped, and 1.3 GB beside them. Steam's and SteamVR's web UIs, trimmed to nothing, still held some 550 MB [M]:

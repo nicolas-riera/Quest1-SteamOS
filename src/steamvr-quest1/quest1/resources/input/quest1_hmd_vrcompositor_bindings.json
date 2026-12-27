@@ -1,0 +1,22 @@
+{
+	"action_manifest_version": 0,
+	"alias_info": {},
+	"app_key": "openvr.component.vrcompositor",
+	"category": "steamvr_input",
+	"controller_type": "quest1_hmd",
+	"name": "Quest 1: SteamVR's menus",
+	"description": "The head points at the menus while no controller does, as with any headset SteamVR has no profile for",
+	"options": {},
+	"simulated_actions": [],
+	"bindings": {
+		"/actions/lasermouse": {
+			"poses": [
+				{
+					"output": "/actions/lasermouse/in/pointer",
+					"path": "/user/head/pose/raw"
+				}
+			],
+			"sources": []
+		}
+	}
+}

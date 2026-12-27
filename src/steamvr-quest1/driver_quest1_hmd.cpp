@@ -16,6 +16,9 @@ public:
 		VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "Oculus");
 		VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "quest1");
 		VRProperties()->SetStringProperty(c, Prop_DriverVersion_String, "0.2");
+		// Without a profile no binding is ever found for the headset in an app whose manifest names none for it, Steam's
+		// client the first: SteamVR reported it each time and kept its bindings page open for that, hidden, 240 MB
+		VRProperties()->SetStringProperty(c, Prop_InputProfilePath_String, "{quest1}/input/quest1_hmd_profile.json");
 		SetRates(c);
 		VRProperties()->SetFloatProperty(c, Prop_UserIpdMeters_Float, xr.ipd);
 		VRProperties()->SetFloatProperty(c, Prop_UserHeadToEyeDepthMeters_Float, 0.0f);

@@ -269,7 +269,7 @@ SteamVR controllers:
   animations: the Quest models move `/input/joystick` and the left `/input/x`, `/input/y`). SteamVR takes the
   dashboard bindings of `oculus_touch` from its own Oculus driver, so the driver selects ours
   (`quest1_touch_vrcompositor_bindings.json`, setting `oculus_touch_250820_CurrentURL_steamvrinput`) unless the
-  user picked another. Laser always shown, trigger clicks, Menu (left) or Oculus (right) = system (dashboard,
+  user picked another. Steam's client has a binding of its own there too, that binds nothing (docs/performance.md, "a page nobody had opened"). Laser always shown, trigger clicks, Menu (left) or Oculus (right) = system (dashboard,
   double click = room view, held 1 s = SteamVR's quick recenter `/actions/quickrecenter/in/Recenter`, the Frame's
   binding), A/X home, B/Y back, grips middle click and laser hand, sticks scroll, locomotion and
   room setup (floor adjust, A/X accept, B/Y back). No gamepad mode (user, 2026-11-07: it does not suit these

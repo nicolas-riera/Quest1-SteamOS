@@ -809,6 +809,8 @@ private:
 		    {"openvr.component.vrcompositor", "oculus_touch_250820_CurrentURL_steamvrinput",
 		     "quest1_touch_vrcompositor_bindings.json", "/drivers/oculus/"},
 		    {"vrlink.client", "oculus_touch_250820_CurrentURL_legacy", "quest1_touch_vrlink_bindings.json", "/tools/vrlink/"},
+		    // (nothing bound: a binding that is there keeps SteamVR's bindings page from being opened, hidden, 240 MB)
+		    {"steam.client", "oculus_touch_250820_CurrentURL_steamvrinput", "quest1_touch_steam_bindings.json", "/drivers/oculus/"},
 		};
 		for (const auto &a : apps) {
 			const std::string url = "file://" + root + "/resources/input/" + a.file;

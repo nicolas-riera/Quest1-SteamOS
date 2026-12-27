@@ -1,0 +1,24 @@
+{
+	"jsonid": "input_profile",
+	"controller_type": "quest1_hmd",
+	"device_class": "TrackedDeviceClass_HMD",
+	"resource_root": "quest1",
+	"driver_name": "quest1",
+	"input_bindingui_mode": "hmd",
+	"should_show_binding_errors": false,
+	"input_source": {
+		"/pose/raw": {
+			"type": "pose"
+		}
+	},
+	"default_bindings": [
+		{
+			"app_key": "openvr.component.vrcompositor",
+			"binding_url": "quest1_hmd_vrcompositor_bindings.json"
+		},
+		{
+			"app_key": "steam.client",
+			"binding_url": "quest1_hmd_steam_bindings.json"
+		}
+	]
+}
