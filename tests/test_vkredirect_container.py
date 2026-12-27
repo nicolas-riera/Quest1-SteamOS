@@ -6,6 +6,8 @@ also needs the Android partitions libhybris loads the Adreno driver from.
 """
 from pathlib import Path
 
+import pytest
+
 from test_boot_units import sh_or_skip
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,13 +63,11 @@ def test_sarek_is_a_compatibility_tool_and_does_not_mount_proton():
     assert "link_tree" not in STEAM
 
 
-def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
-    """The recursive linker reused its loop variables and wrote Proton's top level into __pycache__."""
+def fake_sarek_install(tmp_path):
+    """A made-up Steam folder with a Proton and Sarek's DLLs, and quest1-sarek-tool pointed at them."""
     import os
     import re
-    import subprocess
 
-    sh = sh_or_skip()
     script = re.search(
         r"cat > /usr/local/bin/quest1-sarek-tool <<'EOF'\n(.*?)\nEOF\n",
         STEAM,
@@ -101,6 +101,16 @@ def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
         .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
         .replace("chown -R steamos:steamos", "true")
     )
+    return tool_script, steam, proton
+
+
+def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
+    """The recursive linker reused its loop variables and wrote Proton's top level into __pycache__."""
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, proton = fake_sarek_install(tmp_path)
+    dxvk = proton / "files/lib/wine/dxvk"
     subprocess.run([sh, str(tool_script)], check=True)
 
     tool = steam / "compatibilitytools.d/quest1-sarek"
@@ -118,3 +128,53 @@ def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
     assert (dxvk / "aarch64-windows/dxgi.dll").read_bytes() == b"valve-dxgi.dll"
     assert "Proton with DXVK-Sarek" in (tool / "compatibilitytool.vdf").read_text()
     assert (tool / "toolmanifest.vdf").read_text() == "manifest\n"
+
+
+@pytest.mark.parametrize(
+    "command, failure",
+    [
+        # the disk is full while a DLL is copied
+        ("cp", 'case "$2" in *d3d9.dll) echo half > "$2"; exit 1 ;; esac'),
+        # ... or while the file that makes Steam list the tool is written
+        ("cat", "echo half; exit 1"),
+        # the copy hangs until the unit's `timeout` sends SIGTERM to the script and to the copy
+        ("cp", 'case "$2" in *d3d9.dll) kill -TERM "$PPID"; exit 143 ;; esac'),
+    ],
+    ids=["dll", "vdf", "timeout"],
+)
+def test_sarek_tool_that_fails_is_not_listed_says_so_and_is_made_again(tmp_path, command, failure):
+    import os
+    import shutil
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, _ = fake_sarek_install(tmp_path)
+    vdf = steam / "compatibilitytools.d/quest1-sarek/compatibilitytool.vdf"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / command
+    fake.write_text(f'#!/bin/sh\n{failure}\nexec {shutil.which(command)} "$@"\n')
+    fake.chmod(0o755)
+    # a complete tool from an earlier start, which the failing start replaces
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert vdf.is_file()
+
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    r = subprocess.run([sh, str(tool_script)], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode != 0
+    assert not vdf.exists()
+    assert len([l for l in r.stderr.splitlines() if l.startswith("quest1-sarek-tool: failed")]) == 1, r.stderr
+
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert "Proton with DXVK-Sarek" in vdf.read_text()
+
+
+def test_steam_starts_whatever_the_sarek_tool_does():
+    """An ExecStartPre that fails, or outlasts the start limit, keeps the whole unit from starting."""
+    import re
+
+    lines = [l for l in STEAM.splitlines() if l.startswith("ExecStartPre=") and "quest1-sarek-tool" in l]
+    assert len(lines) == 1
+    m = re.fullmatch(r"ExecStartPre=-\+/usr/bin/timeout -k (\d+) (\d+) /usr/local/bin/quest1-sarek-tool", lines[0])
+    assert m, lines[0]
+    assert int(m[1]) + int(m[2]) < 90

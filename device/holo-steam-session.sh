@@ -132,6 +132,19 @@ STEAM=/home/steamos/.local/share/Steam
 SAREK=/usr/local/share/quest1/dxvk-sarek
 TOOL=$STEAM/compatibilitytools.d/quest1-sarek
 
+# A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
+# so once in the journal. Steam lists a tool by its compatibilitytool.vdf, written last but perhaps cut short (disk
+# full): remove it. The next start makes the whole tool again. The folder made by root goes back to Steam's user.
+report() {
+	rc=$?
+	[ "$rc" -ne 0 ] || return 0
+	echo "quest1-sarek-tool: failed (status $rc), no \"Proton with DXVK-Sarek\" until a later Steam start" >&2
+	rm -f "$TOOL/compatibilitytool.vdf" || true
+	[ ! -d "${TOOL%/*}" ] || chown steamos:steamos "${TOOL%/*}" || true
+}
+trap report EXIT
+trap 'exit 124' HUP INT TERM
+
 unmount_old() {
 	for P in "$STEAM"/steamapps/common/Proton*; do
 		for SUB in aarch64-windows i386-windows; do
@@ -688,7 +701,9 @@ ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
 ExecStartPre=+/bin/sh -c 'mkdir -p /usr/share/guestos; if [ -d /userdata/fex/ArchLinux ]; then ln -sfn /userdata/fex/ArchLinux /usr/share/guestos/fex-mesa; fi'
 # Refresh the Sarek compatibility tool and drop any bind mount left in Proton's folder.
 # Missing Sarek is a no-op. The tool is unused until a game is set to run with it.
-ExecStartPre=+/usr/local/bin/quest1-sarek-tool
+# Steam must start whatever happens to it: "-" ignores its status, and timeout ends a hang or a very slow copy well
+# before systemd's start limit (90 s by default), which would fail the unit even with the "-".
+ExecStartPre=-+/usr/bin/timeout -k 5 30 /usr/local/bin/quest1-sarek-tool
 # a Steam Frame's device-tree model for Steam alone (above)
 BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base/model
 # Steam's VR UI (SteamVR overlays from the webhelper's browser process, steam-q1 above). Steam's xcomposite composer
