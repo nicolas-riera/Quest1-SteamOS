@@ -547,10 +547,15 @@ finished pictures were passed over, and at other moments one was taken that the 
 - The number of a picture reaches vrcompositor one or two frames **after** the submission, not up to 3 ms before it as it was written above: up to two of the three textures hold a picture already whose number is not known yet.
 
 So (`quest1_app_order.h`, with `quest1_apporder.c` in the game and `quest1_apporder_read.c` in vrcompositor): the game's layer writes, for each texture, the count of the last submission that drew into it, in the page both processes have already. vrcompositor's layer asks the kernel once a texture which of its own is the same file (`kcmp`).
-A new number at a place goes with the count its texture has then, if that count is later than the one of the picture before, and if number less count did not go down: a frame that the game missed uses up a number, never a count. A texture that is drawn into again is no longer the picture of its number. Whatever does not fit is "not finished", never a guess.
+A new number at a place goes with the count its texture has then, if number less count did not go down: a frame that the game missed uses up a number, never a count. A texture that is drawn into again is no longer the picture of its number. Whatever does not fit is "not finished", never a guess.
+
+**Most starts of Phantom froze with it (found and corrected 2026-12-27).** The game made its 71.8 pictures a second and 2.4 to 2.6 of them were shown, for as long as it ran, in seven of eight starts; the eighth was the one that had been looked at. A number whose count did not fit was looked at once more at the next frame, as one whose
+picture was not submitted yet. Numbers never come before that, and by the next frame the texture had the picture of three later; with that wrong pair the next number was the one that did not fit, and so on for good. A frame then had a finished picture only where it may not take one (the texture that the game draws into next), and showed
+its last one again until that was 400 ms old. Now a number is looked at once, as it comes, and of two pairs that contradict each other the later one is right. When nothing is finished for 18 looks the count of the submissions decides for 10 s, and longer each time. The looks of the trace are in `test_app_order.c`: 10 of 10 wrong before, none now.
+Phantom, two starts of two: 70.6 to 71.4 a second [M].
 The count of before stays for what has no such page: another SteamVR, the first pictures of a game.
 
-`test_app_order.c` plays 10 000 looks of a game, a GPU and a vrcompositor each at 72, 90, 35 and 20 pictures a second, with numbers that come late and frames missed: none said to be finished too soon, 0.02 % of the finished ones at most not known. On the trace of 300 frames of the real game, a finished picture was known at each.
+`test_app_order.c` plays 10 000 looks of a game, a GPU and a vrcompositor each at 72, 90, 35 and 20 pictures a second, with numbers that come late and frames missed: none said to be finished too soon, none of the finished ones not known. On the trace of 300 frames of the real game, a finished picture was known at each.
 
 Measured by turns of 10 s in one start of each game, both ways in one build, panels lit, nobody wearing it, 72 Hz [M]. A probe read each picture's texture as it was taken and its state on the GPU. In the last two columns the GPU was held at 414 MHz, so that Phantom made what it makes in its heavy scenes:
 
@@ -709,6 +714,15 @@ again as much for each other way a layer was shown. A chain now belongs to the p
 **A layer that the engine draws reads the game's texture itself (2026-12-27).** SteamVR shows no layer around the player (equirect), so the engine draws those into the picture. It read them from a chain of SteamVR's too, which took a copy each frame: V-Speedway's sky is 8192x4096, SteamVR refused its 402 MB every time, and
 nothing of the game was ever shown. On the headset's own OpenGL driver Vulkan sees the game's textures already, so the sky is read where it is (`shared_image`): V-Speedway shows 70 to 71 pictures a second, its first after 37 s [M].
 It then stood upside down, its "LOADING" with it: the game's matrix mirrors the sky, which a Quest shows upright, as it does a cylinder (`patches/42-sky-upright.patch`).
+
+**The files of a game (2026-12-27).** What the largest blocks of a game's memory are was listed for the first time (Gorilla Tag, loaded: 2008 MB of plain memory, 1.2 GB of it in zram, beside 870 MB of textures). One of them, 132 MB, began with `ELF`: the game's own program, whole. A game that maps a file got a copy of all of it
+in plain memory, which can only go to zram, and the linker made another one of each library as it loaded it. On Android both are the file: what is read of it can be dropped again and costs nothing. So it is now (`patches/44-files-in-place.patch`, `encore/file_pages.h`): a private mapping of a file is Linux's own private mapping of it, and of a library
+the pieces of 64 kB that are still the file's after the relocation, compared byte by byte, become the file's pages. A page that is written to is the game's from then on. Code that a game maps itself stays a copy, as the engine looks at it as it is mapped.
+
+| No longer copied [M] | mapped by the game | loaded by the linker |
+| --- | --- | --- |
+| Gorilla Tag | 213 MB | 124 MB |
+| Pistol Whip | 87 MB | 79 MB |
 
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads

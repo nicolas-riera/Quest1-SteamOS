@@ -824,6 +824,65 @@ def test_the_hand_given_to_games_is_as_large_as_a_hand(build_native):
     assert "follow_free_hands();" in added and "encore::kKnuckles" in added
 
 
+@pytest.mark.skipif(os.name == "nt", reason="mmap")
+def test_a_file_that_a_game_maps_is_not_copied(build_native, tmp_path):
+    """encore/file_pages.h: the file's own pages up to its last one, a write that stays the game's, a range that is empty again after it, and of a library
+    only the pieces that are still the file's."""
+    exe = build_native('#include "encore/file_pages.h"\n#include <cassert>\n#include <cstdio>\n#include <fcntl.h>\n#include <string>\n' + r"""
+        std::size_t copied(void* p, std::size_t n) {  // kB of plain memory in the mapping that begins at p
+          std::FILE* f = std::fopen("/proc/self/smaps", "r");
+          char line[512];
+          unsigned long a, b, kb = 0;
+          bool here = false;
+          while (std::fgets(line, sizeof line, f)) {
+            if (std::sscanf(line, "%lx-%lx ", &a, &b) == 2) here = a >= (unsigned long)p && b <= (unsigned long)p + n;
+            else if (here && std::sscanf(line, "Anonymous: %lu", &a) == 1) kb += a;
+          }
+          std::fclose(f);
+          return kb;
+        }
+        int main(int, char** v) {
+          using namespace encore;
+          const std::uint64_t size = 40 * kPiece, tail = 100;
+          std::string text(size + tail, 0);
+          for (std::size_t i = 0; i < text.size(); ++i) text[i] = char(i * 7 + i / 4096);
+          int fd = open(v[1], O_RDWR | O_CREAT, 0600);
+          assert(write(fd, text.data(), text.size()) == ssize_t(text.size()));
+          const std::uint64_t range = size + 4 * kPage;
+          char* at = static_cast<char*>(mmap(nullptr, range, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+
+          // up to the end of its last page, zeros after its end; what is past that is not touched
+          assert(place_file(at, range, fd, 0) == size + kPage);
+          assert(!std::memcmp(at, text.data(), text.size()) && at[text.size()] == 0 && copied(at, range) == 0);
+          assert(place_file(at, kPage, fd, size + kPage) == 0 && place_file(at + size + kPage, kPage, fd, 1ull << 30) == 0);
+          // a write is the game's own, and the file's own again after it is given back
+          assert(!mprotect(at, kPage, PROT_READ | PROT_WRITE));
+          at[1] ^= 1;
+          char c;
+          assert(pread(fd, &c, 1, 1) == 1 && c == text[1] && at[1] != text[1] && copied(at, range) == kPage / 1024);
+          assert(!madvise(at, kPage, MADV_DONTNEED) && at[1] == text[1]);
+          // the next mapping there finds zeros
+          assert(unplace(at, range) && !mprotect(at, range, PROT_READ | PROT_WRITE) && at[0] == 0 && at[size] == 0);
+
+          // a library: read in, two of its pieces changed by the relocation
+          std::memcpy(at, text.data(), size);
+          at[3 * kPiece + 5] ^= 1, at[39 * kPiece] ^= 1;
+          const std::string loaded(at, size);
+          std::string runs;
+          same_runs(at, size, fd, 0, [&](std::uint64_t from, std::uint64_t n) {
+            runs += std::to_string(from / kPiece) + "+" + std::to_string(n / kPiece) + " ";
+            assert(place_file(at + from, n, fd, from) == n);
+          });
+          assert(runs == "0+3 4+35 " && !std::memcmp(at, loaded.data(), size) && copied(at, range) <= 2 * kPiece / 1024 + 4 * kPage / 1024);
+          // at another place of the file nothing is the same
+          same_runs(at, size - kPiece, fd, kPiece, [&](std::uint64_t, std::uint64_t) { assert(false); });
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe, str(tmp_path / "file")], check=True, timeout=20)
+    patch = (GAMES / "patches/44-files-in-place.patch").read_text(encoding="utf-8")
+    added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+"))
+    assert "encore::same_runs(" in added and "platform::unplace(r.start, r.size)" in added and "!(prot & kProtExec) && (placed" in added
+
+
 def test_a_click_of_the_thumbstick_sets_both_of_vrapis_bits(build_native):
     """encore/vrapi_buttons.h: ovrButton_Joystick and the hand's own ovrButton_LThumb or RThumb, in the state and the capabilities."""
     exe = build_native('#include "encore/vrapi_buttons.h"\nint main() {\n'
