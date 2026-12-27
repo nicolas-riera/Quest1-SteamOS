@@ -74,3 +74,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: Pistol Whip runs, with Steam and its menus beside it; the first minute after its logo stays black
 - 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play
 - Encore: Hand Physics Lab sees your controllers from the start, its hands no longer point sideways
+- PC app: on a Mac, an installation no longer stops in the middle of its downloads with "Tunnel connection failed"

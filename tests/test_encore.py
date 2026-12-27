@@ -146,11 +146,20 @@ def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, ca
     assert setup.main(["check"]) == 0 and len(asked) == 1 and jar.read_bytes() != own.read_bytes()
 
 
-@pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="needs a JDK")
+def jdk():
+    """The java and javac of one JDK, 21 or newer as the engine's own, whose classes these are. GitHub's machines have a java older than their javac."""
+    where = Path(shutil.which("javac") or "").resolve().parent
+    java = shutil.which("java", path=str(where))
+    said = java and subprocess.run([java, "-version"], capture_output=True, text=True, timeout=60).stderr
+    version = re.search(r'version "(\d+)', said or "")
+    return where if version and int(version[1]) >= 21 else None
+
+
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
 def test_java_runs_the_added_methods(setup, tmp_path):
     """A class of javac's with what a constant pool can hold, through a jar and Java's own verifier."""
     def java(tool, *args):
-        r = subprocess.run([tool, *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
     # what a class that is there lacks, then classes that are not there: their names, what they come from, and a use of them
@@ -187,7 +196,7 @@ android/view/Bare class java/lang/Object
         android.view.Kind.Heard h = s; h.heard(s, 1.5); w.count = 1L << 33; new android.view.Bare();
         System.out.println(s.size() + s.above() + " " + h.more() + s.name + android.view.Kind.BIG + android.view.Kind.values() + s.clone()
         + android.view.Window.last + w.count + (android.view.Bare.class.getSuperclass() == Object.class)); } }""")
-    # the same for javac, which has them of another make (--release: GitHub's Ubuntu has a javac newer than its java)
+    # the same for javac, which has them of another make (--release: as old as the engine's own half)
     (tmp_path / "Anim.java").write_text("""package android.view; public abstract class Anim extends Above implements Kind.Heard { public String name;
         public Anim(boolean a) {} public Anim(Window w, long a) {} public Anim clone() { return null; } }""")
     (tmp_path / "Set.java").write_text("package android.view; public abstract class Set extends Anim { public Set(int a) { super(true); } public int size() { return 9; } }")

@@ -151,6 +151,12 @@ a tunnel or start a "copy" that holds the work up. What gives a browser away is 
 `Host` that is a name instead of an address (a page whose own name was made to lead to the headset). `curl` works as before. A tunnel that does not answer within 45 s is dropped: after the cable was pulled and
 put back, the downloads waited for ever on the ones from before.
 
+Each tunnel is two connections on the PC, and macOS lets an app have 256 files and connections open. On a Mac an installation stopped at
+SteamVR's download with "502 Unreachable", then "503 No tunnel from the PC" until its end (2026-12-27, 0.1.1). Played again on Linux with that
+limit: each tunnel took four files, and one whose headset side had ended kept them as long as the server did not close its own, so 254 were
+open after 50 downloads, no tunnel came any more and nothing said why. Now a tunnel takes two, both are closed as the headset closes (12 files
+after 200 downloads), the app asks the system for 8192 as it starts, and what keeps a tunnel from coming is in its log (`app/src/engine/agent.rs`).
+
 ## By hand (Linux, WSL)
 
 ```sh

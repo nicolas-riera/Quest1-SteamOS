@@ -58,6 +58,8 @@ struct Options {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    #[cfg(unix)]
+    sys::more_files();
     let mut set = settings::load();
     let mut o = Options::default();
     let mut language = set.language.clone();
