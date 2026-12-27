@@ -44,10 +44,20 @@ def test_openat2_only_implements_resolve_in_root(root):
     assert "RESOLVE_BENEATH" not in patch.split("+++ b/fs/open.c", 1)[1]
     # Other resolve bits must fail: glibc and systemd probe the syscall.
     assert "khow.resolve & ~(u64)RESOLVE_IN_ROOT" in patch
+    assert "khow.flags & ~(u64)VALID_OPEN_FLAGS" in patch
+    assert "khow.mode & ~07777ULL" in patch
+    assert "O_CREAT | __O_TMPFILE" in patch
     assert "-EINVAL" in patch
     # FEX's RootFS fd is O_PATH; fdget() rejects FMODE_PATH and returns EBADF.
     assert "fdget_raw(dfd)" in patch
     assert "fdf = fdget(dfd)" not in patch
+
+
+def test_hostcflags_stay_off_unless_the_caller_sets_them(root):
+    build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
+    assert "HOSTCFLAGS_Q1=" not in build
+    assert '${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"}' in build
+    assert "OPENSSL_ENGINE_STUBS" in build
 
 
 def test_map_fixed_noreplace_fails_when_the_range_is_taken(root):

@@ -129,6 +129,10 @@ tools/build-boot.sh kernel work kernel-out
 tools/build-boot.sh image  work kernel-out boot-native-holo.img
 ```
 
+`HOSTCFLAGS` is passed to the kernel build only when it is set. Fedora 45 needs
+`HOSTCFLAGS="-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -fcommon -DOPENSSL_ENGINE_STUBS"`,
+because its OpenSSL no longer has the ENGINE symbols `extract-cert` calls. A release build leaves the variable unset.
+
 The parts that run on the headset (Monado, the SteamVR driver, the Vulkan layer) are built
 on the headset or cross-built in WSL. Their `build.sh` scripts and the `device/` scripts
 show how.

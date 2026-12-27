@@ -195,10 +195,11 @@ kernel() {
 	done
 	export ARCH=arm64 CROSS_COMPILE=$W/tc/aarch64-linux-android-4.9/bin/aarch64-linux-android-
 	export CROSS_COMPILE_ARM32=$W/tc/arm-linux-androideabi-4.9/bin/arm-linux-androideabi-
-	# Fedora 45's OpenSSL dropped the ENGINE symbols (extract-cert still calls them). Trusted keys
-	# are empty in this build, so the PKCS#11 path is unused. Passed on the make command line: the
-	# kernel Makefile assigns HOSTCFLAGS itself, so an exported value would be ignored.
-	HOSTCFLAGS_Q1="-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -fcommon -DOPENSSL_ENGINE_STUBS"
+	# HOSTCFLAGS is empty unless the caller sets it, so a release build stays as it was.
+	# Fedora 45's OpenSSL dropped the ENGINE symbols extract-cert still calls. Trusted keys are
+	# empty here, so that path is unused. The kernel Makefile assigns HOSTCFLAGS itself: pass it
+	# on the make command line.
+	#   HOSTCFLAGS="-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -fcommon -DOPENSSL_ENGINE_STUBS"
 	# the kernel's version string ("Linux version ... (user@host)", /proc/version, uname) would otherwise carry the
 	# build machine's user and host name into the published image (2026-11-29: a local build showed the PC's name)
 	export KBUILD_BUILD_USER=quest1 KBUILD_BUILD_HOST=quest1-steamos
@@ -209,10 +210,10 @@ kernel() {
 		# the made-up USB port has no DMA: arm64 maps nothing for it, and its device was never seen (tools/vm/unplug.c needs it)
 		sed -i 's/^\ths_hcd->has_tt = 1;$/&\n\ths_hcd->self.uses_dma = 0;/' kernel/drivers/usb/gadget/udc/dummy_hcd.c
 		rm -rf out-vm && mkdir out-vm
-		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1" defconfig >/dev/null
+		make -C kernel O=$W/out-vm ${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"} defconfig >/dev/null
 		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" "$LEPTON" | tr -d '\r' >> out-vm/.config
-		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1" olddefconfig >/dev/null
-		make -C kernel O=$W/out-vm HOSTCFLAGS="$HOSTCFLAGS_Q1 -w" -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
+		make -C kernel O=$W/out-vm ${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"} olddefconfig >/dev/null
+		make -C kernel O=$W/out-vm ${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS -w"} -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
 			{ grep -E 'error|Error' kernel-vm.log | head -20; exit 1; }
 		cp out-vm/arch/arm64/boot/Image "$KO/Image.vm"
 		return
@@ -228,9 +229,9 @@ kernel() {
 		else echo "dtc not found (install device-tree-compiler or set DTC=)" >&2; exit 1
 		fi
 	fi
-	make -C kernel O=$W/out DTC="$DTC" HOSTCFLAGS="$HOSTCFLAGS_Q1" olddefconfig >/dev/null
+	make -C kernel O=$W/out DTC="$DTC" ${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"} olddefconfig >/dev/null
 	# about 15 min on a 4-core CI runner: a progress line every 30 s, the log tail on failure
-	make -C kernel O=$W/out DTC="$DTC" HOSTCFLAGS="$HOSTCFLAGS_Q1" -j"$(nproc)" Image.gz-dtb > kernel.log 2>&1 & pid=$!
+	make -C kernel O=$W/out DTC="$DTC" ${HOSTCFLAGS:+HOSTCFLAGS="$HOSTCFLAGS"} -j"$(nproc)" Image.gz-dtb > kernel.log 2>&1 & pid=$!
 	while kill -0 $pid 2>/dev/null; do
 		sleep 30; echo "kernel: $(grep -c '^  CC' kernel.log) files compiled"
 	done

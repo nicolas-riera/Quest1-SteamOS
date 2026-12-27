@@ -18,6 +18,8 @@
 //      QUEST1_VKSHIM_NO_MUTABLE=1 render targets without MUTABLE_FORMAT so that the blob compresses them (see below)
 //      QUEST1_VKSHIM_MEM_CACHE=1 freed device memory of 1 MB and more kept for the next allocation (see below)
 //      QUEST1_VKSHIM_EMULATE=1 device extensions today's ANGLE requires and the blob lacks (see below)
+//      QUEST1_VKSHIM_PLACED=1 placed Vulkan maps for Wine; 0 keeps them off. Unset, they are on only
+//      for a process with WINEPREFIX (Proton). SteamVR, Steam's ANGLE and Encore do not get them.
 #define _GNU_SOURCE // program_invocation_short_name
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
@@ -1309,6 +1311,10 @@ static PFN_vkVoidFunction emu_proc(const char *name, PFN_vkVoidFunction next)
 // the 32-bit half. The blob's host-visible mapping can be moved with mremap: a 64 KB
 // mapping moved to 0x20000000, written, and moved back. Report the extensions and
 // place the mapping at the address Wine reserved.
+// 2026-12-27: only Wine asks for this. Advertised to every loader of the shim, an engine
+// that sees VK_EXT_map_memory_placed may take a path this driver never ran, and each
+// vkAllocateMemory of vrcompositor's walked the slot table. placed_enabled() keeps it
+// to a process with WINEPREFIX, which Proton sets, or to QUEST1_VKSHIM_PLACED=1.
 #define PLACED_SLOTS 8192
 struct placed_mem {
 	VkDeviceMemory mem;
@@ -1354,8 +1360,25 @@ static void placed_query(VkPhysicalDevice pd)
 	pthread_mutex_unlock(&placed_lock);
 }
 
+static int placed_enabled(void)
+{
+	static int v = -1;
+	if (v < 0) {
+		const char *e = getenv("QUEST1_VKSHIM_PLACED");
+		if (e && *e)
+			v = strcmp(e, "0") != 0;
+		else {
+			const char *wine = getenv("WINEPREFIX");
+			v = wine && *wine;
+		}
+	}
+	return v;
+}
+
 static int placed_needed(void)
 {
+	if (!placed_enabled())
+		return 0;
 	// Unknown until the first enumeration: the hooks have to be in place for that call.
 	return placed_driver_has_map2 != 1 || placed_driver_has_placed != 1;
 }
@@ -1531,7 +1554,8 @@ static int placed_restore(VkDevice d, VkDeviceMemory mem)
 	pthread_mutex_unlock(&placed_lock);
 	if (!placed || !original || !span)
 		return 0;
-	munmap(original, span);
+	// MREMAP_FIXED replaces the reservation at original. A munmap first would leave a hole
+	// another thread's mmap can fill, and the mremap would then overwrite that mapping.
 	void *back = mremap(placed, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, original);
 	if (back == MAP_FAILED) {
 		fprintf(stderr, "quest1_vkshim: placed unmap mremap failed: %s\n", strerror(errno));
@@ -1622,7 +1646,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 	pthread_mutex_unlock(&placed_lock);
 	if (!e) {
 		fprintf(stderr, "quest1_vkshim: placed map of untracked memory\n");
-		munmap(ptr, span);
 		mremap(moved, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, ptr);
 		placed_unmap_fn(d)(d, info->memory);
 		return VK_ERROR_MEMORY_MAP_FAILED;
@@ -1682,7 +1705,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 	// the emulated extensions are not the driver's to enable, nor their feature structure; the others once (quest1_names.h)
 	if (emu_enabled())
 		emu_query(pd);
-	placed_query(pd);
+	if (placed_enabled())
+		placed_query(pd);
 	VkDeviceCreateInfo c = *ci;
 	const char **names = NULL;
 	if (ci->enabledExtensionCount) {
@@ -1691,7 +1715,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 			return VK_ERROR_OUT_OF_HOST_MEMORY;
 		c.enabledExtensionCount = 0;
 		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
-			bool ours = placed_ext_ours(ci->ppEnabledExtensionNames[i]);
+			bool ours = placed_enabled() && placed_ext_ours(ci->ppEnabledExtensionNames[i]);
 			for (int k = 0; k < EMU_COUNT; k++)
 				ours |= emu_on(k) && !strcmp(ci->ppEnabledExtensionNames[i], emu_ext[k].name);
 			if (!ours)
@@ -1704,7 +1728,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 	struct emu_cut placed = {NULL, NULL};
 	if (emu_on(EMU_PROVOKING_VERTEX))
 		pv = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
-	if (placed_driver_has_placed != 1)
+	if (placed_enabled() && placed_driver_has_placed != 1)
 		placed = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
 	VkResult r = CreateDevice(pd, ci, alloc, out, last_instance);
 	emu_relink(placed);

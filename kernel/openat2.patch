@@ -1,6 +1,8 @@
 openat2 subset: resolve 0 like openat, RESOLVE_IN_ROOT via file_open_root.
 Other resolve bits return EINVAL so glibc and systemd do not take this for
-the full call. Syscall 437; the table was 435 after pidfd_open.
+the full call. Unknown flag bits, and a mode without O_CREAT or O_TMPFILE,
+return EINVAL the way the real call does. Syscall 437; the table was 435
+after pidfd_open.
 diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
 --- a/include/uapi/linux/fcntl.h
 +++ b/include/uapi/linux/fcntl.h
@@ -57,7 +59,7 @@ diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd
 diff --git a/fs/open.c b/fs/open.c
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -1084,6 +1084,111 @@
+@@ -1084,6 +1084,116 @@
  	return do_sys_open(dfd, filename, flags, mode);
  }
  
@@ -149,9 +151,14 @@ diff --git a/fs/open.c b/fs/open.c
 +		if (c)
 +			return -E2BIG;
 +	}
-+	if (khow.flags & ~0xffffffffULL)
++	/* openat2 refuses what openat ignores: unknown flag bits, and a mode
++	 * without O_CREAT or O_TMPFILE. A probe must not take this subset for
++	 * the full call (2026-12-27). */
++	if (khow.flags & ~(u64)VALID_OPEN_FLAGS)
 +		return -EINVAL;
-+	if (khow.mode & ~0xffffffffULL)
++	if (khow.mode & ~07777ULL)
++		return -EINVAL;
++	if (khow.mode && !(khow.flags & (O_CREAT | __O_TMPFILE)))
 +		return -EINVAL;
 +	if (khow.resolve & ~(u64)RESOLVE_IN_ROOT)
 +		return -EINVAL;

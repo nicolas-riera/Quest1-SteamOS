@@ -22,10 +22,95 @@ def test_steam_session_shares_android_partitions_with_proton():
     assert STEAM.count("PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex") >= 2
 
 
-def test_steam_binds_sarek_over_proton_dxvk():
-    assert "quest1-bind-sarek" in STEAM
-    assert "/usr/local/share/quest1/dxvk-sarek/aarch64-windows" in STEAM
-    assert "/usr/local/share/quest1/dxvk-sarek/i386-windows" in STEAM
-    assert "openvr_api_dxvk.dll" in STEAM
-    assert "mount --bind" in STEAM
-    assert "findmnt -n --mountpoint" in STEAM
+def test_fex_mesa_link_succeeds_without_the_rootfs(tmp_path):
+    """Without /userdata/fex/ArchLinux the old `[ -d … ] && ln` ended Steam's ExecStartPre with status 1."""
+    import re
+    import subprocess
+
+    line = re.search(r"ExecStartPre=\+/bin/sh -c '([^']*fex-mesa[^']*)'", STEAM)
+    assert line, "steam.service no longer links the FEX RootFS"
+    guest = tmp_path / "guestos"
+    rootfs = tmp_path / "ArchLinux"
+    cmd = line.group(1).replace("/usr/share/guestos", str(guest)).replace("/userdata/fex/ArchLinux", str(rootfs))
+    subprocess.run(["sh", "-c", cmd], check=True)
+    assert guest.is_dir() and not (guest / "fex-mesa").exists()
+    rootfs.mkdir()
+    subprocess.run(["sh", "-c", cmd], check=True)
+    assert (guest / "fex-mesa").resolve() == rootfs.resolve()
+
+
+def test_placed_maps_stay_off_outside_wine():
+    shim = (ROOT / "src/vklayer-steamvr/quest1_vkshim.c").read_text(encoding="utf-8")
+    assert "QUEST1_VKSHIM_PLACED" in shim and "WINEPREFIX" in shim
+    assert "if (!placed_enabled())" in shim
+    assert "munmap(original" not in shim
+    assert "munmap(ptr" not in shim
+
+
+def test_sarek_is_a_compatibility_tool_and_does_not_mount_proton():
+    assert "quest1-sarek-tool" in STEAM
+    assert "mount --bind" not in STEAM
+    assert STEAM.count("quest1-bind-sarek") == 1 and "rm -f /usr/local/bin/quest1-bind-sarek" in STEAM
+    assert "compatibilitytools.d/quest1-sarek" in STEAM
+    assert "/usr/local/share/quest1/dxvk-sarek" in STEAM
+    assert "Proton with DXVK-Sarek" in STEAM
+    assert "umount" in STEAM
+    assert "link_tree" not in STEAM
+
+
+def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
+    """The recursive linker reused its loop variables and wrote Proton's top level into __pycache__."""
+    import os
+    import re
+    import subprocess
+
+    script = re.search(
+        r"cat > /usr/local/bin/quest1-sarek-tool <<'EOF'\n(.*?)\nEOF\n",
+        STEAM,
+        re.S,
+    ).group(1)
+    steam = tmp_path / "Steam"
+    sarek = tmp_path / "sarek"
+    proton = steam / "steamapps/common/Proton 11.0 (ARM64)"
+    dxvk = proton / "files/lib/wine/dxvk"
+    for arch in ("aarch64-windows", "i386-windows"):
+        (dxvk / arch).mkdir(parents=True)
+        (sarek / arch).mkdir(parents=True)
+        for name in ("dxgi.dll", "d3d11.dll", "d3d10core.dll", "d3d9.dll", "d3d8.dll"):
+            (dxvk / arch / name).write_bytes(b"valve-" + name.encode())
+            (sarek / arch / name).write_bytes(b"sarek-" + name.encode())
+        (dxvk / arch / "openvr_api_dxvk.dll").write_bytes(b"openvr")
+    (dxvk / "version").write_text("dxvk\n")
+    (proton / "files/bin-arm64").mkdir(parents=True)
+    (proton / "files/bin-arm64/wine").write_text("wine\n")
+    (proton / "__pycache__").mkdir()
+    (proton / "__pycache__/filelock.pyc").write_bytes(b"pyc")
+    (proton / "proton").write_text("#!/bin/sh\n")
+    (proton / "proton").chmod(0o755)
+    (proton / "toolmanifest.vdf").write_text("manifest\n")
+    (proton / "version").write_text("1\n")
+    os.symlink(proton / "files", proton / "files-link")
+
+    tool_script = tmp_path / "quest1-sarek-tool"
+    tool_script.write_text(
+        script.replace("STEAM=/home/steamos/.local/share/Steam", f"STEAM={steam}")
+        .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
+        .replace("chown -R steamos:steamos", "true")
+    )
+    subprocess.run(["sh", str(tool_script)], check=True)
+
+    tool = steam / "compatibilitytools.d/quest1-sarek"
+    assert (tool / "proton").is_file() and not (tool / "proton").is_symlink()
+    assert (tool / "files").is_dir() and not (tool / "files").is_symlink()
+    assert (tool / "files/lib/wine/dxvk/aarch64-windows").is_dir()
+    assert not (tool / "files/lib/wine/dxvk/aarch64-windows").is_symlink()
+    assert (tool / "files/bin-arm64").is_symlink()
+    assert (tool / "files-link").is_symlink()
+    assert (tool / "__pycache__").is_dir() and not (tool / "__pycache__").is_symlink()
+    assert not (tool / "__pycache__/files").exists()
+    assert (tool / "files/lib/wine/dxvk/aarch64-windows/dxgi.dll").read_bytes() == b"sarek-dxgi.dll"
+    assert (tool / "files/lib/wine/dxvk/i386-windows/d3d9.dll").read_bytes() == b"sarek-d3d9.dll"
+    assert (tool / "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll").is_symlink()
+    assert (dxvk / "aarch64-windows/dxgi.dll").read_bytes() == b"valve-dxgi.dll"
+    assert "Proton with DXVK-Sarek" in (tool / "compatibilitytool.vdf").read_text()
+    assert (tool / "toolmanifest.vdf").read_text() == "manifest\n"
