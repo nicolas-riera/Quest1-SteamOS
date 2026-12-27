@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -1246,19 +1247,26 @@ def test_the_rooms_map_is_every_versions(tmp_path):
         r = subprocess.run(["bash", "-c", shell_func(text, "vision") + 'vision "$1"', "-", str(top)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         return (top / "vision/insideout/mapdb/map").read_text()
+
+    def unmount():  # ("target is busy" now and then while the other tests load the disk, 2026-12-27)
+        for _ in range(50):
+            if subprocess.run(["umount", str(top / "vision")], capture_output=True).returncode == 0:
+                return
+            time.sleep(0.2)
+        raise AssertionError("still busy: %s" % (top / "vision"))
     try:
         assert start() == "sysroot/quest1/roots/1-a/vision", "the newest one, the first time"
         assert start() == "sysroot/quest1/roots/1-a/vision", "mounted once"
         assert sum(l.split()[4] == str(top / "vision") for l in open("/proc/self/mountinfo")) == 1
         (top / "vision/insideout/mapdb/map").write_text("a new room")
     finally:
-        subprocess.run(["umount", str(top / "vision")])
+        unmount()
     # another version starts: its own old map is not what it gets
     assert (top / "vision/insideout/mapdb/map").read_text() == "vision"
     try:
         assert start() == "a new room"
     finally:
-        subprocess.run(["umount", str(top / "vision")])
+        unmount()
     setup = shell_func(text, "setup")
     assert setup.index('vision ""') < setup.index("/vision/tempMaps")
     unit = text.split("android-q1anchord-restore.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0].splitlines()
