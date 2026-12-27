@@ -15,7 +15,8 @@ import sys
 PLAIN = dict(boolean="Z", byte="B", char="C", short="S", int="I", long="J", float="F", double="D", void="V")
 # An empty answer is worse than none where a game asks for work to be done: a picture not drawn, a file not opened, a query without rows. And
 # Java's own classes are the Java machine's
-LEFT_OUT = ("android/R", "android/opengl/", "android/system/", "android/database/", "java/", "javax/", "dalvik/", "org/")
+LEFT_OUT = ("android/R", "android/opengl/", "android/system/", "android/database/", "java/", *("javax/%s/" % p for p in (
+    "crypto", "net", "security", "sql", "xml")), "dalvik/", "org/")
 # Whole parts of a telephone that no game calls: their classes that are not there stay so
 NOT_ADDED = tuple("android/%s/" % p for p in (
     "accounts", "app/admin", "app/backup", "app/job", "app/slice", "app/usage", "companion", "drm", "gesture", "icu", "inputmethodservice", "media/tv",

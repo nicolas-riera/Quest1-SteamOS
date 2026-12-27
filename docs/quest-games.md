@@ -68,7 +68,30 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
 | Pistol Whip | - | its first picture after 61 s, and no other | needs more memory than there is, issue #211 |
 | Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
+| SweeperVR | | 72 | |
+| First Steps With Hand Tracking | | 71 to 72 | |
+| Upenders | | 71 to 72 | |
+| Elixir | | 70 to 71 | |
+| V-Speedway | | 70 to 71 | black before "A layer that the engine draws reads the game's texture itself", below |
+| Ancient Dungeon (beta) | | 70 to 71 | |
+| MultiBrush | | 60 to 71 | |
+| Tiny Castles | | 65 | |
+| Gravity Sketch | | 58 to 59 | |
+| Le Secret de Retropolis | | 48 to 58, of the 63 that it makes | |
+| Open Brush | | 42 to 47 | bound by its own main thread |
+| VR Blast | | 29 to 30 | bound by the GPU, by its own making: below |
+| Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
+| Z-Race (demo) | | - | needs more memory than there is, issue #211 |
+| VR Warmup | | - | made with Godot: ends as Venture hands it no `GL` object |
+| YouTube VR | | - | "What Venture lacks of Android", below |
+| Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
+| Neverboard | | - | its servers are gone |
+| Beat Saber (demo), Creed (demo), Sports Scramble (demo), Dance Central (demo), X-Fitness (demo), Puppet Fever | | - | 32-bit: refused before the download |
 | SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | | 32-bit: refused before the download |
+
+**Two games that the GPU cannot draw faster (2026-12-27).** VR Blast stays at 29.7 pictures a second and Zoe at 42 with their threads at 20 % of a CPU. The GPU works on their pictures 82 and 84 % of the time, at its highest clock (710 MHz) and the memory at its own, and 15 % for the screens. What they ask of OpenGL in one frame, and what
+each part takes [M, a build that notes the calls and waits for each]: VR Blast draws its scene into a texture of its own, 4 samples a pixel for both eyes, 25 ms with 65 draws, then runs a filter over the whole of it, 5 ms. Zoe draws a depth picture, three shadow maps and the shadows over the whole view before each eye: 4 of its 24 ms go
+to one full-view pass for each. The Quest ran the same work on the same GPU. The copy into SteamVR's picture is 1.2 ms.
 
 ## Why Venture, and why not as it is
 
@@ -1196,14 +1219,14 @@ downloaded file stays as it came, nothing is downloaded again, and a Venture tha
 game's call goes through.
 
 **2026-12-27: all the others at once.** VR Warmup, made with Godot, ended the same way on `View.setSaveFromParentEnabled`, and with that one there on the class `AnimationSet`. One game at a time would not do. `tools/encore_api.py` compares Venture's Java half with Android 10's public API, from the
-list that Android's own project publishes, and writes `src/encore/android-api.txt`; `encore-setup.py` makes classes of it (`with_members`, `new_class`): methods that do nothing and answer 0, false or null: 4,722 in 306 classes that are there, and 1,268 classes that are not. It is to be run again with each version of Venture. What it leaves alone:
+list that Android's own project publishes, and writes `src/encore/android-api.txt`; `encore-setup.py` makes classes of it (`with_members`, `new_class`): methods that do nothing and answer 0, false or null: 4,722 in 306 classes that are there, and 1,273 classes that are not. It is to be run again with each version of Venture. What it leaves alone:
 
 - a method that the class has from another one above it: an empty one would hide it. The setup looks again, for a later Venture;
 - one that names a type which is nowhere: Java's `getMethods` of the whole class would then fail;
 - `android.opengl`, `android.system` and `android.database`: no answer is worse there than an end with a name in the log, as for a picture that is not drawn;
 - the parts of a telephone that no game calls (printing, NFC, calls, icu...).
 
-Java's verifier takes all 2,541 classes with their 21,663 methods, on the PC [T], and the engine is put together in 1.8 s on the headset [M]. What a game had ready from its first start is made for the Java half of before, so the setup has all the installed games made ready again, one after the other ("A game is prepared
+Java's verifier takes all 2,546 classes with their 21,930 methods, on the PC [T], and the engine is put together in 1.8 s on the headset [M]. What a game had ready from its first start is made for the Java half of before, so the setup has all the installed games made ready again, one after the other ("A game is prepared
 as it is installed").
 
 YouTube VR still does not run: it draws into Android's `GLSurfaceView`, and 2,520 of its calls lead nowhere. It is a telephone's app inside.
