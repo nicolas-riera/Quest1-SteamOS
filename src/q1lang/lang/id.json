@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Gambar",
  "settings.passthroughDepth.label": "Kedalaman passthrough",
  "settings.passthroughDepth.text": "Tampilan passthrough mengambil kedalaman dari kamera headset (pencocokan stereo), sehingga benda dekat, tangan, dan dinding berada di tempat aslinya. Nonaktif: tampilan digambar pada bola tetap di sekeliling Anda (aktif secara bawaan; berlaku dalam satu detik).",
- "settings.passthroughDark.label": "Passthrough gelap",
+ "settings.passthroughDark.label": "Passthrough gelap (tidak dengan pelacakan tangan)",
  "settings.passthroughDark.text": "Menampilkan gambar yang diambil kamera untuk melacak kontroler: ruangan gelap, dan lampu kontroler bersinar di dalamnya. Tidak berfungsi dengan pelacakan tangan: tampilan biasa yang muncul. Nonaktif secara default; berlaku dalam beberapa detik.",
  "settings.reduceBlackSmear.label": "Kurangi jejak pada warna hitam",
  "settings.reduceBlackSmear.text": "Area gelap meninggalkan lebih sedikit jejak saat Anda menggerakkan kepala: hitam ditampilkan sebagai abu-abu sangat gelap, karena piksel layar lambat menyala dari keadaan mati total. Hitam jadi kurang pekat. Nonaktif secara bawaan; berlaku dalam satu detik.",

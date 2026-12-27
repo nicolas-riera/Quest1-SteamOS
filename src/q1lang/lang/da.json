@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Billede",
  "settings.passthroughDepth.label": "Dybde i passthrough",
  "settings.passthroughDepth.text": "Passthroughvisningen får sin dybde fra headsettets kameraer (stereomatching), så nære genstande, hænder og vægge ligger, hvor de faktisk er. Fra: Visningen tegnes på en fast kugle omkring dig (slået til som standard; virker inden for et sekund).",
- "settings.passthroughDark.label": "Mørk passthrough",
+ "settings.passthroughDark.label": "Mørk passthrough (ikke med håndsporing)",
  "settings.passthroughDark.text": "Viser de billeder, kameraerne tager for at spore controllerne: Rummet er mørkt, og controllernes lys skinner i det. Virker ikke med håndsporing: så vises den sædvanlige visning. Fra som standard; træder i kraft efter få sekunder.",
  "settings.reduceBlackSmear.label": "Mindsk udtværing i sort",
  "settings.reduceBlackSmear.text": "Mørke områder efterlader mindre spor, når du bevæger hovedet: Sort vises som en meget mørk grå, fordi skærmenes pixels er længe om at lyse op fra helt slukket. Sort er mindre dyb. Slået fra som standard; virker inden for et sekund.",

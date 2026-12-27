@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Obraz",
  "settings.passthroughDepth.label": "Hloubka v passthrough",
  "settings.passthroughDepth.text": "Pohled passthrough bere hloubku z kamer headsetu (stereo párování), takže blízké předměty, ruce a stěny jsou tam, kde opravdu jsou. Vypnuto: pohled se kreslí na pevnou kouli kolem vás (ve výchozím nastavení zapnuto; projeví se do sekundy).",
- "settings.passthroughDark.label": "Tmavý passthrough",
+ "settings.passthroughDark.label": "Tmavý passthrough (ne se sledováním rukou)",
  "settings.passthroughDark.text": "Zobrazuje snímky, které kamery pořizují ke sledování ovladačů: místnost je tmavá a světla ovladačů v ní září. Nefunguje se sledováním rukou: tehdy se zobrazí běžný pohled. Ve výchozím stavu vypnuto; projeví se během několika sekund.",
  "settings.reduceBlackSmear.label": "Omezit rozmazávání černé",
  "settings.reduceBlackSmear.text": "Tmavá místa při pohybu hlavou zanechávají menší stopu: černá se zobrazuje jako velmi tmavá šedá, protože pixely panelů se z úplného vypnutí rozsvěcují pomalu. Černá je méně sytá. Ve výchozím nastavení vypnuto; projeví se do sekundy.",

@@ -68,7 +68,7 @@
 		{
 			"name": "/settings/driver_quest1/passthroughDark",
 			"control": "toggle",
-			"label": "Dark passthrough",
+			"label": "Dark passthrough (not with hand tracking)",
 			"text": "Shows the pictures the cameras take to track the controllers: the room is dark, and the controllers' lights shine in it. Does not work with hand tracking: the usual view shows then. Off by default; applies within a few seconds."
 		},
 		{

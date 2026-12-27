@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Image",
  "settings.passthroughDepth.label": "Profondeur du passthrough",
  "settings.passthroughDepth.text": "La vue passthrough tire sa profondeur des caméras du casque (mise en correspondance stéréo), pour que les objets proches, les mains et les murs soient à leur vraie place. Désactivé : la vue est dessinée sur une sphère fixe autour de vous (activé par défaut ; s'applique en une seconde).",
- "settings.passthroughDark.label": "Passthrough sombre",
+ "settings.passthroughDark.label": "Passthrough sombre (pas avec le suivi des mains)",
  "settings.passthroughDark.text": "Affiche les images que les caméras prennent pour suivre les manettes : la pièce est sombre, et les lumières des manettes y brillent. Ne marche pas avec le suivi des mains : la vue habituelle s'affiche alors. Désactivé par défaut ; s'applique en quelques secondes.",
  "settings.reduceBlackSmear.label": "Réduire les traînées dans le noir",
  "settings.reduceBlackSmear.text": "Les zones sombres laissent moins de traînée quand vous bougez la tête : le noir est affiché en gris très foncé, car les pixels des écrans sont lents à s'allumer depuis l'extinction complète. Les noirs sont moins profonds. Désactivé par défaut ; s'applique en une seconde.",

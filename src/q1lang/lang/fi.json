@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Kuva",
  "settings.passthroughDepth.label": "Läpinäkymän syvyys",
  "settings.passthroughDepth.text": "Läpinäkymä saa syvyytensä lasien kameroista (stereovastaavuus), joten lähellä olevat esineet, kädet ja seinät näkyvät siellä, missä ne oikeasti ovat. Pois: näkymä piirretään ympärillesi kiinteälle pallolle (oletuksena päällä; vaikuttaa sekunnin sisällä).",
- "settings.passthroughDark.label": "Tumma läpinäkymä",
+ "settings.passthroughDark.label": "Tumma läpinäkymä (ei käsien seurannan kanssa)",
  "settings.passthroughDark.text": "Näyttää kuvat, jotka kamerat ottavat ohjainten seurantaan: huone on tumma, ja ohjainten valot loistavat siinä. Ei toimi käsien seurannan kanssa: silloin näkyy tavallinen näkymä. Oletuksena pois; tulee voimaan muutamassa sekunnissa.",
  "settings.reduceBlackSmear.label": "Vähennä mustan laahausta",
  "settings.reduceBlackSmear.text": "Tummat alueet jättävät vähemmän laahausta, kun liikutat päätäsi: musta näytetään hyvin tumman harmaana, koska näyttöjen pikselit syttyvät hitaasti täysin sammuneina. Mustat eivät ole yhtä syviä. Oletuksena pois; vaikuttaa sekunnin sisällä.",

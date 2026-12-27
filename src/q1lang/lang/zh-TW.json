@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "畫面",
  "settings.passthroughDepth.label": "透視深度",
  "settings.passthroughDepth.text": "透視畫面的深度來自頭戴裝置鏡頭（立體比對），讓近處物體、雙手與牆壁位於實際位置。關閉：畫面繪製在環繞你的固定球面上（預設開啟；一秒內生效）。",
- "settings.passthroughDark.label": "暗色透視",
+ "settings.passthroughDark.label": "暗色透視（不適用於手部追蹤）",
  "settings.passthroughDark.text": "顯示鏡頭為追蹤控制器而拍攝的畫面：房間很暗，控制器的燈光在其中發亮。不支援手部追蹤：此時顯示一般畫面。預設關閉；幾秒內生效。",
  "settings.reduceBlackSmear.label": "減少黑色殘影",
  "settings.reduceBlackSmear.text": "轉動頭部時暗部殘影更少：由於螢幕像素從完全熄滅狀態點亮較慢，黑色會顯示為極深的灰色。黑色不如原本純粹。預設關閉；一秒內生效。",

@@ -16,7 +16,7 @@
  "settings.headingPicture.label": "Beeld",
  "settings.passthroughDepth.label": "Passthrough-diepte",
  "settings.passthroughDepth.text": "De passthroughweergave haalt de diepte uit de camera's van de headset (stereomatching), zodat dichtbije voorwerpen, handen en muren staan waar ze echt zijn. Uit: het beeld wordt op een vaste bol om je heen getekend (standaard aan; werkt binnen een seconde).",
- "settings.passthroughDark.label": "Donkere passthrough",
+ "settings.passthroughDark.label": "Donkere passthrough (niet met handtracking)",
  "settings.passthroughDark.text": "Toont de beelden die de camera's maken om de controllers te volgen: de kamer is donker en de lampjes van de controllers lichten erin op. Werkt niet met handtracking: dan zie je de gewone weergave. Standaard uit; werkt binnen een paar seconden.",
  "settings.reduceBlackSmear.label": "Nasleep in zwart verminderen",
  "settings.reduceBlackSmear.text": "Donkere delen slepen minder na als je je hoofd beweegt: zwart wordt als zeer donkergrijs getoond, omdat de pixels van de schermen traag oplichten vanuit helemaal uit. Zwart is minder diep. Standaard uit; werkt binnen een seconde.",
