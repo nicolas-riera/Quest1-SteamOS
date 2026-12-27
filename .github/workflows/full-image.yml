@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       run: ${{ steps.turn.outputs.run }}
+      sha: ${{ steps.turn.outputs.sha }}  # the one commit every job below checks out: always this repository's own
     steps:
       - uses: actions/checkout@v7
       - id: turn
@@ -70,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.turn.outputs.sha }}
 
       - uses: actions/cache@v6
         id: cache
@@ -114,8 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # after prebuilt: the commit it built
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.turn.outputs.sha }}
 
       - name: Free disk space, tools
         run: tools/ci/arm_setup.sh "$Q1"
@@ -213,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.turn.outputs.sha }}
 
       - name: Free disk space, tools
         run: tools/ci/arm_setup.sh "$Q1" qemu-system-arm qemu-utils gdisk cpio
@@ -263,7 +263,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.turn.outputs.sha }}
 
       - name: The last release and the test version
         id: ours

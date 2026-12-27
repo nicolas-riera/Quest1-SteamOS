@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""image_turn.py: does this full-image run build the image, or leave it to a later run? Prints run=true or run=false.
+"""image_turn.py: does this full-image run build the image, or leave it to a later run? Prints run=true or run=false, and
+sha=, the commit to test.
 
 A push that touches both prebuilt.yml's paths and full-image.yml's starts both workflows, and prebuilt's end starts
 full-image again, with the new binaries. The first image run then worked for nothing and ended cancelled, which GitHub
@@ -13,6 +14,16 @@ import os
 import sys
 import time
 import urllib.request
+
+
+def commit(event, payload, repo, sha):
+    """The commit to test: after prebuilt the one it built, only when that was a run of this repository's own main and not of a pull request
+    or a fork (their code never runs here); else the commit of this run. None: nothing to test."""
+    if event != 'workflow_run':
+        return sha
+    w = payload['workflow_run']
+    own = (w.get('head_repository') or {}).get('full_name') == repo and w['head_branch'] == 'main' and w['event'] != 'pull_request'
+    return w['head_sha'] if own else None
 
 
 def turn(event, payload, prebuilt_runs):
@@ -54,8 +65,12 @@ def main():
             if runs:
                 break
     run, why = turn(event, payload, runs)
+    sha = commit(event, payload, env['GITHUB_REPOSITORY'], env['GITHUB_SHA'])
+    if run and not sha:
+        run, why = False, 'prebuilt ran for a commit that is not on this repository\'s main'
     print(why, file=sys.stderr)
     print(f'run={str(run).lower()}')
+    print(f"sha={sha or ''}")
 
 
 if __name__ == '__main__':
