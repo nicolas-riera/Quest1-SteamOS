@@ -147,6 +147,14 @@ Monado/SteamVR restored cleanly.
   (`dri_drawable.h`, `dri_drawable.c`), plus writeback-cached `FD_BO_CACHED_COHERENT` (excluding
   `_FD_BO_NOSYNC` control memory) in `kgsl_bo.c`. Verified Xvfb pixel check PASS, `kwin_wayland` on
   `FD540`, `glxgears` 160.7 FPS at `1280x720` and 230.2 FPS at `800x600`.
+  On live Factorio 2.1.28 (`FD540`, OpenGL 3.3 Core): 22.8 -> **26.2 FPS**, mean frame time 43.89 ->
+  **38.18 ms**, median 57.17 -> **37.54 ms (-34%)**, p95 74.96 -> **52.18 ms (-30%)** while
+  `vrcompositor` stayed at **71.8 FPS** (`0.00 frames behind`).
+- **Dashboard safety (`quest1-frame-dashboard`):** Global `/etc/ld.so.conf.d/00-quest1-freedreno.conf`
+  caused `vrwebhelper` (`quest1-frame-dashboard`) to load Freedreno, stalling startup for 38 s and
+  leaving `dashboard visible: 0`. Removed the global `ld.so.conf.d` entry in `device/holo-freedreno.sh`;
+  restarting `quest1-frame-dashboard` immediately restored `dashboard visible: 1` in 1 s. Desktop mode,
+  `steam-q1`, and `quest1-freedreno-run` opt into `/opt/quest1-freedreno` explicitly.
 
 ## Plan
 

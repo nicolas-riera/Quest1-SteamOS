@@ -11,10 +11,13 @@ set -e
 
 if [ ! -e /opt/quest1-freedreno/lib/dri/kgsl_dri.so ]; then
 	echo "holo-freedreno: /opt/quest1-freedreno missing (tools/build-native.sh)" >&2
-else
-	# Register ahead of /usr/lib so Steam's pressure-vessel container imports Freedreno
-	# (libGLX_mesa / libEGL_mesa / libgallium / dri) instead of stock Mesa llvmpipe.
-	echo /opt/quest1-freedreno/lib > /etc/ld.so.conf.d/00-quest1-freedreno.conf
+fi
+# Never register /opt/quest1-freedreno globally in /etc/ld.so.conf.d: quest1-frame-dashboard
+# (vrwebhelper) stalled for 38 s and hid the SteamVR dashboard when it loaded Freedreno
+# globally (docs/freedreno-kgsl.md, 2026-12-27). Desktop mode (steamos-nested-desktop),
+# steam-q1, and quest1-freedreno-run opt in explicitly instead.
+if [ -f /etc/ld.so.conf.d/00-quest1-freedreno.conf ]; then
+	rm -f /etc/ld.so.conf.d/00-quest1-freedreno.conf
 	ldconfig
 fi
 
