@@ -24,6 +24,8 @@ import argparse, contextlib, gzip, hashlib, json, os, platform, re, shlex, shuti
 import tempfile, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.join(HERE, "..", "headset-dev"))
+OWN = "usr/lib/quest1"
 ROOTSEL = os.path.join(HERE, "..", "..", "initrd", "rootsel.sh")
 USERDATA_BYTES = 56092471296  # Quest 1 userdata partition (GPT of the 64 GB model)
 
@@ -721,9 +723,141 @@ def cmd_static(a):
         check_contents(r, root)
         check_unit_links(r, root)
         check_unit_execs(r, root)
+        if a.native:
+            check_native(r, root, a.native)
         with chroot_mounts(root):
             check_ldd(r, root)
             check_pacman(r, root)
+    return r.finish()
+
+
+# --- what the install was given, and what it left ------------------------------------------------------------------
+
+def check_native(r, root, archive):
+    """Every file of the archive of binaries (tools/build-native.sh) is in the image as it was packed: what is built is
+    installed. A file our scripts edit is in ours.json "modified" and is left out."""
+    import parity  # tools/headset-dev: the same reading of the archive as the comparison of a headset
+    try:
+        with open(os.path.join(root, *OWN.split("/"), "ours.json"), encoding="utf-8") as f:
+            edited = set(json.load(f)["modified"])
+    except (OSError, ValueError, KeyError):
+        edited = set()
+    bad, n = [], 0
+    for path, want in sorted(parity.archive(archive).items()):
+        if path in edited:
+            continue
+        # the shared folders' files come with the version as its seed (installer/sysroot.py commit)
+        host = os.path.join(root, *(OWN + "/seed/" + path if path.startswith(("data/", "var/")) else path).split("/"))
+        n += 1
+        got = parity.sha(parity.signature(host))
+        if got != want:
+            bad.append("/%s %s" % (path, "missing" if got is None else "differs"))
+    (r.fail if bad or not n else r.ok)("the native archive is installed", short(bad, 30) if bad else "%d files" % n)
+
+
+# --- an updated system against a freshly installed one --------------------------------------------------------------
+
+# Files of a version that may differ between the two, and why. A new line says: no fault can hide in this file.
+MAY_DIFFER = (
+    (r"usr/lib/quest1/(pacman|pristine)/|usr/lib/quest1/(carry|components|ours|manifest|files-[a-z]+)\.json$|usr/lib/quest1/version$",
+     "the version's own bookkeeping: history and times"),
+    (r".*\.q1(new|old)$", "what an update leaves beside a file of the user's"),
+    (r".*/__pycache__/", "Python's cache"),
+    (r"etc/quest1/update\.conf$", "the channel, set at a first install from the test version"),
+    (r"usr/lib/quest1/seed/var/", "the shared /var's seed: databases and caches that record times"),
+)
+
+
+def parts_rules():
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "installer"))
+    import parts
+    return parts
+
+
+def version_tree(folder):
+    """{"files": {path: signature}, "ours": paths the install recorded, "packages": [...]} of one version's folder."""
+    import parity
+    own = os.path.join(folder, *OWN.split("/"))
+    ours = set()
+    for name in sorted(os.listdir(own) if os.path.isdir(own) else []):
+        if name in ("ours.json", "manifest.json") or (name.startswith("files-") and name.endswith(".json")):
+            with open(os.path.join(own, name), encoding="utf-8") as f:
+                j = json.load(f)
+            if name == "ours.json":
+                ours.update(j["created"], j["modified"])
+            else:
+                ours.update(j["files"] if name == "manifest.json" else j)
+    files = {}
+    for base, dirs, names in os.walk(folder):
+        dirs.sort()
+        for n in names + [d for d in dirs if os.path.islink(os.path.join(base, d))]:
+            p = os.path.join(base, n)
+            files[os.path.relpath(p, folder).replace(os.sep, "/")] = parity.signature(p)
+    db = os.path.join(own, "pacman", "local")
+    return {"files": files, "ours": sorted(ours),
+            "packages": sorted(d for d in os.listdir(db) if os.path.isdir(os.path.join(db, d))) if os.path.isdir(db) else []}
+
+
+def may_differ(path):
+    parts = parts_rules()
+    if path.startswith("etc/") and (path[4:] in parts.ETC_EDITED or path[4:].startswith(parts.ETC_ONCE)):
+        return "made once per headset, or from what is there (parts.py)"
+    return next((why for rx, why in MAY_DIFFER if re.match(rx, path)), None)
+
+
+def compare_trees(fresh, updated):
+    """(differences that fail, others): a file of ours, or in a place where only our install writes, must be the same in
+    both; elsewhere (packages, Valve's, caches) a difference is listed."""
+    parts = parts_rules()
+    strict = set(fresh["ours"]) | set(updated["ours"])
+    alone = parts.OURS_ALONE + (OWN + "/repo/", OWN + "/seed/data/", OWN + "/boot.img")
+    bad, other = [], []
+    a, b = fresh["files"], updated["files"]
+    for p in sorted(set(a) | set(b)):
+        if a.get(p) == b.get(p) or may_differ(p):
+            continue
+        how = "only in the updated system" if p not in a else "only in the fresh install" if p not in b else "differs"
+        (bad if p in strict or p.startswith(alone) else other).append("/%s %s" % (p, how))
+    return bad, other
+
+
+def cmd_tree(a):
+    os.makedirs(a.work, exist_ok=True)
+    top = tempfile.mkdtemp(prefix="q1tree-", dir=a.work)
+    subprocess.run(["mount", "-o", "loop,ro,noload", a.raw, top], check=True)
+    try:
+        vid = a.version
+        if not vid:
+            with open(os.path.join(top, "quest1", "boot", "default")) as f:
+                vid = f.read().split()[0]
+        tree = version_tree(os.path.join(top, "quest1", "roots", vid))
+    finally:
+        subprocess.run(["umount", top], check=True)
+        os.rmdir(top)
+    with open(a.out, "w", encoding="utf-8") as f:
+        json.dump(tree, f)
+    print("version %s: %d files, %d of them recorded as ours" % (vid, len(tree["files"]), len(tree["ours"])))
+    return 0
+
+
+def cmd_compare(a):
+    r = Report("Updated from the last release, against a fresh install of the same version")
+    trees = []
+    for p in (a.fresh, a.updated):
+        with open(p, encoding="utf-8") as f:
+            trees.append(json.load(f))
+    fresh, updated = trees
+    if not fresh["files"] or not updated["files"]:
+        r.fail("trees", "empty")
+        return r.finish()
+    bad, other = compare_trees(fresh, updated)
+    (r.fail if bad else r.ok)("our files", "%d differ: %s" % (len(bad), short(bad, 60)) if bad else
+                              "the same in both (%d recorded)" % len(fresh["ours"]))
+    if other:
+        r.warn("other files", "%d differ: %s" % (len(other), short(other, 40)))
+    pk = sorted(set(updated["packages"]) ^ set(fresh["packages"]))
+    if pk:
+        r.warn("packages", "not in both: " + short(pk, 30))
     return r.finish()
 
 
@@ -873,14 +1007,24 @@ def main():
     s.add_argument("--raw", required=True)
     s.add_argument("--work", required=True)
     s.add_argument("--version", help="the version that must be the one to boot")
+    s.add_argument("--native", help="the version's native-arm64.tar.zst: each of its files must be installed")
+    t = sub.add_parser("tree", help="(root) a version's files with what they are, for compare")
+    t.add_argument("--raw", required=True)
+    t.add_argument("--work", required=True)
+    t.add_argument("--version")
+    t.add_argument("--out", required=True)
+    c = sub.add_parser("compare", help="the trees of a fresh install and of an update to the same version")
+    c.add_argument("fresh")
+    c.add_argument("updated")
     o = sub.add_parser("boot", help="(root) the image booted in systemd-nspawn")
     o.add_argument("--raw", required=True)
     o.add_argument("--work", required=True)
     o.add_argument("--timeout", type=int, default=900, help="seconds for the boot to finish")
     a = ap.parse_args()
-    if a.cmd != "bootimg" and os.geteuid() != 0:
+    if a.cmd not in ("bootimg", "compare") and os.geteuid() != 0:
         sys.exit("run as root")
-    sys.exit({"bootimg": cmd_bootimg, "static": cmd_static, "boot": cmd_boot}[a.cmd](a))
+    sys.exit({"bootimg": cmd_bootimg, "static": cmd_static, "boot": cmd_boot, "tree": cmd_tree,
+              "compare": cmd_compare}[a.cmd](a))
 
 
 if __name__ == "__main__":
