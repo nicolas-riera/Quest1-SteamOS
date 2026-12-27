@@ -55,6 +55,35 @@ MR `!21570` (`freedreno/drm: Add KGSL backend for freedreno`, 1338 lines across 
   `KGSL_PROP_DEVICE_INFO`), and EGL `platform_surfaceless.c` first (for Step 5 smoke tests), followed by
   X11/Xvfb MIT-SHM and nested Wayland presentation in Step 6.
 
+## 2026-12-27: First Freedreno `FD540` render & A/B benchmark on the Quest 1
+
+Built Mesa `25.2.7` (`-Dgallium-drivers=freedreno -Dfreedreno-kmds=kgsl -Dvulkan-drivers= -Dllvm=disabled`)
+with our ported `src/freedreno/drm/kgsl/` backend (ring 3 lowest priority) and surfaceless `/dev/kgsl-3d0`
+probing into `/opt/freedreno-test` on the headset (Steam and SteamVR stopped).
+
+- **`eglinfo -B` (Surfaceless platform, `MESA_LOADER_DRIVER_OVERRIDE=kgsl`):**
+  - OpenGL core/compat: `freedreno` / `FD540`, `3.1 (Core Profile) Mesa 25.2.7`
+  - OpenGL ES: `freedreno` / `FD540`, `OpenGL ES 3.1 Mesa 25.2.7`
+- **A/B offscreen benchmark** (same boot, `1280x720` RGBA8 FBO, GLES 3.0 6-light procedural fragment shader,
+  `glFinish()` per frame, Steam and SteamVR stopped):
+
+| Test (`1280x720` GLES 3.0) | `llvmpipe` (stock) | Freedreno `FD540` (KGSL) | Delta |
+| --- | ---: | ---: | ---: |
+| 4-quadrant RGBA pixel check | PASS | PASS | exact match |
+| Render-only (200 frames) FPS | 14.2 fps | **445.6 fps** | **31.4x** |
+| Render-only frame time (mean / med / p95 / p99) | 70.23 / 69.76 / 73.00 / 87.76 ms | **2.24 / 2.31 / 2.62 / 2.63 ms** | **-96.8%** |
+| Render-only CPU usage | 392.6% | **13.4%** | **29.3x less** |
+| Render + `glReadPixels` (60 frames) FPS | 14.1 fps | **61.6 fps** | **4.4x** |
+| Render + `glReadPixels` frame time (mean / med / p95 / p99) | 70.79 / 70.56 / 73.78 / 74.42 ms | **16.23 / 16.32 / 17.11 / 17.19 ms** | **-77.1%** |
+| Render + `glReadPixels` CPU usage | 389.9% | **85.2%** | **4.6x less** |
+| KGSL faults / GPU hangs in `dmesg` | 0 | **0** | clean |
+
+Notes for next steps:
+- Add `FD_UCHE_TRAP_BASE` (param 13) silent `-1` handling in `kgsl_pipe_get_param` and KGSL auto-detection
+  in `src/loader/loader.c` so `MESA_LOADER_DRIVER_OVERRIDE=kgsl` is not required.
+- `glReadPixels` currently reads back from uncached write-combined KGSL buffers (~14 ms at 720p); cached
+  readback staging can further cut readback cost if needed for X11/Xvfb SHM presentation.
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4
