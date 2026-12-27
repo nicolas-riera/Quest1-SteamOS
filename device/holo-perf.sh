@@ -274,6 +274,41 @@ RestartSec=2
 [Install]
 WantedBy=sysinit.target
 EOF2
+# quest1-gameswap on|off: a Quest game that needs nearly all the memory there is, run by q1-memguard while less than 300 MB are available and once no
+# game runs (src/memguard/q1_webtrim.h, WEBTRIM_SHORT; docs/performance.md, 2026-12-27). Pistol Whip runs beside Steam with these three together:
+# - what is coldest goes to storage, 1 GB before anything goes to zram: that holds its pages in the memory itself, 780 MB of it. The file is made for
+#   the game and gone after it. Pages come back 8 at a time, zram's one by one as always (SWP_FAST);
+# - the reserve that is kept free (vm.extra_free_kbytes, above) goes from 160 to 70 MB;
+# - a page of a program that is read back brings 3 others along, not 31: at 128 KiB each time 45 MB a second were read, and as much was thrown out for it.
+cat > /usr/local/sbin/quest1-gameswap <<'EOF2'
+#!/bin/sh
+F=${Q1_GAMESWAP_FILE:-/var/swap/games} S=${Q1_GAMESWAP_STATE:-/run/quest1-gameswap} P=${Q1_GAMESWAP_PROC:-/proc} B=${Q1_GAMESWAP_BLOCK:-/sys/block}
+keep() { # FILE VALUE: written, what was there kept once
+	[ -e "$1" ] || return 0
+	grep -qs "^$1 " "$S" || echo "$1 $(cat "$1")" >> "$S"
+	echo "$2" > "$1"
+}
+case ${1:-} in
+on)
+	touch "$S"
+	keep $P/sys/vm/extra_free_kbytes 8192
+	keep $P/sys/vm/page-cluster 3
+	for q in $B/sd[a-z]/queue/read_ahead_kb; do keep "$q" 16; done
+	grep -q "^$F " $P/swaps && exit 0
+	rm -f "$F" # (left by a headset that was switched off meanwhile)
+	mkdir -p "${F%/*}" && fallocate -l 1000M "$F" && chmod 600 "$F" && mkswap "$F" > /dev/null && swapon -p 200 "$F" || rm -f "$F"
+	;;
+off)
+	while read -r f v; do echo "$v" > "$f"; done < "$S"
+	# what is still there is read back: not in a hurry, Steam's menu is being used. Without the room for it: again a little later (q1-memguard)
+	if grep -q "^$F " $P/swaps; then ionice -c 3 nice -n 10 swapoff "$F" || { sleep 5; exit 1; }; fi
+	rm -f "$F" "$S"
+	;;
+*) echo "usage: quest1-gameswap on|off" >&2; exit 2 ;;
+esac
+EOF2
+chmod 755 /usr/local/sbin/quest1-gameswap
+
 [ -x /usr/local/sbin/q1-memguard ] && systemctl enable q1-memguard.service ||
 	echo "holo-perf: /usr/local/sbin/q1-memguard missing (tools/build-native.sh, or MGSRC=)" >&2
 

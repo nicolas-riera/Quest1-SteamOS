@@ -22,6 +22,30 @@ Two of its runs stayed as before, not explained: they were the first two after a
 
 **Tried and left out**: the same for the panel read from its own texture (`quest1_page_spv.h`), the polynomials alone in the old way, and in the stream's copy (`nv12_key.frag`). None gave a gain, and the last put colours up to 22 steps off at the key's edges, which the test caught.
 
+## 2026-12-27: Pistol Whip beside Steam
+
+Pistol Whip needs 1.2 GB of GPU memory, which is never swapped, and 1.5 GB of its own (issue #211). It was ended as it loaded, each time. It now loads and runs at 71 to 72 pictures a second with Steam and its menus there and 300 to 360 MB available, in four runs of five on the final set-up and the trials next to it [M]; in the fifth it was still loading when the bench ended it after 95 s. Nobody was wearing the headset. **It takes long**: 60 to 100 s of black after the game's logo. Steam's menu opens over it in 4 s, the game then at 40 to 45 pictures a second.
+
+What was in the way, in the order found:
+
+1. **A hidden page of SteamVR's**, 240 MB: the next section.
+2. **224 MB that nearly nobody may use.** With the game stuck, 215 MB were free and the kernel went on reclaiming, 77,000 pages a second. They were CMA: memory that a driver can ask for in one piece. Meta's kernel lends it to fresh anonymous pages only (`__GFP_CMA`), not to one that comes back from swap; the GPU's and zram's own memory cannot be there at all. Once the game's pages had been through zram, those regions stood empty and all that was reclaimed fell into them. 156 of the 224 MB are for protected video, which nothing uses here: `kernel/cma-for-everyone.patch` takes that region and its ION heap out of the device tree, and lets a page read back from swap go to the other 68. The game's textures were then loaded in 20 s, 60 before. This is for every game, stream and app, not this one only.
+3. **Our own guard.** `q1-memguard` held Steam's hidden pages to 150 MB each second, for as long as a game ran, and the game to 300 while less than 320 MB were available. Both read their own program back from storage all the time, 100 MB a second in all, 40 % of it `libcef.so`. The pages keep 240 MB now (SteamVR's 110, it was 60), and a game is held back under 110 MB only.
+4. **What a game that needs nearly everything asks of the kernel** (`quest1-gameswap`, `device/holo-perf.sh`). When a game runs and less than 300 MB are available the guard turns three things, and puts them back when no game runs:
+   - the coldest pages go to a 1 GB swap file that is made for it, before zram: zram held 780 MB of the memory itself. With all of it on storage the game crawled (0.2 pictures a second), and with half of it too;
+   - `vm.extra_free_kbytes` from 96 MB to 8: 70 MB are kept free, not 160;
+   - storage reads 16 KiB ahead, not 128: a page of a program that was read back brought 31 others, and threw out as many.
+
+   With the file alone the game was ended (60 MB available); without the file too (118 MB, 3034 storage faults a second).
+
+Pages read into the file cache in 3 s of loading: 79,000 before the third and fourth point, 3,155 after them [M].
+
+**The guard's limits while it is so** (`GUARD_LIMITS`): 2300 to 5200 storage faults a second for a minute is what this loading looks like, and was taken for the headset about to freeze. The freezes that those limits came from had two causes that are gone: the kernel's (`kernfs-notify-atomic.patch`), and the second point above. A game that gets nowhere still ends, after a minute.
+
+**Other games**, one run each: Gorilla Tag 48 to 62 pictures a second beside Steam (24 to 31 before), 282 MB the least; Beat Saber 71 to 72, Hand Physics Lab 43 to 45, Phantom 71 to 72, Space Slurpies 28 to 30, as before. Hand Physics Lab and Space Slurpies come under 300 MB as they load, so the kernel is set for them too [M].
+
+Not measured: how much each start writes to the storage beyond the file's 1 GB, and the time to the first menu after such a game.
+
 ## 2026-12-27: a page nobody had opened, 240 MB
 
 With two controllers on, 239 MB less were available than without (901 -> 663 MB) [M]. SteamVR had a second web process, `vrwebhelper_controllerbinding`: its page of controller bindings, never shown.
@@ -46,7 +70,7 @@ the textures of their pages, most of them never shown, their code, and their pag
 - It came in Hand Physics Lab too, which runs beside Steam.
 - The menu took 20 to 30 s, and the cross that ended the game meanwhile did so when a controller passed over it.
 
-**Steam and its menus stay beside every game.** A game that does not fit yet needs a smaller footprint: its own, ours or Steam's.
+**Steam and its menus stay beside every game.** The same evening Pistol Whip ran beside them (above).
 
 **The file cache goes too as a game starts** (`WEBTRIM_DROP`). Each unit and each ssh session that has ended leaves a memory cgroup behind for as long as pages are charged to it, 594 of them after four hours of work on the headset, and what the kernel takes from a cgroup at first is a 4096th of each of its lists: nothing, for a list under 16 MB. So
 530 MB of files that nobody read stayed, counted as available, and all that was needed came from the one large cgroup, the game's. Pistol Whip read 10,000 to 18,000 pages a second back from zram as it loaded with 520 MB "available", 300 to 4,000 without them. How much it brings on a headset that was just started is not measured.

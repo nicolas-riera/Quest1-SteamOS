@@ -66,22 +66,38 @@ int main(void)
 	assert(gamebrake_high(1, 1200, 50, GAMEBRAKE_KEEP_MB * mb) == -1);
 	assert(gamebrake_high(1, 0, 50, 1100 * mb) == -1); // no game: Steam is never held back
 	// little memory: the two games of 2026-12-26 stay (5.7 GB of swap free, 45 storage faults a second), and what is a danger ends as soon as before
-	assert(!low_ends(2, 2, 5700, 45) && !low_ends(5, 2, 5700, 45));
-	assert(low_ends(2, 2, 5700, LOW_FAULTS) && low_ends(2, 2, LOW_SWAP_MB - 1, 0) && low_ends(LOW_LONG_S, 2, 5700, 0));
-	assert(!low_ends(1.5, 2, 0, 9999));
+	assert(!low_ends(&GUARD_LIMITS[0], 2, 2, 5700, 45) && !low_ends(&GUARD_LIMITS[0], 5, 2, 5700, 45));
+	assert(low_ends(&GUARD_LIMITS[0], 2, 2, 5700, LOW_FAULTS) && low_ends(&GUARD_LIMITS[0], 2, 2, LOW_SWAP_MB - 1, 0) && low_ends(&GUARD_LIMITS[0], LOW_LONG_S, 2, 5700, 0));
+	assert(!low_ends(&GUARD_LIMITS[0], 1.5, 2, 0, 9999));
 	// Pistol Whip on 2026-12-27, as the guard saw it each 10 s until the watchdog: ended within 20 s of the first of these, not after 60
 	static const struct { long mb; double faults; } whip[] = {{329, 426}, {311, 1138}, {283, 1058}, {267, 2079}, {271, 2013}, {251, 3608}};
 	double since = 0, ended = 0;
 	for (double t = 100; t < 160 && !ended; t += 0.5) {
 		const int k = (int)((t - 100) / 10);
-		since = mire_since(since, t, whip[k].mb, whip[k].faults);
+		since = mire_since(&GUARD_LIMITS[0], since, t, whip[k].mb, whip[k].faults);
 		ended = since && t - since >= MIRE_S ? t : 0;
 	}
 	assert(ended == 125);
 	// what works stays: Steam as it starts, YouTube over a stream, a game's burst as a level loads
-	assert(!mire_since(1, 50, 1500, 5000) && !mire_since(1, 50, 300, 700) && !mire_since(1, 50, 191, 450));
-	since = mire_since(0, 10, 300, 1500);
-	assert(since == 10 && mire_since(since, 20, 300, 1500) == 10 && !mire_since(since, 20.5, 300, 900));
+	assert(!mire_since(&GUARD_LIMITS[0], 1, 50, 1500, 5000) && !mire_since(&GUARD_LIMITS[0], 1, 50, 300, 700) && !mire_since(&GUARD_LIMITS[0], 1, 50, 191, 450));
+	since = mire_since(&GUARD_LIMITS[0], 0, 10, 300, 1500);
+	assert(since == 10 && mire_since(&GUARD_LIMITS[0], since, 20, 300, 1500) == 10 && !mire_since(&GUARD_LIMITS[0], since, 20.5, 300, 900));
+	// a game that needs nearly all there is: from too little until no game runs, not back and forth
+	assert(!short_step(0, 1500, WEBTRIM_SHORT_MB) && short_step(0, 1500, WEBTRIM_SHORT_MB - 1) && short_step(1, 1500, 900));
+	assert(!short_step(1, 0, 100) && !short_step(0, 0, 100)); // never without a game: a stream, the browser
+	// Pistol Whip as it loaded, then ran at 72: each of these ended it by the limits that hold otherwise
+	const struct guard_limits *const game = &GUARD_LIMITS[1];
+	static const struct { long mb; double faults; } loads[] = {{224, 3122}, {244, 3060}, {201, 2324}, {204, 2250}, {161, 2300}, {311, 1713}};
+	since = 0;
+	for (double t = 100; t < 160; t += 0.5) {
+		const int k = (int)((t - 100) / 10);
+		since = mire_since(game, since, t, loads[k].mb, loads[k].faults);
+		assert(!since && !(loads[k].mb < game->thrash_mb && loads[k].faults >= game->thrash_faults));
+	}
+	assert(mire_since(&GUARD_LIMITS[0], 0, 100, loads[0].mb, loads[0].faults) == 100);
+	// and one that gets nowhere still ends: 6272 to 8395 a second for minutes, no picture
+	assert(mire_since(game, 0, 100, 301, 6272) == 100 && mire_since(game, 100, 100 + game->mire_s, 297, 8395) == 100);
+	assert(low_ends(game, 2, 2, LOW_SWAP_MB - 1, 0) && low_ends(game, LOW_LONG_S, 2, 5700, 0) && !low_ends(game, 2, 2, 5700, 3000));
 	puts("ok");
 	return 0;
 }

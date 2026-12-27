@@ -79,13 +79,15 @@ struct webtrim_unit {
 // Enough for what a hidden UI still touches (its timers, a notification).
 // Less while a game runs (2026-12-25): 150 and 60 MB instead of 300 and 200 left QuakeQuest 553-591 MB at its first frame instead of
 // 370-446, and the first menu opened after it came 0.2 s later (docs/performance.md).
+// 240 and 110 since 2026-12-27: held to 150 each second, Steam's hidden pages read their own program back from storage, 40 MB a second for as long as the
+// game ran (libcef.so, 40 % of all that was read while Pistol Whip loaded).
 static const struct webtrim_unit WEBTRIM_UNITS[] = {
-	{"steam.service", "webui", "steamwebhelper", {NULL}, 300, 150, 0, 0, 0, 8192},
+	{"steam.service", "webui", "steamwebhelper", {NULL}, 300, 240, 0, 0, 0, 8192},
 	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
 	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
 	{"steam.service", "stream", "vrlink", {NULL}, 0, 0, 200, 200, 0, 8192},
 	// vrserver starts the dashboard again when its web UI ended: until 2026-12-27 that one was never trimmed
-	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", {"quest1-apps.service", "quest1-steamvr.service"}, 200, 60, 300, 0, 64, 0},
+	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", {"quest1-apps.service", "quest1-steamvr.service"}, 200, 110, 300, 0, 64, 0},
 };
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's
@@ -141,8 +143,10 @@ static inline long long webtrim_step(int hidden, double hidden_for_s, long avail
 // ratio of 5 in zram and 31 to 45 storage faults a second, which is no danger at all. The game makes room itself now: memory.high of the cgroup it is in
 // (Steam's processes', "main") goes under what that holds, so its own cold pages are compressed and whatever takes more memory there does that work
 // first. It goes away as soon as there is room. A game that has loaded does not notice: it takes no more.
-#define GAMEBRAKE_BELOW_MB 220
-#define GAMEBRAKE_UNTIL_MB 320
+// Under what little a game that is loaded lives with: with 220 and 320 Pistol Whip, loaded, was held to 300 MB while 330 were available, and read the same
+// pages back all the time (2026-12-27).
+#define GAMEBRAKE_BELOW_MB 110
+#define GAMEBRAKE_UNTIL_MB 170
 #define GAMEBRAKE_STEP_MB 64
 #define GAMEBRAKE_KEEP_MB 300 // not under this. With 600 one start of Synth Riders in two was still ended, 535 MB held and 53 available
 
@@ -155,29 +159,61 @@ static inline long long gamebrake_high(int braking, long wanted_mb, long avail_m
 	return high > keep ? high : keep;
 }
 
-// Little memory available is a danger with nowhere to put more (the swap is full), with programs read back from storage, or when it lasts.
+// A game that needs nearly all there is (2026-12-27, Pistol Whip beside Steam: 1.2 GB of GPU memory and 1.5 GB of its own). While it runs and less than
+// this is available, WEBTRIM_SHORT changes three things of the kernel's, and puts them back after it (device/holo-perf.sh): what is coldest goes to storage
+// before zram, which held 780 MB of the memory itself; the reserve that is kept free goes from 160 to 70 MB; and a page of a program read back brings 3
+// others along instead of 31. Any two of them were not enough.
+#define WEBTRIM_SHORT "/usr/local/sbin/quest1-gameswap"
+#define WEBTRIM_SHORT_STATE "/run/quest1-gameswap" //!< there while it is so
+#define WEBTRIM_SHORT_MB 300
+
+//! Whether it is to be so: from the moment that a game has too little until no game runs.
+static inline int short_step(int is_short, long wanted_mb, long avail_mb)
+{
+	return wanted_mb > 0 && (is_short || avail_mb < WEBTRIM_SHORT_MB);
+}
+
+// What is a danger, by itself and in a game's short time. There, 2000 to 3100 reads a second from storage are how a game gets loaded: a quarter of the
+// size each, and with what is cold on storage. Pistol Whip did that for 40 s with 160 to 250 MB available, then ran at 72 pictures a second.
+struct guard_limits {
+	long low_faults;    //!< storage faults a second under LOW_MB
+	long thrash_mb, thrash_faults; //!< for THRASH_S
+	long mire_faults;   //!< under MIRE_MB
+	double mire_s;
+};
 #define LOW_SWAP_MB 512
 #define LOW_FAULTS 400 // (a game that loads reads 100 to 200 a second of its own files)
 #define LOW_LONG_S 12
-
-//! Whether MemAvailable under LOW_MB for low_s seconds ends the biggest app; after LOW_S at the earliest.
-static inline int low_ends(double low_s, double low_min_s, long swap_free_mb, double storage_faults_s)
-{
-	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= LOW_FAULTS || low_s >= LOW_LONG_S);
-}
-
-// A game that holds more than there is, held back by its brake (above): MemAvailable stays at 250 to 330 MB, which looks like enough, and what gives way
-// is the programs' own code, read back from storage all the time. 2026-12-27, Pistol Whip, 50 s after its start: 1138 storage faults a second, then
-// 1058, 2079, 2013 and 3608 in the next 40 s, no new picture in 25 s, threads in wait for a page for more than 5 s, and the headset started again by
-// its watchdog. Nothing that works does that: Steam's own start gives 500 to 700 with 1.5 GB available, YouTube over a stream 450.
+#ifndef THRASH_MB
+#define THRASH_MB 200
+#endif
+#ifndef THRASH_FAULTS
+#define THRASH_FAULTS 700
+#endif
 #define MIRE_MB 400
 #define MIRE_FAULTS 1000
 #define MIRE_S 15
+static const struct guard_limits GUARD_LIMITS[2] = {
+	{LOW_FAULTS, THRASH_MB, THRASH_FAULTS, MIRE_FAULTS, MIRE_S},
+	{4000, 120, 4500, 4500, 60},
+};
 
-//! Since when it is so, 0: it is not. t: now, since: what this gave the time before. From MIRE_S on the biggest app is ended.
-static inline double mire_since(double since, double t, long avail_mb, double storage_faults_s)
+// Little memory available is a danger with nowhere to put more (the swap is full), with programs read back from storage, or when it lasts.
+//! Whether MemAvailable under LOW_MB for low_s seconds ends the biggest app; after LOW_S at the earliest.
+static inline int low_ends(const struct guard_limits *l, double low_s, double low_min_s, long swap_free_mb, double storage_faults_s)
 {
-	if (avail_mb >= MIRE_MB || storage_faults_s < MIRE_FAULTS)
+	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= l->low_faults || low_s >= LOW_LONG_S);
+}
+
+// A game that holds more than there is: MemAvailable stays at 250 to 330 MB, which looks like enough, and what gives way is the programs' own code, read
+// back from storage all the time. 2026-12-27, Pistol Whip, 50 s after its start: 1138 storage faults a second, then 1058, 2079, 2013 and 3608 in the next
+// 40 s, no new picture in 25 s, threads in wait for a page for more than 5 s, and the headset started again by its watchdog (the kernel's fault, gone
+// since: kernel/kernfs-notify-atomic.patch). Nothing else that works does that: Steam's own start gives 500 to 700 with 1.5 GB available, YouTube over a
+// stream 450.
+//! Since when it is so, 0: it is not. t: now, since: what this gave the time before. From mire_s on the biggest app is ended.
+static inline double mire_since(const struct guard_limits *l, double since, double t, long avail_mb, double storage_faults_s)
+{
+	if (avail_mb >= MIRE_MB || storage_faults_s < l->mire_faults)
 		return 0;
 	return since ? since : t;
 }

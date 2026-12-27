@@ -103,3 +103,51 @@ def test_webtrim_flag_is_the_drivers(root):
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert 'kDashboardHidden[] = "%s"' % flag in driver
     assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a shell script with Linux tools")
+def test_gameswap_puts_everything_back(root, tmp_path):
+    """quest1-gameswap on|off (device/holo-perf.sh): the kernel's settings as they were after it, whatever was called twice, and no file left."""
+    setup = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
+    script = tmp_path / "gameswap"
+    script.write_text(setup.split("cat > /usr/local/sbin/quest1-gameswap <<'EOF2'\n")[1].split("\nEOF2\n")[0] + "\n", encoding="utf-8")
+    vm, queue, tools = tmp_path / "proc/sys/vm", tmp_path / "block/sda/queue", tmp_path / "bin"
+    for folder in (vm, queue, tools):
+        folder.mkdir(parents=True)
+    values = {vm / "extra_free_kbytes": "98304", vm / "page-cluster": "0", queue / "read_ahead_kb": "128"}
+    for path, value in values.items():
+        path.write_text(value + "\n")
+    swaps, file = tmp_path / "proc/swaps", tmp_path / "swap/games"
+    swaps.write_text("Filename Type Size Used Priority\n/dev/zram0 partition 1 0 100\n")
+    fakes = {"fallocate": 'touch "$3"', "mkswap": ":", "swapon": 'echo "$3 file 1 0 $2" >> %s; echo on >> %s' % (swaps, tmp_path / "calls"),
+             "swapoff": 'grep -v "^$1 " %s > %s.n; mv %s.n %s; echo off >> %s' % (swaps, swaps, swaps, swaps, tmp_path / "calls"),
+             "ionice": 'shift 2; exec "$@"', "nice": 'shift 2; exec "$@"'}
+    for name, body in fakes.items():
+        (tools / name).write_text("#!/bin/sh\n" + body + "\n")
+        (tools / name).chmod(0o755)
+    state = tmp_path / "state"
+    env = {"PATH": "%s:/usr/bin:/bin" % tools, "Q1_GAMESWAP_FILE": str(file), "Q1_GAMESWAP_STATE": str(state),
+           "Q1_GAMESWAP_PROC": str(tmp_path / "proc"), "Q1_GAMESWAP_BLOCK": str(tmp_path / "block")}
+
+    def run(what):
+        return subprocess.run(["sh", str(script), what], env=env, timeout=10).returncode
+
+    assert run("on") == 0 and run("on") == 0
+    assert [p.read_text().strip() for p in values] == ["8192", "3", "16"]
+    assert file.exists() and state.exists() and "%s file 1 0 200" % file in swaps.read_text()
+    assert run("off") == 0
+    assert [p.read_text().strip() for p in values] == list(values.values())
+    assert not file.exists() and not state.exists() and str(file) not in swaps.read_text()
+    assert (tmp_path / "calls").read_text().split() == ["on", "off"]
+    # no room on the storage: the rest is done all the same, and nothing stays
+    (tools / "fallocate").write_text("#!/bin/sh\ntouch \"$3\"; exit 1\n")
+    assert run("on") == 0
+    assert not file.exists() and [p.read_text().strip() for p in values] == ["8192", "3", "16"]
+    assert run("off") == 0 and [p.read_text().strip() for p in values] == list(values.values())
+
+
+def test_the_guard_runs_the_script_that_is_installed(root):
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    setup = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
+    assert '#define WEBTRIM_SHORT "/usr/local/sbin/quest1-gameswap"' in header and "cat > /usr/local/sbin/quest1-gameswap <<'EOF2'" in setup
+    assert '#define WEBTRIM_SHORT_STATE "/run/quest1-gameswap"' in header and "S=${Q1_GAMESWAP_STATE:-/run/quest1-gameswap}" in setup

@@ -67,12 +67,6 @@
 #ifndef LOW_S
 #define LOW_S 2
 #endif
-#ifndef THRASH_MB
-#define THRASH_MB 200
-#endif
-#ifndef THRASH_FAULTS
-#define THRASH_FAULTS 700
-#endif
 #ifndef THRASH_S
 #define THRASH_S 3
 #endif
@@ -400,6 +394,22 @@ static void webtrim(double t, long avail_mb)
 	}
 	gaming = wanted > 0;
 
+	// a game that needs nearly all there is (short_step)
+	static pid_t changer;
+	const int is_short = access(WEBTRIM_SHORT_STATE, F_OK) == 0, to_short = short_step(is_short, wanted, avail_mb);
+	if (changer > 0 && waitpid(changer, NULL, WNOHANG) != 0)
+		changer = 0;
+	if (to_short != is_short && changer <= 0 && access(WEBTRIM_SHORT, X_OK) == 0) {
+		say("a game %s (%ld MB available)\n", to_short ? "needs nearly all the memory there is" : "that needed nearly all the memory is gone", avail_mb);
+		changer = fork();
+		if (changer == 0) {
+			const struct sched_param normal = {.sched_priority = 0};
+			sched_setscheduler(0, SCHED_OTHER, &normal);
+			execl(WEBTRIM_SHORT, WEBTRIM_SHORT, to_short ? "on" : "off", (char *)NULL);
+			_exit(1);
+		}
+	}
+
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
 	char val[64];
@@ -466,12 +476,13 @@ int main(void)
 		if (n % 2 == 0)
 			webtrim(t, avail_mb);
 
+		const struct guard_limits *const lim = &GUARD_LIMITS[access(WEBTRIM_SHORT_STATE, F_OK) == 0];
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
-		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
-		const int low = low_since && low_ends(t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
-		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
-		mire = n >= WINDOW ? mire_since(mire, t, avail_mb, rate) : 0;
-		const int mired = mire && t - mire >= MIRE_S;
+		thrash_since = avail_mb < lim->thrash_mb ? (thrash_since ? thrash_since : t) : 0;
+		const int low = low_since && low_ends(lim, t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
+		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= lim->thrash_faults;
+		mire = n >= WINDOW ? mire_since(lim, mire, t, avail_mb, rate) : 0;
+		const int mired = mire && t - mire >= lim->mire_s;
 		if ((avail_mb < THRASH_MB * 3 / 4 || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {
 			say("pressure: %ld MB available, swap %ld MB used, %.0f storage faults/s (%d s average)\n", avail_mb,

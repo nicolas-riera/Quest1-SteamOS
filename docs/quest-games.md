@@ -66,8 +66,8 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Hand Physics Lab | | 43 to 45, all that it makes | bound by its own main thread; 51 to 55 with the panels at 60 Hz ("Hand Physics Lab's 45", below) |
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
-| Pistol Whip | - | ended as it loads | does not fit beside Steam yet, issue #211: "If a game does not fit", below |
-| Gorilla Tag | - | - | the same, and "Gorilla Tag stood still", below; 52 to 67 with Steam's menus ended, alone in its first room |
+| Pistol Whip | - | 71 to 72 (its menu) | black for 60 to 100 s after its logo; [performance.md](performance.md), "Pistol Whip beside Steam" |
+| Gorilla Tag | - | 48 to 62 | alone in its first room; 24 to 31 before "Pistol Whip beside Steam" ([performance.md](performance.md)), 52 to 67 with Steam's menus ended; "Gorilla Tag stood still", below |
 | Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
 | SweeperVR | | 72 | |
 | First Steps With Hand Tracking | | 71 to 72 | |
@@ -695,18 +695,19 @@ So a game has about 1 GB before anything of it is compressed, half of Android's.
 - The game's own cold memory then goes to zram (a page back: 20 us). Textures and eye pictures cannot: they are the GPU's, and are never swapped. A game with much of them is the one that will not fit.
 - The engine without ANGLE saves its copies of what it uploads and its pipelines. The Java machine has 512 MB at most, 16 at the start.
 - Under 80 MB when that is a danger (2026-12-26, below), or 200 with the storage thrashing, the game is ended before the headset freezes (`q1_memguard.c`).
+- **A game that needs nearly all there is** has the kernel set for it while it runs (`quest1-gameswap`): [performance.md](performance.md), "Pistol Whip beside Steam".
 - **If a game does not fit**, it is ended. Ending Steam's and SteamVR's web interfaces for it was tried on 2026-12-27 and taken out ([performance.md](performance.md), "Steam's menus ended for a game"): they stay beside every game.
 
 **A game that takes memory faster than it is compressed (2026-12-26).** The Synth Riders demo and Pistol Whip, started from Steam, were ended 13 and 24 s after they came in front, before their first page: `q1-memguard` saw 49 and 65 MB available for 2 s. That was no danger: 5.7 GB
 of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from storage [M]. The interfaces had nothing left to give (21 and 123 MB), and the game took 50 MB a second, faster than the kernel compresses. Two changes:
 
-- **The game makes room itself.** Under 220 MB available, and until there are 320, `memory.high` of the cgroup of Steam's processes, where the game is, goes 64 MB a second under what they hold, never under 300 MB: the game's own cold pages are compressed, and what takes more there does that work first (`gamebrake_high`,
+- **The game makes room itself.** Under 110 MB available, and until there are 170 (220 and 320 until 2026-12-27), `memory.high` of the cgroup of Steam's processes, where the game is, goes 64 MB a second under what they hold, never under 300 MB: the game's own cold pages are compressed, and what takes more there does that work first (`gamebrake_high`,
   `src/memguard/q1_webtrim.h`).
 - **Little memory alone ends nothing for 12 s.** After 2 s as before with less than 512 MB of swap free or 400 pages a second read from storage (`low_ends`); a game that loads reads 100 to 200 of its own files.
 
 Synth Riders, started four times from Steam with 609 to 1222 MB available, was ended in none, and showed 62 to 71 pictures a second in its menu 100 s later, with 291 to 327 MB available; the least on the way was 45 [M]. (With 600 MB kept for it and 150 pages a second, one start of two was ended.) **Pistol Whip does not fit**: ended 45 s after its start with 58 MB available (issue #211), when the game and Steam together held 577 MB: the rest is its textures,
 which cannot be compressed. **2026-12-27:** it now comes to a first picture, 61 s after its start with 286 MB available, stands still there, and reads its own code back from storage 1000 to 3600 times a second. The headset froze and started again 60 s after it began, for a fault in the kernel that this brings out
-(docs/kernel-security.md, "A freeze under memory pressure that was the kernel's own fault"). `q1-memguard` ends a game that goes on like that for 15 s.
+(docs/kernel-security.md, "A freeze under memory pressure that was the kernel's own fault"). `q1-memguard` ends a game that goes on like that for 15 s. **The same evening it fits**: [performance.md](performance.md), "Pistol Whip beside Steam".
 
 **Three pictures of an eye, not nine (2026-12-27).** A game of VrApi's (the interface of the first Quest games) draws into three textures in turn. Venture gave each its own chain of SteamVR's, and SteamVR makes three pictures for a chain: nine, of 1216x1344 for each eye, 118 MB where 39 do, and
 again as much for each other way a layer was shown. A chain now belongs to the place of a slot in a submission (`encore/places.h`, `patches/39-pictures-once.patch`), which is the first one for nearly every game. Retropolis, Elixir and V-Speedway: one chain where there were three [M].
