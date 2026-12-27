@@ -6,6 +6,8 @@ also needs the Android partitions libhybris loads the Adreno driver from.
 """
 from pathlib import Path
 
+from test_boot_units import sh_or_skip
+
 ROOT = Path(__file__).resolve().parents[1]
 REDIRECT = (ROOT / "src/vklayer-steamvr/quest1_vkredirect.c").read_text(encoding="utf-8")
 STEAM = (ROOT / "device/holo-steam-session.sh").read_text(encoding="utf-8")
@@ -27,15 +29,16 @@ def test_fex_mesa_link_succeeds_without_the_rootfs(tmp_path):
     import re
     import subprocess
 
+    sh = sh_or_skip()
     line = re.search(r"ExecStartPre=\+/bin/sh -c '([^']*fex-mesa[^']*)'", STEAM)
     assert line, "steam.service no longer links the FEX RootFS"
     guest = tmp_path / "guestos"
     rootfs = tmp_path / "ArchLinux"
     cmd = line.group(1).replace("/usr/share/guestos", str(guest)).replace("/userdata/fex/ArchLinux", str(rootfs))
-    subprocess.run(["sh", "-c", cmd], check=True)
+    subprocess.run([sh, "-c", cmd], check=True)
     assert guest.is_dir() and not (guest / "fex-mesa").exists()
     rootfs.mkdir()
-    subprocess.run(["sh", "-c", cmd], check=True)
+    subprocess.run([sh, "-c", cmd], check=True)
     assert (guest / "fex-mesa").resolve() == rootfs.resolve()
 
 
@@ -64,6 +67,7 @@ def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
     import re
     import subprocess
 
+    sh = sh_or_skip()
     script = re.search(
         r"cat > /usr/local/bin/quest1-sarek-tool <<'EOF'\n(.*?)\nEOF\n",
         STEAM,
@@ -97,7 +101,7 @@ def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
         .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
         .replace("chown -R steamos:steamos", "true")
     )
-    subprocess.run(["sh", str(tool_script)], check=True)
+    subprocess.run([sh, str(tool_script)], check=True)
 
     tool = steam / "compatibilitytools.d/quest1-sarek"
     assert (tool / "proton").is_file() and not (tool / "proton").is_symlink()
