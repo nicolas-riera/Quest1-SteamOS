@@ -25,6 +25,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Dark passthrough**: a switch in the settings shows the room dark, with the lights of your controllers shining in it
 - **The PC app's own versions**, stable or test, chosen in its settings apart from the headset's
 - **The PC app says when it was updated**, and to which version
+- **Hardware-accelerated OpenGL in Desktop mode** (Adreno 540 via Mesa Freedreno over KGSL, replacing software `llvmpipe`)
 
 ## Fixes
 

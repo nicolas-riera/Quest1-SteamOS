@@ -141,6 +141,7 @@ sh holo-hands.sh install
 sh holo-qam.sh install
 sh holo-bluetooth.sh install
 sh holo-desktop.sh install
+sh holo-freedreno.sh install
 sh holo-flatpak-gpu.sh install
 sh holo-bootsplash.sh install
 sh holo-logs.sh install

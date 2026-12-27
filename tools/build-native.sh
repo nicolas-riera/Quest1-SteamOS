@@ -47,6 +47,9 @@ NTFS3G_SHA256=f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c
 # fastfetch, for the terminal (the owner, 2026-12-24): MIT, not in Holo's repositories; their arm64 build (glibc), 2.6 MB
 FASTFETCH_VER=2.73.1; FASTFETCH=https://github.com/fastfetch-cli/fastfetch/releases/download/$FASTFETCH_VER/fastfetch-linux-aarch64.tar.gz
 FASTFETCH_SHA256=3bec241616475d39bc98d1e039e6e01ebc5ed108a990f5daedd0f7f35159c9d6
+# Mesa Freedreno (FD540) over KGSL for host OpenGL / GLES (docs/freedreno-kgsl.md)
+MESA_VER=25.2.7; MESA=https://archive.mesa3d.org/mesa-$MESA_VER.tar.xz
+MESA_SHA256=b40232a642011820211aab5a9cdf754e106b0bce15044bc4496b0ac9615892ad
 
 step() { echo "@step {\"step\": \"$1\"}"; echo "== $1"; }
 # Five tries for each download: a fetch from github.com failed now and then on the CI runners (2026-12-18, twice for
@@ -318,6 +321,21 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_P
 ninja -C build -j$J >/dev/null
 DESTDIR=$D cmake --install build >/dev/null
 
+step freedreno
+curl -fsSL --retry 5 --retry-delay 10 -o "$S/mesa-$MESA_VER.tar.xz" "$MESA"
+echo "$MESA_SHA256  $S/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
+rm -rf "$S/mesa-$MESA_VER"; tar -xf "$S/mesa-$MESA_VER.tar.xz" -C "$S"
+cd "$S/mesa-$MESA_VER"
+patch -p1 < "$R/src/freedreno-mesa/quest1-mesa-kgsl.patch" >/dev/null
+meson setup build --prefix=/opt/quest1-freedreno -Dbuildtype=release \
+	-Dgallium-drivers=freedreno -Dfreedreno-kmds=kgsl -Dvulkan-drivers= \
+	-Dplatforms=x11,wayland -Dglx=dri -Degl=enabled -Dgles1=disabled -Dgles2=enabled \
+	-Dgbm=enabled -Dllvm=disabled -Dglvnd=enabled -Dvideo-codecs= \
+	-Dgallium-va=disabled -Dgallium-vdpau=disabled -Dintel-rt=disabled -Dandroid-libbacktrace=disabled >/dev/null
+ninja -C build -j$J >/dev/null
+DESTDIR=$D ninja -C build install >/dev/null
+ln -sf libdril_dri.so $D/opt/quest1-freedreno/lib/dri/swrast_dri.so
+
 step drives
 # USB drives in exFAT and NTFS (device/holo-desktop.sh links them as mount.exfat / mount.ntfs for udisks)
 fetch_tar $EXFAT $EXFAT_SHA256 $S/fuse-exfat
@@ -345,7 +363,7 @@ Q1_LOCALE_ROOT=$D sh "$R/device/holo-locale.sh" install
 rm -f $D/etc/locale.gen; rmdir $D/etc 2>/dev/null || true
 
 step package
-rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
+rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include $D/opt/quest1-freedreno/include $D/opt/quest1-freedreno/lib/pkgconfig
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
 # no debug info in the image (Monado alone: 475 MB with it). An "if", not "&&": with "&&" a batch whose last file is
 # not an ELF ends with status 1, find returns it and set -e stopped the build here without a message (2026-12-15, the
@@ -357,7 +375,7 @@ cat >$D/usr/lib/quest1-native.json <<EOF
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
  "openvr": "$OPENVR_TAG",
  "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER",
- "fastfetch": "$FASTFETCH_VER"}
+ "fastfetch": "$FASTFETCH_VER", "mesa": "$MESA_VER"}
 EOF
 mkdir -p "$(dirname "$OUT")"
 tar -C $D --numeric-owner --owner=0 --group=0 -cf - . | zstd -19 -T0 -q -f -o "$OUT"
