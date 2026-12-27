@@ -307,6 +307,9 @@ class Steam:
             if "remove" in self.missing:
                 return {"missing": True}
             self.library.pop(op["remove"], None)
+        elif "strays" in op:
+            for n in [n for n, (name, _) in self.library.items() if name == 'encore"' and n not in op["strays"]]:
+                del self.library[n]
         elif "art" in op:
             self.art.append((op["id"], op["type"]))
         elif "icon" in op:
@@ -398,6 +401,44 @@ def test_an_entry_that_steam_did_not_keep_is_not_noted(setup):
     assert list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None)) == [] and state == {}
     list(setup.follow({"app": {"name": "Encore"}}, state, lambda **op: answers.pop(0), None))
     assert state == {"app": 7}
+
+
+def steams_page(setup, late, ops, first=()):
+    """What JS above does in Steam's page, in node: a Steam that has the entries `late` ms after it was asked. (answers, entries left)"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    script = """
+const real = setTimeout; globalThis.setTimeout = (f, ms) => real(f, ms / 50);
+const list = new Map(%s.map((a) => [a.appid, a])); let n = 100;
+globalThis.window = globalThis; globalThis.appStore = {get allApps() { return [...list.values()]; }, GetAppOverviewByAppID: (id) => list.get(id) || null};
+const set = (k) => async (id, v) => { if (list.has(id)) list.get(id)[k] = v; };
+globalThis.SteamClient = {Apps: {
+  AddShortcut: async () => { const id = ++n; setTimeout(() => list.set(id, {appid: id, display_name: 'encore"'}), %d); return id; },
+  RemoveShortcut: async (id) => { list.delete(id); },
+  SetShortcutName: set("display_name"), SetShortcutExe: set("exe"), SetShortcutStartDir: set("dir"), SetAppLaunchOptions: set("args")}};
+(async () => { const said = []; for (const op of %s) said.push(await eval(%s.replace("%%s", () => JSON.stringify(op))));
+  console.log(JSON.stringify([said, [...list.values()].map((a) => a.display_name)])); })();
+""" % (json.dumps(list(first)), late, json.dumps(ops), json.dumps(setup.JS))
+    r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_busy_steam_gets_one_entry_with_its_name(setup):
+    """Worn, 2026-12-27: two Encore in the library, one of them named after the program's path. Steam had made it after we gave it up."""
+    add = {"name": "Encore", "exe": '"/usr/local/bin/encore"', "dir": "/", "args": ""}
+    for late in (0, 3000, 15000):
+        said, names = steams_page(setup, late, [add])
+        assert said == [{"id": 101}] and names == ["Encore"], late
+    assert steams_page(setup, 60000, [add])[0] == [{"lost": True}]
+
+
+def test_an_entry_that_came_too_late_goes(setup):
+    first = [{"appid": 1, "display_name": "Encore"}, {"appid": 2, "display_name": 'encore"'}, {"appid": 3, "display_name": "Half-Life"},
+             {"appid": 4, "display_name": 'encore"'}]
+    said, names = steams_page(setup, 0, [{"strays": [1, 4]}], first)
+    assert said == [{"ok": True, "removed": 1}] and names == ["Encore", "Half-Life", 'encore"']  # 4 is noted: ours, and in use
 
 
 def account(setup, monkeypatch, tmp_path, signed_in=True, shortcuts=True):

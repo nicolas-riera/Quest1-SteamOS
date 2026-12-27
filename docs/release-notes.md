@@ -76,6 +76,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: Hand Physics Lab sees your controllers from the start, its hands no longer point sideways
 - PC app: on a Mac, an installation no longer stops in the middle of its downloads with "Tunnel connection failed"
 - An installation that was interrupted by a restart of the headset no longer stops at 68 % at every Resume: it begins again from the start
+- Encore: Steam's library no longer shows a second, badly named Encore
 - The headset no longer stands still for good, until it is switched off, when a game leaves it without memory for a moment
 - The colours and the dark parts of the picture stay the same at 60, 72, 80, 90 and 104 Hz (Samsung screens)
 - Steam shows what an update brings again when a newer version came out since it was found

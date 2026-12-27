@@ -541,19 +541,24 @@ JS = """(async (op) => {
     if (A.SetShortcutIcon) await A.SetShortcutIcon(op.id, op.icon);
     return {ok: true};
   }
+  const S = window.appStore, known = S && S.GetAppOverviewByAppID, has = (id) => S.GetAppOverviewByAppID(id);
+  if (op.strays) {  // ours by the name that Steam makes of our program's path before the entry is given its own
+    const all = (known && S.allApps) || [], out = all.filter((a) => a.display_name === 'encore"' && !op.strays.includes(a.appid));
+    for (const a of out) await A.RemoveShortcut(a.appid);
+    return {ok: true, removed: out.length};
+  }
   const id = await A.AddShortcut(op.name, op.exe, op.dir, op.args);
   if (typeof id !== "number") return {missing: true};
   await wait(500);
+  if (known) {  // a number is no proof: with nobody signed in Steam gives one too, and keeps nothing. A busy Steam takes its time
+    for (let i = 0; i < 40 && !has(id); i++) await wait(500);
+    if (!has(id)) { await A.RemoveShortcut(id); return {lost: true}; }
+  }
   const set = async (f, v) => { if (A[f]) await A[f](id, v); };
   await set("SetShortcutName", op.name);
   await set("SetShortcutExe", op.exe);
   await set("SetShortcutStartDir", op.dir);
   await set(A.SetAppLaunchOptions ? "SetAppLaunchOptions" : "SetShortcutLaunchOptions", op.args);
-  const S = window.appStore, has = () => S.GetAppOverviewByAppID(id);
-  if (S && S.GetAppOverviewByAppID) {  // a number is no proof: with nobody signed in Steam gives one too, and keeps nothing
-    for (let i = 0; i < 20 && !has(); i++) await wait(500);
-    if (!has()) return {lost: true};
-  }
   return {id};
 })(%s)"""
 
@@ -826,6 +831,8 @@ def entries(end):
         if never_kept():
             state = {}
         want = {APP: {"name": "Encore"}, **installed()}
+        # an entry that Steam made only after it was given up stayed beside the next one, as `encore"` (worn, 2026-12-27)
+        ask(strays=[n for n in state.values() if n is not None])
         for _ in follow(want, state, ask, by_link):  # written at each step: an entry is never added twice
             with open(STATE + ".new", "w", encoding="utf-8") as f:
                 json.dump(state, f)
