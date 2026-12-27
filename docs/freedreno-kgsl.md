@@ -84,6 +84,32 @@ Notes for next steps:
 - `glReadPixels` currently reads back from uncached write-combined KGSL buffers (~14 ms at 720p); cached
   readback staging can further cut readback cost if needed for X11/Xvfb SHM presentation.
 
+## 2026-12-27: X11 (Xvfb) GLX/EGL and Wayland (`kwin_wayland`) presentation
+
+Added:
+- `/dev/kgsl-3d0` auto-detection in `src/loader/loader.c` (`fstat` device match -> `"kgsl"`, no
+  `MESA_LOADER_DRIVER_OVERRIDE` required) and silent `-1` for `FD_UCHE_TRAP_BASE` in `kgsl_pipe.c`.
+- Freedreno KGSL hardware screen + linear readback presentation (`PIPE_BIND_LINEAR | PIPE_BIND_SCANOUT`)
+  in `src/gallium/frontends/dri/drisw.c` (backs GLX on Xvfb, EGL on X11, and EGL on Wayland `wl_shm`,
+  while still honoring `LIBGL_ALWAYS_SOFTWARE=1`).
+- Writeback-cached scanout BOs (`KGSL_CACHEMODE_WRITEBACK` + `IOCTL_KGSL_GPUMEM_SYNC_CACHE` in
+  `kgsl_bo_cpu_prep`) in `kgsl_bo.c`.
+
+Measured on Quest 1 (no `MESA_LOADER_DRIVER_OVERRIDE`, Steam and SteamVR stopped):
+- **`glxinfo -B` on `Xvfb :2`:** `Vendor: freedreno (0x5143)`, `Device: FD540`, `Accelerated: yes`,
+  OpenGL 3.1 Core/Compat + GLES 3.1.
+- **`eglinfo -B`:** `freedreno` / `FD540` on **X11**, **Surfaceless**, and **Wayland** (verified against
+  a headless `kwin_wayland --virtual` compositor).
+- **Xvfb `glxgears` pixel check (`320x240`, read from `Xvfb_screen0`):** PASS (`non_black=28546/76800`,
+  `red=17926`, `green=4520`, `blue=3686`).
+- **`glxgears -geometry 800x600` on `Xvfb :2` (5 s runs):**
+
+| Configuration | FPS | Mean frame time |
+| --- | ---: | ---: |
+| `llvmpipe` (stock) | 194.1 fps | 5.15 ms |
+| Freedreno `FD540` (uncached WC readback) | 118.4 fps | 8.45 ms |
+| Freedreno `FD540` (writeback-cached `PIPE_BIND_SCANOUT`) | **231.7 fps** | **4.32 ms** |
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4
