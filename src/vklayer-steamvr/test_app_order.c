@@ -113,6 +113,20 @@ int main(void)
 	*p = (struct q1_seen_one){0xabc, 0, 7, 1, 18};
 	CHECK(q1_seen_get(&s, 1, 0xabc, 7)->at == 18 && !q1_seen_get(&s, 1, 0xabc, 8)->view && q1_seen_get(&s, 1, 0xabc, 7)->at == 18);
 	CHECK(!q1_seen_get(&s, 2, 0xabc, 7)->view);
+	// one ring, as the game goes on; another scene's, once; and Synth Riders' three, a look each (2026-12-27): by the count, until that has been over for long
+	struct q1_rings g = {0};
+	bool one = true;
+	for (int i = 0; i < 1000; i++)
+		one &= q1_rings_one(&g, (int[]){4, 5, 6});
+	one &= q1_rings_one(&g, (int[]){7, 8, 9}) && q1_rings_one(&g, (int[]){7, 8, 9});
+	CHECK(one);
+	unsigned told = 0;
+	for (int i = 0; i < 360; i++)
+		told += q1_rings_one(&g, (int[]){i % 3, 3 + i % 3, 6 + i % 3});
+	CHECK(told < Q1_RINGS_MOVES);
+	for (int i = 0; i < Q1_RINGS_STILL - 1; i++)
+		CHECK(!q1_rings_one(&g, (int[]){2, 5, 8}));
+	CHECK(q1_rings_one(&g, (int[]){2, 5, 8}));
 	// nothing to go by
 	CHECK(!q1_order_look(&r, n, (uint64_t[]){10, 0, 9}, 10, o) && !q1_order_look(&r, n, (uint64_t[]){9, 8, 9}, 10, o));
 	printf(fails ? "%d failed\n" : "ok\n", fails);

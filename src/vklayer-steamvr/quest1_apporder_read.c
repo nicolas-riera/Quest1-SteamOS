@@ -14,6 +14,7 @@ static struct
 	// the render thread's own:
 	struct q1_seen seen;
 	struct q1_order order;
+	struct q1_rings rings;
 	unsigned said;
 } qov = {PTHREAD_MUTEX_INITIALIZER};
 
@@ -117,6 +118,7 @@ static bool qov_look(struct device *d, const struct q1_app_page *page, const VkI
 	if (!pid || (now > ns && now - ns > Q1_DONE_STALE_NS))
 		return false;
 	uint64_t wrote[3];
+	int at[3];
 	for (int i = 0; i < 3; i++) {
 		struct q1_seen_one *p = q1_seen_get(&qov.seen, atomic_load(&qov.made), (uint64_t)view[i], pid);
 		if (!p->view || p->at < 0 || __atomic_load_n(&page->tex[p->at].id, __ATOMIC_SEQ_CST) != p->id) {
@@ -133,6 +135,18 @@ static bool qov_look(struct device *d, const struct q1_app_page *page, const VkI
 				return false;
 		}
 		wrote[i] = __atomic_load_n(&page->tex[p->at].wrote, __ATOMIC_SEQ_CST);
+		at[i] = p->at;
+	}
+	const bool one = q1_rings_one(&qov.rings, at);
+	static int was = -1;
+	if (one != was) {
+		was = one;
+		if (qov.said++ < 60)
+			LOG("an app's pictures: %s\n", one ? "one ring of three textures" : "several rings of textures, taken in turn: by the count of its submissions");
+	}
+	if (!one) {
+		qov.order = (struct q1_order){0};
+		return false;
 	}
 	return q1_order_look(&qov.order, number, wrote, __atomic_load_n(&page->done, __ATOMIC_SEQ_CST), done);
 }

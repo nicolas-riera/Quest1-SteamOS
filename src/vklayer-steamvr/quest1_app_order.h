@@ -65,6 +65,34 @@ static inline bool q1_order_look(struct q1_order *r, const uint32_t number[3], c
 	return true;
 }
 
+// All of this is about one ring: three textures, one at each place for good. A game may have several, taken in turn: Synth Riders has nine textures, three
+// at each place, and each frame looks at three others of them (recorded on the headset, 2026-12-27). A place's number is then the one of a picture in
+// another ring than the texture that the frame has there, nothing fits, and 16 to 24 pictures of the 72 it makes were shown. Such a game goes by the
+// count (quest1_app_done.h), as all did before.
+#define Q1_RINGS_MOVES 3   // a place whose texture changed so often ...
+#define Q1_RINGS_STILL 300 // ... without so many looks in a row in which none did: not one ring. (One change alone: another scene's ring)
+
+struct q1_rings
+{
+	int at[3]; //!< the texture at each place, at the last look
+	unsigned moves, still;
+};
+
+//! Whether the game has one ring, as far as is known. at: the texture at each place, in the game's page
+static inline bool q1_rings_one(struct q1_rings *r, const int at[3])
+{
+	const bool moved = r->at[0] != at[0] || r->at[1] != at[1] || r->at[2] != at[2];
+	for (int i = 0; i < 3; i++)
+		r->at[i] = at[i];
+	if (moved) {
+		r->moves += r->moves < Q1_RINGS_MOVES;
+		r->still = 0;
+	} else if (++r->still >= Q1_RINGS_STILL) {
+		r->moves = 0;
+	}
+	return r->moves < Q1_RINGS_MOVES;
+}
+
 //! Which of the game's textures a view of vrcompositor's shows: the kernel is asked once, then it is remembered. `made` goes up with each view, image or
 //! memory that comes or goes there: a handle is used again for another texture (Phantom, as its level began: the loading screen's three
 //! textures were looked at for the rest of the game, and hardly a picture counted as finished).

@@ -55,17 +55,20 @@ ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitte
 
 Started from Steam, the panels at 104 Hz and SteamVR at 72, panels lit, nobody wearing it, in the first scene that a game shows by itself, 1 to 2 minutes after its start [M]. Nobody has played them but Beat Saber. The memory guard and the engine are those of that day.
 
-| | Shown a second | |
-| --- | --- | --- |
-| Beat Saber | 71 to 72 (menu); 69 to 71 (a song) | played by the owner |
-| Smash Drums (demo) | 66 to 71 | |
-| Kizuna AI - Touch the Beat! | 58 to 70 | |
-| Synth Riders (demo) | 58 to 72 | one start varies as much as this |
-| Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | "Two pictures over the whole view", below |
-| Space Slurpies | 26 to 30 | bound by the CPU, issue #213 |
-| Pistol Whip | - | needs more memory than there is, issue #211 |
-| Jurassic World | 83 to 88 | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "A method that Venture lacks", below) |
-| SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | 32-bit: refused before the download |
+The second column: 2026-12-27, the same way, with what is described in "Which picture is finished is read off its texture" and PR #278.
+
+| | Shown a second | 2026-12-27 | |
+| --- | --- | --- | --- |
+| Beat Saber | 71 to 72 (menu); 69 to 71 (a song) | 71 to 72 (menu) | played by the owner |
+| Smash Drums (demo) | 66 to 71 | 69 to 72 | |
+| Kizuna AI - Touch the Beat! | 58 to 70 | 70 to 72 | |
+| Synth Riders (demo) | 58 to 72 | 67 to 69 | one start varies as much as this |
+| Hand Physics Lab | | 43 to 45, all that it makes | |
+| Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
+| Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
+| Pistol Whip | - | its first picture after 61 s, and no other | needs more memory than there is, issue #211 |
+| Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "A method that Venture lacks", below) |
+| SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | | 32-bit: refused before the download |
 
 ## Why Venture, and why not as it is
 
@@ -526,6 +529,12 @@ Measured by turns of 10 s in one start of each game, both ways in one build, pan
 **What this does not say.** In the slowed game neither way took an unfinished picture. What is gone there is the unevenness, pictures that stayed for up to six frames; whether that was the trembling, only somebody who wears it can tell, and the issue stays open until then.
 And the first probe was wrong: it said that three quarters of the pictures changed after they were shown. It took a number to come before its submission, and so read textures again that held a newer picture by then. Of the 499 that nobody had drawn into two frames later, none had changed.
 
+**A game with several rings goes by the count** (the same day, before any release had it). All the games were run with it, and the Synth Riders demo showed 47.9 pictures a second in one start and 16 to 24 in others, of the 71.8 it made; 63 to 68 with the count, by turns in one start [M]. A trace of 1800 frames says why. SteamVR keeps one texture at each of the
+three places in the games above. This one has nine, three at each place, and each frame looks at three others of them, so the number at a place belongs to a picture in another ring than the texture that the frame has there. Now a place whose texture changes three times within a few seconds means "not one ring" (`q1_rings_one`), and the count decides as before 2026-12-27. Its layer's log says which it is.
+Which frame could show which picture in such a game is not worked out.
+
+With it: Synth Riders 67 to 69, Smash Drums 71 to 72, Kizuna AI 70 to 71, Beat Saber 71 (its menu), each making 71.7 to 71.8 [M].
+
 ### Handed over beside the pick (2026-12-25, taken out on 2026-12-26: above)
 
 SteamVR lets a frame begin, and the one before be handed over, at a moment of its own. In the traces [M] it stood 2 ms before the pick all along at 72 Hz, and wandered from 8 to 12.6 to 4 ms after it at 90 Hz. Each time the finished picture
@@ -656,7 +665,8 @@ of swap free, a ratio of 5 in zram, 31 and 45 pages a second read back from stor
 - **Little memory alone ends nothing for 12 s.** After 2 s as before with less than 512 MB of swap free or 400 pages a second read from storage (`low_ends`); a game that loads reads 100 to 200 of its own files.
 
 Synth Riders, started four times from Steam with 609 to 1222 MB available, was ended in none, and showed 62 to 71 pictures a second in its menu 100 s later, with 291 to 327 MB available; the least on the way was 45 [M]. (With 600 MB kept for it and 150 pages a second, one start of two was ended.) **Pistol Whip does not fit**: ended 45 s after its start with 58 MB available (issue #211), when the game and Steam together held 577 MB: the rest is its textures,
-which cannot be compressed.
+which cannot be compressed. **2026-12-27:** it now comes to a first picture, 61 s after its start with 286 MB available, stands still there, and reads its own code back from storage 1000 to 3600 times a second. The headset froze and started again 60 s after it began, for a fault in the kernel that this brings out
+(docs/kernel-security.md, "A freeze under memory pressure that was the kernel's own fault"). `q1-memguard` ends a game that goes on like that for 15 s.
 
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
