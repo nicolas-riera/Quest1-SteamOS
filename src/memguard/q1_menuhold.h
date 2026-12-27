@@ -26,6 +26,54 @@ static inline int menuhold_wanted(int steam_game, int hidden, int woken, double 
 	return held || quiet_s >= MENUHOLD_AFTER_S;
 }
 
+// While they stand still, the graphics memory of Steam's pages stays: nothing swaps it out. Most of it is the graphics process's, and its browser
+// makes a new one when it goes on and finds it gone. So that one alone is ended where a game can use the room: 1551 MB available became 1723, and the
+// menu after it came as fast as without (0.23 s, its first popup 1.8 s; 0.22 and 2.1 without; 2026-12-27). Once in the browser's
+// life: Steam counts the starts of its graphics process itself, and at the third ("Triggering shutdown due to GPU process restarts" in
+// steamwebhelper.log) it ends all of its pages, 10 s after the menu was wanted. So only the first one, which is as old as the browser, and one that
+// came after it, by us or by a crash, never.
+#define GPUDROP_BELOW_MB 600 // MemAvailable: it is there once, so for a game that needs it
+#define GPUDROP_AFTER_S 20   // held for this long: a menu opened again right away finds it
+#define GPUDROP_FIRST_S 30   // the first one starts within a second or two of the browser, the next only after a menu's pause
+
+static inline int gpudrop_wanted(int held, double held_s, long avail_mb)
+{
+	return held && held_s >= GPUDROP_AFTER_S && avail_mb < GPUDROP_BELOW_MB;
+}
+
+//! Whether it is the browser's first, from the starts of both (field 22 of /proc/PID/stat, in ticks); 0: not known
+static inline int gpudrop_is_first(long long browser, long long gpu, long ticks_a_second)
+{
+	return browser > 0 && gpu >= browser && gpu - browser < GPUDROP_FIRST_S * ticks_a_second;
+}
+
+//! The start of a process, from its /proc/PID/stat; its name, in brackets, may have any character
+static inline long long gpudrop_start(const char *stat)
+{
+	const char *p = strrchr(stat, ')');
+	for (int field = 2; p && field < 22; field++)
+		p = strchr(p + 1, ' ');
+	return p ? atoll(p + 1) : 0;
+}
+
+//! Whether a process is a browser's graphics process, from its arguments (/proc/PID/cmdline, each ends with a 0)
+static inline int gpudrop_is_gpu(const char *cmd, size_t n)
+{
+	for (const char *a = cmd; a < cmd + n; a += strlen(a) + 1)
+		if (!strcmp(a, "--type=gpu-process"))
+			return 1;
+	return 0;
+}
+
+//! Whether it is the browser itself: Chromium gives every other process of its a --type=
+static inline int gpudrop_is_browser(const char *cmd, size_t n)
+{
+	for (const char *a = cmd; a < cmd + n; a += strlen(a) + 1)
+		if (!strncmp(a, "--type=", 7))
+			return 0;
+	return n > 0;
+}
+
 //! Sends sig to each process of the two cgroups; returns how many there were.
 static inline int menuhold_signal(int sig)
 {

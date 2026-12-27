@@ -16,6 +16,17 @@ int main(void)
 	assert(!menuhold_wanted(1, 1, 1, 999, 1)); // woken
 	assert(!menuhold_wanted(1, 0, 0, 0, 1));   // the dashboard shows
 	assert(!menuhold_wanted(0, 1, 0, 999, 1) && !menuhold_wanted(0, 1, 0, 999, 0)); // no game of Steam's
+	// their graphics process: only with little memory, and only the first in the browser's life: Steam ends its pages at the third
+	assert(gpudrop_wanted(1, GPUDROP_AFTER_S, GPUDROP_BELOW_MB - 1) && !gpudrop_wanted(0, 999, 100));
+	assert(!gpudrop_wanted(1, GPUDROP_AFTER_S - 1, 100) && !gpudrop_wanted(1, 999, GPUDROP_BELOW_MB));
+	assert(gpudrop_is_first(5000, 5000, 100) && gpudrop_is_first(5000, 5180, 100) && !gpudrop_is_first(5000, 5000 + 100 * GPUDROP_FIRST_S, 100));
+	assert(!gpudrop_is_first(0, 100, 100) && !gpudrop_is_first(5000, 0, 100)); // one of them is gone
+	assert(GPUDROP_FIRST_S < MENUHOLD_AFTER_S + GPUDROP_AFTER_S); // (no second one is that young)
+	assert(gpudrop_start("330972 (steam) (x) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 3528512 20 21") == 3528512 && gpudrop_start("") == 0);
+	assert(gpudrop_is_browser("/x/steamwebhelper\0-lang=en\0", 28) && !gpudrop_is_browser("/x/steamwebhelper\0--type=zygote\0", 33) && !gpudrop_is_browser("", 0));
+#define IS_GPU(cmd) gpudrop_is_gpu(cmd, sizeof(cmd) - 1)
+	assert(IS_GPU("/x/steamwebhelper\0--type=gpu-process\0--a\0") && !IS_GPU("/x/steamwebhelper\0--type=renderer\0"));
+	assert(!IS_GPU("/x/steamwebhelper\0--type=gpu-process-x\0") && !gpudrop_is_gpu("", 0));
 	// the pages that they had are noted as runs
 	assert(prefetch_kind(1ull << 63) == 1 && prefetch_kind(1ull << 63 | 1ull << 61) == 2 && prefetch_kind(1ull << 62) == 0);
 	static struct prefetch_run runs[PREFETCH_RUNS];

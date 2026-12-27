@@ -328,6 +328,33 @@ static void menus_go_on(long avail_mb)
 	say("the menus' web UIs go on (%d processes, %ld MB available)\n", n, avail_mb);
 }
 
+//! Ends the graphics process of Steam's stopped web UI, if it is the browser's first (q1_menuhold.h).
+static void menus_gpudrop(long avail_mb)
+{
+	char procs[4096];
+	if (read_into(WEBTRIM_SLICE "steam.service/webui/cgroup.procs", procs, sizeof(procs)) <= 0)
+		return;
+	long long browser = 0, gpu = 0;
+	int gpu_pid = 0;
+	for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
+		char path[32], args[8192], stat[1024];
+		snprintf(path, sizeof(path), "/proc/%s/cmdline", pid);
+		const long size = read_into(path, args, sizeof(args));
+		snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+		if (size <= 0 || read_into(path, stat, sizeof(stat)) <= 0)
+			continue;
+		if (gpudrop_is_gpu(args, (size_t)size)) {
+			gpu = gpudrop_start(stat);
+			gpu_pid = atoi(pid);
+		} else if (gpudrop_is_browser(args, (size_t)size) && strstr(args, "steamwebhelper")) {
+			const long long at = gpudrop_start(stat);
+			browser = !browser || at < browser ? at : browser;
+		}
+	}
+	if (gpu_pid > 0 && gpudrop_is_first(browser, gpu, sysconf(_SC_CLK_TCK)) && kill(gpu_pid, SIGKILL) == 0)
+		say("the graphics process of Steam's web UI ended beside a game (pid %d, %ld MB available)\n", gpu_pid, avail_mb);
+}
+
 //! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
 //! look. Whether that is so.
 static int menus_wait(int ms)
@@ -509,6 +536,14 @@ static void webtrim(double t, long avail_mb)
 			menus_go_on(avail_mb);
 		else
 			menus_stop(avail_mb);
+	}
+	static double held_since;
+	static int looked; // once in each pause
+	held_since = menus_held ? (held_since ? held_since : t) : 0;
+	looked = menus_held && looked;
+	if (!looked && gpudrop_wanted(menus_held, held_since ? t - held_since : 0, avail_mb)) {
+		looked = 1;
+		menus_gpudrop(avail_mb);
 	}
 
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again

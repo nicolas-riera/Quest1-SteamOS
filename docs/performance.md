@@ -26,6 +26,12 @@ Beside Sopwith VR itself the menu came after 0.4 to 0.8 s and its pages after 0.
 
 A Quest game in Encore is left as it was: its pages are trimmed and go on.
 
+**The graphics process of Steam's pages ends meanwhile, once.** It stood still with 130 to 180 MB of graphics memory, which nothing swaps out. With less than 600 MB available, 20 s into the pause, `q1-memguard`
+ends that one process; Steam's browser starts another (0.3 s) as soon as it goes on. Beside a program that only looks like a game 1551 MB available became 1723. In Aperture Hand Lab the menu came after 1.3 s then
+and its first page after 3.1, and after 0.5 to 0.8 and 0.7 to 1.0 s the next two times. Only the first graphics process in the browser's life: Steam counts their starts, and at the third it ends all of its
+pages, about ten seconds after the menu was wanted ("Triggering shutdown due to GPU process restarts" in `steamwebhelper.log`). A version that ended one every 11 minutes did that three times in two hours before it
+was seen: the menu was gone for a minute, and Steam did not take "close the game". Three pauses in a row with this rule: one ended, the browser the same throughout.
+
 **Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
 with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.
 
