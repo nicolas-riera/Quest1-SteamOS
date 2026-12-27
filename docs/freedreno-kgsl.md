@@ -110,6 +110,24 @@ Measured on Quest 1 (no `MESA_LOADER_DRIVER_OVERRIDE`, Steam and SteamVR stopped
 | Freedreno `FD540` (uncached WC readback) | 118.4 fps | 8.45 ms |
 | Freedreno `FD540` (writeback-cached `PIPE_BIND_SCANOUT`) | **231.7 fps** | **4.32 ms** |
 
+## 2026-12-27: Coexistence stress test alongside SteamVR + Monado
+
+Panels on (`QUEST1_IGNORE_PROX=1`, brightness `2`), Monado + SteamVR (`vrcompositor`) running while
+Freedreno `FD540` drove `glxgears -geometry 800x600` continuously on `Xvfb :2` for 16 s (ring 3 lowest
+KGSL priority):
+
+| Metric | Idle baseline (10 s) | Under Freedreno `FD540` load (16 s) |
+| --- | ---: | ---: |
+| `vrcompositor` FPS | 71.8 fps | **71.8 fps** (`13.22 ms`, `0.00 frames behind`) |
+| `vrcompositor` present-to-rendered | 2.86-2.95 ms | **3.12-3.22 ms** |
+| Monado late commits | 0 | **0** |
+| Freedreno `glxgears` (800x600) FPS | — | **183.1 / 195.6 / 200.0 fps** (~5.0 ms) |
+| `MemAvailable` | 794-987 MB | **758-802 MB** (~36 MB delta) |
+| Freedreno KGSL faults / GPU hangs | 0 | **0** |
+
+`zz-measure.conf`, `/tmp/quest1-brightness`, and the temporary memory log were removed afterwards and
+Monado/SteamVR restored cleanly.
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4
