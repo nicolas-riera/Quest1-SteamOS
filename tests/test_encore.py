@@ -838,7 +838,7 @@ def test_a_hand_without_its_controller_is_a_free_hand(build_native):
           using A = std::array<bool, 3>;
           encore::FreeHands h;
           int asked = 0;
-          auto says = [&](A a) { return [&asked, a] { ++asked; return a; }; };
+          auto says = [&](A a) { return [&asked, a](std::array<bool, 2>) { ++asked; return a; }; };
           std::int64_t t = 1'000'000'000;
           assert(!h.update(t, true, says({true, false, false})) && asked == 1);
           assert(!h.update(t + 1'000'000, true, says({true, true, true})) && asked == 1);
@@ -851,8 +851,75 @@ def test_a_hand_without_its_controller_is_a_free_hand(build_native):
           assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, true})) && h.free[1]);
           asked = 0;
           assert(h.update(t += encore::kFreeHandsEvery, false, says({true, true, true})) && !h.free[1] && !asked);
+          // who is asked knows what each hand was: one out of sight stays that (xr/openvr_devices.cpp)
+          auto unseen = [](std::array<bool, 2> was) { return A{true, was[0], was[1]}; };
+          assert(h.update(t += encore::kFreeHandsEvery, true, says({true, true, false})));
+          assert(!h.update(t += encore::kFreeHandsEvery, true, unseen) && h.free[0] && !h.free[1]);
+          assert(!h.held(0) && h.held(1));
+          assert(!encore::FreeHands{}.held(0) && !encore::FreeHands{}.held(1));  // nobody to ask: as before
         }""", flags=["-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=10)
+
+
+def test_a_game_that_requires_hands_still_has_its_controllers():
+    """Worn, 2026-12-27, Hand Physics Lab: it requires hand tracking and plays with controllers too. It was given the hands that SteamVR makes from held
+    controllers, and goes over to controllers only when no hand is tracked: never."""
+    patch = (GAMES / "patches/46-hands-or-controllers.patch").read_text(encoding="utf-8")
+    assert "\n+  const bool hands_only = !native.next && requested_sources.empty() && hand_tracking_required() && !controls::plays_with_controllers();\n" in patch
+    assert "\n+      out[std::size_t(hand) + 1] = before[std::size_t(hand)];\n" in patch
+
+
+def test_a_held_controller_is_not_taken_away_for_a_hand():
+    """Worn, 2026-12-27, Phantom: Covert Ops (VrApi): the click it asks for never came. The finger's move made SteamVR give a hand, which replaced the
+    controller in the list of devices at that very moment (#217)."""
+    patch = (GAMES / "patches/48-held-is-no-hand.patch").read_text(encoding="utf-8")
+    assert "\n+  if (state().input.free_hands.held(hand) && !state().input.hands_required) return XR_SUCCESS;\n" in patch
+    assert "\n+  if (r == XR_SUCCESS && state().input.hands_supported)\n" in patch
+
+
+def test_a_hand_out_of_sight_is_no_controller():
+    """In the hands' mode the device of a lost hand keeps no render model, by which a game is told that the hand holds nothing (encore/free_hands.h)."""
+    text = (Path(ROOT) / "src/steamvr-quest1/controllers_update.cpp").read_text(encoding="utf-8")
+    away = text[text.index("// hands mode, this hand not the device"):]
+    assert "d->SetHandModel(!frozen);" in away[:away.index("d->Publish(p);")]
+
+
+def test_the_wrist_points_at_the_knuckles(build_native):
+    """encore/wrist.h: a made-up hand, lying any way in space, with a wrist turned as SteamVR's is: it comes back as a Quest has it, for both hands."""
+    exe = build_native('#include "encore/wrist.h"\n#include <cassert>\n#include <cstdint>\n' + r"""
+        struct V { float x, y, z; }; struct Q { float x, y, z, w; };
+        struct Joint { std::uint64_t locationFlags; struct { Q orientation; V position; } pose; float radius; };
+        V turn(Q q, V v) {
+          const V c{q.y * v.z - q.z * v.y, q.z * v.x - q.x * v.z, q.x * v.y - q.y * v.x};
+          const V d{q.y * c.z - q.z * c.y, q.z * c.x - q.x * c.z, q.x * c.y - q.y * c.x};
+          return {v.x + 2 * (q.w * c.x + d.x), v.y + 2 * (q.w * c.y + d.y), v.z + 2 * (q.w * c.z + d.z)};
+        }
+        float dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+        int main() {
+          const Q ways[]{{0, 0, 0, 1}, {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {.5f, .5f, .5f, .5f}, {-.3f, .1f, .9f, .3f}, {.7f, -.7f, .1f, .1f}};
+          for (Q way : ways) for (bool left : {true, false}) {
+            const float n = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z + way.w * way.w);
+            way = {way.x / n, way.y / n, way.z / n, way.w / n};
+            const float thumb = left ? 1 : -1;
+            Joint j[26]{};
+            const auto put = [&](int i, V v) { v = turn(way, v); j[i].pose.position = {v.x + .4f, v.y + 1.2f, v.z - .3f}; j[i].locationFlags = 2; };
+            put(1, {0, 0, 0}); put(7, {thumb * .025f, .002f, -.092f}); put(12, {0, 0, -.095f}); put(17, {thumb * -.02f, .001f, -.088f});
+            j[1].pose.orientation = {.3f, .3f, .3f, .85f};
+            encore::straighten_wrist(left, j, 2);
+            const Q q = j[1].pose.orientation;
+            assert(std::fabs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1) < 1e-4f);
+            assert(dot(turn(q, {0, 0, -1}), turn(way, {0, 0, -1})) > .9999f);  // to the middle finger
+            assert(dot(turn(q, {0, 1, 0}), turn(way, {0, 1, 0})) > .999f);     // out of the back of the hand, for both hands
+            const Q before = j[1].pose.orientation;
+            j[1].pose.orientation = {0, 0, 0, 1}; j[17].locationFlags = 0;     // a knuckle out of sight: as it was
+            encore::straighten_wrist(left, j, 2);
+            assert(j[1].pose.orientation.w == 1); (void)before;
+          }
+          assert(!encore::wrist_turn(true, {0, 0, 0}, {0, 0, -.1f}, {0, 0, -.1f}, {0, 0, -.09f}));  // on a line
+        }""", flags=["-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+    patch = (GAMES / "patches/47-wrist.patch").read_text(encoding="utf-8")
+    assert patch.count("encore::straighten_wrist(") == 2  # OpenXR's games and VrApi's
 
 
 def test_a_held_controller_is_touched_from_the_start(build_native):

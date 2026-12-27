@@ -1,0 +1,36 @@
+The wrist of a tracked hand points where a Quest has it (encore/wrist.h).
+
+--- a/src/runtime/hle/openxr/hands.cpp
++++ b/src/runtime/hle/openxr/hands.cpp
+@@ -1,5 +1,6 @@
+ #include "xr/hands.h"
+ #include "common/log.h"
++#include "encore/wrist.h"
+ #include "hle/openxr/state.h"
+ #include "hle/openxr/controller_layer.h"
+ #include <algorithm>
+@@ -272,6 +273,7 @@
+         sanitize(v.velocityFlags, v.linearVelocity, v.angularVelocity);
+       }
+     }
++    encore::straighten_wrist(hand->second.left, copy.jointLocations, XR_SPACE_LOCATION_POSITION_VALID_BIT);
+     out->isActive = copy.isActive;
+     if (scale && !native_scale) {
+       const auto scaled = hand_scale(hand->second.left, copy, velocities, *scale);
+--- a/src/runtime/hle/vrapi/input.cpp
++++ b/src/runtime/hle/vrapi/input.cpp
+@@ -1,5 +1,6 @@
+ #include "xr/menu_chord.h"
+ #include "encore/vrapi_buttons.h"
++#include "encore/wrist.h"
+ #include "xr/grip_toggle.h"
+ #include "core/av_telemetry.h"
+ #include "xr/haptic_output.h"
+@@ -368,6 +369,7 @@
+         venture::xr::sanitize(out.jointLocations[i].locationFlags, out.jointLocations[i].pose);
+         if (!std::isfinite(out.jointLocations[i].radius)) out.jointLocations[i].radius = 0;
+       }
++      encore::straighten_wrist(hand == 0, out.jointLocations, XR_SPACE_LOCATION_POSITION_VALID_BIT);
+       return result;
+     }
+     // A runtime can keep the tracker alive but suspend optical tracking

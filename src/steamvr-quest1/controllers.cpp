@@ -511,6 +511,8 @@ public:
 		else
 			VRDriverInput()->UpdateBooleanComponent(comp[c], v != 0, 0);
 	}
+	//! What SteamVR has of a control, a simulated press included
+	float Sent(Comp c) const { return std::max(0.f, last[c]); }
 
 	//! Update thread: the hand skeleton (31 bones, parent space), for both motion ranges
 	void UpdateSkeleton(const vr::VRBoneTransform_t *bones)

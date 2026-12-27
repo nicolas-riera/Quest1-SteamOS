@@ -773,10 +773,35 @@ Worn, Hand Physics Lab (issue #218): "the hands are too small, the controllers t
 
   The game's log says it too: "SWITCH TO CONTROLLERS", which the log of the worn session does not have in 25 s of play. The engine now says of a hand that holds a controller that its trigger is touched, a quarter of a second every two
   seconds, until the first real contact (`encore/first_touch.h`, patch 45); a free hand is left alone. **Not known:** why no real contact came in those 25 s, when a touch of one trigger is enough. The engine writes the
-  first one of each hand in the game's log ("first contact of the right hand"), so the next worn session tells.
+  first one of each hand in the game's log ("first contact of the right hand"), so the next worn session tells. **It did: see "Worn again", below.**
   The place itself was right all along: the game has the controllers 39.4 degrees under SteamVR's own pose and 5 cm behind it, which is what Meta's runtime gives, within 3 mm.
 
-On the headset the game starts with it and draws hands of a usual size. The change from controllers to hands was not seen there yet: it takes real hands.
+On the headset the game starts with it and draws hands of a usual size.
+
+### Worn again, 2026-12-27: three more faults
+
+"It still takes the controllers for hands, and their rotation is still broken; the hands have the right size, but three of my fingers are too near the thumb; and when both hands are lost the game goes over to the controllers."
+
+- **Controllers taken for hands.** What the game does was read from its own code: it goes over to the controllers when `OVRInput` has them in use **and neither hand is tracked**, and to the hands as soon as one is. The log of the worn
+  session has "SWITCH TO HAND TRACKING" 30 ms after a finger's first contact. The game says that it requires hand tracking, from which the engine took it for one without controllers and gave it the hands that SteamVR draws around held
+  ones. It suggests bindings for the Touch controllers too: such a game gets hands only while they are free now (`patches/46-hands-or-controllers.patch`). On a Quest it is no different.
+- **Both hands lost.** The device of a hand out of sight got its controller's render model back, by which the engine knows a held controller. In the hands' mode it stays without one until a controller is taken (`controllers_update.cpp`), and
+  a device that is not connected stays what it was.
+- **The fingers.** An artificial pair of hands, of the shape of Meta's own bind skeleton, was given to the driver in `q1handsd`'s place, and what the game received was compared bone by bone: every finger is right to 0.2 degree. The
+  **wrist** is not: SteamVR's points 17 degrees nearer the thumb and 12.5 out of the hand's plane. Meta's older skeleton has no bone in the palm for the index, middle and ring fingers, so OVRPlugin gives those three from the wrist, and they turn by what it is off;
+  the thumb and the little finger have one, and were right. The wrist is made from the knuckles now, for VrApi's games too (`encore/wrist.h`, patch 47).
+
+The same artificial hands through a whole change, with the game's own words [R, one run]:
+
+| | Before | Now |
+| --- | --- | --- |
+| controllers held | hands, once a finger moves (worn) | "SWITCH TO CONTROLLERS", and it stays |
+| hands seen | "SWITCH TO HAND TRACKING" | the same |
+| both hands lost for 25 s | "SWITCH TO CONTROLLERS" within 0.4 s | nothing: it waits for the hands |
+| controllers taken again | | "SWITCH TO CONTROLLERS" |
+| the wrist, off by | 17.1 and 12.5 degrees | 0.0 |
+
+Not worn yet.
 
 ## 32-bit games
 
@@ -1064,7 +1089,20 @@ Phantom: Covert Ops (VrApi) asks for a click of the thumbstick to reset the view
 the hand's own `ovrButton_LThumb` or `ovrButton_RThumb`. The engine set the first alone. The Quest sets both: of the open source games that ran there
 through VrApi, RTCWQuest reads the first and ioq3quest the second. **Now** both are set, in the state and in the capabilities (`patches/37-stick-click.patch`,
 `encore/vrapi_buttons.h`). Tried on the headset with nobody wearing it and simulated clicks [R]: Phantom's "reset camera" page goes on with a click
-with or without this change, so what stopped it when it was worn is something else, still open like Hand Physics Lab's (OpenXR, not concerned by these bits).
+with or without this change, so what stopped it when it was worn is something else.
+
+**Found on 2026-12-28: the controller was gone at the very moment of the click.** Our driver moves the hand that SteamVR draws around a controller with the fingers on it, and only when a finger moves. For
+a moment after each such move SteamVR's OpenXR says that this hand is tracked, and as a free one (the driver has one device for a hand, whatever it holds, so its skeleton is declared fully tracked). A VrApi game
+has one device for each hand, and the engine put the "tracked hand" in the controller's place: a thumb laid on the stick took away the controller whose stick it clicks. **Now** a hand whose device has a render model holds a
+controller, and no hand is given for it (`patches/48-held-is-no-hand.patch`, `encore/free_hands.h`).
+
+Why no bench had shown it: a simulated press did not move the drawn hand. It does now (`controllers_update.cpp`). Phantom's page, a thumb laid on both sticks and three clicks, one run each: [R]
+
+| | The page after the three clicks |
+| --- | --- |
+| simulated press as it was, engine as it was | goes on |
+| simulated press that moves the hand, engine as it was | still there, as worn |
+| the same press, engine with the patch | goes on |
 
 ## WMR controllers
 

@@ -73,7 +73,9 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - About 240 MB more memory for games, apps and streams: SteamVR opened a page about your controllers at each start, that nobody saw
 - Encore: Pistol Whip runs, with Steam and its menus beside it; the first minute after its logo stays black
 - 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play
-- Encore: Hand Physics Lab sees your controllers from the start, its hands no longer point sideways
+- Encore: Hand Physics Lab uses your controllers when you hold them, its hands no longer point sideways, and it waits for your hands when they are out of sight
+- Encore: in games with hand tracking, your index, middle and ring fingers are where they are, no longer too near the thumb
+- Encore: some games of the Quest's first years no longer miss a press of a button just as your finger lands on it; Phantom: Covert Ops goes past "reset camera"
 - PC app: on a Mac, an installation no longer stops in the middle of its downloads with "Tunnel connection failed"
 - An installation that was interrupted by a restart of the headset no longer stops at 68 % at every Resume: it begins again from the start
 - Encore: Steam's library no longer shows a second, badly named Encore

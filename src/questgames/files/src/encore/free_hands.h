@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace encore {
@@ -16,21 +17,28 @@ inline constexpr std::int64_t kFreeHandsEvery = 250'000'000;
 
 struct FreeHands {
   std::array<bool, 2> free{};
+  bool known = false;  // SteamVR has answered
   std::int64_t next_ns = 0;
-  // `tracks`: the game has a hand tracker. `ask` gives {known, left free, right free}. True when something changed.
+  // `tracks`: the game has a hand tracker. `ask`, given what was, gives {known, left free, right free}. True when something changed. A hand that is
+  // out of sight is no controller taken up: it stays what it was (worn, 2026-12-27: a game went over to controllers each time both hands were lost).
   template <class Ask>
   bool update(std::int64_t now_ns, bool tracks, Ask&& ask) {
     if (now_ns < next_ns) return false;
     next_ns = now_ns + kFreeHandsEvery;
     std::array<bool, 2> now{};
     if (tracks) {
-      const std::array<bool, 3> said = ask();
+      const std::array<bool, 3> said = ask(free);
       if (!said[0]) return false;  // (not known: as it was)
+      known = true;
       now = {said[1], said[2]};
     }
     if (now == free) return false;
     free = now;
     return true;
   }
+  // The hand holds a controller, as far as SteamVR says. Each finger that moves on a controller makes SteamVR give a "tracked hand" for a moment, the one
+  // drawn around it. A VrApi game (patches/48-held-is-no-hand.patch) had its controller taken away for that hand, just as a button was pressed:
+  // Phantom: Covert Ops never got the click of the thumbstick that it asks for (worn, 2026-12-26 and 27, issue #217).
+  bool held(int hand) const { return known && !free[std::size_t(hand)]; }
 };
 }  // namespace encore
