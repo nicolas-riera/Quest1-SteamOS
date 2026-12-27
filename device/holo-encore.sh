@@ -34,7 +34,7 @@ if [ "$F" != "$L" ]; then
 	done
 fi
 install -m 755 "$S/encore-run" "$L/encore-run"
-install -m 644 "$S/encore-setup.py" "$L/encore-setup.py"
+install -m 644 "$S/encore-setup.py" "$S/android-api.txt" "$L/"
 install -m 755 "$S/encore" /usr/local/bin/encore
 H=/usr/share/icons/hicolor
 install -Dm644 "$S/encore.svg" $H/scalable/apps/encore.svg

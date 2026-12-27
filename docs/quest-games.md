@@ -67,7 +67,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
 | Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
 | Pistol Whip | - | its first picture after 61 s, and no other | needs more memory than there is, issue #211 |
-| Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "A method that Venture lacks", below) |
+| Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
 | SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | | 32-bit: refused before the download |
 
 ## Why Venture, and why not as it is
@@ -1187,13 +1187,26 @@ verified, once for each version of a game. YouTube VR has 16 MB of it, Virtuoso 
 | VR Blast | 23 |
 | Retropolis, Gravity Sketch, Zoe, V-Speedway, MultiBrush, Tiny Castles, Elixir | 5 to 12 |
 
-### A method that Venture lacks (2026-12-26)
+### What Venture lacks of Android (2026-12-26)
 
 Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java
 half (`venture-framework.jar`), which we use as it is released, does not, and there it has nothing to do: `PowerManager` says that the mode is not supported. **Now**
 `encore-setup.py` adds it, empty, to its copy of that file when it puts the engine together (`EMPTY_METHODS`: a line for each method of this kind). The
 downloaded file stays as it came, nothing is downloaded again, and a Venture that has the method is left alone. [T]: Java's verifier takes the class and a
 game's call goes through.
+
+**2026-12-27: all the others at once.** VR Warmup, made with Godot, ended the same way on `View.setSaveFromParentEnabled`, and with that one there on the class `AnimationSet`. One game at a time would not do. `tools/encore_api.py` compares Venture's Java half with Android 10's public API, from the
+list that Android's own project publishes, and writes `src/encore/android-api.txt`; `encore-setup.py` makes classes of it (`with_members`, `new_class`): methods that do nothing and answer 0, false or null: 4,722 in 306 classes that are there, and 1,268 classes that are not. It is to be run again with each version of Venture. What it leaves alone:
+
+- a method that the class has from another one above it: an empty one would hide it. The setup looks again, for a later Venture;
+- one that names a type which is nowhere: Java's `getMethods` of the whole class would then fail;
+- `android.opengl`, `android.system` and `android.database`: no answer is worse there than an end with a name in the log, as for a picture that is not drawn;
+- the parts of a telephone that no game calls (printing, NFC, calls, icu...).
+
+Java's verifier takes all 2,541 classes with their 21,663 methods, on the PC [T], and the engine is put together in 1.8 s on the headset [M]. What a game had ready from its first start is made for the Java half of before, so the setup has all the installed games made ready again, one after the other ("A game is prepared
+as it is installed").
+
+YouTube VR still does not run: it draws into Android's `GLSurfaceView`, and 2,520 of its calls lead nowhere. It is a telephone's app inside.
 
 On the headset the same evening (unworn, panels lit): the engine is put together again in 0.7 s with nothing downloaded, and the game runs on, 83 to 88 of its
 pictures shown a second for over a minute, with no missing method. It has nothing to show, though: its films and sounds come from its publisher's server

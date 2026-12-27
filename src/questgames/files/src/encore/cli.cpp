@@ -7,7 +7,8 @@
 //   encore-cli library                    what the account owns, asked of Meta now
 //   encore-cli details ID                 the version for the Quest 1 and its size
 //   encore-cli install ID                 {"done","total"} until the end; stops at the end of stdin
-//   encore-cli prepare ID                 does now what the first start would do; an installation starts it by itself
+//   encore-cli prepare [ID]               does now what the first start would do, for all the games without one; an installation and a new
+//                                         engine start it by themselves
 //   encore-cli remove ID                  the game's files, pictures and logs; its saves stay
 //   encore-cli add PATH [OBB...]          installs an APK the user brought (a file, a folder or a ZIP with its OBBs):
 //                                         {"done","total"}, then {"id","name"}; its ID is its package name from then on.
@@ -412,10 +413,8 @@ int install(const Here& here, const std::string& id) {
 }
 
 // What the first start of a game would do, done now (encore/prepare.h). install and add start it on its own, and nothing waits for it.
-int prepare(const Here& here, const std::string& id) {
-  const FileLock turn(here.data / "locks" / "prepare.lock");
+void prepare_one(const Here& here, const std::string& id) {
   const auto account = here.account();
-  fs::create_directories(here.data / "logs");
   for (;; std::this_thread::sleep_for(std::chrono::seconds(5))) {
     const auto game = here.installed(id);
     if (!game || !game->complete) throw Failure("not-installed", "The game is not installed");
@@ -439,6 +438,21 @@ int prepare(const Here& here, const std::string& id) {
       encore::remove_leftovers(here.data, here.games, game->plan.package);
     }
   }
+}
+int prepare(const Here& here, const std::string& id) {
+  const FileLock turn(here.data / "locks" / "prepare.lock");
+  fs::create_directories(here.data / "logs");
+  std::set<std::string> ids;
+  if (id.empty())
+    for (const auto& i : here.installs()) ids.insert(i.plan.app_id);
+  else
+    ids.insert(id);
+  for (const auto& one : ids) try {
+      prepare_one(here, one);
+    } catch (const Failure& e) {
+      if (!id.empty() || stopping) throw;
+      log::warn("encore", "{} is not made ready: {}", one, e.what());  // uninstalled since, or half downloaded
+    }
   say({{"ok", true}});
   return 0;
 }

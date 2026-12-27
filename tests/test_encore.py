@@ -37,6 +37,7 @@ def setup(tmp_path, monkeypatch):
     (tmp_path / "lib").mkdir()
     for name in m.OURS:
         (tmp_path / "lib" / name).write_bytes(name.encode())
+    shutil.copy(ENCORE / m.API, tmp_path / "lib")
     return m
 
 
@@ -116,6 +117,16 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     (tmp_path / "lib/encore-cli").write_bytes(b"newer")
     assert setup.main(["check"]) == 0
     assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
+    # the games are made ready again for the new Java half, by a program that nothing waits for
+    run = tmp_path / "lib/encore-run"
+    run.write_text('#!/bin/sh\necho "$@" > "%s"\n' % (tmp_path / "ran"))
+    run.chmod(0o755)
+    (tmp_path / "lib/encore-cli").write_bytes(b"newer still")
+    assert setup.main(["check"]) == 0
+    until = time.monotonic() + 10
+    while not ((tmp_path / "ran").exists() and (tmp_path / "ran").read_text()) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert (tmp_path / "ran").read_text() == "prepare\n"
     assert setup.main(["remove"]) == 0 and not engine.exists()
 
 
@@ -126,7 +137,7 @@ def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, ca
     assert setup.main(["get"]) == 0
     jar, own = Path(setup.ENGINE, setup.FRAMEWORK), Path(setup.DATA, "engine/venture-" + setup.VERSION, setup.FRAMEWORK)
     with zipfile.ZipFile(jar) as z:
-        assert sorted(z.namelist()) == ["NOTICE", "android/view/Window.class"] and z.testzip() is None
+        assert z.testzip() is None and z.namelist().count("android/view/Window.class") == 1 and "android/view/animation/AnimationSet.class" in z.namelist()
         assert b"setSustainedPerformanceMode" in z.read("android/view/Window.class") and z.read("NOTICE") == b"theirs"
     assert own.read_bytes() == FILES["venture-framework.jar"]  # the release's own file stays as it came
     # an engine put together before this: again, with nothing to download
@@ -136,34 +147,71 @@ def test_venture_s_java_half_gets_what_it_lacks(setup, tmp_path, monkeypatch, ca
 
 
 @pytest.mark.skipif(not (shutil.which("javac") and shutil.which("java")), reason="needs a JDK")
-def test_java_runs_the_added_method(setup, tmp_path):
+def test_java_runs_the_added_methods(setup, tmp_path):
     """A class of javac's with what a constant pool can hold, through a jar and Java's own verifier."""
     def java(tool, *args):
         r = subprocess.run([tool, *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
-    entry, name, kind, slots = setup.EMPTY_METHODS[0]
-    window = tmp_path / "Window.java"
-    body = """package android.view; public class Window { public static final long A = 1L << 40; double b = 2.5; float c = 3f;
+    # what a class that is there lacks, then classes that are not there: their names, what they come from, and a use of them
+    added = {"set(JZ[Landroid/view/Window;D)V": "void set(long a, boolean b, Window[] c, double d)", "yes()Z": "boolean yes()", "n(I)I": "int n(int a)",
+             "j()J": "long j()", "f()F": "float f()", "d()D": "double d()", "text()Ljava/lang/String;": "String text()", "all()[I": "int[] all()",
+             "of(Landroid/view/Window;J)I+": "static int of(Window w, long a)", "sum(I)J": "long sum(int x)", "above()I": "int above()"}
+    (tmp_path / "lib" / setup.API).write_text("# made up\nandroid/view/Window\n" + "".join(" %s\n" % m for m in added) + """ count J
+ last Landroid/view/Window;+
+android/view/Gone
+ x()V
+android/view/Anim class android/view/Above android/view/Kind$Heard
+ <init>(Landroid/view/Window;J)V
+ <init>(Z)V
+ clone()Landroid/view/Anim;
+ name Ljava/lang/String;
+android/view/Set class android/view/Anim
+ <init>(I)V
+ size()I
+android/view/Kind enum java/lang/Enum
+ BIG Landroid/view/Kind;+
+ values()[Landroid/view/Kind;+
+android/view/Kind$Heard interface
+ heard(Landroid/view/Anim;D)V-
+ more()Z
+android/view/Bare class java/lang/Object
+""")
+    body = """package android.view; public class Window extends Above { public static final long A = 1L << 40; double b = 2.5; float c = 3f;
         public long sum(int x) { Runnable r = () -> b++; r.run(); return A + x + (long) b; } public void flags(boolean on) {} %s }"""
-    game = tmp_path / "Game.java"
-    game.write_text("""public class Game extends android.view.Window { public static void main(String[] a) { var w = new Game();
-        w.setSustainedPerformanceMode(true); System.out.println("goes on " + (w.sum(1) - android.view.Window.A)); } }""")
-    window.write_text(body % "public void setSustainedPerformanceMode(boolean on) {}")
-    assert java("javac", "-d", "out", "Window.java", "Game.java")[0] == 0
-    full = (tmp_path / "out" / entry).read_bytes()
-    assert setup.with_method(full, name, kind, slots) == full  # a Venture that has it is left alone
+    (tmp_path / "Above.java").write_text("package android.view; public class Above { public int above() { return 5; } }")
+    (tmp_path / "Game.java").write_text("""public class Game extends android.view.Window { public static void main(String[] a) { var w = new Game();
+        w.set(1, true, null, 2.0); System.out.println(w.yes() + " " + w.n(7) + w.j() + w.f() + w.d() + w.text() + w.all() + android.view.Window.of(w, 3)
+        + " " + w.above() + " " + (w.sum(1) - A) + " " + android.view.Window.class.getDeclaredMethods().length);
+        var s = new android.view.Set(3) { public void heard(android.view.Anim a, double d) { System.out.print("heard "); } };
+        android.view.Kind.Heard h = s; h.heard(s, 1.5); w.count = 1L << 33; new android.view.Bare();
+        System.out.println(s.size() + s.above() + " " + h.more() + s.name + android.view.Kind.BIG + android.view.Kind.values() + s.clone()
+        + android.view.Window.last + w.count + (android.view.Bare.class.getSuperclass() == Object.class)); } }""")
+    # the same for javac, which has them of another make
+    (tmp_path / "Anim.java").write_text("""package android.view; public abstract class Anim extends Above implements Kind.Heard { public String name;
+        public Anim(boolean a) {} public Anim(Window w, long a) {} public Anim clone() { return null; } }""")
+    (tmp_path / "Set.java").write_text("package android.view; public abstract class Set extends Anim { public Set(int a) { super(true); } public int size() { return 9; } }")
+    (tmp_path / "Kind.java").write_text("package android.view; public enum Kind { BIG; public interface Heard { void heard(Anim a, double d); default boolean more() { return true; } } }")
+    (tmp_path / "Bare.java").write_text("package android.view; public class Bare {}")
+    window = tmp_path / "Window.java"
+    fields = "public long count; public static Window last = new Window(); "
+    window.write_text(body % (fields + " ".join("public %s { throw null; }" % m for m in added.values() if "sum(" not in m)))
+    assert java("javac", "-d", "out", "Above.java", "Window.java", "Anim.java", "Set.java", "Kind.java", "Bare.java", "Game.java") == (0, "")
     window.write_text(body % "")
-    assert java("javac", "-d", "without", "Window.java")[0] == 0
+    assert java("javac", "-d", "without", "Above.java", "Window.java")[0] == 0
     jar = tmp_path / "half.jar"
     with zipfile.ZipFile(jar, "w") as z:
-        z.write(tmp_path / "without" / entry, entry)
-    (tmp_path / "out" / entry).unlink()
+        for name in ("Window", "Above"):
+            z.write(tmp_path / "without/android/view" / (name + ".class"), "android/view/%s.class" % name)
+    shutil.rmtree(tmp_path / "out/android")
     run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
-    assert "NoSuchMethodError" in java(*run)[1]
+    assert "NoClassDefFoundError" in java(*run)[1]
     setup.complete(str(jar))
-    code, text = java(*run)
-    assert code == 0 and "goes on 4" in text, text
+    # what the class or the one above it has already is not hidden by an empty one: 5, 4, and 9 added to the 3 of javac's
+    assert java(*run) == (0, "false 000.00.0nullnull0 5 4 12\nheard 5 falsenullnullnullnullnull8589934592true\n")
+    before = jar.read_bytes()
+    setup.complete(str(jar))
+    assert jar.read_bytes() == before
 
 
 @posix
@@ -1252,6 +1300,23 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
         assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")
 
 
+def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
+    exe = build_native('#include "encore/places.h"\n#include <cassert>\n#include <cstdio>\n' + r"""
+    int main() {
+        int left, right;
+        for (int slot : {0, 1, 2}) {  // three frames, each with the slot that the game drew last, for both eyes and in two layers
+            encore::Places frame;
+            assert(frame.of(&left, slot) == 0 && frame.of(&left, slot) == 0 && frame.of(&right, slot) == 0);
+        }
+        encore::Places frame;  // two pictures of one ring in one frame: each needs a chain
+        assert(frame.of(&left, 2) == 0 && frame.of(&left, 0) == 1 && frame.of(&left, 2) == 0 && frame.of(&left, 1) == 2 && frame.of(&right, 1) == 0);
+        std::puts("ok");
+    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=10).stdout == "ok\n"
+    patch = (GAMES / "patches/39-pictures-once.patch").read_text(encoding="utf-8")
+    assert patch.count("+    const auto chain = ring.host_chain(places.of(&ring, slot), ") == 2
+
+
 def test_a_preparation_that_gives_way_leaves_nothing_running(build_native):
     """The converter is a child of the engine's child: it went on alone (2026-12-27)."""
     exe = build_native('#include "encore/prepare.h"\n#include <sys/wait.h>\n#include <cassert>\n#include <cstdio>\n' + r"""
@@ -1300,23 +1365,6 @@ def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
     int main() {
         std::printf("%s %s %llu", encore::vr_key("10001", 1234567890u).c_str(), encore::vr_key("10001", 0).c_str(),
-def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
-    exe = build_native('#include "encore/places.h"\n#include <cassert>\n#include <cstdio>\n' + r"""
-    int main() {
-        int left, right;
-        for (int slot : {0, 1, 2}) {  // three frames, each with the slot that the game drew last, for both eyes and in two layers
-            encore::Places frame;
-            assert(frame.of(&left, slot) == 0 && frame.of(&left, slot) == 0 && frame.of(&right, slot) == 0);
-        }
-        encore::Places frame;  // two pictures of one ring in one frame: each needs a chain
-        assert(frame.of(&left, 2) == 0 && frame.of(&left, 0) == 1 && frame.of(&left, 2) == 0 && frame.of(&left, 1) == 2 && frame.of(&right, 1) == 0);
-        std::puts("ok");
-    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
-    assert subprocess.run([exe], capture_output=True, text=True, timeout=10).stdout == "ok\n"
-    patch = (GAMES / "patches/39-pictures-once.patch").read_text(encoding="utf-8")
-    assert patch.count("+    const auto chain = ring.host_chain(places.of(&ring, slot), ") == 2
-
-
                     (unsigned long long)encore::steam_game_id(1234567890u));
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()
