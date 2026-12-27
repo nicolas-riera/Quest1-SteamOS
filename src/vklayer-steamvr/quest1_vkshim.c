@@ -25,6 +25,7 @@
 #include <vulkan/vulkan.h>
 
 #include "quest1_readback.h"
+#include "quest1_steamrt.h"
 #include "quest1_wsi.h"
 
 #include <dlfcn.h>
@@ -59,8 +60,10 @@ static void load(void)
 	const char *lp = getenv("QUEST1_VKSHIM_LAYER");
 	if (!np)
 		np = "/opt/hybris/lib/libvulkan.so.1";
+	char lp_buf[256];
 	if (!lp)
 		lp = "/usr/local/lib/libVkLayer_quest1_steamvr_compat.so";
+	lp = q1_steamrt_path(lp, lp_buf, sizeof(lp_buf));
 	// by absolute path, so it does not resolve to ourselves through the shared soname; DEEPBIND
 	// because the hybris wrapper looks its own vk* symbols up, which would otherwise find ours
 	// Android's properties in a Flatpak sandbox (src/bionictls/bionicprops.c), before hybris loads any Android
