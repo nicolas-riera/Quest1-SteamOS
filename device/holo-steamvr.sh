@@ -438,6 +438,14 @@ chmod 755 "$ROOT/usr/local/bin/quest1-chaperone-default"
 M=$(dirname "$0")/../src/steamvr-quest1/mkrendermodel.py
 [ -f "$M" ] || M=/usr/local/lib/holo/mkrendermodel.py
 if [ -f "$M" ]; then python3 "$M" "$R" "$ROOT/opt/quest1-steamvr/quest1"; else echo "no mkrendermodel.py: Oculus button glyph left as is" >&2; fi
+# the PS VR2 Sense's render models: the installer's (installer/parts.py, sense_models), else the user's own when they put them there
+# (src/steamvr-quest1/sensemodel.py); without any the Touch's are shown
+for n in playstation_vr2_sense_left playstation_vr2_sense_right; do
+	from=/usr/lib/quest1/rendermodels/$n
+	[ -f "$ROOT$from/$n.json" ] || from=/home/steamos/rendermodels/$n
+	install -d "$ROOT/opt/quest1-steamvr/quest1/resources/rendermodels"
+	ln -sfn "$from" "$ROOT/opt/quest1-steamvr/quest1/resources/rendermodels/$n"
+done
 # The binding and Test Controller pages draw a controller from its type's profile. Ours are "oculus_touch", so
 # SteamVR takes the type's pictures from its own oculus driver's profile: {oculus}/icons/oculus_touch_*.svg. The
 # Frame's SteamVR has no such directory: the pages showed a broken image and every button's line at (0, 0)

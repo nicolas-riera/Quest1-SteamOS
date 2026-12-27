@@ -19,6 +19,8 @@ import btrfsread, ext4read, frame_ota, payload, sysroot
 from q1net import Error, NoRoom, fetch, fetch_any, log, read_url, sha256_file
 from sysroot import OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
 
+SENSE = "usr/lib/quest1/rendermodels"  # the PS VR2 Sense controllers' models (sources.json, sense_models)
+
 ORDER = ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"]
 FIRST_ONLY = ("holo", "steam")
 # raised when the way a component is put in place changes, so that installed systems get it again
@@ -673,7 +675,7 @@ class Context:
         d = self.dir
         native = self.ours_file("native-arm64.tar.zst")
         prog.total = os.path.getsize(native) * 3
-        font = self.charger_font()
+        font, sense = self.charger_font(), self.sense_models()
         rec = self.ours_record()
         known = {**rec["created"], **rec["modified"]}
         with self.sr.root(self.vid, layer=True) as m:
@@ -696,6 +698,8 @@ class Context:
             if font:
                 os.makedirs(os.path.join(m, "usr/lib/quest1"), exist_ok=True)
                 shutil.copyfile(font, os.path.join(m, "usr/lib/quest1/charger.ttf"))
+            if sense:
+                self.put_sense_models(sense, m)
             dev = "/run/q1src/device/"
             enter(m, "/bin/bash", "-e", dev + "native-setup.sh", tree=self.tree)
             enter(m, "/bin/sh", "-e", dev + "holo-steamvr.sh", "install", tree=self.tree)
@@ -719,6 +723,32 @@ class Context:
             raise
         except (Error, OSError) as e:
             log("the charge screen's font: %s; without it" % e)
+
+    def sense_models(self):
+        """The PS VR2 Sense's render models (a zip), or None: the driver shows the Touch's then, so their server never stops an install."""
+        s = self.src["sense_models"]
+        dest, has = os.path.join(self.dl, "sense_models.zip"), os.path.join(self.dir, SENSE, "models.zip")
+        try:
+            if os.path.isfile(has) and sha256_file(has) == s["sha256"]:  # the version before had them: not downloaded again
+                shutil.copyfile(has, dest)
+                return dest
+            return fetch_any([s["url"]] + s["mirrors"], dest, s["sha256"], s["size"])
+        except NoRoom:
+            raise
+        except (Error, OSError) as e:
+            log("the PS VR2 Sense's models: %s; without them" % e)
+
+    @staticmethod
+    def put_sense_models(z, m):
+        """Into the root m, where device/holo-steamvr.sh links them from. The zip stays for the next update."""
+        to = os.path.join(m, SENSE)
+        rmtree(to)
+        os.makedirs(to)
+        unzip(z, to, strip=1)
+        shutil.copyfile(z, os.path.join(to, "models.zip"))
+        for root, dirs, names in os.walk(to):
+            for n in dirs + names:
+                os.chmod(os.path.join(root, n), 0o755 if n in dirs else 0o644)
 
     def ours_record(self):
         f = os.path.join(self.dir, OURS)

@@ -10,14 +10,19 @@
 // controller's own reconnection, when it is turned on, was then not accepted (2026-12-18: paired from Steam, the
 // controller vibrated and lit up but the headset showed it not connected until it was trusted).
 //
+// PlayStation VR2 Sense controllers too (RunSense; src/q1sense, docs/controllers-psvr2.md): to the driver they are one more
+// kind of the same.
+//
 // Protocol: q1wmr_proto.h (from Monado's WMR driver). Build: tools/build-native.sh. Unit: device/holo-wmr.sh.
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/hidraw.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -37,6 +42,8 @@
 #include <thread>
 #include <vector>
 
+#include "../q1sense/q1sense_leds.h"
+#include "../q1sense/q1sense_motion.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
 #include "q1wmr_config.h"
 #include "q1wmr_ledsync.h"
@@ -132,6 +139,8 @@ static const int64_t kSampleLateNs = 4500000;
 //! 5 ms sample period). It ignores the QoS setup and flow specification. With a time sync every 5 ms: 2.5 and 6.5 ms
 //! (2026-12-19). Only while the cameras run.
 static const int64_t kPollNs = 5000000;
+//! The same for a Sense, an output report at least this often: 265 samples a second instead of 147, 5.5 ms late (median) instead of 11
+static const int64_t kSensePollNs = 8000000;
 //! A packet's flash time is at least this far ahead (Exposures::Target): it crosses Bluetooth first (reports took up
 //! to ~10 ms more than the fastest, 2026-12-18), and the next packet, a frame set later, must not come before it.
 static const int64_t kLedLeadNs = 12000000;
@@ -316,6 +325,146 @@ struct Controller
 				unlink(tmp.c_str());
 		}
 		return true;
+	}
+
+	//! Both halves of a Sense's calibration; reading it also turns its full reports on
+	bool SenseCalibration(q1sense::Calibration &cal)
+	{
+		uint8_t data[q1sense::kCalibrationLen];
+		int halves = 0;
+		for (int i = 0; i < 6 && halves != 3; i++) {
+			uint8_t r[q1sense::kFeatureLen] = {q1sense::kCalibrationFeature};
+			const int n = ioctl(fd, HIDIOCGFEATURE(sizeof(r)), r);
+			halves |= n < 0 ? 0 : q1sense::AddCalibrationPart(r, (size_t)n, data);
+		}
+		return halves == 3 && q1sense::ParseCalibration(data, cal);
+	}
+
+	void RunSense()
+	{
+		fd = open(("/dev/" + node).c_str(), O_RDWR | O_CLOEXEC);
+		q1sense::Motion motion;
+		if (fd < 0 || !SenseCalibration(motion.cal)) {
+			Log("q1wmrd: %s: Sense controller: no calibration (%s)", node.c_str(), strerror(errno));
+			if (fd >= 0)
+				close(fd);
+			return;
+		}
+		Log("q1wmrd: %s: %s Sense controller running", node.c_str(), hand ? "right" : "left");
+		WriteSlot(hand, [&](q1wmr_controller *c) {
+			c->led_count = q1sense::kLeds;
+			c->led_exposure_ns = 0;
+			for (int i = 0; i < q1sense::kLeds; i++) {
+				const q1sense::Led l = q1sense::LedOf(hand, i);
+				for (int k = 0; k < 3; k++)
+					c->led_pos[i][k] = (float)l.pos[k], c->led_normal[i][k] = (float)l.normal[k];
+			}
+			for (int k = 0; k < 3; k++)
+				c->ring_pos[k] = (float)q1sense::kMiddle[hand][k];
+		});
+		q1wmr_controller *slot = &g_shm->hand[hand];
+		q1sense::Vibration vibration(__atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE));
+		q1sense::Clock clock;
+		q1sense::Output out;
+		q1sense::Input in;
+		q1wmr::Exposures exposures;
+		CtlRing ring;
+		int64_t lastSentFor = 0, lastSent = 0, statAt = NowNs();
+		uint32_t samples = 0;
+		std::vector<int64_t> late; // how long the samples took, since the last log line
+		auto send = [&] {
+			uint8_t r[q1sense::kOutputLen];
+			out.host_us = (uint32_t)(NowNs() / 1000);
+			q1sense::OutputReport(r, out);
+			lastSent = NowNs();
+			out.sequence = (out.sequence + 1) & 15, out.counter++;
+			return write(fd, r, sizeof(r)) == (ssize_t)sizeof(r);
+		};
+		while (!g_stop) {
+			bool due = false;
+			const int level = vibration.Step(__atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE), slot->haptic_amplitude,
+			                                 slot->haptic_seconds, NowNs());
+			out.rumble = level >= 0;
+			if (level >= 0)
+				out.amplitude = (uint8_t)level, due = true;
+			// It flashes every cycle by itself; told again at each frame set, since the driver moves the phase at each
+			// (wmr_leds.h, Phase). Its light has no brightness, only a length: led_pulse says whether to flash.
+			const bool flash = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
+			if (flash && ring.Poll(exposures) && clock.Known()) {
+				const int16_t asked = __atomic_load_n(&g_shm->led_phase_us[hand], __ATOMIC_ACQUIRE);
+				const int offsetUs = asked < 0 && asked > -30000 ? asked : q1sense::kHomeUs;
+				const int64_t next = exposures.Target(NowNs(), (int64_t)(offsetUs - q1sense::kHomeUs) * 1000, kLedLeadNs);
+				if (next && next != lastSentFor) {
+					out.leds = q1sense::FlashOn(clock, next, offsetUs, exposures.Period(), (uint8_t)(out.leds.sequence + 1));
+					lastSentFor = next, due = true;
+					const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
+					slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, offsetUs, 100};
+					__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
+					__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
+				}
+			} else if (!flash && out.leds.phase == q1sense::kLedPrescan) {
+				out.leds.phase = q1sense::kLedOff, out.leds.sequence++, due = true; // (it wants the cycle for this too)
+			}
+			if (flash && NowNs() - lastSent > kSensePollNs)
+				due = true;
+			if (due && !send())
+				break;
+			const int n = Read(flash || vibration.On() ? 5 : 100);
+			if (n < 0)
+				break;
+			if (n == 0 || !q1sense::ParseInput(buf, (size_t)n, hand, in))
+				continue;
+			clock.Report(in.device_ticks, NowNs());
+			const bool fresh = motion.Update(in);
+			if (fresh)
+				late.push_back(NowNs() - clock.ToHost(in.imu_ticks));
+			if (NowNs() - statAt > 30000000000ll) {
+				std::sort(late.begin(), late.end());
+				if (flash && !late.empty())
+					Log("q1wmrd: %s Sense: %.0f samples/s, late by %.1f ms (median), %.1f (90 %%), %.1f (99 %%)", hand ? "right" : "left",
+					    late.size() / 30.0, late[late.size() / 2] * 1e-6, late[late.size() * 9 / 10] * 1e-6,
+					    late[late.size() * 99 / 100] * 1e-6);
+				late.clear(), statAt = NowNs();
+			}
+			const q1wmr::Fusion &fusion = motion.fusion;
+			double w[3], la[3];
+			fusion.ToWorld(motion.gyro, w), fusion.ToWorld(motion.acc, la);
+			la[1] -= 9.80665;
+			float stick[2];
+			q1sense::Stick(in.stick, stick);
+			samples += fresh;
+			WriteSlot(hand, [&](q1wmr_controller *c) {
+				c->connected = fusion.started;
+				c->kind = kind;
+				c->asleep = 0;
+				c->buttons = q1sense::SlotButtons(in);
+				c->time_ns = clock.ToHost(in.imu_ticks) - q1sense::kSampleAgeNs;
+				for (int i = 0; i < 4; i++)
+					c->q[i] = (float)fusion.q[i];
+				for (int i = 0; i < 3; i++)
+					c->ang_vel[i] = (float)w[i];
+				if (fresh && fusion.started) {
+					q1wmr_imu_sample &m = c->imu[c->imu_count % Q1WMR_IMU_RING];
+					m.time_ns = c->time_ns;
+					memcpy(m.q, c->q, sizeof(m.q));
+					for (int i = 0; i < 3; i++)
+						m.lin_acc[i] = (float)la[i], m.gyro[i] = (float)motion.gyro[i];
+					c->imu_count++;
+				}
+				c->trigger = in.trigger;
+				c->squeeze = in.squeeze_proximity;
+				c->stick[0] = stick[0], c->stick[1] = stick[1];
+				c->pad[0] = in.trigger_proximity, c->pad[1] = 0;
+				c->battery = in.battery > 0 ? (uint32_t)(in.battery * 255) : 0;
+				c->samples = samples;
+			});
+		}
+		if (out.leds.phase == q1sense::kLedPrescan) { // else it goes on flashing
+			out.leds.phase = q1sense::kLedOff, out.leds.sequence++, out.rumble = true, out.amplitude = 0;
+			send();
+		}
+		Log("q1wmrd: %s: %s Sense controller gone", node.c_str(), hand ? "right" : "left");
+		close(fd);
 	}
 
 	void Run()
@@ -539,7 +688,10 @@ static void ControllerThread(Controller c)
 	sp.sched_priority = 20;
 	if (int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
 		Log("q1wmrd: SCHED_FIFO 20: %s, left a normal thread", strerror(e));
-	c.Run();
+	if (c.kind == Q1WMR_KIND_SENSE)
+		c.RunSense();
+	else
+		c.Run();
 	WriteSlot(c.hand, [](q1wmr_controller *s) { s->connected = 0; });
 	std::lock_guard<std::mutex> l(g_lock);
 	g_busy.erase(c.node);
@@ -587,7 +739,8 @@ static void Scan()
 		if (!kind)
 			continue;
 		const std::string name = Field(ev, "HID_NAME=");
-		const int hand = name.find("Left") != std::string::npos ? 0 : name.find("Right") != std::string::npos ? 1 : -1;
+		const int hand = kind == Q1WMR_KIND_SENSE ? product == q1sense::kProductRight
+		                 : name.find("Left") != std::string::npos ? 0 : name.find("Right") != std::string::npos ? 1 : -1;
 		if (hand < 0)
 			continue;
 		std::lock_guard<std::mutex> l(g_lock);

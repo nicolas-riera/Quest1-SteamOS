@@ -55,7 +55,7 @@ def ota(src):
 
 CHECKS = {"holo_rootfs": big_file, "holo_packages": databases, "steam_client": steam, "steam_frame_ota": frame,
           "meta_ota": ota, "hands_v72": ota,
-          "charger_font": big_file}
+          "charger_font": big_file, "sense_models": big_file}
 
 
 def main():

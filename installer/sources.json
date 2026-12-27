@@ -83,6 +83,13 @@
     "sha256": "045b433f94502cfa873a39e72d616c73ec1b4c567b7ee0f847f442651683791f",
     "size": 124048
   },
+  "sense_models": {
+    "comment": "The PS VR2 Sense controllers' two models, as SteamVR shows a controller: Sony's, from its PS VR2 app, put together and hosted by the contributor of their tracking (#274). Never in this repository or a release. An install goes on without them: the Touch's are shown then.",
+    "url": "https://drive.usercontent.google.com/download?id=1CKkxJGyaAOkERQYYleqTfytWt6UZRSNT&export=download&confirm=t",
+    "mirrors": [],
+    "sha256": "acfc55d9d85f7ea52fc34bfc8f03c05c8d600ef69f970e51b131bd6d1cf7b2b1",
+    "size": 8523400
+  },
   "holo_packages": {
     "comment": "Holo's pacman repositories (Valve's public package server): the packages of device/packages.txt with all their dependencies, and at an update every package installed. db_sha256 pins the repositories' state, and the databases hold each package's sha256. The snapshot is named with its revision: mash-20251118 alone is a redirect that Valve moves (it led to .3 on 2026-12-22).",
     "server": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118.3/{repo}/os/aarch64/",

@@ -80,7 +80,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Controllers](controllers-native.md) | The Touch controllers through SyncBoss |
 | [Controller pairing](controller-pairing.md) | Steam's "Add controllers" page for the Touch controllers |
 | [WMR controllers](wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth, tracked by the headset's cameras |
-| [PSVR2 Sense controllers](controllers-psvr2.md) | A study: what they need over Bluetooth, and a parser of their reports; no controller at hand |
+| [PSVR2 Sense controllers](controllers-psvr2.md) | Their reports, their LEDs measured with the headset's cameras, what works in SteamVR |
 | [Steam Frame controllers](controllers-steam-frame.md) | A study: buttons and motion over Bluetooth LE look likely, the position does not yet |
 | [Touch Pro controllers](controllers-touch-pro.md) | A study: why a retail one can't be paired |
 | [Vive controllers](controllers-vive.md) | A study: a radio of HTC's own, so not possible |

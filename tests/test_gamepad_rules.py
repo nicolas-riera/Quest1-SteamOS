@@ -1,6 +1,6 @@
 """The game controllers' udev rule written by device/holo-bluetooth.sh (docs/bluetooth.md, "Game controllers'
-permissions"): Steam (user steamos, group input) can open the pads' nodes, and only root the WMR controllers'
-hidraw nodes, which q1wmrd reads."""
+permissions"): Steam (user steamos, group input) can open the pads' nodes, and only root the WMR and
+PS VR2 Sense controllers' hidraw nodes, which q1wmrd reads."""
 import fnmatch
 import re
 from pathlib import Path
@@ -52,9 +52,9 @@ def test_pads_go_to_the_input_group():
     assert apply(joystick) == ("input", "0660")
 
 
-def test_wmr_controllers_stay_root():
-    for pid in ["065B", "065D", "066A"]:
-        assert apply(hidraw("045E", pid)) == ("root", "0600"), pid
+def test_tracked_controllers_stay_root():
+    for vid, pid in [("045E", "065B"), ("045E", "065D"), ("045E", "066A"), ("054C", "0E45"), ("054C", "0E46")]:
+        assert apply(hidraw(vid, pid)) == ("root", "0600"), pid
 
 
 def test_other_nodes_are_left_alone():

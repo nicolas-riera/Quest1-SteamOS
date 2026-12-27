@@ -33,6 +33,12 @@ struct Blob
 	int amplitude; //!< the peak above the surroundings
 };
 
+//! The largest spot that may be a LED
+struct Limits
+{
+	int area = kMaxArea, side = kMaxSide;
+};
+
 //! The k-th smallest of n bytes (k from 0), by counting: what std::nth_element gives, faster on the headset (2026-12-20:
 //! the two medians of each tile took 19 % of the optical thread). count: 256 zeros, left so.
 inline int KthByCount(const uint8_t *v, int n, int k, uint16_t count[256])
@@ -77,7 +83,7 @@ inline void MedianSpread(uint8_t *v, int n, uint16_t count[256], int &median, in
 class Finder
 {
 public:
-	void Find(const uint8_t *img, int w, int h, int stride, std::vector<Blob> &out)
+	void Find(const uint8_t *img, int w, int h, int stride, std::vector<Blob> &out, const Limits &most = Limits())
 	{
 		out.clear();
 		// the surroundings: the median of each tile, a few samples of it
@@ -154,7 +160,7 @@ public:
 			a.x0 = std::min(a.x0, r.x0), a.x1 = std::max(a.x1, r.x1), a.y0 = std::min(a.y0, r.y), a.y1 = std::max(a.y1, r.y);
 		}
 		for (const Acc &a : acc)
-			if (a.area >= 2 && a.area <= kMaxArea && a.x1 - a.x0 < kMaxSide && a.y1 - a.y0 < kMaxSide) {
+			if (a.area >= 2 && a.area <= most.area && a.x1 - a.x0 < most.side && a.y1 - a.y0 < most.side) {
 				const int around = Around(img, w, h, stride, a);
 				if (a.peak - around >= kContrast)
 					out.push_back({(float)(a.sx / a.sw), (float)(a.sy / a.sw), a.area, a.peak - a.bg});

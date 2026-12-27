@@ -81,6 +81,7 @@ Wi-Fi are driven natively.
 | Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab; its own animations while the headset starts, restarts and shuts down ([power-led](docs/power-led.md)) |
 | Quest 2 controllers | 6DoF, buttons and thumb rest, with their own model in SteamVR, also over Steam Link; next to the Quest 1's, the last one a button was pressed on is the one in use. ([controllers-native](docs/controllers-native.md)) |
 | Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers over Bluetooth, two at once or next to a Touch controller: 6DoF tracked by the headset's cameras, also over Steam Link ([wmr-controllers](docs/wmr-controllers.md)) |
+| PlayStation VR2 Sense controllers | Over Bluetooth, tracked by the headset's cameras in 6DoF, with their own models (experimental) ([controllers-psvr2](docs/controllers-psvr2.md)) |
 
 ## The PC app
 
@@ -179,7 +180,7 @@ Quest 3S:
 This project is not affiliated with, endorsed by or sponsored by Meta, Valve or Microsoft.
 Oculus, Quest and Horizon are trademarks of Meta Platforms. Steam, SteamVR, SteamOS and Steam
 Frame are trademarks of Valve Corporation. Windows and Windows Mixed Reality are trademarks of
-the Microsoft group of companies.
+the Microsoft group of companies. PlayStation is a trademark of Sony Interactive Entertainment.
 
 No firmware, library or software from Meta, Valve or Microsoft is included in this repository or in
 its releases: the installer downloads them on your own machine,

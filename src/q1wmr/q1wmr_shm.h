@@ -16,13 +16,15 @@
 #define Q1WMR_IMU_RING 32 /* ~280 ms of samples at the controller's ~115 a second */
 #define Q1WMR_LED_RING 4
 
-//! the controller models (USB product ids, vendor 0x045e)
+//! the controller models (USB product ids, vendor 0x045e but for the last)
 enum q1wmr_kind
 {
 	Q1WMR_KIND_NONE = 0,
 	Q1WMR_KIND_REFERENCE = 1, //!< 0x065b: Microsoft's reference design (Acer, Dell, HP G1, Lenovo...)
 	Q1WMR_KIND_ODYSSEY = 2,   //!< 0x065d: Samsung Odyssey
 	Q1WMR_KIND_G2 = 3,        //!< 0x066a: HP Reverb G2 (no trackpad; A/B or X/Y, analog grip)
+	Q1WMR_KIND_SENSE = 4,     //!< Sony's 0x0e45 / 0x0e46: PlayStation VR2 Sense (src/q1sense)
+	Q1WMR_KINDS
 };
 
 //! q1wmr_controller::buttons
@@ -36,6 +38,12 @@ enum q1wmr_button
 	Q1WMR_BTN_PAD_TOUCH = 0x040, //!< trackpad touch (reference, Odyssey)
 	Q1WMR_BTN_PRIMARY = 0x100,   //!< A (right) / X (left), G2
 	Q1WMR_BTN_SECONDARY = 0x200, //!< B (right) / Y (left), G2
+	// the Sense: its lower and upper face buttons are PRIMARY and SECONDARY, Create / Options MENU; and what is touched
+	Q1WMR_BTN_PRIMARY_TOUCH = 0x400,
+	Q1WMR_BTN_SECONDARY_TOUCH = 0x800,
+	Q1WMR_BTN_TRIGGER_TOUCH = 0x1000,
+	Q1WMR_BTN_SQUEEZE_TOUCH = 0x2000,
+	Q1WMR_BTN_STICK_TOUCH = 0x4000,
 };
 
 //! One IMU sample
@@ -70,9 +78,9 @@ struct q1wmr_controller
 	float q[4];
 	float ang_vel[3]; //!< rad/s, in that same gravity-aligned frame
 	float trigger;    //!< 0..1
-	float squeeze;    //!< 0..1 (G2: analog; others: the click)
+	float squeeze;    //!< 0..1 (G2: analog; others: the click; Sense: how close the fingers are, 0.7 and more just held)
 	float stick[2];   //!< -1..1, y up
-	float pad[2];     //!< -1..1, y up; 0 when not touched
+	float pad[2];     //!< -1..1, y up; 0 when not touched. Sense: [0] how close the index finger is to the trigger, 0..1
 	//! the battery strength, 0..255 (report 0x01's HID usage Battery Strength, page 6 usage 0x20). It sags while the
 	//! controller works: 189 at rest, 156 after 20 s of use (2026-12-18); the driver smooths it.
 	uint32_t battery;

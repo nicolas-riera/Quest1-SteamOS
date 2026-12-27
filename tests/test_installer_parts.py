@@ -226,7 +226,7 @@ def test_sources_are_all_pinned():
         s = json.load(f)
     hashes = [s["holo_rootfs"]["sha256"], s["steam_frame_ota"]["raucb_sha256"], s["steam_frame_ota"]["rootfs_sha256"],
               s["meta_ota"]["payload_sha256"], s["hands_v72"]["payload_sha256"], s["hands_v72"]["q1_models"]["sha256"],
-              s["charger_font"]["sha256"], *s["holo_packages"]["db_sha256"].values()]
+              s["charger_font"]["sha256"], s["sense_models"]["sha256"], *s["holo_packages"]["db_sha256"].values()]
     assert all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
     assert set(s["holo_packages"]["db_sha256"]) == set(s["holo_packages"]["repos"])
     # a snapshot's name without its revision is a redirect that Valve moves
@@ -359,6 +359,35 @@ def test_the_charge_screens_font_is_not_downloaded_twice(tmp_path, monkeypatch):
     font.write_bytes(b"another")  # a new one is asked for: downloaded
     c.charger_font()
     assert asked == [["u"]]
+
+
+def test_the_sense_controllers_models(tmp_path, monkeypatch):
+    """Unpacked where holo-steamvr.sh links them from, taken from the version before at the next update, and an install without them goes on."""
+    b, name = io.BytesIO(), "playstation_vr2_sense_left"
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("top/%s/%s.json" % (name, name), "{}")
+    c = object.__new__(parts.Context)
+    c.dl, c.dir = str(tmp_path), str(tmp_path / "version")
+    c.src = {"sense_models": {"url": "u", "mirrors": [], "size": 1, "sha256": hashlib.sha256(b.getvalue()).hexdigest()}}
+    asked = []
+
+    def fetch(urls, dest, *a):
+        asked.append(urls)
+        with open(dest, "wb") as f:
+            f.write(b.getvalue())
+        return dest
+    monkeypatch.setattr(parts, "fetch_any", fetch)
+    for _ in range(2):
+        c.put_sense_models(c.sense_models(), c.dir)
+        assert os.path.isfile(os.path.join(c.dir, "usr/lib/quest1/rendermodels", name, name + ".json")) and asked == [["u"]]
+    with open(os.path.join(ROOT, "device", "holo-steamvr.sh"), encoding="utf-8") as f:
+        assert "from=/usr/lib/quest1/rendermodels/$n\n" in f.read()
+
+    def gone(*a):
+        raise q1net.Error("404")
+    monkeypatch.setattr(parts, "fetch_any", gone)
+    c.dir = str(tmp_path / "another")
+    assert c.sense_models() is None
 
 
 def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):

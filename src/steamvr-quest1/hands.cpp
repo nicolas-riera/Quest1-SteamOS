@@ -551,4 +551,28 @@ bool CurledBones(int h, const float curl[5], vr::VRBoneTransform_t out[kBones])
 	return true;
 }
 
+bool HoldingBones(int h, const float curl[5], vr::VRBoneTransform_t out[kBones])
+{
+	if (!CurledBones(h, curl, out))
+		return false;
+	// the wrist from the raw pose: Valve's sample driver, handskeletonsimulation/src/hand_simulation.cpp (OpenVR SDK, BSD-3-Clause)
+	const double t[3] = {h ? 0.034038 : -0.034038, 0.036503, 0.164722};
+	const double w = -0.055147, x = -0.078608, y = h ? 0.920279 : -0.920279, z = h ? -0.379296 : 0.379296;
+	const double r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
+	                        {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},
+	                        {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}};
+	for (int b = 1; b < kBones; b = b == 1 ? B_AUX : b + 1) { // the root's children: the wrist and the fingers' ends
+		vr::VRBoneTransform_t &o = out[b];
+		const double p[3] = {o.position.v[0], o.position.v[1], o.position.v[2]};
+		for (int k = 0; k < 3; k++)
+			o.position.v[k] = (float)(t[k] + r[k][0] * p[0] + r[k][1] * p[1] + r[k][2] * p[2]);
+		const vr::HmdQuaternionf_t q = o.orientation;
+		o.orientation.w = (float)(w * q.w - x * q.x - y * q.y - z * q.z);
+		o.orientation.x = (float)(w * q.x + x * q.w + y * q.z - z * q.y);
+		o.orientation.y = (float)(w * q.y - x * q.z + y * q.w + z * q.x);
+		o.orientation.z = (float)(w * q.z + x * q.y - y * q.x + z * q.w);
+	}
+	return true;
+}
+
 } // namespace q1hands
