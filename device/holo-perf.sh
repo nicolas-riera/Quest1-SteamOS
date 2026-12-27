@@ -230,11 +230,11 @@ Nice=-10
 EOF
 
 # q1-hangwatch: what blocks the headset (D-state threads with their kernel stacks, spinning real-time threads), into
-# the kernel log that pstore keeps across a reboot (q1-hangwatch.py)
-install -m 755 "$(dirname "$0")/q1-hangwatch.py" /usr/local/sbin/q1-hangwatch
+# the kernel log that pstore keeps across a reboot (src/hangwatch, built by tools/build-native.sh)
 cat > /etc/systemd/system/q1-hangwatch.service <<'EOF'
 [Unit]
 Description=Log hung and spinning threads to the kernel log (pstore)
+ConditionFileIsExecutable=/usr/local/sbin/q1-hangwatch
 # early: udev's helpers hung for 3 min at some boots (2026-11-08)
 DefaultDependencies=no
 Conflicts=shutdown.target

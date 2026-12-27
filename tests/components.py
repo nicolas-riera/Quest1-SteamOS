@@ -169,6 +169,10 @@ COMPONENTS = {
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)
     "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_encore_a32.py", "tests/test_encore_inflate.py", "tests/test_quest_saves.py", "src/questgames/test/test_perf.cpp"],
                        headset="a game: picture, tracking, controllers, sound, memory"),
+    "hangwatch": dict(owns=["src/hangwatch/"], build="host", lang=C,
+                      entries=[("src/hangwatch/q1_hangwatch.c", ["-std=gnu11"])],
+                      tests=["src/hangwatch/test_hangwatch.c", "tests/test_hangwatch.py"],
+                      headset="its lines in the kernel log: a thread that spins in real time, one that hangs"),
     "memguard": dict(owns=["src/memguard/"], build="host", lang=C,
                      entries=[("src/memguard/q1_memguard.c", ["-std=gnu11"])],
                      tests=["tests/test_memguard.py", "src/memguard/test_webtrim.c"],

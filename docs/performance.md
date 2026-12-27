@@ -4,6 +4,15 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: q1-hangwatch held 60 MB of locked memory again
+
+It is a real-time program that must run when nothing can be read from storage, so it locks its memory. In Python that was 12 MB of the interpreter and 46 MB of glibc's `locale-archive`, mapped whole
+at the start: 60.4 MB locked. It is a C program now (`src/hangwatch/`) that writes the same lines to the kernel's log: 3.5 MB locked, 56 MB more available (913 -> 969 MB), and 1.0 % of a core instead of
+1.4 to 1.7, as it no longer opens the stat files of kernel threads that are not real time more than once a minute.
+
+It restarts the headset when the storage is dead, as the Python script did (docs/kernel-security.md, 2026-12-28). That part of the C program has only run in its unit test; the numbers above are from before it.
+
+
 ## 2026-12-27: trimming the menus with no game, while less than 1500 MB is free
 
 Tried and left out. With no game and the dashboard shown, the rule below held nearly always: this headset has about 1000 MB available when it does nothing, and what it compressed was the menus somebody was looking at. The same pages then went to zram and back.
@@ -2882,7 +2891,7 @@ Where the time went, before:
 
 **The freezes.** That is what froze the headset twice this night (and once before, right after a Steam restart): the
 RAM ran out, and every process that needed a page from the disk waited for minutes. The new q1-hangwatch
-(device/q1-hangwatch.py) showed it in the kernel log kept by pstore (read after a reboot from an Android `adb
+(then device/q1-hangwatch.py) showed it in the kernel log kept by pstore (read after a reboot from an Android `adb
 bugreport`, LAST KMSG): sshd, steam, vrdashboard, systemd-userwork in D state on `filemap_fault`, `__wait_on_buffer`,
 `jbd2_journal_get_write_access`, swap out at ~3400 pages a second just before. The kernel and Monado (whose pages were
 resident) kept running; when the panels came on, Monado's thread stopped too.

@@ -106,6 +106,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_gpu_ring.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_strips.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_page_ring.c", "c", ["-std=gnu11"]),
+    ("src/hangwatch/test_hangwatch.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
