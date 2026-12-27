@@ -25,6 +25,36 @@ Measured on a Quest 1 over USB (`4.4.302-monterey-proteus`, build `2-f6fc2b3`, `
     back to `surfaceless swrast`.
 - **Memory & storage:** 3810 MB RAM total (~1004 MB available with `monado` + `steam` active), 92 GB free on `/`.
 
+## 2026-12-27: Mesa 25.2.7 & 4.4 KGSL compatibility audit
+
+Inspected Mesa `25.2.7` (`src/freedreno/drm/`, `src/egl/drivers/dri2/`, `meson.options`), upstream WIP
+MR `!21570` (`freedreno/drm: Add KGSL backend for freedreno`, 1338 lines across 20 files), and Meta's
+4.4 `include/uapi/linux/msm_kgsl.h`:
+
+- **Upstream Mesa 25.2.7 status:** `meson.options` explicitly notes that `-Dfreedreno-kmds=kgsl` currently
+  wires **Turnip** only, while Gallium `freedreno` only includes `msm` and `virtio` (`freedreno_device.c`
+  already has an `#if HAVE_FREEDRENO_KGSL` hook calling `kgsl_device_new(fd)`, but `src/freedreno/drm/kgsl/`
+  is not yet in upstream Mesa 25.2.7).
+- **4.4 KGSL ioctl compatibility (10/10 match):** Every ioctl used by MR `!21570` (`DEVICE_GETPROPERTY`,
+  `DEVICE_WAITTIMESTAMP_CTXTID`, `DRAWCTXT_CREATE`, `DRAWCTXT_DESTROY`, `GPU_COMMAND`, `GPUMEM_ALLOC_ID`,
+  `GPUMEM_FREE_ID`, `GPUOBJ_IMPORT`, `GPUOBJ_INFO`, `TIMESTAMP_EVENT`) and every required flag/property
+  (`KGSL_PROP_UCHE_GMEM_VADDR = 0x13`, `KGSL_TIMESTAMP_EVENT_FENCE = 2`, `KGSL_CMD_SYNCPOINT_TYPE_FENCE = 1`,
+  `KGSL_MEMFLAGS_GPUREADONLY`, `KGSL_CONTEXT_PRIORITY_*`) exist in our 4.4 `msm_kgsl.h`. No timeline ioctls
+  (`0x58-0x5d`) and **no kernel patches** are required.
+- **Adreno 540 (`a5xx`) specifics:**
+  - `fd_ringbuffer_sp` (softpin) is used on `a5xx` whenever `FD_VERSION_SOFTPIN` is advertised, and KGSL
+    assigns fixed GPU virtual addresses (`gpuaddr`) at allocation time.
+  - `freedreno_device.c` keeps `use_heap = false` for `gen < 6`, avoiding a6xx-only suballocation heaps.
+  - **Priority safety:** MR `!21570` omits `KGSL_CONTEXT_PRIORITY` in `IOCTL_KGSL_DRAWCTXT_CREATE`, which
+    would default to medium priority (ring 2 — `vrcompositor`'s ring). We must set lowest priority
+    (`15 << KGSL_CONTEXT_PRIORITY_SHIFT`, ring 3) so Freedreno never preempts Monado (ring 1) or
+    `vrcompositor` (ring 2).
+- **Linux loader gap (no `/dev/dri/renderD128`):** MR `!21570` only wired Android (`platform_android.c`).
+  On SteamOS Linux without DRM render nodes, we need `/dev/kgsl-3d0` detection in `freedreno_device.c`
+  (falling back when `drmGetVersion(fd)` returns `ENOTTY`), `loader.c` (identifying `"kgsl"` via
+  `KGSL_PROP_DEVICE_INFO`), and EGL `platform_surfaceless.c` first (for Step 5 smoke tests), followed by
+  X11/Xvfb MIT-SHM and nested Wayland presentation in Step 6.
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4
