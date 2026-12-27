@@ -240,6 +240,26 @@ static inline void q1w_failed(struct q1w_room *s, uint64_t now)
 //! Whether a picture that got its walls at `since` (0: it has none) still stands for them
 static inline bool q1w_carried(uint64_t since, uint64_t now) { return since && now >= since && now - since < Q1W_OLD_NS; }
 
+//! Where a game's picture lies in the world, and since when. A game that loads gives the same one again and again: the walls in it lie where the eye
+//! was as the game drew it, and only turn with the head. Worn, 2026-12-27, Pistol Whip loading: "the walls are fixed to my head's view, they come and go
+//! rightly as my hand gets near". So they are the picture's only while it follows the head; a head that is still at all is one on a table.
+struct q1w_age
+{
+	float clip[12]; //!< struct q1d_stream_half's
+	uint64_t ns;    //!< 0: none yet
+};
+
+static inline void q1w_aged(struct q1w_age *a, const float clip[12], uint64_t now)
+{
+	bool other = !a->ns;
+	for (int i = 0; i < 12 && !other; i++)
+		other = !(fabsf(a->clip[i] - clip[i]) <= 1e-4f); // (it is worked out again in each frame: not the same to the bit)
+	if (!other)
+		return;
+	memcpy(a->clip, clip, sizeof(a->clip));
+	a->ns = now;
+}
+
 //! Whether the walls of vrcompositor's frame at `since` still are those of a stream's pictures that come by themselves (quest1_live.c). They
 //! are given up a moment after a frame without any (`none`), but not because the next frame is late: with the GPU full its frames came
 //! more than 100 ms apart, the pictures then lost their walls, vrcompositor drew them for seconds, in its eyes, which cost more, and its

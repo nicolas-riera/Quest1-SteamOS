@@ -325,6 +325,11 @@ the submit over the copy of the game's picture. The eyes then hold nothing, and 
   to Monado by itself; and the first eight frames with walls. If a frame's copy does not come, it shows the last picture, which has its walls, and vrcompositor draws them for a second,
   then two, four, eight. The log of vrcompositor says each reason ("the play area's walls").
 
+- **While the game loads** (2026-12-28). A game that loads gives SteamVR no new picture, and the last one was copied in every frame with the walls over it, from the eye it had been drawn for. Worn, Pistol
+  Whip starting: "the walls freeze, fixed to my head's view, though they come and go rightly as my hand gets near". Now they are the picture's only while the place it was drawn from follows the head; after 0.1 s in one place
+  they are vrcompositor's (`struct q1w_age`), as with a stream that waits. Pistol Whip's loading, the head moved 30 cm to each side by `fake-motion-monado.patch`, eight pictures each way [M]: SteamVR's own panel goes 100 pixels to and fro in both;
+  the walls' posts stay within a few pixels before, and go some 60 with it now. Before, half of their lines were missing over SteamVR's waiting room too.
+
 The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
 are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
 

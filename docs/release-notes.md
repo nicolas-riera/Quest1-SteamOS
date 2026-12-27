@@ -75,6 +75,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - 156 MB more memory for everything: they were kept for protected films, which SteamOS does not play
 - Encore: Hand Physics Lab uses your controllers when you hold them, its hands no longer point sideways, and it waits for your hands when they are out of sight
 - Encore: in games with hand tracking, your index, middle and ring fingers are where they are, no longer too near the thumb
+- The play area's walls stay in their place while a game loads, instead of following your head
 - Encore: some games of the Quest's first years no longer miss a press of a button just as your finger lands on it; Phantom: Covert Ops goes past "reset camera"
 - PC app: on a Mac, an installation no longer stops in the middle of its downloads with "Tunnel connection failed"
 - An installation that was interrupted by a restart of the headset no longer stops at 68 % at every Resume: it begins again from the start

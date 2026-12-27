@@ -409,7 +409,9 @@ def steams_page(setup, late, ops, first=()):
     if not node:
         pytest.skip("no node")
     script = """
-const real = setTimeout; globalThis.setTimeout = (f, ms) => real(f, ms / 50);
+// a clock of its own: the next timer runs as soon as nothing else has anything to do, however slow this PC is
+let now = 0; const timers = []; globalThis.setTimeout = (f, ms) => { timers.push([now + ms, timers.length, f]); };
+const turn = () => { timers.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const t = timers.shift(); if (t) { now = t[0]; t[2](); setImmediate(turn); } };
 const list = new Map(%s.map((a) => [a.appid, a])); let n = 100;
 globalThis.window = globalThis; globalThis.appStore = {get allApps() { return [...list.values()]; }, GetAppOverviewByAppID: (id) => list.get(id) || null};
 const set = (k) => async (id, v) => { if (list.has(id)) list.get(id)[k] = v; };
@@ -419,6 +421,7 @@ globalThis.SteamClient = {Apps: {
   SetShortcutName: set("display_name"), SetShortcutExe: set("exe"), SetShortcutStartDir: set("dir"), SetAppLaunchOptions: set("args")}};
 (async () => { const said = []; for (const op of %s) said.push(await eval(%s.replace("%%s", () => JSON.stringify(op))));
   console.log(JSON.stringify([said, [...list.values()].map((a) => a.display_name)])); })();
+setImmediate(turn);
 """ % (json.dumps(list(first)), late, json.dumps(ops), json.dumps(setup.JS))
     r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr

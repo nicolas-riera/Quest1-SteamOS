@@ -915,6 +915,7 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	}
 	if (!tex[0].view || !tex[1].view || !fb)
 		return false;
+	qw_app_picture(st->half[0].clip);
 	over.n = q1w_app_parts(over.part, eye);
 	over.l = qw_over(cb, pic, over.part, over.n, qwd.ok && over.fb);
 	*extra = qap_record(d, fb, w, h, eye, tex, encode, over.l ? &over : NULL);

@@ -212,6 +212,19 @@ static void meshes(void)
 	CHECK(q1w_known(5, true, 4 + Q1W_OLD_NS) && !q1w_known(5, true, 5 + Q1W_OLD_NS) && !q1w_known(9, false, 5));
 	CHECK(!q1w_carried(0, 5) && q1w_carried(5, 5) && q1w_carried(5, 4 + Q1W_OLD_NS) && !q1w_carried(5, 5 + Q1W_OLD_NS));
 
+	// a game's picture: since when it was drawn from the same place
+	struct q1w_age age = {0};
+	float at0[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, .1f, 1.6f, 0}, near0[12], moved0[12];
+	memcpy(near0, at0, sizeof(near0)), near0[9] += 5e-5f;
+	memcpy(moved0, at0, sizeof(moved0)), moved0[9] += 5e-4f;
+	CHECK(!q1w_carried(age.ns, 1000)); // none yet
+	q1w_aged(&age, at0, 1000);
+	CHECK(age.ns == 1000 && q1w_carried(age.ns, 999 + Q1W_OLD_NS));
+	q1w_aged(&age, near0, 2000);
+	CHECK(age.ns == 1000 && !q1w_carried(age.ns, 1000 + Q1W_OLD_NS)); // the same one again
+	q1w_aged(&age, moved0, 3000);
+	CHECK(age.ns == 3000);
+
 	static struct q1w_list l;
 	l.n[1] = 2;
 	l.d[1][1].vb = 7, l.d[1][0].ib = 9, l.d[1][2].vb = 11;
