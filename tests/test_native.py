@@ -83,6 +83,8 @@ NATIVE = [
     ("src/vklayer-steamvr/test_eyerect.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_steamrt.c", "c", ["-std=gnu11"]),
+    ("src/steamgames/test_games_vr.c", "c", ["-std=gnu11", "-pthread"]),
+    ("src/steamgames/test_games_waitv.c", "c", ["-std=gnu11", "-O2", "-pthread"]),
     ("src/vklayer-steamvr/test_bc.c", "c", ["-std=gnu11", "-O2"]),
     ("src/vklayer-steamvr/test_blackhold.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
@@ -182,6 +184,7 @@ POSIX_ONLY = {
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
     "src/vklayer-steamvr/test_rate_lock.c": "the two sides share a page with mmap",
     "src/vklayer-steamvr/test_steamrt.c": "it makes its files in a mkdtemp() folder",
+    "src/steamgames/test_games_vr.c": "the interfaces' tables are made writable with mprotect",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
@@ -201,6 +204,7 @@ POSIX_ONLY = {
 LINUX_ONLY = {
     "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
     "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
+    "src/steamgames/test_games_waitv.c": "futexes",
     # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
     "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",

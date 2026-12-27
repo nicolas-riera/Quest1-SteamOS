@@ -1,0 +1,179 @@
+// quest1_games_vr.h: SteamVR's interfaces as Proton opens them for a game. Some functions of their C++ tables are replaced as the game asks
+// for each interface:
+//
+// - The display rate that a slow game is told (quest1_games_rate.h). QUEST1_VR_RATE=off leaves it alone.
+// - QUEST1_VR_SIZE=1224x1360: the picture of each eye, when SteamVR's own is larger. SteamVR takes a picture of any size.
+//
+// Where the functions sit in each version was read from the calls in Proton 11's own vrclient.so (2026-12-26). A version that is not
+// listed stays as it is. SteamVR's older interfaces call the newer ones, whose tables are changed too: only the game's own call counts.
+#ifndef QUEST1_GAMES_VR_H
+#define QUEST1_GAMES_VR_H
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "quest1_games_rate.h"
+
+#define VR_DISPLAY_FREQUENCY 2002 // Prop_DisplayFrequency_Float
+#define VR_GET_INTERFACE 3        // IVRClientCore_001 to _003: GetGenericInterface
+
+typedef void **vr_table;
+struct vr_slots {
+	int size, rate, wait; //!< GetRecommendedRenderTargetSize, GetFloatTrackedDeviceProperty, WaitGetPoses; -1: not in this one
+};
+
+static bool vr_slots_of(const char *name, struct vr_slots *s)
+{
+	static const signed char rate[] = {-1, -1, -1, 19, 17, 18, 20, 21, -1, 20, 22, 22, 22, -1, 22, 22, 23, 23, -1, 23, 23, 23, 22, 22, -1, -1, 23};
+	static const signed char wait[] = {-1, -1, -1, -1, -1, 6, 6, 5, 5, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, -1, 2, -1, 2, 2, 2, 2};
+	unsigned v;
+	char rest;
+	*s = (struct vr_slots){-1, -1, -1};
+	if (sscanf(name, "IVRSystem_%3u%c", &v, &rest) == 1 && v < sizeof(rate) && rate[v] >= 0) {
+		s->rate = rate[v];
+		s->size = v < 9;
+	} else if (sscanf(name, "IVRCompositor_%3u%c", &v, &rest) == 1 && v < sizeof(wait) && wait[v] >= 0) {
+		s->wait = wait[v];
+	} else {
+		return false;
+	}
+	return true;
+}
+
+//! "1224x1360", each side from 256 to 4096
+static bool vr_size_of(const char *text, uint32_t size[2])
+{
+	char rest;
+	return text && sscanf(text, "%4ux%4u%c", &size[0], &size[1], &rest) == 2 && size[0] >= 256 && size[0] <= 4096 && size[1] >= 256 &&
+	       size[1] <= 4096;
+}
+
+// ---- the entries that were replaced
+
+static struct {
+	void *_Atomic *_Atomic at;
+	void *was, *is;
+} vr_entries[64];
+static pthread_mutex_t vr_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void vr_replace(vr_table *object, int slot, void *with)
+{
+	void *_Atomic *at = (void *_Atomic *)&(*object)[slot];
+	const uintptr_t page = (uintptr_t)getpagesize();
+	pthread_mutex_lock(&vr_lock);
+	unsigned i = 0;
+	while (i < sizeof(vr_entries) / sizeof(vr_entries[0]) && atomic_load(&vr_entries[i].at) && atomic_load(&vr_entries[i].at) != at)
+		i++;
+	// the page stays writable: it may hold more than tables
+	if (i < sizeof(vr_entries) / sizeof(vr_entries[0]) && !atomic_load(&vr_entries[i].at) &&
+	    !mprotect((void *)((uintptr_t)at & ~(page - 1)), page, PROT_READ | PROT_WRITE)) {
+		vr_entries[i].was = atomic_load(at);
+		vr_entries[i].is = with;
+		atomic_store(&vr_entries[i].at, at);
+		atomic_store(at, with);
+	}
+	pthread_mutex_unlock(&vr_lock);
+}
+
+//! What the object's table held where ours was called from: the first entry with `ours` from its start on (another table may follow it).
+//! Only our own notes are read: the table of an object that is gone may be gone too.
+static void *vr_original(vr_table *object, void *ours)
+{
+	void *_Atomic *first = NULL;
+	void *was = NULL;
+	for (unsigned i = 0; i < sizeof(vr_entries) / sizeof(vr_entries[0]); i++) {
+		void *_Atomic *at = atomic_load(&vr_entries[i].at);
+		if (at && at >= (void *_Atomic *)*object && (!first || at < first) && vr_entries[i].is == ours) {
+			first = at;
+			was = vr_entries[i].was;
+		}
+	}
+	if (!was)
+		abort(); // cannot be: we were called through one of them
+	return was;
+}
+
+// ---- the functions
+
+static __thread bool vr_inside;
+static _Atomic int vr_divisor = 1;
+static _Atomic float vr_panel; //!< the real rate; 0: no game has asked
+
+static double vr_now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+static float vr_get_float(vr_table *this, uint32_t device, int prop, int *error)
+{
+	float (*real)(vr_table *, uint32_t, int, int *) = (float (*)(vr_table *, uint32_t, int, int *))vr_original(this, (void *)vr_get_float);
+	const bool first = !vr_inside;
+	vr_inside = true;
+	float v = real(this, device, prop, error);
+	vr_inside = !first;
+	if (!first || prop != VR_DISPLAY_FREQUENCY || device != 0 || !(v >= 30 && v <= 200))
+		return v;
+	atomic_store(&vr_panel, v);
+	return v / (float)atomic_load(&vr_divisor);
+}
+
+static void vr_get_size(vr_table *this, uint32_t *width, uint32_t *height)
+{
+	((void (*)(vr_table *, uint32_t *, uint32_t *))vr_original(this, (void *)vr_get_size))(this, width, height);
+	uint32_t want[2];
+	if (width && height && vr_size_of(getenv("QUEST1_VR_SIZE"), want) && want[0] <= *width && want[1] <= *height) {
+		*width = want[0];
+		*height = want[1];
+	}
+}
+
+static int vr_wait_poses(vr_table *this, void *render, uint32_t renders, void *game, uint32_t games)
+{
+	int (*real)(vr_table *, void *, uint32_t, void *, uint32_t) =
+	    (int (*)(vr_table *, void *, uint32_t, void *, uint32_t))vr_original(this, (void *)vr_wait_poses);
+	static struct rate rate = RATE_INIT;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	const bool first = !vr_inside;
+	vr_inside = true;
+	int r = real(this, render, renders, game, games);
+	vr_inside = !first;
+	const float panel = atomic_load(&vr_panel);
+	const char *off = getenv("QUEST1_VR_RATE");
+	if (first && panel > 0 && !(off && !strcmp(off, "off")) && !pthread_mutex_trylock(&lock)) {
+		atomic_store(&vr_divisor, rate_frame(&rate, vr_now(), panel));
+		pthread_mutex_unlock(&lock);
+	}
+	return r;
+}
+
+static void *vr_get_interface(vr_table *this, const char *name, int *error)
+{
+	vr_table *o = ((void *(*)(vr_table *, const char *, int *))vr_original(this, (void *)vr_get_interface))(this, name, error);
+	struct vr_slots s;
+	if (o && name && vr_slots_of(name, &s)) {
+		if (s.rate >= 0)
+			vr_replace(o, s.rate, (void *)vr_get_float);
+		if (s.size >= 0)
+			vr_replace(o, s.size, (void *)vr_get_size);
+		if (s.wait >= 0)
+			vr_replace(o, s.wait, (void *)vr_wait_poses);
+	}
+	return o;
+}
+
+//! SteamVR's IVRClientCore, or NULL
+static void vr_hook_client(void *core)
+{
+	if (core)
+		vr_replace(core, VR_GET_INTERFACE, (void *)vr_get_interface);
+}
+#endif

@@ -104,6 +104,29 @@ def fake_sarek_install(tmp_path):
     return tool_script, steam, proton
 
 
+def test_the_tool_starts_a_game_through_q1_proton(tmp_path):
+    """Named in the tool's manifest only when it is there: a build without it has Proton's own script."""
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, proton = fake_sarek_install(tmp_path)
+    games = tmp_path / "games"
+    text = tool_script.read_text()
+    assert text.count("GAMES=/usr/local/share/quest1/games\n") == 1
+    tool_script.write_text(text.replace("GAMES=/usr/local/share/quest1/games", f"GAMES={games}"))
+    valves = '"commandline" "/proton %verb%"\n'
+    (proton / "toolmanifest.vdf").write_text(valves)
+    tool = steam / "compatibilitytools.d/quest1-sarek"
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert (tool / "toolmanifest.vdf").read_text() == valves and not (tool / "q1-proton").exists()
+    games.mkdir()
+    (games / "q1-proton").write_text("ours\n")
+    subprocess.run([sh, str(tool_script)], check=True)
+    assert (tool / "toolmanifest.vdf").read_text() == '"commandline" "/q1-proton %verb%"\n'
+    assert (tool / "q1-proton").read_text() == "ours\n" and (tool / "q1-proton").stat().st_mode & 0o111 == 0o111
+    assert (proton / "toolmanifest.vdf").read_text() == valves
+
+
 def test_sarek_tool_links_proton_and_keeps_sarek_dlls(tmp_path):
     """The recursive linker reused its loop variables and wrote Proton's top level into __pycache__."""
     import subprocess

@@ -6,3 +6,5 @@ libpipewire libpulse sdl2-compat zstd libinput libxkbcommon
 qt6-base kcoreaddons libksysguard
 fuse3
 pango cairo libwebp
+# the Windows libraries of src/steamgames/dxvk
+mingw-w64-gcc spirv-headers

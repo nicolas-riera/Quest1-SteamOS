@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""q1-proton: what this headset needs around the PC games of Steam's tool "Proton with DXVK-Sarek" (docs/pc-games.md).
+
+  q1-proton VERB ARGS...     as Steam calls it, inside Steam's container
+
+quest1-sarek-tool (device/holo-steam-session.sh) makes the tool, puts this script into it and names it in its manifest. It sets what a game
+gets, and Proton's own script beside it does the rest.
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SHIM = "/usr/local/lib/quest1-vk-steam/"
+# in this order: Android's thread-local storage before the driver that uses it. In place of what is preloaded already, Steam's overlay
+PRELOAD = ("/opt/hybris/lib/libbionictls.so", SHIM + "libquest1_vkredirect.so", "/usr/local/share/quest1/games/libquest1_games.so")
+
+
+def in_container(path):
+    """The container has a /usr of its own; ours is at /run/host."""
+    return path if os.path.exists(path) else "/run/host" + path
+
+
+def settings(free_mb):
+    """What a game gets unless its launch options say otherwise. free_mb: MemAvailable as it starts."""
+    return {
+        "QUEST1_VK_REDIRECT": in_container(SHIM + "libvulkan.so.1"),
+        "QUEST1_VKSHIM_WSI": "1",
+        # PC textures, and none larger than this (src/vklayer-steamvr/quest1_vkshim_bc.c)
+        "QUEST1_VKSHIM_BC": "1",
+        "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",
+        # each eye at the size the driver recommends: SteamVR's automatic one is 1.5 times its pixels
+        "QUEST1_VR_SIZE": "1224x1360",
+        "DXVK_CONFIG": "d3d11.disableMsaa = True;dxvk.numCompilerThreads = 2;dxvk.numShaderCompilerThreads = 2",
+        "PROTON_DXVK_D3D8": "1",
+        # a helper for launchers' windows: 144 MB beside a game (2026-12-26)
+        "PROTON_USE_XALIA": "0",
+    }
+
+
+def command(argv, env, free_mb):
+    """The program and its environment."""
+    env = dict(env, LD_PRELOAD=":".join(in_container(p) for p in PRELOAD))
+    for k, v in settings(free_mb).items():
+        env.setdefault(k, v)
+    return [sys.executable, os.path.join(HERE, "proton")] + argv, env
+
+
+def available():
+    with open("/proc/meminfo") as f:
+        return next(int(line.split()[1]) >> 10 for line in f if line.startswith("MemAvailable:"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    run = command(sys.argv[1:], os.environ, available())
+    os.execve(run[0][0], *run)

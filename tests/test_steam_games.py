@@ -1,0 +1,39 @@
+"""What a PC game gets from Steam's tool "Proton with DXVK-Sarek" (src/steamgames/q1-proton). The tool's folder: test_vkredirect_container.py."""
+import importlib.machinery
+import importlib.util
+import os
+import re
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+D = os.path.join(ROOT, "src", "steamgames")
+loader = importlib.machinery.SourceFileLoader("q1_proton", os.path.join(D, "q1-proton"))
+q = importlib.util.module_from_spec(importlib.util.spec_from_loader("q1_proton", loader))
+loader.exec_module(q)
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="paths of Linux")
+
+
+def test_a_game_gets_ours_and_its_launch_options_win():
+    env = {"QUEST1_VR_SIZE": "800x890", "LD_PRELOAD": "steam's.so", "HOME": "/h"}
+    cmd, got = q.command(["waitforexitandrun", "g.exe"], env, 1100)
+    assert cmd[1:] == [os.path.join(D, "proton"), "waitforexitandrun", "g.exe"] and got["HOME"] == "/h"
+    assert got["QUEST1_VR_SIZE"] == "800x890" and got["QUEST1_VKSHIM_BC"] == "1" and got["QUEST1_VKSHIM_BC_MAX"] == "512"
+    assert [os.path.basename(p) for p in got["LD_PRELOAD"].split(":")] == \
+        ["libbionictls.so", "libquest1_vkredirect.so", "libquest1_games.so"]
+    assert q.settings(1400)["QUEST1_VKSHIM_BC_MAX"] == "1024"
+    assert env["LD_PRELOAD"] == "steam's.so"
+
+
+def test_the_build_fills_the_folders_that_the_tool_reads():
+    session = open(os.path.join(ROOT, "device", "holo-steam-session.sh")).read()
+    build = open(os.path.join(ROOT, "tools", "build-native.sh")).read()
+    sarek, games = (re.search(r"^%s=(/\S+)$" % n, session, re.M)[1] for n in ("SAREK", "GAMES"))
+    assert "$S/dxvk-sarek $D%s >" % sarek in build and "C=$D%s\n" % games in build
+    assert '"$R/src/steamgames/q1-proton" $C/' in build and "-o $C/libquest1_games.so" in build
+    assert games + "/libquest1_games.so" == q.PRELOAD[2]
+    shown = re.findall(r"PRESSURE_VESSEL_FILESYSTEMS_RO=(\S+)", session)
+    assert len(shown) == 2  # the session's and steam.service's
+    for s in shown:  # the container has the headset's /usr, not its /opt
+        assert "/" + "/".join(q.PRELOAD[0].split("/")[1:3]) in s.split(":")

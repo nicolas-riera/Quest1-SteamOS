@@ -1,0 +1,253 @@
+diff --git a/src/dxbc/dxbc_options.cpp b/src/dxbc/dxbc_options.cpp
+index 6193922..b74da7d 100644
+--- a/src/dxbc/dxbc_options.cpp
++++ b/src/dxbc/dxbc_options.cpp
+@@ -76,7 +76,10 @@ namespace dxvk {
+       }
+     }
+ 
+-    if (!devInfo.khrShaderFloatControls.shaderSignedZeroInfNanPreserveFloat32
++    // Not on Qualcomm's own driver: it has no such promise either, but its compiler gets the test wrong after an exact
++    // (NoContraction) multiplication and writes zero for every pixel (Adreno 540, 512.555: Unity's last blit, all black)
++    if ((!devInfo.khrShaderFloatControls.shaderSignedZeroInfNanPreserveFloat32
++      && devInfo.core.properties.vendorID != 0x5143)
+      || adapter->matchesDriver(DxvkGpuVendor::Amd, VK_DRIVER_ID_MESA_RADV_KHR, 0, VK_MAKE_VERSION(20, 3, 0)))
+       enableRtOutputNanFixup = true;
+   }
+diff --git a/src/dxgi/dxgi_format.cpp b/src/dxgi/dxgi_format.cpp
+index a8551da..85a466c 100644
+--- a/src/dxgi/dxgi_format.cpp
++++ b/src/dxgi/dxgi_format.cpp
+@@ -861,6 +861,36 @@ namespace dxvk {
+       RemapDepthFormat(DXGI_FORMAT_D24_UNORM_S8_UINT,     VK_FORMAT_D32_SFLOAT_S8_UINT);
+     }
+ 
++    // Adreno 5xx and other mobile GPUs have no D32_SFLOAT_S8_UINT: use 24-bit depth there.
++    if (!CheckImageFormatSupport(adapter, VK_FORMAT_D32_SFLOAT_S8_UINT,
++          VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
++          VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)
++     && CheckImageFormatSupport(adapter, VK_FORMAT_D24_UNORM_S8_UINT,
++          VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
++          VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
++      Logger::info("DXGI: VK_FORMAT_D32_SFLOAT_S8_UINT -> VK_FORMAT_D24_UNORM_S8_UINT");
++      RemapDepthFormat(DXGI_FORMAT_R32G8X24_TYPELESS,        VK_FORMAT_D24_UNORM_S8_UINT);
++      RemapDepthFormat(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, VK_FORMAT_D24_UNORM_S8_UINT);
++      RemapDepthFormat(DXGI_FORMAT_X32_TYPELESS_G8X24_UINT,  VK_FORMAT_D24_UNORM_S8_UINT);
++      RemapDepthFormat(DXGI_FORMAT_D32_FLOAT_S8X24_UINT,     VK_FORMAT_D24_UNORM_S8_UINT);
++    }
++
++    // The same GPUs have no 16-bit UNORM and SNORM color formats; quest1_vkshim gives them UNORM ones,
++    // whose uploads it converts. What a typeless image holds is not said when it is filled: mostly
++    // heights with one channel, colors as floats with more.
++    if (!CheckImageFormatSupport(adapter, VK_FORMAT_R16_SNORM, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
++      bool unorm = CheckImageFormatSupport(adapter, VK_FORMAT_R16_UNORM, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
++      VkFormat u4 = unorm ? VK_FORMAT_R16G16B16A16_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
++      VkFormat u2 = unorm ? VK_FORMAT_R16G16_UNORM       : VK_FORMAT_R16G16_SFLOAT;
++      VkFormat u1 = unorm ? VK_FORMAT_R16_UNORM          : VK_FORMAT_R16_SFLOAT;
++      RemapTypelessFormat(DXGI_FORMAT_R16G16B16A16_TYPELESS, VK_FORMAT_R16G16B16A16_SFLOAT,
++        { VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, u4 });
++      RemapTypelessFormat(DXGI_FORMAT_R16G16_TYPELESS, VK_FORMAT_R16G16_SFLOAT,
++        { VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, u2 });
++      RemapTypelessFormat(DXGI_FORMAT_R16_TYPELESS, u1,
++        { VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT, u1 });
++    }
++
+     if (!adapter->features().ext4444Formats.formatA4R4G4B4) {
+       RemapColorFormat(DXGI_FORMAT_B4G4R4A4_UNORM, VK_FORMAT_B4G4R4A4_UNORM_PACK16,
+         { VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R,
+@@ -959,6 +989,15 @@ namespace dxvk {
+   }
+   
+   
++  void DXGIVkFormatTable::RemapTypelessFormat(
++          DXGI_FORMAT           Format,
++          VkFormat              Target,
++    const DXGI_VK_FORMAT_FAMILY& Family) {
++    m_dxgiFormats[uint32_t(Format)].FormatColor = Target;
++    m_dxgiFamilies[uint32_t(Format)] = Family;
++  }
++
++
+   void DXGIVkFormatTable::RemapDepthFormat(
+           DXGI_FORMAT         Format,
+           VkFormat            Target) {
+diff --git a/src/dxgi/dxgi_format.h b/src/dxgi/dxgi_format.h
+index 59e6493..2ff3bfd 100644
+--- a/src/dxgi/dxgi_format.h
++++ b/src/dxgi/dxgi_format.h
+@@ -163,6 +163,11 @@ namespace dxvk {
+             DXGI_FORMAT           Format,
+             VkFormat              Target);
+         
++    void RemapTypelessFormat(
++            DXGI_FORMAT           Format,
++            VkFormat              Target,
++      const DXGI_VK_FORMAT_FAMILY& Family);
++
+     void RemapColorFormat(
+             DXGI_FORMAT           Format,
+             VkFormat              Target,
+diff --git a/src/dxvk/dxvk_cmdlist.cpp b/src/dxvk/dxvk_cmdlist.cpp
+index 565b9a7..ac23c4c 100644
+--- a/src/dxvk/dxvk_cmdlist.cpp
++++ b/src/dxvk/dxvk_cmdlist.cpp
+@@ -231,4 +231,20 @@ namespace dxvk {
+   void DxvkCommandList::cmdInsertDebugUtilsLabel(VkDebugUtilsLabelEXT *pLabelInfo) {
+     m_vki->vkCmdInsertDebugUtilsLabelEXT(m_execBuffer, pLabelInfo);
+   }
++
++
++  void DxvkCommandList::resetQuery(
++          VkQueryPool             queryPool,
++          uint32_t                queryId) {
++    if (m_device->features().extHostQueryReset.hostQueryReset) {
++      m_vkd->vkResetQueryPoolEXT(
++        m_vkd->device(), queryPool, queryId, 1);
++    } else {
++      // The GPU does it, ahead of this list's own commands.
++      // DxvkGpuQuery::getData knows of it, too.
++      m_cmdBuffersUsed.set(DxvkCmdBuffer::InitBuffer);
++      m_vkd->vkCmdResetQueryPool(m_initBuffer, queryPool, queryId, 1);
++    }
++  }
++
+ }
+diff --git a/src/dxvk/dxvk_cmdlist.h b/src/dxvk/dxvk_cmdlist.h
+index 02549df..2992b9f 100644
+--- a/src/dxvk/dxvk_cmdlist.h
++++ b/src/dxvk/dxvk_cmdlist.h
+@@ -784,10 +784,7 @@ namespace dxvk {
+ 
+     void resetQuery(
+             VkQueryPool             queryPool,
+-            uint32_t                queryId) {
+-      m_vkd->vkResetQueryPoolEXT(
+-        m_vkd->device(), queryPool, queryId, 1);
+-    }
++            uint32_t                queryId);
+ 
+   private:
+     
+diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
+index ccdc2f7..bce01bc 100644
+--- a/src/dxvk/dxvk_device.cpp
++++ b/src/dxvk/dxvk_device.cpp
+@@ -76,6 +76,12 @@ namespace dxvk {
+   DxvkDeviceOptions DxvkDevice::options() const {
+     DxvkDeviceOptions options;
+     options.maxNumDynamicUniformBuffers = m_properties.core.properties.limits.maxDescriptorSetUniformBuffersDynamic;
++
++    // Qualcomm's driver (Adreno 540, 512.555) draws with the offsets of
++    // other draws when a set is bound again with new dynamic offsets only:
++    // parts of models jump about. Plain uniform buffers are right.
++    if (m_properties.core.properties.vendorID == 0x5143)
++      options.maxNumDynamicUniformBuffers = 0;
+     options.maxNumDynamicStorageBuffers = m_properties.core.properties.limits.maxDescriptorSetStorageBuffersDynamic;
+     return options;
+   }
+@@ -115,7 +121,8 @@ namespace dxvk {
+           VkQueryType           type,
+           VkQueryControlFlags   flags,
+           uint32_t              index) {
+-    return new DxvkGpuQuery(m_vkd, type, flags, index);
++    return new DxvkGpuQuery(m_vkd, type, flags, index,
++      m_features.extHostQueryReset.hostQueryReset);
+   }
+ 
+ 
+diff --git a/src/dxvk/dxvk_gpu_query.cpp b/src/dxvk/dxvk_gpu_query.cpp
+index 40d3a09..3310464 100644
+--- a/src/dxvk/dxvk_gpu_query.cpp
++++ b/src/dxvk/dxvk_gpu_query.cpp
+@@ -10,9 +10,10 @@ namespace dxvk {
+     const Rc<vk::DeviceFn>&   vkd,
+           VkQueryType         type,
+           VkQueryControlFlags flags,
+-          uint32_t            index)
++          uint32_t            index,
++          bool                hostReset)
+   : m_vkd(vkd), m_type(type), m_flags(flags),
+-    m_index(index), m_ended(false) {
++    m_index(index), m_ended(false), m_hostReset(hostReset) {
+     
+   }
+   
+@@ -41,6 +42,11 @@ namespace dxvk {
+     if (!m_handle.queryPool)
+       return DxvkGpuQueryStatus::Available;
+     
++    // Where the GPU resets queries, the result from before the
++    // reset is there until the command lists have been executed
++    if (!m_hostReset && this->isInUse())
++      return DxvkGpuQueryStatus::Pending;
++
+     // Get query data from all associated handles
+     DxvkGpuQueryStatus status = getDataForHandle(queryData, m_handle);
+ 
+@@ -303,6 +309,7 @@ namespace dxvk {
+     
+     query->begin(cmd);
+     query->addQueryHandle(handle);
++    cmd->trackResource<DxvkAccess::Read>(query);
+     query->end();
+ 
+     cmd->resetQuery(
+@@ -313,8 +320,6 @@ namespace dxvk {
+       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+       handle.queryPool,
+       handle.queryId);
+-    
+-    cmd->trackResource<DxvkAccess::None>(query);
+   }
+ 
+ 
+@@ -384,7 +389,7 @@ namespace dxvk {
+         handle.queryId);
+     }
+ 
+-    cmd->trackResource<DxvkAccess::None>(query);
++    cmd->trackResource<DxvkAccess::Read>(query);
+   }
+   
+   
+diff --git a/src/dxvk/dxvk_gpu_query.h b/src/dxvk/dxvk_gpu_query.h
+index 0c45d12..aed700b 100644
+--- a/src/dxvk/dxvk_gpu_query.h
++++ b/src/dxvk/dxvk_gpu_query.h
+@@ -121,7 +121,8 @@ namespace dxvk {
+       const Rc<vk::DeviceFn>&   vkd,
+             VkQueryType         type,
+             VkQueryControlFlags flags,
+-            uint32_t            index);
++            uint32_t            index,
++            bool                hostReset);
+     
+     ~DxvkGpuQuery();
+ 
+@@ -223,6 +224,7 @@ namespace dxvk {
+     VkQueryControlFlags m_flags;
+     uint32_t            m_index;
+     bool                m_ended;
++    bool                m_hostReset;
+ 
+     DxvkGpuQueryHandle  m_handle;
+     
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index bb0fc7e..a0995e8 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -549,6 +549,14 @@ namespace dxvk {
+     while (MinAllocationsPerHeap * size > type.heap->properties.size)
+       size /= 2u;
+ 
++    // Graphics memory that is the system's own few gigabytes, as on mobile
++    // chips: up to one chunk per device pool and four per mapped pool are
++    // kept with nothing in them, 256 MB each way with the sizes above.
++    constexpr VkDeviceSize SmallHeap = VkDeviceSize(6u) << 30;
++
++    if (type.heap->properties.size <= SmallHeap)
++      size = std::min<VkDeviceSize>(size, mappable ? (8u << 20) : (32u << 20));
++
+     // Always use at least the minimum chunk size
+     return std::max(size, DxvkMemoryPool::MinChunkSize);
+   }
