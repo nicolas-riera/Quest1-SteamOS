@@ -1024,6 +1024,8 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			st.buf = cap.buf;
 			st.empty = cap.empty;
 			st.live = cap.live;
+			if (cap.empty) // (no eye was drawn: the menu is closed)
+				q1_veil_asked(&qs_veil, 0, now_ns());
 			struct rm_cb *c = rm_get(cb);
 			struct q1_views views;
 			float tile[2][4];

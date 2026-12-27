@@ -3836,8 +3836,29 @@ cleared since, and Monado, told that nothing was drawn there, reads the overlays
 settings opened: 5 with blocks and 1 darker in parts before, none after (12 of them can be compared, the room view came on in the others: two presses of the bench's own
 in a row). With each eye cleared whole ("wholeeye" in `/tmp/quest1-layer`) the veil is there in 12 of 16.
 
-**Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open; Monado can darken the
-picture itself with one multiplication, once the layer hands it the alpha.
+**Left:** SteamVR's veil itself. Cleared whole, it would cost what the change of 2026-12-24 saved, most of 3 ms of GPU a frame, just while the menu is open. Done the day after, in the
+picture's copy: next section.
+
+## 2026-12-27: SteamVR's veil behind its menu again (#193)
+
+**What it is** [M, the alpha of each clear written down]: 1.00 before a stream's first picture and after its last, 0.71 behind the open menu, and 0 without it, in steps in between: a fade in and out. The
+picture is black at the first and takes half a second to come, as SteamVR means it.
+
+**How.** The veil goes into the picture as the layer copies it for Monado (`src/vklayer-steamvr/quest1_veil.h`): the stream's (`nv12_veil.frag`), one whose key colour is taken out
+(`nv12_key.frag`) and a Quest game's (`app_copy.frag`), which had lost its veil too. Nothing changes in Monado. Its own colour factor (`q1d_stream`'s `post`) could not do it: that one is applied to the menu as well.
+Monado composes in linear light, where the veil leaves `1 - alpha`. In the copy's sRGB values that is a line, `max(c * gain - off, c * least)`, to 0.6 of 255 up to an alpha of 0.7; one
+multiplication alone left the dark tones 4 steps too light. An alpha that no eye has asked for in half a second is over.
+
+**Measured** with the simulated stream, six pictures of Monado's a state, as means of 22 x 24 places: the light that is left behind the open menu, against the menu closed, in the middle place of them:
+
+| | opened | opened again |
+| --- | --- | --- |
+| each eye cleared whole, as SteamVR asks (a test build) | 0.29 | 0.29 |
+| in the copy | 0.29 | 0.28 |
+
+With the menu closed the picture is the same in both. By turns at 104 Hz with the menu open, 1 s of the GPU traced three times in each of four turns: the copies take
+1.59 to 1.66 ms of each 13.9 without it and 1.63 to 1.87 with it, Monado's warp 9.4 to 9.6 and 9.4 to 9.9, the stream 102 to 104 pictures a second in all. Not looked at yet: a keyed picture and a Quest
+game on the headset (the three copies are checked on a PC's software driver, `test_key_shaders.c` and `test_appcopy_gpu.c`), and nobody has worn it.
 
 ## 2026-12-26: a gamepad's vibration in both hands (#197)
 

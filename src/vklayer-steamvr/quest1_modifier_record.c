@@ -105,14 +105,16 @@ static uint32_t qcp_draw_picture(VkCommandBuffer cb, const struct qnv_copy *c, V
 		push = (PFN_vkCmdPushConstants)d->gdpa(d->handle, "vkCmdPushConstants");
 		atomic_store(&draw, (PFN_vkCmdDraw)d->gdpa(d->handle, "vkCmdDraw"));
 	}
-	struct qcp_key key;
+	struct qcp_key key = {{0}};
 	const uint32_t baked = keyed && qcs.pipe_key && qcp_stream_keyed() ? qmc_key(&key) : 0;
-	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pipe_key : qcs.pipe);
-	if (baked)
+	key.veil = keyed ? q1_veil_by(&qs_veil, now_ns()) : (struct q1_veil_by){1, 0, 1}; // (vrcompositor's own composition has the eye's)
+	const bool dark = !baked && qcs.pipe_veil && key.veil.gain < 1;
+	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pipe_key : dark ? qcs.pipe_veil : qcs.pipe);
+	if (baked || dark)
 		push(cb, qcs.pl_key, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(key), &key);
 	const VkViewport v = {0, 0, (float)c->w, (float)c->h, 0, 1};
 	viewport(cb, 0, 1, &v);
-	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked ? qcs.pl_key : qcs.pl, 0, 1, &c->set, 0, NULL);
+	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, baked || dark ? qcs.pl_key : qcs.pl, 0, 1, &c->set, 0, NULL);
 	// In passes of 512 rows: the GPU leaves a program's work for one of a higher ring between two passes, not within a draw, and Monado's
 	// warp, which has 6 ms at 104 Hz, waited up to 1.8 ms for the whole atlas in one (2026-12-24). On the warp's own ring they are for nothing,
 	// and a pass costs 0.05 ms by itself (quest1_walls_draw.c, 2026-12-25).

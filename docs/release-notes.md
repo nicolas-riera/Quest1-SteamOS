@@ -59,3 +59,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - No more small black dots in the sky while the PC's picture comes in, as a stream begins
 - PC app: before an installation it says when another network of your PC has the headset's addresses, and what to do
 - The headset no longer freezes and starts again while a game takes more memory than there is: the game is ended, and Encore says why
+- The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game

@@ -40,6 +40,8 @@ struct rm_set
 };
 static struct rm_set *rm_set_find(VkDescriptorSet s) { return (struct rm_set *)s; }
 #include "quest1_app_done.h"
+#include "quest1_veil.h"
+static struct q1_veil qs_veil;
 #include "quest1_appcopy.c"
 
 #define OK(x) \

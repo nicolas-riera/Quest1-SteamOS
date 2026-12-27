@@ -149,11 +149,14 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 				if (part) { // the whole of it is cleared now and then: to the same nothing as its parts are
 					memmove(bd_clear, bi->pClearValues, 2 * sizeof(bd_clear[0]));
 					const float veil = qer_clear_to_nothing(bd_clear[color].color.float32);
+					q1_veil_asked(&qs_veil, veil, now_ns()); // (goes into the picture itself, as it is copied)
 					static _Atomic bool told;
 					if (veil > 0 && !atomic_exchange(&told, true))
-						LOG("eyes: SteamVR darkens the picture behind its menu by clearing them to %.2f of black: left out\n", (double)veil);
+						LOG("eyes: SteamVR darkens the picture behind its menu by clearing them to %.2f of black: done in the picture's copy\n", (double)veil);
 					as_meant.pClearValues = bd_clear;
 					depth = &bd_clear[1 - color];
+				} else {
+					q1_veil_asked(&qs_veil, 0, now_ns()); // (its veil, if any, is in it)
 				}
 				if (qer_eye_start(at, started_eye, part, depth))
 					loaded_idx = at, loaded_eye = started_eye;

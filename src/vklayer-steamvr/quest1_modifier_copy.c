@@ -58,6 +58,7 @@ static struct
 	VkPipelineLayout pl2;
 	VkPipeline pipe2;
 	VkPipelineLayout pl_key;
+	VkPipeline pipe_veil; //!< the copy of a picture behind SteamVR's menu, darker (nv12_veil.frag; pl_key)
 	VkPipeline pipe_key; //!< the copy of a keyed picture, the key taken out (nv12_key.frag; null: Monado takes it out)
 	VkRenderPass rp_more; //!< qcs.rp for an image that holds something already
 	VkRenderPass rp_out; //!< the output's render pass: qcs.rp, or its sRGB twin (qcp_srgb_out)
@@ -138,10 +139,12 @@ static bool qcp_inset_in_distortion(void)
 	return !qcp_srgb_out() && distort_is_identity();
 }
 
-//! nv12_key.frag's push constants
+//! nv12_key.frag's push constants, and nv12_veil.frag's
 struct qcp_key
 {
 	float key[4], mask[4];
+	struct q1_veil_by veil;
+	float pad;
 };
 
 //! nv12_inset.frag's push constants
@@ -296,6 +299,7 @@ static void qcs_undo(struct device *d, VkDevice device)
 	QCS_DESTROY(Pipeline, pipe2);
 	QCS_DESTROY(Pipeline, pipe);
 	QCS_DESTROY(Pipeline, pipe_key);
+	QCS_DESTROY(Pipeline, pipe_veil);
 	QCS_DESTROY(PipelineLayout, pl_key);
 	QCS_DESTROY(PipelineLayout, pl2);
 	QCS_DESTROY(PipelineLayout, pl);
@@ -437,6 +441,14 @@ static bool qcs_init(struct device *d, VkDevice device)
 		if (d->CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gp, NULL, &qcs.pipe_key) != VK_SUCCESS)
 			qcs.pipe_key = VK_NULL_HANDLE;
 		dsm(device, fs, NULL);
+		fs = VK_NULL_HANDLE;
+		const VkShaderModuleCreateInfo ml = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(nv12_veil_frag), nv12_veil_frag};
+		if (csm(device, &ml, NULL, &fs) == VK_SUCCESS) {
+			st[1].module = fs;
+			if (d->CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gp, NULL, &qcs.pipe_veil) != VK_SUCCESS)
+				qcs.pipe_veil = VK_NULL_HANDLE;
+			dsm(device, fs, NULL);
+		}
 		fs = VK_NULL_HANDLE;
 	}
 	// the inset pass (nv12_inset.frag): the copy through a linear sampler with its levels, the inset in push constants

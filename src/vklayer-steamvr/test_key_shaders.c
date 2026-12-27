@@ -24,6 +24,7 @@ int main(void)
 
 #include "../monado/src/xrt/compositor/main/quest1_compose_spv.h"
 #include "quest1_nv12_spv.h"
+#include "quest1_veil.h"
 
 #define W 256
 #define H 128
@@ -342,7 +343,7 @@ int main(void)
 		const bool empty = k & 1, inner = k & 2, work = k & 4;
 		const float least = k & 8 ? 0.25f : 0.0f;
 		const int room = k / 16;
-		const float bk[8] = {0.12f, 0.6f, least, 1, 0, 1, 0, 0};
+		const float bk[12] = {0.12f, 0.6f, least, 1, 0, 1, 0, 0, 1, 0, 1, 0};
 		draw(&copy, bake, pl, set[0], bk, sizeof(bk), VK_NULL_HANDLE, cut);
 		float push[28] = {0.5f, 0.5f, 0.5f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0.12f, 0.6f, least, (float)(2 + (room ? 4 << room : 0)),
 		                  1, 1, 1, 2, 1, 1, 1, 0, W, H, 0, 0};
@@ -391,6 +392,29 @@ int main(void)
 				fprintf(stderr, "a colour without the key was changed at %d %d\n", i % W, i / W);
 				return 1;
 			}
+	}
+	// behind SteamVR's menu: both copies darker by its veil, and as much of the picture left
+	static struct q1_veil veil;
+	q1_veil_asked(&veil, 0.58f, 1);
+	const struct q1_veil_by by = q1_veil_by(&veil, 1);
+	const float dark[12] = {0.12f, 0.6f, 0, 1, 0, 1, 0, 0, by.gain, by.off, by.least, 0}, light[12] = {0.12f, 0.6f, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0};
+	const VkPipeline plain = pipeline(module(nv12_copy_vert, sizeof(nv12_copy_vert)), module(nv12_veil_frag, sizeof(nv12_veil_frag)), NULL, pl, false);
+	for (int keyed = 0; keyed < 2; keyed++) {
+		static uint8_t was[W * H * 4];
+		draw(&copy, keyed ? bake : plain, pl, set[0], light, sizeof(light), VK_NULL_HANDLE, was);
+		draw(&copy, keyed ? bake : plain, pl, set[0], dark, sizeof(dark), VK_NULL_HANDLE, cut);
+		int off = 0;
+		for (int i = 0; i < W * H; i++) {
+			for (int j = 0; j < 3; j++) {
+				const float c = was[4 * i + j] / 255.0f, a = was[4 * i + 3] / 255.0f;
+				off += fabsf(cut[4 * i + j] - 255 * fmaxf(c * by.gain - by.off * a, c * by.least)) > 1.6f;
+			}
+			off += cut[4 * i + 3] != was[4 * i + 3];
+			if (!keyed)
+				off += memcmp(&was[4 * i], &src[4 * i], 3) != 0;
+		}
+		printf("%s picture behind the menu: %d values off\n", keyed ? "a keyed" : "a", off);
+		fails += off != 0;
 	}
 	printf("the key taken out at the copy: %d of %d as meant\n", run - fails, run);
 	return fails != 0;

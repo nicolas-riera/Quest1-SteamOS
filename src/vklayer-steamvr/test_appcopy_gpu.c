@@ -30,9 +30,11 @@ static pthread_mutex_t rm_lock = PTHREAD_MUTEX_INITIALIZER; // (a set as quest1_
 static struct rm_set
 {
 	VkDescriptorImageInfo app[3];
-} sets[4];
+} sets[8];
 static struct rm_set *rm_set_find(VkDescriptorSet s) { return s ? &sets[(uintptr_t)s - 1] : NULL; }
 #include "quest1_app_done.h"
+#include "quest1_veil.h"
+static struct q1_veil qs_veil;
 #include "quest1_appcopy.c"
 
 #define OK(x) \
@@ -79,6 +81,13 @@ static void barrier(VkCommandBuffer cb, VkImage i, VkImageLayout a, VkImageLayou
 	                                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, a, b, VK_QUEUE_FAMILY_IGNORED,
 	                                VK_QUEUE_FAMILY_IGNORED, i, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
 	vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &m);
+}
+
+//! c in linear light behind black of an alpha of a: what Monado makes of an eye's veil over it
+static double veiled(double c, double a)
+{
+	const double l = (1 - a) * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+	return l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055;
 }
 
 int main(void)
@@ -134,7 +143,10 @@ int main(void)
 				t[0] = (uint8_t)(x * 255 / W), t[1] = (uint8_t)(y * 255 / H), t[2] = e ? 200 : 40, t[3] = 0; // (its alpha says nothing)
 			}
 	int failed = 0;
-	for (int f = 0; f < 2; f++) {
+	for (int g = 0; g < 4; g++) { // sRGB values and linear light, then both behind SteamVR's menu
+		const int f = g & 1;
+		const float veil = g > 1 ? 0.58f : 0;
+		q1_veil_asked(&qs_veil, veil, now_ns());
 		const VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		const VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 		OK(vkBeginCommandBuffer(cb[0], &bi));
@@ -152,8 +164,8 @@ int main(void)
 		OK(vkEndCommandBuffer(cb[0]));
 		struct qap_tex two[2];
 		for (int e = 0; e < 2; e++) {
-			const VkDescriptorSet set = (VkDescriptorSet)(uintptr_t)(1 + 2 * f + e);
-			memcpy(sets[2 * f + e].app, ii[e], sizeof(ii[e]));
+			const VkDescriptorSet set = (VkDescriptorSet)(uintptr_t)(1 + 2 * g + e);
+			memcpy(sets[2 * g + e].app, ii[e], sizeof(ii[e]));
 			for (uint32_t k = 0; k < 3; k++) {
 				const struct qap_tex t = qap_of_set(set, k);
 				if (t.view != sv[e][k] || t.w != W || t.h != H || t.layout != ro)
@@ -182,16 +194,16 @@ int main(void)
 		for (int e = 0; e < 2; e++)
 			for (int y = -Q1_APP_EDGE; y < H + Q1_APP_EDGE; y++)
 				for (int x = 0; x < W; x++) {
-					const uint8_t *g = p[2] + 4 * (((int)q1_app_row(e, H) + y) * (int)buf[0] + x);
+					const uint8_t *o = p[2] + 4 * (((int)q1_app_row(e, H) + y) * (int)buf[0] + x);
 					const uint8_t *s = p[e] + 4 * ((y < 0 ? 0 : y >= H ? H - 1 : y) * W + x);
 					for (int k = 0; k < 3; k++)
-						off += abs(g[k] - s[k]) > 1;
-					off += g[3] != 255;
+						off += fabs(o[k] - 255 * veiled(s[k] / 255.0, veil)) > 1.5;
+					off += o[3] != 255;
 				}
-		printf("%s: %d values off\n", f ? "linear light" : "sRGB values", off);
+		printf("%s%s: %d values off\n", f ? "linear light" : "sRGB values", veil > 0 ? ", behind the menu" : "", off);
 		failed |= off != 0;
 	}
-	const VkDescriptorSet last = (VkDescriptorSet)(uintptr_t)3;
+	const VkDescriptorSet last = (VkDescriptorSet)(uintptr_t)7;
 	qap_forget_view(sv[0][1]);
 	failed |= qap_of_set(last, 1).view != VK_NULL_HANDLE || qap_of_set(last, 0).view == VK_NULL_HANDLE; // a view that is gone is not read
 	failed |= qap_of_set(last, 3).view != VK_NULL_HANDLE || qap_of_set(VK_NULL_HANDLE, 0).view != VK_NULL_HANDLE;

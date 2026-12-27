@@ -159,6 +159,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_app_done.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_app_order.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_twin.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_veil.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
     ("src/vk13/test/test_spirv.c", "c", ["-std=gnu11", "-O1"]),
 ]

@@ -1029,7 +1029,18 @@ On the headset, the same day [M]: Beat Saber in a song, 12 to 13 s a scene, one 
 | 90 Hz | 71.8 | 71.2 | 58.2 | 86 to 90 warps a second |
 | 104 Hz | 71.7 | 71.4 | 63.7 | 99 to 104; 81 to 95 with the dashboard |
 
-vrcompositor had 71.3 to 71.8 frames a second in all of them. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
+The same for three games on 2026-12-27, started from Steam, in the first scene that each shows by itself, 16 s each, in one start of the game (issue #206) [M]. The spectator is Monado's picture through the encoder, as Remote Play has it:
+
+| Panels | Beat Saber, alone; with the spectator | Smash Drums | Phantom: Covert Ops |
+| --- | --- | --- | --- |
+| 72 Hz | 70.6 to 71.0; 71.0 to 71.6 | 71.6 to 71.8; 71.4 to 71.8 | 70.8 to 71.2; **48.9 to 51.5** |
+| 80 Hz | 71.8; 71.6 to 71.8 | 71.0 to 71.8; 71.4 to 71.8 | 65.0 to 66.0; 50.3 to 56.1 |
+| 90 Hz | 71.4 to 71.8; 70.6 to 71.8 | 71.8; 71.6 to 71.8 | 62.2 to 64.4; 52.3 to 54.9 |
+| 104 Hz | 71.0 to 71.6; 71.4 to 71.8 | 71.2 to 71.8; 71.0 to 71.8 | 63.2 to 66.8; 55.6 to 59.3 |
+
+Two of the three hold it at every rate. Phantom makes fewer pictures itself (none of them is lost), most of all with the spectator.
+
+vrcompositor had 71.3 to 71.8 frames a second in all of them, in the runs of 2026-12-25. For some seconds around the dashboard's opening Monado warped 72 times a second only, not explained. Pages did not change in the dashboard scenes, unlike in "The wait at a frame's start".
 
 **The game's end.** SteamVR takes some 15 s to go back to its own rate. The driver's word for the panels ended with the game, so they went from 90 to 72 Hz and back; at 104 Hz that would be a power cycle each way. It speaks for them 40 s longer now (`q1_lock_holds`), and at 104 Hz they stay. The same after `encore-cli` and
 `encore-run` were killed hard: the engine ends by itself, vrcompositor is back at the panels' rate within 20 s. A driver that is gone is heard for 2 s only.

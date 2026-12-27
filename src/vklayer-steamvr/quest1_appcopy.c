@@ -168,8 +168,8 @@ static bool qap_init(struct device *d, VkDevice device)
 	VkDescriptorSetLayoutCreateInfo dc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &b};
 	if (r == VK_SUCCESS)
 		r = d->CreateDescriptorSetLayout(device, &dc, NULL, &qap.dsl);
-	const VkPushConstantRange pr = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)};
-	VkPipelineLayoutCreateInfo plc = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &qap.dsl, 1, &pr};
+	const VkPushConstantRange pr[2] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)}, {VK_SHADER_STAGE_FRAGMENT_BIT, 4 * sizeof(float), 4 * sizeof(float)}};
+	VkPipelineLayoutCreateInfo plc = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &qap.dsl, 2, pr};
 	if (r == VK_SUCCESS)
 		r = d->CreatePipelineLayout(device, &plc, NULL, &qap.pl);
 	// the same passes as the copy of a stream's picture (qcs_init), whose framebuffers they share
@@ -312,6 +312,7 @@ static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w
 	if (cb_begin(cb, &bi) != VK_SUCCESS)
 		return VK_NULL_HANDLE;
 	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qap.pipe[linear]);
+	const struct q1_veil_by veil = q1_veil_by(&qs_veil, now_ns());
 	bool first = true;
 	for (int k = 0; k < 2; k++) {
 		const VkDescriptorImageInfo ii = {VK_NULL_HANDLE, t[k].view, t[k].layout};
@@ -323,6 +324,7 @@ static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w
 		const float grow[2] = {0, (float)Q1_APP_EDGE / (float)eye[1]};
 		sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qap.pl, 0, 1, &qap.dset[idx][k], 0, NULL);
 		push(cb, qap.pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(grow), grow);
+		push(cb, qap.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 4 * sizeof(float), sizeof(veil), &veil);
 		viewport(cb, 0, 1, &v);
 		// (in passes of 512 rows, as a stream's: Monado's warp gets the GPU between two of them, qcp_record)
 		for (uint32_t y = y0; y < y0 + rows && y < h; y += 512) {
