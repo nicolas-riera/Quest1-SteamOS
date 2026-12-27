@@ -4,12 +4,14 @@
 //   LD_PRELOAD=/opt/hybris/lib/libbionictls.so DISPLAY=:2 ./test_wsi_x11 [frames] [reload|unused]
 // Clears each frame to a different color, then reads the window back with GetImage.
 // unused: also, that a swapchain that never presented gives the memory of its free images back once its window is gone (12 s),
-// and no other does.
+// and no other does. As a program named steamwebhelper: windows share their first image until they show something, and have their own after that.
+#define _GNU_SOURCE
 #define VK_USE_PLATFORM_XCB_KHR
 #include <vulkan/vulkan.h>
 #include <xcb/xcb.h>
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,7 +200,8 @@ int main(int argc, char **argv)
 	if (argc > 2 && strcmp(argv[2], "unused") == 0) {
 		// 0: never acquired, window destroyed; 1: the same, its window stays; 2: one image acquired, as Steam does, window destroyed;
 		// 3: one image presented, window destroyed
-		static const VkResult want[4] = {VK_ERROR_OUT_OF_DATE_KHR, VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR, VK_SUCCESS};
+		const int park = strcmp(program_invocation_short_name, "steamwebhelper") == 0;
+		const VkResult want[4] = {VK_ERROR_OUT_OF_DATE_KHR, VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR, park ? VK_ERROR_OUT_OF_DATE_KHR : VK_SUCCESS};
 		xcb_window_t w[4];
 		VkSurfaceKHR us[4];
 		VkSwapchainKHR uc[4];
@@ -238,6 +241,33 @@ int main(int argc, char **argv)
 			}
 			DestroySwapchainKHR(dev, uc[k], NULL);
 			DestroySurfaceKHR(inst, us[k], NULL);
+		}
+		if (park) { // a window that stays: its first frame is seen, its next swapchain goes on as any other
+			sci.window = w[1];
+			VkSurfaceKHR s1;
+			CHECK(CreateXcbSurfaceKHR(inst, &sci, NULL, &s1));
+			VkSwapchainCreateInfoKHR u = swci;
+			u.surface = s1;
+			VkSwapchainKHR now1 = VK_NULL_HANDLE;
+			for (int turn = 0; turn < 2; turn++) {
+				u.oldSwapchain = now1;
+				VkSwapchainKHR made;
+				CHECK(CreateSwapchainKHR(dev, &u, NULL, &made));
+				if (now1)
+					DestroySwapchainKHR(dev, now1, NULL);
+				now1 = made;
+				n = 8;
+				CHECK(GetSwapchainImagesKHR(dev, now1, &n, ui[1]));
+				CHECK(AcquireNextImageKHR(dev, now1, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, &idx));
+				CHECK(paint(gdpa, q, cmd, now1, ui[1][idx], idx));
+				sleep(1);
+				const VkResult got = AcquireNextImageKHR(dev, now1, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, &idx), due = turn ? VK_SUCCESS : VK_ERROR_OUT_OF_DATE_KHR;
+				printf("park, swapchain %d: after its first frame %d, %s\n", turn, got, got == due ? "ok" : "FAIL");
+				bad |= got != due;
+			}
+			DestroySwapchainKHR(dev, now1, NULL);
+			DestroySurfaceKHR(inst, s1, NULL);
+			return bad;
 		}
 		if (bad)
 			return 1;

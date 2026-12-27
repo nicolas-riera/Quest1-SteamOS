@@ -7,6 +7,7 @@ import glob
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -111,3 +112,31 @@ def test_one_queue_for_the_browsers(tmp_path):
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-3000:]
     assert subprocess.run([exe], capture_output=True, text=True, timeout=60).stdout == "ok\n"
+
+
+@pytest.mark.parametrize("name", ["test_wsi_x11", "steamwebhelper"])
+def test_windows_that_show_nothing(shim, tmp_path, name):
+    """The shim's own window pictures on a virtual screen: an unused one gives its memory back once its window is gone, and Steam's windows share
+    their first until they show something (quest1_wsi_x11_swapchains.c). The program looks at the pixels too."""
+    cc, out = shim
+    if not ICDS or not LOADERS or not shutil.which("Xvfb"):
+        pytest.skip("no lavapipe (mesa-vulkan-drivers) or no Xvfb")
+    exe = str(tmp_path / name)
+    r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_wsi_x11.c", "-lxcb", "-ldl"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    read, write = os.pipe()
+    screen = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1400x900x24", "-nolisten", "tcp"], pass_fds=[write], stderr=subprocess.DEVNULL)
+    os.close(write)
+    try:
+        with os.fdopen(read) as f:
+            display = f.readline().strip()
+        assert display, "Xvfb did not start"
+        env = dict(os.environ, DISPLAY=":" + display, LD_LIBRARY_PATH=out, QUEST1_VKSHIM_WSI="1", QUEST1_VKSHIM_LAYER="none",
+                   QUEST1_VKSHIM_NEXT=LOADERS[0], VK_DRIVER_FILES=ICDS[0], VK_ICD_FILENAMES=ICDS[0], NODEVICE_SELECT="1")
+        r = subprocess.run([exe, "20", "unused"], env=env, capture_output=True, text=True, timeout=120)
+    finally:
+        screen.terminate()
+        screen.wait(20)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+    assert r.stdout.count(", ok") == (7 if name == "steamwebhelper" else 5), r.stdout

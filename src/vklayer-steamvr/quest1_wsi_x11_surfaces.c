@@ -8,6 +8,7 @@ struct surf {
 	uint32_t magic;
 	xcb_connection_t *conn;
 	xcb_window_t win;
+	int shows; // something was presented to it (park)
 	struct surf *next;
 };
 static struct surf *surfaces;
