@@ -48,6 +48,23 @@ fn by_cable(own: std::net::IpAddr) -> bool {
     own == std::net::Ipv4Addr::new(192, 168, 77, 2)
 }
 
+/// Another network of this PC has the headset's addresses (issue #276): two networks then lead to HOST, and the system may send what is meant for
+/// the headset to the other one. True while the headset has none itself, before an installation, when there is time to say it.
+pub fn addresses_taken() -> bool {
+    if cfg!(test) {
+        return false; // (this PC's own networks are no test's)
+    }
+    // the address this PC would have on its way there, by its routes: nothing is sent
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect((HOST, 9)).and_then(|_| s.local_addr()));
+    own.is_ok_and(|a| taken(a.ip()))
+}
+
+/// Is `own` on a network of the headset's addresses that is not a headset's cable (another one may be plugged in)? Without such a network the
+/// way there is the one to the internet.
+fn taken(own: std::net::IpAddr) -> bool {
+    !by_cable(own) && matches!(own, std::net::IpAddr::V4(v) if v.octets()[..3] == [192, 168, 77])
+}
+
 pub fn link() -> Link {
     #[cfg(test)]
     if true {
@@ -692,6 +709,10 @@ mod tests {
         for a in ["192.168.77.1", "192.168.77.100", "192.168.1.20", "198.18.0.1"] {
             assert!(!by(a), "{a}");
         }
+        // of these, the ones that say before an installation that the addresses are taken
+        let taken = |a: &str| taken(a.parse().unwrap());
+        assert!(taken("192.168.77.1") && taken("192.168.77.100"));
+        assert!(!taken("192.168.77.2") && !taken("192.168.1.20") && !taken("198.18.0.1") && !taken("::1"));
         // what the headset gives, in each of the systems that give it
         for (file, line) in [
             (include_str!("../../../initrd/init"), "\nend 192.168.77.2\n"),

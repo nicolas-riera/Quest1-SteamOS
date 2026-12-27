@@ -13,7 +13,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   Something else may have that address: a router, a virtual machine, a proxy (2026-12-27, a tester's log: the headset still in Horizon OS on
   USB, ssh answering at `192.168.77.1` and nothing behind it, so the app showed SteamOS as installed, and no terminal, files or backup worked). Only a
   connection whose own end is `192.168.77.2` counts, the one address that the headset gives a PC; the log says it when another one answers.
-  Not tried on such a network. A PC that has it and the headset on the same addresses may still not reach the headset once it runs the installer.
+  Not tried on such a network. A PC that has it and the headset on the same addresses may still not reach the headset once it runs the installer. **So the checks say it before anything is erased** (2026-12-27, issue #276): a line "Other networks, 192.168.77.x", orange, with what to do, when
+  this PC has an address of its own in `192.168.77.0/24` that is not the one a headset gives. The system is asked which address it would use on the way there, and nothing is sent. It holds nothing up: most of the time the headset is found all the same. A VPN that leads there through another address is not seen by it.
 - **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
   started for.
 - **A headset that restarts and does not come back on USB** (its boot menu, the installer) is told after 60 s, on the page of a pulled cable: the cable

@@ -57,3 +57,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A game that was closed no longer stays in the menu as if it was still running
 - The performance overlay shows how long the GPU really works on each picture: in a Quest game it said nearly nothing
 - No more small black dots in the sky while the PC's picture comes in, as a stream begins
+- PC app: before an installation it says when another network of your PC has the headset's addresses, and what to do
