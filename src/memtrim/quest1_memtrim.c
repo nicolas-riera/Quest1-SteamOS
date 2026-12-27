@@ -16,7 +16,7 @@
 //
 // It also keeps steamwebhelper's browser process from freeing a VR overlay's texture holder twice
 // (quest1_overlayholder.c), and makes its uploads of the VR pages plain copies (quest1_overlayupload.c); both are
-// included below: one translation unit.
+// included below: one translation unit. And that process's message streams with Steam take memory as they are used (quest1_zerostream.h).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -28,6 +28,7 @@
 
 #include "quest1_overlayholder.c"
 #include "quest1_overlayupload.c"
+#include "quest1_zerostream.h"
 
 #define TRIM_PERIOD_S 15
 #define TRIM_FREE_MB 32
@@ -137,6 +138,9 @@ __attribute__((constructor)) static void init(void)
 		}
 	}
 	overlayupload_on = browser;
-	if (browser)
+	if (browser) {
 		overlayholder_init();
+		fprintf(stderr, "q1-memtrim: Steam's message streams %s\n",
+		        zerostream_init() ? "take memory as used" : "as they were: steamwebhelper is another build");
+	}
 }

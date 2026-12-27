@@ -152,7 +152,7 @@ COMPONENTS = {
                       tests=[], headset="libhybris"),
     "memtrim": dict(owns=["src/memtrim/"], build="host", lang=C,
                     entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])],
-                    tests=["src/memtrim/test_holder_code.c"],
+                    tests=["src/memtrim/test_holder_code.c", "src/memtrim/test_zerostream.c"],
                     headset="Steam's memory use"),
     "smblinks": dict(owns=["src/smblinks/"], build="host", lang=C, entries=[("src/smblinks/smblinks.c", ["-std=gnu11"])],
                      tests=["src/smblinks/test_smblinks.c"], headset="nothing: tried against Samba on a PC (docs/pc-access.md)"),

@@ -4,6 +4,23 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: Steam's own start: 50 MB of zeros
+
+Steam's client and its browser process talk through two rings of 25 MB in `/dev/shm`. The browser makes them and writes zeros over the whole of each, which are zeros already. After a quarter of an hour the messages
+had used 0.2 and 0.7 MB of them. Such a write now gives the pages back instead (`MADV_REMOVE`, `src/memtrim/quest1_zerostream.h`).
+
+Steam started anew for each, dashboard shown, no game, nobody wearing the headset, one round each (`tools/headset-dev/steamsize.py`), read 25 s after the popup was opened three times:
+
+| | before | now |
+| --- | ---: | ---: |
+| Steam's browser process, its share of memory (Pss) | 178 MB | 119 MB |
+| of that the rings | 50 MB | under 1 MB |
+| Steam's bar after its start | 7.1 s | 8.0 s |
+| its popup opened | 1404, 1105, 1209 ms | 1233, 1205, 786 ms |
+
+Beside a game it brings nothing: the zeros had gone to zram by then, where they cost nothing.
+
+
 ## 2026-12-27: q1-hangwatch held 60 MB of locked memory again
 
 It is a real-time program that must run when nothing can be read from storage, so it locks its memory. In Python that was 12 MB of the interpreter and 46 MB of glibc's `locale-archive`, mapped whole
