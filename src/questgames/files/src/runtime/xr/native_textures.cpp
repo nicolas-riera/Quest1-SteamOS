@@ -34,6 +34,10 @@ bool NativeTextures::create(Key key, GLenum target, const ImageDesc& d) {
   own_[key] = std::move(storage);
   return true;
 }
+const native::Storage* NativeTextures::shared(Key key) const {
+  const auto it = own_.find(key);
+  return it != own_.end() && it->second->buffer ? it->second.get() : nullptr;  // (other memory goes from one driver to the other: take, give)
+}
 void NativeTextures::forget(Key key) {
   native::forget(key.second);
   own_.erase(key);

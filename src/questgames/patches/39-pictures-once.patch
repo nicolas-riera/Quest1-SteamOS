@@ -1,0 +1,237 @@
+SteamVR's pictures for a game's eye textures are made once, not for each of a ring's slots, and a layer that the engine draws reads the
+game's texture itself on the headset's own OpenGL ES driver, instead of a copy (docs/quest-games.md, "Memory").
+
+diff --git a/src/runtime/hle/vrapi/drawn_layers.cpp b/src/runtime/hle/vrapi/drawn_layers.cpp
+--- a/src/runtime/hle/vrapi/drawn_layers.cpp
++++ b/src/runtime/hle/vrapi/drawn_layers.cpp
+@@ -190,7 +190,7 @@
+     for (std::size_t i = 0; i < run.layers.size(); ++i)
+       for (std::uint32_t eye = 0; eye < 2; ++eye) {
+         const auto &source = run.sources[i][eye];
+-        auto result = chain.images->external(key(source.image), source.image, source.format, source.layers);
++        auto result = chain.images->external(key(source.image), source.image, source.format, source.layers, source.shared);
+         if (XR_FAILED(result)) return release(result);
+         const auto &where = run.layers[i].eyes[eye].placement;
+         p.draws.push_back({key(source.image), eye, venture::xr::layer_constants(where, views[eye], p.size),
+diff --git a/src/runtime/hle/vrapi/drawn_layers.h b/src/runtime/hle/vrapi/drawn_layers.h
+--- a/src/runtime/hle/vrapi/drawn_layers.h
++++ b/src/runtime/hle/vrapi/drawn_layers.h
+@@ -47,6 +47,7 @@
+     VkImage image{};
+     VkFormat format{};
+     std::uint32_t layers = 1;
++    bool shared = false;  // Encore: the game's own texture, in the layout that OpenGL and Vulkan share
+   };
+   using Sources = std::function<XrResult(TextureSwapChain *, int slot, bool inhibit_srgb, Source &)>;
+   // Fetches every eye's source. A layer whose source the host cannot have
+diff --git a/src/runtime/hle/vrapi/state.h b/src/runtime/hle/vrapi/state.h
+--- a/src/runtime/hle/vrapi/state.h
++++ b/src/runtime/hle/vrapi/state.h
+@@ -36,10 +36,12 @@
+   // displayed use: smaller than the ring for an eye past the reported eye size
+   // (presentation_size in swapchains.cpp). Zero until then.
+   VkExtent2D present{};
++  bool drawn_from = false;  // Encore: drawn layers read the game's textures themselves (Submission::source)
+   static constexpr std::size_t sampled = 2, encoded = 4, chains_per_slot = 8;
+-  std::size_t host_chain(int slot, bool bottom_up, bool sample = false, bool inhibit_srgb = false) const {
++  // Encore: `place`: which of the ring's slots it is among those of one submission (encore/places.h), and no longer the slot itself.
++  std::size_t host_chain(int place, bool bottom_up, bool sample = false, bool inhibit_srgb = false) const {
+     const bool encoded_bytes = inhibit_srgb && desc.srgb_format() != desc.vk_format;
+-    return std::size_t(slot) * chains_per_slot + (bottom_up ? 1 : 0) +
++    return std::size_t(place) * chains_per_slot + (bottom_up ? 1 : 0) +
+            (sample ? sampled : 0) + (encoded_bytes ? encoded : 0);
+   }
+   // VrApi does not document initial sampler values. Use linear/edge sampling
+diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapchains.cpp
+--- a/src/runtime/hle/vrapi/swapchains.cpp
++++ b/src/runtime/hle/vrapi/swapchains.cpp
+@@ -3,6 +3,7 @@
+ #include "xr/dev_dump.h"
+ #include "encore/crash.h"
+ #include "encore/outcome.h"
++#include "encore/places.h"
+ #include "common/log.h"
+ #include "core/wait.h"
+ #include "gfx/gpu_device.h"
+@@ -284,6 +285,7 @@
+   }
+   ~Submission() { if (batched || !releases.empty()) finish(); }
+   std::set<XrSwapchain> copied;
++  encore::Places places;  // Encore: of a ring's slots, for Ring::host_chain
+   std::map<std::pair<TextureSwapChain *, std::size_t>, DrawnLayers::Source> sampled;
+   const FenceMap *fences = nullptr;
+   // The desktop mirror shows the first projection layer's chosen eye.
+@@ -358,11 +360,21 @@
+     if (slot < 0 || std::size_t(slot) >= ring.textures.size())
+       return XR_ERROR_INDEX_OUT_OF_RANGE;
+     if (ring.desc.samples != 1) return XR_ERROR_FEATURE_UNSUPPORTED;
+-    const auto chain = ring.host_chain(slot, false, true, encoded);
++    const auto chain = ring.host_chain(places.of(&ring, slot), false, true, encoded);
+     if (auto held = sampled.find({token, chain}); held != sampled.end()) {
+       out = held->second;
+       return XR_SUCCESS;
+     }
++    // Encore: the texture itself where Vulkan sees it. A copy was three pictures of its size: V-Speedway's sky, 8192x4096, had SteamVR refuse
++    // 402 MB each time, and no frame of the game's was ever shown (2026-12-27).
++    const bool as_srgb = encoded && ring.desc.srgb_format() != ring.desc.vk_format;
++    if (const auto own = ring.converted[slot] ? VK_NULL_HANDLE : xr_images()->shared_image(ring.textures[slot], as_srgb)) {
++      if (auto r = xr_images()->hand_over(ring.textures[slot], fence); XR_FAILED(r)) return r;
++      ring.drawn_from = true;
++      out = {own, as_srgb ? ring.desc.srgb_format() : ring.desc.vk_format, ring.desc.layers * ring.desc.face_count, true};
++      sampled[{token, chain}] = out;
++      return XR_SUCCESS;
++    }
+     auto r = ensure_host_chain(ring, chain);
+     if (XR_FAILED(r))
+       return r;
+@@ -412,7 +424,7 @@
+           }
+       ring.present = presentation_size(ring, rect, projection);
+     }
+-    const auto chain = ring.host_chain(slot, bottom_up, false, inhibit_srgb);
++    const auto chain = ring.host_chain(places.of(&ring, slot), bottom_up, false, inhibit_srgb);
+     auto r = ensure_host_chain(ring, chain);
+     if (XR_FAILED(r))
+       return r;
+@@ -534,6 +546,14 @@
+   std::optional<Submission> submission_;
+   DrawnLayers drawn_;
+ };
++// Encore: textures that drawn layers read themselves are about to go.
++void forget_drawn_from(std::span<const std::uint32_t> textures) {
++  std::vector<VkImage> read;
++  for (auto texture : textures)
++    for (bool encoded : {false, true})
++      if (auto image = xr_images()->shared_image(texture, encoded)) read.push_back(image);
++  forget_drawn_sources(read);
++}
+ // An adopted application texture leaving `slot`: XrImages stops copying from
+ // it unless another slot still holds it.
+ void forget_adopted(std::uint32_t texture, const Ring *ring, int slot) {
+@@ -549,7 +569,7 @@
+ // texture's size and format: its own slots are made again, and the application's textures in
+ // other slots are adopted again at the new size. The caller holds the GPU queue lock.
+ bool fit_ring_to_texture(Ring &ring, std::uint32_t handle) {
+-  if (ring.present.width ||
++  if (ring.present.width || ring.drawn_from ||
+       std::any_of(ring.host.begin(), ring.host.end(), [](const HostChain &h) { return h.handle != XR_NULL_HANDLE; }))
+     return false;
+   std::uint32_t width = 0, height = 0;
+@@ -678,6 +698,7 @@
+       h.handle = {};
+       h.images.clear();
+     }
++  if (it->second->drawn_from) forget_drawn_from(it->second->textures);
+   std::vector<std::uint32_t> owned;
+   for (std::size_t i = 0; i < it->second->textures.size(); ++i)
+     if (it->second->owned[i])
+@@ -762,9 +783,10 @@
+     failure(ring_texture ? "SetTextureSwapChainHandle ring texture" : "SetTextureSwapChainHandle texture", invalid);
+     return;
+   }
+-  if (ring.owned[index])
++  if (ring.owned[index]) {
++    if (ring.drawn_from) forget_drawn_from(std::span(&ring.textures[index], 1));
+     xr_images()->destroy_ring(std::span(&ring.textures[index], 1));
+-  else if (ring.adopted[index])
++  } else if (ring.adopted[index])
+     forget_adopted(ring.textures[index], &ring, index);
+   ring.textures[index] = handle;
+   ring.owned[index] = false;
+diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
+--- a/src/runtime/xr/angle_images.cpp
++++ b/src/runtime/xr/angle_images.cpp
+@@ -616,6 +616,20 @@
+       if (gfx::native_gles::active()) native.forget({current.get(), name});
+     }
+   }
++  VkImage shared_image(std::uint32_t name, bool encoded) override {
++    const auto current = gfx::native_gles::active() ? group() : nullptr;
++    const auto* own = current ? native.shared({current.get(), name}) : nullptr;
++    return !own ? VK_NULL_HANDLE : encoded ? own->srgb : own->image;
++  }
++  XrResult hand_over(std::uint32_t name, std::uint64_t fence) override {
++    std::unique_lock queue(gfx::gpu_device().queue_lock);
++    const auto current = group();
++    if (!current) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
++    gfx::preserve_gl_errors();
++    if (auto r = wait_producer_sync(fence); XR_FAILED(r)) return r;
++    std::string why;
++    return gfx::native_gles::hand_over(&why, native.shared({current.get(), name})) ? XR_SUCCESS : error(why.c_str());
++  }
+   XrResult copy_to_image(std::uint32_t name, VkImage image, const ImageDesc &d,
+                          std::uint64_t fence, bool bottom_up) override {
+     if (vulkan::timing_enabled())
+diff --git a/src/runtime/xr/sphere_images.cpp b/src/runtime/xr/sphere_images.cpp
+--- a/src/runtime/xr/sphere_images.cpp
++++ b/src/runtime/xr/sphere_images.cpp
+@@ -46,6 +46,7 @@
+     VkExtent2D extent{};
+     std::uint32_t layers = 1;
+     bool external = false;  // image owned elsewhere, in COLOR_ATTACHMENT_OPTIMAL between renders
++    VkImageLayout resting = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // Encore: an external one's, between renders
+     bool filled = false;    // copied into at least once
+     bool readable = false;  // SHADER_READ_ONLY_OPTIMAL since its last fill
+   };
+@@ -339,7 +340,7 @@
+   if (auto found = impl_->sources.find(key); found != impl_->sources.end())
+     found->second.filled = true, found->second.readable = false;
+ }
+-XrResult SphereImages::external(std::uintptr_t key, VkImage image, VkFormat format, std::uint32_t layers) {
++XrResult SphereImages::external(std::uintptr_t key, VkImage image, VkFormat format, std::uint32_t layers, bool shared) {
+   auto &s = *impl_;
+   if (s.failed) return XR_ERROR_RUNTIME_FAILURE;
+   try {
+@@ -369,6 +370,7 @@
+     source.format = format;
+     source.layers = layers;
+     source.external = true;
++    if (shared) source.resting = VK_IMAGE_LAYOUT_GENERAL;
+     try {
+       s.describe(source);
+     } catch (...) {
+@@ -433,7 +435,7 @@
+       auto found = s.sources.find(draw.source);
+       if (found == s.sources.end() || !found->second.filled || found->second.readable) continue;
+       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+-      b.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++      b.oldLayout = found->second.resting;
+       b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+       b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+       b.image = found->second.image;
+@@ -479,7 +481,7 @@
+       if (found == s.sources.end() || !found->second.external || !found->second.readable) continue;
+       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+       b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+-      b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++      b.newLayout = found->second.resting;
+       b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+       b.image = found->second.image;
+       b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, found->second.layers};
+diff --git a/src/runtime/xr/sphere_images.h b/src/runtime/xr/sphere_images.h
+--- a/src/runtime/xr/sphere_images.h
++++ b/src/runtime/xr/sphere_images.h
+@@ -51,7 +51,8 @@
+   void filled(std::uintptr_t key);
+   // An image owned elsewhere, all its `layers` sampled, in
+   // COLOR_ATTACHMENT_OPTIMAL whenever render() is called with it.
+-  XrResult external(std::uintptr_t key, VkImage, VkFormat, std::uint32_t layers);
++  // Encore: `shared`: in GENERAL instead, a texture of the game's on the headset's own OpenGL ES driver.
++  XrResult external(std::uintptr_t key, VkImage, VkFormat, std::uint32_t layers, bool shared = false);
+   // Frees the sources not named here.
+   void retain(std::span<const std::uintptr_t> keys);
+   // Frees the external sources of these images (before they are destroyed).
+diff --git a/src/runtime/xr/xr_images.h b/src/runtime/xr/xr_images.h
+--- a/src/runtime/xr/xr_images.h
++++ b/src/runtime/xr/xr_images.h
+@@ -106,6 +106,10 @@
+   virtual XrResult update_sampler(std::span<const std::uint32_t>, const ImageDesc&,
+                                   const SamplerOpenGLES&) { return XR_SUCCESS; }
+   virtual bool application_uses_gles() const { return false; }
++  // Encore: a game's texture as Vulkan sees it, without a copy, `encoded`: its bytes read as sRGB; and what was drawn into it, for what is
++  // submitted from then on. None: copy_to_image.
++  virtual VkImage shared_image(std::uint32_t, bool) { return VK_NULL_HANDLE; }
++  virtual XrResult hand_over(std::uint32_t, std::uint64_t) { return XR_ERROR_FEATURE_UNSUPPORTED; }
+   virtual bool begin_handoff_batch() { return false; }
+   virtual XrResult end_handoff_batch() { return XR_SUCCESS; }
+   // Drop cached bridge objects before the runtime destroys their VkImages.

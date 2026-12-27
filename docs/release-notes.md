@@ -63,3 +63,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: a game started within seconds after another one no longer runs with SteamVR's menu open over it, much slower than it should
 - The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game
 - Encore: a game is made ready as it is installed, so its first start no longer shows nothing for up to two minutes
+- Encore: games of the Quest's first years take about 80 MB less memory
+- Encore: V-Speedway and other games with a picture all around you no longer stay black

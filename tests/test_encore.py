@@ -1300,6 +1300,23 @@ def test_encore_cli_and_the_setup_give_a_game_the_same_key(build_native, setup):
     exe = build_native('#include "encore/rules.h"\n#include <cstdio>\n' + r"""
     int main() {
         std::printf("%s %s %llu", encore::vr_key("10001", 1234567890u).c_str(), encore::vr_key("10001", 0).c_str(),
+def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
+    exe = build_native('#include "encore/places.h"\n#include <cassert>\n#include <cstdio>\n' + r"""
+    int main() {
+        int left, right;
+        for (int slot : {0, 1, 2}) {  // three frames, each with the slot that the game drew last, for both eyes and in two layers
+            encore::Places frame;
+            assert(frame.of(&left, slot) == 0 && frame.of(&left, slot) == 0 && frame.of(&right, slot) == 0);
+        }
+        encore::Places frame;  // two pictures of one ring in one frame: each needs a chain
+        assert(frame.of(&left, 2) == 0 && frame.of(&left, 0) == 1 && frame.of(&left, 2) == 0 && frame.of(&left, 1) == 2 && frame.of(&right, 1) == 0);
+        std::puts("ok");
+    }""", lang="c++", flags=["-std=c++20", "-UNDEBUG", "-I" + str(GAMES / "files/src")])
+    assert subprocess.run([exe], capture_output=True, text=True, timeout=10).stdout == "ok\n"
+    patch = (GAMES / "patches/39-pictures-once.patch").read_text(encoding="utf-8")
+    assert patch.count("+    const auto chain = ring.host_chain(places.of(&ring, slot), ") == 2
+
+
                     (unsigned long long)encore::steam_game_id(1234567890u));
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     out = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10).stdout.split()

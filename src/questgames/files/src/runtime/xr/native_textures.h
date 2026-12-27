@@ -19,6 +19,7 @@ class NativeTextures {
   // Storage that Vulkan sees, for a new name bound to `target`. False: it has none; give it ordinary storage.
   bool create(Key key, GLenum target, const ImageDesc& d);
   void forget(Key key);
+  const gfx::native_gles::Storage* shared(Key key) const;  // the game's texture itself, if both drivers have the same picture of it
   // The texture (its own memory, or a copy of it: one of the game's own, a cube) into an image of SteamVR's.
   XrResult copy(Key key, GLenum target, const ImageDesc& d, VkImage image, bool bottom_up);
   // OpenXR's way: when the game releases its texture `key`, Vulkan may read it, later: the texture itself, or a copy, a picture a layer.

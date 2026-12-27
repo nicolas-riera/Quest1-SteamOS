@@ -668,6 +668,12 @@ Synth Riders, started four times from Steam with 609 to 1222 MB available, was e
 which cannot be compressed. **2026-12-27:** it now comes to a first picture, 61 s after its start with 286 MB available, stands still there, and reads its own code back from storage 1000 to 3600 times a second. The headset froze and started again 60 s after it began, for a fault in the kernel that this brings out
 (docs/kernel-security.md, "A freeze under memory pressure that was the kernel's own fault"). `q1-memguard` ends a game that goes on like that for 15 s.
 
+**Three pictures of an eye, not nine (2026-12-27).** A game of VrApi's (the interface of the first Quest games) draws into three textures in turn. Venture gave each its own chain of SteamVR's, and SteamVR makes three pictures for a chain: nine, of 1216x1344 for each eye, 118 MB where 39 do, and
+again as much for each other way a layer was shown. A chain now belongs to the place of a slot in a submission (`encore/places.h`, `patches/39-pictures-once.patch`), which is the first one for nearly every game. Retropolis, Elixir and V-Speedway: one chain where there were three [M].
+
+**A layer that the engine draws reads the game's texture itself (2026-12-27).** SteamVR shows no layer around the player (equirect), so the engine draws those into the picture. It read them from a chain of SteamVR's too, which took a copy each frame: V-Speedway's sky is 8192x4096, SteamVR refused its 402 MB every time, and
+nothing of the game was ever shown. On the headset's own OpenGL driver Vulkan sees the game's textures already, so the sky is read where it is (`shared_image`): V-Speedway shows 70 to 71 pictures a second, its first after 37 s [M].
+
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
 anyway, in 0.7 to 0.9 s on a thread of its own, and the heap gives back what it does not use (patch 24). Three starts of three without a stall in the song [M]. The stall of 1.2 to 1.4 s while a song is loaded, 1 to 2 s before it begins, is the game's own and as long as before.
