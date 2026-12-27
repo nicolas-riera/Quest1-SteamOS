@@ -4,7 +4,7 @@
 # app/Quest1-SteamOS.dmg on macOS (one bundle for Apple silicon and Intel). All need Rust, nasm, curl, Python 3; Linux also libfontconfig1-dev and pkg-config, macOS Xcode's command
 # line tools and Rust's two Apple targets. Google's platform-tools (adb, fastboot) are fetched, checked and put inside; never
 # committed.
-# usage: app/build.sh [version]        app/build.sh tools: fetches platform-tools only
+# usage: app/build.sh [version | test-COMMIT]        app/build.sh tools: fetches platform-tools only
 set -e
 cd "$(dirname "$0")"
 V=${1:-dev}
@@ -51,7 +51,7 @@ if [ $OS = macos ]; then
 	for s in 16 32 128 256; do sips -z $s $s assets/icon.png --out "$W/icon.iconset/icon_${s}x$s.png" >/dev/null; done
 	for s in 16 32 128; do sips -z $((s * 2)) $((s * 2)) assets/icon.png --out "$W/icon.iconset/icon_${s}x$s@2x.png" >/dev/null; done
 	iconutil -c icns "$W/icon.iconset" -o "$C/Resources/icon.icns"
-	case $V in dev) N=0.0.0 ;; *) N=$V ;; esac
+	case $V in dev | test-*) N=0.0.0 ;; *) N=$V ;; esac
 	# LSUIElement: the process macOS starts only watches the one with the window (main.rs), and would bounce in the Dock for ever;
 	# the window's own process shows there all the same
 	cat > "$C/Info.plist" <<E

@@ -620,7 +620,22 @@ fn main() {
             a.set_operation_done(true);
             a.set_operation_folder(true);
         })),
-        ("settings", Page::Headset, Box::new(|a| a.set_settings_open(true))),
+        (
+            "app-updated",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_updated(tf("app-updated", &["0.1.1"]).into());
+                a.set_app_told(true);
+            }),
+        ),
+        (
+            "settings",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_told(false);
+                a.set_settings_open(true);
+            }),
+        ),
     ];
     // the installing page as the headset's LED colours its bar (installer/agent.py): the two ends of the fade and half way,
     // its rainbow, and the end's green and red

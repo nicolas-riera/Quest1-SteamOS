@@ -14,7 +14,14 @@ pub struct Settings {
     pub language: String,
     /// 0 the system's, 1 dark, 2 light.
     pub look: i32,
+    /// The headset's channel: the test versions of SteamOS.
     pub test_versions: bool,
+    /// The app's own. None: nobody chose, it stays what it is (update::tests).
+    pub app_test: Option<bool>,
+    /// The app that ran last, "" before 0.1.1, which kept nothing of it.
+    pub app_ran: String,
+    /// The sha256 of what the last update of the app put in place.
+    pub app_sum: String,
     pub backups: PathBuf,
     pub logs: bool,
     /// The welcome was seen and SteamOS is on a headset: the app opens on it.
@@ -55,6 +62,9 @@ impl Default for Settings {
             language: String::new(),
             look: 0,
             test_versions: false,
+            app_test: None,
+            app_ran: String::new(),
+            app_sum: String::new(),
             backups: sys::documents().join("Quest1-SteamOS"),
             logs: true,
             installed: false,
@@ -217,6 +227,11 @@ fn write<T: Serialize>(name: &str, v: &T, sure: bool) {
     if std::fs::File::create(&new).and_then(whole).is_ok() {
         let _ = std::fs::rename(new, p);
     }
+}
+
+/// Has an app run here before?
+pub fn kept() -> bool {
+    sys::config_dir().join("settings.json").exists()
 }
 
 pub fn load() -> Settings {

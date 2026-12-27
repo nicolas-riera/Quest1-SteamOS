@@ -157,6 +157,22 @@ export component Main inherits Window {
         words := Label { text: App.flash; wrap: no-wrap; font-weight: 600; }
     }
 
+    // The app is a newer one than the last time: the line comes from under the window's edge, stays a while and goes back there
+    Rectangle {
+        property <float> up: App.app-told && root.dark < 0.01 ? 1 : 0;
+        animate up { duration: 450ms; easing: Ease.soft; }
+        y: root.height - self.up * (self.height + 24px);
+        width: min(told.preferred-width + 48px, root.width - 32px);
+        height: told.preferred-height + 28px;
+        visible: self.up > 0.001;
+        border-radius: 6px;
+        background: Theme.deep;
+        border-width: 1px;
+        border-color: Theme.accent;
+        told := Label { width: min(self.preferred-width, root.width - 80px); text: App.app-updated; font-weight: 600; horizontal-alignment: center; }
+        Timer { interval: 6s; running: App.app-told && root.dark < 0.01; triggered => { App.app-told = false; } }
+    }
+
     // (the black stays until its own fade has ended: App.intro is 0 as soon as the fade begins)
     property <float> dark: App.intro;
     animate dark { duration: App.intro > 0 ? 0ms : 900ms; easing: ease; }

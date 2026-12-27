@@ -116,6 +116,14 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   and, on the headset's page, for an update (app/README.md, "Installing what you built"), unless it is the one the headset
   runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
+- **Its versions are chosen apart from SteamOS'** (2026-12-27): in the settings, "SteamOS versions" is what the headset is offered, "App versions" what
+  the app becomes, "Stable" or "Test". A change takes effect as the settings are closed. A test build says so ("test-" and its commit) and stays on the test
+  versions until somebody chooses, so one that was fetched by hand is not made a release at its first start; back on "Stable" it becomes the last
+  release, older or not. The test version keeps the app of an older commit when nothing of the app changed since, so the files are compared, by
+  their sha256, and not the commits (`app/src/update.rs`, `becomes`). The command line follows the same setting.
+- **A line says that it was updated**, and to which version: once, at the bottom of the window, for 6 s, then it slides out. Also after 0.1.0, which
+  kept no version of itself, and after a version that was put in place by hand; not at the very first start.
+  Not tried yet: the test version has the app from the next push on, so no app has updated itself to one.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset in its bootloader (`PID_0081`). Until
   2026-12-26 Android's `PID_0186` was asked for too, which only a later driver has, of Meta's own programs: a PC without those never got past the page (#266,
   Windows 10). Once Windows has taken the driver the page does not come back, whatever the search says.

@@ -43,6 +43,15 @@ def test_what_the_builds_run_is_in_the_plan():
     assert scripts and scripts <= set(plan.BOOT + plan.NATIVE)
 
 
+def test_the_app_of_the_test_version_says_that_it_is_one():
+    # without it the app is "dev", which never updates itself (app/src/update.rs, built_to_test)
+    wf = (ROOT / '.github/workflows/prebuilt.yml').read_text(encoding='utf-8')
+    assert 'sh app/build.sh "test-${GITHUB_SHA::7}"' in wf
+    assert 'strip_prefix("test-")' in (ROOT / 'app/src/update.rs').read_text(encoding='utf-8')
+    # a bundle's version is numbers only on macOS
+    assert 'dev | test-*) N=0.0.0' in (ROOT / 'app/build.sh').read_text(encoding='utf-8')
+
+
 def test_a_plan_that_crashes_fails_its_step():
     wf = (ROOT / '.github/workflows/prebuilt.yml').read_text(encoding='utf-8')
     step = wf[wf.index('- id: plan'):wf.index('\n  boot:')]

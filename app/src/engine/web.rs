@@ -309,6 +309,18 @@ fn pour(r: Answer, to: &mut std::fs::File, h: &mut Sha256, mut n: u64, stop: &St
     }
 }
 
+/// The sha256 of what it reads.
+pub fn sum(mut from: impl Read) -> std::io::Result<String> {
+    let mut h = Sha256::new();
+    let mut b = vec![0; 1 << 20];
+    loop {
+        match from.read(&mut b)? {
+            0 => return Ok(hex(&h.finalize())),
+            n => h.update(&b[..n]),
+        }
+    }
+}
+
 /// What a release is called and says of itself.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Release {

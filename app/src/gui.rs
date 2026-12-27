@@ -2903,6 +2903,20 @@ fn wire(ui: &Main) {
             s.show_channel();
         });
     });
+    a.on_set_app_channel(|i| {
+        with(|s| {
+            s.settings.app_test = Some(i == 1);
+            settings::save(&s.settings);
+        });
+    });
+    // once the settings are closed, and not under the hand of somebody who only looks at the list
+    a.on_settings_closed(|| {
+        if let Some((s, page)) = with(|s| (s.settings.clone(), s.page))
+            && APP_CHANNEL.swap(crate::update::tests(&s), Ordering::Relaxed) != crate::update::tests(&s)
+        {
+            update_app(s, move |s| s.turn(page, 0));
+        }
+    });
     a.on_set_installs(|i| {
         with(|s| {
             s.dev = i == 2;
@@ -3254,7 +3268,8 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             })
             .select()?;
     }
-    let s = settings::load();
+    let kept = settings::kept();
+    let mut s = settings::load();
     lang::choose(&s.language);
     logs::enable(s.logs);
     logs::line(&format!("Quest1-SteamOS {} starts", crate::VERSION));
@@ -3269,6 +3284,14 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_look(s.look);
     a.set_logs(s.logs);
     a.set_channel(s.test_versions as i32);
+    a.set_app_channel(crate::update::tests(&s) as i32);
+    APP_CHANNEL.store(crate::update::tests(&s), Ordering::Relaxed);
+    if crate::update::is_new(kept, &s.app_ran, crate::VERSION) {
+        a.set_app_updated(tf("app-updated", &[crate::update::name()]).into());
+        a.set_app_told(true);
+    }
+    s.app_ran = crate::VERSION.into();
+    settings::save(&s);
     let local = web::local();
     let dev = local.is_some();
     a.set_local(local.map_or(String::new(), |l| l.1).into());
@@ -3374,15 +3397,19 @@ fn update_first(first: bool) {
     } else if first {
         with(|s| intro(&s.ui()));
     }
-    if crate::VERSION == "dev" {
-        return;
+    if let Some(s) = with(|s| s.settings.clone()) {
+        update_app(s, open);
     }
+}
+
+/// The channel that the app was last looked for in.
+static APP_CHANNEL: AtomicBool = AtomicBool::new(false);
+
+/// The app becomes the one of its channel, if it is not. `back`: to where it was, when it could not.
+fn update_app(settings: Settings, back: impl FnOnce(&mut State) + Send + 'static) {
     std::thread::spawn(move || {
-        let Ok(r) = web::release(web::Channel::Stable) else { return };
-        if !web::later(&r.tag, crate::VERSION) || r.app.is_none() {
-            return;
-        }
-        let tag = r.tag.clone();
+        let Some(r) = crate::update::wanted(&settings) else { return };
+        let tag = r.name();
         // GitHub may answer half a minute later: something may run on the headset by then, and the app would end under it
         let (say, may) = std::sync::mpsc::channel();
         post(move |s| {
@@ -3413,7 +3440,12 @@ fn update_first(first: bool) {
         });
         match done {
             Ok(()) => {
-                post(|s| s.ui().global::<App>().set_job_state(t("app-update-restart").into()));
+                let sum = r.app.map(|a| a.2).unwrap_or_default();
+                post(|s| {
+                    s.settings.app_sum = sum;
+                    settings::save(&s.settings);
+                    s.ui().global::<App>().set_job_state(t("app-update-restart").into());
+                });
                 std::thread::sleep(Duration::from_millis(600));
                 crate::update::AGAIN.store(true, Ordering::Relaxed);
                 let _ = slint::invoke_from_event_loop(|| {
@@ -3422,7 +3454,7 @@ fn update_first(first: bool) {
             }
             Err(e) => {
                 logs::line(&format!("app update: {}", e.english()));
-                post(open);
+                post(back);
             }
         }
     });

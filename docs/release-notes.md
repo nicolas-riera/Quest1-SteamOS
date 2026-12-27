@@ -23,6 +23,8 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **UwU+**, a language of the PC app
 - **PlayStation VR2 Sense controllers**, paired over Bluetooth and tracked by the headset's cameras
 - **Dark passthrough**: a switch in the settings shows the room dark, with the lights of your controllers shining in it
+- **The PC app's own versions**, stable or test, chosen in its settings apart from the headset's
+- **The PC app says when it was updated**, and to which version
 
 ## Fixes
 

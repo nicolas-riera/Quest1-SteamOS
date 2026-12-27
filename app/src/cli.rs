@@ -100,7 +100,7 @@ pub fn run(args: &[String]) -> ExitCode {
     o.rest.splice(0..0, words.into_iter().skip(1));
     crate::update::clean();
     if settings::running().is_none() && settings::updating().is_none() {
-        own_update();
+        own_update(&mut set);
     }
     let mut c = Cli { set, o, version_known: false };
     let r = match command.as_str() {
@@ -159,14 +159,14 @@ fn help() {
 }
 
 /// The program is made the last one before anything else, as the window's; it goes on by itself in the new one.
-fn own_update() {
-    if crate::VERSION == "dev" {
-        return;
-    }
-    let Ok(r) = web::release(web::Channel::Stable) else { return };
-    if web::later(&r.tag, crate::VERSION) && r.app.is_some() {
-        println!("{}", tf("app-update-get", &[&r.tag]));
+fn own_update(set: &mut Settings) {
+    if let Some(r) = crate::update::wanted(set) {
+        println!("{}", tf("app-update-get", &[&r.name()]));
         if crate::update::replace(&r, |_, _| {}).is_ok() {
+            // (not `set`, which holds what this command line asked for)
+            let mut s = settings::load();
+            s.app_sum = r.app.map(|a| a.2).unwrap_or_default();
+            settings::save(&s);
             use std::os::unix::process::CommandExt;
             let me = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
             if let Some(me) = me {

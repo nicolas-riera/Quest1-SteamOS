@@ -124,6 +124,9 @@ export global App {
     in property <[image]> wall;
     in property <float> wall-gap; // between two covers, in widths of one
     in-out property <int> channel; // 0 stable, 1 test
+    in-out property <int> app-channel; // the app's own
+    in property <string> app-updated;   // "The app was updated to version 1.0.1"
+    in-out property <bool> app-told;    // that line is there; it goes by itself
     in property <string> operation-title;
     in property <string> operation-end;
     in property <string> operation-button;
@@ -240,6 +243,8 @@ export global App {
     callback set-language(int);
     callback set-look(int);
     callback set-channel(int);
+    callback set-app-channel(int);
+    callback settings-closed();
     callback set-installs(int);
     callback set-logs(bool);
     callback see-first-start();

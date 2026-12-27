@@ -70,7 +70,8 @@ that all versions share. That is why an update can be interrupted, and why going
 A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
 sources) and the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` (Linux, the window), `q1steamos` (Linux, the command line
 alone) and `Quest1-SteamOS.dmg`. The test version has the same files (the app since 2026-12-27: until then a change of the app alone made no new test
-version, and no release could be made before `prebuilt` was run by hand); its app has no number ("dev") and is not offered updates. There is no
+version, and no release could be made before `prebuilt` was run by hand); its app says its commit instead of a
+number ("test-20e3696") and updates itself to the next one, unless "App versions" says otherwise in its settings (app.md). There is no
 image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
 from its owner.
 

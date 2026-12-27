@@ -261,7 +261,8 @@ jobs:
         with:
           workspaces: app
       - run: sh tools/ci/app-tools.sh
-      - run: sh app/build.sh
+      # (its commit is its version: the app then knows that it is a test build, app/src/update.rs)
+      - run: sh app/build.sh "test-${GITHUB_SHA::7}"
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ matrix.os }}
