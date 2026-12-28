@@ -423,7 +423,11 @@ With a head that does not move at all, 100 s: 48.4 and 59.7. With SteamVR's menu
 
 **What is left to 72**: the GPU is full. In ms of each 13.9: the game 7.2 to 7.5 (9.1 a picture), the warp 4.3 (3.5 each, 90 a second), vrcompositor 1.4, the copy 0.6. The warp costs the same with Monado of 2026-12-26 and with the walls hidden.
 (Later that day: this bench had the panels' pictures uncompressed, which a headset has not, so its warp was dearer than the real one, and the warp has become a quarter
-cheaper since: docs/direct-scanout.md, "so does Monado". The song is to be measured again.)
+cheaper since: docs/direct-scanout.md, "so does Monado".)
+
+**What a harder song waits for (2026-12-28).** "Power of the Saber Blade" on Expert+ (Original Soundtrack Vol. 6), without that mistake: 66 to 68 pictures a second, 59 to 65 in the worst 5 s, with a quarter of the GPU's time free. The game's main thread is what holds it back: 83 % of a core
+of its own, at 2.3 GHz all the time, and never kept waiting for it (0.5 %). Of what that thread does, 55 % is Unity's own library, 13 % the game's code, 11 % the engine (nearly all of it the way of each call from the game into it), 5 % SteamVR's client library, 4 % the C library [M, `perf`, 8 s].
+Unity's job threads are ready to run and wait for a core half of the time; at the frame threads' priority, by turns of 15 s in one song, the game made no more pictures (68.5, 69.4 without) [M].
 
 Two traps of this bench. A head that does not move is not somebody's: Monado then keeps a picture instead of drawing it again (18 of 90 a second), and vrcompositor draws the walls itself. And `vrdash` with a word it does not know opens the dashboard.
 

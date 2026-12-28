@@ -224,8 +224,20 @@ The picture is the same: SteamVR's home moves by itself, 1.7 to 1.9 steps of 255
 of the same moment, one of each, are 0.26 apart (`QUEST1_WARP_USAGE=0`, compared on the headset). No late commit and no GPU fault of Monado's.
 
 **The heavy song of docs/quest-games.md, "Every second frame", was measured with too dear a warp**: that bench had `QUEST1_WARP_USAGE=0` on, which only
-snapshots need and which takes the compression off the panels' pictures. The 4.3 ms of warp there are some 2.8 on a headset as it is installed, and 2.2 now
-[G, from the menu's figures at 72 Hz]. The song itself was not measured again.
+snapshots need and which takes the compression off the panels' pictures. The 4.3 ms of warp there are 2.7 on a headset as it is installed, and 2.1 now.
+
+A harder song, "Power of the Saber Blade" on Expert+: panels at 90 Hz, SteamVR at 72, simulated hands that move but cut few notes, the same 100 s, the
+game started anew each time. GPU times are ms of each 13.9 ms period, one second in ten [M]:
+
+| in this order | tiled | direct | tiled | direct |
+| --- | ---: | ---: | ---: | ---: |
+| all of the GPU | 10.77 | 10.14 | 10.87 | 10.09 |
+| Monado | 2.70 | 2.09 | 2.74 | 2.05 |
+| the game's pictures a second, average | 66.3 | - | 67.7 | 68.4 |
+| the same, the worst 5 s | 59.3 | - | 62.6 | 64.5 |
+
+(The second run was stopped before its end: GPU times only.) The GPU's part is sure. The pictures' is not: the two runs without differ by more than the last two
+do. The GPU has a quarter of its time free there, and what holds the game back is its main thread, 83 % of a core at its highest clock (docs/quest-games.md).
 
 Looked at on the way, for the two copies that a game's picture goes through (the engine's 1.0 ms, the layer's 1.07) [M]: the `pow()`s of the layer's are
 free (1.36 ms with, 1.30 without, alone on the GPU); the textures shared with SteamVR are compressed (13169484 bytes for 13074432 of pixels);
