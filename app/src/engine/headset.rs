@@ -2,6 +2,7 @@
 //! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
 use super::web::Channel;
 use super::{Fault, Res, Stop, Tell, other};
+use crate::lang::t;
 use crate::sys;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -254,6 +255,8 @@ pub struct State {
     pub previous: String,
     pub previous_release: String,
     pub asleep: bool,
+    /// Its controllers that do nothing because of their old firmware: the hand and the version of each.
+    pub old_pads: Vec<(String, String)>,
     /// A version that was tried and not kept.
     pub failed: String,
     pub next: String,
@@ -263,6 +266,15 @@ pub struct State {
 /// a quarter of a minute later (the owner changed the page and came back for that, 2026-12-23).
 pub fn look_again(known: Option<&State>) -> Duration {
     Duration::from_secs(if known.is_some_and(|k| k.asleep) { 2 } else { 15 })
+}
+
+impl State {
+    /// What there is to say of its controllers, "" when they are all up to date.
+    pub fn pads_message(&self) -> String {
+        let one = |(hand, version): &(String, String)| format!("{} ({version})", t(if hand == "left" { "pad-left" } else { "pad-right" }));
+        let pads: Vec<_> = self.old_pads.iter().map(one).collect();
+        if pads.is_empty() { String::new() } else { format!("{}. {}", pads.join(", "), t("pads-skip-text")) }
+    }
 }
 
 /// Of whichever headset answers: it says which one it is.
@@ -295,6 +307,8 @@ fn read_state(s: &str) -> Res<State> {
         previous: t("previous"),
         previous_release: t("previous_release"),
         asleep: v["asleep"] == true,
+        // (a headset with an older SteamOS does not say it)
+        old_pads: serde_json::from_value(v["old_pads"].clone()).unwrap_or_default(),
         failed: t("failed"),
         next: t("next"),
     })
@@ -776,6 +790,9 @@ mod tests {
         .unwrap();
         assert_eq!((s.battery, s.charging, s.release.as_str(), s.previous.as_str()), (82, true, "1.0.0", ""));
         assert!(read_state("bash: quest1-pc: command not found").is_err());
+        assert_eq!((s.old_pads.len(), s.pads_message().as_str()), (0, ""));
+        let old = read_state(r#"{"battery": 82, "old_pads": [["left", "1.14.2"], ["right", "1.14.2"]]}"#).unwrap();
+        assert_eq!(old.pads_message(), format!("{} (1.14.2), {} (1.14.2). {}", t("pad-left"), t("pad-right"), t("pads-skip-text")));
         let asleep = State { asleep: true, ..s.clone() };
         assert!(look_again(Some(&asleep)).as_secs() <= 3 && look_again(Some(&s)) > look_again(Some(&asleep)) && look_again(None) == look_again(Some(&s)));
     }

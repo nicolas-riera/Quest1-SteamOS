@@ -2042,7 +2042,7 @@ impl State {
             self.show_keep();
         }
         let (state, message) = match mode {
-            Headset::Usb => ("state-usb", String::new()),
+            Headset::Usb => ("state-usb", k.pads_message()),
             Headset::Reverted => ("state-usb", tf("reverted-help", &[&name("", &k.failed), &name(&k.release, &k.version)])),
             Headset::Asleep => ("state-asleep", t("asleep-help")),
             Headset::Bootloader => (if self.in_installer() { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),

@@ -215,7 +215,8 @@ copies them from libsyncboss's `syncboss_input_device_info`; both are 1.17.2 for
 the row keeps the last one known. A version that comes before the one asked for gives the words above, without the log's line.
 
 Checked on the headset with that line sent to `fakelogd` by hand for one of its controllers: listed within 0.6 s, and gone again after "version mismatch
-ignored". The page by its test only. **Not checked**: with such a controller, there is none here. The PC app does not say it yet.
+ignored". The page by its test only. **Not checked**: with such a controller, there is none here. The PC app says it too, on the headset's page and in `q1steamos status`: `quest1-pc state` has the
+hand and the version of each such controller that is connected (`old_pads`).
 
 ## SteamVR ends with the page open (2026-12-26, read in the code)
 

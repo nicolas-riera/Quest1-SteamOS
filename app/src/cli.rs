@@ -752,6 +752,9 @@ impl Cli {
         if !k.failed.is_empty() {
             println!("\n{}", warn(&tf("reverted-help", &[&crate::words::name("", &k.failed), &name])));
         }
+        if !k.old_pads.is_empty() {
+            println!("\n{}", warn(&k.pads_message()));
+        }
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
         }

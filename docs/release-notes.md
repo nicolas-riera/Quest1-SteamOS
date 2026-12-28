@@ -91,3 +91,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: a game is no longer ended for lack of memory while it still loads and runs well (Space Slurpies, started right after another game)
 - The "Oculus Quest" page of SteamVR's settings shows the firmware of each Touch controller
 - A Touch controller whose firmware is too old for SteamOS says so on the "Oculus Quest" page of SteamVR's settings, instead of doing nothing without a word
+- If the headset's storage ever stops answering, the headset restarts by itself after a minute instead of standing still until it is switched off
+- PC app: it says when a controller connected to the headset has too old a firmware to work
