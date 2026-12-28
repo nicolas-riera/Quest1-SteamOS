@@ -75,11 +75,24 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	# LD_AUDIT is not exported here: that mapped the auditor into Steam, the web
 	# helpers and Encore (2026-12-28 review). The wrapper sets it only when the
 	# helper starts. Valve's script stays beside the wrapper and is what runs.
+	# Steam also sets STEAM_COMPAT_FEX_CONFIG itself at launch, and an empty
+	# value replaces the session export (2026-12-28: compat_log recorded
+	# "STEAM_COMPAT_FEX_CONFIG = " and the guest stayed on llvmpipe). The
+	# wrapper turns the Vulkan thunk on when that value is empty. The
+	# container's libvulkan override still points at the system loader, so
+	# the audit library redirects that search to the shim.
 	export STEAM_COMPAT_FEX_CONFIG="${STEAM_COMPAT_FEX_CONFIG:+$STEAM_COMPAT_FEX_CONFIG,}ThunksDB_Vulkan:1"
+	# The host Wayland links are made at install, as root. Steam runs as steamos
+	# and cannot write /usr/local/lib.
 	fextool=$S/steamapps/common/FEX-Emu/fex-compat-tool
 	fexreal=$fextool.quest1-real
-	if [ -x "$fextool" ] && ! grep -q quest1-fextls "$fextool"; then
-		if cp -p "$fextool" "$fexreal"; then
+	if [ -x "$fextool" ]; then
+		if ! grep -q quest1-fextls "$fextool" && [ ! -e "$fexreal" ]; then
+			cp -p "$fextool" "$fexreal" || true
+		fi
+		# Rewrite the wrapper on each Steam start. A wrapper already marked
+		# quest1-fextls would otherwise keep an older copy.
+		if [ -x "$fexreal" ] && ! grep -q quest1-fextls "$fexreal"; then
 			cat > "$fextool.quest1-new" <<'WRAP'
 #!/bin/sh
 # quest1-fextls: LD_AUDIT for this FEX helper only.
@@ -94,6 +107,21 @@ done
 if [ -n "$lib" ]; then
 	export LD_AUDIT=$lib${LD_AUDIT:+:$LD_AUDIT}
 fi
+# Steam clears STEAM_COMPAT_FEX_CONFIG at launch. An empty value leaves the
+# Vulkan thunk off, and the guest stays on llvmpipe.
+if [ -z "${STEAM_COMPAT_FEX_CONFIG:-}" ]; then
+	export STEAM_COMPAT_FEX_CONFIG=ThunksDB_Vulkan:1
+fi
+# The container hides /usr/local and shows it as /run/host/usr/local. The
+# default compat layer path is under /usr/local, and a flat game uses the shim
+# with no SteamVR layer.
+# hybris opens libwayland-server by soname. Soldier replaces LD_LIBRARY_PATH
+# with its override directories, which do not include the host server library
+# (2026-12-28: vulkanplatform_wayland.so failed with the wrong ELF class).
+# The audit library redirects that search to the host library. This path stays
+# for a launch that is not rewritten by the container.
+export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/run/host/usr/local/lib/quest1-vk-steam:/usr/local/lib/quest1-fex-host:/run/host/usr/local/lib/quest1-fex-host${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export QUEST1_VKSHIM_LAYER=none
 exec "$real" "$@"
 WRAP
 			chmod 755 "$fextool.quest1-new" && mv "$fextool.quest1-new" "$fextool"
@@ -341,6 +369,13 @@ if [ -n "$VKSRC" ]; then
 			"$VKSRC/../fextls/quest1_fextls.c" -ldl -lpthread
 	fi
 fi
+# hybris opens these by soname. The FEX helper puts this directory on the library
+# path. The symlink target is the container view of the host library: the helper
+# runs inside Soldier, where /run/host is the host root. Made here, as root:
+# steam-q1 runs as steamos and cannot write /usr/local/lib.
+mkdir -p /usr/local/lib/quest1-fex-host
+ln -sfn /run/host/usr/lib/libwayland-server.so.0 /usr/local/lib/quest1-fex-host/libwayland-server.so.0
+ln -sfn /run/host/usr/lib/libwayland-egl.so.1 /usr/local/lib/quest1-fex-host/libwayland-egl.so.1
 
 if [ -n "$V4L2SRC" ]; then
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_v4l2.so \

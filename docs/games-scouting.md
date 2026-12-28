@@ -190,7 +190,9 @@ An x86 Linux guest reaches the Adreno only through FEX's Vulkan thunk and the ho
 `libvulkan` stays on llvmpipe. The manual launch that worked used the RootFS at `/userdata/fex/ArchLinux`,
 `FEX_PORTABLE=1`, the Steam FEX thunk directories, and a per-run config with the Vulkan thunk on.
 `fex-compat-tool` turns that thunk on when `STEAM_COMPAT_FEX_CONFIG` contains `ThunksDB_Vulkan:1`, and it
-deletes `LD_PRELOAD` before starting FEX.
+deletes `LD_PRELOAD` before starting FEX. Steam sets that variable itself when a game starts. On
+2026-12-28 the compatibility log recorded `STEAM_COMPAT_FEX_CONFIG =` with an empty value, which
+replaced the session export. The FEX wrapper sets `ThunksDB_Vulkan:1` when the value is empty.
 
 With the shim and `QUEST1_VKSHIM_LAYER=none`, guest `vulkaninfo` loaded the Adreno driver and then aborted in
 bionic `__stack_chk_fail`. FEX was running host code on a copy of the thread pointer, and the driver's
@@ -208,7 +210,25 @@ Vulkan 1.1.128. The live shim was left in place. Later on 2026-12-28 the session
 wrapper and that library were installed, and Steam was restarted. Steam itself had no `LD_AUDIT`.
 The menus were unchanged, an Encore game started, and VVVVVV started from Steam. A Steam launch of
 Terraria then drew, and that launch took about 2 minutes. The game was still slow. The live shim
-stayed the installed copy.
+stayed the installed copy. That launch had an empty `STEAM_COMPAT_FEX_CONFIG`, and the guest mapped
+llvmpipe. After the wrapper set `ThunksDB_Vulkan:1` on an empty value, a Steam launch mapped
+`libvulkan-host.so`. The same launch still mapped guest `libGL` and the llvmpipe shader cache, and
+it did not map the Adreno driver. A later Steam launch asked Terraria for the Vulkan driver with
+`FNA3D_FORCE_DRIVER=SDLGPU` and `SDL_GPU_DRIVER=vulkan`. FEX loaded the Vulkan host thunk and the
+TLS library, then opened `/run/host/usr/lib/libvulkan.so.1.4.328`. The game exited with
+`SDL_HINT_GPU_DRIVER vulkan unsupported`. Inside the Soldier container `/usr/local` is hidden, and
+pressure-vessel's aarch64 `libvulkan.so.1` override points at that system loader. A container
+`dlopen` with the shim directory on `LD_LIBRARY_PATH` still opened the override. The audit library
+redirects a FEX `libvulkan.so.1` search to the Quest shim. The same search sends
+`libwayland-server.so.0` and `libwayland-egl.so.1` to the host libraries, because Soldier's
+override directories carry the container copies. Reading `/proc/self/maps` on every Vulkan
+entry kept the Terraria thread in that read. The mapping is now read once and reused while the
+thread pointer stays inside it. A present thread also does one allocation before it waits, so a
+thread started from a Vulkan call does not exit before FEX's allocator has set it up.
+After that, a Steam launch of Terraria mapped the Quest shim, the Vulkan thunk and
+`vulkan.msm8998`, and opened a window. Captures of that window were opaque black. The watches
+stopped when available memory fell, before the window had stayed up for a minute. The picture
+is not finished.
 
 The Adreno driver also lists `VK_EXT_debug_utils` and then fails `vkCreateInstance` when a client enables it.
 The SteamVR layer already dropped that name. The shim now drops it too, and leaves it out of the instance

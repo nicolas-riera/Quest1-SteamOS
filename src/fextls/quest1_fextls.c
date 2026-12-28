@@ -14,6 +14,19 @@
 // it does not patch FEX text. The session does not export LD_AUDIT: steam-q1
 // sets it only when that helper starts, so Steam, its web helpers and Encore
 // do not map the auditor.
+//
+// Inside Steam's container the host Vulkan thunk opens libvulkan.so.1, and
+// pressure-vessel's aarch64 override points that name at the system loader.
+// LD_LIBRARY_PATH does not win over that override (2026-12-28). la_objsearch
+// sends the open to the Quest shim, which is visible as /usr/local outside the
+// container and as /run/host/usr/local inside it.
+//
+// hybris then opens libwayland-server.so.0 and libwayland-egl.so.1 by soname.
+// Soldier's container replaces LD_LIBRARY_PATH with its override directories,
+// and those directories carry the host libwayland-client but not the host
+// server or EGL library (2026-12-28: vulkanplatform_wayland.so loaded the
+// container's i386 libwayland-server and Terraria aborted in ws.c). The same
+// search redirect sends those two names to the host libraries.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
@@ -38,6 +51,8 @@ struct tls_state {
 	uintptr_t bionic_tp;
 	uintptr_t copy_base;
 	uintptr_t copy_span;
+	uintptr_t map_start;
+	uintptr_t map_end;
 	int mode;
 	int enters;
 	int refreshing;
@@ -212,6 +227,8 @@ static struct tls_state *state_for(pid_t tid)
 		st->bionic_tp = 0;
 		st->copy_base = 0;
 		st->copy_span = 0;
+		st->map_start = 0;
+		st->map_end = 0;
 		st->mode = 0;
 		st->enters = 0;
 		st->refreshing = 0;
@@ -348,8 +365,19 @@ static int in_object(uintptr_t base, uintptr_t addr)
 static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 {
 	uintptr_t start, end, span, copy, offset, old = 0, old_span = 0;
-	if (mapping_of(tp, &start, &end) != 0)
+	// The glibc thread pointer stays in one mapping for the life of the
+	// thread. Reading /proc/self/maps on every Vulkan entry cost about 5 ms
+	// on the Terraria process (2231 lines, 2026-12-28): the main thread
+	// stayed in that read and the window stayed black.
+	if (st->map_end && tp >= st->map_start && tp < st->map_end) {
+		start = st->map_start;
+		end = st->map_end;
+	} else if (mapping_of(tp, &start, &end) != 0) {
 		return -1;
+	} else {
+		st->map_start = start;
+		st->map_end = end;
+	}
 	if (tp < start + 64 || tp + 64 > end)
 		return -1;
 	span = end - start;
@@ -1215,6 +1243,78 @@ unsigned int la_version(unsigned int version)
 		active = 1;
 	}
 	return 2;
+}
+
+static int soname_is(const char *name, const char *soname)
+{
+	const char *base;
+
+	if (!name || !*name)
+		return 0;
+	base = strrchr(name, '/');
+	base = base ? base + 1 : name;
+	return strcmp(base, soname) == 0;
+}
+
+static const char *first_readable(const char *const *paths, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < n; i++)
+		if (access(paths[i], R_OK) == 0)
+			return paths[i];
+	return NULL;
+}
+
+static const char *shim_vulkan_path(void)
+{
+	static const char *const paths[] = {
+		"/usr/local/lib/quest1-vk-steam/libvulkan.so.1",
+		"/run/host/usr/local/lib/quest1-vk-steam/libvulkan.so.1",
+	};
+
+	return first_readable(paths, sizeof paths / sizeof paths[0]);
+}
+
+static const char *host_wayland_path(const char *name)
+{
+	static const char *const server[] = {
+		"/run/host/usr/lib/libwayland-server.so.0",
+		"/usr/lib/libwayland-server.so.0",
+	};
+	static const char *const egl[] = {
+		"/run/host/usr/lib/libwayland-egl.so.1",
+		"/usr/lib/libwayland-egl.so.1",
+	};
+
+	// An open that already names the host library stays on that path.
+	if (strstr(name, "/run/host/usr/lib/") || strstr(name, "/usr/lib/libwayland-"))
+		return NULL;
+	if (soname_is(name, "libwayland-server.so.0"))
+		return first_readable(server, sizeof server / sizeof server[0]);
+	if (soname_is(name, "libwayland-egl.so.1"))
+		return first_readable(egl, sizeof egl / sizeof egl[0]);
+	return NULL;
+}
+
+char *la_objsearch(const char *name, uintptr_t *cookie, unsigned int flag)
+{
+	const char *redirect;
+
+	(void)cookie;
+	(void)flag;
+	if (!exe_is_fex() || !name)
+		return (char *)name;
+	if (soname_is(name, "libvulkan.so.1")) {
+		// The shim opens hybris by absolute path. Leave that open, and an open
+		// that already names the shim, on the path the caller asked for.
+		if (strstr(name, "quest1-vk-steam") || strstr(name, "/opt/hybris/"))
+			return (char *)name;
+		redirect = shim_vulkan_path();
+		return redirect ? (char *)redirect : (char *)name;
+	}
+	redirect = host_wayland_path(name);
+	return redirect ? (char *)redirect : (char *)name;
 }
 
 unsigned int la_objopen(struct link_map *map, long lmid, uintptr_t *cookie)

@@ -29,6 +29,7 @@ def test_tls_fix_is_an_fex_audit_library():
     assert "table_is_rela" in TLS
     assert "q1_vk_generic" in TLS
     assert "copy_tls_mapping" in TLS
+    assert "st->map_end && tp >= st->map_start" in TLS
     assert "refresh_bionic_tls" not in TLS
     assert "vulkan.msm8998.so" in TLS
     assert "libbionictls.so" in SHIM
@@ -46,6 +47,11 @@ def test_tls_fix_is_an_fex_audit_library():
     assert "MAX_THREADS" not in TLS
     assert "PROT_READ | PROT_WRITE | PROT_EXEC" not in TLS
     assert "hybris_set_hook_callback" in TLS
+    assert "la_objsearch" in TLS
+    assert "/usr/local/lib/quest1-vk-steam/libvulkan.so.1" in TLS
+    assert "/run/host/usr/local/lib/quest1-vk-steam/libvulkan.so.1" in TLS
+    assert "/run/host/usr/lib/libwayland-server.so.0" in TLS
+    assert "/run/host/usr/lib/libwayland-egl.so.1" in TLS
 
 
 def test_session_enables_the_vulkan_thunk_and_the_audit_fix():
@@ -54,6 +60,18 @@ def test_session_enables_the_vulkan_thunk_and_the_audit_fix():
     assert "export LD_AUDIT=$lib" in STEAM
     assert "quest1-fextls" in STEAM
     assert "fex-compat-tool.quest1-real" in STEAM
+    assert 'if [ -z "${STEAM_COMPAT_FEX_CONFIG:-}" ]; then' in STEAM
+    assert "STEAM_COMPAT_FEX_CONFIG=ThunksDB_Vulkan:1" in STEAM
+    assert '[ -x "$fexreal" ] && ! grep -q quest1-fextls "$fexreal"' in STEAM
+    assert "QUEST1_VKSHIM_LAYER=none" in STEAM
+    assert "/run/host/usr/local/lib/quest1-vk-steam" in STEAM
+    assert "/run/host/usr/local/lib/quest1-fex-host" in STEAM
+    assert "libwayland-server.so.0" in STEAM
+    assert "libwayland-egl.so.1" in STEAM
+    assert "mkdir -p /usr/local/lib/quest1-fex-host" in STEAM
+    WSI = (ROOT / "src/vklayer-steamvr/quest1_wsi_x11.c").read_text(encoding="utf-8")
+    assert "wsi_thread_alloc_init" in WSI
+    assert "wsi_thread_alloc_init" in (ROOT / "src/vklayer-steamvr/quest1_wsi_x11_swapchains.c").read_text(encoding="utf-8")
     assert "libquest1_fextls.so" in STEAM
     assert "libquest1_fextls.so" in NATIVE
     assert "LD_AUDIT=/usr/local/lib/libquest1_fexaudit.so" not in STEAM
