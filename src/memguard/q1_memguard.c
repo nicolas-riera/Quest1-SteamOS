@@ -295,8 +295,19 @@ static int is_alive(long pid)
 }
 
 static int menus_held; // (q1_menuhold.h)
-static struct prefetch_run runs[PREFETCH_RUNS];
-static struct prefetch had = {.run = runs};
+static pid_t noter;    // the child that notes what they had in memory (menus_stop)
+static struct noted {
+	struct prefetch what;
+	struct prefetch_run runs[PREFETCH_RUNS];
+} *had; // shared with that child
+
+//! Whether that child is still at it.
+static int menus_noting(void)
+{
+	if (noter > 0 && waitpid(noter, NULL, WNOHANG) != 0)
+		noter = 0;
+	return noter > 0;
+}
 
 //! The pages of both web UIs that are in memory now.
 static void menus_note(struct prefetch *to)
@@ -317,16 +328,35 @@ static void menus_stop(long avail_mb)
 {
 	menus_held = 1;
 	const int n = menuhold_signal(SIGSTOP);
-	menus_note(&had);
-	say("the menus' web UIs stand still beside a game (%d processes, %ld MB in memory, %ld MB available)\n", n, had.pages >> 8, avail_mb);
+	if (!had) {
+		struct noted *const m = mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		if (m == MAP_FAILED)
+			return;
+		had = m;
+		had->what.run = had->runs;
+	}
+	had->what.n = 0;
+	// in a child, since this process is real time: it reads the map of every page of up to 20 processes. Their memory is not taken down
+	// to MENUHOLD_KEEP_MB before it is done (webtrim)
+	noter = fork();
+	if (noter == 0) {
+		const struct sched_param normal = {.sched_priority = 0};
+		sched_setscheduler(0, SCHED_OTHER, &normal);
+		setpriority(PRIO_PROCESS, 0, 10);
+		menus_note(&had->what);
+		say("the menus' web UIs stand still beside a game (%d processes, %ld MB in memory, %ld MB available)\n", n, had->what.pages >> 8, avail_mb);
+		_exit(0);
+	}
 }
 
 static void menus_go_on(long avail_mb)
 {
 	menus_held = 0;
 	const int n = menuhold_signal(SIGCONT);
-	prefetch_start(&had);
-	had.n = 0;
+	if (menus_noting()) // not done yet, so nothing was taken from them either: there is nothing to read back
+		kill(noter, SIGKILL);
+	else if (had)
+		prefetch_start(&had->what);
 	say("the menus' web UIs go on (%d processes, %ld MB available)\n", n, avail_mb);
 }
 
@@ -355,6 +385,13 @@ static void menus_gpudrop(long avail_mb)
 	}
 	if (gpu_pid > 0 && gpudrop_is_first(browser, gpu, sysconf(_SC_CLK_TCK)) && kill(gpu_pid, SIGKILL) == 0)
 		say("the graphics process of Steam's web UI ended beside a game (pid %d, %ld MB available)\n", gpu_pid, avail_mb);
+}
+
+static double now_s(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
 //! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
@@ -501,7 +538,7 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		const long keep_mb = !w->keep_mb ? 0 : menus_held ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
+		const long keep_mb = !w->keep_mb ? 0 : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
 		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
 		// a hide, the player asked for them, and the trim stops.
 		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
@@ -598,13 +635,6 @@ static void webtrim(double t, long avail_mb)
 		snprintf(val, sizeof(val), "%lld", high);
 		_exit(write_str(main_high, val) == 0 ? 0 : 1);
 	}
-}
-
-static double now_s(void)
-{
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
 //! Nobody else would let the menus go on.

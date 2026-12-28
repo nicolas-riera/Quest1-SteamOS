@@ -239,3 +239,70 @@ def test_the_menus_go_on_when_the_guard_ends(root):
     assert "signal(SIGTERM, go_on_and_end);" in main and main.index("\tmenuhold_signal(SIGCONT);") < main.index("for (;;) {")
     unit = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8").split("/etc/systemd/system/q1-memguard.service <<")[1].split("\nEOF2\n")[0]
     assert "\nRestart=always\n" in unit
+
+
+@pytest.fixture
+def guard(root, tmp_path, build_native):
+    """Runs C code with q1-memguard's own functions, its files in the test's folder."""
+    if sys.platform != "linux":
+        pytest.skip("inotify, /proc and cgroup files")
+    helpers = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8").split("int main(void)")[0]
+    last = '#include "q1_webtrim.h"\n'
+    assert last in helpers
+    helpers = helpers.replace(last, last + """#undef MENUHOLD_WAKE
+#define MENUHOLD_WAKE "./user/quest1-menus-wake"
+#undef WEBTRIM_FLAG
+#define WEBTRIM_FLAG "./user/quest1-dashboard-hidden"
+#undef WEBTRIM_SLICE
+#define WEBTRIM_SLICE "./slice/"
+#undef NDEBUG
+#include <assert.h>
+""").replace('"/run/user/1000"', '"./user"')
+    (tmp_path / "user").mkdir()
+    (tmp_path / "user/quest1-dashboard-hidden").touch()
+
+    def run(code):
+        exe = build_native(helpers + "int main(void)\n{\n" + code + "\n}\n", lang="c", flags=["-I" + str(Path(root) / "src/memguard")])
+        subprocess.run([exe], cwd=tmp_path, check=True, timeout=30)
+
+    return run
+
+
+def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
+    """It reads the map of every page of up to 20 processes, and q1-memguard is real time: the game waited meanwhile (found in review, 2026-12-28)."""
+    group = tmp_path / "slice/steam.service/webui"
+    group.mkdir(parents=True)
+    guard("""
+	const pid_t page = fork();
+	if (page == 0)
+		for (;;)
+			pause();
+	FILE *f = fopen("./slice/steam.service/webui/cgroup.procs", "w");
+	fprintf(f, "%d\\n", page);
+	fclose(f);
+	menus_stop(500);
+	assert(menus_held && noter > 0 && noter != getpid());
+	const pid_t first = noter;
+	while (menus_noting())
+		usleep(1000);
+	assert(had->what.n > 0 && had->what.pages > 0 && kill(first, 0) != 0);
+	menus_go_on(500);
+	assert(!menus_held);
+	// woken before the child is done: it ends, and the rest does not wait for it
+	menus_stop(500);
+	while (menus_noting())
+		usleep(1000);
+	noter = fork();
+	if (noter == 0)
+		for (;;)
+			pause();
+	const pid_t slow = noter;
+	const double from = now_s();
+	menus_go_on(500);
+	assert(now_s() - from < 1);
+	int how;
+	assert(waitpid(slow, &how, 0) == slow && WIFSIGNALED(how) && !menus_noting());
+	kill(page, SIGKILL);
+	return 0;""")
+    source = (Path(__file__).parents[1] / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "menus_held && !menus_noting() ? MENUHOLD_KEEP_MB" in source  # what is not noted yet stays in memory
