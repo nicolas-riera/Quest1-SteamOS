@@ -268,6 +268,36 @@ def guard(root, tmp_path, build_native):
     return run
 
 
+def test_only_the_wake_ends_a_look_early(guard):
+    """While the menus stand still, any file made or removed in the user's folder made the next look come early, so that the storage's faults were
+    taken over less than their 3 s (found in review, 2026-12-28)."""
+    guard("""
+	menus_held = 1;
+	assert(!menus_wait(1)); // (it watches from here on)
+	pid_t other = fork();
+	if (other == 0)
+		for (;;) {
+			close(open("./user/other", O_WRONLY | O_CREAT, 0644));
+			usleep(10000);
+			unlink("./user/other");
+		}
+	for (int i = 0; i < 3; i++) {
+		const double from = now_s();
+		assert(!menus_wait(POLL_MS) && now_s() - from >= POLL_MS / 1e3);
+	}
+	for (int flag = 0; flag < 2; flag++) { // whoever wakes them, or the dashboard that shows
+		if (fork() == 0) {
+			usleep(100000);
+			_exit(flag ? unlink(WEBTRIM_FLAG) : close(open(MENUHOLD_WAKE, O_WRONLY | O_CREAT, 0644)));
+		}
+		const double from = now_s();
+		assert(menus_wait(10000) && now_s() - from < 5);
+		unlink(MENUHOLD_WAKE);
+	}
+	kill(other, SIGKILL);
+	return 0;""")
+
+
 def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
     """It reads the map of every page of up to 20 processes, and q1-memguard is real time: the game waited meanwhile (found in review, 2026-12-28)."""
     group = tmp_path / "slice/steam.service/webui"

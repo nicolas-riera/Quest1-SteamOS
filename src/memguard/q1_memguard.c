@@ -395,7 +395,8 @@ static double now_s(void)
 }
 
 //! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
-//! look. Whether that is so.
+//! look. Whether that is so. Any other file that comes or goes there does not end the wait: the storage's faults a second are taken over WINDOW
+//! looks, and a few that came early made one burst look like a thrash.
 static int menus_wait(int ms)
 {
 	static int fd = -1, watch = -1;
@@ -407,13 +408,18 @@ static int menus_wait(int ms)
 		usleep((useconds_t)ms * 1000);
 		return 0;
 	}
-	struct pollfd p = {fd, POLLIN, 0};
-	if (poll(&p, 1, ms) <= 0)
-		return 0;
-	char events[4096];
-	while (read(fd, events, sizeof(events)) > 0) {
+	const double end = now_s() + ms / 1e3;
+	for (double left = ms / 1e3; left > 0; left = end - now_s()) {
+		struct pollfd p = {fd, POLLIN, 0};
+		if (poll(&p, 1, (int)(left * 1e3) + 1) <= 0)
+			return 0;
+		char events[4096];
+		while (read(fd, events, sizeof(events)) > 0) {
+		}
+		if (access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0)
+			return 1;
 	}
-	return access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0;
+	return 0;
 }
 
 //! SteamVR's own memory that it does not touch, beside a PC game (q1_vrcold.h).
