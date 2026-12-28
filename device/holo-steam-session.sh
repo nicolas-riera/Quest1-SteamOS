@@ -214,7 +214,7 @@ chmod 755 "$TOOL/proton"
 if [ -f "$GAMES/q1-proton" ]; then
 	cp "$GAMES/q1-proton" "$TOOL/q1-proton"
 	chmod 755 "$TOOL/q1-proton"
-	sed -i 's|"/proton |"/q1-proton |' "$TOOL/toolmanifest.vdf"
+	sed 's|"/proton |"/q1-proton |' "$PROTON/toolmanifest.vdf" > "$TOOL/toolmanifest.vdf"
 fi
 # A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
 if [ -d "$PROTON/__pycache__" ]; then
