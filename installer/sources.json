@@ -86,7 +86,7 @@
   "sense_models": {
     "comment": "The PS VR2 Sense controllers' two models, as SteamVR shows a controller: Sony's, from its PS VR2 app, put together and hosted by the contributor of their tracking (#274). Never in this repository or a release. An install goes on without them, the Touch's are shown then, and the headset gets them later by itself (quest1-complete.timer).",
     "url": "https://drive.usercontent.google.com/download?id=1CKkxJGyaAOkERQYYleqTfytWt6UZRSNT&export=download&confirm=t",
-    "mirrors": ["https://nicalay2.fr/depot/Outils/q1_sense_models.zip"],
+    "mirrors": ["https://nicalay2.fr/depot/Outils/PSVR2-rendermodels.zip"],
     "sha256": "acfc55d9d85f7ea52fc34bfc8f03c05c8d600ef69f970e51b131bd6d1cf7b2b1",
     "size": 8523400
   },
