@@ -52,8 +52,9 @@ try {
           if (img.closest('.wall, .people')) continue;
           img.loading = 'eager';
           // (decode() gives up when the page changes the picture meanwhile, for the language's own; a busy PC takes its time too)
-          for (let i = 0; i < 50 && !img.naturalWidth; i++) {
-            try { await img.decode(); } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+          // (the size is known from the file's first bytes: only a decode() that ends well says that all of it is there, 2026-12-28)
+          for (let i = 0, whole = false; i < 50 && !whole; i++) {
+            try { await img.decode(); whole = img.naturalWidth > 0; } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
           }
           if (!img.naturalWidth) bad.push('picture ' + img.getAttribute('src'));
         }
@@ -65,6 +66,9 @@ try {
           canvas.width = img.naturalWidth;
           canvas.height = img.naturalHeight;
           const draw = canvas.getContext('2d');
+          for (let i = 0; i < 50; i++) {  // the page may have taken another picture for it since
+            try { await img.decode(); break; } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+          }
           draw.drawImage(img, 0, 0);
           for (const [x, y] of [[0.008, 0.3], [0.008, 0.6], [0.008, 0.97]]) {
             const [r, g, b] = draw.getImageData(x * canvas.width, y * canvas.height, 1, 1).data;
