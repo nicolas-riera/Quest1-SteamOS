@@ -47,6 +47,10 @@ OURS = ("encore-engine", "encore-cli")
 # What Venture's Java half lacks of Android: a game that asks for it is ended (#212). It is added, empty (tools/encore_api.py)
 FRAMEWORK = "venture-framework.jar"
 API = "android-api.txt"
+# The object that a game's OpenGL context gives in Java, and the kinds of it that a game may take it for (with_gl)
+GL_CONTEXT = "javax/microedition/khronos/egl/EGLContext"
+GL_KINDS = ["javax/microedition/khronos/opengles/" + k for k in ("GL10", "GL10Ext", "GL11", "GL11Ext", "GL11ExtensionPack")]
+GL_OBJECT = "encore/GlObject"
 # The program that converts a game's Java code may take 2 GB, and takes them: 1.8 for YouTube VR's 16 MB of code, on a headset that has 4. With 640 MB
 # it held 553 and needed 66 s instead of 63 (2026-12-27)
 CONVERTER = "java/dex/classes/com/venture/dex/ApkCache.class"
@@ -204,6 +208,36 @@ def with_members(data, members):
                      data[fields_at + 2:methods_at], *fields, more(methods_at, methods), data[methods_at + 2:over], *methods, data[over:]])
 
 
+def giving_new(data, method, name):
+    """The class file `data`, whose `method` (name, descriptor) answers a new object of class `name`."""
+    end, _, methods_at = read_class(data)[3:6]
+    pool = Pool(struct.unpack_from(">H", data, 8)[0])
+    static = struct.pack(">HH", pool.text(method[0]), pool.text(method[1]))
+    body = b"\xbb" + struct.pack(">H", pool.named(name)) + b"\x59\xb7" + struct.pack(">H", pool.constructor(name, "()V")) + b"\xb0"
+    code = struct.pack(">HHI", 2, 1 + sum(2 if t in ("J", "D") else 1 for t in given(method[1])), len(body)) + body + bytes(4)
+    code = struct.pack(">HHI", 1, pool.text("Code"), len(code)) + code
+    at = methods_at + 2
+    for _ in range(struct.unpack_from(">H", data, methods_at)[0]):
+        flags, *named, attributes = struct.unpack_from(">HHHH", data, at)
+        begin, at = at, at + 8
+        for _ in range(attributes):
+            at += 6 + struct.unpack_from(">I", data, at + 2)[0]
+        if tuple(text_of(data, i) for i in named) == method:
+            return b"".join([data[:8], struct.pack(">H", pool.first + len(pool.made)), data[10:end], *pool.made, data[end:begin],
+                             struct.pack(">H", flags), static, code, data[at:]])
+    return data  # another Venture has it no more
+
+
+def text_of(data, number):
+    """A text of the class file's pool by its number."""
+    at, i = 10, 1
+    while i < number:
+        tag = data[at]
+        at += 3 + struct.unpack_from(">H", data, at + 1)[0] if tag == 1 else {5: 9, 6: 9, 7: 3, 8: 3, 15: 4, 16: 3, 19: 3, 20: 3}.get(tag, 5)
+        i += 2 if tag in (5, 6) else 1
+    return data[at + 3:at + 3 + struct.unpack_from(">H", data, at + 1)[0]].decode("utf-8", "replace") if data[at] == 1 else None
+
+
 def new_class(name, kind, above, members, constructor):
     """A class file of its own. above: the class above it, but for an interface, then the interfaces. constructor: the descriptor of one above."""
     flags = {"interface": 0x601, "@interface": 0x2601}.get(kind, 0x21)
@@ -276,6 +310,27 @@ def complete(jar):
     os.replace(new, jar)
 
 
+def with_gl(jar):
+    """What a game gets that asks its OpenGL context for the object of OpenGL ES 1 (EGLContext.getGL). Venture says null, and what Android's own
+    GLSurfaceView does with it, which engines have a copy of (Godot), ends there. None of them calls it: they draw by GLES20 or in C. Its
+    methods do nothing, as for a picture that is not drawn."""
+    known = forebears(jar)
+    if not all(c in known for c in (GL_CONTEXT, GL_KINDS[0])) or GL_OBJECT in known:
+        return
+    kinds = [k for k in GL_KINDS if k in known]
+    members = sorted({m for k in kinds for m in known[k][1] if "(" in m[1] and m[0] != "<clinit>"})
+    new = jar + ".new"
+    shutil.copyfile(jar, new)
+    with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
+        info = z.getinfo(GL_CONTEXT + ".class")
+        data = giving_new(z.read(info), ("getGL", "()Ljavax/microedition/khronos/opengles/GL;"), GL_OBJECT)
+        z.filelist.remove(info)
+        del z.NameToInfo[info.filename]
+        z.writestr(GL_CONTEXT + ".class", data)
+        z.writestr(GL_OBJECT + ".class", new_class(GL_OBJECT, "class", ["java/lang/Object", *kinds], [("<init>", "()V", "")] + [(*m, "") for m in members], "()V"))
+    os.replace(new, jar)
+
+
 def lighten(path):
     """The converter with CONVERTER_HEAP: a text of a class file has its length before it, and nothing in the file counts from its start."""
     with open(path, "rb") as f:
@@ -294,6 +349,7 @@ def assemble(source, target):
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(source, new, copy_function=os.link)
     complete(os.path.join(new, FRAMEWORK))
+    with_gl(os.path.join(new, FRAMEWORK))
     if os.path.exists(os.path.join(new, CONVERTER)):
         lighten(os.path.join(new, CONVERTER))
     for name in OURS:

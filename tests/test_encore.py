@@ -223,6 +223,40 @@ android/view/Bare class java/lang/Object
     assert jar.read_bytes() == before
 
 
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_a_game_gets_the_object_of_its_opengl_context(setup, tmp_path):
+    """Godot's copy of Android's GLSurfaceView takes no null for it: VR Warmup ended there."""
+    def java(tool, *args):
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    gl = "javax/microedition/khronos/opengles"
+    (tmp_path / gl).mkdir(parents=True)
+    (tmp_path / "javax/microedition/khronos/egl").mkdir()
+    (tmp_path / gl / "GL.java").write_text("package %s; public interface GL {}" % gl.replace("/", "."))
+    (tmp_path / gl / "GL10.java").write_text("package %s; public interface GL10 extends GL { int GL_ONE = 1; void glClear(int a); int glGetError(); String glGetString(int a); }" % gl.replace("/", "."))
+    (tmp_path / gl / "GL11.java").write_text("package %s; public interface GL11 extends GL10 { void glClear(int a); boolean glIsTexture(int a); }" % gl.replace("/", "."))
+    (tmp_path / "javax/microedition/khronos/egl/EGLContext.java").write_text("""package javax.microedition.khronos.egl; import javax.microedition.khronos.opengles.GL;
+        public class EGLContext { final long handle = 1L << 40; public static Object getEGL() { return "egl"; } public GL getGL() { return null; }
+        public boolean equals(Object o) { return o instanceof EGLContext && ((EGLContext) o).handle == handle; } public int hashCode() { return 7; } }""")
+    (tmp_path / "Game.java").write_text("""import javax.microedition.khronos.opengles.*; public class Game { public static void main(String[] a) {
+        var c = new javax.microedition.khronos.egl.EGLContext(); GL10 gl = (GL10) c.getGL(); if (gl == null) { System.out.println("none"); return; }
+        gl.glClear(1); System.out.println(gl.glGetError() + gl.glGetString(3) + ((GL11) gl).glIsTexture(2) + c.getEGL() + c.equals(c) + c.hashCode()); } }""")
+    assert java("javac", "--release", "11", "-d", "out", "Game.java", "%s/GL11.java" % gl) == (0, "")
+    jar = tmp_path / "half.jar"
+    with zipfile.ZipFile(jar, "w") as z:
+        for f in sorted((tmp_path / "out/javax").rglob("*.class")):
+            z.write(f, f.relative_to(tmp_path / "out").as_posix())
+    shutil.rmtree(tmp_path / "out/javax")
+    run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
+    assert java(*run) == (0, "none\n")
+    setup.with_gl(str(jar))
+    assert java(*run) == (0, "0nullfalseegltrue7\n")
+    before = jar.read_bytes()
+    setup.with_gl(str(jar))
+    assert jar.read_bytes() == before
+
+
 @posix
 def test_an_interrupted_download_goes_on_and_a_wrong_file_is_refused(setup, tmp_path, monkeypatch, capsys):
     data, asked = release(setup, monkeypatch, tmp_path)

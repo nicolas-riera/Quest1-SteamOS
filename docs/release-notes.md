@@ -86,3 +86,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The colours and the dark parts of the picture stay the same at 60, 72, 80, 90 and 104 Hz (Samsung screens)
 - Steam shows what an update brings again when a newer version came out since it was found
 - Encore: heavy games run faster, Beat Saber's hardest songs have about 58 pictures a second instead of 48: SteamVR gave them only every second frame as soon as the headset was busy
+- Encore: VR Warmup runs, and with it games made with Godot 3, which ended as they started

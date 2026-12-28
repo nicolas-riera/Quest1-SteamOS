@@ -91,7 +91,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
 | Z-Race (demo) | | - | does not fit either; closed itself before "An app that may not know who plays", below |
 | Eleven Table Tennis | | - | ends as it loads OVRPlugin on its loading thread, issue #284 |
-| VR Warmup | | - | made with Godot: ends as Venture hands it no `GL` object |
+| VR Warmup | | 43 to 46 with SteamVR at 90 Hz (2026-12-28) | made with Godot; "The OpenGL object of a context", below. Started without the app Encore, so without its lock at 72 |
 | VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
 | YouTube VR | | - | "What Venture lacks of Android", below |
 | Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
@@ -1365,6 +1365,10 @@ YouTube VR still does not run: it draws into Android's `GLSurfaceView`, and 2,52
 On the headset the same evening (unworn, panels lit): the engine is put together again in 0.7 s with nothing downloaded, and the game runs on, 83 to 88 of its
 pictures shown a second for over a minute, with no missing method. It has nothing to show, though: its films and sounds come from its publisher's server
 (`cdn.felixandpaul.com`), whose certificate is somebody else's now, from a PC as well. So it stays unusable, for a reason that is not ours.
+
+**The OpenGL object of a context (2026-12-28).** With all that, VR Warmup still ended as it started. Godot has a copy of Android's `GLSurfaceView` in its Java half, which asks the context for its `GL` object (`EGLContext.getGL`) and takes no null for it; Venture answers null [R]. Nobody calls that object: such an engine draws in C.
+`encore-setup.py` (`with_gl`) makes a class for it with the methods of OpenGL ES 1, which do nothing, and has `getGL` give one. The game now starts, has its session and its menu [M, unworn, a picture of the panels], 43 to 46 pictures a second made with SteamVR at 90 Hz. This is for every game made with Godot 3; it is the only one here. An engine put
+together before this gets it with the next change of our engine or of `android-api.txt` (`identity`).
 
 ## Venture 0.3.3 (2026-12-26)
 
