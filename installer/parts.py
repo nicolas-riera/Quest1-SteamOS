@@ -32,12 +32,63 @@ SOURCES = {"holo": "holo_rootfs", "pkgs": "holo_packages", "frame": "steam_frame
            "meta": "meta_ota", "hands": "hands_v72"}
 RELEASE = ("native-arm64.tar.zst", "boot-native-holo.img")  # our own files that a version is made of, beside its source tree
 
+# What an install goes on without when its server does not answer: (key in sources.json, the file that says it is there). complete() gets it later
+LATER = (("charger_font", "usr/lib/quest1/charger.ttf"), ("sense_models", SENSE + "/models.zip"))
+
 MARGIN = 400 << 20  # room left to the system in use while an update is made
 
 
 def text_lines(path):
     with open(path) as f:
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def put_whole(src, dest):
+    """A copy of src that has its name only once it is on the disk, whole. A new file: other versions of the system can share the one before."""
+    with open(src, "rb") as a, open(dest + ".q1new", "wb") as b:
+        shutil.copyfileobj(a, b, 1 << 20)
+        b.flush()
+        os.fsync(b.fileno())
+    os.chmod(dest + ".q1new", 0o644)
+    os.replace(dest + ".q1new", dest)
+
+
+def missing(root):
+    return [key for key, rel in LATER if not os.path.isfile(os.path.join(root, rel))]
+
+
+def complete(root, src, dl, guard=contextlib.nullcontext):
+    """What an install or update had to go on without, into the installed system root. guard is held only while files are put in place, so that
+    a slow server never keeps an update waiting. Returns what is still missing."""
+    for key in missing(root):
+        s, rel = src[key], dict(LATER)[key]
+        try:
+            f = fetch_any([s["url"]] + s["mirrors"], os.path.join(dl, key), s["sha256"], s["size"])
+        except (Error, OSError) as e:
+            log("%s: %s; tried again later" % (key, e))
+            continue
+        with guard():
+            if key == "sense_models":
+                Context.put_sense_models(f, root)
+                link_sense_models(root)
+            else:
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                put_whole(f, os.path.join(root, rel))
+        os.remove(f)
+        log("%s: here now" % key)
+    return missing(root)
+
+
+def link_sense_models(root):
+    """The driver's links, which device/holo-steamvr.sh pointed at the user's folder as these were not there."""
+    for side in ("left", "right"):
+        n = "playstation_vr2_sense_" + side
+        link = os.path.join(root, "opt/quest1-steamvr/quest1/resources/rendermodels", n)
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        if os.path.lexists(link + ".q1new"):
+            os.remove(link + ".q1new")
+        os.symlink("/%s/%s" % (SENSE, n), link + ".q1new")
+        os.replace(link + ".q1new", link)
 
 
 def slim_patterns(path):
@@ -749,10 +800,10 @@ class Context:
         rmtree(to)
         os.makedirs(to)
         unzip(z, to, strip=1)
-        shutil.copyfile(z, os.path.join(to, "models.zip"))
         for root, dirs, names in os.walk(to):
             for n in dirs + names:
                 os.chmod(os.path.join(root, n), 0o755 if n in dirs else 0o644)
+        put_whole(z, os.path.join(to, "models.zip"))  # last: complete() and its service take it as the sign that all of it is there
 
     def ours_record(self):
         f = os.path.join(self.dir, OURS)

@@ -173,6 +173,13 @@ def test_units():
     # settings are carried over before anything reads them
     c = text.split("quest1-carry.service <<'EOF'")[1].split("EOF")[0]
     assert "Before=sysinit.target" in c and "DefaultDependencies=no" in c
+    # what an install went on without: looked for while one of parts.py's LATER is missing, and only then
+    c = text.split("quest1-complete.service <<'EOF'")[1].split("\nEOF")[0]
+    with open(os.path.join(ROOT, "installer", "parts.py"), encoding="utf-8") as f:
+        later = re.search(r"^LATER = (.*)$", f.read(), re.M).group(1).replace('SENSE + "', '"usr/lib/quest1/rendermodels')
+    assert re.findall(r"^ConditionPathExists=\|!/(.*)$", c, re.M) == re.findall(r'"(usr/[^"]*)"', later) and "quest1-update complete" in c
+    assert "OnUnitInactiveSec=" in text.split("quest1-complete.timer <<'EOF'")[1].split("\nEOF")[0]
+    assert re.search(r"^systemctl enable .*quest1-complete\.timer", text, re.M)
     assert "sh holo-update.sh install" in open(os.path.join(ROOT, "device", "install-image.sh"), encoding="utf-8").read()
 
 

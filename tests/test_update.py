@@ -498,6 +498,47 @@ def test_an_update_leaves_out_what_slim_newly_lists(world):
     assert read(os.path.join(world.sr().path(new), "usr/share/locale/fr/LC_MESSAGES/a.mo")) == "words"
 
 
+def test_what_an_install_went_on_without_comes_later(world, monkeypatch):
+    """A server that did not answer during the install: `quest1-update complete` gets its files afterwards, and never holds an update up
+    while it downloads (2026-12-28)."""
+    import parts
+    import update
+    r, old = world.root, world.sr().current()
+    models, link = "usr/lib/quest1/rendermodels", "opt/quest1-steamvr/quest1/resources/rendermodels/playstation_vr2_sense_left"
+    assert os.path.isfile(r(models, "models.zip")) and parts.missing(r()) == []
+    shutil.rmtree(r(models))
+    os.remove(r("usr/lib/quest1/charger.ttf"))
+    os.makedirs(os.path.dirname(r(link)), exist_ok=True)
+    if os.path.lexists(r(link)):
+        os.remove(r(link))
+    os.symlink("/home/steamos/rendermodels/playstation_vr2_sense_left", r(link))  # as holo-steamvr.sh leaves it then
+    a = world.args(1)
+    real = parts.fetch_any
+
+    def one_is_away(urls, dest, *rest):
+        with update.lock(world.sr()):  # an update could start now
+            pass
+        if dest.endswith("sense_models"):
+            raise parts.Error("503")
+        return real(urls, dest, *rest)
+    monkeypatch.setattr(parts, "fetch_any", one_is_away)
+    with pytest.raises(parts.Error, match="still missing: sense_models"):
+        update.complete(a)
+    assert read(r("usr/lib/quest1/charger.ttf")) == "a font" and not os.path.exists(r(models))
+    monkeypatch.setattr(parts, "fetch_any", real)
+    update.complete(a)
+    assert parts.missing(r()) == [] and read(r(models, "playstation_vr2_sense_left/playstation_vr2_sense_left.json")) == "{}"
+    assert os.readlink(r(link)) == "/usr/lib/quest1/rendermodels/playstation_vr2_sense_left"
+    assert not os.path.exists(world.path("quest1/later")) and world.sr().current() == old
+    # nothing is asked for once all is there, and the next update takes them along
+    monkeypatch.setattr(parts, "fetch_any", lambda *x: pytest.fail("downloaded again"))
+    update.complete(a)
+    monkeypatch.setattr(parts, "fetch_any", real)
+    assert world.make(2) == 0, read(world.tmp + "/log")
+    world.keep(world.boot().id)
+    assert world.sr().current() != old and parts.missing(world.root()) == []
+
+
 def test_a_repair_makes_every_component_again(world):
     """The PC app's repair (update.py install --again --whole): the same release, all of its components made again and not only those
     that changed (none did), the user's files kept."""

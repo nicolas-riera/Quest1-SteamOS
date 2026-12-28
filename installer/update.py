@@ -9,7 +9,7 @@ In the system in use:
     quest1-update rollback                 the version before, from the next restart
     quest1-update cancel                   forget a new version that has not started yet
     quest1-update channel [stable|test]    which versions it is offered: the releases, or the one being tested
-and, run by its services: confirm, carry, invalidate, serve-request.
+and, run by its services: confirm, carry, invalidate, complete, serve-request.
 
 From the outside:
     update.py fresh --device DEV --accept-wipe [--logs on|off]      format DEV and install
@@ -901,11 +901,24 @@ def invalidate(a):
             print("quest1-update: the update that waited for the restart was made before this change: it will be made again")
 
 
+def complete(a):
+    """What the install or the last update had to go on without (parts.py LATER). quest1-complete.timer asks until nothing is missing."""
+    with mounted(a) as sr:
+        root, dl = sr.path(sr.running() or sr.current()), sr.p(Q, "later")
+        if parts.missing(root):
+            with open(os.path.join(a.tree or os.path.dirname(HERE), "installer", "sources.json"), encoding="utf-8") as f:
+                src = json.load(f)
+            left = parts.complete(root, src, dl, lambda: lock(sr))
+            if left:
+                raise Error("still missing: %s" % ", ".join(left))
+        rmtree(dl)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__)
     ap.add_argument("command", choices=["check", "install", "status", "rollback", "cancel", "fresh", "build", "confirm", "carry",
-                                        "invalidate", "serve-request", "boot", "channel"])
+                                        "invalidate", "complete", "serve-request", "boot", "channel"])
     ap.add_argument("value", nargs="?", help="channel: stable or test")
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
@@ -952,7 +965,7 @@ def main():
                 cancel(sr, a.no_boot)
         else:
             {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
-             "invalidate": invalidate, "serve-request": serve_request, "boot": boot, "channel": channel}[a.command](a)
+             "invalidate": invalidate, "complete": complete, "serve-request": serve_request, "boot": boot, "channel": channel}[a.command](a)
     except Error as e:
         event("error", message=str(e))
         sys.exit("quest1-update: %s" % e)

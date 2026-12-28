@@ -5,6 +5,7 @@ the big files). Not covered: that every byte is still there, which full-image.ym
 import json
 import os
 import sys
+import tempfile
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,6 +32,23 @@ def big_file(src):
     return "%d MB" % (n / 1e6)
 
 
+def small_file(src):
+    """The whole file, from each of its addresses: a cloud drive that refuses a file (Google's "Quota exceeded" page) still tells its right size
+    when asked for one byte, so that nobody saw on 2026-12-28 that no headset got it any more. One address that has it is enough for an install."""
+    urls, gone = [src["url"]] + src["mirrors"], []
+    with tempfile.TemporaryDirectory() as t:
+        for i, url in enumerate(urls):
+            try:
+                q1net.fetch(url, os.path.join(t, str(i)), src["sha256"], src["size"])
+            except (q1net.Error, OSError) as e:
+                gone.append("%s: %s" % (url, e))
+    if len(gone) == len(urls):
+        raise q1net.Error("; ".join(gone))
+    for g in gone:
+        print("%sone address of %d: %s" % ("::warning::" if os.environ.get("GITHUB_ACTIONS") else "gone    ", len(urls), g), flush=True)
+    return "%d kB, whole, from %d of %d addresses" % (src["size"] / 1000, len(urls) - len(gone), len(urls))
+
+
 def databases(src):
     for repo, want in src["db_sha256"].items():
         q1net.read_url(src["server"].format(repo=repo) + repo + ".db", want)
@@ -55,7 +73,7 @@ def ota(src):
 
 CHECKS = {"holo_rootfs": big_file, "holo_packages": databases, "steam_client": steam, "steam_frame_ota": frame,
           "meta_ota": ota, "hands_v72": ota,
-          "charger_font": big_file, "sense_models": big_file}
+          "charger_font": small_file, "sense_models": small_file}
 
 
 def main():

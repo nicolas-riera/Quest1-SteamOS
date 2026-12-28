@@ -390,6 +390,20 @@ def test_the_sense_controllers_models(tmp_path, monkeypatch):
     assert c.sense_models() is None
 
 
+def test_the_daily_check_takes_whole_files(tmp_path, monkeypatch, capsys):
+    """A server that gives the right size and another file (a page that says no) is found out, and one good address of two is a warning."""
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "tools", "ci"))
+    import sources_check
+    good, page = tmp_path / "good", tmp_path / "page"
+    good.write_bytes(b"model")
+    page.write_bytes(b"quota")
+    s = {"url": page.as_uri(), "mirrors": [good.as_uri()], "size": 5, "sha256": hashlib.sha256(b"model").hexdigest()}
+    assert "1 of 2" in sources_check.small_file(s) and "one address of 2" in capsys.readouterr().out
+    with pytest.raises(q1net.Error):
+        sources_check.small_file(dict(s, mirrors=[]))
+    assert {k for k, f in sources_check.CHECKS.items() if f is sources_check.small_file} == {k for k, _ in parts.LATER}
+
+
 def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):
     """Downloaded ahead of the one that is unpacked; one that cannot be had stops the step, and the next run takes up from there."""
     monkeypatch.setattr(sysroot, "run", lambda *a, **k: None)

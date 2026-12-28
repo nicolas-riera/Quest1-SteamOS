@@ -418,6 +418,7 @@ REQUIRED = [
     ("usr/lib/quest1/components.json", "file", "what the version is made of (installer/parts.py)"),
     ("usr/lib/quest1/boot.img", "file", "the version's own boot image"),
     ("usr/local/sbin/quest1-update", "exec", "updates (device/holo-update.sh)"),
+    ("etc/systemd/system/timers.target.wants/quest1-complete.timer", "file", "what the install went on without, later (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/steamos-update", "exec", "Steam's settings: updates (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/steamos-select-branch", "exec", "Steam's settings: the channel (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/jupiter-biosupdate", "exec", "Steam's settings: no BIOS to update (device/holo-update.sh)"),
