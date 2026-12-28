@@ -97,6 +97,13 @@ static int hold(vr::IVRApplications *apps, const char *key, pid_t pid)
 	return 0;
 }
 
+//! Its pages may stand still beside a PC game (q1_menuhold.h), again 15 s after somebody woke them: so right before each time it is asked for.
+static void show(vr::IVROverlay *ov, const char *key)
+{
+	menuhold_wake();
+	ov->ShowDashboard(key);
+}
+
 static int app_ended(vr::IVRApplications *apps, const char *key)
 {
 	apps->CancelApplicationLaunch(key);
@@ -109,9 +116,8 @@ static int app_ended(vr::IVRApplications *apps, const char *key)
 		std::this_thread::sleep_for(kLook);
 	printf("vrdash: %s ended, state %d\n", key, int(state));
 	vr::IVROverlay *ov = vr::VROverlay(); // none: SteamVR went at the same time (it crashed here, 2026-12-26)
-	menuhold_wake();
 	if (ov && state == vr::EVRSceneApplicationState_None && !ov->IsDashboardVisible())
-		ov->ShowDashboard("");
+		show(ov, "");
 	return 0;
 }
 
@@ -281,7 +287,7 @@ int main(int argc, char **argv)
 				std::this_thread::sleep_for(kLook);
 		}
 		if (!key.empty())
-			ov->ShowDashboard(key.c_str());
+			show(ov, key.c_str());
 		printf("vrdash: %s\n", key.empty() ? "no such window" : key.c_str());
 		vr::VR_Shutdown();
 		return key.empty();
@@ -291,9 +297,9 @@ int main(int argc, char **argv)
 		// the dashboard closes when a scene app asks for focus or on the system button; an overlay
 		// app can only toggle it through the same call with a null key
 		if (ov->IsDashboardVisible())
-			ov->ShowDashboard(nullptr);
+			show(ov, nullptr);
 	} else {
-		ov->ShowDashboard("");
+		show(ov, "");
 		// with --wait, vrdashboard may not take the call yet: ask again once a second until it shows
 		auto asked = std::chrono::steady_clock::now();
 		while (wait_s > 0 && !ov->IsDashboardVisible() && std::chrono::steady_clock::now() < deadline) {
@@ -302,7 +308,7 @@ int main(int argc, char **argv)
 				continue;
 			asked = std::chrono::steady_clock::now();
 			if (!ov->IsDashboardVisible())
-				ov->ShowDashboard("");
+				show(ov, "");
 		}
 	}
 	printf("vrdash: dashboard visible: %d\n", ov->IsDashboardVisible());

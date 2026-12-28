@@ -162,9 +162,8 @@ def test_the_menus_are_woken_by_every_menu_button(root):
         text = (d / name).read_text(encoding="utf-8")
         assert re.search(r"if \(c == %s && v != 0\)\s*menuhold_wake\(\);.*?UpdateScalarComponent" % button, text, re.S), name
     vrdash = (d / "vrdash.cpp").read_text(encoding="utf-8")
-    assert vrdash.count("menuhold_wake();") == 2
-    asks = [vrdash.rfind("menuhold_wake();", 0, m.start()) for m in re.finditer(r"->ShowDashboard\(", vrdash)]
-    assert asks and min(asks) > 0
+    assert vrdash.count("ShowDashboard(") == 1 and re.search(r"static void show\(.*?menuhold_wake\(\);\s*ov->ShowDashboard\(key\);", vrdash, re.S)
+    assert vrdash.count("\tshow(ov, ") >= 2 and vrdash.count("menuhold_wake();") == 2  # (and one as it starts: they have the time of its waits)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script and signals")
@@ -345,3 +344,18 @@ def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
     text = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert re.search(r"== VREvent_KeyboardOpened_Global\)\s*menuhold_wake\(\);", text)
     assert re.search(r"if \(seen\.OnEvent\(e\.eventType\)\)\s*DashboardHidden\(!seen\.Any\(\)\);", text)
+
+
+def test_every_program_that_opens_the_dashboard_wakes_the_menus_first(root):
+    """The dashboard's pages may stand still beside a PC game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
+    lets them go on a few lines before (q1apps did not, 2026-12-28)."""
+    callers = {}
+    for file in sorted((Path(root) / "src").rglob("*.cpp")) + sorted((Path(root) / "src").rglob("*.h")):
+        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        for i, line in enumerate(lines):
+            if re.search(r"->ShowDashboard\(", line.split("//")[0]):
+                callers.setdefault(file.name, []).append(any("menuhold_wake();" in x for x in lines[max(0, i - 6):i]))
+    assert {"q1apps.cpp", "q1desktop.cpp", "vrdash.cpp"} <= set(callers)
+    assert all(all(woken) for woken in callers.values()), callers
+    desktop = (Path(root) / "src/q1desktop/q1desktop.cpp").read_text(encoding="utf-8")  # Q1D_SHOW=0 opens none
+    assert re.search(r'getenv\("Q1D_SHOW"\) != \'0\'\) \{\s*menuhold_wake\(\);[^}]*ShowDashboard\(key\);\s*\}', desktop)
