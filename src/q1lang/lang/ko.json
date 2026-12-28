@@ -44,6 +44,7 @@
  "touch.connectedBattery": "연결됨, {0} %",
  "touch.notConnected": "연결 안 됨",
  "touch.serial": "일련번호 {0}",
+ "touch.firmware": "펌웨어 {0}",
  "touch.oldFirmware": "펌웨어 {0} 버전이 너무 오래되었습니다. Horizon OS에서 업데이트하면 작동합니다",
  "qam.toControllers": "컨트롤러로 전환",
  "qam.toHands": "손 추적으로 전환",

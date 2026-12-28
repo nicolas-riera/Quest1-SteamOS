@@ -138,6 +138,9 @@ same(text(show()), 'Left Touch controller|Forget|Not connected \u00b7 Serial num
 sockets[1].answer(list({ ...R, oldFirmware: '1.14.2' }));
 same(text(show()), 'Right Touch controller|Forget|Firmware 1.14.2 is too old: this controller works once Horizon OS has updated it', 'an old firmware');
 
+sockets[1].answer(list({ ...R, firmware: '1.17.2', serial: '1ABCDEFGHJ2345' }));
+same(text(show()), 'Right Touch controller|Forget|Connected \u00b7 Firmware 1.17.2 \u00b7 Serial number 1ABCDEFGHJ2345', 'its firmware');
+
 // a list that cannot be drawn takes the rows away, not the page
 sockets[1].answer(list({ key: 'k', hand: 'left', connected: true, battery: 1, get model() { return 'x'; } }, null, 3));
 same(text(show()), 'Left Touch controller|Forget|Connected, 1 %', 'rubbish in the list');

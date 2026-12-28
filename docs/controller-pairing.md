@@ -209,6 +209,11 @@ connection (`Controller <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.
 once Horizon OS has updated it" in place of its charge, in the headset's language. With the library's own check switched off the row is as before.
 SteamOS still writes no controller's firmware.
 
+**Every controller's version** is on its row too ("Connected, 80 % · Firmware 1.17.2 · Serial number ..."), as the owner asked. The HAL's
+`getPairedControllers` record has it: +0x11 is 1 when the firmware is not the one asked for, +0x28 the version, +0xe8 the one asked for (read in the HAL, which
+copies them from libsyncboss's `syncboss_input_device_info`; both are 1.17.2 for the two Quest 1 controllers here). It is empty for a controller that is off, so
+the row keeps the last one known. A version that comes before the one asked for gives the words above, without the log's line.
+
 Checked on the headset with that line sent to `fakelogd` by hand for one of its controllers: listed within 0.6 s, and gone again after "version mismatch
 ignored". The page by its test only. **Not checked**: with such a controller, there is none here. The PC app does not say it yet.
 

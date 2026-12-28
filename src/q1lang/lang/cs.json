@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Připojeno, {0} %",
  "touch.notConnected": "Nepřipojeno",
  "touch.serial": "Sériové číslo {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "Firmware {0} je příliš starý: ovladač bude fungovat, až ho Horizon OS aktualizuje",
  "qam.toControllers": "Přepnout na ovladače",
  "qam.toHands": "Přepnout na sledování rukou",

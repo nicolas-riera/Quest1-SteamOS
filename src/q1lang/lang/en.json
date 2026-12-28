@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Connected, {0} %",
  "touch.notConnected": "Not connected",
  "touch.serial": "Serial number {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "Firmware {0} is too old: this controller works once Horizon OS has updated it",
  "qam.toControllers": "Switch to Controllers",
  "qam.toHands": "Switch to Hand Tracking",

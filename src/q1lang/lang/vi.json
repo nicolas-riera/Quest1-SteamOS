@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Đã kết nối, {0} %",
  "touch.notConnected": "Chưa kết nối",
  "touch.serial": "Số sê-ri {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "Firmware {0} quá cũ: tay cầm sẽ hoạt động sau khi Horizon OS cập nhật",
  "qam.toControllers": "Chuyển sang tay cầm",
  "qam.toHands": "Chuyển sang theo dõi bàn tay",

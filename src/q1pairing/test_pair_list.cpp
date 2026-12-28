@@ -73,6 +73,12 @@ int main()
 		ParseFirmware(l, old);
 	CHECK(old.size() == 1);
 	CHECK(TouchControllersJson({two[0], two[1], two[2]}, charge, serials, keys, old).find("\"model\":\"Quest 1\",\"serial\":null,\"oldFirmware\":\"1.14.2\"}]}") != std::string::npos);
+	// each one's version, and whether it is too old: what the HAL knows, or the library's log
+	const auto versions = ParseVersions("2222222222222222 1ABCDEFGHJ2345 1.17.2 -\n3333333333333333 - 1.14.2 1.17.2\n4444444444444444 - 1.18.0 1.17.2\n1111111111111111 - - -\nrubbish\n");
+	CHECK(versions.size() == 3 && !versions.at("2222222222222222").old && versions.at("3333333333333333").old && !versions.at("4444444444444444").old);
+	const std::string both = TouchControllersJson({two[1], two[2]}, charge, serials, keys, {}, versions);
+	CHECK(both.find("\"firmware\":\"1.17.2\"}") != std::string::npos && both.find("\"oldFirmware\":\"1.14.2\"}") != std::string::npos);
+	CHECK(ParsePaired("2222222222222222 1ABCDEFGHJ2345 1.17.2 -\n").at("2222222222222222") == "1ABCDEFGHJ2345");
 	// a key stays its controller's when another one comes or goes, whatever the case of the id
 	CHECK(k2 == "w-1" && keys.Of(two[1]) == k2 && keys.Of(Read({"AAAAAAAAAAAAAAAA 1 1"})[0]) == keys.Of(Read({"aaaaaaaaaaaaaaaa 1 0"})[0]));
 	CHECK(TouchControllersJson({}, charge, serials, keys) == "{\"type\":\"touch_controllers\",\"controllers\":[]}");

@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Tilkoblet, {0} %",
  "touch.notConnected": "Ikke tilkoblet",
  "touch.serial": "Serienummer {0}",
+ "touch.firmware": "Fastvare {0}",
  "touch.oldFirmware": "Fastvaren {0} er for gammel: kontrolleren virker når Horizon OS har oppdatert den",
  "qam.toControllers": "Bytt til kontrollere",
  "qam.toHands": "Bytt til håndsporing",

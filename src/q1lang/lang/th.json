@@ -44,6 +44,7 @@
  "touch.connectedBattery": "เชื่อมต่อแล้ว {0} %",
  "touch.notConnected": "ไม่ได้เชื่อมต่อ",
  "touch.serial": "หมายเลขซีเรียล {0}",
+ "touch.firmware": "เฟิร์มแวร์ {0}",
  "touch.oldFirmware": "เฟิร์มแวร์ {0} เก่าเกินไป คอนโทรลเลอร์นี้จะใช้ได้เมื่อ Horizon OS อัปเดตแล้ว",
  "qam.toControllers": "สลับเป็นคอนโทรลเลอร์",
  "qam.toHands": "สลับเป็นการติดตามมือ",

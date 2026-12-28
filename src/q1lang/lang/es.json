@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Conectado, {0} %",
  "touch.notConnected": "Sin conexión",
  "touch.serial": "Número de serie {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "El firmware {0} es demasiado antiguo: el mando funcionará cuando Horizon OS lo actualice",
  "qam.toControllers": "Cambiar a mandos",
  "qam.toHands": "Cambiar a seguimiento de manos",

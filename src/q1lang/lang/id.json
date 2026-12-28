@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Terhubung, {0} %",
  "touch.notConnected": "Tidak terhubung",
  "touch.serial": "Nomor seri {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "Firmware {0} terlalu lama: kontroler ini berfungsi setelah diperbarui oleh Horizon OS",
  "qam.toControllers": "Beralih ke kontroler",
  "qam.toHands": "Beralih ke pelacakan tangan",

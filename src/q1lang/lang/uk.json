@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Під’єднано, {0} %",
  "touch.notConnected": "Не під’єднано",
  "touch.serial": "Серійний номер {0}",
+ "touch.firmware": "Прошивка {0}",
  "touch.oldFirmware": "Прошивка {0} застаріла: контролер запрацює, коли Horizon OS її оновить",
  "qam.toControllers": "Перейти на контролери",
  "qam.toHands": "Перейти на відстеження рук",

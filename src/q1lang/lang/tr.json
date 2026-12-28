@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Bağlı, %{0}",
  "touch.notConnected": "Bağlı değil",
  "touch.serial": "Seri numarası {0}",
+ "touch.firmware": "Donanım yazılımı {0}",
  "touch.oldFirmware": "{0} donanım yazılımı çok eski: kumanda, Horizon OS onu güncelledikten sonra çalışır",
  "qam.toControllers": "Kumandalara geç",
  "qam.toHands": "El takibine geç",

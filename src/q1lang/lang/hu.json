@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Csatlakoztatva, {0} %",
  "touch.notConnected": "Nincs csatlakoztatva",
  "touch.serial": "Sorozatszám: {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "A(z) {0} firmware túl régi: a vezérlő akkor működik, ha a Horizon OS frissítette",
  "qam.toControllers": "Váltás kontrollerekre",
  "qam.toHands": "Váltás kézkövetésre",

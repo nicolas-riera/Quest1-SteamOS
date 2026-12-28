@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Verbonden, {0} %",
  "touch.notConnected": "Niet verbonden",
  "touch.serial": "Serienummer {0}",
+ "touch.firmware": "Firmware {0}",
  "touch.oldFirmware": "Firmware {0} is te oud: de controller werkt zodra Horizon OS hem heeft bijgewerkt",
  "qam.toControllers": "Naar controllers wisselen",
  "qam.toHands": "Naar handtracking wisselen",

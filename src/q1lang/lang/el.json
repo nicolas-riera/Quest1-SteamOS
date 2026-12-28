@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Συνδεδεμένο, {0} %",
  "touch.notConnected": "Μη συνδεδεμένο",
  "touch.serial": "Σειριακός αριθμός {0}",
+ "touch.firmware": "Υλικολογισμικό {0}",
  "touch.oldFirmware": "Το υλικολογισμικό {0} είναι πολύ παλιό: το χειριστήριο θα λειτουργήσει αφού το ενημερώσει το Horizon OS",
  "qam.toControllers": "Εναλλαγή σε χειριστήρια",
  "qam.toHands": "Εναλλαγή σε παρακολούθηση χεριών",

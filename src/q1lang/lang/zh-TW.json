@@ -44,6 +44,7 @@
  "touch.connectedBattery": "已連線，{0} %",
  "touch.notConnected": "未連線",
  "touch.serial": "序號 {0}",
+ "touch.firmware": "韌體 {0}",
  "touch.oldFirmware": "韌體 {0} 版本過舊：以 Horizon OS 更新後即可使用此控制器",
  "qam.toControllers": "切換為控制器",
  "qam.toHands": "切換為手部追蹤",
