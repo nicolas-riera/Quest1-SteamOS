@@ -8,8 +8,10 @@ import importlib.util
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -125,13 +127,17 @@ def test_windows_that_show_nothing(shim, tmp_path, name):
     r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", "-o", exe, D + "/test_wsi_x11.c", "-lxcb", "-ldl"],
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-3000:]
-    read, write = os.pipe()
-    screen = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1400x900x24", "-nolisten", "tcp"], pass_fds=[write], stderr=subprocess.DEVNULL)
-    os.close(write)
+    # a display of this run's own, waited for by its abstract socket: -displayfd never answers where /tmp/.X11-unix cannot be written, as in WSL
+    display = str(1000 + os.getpid() % 5000 + (name == "steamwebhelper"))
+    screen = subprocess.Popen(["Xvfb", ":" + display, "-screen", "0", "1400x900x24", "-nolisten", "tcp"], stderr=subprocess.DEVNULL)
     try:
-        with os.fdopen(read) as f:
-            display = f.readline().strip()
-        assert display, "Xvfb did not start"
+        for _ in range(200):
+            with socket.socket(socket.AF_UNIX) as c:
+                if c.connect_ex("\0/tmp/.X11-unix/X" + display) == 0:
+                    break
+            time.sleep(0.1)
+        else:
+            pytest.fail("Xvfb did not start")
         env = dict(os.environ, DISPLAY=":" + display, LD_LIBRARY_PATH=out, QUEST1_VKSHIM_WSI="1", QUEST1_VKSHIM_LAYER="none",
                    QUEST1_VKSHIM_NEXT=LOADERS[0], VK_DRIVER_FILES=ICDS[0], VK_ICD_FILENAMES=ICDS[0], NODEVICE_SELECT="1")
         r = subprocess.run([exe, "20", "unused"], env=env, capture_output=True, text=True, timeout=120)
