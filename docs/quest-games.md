@@ -92,11 +92,13 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Z-Race (demo) | | - | does not fit either; closed itself before "An app that may not know who plays", below |
 | Eleven Table Tennis | | - | "A plugin registered on the wrong thread", below; it loads now (2026-12-28), and does not fit in the memory beside Steam |
 | VR Warmup | | 43 to 46 with SteamVR at 90 Hz (2026-12-28) | made with Godot; "The OpenGL object of a context", below. Started without the app Encore, so without its lock at 72 |
+| DeoVR (video player) | | 62 to 70 (2026-12-28) | its first picture after 40 s; no film tried, its server answered with an error |
 | VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
 | YouTube VR | | - | "What Venture lacks of Android", below |
 | Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
 | Neverboard | | - | its servers are gone |
-| Beat Saber (demo), Creed (demo), Sports Scramble (demo), Dance Central (demo), X-Fitness (demo), Puppet Fever | | - | 32-bit: refused before the download |
+| Beat Saber (demo), Creed (demo), Sports Scramble (demo), Dance Central (demo), X-Fitness (demo), Puppet Fever, Half + Half, Neverthink | | - | 32-bit: refused before the download |
+| Theater Elsewhere | | - | Meta does not send it to this account any more (404, 2026-12-28) |
 | SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | | 32-bit: refused before the download |
 
 **Two games that the GPU cannot draw faster (2026-12-27).** VR Blast stays at 29.7 pictures a second and Zoe at 42 with their threads at 20 % of a CPU. The GPU works on their pictures 82 and 84 % of the time, at its highest clock (710 MHz) and the memory at its own, and 15 % for the screens. What they ask of OpenGL in one frame, and what
