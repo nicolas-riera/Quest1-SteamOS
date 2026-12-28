@@ -15,6 +15,8 @@ case "$1" in
 install) ;;
 uninstall)
 	systemctl disable --now q1-steamos-manager.service q1-perfhud.service q1-steamui-patch.service 2>/dev/null || true
+	systemctl disable --now quest1-steam-page.path 2>/dev/null || true
+	rm -f /etc/systemd/system/quest1-steam-page.path /etc/systemd/system/quest1-steam-page.service /usr/local/sbin/quest1-steam-page
 	rm -f /etc/systemd/system/q1-steamos-manager.service /etc/systemd/system/q1-perfhud.service \
 		/etc/systemd/system/q1-steamui-patch.service /usr/local/sbin/q1-steamui-patch \
 		/etc/systemd/system/steam.service.d/q1-perfhud.conf /etc/systemd/system/quest1-steamvr.service.wants/q1-perfhud.service \
@@ -109,9 +111,51 @@ User=steamos
 # Steam's CEF opens its remote debugging port (127.0.0.1:8080 only) when this file exists in its root
 ExecStartPre=/bin/sh -c 'mkdir -p /home/steamos/.local/share/Steam && touch /home/steamos/.local/share/Steam/.cef-enable-remote-debugging'
 ExecStart=/usr/bin/python3 -u /usr/local/sbin/q1-steamui-patch
+# what it asks of quest1-steam-page.path; gone with it, and so with each restart of Steam
+RuntimeDirectory=q1-steamui-patch
 Restart=always
 RestartSec=5
 Nice=5
+EOF
+
+# Steam without its page in VR (class VrPage in q1-steamui-patch.py, issue #291) is started again: twice an hour at most, and never
+# before somebody has signed in, where it shows other pages
+cat > /usr/local/sbin/quest1-steam-page <<'EOF'
+#!/bin/sh
+rm -f /run/q1-steamui-patch/no-vr-page
+[ ! -e /etc/steamos-oobe-image ] && grep -qs '"AccountName"' /home/steamos/.local/share/Steam/config/loginusers.vdf || exit 0
+T=${TIMES:-/run/quest1-steam-page}
+read -r now rest < /proc/uptime
+now=${now%.*}
+before=$(tail -n 2 "$T" 2>/dev/null | head -n 1)
+if [ "$(tail -n 2 "$T" 2>/dev/null | wc -l)" = 2 ] && [ $((now - before)) -lt 3600 ]; then
+	echo "Steam lacks its page in VR, and was started again twice in the last hour: left as it is"
+	exit 0
+fi
+echo "$now" >> "$T"
+echo "Steam lacks its page in VR: started again"
+exec systemctl restart steam.service
+EOF
+chmod 755 /usr/local/sbin/quest1-steam-page
+cat > /etc/systemd/system/quest1-steam-page.path <<'EOF'
+[Unit]
+Description=Steam lacks its page in VR
+
+[Path]
+PathExists=/run/q1-steamui-patch/no-vr-page
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/quest1-steam-page.service <<'EOF'
+[Unit]
+Description=Steam started again, for its page in VR
+# the limit is the script's: systemd's would end the .path unit too, until a restart
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quest1-steam-page
 EOF
 
 cat > /etc/systemd/system/q1-perfhud.service <<'EOF'
@@ -131,5 +175,5 @@ MemoryLow=16M
 EOF
 
 systemctl daemon-reload
-systemctl enable q1-steamos-manager.service
+systemctl enable q1-steamos-manager.service quest1-steam-page.path
 systemctl add-wants quest1-steamvr.service q1-perfhud.service

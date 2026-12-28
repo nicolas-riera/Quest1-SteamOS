@@ -605,3 +605,58 @@ def test_the_notes_are_kept_and_given_once(tmp_path, monkeypatch):
     page["mark"] = ""  # loaded again
     n.push("ws://a", lambda *a: said.append(a))
     assert len(said) == 2
+
+
+# --- Steam without its page in VR (issue #291) ---
+
+def test_steam_without_its_page_in_vr_is_started_again_once(tmp_path, monkeypatch):
+    m, now, said, up = service(), [0], [], {"vrdashboard"}
+    monkeypatch.setattr(m, "running", lambda *names: bool(up & set(names)))
+    flag = tmp_path / "no-vr-page"
+    vr = m.VrPage(said.append, str(flag), lambda: now[0])
+    desktop, right = ["SharedJSContext", "Steam", "Steam Root Menu"], ["SharedJSContext", "SteamVR", "SteamVR - Keyboard"]
+
+    def after(seconds, titles):
+        now[0] += seconds
+        vr.look(titles)
+        return flag.exists()
+    # it comes late, it goes as SteamVR starts over, and Steam is not there yet
+    assert not after(0, desktop) and not after(m.NO_PAGE_S - 1, desktop) and not after(5, right) and not after(m.NO_PAGE_S - 1, desktop)
+    assert not after(5, []) and not after(600, []) and not after(5, desktop)
+    up.clear()
+    assert not after(600, desktop)  # SteamVR is not running: no page to miss
+    up.add("vrdashboard")
+    assert not after(5, desktop) and not after(m.NO_PAGE_S - 1, desktop)
+    up.add("encore-cli")
+    assert not after(600, desktop)  # not under a game
+    up.discard("encore-cli")
+    assert after(5, desktop) and len(said) == 1
+    flag.unlink()
+    assert not after(600, desktop) and len(said) == 1  # once: the restart ends this program too
+
+
+def test_steam_is_started_again_twice_an_hour_at_most(tmp_path):
+    text = (Path(ROOT) / "device/holo-frame-perf.sh").read_text(encoding="utf-8")
+    assert "RuntimeDirectory=q1-steamui-patch\n" in text and "PathExists=/run/q1-steamui-patch/no-vr-page\n" in text
+    assert re.search(r"^systemctl enable .*quest1-steam-page\.path", text, re.M)
+    if not shutil.which("sh") or not os.path.exists("/proc/uptime"):
+        pytest.skip("needs Linux")
+    script = text.split("cat > /usr/local/sbin/quest1-steam-page <<'EOF'\n")[1].split("\nEOF\n")[0]
+    for real in ("/run/q1-steamui-patch/no-vr-page", "/etc/steamos-oobe-image", "/home/steamos/.local/share/Steam/config/loginusers.vdf", "/proc/uptime"):
+        script = script.replace(real, str(tmp_path / real.rsplit("/", 1)[1]))
+    (tmp_path / "s").write_text(script)
+    (tmp_path / "systemctl").write_text("#!/bin/sh\necho RESTART $*\n")
+    (tmp_path / "systemctl").chmod(0o755)
+
+    def run(uptime):
+        (tmp_path / "uptime").write_text("%d.25 9.00\n" % uptime)
+        (tmp_path / "no-vr-page").write_text("")
+        out = subprocess.run(["sh", str(tmp_path / "s")], capture_output=True, text=True, check=True, timeout=10,
+                             env=dict(os.environ, PATH="%s:%s" % (tmp_path, os.environ["PATH"]), TIMES=str(tmp_path / "times"))).stdout
+        assert not (tmp_path / "no-vr-page").exists()  # else the .path unit asks again at once
+        return "RESTART restart steam.service" in out
+    assert not run(100)  # nobody has signed in yet
+    (tmp_path / "loginusers.vdf").write_text('"AccountName"\t"x"')
+    assert run(200) and run(400) and not run(500) and not run(3700) and run(3900) and not run(3950) and run(8000)
+    (tmp_path / "steamos-oobe-image").write_text("")
+    assert not run(90000)

@@ -102,6 +102,7 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('UpdateStore', 'update_check_results', 'events/ajaxgetadjacentpartnerevents/', 'require_tags', '4165890'),
                                ('g_PopupManager', 'm_mapPopups', 'valve.steam.gamepadui.bar'),
                                ('SteamUIStore', 'm_WindowStore', 'BHasAppWindow', 'GetAppWindowIDs'))))
+NO_PAGE_S = 60  # Steam's page in VR not there after this long, with SteamVR running: it does not come any more
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
   const state = [];
@@ -572,6 +573,40 @@ class Report:
                 self.tell(name, 'not found: what it hooks has not come in %d s' % WAIT_S)
 
 
+def running(*names):
+    """Whether a program of one of these names runs"""
+    for p in glob.glob('/proc/[0-9]*/comm'):
+        try:
+            with open(p) as f:
+                if f.read().strip() in names:
+                    return True
+        except OSError:
+            pass  # (it went)
+    return False
+
+
+class VrPage:
+    """Steam started over by itself can come back as on a desktop, without its page in VR (issue #291): SteamVR's dashboard then stays over
+    every game and nothing closes it. Said once for each start of Steam, to quest1-steam-page.path, which restarts it."""
+
+    def __init__(self, say, flag=os.path.join(os.environ.get('RUNTIME_DIRECTORY', '/run/q1-steamui-patch'), 'no-vr-page'), clock=time.monotonic):
+        self.say, self.flag, self.clock = say, flag, clock
+        self.since, self.asked = None, False
+
+    def look(self, titles):
+        # (the page goes too as SteamVR ends, and is back 12 s after its start)
+        if TARGET not in titles or 'SteamVR' in titles or not running('vrdashboard'):
+            self.since = None
+            return
+        self.since = self.clock() if self.since is None else self.since
+        if self.asked or self.clock() - self.since < NO_PAGE_S or running('encore-cli'):
+            return
+        self.asked = True
+        self.say('no page in VR for %d s: Steam is started again' % NO_PAGE_S)
+        with open(self.flag, 'w'):
+            pass
+
+
 class Page:
     """A page's debugging connection (CDP). Raises OSError when it is gone, socket.timeout when nothing comes in time."""
 
@@ -662,17 +697,20 @@ def ask(what):
     return json.load(urllib.request.urlopen('http://127.0.0.1:%d/json%s' % (PORT, what), timeout=3))
 
 
-def page(title):
-    return next((t['webSocketDebuggerUrl'] for t in ask('') if t.get('title') == title and t.get('webSocketDebuggerUrl')), None)
+def page(title, pages=None):
+    return next((t['webSocketDebuggerUrl'] for t in pages or ask('') if t.get('title') == title and t.get('webSocketDebuggerUrl')), None)
 
 
 def main():
     report, notes = Report(), Notes()
+    vr = VrPage(report.say)
     while True:
         state = 'no Steam UI'
         try:
             report.started(ask('/version')['webSocketDebuggerUrl'])
-            url = page(TARGET)
+            pages = ask('')
+            vr.look([t.get('title') for t in pages])
+            url = page(TARGET, pages)
             if url:
                 state = evaluate(url, PATCH)
                 report.parts(state)
