@@ -925,6 +925,22 @@ one thread, asked each time the memory was cleared [M, the engine's log]; it has
 
 With all three: its first picture after 24 s, then 37 to 45 a second, both controllers [M, unworn].
 
+### Written after it was freed (2026-12-28)
+
+Oculus First Contact ended once in five starts on a block of memory whose first 8 bytes were the numbers 4 and 2 (issue #295): something had written to it after it was freed. Who did is not known. **On Android nobody would have noticed**: its malloc (jemalloc there) keeps its lists beside the
+blocks, so what a game writes into a free one is read by nobody. The engine's malloc is mimalloc, which has the address of the next free block in the first 8 bytes of each. Venture knew the other half of it: a game that *reads* a block it has just freed finds it as it was, since the last 16 of a thread are kept back.
+
+**Now** a free block holds that address twice, the second time inverted (`files/cmake/mimalloc.patch`, `patches/60-written-blocks.patch`). When the two do not fit, the one that still names a block of the same list is taken, the game goes on, and the engine's log has "The game wrote into memory that it had freed".
+A block has at least 16 bytes for it, as on Android. It is there for 64-bit and 32-bit games.
+
+| `test/late_write_test.cpp` on the headset [M] | a write into a freed block | a malloc and a free of 16, 64, 400 bytes |
+| --- | --- | --- |
+| mimalloc as it was | the crash of First Contact | 32, 36, 59 ns |
+| its own check (`MI_ENCODE_FREELIST`) | a crash when another thread had freed it; one byte written goes unseen now and then | 60, 68, 95 ns |
+| this | goes on, 20 runs of 30 cases, and nothing is lost in 200,000 more | 37, 41, 64 ns |
+
+The games are as fast as before, the two engines in turn on one boot (old, new, new, old) [M, unworn]: Oculus First Contact 64 to 66, 64 to 66, 66 to 68, 65 to 67 pictures a second a minute after its start, SUPERHOT VR (demo) 69 to 70, 69, 68 to 69, 68 to 69, Beat Saber the same pictures in the same seconds.
+
 ### What a file costs (2026-12-28)
 
 Pistol Whip took 110 s from "Play" to its menu, most of it black. Its loading thread spent 63 % of its first seconds in one function of the engine, `resolve_path` [M, `perf`]: every `open()`, `stat()` and `access()` of a game asked for the real path of the file twice, which looks at each folder
@@ -1421,6 +1437,9 @@ Unworn, from Steam's library, each number one start [M]:
 The archive alone gave nothing: Java was there sooner and waited for the converter. After an update of the engine it takes 2 minutes, in the background, until the installed games are ready for it (15 of them here); a game that is started before that converts its Java as it starts, as it did.
 
 **Left**: before the engine starts, `encore-cli` asks Meta for the game's credentials and whether it is owned, 1.5 to 2.5 s. Nothing starts without that yes.
+
+**Tried and not kept (2026-12-28)**: the engine started at once and held back at its first question to `encore-cli` until Meta's yes, before it loads anything of the game. It was there 1.3 s sooner on average and the game was not: from `encore-cli` to Beat Saber's
+first frame 10.6, 11.0, 13.7 and 14.3 s without it, 13.2, 13.6, 13.9 and 15.2 with it, in turn on one boot [M]. So the engine still starts after the yes.
 
 ### A plugin registered on the wrong thread (2026-12-28)
 

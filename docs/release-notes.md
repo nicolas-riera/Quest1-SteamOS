@@ -102,6 +102,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The dashboard no longer stays over every game, with nothing that closes it, when Steam came back without its page in VR: Steam is then started again
 - Encore: a game started right after its installation starts, instead of stopping at once now and then
 - Encore: what a game unpacks as it loads is unpacked faster
+- Encore: a game that writes into memory it no longer owns goes on, as on Horizon OS, instead of ending now and then (Oculus First Contact)
 - An update no longer says that the network's own file, `/etc/resolv.conf`, is one of yours that it kept
 - More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
 - SteamVR no longer ends now and then, back at its start, as a game starts while another application closes

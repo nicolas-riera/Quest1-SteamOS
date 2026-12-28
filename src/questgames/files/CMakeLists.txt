@@ -76,8 +76,11 @@ foreach(off MI_BUILD_SHARED MI_BUILD_TESTS MI_BUILD_OBJECT MI_OVERRIDE)
   set(${off} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(MI_NO_OPT_ARCH ON CACHE BOOL "" FORCE)
+# A game that writes into memory it has freed goes on (docs/quest-games.md). The patch's hash is in the archive's name: another one unpacks it anew
+file(SHA256 "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch" mimalloc_patch)
 from_github(mimalloc microsoft/mimalloc/archive/fbd8b99c2b828428947d70fdc046bb55609be93e.tar.gz
-  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99)
+  083ea3a867ce85d0f552b2333f3629c10f86e29edfdaa944c35e3e0051375b99
+  DOWNLOAD_NAME "mimalloc-${mimalloc_patch}.tar.gz" PATCH_COMMAND patch -p1 -i "${PROJECT_SOURCE_DIR}/cmake/mimalloc.patch")
 set(UTF8PROC_INSTALL OFF CACHE BOOL "" FORCE)
 set(UTF8PROC_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 from_github(utf8proc JuliaStrings/utf8proc/archive/a1b99daa2a3393884220264c927a48ba1251a9c6.tar.gz
