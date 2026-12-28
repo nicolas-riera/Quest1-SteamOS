@@ -11,6 +11,7 @@
                                    was copied from a PC: docs/pc-access.md) and USB storage
   encore-setup.py front            the dashboard on Encore's window, once it is there (a game did not run: it says why)
   encore-setup.py vrkey GAME       (encore-run) a game's application key in SteamVR, by itself on a line
+  encore-setup.py ready            (once the engine is put together) what makes the games start faster
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
@@ -47,10 +48,17 @@ OURS = ("encore-engine", "encore-cli")
 # What Venture's Java half lacks of Android: a game that asks for it is ended (#212). It is added, empty (tools/encore_api.py)
 FRAMEWORK = "venture-framework.jar"
 API = "android-api.txt"
+# Java's own archive of classes read and checked before (share_classes), where it looks for it by itself, and what is in it
+CLASSES = "java-classes.txt"
+SHARED = "java/jdk/lib/server/classes.jsa"
 # The object that a game's OpenGL context gives in Java, and the kinds of it that a game may take it for (with_gl)
 GL_CONTEXT = "javax/microedition/khronos/egl/EGLContext"
 GL_KINDS = ["javax/microedition/khronos/opengles/" + k for k in ("GL10", "GL10Ext", "GL11", "GL11Ext", "GL11ExtensionPack")]
 GL_OBJECT = "encore/GlObject"
+# What writes the certificates that a game trusts, at each start: the engine does it, and asks for this one when it has to be done (encore/trust_roots.h)
+RUNTIME = "com/venture/runtime/RuntimeEnvironment"
+TRUST = ("installNativeOpenSslCaBundle", "(Lcom/venture/runtime/RuntimeEnvironment;)V")
+ONCE = "encoreWriteTrust"
 # The program that converts a game's Java code may take 2 GB, and takes them: 1.8 for YouTube VR's 16 MB of code, on a headset that has 4. With 640 MB
 # it held 553 and needed 66 s instead of 63 (2026-12-27)
 CONVERTER = "java/dex/classes/com/venture/dex/ApkCache.class"
@@ -78,7 +86,7 @@ def say(**line):
 
 def identity(lib=LIB):
     """This version of the engine: the release it is made from, what we add to it and our two programs."""
-    h = hashlib.sha256((SHA256 + repr(CONVERTER_HEAP)).encode())
+    h = hashlib.sha256((SHA256 + repr(CONVERTER_HEAP) + ONCE).encode())
     for name in (*OURS, API):
         try:
             with open(os.path.join(lib, name), "rb") as f:
@@ -228,6 +236,22 @@ def giving_new(data, method, name):
     return data  # another Venture has it no more
 
 
+def handed_over(data, method, name):
+    """The class file `data`, whose `method` (name, descriptor) has the name `name` now, and a native one in its place."""
+    end, _, methods_at = read_class(data)[3:6]
+    first, count, at = struct.unpack_from(">H", data, 8)[0], struct.unpack_from(">H", data, methods_at)[0], methods_at + 2
+    for _ in range(count):
+        flags, *named, attributes = struct.unpack_from(">HHHH", data, at)
+        if tuple(text_of(data, i) for i in named) == method:
+            native = struct.pack(">HHHH", flags | 0x100, *named, 0)
+            return b"".join([data[:8], struct.pack(">H", first + 1), data[10:end], b"\x01" + struct.pack(">H", len(name)) + name.encode(), data[end:methods_at],
+                             struct.pack(">H", count + 1), native, data[methods_at + 2:at + 2], struct.pack(">H", first), data[at + 4:]])
+        at += 8
+        for _ in range(attributes):
+            at += 6 + struct.unpack_from(">I", data, at + 2)[0]
+    return data  # another Venture has it no more
+
+
 def text_of(data, number):
     """A text of the class file's pool by its number."""
     at, i = 10, 1
@@ -331,6 +355,22 @@ def with_gl(jar):
     os.replace(new, jar)
 
 
+def with_trust(jar):
+    """Venture's Java half, whose certificates the engine has written once (ONCE)."""
+    with zipfile.ZipFile(jar) as z:
+        if RUNTIME + ".class" not in z.namelist() or (ONCE, TRUST[1]) in read_class(z.read(RUNTIME + ".class"))[2]:
+            return
+    new = jar + ".new"
+    shutil.copyfile(jar, new)
+    with zipfile.ZipFile(new, "a", zipfile.ZIP_DEFLATED) as z:
+        info = z.getinfo(RUNTIME + ".class")
+        data = z.read(info)
+        z.filelist.remove(info)
+        del z.NameToInfo[info.filename]
+        z.writestr(RUNTIME + ".class", handed_over(data, TRUST, ONCE))
+    os.replace(new, jar)
+
+
 def lighten(path):
     """The converter with CONVERTER_HEAP: a text of a class file has its length before it, and nothing in the file counts from its start."""
     with open(path, "rb") as f:
@@ -350,6 +390,7 @@ def assemble(source, target):
     shutil.copytree(source, new, copy_function=os.link)
     complete(os.path.join(new, FRAMEWORK))
     with_gl(os.path.join(new, FRAMEWORK))
+    with_trust(os.path.join(new, FRAMEWORK))
     if os.path.exists(os.path.join(new, CONVERTER)):
         lighten(os.path.join(new, CONVERTER))
     for name in OURS:
@@ -361,10 +402,31 @@ def assemble(source, target):
     os.rename(new, target)
     # what the games' first starts had made ready was for the Java half of before
     try:
-        subprocess.Popen([os.path.join(LIB, "encore-run"), "prepare"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "ready"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:
         pass
+
+
+def share_classes():
+    """Java's archive of the 2300 classes that each game's start reads, unpacks and verifies. Java takes it only for the very files that it was made from,
+    and starts as before without it."""
+    jars = os.pathsep.join(os.path.join(ENGINE, name) for name in (FRAMEWORK, "venture-java-bridge.jar"))  # as the engine names them
+    shared = os.path.join(ENGINE, SHARED)
+    try:
+        r = subprocess.run(["nice", os.path.join(ENGINE, "java/jdk/bin/java"), "-Xshare:dump", "-XX:+UseSerialGC", "-XX:SharedClassListFile=" + os.path.join(LIB, CLASSES),
+                            "-XX:SharedArchiveFile=" + shared + ".new", "-cp", jars], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=120)
+        if r.returncode == 0:
+            os.replace(shared + ".new", shared)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def make_ready():
+    """What makes the games start faster, by a program that nothing waits for."""
+    share_classes()
+    os.execv(os.path.join(LIB, "encore-run"), [os.path.join(LIB, "encore-run"), "prepare"])
 
 
 def download(part, stop):
@@ -950,6 +1012,8 @@ def main(argv):
             say(ok=True)
         elif command == "get":
             get()
+        elif command == "ready" and not args:
+            make_ready()
         elif command == "browse" and len(args) == 1:
             browse(args[0])
         elif command == "callback" and len(args) == 1:

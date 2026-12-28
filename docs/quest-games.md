@@ -63,11 +63,11 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Smash Drums (demo) | 66 to 71 | 69 to 72 | |
 | Kizuna AI - Touch the Beat! | 58 to 70 | 70 to 72 | |
 | Synth Riders (demo) | 58 to 72 | 67 to 69 | one start varies as much as this |
-| Hand Physics Lab | | 43 to 45, all that it makes | bound by its own main thread; 51 to 55 with the panels at 60 Hz ("Hand Physics Lab's 45", below) |
+| Hand Physics Lab | | 64 to 68 (2026-12-28); 43 to 45 before | bound by its own main thread ("Hand Physics Lab's 45", below); its first picture after 29 s, 35 MB left at the least as it loads |
 | Phantom: Covert Ops | 57 to 66 (its first page); 38 to 45 (its title) | 56 to 72 (its first page) | "Two pictures over the whole view", below |
-| Space Slurpies | 26 to 30 | | bound by the CPU, issue #213 |
+| Space Slurpies | 26 to 30 | 32 to 34 (2026-12-28) | bound by the CPU, issue #213 |
 | Pistol Whip | - | 71 to 72 (its menu) | black for 60 to 100 s after its logo; [performance.md](performance.md), "Pistol Whip beside Steam" |
-| Gorilla Tag | - | 48 to 62 | alone in its first room; 24 to 31 before "Pistol Whip beside Steam" ([performance.md](performance.md)), 52 to 67 with Steam's menus ended; "Gorilla Tag stood still", below |
+| Gorilla Tag | - | 60 to 63 (2026-12-28); 48 to 62 before | alone in its first room; 24 to 31 before "Pistol Whip beside Steam" ([performance.md](performance.md)), 52 to 67 with Steam's menus ended; "Gorilla Tag stood still", below |
 | Jurassic World | 83 to 88 | | it starts, and its films no longer come: its publisher's server is gone (2026-12-26, "What Venture lacks of Android", below) |
 | SweeperVR | | 72 | |
 | First Steps With Hand Tracking | | 71 to 72 | |
@@ -99,6 +99,12 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Neverboard | | - | its servers are gone |
 | Oculus First Contact | | 69 to 70 (2026-12-28) | 32-bit, as those below; [its own section](#32-bit-games) |
 | SUPERHOT VR (demo) | | 65 (2026-12-28) | |
+| POKER VR | | 37 to 45 (2026-12-28) | 32-bit; never a picture before "Three things that ended a Mono game", below |
+| Gun Raiders | | 63 to 65 (2026-12-28) | its first pages only: it is played with others |
+| Bigscreen (beta) | | 60 to 64 (2026-12-28) | its first picture after 47 s, 147 the first time |
+| Pavlov Shack (beta) | | 60 to 63 (2026-12-28) | its first picture after 53 s, 142 the first time |
+| PokerStars - Vegas Infinite | | - | 4 to 9 pictures a second, then the GPU hangs: issue #294 |
+| Echo VR | | - | its OBB file is encrypted and its servers are gone |
 | Beat Saber (demo) | | 58 to 66 (2026-12-28) | |
 | Puppet Fever | | 58 (2026-12-28) | |
 | Journey of the Gods (demo) | | 54 to 62 (2026-12-28) | |
@@ -1392,6 +1398,29 @@ start [M, the engine's log]:
 
 Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
 nothing starts without the yes, as before.
+
+### What a game's Java costs at its start (2026-12-28)
+
+A game's own work begins once its `libmain.so` is loaded. From the engine's start to that it took 8 to 10 s for Beat Saber [M, the engine's log], for a large part in work that had the same result each time:
+
+- **The APK's Java, found converted.** The converter is a Java program of its own, so a second JVM was started for each game. It read the APK, the jar that it had made and the engine's own for their hashes, and said that nothing was to be done. What it said is kept now with the size, times and place of each file
+  concerned, and it is only asked again when one of them is another (`encore/known_answer.h`, patch 58).
+- **The certificates that a game's own code trusts.** Venture's Java half read Java's 118 certificates three times and wrote 237 files, by code that has just started and is not compiled yet: 2 to 3.5 s. `encore-setup.py` gives that method another name and puts a native one in its place; the engine's
+  part of it (`encore/trust_roots.h`, patch 59) has the other do the work when Java's certificates or the engine have changed, or a file is gone.
+- **Java's own classes.** The JRE in Venture's release has no archive of classes (CDS), so the 2300 classes of a start were read, unpacked and verified each time. `encore-setup.py ready` makes one, 19 MB in 4 s, once the engine is put together, where Java looks for it by itself. Java takes it for the very
+  files that it was made from only, and starts as before without it. `java-classes.txt` says what is in it.
+
+Unworn, from Steam's library, each number one start [M]:
+
+| | From the engine's start to `libmain.so`, Beat Saber | "Play" to the first picture, Beat Saber | The same, Phantom |
+| --- | --- | --- | --- |
+| before | 7.8 to 10.2 s (7 starts) | 22.2 to 26.7 s (8) | 35.3 to 45.4 s (4) |
+| the first two points | 5.8, 6.9 s | 18.9, 21.5 s | 35.0 s |
+| all three | 4.6, 6.0 s | 18.5, 20.7 s | 33.0, 33.0 s |
+
+The archive alone gave nothing: Java was there sooner and waited for the converter. After an update of the engine it takes 2 minutes, in the background, until the installed games are ready for it (15 of them here); a game that is started before that converts its Java as it starts, as it did.
+
+**Left**: before the engine starts, `encore-cli` asks Meta for the game's credentials and whether it is owned, 1.5 to 2.5 s. Nothing starts without that yes.
 
 ### A plugin registered on the wrong thread (2026-12-28)
 
