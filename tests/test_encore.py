@@ -2245,3 +2245,10 @@ def test_the_engine_counts_a_games_pictures_for_its_report(build_native):
       assert(perf.input == 2);
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
     subprocess.run([exe], check=True, timeout=30)
+
+
+def test_one_process_at_a_time_unpacks_a_game():
+    """A game started right after its installation ended with "rename: No such file": the engine that prepares it and the one that starts it unpacked
+    the same library to the same file (Mission: ISS, 2026-12-28)."""
+    patch = (Path(ROOT) / "src/questgames/patches/52-one-unpacks.patch").read_text(encoding="utf-8")
+    assert '+  FileLock turn(config.native_lib_dir.parent_path() / (config.abi + ".lock"));' in patch
