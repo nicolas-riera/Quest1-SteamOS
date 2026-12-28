@@ -23,6 +23,5 @@ struct pt_regs;
 struct task_struct;
 long a32_run(struct a32_state __user *state);
 bool a32_leave(struct pt_regs *regs, int why, unsigned int esr, unsigned long far);
-unsigned long a32_tpidruro(struct task_struct *t);
 void a32_free(struct task_struct *dead);
 #endif

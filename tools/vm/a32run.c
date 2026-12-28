@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -46,6 +47,8 @@ static uint32_t put(int at, const uint32_t *w, int n)
 }
 #define PUT(at, ...) put(at, (uint32_t[]){__VA_ARGS__}, sizeof((uint32_t[]){__VA_ARGS__}) / 4)
 
+static sigjmp_buf back;
+static void broken(int s) { siglongjmp(back, s); }
 static volatile int hits;
 static void on(int s) { (void)s; hits++; }
 
@@ -125,6 +128,21 @@ int main(void)
 	CHECK(why == SIGNAL && s.r[15] == 0x200080, "halt: %ld", why);
 	s.halt = 0;
 	CHECK(run((void *)8) == -EFAULT, "a wrong address");
+
+	/* the state cannot be written when it comes back: the process gets its signal, by a call as by a bkpt (interrupts were off there) */
+	struct sigaction segv = {.sa_handler = broken}, dfl = {.sa_handler = SIG_DFL};
+	sigaction(SIGSEGV, &segv, 0);
+	for (int i = 0; i < 2; i++) {
+		struct state *ro = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		*ro = (struct state){.cpsr = 0x10};
+		ro->r[15] = PUT(48 + i, i ? 0xe1200070 : 0xef000000);
+		mprotect(ro, 4096, PROT_READ);
+		const int sig = sigsetjmp(back, 1);
+		if (!sig) run_v(ro, d);
+		CHECK(sig == SIGSEGV, "a state that cannot be written, %s: signal %d", i ? "bkpt" : "a call", sig);
+		munmap(ro, 4096);
+	}
+	sigaction(SIGSEGV, &dfl, 0);
 
 	/* a signal of the process' own, to a thread that never comes back by itself */
 	struct sigaction sa = {.sa_handler = on};

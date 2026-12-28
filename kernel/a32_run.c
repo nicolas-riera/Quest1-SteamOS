@@ -23,10 +23,12 @@
 struct a32_host {
 	struct user_pt_regs regs;	/* the 64-bit registers */
 	unsigned long tpidr;
-	unsigned long tpidruro;
 	struct a32_state __user *state;
-	bool in;
 };
+
+/* thread.a32_uro while the thread is on the 32-bit side: its TPIDRURO, and this. Read as threads are switched, by any CPU and to the very end
+ * of a thread, so it is not behind the pointer that a32_free() frees. */
+#define A32_IN (1UL << 32)
 
 /* What a 32-bit program may set itself, and the user mode */
 #define A32_CPSR (COMPAT_PSR_N_BIT | COMPAT_PSR_Z_BIT | COMPAT_PSR_C_BIT | COMPAT_PSR_V_BIT | COMPAT_PSR_Q_BIT | \
@@ -66,10 +68,9 @@ long a32_run(struct a32_state __user *state)
 
 	preempt_disable();
 	h->tpidr = read_sysreg(tpidr_el0);
-	h->tpidruro = s.tpidruro;
-	h->in = true;
+	current->thread.a32_uro = A32_IN | s.tpidruro;
 	write_sysreg(s.tpidrurw, tpidr_el0);
-	write_sysreg(h->tpidruro, tpidrro_el0);
+	write_sysreg(s.tpidruro, tpidrro_el0);
 	preempt_enable();
 	return regs->regs[0];	/* the way out of a system call writes it there */
 }
@@ -81,7 +82,7 @@ bool a32_leave(struct pt_regs *regs, int why, unsigned int esr, unsigned long fa
 	struct a32_state s;
 	int i;
 
-	if (likely(!compat_user_mode(regs)) || is_compat_task() || !h || !h->in)
+	if (likely(!compat_user_mode(regs)) || is_compat_task() || !h || !current->thread.a32_uro)
 		return false;
 	for (i = 0; i < 15; i++)
 		s.r[i] = regs->regs[i];
@@ -92,8 +93,8 @@ bool a32_leave(struct pt_regs *regs, int why, unsigned int esr, unsigned long fa
 
 	preempt_disable();
 	s.tpidrurw = read_sysreg(tpidr_el0);
-	s.tpidruro = h->tpidruro;
-	h->in = false;
+	s.tpidruro = (u32)current->thread.a32_uro;
+	current->thread.a32_uro = 0;
 	write_sysreg(h->tpidr, tpidr_el0);
 	if (!arm64_kernel_unmapped_at_el0())
 		write_sysreg(0, tpidrro_el0);
@@ -112,12 +113,6 @@ asmlinkage void a32_svc(struct pt_regs *regs)
 {
 	if (!a32_leave(regs, A32_SVC, 0, 0))
 		force_sig(SIGILL, current);
-}
-
-/* For the switch between threads: what tpidrro_el0 holds for this one */
-unsigned long a32_tpidruro(struct task_struct *t)
-{
-	return t->thread.a32 && t->thread.a32->in ? t->thread.a32->tpidruro : 0;
 }
 
 void a32_free(struct task_struct *dead)

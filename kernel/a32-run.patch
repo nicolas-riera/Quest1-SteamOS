@@ -4,11 +4,12 @@ that have no 64-bit version (docs/quest-games.md, "32-bit games").
 diff --git a/arch/arm64/include/asm/processor.h b/arch/arm64/include/asm/processor.h
 --- a/arch/arm64/include/asm/processor.h
 +++ b/arch/arm64/include/asm/processor.h
-@@ -86,6 +86,7 @@
+@@ -86,6 +86,8 @@
  	unsigned long		tp_value;	/* TLS register */
  #ifdef CONFIG_COMPAT
  	unsigned long		tp2_value;
 +	struct a32_host		*a32;		/* a32_run.c */
++	unsigned long		a32_uro;	/* 0, but on the 32-bit side: a32_run.c */
  #endif
  	struct fpsimd_state	fpsimd_state;
  	unsigned long		fault_address;	/* fault info */
@@ -69,22 +70,25 @@ diff --git a/arch/arm64/kernel/process.c b/arch/arm64/kernel/process.c
  }
  
  int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
-@@ -307,6 +311,9 @@
+@@ -307,6 +311,10 @@
  	if (current->mm)
  		fpsimd_preserve_current_state();
  	*dst = *src;
 +#ifdef CONFIG_COMPAT
 +	dst->thread.a32 = NULL;
++	dst->thread.a32_uro = 0;
 +#endif
  	return 0;
  }
  
-@@ -380,6 +387,8 @@
+@@ -380,6 +388,10 @@
  
  	if (is_compat_thread(task_thread_info(next)))
  		write_sysreg(next->thread.tp_value, tpidrro_el0);
-+	else if (IS_ENABLED(CONFIG_COMPAT) && unlikely(a32_tpidruro(next)))
-+		write_sysreg(a32_tpidruro(next), tpidrro_el0);
++#ifdef CONFIG_COMPAT
++	else if (unlikely(next->thread.a32_uro))
++		write_sysreg((u32)next->thread.a32_uro, tpidrro_el0);
++#endif
  	else if (!arm64_kernel_unmapped_at_el0())
  		write_sysreg(0, tpidrro_el0);
  
@@ -167,17 +171,21 @@ diff --git a/arch/arm64/mm/fault.c b/arch/arm64/mm/fault.c
  	trace_user_fault(tsk, addr, esr);
  
  	if (unhandled_signal(tsk, sig) && show_unhandled_signals_ratelimited()) {
-@@ -698,6 +703,10 @@
+@@ -696,6 +701,14 @@
+ 	if (interrupts_enabled(regs))
+ 		trace_hardirqs_off();
  
++#ifdef CONFIG_COMPAT
++	/* bkpt in the 32-bit code of a 64-bit process. It comes here with interrupts off, and what follows writes to the process' memory */
++	if (DBG_ESR_EVT(esr) == 4 && compat_user_mode(regs) && !is_compat_task()) {
++		local_irq_enable();
++		if (a32_leave(regs, A32_UNDEFINED, esr, pc))
++			return 1;
++	}
++#endif
  	if (!inf->fn(addr_if_watchpoint, esr, regs)) {
  		rv = 1;
-+#ifdef CONFIG_COMPAT
-+	} else if (a32_leave(regs, A32_UNDEFINED, esr, pc)) {
-+		rv = 1;	/* bkpt */
-+#endif
  	} else {
- 		pr_alert("Unhandled debug exception: %s (0x%08x) at 0x%016lx\n",
- 			 inf->name, esr, pc);
 diff --git a/kernel/sys.c b/kernel/sys.c
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
