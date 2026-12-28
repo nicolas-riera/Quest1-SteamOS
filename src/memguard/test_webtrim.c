@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include "q1_vrcold.h"
 #include "q1_webtrim.h"
 
 static int runs(long pid)
@@ -11,6 +12,9 @@ static int runs(long pid)
 
 int main(void)
 {
+	// SteamVR's cold memory: once a game has loaded, and only what is worth it
+	assert(vrcold_high(0, -1, 200ll << 20) < 0 && vrcold_high(19, -1, 200ll << 20) < 0 && vrcold_high(20, -1, 200ll << 20) == 48ll << 20);
+	assert(vrcold_high(500, 60, 200ll << 20) < 0 && vrcold_high(500, 120, 200ll << 20) == 48ll << 20 && vrcold_high(500, 120, 80ll << 20) < 0);
 	assert(webtrim_is_web("/home/steamos/.local/share/Steam/steamrtarm64/steamwebhelper", "steamwebhelper"));
 	assert(webtrim_is_web("/opt/steamvr/bin/linuxarm64/vrwebhelper/vrwebhelper", "vrwebhelper"));
 	assert(webtrim_is_web("/x/steamwebhelper (deleted)", "steamwebhelper")); // replaced by an update while it runs

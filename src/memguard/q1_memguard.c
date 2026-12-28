@@ -41,17 +41,22 @@
 // It also puts Steam's and SteamVR's web UIs in a cgroup of their own and, when memory is short while the dashboard is
 // hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
+//
+// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
+// SteamVR holds without touching it is compressed once (q1_vrcold.h).
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -60,6 +65,9 @@
 #include <unistd.h>
 
 #include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
+#include "q1_menuhold.h"
+#include "q1_prefetch.h"
+#include "q1_vrcold.h"
 #include "q1_webtrim.h"
 
 #ifndef LOW_MB
@@ -286,6 +294,160 @@ static int is_alive(long pid)
 	return kill((pid_t)pid, 0) == 0 || errno != ESRCH;
 }
 
+static int menus_held; // (q1_menuhold.h)
+static pid_t noter;    // the child that notes what they had in memory (menus_stop)
+static struct noted {
+	struct prefetch what;
+	struct prefetch_run runs[PREFETCH_RUNS];
+} *had; // shared with that child
+
+//! Whether that child is still at it.
+static int menus_noting(void)
+{
+	if (noter > 0 && waitpid(noter, NULL, WNOHANG) != 0)
+		noter = 0;
+	return noter > 0;
+}
+
+//! The pages of both web UIs that are in memory now.
+static void menus_note(struct prefetch *to)
+{
+	to->n = to->files = 0;
+	to->pages = 0;
+	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
+		char path[192], procs[4096];
+		snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/%s/cgroup.procs", WEBTRIM_UNITS[u].unit, WEBTRIM_UNITS[u].group);
+		if (!WEBTRIM_UNITS[u].keep_mb || read_into(path, procs, sizeof(procs)) <= 0)
+			continue;
+		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n"))
+			prefetch_note(to, atoi(pid));
+	}
+}
+
+static void menus_stop(long avail_mb)
+{
+	menus_held = 1;
+	const int n = menuhold_signal(SIGSTOP);
+	if (!had) {
+		struct noted *const m = mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		if (m == MAP_FAILED)
+			return;
+		had = m;
+		had->what.run = had->runs;
+	}
+	had->what.n = 0;
+	// in a child, since this process is real time: it reads the map of every page of up to 20 processes. Their memory is not taken down
+	// to MENUHOLD_KEEP_MB before it is done (webtrim)
+	noter = fork();
+	if (noter == 0) {
+		const struct sched_param normal = {.sched_priority = 0};
+		sched_setscheduler(0, SCHED_OTHER, &normal);
+		setpriority(PRIO_PROCESS, 0, 10);
+		menus_note(&had->what);
+		say("the menus' web UIs stand still beside a game (%d processes, %ld MB in memory, %ld MB available)\n", n, had->what.pages >> 8, avail_mb);
+		_exit(0);
+	}
+}
+
+static void menus_go_on(long avail_mb)
+{
+	menus_held = 0;
+	const int n = menuhold_signal(SIGCONT);
+	if (menus_noting()) // not done yet, so nothing was taken from them either: there is nothing to read back
+		kill(noter, SIGKILL);
+	else if (had)
+		prefetch_start(&had->what);
+	say("the menus' web UIs go on (%d processes, %ld MB available)\n", n, avail_mb);
+}
+
+//! Ends the graphics process of Steam's stopped web UI, if it is the browser's first (q1_menuhold.h).
+static void menus_gpudrop(long avail_mb)
+{
+	char procs[4096];
+	if (read_into(WEBTRIM_SLICE "steam.service/webui/cgroup.procs", procs, sizeof(procs)) <= 0)
+		return;
+	long long browser = 0, gpu = 0;
+	int gpu_pid = 0;
+	for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
+		char path[32], args[8192], stat[1024];
+		snprintf(path, sizeof(path), "/proc/%s/cmdline", pid);
+		const long size = read_into(path, args, sizeof(args));
+		snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+		if (size <= 0 || read_into(path, stat, sizeof(stat)) <= 0)
+			continue;
+		if (gpudrop_is_gpu(args, (size_t)size)) {
+			gpu = gpudrop_start(stat);
+			gpu_pid = atoi(pid);
+		} else if (gpudrop_is_browser(args, (size_t)size) && strstr(args, "steamwebhelper")) {
+			const long long at = gpudrop_start(stat);
+			browser = !browser || at < browser ? at : browser;
+		}
+	}
+	if (gpu_pid > 0 && gpudrop_is_first(browser, gpu, sysconf(_SC_CLK_TCK)) && kill(gpu_pid, SIGKILL) == 0)
+		say("the graphics process of Steam's web UI ended beside a game (pid %d, %ld MB available)\n", gpu_pid, avail_mb);
+}
+
+static double now_s(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+//! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
+//! look. Whether that is so. Any other file that comes or goes there does not end the wait: the storage's faults a second are taken over WINDOW
+//! looks, and a few that came early made one burst look like a thrash.
+static int menus_wait(int ms)
+{
+	static int fd = -1, watch = -1;
+	if (fd < 0)
+		fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if (fd >= 0 && watch < 0) // (/run/user/1000 comes with the session)
+		watch = inotify_add_watch(fd, "/run/user/1000", IN_CREATE | IN_DELETE | IN_ONLYDIR);
+	if (!menus_held || watch < 0) {
+		usleep((useconds_t)ms * 1000);
+		return 0;
+	}
+	const double end = now_s() + ms / 1e3;
+	for (double left = ms / 1e3; left > 0; left = end - now_s()) {
+		struct pollfd p = {fd, POLLIN, 0};
+		if (poll(&p, 1, (int)(left * 1e3) + 1) <= 0)
+			return 0;
+		char events[4096];
+		while (read(fd, events, sizeof(events)) > 0) {
+		}
+		if (access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0)
+			return 1;
+	}
+	return 0;
+}
+
+//! SteamVR's own memory that it does not touch, beside a PC game (q1_vrcold.h).
+static void vrcold(double t, int steam_game, long avail_mb)
+{
+	static double since, last = -1;
+	static pid_t packer;
+	const char *const current = WEBTRIM_SLICE VRCOLD_UNIT "/memory.current", *const high_path = WEBTRIM_SLICE VRCOLD_UNIT "/memory.high";
+	char val[64];
+	since = steam_game ? (since ? since : t) : 0;
+	if (!steam_game)
+		last = -1;
+	if (packer > 0 && waitpid(packer, NULL, WNOHANG) != 0)
+		packer = 0;
+	if (packer > 0 || !steam_game || read_into(current, val, sizeof(val)) < 0)
+		return;
+	const long long used = atoll(val), high = vrcold_high(t - since, last < 0 ? -1 : t - last, used);
+	if (high < 0)
+		return;
+	last = t;
+	say("SteamVR's memory that it leaves alone is packed beside a game (%lld MB, %ld MB available)\n", used >> 20, avail_mb);
+	packer = fork(); // (as for the web UIs: this process is real time)
+	if (packer == 0) {
+		reclaim_to(current, high_path, used, high, 1);
+		_exit(write_str(high_path, "max") == 0 ? 0 : 1);
+	}
+}
+
 //! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
 //! shown, and a step of its trimming if memory is short while it is hidden, or while a game wants memory and the
 //! dashboard has stayed shown since that game started.
@@ -298,6 +460,8 @@ static void webtrim(double t, long avail_mb)
 	static pid_t braker;
 	static int seen_hidden;
 	static int was_game;
+	static double left_alone; // since when the dashboard is hidden and nobody has woken the web UIs
+	int steam_game = 0;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16], game[16];
@@ -338,6 +502,7 @@ static void webtrim(double t, long avail_mb)
 					const long size = read_into(link, args, sizeof(args));
 					if (size > 0 && webtrim_is_game(args, (size_t)size)) {
 						wanted = WEBTRIM_GAME_MB;
+						steam_game = 1;
 						break;
 					}
 				}
@@ -379,11 +544,11 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
+		const long keep_mb = !w->keep_mb ? 0 : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
 		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
 		// a hide, the player asked for them, and the trim stops.
 		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
-						   hidden ? t - hidden_since : 0, avail_mb, used,
-						   wanted > 0 ? w->game_keep_mb : w->keep_mb, wanted);
+						   hidden ? t - hidden_since : 0, avail_mb, used, keep_mb, wanted);
 		if ((high >= 0) != trimming[u]) {
 			trimming[u] = high >= 0;
 			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,
@@ -431,6 +596,29 @@ static void webtrim(double t, long avail_mb)
 		}
 	}
 
+	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;
+	if (woken)
+		unlink(MENUHOLD_WAKE);
+	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
+	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
+	}
+	if (menuhold_wanted(steam_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+		if (menus_held)
+			menus_go_on(avail_mb);
+		else
+			menus_stop(avail_mb);
+	}
+	static double held_since;
+	static int looked; // once in each pause
+	held_since = menus_held ? (held_since ? held_since : t) : 0;
+	looked = menus_held && looked;
+	if (!looked && gpudrop_wanted(menus_held, held_since ? t - held_since : 0, avail_mb)) {
+		looked = 1;
+		menus_gpudrop(avail_mb);
+	}
+
+	vrcold(t, steam_game, avail_mb);
+
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
 	char val[64];
@@ -455,11 +643,12 @@ static void webtrim(double t, long avail_mb)
 	}
 }
 
-static double now_s(void)
+//! Nobody else would let the menus go on.
+static void go_on_and_end(int sig)
 {
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return t.tv_sec + t.tv_nsec / 1e9;
+	menuhold_signal(SIGCONT);
+	signal(sig, SIG_DFL);
+	raise(sig);
 }
 
 int main(void)
@@ -474,14 +663,19 @@ int main(void)
 
 	say("watching: MemAvailable under %d MB for %d s, under %d MB with %d storage faults/s for %d s, or under %d MB with %d for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S, MIRE_MB, MIRE_FAULTS, MIRE_S);
+	signal(SIGTERM, go_on_and_end);
+	signal(SIGINT, go_on_and_end);
+	menuhold_signal(SIGCONT); // (one before this may have been killed while they stood still)
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
+	write_str(WEBTRIM_SLICE VRCOLD_UNIT "/memory.high", "max");       // (or while it packed SteamVR's memory)
 	double low_since = 0, thrash_since = 0, mire = 0, looked_at = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
 	int nothing_logged = 0;
 	for (;;) {
-		usleep(POLL_MS * 1000);
+		if (menus_wait(POLL_MS))
+			menus_go_on(field(meminfo, "MemAvailable:") >> 10);
 		if (read_into("/proc/meminfo", meminfo, sizeof(meminfo)) <= 0 ||
 		    read_into("/proc/vmstat", vmstat, sizeof(vmstat)) <= 0)
 			continue;

@@ -15,6 +15,7 @@
 // Exits when the overlay is closed from its control bar (exit 0) or SteamVR quits (exit 1).
 #include "kwin_keys.h"
 #include "q1overlay.h"
+#include "../memguard/q1_menuhold.h"
 
 #include <X11/extensions/Xdamage.h>
 
@@ -102,8 +103,10 @@ int main(int argc, char **argv)
 
 	upload(g, surf, fb.pixels, fb.stride, 0, fb.height);
 	VROverlay()->SetOverlayTexture(ov, &tex);
-	if (!getenv("Q1D_SHOW") || *getenv("Q1D_SHOW") != '0')
+	if (!getenv("Q1D_SHOW") || *getenv("Q1D_SHOW") != '0') {
+		menuhold_wake(); // (its pages may stand still beside a PC game)
 		VROverlay()->ShowDashboard(key);
+	}
 
 	signal(SIGUSR1, [](int) { g_show = 1; });
 
@@ -156,6 +159,7 @@ int main(int argc, char **argv)
 
 		if (g_show) {
 			g_show = 0;
+			menuhold_wake(); // (its pages may stand still beside a PC game)
 			VROverlay()->ShowDashboard(key);
 		}
 

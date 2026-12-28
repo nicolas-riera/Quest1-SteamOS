@@ -1,5 +1,8 @@
 """Exercise the real victim selection against a temporary proc tree, without the daemon or signals."""
+import os
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
 
@@ -66,7 +69,6 @@ def test_memguard_one_scan(root, tmp_path, build_native):
 def test_webtrim_units_delegate_their_cgroup(root):
     """Each unit whose web UI q1-memguard limits delegates its cgroup with its processes in "main": without it the
     unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     rows = re.findall(r'^\t\{"([\w.-]+\.service)", "(\w+)", "\w+", \{(?:NULL|"[^}]+)\}, ([\d, ]+)\},', header, re.M)
     units = sorted({r[0] for r in rows})
@@ -83,7 +85,6 @@ def test_webtrim_units_delegate_their_cgroup(root):
 
 def test_webtrim_looks_where_a_restarted_web_ui_starts(root):
     """vrserver starts the dashboard again after its web UI ended, in its own unit: q1-memguard looks there too."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     row = re.search(r'"vrwebhelper", \{([^}]+)\}', header)
     also = re.findall(r'"([\w.-]+)"', row.group(1))
@@ -97,12 +98,12 @@ def test_webtrim_looks_where_a_restarted_web_ui_starts(root):
 
 def test_webtrim_flag_is_the_drivers(root):
     """The SteamVR driver writes the file q1-memguard reads, and takes it away when the dashboard opens."""
-    import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
     flag = re.search(r'#define WEBTRIM_FLAG "([^"]+)"', header).group(1)
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert 'kDashboardHidden[] = "%s"' % flag in driver
-    assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver
+    # (hidden: neither the dashboard nor a keyboard is wanted; src/steamvr-quest1/test_menus_seen.cpp goes through the events)
+    assert "DashboardHidden(!seen.Any())" in driver
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a shell script with Linux tools")
@@ -151,3 +152,218 @@ def test_the_guard_runs_the_script_that_is_installed(root):
     setup = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
     assert '#define WEBTRIM_SHORT "/usr/local/sbin/quest1-gameswap"' in header and "cat > /usr/local/sbin/quest1-gameswap <<'EOF2'" in setup
     assert '#define WEBTRIM_SHORT_STATE "/run/quest1-gameswap"' in header and "S=${Q1_GAMESWAP_STATE:-/run/quest1-gameswap}" in setup
+
+
+def test_the_menus_are_woken_by_every_menu_button(root):
+    """Beside a PC game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
+    each kind of controller, and vrdash before it asks for the dashboard (src/memguard/q1_menuhold.h, 2026-12-27)."""
+    d = Path(root) / "src/steamvr-quest1"
+    for name, button in (("controllers.cpp", "C_SYSTEM_CLICK"), ("wmr.cpp", "C_SYSTEM")):
+        text = (d / name).read_text(encoding="utf-8")
+        assert re.search(r"if \(c == %s && v != 0\)\s*menuhold_wake\(\);.*?UpdateScalarComponent" % button, text, re.S), name
+    vrdash = (d / "vrdash.cpp").read_text(encoding="utf-8")
+    assert vrdash.count("ShowDashboard(") == 1 and re.search(r"static void show\(.*?menuhold_wake\(\);\s*ov->ShowDashboard\(key\);", vrdash, re.S)
+    assert vrdash.count("\tshow(ov, ") >= 2 and vrdash.count("menuhold_wake();") == 2  # (and one as it starts: they have the time of its waits)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script and signals")
+def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
+    """Steam's pages answer the power button's links, and stand still beside a PC game: no sleep and no power menu then, and a headset taken off
+    stayed awake until its battery was empty (found in review, 2026-12-28). The `steam` command wakes them before it hands the link over."""
+    header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
+    wake = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
+    session = (Path(root) / "device/holo-steam-session.sh").read_text(encoding="utf-8")
+    text = session.split("cat > /usr/local/bin/steam <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0] + "\n"
+    groups = re.findall(r'"(/sys/fs/cgroup/system\.slice)(/\S+/cgroup\.procs)"', header)
+    assert text.count(wake) == 1 and len(groups) == 2 and all("$G" + g in text for _, g in groups) and "G=%s\n" % groups[0][0] in text
+    mark, script = tmp_path / "run/wake", tmp_path / "steam"
+    script.write_text(text.replace(wake, str(mark)).replace(groups[0][0], str(tmp_path / "slice")))
+    steam = tmp_path / ".local/share/Steam/steamrtarm64/steam"
+    steam.parent.mkdir(parents=True)
+    # Steam, as the link gets to it: is the mark there, and do the pages still stand still?
+    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1; done\necho "$*"\n' % mark)
+    steam.chmod(0o755)
+    pages = [subprocess.Popen(["sleep", "60"]) for _ in groups]
+
+    def call():
+        out = subprocess.run(["sh", str(script), "steam://shortpowerpress"], capture_output=True, text=True, timeout=10,
+                             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "PAGES": " ".join(str(p.pid) for p in pages)})
+        assert out.returncode == 0
+        return out.stdout.split("\n")[:-1]
+
+    try:
+        for page in pages:
+            page.send_signal(signal.SIGSTOP)
+            os.waitpid(page.pid, os.WUNTRACED)
+        link = "-ifrunning steam://shortpowerpress"
+        assert call() == ["T", "T", link]  # no session and no such cgroups: the link goes all the same
+        mark.parent.mkdir()
+        for page, (_, group) in zip(pages, groups):
+            procs = tmp_path / "slice" / group[1:]
+            procs.parent.mkdir(parents=True)
+            procs.write_text("%d\n" % page.pid)
+        assert call() == ["marked", "S", "S", link]
+    finally:
+        for page in pages:
+            page.kill()
+            page.wait()
+
+
+def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
+    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a PC game."""
+    link = re.compile(r"""["'`]steam://|\b(?:\S*steam|xdg-open|exec|"?\$\w+"?)\s+["']?steam://""")
+    ours = re.compile(r"""\["(?:/usr/local/bin/)?steam", ["']steam://|(?:^|[\s;&|(])(?:/usr/local/bin/)?steam ["']?steam://|^\s*steam\(["']steam://""")
+    for line, good in (('subprocess.run(["steam", "steam://x"])', True), ("exec /usr/local/bin/steam steam://x", True), ('    steam("steam://x")', True),
+                       ("/usr/bin/steam steam://x", False), ("xdg-open steam://x", False), ('Popen(["xdg-open", "steam://x"])', False),
+                       ('"$S/steamrtarm64/steam" "steam://x"', False)):
+        assert link.search(line) and bool(ours.search(line)) == good, line
+    callers = []
+    for folder in ("device", "src", "installer", "initrd"):
+        for path in (Path(root) / folder).rglob("*"):
+            if not path.is_file() or path.stat().st_size > 2000000 or path.name.startswith("test_"):
+                continue
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if link.search(line) and not re.match(r"\s*(#|//|\*)", line):
+                    assert ours.search(line), "%s goes round the `steam` command: %s" % (path, line.strip())
+                    callers.append(path.name)
+    assert callers.count("holo-frame-mode.sh") == 3 and callers.count("encore-setup.py") == 2
+    # the power button's steam(), which its three calls go through
+    assert 'subprocess.Popen(["/usr/local/bin/steam", url]' in (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+
+
+def test_the_menus_go_on_when_the_guard_ends(root):
+    """Nobody else would let them: as it is told to end, and at its next start if it was killed (its unit starts it again)."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert re.search(r"static void go_on_and_end\(int sig\)\n\{\n\tmenuhold_signal\(SIGCONT\);", text)
+    main = text[text.index("int main(void)"):]
+    assert "signal(SIGTERM, go_on_and_end);" in main and main.index("\tmenuhold_signal(SIGCONT);") < main.index("for (;;) {")
+    unit = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8").split("/etc/systemd/system/q1-memguard.service <<")[1].split("\nEOF2\n")[0]
+    assert "\nRestart=always\n" in unit
+
+
+@pytest.fixture
+def guard(root, tmp_path, build_native):
+    """Runs C code with q1-memguard's own functions, its files in the test's folder."""
+    if sys.platform != "linux":
+        pytest.skip("inotify, /proc and cgroup files")
+    helpers = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8").split("int main(void)")[0]
+    last = '#include "q1_webtrim.h"\n'
+    assert last in helpers
+    helpers = helpers.replace(last, last + """#undef MENUHOLD_WAKE
+#define MENUHOLD_WAKE "./user/quest1-menus-wake"
+#undef WEBTRIM_FLAG
+#define WEBTRIM_FLAG "./user/quest1-dashboard-hidden"
+#undef WEBTRIM_SLICE
+#define WEBTRIM_SLICE "./slice/"
+#undef NDEBUG
+#include <assert.h>
+""").replace('"/run/user/1000"', '"./user"')
+    (tmp_path / "user").mkdir()
+    (tmp_path / "user/quest1-dashboard-hidden").touch()
+
+    def run(code):
+        exe = build_native(helpers + "int main(void)\n{\n" + code + "\n}\n", lang="c", flags=["-I" + str(Path(root) / "src/memguard")])
+        subprocess.run([exe], cwd=tmp_path, check=True, timeout=30)
+
+    return run
+
+
+def test_only_the_wake_ends_a_look_early(guard):
+    """While the menus stand still, any file made or removed in the user's folder made the next look come early, so that the storage's faults were
+    taken over less than their 3 s (found in review, 2026-12-28)."""
+    guard("""
+	menus_held = 1;
+	assert(!menus_wait(1)); // (it watches from here on)
+	pid_t other = fork();
+	if (other == 0)
+		for (;;) {
+			close(open("./user/other", O_WRONLY | O_CREAT, 0644));
+			usleep(10000);
+			unlink("./user/other");
+		}
+	for (int i = 0; i < 3; i++) {
+		const double from = now_s();
+		assert(!menus_wait(POLL_MS) && now_s() - from >= POLL_MS / 1e3);
+	}
+	for (int flag = 0; flag < 2; flag++) { // whoever wakes them, or the dashboard that shows
+		if (fork() == 0) {
+			usleep(100000);
+			_exit(flag ? unlink(WEBTRIM_FLAG) : close(open(MENUHOLD_WAKE, O_WRONLY | O_CREAT, 0644)));
+		}
+		const double from = now_s();
+		assert(menus_wait(10000) && now_s() - from < 5);
+		unlink(MENUHOLD_WAKE);
+	}
+	kill(other, SIGKILL);
+	return 0;""")
+
+
+def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
+    """It reads the map of every page of up to 20 processes, and q1-memguard is real time: the game waited meanwhile (found in review, 2026-12-28)."""
+    group = tmp_path / "slice/steam.service/webui"
+    group.mkdir(parents=True)
+    guard("""
+	const pid_t page = fork();
+	if (page == 0)
+		for (;;)
+			pause();
+	FILE *f = fopen("./slice/steam.service/webui/cgroup.procs", "w");
+	fprintf(f, "%d\\n", page);
+	fclose(f);
+	menus_stop(500);
+	assert(menus_held && noter > 0 && noter != getpid());
+	const pid_t first = noter;
+	while (menus_noting())
+		usleep(1000);
+	assert(had->what.n > 0 && had->what.pages > 0 && kill(first, 0) != 0);
+	menus_go_on(500);
+	assert(!menus_held);
+	// woken before the child is done: it ends, and the rest does not wait for it
+	menus_stop(500);
+	while (menus_noting())
+		usleep(1000);
+	noter = fork();
+	if (noter == 0)
+		for (;;)
+			pause();
+	const pid_t slow = noter;
+	const double from = now_s();
+	menus_go_on(500);
+	assert(now_s() - from < 1);
+	int how;
+	assert(waitpid(slow, &how, 0) == slow && WIFSIGNALED(how) && !menus_noting());
+	kill(page, SIGKILL);
+	return 0;""")
+    source = (Path(__file__).parents[1] / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "menus_held && !menus_noting() ? MENUHOLD_KEEP_MB" in source  # what is not noted yet stays in memory
+
+
+def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
+    """The keyboard is one of the pages that stand still beside a PC game: the driver lets them go on at the request and keeps them so until it
+    closes (src/steamvr-quest1/menus_seen.h, 2026-12-28)."""
+    text = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
+    assert re.search(r"== VREvent_KeyboardOpened_Global\)\s*menuhold_wake\(\);", text)
+    assert re.search(r"if \(seen\.OnEvent\(e\.eventType\)\)\s*DashboardHidden\(!seen\.Any\(\)\);", text)
+
+
+def test_every_program_that_opens_the_dashboard_wakes_the_menus_first(root):
+    """The dashboard's pages may stand still beside a PC game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
+    lets them go on a few lines before (q1apps did not, 2026-12-28)."""
+    callers = {}
+    for file in sorted((Path(root) / "src").rglob("*.cpp")) + sorted((Path(root) / "src").rglob("*.h")):
+        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        for i, line in enumerate(lines):
+            if re.search(r"->ShowDashboard\(", line.split("//")[0]):
+                callers.setdefault(file.name, []).append(any("menuhold_wake();" in x for x in lines[max(0, i - 6):i]))
+    assert {"q1apps.cpp", "q1desktop.cpp", "vrdash.cpp"} <= set(callers)
+    assert all(all(woken) for woken in callers.values()), callers
+    desktop = (Path(root) / "src/q1desktop/q1desktop.cpp").read_text(encoding="utf-8")  # Q1D_SHOW=0 opens none
+    assert re.search(r'getenv\("Q1D_SHOW"\) != \'0\'\) \{\s*menuhold_wake\(\);[^}]*ShowDashboard\(key\);\s*\}', desktop)
+
+
+def test_a_long_press_opens_the_dashboard_for_the_power_menu(root):
+    """Steam draws its power menu in the dashboard and does not open that: over a game a long press showed nothing (worn, 2026-12-28)."""
+    text = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    menu = text[text.index("def power_menu():"):text.index("def idle_settings():")]
+    assert menu.index('"/usr/local/bin/vrdash", "steam"') < menu.index('steam("steam://longpowerpress")')
+    assert re.search(r"now - down >= LONG:\s*power_menu\(\)", text) and text.count('steam("steam://longpowerpress")') == 1

@@ -4,6 +4,159 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: what all of it gives a PC game
+
+Old and new by turns, one start of Steam and SteamVR each, panels on, nobody wearing the headset, menus closed for 90 s, beside a program that only looks like a game: **1217 -> 1512 MB available**. The menu
+opened after 0.2 s both times, the bar's popup for the first time after 1.7 and 2.0 s. With less than 600 MB beside a game some 170 MB come once more (Steam's graphics process, below). Beside Sopwith VR 680 to
+880 MB were available, 540 before; a part of that comes from work on the games themselves that is not in here.
+
+Both numbers are from v0.1.0's system with every change of that night in it; the sections up to `q1-hangwatch`'s are those that bring memory. All of it together was not measured again on a later version.
+SteamVR's sky at half its size, 24 MB of GPU memory, was in the 1512 too and is not in here.
+
+Not checked: hours of it (the longest run was one hour, with an earlier version of the graphics process' rule), a stream to the headset while the menus stand still, and what Steam or SteamVR draw over a game
+while the dashboard is hidden (a notification, the volume's bar, the keyboard a game asks for): a page that stands still draws nothing.
+
+
+## 2026-12-27: the controllers' textures at 1024
+
+vrcompositor keeps the colour texture of each controller's render model uncompressed, with its mip levels: two of 2048x2048, 21.5 MB each, memory of the GPU that no swap takes,
+in every state, streams and Encore's games too. `mkrendermodel.py`, which already copies SteamVR's Touch models, now writes that texture at 1024x1024: 5.4 MB each, 32 MB less
+(vrcompositor's kgsl memory 376 -> 344 MB, two starts each). PC games made with SteamVR's Unity plugin load the same texture for themselves.
+
+What it costs in sharpness, from the Quest 1 model's mesh: at 2048 it has 5.2 to 12.6 texels for each mm of the controller (8.6 for the median of its surface), at 1024 half of
+that. An eye's picture, 1500 pixels over ~94 degrees, has about 700 / distance in mm: 2.3 pixels for each mm at 30 cm. So the GPU reads the 1024 level at arm's length anyway,
+and the coarsest twentieth of the surface is softer only nearer than ~27 cm. The mean is taken of the light, not of the sRGB values, as the GPU's own mip levels.
+The WMR controllers' textures were 1024 from the start.
+Worn, the controllers looked fine up close.
+
+
+## 2026-12-27: SteamVR's memory that it never touches
+
+Beside a game, vrcompositor touched 6 of its own 167 MB in 90 s and vrserver 3 of 28 (`clear_refs`, then `Referenced` in `smaps`). It is what their start left over, most of it empty: 146 MB took 11 MB in zram.
+The kernel never packed it, because the unit is protected (`MemoryLow=700M`, for the pages it does work with). `q1-memguard` now asks for it 20 s after a PC game's start (`src/memguard/q1_vrcold.h`):
+`memory.high` goes down to 48 MB in steps, which takes 3 to 5 s, and right after that the limit is gone again.
+
+Panels on, a program that only looks like a game, by the real q1-memguard:
+
+| | before | after |
+| --- | ---: | ---: |
+| vrcompositor / vrserver, in memory | 199 / 53 MB | 62 / 29 MB |
+| pictures a second | 71.8 | 71.4 in the 5 s of the packing, then 71.8 |
+| page faults in the next 90 s | | 10 / 30 |
+
+It gave 165 MB of available memory, measured apart from the menus' pause. As the menu opens some hundred pages come back; it was shown after 0.27 s. The rest stays packed, also after the game. Not touched: the
+tracking (12 of 53 MB in use) and Monado, where a late page would show at once.
+
+
+## 2026-12-27: the menus' web pages stand still beside a PC game
+
+A game that Steam started runs, the dashboard is hidden, and yet Steam's and SteamVR's web pages (`steamwebhelper`, `vrwebhelper`, 17 to 20 processes) took 27 % of a core in Sopwith VR, 60 to 150 % for the
+first seconds after the dashboard had closed. Once it has been hidden for 15 s, `q1-memguard` now stops them (SIGSTOP) and takes their memory down to 20 MB for each of the two groups
+(`src/memguard/q1_menuhold.h`): what stands still reads nothing back, as it did at 150 MB.
+
+**Whatever needs one of these pages must let them go on first** (SIGCONT, after `quest1-menus-wake` is made so that q1-memguard does not stop them again in between). A page that stands still answers nothing and says
+nothing about it. Something new that asks Steam or SteamVR for a page, or that a page has to act on, goes into this list, with a test:
+
+| What needs them | Who wakes them | Test |
+| --- | --- | --- |
+| the system button of the Touch, Windows Mixed Reality and Sense controllers and of the hands | the driver, before SteamVR hears of the press | `test_the_menus_are_woken_by_every_menu_button` |
+| the dashboard asked for by a program of ours: `vrdash`, `q1apps`, `q1desktop` | each, right before it asks | `test_every_program_that_opens_the_dashboard_wakes_the_menus_first` |
+| a `steam://` link: the power button's short press, its long one and the automatic sleep (`quest1-powerbutton`), Encore's sign-in page and its entries in Steam's library (`encore-setup.py`) | `/usr/local/bin/steam`, which all of them call | `test_a_steam_link_wakes_the_menus_first`, `test_every_steam_link_goes_through_the_command_that_wakes_the_menus` |
+| the dashboard that shows by any other way (`quest1-dashboard-hidden` goes) | q1-memguard | `test_only_the_wake_ends_a_look_early`, `test_menuhold.c` |
+| the end of the game | q1-memguard, within a second | `test_menuhold.c` |
+| q1-memguard that ends or is killed | itself, as it ends or as systemd starts it again 2 s later | `test_the_menus_go_on_when_the_guard_ends` |
+| SteamVR's keyboard, when a game asks for it (`KeyboardOpened_Global`, 6 ms after the call, also while they stand still); they stay awake until it closes | the SteamVR driver (`src/steamvr-quest1/menus_seen.h`) | `test_menus_seen.cpp`, `test_a_keyboard_that_a_game_asks_for_wakes_the_menus` |
+| a keyboard asked for through Steam's own API (ISteamUtils) | not known: it may not come by SteamVR | |
+
+They stand still again 15 s after the last wake if the dashboard is still hidden.
+
+Who sends them a signal has to know too: one that stands still takes it only as it goes on. The quick menu's leak watch (`q1qamd`) would have ended Steam's browser just as the menu was opened, so it leaves
+one that stands still alone (`test_leak_decision_only_idle_and_over_the_limits`).
+
+The pages that were in memory as they stopped are read back at once (`src/memguard/q1_prefetch.h`): the processes' own through `process_vm_readv`, a file's with `posix_fadvise`. Never a file's page through
+the process: this kernel makes a private copy of it (94 MB of copies in Steam's pages after two pauses). Which pages these are is noted by a child at a normal priority, as q1-memguard is real time and the game
+would wait for it; their memory goes down to 20 MB only once that is done, and if the menu is wanted before, the child ends and there is nothing to read back.
+
+| Screens off, a program that only looks like a game, v0.1.0 | Before | Now |
+| --- | --- | --- |
+| available beside it | 1180 MB (trimmed) | 1270 MB |
+| the menu, from the button | 0.28 to 0.33 s | 0.39 to 0.40 s |
+| the first menu page opened in it | 0.9 to 1.4 s | 1.8 to 2.1 s |
+
+Beside Sopwith VR itself the menu came after 0.4 to 0.8 s and its pages after 0.6 to 1.9 s, 2.6 s at the slowest, after a long pause. A page that is stopped just after its birth leaves the menu broken: hence the 15 s.
+
+A Quest game in Encore is left as it was: its pages are trimmed and go on.
+
+**The graphics process of Steam's pages ends meanwhile, once.** It stood still with 130 to 180 MB of graphics memory, which nothing swaps out. With less than 600 MB available, 20 s into the pause, `q1-memguard`
+ends that one process; Steam's browser starts another (0.3 s) as soon as it goes on. Beside a program that only looks like a game 1551 MB available became 1723. In Aperture Hand Lab the menu came after 1.3 s then
+and its first page after 3.1, and after 0.5 to 0.8 and 0.7 to 1.0 s the next two times. Only the first graphics process in the browser's life: Steam counts their starts, and at the third it ends all of its
+pages, about ten seconds after the menu was wanted ("Triggering shutdown due to GPU process restarts" in `steamwebhelper.log`). A version that ended one every 11 minutes did that three times in two hours before it
+was seen: the menu was gone for a minute, and Steam did not take "close the game". Three pauses in a row with this rule: one ended, the browser the same throughout.
+
+**The power button did nothing at first** (2026-12-28, found in review). `quest1-powerbutton` hands Steam `steam://shortpowerpress` and `steam://longpowerpress`, and it is Steam's page that puts the headset to sleep and
+shows the power menu. The automatic sleep takes the same way, so a headset taken off during a game would have stayed awake until its battery was empty. Not tried on a headset yet, with the fix either: a short press, a
+long one, and the headset taken off, beside a PC game. If the power menu does not count as the dashboard, it stands still too after 15 s.
+
+**While they stand still q1-memguard looks as often as ever.** Any file made or removed in `/run/user/1000` ended its wait early, so that the storage faults of its last looks were taken over less than 3 s, and one burst could
+look like a thrash, which ends a game (2026-12-28, found in review, never seen).
+
+**Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
+with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.
+
+
+## 2026-12-27: a process for the sound service
+
+Chromium runs its sound service as a program of its own. Beside what it does, that process holds 13 to 14 MB for itself, for 2 in use: its copy of what the loader writes into as it starts (9 MB of libcef.so's
+tables of addresses). Steam's and SteamVR's web UIs have one each. Chromium can keep the service in the browser process (`AudioServiceOutOfProcess` off), and both do so now: Steam's through
+`src/memtrim/quest1_fewprocs.h`, which puts it behind Steam's own list of features, SteamVR's in its start script (`device/holo-steamvr.sh`).
+
+One round each, Steam started anew (SteamVR too for its own): a process of 16 MB fewer in Steam's web UI and one of 19 in SteamVR's; the popup as fast as before. Worn, the menus' sounds
+were as before. Not the network service, which would be 15 MB more: with it in Steam's browser process every TLS handshake failed and no window of Steam's opened.
+
+
+## 2026-12-27: SteamVR's full-screen picture that nobody draws into
+
+With the direct scanout vrcompositor's three full-screen images are never drawn into nor read: the layer shows pictures of its own. They already shared one memory, 17.6 MB at 2880x1600, which no swap takes. That one now
+gets no pages either: the kernel's rule for SteamVR's upload rings (`kernel/kgsl-lazy.patch`), asked for just before the allocation (`lazy_next`). In vrcompositor's start on the headset the GPU driver's
+`page_alloc` was 389439488 before the allocation and after it. A kernel without the patch gives the pages as before.
+
+
+## 2026-12-27: three GPU queues where one is used
+
+ANGLE makes a queue for each of its three priorities, protected ones where the driver has protected memory. The Adreno driver takes 4 MB for each queue and 4.06 MB of secure memory for a protected one: 24.2 MB in
+Steam's browser process and 24.2 in its GPU process, which no swap takes. No page of Steam's asks for another priority or for a protected context. The shim shows both web UIs one queue and no protected memory
+(`src/vklayer-steamvr/quest1_onequeue.h`); ANGLE then puts all three priorities on that one.
+
+By turns, as it was and with one queue, twice each: 56.5 MB of queues to 16.0, of these 24.4 secure to none, both times. The popup opened after 1372, 1143, 1602, 1070, 1049 and 2119 ms as it was, after 1148, 1153,
+887, 1145, 1153 and 1131 with one queue: not slower. What Steam's GPU process holds besides moves by more than these 40 MB from round to round, so "available" does not show them.
+
+
+## 2026-12-27: Steam's own start: 50 MB of zeros
+
+Steam's client and its browser process talk through two rings of 25 MB in `/dev/shm`. The browser makes them and writes zeros over the whole of each, which are zeros already. After a quarter of an hour the messages
+had used 0.2 and 0.7 MB of them. Such a write now gives the pages back instead (`MADV_REMOVE`, `src/memtrim/quest1_zerostream.h`).
+
+Steam started anew for each, dashboard shown, no game, nobody wearing the headset, one round each (`tools/headset-dev/steamsize.py`), read 25 s after the popup was opened three times:
+
+| | before | now |
+| --- | ---: | ---: |
+| Steam's browser process, its share of memory (Pss) | 178 MB | 119 MB |
+| of that the rings | 50 MB | under 1 MB |
+| Steam's bar after its start | 7.1 s | 8.0 s |
+| its popup opened | 1404, 1105, 1209 ms | 1233, 1205, 786 ms |
+
+Beside a game it brings nothing: the zeros had gone to zram by then, where they cost nothing.
+
+
+## 2026-12-27: q1-hangwatch held 60 MB of locked memory again
+
+It is a real-time program that must run when nothing can be read from storage, so it locks its memory. In Python that was 12 MB of the interpreter and 46 MB of glibc's `locale-archive`, mapped whole
+at the start: 60.4 MB locked. It is a C program now (`src/hangwatch/`) that writes the same lines to the kernel's log: 3.5 MB locked, 56 MB more available (913 -> 969 MB), and 1.0 % of a core instead of
+1.4 to 1.7, as it no longer opens the stat files of kernel threads that are not real time more than once a minute.
+
+It restarts the headset when the storage is dead, as the Python script did (docs/kernel-security.md, 2026-12-28). That part of the C program has only run in its unit test; the numbers above are from before it.
+
+
 ## 2026-12-27: trimming the menus with no game, while less than 1500 MB is free
 
 Tried and left out. With no game and the dashboard shown, the rule below held nearly always: this headset has about 1000 MB available when it does nothing, and what it compressed was the menus somebody was looking at. The same pages then went to zram and back.
@@ -2882,7 +3035,7 @@ Where the time went, before:
 
 **The freezes.** That is what froze the headset twice this night (and once before, right after a Steam restart): the
 RAM ran out, and every process that needed a page from the disk waited for minutes. The new q1-hangwatch
-(device/q1-hangwatch.py) showed it in the kernel log kept by pstore (read after a reboot from an Android `adb
+(then device/q1-hangwatch.py) showed it in the kernel log kept by pstore (read after a reboot from an Android `adb
 bugreport`, LAST KMSG): sshd, steam, vrdashboard, systemd-userwork in D state on `filemap_fault`, `__wait_on_buffer`,
 `jbd2_journal_get_write_access`, swap out at ~3400 pages a second just before. The kernel and Monado (whose pages were
 resident) kept running; when the panels came on, Monado's thread stopped too.

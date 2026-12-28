@@ -50,6 +50,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1perfhud/` | Steam's performance overlay as a head-locked SteamVR overlay |
 | `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
 | `src/ksysgpu/` | The Adreno 540 in KDE's System Monitor |
+| `src/hangwatch/` | What blocks the headset (hung and spinning threads), into the kernel log |
 | `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app (Steam's UI renderer as the last resort) before the system freezes; Steam's UI gives freed heap back |
 | `src/q1pmclient/` | Stand-in for Android's peripheral manager for Meta's `cnss-daemon`: the Wi-Fi comes 5 s sooner at boot |
 | `src/q1wmr/` | q1wmrd: Windows Mixed Reality motion controllers over Bluetooth (inputs, IMU, haptics, battery) for the SteamVR driver |

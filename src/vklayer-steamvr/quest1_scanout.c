@@ -478,6 +478,8 @@ static VkResult qs_import(struct qd_swapchain *sc, const VkImageCreateInfo *ici,
 	return r;
 }
 
+static int lazy_next(VkDeviceSize size); // quest1_compat_ring.c
+
 //! An image from ici in plain device-local memory.
 static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo *ici, VkImage *image,
                                VkDeviceMemory *memory)
@@ -494,7 +496,8 @@ static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo 
 		return r;
 	VkMemoryRequirements mr;
 	reqs(device, *image, &mr);
-	// never rendered to nor read: they all share the first one's memory (18 MB each at 2880x1600, pinned)
+	// never rendered to nor read: they all share the first one's memory (18 MB at 2880x1600, pinned), and that gets no pages of its own
+	// (2026-12-27; before this it had them all)
 	if (sc->memory[0] && memory != &sc->memory[0]) {
 		*memory = VK_NULL_HANDLE; // freed with images[0]'s
 		return bind(device, *image, sc->memory[0], 0);
@@ -502,7 +505,10 @@ static VkResult qs_plain_image(struct qd_swapchain *sc, const VkImageCreateInfo 
 	VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
 	mai.allocationSize = mr.size;
 	mai.memoryTypeIndex = (uint32_t)__builtin_ctz(mr.memoryTypeBits);
+	const bool unbacked = lazy_next(mr.size) >= 0;
 	r = allocate(device, &mai, NULL, memory);
+	if (unbacked) // (had the driver taken another size: not for whoever asks for this one later)
+		lazy_next(0);
 	if (r == VK_SUCCESS)
 		r = bind(device, *image, *memory, 0);
 	return r;

@@ -5,7 +5,9 @@ import json
 import os
 import runpy
 import shutil
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -96,3 +98,15 @@ def test_leak_decision_only_idle_and_over_the_limits(tmp_path, monkeypatch):
     assert not d(800, 1000, idle, every - 1)      # ended too recently
     assert d(450, 300, idle, every)               # memory short and the browser big
     assert not d(350, 300, idle, every)           # memory short but the browser small: not its leak
+    assert not d(800, 300, idle, every, True)     # stopped beside a PC game: it would end as the menu is opened
+    still = g["stands_still"]
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        if Path("/proc/self/stat").exists():
+            assert not still(child.pid)
+            os.kill(child.pid, signal.SIGSTOP)
+            os.waitpid(child.pid, os.WUNTRACED)
+            assert still(child.pid)
+    finally:
+        child.kill()
+        child.wait()

@@ -40,6 +40,8 @@ NATIVE = [
     ("src/camtap/test_roomview_keep.cpp", "c++", ["-std=c++17", "-O2", "-pthread"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
+    ("src/memtrim/test_fewprocs.c", "c", ["-std=gnu11"]),
+    ("src/memtrim/test_zerostream.c", "c", ["-std=gnu11", "-Wl,-z,relro,-z,now"]),
     ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/q1led/test_q1led_conf.c", "c", ["-std=gnu11", "-lm"]),
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
@@ -106,7 +108,9 @@ NATIVE = [
     ("src/vklayer-steamvr/test_gpu_ring.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_strips.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_page_ring.c", "c", ["-std=gnu11"]),
+    ("src/hangwatch/test_hangwatch.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
+    ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
@@ -119,6 +123,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_draw.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_quest_game.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_menus_seen.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_dash_close.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_rate_choice.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
@@ -168,6 +173,7 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    "src/steamvr-quest1/test_menus_seen.cpp": "signals to other processes (kill, SIGCONT), and O_NOFOLLOW",
     "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
     "src/steamvr-quest1/test_quest_game.cpp": "it makes its files in a mkdtemp() folder",
@@ -189,6 +195,8 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
+    "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
     # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
     "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",

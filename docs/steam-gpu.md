@@ -572,6 +572,10 @@ browser on ANGLE, each of Steam's SDL windows gets an EGL window surface, so a s
   Steam started anew, then SteamVR restarted three times, read 65 s after each. Without the change (a first version of it, which gave nothing back): 9, 18
   and 27 pictures, the browser 336, 379 and 419 MB. With it: 3, 6 and 9, and 312, 332 and 348 MB. So a restart costs 16 to 20 MB instead of about 41. Steam and
   SteamVR stayed up; the known page faults at `5CF978A00` came at six moments in both runs.
+- **And the acquired ones lie in the same memory** (2026-12-27). That third image, 3.9 MB for each window and 12 MB for each restart of SteamVR, cannot be freed. But a window that has shown nothing needs no
+  picture of its own: the first image of all such windows of Steam's is one memory (`park`). At its first present a window's frame goes out as always, then its swapchain is out of date, and the next one has
+  memory of its own. `test_wsi_x11 60 unused`, copied to the name `steamwebhelper`, checks it (`tests/test_vkshim_exports.py` does so on Mesa's software driver; it passed on the headset too, chosen by a switch then). It ran on the headset through the
+  night's tests; the megabytes after several restarts were not measured again.
 - Checked: vkcube through the shim (`QUEST1_VKSHIM_DEBUG=1`): frames presented, their sampled pixels non-zero and
   changing, a swapchain recreated after out-of-date; no core.
 - Found on the way: after a good submission, present tested `r != VK_SUCCESS` to replace the image's fence, and `r` was

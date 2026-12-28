@@ -35,6 +35,7 @@
 #include "hands.h"
 #include "quest_game.h"
 #include "handviz_shm.h"
+#include "../memguard/q1_menuhold.h"
 #include "../q1track/q1hands_wake.h"
 #include "../q1track/q1track_shm.h"
 #include "../q1wmr/q1vtouch_hal_shm.h"
@@ -506,6 +507,8 @@ public:
 		if (!activated || last[c] == v)
 			return;
 		last[c] = v;
+		if (c == C_SYSTEM_CLICK && v != 0)
+			menuhold_wake(); // it opens the dashboard as it is let go
 		if (c == C_TRIGGER_VALUE || c == C_GRIP_VALUE || c == C_STICK_X || c == C_STICK_Y)
 			VRDriverInput()->UpdateScalarComponent(comp[c], v, 0);
 		else

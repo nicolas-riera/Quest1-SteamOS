@@ -20,7 +20,7 @@
 #                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), libquest1_smblinks.so (src/smblinks),
 #                      qt6/plugins/ksystemstats (src/ksysgpu), ladspa/quest1_denoise.so (src/q1denoise)
 #   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
-#   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
+#   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-hangwatch (src/hangwatch), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/bin/fastfetch            the project's own build of it (Holo has no package)
 #   /usr/local/lib/encore               Encore (src/encore) and its engine (src/questgames), with ENCORE= (device/holo-encore.sh)
@@ -166,6 +166,8 @@ cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/loca
 # Ends the biggest app when memory runs out, before the headset freezes (device/holo-perf.sh)
 mkdir -p $D/usr/local/sbin
 cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-memguard memguard/q1_memguard.c
+# What blocks the headset, into the kernel log (device/holo-perf.sh)
+cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-hangwatch hangwatch/q1_hangwatch.c
 # The shutdown environment runs in RAM after the root filesystem is gone.
 cc -std=gnu11 -static -O2 -Wall -Wextra -s -o "$D/usr/local/sbin/q1charger" "$R/initrd/q1charger.c" -lm
 # The power LED and its effects (device/holo-battery.sh installs its unit)

@@ -52,6 +52,7 @@ struct swapchain {
 	int given;   // the app has its images (unused_let_go)
 	int watched; // our own connection sees its window, and nothing was presented yet
 	int let_go;  // the memory of the images it had not acquired was given back
+	struct parked *parked; // its first image lies in this memory, together with those of other windows (park)
 	uint64_t frames;
 	int x_stale;                     // a frame missed the window: the next one goes whole (quest1_damage.h)
 	int dmg_lost;                    // a present failed: its rectangles are lost, the next one counts as whole (under m)
