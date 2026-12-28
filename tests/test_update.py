@@ -12,7 +12,7 @@ import types
 
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, unmount
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux" or os.geteuid() != 0, reason="needs Linux and root (mounts)")
 
@@ -1057,7 +1057,7 @@ def test_looking_at_a_disk_does_not_write_to_it(world, tmp_path):
     subprocess.run(["sync", "-f", str(d)], check=True)
     dirty = str(tmp_path / "dirty.img")
     shutil.copyfile(img, dirty)
-    subprocess.run(["umount", str(d)], check=True)
+    unmount(d)
 
     def sha():
         with open(dirty, "rb") as f:
@@ -1096,12 +1096,12 @@ def test_a_half_made_install_that_android_started_on_begins_again(tmp_path, andr
         if android:  # restorecon: the top folder and all that is in it
             for p in ([d, d / "quest1"] if android == "all" else []) + [d / "quest1/roots/1-a1a1a1a/etc"]:
                 os.setxattr(str(p), "security.selinux", b"u:object_r:system_data_file:s0\0")
-        subprocess.run(["umount", str(d)], check=True)
+        unmount(d)
         update.format_device(loop)
         subprocess.run(["mount", loop, str(d)], check=True)
         assert os.path.exists(str(d / "quest1/roots/1-a1a1a1a/etc/hostname")) == (not android)
         assert "security.selinux" not in os.listxattr(str(d))
-        subprocess.run(["umount", str(d)], check=True)
+        unmount(d)
     finally:
         subprocess.run(["umount", str(d)], stderr=subprocess.DEVNULL)
         subprocess.run(["losetup", "-d", loop])

@@ -100,6 +100,9 @@ long one, and the headset taken off, beside a PC game. If the power menu does no
 **While they stand still q1-memguard looks as often as ever.** Any file made or removed in `/run/user/1000` ended its wait early, so that the storage faults of its last looks were taken over less than 3 s, and one burst could
 look like a thrash, which ends a game (2026-12-28, found in review, never seen).
 
+**The whole of it from one build, in the system** (2026-12-28, installed as an update, panels lit, nobody wearing it, beside a program of 700 MB that only looks like a game): the pages stop 16 s after the dashboard is closed, three times out of three; the menu button shows it
+after 0.65 and 0.49 s, the page answers within 0.08 s; the link of the power menu wakes them and shows the dashboard after 0.14 s; they go on 0.9 s after the game's end. 902 MB were available before the pages stopped, 1182 after. `q1-hangwatch` has 2.7 MB locked.
+
 **Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
 with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.
 

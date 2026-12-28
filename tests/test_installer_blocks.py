@@ -4,12 +4,12 @@ import os
 import random
 import shutil
 import subprocess
-import time
 
 import pytest
 
 import blocks
 import bootimg
+from conftest import unmount
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "pread") or not shutil.which("mke2fs") or not shutil.which("e2fsck"),
                                 reason="needs Linux and e2fsprogs")
@@ -285,12 +285,7 @@ def test_a_steamos_that_was_switched_off_in_the_middle(steamos, tmp_path, monkey
         cut = tmp_path / "cut"
         subprocess.run(["cp", "--sparse=always", disk, str(cut)], check=True)
     finally:
-        # "target is busy" once, for an instant, with ten parts of the suite at work (2026-12-28)
-        for _ in range(50):
-            if subprocess.run(["umount", str(at)]).returncode == 0:
-                break
-            time.sleep(0.2)
-    assert not os.path.ismount(at)
+        unmount(at)
     os.replace(cut, disk)
     assert blocks.Used(disk).dirty
     loop = subprocess.run(["losetup", "-f", "--show", disk], capture_output=True, text=True, check=True).stdout.strip()
