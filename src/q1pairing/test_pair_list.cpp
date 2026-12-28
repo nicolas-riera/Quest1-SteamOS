@@ -67,6 +67,12 @@ int main()
 		      "{\"key\":\"w-1\",\"hand\":\"left\",\"connected\":true,\"battery\":80,\"model\":\"Quest 2\",\"serial\":\"1ABCDEFGHJ2345\"},"
 		      "{\"key\":\"w-2\",\"hand\":\"left\",\"connected\":false,\"battery\":null,\"model\":\"Quest 1\",\"serial\":null},"
 		      "{\"key\":\"w-3\",\"hand\":\"right\",\"connected\":true,\"battery\":null,\"model\":\"Quest 1\",\"serial\":null}]}");
+	// one whose firmware is too old says it, the others nothing
+	std::map<std::string, std::string> old;
+	for (const char *l : {"33333333 1.14.2\n", "22222222\n", "44444444 \"}\n"})
+		ParseFirmware(l, old);
+	CHECK(old.size() == 1);
+	CHECK(TouchControllersJson({two[0], two[1], two[2]}, charge, serials, keys, old).find("\"model\":\"Quest 1\",\"serial\":null,\"oldFirmware\":\"1.14.2\"}]}") != std::string::npos);
 	// a key stays its controller's when another one comes or goes, whatever the case of the id
 	CHECK(k2 == "w-1" && keys.Of(two[1]) == k2 && keys.Of(Read({"AAAAAAAAAAAAAAAA 1 1"})[0]) == keys.Of(Read({"aaaaaaaaaaaaaaaa 1 0"})[0]));
 	CHECK(TouchControllersJson({}, charge, serials, keys) == "{\"type\":\"touch_controllers\",\"controllers\":[]}");

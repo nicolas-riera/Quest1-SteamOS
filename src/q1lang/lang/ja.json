@@ -44,6 +44,7 @@
  "touch.connectedBattery": "接続済み、{0} %",
  "touch.notConnected": "未接続",
  "touch.serial": "シリアル番号 {0}",
+ "touch.oldFirmware": "ファームウェア {0} は古すぎます。Horizon OS で更新すると使えるようになります",
  "qam.toControllers": "コントローラーに切り替える",
  "qam.toHands": "ハンドトラッキングに切り替える",
  "qam.ledOverride": "電源LEDを自分で制御",

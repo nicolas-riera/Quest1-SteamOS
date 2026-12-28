@@ -19,6 +19,7 @@
 // controller by a key of ours, never its id or serial, and gives the mailbox to answer:
 //   touch_controllers {returnAddress} | forget_touch_controller {returnAddress, key}
 // Answer to both: {"type":"touch_controllers","controllers":[{"key","hand","connected","battery","model","serial"}]}
+// and "oldFirmware" for a controller that does nothing because of it (issue #267)
 // The real serial number (class SerialBook) is personal data: it goes in that answer only, which stays on the headset
 // (vrserver's web socket listens on 127.0.0.1 and refuses other sites' pages), and never in the log.
 //
@@ -73,6 +74,7 @@ static const char *k_requestMailbox = "frame_controller_pairing";
 static const char *k_stateMailbox = "web_steam_mailbox";
 static const char *k_controllerFile = "/run/q1track/controllers";
 static const char *k_chargeFile = "/run/q1track/ctlbattery";
+static const char *k_firmwareFile = "/run/q1track/ctlfirmware";
 static const char *k_calibrationDir = "/data/vendor/misc/sensors/controllercal/"; //!< one file a controller, by its id
 static const int k_slots = 2;
 
@@ -409,6 +411,18 @@ static std::map<std::string, int> ReadCharge()
 	return charge;
 }
 
+static std::map<std::string, std::string> ReadOldFirmware()
+{
+	std::map<std::string, std::string> old;
+	if (FILE *f = fopen(k_firmwareFile, "r")) {
+		char line[64];
+		while (fgets(line, sizeof(line), f))
+			ParseFirmware(line, old);
+		fclose(f);
+	}
+	return old;
+}
+
 static Keys &PageKeys()
 {
 	static Keys keys = [] {
@@ -536,7 +550,7 @@ struct Pairing
 		for (auto &c : shown)
 			if (c.connected && serials.at(LowerHex(c.hexId)).empty())
 				g_paired.Forget();
-		mb->SendMessage(handle, address.c_str(), TouchControllersJson(shown, ReadCharge(), serials, PageKeys()).c_str());
+		mb->SendMessage(handle, address.c_str(), TouchControllersJson(shown, ReadCharge(), serials, PageKeys(), ReadOldFirmware()).c_str());
 	}
 
 	void SendState(bool force)

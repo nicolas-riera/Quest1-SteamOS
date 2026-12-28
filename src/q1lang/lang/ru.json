@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Подключён, {0} %",
  "touch.notConnected": "Не подключён",
  "touch.serial": "Серийный номер {0}",
+ "touch.oldFirmware": "Прошивка {0} слишком старая: контроллер заработает, когда Horizon OS её обновит",
  "qam.toControllers": "Перейти на контроллеры",
  "qam.toHands": "Перейти на отслеживание рук",
  "qam.ledOverride": "Управлять индикатором питания",

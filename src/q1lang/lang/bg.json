@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Свързан, {0} %",
  "touch.notConnected": "Не е свързан",
  "touch.serial": "Сериен номер {0}",
+ "touch.oldFirmware": "Фърмуерът {0} е твърде стар: контролерът ще работи, след като Horizon OS го обнови",
  "qam.toControllers": "Към контролерите",
  "qam.toHands": "Към проследяване на ръцете",
  "qam.ledOverride": "Управление на светодиода за захранване",

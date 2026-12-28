@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Connectée, {0} %",
  "touch.notConnected": "Non connectée",
  "touch.serial": "Numéro de série {0}",
+ "touch.oldFirmware": "Le firmware {0} est trop ancien : la manette marchera une fois mise à jour par Horizon OS",
  "qam.toControllers": "Passer aux manettes",
  "qam.toHands": "Passer au suivi des mains",
  "qam.ledOverride": "Contrôler la LED d'alimentation",

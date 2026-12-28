@@ -165,11 +165,19 @@ inline void ParseCharge(const char *line, std::map<std::string, int> &charge)
 		charge[LowerHex(hex)] = percent;
 }
 
+//! One "<first 8 hex of the id> <version>" line of /run/q1track/ctlfirmware: a controller that Meta's library takes no data from (issue #267).
+inline void ParseFirmware(const char *line, std::map<std::string, std::string> &old)
+{
+	char hex[16], version[24];
+	if (sscanf(line, "%8s %15[0-9.]", hex, version) == 2 && strlen(hex) == 8)
+		old[LowerHex(hex)] = version;
+}
+
 //! The answer to our settings page: the left ones first, then the connected one of a hand. The last charge stays in the
 //! file once a controller is off: only that of a connected one is given. The serial number is for the page alone: this
 //! text is never logged.
 inline std::string TouchControllersJson(std::vector<Ctl> v, const std::map<std::string, int> &charge,
-                                        const Serials &serials, Keys &keys)
+                                        const Serials &serials, Keys &keys, const std::map<std::string, std::string> &old = {})
 {
 	std::stable_sort(v.begin(), v.end(), [](const Ctl &a, const Ctl &b) {
 		return a.left != b.left ? a.left : a.connected && !b.connected;
@@ -179,11 +187,13 @@ inline std::string TouchControllersJson(std::vector<Ctl> v, const std::map<std::
 		const Ctl &c = v[i];
 		const auto level = charge.find(LowerHex(c.hexId.substr(0, 8)));
 		const auto serial = serials.find(LowerHex(c.hexId));
+		const auto version = old.find(LowerHex(c.hexId.substr(0, 8)));
 		s += std::string(i ? "," : "") + "{\"key\":\"" + keys.Of(c) + "\",\"hand\":\"" + (c.left ? "left" : "right") +
 		     "\",\"connected\":" + (c.connected ? "true" : "false") + ",\"battery\":" +
 		     (c.connected && level != charge.end() ? std::to_string(level->second) : "null") + ",\"model\":" +
 		     (c.type == 2 ? "\"Quest 1\"" : c.type == 4 ? "\"Quest 2\"" : "null") + ",\"serial\":" +
-		     (serial != serials.end() && IsSerial(serial->second) ? "\"" + serial->second + "\"" : "null") + "}";
+		     (serial != serials.end() && IsSerial(serial->second) ? "\"" + serial->second + "\"" : "null") +
+		     (version != old.end() ? ",\"oldFirmware\":\"" + version->second + "\"" : "") + "}";
 	}
 	return s + "]}";
 }

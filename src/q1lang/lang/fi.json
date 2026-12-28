@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Yhdistetty, {0} %",
  "touch.notConnected": "Ei yhdistetty",
  "touch.serial": "Sarjanumero {0}",
+ "touch.oldFirmware": "Laiteohjelmisto {0} on liian vanha: ohjain toimii, kun Horizon OS on päivittänyt sen",
  "qam.toControllers": "Vaihda ohjaimiin",
  "qam.toHands": "Vaihda käsien seurantaan",
  "qam.ledOverride": "Ohjaa virran merkkivaloa itse",

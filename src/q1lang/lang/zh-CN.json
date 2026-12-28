@@ -44,6 +44,7 @@
  "touch.connectedBattery": "已连接，{0} %",
  "touch.notConnected": "未连接",
  "touch.serial": "序列号 {0}",
+ "touch.oldFirmware": "固件 {0} 版本过旧：用 Horizon OS 更新后即可使用此手柄",
  "qam.toControllers": "切换到控制器",
  "qam.toHands": "切换到手部追踪",
  "qam.ledOverride": "自定义电源指示灯",

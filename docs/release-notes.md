@@ -89,3 +89,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: VR Warmup runs, and with it games made with Godot 3, which ended as they started
 - The headset no longer stands still when a Quest game keeps its processors busy without enough memory, and such a game is ended sooner
 - Encore: a game is no longer ended for lack of memory while it still loads and runs well (Space Slurpies, started right after another game)
+- A Touch controller whose firmware is too old for SteamOS says so on the "Oculus Quest" page of SteamVR's settings, instead of doing nothing without a word

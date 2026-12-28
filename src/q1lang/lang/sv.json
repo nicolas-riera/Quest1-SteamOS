@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Ansluten, {0} %",
  "touch.notConnected": "Inte ansluten",
  "touch.serial": "Serienummer {0}",
+ "touch.oldFirmware": "Firmware {0} är för gammal: handkontrollen fungerar när Horizon OS har uppdaterat den",
  "qam.toControllers": "Växla till handkontroller",
  "qam.toHands": "Växla till handspårning",
  "qam.ledOverride": "Styr strömlampan själv",

@@ -44,6 +44,7 @@
  "touch.connectedBattery": "Connesso, {0} %",
  "touch.notConnected": "Non connesso",
  "touch.serial": "Numero di serie {0}",
+ "touch.oldFirmware": "Il firmware {0} è troppo vecchio: il controller funzionerà dopo l'aggiornamento da Horizon OS",
  "qam.toControllers": "Passa ai controller",
  "qam.toHands": "Passa al tracciamento delle mani",
  "qam.ledOverride": "Controlla il LED di alimentazione",
