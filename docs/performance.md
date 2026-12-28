@@ -4036,6 +4036,13 @@ same 39 MB, and SteamVR went on. Before that, 12 rounds of three videos opened a
 hidden, and 600 MB filled again and again during 39 MB GPU allocations (free memory down to 63 MB): no crash, no refusal,
 but single GPU allocations of up to 2.1 s, which is a freeze for whoever wears it: still open.
 
+**2026-12-28, the same refusal in two more places** (issue #292: vrcompositor died writing 484 bytes to address 0x410, inside our
+`vkResetCommandBuffer`, as a Quest game started while another closed). Read in kgsl, the note of a buffer's address
+(`_insert_gpuaddr`) was allocated under the page table's spinlock, from the atomic reserve too, and the small mapping (a guard page) did
+not try again. `kernel/kgsl-addr-sleep.patch` allocates the note before the lock, with reclaim; `kgsl-map-retry.patch` now holds for both
+kinds of mapping. Whether that crash came from there is not proven: the kernel's log of that start was gone. Compiled, not yet run
+on a headset.
+
 Tried and dropped: smaller buffers while the decoder waits for the stream's size (`boot_capture`, `quest1_vdec.c`: 18 of the
 size the client announced, 58 MB for 1088x1920, none of which holds a picture for a browser). At 320x240 the first video in
 Chromium took venus down ("Core is in bad state", every packet buffer held), so the driver's CAPTURE format must not be
