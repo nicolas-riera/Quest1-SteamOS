@@ -598,8 +598,10 @@ class H(BaseHTTPRequestHandler):
                     size = b.get("size", 24)
                     try:
                         size = float(size)
+                        if not (16 <= size <= 1024):
+                            raise ValueError
                     except (TypeError, ValueError):
-                        return self.reply(400, {"error": "bad size"})
+                        return self.reply(400, {"error": "size must be a number of GiB between 16 and 1024"})
                     ok = start_job(name, "fresh", "--beside", "--size", str(size), "--logs", "off" if b.get("logs") == "off" else "on", *source)
                 else:
                     if b.get("wipe") is not True:

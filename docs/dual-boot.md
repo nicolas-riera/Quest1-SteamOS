@@ -212,8 +212,8 @@ installed or booted on a headset. The boot partitions and Meta's boot image have
 - **Selector:** `initrd/init` runs `dual_oneshot`/`dual_ask` before any root is mounted. A one-shot
   `/data/steamos/boot-next` is removed before use; `/data/steamos/boot-last` remembers the last choice. Volume
   up/down moves between SteamOS and Horizon OS, power confirms, and a timeout uses the saved choice. The new
-  static `initrd/q1bootmenu.c` draws two dim bars (one blue for SteamOS, two red for Horizon OS) on the panels,
-  reads `gpio-keys` and `qpnp_pon` without `EVIOCGRAB`, and exits 0/1/2 for SteamOS/Horizon/timeout.
+  static `initrd/q1bootmenu.c` draws dim indicators (one blue bar for SteamOS, two red bars for Horizon OS) on the
+  panels, reads `gpio-keys` and `qpnp_pon` without `EVIOCGRAB`, and exits 0/1/2 for SteamOS/Horizon/timeout.
 - **Horizon handoff:** `boot_horizon` reads `androidboot.slot_suffix` from `/proc/cmdline` (never changes the slot),
   mounts `system_<slot>` with `ro,noload`, checks `/init`, unmounts our initramfs mounts, and does
   `exec switch_root /newroot /init`. No dm-verity table, no `misc` write, no partition write. The USB gadget is
