@@ -11,7 +11,9 @@
 // Steam's fex-compat-tool deletes LD_PRELOAD and keeps LD_AUDIT. This library is
 // the audit interface. It does not dlopen: on this glibc, dlopen from an audit
 // library segfaults in ld.so. It stays inert unless the executable is FEX, and
-// it does not patch FEX text.
+// it does not patch FEX text. The session does not export LD_AUDIT: steam-q1
+// sets it only when that helper starts, so Steam, its web helpers and Encore
+// do not map the auditor.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
@@ -26,8 +28,9 @@
 #include <unistd.h>
 
 #define MAX_IMPL 8
-#define MAX_THREADS 64
 #define MAX_PENDING 256
+#define SIDE_SIZE (512 * 1024)
+#define SIDE_NEST 65536
 
 struct tls_state {
 	pid_t tid;
@@ -38,6 +41,10 @@ struct tls_state {
 	int mode;
 	int enters;
 	int refreshing;
+	int registered;
+	unsigned char *side_base;
+	size_t side_used;
+	struct tls_state *next;
 };
 
 struct pending {
@@ -46,7 +53,6 @@ struct pending {
 	char name[96];
 };
 
-static struct tls_state states[MAX_THREADS];
 static struct pending pending[MAX_PENDING];
 static int pending_n;
 static int fex_exe = -1;
@@ -54,6 +60,10 @@ static int active;
 static int scanning;
 static uintptr_t start_tp;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_key_t state_key;
+static pthread_once_t state_once = PTHREAD_ONCE_INIT;
+static int state_key_ready;
+static struct tls_state *state_list;
 
 static void *malloc_impl[MAX_IMPL];
 static void *free_impl[MAX_IMPL];
@@ -71,6 +81,7 @@ static void (*real_pre_init)(void *);
 static void (*real_constructors)(void *);
 static int linker_hooked;
 
+#if defined(__aarch64__)
 static uintptr_t read_tp(void)
 {
 	uintptr_t value;
@@ -82,6 +93,21 @@ static void write_tp(uintptr_t value)
 {
 	__asm__ volatile("msr tpidr_el0, %0" :: "r"(value) : "memory");
 }
+#else
+// The host thread test compiles this file on x86. The thread pointer switch is
+// the headset's; the test only checks that each thread gets its own state.
+static __thread uintptr_t host_tp;
+
+static uintptr_t read_tp(void)
+{
+	return host_tp ? host_tp : (uintptr_t)&host_tp;
+}
+
+static void write_tp(uintptr_t value)
+{
+	host_tp = value;
+}
+#endif
 
 static pid_t raw_tid(void)
 {
@@ -104,21 +130,115 @@ static int exe_is_fex(void)
 	return fex_exe;
 }
 
+static size_t state_bytes(void)
+{
+	return (sizeof(struct tls_state) + 4095u) & ~(size_t)4095u;
+}
+
+static void release_state(void *arg)
+{
+	struct tls_state *st = arg;
+	if (!st)
+		return;
+	if (st->mode && st->glibc_tp)
+		write_tp(st->glibc_tp);
+	if (st->copy_base && st->copy_span)
+		munmap((void *)st->copy_base, st->copy_span);
+	if (st->side_base)
+		munmap(st->side_base, SIDE_SIZE);
+	st->copy_base = 0;
+	st->copy_span = 0;
+	st->side_base = NULL;
+	st->side_used = 0;
+	st->glibc_tp = 0;
+	st->bionic_tp = 0;
+	st->mode = 0;
+	st->enters = 0;
+	st->refreshing = 0;
+	st->registered = 0;
+	// The node stays mapped. Another thread may still be walking the list,
+	// and that walk can happen while the thread pointer is the bionic copy.
+	__atomic_store_n(&st->tid, 0, __ATOMIC_RELEASE);
+}
+
+static void make_state_key(void)
+{
+	if (pthread_key_create(&state_key, release_state) == 0)
+		state_key_ready = 1;
+}
+
+static void register_destructor(struct tls_state *st)
+{
+	if (!st || st->registered || !state_key_ready)
+		return;
+	// pthread_setspecific reads glibc's thread control block. The bionic
+	// copy is not that block (2026-12-28: la_activity died in
+	// pthread_mutex_lock after pthread TLS was consulted on that copy).
+	if (st->mode || read_tp() != st->glibc_tp)
+		return;
+	if (pthread_setspecific(state_key, st) == 0)
+		st->registered = 1;
+}
+
+// Lookup is by thread id, not pthread TLS. A bionic frame calls the allocator
+// wrappers while the thread pointer is the copied block, and pthread TLS then
+// reads the wrong control block. The pthread key is only the destructor, set
+// while the glibc pointer is current, and it releases the TLS copy and the
+// side stack when the thread ends. A fixed table of 64 records left later
+// threads without the fix, and two new threads could take the same slot
+// (2026-12-28 review). The record is mapped, not allocated: this runs from
+// the allocator wrappers.
 static struct tls_state *state_for(pid_t tid)
 {
-	int i, free_slot = -1;
-	for (i = 0; i < MAX_THREADS; i++) {
-		if (states[i].tid == tid)
-			return &states[i];
-		if (!states[i].tid && free_slot < 0)
-			free_slot = i;
+	struct tls_state *st, *head;
+	pid_t empty;
+
+	if (!active && !state_key_ready)
+		pthread_once(&state_once, make_state_key);
+
+	for (st = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE); st;
+	     st = __atomic_load_n(&st->next, __ATOMIC_ACQUIRE)) {
+		if (st->tid == tid) {
+			register_destructor(st);
+			return st;
+		}
 	}
-	if (free_slot < 0)
+	for (st = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE); st;
+	     st = __atomic_load_n(&st->next, __ATOMIC_ACQUIRE)) {
+		empty = 0;
+		if (!__atomic_compare_exchange_n(&st->tid, &empty, tid, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+			continue;
+		st->glibc_tp = read_tp();
+		st->bionic_tp = 0;
+		st->copy_base = 0;
+		st->copy_span = 0;
+		st->mode = 0;
+		st->enters = 0;
+		st->refreshing = 0;
+		st->registered = 0;
+		st->side_base = NULL;
+		st->side_used = 0;
+		register_destructor(st);
+		return st;
+	}
+	st = mmap(NULL, state_bytes(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (st == MAP_FAILED)
 		return NULL;
-	states[free_slot].tid = tid;
-	if (!states[free_slot].glibc_tp)
-		states[free_slot].glibc_tp = read_tp();
-	return &states[free_slot];
+	memset(st, 0, sizeof *st);
+	st->tid = tid;
+	st->glibc_tp = read_tp();
+	do {
+		head = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE);
+		st->next = head;
+	} while (!__atomic_compare_exchange_n(&state_list, &head, st, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+	register_destructor(st);
+	return st;
+}
+
+uintptr_t q1_thread_token(void)
+{
+	struct tls_state *st = state_for(raw_tid());
+	return st ? (uintptr_t)st : 0;
 }
 
 static int thread_in_bionic(void)
@@ -221,11 +341,13 @@ static int in_object(uintptr_t base, uintptr_t addr)
 // not recopied around an allocator call: a bionic frame has already saved the
 // guard at +40, and replacing that word made the frame fail its stack check
 // (2026-12-28: guest vulkaninfo aborted with stack corruption, then reported
-// Adreno 540 once the copy was left alone). The old copy is left mapped:
-// another frame may still name it.
+// Adreno 540 once the copy was left alone). A larger mapping replaces the
+// previous copy only after that copy is no longer the thread pointer: the
+// recopy runs when the thread enters the bionic block, not while a bionic
+// frame is on it. The thread's destructor unmaps the copy that remains.
 static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 {
-	uintptr_t start, end, span, copy, offset;
+	uintptr_t start, end, span, copy, offset, old = 0, old_span = 0;
 	if (mapping_of(tp, &start, &end) != 0)
 		return -1;
 	if (tp < start + 64 || tp + 64 > end)
@@ -238,6 +360,8 @@ static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 		copy = (uintptr_t)mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (copy == (uintptr_t)MAP_FAILED)
 			return -1;
+		old = st->copy_base;
+		old_span = st->copy_span;
 		st->copy_base = copy;
 		st->copy_span = span;
 		st->bionic_tp = 0;
@@ -255,6 +379,9 @@ static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 		if (keep_at)
 			*(unsigned long *)(st->bionic_tp - 40) = keep;
 	}
+	// Leave the previous copy mapped. A bionic frame may still name it.
+	(void)old;
+	(void)old_span;
 	return 0;
 }
 
@@ -294,6 +421,7 @@ static void leave_bionic(void)
 	write_tp(st->glibc_tp);
 	st->mode = 0;
 	st->enters = 0;
+	register_destructor(st);
 }
 
 static uintptr_t enter_glibc(void)
@@ -312,10 +440,12 @@ static void resume_tp(uintptr_t saved)
 		// Put the bionic pointer back without recopying the TLS block. The
 		// allocator call ran on the glibc pointer; the bionic frame that called
 		// it still expects the guard it saved from this copy.
+		register_destructor(st);
 		write_tp(st->bionic_tp);
 		return;
 	}
 	write_tp(saved);
+	register_destructor(st);
 }
 
 static int impl_index(void **tab, int *n, void *fn)
@@ -481,13 +611,64 @@ static void *wrapper_for(const char *name, void *current)
 	return NULL;
 }
 
+struct prot_query {
+	uintptr_t addr;
+	int prot;
+	int found;
+};
+
+static int prot_visit(const char *line, void *arg)
+{
+	struct prot_query *q = arg;
+	unsigned long a, b;
+	char perm[8];
+	if (sscanf(line, "%lx-%lx %7s", &a, &b, perm) != 3)
+		return 0;
+	if (q->addr < a || q->addr >= b)
+		return 0;
+	q->prot = 0;
+	if (perm[0] == 'r')
+		q->prot |= PROT_READ;
+	if (perm[1] == 'w')
+		q->prot |= PROT_WRITE;
+	if (perm[2] == 'x')
+		q->prot |= PROT_EXEC;
+	q->found = 1;
+	return 1;
+}
+
+static int page_prot(uintptr_t page)
+{
+	struct prot_query q;
+	q.addr = page;
+	q.prot = 0;
+	q.found = 0;
+	if (read_maps(prot_visit, &q) != 1 || !q.found)
+		return -1;
+	return q.prot;
+}
+
+static void restore_prot(uintptr_t page, int prot)
+{
+	// A GOT page is often read-only and not executable. Putting execute back
+	// on it, or leaving it writable, is not the protection it had.
+	if (prot < 0)
+		prot = PROT_READ;
+	mprotect((void *)page, 4096, prot);
+}
+
 static int patch_slot(uintptr_t slot, void *value)
 {
 	uintptr_t page = slot & ~(uintptr_t)0xfff;
-	size_t len = ((slot & 0xfff) > 0xff8) ? 8192 : 4096;
-	if (mprotect((void *)page, len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+	int two = (slot & 0xfff) > 0xff8;
+	int prot0 = page_prot(page);
+	int prot1 = two ? page_prot(page + 4096) : 0;
+	if (mprotect((void *)page, two ? 8192 : 4096, PROT_READ | PROT_WRITE) != 0)
 		return -1;
 	*(void **)slot = value;
+	restore_prot(page, prot0);
+	if (two)
+		restore_prot(page + 4096, prot1);
 	return 0;
 }
 
@@ -888,6 +1069,13 @@ static void hook_constructors(void *self)
 	real_constructors(self);
 }
 
+// libhybris can hand each bionic import to hybris_set_hook_callback. That
+// callback keeps one function, and libbionictls already registers it for the
+// Android properties when the shim loads. Replacing it would drop that hook.
+// The callback also does not return the implementation it replaced, so a
+// wrapper could not call the real allocator (2026-12-28). The GOT patches and
+// the inline hooks of android_dlopen and android_dlsym stay: those two are
+// host calls, not bionic imports.
 static void hook_hybris(uintptr_t base)
 {
 	uintptr_t dlopen_fn, dlsym_fn;
@@ -1014,6 +1202,7 @@ __attribute__((constructor)) static void init(void)
 	if (!exe_is_fex())
 		return;
 	start_tp = read_tp();
+	pthread_once(&state_once, make_state_key);
 	active = 1;
 }
 
@@ -1022,6 +1211,7 @@ unsigned int la_version(unsigned int version)
 	(void)version;
 	if (exe_is_fex() && !start_tp) {
 		start_tp = read_tp();
+		pthread_once(&state_once, make_state_key);
 		active = 1;
 	}
 	return 2;
@@ -1076,25 +1266,16 @@ void la_activity(uintptr_t *cookie, unsigned int flag)
 }
 
 #define MAX_WRAP 1024
-#define SIDE_SIZE (512 * 1024)
-#define SIDE_NEST 65536
 
 struct vkwrap {
 	void *real;
 	void *stub;
 };
 
-struct side_stack {
-	pid_t tid;
-	unsigned char *base;
-	size_t used;
-};
-
 static struct vkwrap wraps[MAX_WRAP];
 static int wrap_n;
 static uint32_t *wrap_mem;
 static int wrap_used;
-static struct side_stack side_stacks[16];
 static pthread_mutex_t wrap_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void q1_enter_bionic(void)
@@ -1109,57 +1290,30 @@ void q1_leave_bionic(void)
 
 void *q1_side_push(void)
 {
-	pid_t tid = raw_tid();
-	struct side_stack *slot = NULL;
+	struct tls_state *st = state_for(raw_tid());
 	void *top;
-	int i;
 
-	pthread_mutex_lock(&wrap_lock);
-	for (i = 0; i < 16; i++) {
-		if (side_stacks[i].tid == tid) {
-			slot = &side_stacks[i];
-			break;
-		}
-		if (!slot && side_stacks[i].tid == 0)
-			slot = &side_stacks[i];
-	}
-	if (!slot) {
-		pthread_mutex_unlock(&wrap_lock);
+	if (!st)
 		return NULL;
-	}
-	if (!slot->base) {
+	if (!st->side_base) {
 		void *mem = mmap(NULL, SIDE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (mem == MAP_FAILED) {
-			pthread_mutex_unlock(&wrap_lock);
+		if (mem == MAP_FAILED)
 			return NULL;
-		}
-		slot->base = mem;
-		slot->tid = tid;
-		slot->used = 0;
+		st->side_base = mem;
+		st->side_used = 0;
 	}
-	if (slot->used + SIDE_NEST > SIDE_SIZE) {
-		pthread_mutex_unlock(&wrap_lock);
+	if (st->side_used + SIDE_NEST > SIDE_SIZE)
 		return NULL;
-	}
-	slot->used += SIDE_NEST;
-	top = slot->base + SIDE_SIZE - slot->used + SIDE_NEST;
-	pthread_mutex_unlock(&wrap_lock);
+	st->side_used += SIDE_NEST;
+	top = st->side_base + SIDE_SIZE - st->side_used + SIDE_NEST;
 	return (void *)((uintptr_t)top & ~(uintptr_t)15);
 }
 
 void q1_side_pop(void)
 {
-	pid_t tid = raw_tid();
-	int i;
-
-	pthread_mutex_lock(&wrap_lock);
-	for (i = 0; i < 16; i++) {
-		if (side_stacks[i].tid == tid && side_stacks[i].used >= SIDE_NEST) {
-			side_stacks[i].used -= SIDE_NEST;
-			break;
-		}
-	}
-	pthread_mutex_unlock(&wrap_lock);
+	struct tls_state *st = state_for(raw_tid());
+	if (st && st->side_used >= SIDE_NEST)
+		st->side_used -= SIDE_NEST;
 }
 
 void *q1_vk_wrap_result(void *real, void *ret)
@@ -1225,6 +1379,7 @@ static void *wrap_vk(void *real)
 	return stub;
 }
 
+#if defined(__aarch64__)
 __asm__(
 ".text\n"
 ".global q1_vk_generic\n"
@@ -1293,3 +1448,8 @@ __asm__(
 "6:\n"
 "  brk #0\n"
 );
+#else
+void q1_vk_generic(void)
+{
+}
+#endif

@@ -1,8 +1,9 @@
 """FEX guest Vulkan needs the TLS audit library, and the shim hides VK_EXT_debug_utils.
 
 Steam's fex-compat-tool deletes LD_PRELOAD and keeps LD_AUDIT. The TLS library is
-that audit interface, and it stays inert unless the executable is FEX. The shim
-does not open it: loading the fix that late switched the thread pointer and then
+that audit interface, and it stays inert unless the executable is FEX. LD_AUDIT
+is set when that helper starts, not for Steam's whole session. The shim does not
+open the library: loading the fix that late switched the thread pointer and then
 segfaulted.
 """
 from pathlib import Path
@@ -38,10 +39,21 @@ def test_tls_fix_is_an_fex_audit_library():
     assert "0x29a3c4" not in TLS
     assert "libquest1_fextls.so" not in SHIM
     assert "quest1_fextls_rescan" not in SHIM
+    assert "pthread_key_create" in TLS
+    assert "release_state" in TLS
+    assert "q1_thread_token" in TLS
+    assert "side_stacks" not in TLS
+    assert "MAX_THREADS" not in TLS
+    assert "PROT_READ | PROT_WRITE | PROT_EXEC" not in TLS
+    assert "hybris_set_hook_callback" in TLS
 
 
 def test_session_enables_the_vulkan_thunk_and_the_audit_fix():
     assert "ThunksDB_Vulkan:1" in STEAM
-    assert "LD_AUDIT=/usr/local/lib/libquest1_fextls.so" in STEAM
+    assert "export LD_AUDIT=/usr/local/lib/libquest1_fextls.so" not in STEAM
+    assert "export LD_AUDIT=$lib" in STEAM
+    assert "quest1-fextls" in STEAM
+    assert "fex-compat-tool.quest1-real" in STEAM
+    assert "libquest1_fextls.so" in STEAM
     assert "libquest1_fextls.so" in NATIVE
     assert "LD_AUDIT=/usr/local/lib/libquest1_fexaudit.so" not in STEAM

@@ -198,9 +198,17 @@ bionic `__stack_chk_fail`. FEX was running host code on a copy of the thread poi
 `malloc`, `calloc`, `realloc`, `free` and `posix_memalign` in a FEX process, including the copies in the
 Android libraries libhybris maps. The copy of the thread pointer is left in place across those allocator
 calls, so a bionic frame still sees the stack guard it saved. `libquest1_fextls.so` is the `LD_AUDIT`
-library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. On 2026-12-28 the same guest
+library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. Steam's session does not export
+`LD_AUDIT`: that would map the auditor into Steam, the web helpers and Encore. `steam-q1` keeps Valve's
+`fex-compat-tool` beside a wrapper, and the wrapper sets `LD_AUDIT` only when that helper starts. Each
+thread keeps its own TLS copy and side stack, and a destructor frees them when the thread ends, so a
+game with more than 16 Vulkan threads is not ended by the 17th. On 2026-12-28 the same guest
 `vulkaninfo`, with that library and a side copy of the shim, exited 0 and reported Adreno (TM) 540,
-Vulkan 1.1.128. The live shim was left in place. A Steam launch of a game was not the check.
+Vulkan 1.1.128. The live shim was left in place. Later on 2026-12-28 the session script, the FEX
+wrapper and that library were installed, and Steam was restarted. Steam itself had no `LD_AUDIT`.
+The menus were unchanged, an Encore game started, and VVVVVV started from Steam. A Steam launch of
+Terraria then drew, and that launch took about 2 minutes. The game was still slow. The live shim
+stayed the installed copy.
 
 The Adreno driver also lists `VK_EXT_debug_utils` and then fails `vkCreateInstance` when a client enables it.
 The SteamVR layer already dropped that name. The shim now drops it too, and leaves it out of the instance

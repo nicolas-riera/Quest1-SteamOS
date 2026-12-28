@@ -72,9 +72,33 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	# FEX's helper drops LD_PRELOAD and keeps LD_AUDIT. The TLS fix is that audit
 	# library, and it stays inert unless the executable is FEX. The Vulkan thunk
 	# lets an x86 Linux guest call the host shim (docs/games-scouting.md).
+	# LD_AUDIT is not exported here: that mapped the auditor into Steam, the web
+	# helpers and Encore (2026-12-28 review). The wrapper sets it only when the
+	# helper starts. Valve's script stays beside the wrapper and is what runs.
 	export STEAM_COMPAT_FEX_CONFIG="${STEAM_COMPAT_FEX_CONFIG:+$STEAM_COMPAT_FEX_CONFIG,}ThunksDB_Vulkan:1"
-	[ -f /usr/local/lib/libquest1_fextls.so ] &&
-		export LD_AUDIT=/usr/local/lib/libquest1_fextls.so${LD_AUDIT:+:$LD_AUDIT}
+	fextool=$S/steamapps/common/FEX-Emu/fex-compat-tool
+	fexreal=$fextool.quest1-real
+	if [ -x "$fextool" ] && ! grep -q quest1-fextls "$fextool"; then
+		if cp -p "$fextool" "$fexreal"; then
+			cat > "$fextool.quest1-new" <<'WRAP'
+#!/bin/sh
+# quest1-fextls: LD_AUDIT for this FEX helper only.
+real=$(dirname "$0")/fex-compat-tool.quest1-real
+lib=
+for p in /usr/local/lib/libquest1_fextls.so /run/host/usr/local/lib/libquest1_fextls.so; do
+	if [ -r "$p" ]; then
+		lib=$p
+		break
+	fi
+done
+if [ -n "$lib" ]; then
+	export LD_AUDIT=$lib${LD_AUDIT:+:$LD_AUDIT}
+fi
+exec "$real" "$@"
+WRAP
+			chmod 755 "$fextool.quest1-new" && mv "$fextool.quest1-new" "$fextool"
+		fi
+	fi
 	# Proton's pressure-vessel hides host /system, /vendor and /apex. libhybris loads the
 	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
 	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
