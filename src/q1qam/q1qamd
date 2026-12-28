@@ -572,9 +572,10 @@ LEAK_GPU_MB, LEAK_TIGHT_GPU_MB, LEAK_TIGHT_AVAIL_MB = 500, 400, 700
 LEAK_IDLE_S, LEAK_EVERY_S = 20, 1800
 
 
-def leak_decision(gpu_mb, avail_mb, idle_s, since_last_s):
-    """True when the browser process should be ended now."""
-    if idle_s < LEAK_IDLE_S or since_last_s < LEAK_EVERY_S:
+def leak_decision(gpu_mb, avail_mb, idle_s, since_last_s, stopped=False):
+    """True when the browser process should be ended now. stopped: it stands still beside a PC game (src/memguard/q1_menuhold.h). It would take the
+    signal only as it goes on, so the menu would go just after it was opened."""
+    if stopped or idle_s < LEAK_IDLE_S or since_last_s < LEAK_EVERY_S:
         return False
     return gpu_mb >= LEAK_GPU_MB or (avail_mb < LEAK_TIGHT_AVAIL_MB and gpu_mb >= LEAK_TIGHT_GPU_MB)
 
@@ -601,6 +602,11 @@ def steam_browser():
     return None
 
 
+def stands_still(pid):
+    with open("/proc/%d/stat" % pid) as f:
+        return f.read().rsplit(")", 1)[1].split()[0] == "T"
+
+
 def leak_loop():
     idle_since, last = None, -LEAK_EVERY_S
     while True:
@@ -615,7 +621,7 @@ def leak_loop():
                 gpu_mb = int(f.read()) / 1048576
             with open("/proc/meminfo") as f:
                 avail_mb = next(int(l.split()[1]) for l in f if l.startswith("MemAvailable:")) / 1024
-            if leak_decision(gpu_mb, avail_mb, now - idle_since if idle_since else 0, now - last):
+            if leak_decision(gpu_mb, avail_mb, now - idle_since if idle_since else 0, now - last, stands_still(pid)):
                 log("Steam's browser process holds %.0f MB of GPU memory (%.0f MB available): ending it, Steam starts "
                     "it again" % (gpu_mb, avail_mb))
                 os.kill(pid, 15)
