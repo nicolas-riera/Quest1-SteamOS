@@ -7,7 +7,13 @@ dmg=$1
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 w=$(mktemp -d)
-hdiutil attach -nobrowse -readonly -mountpoint "$w/disk" "$dmg" >/dev/null
+# "Resource temporarily unavailable" now and then on GitHub's machines, with nothing wrong in the image (2026-12-28)
+n=0
+until hdiutil attach -nobrowse -readonly -mountpoint "$w/disk" "$dmg" >/dev/null; do
+	n=$((n + 1))
+	[ "$n" -lt 5 ] || exit 1
+	sleep 5
+done
 ditto "$w/disk/Quest1-SteamOS.app" "$w/Quest1-SteamOS.app"
 hdiutil detach "$w/disk" >/dev/null
 app="$w/Quest1-SteamOS.app"
