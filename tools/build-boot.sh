@@ -258,6 +258,7 @@ image() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o loopdio "$P/initrd/loopdio.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c" -lm
+	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1bootmenu "$P/initrd/q1bootmenu.c"
 	echo holo > holo-mode
 	tr -d '\r' < "$P/initrd/init" > init
 	tr -d '\r' < "$P/initrd/rootsel.sh" > rootsel.sh
@@ -279,6 +280,7 @@ image() {
 	file /bin/rb $I/rb 755 0 0
 	file /bin/loopdio $I/loopdio 755 0 0
 	file /bin/q1charger $I/q1charger 755 0 0
+	file /bin/q1bootmenu $I/q1bootmenu 755 0 0
 	file /etc/holo-mode $I/holo-mode 644 0 0
 	file /rootsel.sh $I/rootsel.sh 644 0 0
 	file /init $I/init 755 0 0

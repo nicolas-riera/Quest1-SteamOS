@@ -194,3 +194,34 @@ Each step needs the user's explicit go; none writes a partition by our hand.
 6. Only then the installer and the app, first into a file.
 
 Steps 2 to 4 can be undone by a restart: nothing of ours is on the headset.
+
+## 2026-12-28: prototype groundwork (RAM-only, not run on a headset)
+
+A minimal working draft for issue #72 is now in `feat/dual-boot-selector` (PR #296). It has not been
+installed or booted on a headset. The boot partitions and Meta's boot image have not been written.
+
+- **Storage:** SteamOS is installed in `/data/steamos/holo.img`, with `/data/steamos/layout.json`
+  (`format: 1`, `image: "holo.img"`, `size`). `installer/update.py fresh --beside [--size GiB]` creates the
+  allocated ext4 image inside an existing mounted userdata and never formats the outer file system. The existing
+  `initrd/init` loop-mount path (`q1_select`/`q1_mount` on the image) is used unchanged.
+- **Guards:** ordinary whole-device formatting refuses a `userdata` that is not SteamOS-labelled and holds this
+  dual layout (`guarded_format`/`has_dual_layout`). The agent reports `layout: "file"` and `system: "both"` (or
+  `both-partial`) from `/info`, refuses ordinary `mode`-less installs on it, refuses backup/restore/stock, and accepts
+  `POST /install {"mode":"beside","size":...}`. `remote.py install --beside` passes that mode. Backup/restore of a
+  dual-boot headset is deliberately refused until it is layout-aware.
+- **Selector:** `initrd/init` runs `dual_oneshot`/`dual_ask` before any root is mounted. A one-shot
+  `/data/steamos/boot-next` is removed before use; `/data/steamos/boot-last` remembers the last choice. Volume
+  up/down moves between SteamOS and Horizon OS, power confirms, and a timeout uses the saved choice. The new
+  static `initrd/q1bootmenu.c` draws two dim bars (one blue for SteamOS, two red for Horizon OS) on the panels,
+  reads `gpio-keys` and `qpnp_pon` without `EVIOCGRAB`, and exits 0/1/2 for SteamOS/Horizon/timeout.
+- **Horizon handoff:** `boot_horizon` reads `androidboot.slot_suffix` from `/proc/cmdline` (never changes the slot),
+  mounts `system_<slot>` with `ro,noload`, checks `/init`, unmounts our initramfs mounts, and does
+  `exec switch_root /newroot /init`. No dm-verity table, no `misc` write, no partition write. The USB gadget is
+  unbound before the handoff.
+- **Read-only checks made:** on the development headset, `userdata` is labelled `steamos` (whole-device layout), no
+  `/data/steamos` exists, and the active slot is `b`. In Meta's last pinned OTA, the `system` image has an `/init`
+  symlink to `/system/bin/init`, `/dev`, `/proc`, `/sys`, `/system/etc/selinux`, and `system/build.prop`.
+- **Not yet done:** a real RAM-only `fastboot boot` handoff test; dm-verity setup; keymaster/SELinux validation;
+  recovery handling once our image replaces Meta's boot image (the prototype keeps Meta's boot partitions untouched);
+  slot-`b` paths in `device/holo-android-*.sh`; swap location/sizing for a file-backed install; installer/app
+  flags in the Rust app; dual-boot backups.

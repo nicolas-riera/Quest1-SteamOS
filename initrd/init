@@ -126,6 +126,127 @@ if [ "$MODE" = holo ]; then
 	esac
 fi
 
+# --- dual-boot selector ----------------------------------------------------------
+# A file-backed SteamOS beside Horizon OS (docs/dual-boot.md, issue #72): both boot images boot this initramfs,
+# whose selector picks one. Nothing in the boot partitions, slot or partition table is written here. The user's
+# choice is a small text file under /data/steamos; it is removed before it is acted on, so a one-shot choice
+# ("restart into Horizon OS") cannot stick. The last choice is kept in boot-last. Keys: volume up/down move,
+# power confirms; no key within 5 s starts the last chosen system (SteamOS on a first boot).
+DUAL_DIR=/data/steamos
+DUAL_IMG=$DUAL_DIR/holo.img
+DUAL_MENU=/bin/q1bootmenu
+
+# Q1: "steamos" or "horizon", or empty on a fresh headset
+dual_saved() {
+	s=
+	[ -f "$DUAL_DIR/boot-last" ] && read -r s < "$DUAL_DIR/boot-last" || true
+	case "$s" in steamos|horizon) echo "$s" ;; *) ;; esac
+}
+
+# consume a one-shot choice first. Returns empty when there is none (the caller then asks or uses the saved one).
+dual_oneshot() {
+	c=
+	[ -f "$DUAL_DIR/boot-next" ] && read -r c < "$DUAL_DIR/boot-next" || true
+	if [ "$c" = steamos ] || [ "$c" = horizon ]; then
+		rm -f "$DUAL_DIR/boot-next"
+		echo "$c"
+	fi
+}
+
+dual_save() { # choice
+	[ "$1" = steamos ] || [ "$1" = horizon ] || return 0
+	echo "$1" > "$DUAL_DIR/boot-last.new" && sync && mv -f "$DUAL_DIR/boot-last.new" "$DUAL_DIR/boot-last" && sync
+}
+
+# The menu program exits 0 for SteamOS, 1 for Horizon OS, 2 when no key was pressed in time.
+dual_run_menu() { # saved -> choice
+	if [ ! -x "$DUAL_MENU" ]; then
+		echo "${1:-steamos}"
+		return 0
+	fi
+	"$DUAL_MENU" "${1:-steamos}"
+	case "$?" in
+	0) echo steamos ;;
+	1) echo horizon ;;
+	*) echo "${1:-steamos}" ;;
+	esac
+}
+
+dual_ask() {
+	# a one-shot choice is acted on without asking; otherwise ask, falling back to the saved choice on timeout
+	dual_run_menu "$(dual_saved)"
+}
+
+# Start Horizon OS under our kernel: mount its system_<slot> read-only and hand over to Android's /init. The slot is
+# never changed. On failure return 1 so the initramfs can fall back to the debug shell.
+boot_horizon() {
+	slot=
+	for w in $(cat /proc/cmdline); do case "$w" in androidboot.slot_suffix=_*) slot=${w#*=_} ;; esac; done
+	[ "$slot" = a ] || [ "$slot" = b ] || slot=a
+	SYS=/dev/block/bootdevice/by-name/system_$slot
+	if [ ! -e "$SYS" ]; then
+		SYS=/dev/$(grep -l "PARTNAME=system_$slot" /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
+	fi
+	if [ ! -e "$SYS" ]; then
+		log "horizon: no system_$slot"
+		return 1
+	fi
+	mkdir -p /newroot
+	if ! mount -t ext4 -o ro,noload "$SYS" /newroot; then
+		log "horizon: cannot mount system_$slot"
+		return 1
+	fi
+	if [ ! -e /newroot/init ]; then
+		log "horizon: system_$slot has no /init"
+		umount /newroot
+		return 1
+	fi
+	# Android sets up its own /dev, /proc, /sys and USB; hand over with them unmounted
+	log "horizon: switching to system_$slot"
+	kill -9 -1
+	drain
+	umount /dev/pts 2>/dev/null
+	umount /sys/kernel/config 2>/dev/null; umount /sys/fs/pstore 2>/dev/null
+	umount /run 2>/dev/null; umount /sys 2>/dev/null; umount /proc 2>/dev/null; umount /dev 2>/dev/null
+	exec switch_root /newroot /init
+}
+
+# Is this a headset with both systems on userdata? (layout marker + image)
+dual_present() {
+	[ -f "$DUAL_IMG" ] && [ -f "$DUAL_DIR/layout.json" ]
+}
+
+
+# --- dual boot selection (before any root is mounted; nothing is written to partitions) --------------------------
+if [ "$MODE" = holo ]; then
+	# userdata is mounted read-write only to read/consume the choice; the menu runs before SteamOS mounts its image
+	UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
+	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
+		if dual_present; then
+			CHOICE=$(dual_oneshot)
+			if [ -z "$CHOICE" ]; then
+				CHOICE=$(dual_ask)
+				[ "$CHOICE" = horizon ] || [ "$CHOICE" = steamos ] || CHOICE=steamos
+				dual_save "$CHOICE"
+			fi
+			if [ "$CHOICE" = horizon ]; then
+				log "dual: horizon chosen"
+				umount /data 2>/dev/null
+				echo "" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
+				if ! boot_horizon; then
+					mount -t ext4 -o rw,noatime,lazytime $UD /data 2>/dev/null
+				fi
+				log "dual: horizon did not start"
+			else
+				log "dual: steamos chosen"
+				umount /data 2>/dev/null
+			fi
+		else
+			umount /data 2>/dev/null
+		fi
+	fi
+fi
+
 # --- display smoke test (shell mode only) -------------------------------------
 [ "$MODE" = shell ] && [ -x /bin/fbtest ] && ( fbtest > /run/fbtest.log 2>&1 & )
 

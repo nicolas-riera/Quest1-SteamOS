@@ -122,6 +122,18 @@ def look():
     kind, more = update.look(A.userdata)
     system.clear()
     system.update({"system": kind}, **more)
+    # the layout marker in the message: old clients still see "system" as null/steamos; new clients can read layout
+    if kind in ("both", "both-partial"):
+        system["layout"] = "file"
+    elif kind == "steamos":
+        system["layout"] = "whole"
+    elif kind is None:
+        # distinguish Horizon-only userdata from a truly blank or foreign disk without changing the old "system": null
+        try:
+            lay = update.detect_layout(A.userdata)[0]
+        except Exception:
+            lay = None
+        system["layout"] = "horizon" if lay == "horizon" else "unknown"
     if kind is None:
         system["horizon"] = horizon()
 
@@ -443,6 +455,8 @@ class H(BaseHTTPRequestHandler):
         if u.path in ("/parts", "/chunk"):
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
+            if system.get("layout") == "file":
+                return self.reply(409, {"error": "backup of a dual-boot headset is not supported yet"})
             try:
                 if u.path == "/parts":
                     return self.reply(200, B.parts())
@@ -496,6 +510,8 @@ class H(BaseHTTPRequestHandler):
         data = self.rfile.read(n)
         if state["state"] == "running":
             return self.reply(409, {"error": "a job is running"})
+        if system.get("layout") == "file":
+            return self.reply(409, {"error": "restore of a dual-boot headset is not supported yet"})
         try:
             q = parse_qs(u.query)
             B.write(q["part"][0], int(q["n"][0]), data)
@@ -511,6 +527,34 @@ class H(BaseHTTPRequestHandler):
         rel = (state.get("result") or {}).get("boot")
         if state["state"] == "running" or not rel:
             return None
+        if system.get("layout") == "file":
+            # the image lives inside Horizon OS's mounted userdata
+            t = tempfile.mkdtemp(prefix="quest1-bootimg-")
+            m2 = None
+            loop = None
+            try:
+                if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", A.userdata, t], stderr=subprocess.DEVNULL).returncode:
+                    return None
+                img = os.path.join(t, "steamos", "holo.img")
+                lp = subprocess.run(["losetup", "-f", "--show", img], capture_output=True, text=True)
+                if lp.returncode:
+                    return None
+                loop = lp.stdout.strip()
+                m2 = tempfile.mkdtemp(prefix="quest1-bootimg2-")
+                if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", loop, m2], stderr=subprocess.DEVNULL).returncode:
+                    return None
+                with open(os.path.join(m2, rel), "rb") as f:
+                    return f.read()
+            finally:
+                if m2:
+                    subprocess.run(["umount", m2], stderr=subprocess.DEVNULL)
+                    with contextlib.suppress(OSError):
+                        os.rmdir(m2)
+                if loop:
+                    subprocess.run(["losetup", "-d", loop], stderr=subprocess.DEVNULL)
+                subprocess.run(["umount", t], stderr=subprocess.DEVNULL)
+                with contextlib.suppress(OSError):
+                    os.rmdir(t)
         with update.mounted(ap.Namespace(top=None, device=A.userdata)) as sr:
             with open(sr.p(rel), "rb") as f:
                 return f.read()
@@ -528,6 +572,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/restore":
             if state["state"] == "running":
                 return self.reply(409, {"error": "a job is running"})
+            if system.get("layout") == "file":
+                return self.reply(409, {"error": "a restore would overwrite Horizon OS; not allowed in dual-boot layout"})
             copy_job("restore")
             system.clear()  # from here on nothing on it starts, and there is nothing left to keep, whatever happens
             system["system"] = "partial"
@@ -545,12 +591,27 @@ class H(BaseHTTPRequestHandler):
             if re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}/", str(b.get("base", ""))):  # a version built on the PC, which serves it
                 source = ["--base", b["base"]]
             if name == "install":
-                if b.get("wipe") is not True:
-                    return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *source)
+                if b.get("mode") == "beside":
+                    # non-destructive: the image is created inside Horizon OS's userdata, nothing outside it is formatted
+                    if b.get("wipe") is True:
+                        return self.reply(400, {"error": "beside does not accept wipe"})
+                    size = b.get("size", 24)
+                    try:
+                        size = float(size)
+                    except (TypeError, ValueError):
+                        return self.reply(400, {"error": "bad size"})
+                    ok = start_job(name, "fresh", "--beside", "--size", str(size), "--logs", "off" if b.get("logs") == "off" else "on", *source)
+                else:
+                    if b.get("wipe") is not True:
+                        return self.reply(403, {"error": "the user has not accepted the wipe"})
+                    if system.get("system") in ("both", "both-partial") or system.get("layout") == "file":
+                        return self.reply(409, {"error": "this headset also holds Horizon OS; use mode=beside"})
+                    ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *source)
             elif name == "stock":
+                if system.get("layout") == "file":
+                    return self.reply(409, {"error": "this headset also holds Horizon OS; return to stock is not allowed"})
                 ok = start_job(name, "stock", "--accept-wipe", program="blocks.py")
-            elif system.get("system") != "steamos":
+            elif system.get("system") not in ("steamos", "both", "both-partial"):
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
                 ok = start_job(name, *{"update": ["install"], "repair": ["install", "--again", "--whole"]}.get(name, [name]), *source)

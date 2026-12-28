@@ -157,6 +157,19 @@ limit: each tunnel took four files, and one whose headset side had ended kept th
 open after 50 downloads, no tunnel came any more and nothing said why. Now a tunnel takes two, both are closed as the headset closes (12 files
 after 200 downloads), the app asks the system for 8192 as it starts, and what keeps a tunnel from coming is in its log (`app/src/engine/agent.rs`).
 
+## Beside Horizon OS (draft)
+
+The draft in `feat/dual-boot-selector` (issue #72) keeps Horizon OS's userdata intact and puts SteamOS in
+`/data/steamos/holo.img`:
+
+```sh
+python3 installer/remote.py install --beside --size 24     # from the micro Linux: no outer format, no boot flash
+```
+
+`installer/update.py fresh --beside --top MOUNTED_USERDATA --size 24` does the same without the PC. A dual-boot
+headset is refused by the ordinary `--accept-wipe` path, by `POST /stock` and by backup/restore. The boot selector
+is in `initrd/init` (`q1bootmenu`); this path has not been booted on a headset yet.
+
 ## By hand (Linux, WSL)
 
 ```sh
