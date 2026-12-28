@@ -1137,6 +1137,12 @@ def test_steamvr_starts_over_a_vrserver_of_somebody_elses():
     assert end in unit and unit.index(end) < unit.index("ExecStart=/usr/local/bin/steamvr-q1 vrserver")
 
 
+def test_steamvr_gives_a_game_every_frame():
+    """vrcompositor, which has its surroundings from this unit, gave a game every second frame as soon as the GPU was nearly full (2026-12-28)."""
+    unit = read(DEVICE / "holo-frame-mode.sh").split("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")[1].split("\nEOF\n")[0]
+    assert "\nEnvironment=__STEAMVR_OVERRIDE_PPF=1\n" in unit.split("[Service]")[1]
+
+
 def test_what_a_path_unit_starts_has_no_start_limit():
     """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
     ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""

@@ -1833,6 +1833,41 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
 
 
 @posix
+def test_the_copies_for_steamvr_have_the_ring_before_the_games(build_native):
+    """encore/copy_ring.h: only the contexts made for the copies, only as the driver's library asks for them; a kgsl that says no is asked as before."""
+    exe = build_native('#include "encore/copy_ring.h"\n#include <cassert>\n#include <cstdarg>\n' + r"""
+    static int refuse, asked; static std::uint32_t last;
+    extern "C" int ioctl(int, unsigned long request, ...) noexcept {
+        va_list v; va_start(v, request); auto* c = va_arg(v, encore::copy_ring::KgslContext*); va_end(v);
+        ++asked; last = c->flags;
+        if (refuse && c->flags != 0x45080d2) { errno = EINVAL; return -1; }
+        return 0;
+    }
+    int main() {
+        using namespace encore::copy_ring;
+        const int make = int(_IOWR(kKgsl, kNewContext, KgslContext)), other = int(_IOWR(kKgsl, 0x14, KgslContext));
+        auto* call = reinterpret_cast<int (*)(int, int, void*)>(symbol("ioctl", "/system/vendor/lib64/libgsl.so"));
+        assert(call && !symbol("ioctl", "/system/lib64/libc.so") && !symbol("open", "/system/vendor/lib64/libgsl.so") && !symbol(nullptr, nullptr));
+        KgslContext c{0x45080d2, 0};
+        assert(!call(3, make, &c) && c.flags == 0x45080d2);  // the game's own
+        {
+            const Making copies;
+            assert(!call(3, other, &c) && c.flags == 0x45080d2);
+            assert(!call(3, make, &c) && c.flags == 0x45040d2);
+            c.flags = 0x45080d2; refuse = 1; asked = 0;
+            assert(!call(3, make, &c) && asked == 2 && last == 0x45080d2 && c.flags == 0x45080d2);
+        }
+        refuse = 0;
+        assert(!call(3, make, &c) && c.flags == 0x45080d2);
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-I" + str(GAMES / "test")))
+    subprocess.run([exe], check=True)
+    code = (GAMES / "files/src/runtime/gfx/native_gles.cpp").read_text(encoding="utf-8")
+    # libgsl is linked once, as the driver comes: later is too late
+    assert code.index("hook(encore::copy_ring::symbol)") < code.index('"libEGL_adreno.so"}, std::pair')
+    assert re.search(r"const encore::copy_ring::Making copies;\s+if \(!create_device_for_native_gles", code)
+
+
+@posix
 def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(build_native):
     """encore/frame_thread.h: what that thread starts has every CPU again, the engine's threads and the game's."""
     if len(os.sched_getaffinity(0)) < 2:

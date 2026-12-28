@@ -385,6 +385,31 @@ a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at
 **Gorilla Tag stood still (2026-12-27).** It passed Meta's check, had its settings from its maker's servers, and showed nothing more: its render thread waited in the frame's End for the host's next frame, and the thread that begins that one waited for the lock of the Vulkan queue, which the render thread held. A Vulkan game of
 VrApi's holds it from the copy of its pictures on; it only came to this when it drew slowly for the first time, as a quick game does not go on beside the wait: Phantom never did. Now the lock is left before End, which takes it itself for the host's own (`patches/40-queue-before-end.patch`).
 
+### Every second frame (2026-12-28)
+
+"In heavy maps, with the debris, it drops" (worn, Beat Saber). The song "$100 Bills" in Expert+ on the bench, every note cut by simulated hands, panels at 90 Hz, SteamVR at 72: the game made 48 pictures a second, with 17 % of the GPU unused. Two causes, one behind the other [M].
+
+**The copy that waited behind the next picture.** The engine copies a finished picture for SteamVR in Vulkan, 0.7 ms, which is another GPU context than the game's, and kgsl holds the copy back until the picture is drawn. The game's next picture waits for nothing: it was on the same of
+kgsl's rings by then, and its 12 ms went first. Now the copy's context is on the ring above, vrcompositor's (`encore/copy_ring.h`; it is written into the ioctl that makes the context, as Vulkan gives a priority only to who has `CAP_SYS_NICE`). The copy follows its picture in less than 1 ms, and the wait at a
+frame's end went from 8 to 3 ms. The rate did not change by that alone.
+
+**SteamVR gave the game every second frame.** vrcompositor adds up the GPU's time, and when a frame comes near the period it lets a game begin one frame in two (its "interleaved reprojection", seen in its frame timings as 27.8 ms from one to the next for 0.6 s at a time). That is made for a
+PC, where a game either keeps the rate or does not, and where the picture between is made up from motion. Here the GPU is always nearly full, by Monado's warp and SteamVR's own work, and nothing is made up: Monado turns the last picture with the head at the panels' rate whatever the game does. So 48 was half
+of 72, with some free moments. SteamVR's own switches (`motionSmoothing` off, each value of `motionSmoothingOverride`) change nothing here [M]. What does is a variable that vrcompositor reads as it starts, `__STEAMVR_OVERRIDE_PPF` [R, 2.19.3]: 1 is every frame. `quest1-steamvr.service` sets it.
+
+The same song, a head that sways as somebody's who stands, the walls shown, 30 to 35 s, one run each [M]:
+
+| | made a second | worst 5 s | shown | GPU busy |
+| --- | ---: | ---: | ---: | ---: |
+| as it was | 47.9 | 46.5 | 47.8 | 83 % |
+| every frame | 57.6, 57.9 | 53.8, 56.5 | 57.5, 57.8 | 99 % |
+
+With a head that does not move at all, 100 s: 48.4 and 59.7. With SteamVR's menu open over the song it makes no difference: some 32 both ways, as Monado's warp (5.9 ms of each 13.9) and vrcompositor (3.9) leave the game 3.6.
+
+**What is left to 72**: the GPU is full. In ms of each 13.9: the game 7.2 to 7.5 (9.1 a picture), the warp 4.3 (3.5 each, 90 a second), vrcompositor 1.4, the copy 0.6. The warp costs the same with Monado of 2026-12-26 and with the walls hidden.
+
+Two traps of this bench. A head that does not move is not somebody's: Monado then keeps a picture instead of drawing it again (18 of 90 a second), and vrcompositor draws the walls itself. And `vrdash` with a word it does not know opens the dashboard.
+
 ### The game's own frames, worn (2026-12-25)
 
 The owner wore it and was far from 72, worst in the menu, with skipped pictures that made the view tremble. Our figure of that hour was 71.8: vrcompositor's rate, which shows a picture at each of its vblanks,
