@@ -55,6 +55,8 @@ try {
           // (the size is known from the file's first bytes: only a decode() that ends well says that all of it is there, 2026-12-28)
           for (let i = 0, whole = false; i < 50 && !whole; i++) {
             try { await img.decode(); whole = img.naturalWidth > 0; } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+            // (a browser never asks again for a picture whose answer broke off, once in a while on a busy PC; one that is not there fails again)
+            if (!whole && i % 15 === 14 && img.complete && !img.naturalWidth) img.src = img.src;
           }
           if (!img.naturalWidth) bad.push('picture ' + img.getAttribute('src'));
         }
