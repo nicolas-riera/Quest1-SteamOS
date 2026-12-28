@@ -153,6 +153,14 @@ nobody wearing the headset:
 started); multisampling, which the tool switches off; a build in Holo's own root (`tools/build-native.sh` was not run whole: DXVK-Sarek was built by
 `src/steamgames/dxvk/build.sh` in an arm64 Ubuntu, with mingw 13 for Holo's 15).
 
+## Beat Saber: a destroyed instance in vkCreateDevice (2026-12-28)
+
+Beat Saber 1.29.1 (Unity 2019.4, OpenVR) with this tool made its Direct3D 11 device, then vanished about 15 s in. `PROTON_LOG=1`:
+`err:vulkan:vkCreateDevice Exception 0xc0000005 in Unix call`, a read at 0x1b in Android's `/system/lib64/libvulkan.so`,
+`vkGetInstanceProcAddr`, the same twice. The shim looked `vkCreateDevice` up in the last instance made or asked about, destroyed or not.
+It now takes the living instance of the physical device (`test_instances.c`, against a made-up driver: it fails with the old shim).
+On the headset with the fix, Beat Saber reached gameplay. Some textures are still broken and it shows 31 to 35 pictures a second.
+
 ## Not for this GPU
 
 - **Direct3D 12:** vkd3d-proton needs Vulkan 1.3 and descriptors that can be updated after binding, which do not work here ([vulkan13.md](vulkan13.md)). Most

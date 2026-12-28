@@ -159,3 +159,17 @@ def test_bc_calls(tmp_path):
     assert r.returncode == 0, r.stderr[-3000:]
     r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
+
+
+def test_device_from_its_own_instance(shim, tmp_path):
+    """vkCreateDevice goes to the instance of the physical device, not to the latest one, destroyed or not."""
+    cc, out = shim
+    fake, exe = str(tmp_path / "fake.so"), str(tmp_path / "instances")
+    for args in (["-DFAKE_DRIVER", "-fPIC", "-shared", "-o", fake], ["-o", exe]):
+        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-I" + HEADERS + "/include", *args, D + "/test_instances.c",
+                            "-ldl"], capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-3000:]
+    env = dict(os.environ, QUEST1_VKSHIM_NEXT=fake, QUEST1_VKSHIM_LAYER="none")
+    env.pop("QUEST1_VKSHIM_WSI", None)
+    r = subprocess.run([exe, out + "/libvulkan.so.1"], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "ok", r.stdout + r.stderr
