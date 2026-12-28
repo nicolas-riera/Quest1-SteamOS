@@ -1090,6 +1090,7 @@ mod tests {
     /// A headset that came from its boot menu never said its version: v28 was installed on, and its sensors never worked (issue #261).
     #[test]
     fn an_old_horizon_os_is_told_before_anything_is_erased() {
+        let _one = plug(&[]); // (the running installation is one file for all the tests: another one's end took it away, 2026-12-28)
         let v28 = "oculus/vr_monterey/monterey:7.1.1/NGI77B/1584980.1.0:user/release-keys";
         let of = |build: &str, date: &str, known: bool| {
             crate::settings::set_running(Some(&crate::settings::Running { serial: "A1".into(), version_known: known, ..Default::default() }));
