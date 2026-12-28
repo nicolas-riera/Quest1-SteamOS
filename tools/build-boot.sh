@@ -177,6 +177,10 @@ kernel() {
 	git -C kernel apply "$P/kernel/rpm-no-memory.patch"
 	# 224 MB that only new anonymous pages could use, 156 of them kept for protected video (issue #211)
 	git -C kernel apply "$P/kernel/cma-for-everyone.patch"
+	# 32-bit ARM code inside a 64-bit process, for the Quest's oldest games (docs/quest-games.md, "32-bit games")
+	cp "$P/kernel/a32_run.c" kernel/arch/arm64/kernel/a32_run.c
+	cp "$P/kernel/a32_run.h" kernel/arch/arm64/include/asm/a32_run.h
+	git -C kernel apply "$P/kernel/a32-run.patch"
 	# TEST kernel for Android containers (issue #94): FUSE in user namespaces, and kernel/lepton.config
 	LEPTON=/dev/null
 	if [ -n "${Q1_LEPTON:-}" ]; then

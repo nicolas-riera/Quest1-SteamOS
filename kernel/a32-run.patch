@@ -1,0 +1,205 @@
+32-bit ARM code inside a 64-bit process: the hooks of arch/arm64/kernel/a32_run.c (kernel/a32_run.c), for the games of the Quest
+that have no 64-bit version (docs/quest-games.md, "32-bit games").
+
+diff --git a/arch/arm64/include/asm/processor.h b/arch/arm64/include/asm/processor.h
+--- a/arch/arm64/include/asm/processor.h
++++ b/arch/arm64/include/asm/processor.h
+@@ -86,6 +86,7 @@
+ 	unsigned long		tp_value;	/* TLS register */
+ #ifdef CONFIG_COMPAT
+ 	unsigned long		tp2_value;
++	struct a32_host		*a32;		/* a32_run.c */
+ #endif
+ 	struct fpsimd_state	fpsimd_state;
+ 	unsigned long		fault_address;	/* fault info */
+diff --git a/arch/arm64/kernel/entry.S b/arch/arm64/kernel/entry.S
+--- a/arch/arm64/kernel/entry.S
++++ b/arch/arm64/kernel/entry.S
+@@ -654,6 +654,21 @@
+ 	b.ge	el0_dbg
+ 	b	el0_inv
+ el0_svc_compat:
++#ifdef CONFIG_THREAD_INFO_IN_TASK
++	ldr	x16, [tsk, #TSK_TI_FLAGS]
++#else
++	ldr	x16, [tsk, #TI_FLAGS]
++#endif
++	tbnz	x16, #TIF_32BIT, 1f
++	/*
++	 * A 64-bit process that runs 32-bit code answers this call itself (a32_run.c)
++	 */
++	enable_dbg_and_irq
++	ct_user_exit
++	mov	x0, sp
++	bl	a32_svc
++	b	ret_to_user
++1:
+ 	/*
+ 	 * AArch32 syscall handling
+ 	 */
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -46,6 +46,7 @@
+ arm64-obj-$(CONFIG_PCI)			+= pci.o
+ arm64-obj-$(CONFIG_ARMV8_DEPRECATED)	+= armv8_deprecated.o
+ arm64-obj-y				+= lse_emul.o
++arm64-obj-$(CONFIG_COMPAT)		+= a32_run.o
+ arm64-obj-$(CONFIG_ACPI)		+= acpi.o
+ arm64-obj-$(CONFIG_RANDOMIZE_BASE)	+= kaslr.o
+ arm64-obj-$(CONFIG_MSM_APP_API)		+= app_api.o
+diff --git a/arch/arm64/kernel/process.c b/arch/arm64/kernel/process.c
+--- a/arch/arm64/kernel/process.c
++++ b/arch/arm64/kernel/process.c
+@@ -50,6 +50,7 @@
+ #endif
+ 
+ #include <asm/alternative.h>
++#include <asm/a32_run.h>
+ #include <asm/compat.h>
+ #include <asm/cacheflush.h>
+ #include <asm/exec.h>
+@@ -300,6 +301,9 @@
+ 
+ void release_thread(struct task_struct *dead_task)
+ {
++#ifdef CONFIG_COMPAT
++	a32_free(dead_task);
++#endif
+ }
+ 
+ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
+@@ -307,6 +311,9 @@
+ 	if (current->mm)
+ 		fpsimd_preserve_current_state();
+ 	*dst = *src;
++#ifdef CONFIG_COMPAT
++	dst->thread.a32 = NULL;
++#endif
+ 	return 0;
+ }
+ 
+@@ -380,6 +387,8 @@
+ 
+ 	if (is_compat_thread(task_thread_info(next)))
+ 		write_sysreg(next->thread.tp_value, tpidrro_el0);
++	else if (IS_ENABLED(CONFIG_COMPAT) && unlikely(a32_tpidruro(next)))
++		write_sysreg(a32_tpidruro(next), tpidrro_el0);
+ 	else if (!arm64_kernel_unmapped_at_el0())
+ 		write_sysreg(0, tpidrro_el0);
+ 
+diff --git a/arch/arm64/kernel/signal.c b/arch/arm64/kernel/signal.c
+--- a/arch/arm64/kernel/signal.c
++++ b/arch/arm64/kernel/signal.c
+@@ -28,6 +28,7 @@
+ #include <linux/syscalls.h>
+ 
+ #include <asm/debug-monitors.h>
++#include <asm/a32_run.h>
+ #include <asm/elf.h>
+ #include <asm/cacheflush.h>
+ #include <asm/ucontext.h>
+@@ -336,6 +337,10 @@
+ 	int syscall = (int)regs->syscallno;
+ 	struct ksignal ksig;
+ 
++#ifdef CONFIG_COMPAT
++	/* The 32-bit side of a 64-bit process has no signal of its own: its thread comes back first */
++	a32_leave(regs, A32_SIGNAL, 0, 0);
++#endif
+ 	/*
+ 	 * If we were from a system call, check for system call restarting...
+ 	 */
+diff --git a/arch/arm64/kernel/traps.c b/arch/arm64/kernel/traps.c
+--- a/arch/arm64/kernel/traps.c
++++ b/arch/arm64/kernel/traps.c
+@@ -32,6 +32,7 @@
+ #include <linux/sched.h>
+ #include <linux/syscalls.h>
+ 
++#include <asm/a32_run.h>
+ #include <asm/atomic.h>
+ #include <asm/barrier.h>
+ #include <asm/bug.h>
+@@ -351,6 +352,10 @@
+ 		      struct siginfo *info, int err)
+ {
+ 	if (user_mode(regs)) {
++#ifdef CONFIG_COMPAT
++		if (a32_leave(regs, A32_FAULT, err, (unsigned long)info->si_addr))
++			return;
++#endif
+ 		current->thread.fault_address = 0;
+ 		current->thread.fault_code = err;
+ 		force_sig_info(info->si_signo, info, current);
+@@ -433,6 +438,12 @@
+ 	siginfo_t info;
+ 	void __user *pc = (void __user *)instruction_pointer(regs);
+ 
++#ifdef CONFIG_COMPAT
++	/* call_undef_hook: what this kernel does in the CPU's place */
++	if (compat_user_mode(regs) && !is_compat_task() &&
++	    (call_undef_hook(regs) == 0 || a32_leave(regs, A32_UNDEFINED, 0, (unsigned long)pc)))
++		return;
++#endif
+ 	/* check for AArch32 breakpoint instructions */
+ 	if (!aarch32_break_handler(regs))
+ 		return;
+diff --git a/arch/arm64/mm/fault.c b/arch/arm64/mm/fault.c
+--- a/arch/arm64/mm/fault.c
++++ b/arch/arm64/mm/fault.c
+@@ -32,6 +32,7 @@
+ #include <linux/preempt.h>
+ 
+ #include <asm/bug.h>
++#include <asm/a32_run.h>
+ #include <asm/cpufeature.h>
+ #include <asm/exception.h>
+ #include <asm/debug-monitors.h>
+@@ -202,6 +203,10 @@
+ {
+ 	struct siginfo si;
+ 
++#ifdef CONFIG_COMPAT
++	if (a32_leave(regs, A32_FAULT, esr, addr))
++		return;
++#endif
+ 	trace_user_fault(tsk, addr, esr);
+ 
+ 	if (unhandled_signal(tsk, sig) && show_unhandled_signals_ratelimited()) {
+@@ -698,6 +703,10 @@
+ 
+ 	if (!inf->fn(addr_if_watchpoint, esr, regs)) {
+ 		rv = 1;
++#ifdef CONFIG_COMPAT
++	} else if (a32_leave(regs, A32_UNDEFINED, esr, pc)) {
++		rv = 1;	/* bkpt */
++#endif
+ 	} else {
+ 		pr_alert("Unhandled debug exception: %s (0x%08x) at 0x%016lx\n",
+ 			 inf->name, esr, pc);
+diff --git a/kernel/sys.c b/kernel/sys.c
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -62,6 +62,9 @@
+ #include <generated/utsrelease.h>
+ 
+ #include <asm/uaccess.h>
++#ifdef CONFIG_ARM64
++#include <asm/a32_run.h>
++#endif
+ #include <asm/io.h>
+ #include <asm/unistd.h>
+ 
+@@ -2458,6 +2461,11 @@
+ 			return -EINVAL;
+ 		error = arch_prctl_spec_ctrl_set(me, arg2, arg3);
+ 		break;
++#if defined(CONFIG_ARM64) && defined(CONFIG_COMPAT)
++	case PR_A32_RUN:
++		error = a32_run((struct a32_state __user *)arg2);
++		break;
++#endif
+ 	default:
+ 		error = -EINVAL;
+ 		break;
