@@ -772,6 +772,29 @@ def test_a_quest_game_has_a_cpu_group_of_its_own(tmp_path, monkeypatch):
     assert moved == [(tmp_path.name, "22")]
 
 
+def test_a_realtime_budget_is_not_lent_between_cpus(tmp_path):
+    """What a game that spins leaves to ordinary threads: nothing before 2026-12-28, since the other CPUs lent it theirs (device/holo-cpuset.sh)."""
+    ns = {}
+    exec(unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset").split("\ncmd = ", 1)[0], ns)
+    ns.update(CPU_M=str(tmp_path), SCHED_FEATURES=str(tmp_path / "features"), RT_GLOBAL=str(tmp_path / "global"))
+    ns["budgets"]()  # no debugfs yet: another pass does it
+    assert not (tmp_path / "global").exists()
+    for group in ("game", "desktop"):
+        (tmp_path / group).mkdir()
+    (tmp_path / "features").write_text("LB_BIAS RT_RUNTIME_SHARE NO_LB_MIN \n")
+    ns["budgets"]()
+    assert (tmp_path / "features").read_text() == "NO_RT_RUNTIME_SHARE"
+    assert (tmp_path / "global").read_text() == (tmp_path / "cpu.rt_runtime_us").read_text() == "990000"
+    assert [(tmp_path / g / "cpu.rt_runtime_us").read_text() for g in ("game", "desktop")] == ["90000", "4000"]
+    # the kernel takes no groups above the whole: theirs are of a tenth of a second, the whole's of a second
+    assert 90000 + 4000 < 990000 / 10
+    (tmp_path / "features").write_text("LB_BIAS NO_RT_RUNTIME_SHARE NO_LB_MIN \n")
+    (tmp_path / "global").unlink()
+    ns["budgets"]()
+    assert not (tmp_path / "global").exists()  # done once
+    assert "\n    desktop()\n    budgets()\n" in read(DEVICE / "holo-cpuset.sh")  # after the groups are there
+
+
 def test_the_thread_that_draws_a_game_has_a_cpu_alone():
     """The realtime threads leave CPU 6 while a game's thread has it to itself, and get it back after the game (device/holo-cpuset.sh)."""
     ns = {}

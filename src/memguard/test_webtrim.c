@@ -92,33 +92,41 @@ int main(void)
 	assert(!low_ends(&GUARD_LIMITS[0], 1.5, 2, 0, 9999));
 	// Pistol Whip on 2026-12-27, as the guard saw it each 10 s until the watchdog: ended within 20 s of the first of these, not after 60
 	static const struct { long mb; double faults; } whip[] = {{329, 426}, {311, 1138}, {283, 1058}, {267, 2079}, {271, 2013}, {251, 3608}};
-	double since = 0, ended = 0;
+	double held = 0, ended = 0;
 	for (double t = 100; t < 160 && !ended; t += 0.5) {
 		const int k = (int)((t - 100) / 10);
-		since = mire_since(&GUARD_LIMITS[0], since, t, whip[k].mb, whip[k].faults);
-		ended = since && t - since >= MIRE_S ? t : 0;
+		held = mire_held(&GUARD_LIMITS[0], held, 0.5, whip[k].mb, whip[k].faults);
+		ended = held >= MIRE_S ? t : 0;
 	}
-	assert(ended == 125);
+	assert(ended == 124.5);
 	// what works stays: Steam as it starts, YouTube over a stream, a game's burst as a level loads
-	assert(!mire_since(&GUARD_LIMITS[0], 1, 50, 1500, 5000) && !mire_since(&GUARD_LIMITS[0], 1, 50, 300, 700) && !mire_since(&GUARD_LIMITS[0], 1, 50, 191, 450));
-	since = mire_since(&GUARD_LIMITS[0], 0, 10, 300, 1500);
-	assert(since == 10 && mire_since(&GUARD_LIMITS[0], since, 20, 300, 1500) == 10 && !mire_since(&GUARD_LIMITS[0], since, 20.5, 300, 900));
+	assert(!mire_held(&GUARD_LIMITS[0], 14, 0.5, 1500, 5000) && !mire_held(&GUARD_LIMITS[0], 1, 0.5, 300, 700) && !mire_held(&GUARD_LIMITS[0], 1, 0.5, 191, 450));
+	assert(mire_held(&GUARD_LIMITS[0], 9, 0.5, 300, 1500) == 9.5 && mire_held(&GUARD_LIMITS[0], 9.5, 0.5, 300, 900) == 8.5);
 	// a game that needs nearly all there is: from too little until no game runs, not back and forth
 	assert(!short_step(0, 1500, WEBTRIM_SHORT_MB) && short_step(0, 1500, WEBTRIM_SHORT_MB - 1) && short_step(1, 1500, 900));
 	assert(!short_step(1, 0, 100) && !short_step(0, 0, 100)); // never without a game: a stream, the browser
 	// Pistol Whip as it loaded, then ran at 72: each of these ended it by the limits that hold otherwise
 	const struct guard_limits *const game = &GUARD_LIMITS[1];
 	static const struct { long mb; double faults; } loads[] = {{224, 3122}, {244, 3060}, {201, 2324}, {204, 2250}, {161, 2300}, {311, 1713}};
-	since = 0;
+	held = 0;
 	for (double t = 100; t < 160; t += 0.5) {
 		const int k = (int)((t - 100) / 10);
-		since = mire_since(game, since, t, loads[k].mb, loads[k].faults);
-		assert(!since && !(loads[k].mb < game->thrash_mb && loads[k].faults >= game->thrash_faults));
+		held = mire_held(game, held, 0.5, loads[k].mb, loads[k].faults);
+		assert(!held && !(loads[k].mb < game->thrash_mb && loads[k].faults >= game->thrash_faults));
 	}
-	assert(mire_since(&GUARD_LIMITS[0], 0, 100, loads[0].mb, loads[0].faults) == 100);
+	assert(mire_held(&GUARD_LIMITS[0], 0, 0.5, loads[0].mb, loads[0].faults) == 0.5);
 	// and one that gets nowhere still ends: 6272 to 8395 a second for minutes, no picture
-	assert(mire_since(game, 0, 100, 301, 6272) == 100 && mire_since(game, 100, 100 + game->mire_s, 297, 8395) == 100);
-	assert(low_ends(game, 2, 2, LOW_SWAP_MB - 1, 0) && low_ends(game, LOW_LONG_S, 2, 5700, 0) && !low_ends(game, 2, 2, 5700, 3000));
+	assert(mire_held(game, 0, 0.5, 301, 6272) == 0.5 && mire_held(game, game->mire_s - 0.5, 0.5, 297, 8395) == game->mire_s);
+	// Eleven Table Tennis on 2026-12-28, whose bursts pause: 3 s of each 20 under the limit (it never ended, and the headset stood still)
+	held = ended = 0;
+	for (double t = 0; t < 116 && !ended; t += 0.5) {
+		held = mire_held(game, held, 0.5, 175, (int)t % 20 < 3 ? 3000 : 6500);
+		ended = held >= game->mire_s ? t : 0;
+	}
+	assert(ended > 80 && ended < 110);
+	assert(low_ends(game, 2, 2, LOW_SWAP_MB - 1, 0) && !low_ends(game, 2, 2, 5700, 3000));
+	// Space Slurpies the same night, started after another game: 31 to 49 MB available for 12 s, 6.4 GB of swap free, 72 pictures a second
+	assert(!low_ends(game, 12, 2, 6500, 369) && !low_ends(game, 40, 2, 6500, 369) && low_ends(game, LOW_LONG_SHORT_S, 2, 6500, 0));
 	puts("ok");
 	return 0;
 }

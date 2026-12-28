@@ -101,6 +101,13 @@
 # 2026-12-24). This kernel (RT_GROUP_SCHED) refuses a realtime thread to a group without a budget, and the sound's too: 90 %
 # of each 100 ms on a CPU, so that a game that spins leaves the rest a tenth. The game's start is seen by a path unit, not by
 # the timer, up to 30 s later.
+# That tenth was never left before 2026-12-28: the kernel lends a CPU the budgets that the others do not use (its feature RT_RUNTIME_SHARE), so a
+# thread of the group could have all of one. Measured with one that spins on CPU 6, for 3 s: an ordinary thread there ran for 16 ms, after a
+# wait of 2982; with nothing lent 264 ms, 190 at the longest. This matters beyond that thread: one stopped in the middle of a read section of RCU
+# keeps all that the kernel frees that way, for as long as it waits. A game that needed more memory than there is (Eleven Table Tennis) ended so, that
+# night: its own starter stood in mem_cgroup_iter for 270 s, until the power button (docs/performance.md, "2026-12-28"). Nothing is lent any more,
+# and the threads outside the groups (Monado's, SteamVR's, the tracking's) have 99 % instead of 95: a stop of 50 ms would show. In a heavy
+# song of Beat Saber the group takes at most 55 ms of its 90 on a CPU, the others 526 of 990.
 #
 # The desktop has a fourth group, "desktop", with a quarter of a service's weight (2026-12-26, issue #208). The nice 10 it starts with counts among
 # its own threads only: each application that Plasma starts is a session, so an autogroup, and Plasma, Chromium and Discover together weighed as three
@@ -151,6 +158,9 @@ DESKTOP, DESKTOP_SHARES, DESKTOP_RT_US = "desktop", "256", ("100000", "4000")  #
 GAME = "encore-engine"  # a Quest game (src/encore)
 GAME_PROGRAMS = (GAME, "encore-cli")  # and what starts it: its children are born in its group
 RT_US = ("100000", "90000")  # the group's realtime threads: a period, and how much of it they may take of a CPU
+# every realtime thread together, of each second on a CPU, and the kernel's switch for the budgets lent between CPUs (see holo-cpuset.sh)
+ROOT_RT_US = "990000"
+RT_GLOBAL, SCHED_FEATURES = "/proc/sys/kernel/sched_rt_runtime_us", "/sys/kernel/debug/sched_features"
 STEAMUI_THREADS = ("Compositor", "VizCompositorTh")
 GPU_THREAD = "VizCompositorTh"
 
@@ -356,6 +366,27 @@ def desktop():
         pass
 
 
+def budgets():
+    """The realtime budgets are what a group gets on a CPU, never lent to another one (see holo-cpuset.sh)."""
+    try:
+        with open(SCHED_FEATURES) as f:
+            if "RT_RUNTIME_SHARE" not in f.read().split():
+                return  # done, or a kernel without it
+        with open(SCHED_FEATURES, "w") as f:
+            f.write("NO_RT_RUNTIME_SHARE")
+        with open(RT_GLOBAL, "w") as f:
+            f.write(ROOT_RT_US)
+    except OSError:
+        return  # (debugfs comes after the first pass)
+    # written again, each takes back what it had lent
+    for d, us in ((CPU_M, ROOT_RT_US), (CPU_M + "/game", RT_US[1]), (CPU_M + "/" + DESKTOP, DESKTOP_RT_US[1])):
+        try:
+            with open(d + "/cpu.rt_runtime_us", "w") as f:
+                f.write(us)
+        except OSError:
+            pass
+
+
 def weigh(pid):
     """A process of the tracking's: its scheduling group before Steam's on their CPUs."""
     try:
@@ -424,6 +455,7 @@ def run(full, passes):
     widen(procs)
     steamui(procs, games)
     desktop()
+    budgets()
     keep_rt_off(games)
     total = 0
     for _ in range(passes):

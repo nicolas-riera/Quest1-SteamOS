@@ -2525,7 +2525,7 @@ page allocator instead of the pools.
 Less memory used does not stop someone from opening one more thing. Linux 4.4 has no PSI, the kernel's OOM killer
 acts only once nothing at all can be reclaimed (long after the headset stopped answering), and Holo has no lmkd.
 `q1-memguard` (device/holo-perf.sh, built by tools/build-native.sh) reads `/proc/meminfo` and `/proc/vmstat` twice a
-second. When MemAvailable stays under 80 MB for 2 s (12 s when nothing says danger, since 2026-12-26: quest-games.md, "Memory"), or under 200 MB while pages are read back from storage at 2000
+second. When MemAvailable stays under 80 MB for 2 s (12 s when nothing says danger, since 2026-12-26: quest-games.md, "Memory"; 45 for a game that needs nearly all of it, since 2026-12-28), or under 200 MB while pages are read back from storage at 2000
 major faults a second or more for 3 s, it kills the biggest app process with at least 100 MB resident. Apps are
 flatpak apps (exe under `/app/`: Chromium) and games from Steam's library (exe under `steamapps/`); an app's child
 processes go first, so a Chromium tab goes before the browser. Steam, SteamVR, Monado, Meta's tracking and the
@@ -4066,3 +4066,38 @@ kept its place, so after 256 different handles in one process a new pipeline fou
 passes that go by the name were drawn as SteamVR has them, until it restarted. A destroyed one now gives its place back
 (`qd_named_forget`), as in `quest1_backdrop.c`. `tests/test_layer_tables.py` runs the table with 20000 pipelines, 100 at a time: before, the
 first that was not known came after 254. Not measured on a headset, nor how long a session takes to get there.
+
+## 2026-12-28: a game's realtime threads left nothing to the others (the headset stood still)
+
+Eleven Table Tennis, which needs about 2 GB beside Steam, was started from Steam's library. After 160 s the headset answered nothing any more, until the
+power button was held. The kernel's log, kept across the restart: `rcu_preempt detected stalls`, each 63 s from 15904 to 16156 s, always the same thread,
+Encore's own starter, ready to run (`R`), stopped in `mem_cgroup_iter` as it read a page back, 270 s without a CPU. That function has no loop that could
+last: it was interrupted inside a read section of RCU and never got a CPU again. Until it did, nothing that the kernel frees through RCU was freed (100,000
+such pieces were waiting), with the memory full already.
+
+**Cause.** A game's frame threads are SCHED_FIFO 1, in a group that may have 90 of each 100 ms of a CPU (device/holo-cpuset.sh), "so that a game that
+spins leaves the rest a tenth". It never left that tenth: with the scheduler's feature `RT_RUNTIME_SHARE`, on by default, a CPU borrows the budgets that the others
+do not use. Measured with threads of that group that spin for 3 s, and one ordinary thread bound to the same CPUs:
+
+| | ordinary thread, one CPU | its longest wait | three CPUs of three |
+| --- | --- | --- | --- |
+| before | 16 ms of 3000 | 2982 ms | 0 to 16 ms |
+| nothing lent | 253 to 264 ms | 190 ms | 238 to 261 ms |
+
+(Once in four runs with three, Beat Saber running too, the ordinary thread still waited for the 3 s: SteamVR's and Monado's threads fill the tenth.)
+
+**Now** `q1-cpuset` switches the lending off at boot, and gives the threads outside the groups (Monado's, SteamVR's, the tracking's) 99 % of each second
+instead of 95, as a stop of theirs would show. A budget that was lent stays so until it is written again, so each is.
+
+**What it costs a game: nothing that could be measured.** Beat Saber's "$100 Bills" on Expert+, by turns of 21 s: 50.7, 49.7, 51.0 and 49.1 pictures a
+second (with, without, with, without lending; the song itself changes), no budget found used up in 380 looks; its threads take 55 of their 90 ms at most, all the
+others 526 of 990. Space Slurpies, bound by the CPU: 28.8 and 29.3, its busiest thread at 76 %. That this was what kept that thread waiting is the
+explanation that fits everything seen, not a proof: the game was not started again to see.
+
+### q1-memguard: two rules for a game that needs nearly all the memory
+
+- **That game should have been ended long before.** It had 170 to 185 MB available and 5000 to 12000 storage faults a second for 115 s; the rule asks for 4500
+  during 60 s, and began again at each three seconds with fewer. Now such a pause takes twice its length off the time (`mire_held`, src/memguard/q1_webtrim.h).
+- **Space Slurpies was ended without need**, 36 s after its start, at 72 pictures a second: 12 s under 80 MB available, with 14 to 369 storage faults a
+  second and 6.4 GB of swap free. While such a game runs the kernel keeps 70 MB free instead of 160, so it is there that a game loads. 45 s now; the full swap and the
+  storage faults end it as soon as before.

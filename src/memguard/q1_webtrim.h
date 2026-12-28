@@ -202,10 +202,15 @@ struct guard_limits {
 	long thrash_mb, thrash_faults; //!< for THRASH_S
 	long mire_faults;   //!< under MIRE_MB
 	double mire_s;
+	double low_long_s; //!< under LOW_MB with nothing else that says danger
 };
 #define LOW_SWAP_MB 512
 #define LOW_FAULTS 400 // (a game that loads reads 100 to 200 a second of its own files)
 #define LOW_LONG_S 12
+// In a game's short time the kernel keeps 70 MB free instead of 160, so a game that loads stays under LOW_MB while its cold pages go to storage: Space
+// Slurpies, started after another game (2026-12-28), was ended after 12 s of that, with 6.4 GB of swap free, 14 to 369 storage faults a second and 72
+// pictures a second.
+#define LOW_LONG_SHORT_S 45
 #ifndef THRASH_MB
 #define THRASH_MB 200
 #endif
@@ -216,15 +221,15 @@ struct guard_limits {
 #define MIRE_FAULTS 1000
 #define MIRE_S 15
 static const struct guard_limits GUARD_LIMITS[2] = {
-	{LOW_FAULTS, THRASH_MB, THRASH_FAULTS, MIRE_FAULTS, MIRE_S},
-	{4000, 120, 4500, 4500, 60},
+	{LOW_FAULTS, THRASH_MB, THRASH_FAULTS, MIRE_FAULTS, MIRE_S, LOW_LONG_S},
+	{4000, 120, 4500, 4500, 60, LOW_LONG_SHORT_S},
 };
 
 // Little memory available is a danger with nowhere to put more (the swap is full), with programs read back from storage, or when it lasts.
 //! Whether MemAvailable under LOW_MB for low_s seconds ends the biggest app; after LOW_S at the earliest.
 static inline int low_ends(const struct guard_limits *l, double low_s, double low_min_s, long swap_free_mb, double storage_faults_s)
 {
-	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= l->low_faults || low_s >= LOW_LONG_S);
+	return low_s >= low_min_s && (swap_free_mb < LOW_SWAP_MB || storage_faults_s >= l->low_faults || low_s >= l->low_long_s);
 }
 
 // A game that holds more than there is: MemAvailable stays at 250 to 330 MB, which looks like enough, and what gives way is the programs' own code, read
@@ -232,12 +237,16 @@ static inline int low_ends(const struct guard_limits *l, double low_s, double lo
 // 40 s, no new picture in 25 s, threads in wait for a page for more than 5 s, and the headset started again by its watchdog (the kernel's fault, gone
 // since: kernel/kernfs-notify-atomic.patch). Nothing else that works does that: Steam's own start gives 500 to 700 with 1.5 GB available, YouTube over a
 // stream 450.
-//! Since when it is so, 0: it is not. t: now, since: what this gave the time before. From mire_s on the biggest app is ended.
-static inline double mire_since(const struct guard_limits *l, double since, double t, long avail_mb, double storage_faults_s)
+// It need not be so at every look: Eleven Table Tennis had 170 to 185 MB and 5000 to 12000 faults a second for 115 s (2026-12-28), and three seconds with
+// fewer, now and then, began the 60 over each time, until the headset stood still. A pause now takes off twice its length, and memory that is back all of it.
+//! For how long it has been so, in s. held: what this gave the time before, dt: the time since. From mire_s on the biggest app is ended.
+static inline double mire_held(const struct guard_limits *l, double held, double dt, long avail_mb, double storage_faults_s)
 {
-	if (avail_mb >= MIRE_MB || storage_faults_s < l->mire_faults)
+	if (avail_mb >= MIRE_MB)
 		return 0;
-	return since ? since : t;
+	if (storage_faults_s >= l->mire_faults)
+		return held + dt;
+	return held > 2 * dt ? held - 2 * dt : 0;
 }
 
 #endif

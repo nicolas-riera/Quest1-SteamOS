@@ -87,3 +87,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Steam shows what an update brings again when a newer version came out since it was found
 - Encore: heavy games run faster, Beat Saber's hardest songs have about 58 pictures a second instead of 48: SteamVR gave them only every second frame as soon as the headset was busy
 - Encore: VR Warmup runs, and with it games made with Godot 3, which ended as they started
+- The headset no longer stands still when a Quest game keeps its processors busy without enough memory, and such a game is ended sooner
+- Encore: a game is no longer ended for lack of memory while it still loads and runs well (Space Slurpies, started right after another game)

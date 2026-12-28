@@ -475,7 +475,7 @@ int main(void)
 	say("watching: MemAvailable under %d MB for %d s, under %d MB with %d storage faults/s for %d s, or under %d MB with %d for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S, MIRE_MB, MIRE_FAULTS, MIRE_S);
 	write_str(WEBTRIM_SLICE "steam.service/main/memory.high", "max"); // (one before this ended with a game held back)
-	double low_since = 0, thrash_since = 0, mire = 0, quiet_until = 0, logged_at = 0;
+	double low_since = 0, thrash_since = 0, mire = 0, looked_at = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
@@ -502,8 +502,9 @@ int main(void)
 		thrash_since = avail_mb < lim->thrash_mb ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && low_ends(lim, t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= lim->thrash_faults;
-		mire = n >= WINDOW ? mire_since(lim, mire, t, avail_mb, rate) : 0;
-		const int mired = mire && t - mire >= lim->mire_s;
+		mire = n >= WINDOW ? mire_held(lim, mire, t - looked_at, avail_mb, rate) : 0;
+		looked_at = t;
+		const int mired = mire >= lim->mire_s;
 		if ((avail_mb < THRASH_MB * 3 / 4 || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {
 			say("pressure: %ld MB available, swap %ld MB used, %.0f storage faults/s (%d s average)\n", avail_mb,
