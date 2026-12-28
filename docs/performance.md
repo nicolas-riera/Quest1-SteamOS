@@ -39,10 +39,22 @@ tracking (12 of 53 MB in use) and Monado, where a late page would show at once.
 
 A game that Steam started runs, the dashboard is hidden, and yet Steam's and SteamVR's web pages (`steamwebhelper`, `vrwebhelper`, 17 to 20 processes) took 27 % of a core in Sopwith VR, 60 to 150 % for the
 first seconds after the dashboard had closed. Once it has been hidden for 15 s, `q1-memguard` now stops them (SIGSTOP) and takes their memory down to 20 MB for each of the two groups
-(`src/memguard/q1_menuhold.h`): what stands still reads nothing back, as it did at 150 MB. They go on (SIGCONT):
+(`src/memguard/q1_menuhold.h`): what stands still reads nothing back, as it did at 150 MB.
 
-- when the system button is pressed: the driver writes `quest1-menus-wake` before SteamVR hears of the button, for the Touch, the Windows Mixed Reality and the Sense controllers and the hands; `vrdash` does the same;
-- when the dashboard shows by any other way (`quest1-dashboard-hidden` goes), the game ends, or q1-memguard itself ends.
+**Whatever needs one of these pages must let them go on first** (SIGCONT, after `quest1-menus-wake` is made so that q1-memguard does not stop them again in between). A page that stands still answers nothing and says
+nothing about it. Something new that asks Steam or SteamVR for a page, or that a page has to act on, goes into this list, with a test:
+
+| What needs them | Who wakes them | Test |
+| --- | --- | --- |
+| the system button of the Touch, Windows Mixed Reality and Sense controllers and of the hands | the driver, before SteamVR hears of the press | `test_the_menus_are_woken_by_every_menu_button` |
+| the dashboard asked for by a program of ours | `vrdash` | the same |
+| a `steam://` link: the power button's short press, its long one and the automatic sleep (`quest1-powerbutton`), Encore's sign-in page and its entries in Steam's library (`encore-setup.py`) | `/usr/local/bin/steam`, which all of them call | `test_a_steam_link_wakes_the_menus_first`, `test_every_steam_link_goes_through_the_command_that_wakes_the_menus` |
+| the dashboard that shows by any other way (`quest1-dashboard-hidden` goes) | q1-memguard | `test_menuhold.c` |
+| the end of the game | q1-memguard, within a second | `test_menuhold.c` |
+| q1-memguard that ends or is killed | itself, as it ends or as systemd starts it again 2 s later | `test_the_menus_go_on_when_the_guard_ends` |
+| SteamVR's keyboard, when a game asks for it | nobody yet | |
+
+They stand still again 15 s after the last wake if the dashboard is still hidden.
 
 The pages that were in memory as they stopped are read back at once (`src/memguard/q1_prefetch.h`): the processes' own through `process_vm_readv`, a file's with `posix_fadvise`. Never a file's page through
 the process: this kernel makes a private copy of it (94 MB of copies in Steam's pages after two pauses).
@@ -62,6 +74,10 @@ ends that one process; Steam's browser starts another (0.3 s) as soon as it goes
 and its first page after 3.1, and after 0.5 to 0.8 and 0.7 to 1.0 s the next two times. Only the first graphics process in the browser's life: Steam counts their starts, and at the third it ends all of its
 pages, about ten seconds after the menu was wanted ("Triggering shutdown due to GPU process restarts" in `steamwebhelper.log`). A version that ended one every 11 minutes did that three times in two hours before it
 was seen: the menu was gone for a minute, and Steam did not take "close the game". Three pauses in a row with this rule: one ended, the browser the same throughout.
+
+**The power button did nothing at first** (2026-12-28, found in review). `quest1-powerbutton` hands Steam `steam://shortpowerpress` and `steam://longpowerpress`, and it is Steam's page that puts the headset to sleep and
+shows the power menu. The automatic sleep takes the same way, so a headset taken off during a game would have stayed awake until its battery was empty. Not tried on a headset yet, with the fix either: a short press, a
+long one, and the headset taken off, beside a PC game. If the power menu does not count as the dashboard, it stands still too after 15 s.
 
 **Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
 with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.

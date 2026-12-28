@@ -242,8 +242,13 @@ rm -f /usr/local/bin/quest1-bind-sarek
 # The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
 # (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
 # headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.
+# Most links are answered by Steam's pages, the power button's too, and beside a PC game these stand still: they are let go on first
+# (as src/memguard/q1_menuhold.h's menuhold_wake() does: the file first, so that q1-memguard does not stop them again in between).
 cat > /usr/local/bin/steam <<'EOF'
 #!/bin/sh
+touch /run/user/1000/quest1-menus-wake 2>/dev/null
+G=/sys/fs/cgroup/system.slice
+kill -CONT $(cat $G/steam.service/webui/cgroup.procs $G/quest1-frame-dashboard.service/webui/cgroup.procs 2>/dev/null) 2>/dev/null
 S=$HOME/.local/share/Steam
 export LD_LIBRARY_PATH="$S/steamrtarm64"
 exec "$S/steamrtarm64/steam" -ifrunning "$@"

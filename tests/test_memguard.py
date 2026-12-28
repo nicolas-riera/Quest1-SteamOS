@@ -1,6 +1,8 @@
 """Exercise the real victim selection against a temporary proc tree, without the daemon or signals."""
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 
@@ -162,3 +164,78 @@ def test_the_menus_are_woken_by_every_menu_button(root):
     assert vrdash.count("menuhold_wake();") == 2
     asks = [vrdash.rfind("menuhold_wake();", 0, m.start()) for m in re.finditer(r"->ShowDashboard\(", vrdash)]
     assert asks and min(asks) > 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script and signals")
+def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
+    """Steam's pages answer the power button's links, and stand still beside a PC game: no sleep and no power menu then, and a headset taken off
+    stayed awake until its battery was empty (found in review, 2026-12-28). The `steam` command wakes them before it hands the link over."""
+    header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
+    wake = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
+    session = (Path(root) / "device/holo-steam-session.sh").read_text(encoding="utf-8")
+    text = session.split("cat > /usr/local/bin/steam <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0] + "\n"
+    groups = re.findall(r'"(/sys/fs/cgroup/system\.slice)(/\S+/cgroup\.procs)"', header)
+    assert text.count(wake) == 1 and len(groups) == 2 and all("$G" + g in text for _, g in groups) and "G=%s\n" % groups[0][0] in text
+    mark, script = tmp_path / "run/wake", tmp_path / "steam"
+    script.write_text(text.replace(wake, str(mark)).replace(groups[0][0], str(tmp_path / "slice")))
+    steam = tmp_path / ".local/share/Steam/steamrtarm64/steam"
+    steam.parent.mkdir(parents=True)
+    # Steam, as the link gets to it: is the mark there, and do the pages still stand still?
+    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1; done\necho "$*"\n' % mark)
+    steam.chmod(0o755)
+    pages = [subprocess.Popen(["sleep", "60"]) for _ in groups]
+
+    def call():
+        out = subprocess.run(["sh", str(script), "steam://shortpowerpress"], capture_output=True, text=True, timeout=10,
+                             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "PAGES": " ".join(str(p.pid) for p in pages)})
+        assert out.returncode == 0
+        return out.stdout.split("\n")[:-1]
+
+    try:
+        for page in pages:
+            page.send_signal(signal.SIGSTOP)
+            os.waitpid(page.pid, os.WUNTRACED)
+        link = "-ifrunning steam://shortpowerpress"
+        assert call() == ["T", "T", link]  # no session and no such cgroups: the link goes all the same
+        mark.parent.mkdir()
+        for page, (_, group) in zip(pages, groups):
+            procs = tmp_path / "slice" / group[1:]
+            procs.parent.mkdir(parents=True)
+            procs.write_text("%d\n" % page.pid)
+        assert call() == ["marked", "S", "S", link]
+    finally:
+        for page in pages:
+            page.kill()
+            page.wait()
+
+
+def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
+    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a PC game."""
+    link = re.compile(r"""["'`]steam://|\b(?:\S*steam|xdg-open|exec|"?\$\w+"?)\s+["']?steam://""")
+    ours = re.compile(r"""\["(?:/usr/local/bin/)?steam", ["']steam://|(?:^|[\s;&|(])(?:/usr/local/bin/)?steam ["']?steam://|^\s*steam\(["']steam://""")
+    for line, good in (('subprocess.run(["steam", "steam://x"])', True), ("exec /usr/local/bin/steam steam://x", True), ('    steam("steam://x")', True),
+                       ("/usr/bin/steam steam://x", False), ("xdg-open steam://x", False), ('Popen(["xdg-open", "steam://x"])', False),
+                       ('"$S/steamrtarm64/steam" "steam://x"', False)):
+        assert link.search(line) and bool(ours.search(line)) == good, line
+    callers = []
+    for folder in ("device", "src", "installer", "initrd"):
+        for path in (Path(root) / folder).rglob("*"):
+            if not path.is_file() or path.stat().st_size > 2000000 or path.name.startswith("test_"):
+                continue
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if link.search(line) and not re.match(r"\s*(#|//|\*)", line):
+                    assert ours.search(line), "%s goes round the `steam` command: %s" % (path, line.strip())
+                    callers.append(path.name)
+    assert callers.count("holo-frame-mode.sh") == 3 and callers.count("encore-setup.py") == 2
+    # the power button's steam(), which its three calls go through
+    assert 'subprocess.Popen(["/usr/local/bin/steam", url]' in (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+
+
+def test_the_menus_go_on_when_the_guard_ends(root):
+    """Nobody else would let them: as it is told to end, and at its next start if it was killed (its unit starts it again)."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert re.search(r"static void go_on_and_end\(int sig\)\n\{\n\tmenuhold_signal\(SIGCONT\);", text)
+    main = text[text.index("int main(void)"):]
+    assert "signal(SIGTERM, go_on_and_end);" in main and main.index("\tmenuhold_signal(SIGCONT);") < main.index("for (;;) {")
+    unit = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8").split("/etc/systemd/system/q1-memguard.service <<")[1].split("\nEOF2\n")[0]
+    assert "\nRestart=always\n" in unit
