@@ -97,3 +97,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The dashboard no longer stays over every game, with nothing that closes it, when Steam came back without its page in VR: Steam is then started again
 - Encore: a game started right after its installation starts, instead of stopping at once now and then
 - Encore: what a game unpacks as it loads is unpacked faster
+- More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
