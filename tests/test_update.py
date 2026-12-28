@@ -134,6 +134,22 @@ class World:
         head = struct.pack("<8s8I", b"ANDROID!", len(k), 0, len(rd), 0, 0, 0, 0, 4096).ljust(4096, b"\0")
         return head + k.ljust(4096, b"\0") + rd.ljust(4096, b"\0")
 
+    def no_network(self, src):
+        """What the installer fetches and goes on without (parts.py, charger_font and sense_models): files of ours. From their real servers each of
+        these tests downloaded 8.5 MB again and again, and a slow answer left them out of one of two installs that must be the same (2026-12-28)."""
+        import hashlib
+        import zipfile
+        font, models = os.path.join(self.tmp, "font.ttf"), os.path.join(self.tmp, "models.zip")
+        if not os.path.exists(models):
+            write(font, "a font")
+            with zipfile.ZipFile(models, "w") as z:
+                for side in ("left", "right"):
+                    z.writestr(zipfile.ZipInfo("m/playstation_vr2_sense_%s/playstation_vr2_sense_%s.json" % (side, side)), "{}")
+        for key, f in (("charger_font", font), ("sense_models", models)):
+            with open(f, "rb") as g:
+                data = g.read()
+            src[key].update(url="file://" + f, mirrors=[], size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
     def release(self, v, recipe=None, scripts=None):
         """Version v of our sources and binaries; returns the arguments update.py takes."""
         t = os.path.join(self.tmp, "tree%s" % v)
@@ -142,6 +158,7 @@ class World:
             with open(os.path.join(INSTALLER, "sources.json"), encoding="utf-8") as f:
                 src = json.load(f)
             src["sizes"] = dict.fromkeys(src["sizes"], 1 << 20)
+            self.no_network(src)
             write(os.path.join(t, "installer", "sources.json"), json.dumps(src))
             for n, text in (scripts or SCRIPTS).items():
                 write(os.path.join(t, "device", n), "set -e\nV=%s\n%s" % (v, text))
