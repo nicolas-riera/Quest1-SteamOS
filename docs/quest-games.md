@@ -940,7 +940,7 @@ A block has at least 16 bytes for it, as on Android. It is there for 64-bit and 
 | this | goes on, 20 runs of 30 cases, and nothing is lost in 200,000 more | 37, 41, 64 ns |
 
 The games are as fast as before, the two engines in turn on one boot (old, new, new, old) [M, unworn]: Oculus First Contact 64 to 66, 64 to 66, 66 to 68, 65 to 67 pictures a second a minute after its start, SUPERHOT VR (demo) 69 to 70, 69, 68 to 69, 68 to 69, Beat Saber the same pictures in the same seconds, Hand Physics Lab 54 to 56, 54 to 56, 55 to 57, 51 to 53 (64 to 68 in the afternoon, with the old one: not explained).
-Twelve more starts of First Contact on the new one all ran, and none had such a write: the crash of the report has not come back with either engine.
+All 11 starts of First Contact on the new one ran, and none had such a write: the crash of the report has not come back with either engine.
 
 ### What a file costs (2026-12-28)
 
