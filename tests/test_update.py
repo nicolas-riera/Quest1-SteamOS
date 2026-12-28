@@ -1088,6 +1088,15 @@ def everything(w, vid):
         [tree(w.path(n)) for n in sysroot.SHARED], w.slot("a"), w.slot("b")
 
 
+def apart(a, b, at=""):
+    """Where two of those differ, in a few lines: pytest's own message leaves out the end of so much."""
+    if type(a) is type(b) and isinstance(a, dict):
+        return [x for k in sorted({*a, *b}, key=str) for x in apart(a.get(k), b.get(k), "%s/%s" % (at, k))][:12]
+    if type(a) is type(b) and isinstance(a, (list, tuple)) and len(a) == len(b):
+        return [x for i, (c, d) in enumerate(zip(a, b)) for x in apart(c, d, "%s[%d]" % (at, i))][:12]
+    return [] if a == b else ["%s: %r, not %r" % (at, a, b)]
+
+
 def the_new_one(w):
     return w.sr().current() if w.fresh else (w.sr().get("try") or [None])[0]
 
@@ -1170,7 +1179,7 @@ def test_started_again_with_another_commit(halfway):
         assert w.make(3, fresh=w.fresh, valve=then) == 0, read(w.tmp + "/log")
         assert steps(w) == (install if w.fresh else update), what
         assert the_new_one(w) == new and len(w.sr().versions()) == 2 - w.fresh
-        assert everything(w, new) == undisturbed[str(then)], what
+        assert not apart(everything(w, new), undisturbed[str(then)]), what
         w.again()
 
 
