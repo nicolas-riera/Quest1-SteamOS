@@ -237,7 +237,9 @@ there (`usr/lib/quest1/ours.json`). For each file they write:
 - changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new` (which goes once the file is ours again);
 - removed by the user (`systemctl disable`...): it stays removed;
 - users, groups, `hosts`, `pacman.conf`...: our scripts add to what is there, so their result is taken;
-- a package's configuration file: pacman's own rule (`.pacnew`).
+- a package's configuration file: pacman's own rule (`.pacnew`);
+- `resolv.conf`: NetworkManager writes it at each connection, so it is nobody's choice: not kept, not named (until 2026-12-28 every
+  update said that it was the user's).
 
 Nothing of ours may write into a file that an install script writes, it would pass for the user's: until 2026-12-24 the
 microphones' names, in a headset set to another language, were put into the three PipeWire files at each start, and what later

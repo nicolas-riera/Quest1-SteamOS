@@ -251,7 +251,9 @@ def damaged(lines, slim, ours):
 # files of /etc that our scripts and pacman's hooks edit or generate from what is there: their result is taken as it is,
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
-              "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+              "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated",
+              # NetworkManager's, written again at each connection: taken for the user's, each update said so (2026-12-28)
+              "resolv.conf"}
 # until 2026-12-24 the microphones' names were written into these files of ours in the headset's language, at each start
 # (src/q1lang/q1lang.py audio-names, which has a file of its own now): their node, and its English name as it was
 MIC_NAMES = {"pipewire/pipewire.conf.d/50-quest1-audio.conf": ("quest1-mic", "Quest 1 microphone"),
