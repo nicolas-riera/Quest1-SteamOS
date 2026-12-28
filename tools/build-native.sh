@@ -127,6 +127,10 @@ cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete 
 	-ldl -lpthread -lxcb -lxcb-shm
 cp $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 $D/usr/local/lib/quest1-vk/libvulkan.so.1
 cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vklayer-steamvr/quest1_vkredirect.c -ldl
+# FEX drops LD_PRELOAD and keeps LD_AUDIT. This library is that audit interface, and it
+# stays inert unless the executable is FEX.
+cc -std=gnu11 -O2 -Wall -fPIC -shared -o $D/usr/local/lib/libquest1_fextls.so fextls/quest1_fextls.c \
+	-ldl -lpthread
 # Hardware video on msm_vidc behind the mainline V4L2 API: Steam's Remote Play encoder (preloaded by steam-q1) and
 # the decoder for FFmpeg's v4l2m2m decoders (q1-hwdec)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_v4l2.so v4l2shim/quest1_v4l2.c \

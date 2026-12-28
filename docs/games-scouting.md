@@ -184,6 +184,32 @@ After that, STRAFE created a D3D11 device and a 1280x720 window. RSS climbed tow
 MemAvailable fell to about 250 MB, so the process was stopped. The BC decode lives in that local
 Sarek build, not in this repository.
 
+## 2026-12-28: FEX guest Vulkan on the Adreno
+
+An x86 Linux guest reaches the Adreno only through FEX's Vulkan thunk and the host shim. The guest's own
+`libvulkan` stays on llvmpipe. The manual launch that worked used the RootFS at `/userdata/fex/ArchLinux`,
+`FEX_PORTABLE=1`, the Steam FEX thunk directories, and a per-run config with the Vulkan thunk on.
+`fex-compat-tool` turns that thunk on when `STEAM_COMPAT_FEX_CONFIG` contains `ThunksDB_Vulkan:1`, and it
+deletes `LD_PRELOAD` before starting FEX.
+
+With the shim and `QUEST1_VKSHIM_LAYER=none`, guest `vulkaninfo` loaded the Adreno driver and then aborted in
+bionic `__stack_chk_fail`. FEX was running host code on a copy of the thread pointer, and the driver's
+`calloc` updated the bionic stack guard on that copy. `src/fextls` restores the glibc thread pointer around
+`malloc`, `calloc`, `realloc`, `free` and `posix_memalign` in a FEX process, including the copies in the
+Android libraries libhybris maps. The copy of the thread pointer is left in place across those allocator
+calls, so a bionic frame still sees the stack guard it saved. `libquest1_fextls.so` is the `LD_AUDIT`
+library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. On 2026-12-28 the same guest
+`vulkaninfo`, with that library and a side copy of the shim, exited 0 and reported Adreno (TM) 540,
+Vulkan 1.1.128. The live shim was left in place. A Steam launch of a game was not the check.
+
+The Adreno driver also lists `VK_EXT_debug_utils` and then fails `vkCreateInstance` when a client enables it.
+The SteamVR layer already dropped that name. The shim now drops it too, and leaves it out of the instance
+extension list, so a client that does not load the layer can still create an instance.
+
+`FEX_MULTIBLOCK=0` stays a per-game setting. Terraria spun in FEX while multiblock was on and mapped its
+window only after it was off. Steam's helper already copies `STEAM_FEX_MULTIBLOCK` into that game's config.
+The default stays on.
+
 ## #69: x86 games
 
 ### Two ways, only one worth starting with

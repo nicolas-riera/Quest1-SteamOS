@@ -53,6 +53,10 @@ static PFN_vkGetInstanceProcAddr down_gipa;
 static PFN_vkGetDeviceProcAddr down_gdpa;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
+// The FEX TLS fix is an LD_AUDIT library. fex-compat-tool deletes LD_PRELOAD and
+// keeps LD_AUDIT, and loading that fix from this shim was too late (2026-12-28:
+// guest vulkaninfo switched the thread pointer and then exited 139).
+
 static void load(void)
 {
 	const char *np = getenv("QUEST1_VKSHIM_NEXT");
@@ -64,7 +68,11 @@ static void load(void)
 	// by absolute path, so it does not resolve to ourselves through the shared soname; DEEPBIND
 	// because the hybris wrapper looks its own vk* symbols up, which would otherwise find ours
 	// Android's properties in a Flatpak sandbox (src/bionictls/bionicprops.c), before hybris loads any Android
-	// library: libbionictls.so is preloaded wherever hybris runs
+	// library. Steam's FEX helper deletes LD_PRELOAD, so the shim opens libbionictls itself
+	// (2026-12-28). Linking that library into the LD_AUDIT fix loaded it in the audit
+	// namespace and guest vulkaninfo died in ld.so.
+	if (!dlsym(RTLD_DEFAULT, "quest1_bionicprops_register"))
+		dlopen("/opt/hybris/lib/libbionictls.so", RTLD_NOW | RTLD_GLOBAL);
 	void (*props)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "quest1_bionicprops_register");
 	if (props)
 		props();
@@ -130,9 +138,17 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInf
 	const char *names[128];
 	if (ci->enabledExtensionCount <= 128) {
 		uint32_t n = 0;
-		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
-			if (!wsi_enabled() || !is_wsi_ext(ci->ppEnabledExtensionNames[i]))
-				q1_name_add(names, &n, ci->ppEnabledExtensionNames[i]);
+		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+			const char *name = ci->ppEnabledExtensionNames[i];
+			// 2026-12-27: the Adreno driver lists VK_EXT_debug_utils and then fails
+			// vkCreateInstance with VK_ERROR_EXTENSION_NOT_PRESENT. The SteamVR layer
+			// already drops it; a client with QUEST1_VKSHIM_LAYER=none reaches the driver
+			// through this shim, and Terraria's instance failed until the name was dropped.
+			if (strcmp(name, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0)
+				continue;
+			if (!wsi_enabled() || !is_wsi_ext(name))
+				q1_name_add(names, &n, name);
+		}
 		filtered.enabledExtensionCount = n;
 		filtered.ppEnabledExtensionNames = names;
 		ci = &filtered;
@@ -1827,9 +1843,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(con
 	READY();
 	PFN_vkEnumerateInstanceExtensionProperties down = (PFN_vkEnumerateInstanceExtensionProperties)next_gipa(
 	    VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
-	if (layer || !wsi_enabled())
+	if (layer)
 		return down(layer, count, props);
-	// append VK_KHR_xcb_surface / VK_KHR_xlib_surface
+	// append VK_KHR_xcb_surface / VK_KHR_xlib_surface, and hide VK_EXT_debug_utils:
+	// the driver lists it and then refuses it at instance creation (2026-12-27).
 	uint32_t n = 0;
 	VkResult r = down(NULL, &n, NULL);
 	if (r != VK_SUCCESS)
@@ -1842,7 +1859,14 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(con
 		free(all);
 		return r;
 	}
-	for (unsigned k = 0; k < wsi_instance_ext_count; k++) {
+	{
+		uint32_t kept = 0;
+		for (uint32_t i = 0; i < n; i++)
+			if (strcmp(all[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) != 0)
+				all[kept++] = all[i];
+		n = kept;
+	}
+	for (unsigned k = 0; wsi_enabled() && k < wsi_instance_ext_count; k++) {
 		int have = 0;
 		for (uint32_t i = 0; i < n; i++)
 			have |= strcmp(all[i].extensionName, wsi_instance_exts[k]) == 0;

@@ -69,6 +69,12 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	export LD_LIBRARY_PATH=$V:$LD_LIBRARY_PATH
 	export LD_PRELOAD=/opt/hybris/lib/libbionictls.so:$V/libquest1_vkredirect.so${LD_PRELOAD:+:$LD_PRELOAD}
 	export QUEST1_VK_REDIRECT=$V/libvulkan.so.1 QUEST1_VKSHIM_WSI=1 QUEST1_STEAMVR_COMPAT=1
+	# FEX's helper drops LD_PRELOAD and keeps LD_AUDIT. The TLS fix is that audit
+	# library, and it stays inert unless the executable is FEX. The Vulkan thunk
+	# lets an x86 Linux guest call the host shim (docs/games-scouting.md).
+	export STEAM_COMPAT_FEX_CONFIG="${STEAM_COMPAT_FEX_CONFIG:+$STEAM_COMPAT_FEX_CONFIG,}ThunksDB_Vulkan:1"
+	[ -f /usr/local/lib/libquest1_fextls.so ] &&
+		export LD_AUDIT=/usr/local/lib/libquest1_fextls.so${LD_AUDIT:+:$LD_AUDIT}
 	# Proton's pressure-vessel hides host /system, /vendor and /apex. libhybris loads the
 	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
 	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
@@ -305,6 +311,11 @@ if [ -n "$VKSRC" ]; then
 		-Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete -o $V/libvulkan.so.1 \
 		"$VKSRC/quest1_vkshim.c" "$VKSRC/quest1_wsi_x11.c" -ldl -lpthread -lxcb -lxcb-shm
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -o $V/libquest1_vkredirect.so "$VKSRC/quest1_vkredirect.c" -ldl
+	# FEX drops LD_PRELOAD. This audit library keeps a FEX guest on a usable thread pointer.
+	if [ -f "$VKSRC/../fextls/quest1_fextls.c" ]; then
+		gcc -std=gnu11 -O2 -Wall -fPIC -shared -o /usr/local/lib/libquest1_fextls.so \
+			"$VKSRC/../fextls/quest1_fextls.c" -ldl -lpthread
+	fi
 fi
 
 if [ -n "$V4L2SRC" ]; then
