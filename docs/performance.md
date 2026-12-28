@@ -97,6 +97,15 @@ them as beside a PC game. Started from Steam, panels lit, nobody wearing it, Ste
 
 So Pistol Whip is at its menu some 30 s sooner: it loads with nothing beside it that wants the same memory and the same CPUs. A game that had its room already draws no faster.
 
+**Tried beside it and left out (2026-12-29)**, each from "Play" to Pistol Whip's menu, by turns, with the pages standing still in all of them. 2.6 GB are swapped out in those 70 s, so the kernel's side of it looked like the next thing to gain:
+
+| | as it is | with it |
+| --- | --- | --- |
+| `kswapd` allowed on all CPUs, not on 0 to 3 alone | 72, 73, 77 s; the game's threads had to make room themselves 100 to 1200 times | 71, 72, 73 s; 2 to 70 times |
+| 1 GB of zram packed by lz4 before the one packed by zstd | 67 s | 72, 77 s; as much CPU for `kswapd` (18 and 19 s, 16 without), and 85 s to take it away afterwards |
+
+The game's own work is what is left: its loading thread unpacks its files (zlib-ng, half of its time at first) and makes its objects.
+
 The menu button beside Beat Saber, pages at rest [M]: the menu is there after 0.88 to 1.63 s the first time and 0.49 to 0.52 s the second (0.57 and 0.18 s when they go on), the page answers within 0.29 s, the power menu's link wakes them after 0.16 to 0.21 s
 (three times out of three), and they stand still again 9 to 14 s after the menu is closed. At the game's end they go on at once.
 
