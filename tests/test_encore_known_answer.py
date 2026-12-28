@@ -8,6 +8,8 @@ import pytest
 from conftest import ROOT
 
 ENCORE = Path(ROOT) / "src/questgames"
+# the engine runs on the headset alone; macOS has the times of a file under names of its own
+MAC = ["-Dst_mtim=st_mtimespec", "-Dst_ctim=st_ctimespec"] if sys.platform == "darwin" else []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX stat")
@@ -41,7 +43,7 @@ def test_an_answer_is_given_again_while_nothing_changed(build_native, tmp_path):
         keep(); assert(known());
         fs::resize_file(d / "encore-known", 40); assert(!known());  // the headset went off as it was written
         put(d / "encore-known", ""); assert(!known());
-    }""", flags=["-std=c++20", "-I" + str(ENCORE / "files/src")])
+    }""", flags=["-std=c++20", "-I" + str(ENCORE / "files/src")] + MAC)
     import subprocess
     subprocess.run([exe, tmp_path], check=True, timeout=30)
 
