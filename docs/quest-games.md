@@ -89,7 +89,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | VR Blast | | 29 to 30 | bound by the GPU, by its own making: below |
 | FitXR | | 29 to 43 | bound by its main and render threads |
 | Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
-| Z-Race (demo) | | - | does not fit either; closed itself before "An app that may not know who plays", below |
+| Z-Race (demo) | | 61 to 62 (2026-12-28) | its first picture after 53 s, 186 MB left at the least; it did not fit before; "An app that may not know who plays", below |
 | Eleven Table Tennis | | - | "A plugin registered on the wrong thread", below; it loads now (2026-12-28), and does not fit in the memory beside Steam |
 | VR Warmup | | 43 to 46 with SteamVR at 90 Hz (2026-12-28) | made with Godot; "The OpenGL object of a context", below. Started without the app Encore, so without its lock at 72 |
 | DeoVR (video player) | | 62 to 70 (2026-12-28) | its first picture after 40 s; no film tried, its server answered with an error |

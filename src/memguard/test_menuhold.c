@@ -10,12 +10,12 @@
 
 int main(void)
 {
-	// the web UIs stand still beside a PC game once the dashboard was left alone for a while, and go on at once for anything else
+	// the web UIs stand still beside a game once the dashboard was left alone for a while, and go on at once for anything else
 	assert(!menuhold_wanted(1, 1, 0, MENUHOLD_AFTER_S - 1, 0));
 	assert(menuhold_wanted(1, 1, 0, MENUHOLD_AFTER_S, 0) && menuhold_wanted(1, 1, 0, 0, 1));
 	assert(!menuhold_wanted(1, 1, 1, 999, 1)); // woken
 	assert(!menuhold_wanted(1, 0, 0, 0, 1));   // the dashboard shows
-	assert(!menuhold_wanted(0, 1, 0, 999, 1) && !menuhold_wanted(0, 1, 0, 999, 0)); // no game of Steam's
+	assert(!menuhold_wanted(0, 1, 0, 999, 1) && !menuhold_wanted(0, 1, 0, 999, 0)); // no game
 	// their graphics process: only with little memory, and only the first in the browser's life: Steam ends its pages at the third
 	assert(gpudrop_wanted(1, GPUDROP_AFTER_S, GPUDROP_BELOW_MB - 1) && !gpudrop_wanted(0, 999, 100));
 	assert(!gpudrop_wanted(1, GPUDROP_AFTER_S - 1, 100) && !gpudrop_wanted(1, 999, GPUDROP_BELOW_MB));

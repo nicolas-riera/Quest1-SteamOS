@@ -85,7 +85,20 @@ would wait for it; their memory goes down to 20 MB only once that is done, and i
 
 Beside Sopwith VR itself the menu came after 0.4 to 0.8 s and its pages after 0.6 to 1.9 s, 2.6 s at the slowest, after a long pause. A page that is stopped just after its birth leaves the menu broken: hence the 15 s.
 
-A Quest game in Encore is left as it was: its pages are trimmed and go on.
+**Beside Encore's games too since 2026-12-28.** They had been left out: their pages were trimmed and went on, every few seconds, since what is trimmed of a page that works comes back. The same day SteamVR's memory that it never touches is packed beside
+them as beside a PC game. Started from Steam, panels lit, nobody wearing it, Steam started again before each start, the two guards in turn (without, with, with, without, without, with) [M]:
+
+| | the pages go on | they stand still |
+| --- | --- | --- |
+| Pistol Whip, from "Play" to its menu at 55 pictures a second or more | 92, 107, 116 s | 71, 77, 78 s |
+| its first picture | 26, 26, 27 s | 26, 27, 28 s |
+| available at the least | 189 to 199 MB | 154 to 166 MB |
+| Space Slurpies, pictures a second | 34, 34 | 34, 34, 34, 34 |
+
+So Pistol Whip is at its menu some 30 s sooner: it loads with nothing beside it that wants the same memory and the same CPUs. A game that had its room already draws no faster.
+
+The menu button beside Beat Saber, pages at rest [M]: the menu is there after 0.88 to 1.63 s the first time and 0.49 to 0.52 s the second (0.57 and 0.18 s when they go on), the page answers within 0.29 s, the power menu's link wakes them after 0.16 to 0.21 s
+(three times out of three), and they stand still again 9 to 14 s after the menu is closed. At the game's end they go on at once.
 
 **The graphics process of Steam's pages ends meanwhile, once.** It stood still with 130 to 180 MB of graphics memory, which nothing swaps out. With less than 600 MB available, 20 s into the pause, `q1-memguard`
 ends that one process; Steam's browser starts another (0.3 s) as soon as it goes on. Beside a program that only looks like a game 1551 MB available became 1723. In Aperture Hand Lab the menu came after 1.3 s then

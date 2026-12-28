@@ -42,7 +42,7 @@
 // hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
 //
-// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
+// Beside a game, Steam's or Encore's, both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
 // SteamVR holds without touching it is compressed once (q1_vrcold.h).
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -422,19 +422,19 @@ static int menus_wait(int ms)
 	return 0;
 }
 
-//! SteamVR's own memory that it does not touch, beside a PC game (q1_vrcold.h).
-static void vrcold(double t, int steam_game, long avail_mb)
+//! SteamVR's own memory that it does not touch, beside a game (q1_vrcold.h).
+static void vrcold(double t, int a_game, long avail_mb)
 {
 	static double since, last = -1;
 	static pid_t packer;
 	const char *const current = WEBTRIM_SLICE VRCOLD_UNIT "/memory.current", *const high_path = WEBTRIM_SLICE VRCOLD_UNIT "/memory.high";
 	char val[64];
-	since = steam_game ? (since ? since : t) : 0;
-	if (!steam_game)
+	since = a_game ? (since ? since : t) : 0;
+	if (!a_game)
 		last = -1;
 	if (packer > 0 && waitpid(packer, NULL, WNOHANG) != 0)
 		packer = 0;
-	if (packer > 0 || !steam_game || read_into(current, val, sizeof(val)) < 0)
+	if (packer > 0 || !a_game || read_into(current, val, sizeof(val)) < 0)
 		return;
 	const long long used = atoll(val), high = vrcold_high(t - since, last < 0 ? -1 : t - last, used);
 	if (high < 0)
@@ -461,12 +461,12 @@ static void webtrim(double t, long avail_mb)
 	static int seen_hidden;
 	static int was_game;
 	static double left_alone; // since when the dashboard is hidden and nobody has woken the web UIs
-	int steam_game = 0;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16], game[16];
 	const char *const a = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? asked : NULL;
 	long wanted = webtrim_wanted(a, a && read_into(WEBTRIM_GAME_PID, game, sizeof(game)) > 0 ? game : NULL, is_alive);
+	int a_game = wanted > 0; // Encore's says so itself, one that Steam starts is looked for below
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
 		char base[128], path[192], procs[12288], val[64];
@@ -502,7 +502,7 @@ static void webtrim(double t, long avail_mb)
 					const long size = read_into(link, args, sizeof(args));
 					if (size > 0 && webtrim_is_game(args, (size_t)size)) {
 						wanted = WEBTRIM_GAME_MB;
-						steam_game = 1;
+						a_game = 1;
 						break;
 					}
 				}
@@ -602,7 +602,7 @@ static void webtrim(double t, long avail_mb)
 	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
 	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
 	}
-	if (menuhold_wanted(steam_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+	if (menuhold_wanted(a_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
 		if (menus_held)
 			menus_go_on(avail_mb);
 		else
@@ -617,7 +617,7 @@ static void webtrim(double t, long avail_mb)
 		menus_gpudrop(avail_mb);
 	}
 
-	vrcold(t, steam_game, avail_mb);
+	vrcold(t, a_game, avail_mb);
 
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";

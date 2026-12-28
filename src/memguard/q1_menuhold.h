@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// q1_menuhold.h: Steam's and SteamVR's web UIs stand still (SIGSTOP) while a PC game runs and the dashboard is hidden. Nobody sees them then, but they
-// draw, read and answer each other: with both of them stopped the headset's CPUs do 60 to 150 % of a core less, and what is compressed of their memory
-// stays so, so they can be squeezed to MENUHOLD_KEEP_MB instead of what they work with.
+// q1_menuhold.h: Steam's and SteamVR's web UIs stand still (SIGSTOP) while a game runs, a PC game of Steam's or a Quest game of Encore's, and the
+// dashboard is hidden. Nobody sees them then, but they draw, read and answer each other: with both of them stopped the headset's CPUs do 60 to 150 % of
+// a core less, and what is compressed of their memory stays so, so they can be squeezed to MENUHOLD_KEEP_MB instead of what they work with.
 //
 // q1-memguard stops them (it knows the game and has their processes in two cgroups, q1_webtrim.h). A stopped web UI does not open the dashboard, so
 // whoever asks for it wakes them first: the SteamVR driver at the menu button's press and at a game's request for the keyboard, each program that calls
@@ -21,9 +21,9 @@
 #define MENUHOLD_KEEP_MB 20 // with 8 the first menu came no later either, but what has to come back is read from zram one page at a time
 
 //! Whether they are to stand still from now on. quiet_s: for how long the dashboard has been hidden and nobody has woken them.
-static inline int menuhold_wanted(int steam_game, int hidden, int woken, double quiet_s, int held)
+static inline int menuhold_wanted(int a_game, int hidden, int woken, double quiet_s, int held)
 {
-	if (!steam_game || !hidden || woken)
+	if (!a_game || !hidden || woken)
 		return 0;
 	return held || quiet_s >= MENUHOLD_AFTER_S;
 }

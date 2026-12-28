@@ -155,7 +155,7 @@ def test_the_guard_runs_the_script_that_is_installed(root):
 
 
 def test_the_menus_are_woken_by_every_menu_button(root):
-    """Beside a PC game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
+    """Beside a game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
     each kind of controller, and vrdash before it asks for the dashboard (src/memguard/q1_menuhold.h, 2026-12-27)."""
     d = Path(root) / "src/steamvr-quest1"
     for name, button in (("controllers.cpp", "C_SYSTEM_CLICK"), ("wmr.cpp", "C_SYSTEM")):
@@ -168,7 +168,7 @@ def test_the_menus_are_woken_by_every_menu_button(root):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script and signals")
 def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
-    """Steam's pages answer the power button's links, and stand still beside a PC game: no sleep and no power menu then, and a headset taken off
+    """Steam's pages answer the power button's links, and stand still beside a game: no sleep and no power menu then, and a headset taken off
     stayed awake until its battery was empty (found in review, 2026-12-28). The `steam` command wakes them before it hands the link over."""
     header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
     wake = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
@@ -210,7 +210,7 @@ def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
 
 
 def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
-    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a PC game."""
+    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a game."""
     link = re.compile(r"""["'`]steam://|\b(?:\S*steam|xdg-open|exec|"?\$\w+"?)\s+["']?steam://""")
     ours = re.compile(r"""\["(?:/usr/local/bin/)?steam", ["']steam://|(?:^|[\s;&|(])(?:/usr/local/bin/)?steam ["']?steam://|^\s*steam\(["']steam://""")
     for line, good in (('subprocess.run(["steam", "steam://x"])', True), ("exec /usr/local/bin/steam steam://x", True), ('    steam("steam://x")', True),
@@ -229,6 +229,14 @@ def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
     assert callers.count("holo-frame-mode.sh") == 3 and callers.count("encore-setup.py") == 2
     # the power button's steam(), which its three calls go through
     assert 'subprocess.Popen(["/usr/local/bin/steam", url]' in (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+
+
+def test_the_menus_stand_still_beside_encores_games_too(root):
+    """Encore says itself that a game runs (encore-wants-mb), and until 2026-12-28 only a game that Steam starts counted: a Quest game loaded beside
+    pages that nobody saw, which took the memory and the CPUs that it wanted."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert text.index("long wanted = webtrim_wanted(") < text.index("int a_game = wanted > 0;") < text.index("if (wanted <= 0) {")
+    assert "menuhold_wanted(a_game, hidden," in text and "vrcold(t, a_game, avail_mb);" in text
 
 
 def test_the_menus_go_on_when_the_guard_ends(root):
@@ -339,7 +347,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 
 
 def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
-    """The keyboard is one of the pages that stand still beside a PC game: the driver lets them go on at the request and keeps them so until it
+    """The keyboard is one of the pages that stand still beside a game: the driver lets them go on at the request and keeps them so until it
     closes (src/steamvr-quest1/menus_seen.h, 2026-12-28)."""
     text = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert re.search(r"== VREvent_KeyboardOpened_Global\)\s*menuhold_wake\(\);", text)
@@ -347,7 +355,7 @@ def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
 
 
 def test_every_program_that_opens_the_dashboard_wakes_the_menus_first(root):
-    """The dashboard's pages may stand still beside a PC game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
+    """The dashboard's pages may stand still beside a game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
     lets them go on a few lines before (q1apps did not, 2026-12-28)."""
     callers = {}
     for file in sorted((Path(root) / "src").rglob("*.cpp")) + sorted((Path(root) / "src").rglob("*.h")):
