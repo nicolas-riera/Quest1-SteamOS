@@ -353,7 +353,7 @@ meta::Plan plan_for(const Session& session, const std::string& id) {
   return meta::Store(session.access_token).owned_plan(id);
 }
 
-// Refuses a game without arm64 code before anything of it is downloaded. One whose APK cannot be asked is not held up by that.
+// Refuses a game without ARM code before anything of it is downloaded. One whose APK cannot be asked is not held up by that.
 void must_run_here(const Session& session, const meta::Plan& plan) {
   const auto apk = std::ranges::find(plan.files, std::string("apk"), &meta::File::kind);
   if (apk == plan.files.end() || !apk->size) return;
@@ -365,7 +365,7 @@ void must_run_here(const Session& session, const meta::Plan& plan) {
   } catch (const std::exception& e) {
     log::warn("encore", "The end of {}'s APK did not come: {}", plan.package, e.what());
   }
-  if (const auto* word = code ? code->refusal() : nullptr) throw Failure(word, "No arm64 code in the APK");
+  if (const auto* word = code ? code->refusal() : nullptr) throw Failure(word, "No ARM code in the APK");
 }
 
 int details(const Here& here, const std::string& id) {

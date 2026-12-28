@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Hay más de un APK",
  "encore.error.not-vr": "Esta aplicación no es de RV",
  "encore.error.newer-quest": "Esta aplicación está hecha para un visor más nuevo",
- "encore.error.32-bit": "Las aplicaciones de 32 bits no funcionan",
  "encore.error.cpu": "Esta aplicación está hecha para otro procesador",
  "encore.error.signature": "Falta la firma del APK o no es correcta",
  "encore.error.certificate": "La aplicación instalada está firmada por otra persona: desinstálala primero",

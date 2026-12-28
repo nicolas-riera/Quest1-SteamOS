@@ -179,7 +179,6 @@
  "encore.error.several-apks": "APKが複数あります",
  "encore.error.not-vr": "このアプリはVRアプリではありません",
  "encore.error.newer-quest": "このアプリは新しいヘッドセット向けです",
- "encore.error.32-bit": "32ビットアプリは動作しません",
  "encore.error.cpu": "このアプリは別のプロセッサ向けです",
  "encore.error.signature": "APKの署名がないか、正しくありません",
  "encore.error.certificate": "インストール済みのアプリは別の署名です。先にアンインストールしてください",

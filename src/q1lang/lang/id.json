@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Ada lebih dari satu APK",
  "encore.error.not-vr": "Aplikasi ini bukan aplikasi VR",
  "encore.error.newer-quest": "Aplikasi ini dibuat untuk headset yang lebih baru",
- "encore.error.32-bit": "Aplikasi 32-bit tidak dapat berjalan",
  "encore.error.cpu": "Aplikasi ini dibuat untuk prosesor lain",
  "encore.error.signature": "Tanda tangan APK tidak ada atau salah",
  "encore.error.certificate": "Aplikasi yang terpasang ditandatangani pihak lain: copot dulu",

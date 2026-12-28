@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Có nhiều hơn một APK",
  "encore.error.not-vr": "Ứng dụng này không phải ứng dụng VR",
  "encore.error.newer-quest": "Ứng dụng này dành cho kính đời mới hơn",
- "encore.error.32-bit": "Ứng dụng 32 bit không chạy được",
  "encore.error.cpu": "Ứng dụng này dành cho bộ xử lý khác",
  "encore.error.signature": "Chữ ký APK bị thiếu hoặc sai",
  "encore.error.certificate": "Ứng dụng đã cài được người khác ký: hãy gỡ cài đặt trước",

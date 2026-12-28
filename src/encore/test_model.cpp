@@ -385,13 +385,13 @@ int main()
 	answer(m, R"({"error":"no-version"})");
 	m.back();
 	assert(m.open(2).none() && m.current()->error == "no-version");
-	// nor is a 32-bit game: said on its page, before it is downloaded
+	// nor is one for another processor: said on its page, before it is downloaded
 	m = listed();
 	m.open(2);
-	answer(m, R"({"error":"32-bit"})");
+	answer(m, R"({"error":"cpu"})");
 	assert(m.current()->refused() && !m.current()->partial);
 	m.back();
-	assert(m.open(2).none() && m.current()->error == "32-bit");
+	assert(m.open(2).none() && m.current()->error == "cpu");
 
 	// the library did not come and there is nothing to show: the error, not "Loading" for ever
 	m = Model();

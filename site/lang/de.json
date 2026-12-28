@@ -45,7 +45,7 @@
  "enc-installed": "Installiert",
  "enc-installing": "Wird installiert",
  "enc-k1": "Die Spiele aus Metas Store brauchen ein Meta-Konto und müssen dir gehören. Encore umgeht keinen Schutz: Es fragt Meta bei jedem Start, und ein Spiel, das dein Konto nicht besitzt, startet nicht. Diese Spiele lassen sich also nicht offline spielen.",
- "enc-k2": "32-Bit-Spiele, die zu den ältesten gehören, laufen nicht. Bei Spielen mit Hunderten Zusatzinhalten, etwa Songs, werden die gekauften noch nicht heruntergeladen.",
+ "enc-k2": "Bei Spielen mit Hunderten Zusatzinhalten, etwa Songs, werden die gekauften noch nicht heruntergeladen.",
  "enc-lib": "Aus dem Angebot der ersten Quest, für alle, die sie besitzen",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

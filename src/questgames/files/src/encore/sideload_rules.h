@@ -43,20 +43,18 @@ constexpr bool expansion_of(std::string_view name, std::string_view package) {
   return std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; });
 }
 
-// The engine runs arm64 code on the CPU itself and has no translator. An app with no native code at all is fine.
-constexpr const char* cpu_refusal(bool arm64, bool arm32, bool other) {
-  if (arm64) return nullptr;
-  return arm32 ? "32-bit" : other ? "cpu" : nullptr;
-}
+// The engine runs arm64 code on the CPU itself and translates ARMv7's (docs/quest-games.md, "32-bit games"). An app with no native
+// code at all is fine.
+constexpr const char* cpu_refusal(bool arm, bool other) { return !arm && other ? "cpu" : nullptr; }
 // Which processors an APK has code for, by the names of its members.
 struct Code {
-  bool arm64 = false, arm32 = false, other = false;
+  bool arm = false, other = false;
   constexpr void member(std::string_view name) {
     if (!name.starts_with("lib/") || !name.ends_with(".so")) return;
     const auto abi = name.substr(4, name.find('/', 4) - 4);
-    (abi == "arm64-v8a" ? arm64 : abi.starts_with("armeabi") ? arm32 : other) = true;
+    (abi == "arm64-v8a" || abi == "armeabi-v7a" ? arm : other) = true;
   }
-  constexpr const char* refusal() const { return cpu_refusal(arm64, arm32, other); }
+  constexpr const char* refusal() const { return cpu_refusal(arm, other); }
 };
 
 // Whether a list of com.oculus.supportedDevices ("quest|quest2", "all") has the Quest 1. No list: no restriction.

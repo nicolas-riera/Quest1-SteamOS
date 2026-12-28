@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Тут більше одного APK",
  "encore.error.not-vr": "Це не VR-застосунок",
  "encore.error.newer-quest": "Цей застосунок зроблено для новішої гарнітури",
- "encore.error.32-bit": "32-бітні застосунки не працюють",
  "encore.error.cpu": "Цей застосунок зроблено для іншого процесора",
  "encore.error.signature": "Підпис APK відсутній або неправильний",
  "encore.error.certificate": "Встановлений застосунок підписаний кимось іншим: спершу видаліть його",

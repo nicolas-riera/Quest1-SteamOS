@@ -179,7 +179,6 @@
  "encore.error.several-apks": "APK-paketteja on useampi kuin yksi",
  "encore.error.not-vr": "Tämä sovellus ei ole VR-sovellus",
  "encore.error.newer-quest": "Tämä sovellus on tehty uudemmille laseille",
- "encore.error.32-bit": "32-bittiset sovellukset eivät toimi",
  "encore.error.cpu": "Tämä sovellus on tehty toiselle suorittimelle",
  "encore.error.signature": "APK:n allekirjoitus puuttuu tai on virheellinen",
  "encore.error.certificate": "Asennetun sovelluksen on allekirjoittanut joku muu: poista se ensin",

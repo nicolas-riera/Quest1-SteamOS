@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Es ist mehr als eine APK",
  "encore.error.not-vr": "Diese App ist keine VR-App",
  "encore.error.newer-quest": "Diese App ist für ein neueres Headset gemacht",
- "encore.error.32-bit": "32-Bit-Apps laufen nicht",
  "encore.error.cpu": "Diese App ist für einen anderen Prozessor gemacht",
  "encore.error.signature": "Die Signatur der APK fehlt oder ist falsch",
  "encore.error.certificate": "Die installierte App ist von jemand anderem signiert: zuerst deinstallieren",

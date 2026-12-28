@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Există mai multe APK-uri",
  "encore.error.not-vr": "Această aplicație nu este o aplicație VR",
  "encore.error.newer-quest": "Această aplicație este făcută pentru o cască mai nouă",
- "encore.error.32-bit": "Aplicațiile pe 32 de biți nu funcționează",
  "encore.error.cpu": "Această aplicație este făcută pentru alt procesor",
  "encore.error.signature": "Semnătura APK-ului lipsește sau este greșită",
  "encore.error.certificate": "Aplicația instalată este semnată de altcineva: dezinstaleaz-o mai întâi",

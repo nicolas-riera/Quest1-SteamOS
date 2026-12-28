@@ -10,7 +10,7 @@ and has no code of this folder's in it; the two speak to each other as separate 
   lines as their authors wrote them. Venture's own list of the work it is built on (`LICENSES/THIRD_PARTY_NOTICES.md` there:
   musl, the Android Open Source Project, Dynarmic and others) stays true for what is kept.
 - **What we changed**, 2026-12-24:
-  - `cut.txt`: what is deleted (the ARM translator, the launcher, Steam's API, Windows, Android hosts, the mirror window...);
+  - `cut.txt`: what is deleted (the ARM translator but for 32-bit games on arm64, the launcher, Steam's API, Windows, Android hosts, the mirror window...);
   - `patches/`: changes to its files, each with its reason;
   - `files/`: files of ours, added or put in the place of Venture's, under the same licence;
   - `files/CMakeLists.txt`: our build, for the headset's CPU alone.

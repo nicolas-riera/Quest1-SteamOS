@@ -45,7 +45,7 @@
  "enc-installed": "Đã cài đặt",
  "enc-installing": "Đang cài đặt",
  "enc-k1": "Game của cửa hàng Meta cần tài khoản Meta và phải là của bạn. Encore không lách bất kỳ lớp bảo vệ nào: nó hỏi Meta mỗi lần khởi động, và game mà tài khoản không sở hữu sẽ không chạy. Vì vậy những game đó không chơi ngoại tuyến được.",
- "enc-k2": "Game 32-bit, thuộc số cũ nhất, không chạy được. Với game có hàng trăm nội dung bổ sung, như bài hát, những mục bạn đã mua chưa được tải về.",
+ "enc-k2": "Với game có hàng trăm nội dung bổ sung, như bài hát, những mục bạn đã mua chưa được tải về.",
  "enc-lib": "Từ kho game của Quest đời đầu, dành cho người đã sở hữu",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

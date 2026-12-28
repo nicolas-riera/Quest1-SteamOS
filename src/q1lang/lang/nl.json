@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Er is meer dan één APK",
  "encore.error.not-vr": "Deze app is geen VR-app",
  "encore.error.newer-quest": "Deze app is gemaakt voor een nieuwere headset",
- "encore.error.32-bit": "32-bits apps werken niet",
  "encore.error.cpu": "Deze app is gemaakt voor een andere processor",
  "encore.error.signature": "De handtekening van de APK ontbreekt of klopt niet",
  "encore.error.certificate": "De geïnstalleerde app is door iemand anders ondertekend: verwijder die eerst",

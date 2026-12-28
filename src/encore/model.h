@@ -22,7 +22,7 @@ struct Game {
 	uint64_t bytes = 0, size = 0; // on the storage; to download, once Meta said it
 	std::string error; // why the last thing asked of it did not work: a word of encore-cli's
 	//! That was an answer about the game itself: installing it is not offered, and it is not asked again
-	bool refused() const { return error == "no-version" || error == "not-owned" || error == "32-bit" || error == "cpu"; }
+	bool refused() const { return error == "no-version" || error == "not-owned" || error == "cpu"; }
 };
 
 enum class Page { Start, Engine, SignIn, Library, Game, About, Files, Downloads, Ask };

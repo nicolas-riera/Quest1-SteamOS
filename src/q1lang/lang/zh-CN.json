@@ -179,7 +179,6 @@
  "encore.error.several-apks": "包含多个 APK",
  "encore.error.not-vr": "此应用不是 VR 应用",
  "encore.error.newer-quest": "此应用面向更新的头显",
- "encore.error.32-bit": "无法运行 32 位应用",
  "encore.error.cpu": "此应用面向其他处理器",
  "encore.error.signature": "APK 签名缺失或错误",
  "encore.error.certificate": "已安装的应用由他人签名：请先卸载",

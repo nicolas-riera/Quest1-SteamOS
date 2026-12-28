@@ -28,8 +28,8 @@ def test_the_rules_of_an_apk(build_native):
         for (string_view bad : {"main.com.a.b.obb", "main.1.com.a.bb.obb", "main.1.xcom.a.b.obb", "main.x.com.a.b.obb", "com.a.b.obb"})
             assert(!expansion_of(bad, "com.a.b"));
         // what a Quest 1 cannot run
-        assert(!cpu_refusal(true, true, true) && !cpu_refusal(false, false, false));
-        assert(string_view(cpu_refusal(false, true, false)) == "32-bit" && string_view(cpu_refusal(false, false, true)) == "cpu");
+        assert(!cpu_refusal(true, true) && !cpu_refusal(true, false) && !cpu_refusal(false, false));
+        assert(string_view(cpu_refusal(false, true)) == "cpu");
         assert(for_quest1(29, "") && for_quest1(26, "quest|quest2") && for_quest1(26, "all") && for_quest1(26, "Quest, quest2"));
         assert(!for_quest1(30, "quest") && !for_quest1(29, "quest2|quest3") && !for_quest1(29, "questpro"));
         // whose it is: what the store sells wants the account that owns it
@@ -81,17 +81,17 @@ def test_a_32_bit_game_is_known_by_the_end_of_its_apk(build_native, tmp_path):
         assert int(asked) < 65557 + (1 << 20)
         return word, int(reads)
 
-    assert ask("lib/armeabi-v7a/libgame.so") == ("32-bit", 1)
-    assert ask("lib/x86_64/libgame.so") == ("cpu", 1)
-    assert ask("lib/armeabi-v7a/libgame.so", "lib/arm64-v8a/libgame.so") == ("runs", 1)
+    assert ask("lib/armeabi-v7a/libgame.so") == ("runs", 1)  # 32-bit: since 2026-12-28
+    assert ask("lib/x86_64/libgame.so") == ("cpu", 1) and ask("lib/armeabi/libgame.so") == ("cpu", 1)
+    assert ask("lib/x86/libgame.so", "lib/arm64-v8a/libgame.so") == ("runs", 1)
     assert ask("classes.dex", "lib/readme.txt") == ("runs", 1)  # no code of its own
-    assert ask("lib/armeabi-v7a/libgame.so", comment=b"PK\x05\x06" + b"\0" * 40) == ("32-bit", 1)
+    assert ask("lib/x86/libgame.so", comment=b"PK\x05\x06" + b"\0" * 40) == ("cpu", 1)
     # as many files as a Unity game has: the list is longer than the first read
     many = ["assets/bin/Data/%032x" % i for i in range(3000)]
-    assert ask(*many, "lib/armeabi-v7a/libgame.so") == ("32-bit", 2) and ask(*many, "lib/arm64-v8a/libgame.so") == ("runs", 2)
+    assert ask(*many, "lib/x86/libgame.so") == ("cpu", 2) and ask(*many, "lib/arm64-v8a/libgame.so") == ("runs", 2)
     for broken in (dict(cut=1), dict(cut=30), dict(more=b"xx"), dict(size=10)):
-        assert ask("lib/armeabi-v7a/libgame.so", **broken)[0] == "unknown", broken
-    assert ask("lib/armeabi-v7a/libgame.so", size=700000)[0] == "unknown"  # not the size Meta said
+        assert ask("lib/x86/libgame.so", **broken)[0] == "unknown", broken
+    assert ask("lib/x86/libgame.so", size=700000)[0] == "unknown"  # not the size Meta said
 
 
 def test_the_end_of_the_apk_is_asked_before_the_download():
@@ -256,7 +256,7 @@ def test_an_apk_is_installed_with_no_account(headset):
 
 
 def test_what_cannot_run_is_refused(headset):
-    for options, word in ((dict(libs=["lib/armeabi-v7a/libgame.so"]), "32-bit"), (dict(libs=["lib/x86_64/libgame.so"]), "cpu"),
+    for options, word in ((dict(libs=["lib/x86_64/libgame.so"]), "cpu"),
                           (dict(min_sdk=32), "newer-quest"), (dict(devices="quest2|quest3"), "newer-quest"),
                           (dict(vr=False), "not-vr"), (dict(code=0), "bad-apk"), (dict(package="nodots"), "bad-apk"),
                           (dict(scheme=0), "signature")):

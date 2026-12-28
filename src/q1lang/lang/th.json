@@ -179,7 +179,6 @@
  "encore.error.several-apks": "มี APK มากกว่าหนึ่งไฟล์",
  "encore.error.not-vr": "แอปนี้ไม่ใช่แอป VR",
  "encore.error.newer-quest": "แอปนี้ทำมาสำหรับแว่นรุ่นใหม่กว่า",
- "encore.error.32-bit": "แอป 32 บิตทำงานไม่ได้",
  "encore.error.cpu": "แอปนี้ทำมาสำหรับหน่วยประมวลผลอื่น",
  "encore.error.signature": "ลายเซ็นของ APK หายไปหรือไม่ถูกต้อง",
  "encore.error.certificate": "แอปที่ติดตั้งอยู่ลงนามโดยผู้อื่น: ถอนการติดตั้งก่อน",

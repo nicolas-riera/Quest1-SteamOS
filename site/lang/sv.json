@@ -45,7 +45,7 @@
  "enc-installed": "Installerat",
  "enc-installing": "Installerar",
  "enc-k1": "Spelen i Metas butik kräver ett Meta-konto och måste vara dina. Encore går inte runt något skydd: det frågar Meta vid varje start, och ett spel som ditt konto inte äger startar inte. De spelen går alltså inte att spela offline.",
- "enc-k2": "32-bitarsspel, bland de äldsta, går inte att köra. I spel med hundratals tillägg, som låtar, laddas de köpta inte ner ännu.",
+ "enc-k2": "I spel med hundratals tillägg, som låtar, laddas de köpta inte ner ännu.",
  "enc-lib": "Ur den första Quests utbud, för den som äger dem",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

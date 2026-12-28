@@ -179,7 +179,6 @@
  "encore.error.several-apks": "APK je tu více než jeden",
  "encore.error.not-vr": "Tato aplikace není pro VR",
  "encore.error.newer-quest": "Tato aplikace je určena pro novější headset",
- "encore.error.32-bit": "32bitové aplikace nefungují",
  "encore.error.cpu": "Tato aplikace je určena pro jiný procesor",
  "encore.error.signature": "Podpis APK chybí nebo je chybný",
  "encore.error.certificate": "Nainstalovanou aplikaci podepsal někdo jiný: nejprve ji odinstalujte",

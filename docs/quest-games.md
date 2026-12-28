@@ -97,9 +97,20 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | YouTube VR | | - | "What Venture lacks of Android", below |
 | Virtuoso (no longer supported by its maker) | | its first page | ends after it, in its own library for cameras |
 | Neverboard | | - | its servers are gone |
-| Beat Saber (demo), Creed (demo), Sports Scramble (demo), Dance Central (demo), X-Fitness (demo), Puppet Fever, Half + Half, Neverthink | | - | 32-bit: refused before the download |
+| Oculus First Contact | | 69 to 70 (2026-12-28) | 32-bit, as those below; [its own section](#32-bit-games) |
+| SUPERHOT VR (demo) | | 65 (2026-12-28) | |
+| Beat Saber (demo) | | 58 to 66 (2026-12-28) | |
+| Puppet Fever | | 58 (2026-12-28) | |
+| Journey of the Gods (demo) | | 54 to 62 (2026-12-28) | |
+| Sports Scramble (demo) | | 59 to 66 (its menu); 35 to 51 (a match) (2026-12-28) | some 200 MB left |
+| Half + Half | | 62 to 70 (2026-12-28) | |
+| X-Fitness (demo) | | 71 (2026-12-28) | 46 s without a picture before that when no controller is awake: its own code, "32-bit games" |
+| Dance Central (demo) | | 63 (2026-12-28) | its first picture after a minute |
+| Mission: ISS | | 48 to 58 (2026-12-28) | |
+| The Under Presents | | 40, then 8 to 9 (2026-12-28) | bound by the GPU there; 200 MB left |
+| Creed (demo) | | 27, its film (2026-12-28) | not tried beyond the film; closed during it, it crashes |
+| Neverthink | | - | 32-bit; its first page is an Android one of two dimensions, which the engine has not |
 | Theater Elsewhere | | - | Meta does not send it to this account any more (404, 2026-12-28) |
-| SUPERHOT VR (demo), Journey of the Gods (demo), Mission: ISS, The Under Presents, Oculus First Contact | - | | 32-bit: refused before the download |
 
 **Two games that the GPU cannot draw faster (2026-12-27).** VR Blast stays at 29.7 pictures a second and Zoe at 42 with their threads at 20 % of a CPU. The GPU works on their pictures 82 and 84 % of the time, at its highest clock (710 MHz) and the memory at its own, and 15 % for the screens. What they ask of OpenGL in one frame, and what
 each part takes [M, a build that notes the calls and waits for each]: VR Blast draws its scene into a texture of its own, 4 samples a pixel for both eyes, 25 ms with 65 draws, then runs a filter over the whole of it, 5 ms. Zoe draws a depth picture, three shadow maps and the shadows over the whole view before each eye: 4 of its 24 ms go
@@ -112,7 +123,7 @@ Venture answers all three inside an ordinary Linux program. Its lines were count
 
 | Part | Lines | Taken |
 | --- | --- | --- |
-| Translator of ARM code (`src/jit`) | 149,000 | no: this CPU runs the code |
+| Translator of ARM code (`src/jit`) | 149,000 | since 2026-12-28 its half for 32-bit games on arm64, as a way out ("32-bit games", below): this CPU runs the code |
 | Steam's API for Android games (`hle/steam`) | 51,000 | no, see "Later" |
 | Launcher, Android app and game, OpenXR layer | 38,000 | no: Encore, and `encore-cli` (400 lines) on the store code below |
 | Android's Java classes | 56,000 | yes, compiled, from Venture's release |
@@ -126,10 +137,9 @@ Venture as a separate program; this replaces it.
 
 ### What was cut, and what differs
 
-- `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engine that is left
+- `cut.txt` is the list. `files/` has what takes the place of a cut part: the CPU engines that are left
   (`cpu/native_only.cpp`), no mirror window (`xr/desktop_mirror.cpp`), no import of Venture's (`library/no_import.cpp`; APKs
   are installed by our own `encore/sideload.h`).
-- **32-bit games do not run**: they needed the translator. "32-bit games", below, has how many and what to do.
 - **For this CPU**: `-mcpu=cortex-a73`, atomics as exclusive pairs. Venture's build of the game's malloc (mimalloc) uses ARMv8.1's atomics, because
   its CMake file turns them on for every arm64 [R]; here each one is a trap into `kernel/lse_emul.c`. Turned off: 186 such instructions in Venture's program, 46 in ours,
   the rest in OpenSSL and the compiler's library, which ask the CPU first [R].
@@ -840,26 +850,49 @@ Not worn yet.
 
 ## 32-bit games
 
-**How many.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
+**They run since 2026-12-28.** Meta has asked for 64-bit since 2019-12-19, and lets apps submitted before go on with 32-bit updates ([VRC.Quest.Packaging.6](https://developers.meta.com/vr/resources/vrc-quest-packaging-6/)). The Quest's
 store passed 100 titles around then, and had 170 in the spring of 2020, 113 of them games ([UploadVR](https://uploadvr.com/oculus-quest-store-stats-2020/)). So: **at most about a hundred, the oldest ones**, less those that moved to 64-bit in an update; no public
-list says which. Venture's compatibility page names 188 games and does not say either. The way to know is to read which `lib/` folder the APKs in an owner's library have.
+list says which. In one owner's library, some 15 of 75.
 
-**How to run them.** This CPU runs 32-bit code, and our kernel has `CONFIG_COMPAT`. But a process is 32-bit or 64-bit, from its start.
+This CPU runs 32-bit code, but a Linux process is 32-bit or 64-bit from its start, and the engine, the graphics driver and SteamVR's library are 64-bit. Three ways were weighed (2026-12-25): Venture's translator, a 32-bit engine with everything
+under it, or 32-bit code inside the 64-bit engine by our own kernel. The engine has the first and the third; the second would have been a second copy of everything in memory.
 
-| | What it takes | Speed | Against it |
-| --- | --- | --- | --- |
-| **A. The translator back** (Dynarmic, `src/jit`, 149,000 lines of Venture's, plus four files of `cpu/`) | lines out of `cut.txt` and in our CMake file; its caches made to fit 4 GB. The 32-bit side of VrApi, OpenXR, OpenGL ES, the NDK and Java is in our engine already (16,000 lines) [R] | the game's code slower than native, by how much here is unknown; the driver, the engine and SteamVR stay native, 64-bit | memory for translated code; a slow first minute |
-| **B. A 32-bit engine** with Meta's 32-bit driver (`/vendor/lib`) | a 32-bit glibc, JRE, FFmpeg, libhybris and bionic; Meta's 32-bit libraries, which the installer leaves out (`meta-exclude.txt`); an engine written for 64-bit hosts; and SteamVR's client library exists for arm64 only, so a second process and a protocol between them | native | the most work by far, and a second copy of everything in memory |
-| **C. 32-bit code inside the 64-bit engine**, by our kernel | a call that runs a thread in AArch32 with given registers until it makes a system call, faults or gets a signal, and comes back with them (some hundreds of lines, in the arm64 entry code of our 4.4); a CPU back end that uses it in the translator's place. All the rest as in A | native; each call to OpenGL or the system costs two kernel entries, about 1 us [G] | the kernel's most delicate code; only for this headset |
+| First Contact, from Steam's library, SteamVR at 72 Hz [M] | shown a second, once it is loaded | |
+| --- | ---: | --- |
+| Venture's translator (Dynarmic for arm64), as it is | 22 on average, 9 to 25 | started from a shell |
+| its code on the CPU itself | 45 to 47 | a quarter of the main thread in the kernel, a fifth in the engine |
+| and its own copies of what it asks most | **69 to 70**, 3 min without a change | |
 
-**Recommendation: A first, then C if a game that matters is too slow.** A is known to work with these games on PCs and needs nothing new; C replaces only the translator, keeps all that A brings back, and is what "native speed" means here. B is not worth it. A 32-bit game on Vulkan runs
-with none of them: the engine's 32-bit side has no Vulkan [R].
+### On the CPU itself
 
-**Said before the download** (2026-12-25). Such a game of the store was downloaded whole, and refused at its start only (seen with one, a free demo). What Venture's code reads of Meta's answers has
-nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
-requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. The page then says "32-bit apps do not run" and offers no "Install". An end
-that does not come, or cannot be read, holds nothing up. Made-up APKs [T], and Meta's servers [M]: a 32-bit demo is refused after 3 s and nothing of it is written; 7 of the first 32 games of a
-library's 75 for this headset are 32-bit. The question takes 2 to 5 s for most, 33 s once.
+`kernel/a32_run.c`: a thread of a 64-bit process gives the registers of a 32-bit program to one private `prctl` and goes on in AArch32, in the same memory. It is back from that call at the first of: a system call, an access without an
+answer, an instruction that the CPU does not know, a signal. Nothing of a 32-bit system call is done by the kernel: the engine answers it. The 64-bit registers wait in the kernel meanwhile, so a signal's handler, the JVM's among them, always
+runs on the 64-bit side. The vector registers are the same in both states, so the caller loads and keeps them. A call and its way back: 0.42 us [M].
+
+- **The engine's side** is `cpu/native_a32.cpp`, a CPU like the translator's for the rest of Venture, which had all else already: the first 4 GB of the process kept for the game (`platform/posix/low_memory.cpp`), the 32-bit forms of Android's, OpenGL's
+  and VrApi's calls, 64-bit Java under a 32-bit game. Vulkan has none there, and no 32-bit game was seen to need it: this kind asks for OpenGL as it finds no Vulkan.
+- **The translator is still there**, for a headset whose kernel has not been updated yet (`fastboot boot` of an older image) and for comparisons (`VENTURE_CPU_ENGINE=dynarmic`).
+- **Checked** without a headset too: `tools/vm/a32run.sh` tries every way out, thumb, the thread pointers and the vector registers of 12 threads on 4 CPUs, in QEMU with the headset's kernel. The same program runs on the headset.
+
+### What a game asks most
+
+Each call of the game into the engine is such a system call, where a 64-bit game's is a branch. First Contact made 60 million in 80 s [M, `VENTURE_HLE_CENSUS`]: 21 % copies of memory, 30 % locks taken and given back, 13 % `floorf`, 11 %
+`pthread_getspecific`, 4 % `gettid`. `hle/libc/guest_a32.S` has these and a few like them as 32-bit code of the game's own, by the engine's own rules: a lock that is free, or held by the same thread, is taken there; one that somebody waits for goes on to the
+engine. `tests/test_encore_a32.py` runs them against plain ones in `qemu-arm`. Journey of the Gods asked for 9 million capital letters (`toupper`) as it loaded: they are there too. Venture does the same for 64-bit games (`hle/libc/guest_strings.cpp`), and for 32-bit ones up to 8 bytes: its translator was slower beyond.
+
+**Calls that were left out.** Venture has the VrApi calls of version 1.21 for 32-bit games, and a game that asks for a later one is ended there: `vrapi_WaitFrame` and the other frame calls, the hands, the colours, the newer swapchains
+(`patches/51-newer-vrapi-calls.patch`; nothing that they point to is of another size in 32 bits). The same for `localeconv` and a few more of the C library (`hle/libc/more_a32.cpp`). Half + Half and X-Fitness were ended by these.
+
+**X-Fitness stands still for 46 s if no controller is awake as it starts** [M]: it makes a sound into vibrations by the controllers' own rate, which is 0 then, and its loop goes around a billion times. That is the game's own code; nothing of ours is in it.
+
+**Loading.** Journey of the Gods stood still for 26 s, then 17 s, as it loaded [M]. 40 % of that was the kernel making `/proc/self/maps` into text: for each block that a 32-bit game unpacked, the engine read the whole map to know whether an address was the
+game's (`memory_accessible`). It asks its own map now (`patches/50-a32-on-the-cpu.patch`): **one wait of 4 s** is left of the 43.
+
+**Tried** (2026-12-28, from Steam's library, the panels lit, nobody wearing the headset, so the first pages and what runs by itself): the table under "Which games were tried".
+
+**Said before the download.** What Venture's code reads of Meta's answers has nothing about the processor [R], so `encore-cli` reads the list of files at the end of the APK (`encore/apk_end.h`: the last 64 KB, and the list itself when it is longer) by the range
+requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. A game with code for another processor alone is refused there, with its words. An end that does not come, or cannot be read,
+holds nothing up. Until 2026-12-28 32-bit games were refused this way too. The question takes 2 to 5 s for most, 33 s once.
 
 ## Ownership
 
@@ -901,7 +934,7 @@ remove, unless Meta's store sells the app. Code:
 
 - **Read from the APK itself**: package, label, icon, version, minSdk, ABI, `com.oculus.supportedDevices`, what makes it a VR app
   (`vr_only`, the head-tracking feature, a VR category, VrApi's or OpenXR's library).
-- **Refused**, each with its words: no arm64 code (32-bit, or another processor), minSdk over 29 or a list of devices without the Quest 1,
+- **Refused**, each with its words: no ARM code (another processor), minSdk over 29 or a list of devices without the Quest 1,
   not a VR app, no valid signature, a ZIP with a path that climbs out, several APKs.
 - **Whose it is.** The package name is looked up in [OculusDB](https://oculusdb.rui2015.me) (a community's public database of Meta's
   store; only the package name is sent, with no account). **Meta itself has no lookup by package name that we know of** [R: Venture uses

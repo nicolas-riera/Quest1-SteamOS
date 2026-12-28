@@ -104,3 +104,18 @@ def test_what_the_routines_read_is_what_the_engine_writes():
     for name in routines:
         body = re.search(r"\troutine %s\b(.*?)\tdone %s\n" % (name, name), s, re.S)[1]
         assert given[name] == bool(re.search(r"^slow_\w+:\n\Z", body, re.M)), name
+
+
+def test_every_page_of_the_games_code_may_run():
+    """Dance Central asks Android's helpers at 0xffff0fa0 as it starts: that page was mapped before the engine knew that the CPU runs it."""
+    patch = read(Path(ROOT) / "src/questgames/patches/50-a32-on-the-cpu.patch")
+    added = patch.index("+    if (a32_runs_natively()) platform::set_guest_code_executable(true);")
+    assert added < patch.index("     low32::initialize();", added) and patch.count("set_guest_code_executable(true)") == 1
+
+
+def test_the_newer_calls_of_vrapi_are_there():
+    """51-newer-vrapi-calls.patch: Venture leaves these out for 32-bit games, and the first one asked for ends them."""
+    patch = read(Path(ROOT) / "src/questgames/patches/51-newer-vrapi-calls.patch")
+    left_out = set(re.findall(r'^-\{"libvrapi\.so", "(vrapi_\w+)"', patch, re.M))
+    assert left_out >= {"vrapi_WaitFrame", "vrapi_PollEvent", "vrapi_SetClientColorDesc", "vrapi_GetHandPose"}
+    assert left_out == set(re.findall(r"^\+  FORWARD\((vrapi_\w+)\);", patch, re.M)) == set(re.findall(r'^\+  \{"libvrapi\.so", "(vrapi_\w+)"', patch, re.M))

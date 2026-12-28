@@ -179,7 +179,6 @@
  "encore.error.several-apks": "Há mais de um APK",
  "encore.error.not-vr": "Este app não é um app de RV",
  "encore.error.newer-quest": "Este app foi feito para um headset mais novo",
- "encore.error.32-bit": "Apps de 32 bits não funcionam",
  "encore.error.cpu": "Este app foi feito para outro processador",
  "encore.error.signature": "A assinatura do APK está ausente ou incorreta",
  "encore.error.certificate": "O app instalado é assinado por outra pessoa: desinstale-o primeiro",

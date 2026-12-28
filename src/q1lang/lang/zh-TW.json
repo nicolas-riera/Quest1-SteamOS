@@ -179,7 +179,6 @@
  "encore.error.several-apks": "包含多個 APK",
  "encore.error.not-vr": "此應用程式不是 VR 應用程式",
  "encore.error.newer-quest": "此應用程式是為較新的頭戴裝置製作",
- "encore.error.32-bit": "無法執行 32 位元應用程式",
  "encore.error.cpu": "此應用程式是為其他處理器製作",
  "encore.error.signature": "APK 簽章遺失或錯誤",
  "encore.error.certificate": "已安裝的應用程式由他人簽署：請先解除安裝",
