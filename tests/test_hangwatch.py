@@ -33,3 +33,28 @@ def test_two_samples_in_a_row_and_once_a_minute():
 
 def test_the_start_of_a_hang_stays_in_the_log():
     assert re.search(r"^MOST = 24\b", SOURCE, re.M) and "for tid in still[:MOST]:" in SOURCE
+
+
+def storage(stats, step=5.0):
+    """What Storage says after each of `stats`: (reads done, writes done, requests that wait) of the only disk."""
+    now, at = [100.0], [None]
+    ns = {"DISKS": ["sda"], "read": lambda path: "%d 0 0 0 %d 0 0 0 %d 0 0" % at[0] if path == "/sys/block/sda/stat" else ""}
+    exec(re.search(r"class Storage:.*?\n\n\n", SOURCE, re.S)[0], ns)  # noqa: S102, our own source
+    s, out = ns["Storage"](now[0]), []
+    for at[0] in stats:
+        now[0] += step
+        out.append(s.look(now[0])[0])
+    return out
+
+
+def test_a_dead_storage_restarts_the_headset_and_a_slow_one_does_not():
+    """Requests that wait and nothing done for a minute: the headset stood still until it was switched off by hand (2026-12-27)."""
+    assert storage([(5, 5, 0)] * 30)[-1] == 0  # nothing asked for
+    assert storage([(5 + i // 6, 5, 9) for i in range(60)])[-1] < 60  # one request in 30 s
+    assert max(storage([(5, 5 + i, 200) for i in range(60)])) == 0
+    dead = storage([(5, 5, 9)] * 14)
+    assert dead[11] < 60 <= dead[12]
+    dead = re.search(r"^DEAD = ([\d.]+)$", SOURCE, re.M)
+    assert float(dead[1]) >= 60  # the driver's own limit for a request is 30 s
+    loop = SOURCE[SOURCE.index("while True:"):]
+    assert re.search(r"if dead >= DEAD:\n(?: {8}.*\n)*? {8}restart\(\)\n", loop)

@@ -12,14 +12,18 @@ why. Every 5 s this reads /proc and writes to /dev/kmsg only when something is w
   - a real-time thread that used more than 80 % of a CPU over the last interval (a spinning RT thread starves the
     per-CPU kworkers of its CPU, and anything waiting for them hangs);
   - a heartbeat once a minute: load, available memory, swap in/out pages a second.
+And it restarts the headset when its storage is dead: requests that wait, and not one done for DEAD s. The storage's driver gives a request
+30 s, so nothing that still works looks like that. Nobody can do anything then but hold the power button: no program gets a page of a file or
+of the swap any more (worn, 2026-12-27). What was logged is still there after the restart.
 It runs SCHED_FIFO 1 (above every normal thread, below the display, tracking and audio threads: a scan takes 30-60 ms, in slices)
 with its memory locked, so it still runs when normal threads starve it or the disk stalls; it costs
 ~1 % of a CPU.
 """
-import ctypes, os, threading, time
+import ctypes, os, re, threading, time
 
 INTERVAL = 5.0
 MOST = 24  # stacks logged in one go
+DEAD = 60.0
 SLICE, PAUSE = 48, 0.003  # a scan stops for PAUSE s every SLICE files (threads())
 HZ = os.sysconf("SC_CLK_TCK")
 
@@ -137,7 +141,33 @@ def vm():
     return v
 
 
+class Storage:
+    """Since when the disks have done nothing with requests waiting. look() gives (seconds, requests that wait)."""
+
+    def __init__(self, now):
+        self.done, self.since = None, now
+
+    def look(self, now):
+        done, waiting = 0, 0
+        for disk in DISKS:
+            f = read("/sys/block/%s/stat" % disk).split()
+            if len(f) > 8:
+                done += int(f[0]) + int(f[4])  # reads and writes completed
+                waiting += int(f[8])
+        if done != self.done or not waiting:
+            self.done, self.since = done, now
+        return now - self.since, waiting
+
+
+def restart():
+    """At once, by the kernel: a clean one would wait for the storage."""
+    with open("/proc/sysrq-trigger", "w") as f:
+        f.write("b")
+
+
+DISKS = [d for d in sorted(os.listdir("/sys/block")) if re.match(r"sd[a-z]+$", d)]  # zram and the loops wait for these
 prev, prev_t, prev_vm = threads(), time.monotonic(), vm()
+storage = Storage(prev_t)
 reported = {}
 last_beat = 0.0
 log("started")
@@ -163,6 +193,11 @@ while True:
             if use > 0.8:
                 log("RT thread %s pid %d tid %d (%s %d, cpu %d) ran %.0f %% of a CPU over %.0f s" %
                     (comm, pid, tid, "FIFO" if policy == 1 else "RR", rtprio, cpu, use * 100, dt))
+    dead, waiting = storage.look(now)
+    if dead >= DEAD:
+        log("the storage has done nothing for %.0f s, %d requests wait: the headset restarts" % (dead, waiting))
+        time.sleep(0.5)  # (the log's last lines)
+        restart()
     if now - last_beat >= 60:
         v = vm()
         log("load %s, available %d MB, swap in %.0f out %.0f pages/s" %

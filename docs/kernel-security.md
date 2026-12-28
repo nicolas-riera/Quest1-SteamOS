@@ -277,3 +277,7 @@ So the message need not even be one of the storage's. That the freeze seen worn 
 | 60 answers lost | | slow until they are over (with a limit of 1 s then), and it goes on |
 
 `q1-hangwatch` logs the kernel's own threads too now, once three user threads stand still, and 24 stacks at most in one go: 150 a minute had pushed the beginning out of the 128 KB that survive a restart.
+
+**And if it dies another way** (2026-12-28), `q1-hangwatch` restarts the headset: requests that wait and not one done for 60 s, twice what the storage's driver gives a request.
+Nothing can be done then but hold the power button. It is locked in memory and asks the kernel at once (sysrq `b`), as a clean restart would wait for the storage. On the headset,
+with three big reads at a time (32 requests waiting), the longest look without one done was 0 s. Never seen at work: the storage of this headset has not died since the patch.
