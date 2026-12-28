@@ -1,0 +1,26 @@
+A 32-bit game does not get a library that has nothing for it (encore/absent_library.h).
+
+diff --git a/src/runtime/hle/libc/libdl.cpp b/src/runtime/hle/libc/libdl.cpp
+--- a/src/runtime/hle/libc/libdl.cpp
++++ b/src/runtime/hle/libc/libdl.cpp
+@@ -12,6 +12,7 @@
+ #include "core/process_image.h"
+ #include "common/log.h"
+ #include "common/paths.h"
++#include "encore/absent_library.h"
+ #include "encore/open_libraries.h"
+ #include "encore/unity_plugin.h"
+ #include <vector>
+@@ -416,6 +417,12 @@
+   // bionic dlfcn.h: ARM RTLD_NOW=0 and RTLD_GLOBAL=2 (A64 uses 2/256).
+   auto normalized = (flags & ~2) | ((flags & 2) ? kRtldGlobal : 0) | kRtldNow;
+   auto* l = dlopen_fn(c, name, normalized);
++  if (const auto* ours = dynamic_cast<const HleLibrary*>(l);
++      ours && encore::absent_library(l->soname(), [&](std::string_view f) { return ours->callable_symbol(f) != 0; })) {
++    dlclose_fn(l);
++    local_error() = std::string("dlopen failed: library \"") + name + "\" not found";
++    return 0;
++  }
+   return l ? open_libraries.opened(l, [&] { return dl_tokens.insert(std::make_shared<DlHandle32>(l)).value; }) : 0;
+ }
+ int dlclose32(std::uint32_t token) {

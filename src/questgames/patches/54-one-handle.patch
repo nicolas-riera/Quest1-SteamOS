@@ -1,0 +1,38 @@
+A library that a 32-bit game opens again has the handle it had (encore/open_libraries.h).
+
+diff --git a/src/runtime/hle/libc/libdl.cpp b/src/runtime/hle/libc/libdl.cpp
+--- a/src/runtime/hle/libc/libdl.cpp
++++ b/src/runtime/hle/libc/libdl.cpp
+@@ -12,6 +12,7 @@
+ #include "core/process_image.h"
+ #include "common/log.h"
+ #include "common/paths.h"
++#include "encore/open_libraries.h"
+ #include "encore/unity_plugin.h"
+ #include <vector>
+ #include <new>
+@@ -409,20 +410,22 @@
+ }
+ struct DlHandle32 { Library* library; explicit DlHandle32(Library* p) : library(p) {} };
+ Token32Registry dl_tokens;
++encore::OpenLibraries open_libraries;
+ std::uint32_t dlopen32(CallContext& c, const char* name, int flags) {
+   auto lock = guest_loader_lock();
+   // bionic dlfcn.h: ARM RTLD_NOW=0 and RTLD_GLOBAL=2 (A64 uses 2/256).
+   auto normalized = (flags & ~2) | ((flags & 2) ? kRtldGlobal : 0) | kRtldNow;
+   auto* l = dlopen_fn(c, name, normalized);
+-  return l ? dl_tokens.insert(std::make_shared<DlHandle32>(l)).value : 0;
++  return l ? open_libraries.opened(l, [&] { return dl_tokens.insert(std::make_shared<DlHandle32>(l)).value; }) : 0;
+ }
+ int dlclose32(std::uint32_t token) {
+   auto lock = guest_loader_lock();
+   auto h = dl_tokens.resolve(Token32<DlHandle32>{token});
+   if (!h) { local_error() = "dlclose: invalid A32 handle"; return -1; }
+   if (!h->library) { local_error() = "dlclose: closed A32 handle"; return -1; }
++  const auto* library = h->library;
+   auto r = dlclose_fn(h->library);
+-  if (!r) { h->library = nullptr; dl_tokens.erase(Token32<DlHandle32>{token}); }
++  if (!r && open_libraries.closed(library)) { h->library = nullptr; dl_tokens.erase(Token32<DlHandle32>{token}); }
+   return r;
+ }
+ GuestAddr dlsym32(CallContext& c, std::uint32_t token, const char* name) {

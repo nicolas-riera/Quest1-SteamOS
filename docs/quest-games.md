@@ -901,6 +901,42 @@ game's (`memory_accessible`). It asks its own map now (`patches/50-a32-on-the-cp
 requests that Venture's code has for Meta's file servers, for `details`, so when the game's page opens, and again for `install`. A game with code for another processor alone is refused there, with its words. An end that does not come, or cannot be read,
 holds nothing up. Until 2026-12-28 32-bit games were refused this way too. The question takes 2 to 5 s for most, 33 s once.
 
+### Three things that ended a Mono game (2026-12-28)
+
+POKER VR (32-bit, Unity 2019.4 with Mono) never showed a picture. Behind the first cause there was a second, and behind that a third; none is that game's own.
+
+**One library, one handle.** `dlopen()` of a library that is open gives the same handle again on Android, and Unity tells its plugins apart by it. A 32-bit game cannot have the engine's pointer, so it gets a number, and got a new one each time. Unity's Oculus plugin is opened from
+Java and from C#: Unity took it for two, each registered its display, the first was set up and the second started. That one waited for ever (`OculusDisplayProvider::GfxThread_Start`) for what Java had told the first [M, both objects read in the game's memory: the first told, the second waiting].
+A library has one number now until it is closed as often as it was opened (`encore/open_libraries.h`, patch 54). This is for every 32-bit game with that plugin, so from Unity 2019 on.
+
+**A library that has nothing to give.** The engine has AAudio for 64-bit games only. A 32-bit one got `libaaudio.so` from `dlopen()` and nothing from `dlsym()`: FMOD's own library, which looks for the first alone, called address 0. The library is not there for these games now, as on an Android
+before 8, and FMOD goes on to OpenSL ES (`encore/absent_library.h`, patch 56).
+
+**A thread at rest.** Mono's collector, as il2cpp's, stops each thread that ever ran managed code by a signal and waits until all have answered. The engine runs such a handler when the thread is in the game's code or waits in one of the engine's own functions. A thread that called the game once and
+went back to its own loop does neither, and never answered: `encore/still.h` ended the game after 27 s. Venture had this for the threads of the sound's callbacks alone. On Android the kernel runs the handler wherever the thread is. Nobody uses the guest side of such a thread meanwhile
+(registers, stack, thread pointer), so another host thread borrows it for the handler, one for each thread that is stopped at once, and the owner waits before it enters the game again (`core/at_rest.h`, patch 57; `tests/test_encore_at_rest.py`). It is the same code for 64-bit games. In POKER VR it was
+one thread, asked each time the memory was cleared [M, the engine's log]; it has no name of its own, so whose it is is not known.
+
+With all three: its first picture after 24 s, then 37 to 45 a second, both controllers [M, unworn].
+
+### What a file costs (2026-12-28)
+
+Pistol Whip took 110 s from "Play" to its menu, most of it black. Its loading thread spent 63 % of its first seconds in one function of the engine, `resolve_path` [M, `perf`]: every `open()`, `stat()` and `access()` of a game asked for the real path of the file twice, which looks at each folder
+from the root of the disk, and compared the path with nine folders of the headset before that. Unity asks for thousands of files as it loads, most of them "inside" its OBB file, where nothing can be. Now (`encore/inside.h`, patch 55, `tests/test_encore_inside.py`):
+
+- the real path is only asked for when there is a link below the game's own folder, which is all that can lead out of it;
+- the headset's folders are only compared when the path begins as one of them does;
+- a path that goes on below an OBB file is answered at once.
+
+| Pistol Whip, "Play" to its menu | [M], unworn, beside Steam |
+| --- | --- |
+| before | 110, 111 s |
+| the first two points | 99 s |
+| all three | 79, 74, 78, 79 s |
+
+**Tried and left out**: more read ahead from the storage than the 16 KiB that `quest1-gameswap` sets for such a game. With the engine as it was, 512 KiB gave 103 and 88 s. With all three points it makes no difference: 79 and 79 s with 16 KiB, 74 with 128, 78 with 512, and the
+game runs the same afterwards (70 to 71 a second).
+
 ## Ownership
 
 What Venture does, read for this [R]: the game's own check (`ovr_Entitlement_GetIsViewerEntitled`) becomes a question to Meta about that
