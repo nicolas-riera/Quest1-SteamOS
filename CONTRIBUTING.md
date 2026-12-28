@@ -19,8 +19,8 @@ why they failed.
 ## Finding something to work on
 
 Open work is in the [GitHub issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues), one issue per item.
-Each issue links to the doc page that holds its measurements. If you start on one, say so in a comment, so work is
-not done twice.
+Each issue links to the doc page that holds its measurements. If you start on one, open a draft pull request for it at
+once (below), so work is not done twice.
 
 To report a problem or propose something new, open an issue and pick a template (Bug, Feature, or Test or task, in
 `.github/ISSUE_TEMPLATE/`). Each one gives the format:
@@ -49,6 +49,16 @@ images or vrlink connection IDs into them (AGENTS.md, section 3).
   It checks the logic off the headset and comes in addition to the measurement on the headset, not instead of it.
 
 Pull requests are welcome. Keep each one to one subject and describe how it was tested on the headset.
+
+**Open the pull request as a draft when you start, not when you are done.** The maintainer follows the work there, and
+others see that it is taken:
+
+1. Make your branch and push its first commit, however small (`git commit --allow-empty -m "area: start of ..."` will do).
+2. Open the pull request as a draft: `gh pr create --draft`, or "Create draft pull request" on GitHub. Say what you want
+   to do and link the issue. The boxes of the template stay unticked for now.
+3. Push as you go, and keep the description true to what is there.
+4. When it is finished and its boxes are filled in, press "Ready for review" (`gh pr ready`). It is reviewed from then on.
+   If it needs a lot of work again, turn it back into a draft.
 
 `main` is the maintainer's: only the maintainer commits, merges and pushes there. Work on a branch of your own
 (`feat/…`, `fix/…`, `perf/…`, `test/…` or `chore/…`, as the pull request template says), push it and open a pull
