@@ -204,6 +204,34 @@ The first ~40 s after SteamVR starts run slower (shaders, the dashboard loading)
 pinned at 710 MHz instead of the governor's 596: only +3 fps worn (the passes were memory-bound), not kept.
 The GPU clock and the DDR vote (cpubw at its maximum already) are not the limit.
 
+### 2026-12-28: so does Monado
+
+The same key, for Monado's own process: `monado.service` binds the same file. Its re-projection is one pass over each panel without blending,
+which a tiled path only loads, stores and cuts up. Measured with the panels lit and nobody wearing it, on one boot, Monado restarted each time [M]:
+
+| GPU, ms | tiled (as before) | direct |
+| --- | ---: | ---: |
+| the warp, Beat Saber's menu, 72 Hz | 2.22, 2.24, 2.21 | 1.67, 1.67 |
+| the same with a spectator | 2.28, 2.30 | 1.72, 1.73 |
+| a picture for the spectator | 0.69 | 0.65 |
+| the warp, SteamVR's home, menu closed, 90 Hz | 2.91 | 2.71 |
+
+At 90 Hz with Steam's menu open the GPU is full, and what the warp leaves goes to vrcompositor. By turns, 8 s a scene (`accept.py alone`), its frames a
+second: Steam's page still 86.7 and 87.0 -> 89.8 and 89.5, used 85.7 and 86.0 -> 89.4 and 88.0; with the room view 88.2 to 89.3 -> 89.0 to 89.8. A
+first pair, not by turns, had said the opposite with the menu open: the first scenes after a start are slower, whatever the mode.
+
+The picture is the same: SteamVR's home moves by itself, 1.7 to 1.9 steps of 255 on average from one second to the next in either mode, and two pictures
+of the same moment, one of each, are 0.26 apart (`QUEST1_WARP_USAGE=0`, compared on the headset). No late commit and no GPU fault of Monado's.
+
+**The heavy song of docs/quest-games.md, "Every second frame", was measured with too dear a warp**: that bench had `QUEST1_WARP_USAGE=0` on, which only
+snapshots need and which takes the compression off the panels' pictures. The 4.3 ms of warp there are some 2.8 on a headset as it is installed, and 2.2 now
+[G, from the menu's figures at 72 Hz]. The song itself was not measured again.
+
+Looked at on the way, for the two copies that a game's picture goes through (the engine's 1.0 ms, the layer's 1.07) [M]: the `pow()`s of the layer's are
+free (1.36 ms with, 1.30 without, alone on the GPU); the textures shared with SteamVR are compressed (13169484 bytes for 13074432 of pixels);
+`vkCmdCopyImage` takes three times as long as a draw. Nothing is left but to leave one of the copies out, which means that Monado reads SteamVR's own
+texture.
+
 ### 2026-11-07: the pose prediction follows the measured latency
 
 Worn, the warp's delta (render pose against display pose) was 1.5-5 degrees on average while the head turned

@@ -28,6 +28,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **The PC app's own versions**, stable or test, chosen in its settings apart from the headset's
 - **The PC app says when it was updated**, and to which version
 - **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
+- **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
 
 ## Fixes
 

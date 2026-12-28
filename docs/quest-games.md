@@ -422,6 +422,8 @@ The same song, a head that sways as somebody's who stands, the walls shown, 30 t
 With a head that does not move at all, 100 s: 48.4 and 59.7. With SteamVR's menu open over the song it makes no difference: some 32 both ways, as Monado's warp (5.9 ms of each 13.9) and vrcompositor (3.9) leave the game 3.6.
 
 **What is left to 72**: the GPU is full. In ms of each 13.9: the game 7.2 to 7.5 (9.1 a picture), the warp 4.3 (3.5 each, 90 a second), vrcompositor 1.4, the copy 0.6. The warp costs the same with Monado of 2026-12-26 and with the walls hidden.
+(Later that day: this bench had the panels' pictures uncompressed, which a headset has not, so its warp was dearer than the real one, and the warp has become a quarter
+cheaper since: docs/direct-scanout.md, "so does Monado". The song is to be measured again.)
 
 Two traps of this bench. A head that does not move is not somebody's: Monado then keeps a picture instead of drawing it again (18 of 90 a second), and vrcompositor draws the walls itself. And `vrdash` with a word it does not know opens the dashboard.
 

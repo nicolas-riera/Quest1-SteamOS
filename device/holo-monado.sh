@@ -41,6 +41,9 @@ Environment=XDG_RUNTIME_DIR=/run/monado HOME=/root
 # graphics path (layers rendered at 85 %, then mesh distortion): 5.7 ms GPU for a quad layer vs
 # 17.7 ms with the compute path, which misses every vsync on the Adreno 540
 Environment=XRT_NO_STDIN=1 XRT_COMPOSITOR_SCALE_PERCENTAGE=85 XRT_COMPOSITOR_COMPUTE=0
+# The Adreno driver draws straight to memory, as for vrcompositor, whose file this is (holo-frame-mode.sh): the re-projection is one pass over
+# each panel, which tiles only make longer. 2.27 -> 1.72 ms of each of the panels' frames in a game (2026-12-28, docs/direct-scanout.md)
+BindReadOnlyPaths=-/etc/quest1/qgl_config-steamvr.txt:/data/vendor/gpu/qgl_config.txt
 RuntimeDirectory=monado
 RuntimeDirectoryMode=0755
 ExecStart=/opt/monado/bin/monado-service
