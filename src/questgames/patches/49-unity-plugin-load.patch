@@ -1,0 +1,24 @@
+Unity is not told of OVRPlugin's UnityPluginLoad on a thread that loads scenes, where it would end the game (encore/unity_plugin.h).
+
+--- a/src/runtime/hle/libc/libdl.cpp
++++ b/src/runtime/hle/libc/libdl.cpp
+@@ -12,6 +12,7 @@
+ #include "core/process_image.h"
+ #include "common/log.h"
+ #include "common/paths.h"
++#include "encore/unity_plugin.h"
+ #include <vector>
+ #include <new>
+ #include <memory>
+@@ -46,6 +47,11 @@
+   }
+   if (!l) return Linker::get().symbol_default(name, caller(c));
+   if (h2g(l) == UINT64_MAX) return Linker::get().symbol_next(name, caller(c));
++  if (const auto* asker = std::string_view(name) == "UnityPluginLoad" ? caller(c) : nullptr;
++      asker && encore::registered_without_a_device(name, l->soname(), asker->soname(), encore::ThreadName())) {
++    log::info("encore", "Unity registers {} on a thread that loads scenes: without {}", l->soname(), name);
++    return 0;
++  }
+   return Linker::get().symbol(l, name);
+ }
+ GuestAddr dlvsym_fn(CallContext& c, Library* l, const char* name, const char* version) {

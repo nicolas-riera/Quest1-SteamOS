@@ -90,7 +90,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | FitXR | | 29 to 43 | bound by its main and render threads |
 | Zoe (beta) | | 42 | its first picture after 80 s; bound by the GPU, by its own making: below |
 | Z-Race (demo) | | - | does not fit either; closed itself before "An app that may not know who plays", below |
-| Eleven Table Tennis | | - | ends as it loads OVRPlugin on its loading thread, issue #284 |
+| Eleven Table Tennis | | - | "A plugin registered on the wrong thread", below; it loads now (2026-12-28), and does not fit in the memory beside Steam |
 | VR Warmup | | 43 to 46 with SteamVR at 90 Hz (2026-12-28) | made with Godot; "The OpenGL object of a context", below. Started without the app Encore, so without its lock at 72 |
 | VRChat | | - | its own protection (`libloader.so`) ends it as it is loaded, and is left alone |
 | YouTube VR | | - | "What Venture lacks of Android", below |
@@ -1311,6 +1311,16 @@ start [M, the engine's log]:
 
 Before the engine, `encore-cli` asked Meta twice in turn (the game's credentials, whether it is owned): both at once now, and
 nothing starts without the yes, as before.
+
+### A plugin registered on the wrong thread (2026-12-28)
+
+Eleven Table Tennis (Unity 2020.3.2f1) ended before its first picture, on a null pointer in `libunity.so`, on its thread `Loading.Preload` (issue #284). What Unity does there [R]: a game's code calls a native library for the first time, OVRPlugin here, from a static constructor of the first scene; Unity asks the library for `UnityPluginLoad`, and as
+the calling thread is not the one that has the graphics device, takes the device over for the call. It finds the device by a value of the thread's own, which only the main and the render thread have: 0 here. How the game came past that on Horizon OS is still not known.
+
+OVRPlugin's `UnityPluginLoad` keeps a pointer, which it uses only as it is unloaded, and gives Unity a function that does nothing [R]. A library may do without one, and Unity then touches no device. So on a thread that loads scenes Unity is told that OVRPlugin has none (`encore/unity_plugin.h`, `patches/49-unity-plugin-load.patch`); on any other thread,
+and for any other library, it gets what it asks for.
+
+With it the game goes on, starts its session, signs in and loads its scenes [M]. **It does not fit yet**: 2 GB of its own, 45 % of it in zram after a minute, 5,000 to 12,000 pages a second read back, 0 to 11 pictures a second, black, and `encore-cli` ended it after two minutes ("stopped responding", with 220 MB available), started from a shell.
 
 ### A game started with SteamVR (2026-12-26)
 

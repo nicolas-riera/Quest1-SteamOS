@@ -1867,6 +1867,27 @@ def test_the_files_that_can_be_installed(setup, tmp_path):
 
 
 @posix
+def test_unity_registers_ovrplugin_without_a_device_on_a_loading_thread(build_native):
+    """encore/unity_plugin.h: Eleven Table Tennis ended there (#284). Everybody else, and every other library, gets what it asks for."""
+    exe = build_native('#include "encore/unity_plugin.h"\n#include <cassert>\n#include <thread>\n' + r"""
+    int main() {
+        const auto skipped = [](std::string_view symbol, std::string_view library, std::string_view asker, const char* thread) {
+            bool out = false;
+            std::thread([&] { prctl(PR_SET_NAME, thread); out = encore::registered_without_a_device(symbol, library, asker, encore::ThreadName()); }).join();
+            return out;
+        };
+        assert(skipped("UnityPluginLoad", "libOVRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("UnityPluginLoad", "libOVRPlugin.so", "libunity.so", "UnityMain"));
+        assert(!skipped("UnityPluginLoad", "libOculusXRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("ovrp_GetVersion", "libOVRPlugin.so", "libunity.so", "Loading.Preload"));
+        assert(!skipped("UnityPluginLoad", "libOVRPlugin.so", "libOculusXRPlugin.so", "Loading.Preload"));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    patch = (GAMES / "patches/49-unity-plugin-load.patch").read_text(encoding="utf-8")
+    assert "+      asker && encore::registered_without_a_device(name, l->soname(), asker->soname(), encore::ThreadName())) {" in patch
+
+
+@posix
 def test_the_copies_for_steamvr_have_the_ring_before_the_games(build_native):
     """encore/copy_ring.h: only the contexts made for the copies, only as the driver's library asks for them; a kgsl that says no is asked as before."""
     exe = build_native('#include "encore/copy_ring.h"\n#include <cassert>\n#include <cstdarg>\n' + r"""
