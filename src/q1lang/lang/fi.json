@@ -150,6 +150,7 @@
  "encore.apkUsb": "Myös USB-muistin tiedostot löytyvät",
  "encore.downloads": "Lataukset",
  "encore.downloadsNone": "Ei latauksia",
+ "encore.downloadWaiting": "Odottaa",
  "encore.downloadStopped": "Keskeytetty",
  "encore.filterAll": "Kaikki",
  "encore.filterInstalled": "Asennetut",

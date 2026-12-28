@@ -18,6 +18,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Filters in Encore's library**: all the games, the installed ones or the others
 - **Encore shows that it is loading**, with something that turns, until the library, a game's page or a game is there
 - **A downloads page in Encore**: what is being downloaded, and what was installed or failed since Encore was opened
+- **Several downloads in Encore**: ask for the next game while one is downloading, they are installed one after the other
 - **Performance reports in Encore**: with your yes, how your games ran is sent without your name, and a game's page shows how it runs for others
 - **What each update brings**, in Steam's settings: ours for SteamOS, Valve's for Steam itself
 - **UwU+**, a language of the PC app

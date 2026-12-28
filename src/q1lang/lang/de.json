@@ -150,6 +150,7 @@
  "encore.apkUsb": "Dateien auf einem USB-Stick werden auch gefunden",
  "encore.downloads": "Downloads",
  "encore.downloadsNone": "Keine Downloads",
+ "encore.downloadWaiting": "Wartet",
  "encore.downloadStopped": "Angehalten",
  "encore.filterAll": "Alle",
  "encore.filterInstalled": "Installiert",

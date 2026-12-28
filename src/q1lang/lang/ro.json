@@ -150,6 +150,7 @@
  "encore.apkUsb": "Sunt găsite și fișierele de pe o unitate USB",
  "encore.downloads": "Descărcări",
  "encore.downloadsNone": "Nicio descărcare",
+ "encore.downloadWaiting": "În așteptare",
  "encore.downloadStopped": "Oprită",
  "encore.filterAll": "Toate",
  "encore.filterInstalled": "Instalate",

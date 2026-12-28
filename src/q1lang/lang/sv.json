@@ -150,6 +150,7 @@
  "encore.apkUsb": "Filer på en USB-enhet hittas också",
  "encore.downloads": "Nedladdningar",
  "encore.downloadsNone": "Inga nedladdningar",
+ "encore.downloadWaiting": "Väntar",
  "encore.downloadStopped": "Stoppad",
  "encore.filterAll": "Alla",
  "encore.filterInstalled": "Installerade",

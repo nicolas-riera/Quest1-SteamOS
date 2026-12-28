@@ -150,6 +150,7 @@
  "encore.apkUsb": "USB 隨身碟中的檔案也找得到",
  "encore.downloads": "下載",
  "encore.downloadsNone": "沒有下載",
+ "encore.downloadWaiting": "等待中",
  "encore.downloadStopped": "已停止",
  "encore.filterAll": "全部",
  "encore.filterInstalled": "已安裝",

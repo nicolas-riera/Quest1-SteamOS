@@ -150,6 +150,7 @@
  "encore.apkUsb": "Filer på et USB-drev findes også",
  "encore.downloads": "Downloads",
  "encore.downloadsNone": "Ingen downloads",
+ "encore.downloadWaiting": "Venter",
  "encore.downloadStopped": "Stoppet",
  "encore.filterAll": "Alle",
  "encore.filterInstalled": "Installerede",

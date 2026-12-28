@@ -150,6 +150,7 @@
  "encore.apkUsb": "Az USB-meghajtón lévő fájlok is megjelennek",
  "encore.downloads": "Letöltések",
  "encore.downloadsNone": "Nincs letöltés",
+ "encore.downloadWaiting": "Várakozik",
  "encore.downloadStopped": "Leállítva",
  "encore.filterAll": "Mind",
  "encore.filterInstalled": "Telepítve",

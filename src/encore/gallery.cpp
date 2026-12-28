@@ -210,6 +210,25 @@ int main(int argc, char **argv)
 		m.show_downloads();
 		return m;
 	};
+	// one under way and two that wait for it (#287): the list, a game that waits, the library
+	auto queue = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.open(3), m.install(), m.open(4), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		return m;
+	};
+	pages["27a-queue"] = [=] {
+		Model m = queue();
+		m.show_downloads();
+		return m;
+	};
+	pages["27b-game-waits"] = [=] { return queue(); };
+	pages["27c-library-queue"] = [=] {
+		Model m = queue();
+		m.back();
+		return m;
+	};
 	pages["26-no-downloads"] = [=] {
 		Model m = listed();
 		m.show_downloads();

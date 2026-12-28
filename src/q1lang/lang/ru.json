@@ -150,6 +150,7 @@
  "encore.apkUsb": "Файлы на USB-накопителе тоже будут найдены",
  "encore.downloads": "Загрузки",
  "encore.downloadsNone": "Загрузок нет",
+ "encore.downloadWaiting": "В очереди",
  "encore.downloadStopped": "Остановлено",
  "encore.filterAll": "Все",
  "encore.filterInstalled": "Установленные",

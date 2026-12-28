@@ -69,9 +69,10 @@ struct File {
 	uint64_t bytes = 0;
 };
 
-//! What was downloaded or installed since the window opened (#219): one program runs at a time, so only the first can be under way
+//! What was downloaded or installed since the window opened (#219): one program runs at a time, so only the first can be under way. Those that wait
+//! for it (#287) come after it, the next one first; then how the others ended, the newest first.
 struct Download {
-	enum State { Active, Done, Failed, Stopped };
+	enum State { Active, Waiting, Done, Failed, Stopped };
 	std::string id, name; // an APK has no id until it is installed
 	State state = Active;
 	std::string error;    // Failed: a word of encore-cli's
@@ -92,7 +93,7 @@ struct Model {
 	std::string art; // the folder of the games' pictures, encore-cli's
 	std::vector<Game> games;
 	std::vector<File> files;
-	std::vector<Download> downloads; // newest first
+	std::vector<Download> downloads; // the one under way, those that wait, the newest first of the others
 	Page before_downloads = Page::Library, came = Page::Library; // where "Back" goes: from the downloads, from a game's page
 	std::string adding; // the file that is being installed
 	int chosen = -1;
@@ -262,14 +263,31 @@ struct Model {
 		g.error.clear();
 		return begin("details", g.id, {"cli", "details", g.id});
 	}
+	//! At once, or after those that were asked for before it
 	Command install()
 	{
 		auto *g = current();
-		if (!g || !busy.empty() || g->installed)
+		if (!g || !can_install(*g))
 			return {};
 		g->error.clear();
-		note(g->id, g->name);
-		return begin("install", g->id, {"cli", "install", g->id});
+		note(g->id, g->name, busy.empty() ? Download::Active : Download::Waiting);
+		return busy.empty() ? begin("install", g->id, {"cli", "install", g->id}) : Command();
+	}
+	bool can_install(const Game &g) const { return !g.installed && !g.refused() && !waits(g.id) && (busy.empty() || (loads() && busy_id != g.id)); }
+	//! A download is under way: another one can be asked for
+	bool loads() const { return busy == "install" || busy == "add"; }
+	bool waits(const std::string &id) const
+	{
+		return !id.empty() && std::any_of(downloads.begin(), downloads.end(), [&](const Download &d) { return d.state == Download::Waiting && d.id == id; });
+	}
+	int waiting() const
+	{
+		return int(std::count_if(downloads.begin(), downloads.end(), [](const Download &d) { return d.state == Download::Waiting; }));
+	}
+	//! It waits no more. Nothing of it was downloaded, or what it had before stays.
+	void leave(const std::string &id)
+	{
+		downloads.erase(std::remove_if(downloads.begin(), downloads.end(), [&](const Download &d) { return d.state == Download::Waiting && d.id == id; }), downloads.end());
 	}
 	Command play()
 	{
@@ -362,12 +380,32 @@ struct Model {
 		Command c = answered();
 		// a game's page opened while another question ran has not asked its own yet, and waited for nothing for ever
 		if (c.none() && !stopped && page == Page::Game)
-			if (const Game *g = current(); g && g->id != id && !g->installed && !g->checked && g->error.empty())
+			if (const Game *g = current(); g && g->id != id && !g->installed && !g->checked && g->error.empty() && !waits(g->id))
 				return open(chosen);
-		return c;
+		return c.none() && busy.empty() ? next() : c;
 	}
 
 private:
+	//! The next of those that wait: also after one that failed or was cancelled
+	Command next()
+	{
+		for (size_t i = 0; i < downloads.size(); i++) {
+			if (downloads[i].state != Download::Waiting)
+				continue;
+			Game *g = game(downloads[i].id);
+			if (account.empty() || !g || g->installed) { // signed out meanwhile, or no longer in the library
+				downloads.erase(downloads.begin() + long(i--));
+				continue;
+			}
+			downloads[i].state = Download::Active;
+			std::stable_sort(downloads.begin(), downloads.end(), [](const Download &a, const Download &b) {
+				return std::min(a.state, Download::Done) < std::min(b.state, Download::Done); // (the first is the one under way)
+			});
+			g->error.clear();
+			return begin("install", g->id, {"cli", "install", g->id});
+		}
+		return {};
+	}
 	Command answered()
 	{
 		const std::string what = busy, id = busy_id;
@@ -392,6 +430,9 @@ private:
 			account.clear();
 			page = Page::Library;
 			chosen = -1, listed = true;
+			for (auto &d : downloads)
+				if (d.state == Download::Waiting)
+					d.state = Download::Stopped;
 			error = word;
 			return {};
 		}
@@ -542,19 +583,22 @@ private:
 
 	Json last;
 
-	//! Forgets what an earlier download of that game said; the one under way stays
+	//! Forgets what an earlier download of that game said; the one under way and those that wait stay
 	void forget(const std::string &id)
 	{
 		for (size_t i = downloads.size(); i--;)
-			if (!id.empty() && downloads[i].id == id && downloads[i].state != Download::Active)
+			if (!id.empty() && downloads[i].id == id && downloads[i].state > Download::Waiting)
 				downloads.erase(downloads.begin() + i);
 	}
-	void note(const std::string &id, const std::string &name)
+	void note(const std::string &id, const std::string &name, Download::State state = Download::Active)
 	{
 		forget(id);
 		Download d;
-		d.id = id, d.name = name;
-		downloads.insert(downloads.begin(), d);
+		d.id = id, d.name = name, d.state = state;
+		auto at = downloads.begin();
+		while (state == Download::Waiting && at != downloads.end() && at->state <= Download::Waiting)
+			++at;
+		downloads.insert(at, d);
 	}
 	Command begin(const char *what, const std::string &id, std::vector<std::string> args)
 	{

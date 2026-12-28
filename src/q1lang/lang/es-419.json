@@ -150,6 +150,7 @@
  "encore.apkUsb": "También se encuentran los archivos de una memoria USB",
  "encore.downloads": "Descargas",
  "encore.downloadsNone": "No hay descargas",
+ "encore.downloadWaiting": "En espera",
  "encore.downloadStopped": "Detenida",
  "encore.filterAll": "Todos",
  "encore.filterInstalled": "Instalados",

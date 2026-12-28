@@ -150,6 +150,7 @@
  "encore.apkUsb": "ไฟล์ในไดรฟ์ USB ก็จะถูกค้นพบด้วย",
  "encore.downloads": "ดาวน์โหลด",
  "encore.downloadsNone": "ไม่มีการดาวน์โหลด",
+ "encore.downloadWaiting": "กำลังรอ",
  "encore.downloadStopped": "หยุดแล้ว",
  "encore.filterAll": "ทั้งหมด",
  "encore.filterInstalled": "ติดตั้งแล้ว",

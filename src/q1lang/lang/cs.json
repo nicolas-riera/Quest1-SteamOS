@@ -150,6 +150,7 @@
  "encore.apkUsb": "Najdou se i soubory na USB disku",
  "encore.downloads": "Stahování",
  "encore.downloadsNone": "Žádná stahování",
+ "encore.downloadWaiting": "Čeká",
  "encore.downloadStopped": "Zastaveno",
  "encore.filterAll": "Vše",
  "encore.filterInstalled": "Nainstalované",

@@ -150,6 +150,7 @@
  "encore.apkUsb": "Pliki na dysku USB też zostaną znalezione",
  "encore.downloads": "Pobrane",
  "encore.downloadsNone": "Brak pobrań",
+ "encore.downloadWaiting": "Oczekuje",
  "encore.downloadStopped": "Zatrzymano",
  "encore.filterAll": "Wszystkie",
  "encore.filterInstalled": "Zainstalowane",

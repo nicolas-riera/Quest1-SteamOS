@@ -150,6 +150,7 @@
  "encore.apkUsb": "Tệp trên ổ USB cũng được tìm thấy",
  "encore.downloads": "Tải xuống",
  "encore.downloadsNone": "Không có mục tải xuống",
+ "encore.downloadWaiting": "Đang chờ",
  "encore.downloadStopped": "Đã dừng",
  "encore.filterAll": "Tất cả",
  "encore.filterInstalled": "Đã cài đặt",

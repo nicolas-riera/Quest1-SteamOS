@@ -150,6 +150,7 @@
  "encore.apkUsb": "Намират се и файловете на USB устройство",
  "encore.downloads": "Изтегляния",
  "encore.downloadsNone": "Няма изтегляния",
+ "encore.downloadWaiting": "Изчаква",
  "encore.downloadStopped": "Спряно",
  "encore.filterAll": "Всички",
  "encore.filterInstalled": "Инсталирани",

@@ -329,6 +329,10 @@ int main(int argc, char **argv)
 		case Act::Play: run(m.play()); break;
 		case Act::Remove: run(m.remove()); break;
 		case Act::Cancel: run(m.cancel()); break;
+		case Act::Leave: // of those that wait for the download under way
+			if (hit.arg >= 0 && hit.arg < int(m.games.size()))
+				m.leave(m.games[hit.arg].id);
+			break;
 		case Act::Back: m.back(); break;
 		case Act::AddApk: run(m.pick()); break;
 		case Act::Downloads: m.show_downloads(); break;

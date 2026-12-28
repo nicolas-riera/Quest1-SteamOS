@@ -150,6 +150,7 @@
  "encore.apkUsb": "USB 드라이브의 파일도 검색됩니다",
  "encore.downloads": "다운로드",
  "encore.downloadsNone": "다운로드 없음",
+ "encore.downloadWaiting": "대기 중",
  "encore.downloadStopped": "중단됨",
  "encore.filterAll": "전체",
  "encore.filterInstalled": "설치됨",

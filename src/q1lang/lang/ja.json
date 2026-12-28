@@ -150,6 +150,7 @@
  "encore.apkUsb": "USBドライブのファイルも検出されます",
  "encore.downloads": "ダウンロード",
  "encore.downloadsNone": "ダウンロードはありません",
+ "encore.downloadWaiting": "待機中",
  "encore.downloadStopped": "中止しました",
  "encore.filterAll": "すべて",
  "encore.filterInstalled": "インストール済み",

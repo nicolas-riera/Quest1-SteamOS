@@ -150,6 +150,7 @@
  "encore.apkUsb": "Les fichiers d'une clé USB sont aussi trouvés",
  "encore.downloads": "Téléchargements",
  "encore.downloadsNone": "Aucun téléchargement",
+ "encore.downloadWaiting": "En attente",
  "encore.downloadStopped": "Arrêté",
  "encore.filterAll": "Tous",
  "encore.filterInstalled": "Installés",

@@ -150,6 +150,7 @@
  "encore.apkUsb": "USB sürücüdeki dosyalar da bulunur",
  "encore.downloads": "İndirmeler",
  "encore.downloadsNone": "İndirme yok",
+ "encore.downloadWaiting": "Bekliyor",
  "encore.downloadStopped": "Durduruldu",
  "encore.filterAll": "Tümü",
  "encore.filterInstalled": "Yüklü",

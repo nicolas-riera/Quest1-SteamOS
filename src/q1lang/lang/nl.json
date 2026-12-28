@@ -150,6 +150,7 @@
  "encore.apkUsb": "Bestanden op een USB-stick worden ook gevonden",
  "encore.downloads": "Downloads",
  "encore.downloadsNone": "Geen downloads",
+ "encore.downloadWaiting": "In de wachtrij",
  "encore.downloadStopped": "Gestopt",
  "encore.filterAll": "Alle",
  "encore.filterInstalled": "Geïnstalleerd",

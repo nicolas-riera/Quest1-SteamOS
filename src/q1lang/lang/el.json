@@ -150,6 +150,7 @@
  "encore.apkUsb": "Βρίσκονται και αρχεία σε μονάδα USB",
  "encore.downloads": "Λήψεις",
  "encore.downloadsNone": "Καμία λήψη",
+ "encore.downloadWaiting": "Σε αναμονή",
  "encore.downloadStopped": "Διακόπηκε",
  "encore.filterAll": "Όλα",
  "encore.filterInstalled": "Εγκατεστημένα",

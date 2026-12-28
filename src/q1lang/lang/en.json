@@ -150,6 +150,7 @@
  "encore.apkUsb": "Files on a USB drive are found too",
  "encore.downloads": "Downloads",
  "encore.downloadsNone": "No downloads",
+ "encore.downloadWaiting": "Waiting",
  "encore.downloadStopped": "Stopped",
  "encore.filterAll": "All",
  "encore.filterInstalled": "Installed",

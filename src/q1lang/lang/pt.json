@@ -150,6 +150,7 @@
  "encore.apkUsb": "Os ficheiros numa unidade USB também são encontrados",
  "encore.downloads": "Transferências",
  "encore.downloadsNone": "Sem transferências",
+ "encore.downloadWaiting": "Em espera",
  "encore.downloadStopped": "Interrompida",
  "encore.filterAll": "Todos",
  "encore.filterInstalled": "Instalados",

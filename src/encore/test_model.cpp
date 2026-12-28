@@ -288,6 +288,36 @@ int main()
 	answer(m, R"({"error":"signed-out"})");
 	assert(m.downloads[0].state == Download::Failed);
 
+	// one more is asked for while one is under way (#287): it waits, and starts when that one ends, however it ends
+	m = Model(), m.start(), answer(m, R"({"ok":true})"), answer(m, R"({"ok":true,"account":"x","installed":[]})");
+	answer(m, R"({"ok":true,"games":[{"id":"1","name":"A"},{"id":"2","name":"B"},{"id":"3","name":"C"},{"id":"4","name":"D"}]})");
+	assert(m.games.size() == 4 && m.busy.empty());
+	auto ask = [&](int i) {
+		if (!m.open(i).none())
+			assert(answer(m, R"({"ok":true,"bytes":9})") == "");
+		return m.install();
+	};
+	assert(!ask(0).none() && m.busy_id == "1" && !m.waiting());
+	assert(ask(1).none() && ask(2).none() && ask(3).none() && m.busy_id == "1" && m.waiting() == 3 && m.waits("2"));
+	assert(m.install().none() && m.waiting() == 3 && !m.can_install(m.games[3])); // once each
+	assert(m.open(0).none() && !m.can_install(m.games[0]) && m.install().none() && m.waiting() == 3);
+	m.line(Json::parse(R"({"done":1,"total":9})"));
+	assert(m.downloads[0].id == "1" && m.downloads[0].done == 1 && m.downloads[1].id == "2" && m.downloads[2].id == "3" && m.downloads[3].id == "4");
+	m.leave("3"), m.show_downloads();
+	assert(m.waiting() == 2 && !m.waits("3"));
+	assert(answer(m, R"({"error":"space"})") == "cli install 2"); // the first one failed
+	assert(m.busy_id == "2" && m.downloads[0].id == "2" && m.downloads[0].state == Download::Active);
+	assert(m.downloads[1].id == "4" && m.downloads[1].state == Download::Waiting && m.downloads[2].id == "1" && m.downloads[2].state == Download::Failed);
+	assert(m.cancel().stop);
+	assert(answer(m, R"({"error":"cancelled"})") == "cli install 4"); // that one alone is cancelled
+	assert(m.downloads[0].id == "4" && m.downloads[1].id == "2" && m.downloads[1].state == Download::Stopped);
+	assert(answer(m, R"({"ok":true,"bytes":9})") == "");
+	assert(m.busy.empty() && !m.waiting() && m.downloads[0].state == Download::Done && m.games[3].installed);
+	// signed out by Meta: what waits does not start
+	ask(1), ask(2);
+	assert(m.waiting() == 1 && answer(m, R"({"error":"signed-out"})") == "");
+	assert(!m.waiting() && m.downloads[1].state == Download::Stopped);
+
 	// each page has its own place; the library's is found again
 	{
 		Places places;
