@@ -1390,6 +1390,20 @@ verified, once for each version of a game. YouTube VR has 16 MB of it, Virtuoso 
 | VR Blast | 23 |
 | Retropolis, Gravity Sketch, Zoe, V-Speedway, MultiBrush, Tiny Castles, Elixir | 5 to 12 |
 
+### What a game unpacks (2026-12-28)
+
+Most games unpack their files themselves, by Android's zlib, and the engine answered with zlib 1.3.1. During Pistol Whip's start its loading thread is busy 87 % of the time, and **a third of that was zlib's `inflate_fast`** [M, perf]. The
+engine has zlib-ng too, for what it reads from the APK itself: the inflate calls of the games go there now, 64-bit and 32-bit ones (`hle/libz/fast_inflate.h`). The two libraries' streams are the same in memory but for the place of the check value, which is copied
+over. `src/questgames/test/fast_inflate_test.cpp` holds the two against each other: formats, pieces of any size, dictionaries, a copy in the middle, streams cut short or with a wrong byte, 1380 cases. Packing stays with zlib.
+
+| On the headset, one fast CPU, 128 KB at a time [M] | zlib | zlib-ng |
+| --- | ---: | ---: |
+| Pistol Whip's `libil2cpp.so`, 48 MB from 15 | 128, 131 MB/s | 230, 232 MB/s |
+| the first 48 MB of its data, from 44 | 99, 97 MB/s | 127, 129 MB/s |
+
+How much sooner a game is there was not measured: Pistol Whip's start varies by more than that with the memory that is left (102 to 113 s before, 146 s after, half an hour later on the same boot with Steam grown; once it was ended by the
+memory guard).
+
 ### What Venture lacks of Android (2026-12-26)
 
 Jurassic World ended as it started, on `NoSuchMethodError: android.view.Window.setSustainedPerformanceMode(boolean)` (#212). Android has it since 7.0; Venture's Java

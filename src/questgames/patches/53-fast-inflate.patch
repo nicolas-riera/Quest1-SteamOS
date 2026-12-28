@@ -1,0 +1,24 @@
+What a game unpacks through Android's zlib is unpacked by zlib-ng (hle/libz/fast_inflate.h).
+
+diff --git a/src/runtime/hle/libz/libz.cpp b/src/runtime/hle/libz/libz.cpp
+--- a/src/runtime/hle/libz/libz.cpp
++++ b/src/runtime/hle/libz/libz.cpp
+@@ -8,6 +8,7 @@
+ #include "hle/libc/libc_a.h"
+ #include "hle/libz/guest_zlib.h"
+ #include "hle/libz/a32.h"
++#include "hle/libz/fast_inflate.h"
+ namespace venture::hle::libc {
+ static_assert(sizeof(z_off64_t) == 8);
+ namespace {
+diff --git a/src/runtime/hle/libz/a32.cpp b/src/runtime/hle/libz/a32.cpp
+--- a/src/runtime/hle/libz/a32.cpp
++++ b/src/runtime/hle/libz/a32.cpp
+@@ -5,6 +5,7 @@
+ #include "platform/memory.h"
+ #include <zlib.h>
+ #include <mutex>
++#include "hle/libz/fast_inflate.h"
+ 
+ namespace venture::hle::libc::zlib32 {
+ namespace {
