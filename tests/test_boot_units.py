@@ -1163,7 +1163,13 @@ def test_steamvr_starts_over_a_vrserver_of_somebody_elses():
 def test_steamvr_gives_a_game_every_frame():
     """vrcompositor, which has its surroundings from this unit, gave a game every second frame as soon as the GPU was nearly full (2026-12-28)."""
     unit = read(DEVICE / "holo-frame-mode.sh").split("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")[1].split("\nEOF\n")[0]
-    assert "\nEnvironment=__STEAMVR_OVERRIDE_PPF=1\n" in unit.split("[Service]")[1]
+    script = unit_block(read(DEVICE / "holo-frame-mode.sh"), "/quest1-frame-settings")
+    ns = {"__name__": "x"}
+    exec(script, ns)
+    assert "\nEnvironmentFile=-%s\n" % ns["ENV"] in unit and unit.index("/quest1-frame-settings\n") < unit.index("ExecStart=")
+    assert ns["every_frame"]({"steamvr": {"motionSmoothing": False}, "steam.app.1": {"framesToThrottle": 0}, "x": 3}) == "__STEAMVR_OVERRIDE_PPF=1\n"
+    # a limit that somebody chose for a game in SteamVR's settings holds: the variable would go before it
+    assert ns["every_frame"]({"steam.app.1": {"framesToThrottle": 1}}) == ns["every_frame"]({"steam.app.1": {"additionalFramesToPredict": 2}}) == ""
 
 
 def test_what_a_path_unit_starts_has_no_start_limit():

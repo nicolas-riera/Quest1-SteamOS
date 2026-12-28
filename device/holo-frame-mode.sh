@@ -202,6 +202,19 @@ def logs_in_memory(paths, logs, owner):
     os.replace(paths + ".tmp", paths)
 
 
+ENV = "/run/user/1000/quest1-steamvr.env"
+
+
+def every_frame(d):
+    """What quest1-steamvr.service gives vrcompositor: a game's pictures as they come, 1 for each of its frames at most. Left to itself it gives a
+    game every second frame only as soon as the GPU is nearly full, and this GPU always is: a heavy song had 48 pictures a second instead of 60,
+    with 17 % of the GPU unused (2026-12-28, docs/quest-games.md "Every second frame"). SteamVR's own switches for it change nothing here. The
+    variable goes before the limits that somebody chose for a game in SteamVR's settings too, and is read once: with one there, none."""
+    limits = [s for s in d.values() if isinstance(s, dict) and any(isinstance(s.get(k), (int, float)) and s[k] > 0
+                                                                  for k in ("framesToThrottle", "additionalFramesToPredict"))]
+    return "" if limits else "__STEAMVR_OVERRIDE_PPF=1\n"
+
+
 def main():
     was = None
     try:
@@ -225,6 +238,11 @@ def main():
         print("quest1-frame-settings: %s: %s: kept as .bad, starting from the defaults" % (P, e), file=sys.stderr)
         os.replace(P, P + ".bad")
         d = {}
+    try:
+        with open(ENV, "w") as f:
+            f.write(every_frame(d))
+    except OSError as e:
+        print("quest1-frame-settings: %s" % e, file=sys.stderr)
     new = "driver_quest1" not in d
     for sec, kv in list(PORT.items()) + (list(FIRST.items()) if new else []):
         for k, v in kv.items():
@@ -308,10 +326,8 @@ StartLimitIntervalSec=0
 User=steamos
 $ENV
 Environment=QUEST1_COMPAT_SPIRV=
-# A game's pictures are taken as they come, 1 for each of vrcompositor's frames at most. Left to itself it gives a game every second frame only
-# as soon as the GPU is nearly full, and this GPU always is: a heavy song had 48 pictures a second instead of 60, with 17 % of the GPU
-# unused (2026-12-28, docs/quest-games.md "Every second frame"). SteamVR's own switches for it change nothing here
-Environment=__STEAMVR_OVERRIDE_PPF=1
+# quest1-frame-settings (below) writes it before each start: every_frame
+EnvironmentFile=-/run/user/1000/quest1-steamvr.env
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
 # A vrserver that another program started: SteamVR's client library starts one for whoever asks while there is none, from the time between
 # a stop and this start. It has no headset (none of the driver's surroundings), stays for ever, and this unit's own ended at once beside it,

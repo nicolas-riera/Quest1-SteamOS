@@ -399,6 +399,9 @@ frame's end went from 8 to 3 ms. The rate did not change by that alone.
 PC, where a game either keeps the rate or does not, and where the picture between is made up from motion. Here the GPU is always nearly full, by Monado's warp and SteamVR's own work, and nothing is made up: Monado turns the last picture with the head at the panels' rate whatever the game does. So 48 was half
 of 72, with some free moments. SteamVR's own switches (`motionSmoothing` off, each value of `motionSmoothingOverride`) change nothing here [M]. What does is a variable that vrcompositor reads as it starts, `__STEAMVR_OVERRIDE_PPF` [R, 2.19.3]: 1 is every frame. `quest1-steamvr.service` sets it.
 
+It goes before the limit that somebody chose for a game in SteamVR's settings too (`framesToThrottle` under the game's key, "A frame limit", below): with 1 there, Beat Saber's menu stayed at 71.2 instead of 36 [M]. So `quest1-frame-settings` gives it before each
+start only when no game has such a limit. One that is set for the first time holds from SteamVR's next start on, and while there is one, SteamVR halves a heavy game's rate as it did before.
+
 The same song, a head that sways as somebody's who stands, the walls shown, 30 to 35 s, one run each [M]:
 
 | | made a second | worst 5 s | shown | GPU busy |
