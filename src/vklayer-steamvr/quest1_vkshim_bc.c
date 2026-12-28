@@ -623,13 +623,12 @@ static VKAPI_ATTR void VKAPI_CALL bc_DestroyBuffer(VkDevice d, VkBuffer b, const
 }
 
 // Memory stays mapped from the program's first vkMapMemory until it is freed: a program may unmap it before it records the copy.
-static VKAPI_ATTR VkResult VKAPI_CALL bc_MapMemory(VkDevice d, VkDeviceMemory m, VkDeviceSize off, VkDeviceSize size, VkMemoryMapFlags fl,
-                                                   void **out)
+VkResult q1_bc_map(VkDevice d, VkDeviceMemory m, VkDeviceSize off, VkDeviceSize size, VkMemoryMapFlags fl, PFN_vkMapMemory with, void **out)
 {
 	pthread_mutex_lock(&lock);
 	struct obj *o = get(&memories, (uint64_t)m);
 	char *map = o ? o->map : NULL;
-	if (!map && real_MapMemory(d, m, 0, VK_WHOLE_SIZE, fl, (void **)&map) == VK_SUCCESS) {
+	if (!map && with(d, m, 0, VK_WHOLE_SIZE, fl, (void **)&map) == VK_SUCCESS) {
 		if ((o = put(&memories, (uint64_t)m)))
 			o->map = map;
 		else
@@ -637,17 +636,44 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_MapMemory(VkDevice d, VkDeviceMemory m,
 	}
 	pthread_mutex_unlock(&lock);
 	if (!o)
-		return real_MapMemory(d, m, off, size, fl, out);
+		return with(d, m, off, size, fl, out);
 	*out = map + off;
 	return VK_SUCCESS;
 }
 
-static VKAPI_ATTR void VKAPI_CALL bc_UnmapMemory(VkDevice d, VkDeviceMemory m)
+static VKAPI_ATTR VkResult VKAPI_CALL bc_MapMemory(VkDevice d, VkDeviceMemory m, VkDeviceSize off, VkDeviceSize size, VkMemoryMapFlags fl,
+                                                   void **out)
+{
+	return q1_bc_map(d, m, off, size, fl, real_MapMemory, out);
+}
+
+void q1_bc_mapped(VkDeviceMemory m, void *start)
+{
+	pthread_mutex_lock(&lock);
+	struct obj *o = put(&memories, (uint64_t)m);
+	if (o)
+		o->map = start;
+	pthread_mutex_unlock(&lock);
+}
+
+void q1_bc_unmapped(VkDeviceMemory m)
+{
+	pthread_mutex_lock(&lock);
+	drop(&memories, (uint64_t)m);
+	pthread_mutex_unlock(&lock);
+}
+
+bool q1_bc_keeps(VkDeviceMemory m)
 {
 	pthread_mutex_lock(&lock);
 	bool kept = get(&memories, (uint64_t)m) != NULL;
 	pthread_mutex_unlock(&lock);
-	if (!kept)
+	return kept;
+}
+
+static VKAPI_ATTR void VKAPI_CALL bc_UnmapMemory(VkDevice d, VkDeviceMemory m)
+{
+	if (!q1_bc_keeps(m))
 		real_UnmapMemory(d, m);
 }
 

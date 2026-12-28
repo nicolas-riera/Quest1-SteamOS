@@ -1651,6 +1651,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 	if (!map)
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	void *want = (info->flags & VK_MEMORY_MAP_PLACED_BIT_EXT) ? placed_info_address(info->pNext) : NULL;
+	// Wine maps with vkMapMemory2 also where it places nothing. Until 2026-12-28 that went to the driver alone, the BC part never saw
+	// the mapping, and every texture of a PC game went to the GPU as it was (Beat Saber: 745 copies, all garbled).
+	if (!want && q1_bc_on())
+		return q1_bc_map(d, info->memory, info->offset, info->size, 0, map, data);
 	// Wine maps the whole allocation at offset 0 and adds the caller's offset afterwards.
 	VkDeviceSize size = info->size;
 	pthread_mutex_lock(&placed_lock);
@@ -1703,14 +1707,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 		placed_unmap_fn(d)(d, info->memory);
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	}
+	if (q1_bc_on())
+		q1_bc_mapped(info->memory, (char *)moved - info->offset);
 	*data = moved;
 	return VK_SUCCESS;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL PlacedUnmapMemory2(VkDevice d, const VkMemoryUnmapInfoKHR *info)
 {
-	if (placed_restore(d, info->memory) < 0)
+	int placed = placed_restore(d, info->memory);
+	if (placed < 0)
 		return VK_ERROR_MEMORY_MAP_FAILED;
+	if (q1_bc_on() && placed > 0)
+		q1_bc_unmapped(info->memory);
+	else if (q1_bc_on() && q1_bc_keeps(info->memory))
+		return VK_SUCCESS;
 	PFN_vkUnmapMemory unmap = placed_unmap_fn(d);
 	if (!unmap)
 		return VK_ERROR_MEMORY_MAP_FAILED;

@@ -161,6 +161,14 @@ Beat Saber 1.29.1 (Unity 2019.4, OpenVR) with this tool made its Direct3D 11 dev
 It now takes the living instance of the physical device (`test_instances.c`, against a made-up driver: it fails with the old shim).
 On the headset with the fix, Beat Saber reached gameplay. Some textures are still broken and it shows 31 to 35 pictures a second.
 
+## Beat Saber: garbled textures (2026-12-28)
+
+Many textures were noise, song covers among them. A log of every copy into a BC picture: 745 of them, none rewritten, each from memory that the BC
+part had never seen mapped. Wine maps with `vkMapMemory2KHR`, which the shim answers itself for the placed maps, and that went to the driver alone.
+The BC part now sees that mapping too (`test_bc_map.c`, against a made-up driver: it fails without this). On the headset, on a build of this with
+`main` merged: 841 copies, none left as it was, and the textures look right. Loading is a little slower, as they are now rewritten. The game still
+shows 32 to 35 pictures a second.
+
 ## Not for this GPU
 
 - **Direct3D 12:** vkd3d-proton needs Vulkan 1.3 and descriptors that can be updated after binding, which do not work here ([vulkan13.md](vulkan13.md)). Most
