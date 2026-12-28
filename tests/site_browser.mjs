@@ -51,7 +51,10 @@ try {
         for (const img of document.querySelectorAll('img')) {
           if (img.closest('.wall, .people')) continue;
           img.loading = 'eager';
-          try { await img.decode(); } catch (e) {}
+          // (decode() gives up when the page changes the picture meanwhile, for the language's own; a busy PC takes its time too)
+          for (let i = 0; i < 50 && !img.naturalWidth; i++) {
+            try { await img.decode(); } catch (e) { await new Promise((r) => setTimeout(r, 100)); }
+          }
           if (!img.naturalWidth) bad.push('picture ' + img.getAttribute('src'));
         }
         // the app shows its covers behind an installation (and a backup) only: elsewhere the margins are its plain
