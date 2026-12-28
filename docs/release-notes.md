@@ -104,3 +104,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: what a game unpacks as it loads is unpacked faster
 - An update no longer says that the network's own file, `/etc/resolv.conf`, is one of yours that it kept
 - More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
+- SteamVR no longer ends now and then, back at its start, as a game starts while another application closes

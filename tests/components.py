@@ -200,8 +200,9 @@ COMPONENTS = {
                         tests=["src/gamescopeid/test_config_site.c"],
                         headset="the quick menu's Performance tab with the installed Steam client"),
     "texhold": dict(owns=["src/texhold/"], build="host", lang=C, entries=[("src/texhold/texhold.c", ["-std=gnu11"])],
-                    tests=["src/texhold/test_shared_objects.c"],
-                    headset="a page of Steam's UI ended with the dashboard shown (kill -9 of a renderer), again and again"),
+                    tests=["src/texhold/test_shared_objects.c", "src/texhold/test_release_turn.c"],
+                    headset="a page of Steam's UI ended with the dashboard shown (kill -9 of a renderer), again and again; "
+                            "tools/headset-dev/ovloop.cpp, three at once"),
     "steamhold": dict(owns=["src/steamhold/"], build="host", lang=C, entries=[("src/steamhold/steamhold.c", ["-std=gnu11"])],
                       tests=["src/steamhold/test_steamhold.c"],
                       headset="Steam restarted again and again while SteamVR runs: vrserver stays the same process"),
