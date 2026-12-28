@@ -30,6 +30,10 @@ def settings(free_mb):
         "QUEST1_VKSHIM_BC_MAX": "1024" if free_mb >= 1200 else "512",
         # each eye at the size the driver recommends: SteamVR's automatic one is 1.5 times its pixels
         "QUEST1_VR_SIZE": "1224x1360",
+        # What the driver layer claims for SteamVR's sake (default_fake in src/vklayer-steamvr/quest1_compat.c) without VK_EXT_shader_viewport_index_layer:
+        # it drops what a shader does with it. Unity then draws both eyes in one go ("single-pass instancing"), one over the other in one eye's
+        # picture, and the other stays black (Budget Cuts, 2026-12-27). Without the claim it draws them one after the other.
+        "QUEST1_COMPAT_FAKE_EXTS": "VK_KHR_timeline_semaphore,VK_EXT_extended_dynamic_state3,VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_display_control",
         "DXVK_CONFIG": "d3d11.disableMsaa = True;dxvk.numCompilerThreads = 2;dxvk.numShaderCompilerThreads = 2",
         "PROTON_DXVK_D3D8": "1",
         # a helper for launchers' windows: 144 MB beside a game (2026-12-26)

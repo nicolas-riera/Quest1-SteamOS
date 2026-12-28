@@ -26,6 +26,16 @@ def test_a_game_gets_ours_and_its_launch_options_win():
     assert env["LD_PRELOAD"] == "steam's.so"
 
 
+def test_a_game_is_not_told_of_both_eyes_in_one_drawing():
+    """The driver layer claims it for SteamVR and drops it: Unity drew both eyes into one picture, and the other was black."""
+    layer = open(os.path.join(ROOT, "src", "vklayer-steamvr", "quest1_compat.c")).read()
+    listed = re.search(r"default_fake\[\] = \{(.*?)\n\};", layer, re.S)[1]
+    claimed = [n.replace("_", "").lower() for n in re.findall(r"^\s*(VK_\w+)_EXTENSION_NAME", listed, re.M)]
+    told = [n.replace("_", "").lower() for n in q.settings(1400)["QUEST1_COMPAT_FAKE_EXTS"].split(",")]
+    assert "vkextshaderviewportindexlayer" in claimed
+    assert told == [n for n in claimed if n != "vkextshaderviewportindexlayer"]
+
+
 def test_the_build_fills_the_folders_that_the_tool_reads():
     session = open(os.path.join(ROOT, "device", "holo-steam-session.sh")).read()
     build = open(os.path.join(ROOT, "tools", "build-native.sh")).read()
