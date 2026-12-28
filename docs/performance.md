@@ -4,6 +4,19 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-27: what all of it gives a PC game
+
+Old and new by turns, one start of Steam and SteamVR each, panels on, nobody wearing the headset, menus closed for 90 s, beside a program that only looks like a game: **1217 -> 1512 MB available**. The menu
+opened after 0.2 s both times, the bar's popup for the first time after 1.7 and 2.0 s. With less than 600 MB beside a game some 170 MB come once more (Steam's graphics process, below). Beside Sopwith VR 680 to
+880 MB were available, 540 before; a part of that comes from work on the games themselves that is not in here.
+
+Both numbers are from v0.1.0's system with every change of that night in it; the sections up to `q1-hangwatch`'s are those that bring memory. All of it together was not measured again on a later version.
+SteamVR's sky at half its size, 24 MB of GPU memory, was in the 1512 too and is not in here.
+
+Not checked: hours of it (the longest run was one hour, with an earlier version of the graphics process' rule), a stream to the headset while the menus stand still, and what Steam or SteamVR draw over a game
+while the dashboard is hidden (a notification, the volume's bar, the keyboard a game asks for): a page that stands still draws nothing.
+
+
 ## 2026-12-27: the controllers' textures at 1024
 
 vrcompositor keeps the colour texture of each controller's render model uncompressed, with its mip levels: two of 2048x2048, 21.5 MB each, memory of the GPU that no swap takes,
