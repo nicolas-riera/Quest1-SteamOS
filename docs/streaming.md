@@ -2846,6 +2846,11 @@ vrcompositor keeps its own release, as it is.
 
 `test_release_turn.c`: four clients and a render thread, 100,000 textures, each given back once and never two at a time.
 
+On the headset: the release is taken as SteamVR starts, and the threads `Connection - N` give 3 to 15 textures back as an application goes, most
+with no other reference: those now wait. 14 rounds of four of our overlays killed and started again, four Quest games one after the other, then
+ten changes of game with the next started 0.3 to 2.5 s after the end of the one before was asked for, six of them while it was still there: the
+same vrcompositor all along. The crash was not reproduced on purpose without it either, so what proves the cause is the dump.
+
 ## 2026-12-22: SteamVR no longer ends when Steam does (vrserver)
 
 20 Steam restarts in a row with SteamVR running: at the last one vrserver died (signal 11), and vrcompositor, the dashboard and
