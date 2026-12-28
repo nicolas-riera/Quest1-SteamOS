@@ -102,3 +102,47 @@ def _hunk_counts_match(patch):
 def test_the_kernel_patches_are_well_formed(root):
     for name in ("cpuid-emul.patch", "mmap-fixed-noreplace.patch", "openat2.patch"):
         _hunk_counts_match(open(os.path.join(root, "kernel", name), encoding="utf-8").read())
+
+
+def _sides(patch):
+    """{file: ([the lines before, a list a hunk], [the lines after])}"""
+    out, name = {}, None
+    for line in patch.split("\n"):
+        if line.startswith("+++ b/"):
+            name = line[6:]
+            out[name] = ([], [])
+        elif line.startswith("diff --git"):
+            name = None
+        elif line.startswith("@@") and name:
+            out[name][0].append([])
+            out[name][1].append([])
+        elif name and out[name][0] and line[:1] in (" ", "-", "+") and not line.startswith("--- "):
+            if line[0] != "+":
+                out[name][0][-1].append(line[1:])
+            if line[0] != "-":
+                out[name][1][-1].append(line[1:])
+    return out
+
+
+def _stale(first, then):
+    """The places where `then` takes two lines for neighbours that `first`, applied before it, has put a line between."""
+    bad = []
+    a, b = _sides(first), _sides(then)
+    for name in a.keys() & b.keys():
+        for old, new in zip(*a[name]):
+            were = set(zip(old, old[1:])) - set(zip(new, new[1:]))
+            were = {p for p in were if all(line in new and line.strip() for line in p)}
+            bad += [(name, p) for hunk in b[name][0] for p in zip(hunk, hunk[1:]) if p in were]
+    return bad
+
+
+def test_a_kernel_patch_knows_what_those_before_it_put_between_its_lines(root):
+    # 2026-12-28: a32-run.patch added a line to a Makefile just where cpuid-emul.patch, applied after it, had its context. Every release's build
+    # was right, and the test kernel for PC games (Q1_FEX=1), which nobody builds on GitHub, no longer applied
+    script = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
+    names = re.findall(r'git -C kernel apply "\$P/kernel/([\w-]+\.patch)"', script)
+    assert "a32-run.patch" in names and names.index("cpuid-emul.patch") > names.index("a32-run.patch")
+    text = {n: open(os.path.join(root, "kernel", n), encoding="utf-8").read() for n in names}
+    for i, first in enumerate(names):
+        for then in names[i + 1:]:
+            assert not _stale(text[first], text[then]), (first, then)
