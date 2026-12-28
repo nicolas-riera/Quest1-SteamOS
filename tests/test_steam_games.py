@@ -23,7 +23,12 @@ def test_a_game_gets_ours_and_its_launch_options_win():
     assert [os.path.basename(p) for p in got["LD_PRELOAD"].split(":")] == \
         ["libbionictls.so", "libquest1_vkredirect.so", "libquest1_games.so"]
     assert q.settings(1400)["QUEST1_VKSHIM_BC_MAX"] == "1024"
+    # what a VR game does not need, and glibc keeping less free per heap
+    s = q.settings(1400)
+    assert "unitycrashhandler64.exe" in s["WINEDLLOVERRIDES"] and "tabtip.exe" in s["WINEDLLOVERRIDES"]
+    assert s["MALLOC_MMAP_THRESHOLD_"] == s["MALLOC_TRIM_THRESHOLD_"] == "1048576"
     assert env["LD_PRELOAD"] == "steam's.so"
+    assert got["QUEST1_SNDSIM_PID"] == str(os.getpid())  # q1-sndsim finds the game by this
 
 
 def test_a_game_is_not_told_of_both_eyes_in_one_drawing():
@@ -47,3 +52,26 @@ def test_the_build_fills_the_folders_that_the_tool_reads():
     assert len(shown) == 2  # the session's and steam.service's
     for s in shown:  # the container has the headset's /usr, not its /opt
         assert "/" + "/".join(q.PRELOAD[0].split("/")[1:3]) in s.split(":")
+
+
+def test_the_sound_simulator_helper_runs_beside_a_game_unless_turned_off(monkeypatch):
+    """q1-proton starts q1-sndsim (src/steamgames/q1_sndsim.c) with the game's launcher pid; QUEST1_SNDSIM=0 leaves it out."""
+    calls = []
+    monkeypatch.setattr(q.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(q, "HELPER", __file__)
+    monkeypatch.delenv("QUEST1_SNDSIM", raising=False)
+    q.start_sndsim(4242)
+    assert len(calls) == 1 and calls[0][0][0] == [__file__, "--parent", "4242"] and calls[0][1]["start_new_session"]
+    calls.clear()
+    monkeypatch.setenv("QUEST1_SNDSIM", "0")
+    q.start_sndsim(4242)
+    assert not calls
+    monkeypatch.delenv("QUEST1_SNDSIM")
+    monkeypatch.setattr(q, "HELPER", "/nonexistent/q1-sndsim")
+    q.start_sndsim(4242)
+    assert not calls
+
+
+def test_the_build_makes_the_sound_simulator_helper():
+    build = open(os.path.join(ROOT, "tools", "build-native.sh")).read()
+    assert 'q1-sndsim "$R/src/steamgames/q1_sndsim.c"' in build and q.HELPER.endswith("/games/q1-sndsim")

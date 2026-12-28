@@ -124,6 +124,20 @@ an eye at 800x890 took 11 MB and 15 ms for each picture, and Budget Cuts' lobby 
 **Waiting.** Proton 11 has "fsync", but it needs `futex_waitv` (Linux 5.16), so each wait went through wineserver: 12.6 % of the main thread's time, 0.8 %
 with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed.
 
+**Steam Audio's simulation.** Unity games with Steam Audio run the sound simulation (phonon.dll) on one of Wine's thread-pool threads, named
+`wine_threadpool`: in Budget Cuts' lobby it took 81 to 85 % of a core. `q1-proton` starts `q1-sndsim` (`src/steamgames/q1_sndsim.c`) beside
+each game and gives it `QUEST1_SNDSIM_PID`, its own pid, in the game's environment (Steam's container reparents the game under `steam`, so the
+game is not a child of Proton's process). The helper waits for a `wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms
+apart, and when 4 or more samples are inside FEX's cached copy of `phonon.dll` (the inode in the cache file's name: `80a-1e00cf-...`), it
+pauses that thread with ptrace for 380 ms of every 400. Budget Cuts' lobby: 22.1-23.1 to 25.9-26.5 pictures a second with the same pacing
+done by hand, and 22.4 to 24.2 with q1-sndsim beside the game through the tool (2026-12-28, the second after a restart with memory tight); the
+thread from 80 % of a core to 3-4 %. `QUEST1_SNDSIM=0` in the launch options leaves a game alone; `QUEST1_SNDSIM_ON` and
+`QUEST1_SNDSIM_OFF` (ms) change how long it runs and rests. It writes what it found to `~/.cache/quest1/q1-sndsim.log` and ends with the game.
+
+**Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
+(`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each
+of its heaps (`MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_`, 1 MB).
+
 **The picture's size.** SteamVR's automatic resolution gives games 1496x1664 for each eye here, 1.5 times the pixels that the driver recommends, though the range is
 pinned to 100 % ([frame-mode.md](frame-mode.md)). The tool tells a game 1224x1360.
 

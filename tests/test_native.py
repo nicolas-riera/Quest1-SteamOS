@@ -85,6 +85,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_steamrt.c", "c", ["-std=gnu11"]),
     ("src/steamgames/test_games_vr.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/steamgames/test_games_waitv.c", "c", ["-std=gnu11", "-O2", "-pthread"]),
+    ("src/steamgames/test_sndsim.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_bc.c", "c", ["-std=gnu11", "-O2"]),
     ("src/vklayer-steamvr/test_blackhold.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
