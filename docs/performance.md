@@ -60,7 +60,7 @@ nothing about it. Something new that asks Steam or SteamVR for a page, or that a
 | What needs them | Who wakes them | Test |
 | --- | --- | --- |
 | the system button of the Touch, Windows Mixed Reality and Sense controllers and of the hands | the driver, before SteamVR hears of the press | `test_the_menus_are_woken_by_every_menu_button` |
-| the dashboard asked for by a program of ours | `vrdash` | the same |
+| the dashboard asked for by a program of ours: `vrdash`, `q1apps`, `q1desktop` | each, right before it asks | `test_every_program_that_opens_the_dashboard_wakes_the_menus_first` |
 | a `steam://` link: the power button's short press, its long one and the automatic sleep (`quest1-powerbutton`), Encore's sign-in page and its entries in Steam's library (`encore-setup.py`) | `/usr/local/bin/steam`, which all of them call | `test_a_steam_link_wakes_the_menus_first`, `test_every_steam_link_goes_through_the_command_that_wakes_the_menus` |
 | the dashboard that shows by any other way (`quest1-dashboard-hidden` goes) | q1-memguard | `test_only_the_wake_ends_a_look_early`, `test_menuhold.c` |
 | the end of the game | q1-memguard, within a second | `test_menuhold.c` |
@@ -69,6 +69,9 @@ nothing about it. Something new that asks Steam or SteamVR for a page, or that a
 | a keyboard asked for through Steam's own API (ISteamUtils) | not known: it may not come by SteamVR | |
 
 They stand still again 15 s after the last wake if the dashboard is still hidden.
+
+Who sends them a signal has to know too: one that stands still takes it only as it goes on. The quick menu's leak watch (`q1qamd`) would have ended Steam's browser just as the menu was opened, so it leaves
+one that stands still alone (`test_leak_decision_only_idle_and_over_the_limits`).
 
 The pages that were in memory as they stopped are read back at once (`src/memguard/q1_prefetch.h`): the processes' own through `process_vm_readv`, a file's with `posix_fadvise`. Never a file's page through
 the process: this kernel makes a private copy of it (94 MB of copies in Steam's pages after two pauses). Which pages these are is noted by a child at a normal priority, as q1-memguard is real time and the game

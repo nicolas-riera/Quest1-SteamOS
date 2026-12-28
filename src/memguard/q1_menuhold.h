@@ -4,7 +4,9 @@
 // stays so, so they can be squeezed to MENUHOLD_KEEP_MB instead of what they work with.
 //
 // q1-memguard stops them (it knows the game and has their processes in two cgroups, q1_webtrim.h). A stopped web UI does not open the dashboard, so
-// whoever asks for it wakes them first: the SteamVR driver at the menu button's press, vrdash, and q1-memguard itself as the dashboard shows or the game ends.
+// whoever asks for it wakes them first: the SteamVR driver at the menu button's press and at a game's request for the keyboard, each program that calls
+// ShowDashboard, the `steam` command that hands over a link (the power button's too), and q1-memguard itself as the dashboard shows or the game ends.
+// The whole list, with a test for each: docs/performance.md. Whatever else needs one of their pages goes in there.
 #ifndef Q1_MENUHOLD_H
 #define Q1_MENUHOLD_H
 
