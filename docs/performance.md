@@ -65,7 +65,8 @@ nothing about it. Something new that asks Steam or SteamVR for a page, or that a
 | the dashboard that shows by any other way (`quest1-dashboard-hidden` goes) | q1-memguard | `test_only_the_wake_ends_a_look_early`, `test_menuhold.c` |
 | the end of the game | q1-memguard, within a second | `test_menuhold.c` |
 | q1-memguard that ends or is killed | itself, as it ends or as systemd starts it again 2 s later | `test_the_menus_go_on_when_the_guard_ends` |
-| SteamVR's keyboard, when a game asks for it | nobody yet | |
+| SteamVR's keyboard, when a game asks for it (`KeyboardOpened_Global`, 6 ms after the call, also while they stand still); they stay awake until it closes | the SteamVR driver (`src/steamvr-quest1/menus_seen.h`) | `test_menus_seen.cpp`, `test_a_keyboard_that_a_game_asks_for_wakes_the_menus` |
+| a keyboard asked for through Steam's own API (ISteamUtils) | not known: it may not come by SteamVR | |
 
 They stand still again 15 s after the last wake if the dashboard is still hidden.
 

@@ -102,7 +102,8 @@ def test_webtrim_flag_is_the_drivers(root):
     flag = re.search(r'#define WEBTRIM_FLAG "([^"]+)"', header).group(1)
     driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert 'kDashboardHidden[] = "%s"' % flag in driver
-    assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver
+    # (hidden: neither the dashboard nor a keyboard is wanted; src/steamvr-quest1/test_menus_seen.cpp goes through the events)
+    assert "DashboardHidden(!seen.Any())" in driver
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a shell script with Linux tools")
@@ -336,3 +337,11 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 	return 0;""")
     source = (Path(__file__).parents[1] / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
     assert "menus_held && !menus_noting() ? MENUHOLD_KEEP_MB" in source  # what is not noted yet stays in memory
+
+
+def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
+    """The keyboard is one of the pages that stand still beside a PC game: the driver lets them go on at the request and keeps them so until it
+    closes (src/steamvr-quest1/menus_seen.h, 2026-12-28)."""
+    text = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
+    assert re.search(r"== VREvent_KeyboardOpened_Global\)\s*menuhold_wake\(\);", text)
+    assert re.search(r"if \(seen\.OnEvent\(e\.eventType\)\)\s*DashboardHidden\(!seen\.Any\(\)\);", text)

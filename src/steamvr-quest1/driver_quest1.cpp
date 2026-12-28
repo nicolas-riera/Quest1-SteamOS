@@ -54,6 +54,8 @@
 #include "quest1_hmd_pose.h"
 #include "quest1_lens_model.h"
 #include "controllers.h"
+#include "menus_seen.h"
+#include "../memguard/q1_menuhold.h"
 #include "quest_game.h"
 #include "rate_choice.h"
 #include "wmr.h"
@@ -610,6 +612,7 @@ public:
 			hmd = nullptr;
 			return VRInitError_Driver_Failed;
 		}
+		seen = {};
 		DashboardHidden(false);
 		controllers.Init(xr.ControllerContext());
 		wmr.Init(); // Windows Mixed Reality controllers, when q1wmrd has any (wmr.cpp)
@@ -631,10 +634,12 @@ public:
 	{
 		VREvent_t e;
 		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e))) {
-			if (e.eventType == VREvent_DashboardActivated || e.eventType == VREvent_DashboardDeactivated) {
-				DashboardHidden(e.eventType == VREvent_DashboardDeactivated);
+			if (e.eventType == VREvent_KeyboardOpened_Global)
+				menuhold_wake(); // (a game's: its page may stand still beside it)
+			if (seen.OnEvent(e.eventType))
+				DashboardHidden(!seen.Any());
+			if (e.eventType == VREvent_DashboardActivated || e.eventType == VREvent_DashboardDeactivated)
 				Quest1FrameDashboard(e.eventType == VREvent_DashboardActivated);
-			}
 			if (e.eventType == VREvent_ChaperoneRoomSetupStarting || e.eventType == VREvent_ChaperoneRoomSetupCommitted)
 				Quest1FrameRoomSetup(e.eventType == VREvent_ChaperoneRoomSetupCommitted);
 			controllers.OnEvent(e);
@@ -648,6 +653,10 @@ public:
 	void LeaveStandby() override {}
 
 private:
+	MenusSeen seen;
+	static_assert(MenusSeen::DashboardActivated == VREvent_DashboardActivated && MenusSeen::DashboardDeactivated == VREvent_DashboardDeactivated &&
+	              MenusSeen::KeyboardOpened == VREvent_KeyboardOpened_Global && MenusSeen::KeyboardClosed == VREvent_KeyboardClosed_Global);
+
 	//! The "Oculus Quest" page of SteamVR's settings (resources/settings/quest1_settingsschema.json, merged into
 	//! SteamVR's schema by steamvr-q1). The schema has no button control: an action is a toggle the driver turns back
 	//! off once it has acted. Checked twice a second.
