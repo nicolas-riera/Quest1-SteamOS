@@ -62,7 +62,7 @@ fetch() { # url ref dir: a shallow checkout of one commit or tag
 	git -C "$3" checkout -q -f FETCH_HEAD && git -C "$3" clean -qfdx
 }
 fetch_tar() { # url sha256 dir: a release tarball (it has its configure script), checked against its hash
-	curl -fsSL --retry 5 --retry-delay 10 -o "$3.tar.gz" "$1"
+	curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$3.tar.gz" "$1"
 	echo "$2  $3.tar.gz" | sha256sum -c --quiet
 	rm -rf "$3"; mkdir -p "$3"; tar -xzf "$3.tar.gz" -C "$3" --strip-components=1
 }
@@ -256,7 +256,7 @@ while read -r url sha; do
 	case "$url" in ''|'#'*) continue ;; esac
 	f=$S/wmr-models/$(basename "$(dirname "$url")")-$(basename "$url")
 	case "$url" in *profile.json) f=$S/wmr-models/$(basename "$(dirname "$url")").profile.json ;; esac
-	mkdir -p $S/wmr-models; [ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$url" && mv "$f.part" "$f"; }
+	mkdir -p $S/wmr-models; [ -f "$f" ] || { curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$f.part" "$url" && mv "$f.part" "$f"; }
 	echo "$sha  $f" | sha256sum -c --quiet
 done < wmr-models.txt
 install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels

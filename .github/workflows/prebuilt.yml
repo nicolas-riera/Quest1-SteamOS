@@ -190,7 +190,7 @@ jobs:
       - name: Download and check Holo's root
         run: |
           mkdir -p holo
-          [ -f holo/system.rootfs.zst ] || curl -fsSL --retry 3 -o holo/system.rootfs.zst '${{ steps.holo.outputs.url }}'
+          [ -f holo/system.rootfs.zst ] || curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o holo/system.rootfs.zst '${{ steps.holo.outputs.url }}'
           echo '${{ steps.holo.outputs.sha }}  holo/system.rootfs.zst' | sha256sum -c -
 
       - name: Unpack it and set up the chroot

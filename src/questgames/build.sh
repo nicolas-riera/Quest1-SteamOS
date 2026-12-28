@@ -12,7 +12,7 @@ mkdir -p "$src" "$work" "$out"
 
 fetch() { # name sha256 url
 	if ! echo "$2  $src/$1" | sha256sum -c --status 2>/dev/null; then
-		curl -fSL --retry 3 -o "$src/$1.part" "$3"
+		curl -fSL --retry 6 --retry-delay 20 --retry-all-errors -o "$src/$1.part" "$3"
 		echo "$2  $src/$1.part" | sha256sum -c --quiet
 		mv "$src/$1.part" "$src/$1"
 	fi

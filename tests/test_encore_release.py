@@ -1,9 +1,12 @@
 """Encore's way to a headset: built on GitHub, in the archive of our binaries, installed by an installation and an update (docs/quest-games.md,
 "Building"). Until 2026-12-25 it was only on the headsets where somebody had copied it."""
+import os
 import re
 import subprocess
 
 import pytest
+
+from conftest import ROOT
 
 yaml = pytest.importorskip("yaml")
 
@@ -49,3 +52,11 @@ def test_an_installation_has_it(root):
 def test_the_script_says_how(root):
     r = subprocess.run(["bash", "tools/build-encore.sh"], cwd=root, capture_output=True, text=True)
     assert r.returncode == 2 and "deps | build OUT" in r.stderr
+
+
+def test_a_download_of_a_build_insists():
+    """prebuilt failed on eb4b1f49 (2026-12-28): curl gives up at once when a server does not answer, unless told that every error is worth another try."""
+    for name in ("tools/build-encore.sh", "tools/build-boot.sh", "tools/build-native.sh", "src/questgames/build.sh", ".github/workflows/prebuilt.yml"):
+        text = open(os.path.join(ROOT, name), encoding="utf-8").read()
+        calls = [ln for ln in text.splitlines() if re.search(r"\bcurl -\S*L", ln) and not ln.lstrip().startswith("#")]
+        assert calls and all("--retry-all-errors" in ln for ln in calls), (name, calls)
