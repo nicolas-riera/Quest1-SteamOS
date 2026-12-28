@@ -60,7 +60,7 @@ void give_libc(HleLibrary& lib) {
   give(lib, "aeabi_memclr", {"__aeabi_memclr", "__aeabi_memclr4", "__aeabi_memclr8"});
   give(lib, "memcmp", {"memcmp"});
   give(lib, "strlen", {"strlen"});
-  for (const std::string_view same : {"toupper", "tolower", "pthread_self", "gettid", "pthread_getspecific", "pthread_setspecific"}) give(lib, same, {same});
+  for (const std::string_view same : {"qsort", "bsearch", "toupper", "tolower", "pthread_self", "gettid", "pthread_getspecific", "pthread_setspecific"}) give(lib, same, {same});
   for (const std::string_view same : {"towupper", "towlower", "pthread_mutex_lock", "pthread_mutex_unlock"}) give(lib, same, {same}, true);
 }
 void give_libm(HleLibrary& lib) {

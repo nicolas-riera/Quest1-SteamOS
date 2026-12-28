@@ -108,7 +108,7 @@ The second column: 2026-12-27, the same way, with what is described in "Which pi
 | Dance Central (demo) | | 63 (2026-12-28) | its first picture after a minute |
 | Mission: ISS | | 48 to 58 (2026-12-28) | |
 | The Under Presents | | 40, then 8 to 9 (2026-12-28) | bound by the GPU there; 200 MB left |
-| Creed (demo) | | 27, its film (2026-12-28) | not tried beyond the film; closed during it, it crashes |
+| Creed (demo) | | 27, its film, then 40 to 70 (2026-12-28) | closed during the film, it crashes |
 | Neverthink | | - | 32-bit; its first page is an Android one of two dimensions, which the engine has not |
 | Theater Elsewhere | | - | Meta does not send it to this account any more (404, 2026-12-28) |
 
@@ -878,7 +878,8 @@ runs on the 64-bit side. The vector registers are the same in both states, so th
 
 Each call of the game into the engine is such a system call, where a 64-bit game's is a branch. First Contact made 60 million in 80 s [M, `VENTURE_HLE_CENSUS`]: 21 % copies of memory, 30 % locks taken and given back, 13 % `floorf`, 11 %
 `pthread_getspecific`, 4 % `gettid`. `hle/libc/guest_a32.S` has these and a few like them as 32-bit code of the game's own, by the engine's own rules: a lock that is free, or held by the same thread, is taken there; one that somebody waits for goes on to the
-engine. `tests/test_encore_a32.py` runs them against plain ones in `qemu-arm`. Journey of the Gods asked for 9 million capital letters (`toupper`) as it loaded: they are there too. Venture does the same for 64-bit games (`hle/libc/guest_strings.cpp`), and for 32-bit ones up to 8 bytes: its translator was slower beyond.
+engine. `tests/test_encore_a32.py` runs them against plain ones in `qemu-arm`. Journey of the Gods asked for 9 million capital letters (`toupper`) as it loaded: they are there too. So are `qsort` and `bsearch` (`guest_a32_sort.c`): each comparison is the game's, a way from the engine to it and
+back, and Creed showed nothing for minutes as it made the tables of its sounds. Venture does the same for 64-bit games (`hle/libc/guest_strings.cpp`), and for 32-bit ones up to 8 bytes: its translator was slower beyond.
 
 **Calls that were left out.** Venture has the VrApi calls of version 1.21 for 32-bit games, and a game that asks for a later one is ended there: `vrapi_WaitFrame` and the other frame calls, the hands, the colours, the newer swapchains
 (`patches/51-newer-vrapi-calls.patch`; nothing that they point to is of another size in 32 bits). The same for `localeconv` and a few more of the C library (`hle/libc/more_a32.cpp`). Half + Half and X-Fitness were ended by these.

@@ -10,6 +10,8 @@ void aeabi_memset(void *, u32, int), aeabi_memclr(void *, u32);
 int memcmp(const void *, const void *, u32), pthread_mutex_lock(u32 *), pthread_mutex_unlock(u32 *), pthread_setspecific(u32, u32);
 u32 strlen(const char *), pthread_self(void), gettid(void), pthread_getspecific(u32);
 int toupper(int), tolower(int);
+void qsort(void *, u32, u32, int (*)(const void *, const void *));
+void *bsearch(const void *, const void *, u32, u32, int (*)(const void *, const void *));
 u32 towupper(u32), towlower(u32);
 float floorf(float), ceilf(float);
 double floor(double), ceil(double);
@@ -47,8 +49,48 @@ static u64 wide(double d) { return (union { double d; u64 u; }){d}.u; }
 static __attribute__((aligned(16))) struct { u32 page[1024]; struct { u64 count, value; } keys[256]; } self;
 static u32 tls[8];
 
+/* a number of four bytes, wherever it stands; how often it was asked */
+static u32 asked;
+static u32 number(const void *p) { const u8 *b = p; return b[0] | b[1] << 8 | b[2] << 16 | (u32)b[3] << 24; }
+static int order(const void *x, const void *y) { asked++; const u32 p = number(x), q = number(y); return p < q ? -1 : p > q; }
+
+static void sorting(void)
+{
+	static const u32 counts[] = {0, 1, 2, 3, 11, 12, 13, 14, 40, 100, 500};
+	for (u32 k = 0; k < sizeof counts / 4; k++)
+		for (u32 size = 4; size < 9; size++)
+			for (u32 kind = 0; kind < 6; kind++) {
+				const u32 n = counts[k];
+				u32 sum = 0, after = 0;
+				if (n * size + 2 > sizeof b) continue;
+				for (u32 i = 0; i < sizeof b; i++) b[i] = 0x55;
+				for (u32 i = 0; i < n; i++) {
+					/* any, few that differ, in order, in the other order, all the same, up then down */
+					const u32 v = kind == 0 ? any() : kind == 1 ? any() % 5 : kind == 2 ? i : kind == 3 ? n - i : kind == 4 ? 7 : i < n / 2 ? i : n - i;
+					for (u32 j = 0; j < size; j++) b[1 + i * size + j] = j < 4 ? v >> 8 * j : v ^ j; /* what goes with it */
+					sum += v * v;
+				}
+				asked = 0;
+				qsort(b + 1, n, size, order);
+				CHECK(asked <= 40 * n + 10);
+				for (u32 i = 0; i < n; i++) {
+					const u8 *p = b + 1 + i * size;
+					const u32 v = number(p);
+					after += v * v;
+					CHECK(!i || number(p - size) <= v);
+					for (u32 j = 4; j < size; j++) CHECK(p[j] == (u8)(v ^ j));
+					const u8 *found = bsearch(p, b + 1, n, size, order);
+					CHECK(found && number(found) == v && !((u32)(found - b - 1) % size));
+				}
+				CHECK(sum == after && b[0] == 0x55 && b[1 + n * size] == 0x55);
+				const u32 none = 0xfffffff0;
+				CHECK(!bsearch(&none, b + 1, n, size, order));
+			}
+}
+
 void test(void)
 {
+	sorting();
 	for (u32 i = 0; i < sizeof a; i++) a[i] = any();
 	static const u32 sizes[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 95, 127, 128, 129, 200, 255, 256, 1000, 4096};
 	for (u32 k = 0; k < sizeof sizes / 4; k++)

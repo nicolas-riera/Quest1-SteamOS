@@ -157,10 +157,13 @@ add_custom_command(OUTPUT ${vk_outputs}
   DEPENDS "${tools}/vk_generate.py" VERBATIM)
 # a 32-bit game's own copies of what it asks most, assembled for its kind of ARM (docs/quest-games.md, "32-bit games")
 set(guest_a32 "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a32.S")
+set(guest_a32_sort "${PROJECT_SOURCE_DIR}/src/runtime/hle/libc/guest_a32_sort.c")
 add_custom_command(OUTPUT "${gen}/guest_a32.inc"
   COMMAND "${CMAKE_C_COMPILER}" --target=armv7a-none-linux-gnueabi -c "${guest_a32}" -o "${gen}/guest_a32.o"
-  COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a32.o" "${gen}/guest_a32.inc"
-  DEPENDS "${guest_a32}" "${tools}/a32_routines.py" VERBATIM)
+  COMMAND "${CMAKE_C_COMPILER}" --target=armv8a-none-linux-gnueabi -marm -mfloat-abi=soft -Os -ffreestanding -fno-builtin -fno-jump-tables
+    -fno-unwind-tables -fomit-frame-pointer -c "${guest_a32_sort}" -o "${gen}/guest_a32_sort.o"
+  COMMAND Python3::Interpreter "${tools}/a32_routines.py" "${gen}/guest_a32.inc" "${gen}/guest_a32.o" "${gen}/guest_a32_sort.o"
+  DEPENDS "${guest_a32}" "${guest_a32_sort}" "${tools}/a32_routines.py" VERBATIM)
 set(shader_outputs)
 function(shader source name)  # source name [glslang arguments...]
   cmake_path(GET source PARENT_PATH dir)
@@ -211,7 +214,7 @@ file(GLOB_RECURSE sources CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}" src
   src/common/*.cpp)
 # build.sh has deleted what cut.txt names; what follows is there but is another program, or not for this host
 list(FILTER sources EXCLUDE REGEX "^src/jit/|/platform/(win32|android)/|src/runtime/(layoutlib|hle/steam|java/framework)/")
-list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp|guest_a32\\.S")
+list(FILTER sources EXCLUDE REGEX "ovrplatform/probe\\.cpp|java/tool_main\\.cpp|tooling_agent\\.cpp|sha256_portable\\.cpp|low_memory_startup\\.cpp|guest_a32\\.S|guest_a32_sort\\.c")
 # what the engine and encore-cli share: Meta's store and account, the downloads, the answers to the game's platform calls
 set(shared ${sources})
 list(FILTER shared INCLUDE REGEX "^src/(common|runtime/hle/ovrplatform)/|platform/posix/ovrplatform_locale\\.cpp")

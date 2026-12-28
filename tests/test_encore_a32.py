@@ -85,7 +85,7 @@ def test_the_games_own_copies_of_androids_functions(tmp_path):
     (tmp_path / "t.S").write_text(s + "\n\t.globl _start\n_start:\tb test\n", encoding="utf-8")
     subprocess.run([clang, "--target=armv7a-linux-gnueabi", "-mfloat-abi=soft", "-mcpu=cortex-a15", "-O1", "-fno-builtin", "-ffreestanding",
                     "-nostdlib", "-static", "-fuse-ld=lld", "-o", tmp_path / "t", tmp_path / "t.S",
-                    Path(ROOT) / "src/questgames/test/guest_a32_test.c"], check=True, timeout=60)
+                    CPU.parent / "hle/libc/guest_a32_sort.c", Path(ROOT) / "src/questgames/test/guest_a32_test.c"], check=True, timeout=60)
     run = subprocess.run([qemu, "-cpu", "max", tmp_path / "t"], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, "guest_a32_test.c: " + run.stdout
 
@@ -97,10 +97,12 @@ def test_what_the_routines_read_is_what_the_engine_writes():
     assert owner == int(re.search(r"kWordsOffset = (0x\w+);", cpp)[1], 16) and tid == owner + 4
     # each routine is given, and those that may go on to the engine are followed by its call
     routines = set(re.findall(r"\troutine (\w+)", s))
+    sorts = {"qsort", "bsearch"}  # guest_a32_sort.c: nothing in it goes on to the engine
+    assert all(re.search(r"^\w[\w *]*\b%s\(" % n, read(CPU.parent / "hle/libc/guest_a32_sort.c"), re.M) for n in sorts)
     given = {a: bool(b) for a, b in re.findall(r'give\(lib, "(\w+)", \{[^}]*\}(, true)?\)', cpp)}
     for names, on in re.findall(r"for \(const std::string_view same : \{([^}]*)\}\) give\(lib, same, \{same\}(, true)?\)", cpp):
         given.update({n: bool(on) for n in re.findall(r'"(\w+)"', names)})
-    assert set(given) == routines
+    assert set(given) == routines | sorts and not any(given[n] for n in sorts)
     for name in routines:
         body = re.search(r"\troutine %s\b(.*?)\tdone %s\n" % (name, name), s, re.S)[1]
         assert given[name] == bool(re.search(r"^slow_\w+:\n\Z", body, re.M)), name
