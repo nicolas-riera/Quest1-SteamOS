@@ -318,7 +318,9 @@ int main(void)
 	image(VK_FORMAT_R8G8B8A8_UNORM, 2048, 1, drawn);
 	CHECK("a picture that is drawn into and copied: sRGB, for the copy", made.format == VK_FORMAT_R8G8B8A8_SRGB &&
 	                                                                          made.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
-	image(VK_FORMAT_R8G8B8A8_UNORM, 512, 1, drawn);
+	image(VK_FORMAT_R8G8B8A8_UNORM, 800, 1, drawn);
+	CHECK("an eye of a game at a low resolution too", made.format == VK_FORMAT_R8G8B8A8_SRGB);
+	image(VK_FORMAT_R8G8B8A8_UNORM, 256, 1, drawn);
 	CHECK("a small one stays", made.format == VK_FORMAT_R8G8B8A8_UNORM);
 	image(VK_FORMAT_R8G8B8A8_UNORM, 2048, 1, drawn | VK_IMAGE_USAGE_STORAGE_BIT);
 	CHECK("one for storage stays", made.format == VK_FORMAT_R8G8B8A8_UNORM);

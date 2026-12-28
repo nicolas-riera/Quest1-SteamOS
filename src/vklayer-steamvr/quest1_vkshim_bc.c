@@ -452,7 +452,7 @@ static bool eyes(const VkImageCreateInfo *c)
 	return c->format == VK_FORMAT_R8G8B8A8_UNORM && c->imageType == VK_IMAGE_TYPE_2D && c->tiling == VK_IMAGE_TILING_OPTIMAL &&
 	       c->mipLevels == 1 && c->samples == VK_SAMPLE_COUNT_1_BIT && (c->usage & drawn) == drawn &&
 	       !(c->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !(c->flags & ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
-	       (uint64_t)c->extent.width * c->extent.height >= 1024 * 1024;
+	       (uint64_t)c->extent.width * c->extent.height >= 512 * 512; // (an eye at 800x890 is one: 11 MB and 15 ms a picture)
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL bc_CreateImage(VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out)

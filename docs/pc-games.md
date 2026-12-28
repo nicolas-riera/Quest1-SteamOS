@@ -114,7 +114,8 @@ get each other's data. Plain uniform buffers for Qualcomm's. Found by wearing it
 with smaller memory chunks for a GPU that shares the system's few gigabytes.
 
 **A large RGBA8 picture that is drawn into and copied** is made as an sRGB one: SteamVR's client copies each eye into a picture of that kind, and between
-UNORM and sRGB this driver takes 16 bytes a texel for the copy, 76 MB in Hand Lab. Views keep the game's own format.
+UNORM and sRGB this driver takes 16 bytes a texel for the copy, 76 MB in Hand Lab. Views keep the game's own format. From 512x512 up:
+an eye at 800x890 took 11 MB and 15 ms for each picture, and Budget Cuts' lobby went from 22.5 to 32 pictures a second without it (2026-12-28).
 
 **Physics.** Unity's SteamVR plugin runs one physics step for each refresh of the display that it is told of: seven for each picture of a game at
 10 pictures a second. Told 36 or 24 Hz, Sopwith VR went from 10 to 14-16, its time at the right speed. The rate follows the game's own speed
