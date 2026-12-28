@@ -359,3 +359,11 @@ def test_every_program_that_opens_the_dashboard_wakes_the_menus_first(root):
     assert all(all(woken) for woken in callers.values()), callers
     desktop = (Path(root) / "src/q1desktop/q1desktop.cpp").read_text(encoding="utf-8")  # Q1D_SHOW=0 opens none
     assert re.search(r'getenv\("Q1D_SHOW"\) != \'0\'\) \{\s*menuhold_wake\(\);[^}]*ShowDashboard\(key\);\s*\}', desktop)
+
+
+def test_a_long_press_opens_the_dashboard_for_the_power_menu(root):
+    """Steam draws its power menu in the dashboard and does not open that: over a game a long press showed nothing (worn, 2026-12-28)."""
+    text = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    menu = text[text.index("def power_menu():"):text.index("def idle_settings():")]
+    assert menu.index('"/usr/local/bin/vrdash", "steam"') < menu.index('steam("steam://longpowerpress")')
+    assert re.search(r"now - down >= LONG:\s*power_menu\(\)", text) and text.count('steam("steam://longpowerpress")') == 1

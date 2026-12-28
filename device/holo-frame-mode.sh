@@ -1697,6 +1697,16 @@ def steam(url):
     except OSError as e:
         print(f"quest1-powerbutton: {e}", flush=True)
 
+def power_menu():
+    # Steam draws its power menu in the dashboard and does not open that: over a game with the dashboard closed nothing
+    # showed (worn, 2026-12-28). vrdash wakes the dashboard's pages as well, and they stay awake while it is open.
+    try:
+        subprocess.run(["/usr/local/bin/vrdash", "steam"], timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", LD_LIBRARY_PATH="/opt/steamvr/bin/linuxarm64"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"quest1-powerbutton: {e}", flush=True)
+    steam("steam://longpowerpress")
+
 def idle_settings():
     # Steam's "sleep after" setting, on battery and on the charger (config.vdf, "system" section; seconds, 0 = never;
     # absent: never)
@@ -1775,7 +1785,7 @@ def main():
                 print("quest1-powerbutton: off the head for Steam's sleep time", flush=True)
                 steam("steam://shortpowerpress")
         if down is not None and not skip and now - down >= LONG:
-            steam("steam://longpowerpress")
+            power_menu()
             skip = True
         ready, _, _ = select.select(fds, [], [], 0.1)
         for fd in ready:
