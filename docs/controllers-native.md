@@ -514,7 +514,9 @@ ls /opt/steamvr/resources/rendermodels/ | grep quest2   # oculus_quest2_controll
 
 ## 10. Quest 3 Touch Plus controllers: can they work? (2026-12-23, issue #78)
 
-Status: **tried on 2026-12-23: the pairing is refused** ("The pairing, tried", at the end of this section). What follows was read off the
+Status: **tried on 2026-12-23: the pairing is refused**; the SWD debug port was then explored as a non-flash route and the MCU
+firmware read (2026-12-29): the link crypto is keyable, but the ECDH pairing handshake can only run in the MCU, so **without
+flashing it is not achievable** (see "2026-12-29 (cont.)", near the end of this section). What follows was read off the
 headset, in Meta's files (the Quest 1's OTA, the Quest 2's v72 OTA, as `installer/sources.json` pins them) and in
 [Noculus-VR/TouchPlus-on-Quest-1](https://github.com/Noculus-VR/TouchPlus-on-Quest-1) (a patched Quest 1 `libsyncboss.so` and a probe
 script, November 2026, "only limited pairing has been achieved"; nothing of it is in this repository). [R] = read, [G] = guess.
@@ -723,6 +725,59 @@ The 2026-12-23 entries closed (a) "on the host's side" and treated the SyncBoss 
 4. **If no keyable AES:** the route is effectively closed short of changing the MCU firmware, which this project will not do; prefer the Quest 2 controllers, which already work (section 9).
 
 Nothing above writes the headset or commits a Meta file; a dumped `syncboss.bin` is read for interoperability and kept out of the repository.
+
+### 2026-12-29 (cont.): the firmware read — keyable AES-CCM confirmed, and where the real wall is
+
+Steps 0 and 2 of the plan above are done, read-only, without touching the MCU. The firmware was read off the filesystem, not over
+SWD, so no SWD poke was needed to get it. [V] = read on the headset or in disassembly of `syncboss.bin` (sha1 `464ab56f…`).
+
+**Step 0 — the SWD channel is live on the retail device, not only compiled in.** [V]
+* The `oculus_swd` platform driver is **bound** to a real DT node: `/sys/bus/platform/drivers/oculus_swd/` links
+  `c1ba000.spi:oculusnrf@0:swd@0` → `.../spi12/spi12.0/…:swd@0`, a child of the SPI nRF node. `update_status` reads `idle`
+  (and `update_firmware` is the write trigger — never touched).
+* The DT node (`/sys/firmware/devicetree/base/soc/spi@c1ba000/oculusnrf@0/swd@0`) gives the MCU and the pins: **`oculus,swd-flavor
+  = nrf52832`** (Cortex-M4, 512 KB flash = 128 pages × 4 KB, with AES **ECB** and **CCM** peripherals), `oculus,fw-path =
+  "syncboss.bin"`, `flash-page-retained-count = 3` (the top 3 pages, 0x7D000–0x7FFFF, survive a firmware update — the persistent
+  pairing/whitelist store), SWD on host GPIOs reset=126, clk=58, io=59.
+* So the "needs ssh / my key not authorized" note above is resolved: the owner handed over the other session's key, read-only.
+
+**The firmware came from the filesystem (no SWD dump needed).** [V] `/vendor/firmware/syncboss.bin`, 147920 bytes, sha1
+`464ab56f…` — the same build. Read for interoperability, kept out of the repository.
+
+**Step 2 — the pair command, disassembled.** [V] `dispatch_cmd_pulsar_pair` (app_interface.c) decodes its payload as
+`{ u32 id_lo @0, u32 id_hi @4, u8 secure @8 }`. `if (secure != 0)` → it fails at once with `app_interface.c:966 "Secure pairing
+not supported"` (this is the only secure/ECDH-related code in the image; no curve/Diffie/ECDH strings anywhere). `if (secure == 0)`
+→ legacy pair (0x12c60 → core connect 0x12440 → an async work item run by `pulsar_worker.c`, which is where the radio handshake
+happens and where a status comes back). The HAL's `input_pair` always sends `secure = 0`, so the 2026-12-23 `fw status -1` was the
+**legacy** path's async result — the controller declining the legacy exchange — not the `secure != 0` assert.
+
+**The "decisive unknown" is answered: the link crypto IS keyable.** [V] The firmware has a full link-crypto layer
+(`pulsar_crypto.c`, log tag `pulsar.ll.crypto`, `g_crypto_init`, `PULSAR_CRYPTO_BITS_IN_PKTCTR`, encrypted/decrypted packet
+queues, `AES key not found`). It is **AES-128-CCM on the nRF CCM peripheral** (base `0x4000F000`, 5 literal refs, all in the
+`pulsar_crypto.c` region; **no** ECB use — `0x4000E000` has zero refs), with RNG (`0x4000D000`) for nonces/counters and per-device
+keys. The CCM peripheral takes its key from a **RAM** structure via `CCM.CNFPTR` (`0x4000F508` → `{ key[16], pktctr[5], dir,
+iv[8] }`). So a host-computed link key could be placed into the live cipher by reading `CNFPTR` over SWD and writing 16 bytes —
+**key injection is a concrete, trivial SWD primitive.**
+
+**So the SWD route splits into two halves, and only one of them is reachable without flashing:**
+* *Key injection* — **solvable** over SWD (write the 16-byte CCM key at `[CNFPTR]`), volatile, no flash. ✔
+* *The ECDH handshake with the controller* — **the wall.** A Touch Plus will only agree a key through the secure (ECDH) radio
+  handshake. That handshake must run **in the MCU, in real time, over the pulsar radio** (the same radio also carries the headset
+  IMU and camera-sync at ~500 Hz). The 2022 firmware has no ECDH code and no generic "relay this pairing payload" path, so it
+  cannot conduct the exchange the controller expects. Adding that code is flashing (out, AGENTS.md §2). The only non-flash
+  alternative — driving the nRF RADIO peripheral directly from the host over bit-banged SWD to speak the handshake, while the
+  firmware is live on that radio — is not realistic: halting the core to drive it stops the IMU/tracking, and SWD over GPIO is far
+  too slow to share the radio's real-time loop.
+
+**Honest conclusion (2026-12-29).** Confirming keyable AES-CCM removes the *key* barrier the 2026-12-23 analysis worried about,
+but it does **not** open the route, because the barrier that remains is the *handshake*, which only in-MCU code can perform and
+which this project will not add by flashing. On this analysis, **a fully working Touch Plus on the Quest 1 without flashing the MCU
+is not achievable.** The one thing not settled from the Quest 1 side alone is the exact controller-side behaviour of that fast
+`-1` (local decline vs. immediate radio NACK); a Phase-1 SWD session that *watches* a legacy pair attempt in the MCU's RAM/radio
+state (owner present, headset free, recovery ready) could settle it, but even the best case only helps if the Touch Plus has a
+non-ECDH acceptance path — and Meta's own v72 library (ECDH-only, no legacy left) and the Quest 3 firmware's secret "global key"
+fallback both say it does not. Unless that session surprises us, the recommendation stands: **use the Quest 2 controllers, which
+already work (section 9).** Issue #78 reflects this.
 
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
