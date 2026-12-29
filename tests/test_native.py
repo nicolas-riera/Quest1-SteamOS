@@ -141,6 +141,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_frame_hold.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_tick_lead.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_cover.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page.c", "c", ["-std=gnu11", "-lm"]),

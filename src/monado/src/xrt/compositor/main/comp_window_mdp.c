@@ -37,6 +37,7 @@
 #include "quest1_black_lift.h"
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
+#include "quest1_frame_hold.h"
 #include "quest1_refresh.h"
 #include "quest1_tone.h"
 #include "quest1_splash_fade.h"
@@ -462,6 +463,8 @@ struct mdp_direct_stats
 	uint32_t oe_n;
 	double age_ms_sum, age_ms_min, age_ms_max; //!< new frames: display time - the time their pose was predicted for
 	uint32_t age_n;
+	uint32_t age_early, age_late; //!< ... of those, half a period and more before that time, and after it
+	uint32_t waited; //!< ticks that a frame waited at for its own vsync (quest1_frame_hold.h)
 	uint32_t late;      //!< commits that returned after the next vsync: that vsync showed the previous image again
 	uint32_t late_skips; //!< ticks without a commit after one that waited in the kernel and came late (commit_late)
 	uint32_t gaps;      //!< vsync events never seen (the thread woke more than a period late)
@@ -557,6 +560,7 @@ struct mdp_direct
 	{
 		uint64_t frame;
 		int64_t time_ns;
+		int64_t first_ns; //!< when the tick after it came would have it on the panels (0: not known)
 		float q[4];
 		bool pose_valid;
 		int hud;             //!< the set of `hud` holding its head-locked overlays, -1 when they are in the frame
@@ -584,6 +588,10 @@ struct mdp_direct
 	struct q1_frame_queue queue;
 	struct q1_pose_age pose_age; //!< what driver_quest1 is told of the frames' delay
 	struct direct_frame pend_frame;
+	//! The frame on the panels while the one after it waits for its own vsync (quest1_frame_hold.h), -1 none: the layer gets it back after that
+	int keep;
+	struct direct_frame keep_frame;
+	struct q1_frame_hold hold;
 
 	//! Commits that may still show an image: until their release fence signals
 	struct
