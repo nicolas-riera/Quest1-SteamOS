@@ -826,6 +826,35 @@ session that watches a pair attempt in the MCU's RAM/radio state** (owner presen
 step. Effort is real (weeks, not an afternoon) and the payoff is uncertain, so whether to spend it on the one headset is the owner's
 call; the Quest 2 controllers remain the working option meanwhile.
 
+### 2026-12-29 (cont.): the Touch Plus's own firmware read — a host-version gate, and a legacy path in the controller
+
+The owner offered a Quest 3 firmware. Found the exact `eureka` build the recon used (`q3_53145330037100520`) on the same mirror the
+OTAs are pinned to, and pulled **only the `odm` partition by ranged reads** (repo `payload.py` + `q1net.Remote`, ~tens of MB, not the
+1.26 GB zip). Read offline, kept out of the repo. It carries the piece that was missing: **the Touch Plus's own controller firmware**,
+`ruby_prq_archive.bin` — a tar of `elk-app.bin` (the controller's main MCU, 127 KB, load base **0x14100**, stored in its `dAeH`
+header), `deerfly-app.bin` (the radio chip) and their SPL updaters — plus the Quest 3 MCU `syncboss.bin` (current ECDH) and
+unwind/symbol blobs. [V]
+
+Two strings in `elk-app` reframe the problem, away from "must inject full ECDH":
+* **`Invalid host Pulsar version detected, stopping seek`** (elk seek path). The controller, while *seeking* a host, checks the
+  **host's pulsar protocol version** and gives up if it is incompatible — a gate that fires **before** any pairing crypto. In the
+  seek-result mapping (elk 0x1492c) the internal result `0x10` is exactly this case → it logs and returns error 5. If the Quest 1's
+  2022 pulsar version is below what a Ruby PRQ requires, the controller never proceeds — which would look just like the fast
+  `fw status -1` of 2026-12-23. [R]
+* **`Must use legacy nonce for connection negotiation`** (`device_pairing_packet_handlers.c`) — the controller *does* carry a legacy
+  path in its connection negotiation. [R]
+
+So the blocker may be a **version handshake**, not a hard ECDH-only wall. That matters: bumping the pulsar version the Quest 1 MCU
+advertises (a small, volatile SWD/FPB poke) is a far smaller intervention than injecting an X25519 handshake. **Not yet confirmed** —
+open RE questions, all answerable offline from the firmwares now in hand:
+1. what pulsar version a Ruby PRQ requires at seek, and what the Quest 1 MCU advertises (find both constants);
+2. whether the elk legacy path covers initial *pairing* or only *reconnection* of an already-paired device;
+3. what exactly produces the 2022 `-1` — this version gate, or a later crypto step.
+
+If (1) shows a version gap and (2) shows legacy pairing is accepted, the route could be a small version-advertisement patch plus the
+AES-CCM key handling already mapped — no ECDH at all. The Phase-1 SWD session (watch a pair attempt) then confirms on the device.
+Firmwares held for RE in the session scratchpad only; none enters the repo.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
