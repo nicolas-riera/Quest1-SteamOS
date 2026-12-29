@@ -1,0 +1,105 @@
+--- a/drivers/gpu/msm/kgsl_iommu.c
++++ b/drivers/gpu/msm/kgsl_iommu.c
+@@ -2288,16 +2288,18 @@
+ 	return -ENOMEM;
+ }
+ 
+-static int _insert_gpuaddr(struct kgsl_pagetable *pagetable,
++/*
++ * Quest 1: @new comes from the caller, who allocated it before the lock, where
++ * reclaim can be waited for. It came from the atomic reserve under the lock: a
++ * burst of allocations empties that for an instant, and a small buffer was
++ * refused with hundreds of MB to reclaim (issue #292).
++ */
++static void _insert_gpuaddr(struct kgsl_pagetable *pagetable,
++		struct kgsl_iommu_addr_entry *new,
+ 		uint64_t gpuaddr, uint64_t size)
+ {
+ 	struct kgsl_iommu_pt *pt = pagetable->priv;
+ 	struct rb_node **node, *parent = NULL;
+-	struct kgsl_iommu_addr_entry *new =
+-		kmem_cache_alloc(addr_entry_cache, GFP_ATOMIC);
+-
+-	if (new == NULL)
+-		return -ENOMEM;
+ 
+ 	new->base = gpuaddr;
+ 	new->size = size;
+@@ -2320,8 +2322,6 @@
+ 
+ 	rb_link_node(&new->node, parent, node);
+ 	rb_insert_color(&new->node, &pt->rbtree);
+-
+-	return 0;
+ }
+ 
+ static uint64_t _get_unmapped_area(struct kgsl_pagetable *pagetable,
+@@ -2490,10 +2490,15 @@
+ {
+ 	int ret = -ENOMEM;
+ 	struct kgsl_iommu_pt *pt = pagetable->priv;
++	struct kgsl_iommu_addr_entry *new;
+ 	struct rb_node *node;
+ 
+ 	/* Make sure the requested address doesn't fall out of SVM range */
+ 	if (!iommu_addr_in_svm_ranges(pt, gpuaddr, size))
++		return -ENOMEM;
++
++	new = kmem_cache_alloc(addr_entry_cache, GFP_KERNEL);
++	if (new == NULL)
+ 		return -ENOMEM;
+ 
+ 	spin_lock(&pagetable->lock);
+@@ -2515,9 +2520,12 @@
+ 			goto out;
+ 	}
+ 
+-	ret = _insert_gpuaddr(pagetable, gpuaddr, size);
++	_insert_gpuaddr(pagetable, new, gpuaddr, size);
++	ret = 0;
+ out:
+ 	spin_unlock(&pagetable->lock);
++	if (ret)
++		kmem_cache_free(addr_entry_cache, new);
+ 	return ret;
+ }
+ 
+@@ -2526,6 +2534,7 @@
+ 		struct kgsl_memdesc *memdesc)
+ {
+ 	struct kgsl_iommu_pt *pt = pagetable->priv;
++	struct kgsl_iommu_addr_entry *new;
+ 	int ret = 0;
+ 	uint64_t addr, start, end, size;
+ 	unsigned int align;
+@@ -2548,6 +2557,10 @@
+ 		end = pt->va_end;
+ 	}
+ 
++	new = kmem_cache_alloc(addr_entry_cache, GFP_KERNEL);
++	if (new == NULL)
++		return -ENOMEM;
++
+ 	spin_lock(&pagetable->lock);
+ 
+ 	addr = _get_unmapped_area(pagetable, start, end, size, align);
+@@ -2562,14 +2575,14 @@
+ 	 * sure we aren't racing with anybody so we don't need to worry about
+ 	 * taking the lock
+ 	 */
+-	ret = _insert_gpuaddr(pagetable, addr, size);
+-	if (ret == 0) {
+-		memdesc->gpuaddr = addr;
+-		memdesc->pagetable = pagetable;
+-	}
++	_insert_gpuaddr(pagetable, new, addr, size);
++	memdesc->gpuaddr = addr;
++	memdesc->pagetable = pagetable;
+ 
+ out:
+ 	spin_unlock(&pagetable->lock);
++	if (ret)
++		kmem_cache_free(addr_entry_cache, new);
+ 	return ret;
+ }
+ 
