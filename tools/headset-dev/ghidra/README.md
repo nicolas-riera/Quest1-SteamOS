@@ -12,6 +12,10 @@ the repo, and analyse it locally.
   code) to find the logging/asserting functions.
 - **Q1Decomp.java** — decompiles the functions containing a comma-separated list of addresses
   (`argv[0]`) to `argv[1]`, and lists each function's callees so the call chain can be followed.
+- **Q1Xref.java** — the reverse of the callee list: for a comma-separated list of addresses (`argv[0]`),
+  writes to `argv[1]` every reference *to* each address (callers of a function, code that reads a global),
+  with the containing function. Used to walk up a call chain, e.g. to find which function registers a set
+  of handlers.
 
 ## Running (Ghidra 12.2 needs JDK 25)
 

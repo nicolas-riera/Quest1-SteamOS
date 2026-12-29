@@ -1035,8 +1035,71 @@ call its own DM functions over SWD to run the exchange, do the maths on the host
 After step 6 the pairing is persistent in the MCU's own whitelist, and ordinary (legacy-nonce) reconnection works with **no SWD at all** —
 SWD is needed once, for the pairing, not for use.
 
-**Still to pin before building the harness:** the Quest 1 DM **RX buffer** address; the exact `FUN_00045eec` tag ↔ Quest 1 `pkt_id` mapping;
-and the CCM nonce construction. These are the open items the next session continues from.
+The three items left open at the time of writing — the Quest 1 DM RX path, the request-framing details, and the CCM nonce — were then all
+pinned; see the next entry.
+
+### 2026-12-29 (cont.): the three open items closed, and the SWD surface shrinks [V/I]
+
+A second Ghidra pass (callers via a new `Q1Xref.java`, then the handler table and the request/stream functions on both firmwares) closed the
+three items above. The picture is now complete enough to build the harness, and smaller than it looked.
+
+**1. The CCM nonce, and a correction.** The compute-and-send step (Q3 `FUN_000481d4`) does, in order: shared secret =
+`X25519(priv@+0x01, their_pub@+0x41)` → `+0x61`; load the key (`FUN_0001b328`, which copies **16 bytes from the shared secret at `+0x61`** into
+the CCM key buffer — KEK = `shared_secret[0:16]`, no KDF, confirmed again); **fill 8 random bytes at `+0x88`**; build the plaintext
+`[4-byte header (FICR id)][16-byte PDK]` (20 bytes); AES-CCM encrypt into `+0xa1` (24 bytes = 20 + 4-byte MIC). The nonce is those **8 random
+bytes**, and the generator `FUN_00018850` (which a previous entry mis-read as a flash writer) is in fact the **nRF RNG reader** — it polls the
+RNG `VALRDY` event and reads the `VALUE` register byte by byte. After the encrypt, the 8-byte nonce is copied to `+0x99`, immediately below the
+ciphertext at `+0xa1`, so the pairing-info payload sent to the controller is the contiguous **32 bytes `[8-byte nonce][24-byte CCM(header‖PDK)+MIC]`**
+— the controller gets the nonce it needs to decrypt. [V for the layout, I that `+0x99` is the send pointer]
+
+**2. The request framing (tag ↔ pkt_id).** The pairing requests are built by Q3 `FUN_00045eec(req_type, dev, header_ptr, data_ptr, len)` and
+sent by its two callers:
+
+* `FUN_0004800c` (public-key read): `req_type = 0`, a 20-byte header that is all zero except `header[0x10..0x11] = 2000` (the reply timeout,
+  little-endian) and **`header[0x13] = 0x12`** (the tag), and `data` = our 32-byte public key.
+* `FUN_00048118` (pairing info): `req_type = 1`, header with `header[0x13] = 0x1d` (with-PDK) or `0x11` (no-PDK, when the state is 5), and
+  `data` = the 32-byte pairing-info payload from item 1.
+
+So **`req_type` (0 or 1) is the DM pkt_id / endpoint**, and the **tag** at `header[0x13]` (`0x12`/`0x1d`/`0x11`) is what the response is matched
+against. `FUN_00045eec` pushes the whole `[req_type][dev][len][20-byte header][data]` into a ring (`FUN_00022a68`) and kicks a **DM op type 8**
+transfer (`FUN_000476cc`) — the same op the Quest 1 fires for a DM transfer.
+
+**3. The Quest 1 RX path — and it is register-based, so the host already receives replies.** On the Quest 1 the DM handlers are registered by
+`FUN_000123f8` → `FUN_00010df8` from a table at `*0x12420` = `0x21144`, into the DM struct at **`0x2000a1a8`** (RAM): `+0x218` =
+`FUN_00011f0c`, `+0x214` = `FUN_00012060`, `+0x21c` = `FUN_00011f50`, `+0x220` = `FUN_00011ec0`. What those handlers do with a received packet
+is the key finding:
+
+* `FUN_00011ec0` (`+0x220`, generic DM data) assembles `[header][data]` and calls `FUN_000041e0` → **`FUN_00013324(0x8f, …)`**.
+* `FUN_00011f0c` (`+0x218`, a 32-byte payload) calls `FUN_000041d4` → **`FUN_00013324(0x90, 0xff, …, 0x29)`**.
+* `FUN_00011f50` (`+0x21c`) is the connect-completion handler (sets a status + done flag).
+
+`FUN_00013324(reg, flag, data, len)` builds `[reg][flag][len][data]` and enqueues it **onto the stream the host reads** (`/dev/syncboss0`) —
+exactly the `01 03 00 [reg][seq][len][data]` replies that `sbtrace` captured. In other words **a DM reply is delivered to the host
+automatically, tagged by a register id** (`0x8f` for generic DM data, `0x90` for device info). There is no separate "RX buffer to read over
+SWD": the reply flows to the host on the normal stream.
+
+The Quest 1 also already has the **tag-framed request primitive** itself — `FUN_00012440(req_type, dev, header_ptr, data_ptr, len)`, the exact
+counterpart of Q3's `FUN_00045eec` (same `[req_type][dev][len][header][data]` layout, pushed to a ring `DAT_0001254c`, kicked by
+`FUN_00004260`). Today it is reached only from the legacy pair worker (`FUN_00001ffc` → `FUN_00012440(1, dev, …, 0x14)`), with the type byte at
+`header[0x12]` rather than Q3's `header[0x13]` — a one-byte layout difference between the firmware versions, to confirm on the wire.
+
+**What this does to the plan.** The SWD surface is smaller than the earlier entry assumed. Of the three things a pairing needs:
+
+* **Send the ECDH requests** — the *only* real gap. The host command interface has no raw/tag-framed DM send (only the high-level pair command
+  `0xca`, which the MCU refuses for a secure-pairing device). So this is what SWD does: call `FUN_00012440` (preferred — it does the framing and
+  reply-correlation) or the lower `FUN_00010f44`, to push our public-key and pairing-info requests.
+* **Read the replies** — **not a gap.** They arrive on the host stream tagged `0x8f`/`0x90` (`FUN_00013324`). The host just reads them; no SWD,
+  no breakpoint, no hunting a RAM buffer.
+* **Inject the derived key** — a gap. No host command sets a per-device AES key to a value we choose. SWD writes the 16-byte PDK as the live CCM
+  key (`FUN_0000eb1c`) and stores it in the whitelist (`FUN_00012f64`) so the connection survives.
+
+So the harness is: **over SWD, call `FUN_00012440` to send the two ECDH requests; read the controller's replies from the normal
+`/dev/syncboss0` stream; do X25519 + AES-CCM on the host; over SWD, inject the PDK with `FUN_0000eb1c` + `FUN_00012f64`.** Flash is never
+written. The handful of things left are live-only: the tag's wire offset (`0x12` vs `0x13`), the exact controller endpoint the requests must
+target, and confirming that an SWD-injected `FUN_00012440` request has its reply routed to the stream like a firmware-issued one.
+
+Tooling committed for this pass: `tools/headset-dev/ghidra/Q1Xref.java` (headless caller/data-reference finder, the companion to `Q1Dump`/
+`Q1Decomp`).
 
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
