@@ -197,6 +197,50 @@ static int cm_reg_write(uint32_t n,uint32_t val){
     return wait_dhcsr(S_REGRDY,100);
 }
 
+/* ---- FPB (Flash Patch and Breakpoint), FPBv1 on Cortex-M4 ---------------- */
+#define FP_CTRL  0xE0002000u
+#define FP_COMP0 0xE0002008u
+
+static void fpb_enable(void){ mem_write(FP_CTRL, (1u<<1)|(1u<<0)); } /* KEY|ENABLE */
+static void fpb_disable(void){ mem_write(FP_CTRL, (1u<<1)); }        /* KEY, ENABLE=0 */
+/* Break when PC reaches a flash address (0x00000000..0x1FFFFFFF). */
+static void fpb_set(uint32_t idx,uint32_t addr){
+    uint32_t replace = (addr & 2u) ? 2u : 1u;   /* upper / lower halfword */
+    uint32_t comp = (addr & 0x1FFFFFFCu) | (replace<<30) | 1u;
+    mem_write(FP_COMP0 + 4u*idx, comp);
+}
+static void fpb_clear(uint32_t idx){ mem_write(FP_COMP0 + 4u*idx, 0); }
+
+/* ---- Call an MCU function over SWD --------------------------------------- */
+/* Halt, save r0-r15+xPSR, set the arguments, point LR at a flash 'trap'
+ * address (FPB breakpoint) and PC at the function, resume, catch the return,
+ * read R0, then restore the full context. The core's mode (IPSR) is left as it
+ * was -- the function runs in the interrupted context and the restore resumes
+ * it cleanly; SP is reused (the real stack has ample headroom). 'trap' must be
+ * a flash code address the function will reach only on return. Returns 1 if the
+ * trap was hit; *ret = R0. On timeout the core is forced halted and restored. */
+static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3,
+                   uint32_t trap,uint32_t*ret){
+    if(!cm_halt()) return 0;
+    uint32_t save[17];
+    for(uint32_t n=0;n<=16;n++){ if(!cm_reg_read(n,&save[n])) return 0; }
+    cm_reg_write(0,a0); cm_reg_write(1,a1); cm_reg_write(2,a2); cm_reg_write(3,a3);
+    cm_reg_write(14, trap|1u);   /* LR -> trap (Thumb) */
+    cm_reg_write(15, func|1u);   /* PC -> function entry (Thumb) */
+    /* xPSR left as saved (Thumb bit already set, IPSR preserved) */
+    fpb_enable(); fpb_set(0, trap);
+    cm_run();
+    int ok = wait_dhcsr(S_HALT, 4000);
+    if(!ok) cm_halt();           /* force halt if it did not return in time */
+    fpb_clear(0); fpb_disable();
+    uint32_t pc=0,r0=0;
+    cm_reg_read(15,&pc); cm_reg_read(0,&r0);
+    int hit = ok && ((pc & ~1u)==(trap & ~1u));
+    for(uint32_t n=0;n<=16;n++) cm_reg_write(n, save[n]);  /* restore context */
+    if(ret)*ret=r0;
+    return hit;
+}
+
 /* ---- CLI ---------------------------------------------------------------- */
 static const char *REGNAME[] = {
     "r0","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12",
@@ -224,7 +268,9 @@ static void usage(void){
       "  run               resume the core\n"
       "  regw N VAL        halt, write core register N (0-12 r0-r12,13 sp,14 lr,15 pc), resume\n"
       "  mem ADDR [N]      read N (default 1) words from ADDR\n"
-      "  memw ADDR VAL     write one word (DANGEROUS; RAM/registers only)\n");
+      "  memw ADDR VAL     write one word (DANGEROUS; RAM/registers only)\n"
+      "  selftest          call a `bx lr` with a sentinel in R0: proves the call mechanism, no side effects\n"
+      "  call FUNC [a0 a1 a2 a3] [--trap T]  call an MCU function, print R0 (resumes after)\n");
 }
 
 int main(int argc,char**argv){
@@ -281,6 +327,30 @@ int main(int argc,char**argv){
                    n, v, w?"ok":"timeout", rb, r?"":" <read failed>");
             cm_run(); printf("resumed\n");
         }
+    }
+    else if(!strcmp(verb,"selftest")){
+        /* Call a `bx lr` (flash 0x004b6) with a sentinel in R0, trapping the
+         * return at another `bx lr` (0x004be). Proves set-args/run/trap/read-R0
+         * with zero side effects, then restores and resumes. */
+        uint32_t sentinel=0x51a4b0adu, r0=0;
+        int hit=cm_call(0x004b6, sentinel,0,0,0, 0x004be, &r0);
+        printf("selftest: hit_trap=%d  R0=0x%08x (expected 0x%08x) -> %s\n",
+               hit, r0, sentinel, (hit && r0==sentinel)?"PASS":"FAIL");
+        cm_run(); printf("resumed\n");
+        if(!(hit && r0==sentinel)) rc=1;
+    }
+    else if(!strcmp(verb,"call")){
+        if(argc<3){ usage(); rc=2; goto done; }
+        uint32_t func=parse_u32(argv[2]);
+        uint32_t a[4]={0,0,0,0};
+        for(int i=0;i<4 && 3+i<argc;i++) a[i]=parse_u32(argv[3+i]);
+        uint32_t trap = argc>7 ? parse_u32(argv[7]) : 0x004be; /* default: a flash `bx lr` */
+        uint32_t r0=0;
+        int hit=cm_call(func, a[0],a[1],a[2],a[3], trap, &r0);
+        printf("call 0x%08x(0x%x,0x%x,0x%x,0x%x) -> hit_trap=%d R0=0x%08x\n",
+               func, a[0],a[1],a[2],a[3], hit, r0);
+        cm_run(); printf("resumed\n");
+        if(!hit) rc=1;
     }
     else if(!strcmp(verb,"mem")){
         if(argc<3){ usage(); rc=2; goto done; }

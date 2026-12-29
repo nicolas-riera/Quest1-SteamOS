@@ -1206,6 +1206,21 @@ So the debug layer — the foundation of the SWD-RPC — is proven on hardware, 
 the handshake, which halts and resumes around each DM call). Next (Step 2, offline then a short live check): add the FPB breakpoint and the
 call-a-function step, then locate a free RAM scratch area from the map for staging the arguments.
 
+### 2026-12-29 (cont.): Step 2 done on the device — calling an MCU function over SWD works [V]
+
+`swdrpc` gained a `cm_call`: halt, save `r0`–`r15`+`xPSR`, set the arguments in `r0`–`r3`, point `LR` at a flash "trap" address and set an FPB
+(Flash Patch and Breakpoint, FPBv1) comparator there, point `PC` at the function, resume, catch the return at the trap, read `R0`, then restore
+the whole context and resume. It does not change the core's mode (`IPSR`) and reuses the live stack (which has ample headroom), so the
+interrupted firmware resumes cleanly. No flash is written (the FPB breaks in place).
+
+Validated on the device with two zero-side-effect calls into existing flash instructions: a `bx lr` with a sentinel in `R0`
+(`hit_trap=1, R0` preserved — proves set-args/run/trap/read-`R0`/restore), and a `mov r0,r1; bx lr` called with `(0xdead, 0xbeef)` returning
+`R0 = 0xbeef` (proves argument passing through `R0`/`R1`). Tracking survived both (the sensors HAL and `q1trackd` kept their PIDs, Monado active).
+
+So we can now call the Quest 1 MCU's own functions over SWD. What is left for the handshake: pass a fifth argument on the stack (`FUN_00012440`
+takes five), and stage the 20-byte header and the pubkey/payload buffers in a free RAM scratch area to pass their addresses — then the runbook's
+DM calls (`FUN_00012b50` connect, `FUN_00012440` send, `FUN_0000eb1c` key, `FUN_00012f64` whitelist) can be driven.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
