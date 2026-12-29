@@ -695,6 +695,35 @@ So the Touch Plus does not take the exchange the Quest 1's SyncBoss offers, and 
 project does not write. Closed on the host's side. The entry was unpaired and the previous library put back. libq1jedi does not
 use `q1touchplus.h`: with the entry in, Steam's page would list a controller that cannot work.
 
+### 2026-12-29: a path that is not the host and not a flash — the SWD debug port (issue #78 reopened)
+
+The 2026-12-23 entries closed (a) "on the host's side" and treated the SyncBoss MCU firmware as untouchable because **writing it (flashing) is out** (AGENTS.md section 2, and it risks bricking the one headset). That overlooked a third thing, between "host software" and "flash the MCU": the nRF52's **SWD debug port**, which the Quest 1 kernel already drives. Read in the public GPL kernel (`facebookincubator/oculus-linux-kernel`, the commit `tools/build-boot.sh` pins), nothing of Meta's copied; not yet tried on the headset. [V] = read in the public source, [I] = inferred.
+
+**The channel exists and our build has it.** [V]
+
+* `drivers/staging/oculus/mcu/swd/` is a full ARM CoreSight SW-DP driver, bit-banged over three GPIOs (`oculus,swd-clk`, `oculus,swd-io`, `oculus,pin-reset`). `swd.c` exports, in-kernel: `swd_memory_read`/`swd_memory_write` (**raw read/write of any 32-bit address** via MEM-AP: RAM, core registers, peripherals — not only flash), `swd_halt` (DHCSR), `swd_reset` (AIRCR), and CTRL-AP access (`ERASEALL`, `APPROTECTSTATUS`). It binds to DT `oculus,swd`, a child of `oculus,syncboss`, and inherits the parent's `is_busy`.
+* Our SteamOS kernel is configured from `recon/kernel.config` (which has `CONFIG_OCULUS_SWD_SYNCBOSS=y`) + `kernel/steamos.config` (`tools/build-boot.sh`, the real-kernel branch), so the driver **is compiled into our build**.
+* The `oculus,syncboss`/`oculus,swd` DT nodes are **not** in the public DTS (the whole `apq8098-v2.1-svr20` include chain, SoC base and pinctrl included, has zero mentions): they live in Meta's unpublished `internal/`/dtbo overlay, present at run time on the device. The `swd` node is in the **retail** DT because Meta field-updates the SyncBoss firmware through this very driver (sysfs `update_firmware`, `oculus,fw-path = "syncboss.bin"`). [I, strong]
+
+**MEM-AP (raw memory) access is open: APPROTECT is disabled.** [V] On nRF52, APPROTECT blocks MEM-AP and leaves only CTRL-AP ERASEALL. But `syncboss_swd_ops.c` updates firmware by **page erase + MEM-AP program** (`syncboss_swd_erase_app`, `syncboss_swd_write_chunk`), never ERASEALL, and `syncboss_swd_finalize` notes *"In Meta OS, we've just completed an update without ERASEALL"*. Page program only works with APPROTECT disabled, so raw `swd_memory_read`/`write` answer on these units.
+
+**What this does and does not buy (honest).**
+
+* It is a **volatile** door: halt + write-RAM/core-regs + run uses no flash (NVMC untouched); a power cycle reverts everything. It is **not flashing** — so no permanent brick, a far lower risk than the flash the owner wants to avoid. This is the "without flashing the MCU" access asked for (2026-12-29).
+* It does **not** by itself make a Touch Plus pair. It turns "impossible on the host" into "reverse-engineer Meta's per-device ECDH link pairing in the 2022 nRF firmware, then either drive the firmware's handshake from the host by poking its RAM over SWD, or inject a host-computed session key into a key register the firmware's own AES already uses." Linux does ECDH trivially; the radio is the MCU's.
+* **Decisive unknown:** does the stock firmware have **keyable AES link crypto** (just missing the ECDH key agreement), or no link crypto at all? If none, the only SWD route is a volatile *custom* pulsar firmware — which would displace the firmware that also runs the **headset IMU and camera sync**, so it is not realistic. Answered by disassembling `syncboss.bin` (sha1 `464ab56f…`): look for the nRF AES **ECB** (`0x4000E000`) / **CCM** (`0x4000F000`) peripherals in the pulsar/pairing path and for a "set link key" command.
+* The steady-state link is ~500 Hz and (per v72's "per-device keys") encrypted; it must be crypted **in the MCU** in real time. SWD bit-banged over GPIO is far too slow to sit in that loop, so only the **pairing handshake** (a few round-trips) can tolerate the host in the loop, never the data stream.
+
+**Staged plan, read-only first, each step reversible, nothing flashed.**
+
+0. **Read-only on the headset** (needs ssh; the owner's install changed its host key, my key is not authorized yet): confirm the driver bound — `/sys/bus/platform/drivers/oculus_swd/`, the `update_status` attribute — and the DT node under `/proc/device-tree`; confirm `CONFIG_OCULUS_SWD_SYNCBOSS=y` in the running `.config`.
+1. **A read-only SWD diagnostic** (a small, test-only addition to the swd driver, `tools/headset-dev/`): attach to the **running** core without halting it, read CTRL-AP `APPROTECTSTATUS` + FICR `PART`/`VARIANT`, and dump nRF flash/RAM via MEM-AP. This both proves the channel **and yields `syncboss.bin` directly** (no OTA needed), and can watch the pairing attempt in situ. Run with the owner, headset free, recovery ready: a bad SWD poke can hang the MCU (watchdog → reboot into Android, AGENTS.md section 2) — recoverable by power cycle, no brick.
+2. **Offline RE** of the dumped firmware: the crypto capability above, the pairing state machine and its RAM buffers, and the full MCU command table.
+3. **If keyable AES:** host-assisted ECDH pairing over SWD + key injection; then the data path already written (`q1touchplus.h`, `src/q1track/q1jedi.c` integration in section 10), tracking (the 8-LED Ruby model), and SteamVR (`controller_kind.h`, already done for device type 11).
+4. **If no keyable AES:** the route is effectively closed short of changing the MCU firmware, which this project will not do; prefer the Quest 2 controllers, which already work (section 9).
+
+Nothing above writes the headset or commits a Meta file; a dumped `syncboss.bin` is read for interoperability and kept out of the repository.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
