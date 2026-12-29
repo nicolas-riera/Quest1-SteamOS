@@ -159,6 +159,10 @@ read (256 KB or more) with a mapping of an aligned copy, made once in `~/.cache/
 1 GB of copies, none with less than 1 GB free on the disk, and the plain read if anything fails. `QUEST1_PE_MAP=0` switches it off. `q1-sndsim` needs it:
 it knows the module by the copy's name.
 
+**The wait for controllers.** Wine's controller driver waits in SDL, which without a window looks for events and sleeps 1 ms, over and over: 1117
+wake-ups a second, 5.6 % of a core beside Sopwith VR (2026-12-27). `quest1_games_sdl.h` makes such a sleep of SDL's own 4 ms. A VR game's
+controllers come through SteamVR, not this way.
+
 **Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
 (`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each
 of its heaps (`MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_`, 1 MB).
