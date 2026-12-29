@@ -16,6 +16,19 @@ the repo, and analyse it locally.
   writes to `argv[1]` every reference *to* each address (callers of a function, code that reads a global),
   with the containing function. Used to walk up a call chain, e.g. to find which function registers a set
   of handlers.
+- **Q1Force.java** — for code Ghidra left unanalyzed because it is reached only through a function pointer
+  (common in the HSM-driven controller firmware): for each address in `argv[0]` it removes any stray
+  tail-functions in range, force-disassembles Thumb, creates a function there and decompiles it to
+  `argv[1]`. Pair it with `findfn.py`, which finds the real function start to pass here.
+- **findfn.py** (capstone) — finds the enclosing Thumb function's start for a target address by scanning
+  backward for a `push {…,lr}` prologue and rejecting any candidate that returns before the target. Set
+  `FWBIN` to the image and `FWBASE` to its load address (`0x14000` for the Touch Plus `elk-app.bin`, `0`
+  for the Quest 1 `syncboss.bin`). The firmware is Meta's — supply your own copy, keep it out of the repo.
+- **ctx.py** (no deps) — dumps bytes, resolves a 32-bit data cross-reference (`xref <value>`) or reads a
+  string (`str <vaddr>`) in the raw image, to check a literal pool or pointer by hand. Same `FWBIN`/`FWBASE`.
+
+The workflow for a function pointer target: `Q1Xref.java` or a string search finds the reference site →
+`findfn.py <site>` finds the function start → `Q1Force.java <start>` force-decompiles it.
 
 ## Running (Ghidra 12.2 needs JDK 25)
 

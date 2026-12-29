@@ -1285,6 +1285,40 @@ the core resumes to normal and the HAL takes over), so the `touchpair/` X25519 +
 → breakpoint-capture the reply → derive the key on the host → send the pairing info → inject the PDK (`FUN_0000eb1c`) and whitelist it
 (`FUN_000040d8` → `FUN_00012f64`), which is what makes the pairing persist so the HAL reconnects the controller normally afterwards.
 
+### 2026-12-30: forcing the controller's hidden code open, and reading the Quest 1's advertised Pulsar version live [I/V]
+
+The controller is silent after a DM connect (previous subsection). To stop guessing I went after the two questions that the strings pointed at —
+the host-version gate ("Invalid host Pulsar version detected, stopping seek") and the connection negotiation — in the controller firmware itself.
+
+**The obstacle and the tool.** The firmware is HSM- and function-pointer-driven: the functions that hold the answers are never reached by a direct
+call, so Ghidra's auto-analysis leaves them as raw data. Three small RE helpers now live beside the others
+([tools/headset-dev/ghidra/](../tools/headset-dev/ghidra/)): `Q1Force.java` force-disassembles a range, creates a function there and decompiles it
+(removing any stray tail-functions first); `findfn.py` finds the enclosing function's start by scanning backward for the Thumb `push {…,lr}` prologue
+and rejecting any candidate that returns before the target; `ctx.py` dumps bytes, resolves literal-pool data cross-references and reads strings
+(`file_offset = vaddr − 0x14000` for elk-app, `− 0` for the Quest 1 image).
+
+**Corrections to earlier reads.** Two things in the 2026-12-29 notes were over-reads and are retracted. (1) The reference "at 0x14980" to the version
+string is a **literal pool**, not code; the string is logged by a small reason→event mapper at `0x1492c`. (2) `FUN_00014984`, whose switch handles
+`{7, 8, 9, 13, 17, 19, 23}`, is the **HSM dispatch** (`hsm.c` — its asserts say "same_state_transition", "is_valid_state"); those numbers are **HSM
+event codes dispatched through a vtable function pointer** (it has no direct caller), **not** a list of accepted Pulsar versions, and the `0x12` seen
+near the version error is a **reason code, not a version threshold** — the Pulsar CL version is a 4-bit nibble (max 15), so 18 cannot be a version.
+The controller's connection-negotiation state machine is `FUN_00024ab4` (the "legacy nonce" assert lives there); it builds a nego/beacon packet from
+a timing value. Whether the Touch Plus's seek accepts a given host version is **still not resolvable statically** — every path is fn-pointer/HSM.
+
+**So I read the Quest 1's advertised version from the live MCU instead** — a read-only SWD access that needs **no controller and no pairing mode**
+(unbind `oculus_swd`, `swdrpc mem …`, rebind; tracking verified active afterwards). On the host side the Quest 1's `prepare_beacon_handler` is
+`FUN_0000d2b4` (it is `*(DAT_0000f250)[0]`, read live). It writes the outgoing beacon as byte[0] = type and **byte[1], low nibble = the Pulsar
+connection-layer version**, which it takes from `FUN_0000d6bc()` = `*(uint32_t*)0x20008b68`. The live read is **`0x20008b68 = 7`**: the Quest 1
+advertises **Pulsar CL version 7**. Important context: the **Quest 2 controllers connect to this headset fine at version 7** (they are paired and
+connected live), so version 7 is a valid, working host version for at least the Quest 2 Touch. The question therefore narrows to whether the Touch
+Plus's seek accepts host version 7 or demands a higher one.
+
+**The next experiment is live and targeted, not blind.** Over SWD, patch `0x20008b68` to a higher nibble (so the beacon advertises a higher CL
+version), then connect + send the pubkey + capture. If the controller then replies, the version gate is confirmed and the exact value it wants can be
+pinned; if it stays silent, the version is not the wall and the remaining hypotheses are that the request is not actually transmitted over the radio,
+or that the controller's ECDH responder is not armed by a plain (non-pairing) connection. It is RAM-only and reversible (write 7 back), and ends with
+`swdrpc detach` + a HAL restart as every SWD session does. This needs the Touch Plus in pairing mode — the one place the work pauses for the user.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
