@@ -16,7 +16,7 @@ import contextlib, fnmatch, hashlib, io, json, lzma, os, re, shutil, stat, subpr
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
-from q1net import Error, NoRoom, fetch, fetch_any, log, read_url, sha256_file
+from q1net import Error, NoRoom, Remote, fetch, fetch_any, log, read_url, sha256_file
 from sysroot import MANIFEST, OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
 
 SENSE = "usr/lib/quest1/rendermodels"  # the PS VR2 Sense controllers' models (sources.json, sense_models)
@@ -33,7 +33,7 @@ SOURCES = {"holo": "holo_rootfs", "pkgs": "holo_packages", "frame": "steam_frame
 RELEASE = ("native-arm64.tar.zst", "boot-native-holo.img")  # our own files that a version is made of, beside its source tree
 
 # What an install goes on without when its server does not answer: (key in sources.json, the file that says it is there). complete() gets it later
-LATER = (("charger_font", "usr/lib/quest1/charger.ttf"), ("sense_models", SENSE + "/models.zip"))
+LATER = (("charger_font", "usr/lib/quest1/charger.ttf"), ("sense_models", SENSE + "/models.zip"), ("frame_hud", "usr/lib/quest1/mangoapp/mangoapp"))
 
 MARGIN = 400 << 20  # room left to the system in use while an update is made
 
@@ -43,13 +43,13 @@ def text_lines(path):
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
 
 
-def put_whole(src, dest):
+def put_whole(src, dest, mode=0o644):
     """A copy of src that has its name only once it is on the disk, whole. A new file: other versions of the system can share the one before."""
     with open(src, "rb") as a, open(dest + ".q1new", "wb") as b:
         shutil.copyfileobj(a, b, 1 << 20)
         b.flush()
         os.fsync(b.fileno())
-    os.chmod(dest + ".q1new", 0o644)
+    os.chmod(dest + ".q1new", mode)
     os.replace(dest + ".q1new", dest)
 
 
@@ -63,20 +63,80 @@ def complete(root, src, dl, guard=contextlib.nullcontext):
     for key in missing(root):
         s, rel = src[key], dict(LATER)[key]
         try:
-            f = fetch_any([s["url"]] + s["mirrors"], os.path.join(dl, key), s["sha256"], s["size"])
-        except (Error, OSError) as e:
+            f = frame_hud(src, dl) if key == "frame_hud" else fetch_any([s["url"]] + s["mirrors"], os.path.join(dl, key), s["sha256"], s["size"])
+        except (Error, frame_ota.Error, btrfsread.Error, OSError) as e:
             log("%s: %s; tried again later" % (key, e))
             continue
         with guard():
             if key == "sense_models":
                 Context.put_sense_models(f, root)
                 link_sense_models(root)
+            elif key == "frame_hud":
+                put_frame_hud(f, root)
             else:
                 os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
                 put_whole(f, os.path.join(root, rel))
-        os.remove(f)
+        rmtree(f)
         log("%s: here now" % key)
     return missing(root)
+
+
+@contextlib.contextmanager
+def frame_image(s, dl, net, **how):
+    """The Steam Frame's system as (btrfsread.Image, its reader): what is read of it is what is downloaded."""
+    name = "deckard-%s-%s.raucb" % (s["buildid"], s["version"])
+    raucb = fetch(s["base"] + s["buildid"] + "/" + name, os.path.join(dl, name), s["raucb_sha256"])
+    r, text = frame_ota.rootfs(s, raucb, net, **how)
+    try:
+        log("Steam Frame %s: %s" % (s["version"], frame_ota.manifest_value(text, "update", "version")))
+        yield btrfsread.Image(r), r
+    finally:
+        r.close()
+    os.remove(raucb)
+
+
+def frame_hud(src, dl, before=None, im=None):
+    """The Frame's performance overlay as a folder in dl, each file checked. before: a version of the system that can have them already;
+    im: the Frame's image when it is open anyway."""
+    to = os.path.join(dl, "frame_hud")
+
+    def good(p, f):
+        return os.path.isfile(p) and os.path.getsize(p) == f["size"] and sha256_file(p) == f["sha256"]
+
+    def take(im, left):
+        for f in left:
+            p = os.path.join(to, f["to"])
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as h:
+                h.write(im.read_file("/" + f["from"]))
+            if not good(p, f):
+                raise Error("%s is not the one that sources.json pins" % f["from"])
+    left = []
+    for f in src["frame_hud"]["files"]:
+        p, has = os.path.join(to, f["to"]), before and os.path.join(before, os.path.dirname(dict(LATER)["frame_hud"]), f["to"])
+        if good(p, f):
+            continue
+        if has and good(has, f):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            shutil.copyfile(has, p)
+        else:
+            left.append(f)
+    if left and im:
+        take(im, left)
+    elif left:
+        with frame_image(src["steam_frame_ota"], dl, Remote(), threads=16, ahead=16, cache=32) as (im, _):
+            take(im, left)
+    return to
+
+
+def put_frame_hud(folder, root):
+    """Into the system root; the program last: it says that all of it is there."""
+    prog = os.path.join(root, dict(LATER)["frame_hud"])
+    rmtree(os.path.dirname(prog))
+    os.makedirs(os.path.join(os.path.dirname(prog), "lib"))
+    for n in sorted(os.listdir(os.path.join(folder, "lib"))):
+        put_whole(os.path.join(folder, "lib", n), os.path.join(os.path.dirname(prog), "lib", n), 0o755)
+    put_whole(os.path.join(folder, "mangoapp"), prog, 0o755)
 
 
 def link_sense_models(root):
@@ -493,16 +553,11 @@ class Context:
 
     def frame(self, prog):
         s = self.src["steam_frame_ota"]
-        name = "deckard-%s-%s.raucb" % (s["buildid"], s["version"])
-        raucb = fetch(s["base"] + s["buildid"] + "/" + name, os.path.join(self.dl, name), s["raucb_sha256"])
         # Valve's server takes up to 0.8 s for a piece that nobody asked for lately, at any speed of the line: many are asked for at
         # once. On the headset (2026-12-23), a piece came every 34 ms with 16 connections, 10 with 64, 4 with 64 and 256 asked for
         # ahead, 45 with 128. A system in use keeps its memory.
-        r, text = frame_ota.rootfs(s, raucb, self.net, **({"threads": 32, "ahead": 96, "cache": 32} if self.live else
-                                                          {"threads": 64, "ahead": 256, "cache": 512}))
-        try:
-            im = btrfsread.Image(r)
-            log("Steam Frame %s: %s" % (s["version"], frame_ota.manifest_value(text, "update", "version")))
+        how = {"threads": 32, "ahead": 96, "cache": 32} if self.live else {"threads": 64, "ahead": 256, "cache": 512}
+        with frame_image(s, self.dl, self.net, **how) as (im, r):
             files = {}
             self.tree_in(im.tree_entries(im.lookup("/opt/steamvr")), "opt/steamvr", r, prog,
                          lambda p: any(p == x or p.startswith(x + "/") for x in s["steamvr_without"]))
@@ -513,9 +568,7 @@ class Context:
                     files["usr/local/lib/" + f] = child
             files.update(self.kde_presets(im))
             self.place("frame", files, im.copy)
-        finally:
-            r.close()
-        os.remove(raucb)
+            self.hud(im)  # for ours(): the image is open here
 
     # the Frame's own copy is replaced by ours (device/steamos-nested-desktop in /usr/local/bin), it has no sddm, and the
     # theme service only tells the Frame apart from the Deck: device/holo-desktop.sh does its job
@@ -732,7 +785,7 @@ class Context:
         d = self.dir
         native = self.ours_file("native-arm64.tar.zst")
         prog.total = os.path.getsize(native) * 3
-        font, sense = self.charger_font(), self.sense_models()
+        font, sense, hud = self.charger_font(), self.sense_models(), self.hud()
         rec = self.ours_record()
         known = {**rec["created"], **rec["modified"]}
         with self.sr.root(self.vid, layer=True) as m:
@@ -757,6 +810,8 @@ class Context:
                 shutil.copyfile(font, os.path.join(m, "usr/lib/quest1/charger.ttf"))
             if sense:
                 self.put_sense_models(sense, m)
+            if hud:
+                put_frame_hud(hud, m)
             dev = "/run/q1src/device/"
             enter(m, "/bin/bash", "-e", dev + "native-setup.sh", tree=self.tree)
             enter(m, "/bin/sh", "-e", dev + "holo-steamvr.sh", "install", tree=self.tree)
@@ -780,6 +835,15 @@ class Context:
             raise
         except (Error, OSError) as e:
             log("the charge screen's font: %s; without it" % e)
+
+    def hud(self, im=None):
+        """The Frame's performance overlay, or None: q1-perfhud has numbers of its own, so Valve's server never stops an install for it."""
+        try:
+            return frame_hud(self.src, self.dl, self.dir, im)
+        except NoRoom:
+            raise
+        except (Error, frame_ota.Error, btrfsread.Error, OSError) as e:
+            log("the Frame's performance overlay: %s; without it" % e)
 
     def sense_models(self):
         """The PS VR2 Sense's render models (a zip), or None: the driver shows the Touch's then, so their server never stops an install."""

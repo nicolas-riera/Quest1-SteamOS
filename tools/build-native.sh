@@ -273,7 +273,7 @@ g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -o $D/usr/local/bin/q1-ptp
 g++ -std=c++17 -O2 -fPIC -shared -o $D/usr/local/lib/libq1trackedcam.so q1_trackedcam_shim.cpp -I$S/openvr/headers -ldl
 # Steam's Performance Overlay Level as a head-locked overlay (device/holo-frame-perf.sh)
 cd "$R/src/q1perfhud"
-g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR -ldl
+g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR -ldl -lX11 -lXext
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
