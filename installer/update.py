@@ -395,7 +395,7 @@ def looked_at(dev):
                 yield None
                 return
             sr = Sysroot(t)
-            if opts == base[0] or (is_file and opts == "loop," + base[0]):
+            if opts == (("loop," if is_file else "") + "ro,noatime"):
                 yield sr
                 return
             ours = os.path.isdir(sr.p(Q)) or sr.valid(LEGACY)
