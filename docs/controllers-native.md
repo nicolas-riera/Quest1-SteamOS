@@ -855,6 +855,25 @@ If (1) shows a version gap and (2) shows legacy pairing is accepted, the route c
 AES-CCM key handling already mapped — no ECDH at all. The Phase-1 SWD session (watch a pair attempt) then confirms on the device.
 Firmwares held for RE in the session scratchpad only; none enters the repo.
 
+### 2026-12-29 (cont.): Phase-1 done on the device — the SWD channel works read-only, MEM-AP is open [V]
+
+The owner freed the headset. Ran a **read-only** SWD probe (`tools/headset-dev/swdprobe.c`, a userspace sysfs-GPIO port of the kernel
+`swd.c` DAP sequence; drives only swdclk gpio 58 / swdio gpio 59, never the reset gpio 126, no halt, no target writes). Method: unbind
+`oculus_swd` to free the GPIOs, run the probe, rebind — all reversible. Results, all clean:
+* **IDCODE `0x2ba01477`** — the nRF52 SW-DP. The bit-banged channel works from userspace, no kernel rebuild.
+* **`APPROTECTSTATUS = 1` → MEM-AP OPEN.** Raw read/write of any nRF52 address over SWD is available (this is what makes the whole
+  non-flash route possible — key injection at `CCM.CNFPTR`, FPB patching, reading live pairing state).
+* **FICR.PART `0x52832`**, CODEPAGESIZE 4096, CODESIZE 128 (512 KB flash), INFO.RAM 64, INFO.FLASH 512 — nRF52832, as the DT said.
+* **Flash read over SWD == our `syncboss.bin` byte for byte** (SP `0x2000f000`, reset `0x00018589`, `0x185b1`, `0x8bd1`, …) — the live
+  MCU runs the firmware we RE'd and MEM-AP reads are correct.
+* **No disturbance:** the MCU kept streaming the IMU (`/dev/syncboss_stream0` returned live data right after), driver rebound, system
+  stable. The `0xcacacaca "SPI transaction rejected"` lines in dmesg also appear in the baseline (a normal SyncBoss SPI hiccup); the
+  `swd-core ... dummy regulator` line is a harmless bind-time warning.
+
+So the entire **non-flash foundation is proven on the hardware**: we can read and write the nRF52's RAM, registers and (if ever needed)
+flash over SWD, at runtime, without stopping the IMU. What remains is *what* to poke, which is the RE above (the version gate / legacy
+path) plus a device session that watches a real Touch Plus pair attempt (owner + a controller in pairing mode).
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the

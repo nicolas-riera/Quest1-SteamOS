@@ -401,3 +401,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   shows the panels as if worn (as `QUEST1_IGNORE_PROX=1`), without a restart.
 - `multimodal_try.py check|run|undo` (on the headset, as root, worn): the first try of controllers and hands at once (a camera mux
   configuration of ours bound over Meta's, numbers per step, all undone); docs/hand-tracking.md, "Multimodal: the first try".
+- `swdprobe.c` (on the headset, as root; `gcc -O2 -o swdprobe swdprobe.c`): a **read-only** SWD/DAP probe of the SyncBoss nRF52832,
+  bit-banged over sysfs GPIO (swdclk gpio 58, swdio gpio 59; never the reset gpio 126). Reads IDCODE, CTRL-AP APPROTECTSTATUS, FICR and
+  MEM-AP memory; no halt, no reset, no target writes. Run it with `oculus_swd` unbound so the GPIOs are free, then rebind:
+  `echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/unbind; ./swdprobe; echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/bind`.
+  Used to prove the non-flash SWD route for Touch Plus (docs/controllers-native.md §10). GPL-2.0, a userspace port of the kernel swd.c.
