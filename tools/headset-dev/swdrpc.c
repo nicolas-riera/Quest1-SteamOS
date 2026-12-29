@@ -57,38 +57,47 @@ static void turnaround(void){ (void)wire_read(); }
 #define DP 0
 #define AP 1
 
-/* SWD request header; returns 1 if the target acked OK. */
+/* SWD request header; returns 1 on OK ack. Retries on WAIT and realigns with a
+ * turnaround on a non-OK ack (exactly swdprobe.c — the nRF52 DP WAITs often, and
+ * skipping the retry/turnaround desyncs the bit framing: every later read then
+ * returns 0xffffffff with a parity error). */
 static int wire_header(int read,int apndp,uint8_t reg){
-    int a2=(reg>>2)&1, a3=(reg>>3)&1;
-    int parity=apndp^read^a2^a3;
-    wire_write(1);           /* start */
-    wire_write(apndp);
-    wire_write(read);
-    wire_write(a2);
-    wire_write(a3);
-    wire_write(parity);
-    wire_write(0);           /* stop */
-    wire_write(1);           /* park */
-    turnaround();
-    int ack0=wire_read(), ack1=wire_read(), ack2=wire_read();
-    return (ack0==1 && ack1==0 && ack2==0); /* OK = 0b001, LSB first */
+    int a2=!!(reg&(1<<2)), a3=!!(reg&(1<<3));
+    int parity=(apndp+read+a2+a3)&1;
+    for(int tries=0;tries<40;tries++){
+        wire_write(1);        /* START */
+        wire_write(apndp);
+        wire_write(read);
+        wire_write(a2);
+        wire_write(a3);
+        wire_write(parity);
+        wire_write(0);        /* STOP */
+        wire_write(1);        /* PARK */
+        turnaround();
+        int ack=0; ack|=wire_read()<<0; ack|=wire_read()<<1; ack|=wire_read()<<2;
+        if(ack==0x1) return 1;          /* OK */
+        turnaround();
+        if(ack==0x2) continue;          /* WAIT */
+        return 0;                       /* FAULT / unknown */
+    }
+    return 0;
 }
 
 static void dpap_write(int apndp,uint8_t reg,uint32_t data){
-    wire_header(WR,apndp,reg);
+    if(!wire_header(WR,apndp,reg)){ fprintf(stderr,"hdr-w fail ap=%d reg=0x%x\n",apndp,reg); return; }
     turnaround();
-    int par=0;
-    for(int i=0;i<32;i++){ int b=(data>>i)&1; par^=b; wire_write(b); }
-    wire_write(par);
+    int bc=0;
+    for(int i=0;i<32;i++){ int v=!!(data&(1u<<i)); bc+=v; wire_write(v); }
+    wire_write(bc&1);
 }
 static uint32_t dpap_read(int apndp,uint8_t reg,int*ok){
-    wire_header(RD,apndp,reg);
-    uint32_t d=0; int par=0;
-    for(int i=0;i<32;i++){ int b=wire_read(); d|=((uint32_t)b)<<i; par^=b; }
-    int p=wire_read();
+    if(!wire_header(RD,apndp,reg)){ if(ok)*ok=0; return 0; }
+    uint32_t data=0; int bc=0;
+    for(int i=0;i<32;i++){ int v=wire_read(); bc+=v; data|=((uint32_t)v<<i); }
+    int parity=bc&1, check=wire_read();
     turnaround();
-    if(ok)*ok=(p==par);
-    return d;
+    if(ok)*ok=(check==parity);
+    return data;
 }
 static void dp_write(uint8_t r,uint32_t d){dpap_write(DP,r,d);}
 static uint32_t dp_read(uint8_t r,int*ok){return dpap_read(DP,r,ok);}
@@ -107,11 +116,14 @@ static uint32_t ap_read(uint8_t r,int*ok){return dpap_read(AP,r,ok);}
 
 static void select_ap(uint8_t apsel){ dp_write(DP_SELECT, SEL(apsel)); }
 
+/* Single 32-bit MEM-AP read (exactly swdprobe.c's proven method). */
 static uint32_t mem_read(uint32_t addr,int*ok){
     ap_write(0x4, addr);         /* TAR */
     ap_read(0xC, NULL);          /* DRW: posted, discard */
     return ap_read(0xC, ok);     /* DRW: value */
 }
+
+static void clear_sticky(void){ dp_write(DP_ABORT, ABORT_CLEAR); }
 
 /* NEW: single 32-bit MEM-AP write. */
 static void mem_write(uint32_t addr,uint32_t val){
@@ -227,10 +239,25 @@ int main(int argc,char**argv){
     int rc=0;
     uint32_t idcode=0;
     if(!swd_bringup(&idcode)){ fprintf(stderr,"bringup failed\n"); rc=1; goto done; }
-    printf("IDCODE = 0x%08x  halted=%d\n", idcode, cm_is_halted());
+    printf("IDCODE = 0x%08x\n", idcode);   /* no PPB access here: a PPB fault would wedge the DP */
 
     const char*verb = argc>1 ? argv[1] : "";
-    if(!*verb){ usage(); }
+    if(!strcmp(verb,"dbg")){
+        /* Localise the PPB/debug-register access: read a few known registers
+         * (robust RDBUFF method) and report the DP sticky-error state. */
+        struct { const char*n; uint32_t a; } r[] = {
+            {"FICR.PART   ",0x10000100},{"RAM@20000000",0x20000000},{"CPUID       ",0xE000ED00},
+            {"FICR(again) ",0x10000100},{"DHCSR       ",DHCSR},{"FICR(again2)",0x10000100},
+        };
+        for(unsigned i=0;i<sizeof r/sizeof*r;i++){
+            clear_sticky();
+            int o=0; uint32_t v=mem_read(r[i].a,&o);
+            int oc=0; uint32_t cs=dp_read(DP_CTRLSTAT,&oc);
+            printf("  %s = 0x%08x%s  (CTRL/STAT=0x%08x STICKYERR=%d)\n",
+                   r[i].n, v, o?"":" [parity]", cs, (cs>>5)&1);
+        }
+    }
+    else if(!*verb){ usage(); }
     else if(!strcmp(verb,"run")){ cm_run(); printf("resumed; halted=%d\n", cm_is_halted()); }
     else if(!strcmp(verb,"halt")){
         if(!cm_halt()){ fprintf(stderr,"halt timed out\n"); rc=1; }
