@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <signal.h>
 
 /* ---- GPIO + SWD bit-bang core (from swdprobe.c; keep the two in step) ---- */
 #define GPIO_CLK 58
@@ -168,9 +169,13 @@ static int swd_bringup(uint32_t*idcode_out){
 
 static uint32_t dhcsr(void){ int o; return mem_read(DHCSR,&o); }
 
+/* Set when SIGALRM/SIGTERM asks us to stop; polled by the wait loops so we always
+ * return through the normal path (which detaches) instead of being killed halted. */
+static volatile sig_atomic_t g_abort = 0;
+
 /* wait until (dhcsr & mask) == mask, up to ~tries polls; 1 on success. */
 static int wait_dhcsr(uint32_t mask,int tries){
-    for(int i=0;i<tries;i++){ if((dhcsr()&mask)==mask) return 1; }
+    for(int i=0;i<tries;i++){ if(g_abort) return 0; if((dhcsr()&mask)==mask) return 1; }
     return 0;
 }
 
@@ -262,6 +267,13 @@ static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3
  * halting debug, and drop the DAP power request. Leaving C_DEBUGEN set keeps the
  * nRF52 from sleeping, which hangs the SyncBoss driver's sleep wait. Every run
  * must end with this. */
+/* Single-step one instruction, interrupts masked (C_STEP|C_MASKINTS). Core must
+ * be halted. Used to move PC off an FPB breakpoint before re-arming it. */
+static int cm_step(void){
+    mem_write(DHCSR, DBGKEY | C_DEBUGEN | (1u<<2) | (1u<<3));
+    return wait_dhcsr(S_HALT, 2000);
+}
+
 static void cm_detach(void){
     fpb_clear(0); fpb_disable();
     mem_write(DEMCR, 0);                 /* clear DWT/vector-catch/monitor */
@@ -303,7 +315,17 @@ static void usage(void){
       "  call FUNC [a0 a1 a2 a3] [--trap T]  call an MCU function, print R0 (resumes after)\n");
 }
 
+static void on_abort(int sig){ (void)sig; g_abort = 1; }
+
 int main(int argc,char**argv){
+    setvbuf(stdout, NULL, _IOLBF, 0);   /* line-buffered: output survives a signal */
+    /* On a stop request, set g_abort so the wait loops bail and we exit through the
+     * normal path (cm_detach), never leaving the MCU halted. alarm() self-limits the
+     * run so a stuck session can't hang the tracking stack. */
+    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler = on_abort;
+    sigaction(SIGTERM,&sa,NULL); sigaction(SIGINT,&sa,NULL); sigaction(SIGALRM,&sa,NULL);
+    alarm(35);
+
     gexport(GPIO_CLK); gexport(GPIO_IO);
     gdir(GPIO_CLK,"out");
     clk_fd=gopen(GPIO_CLK,"value",O_RDWR);
@@ -432,34 +454,49 @@ int main(int argc,char**argv){
                lo,hi,retries,h1,r_con,(int32_t)r_con);
         if(h1 && r_con==0){
             printf("*** DM-CONNECTED ***\n");
-            /* snapshot a RAM window, send our pubkey, snapshot again, diff */
-            const uint32_t WBASE=0x2000a000u, WN=0x600; /* 0x1800 bytes */
-            static uint32_t before[0x600], after[0x600];
-            ap_write(0x0, CSW_INC32);
-            for(uint32_t i=0;i<WN;i++){ int o; before[i]=mem_read(WBASE+4u*i,&o); }
-            /* stage 20-byte header (timeout 2000 @0x10, tag 0x12 @0x12) + 32-byte
-             * pubkey pattern in free stack below the saved SP */
+            const uint32_t RXH=0x11ec0; /* FUN_00011ec0(info,flag,len,data) generic DM-data RX handler */
+            /* arm an FPB breakpoint on the RX handler BEFORE sending, to catch
+             * the controller's reply (comparator 1; cm_call uses comparator 0) */
             cm_halt();
+            fpb_set(1, RXH); fpb_enable();
+            /* stage 20-byte header (timeout 2000 @0x10, tag 0x12 @0x12) + 32-byte
+             * pubkey pattern in free stack below the saved SP, send it */
             uint32_t sp=0; cm_reg_read(13,&sp);
             uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x58)&~3u, spc=(sp-0x300)&~7u;
             uint32_t hdr[5]={0,0,0,0, 0x001207D0u}; /* [0x10]=D0 07 (2000), [0x12]=12 */
             for(int i=0;i<5;i++) mem_write(hdrp+4u*i, hdr[i]);
-            for(int i=0;i<8;i++) mem_write(datp+4u*i, 0xB0B1B2B0u + (uint32_t)i); /* recognizable 32-byte key */
+            for(int i=0;i<8;i++) mem_write(datp+4u*i, 0xB0B1B2B0u + (uint32_t)i);
             uint32_t stk[1]={32};
             uint32_t r_send=0;
             int hs=cm_call_full(SEND, 0 /*req_type pubkey*/, devid, hdrp, datp, stk,1, spc, TRAP, &r_send);
             printf("send-pubkey FUN_00012440(0,dev=%u,hdr,data,32): hit=%d R0=0x%08x (%d)\n",
                    devid,hs,r_send,(int32_t)r_send);
-            cm_run(); usleep(400000); /* let the controller reply arrive via the radio ISR */
-            cm_halt();
-            ap_write(0x0, CSW_INC32);
-            for(uint32_t i=0;i<WN;i++){ int o; after[i]=mem_read(WBASE+4u*i,&o); }
-            int ndiff=0;
-            for(uint32_t i=0;i<WN;i++) if(before[i]!=after[i]){
-                printf("  diff 0x%08x: 0x%08x -> 0x%08x\n", WBASE+4u*i, before[i], after[i]);
-                if(++ndiff>=64){ printf("  ...(more)\n"); break; }
+            /* cm_call used comparator 0 and disabled FPB on return; re-arm ours */
+            fpb_set(1, RXH); fpb_enable();
+            /* catch DM replies: each hit, read len=r2, data=r3, dump bytes, step past, re-arm.
+             * Short per-iteration budget (~1-2 s of SWD polls) so the whole capture is bounded;
+             * stop after two consecutive quiet windows. */
+            int quiet=0;
+            for(int k=0;k<10 && !g_abort;k++){
+                cm_run();
+                if(!wait_dhcsr(S_HALT, 12000)){
+                    printf("  RX#%d: quiet\n", k);
+                    if(++quiet>=2) break; else continue;
+                }
+                quiet=0;
+                uint32_t pc=0; cm_reg_read(15,&pc);
+                if((pc&~1u)!=(RXH&~1u)){ printf("  halted elsewhere pc=0x%08x\n", pc); break; }
+                uint32_t len=0, ptr=0; cm_reg_read(2,&len); cm_reg_read(3,&ptr);
+                printf("  RX#%d len=%u data=0x%08x:", k, len, ptr);
+                uint32_t nb = len>80?80:len;
+                ap_write(0x0, CSW_INC32);
+                for(uint32_t i=0;i<nb;i+=4){ int o; uint32_t w=mem_read(ptr+i,&o); printf(" %08x",w); }
+                printf("\n");
+                fpb_clear(1); fpb_disable();   /* move off the breakpoint */
+                cm_step();
+                fpb_set(1, RXH); fpb_enable();
             }
-            printf("RAM diff words changed: %d\n", ndiff);
+            fpb_clear(1); fpb_disable();
         }
         cm_run();
     }
