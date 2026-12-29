@@ -1184,6 +1184,28 @@ advertised version at seek, the advertised version has to be bumped (a RAM patch
 before any over-the-air step works. **Safety throughout:** a short bench window, flash never written, `reset` never driven, context saved
 and restored, and a clean abort = resume + re-bind `oculus_swd` + restart the stack.
 
+### 2026-12-29 (cont.): Step 1 done on the device — halt / read registers / resume works [V]
+
+The first live bring-up of `swdrpc.c`, on the bench, not worn, with `oculus_swd` unbound and the owner's go. It found and fixed a real bug
+and then proved the debug layer.
+
+The bug was in `swdrpc`'s SWD bit layer, which had been reimplemented instead of copied from `swdprobe.c`: its `wire_header` did not retry a
+WAIT ack and did not realign with a turnaround on a non-OK ack, and `dpap_read`/`dpap_write` ignored the ack. The nRF52 DP answers WAIT often,
+so the first WAIT desynced the bit framing and every subsequent read came back `0xffffffff` with a parity error. Running the known-good
+read-only `swdprobe.c` in between read FICR correctly throughout, which proved the hardware and the link were healthy and the fault was the
+code. Replacing the wire layer with `swdprobe.c`'s exact version (WAIT retry, turnaround, ack check) fixed it. A second lesson: the IDCODE
+banner must not read a PPB register, because a PPB fault sets the DP's sticky error and wedges every later read until a DP `ABORT`.
+
+With that fixed, on the device: IDCODE `0x2ba01477`; the PPB/System-Control-Space reads (`CPUID 0x410fc241` = Cortex-M4 r0p1, `DHCSR` with
+the halt bit clear = core running); and **halt → read `r0`–`r15`/`xPSR`/`MSP`/`PSP` → resume** all work. The registers read sane (`PC` in
+flash, `SP` = `0x2000efa8`, just under the `0x2000f000` reset stack pointer, the Thumb bit set in `xPSR`). Crucially the **tracking stack
+survived**: the sensors HAL and `q1trackd` kept the same PIDs (no restart) and Monado stayed active across the halt/resume; the only effect was
+one transient `SyncBoss SPI transaction rejected` in `dmesg`, which the driver recovered from (the same hiccup `swdprobe`'s line reset causes).
+
+So the debug layer — the foundation of the SWD-RPC — is proven on hardware, and a brief halt does not disturb the running stack (good news for
+the handshake, which halts and resumes around each DM call). Next (Step 2, offline then a short live check): add the FPB breakpoint and the
+call-a-function step, then locate a free RAM scratch area from the map for staging the arguments.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
