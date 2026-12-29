@@ -154,8 +154,11 @@ static int user_cmpxchg128(unsigned long addr, u64 old_lo, u64 old_hi, u64 new_l
 	"1:	ldaxp	%[lo], %[hi], [%[addr]]\n"
 	"	cmp	%[lo], %[olo]\n"
 	"	ccmp	%[hi], %[ohi], #0, eq\n"
-	"	b.ne	3f\n"
+	"	b.ne	5f\n"
 	"2:	stlxp	%w[tmp], %[nlo], %[nhi], [%[addr]]\n"
+	"	cbnz	%w[tmp], 1b\n"
+	"	b	3f\n"
+	"5:	stlxp	%w[tmp], %[lo], %[hi], [%[addr]]\n"
 	"	cbnz	%w[tmp], 1b\n"
 	"3:\n"
 	"	.pushsection .fixup,\"ax\"\n"
@@ -165,6 +168,7 @@ static int user_cmpxchg128(unsigned long addr, u64 old_lo, u64 old_hi, u64 new_l
 	"	.popsection\n"
 	_ASM_EXTABLE(1b, 4b)
 	_ASM_EXTABLE(2b, 4b)
+	_ASM_EXTABLE(5b, 4b)
 	: [lo] "=&r" (lo), [hi] "=&r" (hi), [tmp] "=&r" (tmp), [ret] "+r" (ret)
 	: [addr] "r" (addr), [olo] "r" (old_lo), [ohi] "r" (old_hi), [nlo] "r" (new_lo), [nhi] "r" (new_hi),
 	  [efault] "i" (-EFAULT)
