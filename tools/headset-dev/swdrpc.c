@@ -253,6 +253,19 @@ static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3
     return cm_call_full(func,a0,a1,a2,a3,NULL,0,0,trap,ret);
 }
 
+/* Fully release the core: clear breakpoints and vector catches, resume, DISABLE
+ * halting debug, and drop the DAP power request. Leaving C_DEBUGEN set keeps the
+ * nRF52 from sleeping, which hangs the SyncBoss driver's sleep wait. Every run
+ * must end with this. */
+static void cm_detach(void){
+    fpb_clear(0); fpb_disable();
+    mem_write(DEMCR, 0);                 /* clear DWT/vector-catch/monitor */
+    mem_write(DHCSR, DBGKEY|C_DEBUGEN);  /* resume first: C_HALT=0, debug still on */
+    mem_write(DHCSR, DBGKEY);            /* then C_DEBUGEN=0: leave halting-debug mode
+                                          * (clearing C_DEBUGEN while still halted does
+                                          * not resume, which is why a one-shot write failed) */
+}
+
 /* ---- CLI ---------------------------------------------------------------- */
 static const char *REGNAME[] = {
     "r0","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12",
@@ -294,9 +307,10 @@ int main(int argc,char**argv){
     if(clk_fd<0||io_fd<0||io_dir_fd<0){ fprintf(stderr,"gpio open failed (oculus_swd still bound?): %s\n",strerror(errno)); return 2; }
     gdir(GPIO_CLK,"out"); set_io_out();
 
-    int rc=0;
+    int rc=0, brought_up=0;
     uint32_t idcode=0;
     if(!swd_bringup(&idcode)){ fprintf(stderr,"bringup failed\n"); rc=1; goto done; }
+    brought_up=1;
     printf("IDCODE = 0x%08x\n", idcode);   /* no PPB access here: a PPB fault would wedge the DP */
 
     const char*verb = argc>1 ? argv[1] : "";
@@ -398,9 +412,18 @@ int main(int argc,char**argv){
         printf("  wrote 0x%08x to 0x%08x; readback 0x%08x%s\n", v, a, rb, o?"":" [parity?]");
         ap_write(0x0, CSW_INC32);
     }
+    else if(!strcmp(verb,"detach")){
+        /* Explicit full release (also done automatically on every exit). */
+        cm_detach();
+        int o=0; uint32_t d=mem_read(DHCSR,&o);
+        printf("detached: DHCSR=0x%08x (S_HALT=%d, C_DEBUGEN=%d)\n", d, (d>>17)&1, d&1);
+    }
     else { usage(); rc=2; }
 
 done:
+    /* Always leave halting-debug disabled and the DAP released, so the MCU can
+     * sleep (a left-on C_DEBUGEN hangs the SyncBoss driver's sleep wait). */
+    if(brought_up) cm_detach();
     set_io_in(); gdir(GPIO_CLK,"in");
     if(clk_fd>=0) close(clk_fd);
     if(io_fd>=0) close(io_fd);
