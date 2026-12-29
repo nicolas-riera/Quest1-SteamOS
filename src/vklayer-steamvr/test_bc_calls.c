@@ -195,6 +195,24 @@ int main(void)
 	VK(MapMemory)(dev, m, 0, VK_WHOLE_SIZE, 0, (void **)&q);
 	CHECK("mapped again: the same place", q == p - 256);
 
+	// a list of the views' formats: left out, BC formats beside our ETC2 picture are the driver's to refuse; MUTABLE_FORMAT instead
+	VkFormat fl_fmts[20];
+	for (int i = 0; i < 20; i++)
+		fl_fmts[i] = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+	fl_fmts[3] = VK_FORMAT_R8G8B8A8_UNORM;
+	VkImageFormatListCreateInfo fl = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, 20, fl_fmts};
+	VkImageCreateInfo fl_ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &fl, .imageType = VK_IMAGE_TYPE_2D,
+	                           .format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK, .extent = {64, 64, 1}, .mipLevels = 1, .arrayLayers = 1,
+	                           .samples = VK_SAMPLE_COUNT_1_BIT, .usage = VK_IMAGE_USAGE_SAMPLED_BIT};
+	VkImage fl_img;
+	VK(CreateImage)(dev, &fl_ci, NULL, &fl_img);
+	CHECK("20 view formats: the list is left out, with MUTABLE_FORMAT", made.format == VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK && !made.pNext &&
+	                                                                      (made.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT));
+	fl.viewFormatCount = 2;
+	VK(CreateImage)(dev, &fl_ci, NULL, &fl_img);
+	CHECK("a short list too", made.format == VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK && !made.pNext &&
+	                              (made.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT));
+
 	// a picture without its largest mips: 4096 down to 512
 	VkImage big = image(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 4096, 13, 0);
 	CHECK("three mips are left out", made.extent.width == 512 && made.mipLevels == 10);

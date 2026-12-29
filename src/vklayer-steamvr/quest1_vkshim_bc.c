@@ -433,7 +433,10 @@ static void say_once(atomic_int *said, const char *what)
  * eyes, 2992x1664 (2026-12-26). Between two sRGB pictures it is a plain copy. The bits are the same ones: a program draws into it
  * and reads it through views, and those keep the format that it asks for. Not for what goes by the image's own format: storage,
  * several mips (made with blits), memory shared with others. A multisampled picture resolved into this one goes by it too, and has not
- * been tried: q1-proton switches multisampling off.
+ * been tried: q1-proton switches multisampling off. Two calls go by the image's own format as well: vkCmdClearColorImage, which takes
+ * the colour as linear and encodes it into this sRGB picture, and vkCmdBlitImage from it into a UNORM picture, which decodes on the
+ * way (bc_CmdBlitImage passes that one on as it is). DXVK-Sarek makes neither with a picture like this: it clears a render target
+ * with the attachments of a render pass (vkCmdClearAttachments), and blits only pictures of one format or through a shader.
  */
 static bool eyes(const VkImageCreateInfo *c)
 {
@@ -468,17 +471,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL bc_CreateImage(VkDevice d, const VkImageCr
 	}
 	VkImageCreateInfo c = *ci;
 	c.format = table[f].ours;
-	VkImageFormatListCreateInfo list;
-	VkFormat fmts[16];
-	const VkBaseInStructure *p = c.pNext; // a list right behind it: the formats of the views, ours too
+	const VkBaseInStructure *p = c.pNext; // a list right behind it: the formats of the views
 	if (p && p->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) {
-		list = *(const VkImageFormatListCreateInfo *)p;
-		if (list.viewFormatCount <= 16) {
-			for (uint32_t i = 0; i < list.viewFormatCount; i++)
-				fmts[i] = table[f].wide ? c.format : ours(list.pViewFormats[i]);
-			list.pViewFormats = fmts;
-			c.pNext = &list;
-		}
+		// left out, whatever its length: it names the program's BC formats beside our ETC2 picture, and a driver takes at most 16.
+		// With MUTABLE_FORMAT a view may be made in any format compatible with the image's; bc_CreateImageView asks for ours.
+		c.pNext = p->pNext;
+		c.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 	}
 	const VkImageCreateFlags plain = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
 	const uint32_t max = table[f].wide ? largest() / 2 : largest();

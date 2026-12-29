@@ -178,7 +178,7 @@ Beat Saber 1.29.1 (Unity 2019.4, OpenVR) with this tool made its Direct3D 11 dev
 `err:vulkan:vkCreateDevice Exception 0xc0000005 in Unix call`, a read at 0x1b in Android's `/system/lib64/libvulkan.so`,
 `vkGetInstanceProcAddr`, the same twice. The shim looked `vkCreateDevice` up in the last instance made or asked about, destroyed or not.
 It now takes the living instance of the physical device (`test_instances.c`, against a made-up driver: it fails with the old shim).
-On the headset with the fix, Beat Saber reached gameplay. Some textures are still broken and it shows 31 to 35 pictures a second.
+On the headset with the fix, Beat Saber reached gameplay. Some textures are still broken (the next section) and it shows 31 to 35 pictures a second.
 
 ## Beat Saber: garbled textures (2026-12-28)
 
