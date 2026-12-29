@@ -1151,6 +1151,11 @@ TCL — a mature, correct ARM-debug implementation, at the cost of getting OpenO
 **(a)**, to stay self-contained like the rest of the headset tooling, keeping (b) as the fallback if the hand-rolled debug layer fights
 us. Either way the crypto is `touchpair/` and the packets are `tp_proto`.
 
+Route (a) is started: `tools/headset-dev/swdrpc.c` reuses the proven SWD core and adds MEM-AP write plus the spec-defined debug
+primitives (halt / run / status via `DHCSR`, core-register read/write via `DCRSR`/`DCRDR`), behind an explicit CLI (`regs`, `halt`,
+`run`, `regw`, `mem`, `memw`). It has not run on the device yet; the first bench session brings it up incrementally — halt, read the
+registers, resume — to confirm the debug layer before adding the FPB breakpoint and the call-a-function step on top.
+
 **The live runbook** (version-robust, after the 2026-12-29 note that the user's controllers are not on the latest firmware — the aim is
 to pair whatever the firmware):
 

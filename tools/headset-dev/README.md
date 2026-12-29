@@ -406,6 +406,12 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   MEM-AP memory; no halt, no reset, no target writes. Run it with `oculus_swd` unbound so the GPIOs are free, then rebind:
   `echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/unbind; ./swdprobe; echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/bind`.
   Used to prove the non-flash SWD route for Touch Plus (docs/controllers-native.md §10). GPL-2.0, a userspace port of the kernel swd.c.
+- `swdrpc.c` (on the headset, as root; `gcc -O2 -o swdrpc swdrpc.c`): extends `swdprobe.c` with the ARMv7-M debug primitives the
+  Touch Plus pairing harness needs — MEM-AP **write**, and halt / run / status and core-register read/write via `DHCSR`/`DCRSR`/`DCRDR`
+  (verbs: `regs`, `halt [hold]`, `run`, `regw`, `mem`, `memw`). **Halting pauses the IMU/tracking**, so run it only in a bench window,
+  with `oculus_swd` unbound (as above), and with the maintainer's go; it never drives reset and never writes flash. Not yet run on the
+  device — brought up incrementally (halt → read registers → resume). It is the base for the SWD-driven ECDH handshake
+  (docs/controllers-native.md §10, "the SWD-RPC harness"). The call-a-function and FPB-breakpoint steps are added during that bring-up.
 - `sbtrace.c` (bionic `LD_PRELOAD` for the sensors HAL): hex-logs `/dev/syncboss0` and `/dev/syncboss_control0` read/write/ioctl traffic
   while `/run/q1sbtrace` exists (the high-rate stream0 is not traced), to reverse-engineer the controller pairing (DM) command protocol.
   Build bionic-linked (like `src/q1track/build.sh`): `B=/apex/com.android.runtime/lib64/bionic; gcc -std=gnu11 -O2 -shared -fPIC
