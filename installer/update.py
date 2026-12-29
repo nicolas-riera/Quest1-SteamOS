@@ -416,13 +416,20 @@ def half_made(dev):
 
 def look(dev):
     """What userdata holds: "steamos", "partial" (an install that was interrupted), "both" (Horizon OS's userdata with a
-    file-backed SteamOS), "both-partial" (that image is still being installed), or None (Horizon OS only, empty or
-    unknown); and the versions."""
+    file-backed SteamOS), "both-partial" (that image is still being installed), or None; and the versions."""
+    # Preserve the long-standing path first: an unlabelled whole-device SteamOS is mounted once without journal
+    # replay to find out, then again with it, exactly as before.
+    with looked_at(dev) as sr:
+        cur = sr.current() if sr else None
+        if cur:
+            return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
+                               "previous": previous(sr)}
+        if sr and State(sr).d.get("fresh"):
+            return "partial", {}
     kind, more = detect_layout(dev)
-    if kind in (None, "horizon"):
-        return None, {}
-    return kind, more
-
+    if kind in ("both", "both-partial"):
+        return kind, more
+    return None, {}
 
 # --- making a version -----------------------------------------------------------------------------------------------
 
