@@ -1480,7 +1480,8 @@ Worn: "in a game the room view and its depth lag too". Gorilla Tag, panels lit, 
 
 Each from one run, and the game's rate moves by 5 from one run to the next. **Tried and left out**: the room at half its size in a picture of its own, in the place of the game's, as behind a keyed stream: 54 for 67, as Monado's warp then took 27 % of the GPU for 16. What the room costs is its own draw (16 % of the GPU).
 
-The depth is still waited for, 12 to 25 ms for the slowest picture: its thread, in vrserver, is an ordinary one (8 to 12 ms of CPU, 13 times a second). Not checked worn, nor the walls over the room.
+The depth is still waited for, 12 to 25 ms for the slowest picture: its thread, in vrserver, is an ordinary one (8 to 12 ms of CPU, 13 times a second). Tried: that thread at `SCHED_FIFO` 1, by turns in one run. It waited for a CPU 18 to 30 % of the time as an ordinary one, 0 and 26 % as a realtime one, the slowest picture waited 5 to 12 ms
+for it either way and the game kept its rate (52 and 54): left as it is. Not checked worn, nor the walls over the room.
 
 ## Black after a sleep (2026-12-27)
 
