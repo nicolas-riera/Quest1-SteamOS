@@ -163,6 +163,10 @@ it knows the module by the copy's name.
 wake-ups a second, 5.6 % of a core beside Sopwith VR (2026-12-27). `quest1_games_sdl.h` makes such a sleep of SDL's own 4 ms. A VR game's
 controllers come through SteamVR, not this way.
 
+**The disk service.** Wine asks udisks2 for its whole list about four times a second for as long as a game runs, 13 to 35 % of a core of ours
+(Budget Cuts, 2026-12-29). `q1-proton` gives the game no system bus, so it does not ask; it is not told of drives that are plugged in either.
+`QUEST1_SYSTEM_BUS=1` in the launch options gives it back.
+
 **Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
 (`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each
 of its heaps (`MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_`, 1 MB).

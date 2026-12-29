@@ -56,6 +56,10 @@ def command(argv, env, free_mb):
     env["QUEST1_SNDSIM_PID"] = str(os.getpid())
     for k, v in settings(free_mb).items():
         env.setdefault(k, v)
+    # Wine asks the disk service (udisks2) for its whole list some four times a second for as long as a game runs, 13 to 35 % of a core with the
+    # answers. It finds no system bus here, so the game is not told of drives as they come. (Steam's container sets the address: no setdefault.)
+    if env.get("QUEST1_SYSTEM_BUS") != "1":
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = "unix:path=/dev/null"
     return [sys.executable, os.path.join(HERE, "proton")] + argv, env
 
 
