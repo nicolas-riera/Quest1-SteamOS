@@ -29,6 +29,7 @@ int main(void)
 	assert(hoard_mb(root, 7) == 2249 && hoard_is_one(hoard_mb(root, 7)));
 	assert(hoard_mb(root, 8) == 310 && !hoard_is_one(hoard_mb(root, 8)));
 	assert(hoard_mb(root, 9) == 0 && hoard_mb(root, 10) == 0 && !hoard_is_one(0));
+	assert(!hoard_last_resort(0, 5000) && !hoard_last_resort(4990, 5000) && hoard_last_resort(4980, 5000));
 	for (int pid = 7; pid < 10; pid++) {
 		char path[256];
 		snprintf(path, sizeof(path), "%s/%d/ion", root, pid);

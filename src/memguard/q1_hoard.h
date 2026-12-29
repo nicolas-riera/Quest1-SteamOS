@@ -18,6 +18,15 @@ static inline int hoard_is_one(long mb)
 	return mb >= HOARD_MB;
 }
 
+// Nothing else has been left to end for this long and there is still no memory, whoever has it: SteamVR goes too. On 2026-12-29 the headset stayed
+// that way for more than an hour, answered no key and no connection, and only the power button would have ended it
+#define HOARD_LAST_S 20
+
+static inline int hoard_last_resort(double nothing_since, double now)
+{
+	return nothing_since > 0 && now - nothing_since >= HOARD_LAST_S;
+}
+
 // Megabytes of shared pictures of process `pid`; `root`: "/sys/class/kgsl/kgsl/proc". 0 when it has none, or is gone
 static inline long hoard_mb(const char *root, int pid)
 {

@@ -730,6 +730,7 @@ int main(void)
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
 	int nothing_logged = 0;
+	double nothing_since = 0;
 	for (;;) {
 		if (menus_wait(POLL_MS))
 			menus_go_on(field(meminfo, "MemAvailable:") >> 10);
@@ -762,13 +763,16 @@ int main(void)
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
+		if (avail_mb >= MIRE_MB)
+			nothing_since = 0;
 		if ((!low && !thrash && !mired) || t < quiet_until)
 			continue;
 
 		const int compositor = named("vrcompositor");
 		const long hoard = compositor > 0 ? hoard_mb("/sys/class/kgsl/kgsl/proc", compositor) : 0;
-		if (hoard_is_one(hoard) && kill(compositor, SIGKILL) == 0) {
+		if (compositor > 0 && (hoard_is_one(hoard) || hoard_last_resort(nothing_since, t)) && kill(compositor, SIGKILL) == 0) {
 			say("%ld MB available, %.0f storage faults/s: SteamVR starts again, its compositor kept %ld MB of pictures\n", avail_mb, rate, hoard);
+			nothing_since = 0;
 			low_since = thrash_since = mire = 0;
 			quiet_until = t + COOLDOWN_S;
 			continue;
@@ -781,10 +785,12 @@ int main(void)
 			if (!nothing_logged++)
 				say("%ld MB available, %.0f storage faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
 				    VICTIM_MIN_MB);
+			nothing_since = nothing_since ? nothing_since : t;
 			quiet_until = t + COOLDOWN_S;
 			continue;
 		}
 		nothing_logged = 0;
+		nothing_since = 0;
 		if (kill(pid, SIGKILL) == 0) {
 			say("%ld MB available, %.0f storage faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
 			    pid, mb);

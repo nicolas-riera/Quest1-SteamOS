@@ -4301,3 +4301,7 @@ explanation that fits everything seen, not a proof: the game was not started aga
 - **Space Slurpies was ended without need**, 36 s after its start, at 72 pictures a second: 12 s under 80 MB available, with 14 to 369 storage faults a
   second and 6.4 GB of swap free. While such a game runs the kernel keeps 70 MB free instead of 160, so it is there that a game loads. 45 s now; the full swap and the
   storage faults end it as soon as before.
+- **When nothing is left to end, SteamVR goes** (2026-12-29, src/memguard/q1_hoard.h). A bench gave SteamVR a new picture for one overlay 8 times a second, and
+  vrcompositor kept them all: 2.2 GB in a minute [M]. They are the kernel's (ION), in nobody's resident size, so the guard ended the game, then Steam's web UI, and
+  then had nothing more to end. The headset answered no connection for more than an hour. Now vrcompositor is ended first when its shared
+  pictures are 1200 MB or more, and whatever it holds once there has been nothing else to end for 20 s without memory coming back.
