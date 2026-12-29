@@ -1107,6 +1107,39 @@ def test_a_half_made_install_that_android_started_on_begins_again(tmp_path, andr
         subprocess.run(["losetup", "-d", loop])
 
 
+@pytest.mark.parametrize("started", [None, "started", "seed", "legacy"])
+def test_a_whole_install_that_android_started_on_is_installed_again(tmp_path, started):
+    """Its boot image was never written: with that image alone it would start, and no update of it would pass "ours"
+    (errno 95). One that has run is the user's: it stays "steamos", so that nothing offers to erase it."""
+    import update
+    from sysroot import Sysroot
+    img, d = str(tmp_path / "userdata.img"), tmp_path / "top"
+    d.mkdir()
+    with open(img, "wb") as f:
+        f.truncate(64 << 20)
+    loop = subprocess.run(["losetup", "-f", "--show", img], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        update.format_device(loop)
+        subprocess.run(["mount", loop, str(d)], check=True)
+        sr = Sysroot(str(d))
+        write(sr.path("1-a1a1a1a") + "/usr/lib/systemd/systemd", "")
+        sr.complete("1-a1a1a1a")
+        sr.set("default", "1-a1a1a1a")
+        if started == "started":
+            sr.set("started", "a")
+        elif started:  # (from before that mark: it has run too)
+            write(str(d) + {"seed": "/var/lib/systemd/random-seed", "legacy": "/usr/lib/systemd/systemd"}[started], "")
+        unmount(d)
+        assert update.look(loop)[0] == "steamos"
+        subprocess.run(["mount", loop, str(d)], check=True)
+        os.setxattr(str(d), "security.selinux", b"u:object_r:system_data_file:s0\0")
+        unmount(d)
+        assert update.look(loop)[0] == ("steamos" if started else "partial")
+    finally:
+        subprocess.run(["umount", str(d)], stderr=subprocess.DEVNULL)
+        subprocess.run(["losetup", "-d", loop])
+
+
 def test_metas_boot_image_is_never_overwritten(world):
     """The development layout: Android's boot image in the slot, SteamOS started from the PC."""
     for s in ("a", "b"):
