@@ -597,19 +597,34 @@ static void webtrim(double t, long avail_mb)
 
 	// a game that needs nearly all there is (short_step)
 	static pid_t changer;
+	static enum short_run run;
+	static int cut;
+	static double last_game;
 	const int is_short = access(WEBTRIM_SHORT_STATE, F_OK) == 0, to_short = short_step(is_short, wanted, avail_mb);
 	short_asked = to_short;
+	last_game = wanted > 0 || !last_game ? t : last_game;
 	if (changer > 0 && waitpid(changer, NULL, WNOHANG) != 0)
 		changer = 0;
-	if (to_short != is_short && changer <= 0 && access(WEBTRIM_SHORT, X_OK) == 0) {
-		say("a game %s (%ld MB available)\n", to_short ? "needs nearly all the memory there is" : "that needed nearly all the memory is gone", avail_mb);
+	run = changer > 0 ? run : SHORT_IDLE;
+	const enum short_do todo = short_next(is_short, to_short, wanted > 0, run, cut, t - last_game);
+	if (todo == SHORT_STOP) {
+		cut = 1;
+		kill(-changer, SIGTERM); // (swapoff leaves the file in use then)
+	} else if (todo != SHORT_NOTHING && access(WEBTRIM_SHORT, X_OK) == 0) {
+		const int on = todo == SHORT_ON;
+		say("a game %s (%ld MB available)\n", on ? "needs nearly all the memory there is" : "that needed nearly all the memory is gone", avail_mb);
+		run = on ? SHORT_BEGINS : SHORT_ENDS;
+		cut = 0;
 		changer = fork();
 		if (changer == 0) {
 			const struct sched_param normal = {.sched_priority = 0};
+			setpgid(0, 0);
 			sched_setscheduler(0, SCHED_OTHER, &normal);
-			execl(WEBTRIM_SHORT, WEBTRIM_SHORT, to_short ? "on" : "off", (char *)NULL);
+			execl(WEBTRIM_SHORT, WEBTRIM_SHORT, on ? "on" : "off", (char *)NULL);
 			_exit(1);
 		}
+		if (changer > 0)
+			setpgid(changer, changer); // (whichever of the two comes first)
 	}
 
 	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;

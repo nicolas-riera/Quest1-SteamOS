@@ -284,6 +284,10 @@ Pages read into the file cache in 3 s of loading: 79,000 before the third and fo
 
 Not measured: how much each start writes to the storage beyond the file's 1 GB, and the time to the first menu after such a game.
 
+**One such game after another** (worn, 2026-12-29: Gorilla Tag, started 4 s after another game, was ended by the guard after 115 s, while it loaded its 10,100 cosmetics; started alone it lives). As the first game ended, `quest1-gameswap off` emptied the 1 GB swap file, and read all of it back beside
+the second one for most of a minute; the kernel was set for a game that needs nearly everything only 46 s after its start. The end waits for 20 s without a game now (`SHORT_END_AFTER_S`), and a game that starts meanwhile stops it (`short_next`, `q1_webtrim.h`). Pistol Whip, then Gorilla Tag 4 s later, for 135 s:
+107 MB available at the least, 53 before [M, one run each; both lived on the bench].
+
 ## 2026-12-27: a page nobody had opened, 240 MB
 
 With two controllers on, 239 MB less were available than without (901 -> 663 MB) [M]. SteamVR had a second web process, `vrwebhelper_controllerbinding`: its page of controller bindings, never shown.
@@ -4073,8 +4077,8 @@ but single GPU allocations of up to 2.1 s, which is a freeze for whoever wears i
 `vkResetCommandBuffer`, as a Quest game started while another closed). Read in kgsl, the note of a buffer's address
 (`_insert_gpuaddr`) was allocated under the page table's spinlock, from the atomic reserve too, and the small mapping (a guard page) did
 not try again. `kernel/kgsl-addr-sleep.patch` allocates the note before the lock, with reclaim; `kgsl-map-retry.patch` now holds for both
-kinds of mapping. Whether that crash came from there is not proven: the kernel's log of that start was gone. Compiled, not yet run
-on a headset.
+kinds of mapping. Whether that crash came from there is not proven: the kernel's log of that start was gone. On the headset since
+2026-12-29: started, three quarters of an hour of games one after another, nothing in the kernel's log.
 
 Tried and dropped: smaller buffers while the decoder waits for the stream's size (`boot_capture`, `quest1_vdec.c`: 18 of the
 size the client announced, 58 MB for 1088x1920, none of which holds a picture for a browser). At 320x240 the first video in
