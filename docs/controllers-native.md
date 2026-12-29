@@ -1319,6 +1319,32 @@ pinned; if it stays silent, the version is not the wall and the remaining hypoth
 or that the controller's ECDH responder is not armed by a plain (non-pairing) connection. It is RAM-only and reversible (write 7 back), and ends with
 `swdrpc detach` + a HAL restart as every SWD session does. This needs the Touch Plus in pairing mode — the one place the work pauses for the user.
 
+### 2026-12-30: how the controller arms pairing, and the framing is already correct (plan B) [I]
+
+The controller stays silent after a DM connect, so I mapped how it actually enters pairing and what it then expects, from the elk-app firmware.
+
+**The controller's pairing path.** Its event enum (name table at `0x202d4`) and top-level device state machine `FUN_00014984` (`hsm.c`) are now
+mapped. The state machine handles events 7, 8, 9, 13, 17, 19, 23 — which are `SLEEP_DISABLED`, `FORCE_SHUTDOWN`, `FORCE_SLEEP`, `MOVEMENT_DETECT`,
+`DEAD_BATTERY`, `ENTER_FACTORY_MODE` and **`ENTER_PAIRING_MODE`** — so **`ENTER_PAIRING_MODE` (event 23) transitions to state 9**, the pairing state.
+This matters because the wireless-init function `FUN_00018a54` (the one that logs "No pairing info found. Skipping wireless init.") **only starts the
+wireless/seek stack when there is stored pairing info**: a paired controller seeks and reconnects its known host, an unpaired one does nothing until
+the buttons are held and it enters pairing mode. So putting the Touch Plus in pairing mode is exactly what arms its responder — which the user does.
+
+**The packet framing is already correct — a useful negative result.** I compared the Quest 1's DM request builder `FUN_00012440` with the Quest 3's
+`FUN_00045eec` byte for byte. They build the same enqueued structure `[req_type][dev][len][app header][data]`; the only difference is that the Quest 3
+copies a 20-byte header (tag at header `[0x13]`, public key in the data at wire `[0x14]`) and the Quest 1 copies a 19-byte header (tag at header
+`[0x12]`). The previous session worked around that by prepending the tag byte to the data, which places it at wire offset `[0x13]` and the public key at
+`[0x14]` — **byte-identical to what the Quest 3 sends**, and the controller's reply check is `reply[0x13] == 0x12`. So the public-key request we send is
+well-formed; the only residual difference is the `len` field (`0x21` vs `0x20`), a metadata byte. The wall is therefore **not** the packet format.
+
+**Where that leaves it.** The remaining explanation (hypothesis b) is that the controller's ECDH responder is not armed by the connection we make: the
+strings `accept_pkt->endpoint != CONN_NEG_SLOT`, "Must use legacy nonce for connection negotiation" and "Received connection rejection from host" show
+the pairing connection is negotiated on a specific slot, and our host-initiated `dmm_connect` (which the Quest 3 also uses, `FUN_00046708` is identical
+to the Quest 1's) may establish a link the pairing state machine does not treat as a pairing connection. The next step is live and targeted, with the
+Touch Plus in pairing mode: connect, send the correctly-framed public-key request, and capture at a lower level than the app dispatch to see whether the
+controller emits a connection negotiation or a rejection at all — and, in the same window, test the version bump. New RE tooling for the
+function-pointer-reached code is in [tools/headset-dev/ghidra/](../tools/headset-dev/ghidra/).
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
