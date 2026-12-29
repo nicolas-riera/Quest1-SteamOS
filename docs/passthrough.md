@@ -1463,6 +1463,25 @@ and the owner found nothing wrong. The return to the usual picture with the hand
   waiting, turned by the head's motion since.
 - **Brightness.** No matching between the cameras (each gain is 1): there is little to compare in the dark pictures.
 
+## Over a game of the headset's own (2026-12-29)
+
+Worn: "in a game the room view and its depth lag too". Gorilla Tag, panels lit, nobody wearing it [M]:
+
+- **The provider waited for a CPU.** It needs 9 % of one and had to wait for it 16 to 19 % of the time, once for 120 ms: a game's main and render threads are realtime (docs/quest-games.md, "A frame's time"), and it
+  was an ordinary program. Its three threads that a picture waits for are `SCHED_FIFO` 2 now, with its unit's `LimitRTPRIO=2`. By turns in one run, its own work on the picture that took longest: 22 and 23 ms before, 2 to 4 now.
+  The pictures were 25 a second before as after (the cameras' own rate in this room); the longest time without a new one 60 to 77 ms, 83 to 160 before.
+- **The game under it was copied and mixed in all the same**, though the room hides all of it. `qs_room_over` (`quest1_scanout.c`) notes the room's draw: the game's picture is no longer copied then, and Monado puts the frame alone on the
+  panels. 63 % of the GPU for 66 to 68. The play area's walls, which go with a game's picture, were under the room with it; vrcompositor draws them over the room now.
+
+| Gorilla Tag, pictures a second | without the room view | with it |
+| --- | --- | --- |
+| before | 66 to 70 | 50 to 57 |
+| now | 62 to 63 | 61 to 63 |
+
+Each from one run, and the game's rate moves by 5 from one run to the next. **Tried and left out**: the room at half its size in a picture of its own, in the place of the game's, as behind a keyed stream: 54 for 67, as Monado's warp then took 27 % of the GPU for 16. What the room costs is its own draw (16 % of the GPU).
+
+The depth is still waited for, 12 to 25 ms for the slowest picture: its thread, in vrserver, is an ordinary one (8 to 12 ms of CPU, 13 times a second). Not checked worn, nor the walls over the room.
+
 ## Black after a sleep (2026-12-27)
 
 A tester (0.1.0), then the development headset: put to sleep with the room view shown, the headset woke up with a black one. Tracking, dashboard and

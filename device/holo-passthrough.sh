@@ -32,6 +32,8 @@ Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
 Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
 Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 ExecStart=/usr/local/bin/q1-ptprovider
+# its pictures before a game's realtime threads (ptprovider.cpp, BeforeTheGame)
+LimitRTPRIO=2
 Restart=always
 RestartSec=5
 EOT

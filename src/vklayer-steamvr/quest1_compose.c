@@ -1135,8 +1135,11 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 			if (cap.app) {
 				VkCommandBuffer cbx = VK_NULL_HANDLE;
 				const bool uniforms = st.buf >= 0;
-				const bool ok = uniforms && !extra && qap_submit(device_of(cb), cb, tex, have_app, pic, &st, &cbx, &walls);
-				qw_done(cb, again && ok ? qap.walls : walls);
+				const bool covered = qs_covered(cap.idx, 3); // (the room view hides it)
+				const bool ok = covered || (uniforms && !extra && qap_submit(device_of(cb), cb, tex, have_app, pic, &st, &cbx, &walls));
+				if (covered)
+					st.buf = -1;
+				qw_done(cb, again && ok && !covered ? qap.walls : walls);
 				if (!ok) // (the last picture, from where it was last seen, rather than none)
 					qmc_last(&st);
 				if (ok && cbx) {

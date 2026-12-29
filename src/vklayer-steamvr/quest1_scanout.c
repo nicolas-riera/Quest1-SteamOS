@@ -120,6 +120,16 @@ static bool qs_streaming(void)
 static _Atomic uint64_t qs_app_ns;
 
 //! Whether vrcompositor's distortion pass draws a picture of its own under the eyes': a stream's, or an app's.
+static bool qs_pictured(void);
+//! By image: the eyes (a bit each) of its frame over which the room view was drawn, all of the eye and opaque, with a game of the headset's own under it.
+//! Nothing of that game shows: its picture is neither copied nor given to Monado, which puts the frame alone on the panels, and vrcompositor draws the
+//! play area's walls itself, over the room (quest1_roomview.c, 2026-12-29).
+static _Atomic uint8_t qs_room_over[16];
+static bool qs_covered(int idx, unsigned eyes)
+{
+	return idx >= 0 && idx < 16 && (atomic_load(&qs_room_over[idx]) & eyes) == eyes;
+}
+
 static bool qs_pictured(void)
 {
 	const uint64_t t = atomic_load(&qs_app_ns);
