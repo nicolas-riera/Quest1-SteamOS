@@ -180,8 +180,8 @@ def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
     script.write_text(text.replace(wake, str(mark)).replace(groups[0][0], str(tmp_path / "slice")))
     steam = tmp_path / ".local/share/Steam/steamrtarm64/steam"
     steam.parent.mkdir(parents=True)
-    # Steam, as the link gets to it: is the mark there, and do the pages still stand still?
-    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1; done\necho "$*"\n' % mark)
+    # Steam, as the link gets to it: is the mark there, and do the pages still stand still? (One that was just let go on may be running still, R: the same to us)
+    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1 | tr R S; done\necho "$*"\n' % mark)
     steam.chmod(0o755)
     pages = [subprocess.Popen(["sleep", "60"]) for _ in groups]
 
