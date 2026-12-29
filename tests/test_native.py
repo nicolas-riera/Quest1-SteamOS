@@ -205,6 +205,7 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    "src/memguard/test_hoard.c": "it uses mkdtemp",
     "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
     "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
     "src/steamgames/test_games_waitv.c": "futexes",
