@@ -12,6 +12,7 @@
  */
 #include "aes_ccm.c"
 #include "tp_proto.c"
+#include "x25519.c"
 #include <stdio.h>
 #include <string.h>
 
@@ -24,6 +25,14 @@ static void check(int cond, const char *name) {
 
 static int eq(const uint8_t *a, const uint8_t *b, size_t n) {
     return memcmp(a, b, n) == 0;
+}
+
+static void unhex(uint8_t *out, const char *hex) {
+    for (size_t i = 0; hex[2 * i]; i++) {
+        unsigned v;
+        sscanf(hex + 2 * i, "%2x", &v);
+        out[i] = (uint8_t)v;
+    }
 }
 
 static void test_aes_kat(void) {
@@ -156,10 +165,38 @@ static void test_parse_reply(void) {
           "parse pubkey reply: short reply rejected");
 }
 
+static void test_x25519(void) {
+    uint8_t scalar[32], u[32], exp[32], out[32];
+    /* RFC 7748 section 5.2, first test vector */
+    unhex(scalar, "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    unhex(u,      "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    unhex(exp,    "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552");
+    x25519(out, scalar, u);
+    check(eq(out, exp, 32), "X25519 RFC 7748 5.2 known-answer");
+
+    /* RFC 7748 section 6.1: a full Diffie-Hellman exchange */
+    uint8_t a_priv[32], a_pub[32], b_priv[32], b_pub[32];
+    uint8_t exp_a_pub[32], exp_b_pub[32], exp_k[32], k1[32], k2[32];
+    unhex(a_priv,     "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    unhex(exp_a_pub,  "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+    unhex(b_priv,     "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+    unhex(exp_b_pub,  "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    unhex(exp_k,      "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+    x25519_public(a_pub, a_priv);
+    x25519_public(b_pub, b_priv);
+    check(eq(a_pub, exp_a_pub, 32), "X25519 RFC 7748 6.1 Alice public key from base");
+    check(eq(b_pub, exp_b_pub, 32), "X25519 RFC 7748 6.1 Bob public key from base");
+    x25519(k1, a_priv, b_pub);
+    x25519(k2, b_priv, a_pub);
+    check(eq(k1, exp_k, 32) && eq(k2, exp_k, 32),
+          "X25519 RFC 7748 6.1 both sides derive the same shared secret");
+}
+
 int main(void) {
     test_aes_kat();
     test_ccm_kat();
     test_ccm_kat3();
+    test_x25519();
     test_pubkey_req_layout();
     test_pairinfo_payload();
     test_parse_reply();
