@@ -58,6 +58,16 @@ mountpoint -q $H || mount -t overlay overlay -o lowerdir=$H,upperdir=/run/hwov/u
 ln -sf vulkan.msm8998.so $H/vulkan.default.so
 ln -sf gralloc.msm8998.so $H/gralloc.default.so
 
+# ro.vendor.hw.deviceid / ro.vendor.product.model_extended: Android's board_init sets these at boot from
+# libdeviceid (/sys/devices/soc0/platform_version); board_init never runs under SteamOS, so the sensors HAL fails
+# to read the hardware rev ("syncboss_hal_hw_rev.c: Failed to read property ro.vendor.hw.deviceid") and then skips
+# configuring the controller whitelist mode, which secure controller pairing (Touch Plus) needs. board_init with no
+# argument only reads and dumps (--setprops would write, which it can't on our read-only area); seed its values so
+# they are right for this board, not hardcoded. 2026-12-29.
+bi=$(/vendor/bin/board_init 2>/dev/null || true)
+devid=$(printf '%s\n' "$bi" | sed -n 's/^device id: *\([0-9][0-9]*\).*/\1/p')
+modelx=$(printf '%s\n' "$bi" | sed -n 's/^model: *\([A-Za-z0-9_]*\).*/\1/p')
+
 # bionic system property area (single "pre-split" file). Written to a new file and renamed:
 # running bionic processes keep their mapping of the old inode (rewriting it in place could
 # SIGBUS them). persist.ovr.skipctrlfwupdate=1: Meta's tracking stack must never start a
@@ -67,6 +77,7 @@ python3 /usr/local/lib/holo/mkproparea.py /dev/__properties__.new \
 	-s hwservicemanager.ready=true -s service.sf.present_timestamp=0 \
 	-s ro.boot.slot_suffix=_a \
 	-s persist.ovr.skipctrlfwupdate=1 \
+	${devid:+-s ro.vendor.hw.deviceid=$devid} ${modelx:+-s ro.vendor.product.model_extended=$modelx} \
 	/android/system/build.prop /android/system/vendor/build.prop /android/system/etc/prop.default /android/default.prop
 chmod 0644 /dev/__properties__.new
 mv -f /dev/__properties__.new /dev/__properties__
