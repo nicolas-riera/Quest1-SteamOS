@@ -223,6 +223,11 @@ static void fpb_clear(uint32_t idx){ mem_write(FP_COMP0 + 4u*idx, 0); }
  * argument and beyond at [SP], [SP+4]...), and an explicit SP (sp_set != 0,
  * used when there are stack args or staged buffers; it must point into free
  * stack below the saved SP). */
+/* Max DHCSR polls a called function may take before the return trap. Default
+ * suits quick functions; a blocking worker (e.g. the DM connect retry loop)
+ * needs more wall-clock time, so it is raised around that call. */
+static int g_call_polls = 4000;
+
 static int cm_call_full(uint32_t func,uint32_t r0,uint32_t r1,uint32_t r2,uint32_t r3,
                         const uint32_t*stk,int nstk,uint32_t sp_set,
                         uint32_t trap,uint32_t*ret){
@@ -238,7 +243,7 @@ static int cm_call_full(uint32_t func,uint32_t r0,uint32_t r1,uint32_t r2,uint32
     /* xPSR left as saved (Thumb bit already set, IPSR preserved) */
     fpb_enable(); fpb_set(0, trap);
     cm_run();
-    int ok = wait_dhcsr(S_HALT, 4000);
+    int ok = wait_dhcsr(S_HALT, g_call_polls);
     if(!ok) cm_halt();           /* force halt if it did not return in time */
     fpb_clear(0); fpb_disable();
     uint32_t pc=0,rr=0;
@@ -395,6 +400,68 @@ int main(int argc,char**argv){
                func, a[0],a[1],a[2],a[3], hit, r0);
         cm_run(); printf("resumed\n");
         if(!hit) rc=1;
+    }
+    else if(!strcmp(verb,"dmconnect")){
+        /* Live probe (issue #78, Step 3): over SWD, in ONE session, enter DM
+         * mode (FUN_000123f8), DM-connect the controller (FUN_00012b50(dev_lo,
+         * dev_hi, retries)), and -- if connected -- send our public key
+         * (FUN_00012440, tag 0x12) and diff a RAM window to locate the reply.
+         * The address is one 64-bit hex (as q1-pair-hal scan prints it); word
+         * order is natural (lo = low 32). No key is injected and no flash is
+         * written; detaches on exit. The caller must restart the tracking stack
+         * afterwards (the HAL re-init exits DM mode so the MCU can sleep again).
+         *   usage: swdrpc dmconnect <addr64hex> [retries] [dev] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc dmconnect <addr64hex> [retries] [dev]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t retries = argc>3 ? parse_u32(argv[3]) : 400;
+        uint32_t devid   = argc>4 ? parse_u32(argv[4]) : 0;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, SEND=0x12440, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0;
+        int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        /* connect: blocking retry loop, so give it a long poll budget */
+        uint32_t r_con=0;
+        g_call_polls = 200000;
+        int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+               lo,hi,retries,h1,r_con,(int32_t)r_con);
+        if(h1 && r_con==0){
+            printf("*** DM-CONNECTED ***\n");
+            /* snapshot a RAM window, send our pubkey, snapshot again, diff */
+            const uint32_t WBASE=0x2000a000u, WN=0x600; /* 0x1800 bytes */
+            static uint32_t before[0x600], after[0x600];
+            ap_write(0x0, CSW_INC32);
+            for(uint32_t i=0;i<WN;i++){ int o; before[i]=mem_read(WBASE+4u*i,&o); }
+            /* stage 20-byte header (timeout 2000 @0x10, tag 0x12 @0x12) + 32-byte
+             * pubkey pattern in free stack below the saved SP */
+            cm_halt();
+            uint32_t sp=0; cm_reg_read(13,&sp);
+            uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x58)&~3u, spc=(sp-0x300)&~7u;
+            uint32_t hdr[5]={0,0,0,0, 0x001207D0u}; /* [0x10]=D0 07 (2000), [0x12]=12 */
+            for(int i=0;i<5;i++) mem_write(hdrp+4u*i, hdr[i]);
+            for(int i=0;i<8;i++) mem_write(datp+4u*i, 0xB0B1B2B0u + (uint32_t)i); /* recognizable 32-byte key */
+            uint32_t stk[1]={32};
+            uint32_t r_send=0;
+            int hs=cm_call_full(SEND, 0 /*req_type pubkey*/, devid, hdrp, datp, stk,1, spc, TRAP, &r_send);
+            printf("send-pubkey FUN_00012440(0,dev=%u,hdr,data,32): hit=%d R0=0x%08x (%d)\n",
+                   devid,hs,r_send,(int32_t)r_send);
+            cm_run(); usleep(400000); /* let the controller reply arrive via the radio ISR */
+            cm_halt();
+            ap_write(0x0, CSW_INC32);
+            for(uint32_t i=0;i<WN;i++){ int o; after[i]=mem_read(WBASE+4u*i,&o); }
+            int ndiff=0;
+            for(uint32_t i=0;i<WN;i++) if(before[i]!=after[i]){
+                printf("  diff 0x%08x: 0x%08x -> 0x%08x\n", WBASE+4u*i, before[i], after[i]);
+                if(++ndiff>=64){ printf("  ...(more)\n"); break; }
+            }
+            printf("RAM diff words changed: %d\n", ndiff);
+        }
+        cm_run();
     }
     else if(!strcmp(verb,"mem")){
         if(argc<3){ usage(); rc=2; goto done; }

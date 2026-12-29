@@ -1230,6 +1230,32 @@ and pass their pointers, read the return value, and restore the context without 
 pairing itself (needs a Touch Plus in pairing mode): enter DM mode and connect, send our public key, read the controller's reply, compute the
 key with `touchpair/`, send the pairing info, and inject the PDK (`FUN_0000eb1c` + `FUN_00012f64`).
 
+### 2026-12-29 (cont.): Step 3 live — DM connect + request send over SWD work; the BM mode was the blocker [V]
+
+With a Touch Plus in pairing mode, the first live attempts to DM-connect it from SWD (`swdrpc dmconnect`, which calls `FUN_000123f8` enter-DM
+then `FUN_00012b50(dev_lo, dev_hi, retries)`) **timed out** (`-116`), even though the controller was advertising (confirmed by
+`q1-pair-hal scan`) and with the retry count raised from 4 to 400. The return value was decisive: `-116` (timeout), not `-22` (not in DM mode),
+proved enter-DM worked and the DM machinery was running — the connect simply never completed.
+
+The cause, from the decompilation plus the firmware's own command surface: in normal operation the MCU is in **BM (beacon) mode**, maintaining
+the link to the connected Quest 2 controller, so the radio cannot connect to a new device in DM. The HAL's pairing flow stops this first — holding
+its management client "stops both controllers' input" (the `MANAGEMENT_FORCE_STREAMING: Not enabled` log). A new `q1-pair-hal hold <seconds>`
+verb was added (gets the management client, enumerates once, then just holds it) to reproduce that state out of band. With the BM mode stopped
+this way, the **DM connect succeeded immediately** (`FUN_00012b50` → `R0 = 0`), and the follow-up `FUN_00012440(req_type 0, dev, header{tag
+0x12}, our pubkey, 32)` returned `0` (queued). The word order for the address is natural (low 32 bits first); the swapped order ran off and did
+not return. The tracking stack recovered cleanly afterwards (`holo-android-tracking restart`, which re-inits the HAL and takes the MCU out of DM
+mode so it can sleep again — **leaving the MCU in DM mode hangs the SyncBoss sleep wait exactly as a left-on `C_DEBUGEN` does, so every Step-3
+run must end with a HAL restart or an explicit exit-DM**).
+
+So two of the three Step-3 mechanisms are proven live: **DM-connect and DM-request-send over SWD**. What is confirmed by the firmware map and
+being wired next is the reply read: a DM reply is delivered by the RX handler **`FUN_00011ec0(info, flag, len, data_ptr)`** (generic DM data →
+host reg `0x8f`) — the controller's bytes are at `data_ptr`, length `len` — and `FUN_00011f0c` (→ reg `0x90`, fixed 41 bytes) for device info.
+The clean capture is an **FPB breakpoint on `FUN_00011ec0`**: when the controller's public-key reply arrives the core halts there and `r3`/`r2`
+give the reply pointer and length, with no stream or HAL read needed. The whole handshake must run in **one SWD session** (the DM link drops when
+the core resumes to normal and the HAL takes over), so the `touchpair/` X25519 + AES-CCM is to be linked into the SWD tool: connect → send pubkey
+→ breakpoint-capture the reply → derive the key on the host → send the pairing info → inject the PDK (`FUN_0000eb1c`) and whitelist it
+(`FUN_000040d8` → `FUN_00012f64`), which is what makes the pairing persist so the HAL reconnects the controller normally afterwards.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
