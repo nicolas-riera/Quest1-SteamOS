@@ -460,15 +460,28 @@ int main(int argc,char**argv){
          * order is natural (lo = low 32). No key is injected and no flash is
          * written; detaches on exit. The caller must restart the tracking stack
          * afterwards (the HAL re-init exits DM mode so the MCU can sleep again).
-         *   usage: swdrpc dmconnect <addr64hex> [retries] [dev] */
-        if(argc<3){ fprintf(stderr,"usage: swdrpc dmconnect <addr64hex> [retries] [dev]\n"); rc=2; goto done; }
+         *   usage: swdrpc dmconnect <addr64hex> [retries] [dev] [setver] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc dmconnect <addr64hex> [retries] [dev] [setver]\n"); rc=2; goto done; }
         unsigned long long dev64=strtoull(argv[2],NULL,16);
         uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
         uint32_t retries = argc>3 ? parse_u32(argv[3]) : 400;
         uint32_t devid   = argc>4 ? parse_u32(argv[4]) : 0;
+        /* setver (optional): temporarily write the advertised Pulsar CL version source
+         * 0x20008b68 (prepare_beacon_handler FUN_0000d2b4 reads it; byte[1] low nibble of
+         * the beacon = version; live value is 7). 0 = leave it alone. Restored on exit. */
+        uint32_t setver  = argc>5 ? parse_u32(argv[5]) : 0;
+        const uint32_t VERADDR=0x20008b68;
         const uint32_t ENTER=0x123f8, CONNECT=0x12b50, SEND=0x12440, TRAP=0x004be;
         if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
         cm_run(); usleep(5000);
+        uint32_t ver_orig=0; int vo=0;
+        if(setver){
+            ver_orig=mem_read(VERADDR,&vo);
+            mem_write(VERADDR, setver);
+            int vc=0; uint32_t vrb=mem_read(VERADDR,&vc);
+            printf("version bump: 0x%08x <- 0x%08x (orig 0x%08x, readback 0x%08x)\n",
+                   VERADDR, setver, ver_orig, vrb);
+        }
         uint32_t r_enter=0;
         int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
         printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
@@ -516,8 +529,19 @@ int main(int argc,char**argv){
             printf("-- post-send capture --\n");
             cm_halt();
             rx_capture(RXH, RXH2, 10, "post");
+            /* Phase C: does the link survive the request, or did the controller reject it?
+             * Poll the connection state a few times; a drop from 0x10989/0x1077d to another
+             * value means the controller tore the connection down (a rejection signal). */
+            printf("-- conn-state after send --\n");
+            for(int k=0;k<8 && !g_abort;k++){
+                cm_run(); usleep(60000); cm_halt();
+                int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+                printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*60,cs,ok?"":" [?]");
+            }
         }
         cm_run();
+        if(setver){ mem_write(VERADDR, ver_orig);
+            printf("version restored: 0x%08x <- 0x%08x\n", VERADDR, ver_orig); }
     }
     else if(!strcmp(verb,"mem")){
         if(argc<3){ usage(); rc=2; goto done; }
