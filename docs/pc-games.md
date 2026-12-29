@@ -163,6 +163,12 @@ it knows the module by the copy's name.
 wake-ups a second, 5.6 % of a core beside Sopwith VR (2026-12-27). `quest1_games_sdl.h` makes such a sleep of SDL's own 4 ms. A VR game's
 controllers come through SteamVR, not this way.
 
+**The flat window.** A VR game also draws its window on the desktop, a copy and a swap chain (28 MB) for each picture, and here nobody sees it.
+`quest1.patch` leaves that out from 120 frames after the game's first picture to SteamVR, and draws it again when those stop
+(`d3d11.hideWindowInVr = False` in `DXVK_CONFIG` for as before). It also gives back what loading left: empty memory chunks, command and
+descriptor pools, once no memory was asked for in 240 frames. Both together, Budget Cuts' lobby at 800x890, nobody wearing the headset: 25.4 to 27.7-28.4
+pictures a second, each in a start of its own (2026-12-29); how much each of the two gives was not measured.
+
 **The disk service.** Wine asks udisks2 for its whole list about four times a second for as long as a game runs, 13 to 35 % of a core of ours
 (Budget Cuts, 2026-12-29). `q1-proton` gives the game no system bus, so it does not ask; it is not told of drives that are plugged in either.
 `QUEST1_SYSTEM_BUS=1` in the launch options gives it back.

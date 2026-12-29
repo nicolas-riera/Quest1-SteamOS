@@ -31,6 +31,14 @@ def test_a_game_gets_ours_and_its_launch_options_win():
     assert got["QUEST1_SNDSIM_PID"] == str(os.getpid())  # q1-sndsim finds the game by this
 
 
+def test_a_vr_games_flat_window_is_not_drawn():
+    """Our Direct3D did this on one headset for days without being in the tree, and an update took it away again."""
+    patch = open(os.path.join(D, "dxvk", "quest1.patch")).read()
+    assert '"d3d11.hideWindowInVr", true)' in patch and "hideWindowInVr" not in q.settings(1400)["DXVK_CONFIG"]
+    added = re.findall(r"^\+\s+(.*)$", patch, re.M)
+    assert "m_device->NotifyVrSubmit();" in added and "} else if (UpdateVrHidden()) {" in added  # counted, and looked at with each present
+
+
 def test_a_game_leaves_the_disk_service_alone():
     """Wine asked it for its whole list four times a second. Steam's container has set the bus's address by then."""
     env = {"DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/s"}
