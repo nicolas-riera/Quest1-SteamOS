@@ -907,6 +907,137 @@ nRF52's radio/DM a level below the firmware's pair gate over **SWD** (proven rea
 controller ourselves; **(b)** find whether the `0xc8` DM-connect step opens a lower-level data path to the controller that reg read/write can
 drive (needs active probing, not just the passive capture). The `sbtrace.c` harness is the basis for that next, active probe.
 
+### 2026-12-29 (cont.): the firmware reverse-engineered with Ghidra — the complete secure-pairing protocol [V/I]
+
+Everything above says *where* the wall is (the MCU refuses the pair of a secure-pairing device before any handshake) and that the only
+non-flash way through is to run the handshake ourselves. To do that we first had to know, exactly, what the handshake *is*. This section is
+the write-up of that reverse engineering: the method, the protocol, the two firmwares' function maps, and the plan it feeds. None of the
+binaries it describes are in the repository (they are Meta's; see section 3); these are our own notes about them.
+
+Tags as elsewhere on this page: **[V]** = read off the disassembly, **[I]** = inferred, to be confirmed on hardware. Addresses are
+Ghidra's auto-names (`FUN_<addr>`, `DAT_<addr>`) at the load base below; they are handles into firmware we do not ship, kept here so the next
+person does not redo the decompilation.
+
+#### Method (so it can be redone)
+
+- **The binaries.** Three nRF52 firmwares, all obtained from public OTA images and kept out of the repo: the Quest 1 `syncboss.bin` (the MCU
+  we must drive), the Quest 2 **v72** `syncboss.bin`, and the Quest 3 `syncboss.bin`. The v72/Q3 images are the "Rosetta stone": they contain
+  the secure-pairing code the Quest 1 lacks, for the **same** nRF52 + AES-CCM architecture, so their handshake is directly transferable.
+- **Loader.** All three are **base-0** raw Cortex-M images (`ARM:LE:32:Cortex`, `-loader BinaryLoader -loader-baseAddr 0x0`). Base 0 is
+  confirmed by the reset vector table at `0x0` and, for the Quest 1, by the SWD flash read matching the file byte-for-byte. (The *controller*
+  blobs `elk-app.bin`/`deerfly-app.bin` are header-wrapped, not base-0 — a separate exercise, not needed for the host-side handshake.)
+- **Toolchain.** Ghidra **12.2**, which requires **JDK 25** (`application.java.min=25`; JDK 21 is rejected). Both are kept portable in the
+  session scratchpad. It runs headless from WSL as a **harness background task** — a plain `nohup` is killed when the `wsl` invocation exits.
+  Scripts committed in `tools/headset-dev/ghidra/`: `Q1Dump.java` (dump every function + a keyword-string→code search) and `Q1Decomp.java`
+  (decompile a comma-separated list of addresses, listing callees). `README.md` there has the exact recipe.
+- **The one real obstacle: token-based logging.** The firmware does **not** reference its log/format strings by absolute address — the
+  logger takes a numeric token and the string lives in a descriptor table, so a naive "find the string, follow the xref" turns up nothing
+  (zero literal-pool xrefs resolve to the message text). `Q1Dump.java`'s 2-hop pointer search works around it for the console/dispatch
+  strings, which *are* referenced; for the ECDH internals the way in was the **state machine's shape** (a function that X25519-multiplies,
+  then fills a session struct, then calls a CCM routine) rather than any string.
+
+#### The Quest 3 secure-pairing protocol: X25519 ECDH (`ecdh_pairing.c`) [V]
+
+Pairing is a short exchange of **Device-Management (DM) packets** between the headset MCU and the controller, carried over
+`pulsar_dm_host.c`. One session struct holds the whole state; one framing primitive sends each request and matches its reply.
+
+**The session struct** (offsets within it, [V] for the layout, [I] for a couple of the meanings):
+
+| Offset | Size | Contents |
+|---|---|---|
+| `0x00` | 1 | state: 1 = start, 2 = sent our pubkey, 3 = got controller pubkey, 4 = sent PDK, 5 = sent no-PDK |
+| `0x01` | 32 | our X25519 **private** key |
+| `0x21` | 32 | our X25519 **public** key |
+| `0x41` | 32 | **controller's** X25519 public key |
+| `0x61` | 32 | X25519 **shared secret** |
+| `0x88` | 8 | nonce / counter for CCM [I] |
+| `0x90` | 8 | device address |
+| `0x98` | 1 | device handle |
+| `0xa1` | … | encrypted pairing-info output |
+
+**The framing primitive** `FUN_00045eec(req_type, dev_handle, resp_ptr, req_hdr_ptr, len=0x20)` builds a DM packet
+`[req_type(1)][dev(1)][len(1)][20-byte header][data]`, where header byte `0x13` is a **tag** that both selects the operation and matches the
+reply. Three tags are used: `0x12` = public-key request, `0x1d` = pairing-info-with-PDK, `0x11` = pairing-info-no-PDK. It queues through
+`FUN_00022a68` + `FUN_000476cc`.
+
+**The handshake, step by step** (functions: `initiate_secure_pairing` = `FUN_0004835c`; enqueue pubkey read = `FUN_0004800c`; response
+handler = `FUN_00048404`; compute+send = `FUN_000481d4`; send pairing info = `FUN_00048118`; result = `FUN_00047f6c`):
+
+1. **Keypair.** `FUN_0002682c` = X25519 `scalarmult_base`: private key at `+0x01` → public key at `+0x21`. State → 1.
+2. **Send our pubkey.** `req_type 0`, tag `0x12`, payload = our 32-byte pubkey, 2000 ms timeout. State → 2.
+3. **Receive controller pubkey.** The response handler `FUN_00048404(handle, status, resp, len)`, at state 2, checks `status == 0` and
+   `resp[0x13] == 0x12`, then copies the 32 bytes at `resp[0x14]` to session `+0x41`. State → 3, and it schedules the compute step.
+4. **Shared secret.** `FUN_000268c8(out, scalar, point, 0)` = X25519 of our private key (`+0x01`) with their public key (`+0x41`) →
+   session `+0x61`.
+5. **Key + plaintext.** `FUN_0001b328(session+0x61)` loads the key into the nRF **CCM** peripheral; the plaintext is
+   `[4-byte header][16-byte PDK]` = 20 bytes (`0x14`).
+6. **Encrypt.** `FUN_0001b428` = AES-128-**CCM**; it returns `len + 4`, i.e. it appends a **4-byte MIC**, giving 24 bytes (`0x18`) written at
+   session `+0xa1`.
+7. **Send pairing info.** `req_type 1`, tag `0x1d` (with PDK) or `0x11` (no PDK), payload = the 24-byte ciphertext (in a 0x20 field). State →
+   4 or 5.
+8. **Result.** On success the **16-byte PDK is now the per-device link key**, held by both sides. On failure the state machine retries
+   without a PDK (state 5) and, failing that, falls back to a fixed "global key" (`ECDH failed - falling back on global key`).
+
+**The crypto, exactly** (the last functions decompiled, 2026-12-29):
+
+- **KEK = the first 16 bytes of the X25519 shared secret, loaded directly as the CCM key.** `FUN_0001b328` copies 16 bytes from the shared
+  secret at `+0x61` into the CCM key buffer. No key-derivation step (no HKDF, no hash) was found between the shared secret and the CCM key —
+  the raw secret's low half *is* the KEK. [V for the copy, I that nothing derives it]
+- **The 4-byte header** (`FUN_0004663c` → `FUN_000191e4`) is the **low 32 bits of the nRF52 FICR `DEVICEID`** (`FUN_000191e4` returns
+  `CONCAT44(*0x10000064, *0x10000060)`, the factory 64-bit device identifier at `FICR.DEVICEID[0..1]`). Its role in the plaintext is most
+  likely a key-id / associated bit of identity; it is **not secret** (FICR is readable, including over SWD). [V for the source, I for the role]
+- **The 16-byte PDK** (`FUN_0004458c`) is read from a fixed store via `FUN_000444f8` (returns the pointer `DAT_000444fc`), guarded by
+  `FUN_00015cc0`, which is a **"region is blank" test** — it returns 1 only if every byte of the region is `0xFF` (erased flash). So the PDK
+  is a **persisted** key: if the store is blank it is (re)generated, otherwise the stored one is reused. `FUN_00018850` is the byte-by-byte
+  NVMC/flash writer that persists it (polls a ready flag, writes each byte). [V]
+- **The nonce** is the 8-byte field at session `+0x88`; the nRF CCM peripheral builds its full nonce around it. Exact construction not yet
+  pinned. [I]
+- Helpers seen alongside: `FUN_0004a538` = `memcpy`, `FUN_0004a554` = an overlap-checked `memmove` wrapper (calls `memcpy` or the real
+  `memmove` after a range check). [V]
+
+In one line: **shared secret = X25519(ours, theirs); KEK = shared_secret[0:16]; ciphertext = AES-CCM(KEK, nonce, [FICR-id || PDK]) with a
+4-byte MIC; the PDK is the link key.** All of X25519 and AES-CCM are trivial to do on the host — the only thing the host cannot do today is
+*carry the DM packets to the controller*, because the Quest 1 MCU refuses before the handshake.
+
+#### The Quest 1 MCU: the transport it *does* have (`syncboss.bin`, base 0) [V]
+
+The Quest 1 firmware has **no** ECDH / X25519 / PDK / secure-pairing code — that is the entire, exact gap. But it has the complete DM
+transport and the AES-CCM key store underneath the pair gate, which is what an SWD-driven handshake would call:
+
+- **DM connect** — `FUN_00012b50(dev_lo, dev_hi, retries)` → 0 OK / -116 timeout / -22 if not in DM mode. This is the `0xc8` wire command
+  seen in the capture (which *succeeds*). Path: `FUN_00012b04` → `FUN_00010e94` (fires DM op type 8).
+- **DM send** — `FUN_00010f44(dev, pkt_id, len, data)` (pkt_id < 0x40, len ≤ 0xfd); low-priority variant `FUN_00010fbc`. The core enqueue
+  `FUN_00010bc8` writes header `(pkt_id<<1)|flag` at struct `+0x27a`, length at `+0x379`, data at `+0x27c`, a busy flag at `+0x278`, and
+  fires the send via `FUN_0000d6cc`. **This is the primitive our handshake would call to push each ECDH DM packet.**
+- **DM handlers / RX** — `FUN_00010df8` registers the DM handlers at struct `+0x214..+0x220`. The RX landing buffer (where a reply's bytes
+  arrive, which SWD would read to get the controller's pubkey) is **still to be located**.
+- **AES key injection** — `FUN_0000eb1c(key16_ptr, …)` copies 16 bytes into the CCM key buffer `DAT_0000eb88` and sets state
+  (`+0x304 = 2`, `+0x500 = 2`). **This is where our host-derived PDK would be dropped** for the live session.
+- **Whitelist (persistent key store)** — add via `FUN_000040d8` → `FUN_00012f64(dev_lo, dev_hi, …)`; per-device key lookup `FUN_0000443c`
+  (the `AES key not found` path). This is where the PDK must land to survive a reconnect.
+- **The pair gate** — `FUN_00001ffc` dispatches the pair (`FUN_00012440` worker, `FUN_00012c04`); this is the `0xca` command that returns
+  `-1` for a secure-pairing controller. CL-host start: `FUN_0000f2ec`.
+
+#### The plan this feeds: an SWD remote-procedure-call harness
+
+The read/write SWD foundation is already proven on the device (MEM-AP open, any RAM/register readable and writable while the IMU keeps
+streaming — see the Phase-1 entry above). The handshake above is a short, one-off exchange. So the route is: **halt the MCU at a safe point,
+call its own DM functions over SWD to run the exchange, do the maths on the host, and inject the result** — flash is never written:
+
+1. Host generates an X25519 keypair.
+2. SWD: `FUN_00012b50` to DM-connect the Touch Plus (the Quest 1 already does this step — `0xc8` succeeds).
+3. SWD: `FUN_00010f44` to send our pubkey as a DM packet with the controller's expected tag; read the reply from the RX buffer to get the
+   controller's pubkey.
+4. Host: shared secret = X25519(ours, theirs); KEK = secret[0:16]; ciphertext = AES-CCM(KEK, nonce, [id || PDK]).
+5. SWD: `FUN_00010f44` to send the pairing-info packet.
+6. SWD: inject the PDK as the live CCM key (`FUN_0000eb1c`) and add it to the whitelist (`FUN_00012f64`) so the connection survives.
+
+After step 6 the pairing is persistent in the MCU's own whitelist, and ordinary (legacy-nonce) reconnection works with **no SWD at all** —
+SWD is needed once, for the pairing, not for use.
+
+**Still to pin before building the harness:** the Quest 1 DM **RX buffer** address; the exact `FUN_00045eec` tag ↔ Quest 1 `pkt_id` mapping;
+and the CCM nonce construction. These are the open items the next session continues from.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
