@@ -4305,3 +4305,5 @@ explanation that fits everything seen, not a proof: the game was not started aga
   vrcompositor kept them all: 2.2 GB in a minute [M]. They are the kernel's (ION), in nobody's resident size, so the guard ended the game, then Steam's web UI, and
   then had nothing more to end. The headset answered no connection for more than an hour. Now vrcompositor is ended first when its shared
   pictures are 1200 MB or more, and whatever it holds once there has been nothing else to end for 20 s without memory coming back.
+  Tried with the same leak on purpose: at 79 MB available, 1803 MB of pictures, it was ended, and SteamVR was back 20 s later with 1848 MB available [M].
+  What an idle SteamVR holds is 210 to 260 MB, and 80 more once a panel follows the head.

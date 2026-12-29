@@ -167,6 +167,9 @@ BindsTo=quest1-steamvr.service
 [Service]
 User=steamos
 Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
+# its picture goes through the graphics driver, loaded once the overlay is shown (src/q1desktop/q1gfx.h)
+Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
+Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 ExecStart=/usr/local/bin/q1-perfhud
 Restart=always
 RestartSec=5

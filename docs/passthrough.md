@@ -20,6 +20,12 @@ wide at 1 m, cameras 0 and 2 side by side (not eye-aligned, no depth correction)
   outstanding", frozen after ~200 frames, fd leak). The overlay writes a TGA to `/dev/shm` and calls `SetOverlayFromFile`
   (8 Hz default, `PT_HZ`; fds stable, no timeouts at 6 Hz; 15 Hz made the compositor time out). A Vulkan `SetOverlayTexture` was
   not tried (needs external-memory fd export on the Adreno blob).
+- **SteamVR 2.19.3 keeps each picture given by file or as raw memory** (2026-12-29, issue #280): 40 of 256x128 left 9 MB in vrcompositor, by
+  `SetOverlayFromFile` or `SetOverlayRaw`, with `ClearOverlayTexture` before each, on two overlays by turns, and after the overlays were
+  destroyed. Counted in our Vulkan layer: 87 images made, none destroyed; without our `texhold` it is the same, so it is SteamVR's [M]. What
+  changes all the time therefore goes through one Vulkan image (`src/q1desktop/q1gfx.h`), which it gives back. The performance overlay did not:
+  its small picture, twice a second, was 0.5 MB a second (56 to 152 buffers in 20 s). Now 116 of them and 323 MB, the same for 28 s on end.
+  What it takes for itself while shown is 22 MB, its graphics driver, given back as it is switched off.
 - The overlay connects as a Background app after vrserver and vrcompositor run: an Overlay-type connection starts vrserver and
   the dashboard inside the service's cgroup (stopping the unit would kill them).
 

@@ -7,7 +7,7 @@
 // Without an application the frames are SteamVR's own, and what only an application has is left out.
 // Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
-// texture pushed as a 32-bit TGA through SetOverlayFromFile (SetOverlayRaw's memory is never given back here: docs/passthrough.md).
+// texture, the same one each time (src/q1desktop/q1gfx.h). Until 2026-12-29 it went to SteamVR as a file, which it keeps: 1.8 GB in an hour.
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
 // PERFHUD_DIST (m, 1.0), PERFHUD_X, PERFHUD_Y (m, -0.28 / 0.22: top left of the view), PERFHUD_WIDTH (m, 0.26),
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.
@@ -15,6 +15,7 @@
 // connected, so this costs no process.
 #include "frame_gpu.h"
 #include "launch_watch.h"
+#include "../q1desktop/q1gfx.h"
 
 #include <openvr.h>
 
@@ -31,8 +32,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-
-using namespace vr;
 
 // 5x7 glyphs, one byte per row (bit 4 = leftmost column): digits, capitals and the few signs the lines use
 struct Glyph {
@@ -73,7 +72,7 @@ static const unsigned char *GlyphFor(char c)
 	return nullptr; // space and anything else: blank
 }
 
-static const int kScale = 2, kCols = 24, kCellW = 6 * kScale, kCellH = 9 * kScale, kPad = 4;
+static const int kScale = 2, kCols = 24, kCellW = 6 * kScale, kCellH = 9 * kScale, kPad = 4, kMostLines = 16;
 
 // BGRA, top-down
 static void Render(const std::vector<std::string> &lines, int W, int H, std::vector<uint8_t> &px)
@@ -100,20 +99,6 @@ static void Render(const std::vector<std::string> &lines, int W, int H, std::vec
 						}
 				}
 		}
-}
-
-static void WriteTga(const char *tmp, const char *dst, const std::vector<uint8_t> &px, int W, int H)
-{
-	uint8_t hdr[18] = {};
-	hdr[2] = 2;
-	hdr[12] = W & 255, hdr[13] = W >> 8, hdr[14] = H & 255, hdr[15] = H >> 8;
-	hdr[16] = 32, hdr[17] = 8 | 0x20; // 8 alpha bits, top-left origin
-	if (FILE *f = fopen(tmp, "wb")) {
-		fwrite(hdr, 1, sizeof(hdr), f);
-		fwrite(px.data(), 1, px.size(), f);
-		fclose(f);
-		rename(tmp, dst);
-	}
 }
 
 static std::string ReadFile(const std::string &p)
@@ -275,6 +260,7 @@ static void WatchLaunches(LaunchWatch &w)
 
 int main(int argc, char **argv)
 {
+	g_prog = "perfhud";
 	if (argc == 4 && !strcmp(argv[1], "--end-launch"))
 		return EndLaunch(argv[2], (uint32_t)strtoul(argv[3], nullptr, 10));
 	signal(SIGCHLD, SIG_IGN); // --end-launch's exit status is not needed
@@ -342,7 +328,8 @@ int main(int argc, char **argv)
 	double prevT = Now();
 	std::string lastText;
 	std::vector<uint8_t> px;
-	const char *tmp = "/dev/shm/q1-perfhud.tga.tmp", *dst = "/dev/shm/q1-perfhud.tga";
+	Gfx gfx; // only once the overlay is shown: a graphics driver is a lot of memory for a program that mostly waits
+	Surface surf;
 	LaunchWatch launches;
 	for (;;) {
 		usleep(500000);
@@ -363,9 +350,10 @@ int main(int argc, char **argv)
 		}
 		if (level <= 0) {
 			if (shown) {
-				VROverlay()->HideOverlay(ov);
-				shown = false;
-				lastText.clear();
+				// from the start again, without the graphics driver and its memory
+				VR_Shutdown();
+				execv("/proc/self/exe", argv);
+				return 1;
 			}
 			havePrev = false;
 			continue;
@@ -451,10 +439,23 @@ int main(int argc, char **argv)
 			text += s + "\n";
 		if (text != lastText) {
 			lastText = text;
+			L.resize(std::min<size_t>(L.size(), kMostLines));
 			const int H = (int)L.size() * kCellH + 2 * kPad;
 			Render(L, W, H, px);
-			WriteTga(tmp, dst, px, W, H);
-			VROverlay()->SetOverlayFromFile(ov, dst);
+			if (!gfx.device)
+				gfx_init(gfx, (VkDeviceSize)W * (kMostLines * kCellH + 2 * kPad) * 4);
+			if (surf.height != (uint32_t)H) {
+				direct_wait(gfx); // SteamVR's copy of the one before
+				surface_destroy(gfx, surf);
+				surface_init(gfx, surf, W, H, true);
+				surf.see_through = true;
+			}
+			if (upload(gfx, surf, px.data(), W * 4, 0, H)) {
+				VRVulkanTextureData_t vk;
+				Texture_t tex = surface_texture(gfx, surf, vk);
+				VROverlay()->SetOverlayTexture(ov, &tex);
+				direct_fence(gfx);
+			}
 			if (L.size() != shownLines) { // the overlay's centre: its top left corner stays at (ox, oy)
 				shownLines = L.size();
 				HmdMatrix34_t m = {{{1, 0, 0, ox + width / 2}, {0, 1, 0, oy - width * H / W / 2}, {0, 0, 1, -dist}}};

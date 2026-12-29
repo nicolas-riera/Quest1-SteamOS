@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// What it has beside a large game is 200 to 400 MB
+// What it has otherwise is 210 to 330 MB (2026-12-29)
 #define HOARD_MB 1200
 
 static inline int hoard_is_one(long mb)
