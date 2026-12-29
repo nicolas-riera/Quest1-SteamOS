@@ -283,6 +283,34 @@ static void cm_detach(void){
                                           * not resume, which is why a one-shot write failed) */
 }
 
+/* Breakpoint two functions for up to maxk windows; at each hit dump r0-r3 and a few
+ * words at the pointer args, to see what the firmware does. Generic (works for the
+ * host-push functions FUN_00013324/FUN_000133d4 and the DM RX handlers). Core must be
+ * halted on entry; left halted on return. Returns the number of hits. */
+static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
+    int quiet=0, hits=0;
+    fpb_set(1,ha); fpb_set(2,hb); fpb_enable();
+    for(int k=0;k<maxk && !g_abort;k++){
+        cm_run();
+        if(!wait_dhcsr(S_HALT, 40000)){ if(++quiet>=2) break; else continue; }
+        quiet=0;
+        uint32_t pc=0; cm_reg_read(15,&pc); uint32_t pcm=pc&~1u;
+        int ea=(pcm==(ha&~1u)), eb=(pcm==(hb&~1u));
+        if(!ea && !eb){ printf("  [%s] halted elsewhere pc=0x%08x\n",phase,pc); break; }
+        uint32_t r0=0,r1=0,r2=0,r3=0;
+        cm_reg_read(0,&r0); cm_reg_read(1,&r1); cm_reg_read(2,&r2); cm_reg_read(3,&r3);
+        printf("  [%s] @%s r0=%08x r1=%08x r2=%08x r3=%08x", phase, ea?"A":"B", r0,r1,r2,r3);
+        /* dump words at whichever of r1/r2/r3 looks like a RAM data pointer */
+        uint32_t dp = (r2>=0x20000000&&r2<0x20010000)?r2 : (r1>=0x20000000&&r1<0x20010000)?r1 : 0;
+        if(dp){ printf("  [%08x]:",dp); ap_write(0x0,CSW_INC32);
+                for(int i=0;i<12;i++){ int oo; uint32_t w=mem_read(dp+4u*i,&oo); printf(" %08x",w); } }
+        printf("\n"); hits++;
+        fpb_clear(1); fpb_clear(2); fpb_disable(); cm_step(); fpb_set(1,ha); fpb_set(2,hb); fpb_enable();
+    }
+    fpb_clear(1); fpb_clear(2); fpb_disable();
+    return hits;
+}
+
 /* ---- CLI ---------------------------------------------------------------- */
 static const char *REGNAME[] = {
     "r0","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12",
@@ -454,49 +482,40 @@ int main(int argc,char**argv){
                lo,hi,retries,h1,r_con,(int32_t)r_con);
         if(h1 && r_con==0){
             printf("*** DM-CONNECTED ***\n");
-            const uint32_t RXH=0x11ec0; /* FUN_00011ec0(info,flag,len,data) generic DM-data RX handler */
-            /* arm an FPB breakpoint on the RX handler BEFORE sending, to catch
-             * the controller's reply (comparator 1; cm_call uses comparator 0) */
+            const uint32_t RXH=0x13324;    /* FUN_00013324(reg,flag,data,len) host push (0x90/0x7d...) */
+            const uint32_t RXH2=0x133d4;   /* FUN_000133d4(reg,data,len) host push (0x8f DM data)      */
             cm_halt();
-            fpb_set(1, RXH); fpb_enable();
-            /* stage 20-byte header (timeout 2000 @0x10, tag 0x12 @0x12) + 32-byte
-             * pubkey pattern in free stack below the saved SP, send it */
+            int o; uint32_t st=mem_read(0x2000a1b0,&o);   /* ==0x10989/0x1077d when connected */
+            uint32_t hw=mem_read(0x2000b084,&o)&0xffu;    /* DAT_00011fb0(0x2000af7c)+0x108 = handle */
+            uint32_t send_dev = devid ? devid : hw;
+            printf("conn-state@2000a1b0=0x%08x  handle@2000b084=0x%02x  -> send dev=0x%02x\n", st, hw, send_dev);
+            /* Phase A: what the controller sends on its own after connect (negotiation) */
+            printf("-- pre-send capture --\n");
+            rx_capture(RXH, RXH2, 6, "pre");
+            cm_halt();
+            /* Build a Q3-compatible pubkey request. Q1 FUN_00012440 emits a 19-byte app
+             * header (tag at payload[0x12]); Q3 FUN_00045eec emits 20 bytes (tag at
+             * payload[0x13], pubkey at [0x14]) and the controller's reply handler
+             * FUN_00048404 checks reply[0x13]==0x12. Match Q3 by keeping header[0x12]=0
+             * and PREPENDING the tag byte (0x12) to the data, so the wire payload is
+             * payload[0x12]=0, payload[0x13]=0x12, payload[0x14..]=pubkey. */
             uint32_t sp=0; cm_reg_read(13,&sp);
-            uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x58)&~3u, spc=(sp-0x300)&~7u;
-            uint32_t hdr[5]={0,0,0,0, 0x001207D0u}; /* [0x10]=D0 07 (2000), [0x12]=12 */
+            uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x60)&~3u, spc=(sp-0x300)&~7u;
+            uint32_t hdr[5]={0,0,0,0, 0x000007D0u}; /* [0x10..0x11]=2000 (LE), [0x12]=0, [0x13]=0 */
             for(int i=0;i<5;i++) mem_write(hdrp+4u*i, hdr[i]);
-            for(int i=0;i<8;i++) mem_write(datp+4u*i, 0xB0B1B2B0u + (uint32_t)i);
-            uint32_t stk[1]={32};
+            uint8_t pl[36]; memset(pl,0,sizeof pl);
+            pl[0]=0x12;                                  /* the tag, now first data byte -> payload[0x13] */
+            for(int i=0;i<32;i++) pl[1+i]=(uint8_t)(0xB0+i);  /* dummy 32-byte pubkey (probe) */
+            for(int i=0;i<9;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i, w); }
+            uint32_t stk[1]={33};                        /* data length = 1 tag + 32 pubkey */
             uint32_t r_send=0;
-            int hs=cm_call_full(SEND, 0 /*req_type pubkey*/, devid, hdrp, datp, stk,1, spc, TRAP, &r_send);
-            printf("send-pubkey FUN_00012440(0,dev=%u,hdr,data,32): hit=%d R0=0x%08x (%d)\n",
-                   devid,hs,r_send,(int32_t)r_send);
-            /* cm_call used comparator 0 and disabled FPB on return; re-arm ours */
-            fpb_set(1, RXH); fpb_enable();
-            /* catch DM replies: each hit, read len=r2, data=r3, dump bytes, step past, re-arm.
-             * Short per-iteration budget (~1-2 s of SWD polls) so the whole capture is bounded;
-             * stop after two consecutive quiet windows. */
-            int quiet=0;
-            for(int k=0;k<10 && !g_abort;k++){
-                cm_run();
-                if(!wait_dhcsr(S_HALT, 12000)){
-                    printf("  RX#%d: quiet\n", k);
-                    if(++quiet>=2) break; else continue;
-                }
-                quiet=0;
-                uint32_t pc=0; cm_reg_read(15,&pc);
-                if((pc&~1u)!=(RXH&~1u)){ printf("  halted elsewhere pc=0x%08x\n", pc); break; }
-                uint32_t len=0, ptr=0; cm_reg_read(2,&len); cm_reg_read(3,&ptr);
-                printf("  RX#%d len=%u data=0x%08x:", k, len, ptr);
-                uint32_t nb = len>80?80:len;
-                ap_write(0x0, CSW_INC32);
-                for(uint32_t i=0;i<nb;i+=4){ int o; uint32_t w=mem_read(ptr+i,&o); printf(" %08x",w); }
-                printf("\n");
-                fpb_clear(1); fpb_disable();   /* move off the breakpoint */
-                cm_step();
-                fpb_set(1, RXH); fpb_enable();
-            }
-            fpb_clear(1); fpb_disable();
+            int hs=cm_call_full(SEND, 0 /*req_type pubkey*/, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
+            printf("send-pubkey FUN_00012440(0,dev=0x%02x,hdr,data[33],tag@0x13): hit=%d R0=0x%08x (%d)\n",
+                   send_dev,hs,r_send,(int32_t)r_send);
+            /* Phase B: catch the controller's reply (its public key) */
+            printf("-- post-send capture --\n");
+            cm_halt();
+            rx_capture(RXH, RXH2, 10, "post");
         }
         cm_run();
     }
