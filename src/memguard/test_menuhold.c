@@ -19,6 +19,29 @@ int main(void)
 	// a game's first picture takes SteamVR's "Next up" away; a hitch does not wake its page
 	assert(menuhold_first_picture(0, 5) && menuhold_first_picture(1000000000ull, 1000000000ull + MENUHOLD_PICTURE_S * 1000000000ull));
 	assert(!menuhold_first_picture(1000000000ull, 1900000000ull) && !menuhold_first_picture(9, 8));
+	// only while the game loads: its pictures come steadily for a while, or it has run for long
+	assert(menuhold_loads(0, 30) && !menuhold_loads(1, 30) && !menuhold_loads(0, MENUHOLD_LOADING_S));
+	struct menuhold_steady s = {0};
+	unsigned long long at = 1000000000ull;
+	int told = 0;
+	for (int i = 0; i < 200; i++, at += 14000000ull) // 2.8 s at 72, then a pause of its loading
+		told += menuhold_plays(&s, at);
+	assert(!told);
+	at += 400000000ull;
+	const unsigned long long from = at;
+	for (int i = 0; i < 1000 && !told; i++, at += 50000000ull) // 20 a second are enough
+		told += menuhold_plays(&s, at);
+	assert(told == 1 && at - 50000000ull - from == MENUHOLD_STEADY_S * 1000000000ull);
+	for (int i = 0; i < 1000; i++, at += 14000000ull)
+		told += menuhold_plays(&s, at);
+	assert(told == 1); // once
+	// SteamVR's page waits for the game's first picture before it stands still, but not for ever
+	assert(!menuhold_pictured(0, 20) && menuhold_pictured(1, 0) && menuhold_pictured(0, MENUHOLD_UNPICTURED_S));
+	// Gorilla Tag, 2026-12-29: 6 s after its wake the page still read itself back, and was stopped with "Next up" on the panels
+	assert(menuhold_busy(1000, 1000 + 2 * MENUHOLD_BUSY_FAULTS, 2) && !menuhold_busy(1000, 1010, 1) && !menuhold_busy(1000, 10, 1) && !menuhold_busy(0, 999, 0));
+	assert(!menuhold_panel_ends(0, 3, 0) && menuhold_panel_ends(1, MENUHOLD_PANEL_S, 0) && !menuhold_panel_ends(1, MENUHOLD_PANEL_S, 1));
+	assert(menuhold_panel_ends(1, MENUHOLD_PANEL_MOST_S, 1));
+	assert(menuhold_faults("330972 (steam) (x) S 1 2 3 4 5 6 77 8 991 10 11") == 991 && menuhold_faults("") == 0);
 	// their graphics process: only with little memory, and only the first in the browser's life: Steam ends its pages at the third
 	assert(gpudrop_wanted(1, GPUDROP_AFTER_S, GPUDROP_BELOW_MB - 1) && !gpudrop_wanted(0, 999, 100));
 	assert(!gpudrop_wanted(1, GPUDROP_AFTER_S - 1, 100) && !gpudrop_wanted(1, 999, GPUDROP_BELOW_MB));

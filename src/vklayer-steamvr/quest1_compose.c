@@ -799,6 +799,9 @@ static void qap_seen(const uint8_t *L, const float *B, bool last)
 	uint8_t pose[sizeof(seen.pose)];
 	memcpy(pose, last ? seen.pose : L + 16 + (size_t)slot * 928 + 32 + 256, sizeof(pose));
 	q1_app_seen(&seen, last ? seen.slot : slot, pose, now);
+	static struct menuhold_steady steady;
+	if (seen.at_ns == now && menuhold_plays(&steady, now))
+		menuhold_mark_played(); // its loading is over: the menus' pages go on for good (q1_menuhold.h)
 	if (now - since < 5000000000ull)
 		return;
 	if (since && now - since < 7000000000ull)

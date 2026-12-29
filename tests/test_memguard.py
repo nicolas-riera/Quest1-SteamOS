@@ -236,7 +236,7 @@ def test_the_menus_stand_still_beside_encores_games_too(root):
     pages that nobody saw, which took the memory and the CPUs that it wanted."""
     text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
     assert text.index("long wanted = webtrim_wanted(") < text.index("int a_game = wanted > 0;") < text.index("if (wanted <= 0) {")
-    assert "menuhold_wanted(a_game, hidden," in text and "vrcold(t, a_game, avail_mb);" in text
+    assert "menuhold_wanted(loads, hidden," in text and "loads = a_game && menuhold_loads(game_played, t - game_since);" in text and "vrcold(t, a_game, avail_mb);" in text
 
 
 def test_the_menus_go_on_when_the_guard_ends(root):
@@ -317,6 +317,28 @@ def test_who_wakes_the_pages_for_their_panels(root):
     assert step.index('open(WAKE, "a").close()') < step.index("subprocess.run(")
 
 
+def test_next_up_is_taken_away_before_its_page_stands_still(guard):
+    """Gorilla Tag, worn, 2026-12-29: SteamVR's page was stopped as the game loaded and woken for 6 s at its first picture, with 5 MB of it left in
+    memory. "Next up" stayed until the menu was opened. Before that picture Steam's page alone stands still."""
+    guard("""
+	menus_stop(500, 0, 100, 190);
+	assert(menus_held && panel_until == 190 && !game_pictured);
+	close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644)); // the first picture
+	menus_panel();
+	assert(game_pictured && panel_until > now_s() && panel_until <= now_s() + MENUHOLD_PANEL_S);
+	menus_go_on(500);
+	assert(!menus_held && !panel_until);
+	menus_stop(500, 1, 100, 190);
+	assert(menus_held && !panel_until);
+	return 0;""")
+
+
+def test_the_pages_are_not_stopped_while_they_read_themselves_back(root):
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "menuhold_panel_ends(t >= panel_until, t - panel_since, busy[MENUHOLD_STEAMVR])" in text
+    assert re.search(r"game_pictured && \(busy\[MENUHOLD_STEAM\] \|\| busy\[MENUHOLD_STEAMVR\]\) && t - woken_at < MENUHOLD_BUSY_MOST_S\)\s*left_alone = t;", text)
+
+
 def test_a_games_limits_hold_as_soon_as_it_is_short(root):
     """quest1-gameswap's file says that a game needs nearly all the memory there is, but that script is itself read from storage meanwhile."""
     text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
@@ -366,7 +388,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 	FILE *f = fopen("./slice/steam.service/webui/cgroup.procs", "w");
 	fprintf(f, "%d\\n", page);
 	fclose(f);
-	menus_stop(500);
+	menus_stop(500, 1, now_s(), 0);
 	assert(menus_held && noter > 0 && noter != getpid());
 	const pid_t first = noter;
 	while (menus_noting())
@@ -375,7 +397,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 	menus_go_on(500);
 	assert(!menus_held);
 	// woken before the child is done: it ends, and the rest does not wait for it
-	menus_stop(500);
+	menus_stop(500, 1, now_s(), 0);
 	while (menus_noting())
 		usleep(1000);
 	noter = fork();

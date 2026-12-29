@@ -317,6 +317,9 @@ static int is_alive(long pid)
 static int menus_held; // (q1_menuhold.h)
 static int short_asked; // a game needs nearly all the memory there is (short_step): its limits hold from then on, not from when WEBTRIM_SHORT has begun
 static double panel_until; // SteamVR's page alone goes on until then (menuhold_wake_panel), 0: it does not
+static double panel_since; // and since when
+static int game_pictured; // the game has had a picture (menuhold_pictured)
+static int game_played;   // and shows them steadily (menuhold_loads)
 static pid_t noter;    // the child that notes what they had in memory (menus_stop)
 static struct noted {
 	struct prefetch what;
@@ -346,10 +349,29 @@ static void menus_note(struct prefetch *to)
 	}
 }
 
-static void menus_stop(long avail_mb)
+//! The major faults so far of a web UI's processes.
+static long long menus_faults(enum menuhold_page page)
+{
+	char path[192], procs[4096], stat[1024];
+	long long sum = 0;
+	snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/webui/cgroup.procs", page == MENUHOLD_STEAM ? "steam.service" : "quest1-frame-dashboard.service");
+	if (read_into(path, procs, sizeof(procs)) <= 0)
+		return 0;
+	for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
+		snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+		if (read_into(path, stat, sizeof(stat)) > 0)
+			sum += menuhold_faults(stat);
+	}
+	return sum;
+}
+
+//! pictured: SteamVR's page stands still too; without a picture of the game's yet it goes on, until unpictured_until at most
+static void menus_stop(long avail_mb, int pictured, double t, double unpictured_until)
 {
 	menus_held = 1;
-	const int n = menuhold_signal(SIGSTOP);
+	const int n = pictured ? menuhold_signal(SIGSTOP) : menuhold_signal_to(MENUHOLD_STEAM, MENUHOLD_STEAM, SIGSTOP);
+	panel_since = t;
+	panel_until = pictured ? 0 : unpictured_until;
 	if (!had) {
 		struct noted *const m = mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 		if (m == MAP_FAILED)
@@ -374,6 +396,7 @@ static void menus_stop(long avail_mb)
 static void menus_go_on(long avail_mb)
 {
 	menus_held = 0;
+	panel_until = 0; // (both go on, for longer than a panel needs)
 	const int n = menuhold_signal(SIGCONT);
 	if (menus_noting()) // not done yet, so nothing was taken from them either: there is nothing to read back
 		kill(noter, SIGKILL);
@@ -422,7 +445,9 @@ static void menus_panel(void)
 	if (access(MENUHOLD_WAKE_PANEL, F_OK) != 0)
 		return;
 	unlink(MENUHOLD_WAKE_PANEL);
-	panel_until = now_s() + MENUHOLD_PANEL_S;
+	game_pictured = 1; // (or the lenses were moved: then "Next up" is seen to by the wake alone, as before)
+	panel_since = now_s();
+	panel_until = panel_since + MENUHOLD_PANEL_S;
 	if (menus_held)
 		say("SteamVR's web UI goes on for a panel (%d processes)\n", menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGCONT));
 }
@@ -650,20 +675,42 @@ static void webtrim(double t, long avail_mb)
 	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;
 	if (woken)
 		unlink(MENUHOLD_WAKE);
+	static double game_since, faults_at, woken_at;
+	static long long faults_were[MENUHOLD_PAGES];
+	if (!a_game || !game_since) {
+		game_since = a_game ? t : 0;
+		game_pictured = game_played = 0;
+	}
+	if (access(MENUHOLD_PLAYED, F_OK) == 0) {
+		unlink(MENUHOLD_PLAYED);
+		game_played = a_game;
+	}
+	const int loads = a_game && menuhold_loads(game_played, t - game_since);
 	menus_panel();
-	if (panel_until && t >= panel_until) {
+	int busy[MENUHOLD_PAGES] = {0};
+	const int look = loads && hidden && (!menus_held || panel_until);
+	for (int i = 0; look && i < MENUHOLD_PAGES; i++) {
+		const long long faults = menus_faults(i);
+		busy[i] = faults_at && menuhold_busy(faults_were[i], faults, t - faults_at);
+		faults_were[i] = faults;
+	}
+	faults_at = look ? t : 0;
+	woken_at = woken ? t : woken_at;
+	if (panel_until && menuhold_panel_ends(t >= panel_until, t - panel_since, busy[MENUHOLD_STEAMVR])) {
 		panel_until = 0;
 		if (menus_held)
 			menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGSTOP);
 	}
 	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
+	if (left_alone && !menus_held && game_pictured && (busy[MENUHOLD_STEAM] || busy[MENUHOLD_STEAMVR]) && t - woken_at < MENUHOLD_BUSY_MOST_S)
+		left_alone = t; // (what was asked of them may not be drawn yet, the volume's bar, or not be taken away again)
 	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
 	}
-	if (menuhold_wanted(a_game, hidden, woken || (panel_until && !menus_held), left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+	if (menuhold_wanted(loads, hidden, woken || (panel_until && !menus_held), left_alone ? t - left_alone : 0, menus_held) != menus_held) {
 		if (menus_held)
 			menus_go_on(avail_mb);
 		else
-			menus_stop(avail_mb);
+			menus_stop(avail_mb, menuhold_pictured(game_pictured, t - game_since), t, game_since + MENUHOLD_UNPICTURED_S);
 	}
 	static double held_since;
 	static int looked; // once in each pause

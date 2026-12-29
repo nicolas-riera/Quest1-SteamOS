@@ -50,6 +50,8 @@ tracking (12 of 53 MB in use) and Monado, where a late page would show at once.
 
 ## 2026-12-27: the menus' web pages stand still beside a PC game
 
+**Since 2026-12-29 only while the game loads** (the end of this section).
+
 A game that Steam started runs, the dashboard is hidden, and yet Steam's and SteamVR's web pages (`steamwebhelper`, `vrwebhelper`, 17 to 20 processes) took 27 % of a core in Sopwith VR, 60 to 150 % for the
 first seconds after the dashboard had closed. Once it has been hidden for 15 s, `q1-memguard` now stops them (SIGSTOP) and takes their memory down to 20 MB for each of the two groups
 (`src/memguard/q1_menuhold.h`): what stands still reads nothing back, as it did at 150 MB.
@@ -138,6 +140,26 @@ draws nothing, and does not take away what it drew. Who draws what [read in `sys
 | the bar of the volume | Steam's page | the buttons' service, at the press |
 
 The first two let SteamVR's page alone go on, for 6 s (`menuhold_wake_panel()`): Steam's, three times its size, stays asleep. `q1-memguard` does it as it does the menu button's wake, by a file it waits for.
+
+**Six seconds were too short** (worn, the same day, Gorilla Tag: "Next up" stayed, and the volume's bar came late and stayed long). By q1-memguard's log SteamVR's page was stopped at 12:51:01 as the game loaded, and woken at 12:51:11 by its first
+picture with 5 to 12 MB of it left in memory and 148 to 337 MB available. It was stopped again 6 s later, and went on at 12:51:52, as both pages were woken. Now:
+
+- SteamVR's page does not stand still before the game's first picture (`menuhold_pictured()`, 90 s at most, for a game that has none); Steam's does, as before;
+- a page woken for a panel, or for the volume, is not stopped while its processes still have 100 major faults a second or more (`menuhold_busy()`): 30 s at most for SteamVR's alone, 45 for both.
+
+**Only while the game loads, since the same day.** These pages draw everything that Steam and SteamVR show over a game: a low battery's notification, the sign that somebody watches, the volume's bar, the lenses' distance and the
+windows left floating in it. One process draws all windows of a UI, so none of them can go on by itself, and waking them for each had to be known beforehand. They now go on for good once the game has shown
+its pictures steadily for 5 s, none of them for longer than 250 ms (`menuhold_plays()`, seen by the layer in vrcompositor), and 120 s after its start at the latest. All of the above holds until then.
+
+Gorilla Tag, from its start, panels lit, nobody wearing it, one run each [M]:
+
+| | they stand still throughout (before) | they never do | only while it loads |
+| --- | --- | --- | --- |
+| pictures a second after 80 s | 60.4 | 57.1 | 59.7 |
+| available meanwhile | 177 to 314 MB | 321 to 439 MB | 280 to 444 MB from 30 s on |
+| the pages' own CPU, once settled | none | some 30 % of a core | 23 to 26 % of a core |
+
+They stood still from 15 to 27 s after the game's start. One run each is too few to tell 57 from 60. Not checked: the panels themselves, worn.
 
 
 ## 2026-12-27: a process for the sound service
