@@ -30,6 +30,7 @@ int main(void)
 	CHECK(sndsim_is_cached("/x/80a-2a-400-0-0-1.2-3.4", inos, 2));
 	CHECK(!sndsim_is_cached("/home/steamos/.cache/quest1/pe/80a-1e00d0-400-313000-a32e00-6b319cb2.1c49197b", inos, 2));
 	CHECK(!sndsim_is_cached("[anon:FEXMemJIT]", inos, 2));
+	CHECK(sndsim_is_jit("[anon:FEXMemJIT]") && !sndsim_is_jit("/lib/aarch64-linux-gnu/libc.so.6") && !sndsim_is_jit(cache));
 	// the stamp q1-proton puts on the game: "QUEST1_SNDSIM_PID=<its pid>", its own entry in the game's environment
 	static const char env[] = "HOME=/home/steamos\0QUEST1_VR_SIZE=800x890\0QUEST1_SNDSIM_PID=4242\0PATH=/usr/bin\0";
 	size_t el = sizeof env - 1;

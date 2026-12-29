@@ -4,13 +4,20 @@
 // 22.1 to 23.1 pictures a second; with that thread paused 380 ms of every 400 ms, 25.9 to 26.5, and 22.1 to 22.9 again once it was left
 // alone (2026-12-28, docs/pc-games.md). The game still plays all its sounds; only these effects are updated in steps of 0.4 s.
 //
-// q1-proton starts this beside every game as the user, with its own pid as --parent. It looks at the threads of that process's
-// descendants named "wine_threadpool" (Wine's pool, where the simulation runs), finds phonon.dll in the game's folder, and checks where
-// a busy one is: the state of a thread translated by FEX is at x28 and holds its guest registers, which point into FEX's cached copies of
-// the x86 module it runs (named 80a-<inode>-...). Only a thread seen inside phonon.dll in SNDSIM_IN of SNDSIM_SAMPLES is paused, and
-// only that thread: a sound that is not Steam Audio's, or a thread that is not phonon.dll, is left alone. Ends when the game does.
+// q1-proton starts this beside a game only when its launch options ask for it (QUEST1_SNDSIM=1), as the user, with its own pid as
+// --parent. It looks at the threads of that process's descendants named "wine_threadpool" (Wine's pool, where the simulation runs),
+// finds phonon.dll in the game's folder, and checks where a busy one is: the state of a thread translated by FEX is at x28 and holds its
+// guest registers, which point into FEX's cached copies of the x86 module it runs (named 80a-<inode>-...). Only a thread seen inside
+// phonon.dll in SNDSIM_IN of SNDSIM_SAMPLES is paused, and only that thread: a sound that is not Steam Audio's, or a thread that is not
+// phonon.dll, is left alone. Ends when the game does.
 //
-// QUEST1_SNDSIM=0 in a game's launch options leaves it out; QUEST1_SNDSIM_ON / QUEST1_SNDSIM_OFF (ms) make it gentler.
+// Before the thread is held it is looked at again, by its own pc: only inside FEX's translated code (a cached copy or its JIT area)
+// is it held. Elsewhere - in Wine's heap, FEX's runtime, a mutex of libc or of phonon.dll's host library - it could hold a lock that
+// the thread drawing and the one mixing the sound wait for. There it is let go for 1 ms and looked at again, SNDSIM_TRIES times, and
+// then runs on until the next look. A lock of phonon's own inside its translated code is still held; how long a picture waits for it
+// has not been measured yet.
+//
+// QUEST1_SNDSIM=1 in a game's launch options asks for it; QUEST1_SNDSIM_ON / QUEST1_SNDSIM_OFF (ms) make it gentler.
 #include <dirent.h>
 #include <elf.h>
 #include <errno.h>
@@ -204,6 +211,23 @@ static int in_cached_module(pid_t tid, const struct map *maps, int nmaps, const 
 	return 0;
 }
 
+//! Whether the stopped thread itself is in FEX's translated code (a cached copy of phonon.dll, or the JIT area), and not in a library:
+//! inside a library it may hold a lock that other threads wait for. Takes its own pc, not its guest registers.
+static int in_translated(pid_t tid, const struct map *maps, int nmaps, const unsigned long *ino, int ninos)
+{
+	struct
+	{
+		unsigned long x[31], sp, pc, ps;
+	} r;
+	struct iovec io = {&r, sizeof r};
+	if (ptrace(PTRACE_GETREGSET, tid, (void *)NT_PRSTATUS, &io))
+		return 0;
+	for (int m = 0; m < nmaps; m++)
+		if (r.pc >= maps[m].lo && r.pc < maps[m].hi)
+			return maps[m].perms[2] == 'x' && (sndsim_is_cached(maps[m].name, ino, ninos) || sndsim_is_jit(maps[m].name));
+	return 0;
+}
+
 //! How many of SNDSIM_SAMPLES times the thread is inside one of the modules.
 static int samples_in(pid_t tid, const struct map *maps, int nmaps, const unsigned long *ino, int ninos)
 {
@@ -225,8 +249,9 @@ static int samples_in(pid_t tid, const struct map *maps, int nmaps, const unsign
 	return n;
 }
 
-//! Pause the thread off_ms of every on_ms + off_ms until it ends.
-static void pace(pid_t tid)
+//! Pause the thread off_ms of every on_ms + off_ms until it ends, only while it is in translated code: elsewhere it is let go for
+//! 1 ms and looked at again, SNDSIM_TRIES times at most, and then runs on to the next turn.
+static void pace(pid_t tid, const struct map *maps, int nmaps, const unsigned long *ino, int ninos)
 {
 	int st;
 	if (ptrace(PTRACE_SEIZE, tid, 0, 0)) {
@@ -234,16 +259,31 @@ static void pace(pid_t tid)
 		return;
 	}
 	logline("pausing thread %d: %d ms of every %d", tid, off_ms, on_ms + off_ms);
+	unsigned long held = 0, skipped = 0;
 	for (;;) {
 		if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) || waitpid(tid, &st, __WALL) < 0 || !WIFSTOPPED(st))
 			break;
-		int sig = (st >> 16) ? 0 : WSTOPSIG(st);
-		msleep(off_ms);
+		int sig = (st >> 16) ? 0 : WSTOPSIG(st), on = in_translated(tid, maps, nmaps, ino, ninos);
+		for (int k = 0; !on && k < SNDSIM_TRIES; k++) {
+			ptrace(PTRACE_CONT, tid, 0, sig);
+			msleep(1);
+			if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) || waitpid(tid, &st, __WALL) < 0 || !WIFSTOPPED(st))
+				goto out;
+			sig = (st >> 16) ? 0 : WSTOPSIG(st);
+			on = in_translated(tid, maps, nmaps, ino, ninos);
+		}
+		if (on) {
+			held++;
+			msleep(off_ms);
+		} else {
+			skipped++;
+		}
 		ptrace(PTRACE_CONT, tid, 0, sig);
 		msleep(on_ms);
 	}
+out:
 	ptrace(PTRACE_DETACH, tid, 0, 0);
-	logline("thread %d ended", tid);
+	logline("thread %d ended: held %lu turns, let %lu run on (not in translated code)", tid, held, skipped);
 }
 
 struct checked
@@ -251,7 +291,7 @@ struct checked
 	pid_t pid, tid;
 };
 static struct checked done[MAXDONE];
-static int ndone;
+static int ndone, next_done; //!< a ring: when full the oldest is forgotten, so later threads are looked at too
 
 static int was_checked(pid_t pid, pid_t tid)
 {
@@ -263,11 +303,11 @@ static int was_checked(pid_t pid, pid_t tid)
 
 static void mark_checked(pid_t pid, pid_t tid)
 {
-	if (ndone < MAXDONE) {
-		done[ndone].pid = pid;
-		done[ndone].tid = tid;
+	done[next_done].pid = pid;
+	done[next_done].tid = tid;
+	next_done = (next_done + 1) % MAXDONE;
+	if (ndone < MAXDONE)
 		ndone++;
-	}
 }
 
 static void look(pid_t parent)
@@ -331,12 +371,12 @@ static void look(pid_t parent)
 				continue;
 			int nmaps = read_maps(pid, maps, MAXMAPS);
 			int n = nmaps ? samples_in(tid, maps, nmaps, ino, ninos) : 0;
-			free(maps);
 			logline("thread %d (pid %d): %llu ticks in %d s, %d of %d samples in phonon.dll (inode %lx)", tid, pid, delta,
 			       SNDSIM_CORE, n, SNDSIM_SAMPLES, ino[0]);
 			mark_checked(pid, tid);
 			if (n >= SNDSIM_IN)
-				pace(tid);
+				pace(tid, maps, nmaps, ino, ninos); // ends with the thread: the maps are held until then
+			free(maps);
 		}
 		closedir(td);
 	}

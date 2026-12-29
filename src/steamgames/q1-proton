@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 SHIM = "/usr/local/lib/quest1-vk-steam/"
 # in this order: Android's thread-local storage before the driver that uses it. In place of what is preloaded already, Steam's overlay
 PRELOAD = ("/opt/hybris/lib/libbionictls.so", SHIM + "libquest1_vkredirect.so", "/usr/local/share/quest1/games/libquest1_games.so")
-# beside every game: pauses Steam Audio's simulation thread (src/steamgames/q1_sndsim.c)
+# for a game that asks for it (QUEST1_SNDSIM=1): pauses Steam Audio's simulation thread (src/steamgames/q1_sndsim.c)
 HELPER = "/usr/local/share/quest1/games/q1-sndsim"  # in the container: /run/host/...
 
 
@@ -60,10 +60,11 @@ def command(argv, env, free_mb):
 
 
 def start_sndsim(pid):
-    """q1-sndsim pauses Steam Audio's simulation thread (phonon.dll) 95 % of the time: it takes nearly a whole core. QUEST1_SNDSIM=0
-    leaves it alone; QUEST1_SNDSIM_ON and QUEST1_SNDSIM_OFF (ms) change how long it runs and rests. Returns the process, or None."""
+    """q1-sndsim pauses Steam Audio's simulation thread (phonon.dll) 95 % of the time: it takes nearly a whole core. It is started only
+    when a game's launch options ask for it, QUEST1_SNDSIM=1: it stops the thread with ptrace, and not every game should be tried on.
+    QUEST1_SNDSIM_ON and QUEST1_SNDSIM_OFF (ms) change how long it runs and rests. Returns the process, or None."""
     helper = in_container(HELPER)  # this script runs inside Steam's container
-    if os.environ.get("QUEST1_SNDSIM", "1") == "0" or not os.path.exists(helper):
+    if os.environ.get("QUEST1_SNDSIM") != "1" or not os.path.exists(helper):
         return None
     try:
         return subprocess.Popen([helper, "--parent", str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

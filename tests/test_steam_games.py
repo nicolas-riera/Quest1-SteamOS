@@ -54,19 +54,23 @@ def test_the_build_fills_the_folders_that_the_tool_reads():
         assert "/" + "/".join(q.PRELOAD[0].split("/")[1:3]) in s.split(":")
 
 
-def test_the_sound_simulator_helper_runs_beside_a_game_unless_turned_off(monkeypatch):
-    """q1-proton starts q1-sndsim (src/steamgames/q1_sndsim.c) with the game's launcher pid; QUEST1_SNDSIM=0 leaves it out."""
+def test_the_sound_simulator_helper_runs_only_when_asked_for(monkeypatch):
+    """q1-proton starts q1-sndsim (src/steamgames/q1_sndsim.c) only with QUEST1_SNDSIM=1 in the launch options, with the game's
+    launcher pid; without it, or with any other value, the game is left alone."""
     calls = []
     monkeypatch.setattr(q.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
     monkeypatch.setattr(q, "HELPER", __file__)
     monkeypatch.delenv("QUEST1_SNDSIM", raising=False)
     q.start_sndsim(4242)
+    assert not calls
+    for v in ("0", "", "yes"):
+        monkeypatch.setenv("QUEST1_SNDSIM", v)
+        q.start_sndsim(4242)
+        assert not calls
+    monkeypatch.setenv("QUEST1_SNDSIM", "1")
+    q.start_sndsim(4242)
     assert len(calls) == 1 and calls[0][0][0] == [__file__, "--parent", "4242"] and calls[0][1]["start_new_session"]
     calls.clear()
-    monkeypatch.setenv("QUEST1_SNDSIM", "0")
-    q.start_sndsim(4242)
-    assert not calls
-    monkeypatch.delenv("QUEST1_SNDSIM")
     monkeypatch.setattr(q, "HELPER", "/nonexistent/q1-sndsim")
     q.start_sndsim(4242)
     assert not calls

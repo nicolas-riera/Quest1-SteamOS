@@ -16,6 +16,7 @@
 #define SNDSIM_IN 4       //!< ... and it has to be inside phonon.dll in this many of them
 #define SNDSIM_ON 20      //!< ms it runs ...
 #define SNDSIM_OFF 380    //!< ... in every SNDSIM_ON + SNDSIM_OFF ms: 95 % paused gave Budget Cuts' lobby 22.1-23.1 -> 25.9-26.5 pictures a second
+#define SNDSIM_TRIES 20   //!< times pace() lets the thread go on 1 ms when it is not in translated code, and looks again
 
 //! utime + stime (clock ticks) and the parent's pid from /proc/PID/task/TID/stat. 0 if the file is not one.
 static int sndsim_stat(const char *stat, int *ppid, unsigned long long *ticks)
@@ -98,5 +99,11 @@ static int sndsim_is_cached(const char *map, const unsigned long *ino, int n)
 			return 1;
 	}
 	return 0;
+}
+
+//! Is this mapping FEX's translated code that is not a module's cached copy: its JIT area, named [anon:FEXMemJIT] (test_sndsim.c)?
+static int sndsim_is_jit(const char *map)
+{
+	return strstr(map, "FEXMemJIT") != NULL;
 }
 #endif

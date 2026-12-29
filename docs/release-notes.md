@@ -30,7 +30,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
 - **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
 - **Small PC games on the headset itself** (experimental): choose "Proton with DXVK-Sarek" in a game's properties, Compatibility. Few games were tried, and large ones do not fit
-- **PC games: the sound simulation rests**: a Unity game's Steam Audio thread is paused 95 % of the time it runs; Budget Cuts' lobby went from 22 to 24-26 pictures a second
+- **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 
 ## Fixes
 
