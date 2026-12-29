@@ -67,6 +67,7 @@
 #include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
 #include "q1_menuhold.h"
 #include "q1_prefetch.h"
+#include "q1_hoard.h"
 #include "q1_vrcold.h"
 #include "q1_webtrim.h"
 
@@ -180,6 +181,25 @@ static int browser_of(int pid)
 			break;
 		pid = parent;
 	}
+	return pid;
+}
+
+// The first process of that name, -1 none
+static int named(const char *name)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int pid = -1;
+	while (d && pid < 0 && (e = readdir(d))) {
+		char path[64], comm[32];
+		if (!isdigit((unsigned char)e->d_name[0]))
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/comm", atoi(e->d_name));
+		if (read_into(path, comm, sizeof(comm)) > 0 && !strncmp(comm, name, strlen(name)) && comm[strlen(name)] == '\n')
+			pid = atoi(e->d_name);
+	}
+	if (d)
+		closedir(d);
 	return pid;
 }
 
@@ -744,6 +764,15 @@ int main(void)
 		}
 		if ((!low && !thrash && !mired) || t < quiet_until)
 			continue;
+
+		const int compositor = named("vrcompositor");
+		const long hoard = compositor > 0 ? hoard_mb("/sys/class/kgsl/kgsl/proc", compositor) : 0;
+		if (hoard_is_one(hoard) && kill(compositor, SIGKILL) == 0) {
+			say("%ld MB available, %.0f storage faults/s: SteamVR starts again, its compositor kept %ld MB of pictures\n", avail_mb, rate, hoard);
+			low_since = thrash_since = mire = 0;
+			quiet_until = t + COOLDOWN_S;
+			continue;
+		}
 
 		char comm[64] = "?";
 		long mb = 0;
