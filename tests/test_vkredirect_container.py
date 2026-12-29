@@ -218,7 +218,8 @@ def test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does(tmp_
 
     def run(*args):
         r = subprocess.run([sh, str(tool_script), *args], check=True, capture_output=True, text=True)
-        assert not new.exists() and not (steam / ".quest1-sarek.new.old").exists() and r.stderr == ""
+        assert not new.exists() and not (steam / ".quest1-sarek.new.old").exists()
+        assert not [l for l in r.stderr.splitlines() if "findmnt" not in l], r.stderr  # (macOS has none)
 
     run()
     assert "Proton with DXVK-Sarek" in (tool / "compatibilitytool.vdf").read_text() and (tool / "q1-proton").exists() and not dll.exists()
