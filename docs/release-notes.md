@@ -110,3 +110,8 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The volume's bar and the distance between the lenses show during a game again, and SteamVR's "Next up" no longer stays over a game that has started
 - Encore: no more large broken blocks in the picture for a moment after a game has stood still
 - No more small black dots in the sky as SteamVR's home gives way to a game
+- Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
+- Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
+- Encore: Phantom: Covert Ops starts faster
+- Encore: games are in the language that Steam is in, when they have it, instead of English
+- Encore: texts of some games, such as Phantom: Covert Ops' while it loads, are no longer too far to the side in the right eye
