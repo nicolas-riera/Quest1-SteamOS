@@ -1401,6 +1401,24 @@ in front, "Up next" gone, with the right reason (no network; the game stopped by
 
 Not seen: "Up next" after a start from Encore's window (the same call), a second game (one was installed). When the dashboard was opened again within seconds of the start before, SteamVR's page did not close it at the announcement, and draws no "Up next" under an open dashboard.
 
+### The sound that crackled (2026-12-29)
+
+Worn, Gorilla Tag: "the game's sound crackles". On the bench, from the output's own monitor (`pw-record`, the speakers muted, the recording deleted) [M]: holes of 10 to 40 ms, nine a minute, and some 13 breaks a second at which up to 160 frames of the game's sound
+were heard a second time, exactly those of 1024 frames before. Two faults:
+
+- **The thread that hands the sound over was an ordinary one.** SDL makes it (`SDLAudioP31`), and since the game's main and render threads are realtime ("A frame's time") they went before it. By turns in one run: PipeWire counted
+  57 missed periods in 9 s as it was, none in the next 9 s as an audio thread (`SCHED_FIFO` 2, like the game's own mixer); 4 and 0, then 0 and 0, once the game had loaded. It is one now, and so is the one that takes the microphone.
+- **The game's buffers came back in jerks.** Horizon OS takes a few milliseconds of sound at a time. Here PipeWire takes 20 ms at once (one period for the output and the echo canceller, [audio.md](audio.md)), so FMOD's buffers of 1024 frames (21.3 ms) were given back every
+  20 ms, 1.3 ms earlier each time, then once after 40. FMOD fills one in the time that it lasts: at the end of each such run the engine read a buffer whose last part was still the old one. `encore/even_pace.h` tells the game evenly what was taken, over the 20 ms until the next
+  turn, and keeps 5 ms more ready. In the model (`even_pace_test.cpp`) a buffer comes back every 21 to 22 ms.
+
+| Gorilla Tag's first place, 33 to 55 s [M] | before | after |
+| --- | --- | --- |
+| frames heard twice | 7.8 %, 5.7 % | 0.06 % (as in any sound) |
+| holes | 5 in 33 s, 4 in 55 s | none in 34 s |
+
+It is FMOD's way through OpenSL ES, which many Unity games have, not Gorilla Tag's own. A game that uses AAudio has only the first part. Not checked worn yet, nor the microphone.
+
 ## The end of a game
 
 2026-12-25, worn: the game was closed from Steam, took 6 s, and then Encore's window came and said that SteamVR does not answer. What the logs say [M]:

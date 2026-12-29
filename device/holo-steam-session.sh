@@ -117,9 +117,12 @@ chmod 755 /usr/local/bin/steam-q1
 
 # DXVK-Sarek, when it is installed, as a compatibility tool of its own. Steam's Proton
 # folder stays untouched: a bind mount there left Steam unable to replace that Proton
-# (EBUSY, 2026-12-27). Nothing in this repository installs Sarek; without the DLLs this
+# (EBUSY, 2026-12-27). Without Sarek's DLLs (src/steamgames/dxvk, in a release's archive) this
 # only takes down a bind mount an earlier start left behind. 32-bit games load i386-windows.
-# A Windows game uses the tool only when Steam is told to run it with "Proton with DXVK-Sarek".
+# Steam reads the list of tools as it starts, and gets Proton itself with the first Windows game: the tool was missing until
+# the next start of Steam, and that game ran without our settings (worn, 2026-12-29). So it is there from the start, without
+# Proton's files, and q1-steamui-patch has it filled (--if-new, as Steam's user) once Steam has Proton, or a new version of it. The
+# same program makes it what a Windows game runs with, unless somebody chose another.
 cat > /usr/local/bin/quest1-sarek-tool <<'EOF'
 #!/bin/sh
 # Proton reads DXVK from the directory of the proton script it was started with
@@ -132,7 +135,8 @@ set -eu
 STEAM=/home/steamos/.local/share/Steam
 SAREK=/usr/local/share/quest1/dxvk-sarek
 GAMES=/usr/local/share/quest1/games
-TOOL=$STEAM/compatibilitytools.d/quest1-sarek
+LISTED=$STEAM/compatibilitytools.d/quest1-sarek
+TOOL=$STEAM/.quest1-sarek.new # made here and put in place whole: Steam and a game may be reading the other
 
 # A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
 # so once in the journal. Steam lists a tool by its compatibilitytool.vdf, written last but perhaps cut short (disk
@@ -141,10 +145,11 @@ report() {
 	rc=$?
 	[ "$rc" -ne 0 ] || return 0
 	echo "quest1-sarek-tool: failed (status $rc), no \"Proton with DXVK-Sarek\" until a later Steam start" >&2
-	rm -f "$TOOL/compatibilitytool.vdf" || true
-	[ ! -d "${TOOL%/*}" ] || chown steamos:steamos "${TOOL%/*}" || true
+	[ "${1:-}" = --if-new ] || rm -f "$LISTED/compatibilitytool.vdf" || true
+	rm -rf "$TOOL" || true
+	[ ! -d "${LISTED%/*}" ] || chown steamos:steamos "${LISTED%/*}" || true
 }
-trap report EXIT
+trap 'report "${1:-}"' EXIT
 trap 'exit 124' HUP INT TERM
 
 unmount_old() {
@@ -198,36 +203,71 @@ fill_dxvk() {
 	done
 }
 
-unmount_old
+# The whole tool, from the Proton there is.
+fill() {
+	mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
+	cp "$PROTON/proton" "$TOOL/proton"
+	cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
+	chmod 755 "$TOOL/proton"
+	# What a game needs on this headset is set by q1-proton, which then starts Proton's script (src/steamgames)
+	if [ -f "$GAMES/q1-proton" ]; then
+		cp "$GAMES/q1-proton" "$TOOL/q1-proton"
+		chmod 755 "$TOOL/q1-proton"
+		sed 's|"/proton |"/q1-proton |' "$PROTON/toolmanifest.vdf" > "$TOOL/toolmanifest.vdf"
+	fi
+	# A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
+	if [ -d "$PROTON/__pycache__" ]; then
+		mkdir -p "$TOOL/__pycache__"
+		link_missing "$PROTON/__pycache__" "$TOOL/__pycache__"
+	fi
+	link_missing "$PROTON" "$TOOL"
+	link_missing "$PROTON/files" "$TOOL/files"
+	link_missing "$PROTON/files/lib" "$TOOL/files/lib"
+	link_missing "$PROTON/files/lib/wine" "$TOOL/files/lib/wine"
+	link_missing "$PROTON/files/lib/wine/dxvk" "$TOOL/files/lib/wine/dxvk"
+	fill_dxvk aarch64-windows
+	fill_dxvk i386-windows
+	[ ! -f "$PROTON/version" ] || cp "$PROTON/version" "$TOOL/made-from"
+}
+
+[ "${1:-}" = --if-new ] || unmount_old
 [ -f "$SAREK/aarch64-windows/dxgi.dll" ] && [ -f "$SAREK/i386-windows/d3d9.dll" ] || exit 0
 PROTON=
 for P in "$STEAM"/steamapps/common/Proton*; do
-	[ -x "$P/proton" ] && [ -d "$P/files/lib/wine/dxvk" ] && PROTON=$P
+	# (the one for arm64: Steam can have others, for x86)
+	[ -x "$P/proton" ] && [ -d "$P/files/lib/wine/dxvk/aarch64-windows" ] && PROTON=$P
 done
-[ -n "$PROTON" ] || exit 0
+# whole: "4", or "6" with an update that has not begun
+if [ -n "$PROTON" ] && [ -f "$STEAM/steamapps/appmanifest_4628740.acf" ] &&
+	! grep -q '"StateFlags"[[:space:]]*"[46]"' "$STEAM/steamapps/appmanifest_4628740.acf"; then
+	[ "${1:-}" != --if-new ] || exit 0
+	PROTON=
+fi
+if [ "${1:-}" = --if-new ]; then
+	[ -n "$PROTON" ] || exit 0
+	! cmp -s "$PROTON/version" "$LISTED/made-from" || exit 0
+fi
 rm -rf "$TOOL"
-mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
-cp "$PROTON/proton" "$TOOL/proton"
-cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
-chmod 755 "$TOOL/proton"
-# What a game needs on this headset is set by q1-proton, which then starts Proton's script (src/steamgames)
-if [ -f "$GAMES/q1-proton" ]; then
+if [ -n "$PROTON" ]; then
+	fill
+elif [ -f "$GAMES/q1-proton" ]; then
+	# Steam reads this as it starts too: what Proton 11.0-3's has, so that the runtime it wants comes with it
+	mkdir -p "$TOOL"
 	cp "$GAMES/q1-proton" "$TOOL/q1-proton"
 	chmod 755 "$TOOL/q1-proton"
-	sed 's|"/proton |"/q1-proton |' "$PROTON/toolmanifest.vdf" > "$TOOL/toolmanifest.vdf"
+	cat > "$TOOL/toolmanifest.vdf" <<'VDF'
+"manifest"
+{
+  "version" "2"
+  "commandline" "/q1-proton %verb%"
+  "require_tool_appid" "4185400"
+  "use_sessions" "1"
+  "compatmanager_layer_name" "proton"
+}
+VDF
+else
+	exit 0
 fi
-# A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
-if [ -d "$PROTON/__pycache__" ]; then
-	mkdir -p "$TOOL/__pycache__"
-	link_missing "$PROTON/__pycache__" "$TOOL/__pycache__"
-fi
-link_missing "$PROTON" "$TOOL"
-link_missing "$PROTON/files" "$TOOL/files"
-link_missing "$PROTON/files/lib" "$TOOL/files/lib"
-link_missing "$PROTON/files/lib/wine" "$TOOL/files/lib/wine"
-link_missing "$PROTON/files/lib/wine/dxvk" "$TOOL/files/lib/wine/dxvk"
-fill_dxvk aarch64-windows
-fill_dxvk i386-windows
 cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
 "compatibilitytools"
 {
@@ -243,7 +283,13 @@ cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
   }
 }
 VDF
-chown -R steamos:steamos "$STEAM/compatibilitytools.d"
+chown -R steamos:steamos "$TOOL"
+mkdir -p "${LISTED%/*}"
+chown steamos:steamos "${LISTED%/*}"
+rm -rf "$TOOL.old"
+[ ! -e "$LISTED" ] || mv "$LISTED" "$TOOL.old"
+mv "$TOOL" "$LISTED"
+rm -rf "$TOOL.old"
 EOF
 chmod 755 /usr/local/bin/quest1-sarek-tool
 rm -f /usr/local/bin/quest1-bind-sarek

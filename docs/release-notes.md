@@ -29,7 +29,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **The PC app says when it was updated**, and to which version
 - **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
 - **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
-- **Small PC games on the headset itself** (experimental): choose "Proton with DXVK-Sarek" in a game's properties, Compatibility. Few games were tried, and large ones do not fit
+- **Small PC games on the headset itself** (experimental): install one from Steam and start it, what it needs is set by itself. Few games were tried, large ones do not fit, and those that draw with OpenGL are slow
 - **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 
 ## Fixes
@@ -62,6 +62,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - PC app: on Windows, it no longer asks for the headset's driver again and again when it is there
 - PC app: a headset that restarts into another system than expected is found again
 - PC app: something else on your network that has the headset's address is no longer taken for a headset with SteamOS
+- PC app: an installation that was interrupted, after which the headset had started Meta's system, begins again instead of stopping at "Fitting it to the Oculus Quest" at every try
 - PC app: a headset on an old Horizon OS is offered its update first, as SteamOS had no tracking on it
 - Less memory is lost at each restart of SteamVR: Steam kept pictures of windows that were gone, about 40 MB each time, now less than half of that
 - Encore: a slow game moves more evenly, its pictures are no longer passed over or held for too long
@@ -115,6 +116,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - No more small black dots in the sky as SteamVR's home gives way to a game
 - Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
 - Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
+- Encore: the sound of games such as Gorilla Tag no longer crackles
 - Encore: Phantom: Covert Ops starts faster
 - Encore: games are in the language that Steam is in, when they have it, instead of English
 - Encore: texts of some games, such as Phantom: Covert Ops' while it loads, are no longer too far to the side in the right eye
