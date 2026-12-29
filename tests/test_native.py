@@ -135,6 +135,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_rate_choice.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
+    ("tools/headset-dev/touchpair/test_touchpair.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_pace.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_page.c", "c", ["-std=gnu11", "-lm"]),
