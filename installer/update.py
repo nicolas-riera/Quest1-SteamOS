@@ -192,8 +192,12 @@ def android_started(dev):
     its overlayfs cannot copy a labelled folder up, and "ours" stopped at its first mkdir with errno 95, at every Resume
     (2026-12-27, a user's headset)."""
     with looked_at(dev) as sr:
-        return sr is not None and any("security.selinux" in os.listxattr(p) for p in
-                                      [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
+        return sr is not None and labelled(sr)
+
+
+def labelled(sr):
+    return any("security.selinux" in os.listxattr(p) for p in
+               [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
 
 
 def format_device(dev):
@@ -241,9 +245,14 @@ def half_made(dev):
 
 
 def look(dev):
-    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions."""
+    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions.
+    A whole version that no system of ours has started, on a file system that Android labelled, is "partial" too: its boot
+    image was never written and Android started instead. With the boot image alone (what the app does for "steamos") it
+    would start, and every update of it would stop at errno 95 (android_started); "partial" has it installed again."""
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
+        if cur and not sr.get("started") and labelled(sr):
+            return "partial", {}
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
                                "previous": previous(sr)}
