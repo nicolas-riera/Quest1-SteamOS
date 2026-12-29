@@ -304,7 +304,10 @@ def detect_layout(dev, top=None):
     lbl = label(dev)
     if lbl == LABEL:
         with looked_at(dev) as sr:
-            return look_whole(sr)
+            kind, more = look_whole(sr)
+            # A whole-device SteamOS always has our label. A stale label on an image/file system whose
+            # quest1 tree is gone (seen in CI with a fixture image) still counts as SteamOS only if valid.
+            return kind, more
     # not labelled steamos: look at it read-only without replaying Horizon OS's journal, only if the caller has a
     # mounted view (top) or we can mount it ourselves
     share = top is not None
@@ -315,6 +318,9 @@ def detect_layout(dev, top=None):
             if subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", dev, t], stderr=subprocess.DEVNULL).returncode:
                 return (None, {})
             mounted = True
+        # An unlabeled whole-device SteamOS (old fixture or a manually made image): the root has quest1/ or systemd.
+        if os.path.isdir(os.path.join(t, "quest1")) or os.path.isfile(os.path.join(t, "usr/lib/systemd/systemd")):
+            return look_whole(Sysroot(t))
         layout = dual_layout(t)
         marker = os.path.isdir(dual_path(t)) or os.path.exists(dual_path(t, DUAL_MARKER))
         if layout:
