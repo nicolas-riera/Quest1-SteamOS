@@ -753,6 +753,10 @@ static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, fl
 	const struct q1_app_page *const said = qap_page();
 	const uint64_t spoke = said ? __atomic_load_n(&said->ns, __ATOMIC_SEQ_CST) : 0, at = now_ns();
 	qap.take.hushed = spoke && at > spoke && at - spoke > Q1_DONE_STALE_NS;
+	static uint64_t done_was;
+	const uint64_t done_now = said ? __atomic_load_n(&said->done, __ATOMIC_SEQ_CST) : 0;
+	qap.take.idle = spoke && done_now == done_was;
+	done_was = done_now;
 	const struct q1_take_pic p[3] = {{numbers[0], done[0]}, {numbers[1], done[1]}, {numbers[2], done[2]}};
 	pthread_mutex_lock(&qmc.lock);
 	const bool copy = qmc.latest >= 0;
@@ -1066,6 +1070,9 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				}
 				if (cap.app && h == 0) {
 					again = !qap_take(device_of(cb), hc->set, L, B, &number);
+					pthread_mutex_lock(&qmc.lock);
+					qmc.kv.longer_ns = again ? Q1_TAKE_IDLE_NS : 0; // (the last copy may stay that long)
+					pthread_mutex_unlock(&qmc.lock);
 					place = qmc_slot(L, B);
 				} else if (cap.app && !again) {
 					q1_app_take_slot(B, place); // (both eyes the same one)

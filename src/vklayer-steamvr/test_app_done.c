@@ -217,6 +217,25 @@ static void test_hush(void)
 		k.sure = false;
 	}
 	CHECK(!blind && waited >= 5);
+	// a picture that is there 0.4 s before the game submits it, by the count, as that session had it: all submitted before it are finished
+	for (int silence = 0; silence < 2; silence++) {
+		k = (struct q1_take){0};
+		q1_took(&k, n - 1, t);
+		for (int f = 0; f < 60; f++, t += 14 * MS) {
+			struct q1_take_pic q[3];
+			const bool sent = f >= 30, unknown = !sent && f > 21, finished = f >= 32;
+			for (uint32_t b = 0; b < 3; b++)
+				q[(n - b) % 3] = (struct q1_take_pic){n - b, unknown ? U : b || finished ? Q1_DONE_YES : Q1_DONE_NOT};
+			k.hushed = unknown;
+			k.idle = f != 32 && !(silence && f < 8); // (or the pictures before it end meanwhile)
+			const uint32_t s = q1_take(&k, q, n % 3, t);
+			CHECK(finished ? s == n % 3 : s == Q1_TAKE_LAST || q[s].number == n - 1);
+			if (s != Q1_TAKE_LAST)
+				q1_took(&k, q[s].number, t);
+		}
+		CHECK(!k.doubts);
+		n += 3;
+	}
 	// a game that never says anything again is shown all the same, a new picture each frame
 	k.hushed = true;
 	unsigned shown = 0;
