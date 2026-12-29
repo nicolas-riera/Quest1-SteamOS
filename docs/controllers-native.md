@@ -1217,9 +1217,18 @@ Validated on the device with two zero-side-effect calls into existing flash inst
 (`hit_trap=1, R0` preserved — proves set-args/run/trap/read-`R0`/restore), and a `mov r0,r1; bx lr` called with `(0xdead, 0xbeef)` returning
 `R0 = 0xbeef` (proves argument passing through `R0`/`R1`). Tracking survived both (the sensors HAL and `q1trackd` kept their PIDs, Monado active).
 
-So we can now call the Quest 1 MCU's own functions over SWD. What is left for the handshake: pass a fifth argument on the stack (`FUN_00012440`
-takes five), and stage the 20-byte header and the pubkey/payload buffers in a free RAM scratch area to pass their addresses — then the runbook's
-DM calls (`FUN_00012b50` connect, `FUN_00012440` send, `FUN_0000eb1c` key, `FUN_00012f64` whitelist) can be driven.
+So we can now call the Quest 1 MCU's own functions over SWD. Two more mechanisms were then added and validated. The RAM above the reset stack
+pointer (`0x2000f000`+) turned out to be full of live data, not free, so buffers are staged in the firmware's **free stack headroom**: `cm_call`
+lowers `SP` below the saved stack pointer and writes the buffers (and any 5th+ stack argument) there — a region the halted firmware will not
+touch and that interrupts, which push below the lowered `SP`, will not reach. Validated on the device with a `stagetest` verb: it writes a
+pattern to a staged `src`, calls the Quest 1 `memcpy` (`FUN_00018884(dst, src, len)`) with both staged pointers, and reads `dst` back equal
+(`hit=1, memcpy_ok=1`), tracking surviving. The fifth-argument-on-the-stack path (`cm_call_full`) is AAPCS-standard and will be exercised by
+`FUN_00012440`.
+
+Every mechanism the handshake needs is now proven on hardware: halt/resume, call a function, pass register and stack arguments, stage buffers
+and pass their pointers, read the return value, and restore the context without disturbing the running stack. What is left is Step 3 — the live
+pairing itself (needs a Touch Plus in pairing mode): enter DM mode and connect, send our public key, read the controller's reply, compute the
+key with `touchpair/`, send the pairing info, and inject the PDK (`FUN_0000eb1c` + `FUN_00012f64`).
 
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 

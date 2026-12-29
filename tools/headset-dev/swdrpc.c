@@ -219,12 +219,20 @@ static void fpb_clear(uint32_t idx){ mem_write(FP_COMP0 + 4u*idx, 0); }
  * it cleanly; SP is reused (the real stack has ample headroom). 'trap' must be
  * a flash code address the function will reach only on return. Returns 1 if the
  * trap was hit; *ret = R0. On timeout the core is forced halted and restored. */
-static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3,
-                   uint32_t trap,uint32_t*ret){
+/* Full form: up to 4 register args, optional stack args (AAPCS: the 5th
+ * argument and beyond at [SP], [SP+4]...), and an explicit SP (sp_set != 0,
+ * used when there are stack args or staged buffers; it must point into free
+ * stack below the saved SP). */
+static int cm_call_full(uint32_t func,uint32_t r0,uint32_t r1,uint32_t r2,uint32_t r3,
+                        const uint32_t*stk,int nstk,uint32_t sp_set,
+                        uint32_t trap,uint32_t*ret){
     if(!cm_halt()) return 0;
     uint32_t save[17];
     for(uint32_t n=0;n<=16;n++){ if(!cm_reg_read(n,&save[n])) return 0; }
-    cm_reg_write(0,a0); cm_reg_write(1,a1); cm_reg_write(2,a2); cm_reg_write(3,a3);
+    uint32_t sp = sp_set ? (sp_set & ~7u) : save[13];
+    for(int i=0;i<nstk;i++) mem_write(sp + 4u*(uint32_t)i, stk[i]);
+    cm_reg_write(0,r0); cm_reg_write(1,r1); cm_reg_write(2,r2); cm_reg_write(3,r3);
+    cm_reg_write(13, sp);
     cm_reg_write(14, trap|1u);   /* LR -> trap (Thumb) */
     cm_reg_write(15, func|1u);   /* PC -> function entry (Thumb) */
     /* xPSR left as saved (Thumb bit already set, IPSR preserved) */
@@ -233,12 +241,16 @@ static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3
     int ok = wait_dhcsr(S_HALT, 4000);
     if(!ok) cm_halt();           /* force halt if it did not return in time */
     fpb_clear(0); fpb_disable();
-    uint32_t pc=0,r0=0;
-    cm_reg_read(15,&pc); cm_reg_read(0,&r0);
+    uint32_t pc=0,rr=0;
+    cm_reg_read(15,&pc); cm_reg_read(0,&rr);
     int hit = ok && ((pc & ~1u)==(trap & ~1u));
     for(uint32_t n=0;n<=16;n++) cm_reg_write(n, save[n]);  /* restore context */
-    if(ret)*ret=r0;
+    if(ret)*ret=rr;
     return hit;
+}
+static int cm_call(uint32_t func,uint32_t a0,uint32_t a1,uint32_t a2,uint32_t a3,
+                   uint32_t trap,uint32_t*ret){
+    return cm_call_full(func,a0,a1,a2,a3,NULL,0,0,trap,ret);
 }
 
 /* ---- CLI ---------------------------------------------------------------- */
@@ -338,6 +350,24 @@ int main(int argc,char**argv){
                hit, r0, sentinel, (hit && r0==sentinel)?"PASS":"FAIL");
         cm_run(); printf("resumed\n");
         if(!(hit && r0==sentinel)) rc=1;
+    }
+    else if(!strcmp(verb,"stagetest")){
+        /* Validate staging buffers in free stack + a real 3-arg call with
+         * pointer args: write a pattern to 'src', memcpy it to 'dst' via the
+         * Quest 1 memcpy (FUN_00018884(dst,src,len)), read 'dst' back. */
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t src=(sp-0x80)&~3u, dst=(sp-0x40)&~3u, spc=(sp-0x200)&~7u;
+        uint32_t pat[4]={0x11223344,0x55667788,0x99aabbcc,0xddeeff00};
+        for(int i=0;i<4;i++) mem_write(src+4u*i, pat[i]);
+        for(int i=0;i<4;i++) mem_write(dst+4u*i, 0);
+        uint32_t r0=0;
+        int hit=cm_call_full(0x18884, dst, src, 16, 0, NULL,0, spc, 0x004be, &r0);
+        int okcmp=1; for(int i=0;i<4;i++){ int o=0; uint32_t v=mem_read(dst+4u*i,&o); if(v!=pat[i]||!o) okcmp=0; }
+        printf("stagetest: sp=0x%08x src=0x%08x dst=0x%08x hit=%d memcpy_ok=%d -> %s\n",
+               sp,src,dst,hit,okcmp,(hit&&okcmp)?"PASS":"FAIL");
+        cm_run(); printf("resumed\n");
+        if(!(hit&&okcmp)) rc=1;
     }
     else if(!strcmp(verb,"call")){
         if(argc<3){ usage(); rc=2; goto done; }
