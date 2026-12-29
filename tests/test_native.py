@@ -87,6 +87,7 @@ NATIVE = [
     ("src/steamgames/test_games_vr.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/steamgames/test_games_waitv.c", "c", ["-std=gnu11", "-O2", "-pthread"]),
     ("src/steamgames/test_sndsim.c", "c", ["-std=gnu11"]),
+    ("src/steamgames/test_games_pe.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_bc.c", "c", ["-std=gnu11", "-O2"]),
     ("src/vklayer-steamvr/test_blackhold.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
@@ -211,6 +212,7 @@ LINUX_ONLY = {
     "src/memtrim/test_zerostream.c": "link.h and MADV_REMOVE",
     "src/memguard/test_menuhold.c": "process_vm_readv and /proc/PID/pagemap",
     "src/steamgames/test_games_waitv.c": "futexes",
+    "src/steamgames/test_games_pe.c": "/proc/self/maps, and pread64 as a system call",
     # SOCK_SEQPACKET with SOCK_CLOEXEC, MSG_CMSG_CLOEXEC, memfd_create()
     "src/v4l2shim/test_spect_encode.c": "it includes quest1_v4l2.c whole, V4L2 and epoll",
     "src/v4l2shim/test_spect_client.c": "the two sides talk over a sequenced-packet socket pair",

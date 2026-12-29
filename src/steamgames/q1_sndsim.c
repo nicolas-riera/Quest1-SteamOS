@@ -7,7 +7,7 @@
 // q1-proton starts this beside a game only when its launch options ask for it (QUEST1_SNDSIM=1), as the user, with its own pid as
 // --parent. It looks at the threads of that process's descendants named "wine_threadpool" (Wine's pool, where the simulation runs),
 // finds phonon.dll in the game's folder, and checks where a busy one is: the state of a thread translated by FEX is at x28 and holds its
-// guest registers, which point into FEX's cached copies of the x86 module it runs (named 80a-<inode>-...). Only a thread seen inside
+// guest registers, which point into our aligned copies of the x86 module it runs (quest1_games_pe.h, named <device>-<inode>-...). Only a thread seen inside
 // phonon.dll in SNDSIM_IN of SNDSIM_SAMPLES is paused, and only that thread: a sound that is not Steam Audio's, or a thread that is not
 // phonon.dll, is left alone. Ends when the game does.
 //

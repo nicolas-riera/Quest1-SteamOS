@@ -90,7 +90,7 @@ flowchart LR
 | --- | --- | --- |
 | The compatibility tool | `quest1-sarek-tool` in `device/holo-steam-session.sh`, `src/steamgames/q1-proton` | A folder of links stands for Proton, with our Direct3D in the place of Valve's, which wants Vulkan 1.3. `q1-proton` starts it with the values a game needs, limits by the memory that is free |
 | Direct3D | `src/steamgames/dxvk` | DXVK-Sarek 1.15.0 (zlib licence), built from its source with `quest1.patch` |
-| Waiting, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
+| Waiting, the game's code, and what a VR game is told | `src/steamgames/quest1_games*` | Preloaded into the game |
 | Textures | `src/vklayer-steamvr/quest1_vkshim_bc.c` | On with `QUEST1_VKSHIM_BC=1`, which only the tool sets |
 | The container | `src/vklayer-steamvr/quest1_steamrt.h`, `device/holo-steam-session.sh` | It has a `/usr` of its own, ours at `/run/host` |
 
@@ -143,8 +143,8 @@ with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so 
 `q1-sndsim` (`src/steamgames/q1_sndsim.c`) beside it and gives it `QUEST1_SNDSIM_PID`, its own pid, in the game's environment (Steam's
 container reparents the game under `steam`, so the game is not a child of Proton's process). Without it the game is left alone: the helper
 stops a thread with ptrace, and an online game with an anti-cheat is no place to find out what that does. The helper waits for a
-`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside FEX's cached copy
-of `phonon.dll` (the inode in the cache file's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
+`wine_threadpool` thread over 45 % of a core for 2 s, samples it 8 times 60 ms apart, and when 4 or more samples are inside our aligned copy
+of `phonon.dll` ("The game's code" below; the inode is in the copy's name: `80a-1e00cf-...`), it pauses that thread with ptrace for 380 ms of every 400. Before it
 holds the thread, it looks at where the thread itself is (its own pc): only inside FEX's translated code, a cached copy or its JIT area
 (`[anon:FEXMemJIT]`). Elsewhere - in Wine's heap, FEX's runtime or a library's mutex - it could hold a lock that the thread drawing, and the
 one mixing the sound, wait for. There it is let go for 1 ms and looked at again, up to 20 times, then runs on to the next turn. Budget Cuts'
@@ -152,6 +152,12 @@ lobby: 22.1-23.1 to 25.9-26.5 pictures a second with the same pacing done by han
 the tool (2026-12-28, the second after a restart with memory tight); the thread from 80 % of a core to 3-4 %. The longest time between two
 pictures with and without the helper has not been measured yet (the owner asked for it before it is on by default). `QUEST1_SNDSIM_ON` and
 `QUEST1_SNDSIM_OFF` (ms) change how long it runs and rests. It writes what it found to `~/.cache/quest1/q1-sndsim.log` and ends with the game.
+
+**The game's code.** Wine maps a piece of a .dll from its file only if the piece starts at a multiple of 4 KB there. Microsoft's linker uses 512
+bytes, so Wine reads the code into the process's own memory, which can only be compressed or swapped. `quest1_games_pe.h` answers such a
+read (256 KB or more) with a mapping of an aligned copy, made once in `~/.cache/quest1/pe`: the kernel can drop those pages and read them again. At most
+1 GB of copies, none with less than 1 GB free on the disk, and the plain read if anything fails. `QUEST1_PE_MAP=0` switches it off. `q1-sndsim` needs it:
+it knows the module by the copy's name.
 
 **Two more things a game does not need.** `q1-proton` tells Wine not to load Unity's crash reporter and the screen keyboard
 (`WINEDLLOVERRIDES=unitycrashhandler64.exe,unitycrashhandler32.exe,tabtip.exe=d`), and keeps glibc from holding up to 64 MB free in each

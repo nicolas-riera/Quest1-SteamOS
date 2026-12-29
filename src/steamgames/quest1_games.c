@@ -1,13 +1,16 @@
 // quest1_games: preloaded into Proton and the PC game it runs (q1-proton, docs/pc-games.md). gcc -shared -fPIC, with -ldl
 //
-// Two parts, neither of them for one game:
+// Three parts, none of them for one game:
 //   quest1_games_waitv.h   threads wait for each other without a detour through wineserver
+//   quest1_games_pe.h      the game's code is not copied into memory
 //   quest1_games_vr.h      a VR game gets a picture size and a display rate that this headset can keep up with
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/types.h>
 
+#include "quest1_games_pe.h"
 #include "quest1_games_vr.h"
 #include "quest1_games_waitv.h"
 
@@ -36,4 +39,17 @@ EXPORT long games_syscall(long n, long a, long b, long c, long d, long e, long f
 long games_syscall(long n, long a, long b, long c, long d, long e, long f)
 {
 	return waitv_syscall(n, a, b, c, d, e, f);
+}
+
+// Wine reads the pieces of a .dll with it that it cannot map. (Two names, one function: off_t has 64 bits in both.)
+EXPORT ssize_t games_pread(int fd, void *to, size_t n, off_t at) __asm__("pread");
+ssize_t games_pread(int fd, void *to, size_t n, off_t at)
+{
+	return pe_pread(fd, to, n, at);
+}
+
+EXPORT ssize_t games_pread64(int fd, void *to, size_t n, off_t at) __asm__("pread64");
+ssize_t games_pread64(int fd, void *to, size_t n, off_t at)
+{
+	return pe_pread(fd, to, n, at);
 }
