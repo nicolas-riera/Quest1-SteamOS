@@ -182,6 +182,55 @@ static void test_take(void)
 	CHECK(take3(&k, 9, 9, Y, Y, N, t) == 0 && take3(&k, 9, 8, Y, Y, N, t) == 0 && take3(&k, 9, 9, Y, Y, Y, t) == 9 && take3(&k, 10, 9, Y, Y, N, t) == 9);
 }
 
+//! A game that goes on after a long silence: its first picture is there before anything is known of it (Pistol Whip, 2026-12-29)
+static void test_hush(void)
+{
+	const enum q1_done U = Q1_DONE_UNKNOWN;
+	struct q1_take k = {0};
+	uint64_t t = 5000 * MS;
+	uint32_t n = 50;
+	unsigned blind = 0, waited = 0;
+	for (int hitch = 0; hitch < 5; hitch++) {
+		q1_took(&k, n, t);
+		for (int f = 0; f < 60; f++, t += 14 * MS) { // the same picture all the time, of which nothing is known any more
+			struct q1_take_pic q[3];
+			for (uint32_t b = 0; b < 3; b++)
+				q[(n - b) % 3] = (struct q1_take_pic){n - b, U};
+			k.hushed = f > 21;
+			CHECK(q1_take(&k, q, n % 3, t) == n % 3);
+			q1_took(&k, n, t);
+		}
+		n++; // the next one, not submitted yet, then submitted, then finished
+		for (int f = 0; f < 4; f++, t += 14 * MS) {
+			struct q1_take_pic q[3];
+			for (uint32_t b = 0; b < 3; b++)
+				q[(n - b) % 3] = (struct q1_take_pic){n - b, f == 0 ? U : b || f == 3 ? Q1_DONE_YES : Q1_DONE_NOT};
+			k.hushed = f == 0;
+			k.sure = f > 0;
+			const uint32_t s = q1_take(&k, q, n % 3, t);
+			waited += s == Q1_TAKE_LAST;
+			blind += s != Q1_TAKE_LAST && q[s].done != Q1_DONE_YES;
+			CHECK(f < 3 || (s == n % 3));
+			if (s != Q1_TAKE_LAST)
+				q1_took(&k, q[s].number, t);
+		}
+		k.sure = false;
+	}
+	CHECK(!blind && waited >= 5);
+	// a game that never says anything again is shown all the same, a new picture each frame
+	k.hushed = true;
+	unsigned shown = 0;
+	for (int f = 0; f < 100; f++, t += 14 * MS) {
+		struct q1_take_pic q[3];
+		n++;
+		for (uint32_t b = 0; b < 3; b++)
+			q[(n - b) % 3] = (struct q1_take_pic){n - b, U};
+		if (q1_take(&k, q, n % 3, t) != Q1_TAKE_LAST)
+			shown++, q1_took(&k, n, t);
+	}
+	CHECK(shown == 100 - Q1_TAKE_HUSH);
+}
+
 //! The picture's pose and its place are read through the same choice, whatever vrcompositor meant to show.
 static void test_pose(void)
 {
@@ -404,6 +453,7 @@ int main(void)
 	test_count();
 	test_numbers();
 	test_take();
+	test_hush();
 	test_doubt();
 	test_pose();
 	test_ring();

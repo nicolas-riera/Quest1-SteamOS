@@ -707,6 +707,10 @@ throws without end is not made right by it, and many throw now and then.
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.
 
+**Large broken blocks for one frame as a game lags** (worn, 2026-12-29, Pistol Whip). After 300 ms without a new picture nothing is known of a game's pictures any more, and vrcompositor's own choice stands (`q1_take`). That is right while the choice is the picture shown already. The first one
+after the silence is announced up to 3 ms before it is submitted, though, so the GPU has not begun it, and the copy was made from whatever its texture held, tile by tile [R, from the code and the times measured on 2026-12-26; not seen happen]. The last copy now stays for that frame, three at most: at the next one the submission is there and says it
+(`Q1_TAKE_HUSH`, `test_hush` in `test_app_done.c`). The log's line about a game's pictures counts the new ones shown that nothing proved finished.
+
 ## The field of view
 
 A game asks `vrapi_GetSystemProperty...` for it, 7 and 8, and Meta's runtime answers with twice the wider side of the left eye (`libvrapiimpl.so`, 0x183484 and 0x1836e8) [R]. The Quest 1's eye is 52 and 42 degrees to the sides, 47 up and 53 down ([quest1-lens.md](quest1-lens.md)): **104 by 106**.

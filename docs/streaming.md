@@ -3921,6 +3921,9 @@ Real starts of a stream over Wi-Fi, the headset on the table, the sky above the 
 
 Not seen worn yet.
 
+**The same beside a game on the headset** (worn, 2026-12-29: "many small black artefacts" as the home fades back to Pistol Whip after a pause of the game). Its picture lies under the frame's buffer as the PC's does, and the twin was
+only for a stream. It is drawn over any picture now (`qs_pictured`).
+
 The first try was the shader `motes`, by its name: it is never drawn, and nothing changed.
 
 **A gap in the network** (issue #187), in the same session: all UDP to and from the headset dropped for 5 s, then for 8 s, over Wi-Fi. The stream went on by itself both times, the same vrlink. So it is not the missing packets that end a stream when the headset joins its network again.

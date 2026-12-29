@@ -16,6 +16,9 @@ int main(void)
 	assert(!menuhold_wanted(1, 1, 1, 999, 1)); // woken
 	assert(!menuhold_wanted(1, 0, 0, 0, 1));   // the dashboard shows
 	assert(!menuhold_wanted(0, 1, 0, 999, 1) && !menuhold_wanted(0, 1, 0, 999, 0)); // no game
+	// a game's first picture takes SteamVR's "Next up" away; a hitch does not wake its page
+	assert(menuhold_first_picture(0, 5) && menuhold_first_picture(1000000000ull, 1000000000ull + MENUHOLD_PICTURE_S * 1000000000ull));
+	assert(!menuhold_first_picture(1000000000ull, 1900000000ull) && !menuhold_first_picture(9, 8));
 	// their graphics process: only with little memory, and only the first in the browser's life: Steam ends its pages at the third
 	assert(gpudrop_wanted(1, GPUDROP_AFTER_S, GPUDROP_BELOW_MB - 1) && !gpudrop_wanted(0, 999, 100));
 	assert(!gpudrop_wanted(1, GPUDROP_AFTER_S - 1, 100) && !gpudrop_wanted(1, 999, GPUDROP_BELOW_MB));

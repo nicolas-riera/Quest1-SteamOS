@@ -295,6 +295,8 @@ static int is_alive(long pid)
 }
 
 static int menus_held; // (q1_menuhold.h)
+static int short_asked; // a game needs nearly all the memory there is (short_step): its limits hold from then on, not from when WEBTRIM_SHORT has begun
+static double panel_until; // SteamVR's page alone goes on until then (menuhold_wake_panel), 0: it does not
 static pid_t noter;    // the child that notes what they had in memory (menus_stop)
 static struct noted {
 	struct prefetch what;
@@ -394,6 +396,17 @@ static double now_s(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+//! Somebody has asked for a panel of SteamVR's (menuhold_wake_panel): its page goes on for a moment, or is not stopped before that.
+static void menus_panel(void)
+{
+	if (access(MENUHOLD_WAKE_PANEL, F_OK) != 0)
+		return;
+	unlink(MENUHOLD_WAKE_PANEL);
+	panel_until = now_s() + MENUHOLD_PANEL_S;
+	if (menus_held)
+		say("SteamVR's web UI goes on for a panel (%d processes)\n", menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGCONT));
+}
+
 //! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
 //! look. Whether that is so. Any other file that comes or goes there does not end the wait: the storage's faults a second are taken over WINDOW
 //! looks, and a few that came early made one burst look like a thrash.
@@ -416,6 +429,7 @@ static int menus_wait(int ms)
 		char events[4096];
 		while (read(fd, events, sizeof(events)) > 0) {
 		}
+		menus_panel();
 		if (access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0)
 			return 1;
 	}
@@ -544,7 +558,8 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		const long keep_mb = !w->keep_mb ? 0 : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
+		const int panel = panel_until && !strcmp(w->exe, "vrwebhelper"); // (it draws one: not while it stands still)
+		const long keep_mb = !w->keep_mb ? 0 : panel ? w->game_keep_mb : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
 		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
 		// a hide, the player asked for them, and the trim stops.
 		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
@@ -583,6 +598,7 @@ static void webtrim(double t, long avail_mb)
 	// a game that needs nearly all there is (short_step)
 	static pid_t changer;
 	const int is_short = access(WEBTRIM_SHORT_STATE, F_OK) == 0, to_short = short_step(is_short, wanted, avail_mb);
+	short_asked = to_short;
 	if (changer > 0 && waitpid(changer, NULL, WNOHANG) != 0)
 		changer = 0;
 	if (to_short != is_short && changer <= 0 && access(WEBTRIM_SHORT, X_OK) == 0) {
@@ -599,10 +615,16 @@ static void webtrim(double t, long avail_mb)
 	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;
 	if (woken)
 		unlink(MENUHOLD_WAKE);
+	menus_panel();
+	if (panel_until && t >= panel_until) {
+		panel_until = 0;
+		if (menus_held)
+			menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGSTOP);
+	}
 	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
 	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
 	}
-	if (menuhold_wanted(a_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+	if (menuhold_wanted(a_game, hidden, woken || (panel_until && !menus_held), left_alone ? t - left_alone : 0, menus_held) != menus_held) {
 		if (menus_held)
 			menus_go_on(avail_mb);
 		else
@@ -691,7 +713,7 @@ int main(void)
 		if (n % 2 == 0)
 			webtrim(t, avail_mb);
 
-		const struct guard_limits *const lim = &GUARD_LIMITS[access(WEBTRIM_SHORT_STATE, F_OK) == 0];
+		const struct guard_limits *const lim = &GUARD_LIMITS[short_asked || access(WEBTRIM_SHORT_STATE, F_OK) == 0];
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
 		thrash_since = avail_mb < lim->thrash_mb ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && low_ends(lim, t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
@@ -725,7 +747,9 @@ int main(void)
 			// Encore tells the user why a game went (src/questgames, encore/ending.h): by its time, SteamVR kills with the same signal
 			FILE *f = fopen("/run/q1-memguard-ended", "we");
 			if (f) {
-				fprintf(f, "%d\n", pid);
+				// (the kernel's log is written over within minutes, and with it why: 2026-12-29)
+				fprintf(f, "%d\n%ld MB available, %.0f storage faults/s, %s%s: %s, %ld MB resident\n", pid, avail_mb, rate,
+					low ? "low" : thrash ? "thrash" : "mire", lim == GUARD_LIMITS ? "" : " in a game's short time", comm, mb);
 				fclose(f);
 			}
 		}

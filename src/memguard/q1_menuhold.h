@@ -7,6 +7,10 @@
 // whoever asks for it wakes them first: the SteamVR driver at the menu button's press and at a game's request for the keyboard, each program that calls
 // ShowDashboard, the `steam` command that hands over a link (the power button's too), and q1-memguard itself as the dashboard shows or the game ends.
 // The whole list, with a test for each: docs/performance.md. Whatever else needs one of their pages goes in there.
+//
+// SteamVR's page also draws panels over a game while the dashboard is hidden: "Next up" with the game's name until its first picture, and the lenses'
+// distance as the slider moves. Stopped in between, "Next up" stayed over the whole of Pistol Whip, and the distance never showed (worn, 2026-12-29).
+// Those need that page alone, for a moment, and Steam's (three times its memory) stays asleep: menuhold_wake_panel().
 #ifndef Q1_MENUHOLD_H
 #define Q1_MENUHOLD_H
 
@@ -17,6 +21,9 @@
 #include <unistd.h>
 
 #define MENUHOLD_WAKE "/run/user/1000/quest1-menus-wake" //!< made by who woke them, taken away by q1-memguard
+#define MENUHOLD_WAKE_PANEL "/run/user/1000/quest1-panel-wake" //!< the same, for SteamVR's page alone and for MENUHOLD_PANEL_S
+#define MENUHOLD_PANEL_S 6     // a panel is shown for 1 to 2 s and fades for 0.5 to 1 (systemui.js of 2.19.3), after its page is back in memory
+#define MENUHOLD_PICTURE_S 2   // a game's first picture after so long without one: "Next up" may be there
 #define MENUHOLD_AFTER_S 15 // hidden and left alone for this long first
 #define MENUHOLD_KEEP_MB 20 // with 8 the first menu came no later either, but what has to come back is read from zram one page at a time
 
@@ -76,13 +83,15 @@ static inline int gpudrop_is_browser(const char *cmd, size_t n)
 	return n > 0;
 }
 
-//! Sends sig to each process of the two cgroups; returns how many there were.
-static inline int menuhold_signal(int sig)
+enum menuhold_page { MENUHOLD_STEAM, MENUHOLD_STEAMVR, MENUHOLD_PAGES };
+
+//! Sends sig to each process of the pages' cgroups from `first` to `last`; returns how many there were.
+static inline int menuhold_signal_to(enum menuhold_page first, enum menuhold_page last, int sig)
 {
-	static const char *const procs[] = {"/sys/fs/cgroup/system.slice/steam.service/webui/cgroup.procs",
-					    "/sys/fs/cgroup/system.slice/quest1-frame-dashboard.service/webui/cgroup.procs"};
+	static const char *const procs[MENUHOLD_PAGES] = {"/sys/fs/cgroup/system.slice/steam.service/webui/cgroup.procs",
+							  "/sys/fs/cgroup/system.slice/quest1-frame-dashboard.service/webui/cgroup.procs"};
 	int n = 0;
-	for (unsigned i = 0; i < sizeof(procs) / sizeof(*procs); i++) {
+	for (int i = first; i <= (int)last; i++) {
 		char text[4096];
 		const int fd = open(procs[i], O_RDONLY | O_CLOEXEC);
 		const ssize_t got = fd >= 0 ? read(fd, text, sizeof(text) - 1) : -1;
@@ -101,6 +110,12 @@ static inline int menuhold_signal(int sig)
 	return n;
 }
 
+//! ... of both
+static inline int menuhold_signal(int sig)
+{
+	return menuhold_signal_to(MENUHOLD_STEAM, MENUHOLD_STEAMVR, sig);
+}
+
 //! For who is about to ask for the dashboard. The mark goes first, so that q1-memguard does not stop them again in between.
 static inline void menuhold_wake(void)
 {
@@ -108,6 +123,20 @@ static inline void menuhold_wake(void)
 	if (fd >= 0)
 		close(fd);
 	menuhold_signal(SIGCONT);
+}
+
+//! For who knows that SteamVR has a panel to show or to take away over the game. q1-memguard does the rest, within a few milliseconds.
+static inline void menuhold_wake_panel(void)
+{
+	const int fd = open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+	if (fd >= 0)
+		close(fd);
+}
+
+//! Whether a game's picture is the first after so long without one that SteamVR may show who is next. before_ns: the last one's time, 0: none
+static inline int menuhold_first_picture(unsigned long long before_ns, unsigned long long now_ns)
+{
+	return !before_ns || (now_ns > before_ns && now_ns - before_ns >= MENUHOLD_PICTURE_S * 1000000000ull);
 }
 
 #endif

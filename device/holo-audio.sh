@@ -259,6 +259,7 @@ EVENT = struct.Struct("llHHi")  # struct input_event on 64-bit: timeval, type, c
 STEP = os.environ.get("QUEST1_VOLUME_STEP", "5%")
 REPEAT_DELAY, REPEAT_RATE = 0.4, 0.12
 NAMES = ("gpio-keys", "qpnp_pon")
+WAKE = "/run/user/1000/quest1-menus-wake"  # src/memguard/q1_menuhold.h
 
 
 def find_devices():
@@ -277,6 +278,10 @@ def find_devices():
 
 
 def step(key):
+    try:  # Steam's page draws the bar, and stands still beside a game
+        open(WAKE, "a").close()
+    except OSError:
+        pass
     sign = "+" if key == KEY_VOLUMEUP else "-"
     cmd = ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", STEP + sign]
     try:

@@ -123,6 +123,7 @@ public:
 		if (mm < 55.0f || mm > 75.0f || fabsf(mm / 1000.0f - xr.ipd) < 0.0003f)
 			return;
 		xr.ipd = mm / 1000.0f;
+		menuhold_wake_panel(); // (SteamVR's page shows the distance, and stands still beside a game: q1_menuhold.h)
 		VRProperties()->SetFloatProperty(VRProperties()->TrackedDeviceToPropertyContainer(id), Prop_UserIpdMeters_Float,
 		                                 xr.ipd);
 		Log("quest1: IPD slider: %.1f mm\n", mm);

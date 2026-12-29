@@ -259,6 +259,8 @@ def guard(root, tmp_path, build_native):
     assert last in helpers
     helpers = helpers.replace(last, last + """#undef MENUHOLD_WAKE
 #define MENUHOLD_WAKE "./user/quest1-menus-wake"
+#undef MENUHOLD_WAKE_PANEL
+#define MENUHOLD_WAKE_PANEL "./user/quest1-panel-wake"
 #undef WEBTRIM_FLAG
 #define WEBTRIM_FLAG "./user/quest1-dashboard-hidden"
 #undef WEBTRIM_SLICE
@@ -274,6 +276,52 @@ def guard(root, tmp_path, build_native):
         subprocess.run([exe], cwd=tmp_path, check=True, timeout=30)
 
     return run
+
+
+def test_a_panel_wakes_steamvrs_page_alone(guard):
+    """SteamVR's page draws "Next up" and the lenses' distance over a game. Beside a game it stood still, so the first stayed over Pistol Whip and the
+    second never showed (worn, 2026-12-29). A panel's wake lets that page go on, does not end the menus' pause, and holds a pause back that was due."""
+    guard("""
+	menus_held = 1;
+	assert(!menus_wait(1));
+	if (fork() == 0) {
+		usleep(100000);
+		_exit(close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644)));
+	}
+	const double from = now_s();
+	assert(!menus_wait(POLL_MS)); // (the menus stay asleep)
+	assert(panel_until > from + MENUHOLD_PANEL_S && panel_until < now_s() + MENUHOLD_PANEL_S && access(MENUHOLD_WAKE_PANEL, F_OK) != 0);
+	panel_until = 0;
+	menus_held = 0;
+	close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644));
+	menus_panel(); // one that comes while they go on is remembered too, and its file does not stay
+	assert(panel_until > 0 && access(MENUHOLD_WAKE_PANEL, F_OK) != 0);
+	return 0;
+""")
+
+
+def test_who_wakes_the_pages_for_their_panels(root):
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "woken || (panel_until && !menus_held)" in text
+    assert re.search(r"panel_until = 0;\s*if \(menus_held\)\s*menuhold_signal_to\(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGSTOP\);", text)
+    ipd = (Path(root) / "src/steamvr-quest1/driver_quest1_hmd.cpp").read_text(encoding="utf-8").split("void UpdateIpd()")[1]
+    assert ipd.index("menuhold_wake_panel();") < ipd.index("Prop_UserIpdMeters_Float")
+    layer = (Path(root) / "src/vklayer-steamvr/quest1_modifier_pose.c").read_text(encoding="utf-8")
+    assert re.search(r"if \(menuhold_first_picture\(before, now\)\)\s*menuhold_wake_panel\(\);", layer)
+    # the volume's bar is Steam's page's: the buttons' service wakes both, as the menu button does
+    header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
+    keys = (Path(root) / "device/holo-audio.sh").read_text(encoding="utf-8")
+    mark = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
+    assert 'WAKE = "%s"' % mark in keys
+    step = keys.split("def step(key):")[1]
+    assert step.index('open(WAKE, "a").close()') < step.index("subprocess.run(")
+
+
+def test_a_games_limits_hold_as_soon_as_it_is_short(root):
+    """quest1-gameswap's file says that a game needs nearly all the memory there is, but that script is itself read from storage meanwhile."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert re.search(r"to_short = short_step\(is_short, wanted, avail_mb\);\s*short_asked = to_short;", text)
+    assert "GUARD_LIMITS[short_asked || access(WEBTRIM_SHORT_STATE, F_OK) == 0]" in text
 
 
 def test_only_the_wake_ends_a_look_early(guard):

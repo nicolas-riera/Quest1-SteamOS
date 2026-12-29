@@ -126,7 +126,18 @@ look like a thrash, which ends a game (2026-12-28, found in review, never seen).
 after 0.65 and 0.49 s, the page answers within 0.08 s; the link of the power menu wakes them and shows the dashboard after 0.14 s; they go on 0.9 s after the game's end. 902 MB were available before the pages stopped, 1182 after. `q1-hangwatch` has 2.7 MB locked.
 
 **Not checked**: more than an hour of it (Steam's client counts messages that a page does not take, and starts the web pages anew at the fifth that fails; it did not in 9 minutes), and what these pages draw over a game
-with the dashboard hidden, which cannot come meanwhile: a notification, the bar of the volume, SteamVR's keyboard if a game asks for it.
+with the dashboard hidden, which cannot come meanwhile: a notification of Steam's. (The bar of the volume and SteamVR's panels: next.)
+
+**What these pages draw over a game** (worn, 2026-12-29: SteamVR's "Next up" stayed over Pistol Whip until the menu was opened and closed, and neither the volume's bar nor the lenses' distance showed). A page that stands still
+draws nothing, and does not take away what it drew. Who draws what [read in `systemui.js` of 2.19.3 and in its log]:
+
+| | drawn by | what lets it go on now |
+| --- | --- | --- |
+| "Next up", from a game's launch to its first picture | SteamVR's page | the game's first picture after 2 s or more without one, seen by the layer in vrcompositor (a hitch wakes nothing) |
+| the lenses' distance | SteamVR's page | the driver, as the slider moves |
+| the bar of the volume | Steam's page | the buttons' service, at the press |
+
+The first two let SteamVR's page alone go on, for 6 s (`menuhold_wake_panel()`): Steam's, three times its size, stays asleep. `q1-memguard` does it as it does the menu button's wake, by a file it waits for.
 
 
 ## 2026-12-27: a process for the sound service

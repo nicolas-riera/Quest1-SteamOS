@@ -731,6 +731,7 @@ static const struct q1_app_page *qap_page(void)
 //! An app's frame, at its submit: whether it takes the newest finished picture in the place of its own, or the last copy once more (quest1_app_done.h). B, the
 //! caller's copy, is made to say so: whatever reads a picture's place, pose or view asks qmc_slot, and gets those of the same one. False: the last
 //! copy. *number: SteamVR's of the picture taken.
+static unsigned qap_blind;                                        //!< new ones shown though not known to be finished
 static unsigned qap_newest, qap_last, qap_unproven, qap_counted; //!< for the log (the render thread's): frames that took the newest, the last copy, one
                                                                 //!< not known; and those whose textures did not tell
 static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, float *B, uint32_t *number)
@@ -749,6 +750,9 @@ static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, fl
 	pthread_mutex_unlock(&rm_lock);
 	qap.take.sure = qov_look(d, qap_page(), view, numbers, now_ns(), done);
 	qap_counted += !qap.take.sure;
+	const struct q1_app_page *const said = qap_page();
+	const uint64_t spoke = said ? __atomic_load_n(&said->ns, __ATOMIC_SEQ_CST) : 0, at = now_ns();
+	qap.take.hushed = spoke && at > spoke && at - spoke > Q1_DONE_STALE_NS;
 	const struct q1_take_pic p[3] = {{numbers[0], done[0]}, {numbers[1], done[1]}, {numbers[2], done[2]}};
 	pthread_mutex_lock(&qmc.lock);
 	const bool copy = qmc.latest >= 0;
@@ -772,6 +776,7 @@ static bool qap_take(struct device *d, VkDescriptorSet set, const uint8_t *L, fl
 	qap_newest += s != Q1_TAKE_LAST && s != own;
 	qap_last += s == Q1_TAKE_LAST;
 	qap_unproven += s == own && p[own].done == Q1_DONE_UNKNOWN;
+	qap_blind += s != Q1_TAKE_LAST && p[s].done != Q1_DONE_YES && p[s].number != qap.take.shown;
 	if (s == Q1_TAKE_LAST)
 		return false;
 	*number = p[s].number;
@@ -795,10 +800,10 @@ static void qap_seen(const uint8_t *L, const float *B, bool last)
 	if (since && now - since < 7000000000ull)
 		LOG("an app's own pictures: %.1f a second (%u frames showed the one before again, %u never shown, %u not for as long as the one "
 		    "before, the longest %.0f ms); %u frames took the newest finished one in the place of their own, %u the last once more as theirs was "
-		    "not finished, %u one of which that is not known; %u went by the count\n",
+		    "not finished, %u one of which that is not known; %u went by the count, %u new ones shown unproven\n",
 		    seen.news * 1e9 / (double)(now - since), seen.again, seen.passed, seen.uneven, (double)seen.longest_ns / 1e6, qap_newest, qap_last,
-		    qap_unproven, qap_counted);
-	qap_newest = qap_last = qap_unproven = qap_counted = 0;
+		    qap_unproven, qap_counted, qap_blind);
+	qap_newest = qap_last = qap_unproven = qap_counted = qap_blind = 0;
 	since = now;
 	q1_app_seen_told(&seen);
 }
