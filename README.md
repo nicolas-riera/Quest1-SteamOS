@@ -64,7 +64,7 @@ Wi-Fi are driven natively.
 | Spectator | Steam's "share your view" |
 | Access | SSH over USB or Wi-Fi, serial console over USB; from the PC app, the headset's files as a disk and its terminal |
 | Updates | From Steam's settings, on the headset itself; a version that does not start goes back to the one before ([updates](docs/updates.md)) |
-| Languages | The headset's own settings and menus in Steam's language, 29 of them ([headset-languages](docs/headset-languages.md)) |
+| Languages | The headset's own settings and menus in Steam's language, 29 of them, and the Quest games that have it ([headset-languages](docs/headset-languages.md)) |
 
 ### Bonus
 

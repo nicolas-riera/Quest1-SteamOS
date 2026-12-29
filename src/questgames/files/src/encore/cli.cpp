@@ -59,6 +59,7 @@
 #include "encore/ending.h"
 #include "encore/helper.h"
 #include "encore/kernel.h"
+#include "encore/language.h"
 #include "encore/leftovers.h"
 #include "encore/logs.h"
 #include "encore/outcome.h"
@@ -663,6 +664,9 @@ int play(const Here& here, const std::string& id, const std::string& level) {
            {"VENTURE_HOT_SPOTS", "0"},
            {"VENTURE_LOG_LEVEL", level.c_str()}})
     environment.push_back({name, value});
+  // the game is in Steam's language where it has it (encore/language.h)
+  if (const char* home = getenv("HOME"))
+    if (const auto tag = encore::game_language(home); !tag.empty()) environment.push_back({"VENTURE_LOCALE", tag});
   // The game's own name, for SteamVR (encore/helper.h) and for the stream of its sound
   std::string name = install->plan.package;
   if (auto g = std::ranges::find(library, id, &meta::Game::id); g != library.end() && !g->name.empty()) name = g->name;
