@@ -1101,6 +1101,84 @@ target, and confirming that an SWD-injected `FUN_00012440` request has its reply
 Tooling committed for this pass: `tools/headset-dev/ghidra/Q1Xref.java` (headless caller/data-reference finder, the companion to `Q1Dump`/
 `Q1Decomp`).
 
+### 2026-12-29 (cont.): the host-side pairing crypto, in software and proven
+
+With the protocol pinned, the whole pairing crypto was written as a self-contained, dependency-free C module and proven against the
+standard test vectors, with no headset and no controller — the "do the crypto in software" half of the route, and the part that can be
+made certain offline. In `tools/headset-dev/touchpair/` (its `README.md` has the detail):
+
+* `x25519.{c,h}` — X25519 (RFC 7748), clean-room, radix-2^51 field arithmetic (needs `__int128`: GCC/Clang, as on the headset and the
+  Linux CI), constant-time Montgomery ladder.
+* `aes_ccm.{c,h}` — AES-128 (FIPS-197) and AES-128-CCM (RFC 3610), clean-room, the primitive the nRF52 CCM peripheral computes on both ends.
+* `tp_proto.{c,h}` — builds the two ECDH DM requests and derives the link key, byte-for-byte as reconstructed above.
+* `test_touchpair.c` — known-answer tests (X25519 RFC 7748 §5.2 and §6.1 plus a full Alice/Bob agreement; AES FIPS-197; CCM RFC 3610
+  vectors #1 and #3) and the DM request / payload byte layout. Wired into `tests/test_native.py`; the full suite is green.
+
+This crypto is **independent of the controller's firmware version** — X25519/CCM/PDK is Meta's core pairing security, which does not
+change between Touch Plus firmware revisions, so it holds whatever firmware a controller is on. Only the transport around it
+(the pulsar protocol version and framing) can be version-sensitive; see the runbook below.
+
+### 2026-12-29 (cont.): the SWD-RPC harness — design and the live runbook [plan]
+
+This is the design for the one part left, written before touching the headset. Nothing here has run yet; it is the blueprint the live
+session will follow, and it only runs with the maintainer's explicit go, because it halts the MCU and uses its pairing path (`AGENTS.md`
+§2).
+
+**What is already proven on the device** (earlier entries): the SWD channel works read/write with the MEM-AP open, so any nRF52 memory
+and register can be read and written over SWD while the IMU keeps streaming; the method is to unbind the `oculus_swd` driver, drive
+`swdclk` (gpio58) and `swdio` (gpio59) from userspace, and never touch `reset` (gpio126). `tools/headset-dev/swdprobe.c` is that
+read-only foundation.
+
+**The debug primitives the harness adds** (standard ARMv7-M, all through the already-proven MEM-AP memory access):
+
+* halt / run / status — `DHCSR` at `0xE000EDF0` (write `0xA05F0003` to halt, `0xA05F0001` to run; `S_HALT` bit 17 says it halted);
+* read/write a core register — `DCRSR` `0xE000EDF4` (register select + direction) with `DCRDR` `0xE000EDF8` (the data);
+* a code breakpoint without writing flash — the Flash Patch and Breakpoint unit (`FP_CTRL` `0xE0002000`, `FP_COMP0..` `0xE0002008`),
+  which can break on a flash address in place (the MCU's flash is read-only to us, so a software `BKPT` in flash is not an option);
+* memory read/write — already have it.
+
+**Calling an MCU function over SWD (the RPC).** To run, say, `FUN_00012440(req_type, dev, hdr_ptr, data_ptr, len)` on the halted MCU:
+stage the argument buffers into a scratch RAM area (free SyncBoss RAM, located from the map); set `R0..R3` to the first four arguments
+and push the fifth per the AAPCS; point `LR` at a chosen trap address (an arbitrary flash address we set an FPB breakpoint on, Thumb bit
+set); set `PC` to the function entry (Thumb bit set) and the `xPSR` Thumb bit; save the registers we clobber first; resume; poll `S_HALT`;
+read `R0` for the return value; restore the saved context. The same technique calls `FUN_00012b50` (DM connect), `FUN_0000eb1c` (load the
+CCM key) and `FUN_00012f64` (whitelist add).
+
+**Two ways to build the debug layer, and the call.** (a) Extend `swdprobe.c` with the handful of primitives above — self-contained, no
+new dependency, matches the project's own bit-bang SWD, and the MEM-AP path it needs is already proven; the cost is implementing halt /
+register access / FPB correctly. (b) Drive the pins with **OpenOCD** (its `linuxgpiod`/`sysfsgpio` adapter) and script the calls in its
+TCL — a mature, correct ARM-debug implementation, at the cost of getting OpenOCD onto Holo and handing it the GPIO lines. Recommendation:
+**(a)**, to stay self-contained like the rest of the headset tooling, keeping (b) as the fallback if the hand-rolled debug layer fights
+us. Either way the crypto is `touchpair/` and the packets are `tp_proto`.
+
+**The live runbook** (version-robust, after the 2026-12-29 note that the user's controllers are not on the latest firmware — the aim is
+to pair whatever the firmware):
+
+1. Open a bench window (panels handling per §2/§6); read the controller's **firmware and pulsar version** first, over the *normal* host
+   path (DM-connect + read register `0x90` device info, and watch the seek result) — before halting anything. This says which framing and
+   which version gate we face.
+2. Unbind `oculus_swd`; attach the SWD-RPC harness; halt the MCU.
+3. `FUN_00012b50` — DM-connect the Touch Plus (the host already does this step; `0xc8` succeeds).
+4. `FUN_00012440(req_type 0, dev, header{tag 0x12}, our_pubkey, 32)` — send our X25519 public key. Read the controller's reply from the
+   normal `/dev/syncboss0` stream (tagged register `0x8f`/`0x90`), which carries DM replies without SWD.
+5. Host: `x25519` + `aes_ccm` (`touchpair/`) → the shared secret, the KEK, and the 32-byte pairing-info payload.
+6. `FUN_00012440(req_type 1, dev, header{tag 0x1d}, payload, 32)` — send the encrypted pairing info; on failure retry with tag `0x11`
+   (no-PDK).
+7. Inject the derived key: `FUN_0000eb1c` (live CCM key) and `FUN_00012f64` (whitelist store), so the connection survives.
+8. Restore the MCU context, resume, re-bind `oculus_swd`, restart the stack; verify the Touch Plus connects (`q1-pair-hal paired`, then
+   `q1handsd` / SteamVR).
+
+**Version-robustness hooks** (the user's firmware point): read the device version in step 1 and keep the handshake adaptive — try the tag
+at `header[0x12]` then `[0x13]`, and read each reply before advancing rather than assuming a fixed format; if the framing differs from the
+reference, pull the elk-app of the user's exact firmware and cross-check. Because the controller gates on the *host's* pulsar version, an
+older controller is more likely to accept the Quest 1's ~2019 pulsar stack, not less.
+
+**Open risks to settle live.** Whether an SWD-injected `FUN_00012440` request has its reply routed to the stream like a firmware-issued
+one (if not, read the reply register store over SWD instead); and the **pulsar version gate** — if the controller rejects the Quest 1's
+advertised version at seek, the advertised version has to be bumped (a RAM patch of the beacon field, its location to be found by a probe)
+before any over-the-air step works. **Safety throughout:** a short bench window, flash never written, `reset` never driven, context saved
+and restored, and a clean abort = resume + re-bind `oculus_swd` + restart the stack.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
