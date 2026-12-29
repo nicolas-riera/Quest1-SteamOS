@@ -22,7 +22,7 @@ def scripts(m, without=""):
 def test_every_hook_is_found(check):
     m = check.service()
     found = check.check(m, scripts(m))
-    assert set(found) == set(m.PARTS) and not any(found.values())
+    assert set(found) == {*m.PARTS, "the tool that Windows games run with"} and not any(found.values())
 
 
 def test_what_is_gone_is_said_for_its_patch_alone(check):
@@ -34,7 +34,7 @@ def test_what_is_gone_is_said_for_its_patch_alone(check):
 def test_the_names_are_those_of_the_patch(check):
     """A patch hung on something else than what is looked for here would pass every day."""
     m = check.service()
-    code = m.PATCH
+    code = m.PATCH + m.COMPAT
     for words in m.SCRIPTS_SAY.values():
         for w in words:
             assert w in code, w

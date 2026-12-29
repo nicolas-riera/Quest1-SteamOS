@@ -6,6 +6,8 @@ also needs the Android partitions libhybris loads the Adreno driver from.
 """
 from pathlib import Path
 
+import re
+
 import pytest
 
 from test_boot_units import sh_or_skip
@@ -100,6 +102,7 @@ def fake_sarek_install(tmp_path):
         script.replace("STEAM=/home/steamos/.local/share/Steam", f"STEAM={steam}")
         .replace("SAREK=/usr/local/share/quest1/dxvk-sarek", f"SAREK={sarek}")
         .replace("chown -R steamos:steamos", "true")
+        .replace("chown steamos:steamos", "true")
     )
     return tool_script, steam, proton
 
@@ -190,6 +193,54 @@ def test_sarek_tool_that_fails_is_not_listed_says_so_and_is_made_again(tmp_path,
 
     subprocess.run([sh, str(tool_script)], check=True)
     assert "Proton with DXVK-Sarek" in vdf.read_text()
+
+
+def test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does(tmp_path):
+    """Steam reads its tools as it starts and gets Proton with the first Windows game: that game ran without our settings (2026-12-29)."""
+    import json
+    import shutil
+    import subprocess
+
+    sh = sh_or_skip()
+    tool_script, steam, proton = fake_sarek_install(tmp_path)
+    games = tmp_path / "games"
+    games.mkdir()
+    (games / "q1-proton").write_text("ours\n")
+    tool_script.write_text(tool_script.read_text().replace("GAMES=/usr/local/share/quest1/games", f"GAMES={games}"))
+    (proton / "toolmanifest.vdf").write_text('"commandline" "/proton %verb%"\n')
+    aside = tmp_path / "aside"
+    shutil.move(proton, aside)
+    (steam / "steamapps/common/Proton 9.0/files/lib/wine/dxvk").mkdir(parents=True)  # (one for x86 is none for us)
+    (steam / "steamapps/common/Proton 9.0/proton").write_text("")
+    (steam / "steamapps/common/Proton 9.0/proton").chmod(0o755)
+    tool, new = steam / "compatibilitytools.d/quest1-sarek", steam / ".quest1-sarek.new"
+    dll = tool / "files/lib/wine/dxvk/aarch64-windows/dxgi.dll"
+
+    def run(*args):
+        r = subprocess.run([sh, str(tool_script), *args], check=True, capture_output=True, text=True)
+        assert not new.exists() and not (steam / ".quest1-sarek.new.old").exists() and r.stderr == ""
+
+    run()
+    assert "Proton with DXVK-Sarek" in (tool / "compatibilitytool.vdf").read_text() and (tool / "q1-proton").exists() and not dll.exists()
+    manifest = json.loads("{" + re.sub(r'"\n  "', '",\n  "', (tool / "toolmanifest.vdf").read_text().replace('"manifest"', '"manifest":')).replace('" "', '": "') + "}")
+    assert manifest["manifest"]["commandline"] == "/q1-proton %verb%" and manifest["manifest"]["require_tool_appid"] == "4185400"
+    run("--if-new")
+    assert not dll.exists()
+    shutil.move(aside, proton)
+    acf = steam / "steamapps/appmanifest_4628740.acf"
+    acf.write_text('"AppState"\n{\n\t"StateFlags"\t\t"1026"\n}\n')  # (Steam still writes it)
+    run("--if-new")
+    assert not dll.exists()
+    acf.write_text('"AppState"\n{\n\t"StateFlags"\t\t"4"\n}\n')
+    run("--if-new")
+    assert dll.read_bytes() == b"sarek-dxgi.dll" and (tool / "made-from").read_text() == "1\n"
+    # once: Steam and a game may be reading it. Then again for a new version of Proton
+    (tool / "mark").write_text("")
+    run("--if-new")
+    assert (tool / "mark").exists()
+    (proton / "version").write_text("2\n")
+    run("--if-new")
+    assert not (tool / "mark").exists() and (tool / "made-from").read_text() == "2\n"
 
 
 def test_steam_starts_whatever_the_sarek_tool_does():

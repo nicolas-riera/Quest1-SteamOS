@@ -9,9 +9,23 @@ through its first level.
 
 ## Using it
 
-Valve's "Proton 11.0 (ARM64)" installed from Steam's library (Tools), then for a game: Properties, Compatibility, "Force the use of a specific Steam
-Play compatibility tool", **Proton with DXVK-Sarek**. Steam remembers it. Valve's own Proton in the same place undoes it: nothing of Valve's is changed. What is
-preloaded into a game takes the place of Steam's overlay.
+Install a Windows game and start it. Steam gets Valve's "Proton 11.0 (ARM64)" by itself with the first one, and the game runs with **Proton with DXVK-Sarek**.
+Another tool, Valve's own Proton for one, is chosen in the game's Properties, Compatibility; Steam remembers it, and nothing here changes it again. Nothing of
+Valve's is changed. What is preloaded into a game takes the place of Steam's overlay.
+
+**By itself since 2026-12-29.** Until then the tool had to be chosen for each game. Worn, the owner's first Windows game (Geometry Dash) ran with Valve's Proton: our tool was not
+in the list, as it was made at Steam's start and only from a Proton that was there. Now:
+
+- `quest1-sarek-tool` makes it at Steam's start even without Proton: its entry, its manifest and `q1-proton`. Steam reads all of that only then;
+- `q1-steamui-patch` (class `Compat`) looks every 5 s whether Proton is there, whole, and of another version than the tool was made from, and has the tool filled (0.3 s), put in place in one go;
+- it tells Steam to use it (`SteamClient.Apps.SpecifyCompatTool`) for each installed game that Steam would run with a Proton of its own choice (priority below 250, a user's). Once for each game, noted in Steam's page
+  (`quest1-compat`): somebody who takes it off again has Steam's choice for good. A game that runs without Proton is left alone;
+- with Proton taken off the headset, these games get Steam's choice back, with which Steam fetches it.
+
+On the headset: Geometry Dash, with the owner's choice taken off, had our tool within 3 s, started with it, and its process has `q1-proton`'s values. Not tried there: a headset on which Proton comes with the first game (that order is
+in `test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does` only).
+
+**An OpenGL game stays slow**: Geometry Dash is one, and its picture is drawn by the CPU (Mesa's llvmpipe takes 2.4 cores). DXVK has no part in it. What would help is OpenGL on the GPU, pull request #281.
 
 ## The layers
 
