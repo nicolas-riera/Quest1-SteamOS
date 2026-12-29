@@ -132,6 +132,7 @@ fi
 # choice is a small text file under /data/steamos; it is removed before it is acted on, so a one-shot choice
 # ("restart into Horizon OS") cannot stick. The last choice is kept in boot-last. Keys: volume up/down move,
 # power confirms; no key within 5 s starts the last chosen system (SteamOS on a first boot).
+Q1_FORCE_IMAGE=
 DUAL_DIR=/data/steamos
 DUAL_IMG=$DUAL_DIR/holo.img
 DUAL_MENU=/bin/q1bootmenu
@@ -196,7 +197,7 @@ boot_horizon() {
 		log "horizon: cannot mount system_$slot"
 		return 1
 	fi
-	if [ ! -e /newroot/init ]; then
+	if [ ! -e /newroot/init ] && [ ! -L /newroot/init ]; then
 		log "horizon: system_$slot has no /init"
 		umount /newroot
 		return 1
@@ -221,7 +222,7 @@ dual_present() {
 if [ "$MODE" = holo ]; then
 	# userdata is mounted read-write only to read/consume the choice; the menu runs before SteamOS mounts its image
 	UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
-	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
+	if mount -t ext4 -o rw,noatime,lazytime "$UD" /data; then
 		if dual_present; then
 			CHOICE=$(dual_oneshot)
 			if [ -z "$CHOICE" ]; then
@@ -234,12 +235,13 @@ if [ "$MODE" = holo ]; then
 				umount /data 2>/dev/null
 				echo "" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
 				if ! boot_horizon; then
-					mount -t ext4 -o rw,noatime,lazytime $UD /data 2>/dev/null
+					mount -t ext4 -o rw,noatime,lazytime "$UD" /data 2>/dev/null
 				fi
 				log "dual: horizon did not start"
 			else
 				log "dual: steamos chosen"
 				umount /data 2>/dev/null
+				Q1_FORCE_IMAGE=1
 			fi
 		else
 			umount /data 2>/dev/null
@@ -261,7 +263,7 @@ if [ "$MODE" = holo ]; then
 	# the journal, 425 ms in SteamVR's render thread with little memory left (2026-12-22, docs/performance.md)
 	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
 		phase userdata-mounted
-		if q1_select /data "$(cat /proc/cmdline)"; then
+		if [ -z "$Q1_FORCE_IMAGE" ] && q1_select /data "$(cat /proc/cmdline)"; then
 			# full install (the PC installer): userdata holds the versions of the system (rootsel.sh), or is the root
 			# file system itself (the first installer)
 			log "version $Q1_ID ($Q1_WHY)"

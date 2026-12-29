@@ -1,6 +1,7 @@
 """Dual boot groundwork (issue #72): file-backed SteamOS beside Horizon OS, the install guards, the initramfs selector
 and its tiny menu. These tests never touch a headset, a real partition or a real boot slot."""
 import os
+import shutil
 import subprocess
 import sys
 
@@ -9,7 +10,11 @@ import pytest
 from conftest import ROOT
 
 sys.path.insert(0, os.path.join(ROOT, "installer"))
-import update  # noqa: E402
+if sys.platform != "win32":
+    import update  # noqa: E402 (update.py needs fcntl)
+else:
+    update = None
+pytestmark = pytest.mark.skipif(update is None, reason="installer/update.py needs fcntl (not Windows)")
 
 
 def ext4_file(path, size=2 << 20):
@@ -119,7 +124,7 @@ def test_init_selector_has_one_shot_last_choice_and_horizon_handoff():
     assert "umount /dev" in handoff and "exec switch_root /newroot /init" in handoff
 
 
-@pytest.mark.skipif(not __import__("shutil").which("gcc"), reason="needs gcc")
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("gcc"), reason="needs Linux headers and gcc")
 def test_bootmenu_exit_codes_and_timeout(tmp_path):
     src = os.path.join(ROOT, "initrd/q1bootmenu.c")
     out = tmp_path / "menu"
@@ -175,7 +180,7 @@ def test_agent_refuses_wipe_on_file_backed_headset_and_accepts_beside(monkeypatc
         agent.lines.extend(before_lines)
 
 
-@pytest.mark.skipif(not __import__("shutil").which("sh"), reason="needs POSIX sh")
+@pytest.mark.skipif(not shutil.which("sh"), reason="needs POSIX sh")
 def test_init_dual_choice_helpers(tmp_path):
     """The initramfs helpers: one-shot choice is consumed; the saved choice is validated and written atomically."""
     init = open(os.path.join(ROOT, "initrd/init"), encoding="utf-8").read()
