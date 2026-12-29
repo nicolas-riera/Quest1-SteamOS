@@ -514,9 +514,11 @@ ls /opt/steamvr/resources/rendermodels/ | grep quest2   # oculus_quest2_controll
 
 ## 10. Quest 3 Touch Plus controllers: can they work? (2026-12-23, issue #78)
 
-Status: **tried on 2026-12-23: the pairing is refused**; the SWD debug port was then explored as a non-flash route and the MCU
-firmware read (2026-12-29): the link crypto is keyable, but the ECDH pairing handshake can only run in the MCU, so **without
-flashing it is not achievable** (see "2026-12-29 (cont.)", near the end of this section). What follows was read off the
+Status: **tried on 2026-12-23: the pairing is refused**; since 2026-12-29 the SWD debug port is being explored as a non-flash route.
+The Quest 1 and Quest 2 (v72) MCU firmwares were read offline: the link crypto is keyable (AES-CCM), the secure pairing is X25519
+ECDH, and the gap is that the ECDH sequence must run in the MCU, which the Quest 1 fw lacks. The route is **not closed** — it is a
+SWD runtime-injection project (volatile, no flash), decided next by a Phase-1 SWD session (see the two "2026-12-29 (cont.)"
+subsections near the end of this section). What follows was read off the
 headset, in Meta's files (the Quest 1's OTA, the Quest 2's v72 OTA, as `installer/sources.json` pins them) and in
 [Noculus-VR/TouchPlus-on-Quest-1](https://github.com/Noculus-VR/TouchPlus-on-Quest-1) (a patched Quest 1 `libsyncboss.so` and a probe
 script, November 2026, "only limited pairing has been achieved"; nothing of it is in this repository). [R] = read, [G] = guess.
@@ -778,6 +780,51 @@ state (owner present, headset free, recovery ready) could settle it, but even th
 non-ECDH acceptance path — and Meta's own v72 library (ECDH-only, no legacy left) and the Quest 3 firmware's secret "global key"
 fallback both say it does not. Unless that session surprises us, the recommendation stands: **use the Quest 2 controllers, which
 already work (section 9).** Issue #78 reflects this.
+
+### 2026-12-29 (cont.): the v72 reference firmware read — the pairing protocol, and the route is not closed
+
+The owner pushed back: no wall is unbreakable without flashing, keep digging. Right call — the earlier "not achievable" was premature.
+The missing piece was the *protocol the Touch Plus expects*, which is not in the Quest 1 firmware but in the **Quest 2 v72 MCU
+firmware**, and that OTA is already a pinned dependency (`sources.json` `hands_v72`, hollywood `SQ3A.220605.009.A1`). Pulled offline
+from it (repo tools `installer/payload.py` + `ext4read.py`, local file), read for interop, kept out of the repo:
+`odm/firmware/syncboss.bin` (v72 MCU fw, sha1 `f7eab2cf…`, 222196 B), `odm/firmware/syncboss-unwind.bin`,
+`odm/lib64/libsyncboss.so`, `odm/firmware/jedi_archive.bin` (the Jedi controller fw). [V]
+
+**v72 is a usable reference: same architecture as the Quest 1 MCU** — nRF52 (`nrf52_*.c`), AES-**CCM** link crypto (CCM `0x4000F000`,
+no ECB), image based at 0x0. So its pairing code reads directly against the Quest 1's. [V]
+
+**The secure-pairing protocol, from v72's `ecdh_pairing.c` strings and code.** [V/R] It is **ECDH over Curve25519** (`x25519.c`):
+* `Starting secure pairing` → `Generating keypair` → `Done generating public-private pair`;
+* read the controller's public key over the link (`Failed to enqueue public key read for ECDH sequence`, `Bad response to
+  ecdh_public_key request`);
+* `Calculated shared secret` (X25519);
+* `Sending encrypted pairing info` (`ecdh_pairing_with_pdk request`, PDK = per-device key), with two fallbacks: on a bad PDK
+  response, `falling back to ecdh pairing without per device keys` (`ecdh_pairing request`); and on ECDH failing outright,
+  `ECDH failed - falling back on global key`;
+* states `PAIRING_STATE_INITIATED / SENDING_KEY / SENDING_KEY_NO_PDK / INVALID`; `Secure pairing success!` / `failed. Status %d`.
+
+The exchange runs **over the connected pulsar link as part of the pairing sequence** (reads/writes to the controller), not as generic
+host commands. So to pair a Ruby PRQ the MCU must *run this sequence itself*. The Quest 1 fw has none of it (no `x25519`, no
+`ecdh_pairing`, only the one `Secure pairing not supported` reject). That is the whole gap — precise now, not a mystery.
+
+**So the non-flash route, restated honestly.** It is **not** closed; it is a real reverse-engineering + runtime-injection project:
+* The handshake math (X25519, HKDF/CCM key) is trivial on the host (Linux). The hard part is making the **MCU's radio** carry the
+  ecdh public-key read and the encrypted-pairing-info write to the controller, which only in-MCU code does.
+* The non-flash way to add that code is **SWD runtime injection**: with the core briefly halted (a one-off pairing is not the 500 Hz
+  data loop, so a short tracking pause is acceptable), write a pairing routine into the MCU's RAM and run it — or use the
+  Cortex-M4 **FPB** (flash-patch/breakpoint unit, volatile, no flash) to splice it into the pulsar pairing path — with v72's
+  `ecdh_pairing.c` as the reference for every message, and the derived link key dropped into the live cipher at `CCM.CNFPTR`
+  (`0x4000F508`). Volatile throughout: a power cycle reverts it, no brick.
+* The `global key` is a lead (a constant extractable from v72) but likely does **not** shortcut this: it is reached only after the
+  ECDH sequence has started and failed, so it still needs the sequence machinery; it would only help if the controller accepts it
+  with no ECDH attempted, which is unverified.
+
+**The one thing static RE can't settle** is whether a Ruby PRQ will even *connect* (associate) to the Quest 1 MCU before any ECDH —
+i.e. whether the fast `-1` is the controller refusing to associate, or associating then refusing the legacy key step. That decides how
+big the injection must be (drive only the ECDH over an existing link, vs. drive association too). It is answered by a **Phase-1 SWD
+session that watches a pair attempt in the MCU's RAM/radio state** (owner present, headset free, recovery ready) — the next concrete
+step. Effort is real (weeks, not an afternoon) and the payoff is uncertain, so whether to spend it on the one headset is the owner's
+call; the Quest 2 controllers remain the working option meanwhile.
 
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
