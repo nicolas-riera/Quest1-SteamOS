@@ -22,6 +22,7 @@ NATIVE = [
     ("src/q1desktop/test_phys_pointer.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_model.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/encore/test_art.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/questgames/test/even_pace_test.cpp", "c++", ["-std=gnu++20", "-O2", "-Isrc/questgames/files/src"]),
     ("src/questgames/test/test_perf.cpp", "c++", ["-std=gnu++17", "-O2", "-pthread", "-Isrc/questgames/files/src"]),
     ("src/steamvr-quest1/test_chaperone_anchor.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_floor_height.cpp", "c++", ["-std=c++17", "-O2"]),

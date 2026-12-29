@@ -1,0 +1,92 @@
+A game's sound no longer crackles: the thread that hands it over is an audio thread, and a player's buffers are given back evenly
+(encore/even_pace.h; docs/quest-games.md, "The sound that crackled").
+
+diff --git a/src/runtime/audio/audio.cpp b/src/runtime/audio/audio.cpp
+--- a/src/runtime/audio/audio.cpp
++++ b/src/runtime/audio/audio.cpp
+@@ -342,7 +342,7 @@
+ 
+ Stream::Stream(Config c)
+     : config(c),
+-      ring(std::uint32_t(c.capacity), std::uint32_t(c.channels)),
++      ring(std::uint32_t(c.capacity) + (c.even_pace ? encore::EvenPace::early(std::uint32_t(c.rate)) : 0), std::uint32_t(c.channels)),
+       buffer_size(c.direction == Direction::input ? c.capacity : std::min(c.capacity, c.burst_frames * 2)),
+       timing_enabled(av::enabled()) {}
+ std::shared_ptr<Stream> Stream::create(Config c, std::int32_t* result) {
+@@ -715,7 +715,10 @@
+   std::lock_guard lock(io_lock);
+   if (state == State::stopping && !config.stop_at_written_position) return 0;
+   auto src = static_cast<const std::uint8_t*>(data);
+-  auto limit = std::max(0, buffer_size.load() - std::int32_t(ring.readable()));
++  // Encore: what was taken is told evenly, and a little is kept beyond the game's buffer (encore/even_pace.h)
++  const auto untold = config.even_pace ? std::int32_t(pace_.untold(monotonic_ns(), std::uint32_t(config.rate))) -
++                                             std::int32_t(encore::EvenPace::early(std::uint32_t(config.rate))) : 0;
++  auto limit = std::max(0, buffer_size.load() - std::int32_t(ring.readable()) - untold);
+   frames = std::min(frames, std::uint32_t(limit));
+   std::uint32_t total = 0;
+   std::uint64_t non_silent = 0;
+@@ -965,6 +968,7 @@
+   bool out = config.direction == Direction::output;
+   const auto queue_before = timing_enabled && out ? ring.readable() : 0;
+   std::uint32_t offset = 0;
++  const auto read_before = frames_read.load();
+   float scratch[1024 * 2];
+   while (offset < frames) {
+     std::uint32_t contiguous;
+@@ -1005,6 +1009,7 @@
+     }
+     if (result != MA_SUCCESS || (!source && !dest)) break;
+   }
++  if (out && config.even_pace) pace_.took(monotonic_ns(), std::uint32_t(frames_read.load() - read_before));
+   const bool short_pull = offset < frames && !draining && !source_eos.load(std::memory_order_acquire) &&
+                           !guest_idle.load(std::memory_order_acquire);
+   if (short_pull) {
+@@ -1842,6 +1847,9 @@
+ void Backend::data_callback(ma_device* device, void* output, const void* input,
+                             ma_uint32 frames) {
+   auto* b = static_cast<Backend*>(device->pUserData);
++  // Encore: this thread gives the game's sound to PipeWire, or takes the microphone's. SDL leaves it an ordinary thread, behind the game's own
++  // main and render threads (platform::frame_thread): 57 periods missed in 9 s in Gorilla Tag, none as an audio thread (2026-12-29).
++  thread_local platform::AudioThreadPriority priority;
+   b->process(device->type == ma_device_type_capture ? Direction::input
+                                                     : Direction::output,
+              static_cast<float*>(output), static_cast<const float*>(input),
+diff --git a/src/runtime/audio/audio.h b/src/runtime/audio/audio.h
+--- a/src/runtime/audio/audio.h
++++ b/src/runtime/audio/audio.h
+@@ -15,6 +15,7 @@
+ #include <vector>
+ #include <utility>
+ 
++#include "encore/even_pace.h"
+ #include "audio/output_mirror.h"
+ #include "core/guest.h"
+ 
+@@ -112,6 +113,8 @@
+   // begins only after that preparation, rather than counting startup silence
+   // as missed playback. Blocking-write streams retain explicit prefill.
+   bool prefill_output = false;
++  // Encore: the writer sees what the device took become free evenly (encore/even_pace.h).
++  bool even_pace = false;
+ };
+ 
+ class Stream : public std::enable_shared_from_this<Stream> {
+@@ -222,6 +225,7 @@
+   float before_zero_ = 0;
+   bool sounded_ = false;
+   void render(float* output, const float* input, std::uint32_t frames);
++  encore::EvenPace pace_;
+   // Producer side, io_lock held.
+   void track_gaps(const float* frames, std::uint32_t count, std::uint32_t non_silent);
+ };
+diff --git a/src/runtime/hle/opensles/opensles.cpp b/src/runtime/hle/opensles/opensles.cpp
+--- a/src/runtime/hle/opensles/opensles.cpp
++++ b/src/runtime/hle/opensles/opensles.cpp
+@@ -379,6 +379,7 @@
+   c.api = "OpenSL ES";
+   c.prefill_output = c.direction == audio::Direction::output;
+   c.follow_default_output = true;
++  c.even_pace = c.prefill_output;
+   // Round the five-millisecond refill quantum up. Two truncated quanta at
+   // 44.1 kHz hold 440 frames, less than a ten-millisecond 441-frame packet.
+   c.callback_frames = audio::refill_quantum(c.rate);

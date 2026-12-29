@@ -116,6 +116,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - No more small black dots in the sky as SteamVR's home gives way to a game
 - Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
 - Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
+- Encore: the sound of games such as Gorilla Tag no longer crackles
 - Encore: Phantom: Covert Ops starts faster
 - Encore: games are in the language that Steam is in, when they have it, instead of English
 - Encore: texts of some games, such as Phantom: Covert Ops' while it loads, are no longer too far to the side in the right eye
