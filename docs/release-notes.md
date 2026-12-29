@@ -117,3 +117,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: texts of some games, such as Phantom: Covert Ops' while it loads, are no longer too far to the side in the right eye
 - The performance overlay no longer fills the headset's memory while it is shown, near 2 GB in an hour
 - When memory is full and no application is left to end, SteamVR starts again by itself, where the headset stayed frozen until it was turned off
+- Programs made for newer chips no longer read, very rarely, half of an old value and half of a new one

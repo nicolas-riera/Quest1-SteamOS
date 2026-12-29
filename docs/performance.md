@@ -2780,6 +2780,12 @@ memory (`FAIL ldapr on a kernel address`); on the new one, ALL OK. A contended `
 first version said ALL OK on both: it took the first address of the linear mapping, which KASLR moves at each boot, so the
 access faulted by itself. It now takes the kernel's first symbol from `/proc/kallsyms`.
 
+**2026-12-29, a pair whose compare fails** (issue #297, pull request #298). `CASP` on two 64-bit registers is emulated with `ldaxp`,
+which on this CPU reads each half by itself: the two belong together only once an exclusive store has succeeded after it. When the
+compare failed the emulation left without one, so another CPU's write in between gave the program one half of each. What was read is
+now written back with `stlxp`, and read again if that fails. `src/lsetest` has a thread that changes both halves at once: on the headset
+2 million compares that fail gave 5, 3 and 6 torn pairs on the kernel before, none in 14 runs (28 million) on the new one.
+
 ## 2026-11-30: software PAN off (`ARM64_SW_TTBR0_PAN`)
 
 What was left of a trap after the single window above was mostly software PAN again. The Kryo 280 has no hardware

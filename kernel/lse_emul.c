@@ -142,7 +142,11 @@ USER_CMPXCHG(user_cmpxchg16, "h", "w")
 USER_CMPXCHG(user_cmpxchg32, "", "w")
 USER_CMPXCHG(user_cmpxchg64, "", "x")
 
-/* 128-bit compare-and-swap for CASP with 64-bit registers. */
+/*
+ * 128-bit compare-and-swap for CASP with 64-bit registers. This CPU's ldaxp reads each half by itself: the two are of
+ * one moment only once an exclusive store has succeeded after it. So what does not match is written back as it was read
+ * (issue #297); without it another CPU's write in between gave the program half of the old value and half of the new.
+ */
 static int user_cmpxchg128(unsigned long addr, u64 old_lo, u64 old_hi, u64 new_lo, u64 new_hi, u64 *cur_lo,
 			   u64 *cur_hi)
 {
