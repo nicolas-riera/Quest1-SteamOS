@@ -1093,6 +1093,35 @@ counterpart of Q3's `FUN_00045eec` (same `[req_type][dev][len][header][data]` la
 * **Inject the derived key** — a gap. No host command sets a per-device AES key to a value we choose. SWD writes the 16-byte PDK as the live CCM
   key (`FUN_0000eb1c`) and stores it in the whitelist (`FUN_00012f64`) so the connection survives.
 
+### 2026-12-29 (cont.): the controller firmware (elk-app) read, and why the pubkey request gets no reply yet [I]
+
+With the DM connect solid and the request framing matched to the Quest 3 syncboss (above), the Touch Plus still sends no reply. To find out why
+without guessing, both the Quest 3 syncboss and the **controller's own firmware** were read (the user: read the Quest 3 firmware and the
+controller's, not blind trial).
+
+The Quest 3 syncboss, unlike the Quest 1's, keeps its log strings, so its pairing path reads directly: the pair command handler `FUN_00047770`
+("Pairing controller", which checks the host version `(w>>8)&0xff < 0x12`) calls `FUN_0004835c` ("Starting secure pairing"), which only sets the
+host session state and schedules `FUN_0004800c`; that generates the X25519 keypair and sends the public-key request. So the **first on-wire packet
+to the controller is the public-key request itself** — there is no separate "start pairing" packet to the controller before it. And the Quest 3
+`dmm_connect` (`FUN_00046708`) is byte-for-byte the Quest 1's `FUN_00012b50`: the connect carries no pairing flag. So a well-formed public-key
+request to a controller in pairing mode should, in principle, be answered.
+
+The controller firmware is `elk-app.bin` inside the Quest 3 controller OTA (`ruby_prq_archive.bin`), a Cortex-M Thumb image with a 0x100-byte
+header and load base **0x14100**. Loaded into Ghidra (base 0x14000 so the header sits at 0x14000 and code at 0x14100), it keeps its strings. The
+pairing machinery is there: `device_pairing_packet_handlers.c` (the packet dispatch `FUN_00028500`, a switch on the command byte), `pulsar_crypto.c`,
+a connection-negotiation step with its own endpoint and a **legacy nonce** ("accept_pkt->endpoint != CONN_NEG_SLOT", "Must use legacy nonce for
+connection negotiation"), rejection paths ("Received connection rejection from host", `WIRELESS_CONNECTION_REJECTED`), and — the strongest lead for
+a controller on old firmware — a **host-version gate during seek**: "Invalid host Pulsar version detected, stopping seek". The controller checks the
+host's pulsar version; if it is unacceptable it stops. Several of these functions (the crypto user, the negotiation, the version gate) are reached
+through function pointers and were left unanalysed by Ghidra's auto-analysis, so pinning the exact required version and the public-key responder
+needs forcing those functions in (next step).
+
+So the three live-settleable hypotheses for the silence are: (a) the request is not actually transmitted over the radio (verify by breakpointing the
+Quest 1 DM transmit, not just the enqueue `FUN_00012440`); (b) the controller's secure-pairing responder is not armed on this connection — the
+connection negotiation (legacy nonce) or the pairing-start that the Quest 1's `0xca` would carry (but rejects locally before transmit) may be
+required first; (c) the host-version gate rejects the Quest 1's advertised pulsar version. The capture harness itself is proven (it reliably catches
+the firmware's host-push calls `FUN_00013324`/`FUN_000133d4`), so the silence is real, not a capture miss.
+
 So the harness is: **over SWD, call `FUN_00012440` to send the two ECDH requests; read the controller's replies from the normal
 `/dev/syncboss0` stream; do X25519 + AES-CCM on the host; over SWD, inject the PDK with `FUN_0000eb1c` + `FUN_00012f64`.** Flash is never
 written. The handful of things left are live-only: the tag's wire offset (`0x12` vs `0x13`), the exact controller endpoint the requests must
