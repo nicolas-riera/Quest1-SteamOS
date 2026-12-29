@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -47,6 +48,23 @@ static long now_ms(void)
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+static void dbg(const char *fmt, ...)
+{
+	char b[256];
+	va_list ap;
+	int n = snprintf(b, sizeof b, "<6>q1bootmenu: ");
+	va_start(ap, fmt);
+	n += vsnprintf(b + n, sizeof b - n - 1, fmt, ap);
+	va_end(ap);
+	if (n < (int)sizeof b - 1)
+		b[n++] = '\n';
+	int fd = open("/dev/kmsg", O_WRONLY);
+	if (fd >= 0) {
+		(void)!write(fd, b, n);
+		close(fd);
+	}
 }
 
 static int fb = -1;
@@ -83,7 +101,8 @@ static void draw_choice(int horizon)
 		return;
 	memset(fb_mem, 0, fb_f.smem_len);
 	for (int eye = 0; eye < 2; eye++) {
-		int cx = (eye ? PANEL_W - 1 : 0) + (eye ? PANEL_W / 2 - EYE_X : PANEL_W / 2 + EYE_X);
+		// put_rect adds the panel offset itself; lens axes are relative to each panel.
+		int cx = eye ? PANEL_W / 2 - EYE_X : PANEL_W / 2 + EYE_X;
 		if (!horizon) {
 			put_rect(eye, cx, PANEL_H / 2, 620, 160, 10, 62, 150);
 		} else {
@@ -136,21 +155,43 @@ static int key_supported(int fd, int code)
 	return (bits[code / (8 * sizeof(long))] >> (code % (8 * sizeof(long)))) & 1;
 }
 
+// Wait briefly for the key devices: they can be registered just before or just after init starts.
 static int open_keys(int *fds)
 {
-	int n = 0;
-	for (int i = 0; i < 32 && n < MAXFD; i++) {
-		char p[64];
-		snprintf(p, sizeof p, INPUT_DIR "/event%d", i);
-		int fd = open(p, O_RDONLY | O_NONBLOCK);
-		if (fd < 0)
-			continue;
-		if (key_supported(fd, KEY_POWER) || key_supported(fd, KEY_VOLUMEUP) || key_supported(fd, KEY_VOLUMEDOWN))
-			fds[n++] = fd;
-		else
-			close(fd);
+	int wait_ms = MENU_TIMEOUT_MS < 1500 ? MENU_TIMEOUT_MS : 1500;
+	int waited = 0;
+	for (;;) {
+		int n = 0, seen = 0;
+		for (int i = 0; i < 32 && n < MAXFD; i++) {
+			char p[64];
+			snprintf(p, sizeof p, INPUT_DIR "/event%d", i);
+			int fd = open(p, O_RDONLY | O_NONBLOCK);
+			if (fd < 0)
+				continue;
+			if (key_supported(fd, KEY_POWER) || key_supported(fd, KEY_VOLUMEUP) || key_supported(fd, KEY_VOLUMEDOWN)) {
+				if (key_supported(fd, KEY_POWER)) seen |= 1;
+				if (key_supported(fd, KEY_VOLUMEUP)) seen |= 2;
+				if (key_supported(fd, KEY_VOLUMEDOWN)) seen |= 4;
+				fds[n++] = fd;
+			} else
+				close(fd);
+		}
+		// Wait for power and both volume keys on hardware, or until no devices exist (tests).
+		if (seen == 7 || n == 0 || waited >= wait_ms)
+			return n;
+		for (int i = 0; i < n; i++)
+			close(fds[i]);
+		usleep(50000);
+		waited += 50;
 	}
-	return n;
+}
+
+static int stdin_is_escape(void)
+{
+	struct stat st;
+	if (fstat(STDIN_FILENO, &st) < 0)
+		return 0;
+	return S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode) || S_ISSOCK(st.st_mode);
 }
 
 int main(int argc, char **argv)
@@ -162,6 +203,8 @@ int main(int argc, char **argv)
 		return 2;
 
 	int fds[MAXFD], nfd = open_keys(fds);
+	int use_stdin = stdin_is_escape();
+	dbg("start saved=%s keys=%d stdin=%d", horizon ? "horizon" : "steamos", nfd, use_stdin);
 	open_fb();
 	if (fb_mem == MAP_FAILED) {
 		if (fb >= 0)
@@ -175,14 +218,17 @@ int main(int argc, char **argv)
 		if (left <= 0)
 			break;
 		struct pollfd pf[MAXFD + 1];
+		int nf = 0;
 		for (int i = 0; i < nfd; i++)
-			pf[i] = (struct pollfd){fds[i], POLLIN, 0};
-		pf[nfd] = (struct pollfd){STDIN_FILENO, POLLIN, 0};
-		int pr = poll(pf, nfd + 1, (int)(left > 200 ? 200 : left));
+			pf[nf++] = (struct pollfd){fds[i], POLLIN, 0};
+		int stdin_idx = -1;
+		if (use_stdin)
+			stdin_idx = nf, pf[nf++] = (struct pollfd){STDIN_FILENO, POLLIN, 0};
+		int pr = poll(pf, nf, (int)(left > 200 ? 200 : left));
 		if (pr < 0 && errno != EINTR)
 			break;
 		// a line on stdin is a development/test escape hatch: "steamos" or "horizon"
-		if (pf[nfd].revents & (POLLIN | POLLHUP)) {
+		if (stdin_idx >= 0 && (pf[stdin_idx].revents & (POLLIN | POLLHUP))) {
 			char line[32] = {0};
 			if (fgets(line, sizeof line, stdin)) {
 				if (!strncmp(line, "horizon", 7))
@@ -193,7 +239,7 @@ int main(int argc, char **argv)
 					return 2;
 				goto chosen;
 			}
-			break;
+			use_stdin = 0;
 		}
 		for (int i = 0; i < nfd; i++) {
 			if (!(pf[i].revents & POLLIN))
@@ -204,14 +250,17 @@ int main(int argc, char **argv)
 					continue;
 				if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
 					horizon = !horizon;
+					dbg("volume key %d: %s", ev.code, horizon ? "horizon" : "steamos");
 					draw_choice(horizon);
 					end = now_ms() + MENU_TIMEOUT_MS;
 				} else if (ev.code == KEY_POWER) {
+					dbg("power key: %s", horizon ? "horizon" : "steamos");
 					goto chosen;
 				}
 			}
 		}
 	}
+	dbg("timeout: %s", horizon ? "horizon" : "steamos");
 	if (nfd == 0 && fb < 0) {
 		// no usable input or panels: let the caller keep the saved default
 		return 2;
