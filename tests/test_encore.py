@@ -127,9 +127,20 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     while not ((tmp_path / "ran").exists() and (tmp_path / "ran").read_text()) and time.monotonic() < until:
         time.sleep(0.02)
     assert (tmp_path / "ran").read_text() == "prepare\n"
+    # as the headset starts: the same without Encore's window, and the games are made ready once Steam is open
+    (tmp_path / "lib/encore-cli").write_bytes(b"newest")
+    became = []
+    with monkeypatch.context() as c:
+        assert setup.READY_AFTER_S > 60
+        c.setattr(setup, "READY_AFTER_S", 0)
+        c.setattr(setup, "make_ready", lambda: became.append((engine / "encore-cli").read_bytes()))
+        for _ in range(2):  # and nothing at the next one
+            assert setup.main(["renew"]) == 0 and became == [b"newest"]
+    assert len(asked) == 1
     # before that, Java's archive of classes. The release's java is no program here: without the archive all goes on
     assert not (engine / setup.SHARED).exists() and not (engine / (setup.SHARED + ".new")).exists()
     assert setup.main(["remove"]) == 0 and not engine.exists()
+    assert setup.main(["renew"]) == 0 and not engine.exists()  # Encore was never opened: nothing is downloaded by itself
 
 
 @posix

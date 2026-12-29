@@ -1069,6 +1069,9 @@ Looked at on 2026-12-24 for ALVR and WiVRn [R], not written.
   with made-up contents.
 - **The account**: `encore-cli` alone has the token. It is in a file of mode 0600 (sealed, or in a keyring when there is one), never on a command line, never
   printed; the game gets answers through a pipe, not the token.
+- **The engine follows the system by itself** (2026-12-29). An update brings another one, in `/usr/local/lib/encore`, and a game takes the one that is put together in the user's folder. Only Encore's window looked whether the two are the same. After the update of that night the headset
+  still had the engine of before [M], and who starts the games from Steam's library would have kept it for good, with all that had been fixed since. `quest1-encore-engine.service` looks at each start of the headset (`encore-setup.py renew`): nothing to do, or put together anew in a second or two, with nothing downloaded; the
+  games are made ready again 150 s later, once Steam is open. An engine that needs another release of Venture's still waits for Encore's window, which asks before it downloads.
 - **Signing in** happens on Meta's page in a browser; that page ends on an `oculus://` address, which has to come back. Two ways, both listening:
   the desktop's handler of such links (`encore-sign-in.desktop`: Chromium, Firefox), and Steam's own browser, always there, which has nothing to open
   them with: its debug port, on this headset alone, tells where the page wants to go. Only the page's navigation is asked for, never what is typed or sent, and only for

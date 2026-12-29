@@ -1,7 +1,7 @@
 #!/bin/sh
 # Encore, the app for the Quest games one owns (docs/quest-games.md, issue #168): the app (src/encore), its entry in the
 # list of programs behind the dashboard's "+" and in Steam's library, and the handler of the oculus:// link that Meta's
-# sign-in ends on. Nothing of it runs until it is opened.
+# sign-in ends on. Nothing of it runs until it is opened, but for an engine that is there: it becomes this version's as the headset starts.
 # Called by install-image.sh when the binaries are there.
 # Usage: holo-encore.sh install [FOLDER]     FOLDER: encore-app, encore-engine and encore-cli (default /usr/local/lib/encore,
 #                                            where a release's binaries are)
@@ -13,8 +13,8 @@ case "$1" in
 install) ;;
 uninstall)
 	rm -rf "$L"
-	systemctl disable quest1-encore.service 2>/dev/null || true
-	rm -f /etc/systemd/system/quest1-encore.service
+	systemctl disable quest1-encore.service quest1-encore-engine.service 2>/dev/null || true
+	rm -f /etc/systemd/system/quest1-encore.service /etc/systemd/system/quest1-encore-engine.service
 	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/*/apps/encore.svg /usr/share/icons/hicolor/*/apps/encore.png
 	gtk-update-icon-cache -q -f /usr/share/icons/hicolor 2>/dev/null || true
 	update-desktop-database -q $A 2>/dev/null || true
@@ -90,6 +90,23 @@ Nice=10
 [Install]
 WantedBy=steam.service
 EOF
+# An update brings another engine, and a game started from Steam's library takes the one that is put together in the user's folder: made anew here, in a
+# second or two, long before Steam can start one, and nothing at all when it is this version's already or Encore was never opened (2026-12-29).
+cat > /etc/systemd/system/quest1-encore-engine.service <<'EOF'
+[Unit]
+Description=Encore's engine, as this version of the system has it
+ConditionPathExists=/home/steamos/.local/share/encore/engine/current/encore.stamp
+
+[Service]
+Type=exec
+User=steamos
+Environment=HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/bin/python3 /usr/local/lib/encore/encore-setup.py renew
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload 2>/dev/null || true
-systemctl enable quest1-encore.service
+systemctl enable quest1-encore.service quest1-encore-engine.service
 echo "holo-encore: installed"

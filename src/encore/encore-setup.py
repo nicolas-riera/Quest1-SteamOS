@@ -12,6 +12,7 @@
   encore-setup.py front            the dashboard on Encore's window, once it is there (a game did not run: it says why)
   encore-setup.py vrkey GAME       (encore-run) a game's application key in SteamVR, by itself on a line
   encore-setup.py ready            (once the engine is put together) what makes the games start faster
+  encore-setup.py renew            (each start of the headset) an engine that is there becomes this version's, before a game is started with the last one's
   encore-setup.py remove           delete the engine (the games and the account stay)
 
 The engine is two programs of ours (src/questgames, GPL-3.0-or-later, installed with the system) beside files that
@@ -45,6 +46,8 @@ SIZE = 67479868
 NEEDED = re.compile(r"(java/.+|licenses/.+|LICENSE|venture-(framework|java-bridge)\.jar|lib(EGL|GLESv2)\.so|"
                     r"lib(avcodec|avformat|avutil|swresample|swscale)\.so\.\d+|libsqlite3\.so\.0)\Z")
 OURS = ("encore-engine", "encore-cli")
+# After a start of the headset with a new engine: by then Steam is open, and what makes the games ready (640 MB of memory) no longer stands in its way
+READY_AFTER_S = 150
 # What Venture's Java half lacks of Android: a game that asks for it is ended (#212). It is added, empty (tools/encore_api.py)
 FRAMEWORK = "venture-framework.jar"
 API = "android-api.txt"
@@ -105,8 +108,9 @@ def stamp(folder):
         return []
 
 
-def ready():
-    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs."""
+def ready(then=None):
+    """True when the engine is there; put together again, without a download, when a new SteamOS brought other programs. Then what makes the games
+    start faster, by a program of its own (`then` in its place)."""
     now = stamp(ENGINE)
     if len(now) == 2 and now[1] == identity():
         return True
@@ -114,6 +118,7 @@ def ready():
     if not os.path.isdir(source):
         return False
     assemble(source, ENGINE)
+    (then or games_ready)()
     return True
 
 
@@ -400,7 +405,10 @@ def assemble(source, target):
         f.write("%s %s\n" % (VERSION, identity()))
     shutil.rmtree(target, ignore_errors=True)
     os.rename(new, target)
-    # what the games' first starts had made ready was for the Java half of before
+
+
+def games_ready():
+    """What the games' first starts had made ready was for the Java half of before."""
     try:
         subprocess.Popen([sys.executable, os.path.abspath(__file__), "ready"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
@@ -421,6 +429,17 @@ def share_classes():
             os.replace(shared + ".new", shared)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def renew():
+    """At each start of the headset. Only Encore's window looked whether the engine is this system's, so who starts the games from Steam's library kept
+    the engine of before an update, with all that had been fixed since (2026-12-29)."""
+    def later():
+        time.sleep(READY_AFTER_S)
+        make_ready()
+
+    if stamp(ENGINE):
+        ready(later)
 
 
 def make_ready():
@@ -501,6 +520,7 @@ def get():
         unpack(part, source)
         os.unlink(part)
     assemble(source, ENGINE)
+    games_ready()
     for name in os.listdir(base):  # an older release's files
         if name.startswith("venture-") and name != os.path.basename(source):
             shutil.rmtree(os.path.join(base, name), ignore_errors=True)
@@ -1014,6 +1034,8 @@ def main(argv):
             get()
         elif command == "ready" and not args:
             make_ready()
+        elif command == "renew" and not args:
+            renew()
         elif command == "browse" and len(args) == 1:
             browse(args[0])
         elif command == "callback" and len(args) == 1:
