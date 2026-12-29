@@ -89,7 +89,7 @@ static inline double reduce_large(u32 xi, int *np)
 	const int shift = (xi >> 23) & 7;
 	xi = (xi & 0xffffff) | 0x800000;
 	xi <<= shift;
-	u64 res0 = xi * arr[0];
+	u64 res0 = (u64)xi * arr[0]; /* (only its low half is used) */
 	const u64 res1 = (u64)xi * arr[4], res2 = (u64)xi * arr[8];
 	res0 = (res2 >> 32) | (res0 << 32);
 	res0 += res1;
