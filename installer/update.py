@@ -200,6 +200,12 @@ def labelled(sr):
                [sr.top, sr.p(Q), *glob.glob(sr.p(Q, "roots", "*")), *glob.glob(sr.p(Q, "roots", "*", "etc"))])
 
 
+def never_ran(sr):
+    """No system of ours has started from here: what is on it is nobody's yet. "started" came on 2026-12-24, and an older
+    installation may hold a user's files without it: systemd leaves its random seed at each start of any of them."""
+    return not sr.get("started") and not sr.valid(LEGACY) and not os.path.exists(sr.p("var/lib/systemd/random-seed"))
+
+
 def format_device(dev):
     """DEV as an empty file system for the versions. A half made install on it is kept: it goes on, unless Android has been
     on it since."""
@@ -251,7 +257,7 @@ def look(dev):
     would start, and every update of it would stop at errno 95 (android_started); "partial" has it installed again."""
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
-        if cur and not sr.get("started") and labelled(sr):
+        if cur and never_ran(sr) and labelled(sr):
             return "partial", {}
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),

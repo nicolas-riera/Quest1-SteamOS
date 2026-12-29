@@ -1107,7 +1107,7 @@ def test_a_half_made_install_that_android_started_on_begins_again(tmp_path, andr
         subprocess.run(["losetup", "-d", loop])
 
 
-@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("started", [None, "started", "seed", "legacy"])
 def test_a_whole_install_that_android_started_on_is_installed_again(tmp_path, started):
     """Its boot image was never written: with that image alone it would start, and no update of it would pass "ours"
     (errno 95). One that has run is the user's: it stays "steamos", so that nothing offers to erase it."""
@@ -1125,8 +1125,10 @@ def test_a_whole_install_that_android_started_on_is_installed_again(tmp_path, st
         write(sr.path("1-a1a1a1a") + "/usr/lib/systemd/systemd", "")
         sr.complete("1-a1a1a1a")
         sr.set("default", "1-a1a1a1a")
-        if started:
+        if started == "started":
             sr.set("started", "a")
+        elif started:  # (from before that mark: it has run too)
+            write(str(d) + {"seed": "/var/lib/systemd/random-seed", "legacy": "/usr/lib/systemd/systemd"}[started], "")
         unmount(d)
         assert update.look(loop)[0] == "steamos"
         subprocess.run(["mount", loop, str(d)], check=True)
