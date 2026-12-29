@@ -9,7 +9,9 @@
 - With camtap loaded, head and both controllers stay valid (~490 poses/s, trackingservice ~93 % CPU worn, no rise).
 - The driver (`camera.cpp`) offers an `IVRCameraComponent` (cameras 0 and 2, stacked, rotated upright, 480x1280 RGBX).
 
-## Route (b), works now: head-locked overlay
+## Route (b): head-locked overlay (taken out on 2026-12-29)
+The room view (below) has long replaced it, and its program still ran on every headset, for nobody. What was learnt with it:
+
 `src/camtap/camoverlay.cpp` (build: `build_overlay.sh` -> `/usr/local/bin/q1-camoverlay`; installed with
 `device/holo-passthrough.sh install`, which also writes the persistent camtap drop-in, `q1-camoverlay.service` wanted by
 `quest1-steamvr.service`, and `/usr/local/bin/q1-passthrough on|off|toggle`). A SteamVR overlay that follows the HMD, 1.6 m

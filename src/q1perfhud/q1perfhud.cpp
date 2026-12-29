@@ -7,7 +7,7 @@
 // Without an application the frames are SteamVR's own, and what only an application has is left out.
 // Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
-// texture pushed as a 32-bit TGA through SetOverlayFromFile (the path that does not leak, camoverlay.cpp).
+// texture pushed as a 32-bit TGA through SetOverlayFromFile (SetOverlayRaw's memory is never given back here: docs/passthrough.md).
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
 // PERFHUD_DIST (m, 1.0), PERFHUD_X, PERFHUD_Y (m, -0.28 / 0.22: top left of the view), PERFHUD_WIDTH (m, 0.26),
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.

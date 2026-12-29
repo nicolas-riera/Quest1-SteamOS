@@ -11,7 +11,7 @@ FENCE = "__atomic_thread_fence("
 READERS = {
     "src/steamvr-quest1/camera.cpp": 2, "src/steamvr-quest1/wmr.cpp": 2, "src/steamvr-quest1/driver_quest1.cpp": 1,
     "src/q1wmr/q1wmrd.cpp": 1, "src/q1wmr/q1vtouch_shm.h": 1, "src/q1wmr/q1vtouch_hal_shm.h": 1, "src/q1track/q1wmrhal.h": 1,
-    "src/q1track/q1engines_head.c": 1, "src/camtap/ptprovider.cpp": 3, "src/camtap/camoverlay.cpp": 1,
+    "src/q1track/q1engines_head.c": 1, "src/camtap/ptprovider.cpp": 3,
     "src/camtap/q1_trackedcam_shim.cpp": 1, "src/camtap/camtap.c": 1,
     "src/monado/src/xrt/drivers/quest1/quest1_hmd.c": 1,
 }

@@ -222,7 +222,7 @@ def test_steamvr_clients_start_after_the_steam_wait():
     # 2026-12-21 (#156): q1-handviz's VR_Init started vrcompositor at Steam's paint, its StartVRDashboard reached Steam
     # ~2 s before "System startup time", and Steam quit once at every boot though vrcmd waited.
     units = steamvr_units()
-    for name in ("q1-handviz", "q1-camoverlay", "q1-ptprovider", "quest1-apps", "q1-perfhud", "quest1-frame-dashboard"):
+    for name in ("q1-handviz", "q1-ptprovider", "quest1-apps", "q1-perfhud", "quest1-frame-dashboard"):
         assert name in units, name
     for name, head in units.items():
         if name in EARLY_OK:

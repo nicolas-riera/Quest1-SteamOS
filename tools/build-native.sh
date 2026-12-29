@@ -27,7 +27,7 @@
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
-#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1-camoverlay,q1screencast,
+#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
@@ -264,7 +264,6 @@ done < wmr-models.txt
 install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
-g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR
 g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -o $D/usr/local/bin/q1-ptprovider ptprovider.cpp $OVR -ldl
 # the dashboard's camera test, preloaded into vrwebhelper (device/holo-steamvr.sh)
 # (headers only: it takes the real VR_GetGenericInterface with dlsym(RTLD_NEXT), it must not link libopenvr_api)

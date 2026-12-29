@@ -60,7 +60,7 @@ UNITS = tuple(name + ".service" for name in """
     android-runtimeipcbroker android-sensors-hal android-settingsserver android-telemetry-hal android-tracking-boot
     android-tracking-setup android-trackingservice android-vrfocus
     fakelogd holo-android-blobs holo-audio monado steam steam-screen systemd-suspend xvfb
-    q1-camoverlay q1-cpuset q1-cpuset-quick q1-dumps-trim q1-handviz q1-hangwatch q1-log q1-mains q1-memguard
+    q1-cpuset q1-cpuset-quick q1-dumps-trim q1-handviz q1-hangwatch q1-log q1-mains q1-memguard
     q1-oobe-done q1-pairing q1-perfhud q1-ptprovider q1-qam q1-shmclean q1-steamos-manager q1-steamui-patch q1-trim
     q1-wifikeys q1-wifipower q1-wifiwatch q1-wmr
     quest1-aecgate quest1-apps quest1-battery quest1-bluetooth quest1-bootlogo quest1-bootsplash quest1-carry
