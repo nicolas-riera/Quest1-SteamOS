@@ -406,3 +406,11 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   MEM-AP memory; no halt, no reset, no target writes. Run it with `oculus_swd` unbound so the GPIOs are free, then rebind:
   `echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/unbind; ./swdprobe; echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/bind`.
   Used to prove the non-flash SWD route for Touch Plus (docs/controllers-native.md §10). GPL-2.0, a userspace port of the kernel swd.c.
+- `sbtrace.c` (bionic `LD_PRELOAD` for the sensors HAL): hex-logs `/dev/syncboss0` and `/dev/syncboss_control0` read/write/ioctl traffic
+  while `/run/q1sbtrace` exists (the high-rate stream0 is not traced), to reverse-engineer the controller pairing (DM) command protocol.
+  Build bionic-linked (like `src/q1track/build.sh`): `B=/apex/com.android.runtime/lib64/bionic; gcc -std=gnu11 -O2 -shared -fPIC
+  -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden -Wl,-soname,libq1wmrhal.so -Wl,-z,now
+  -Wl,--allow-shlib-undefined -o libsbtrace.so sbtrace.c $B/libc.so $B/libdl.so`. The bionic linker only loads preloads from `/odm/lib64`,
+  so for a test it is shipped by shadowing the `libq1wmrhal.so` bind source (`/data/local/tmp/libq1wmrhal.so`) — WMR controllers are off
+  while it is in place; restore the file and restart. Test-only; never left in the shipped HAL preload list. Logs hold controller
+  addresses/serials — personal data; never commit a capture. Used for the Touch Plus pairing RE (docs/controllers-native.md §10).

@@ -874,6 +874,39 @@ So the entire **non-flash foundation is proven on the hardware**: we can read an
 flash over SWD, at runtime, without stopping the IMU. What remains is *what* to poke, which is the RE above (the version gate / legacy
 path) plus a device session that watches a real Touch Plus pair attempt (owner + a controller in pairing mode).
 
+### 2026-12-29 (cont.): the pair attempt watched on the wire, and the deviceid/whitelist-mode fix [V]
+
+Owner + a Touch Plus in pairing mode. Two results.
+
+**1. deviceid → whitelist mode (fixed, verified).** The sensors HAL logged `syncboss_hal_hw_rev.c: Failed to read property
+ro.vendor.hw.deviceid` → `syncboss_hal_impl_input.c: Failed to get hardware rev, not configuring whitelist mode`. Android's
+`/vendor/bin/board_init` sets that property at boot from libdeviceid (`/sys/devices/soc0/platform_version`); it never runs under SteamOS,
+so the controller whitelist (the MCU per-device key store that secure pairing needs) was never configured. `device/holo-android-blobs.sh`
+now seeds `ro.vendor.hw.deviceid` + `ro.vendor.product.model_extended` from `board_init`'s read-only dump (this board: deviceid 2006,
+model DVT). Verified on the device: after a tracking-stack restart the HAL no longer logs the error, and the working Quest 2 controllers
+still connect (no regression).
+
+**2. the pair, captured on the SyncBoss command channel.** A small bionic `LD_PRELOAD` into the HAL (`tools/headset-dev/sbtrace.c`,
+shadowing the `libq1wmrhal.so` preload for the test only) hex-logged the `/dev/syncboss0` + `/dev/syncboss_control0` traffic during a
+`q1-pair-hal pair`. The command wire format is `[opcode][seq][len][payload]`; replies come on the control fd as `01 03 00 [reg] [seq]
+[len] [data]`. The pair sequence to the Touch Plus (controller address/serial redacted — personal data):
+
+* `0x02`/`0x03` with `reg 0x7c` → reads the **device list** (one entry each = `[8-B addr][01 hwtype subtype rev][00000000]`; the Touch Plus
+  is **hwtype `0x17`**, as `q1touchplus.h` has it, subtype/rev `01 9a`; Quest 2 is hwtype `0x11`/`0x14`).
+* `reg 0x90` → **device info** (type + ASCII serial + version string); `reg 0x8f` → the **whitelist** entries (addr + metadata, **no key
+  bytes on the wire**).
+* `0xc8 [addr][b8 0b 00 00]` → status **0** (a DM/connect step succeeds).
+* `0xca [01 17 01 9a …]` (the device descriptor, hwtype `0x17`) = the **pair command** → reply `ffffffff` = **-1**. This is the
+  `pulsar_manager_pair.c:129 fw status -1`.
+
+**Decisive:** the MCU rejects the pair of a secure-pairing device (hwtype `0x17`) **at the pair command, before any handshake** — there is
+**no X25519 public-key read, no ECDH packet, no 32-byte key anywhere** in the exchange (checked the whole capture). So there is no "pubkey
+register" to read on the Quest 1 side, and the host command interface offers no raw DM-packet send (only the high-level `0xca`, which is
+refused). Host-driven ECDH over the normal command channel is therefore blocked. The remaining non-flash routes are: **(a)** drive the
+nRF52's radio/DM a level below the firmware's pair gate over **SWD** (proven read/write foundation above) to run the ECDH handshake with the
+controller ourselves; **(b)** find whether the `0xc8` DM-connect step opens a lower-level data path to the controller that reg read/write can
+drive (needs active probing, not just the passive capture). The `sbtrace.c` harness is the basis for that next, active probe.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
