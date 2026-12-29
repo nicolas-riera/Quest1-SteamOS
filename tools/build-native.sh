@@ -12,6 +12,7 @@
 # Contents (paths in the image):
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
+#   /usr/local/share/quest1/dxvk-sarek, games   Direct3D (DXVK-Sarek + dxvk/quest1.patch) and what a PC game gets (src/steamgames)
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr),
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
@@ -39,6 +40,7 @@ HYBRIS=https://github.com/libhybris/libhybris;           HYBRIS_COMMIT=7079712a4
 AHEADERS=https://github.com/Halium/android-headers;     AHEADERS_COMMIT=217a38e92cc64a96b4d1ac7469f30827d84485d3 # halium-11.0
 MONADO=https://gitlab.freedesktop.org/monado/monado.git; MONADO_COMMIT=cfa6078b8d7f368fa5296f540a436d59833e496c
 OPENVR=https://github.com/ValveSoftware/openvr;          OPENVR_TAG=v2.15.6
+SAREK=https://github.com/pythonlover02/DXVK-Sarek;       SAREK_COMMIT=7c76eed915ee4b9f88039adf3afd7723a5c6eea8 # v1.15.0
 # exFAT and NTFS drives through FUSE (Linux 4.4 has neither driver): release tarballs, checked
 EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_VER/fuse-exfat-$EXFAT_VER.tar.gz
 EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
@@ -123,7 +125,8 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wn
 	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread -lm -ldl -Wl,-z,defs
 # -z nodelete: Chromium unloads Vulkan after probing it and loads it again for ANGLE
 cc -fPIC -shared -fvisibility=hidden -Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete \
-	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_wsi_x11.c \
+	-o $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 vklayer-steamvr/quest1_vkshim.c vklayer-steamvr/quest1_vkshim_bc.c \
+	vklayer-steamvr/quest1_wsi_x11.c \
 	-ldl -lpthread -lxcb -lxcb-shm
 cp $D/usr/local/lib/quest1-vk-steam/libvulkan.so.1 $D/usr/local/lib/quest1-vk/libvulkan.so.1
 cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vklayer-steamvr/quest1_vkredirect.c -ldl
@@ -345,6 +348,17 @@ step locales
 Q1_LOCALE_ROOT=$D sh "$R/device/holo-locale.sh" install
 rm -f $D/etc/locale.gen; rmdir $D/etc 2>/dev/null || true
 
+step dxvk
+# Direct3D for the PC games that Steam starts, x86 libraries: 7 min on 6 CPUs
+fetch $SAREK $SAREK_COMMIT $S/dxvk-sarek
+C=$D/usr/local/share/quest1/games
+install -d $C
+JOBS=$J "$R/src/steamgames/dxvk/build.sh" $S/dxvk-sarek $D/usr/local/share/quest1/dxvk-sarek >/dev/null
+install -m755 "$R/src/steamgames/q1-proton" $C/
+cc -fPIC -shared -fvisibility=hidden -Wextra -o $C/libquest1_games.so "$R/src/steamgames/quest1_games.c" -ldl
+# Steam Audio's simulation thread, paused beside a game (device/holo-steam-session.sh, q1-proton)
+cc -std=gnu11 -O2 -Wall -Wextra -o $C/q1-sndsim "$R/src/steamgames/q1_sndsim.c"
+
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
@@ -356,7 +370,7 @@ mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
- "openvr": "$OPENVR_TAG",
+ "openvr": "$OPENVR_TAG", "dxvk-sarek": "$SAREK_COMMIT",
  "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER",
  "fastfetch": "$FASTFETCH_VER"}
 EOF

@@ -73,7 +73,8 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
 	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
 	# /run/host/usr/local; quest1_vkredirect maps the shim path there.
-	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
+	# /opt/hybris: what a game preloads from there (src/steamgames/q1-proton)
+	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex:/opt/hybris
 fi
 # Remote Play's hardware encoder (CGameStreamVideoStageV4L2 on /dev/video-enc0) through the msm_vidc translation
 [ -f /usr/local/lib/libquest1_v4l2.so ] && export LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so${LD_PRELOAD:+:$LD_PRELOAD}
@@ -130,6 +131,7 @@ cat > /usr/local/bin/quest1-sarek-tool <<'EOF'
 set -eu
 STEAM=/home/steamos/.local/share/Steam
 SAREK=/usr/local/share/quest1/dxvk-sarek
+GAMES=/usr/local/share/quest1/games
 TOOL=$STEAM/compatibilitytools.d/quest1-sarek
 
 # A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
@@ -208,6 +210,12 @@ mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/
 cp "$PROTON/proton" "$TOOL/proton"
 cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
 chmod 755 "$TOOL/proton"
+# What a game needs on this headset is set by q1-proton, which then starts Proton's script (src/steamgames)
+if [ -f "$GAMES/q1-proton" ]; then
+	cp "$GAMES/q1-proton" "$TOOL/q1-proton"
+	chmod 755 "$TOOL/q1-proton"
+	sed 's|"/proton |"/q1-proton |' "$PROTON/toolmanifest.vdf" > "$TOOL/toolmanifest.vdf"
+fi
 # A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
 if [ -d "$PROTON/__pycache__" ]; then
 	mkdir -p "$TOOL/__pycache__"
@@ -717,7 +725,7 @@ BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base
 Environment=QUEST1_STEAM_VR=1 QUEST1_STEAM_CEF_ARGS=
 Environment="MESA_EXTENSION_OVERRIDE=-GL_EXT_memory_object -GL_EXT_memory_object_fd -GL_EXT_semaphore -GL_EXT_semaphore_fd"
 # Games inherit this: Proton's container must see the Android partitions libhybris loads (docs/games-scouting.md).
-Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
+Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex:/opt/hybris
 # -pipewire: Remote Play captures the screen through the ScreenCast portal (q1screencast above), not with OpenGL
 # -skipinitialbootstrap, as the Frame's RUNSTEAM.sh: the client is already installed (the image's), so it starts
 # without asking Valve's servers first and its first-boot setup (Wi-Fi, then login) runs offline. Without it a fresh

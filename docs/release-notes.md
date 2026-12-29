@@ -29,12 +29,15 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **The PC app says when it was updated**, and to which version
 - **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
 - **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
+- **Small PC games on the headset itself** (experimental): choose "Proton with DXVK-Sarek" in a game's properties, Compatibility. Few games were tried, and large ones do not fit
+- **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 
 ## Fixes
 
 - Encore: older games made with Unity, such as POKER VR, no longer stay black as they start
 - Encore: games that open many files load faster: Pistol Whip is at its menu after 80 seconds instead of 110
 - Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
+- A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
