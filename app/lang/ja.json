@@ -47,6 +47,7 @@
  "app-update": "アプリをアップデート中",
  "app-update-get": "バージョン{0}をダウンロード中",
  "app-update-restart": "アプリを再起動しています",
+ "app-update-winget": "アプリのバージョン{0}が公開されました：{1}",
  "app-updated": "アプリがバージョン{0}にアップデートされました",
  "driver-missing": "ヘッドセットのドライバーがありません",
  "driver-text": "USBでヘッドセットを認識するためにWindowsで必要です。Meta公式ドライバーで、Metaのサイトからダウンロードします。",

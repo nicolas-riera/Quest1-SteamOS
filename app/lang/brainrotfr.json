@@ -47,6 +47,7 @@
  "app-update": "Bombombini Gusini met l'appli à jour",
  "app-update-get": "Bombombini Gusini télécharge la version {0}",
  "app-update-restart": "Tung Tung Tung Sahur redémarre l'appli",
+ "app-update-winget": "Tralalero Tralala a sorti la version {0} de l'appli : {1}",
  "app-updated": "Bombombini Gusini a mis l'appli à jour : version {0}",
  "driver-missing": "Tralalero Tralala a volé le pilote ADB/Fastboot",
  "driver-text": "Sans ce pilote, Windows ne voit pas ton casque en USB. C'est le pilote officiel de Meta, téléchargé sur leur site par Bombombini Gusini.",

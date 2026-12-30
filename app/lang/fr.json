@@ -47,6 +47,7 @@
  "app-update": "Mise à jour de l'appli",
  "app-update-get": "Téléchargement de la version {0}",
  "app-update-restart": "L'appli redémarre",
+ "app-update-winget": "La version {0} de l'appli est sortie : {1}",
  "app-updated": "L'appli a été mise à jour : version {0}",
  "driver-missing": "Il manque le pilote du casque",
  "driver-text": "Windows en a besoin pour voir ton casque en USB. C'est le pilote officiel de Meta, téléchargé sur son site.",

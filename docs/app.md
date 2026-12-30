@@ -116,7 +116,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **A version built on this PC** ("Dev (local)" and its commit) is offered beside the releases when there is one, for an installation
   and, on the headset's page, for an update (app/README.md, "Installing what you built"), unless it is the one the headset
   runs already. Nothing of it shows otherwise.
-- **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
+- **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation. One that winget
+  installed leaves that to winget ([below](#winget-2026-12-30-issue-275)).
 - **Its versions are chosen apart from SteamOS'** (2026-12-27): in the settings, "SteamOS versions" is what the headset is offered, "App versions" what
   the app becomes, "Stable" or "Test". A change takes effect as the settings are closed. A test build says so ("test-" and its commit) and stays on the test
   versions until somebody chooses, so one that was fetched by hand is not made a release at its first start; back on "Stable" it becomes the last
@@ -248,6 +249,45 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 - **The headset's network** is CDC-NCM, which macOS drives itself. The headset gives the Mac `192.168.77.2` by DHCP, without a
   router, so the Mac's internet should stay where it is. Untested: no Mac has had a headset plugged in.
 - **The process that watches** is the one macOS starts; it shows no icon of its own (`LSUIElement`), the window's process does.
+
+## winget (2026-12-30, issue #275)
+
+**Not submitted yet**: what is here is ready for the maintainer's yes. `winget install` would then fetch `Quest1-SteamOS.exe` from the release on GitHub
+as it is (a "portable" package): a copy in winget's own folder and the command `Quest1-SteamOS`. No shortcut in the Start menu, winget makes none for
+such a package.
+
+- **The package is written by `tools/ci/winget.py`**, from a release: its number, the sha256 of its file (downloaded, and compared with GitHub's), its date.
+  The identifier and the publisher stand at the top of that file and nowhere else; an accepted identifier cannot be changed. How a release is
+  handed in: [updates.md](updates.md), "The app's package for winget".
+- **The app does not replace itself there.** It keeps nothing of what winget did to it, so it looks in winget's own list, the registry's
+  `Uninstall` keys with `WinGetInstallerType` "portable", for the folder it runs from (`sys::winget_programs`, `update::package_of`). Not for its own
+  name: winget starts it through a link or, without the right to make links, by a second name of the same file. Left alone, it would have put the new program
+  where the link was, and winget refuses a program whose sha256 is not the one it installed ("modified"), to update it and to remove it.
+  With a later version it shows one line instead, with the command: "Version 0.1.2 of the app is out: winget upgrade ...". Only once winget-pkgs has that
+  version, some days after the release: before, the command would find nothing. The settings then have no "App versions": winget has the releases alone.
+- **The first version to submit is the next release**, not 0.1.1: the app of 0.1.1 knows nothing of this and replaces itself. `winget.py` refuses a program
+  without it.
+- **`VCRUNTIME140.dll`.** The program's imports (dumpbin, the file of 0.1.1) are all of Windows but this one, Visual C++'s runtime, which Windows does
+  not have: on a PC where no other program brought it the app does not start, however it was downloaded. It is in the program now
+  (`app/.cargo/config.toml`). For a release without that, `winget.py` names the runtime's package, which winget then installs first.
+- **The command is written as the file is, capitals included.** For another name winget makes a second file beside the first, and removes one that has the name
+  already: `quest1-steamos` is the same file on Windows (read in winget-cli's `PortableFlow.cpp` and `PortableInstaller.cpp`, not tried).
+
+**What Microsoft's checks may say** ([winget-pkgs](https://github.com/microsoft/winget-pkgs/blob/master/doc/Validation.md), its
+[policies](https://learn.microsoft.com/windows/package-manager/package/windows-package-manager-policies)):
+
+- *Antivirus*: several engines scan the file, and a detection (`Binary-Validation-Error`) cannot be waived by anybody there. Ours is unsigned and new with each
+  release, and it holds adb and fastboot packed, which it writes out and runs: what a scanner's guesswork dislikes. Not known before it is
+  submitted: nothing was sent to a scanner. Not being signed is no ground for refusal in their documents.
+- *SmartScreen* judges the addresses in the package there (GitHub's), not the program.
+- *Administrator*: neither the installation nor the start asks for it. Meta's USB driver does, later, with Windows' own question, when the PC lacks it.
+- *A person looks at it*: names and pictures of others need a right to them (policy 2.2: "SteamOS", Meta's picture of the headset), nothing above
+  PEGI 12 or profane (2.1, 2.9: the two languages that insult the user), and a program should be testable (1.3: without a headset only the first pages are).
+
+Checked: `winget validate` (1.30) accepts the three files made from 0.1.1, schema 1.28.0, with a warning that it does not look into the runtime's package;
+the unit tests (`tests/test_winget.py`, `app/src/update.rs`, `app/src/sys.rs`); the gallery's pictures of the line and of the settings, in German at 480x600
+and 1280x800; the imports of a debug build, where Visual C++'s runtime is gone (not of a release build yet). **Not checked**: an installation, an update and a removal
+by winget. Trying one from a file needs a setting of Windows that only an administrator can change (`LocalManifestFiles`), or Windows Sandbox.
 
 ## The design (2026-12-23)
 

@@ -45,7 +45,7 @@
  "enc-installed": "Installert",
  "enc-installing": "Installerer",
  "enc-k1": "Spillene fra Metas butikk krever en Meta-konto og må være dine. Encore går ikke rundt noen beskyttelse: det spør Meta ved hver start, og et spill kontoen din ikke eier, starter ikke. De spillene kan altså ikke spilles frakoblet.",
- "enc-k2": "I spill med hundrevis av tillegg, som sanger, lastes de du har kjøpt ikke ned ennå.",
+ "enc-k2": "32-bits spill, blant de eldste, kjører ikke. I spill med hundrevis av tillegg, som sanger, lastes de du har kjøpt ikke ned ennå.",
  "enc-lib": "Fra utvalget til den første Quest, for den som eier dem",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

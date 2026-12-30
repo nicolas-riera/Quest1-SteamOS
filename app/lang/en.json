@@ -47,6 +47,7 @@
  "app-update": "Updating the app",
  "app-update-get": "Downloading version {0}",
  "app-update-restart": "The app is restarting",
+ "app-update-winget": "Version {0} of the app is out: {1}",
  "app-updated": "The app was updated to version {0}",
  "driver-missing": "The headset ADB/Fastboot driver is missing",
  "driver-text": "Windows needs it to see your headset over USB. It is Meta's official driver, downloaded from their site.",

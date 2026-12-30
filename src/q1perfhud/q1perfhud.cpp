@@ -5,6 +5,8 @@
 // client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-frame-perf.sh sets them):
 //   0 hidden   1 FPS   2 + a frame's time and the GPU's in it, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
 // Without an application the frames are SteamVR's own, and what only an application has is left out.
+// Where it is: over an application's window in VR (a flat game, q1apps), with that one's pictures, as gamescope lays it over a game on the Frame;
+// anywhere else before the eyes, and there only with the quick menu's switch for it in VR on (SteamVR's setting perfcheck/perfGraphInHMD).
 // Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected), its last frames' times and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small
 // texture, the same one each time (src/q1desktop/q1gfx.h). Until 2026-12-29 it went to SteamVR as a file, which it keeps: 1.8 GB in an hour.
@@ -16,6 +18,8 @@
 #include "frame_gpu.h"
 #include "launch_watch.h"
 #include "mangoapp.h"
+#include "on_window.h"
+#include "../q1desktop/app_frames.h"
 #include "../q1desktop/q1gfx.h"
 
 #include <openvr.h>
@@ -288,6 +292,20 @@ static void Place(VROverlayHandle_t ov, int level, float w, float h, float x, fl
 	VROverlay()->SetOverlayTransformTrackedDeviceRelative(ov, k_unTrackedDeviceIndex_Hmd, &m);
 }
 
+//! The quick menu's switch for the overlay in VR
+static bool OverVr()
+{
+	static double asked = -9;
+	static bool on;
+	if (Now() - asked > 1) {
+		asked = Now();
+		EVRSettingsError e = VRSettingsError_None;
+		const bool v = VRSettings()->GetBool(k_pch_Perf_Section, k_pch_Perf_PerfGraphInHMD_Bool, &e);
+		on = e == VRSettingsError_None && v;
+	}
+	return on;
+}
+
 static void Show(Gfx &gfx, Surface &surf, VROverlayHandle_t ov, const uint8_t *px, int stride, int w, int h, VkDeviceSize most)
 {
 	if (!gfx.device)
@@ -364,7 +382,7 @@ int main(int argc, char **argv)
 			socZones.push_back(zone + "/temp");
 	}
 
-	bool shown = false;
+	bool shown = false, hidden = false; // hidden: for now, all of it is kept
 	int level = 0, was = 0;
 	size_t shownLines = 0;
 	MangoApp mango;
@@ -382,6 +400,11 @@ int main(int argc, char **argv)
 	Gfx gfx; // only once the overlay is shown: a graphics driver is a lot of memory for a program that mostly waits
 	Surface surf;
 	LaunchWatch launches;
+	AppFramesReader apps;
+	AppFramesReader::Window win;
+	bool overVr = false;
+	double nowhere = 0; // since when there is no place for it
+	AppHudWriter onWindow; // q1apps draws it there
 	for (;;) {
 		// (mangoapp draws once for the frames of this time: 5 a second, as ours changed twice)
 		usleep(level > 0 && theirs ? 200000 : 500000);
@@ -401,9 +424,33 @@ int main(int argc, char **argv)
 			}
 			level = nl;
 		}
-		if (level <= 0) {
-			if (shown) {
+		const AppFramesReader::Window before = win;
+		win = level > 0 ? apps.Now() : AppFramesReader::Window();
+		overVr = level > 0 && OverVr();
+		const bool place = !win.overlay.empty() || overVr;
+		if (place)
+			nowhere = 0;
+		else if (!nowhere)
+			nowhere = Now();
+		if (win.change != before.change || win.overlay != before.overlay) { // another window, or from one to the eyes: placed again, with its own frames
+			std::fill(part, part + 4, 0);
+			shownLines = 0, lastText.clear();
+			told = 0, seen = 0;
+			onWindow.Put(nullptr, 0, 0, 0, 0, 0, 0);
+			if (shown && !hidden)
+				VROverlay()->HideOverlay(ov);
+			hidden = true;
+		}
+		if (!place && level > 0 && (shown || was) && Now() - nowhere < 10) { // (the dashboard closed for a moment: it is not started again for that)
+			if (shown && !hidden)
+				VROverlay()->HideOverlay(ov);
+			hidden = true;
+			continue;
+		}
+		if (level <= 0 || !place) {
+			if (shown || was) {
 				// from the start again, without the graphics driver and its memory
+				onWindow.Put(nullptr, 0, 0, 0, 0, 0, 0);
 				mango.Stop();
 				VR_Shutdown();
 				execv("/proc/self/exe", argv);
@@ -445,13 +492,25 @@ int main(int argc, char **argv)
 			const uint32_t rate = (uint32_t)(hz + 0.5);
 			if (told % 15 == 1)
 				mango.Rate(rate);
-			const uint32_t pid = VRApplications()->GetCurrentSceneProcessId();
-			mango.Frames(MangoFrames(f, n, seen, hz), pid ? pid : (uint32_t)getpid(), rate);
+			if (!win.overlay.empty()) {
+				mango.Frames(apps.Frames(), win.pid ? win.pid : (uint32_t)getpid(), rate);
+			} else {
+				const uint32_t pid = VRApplications()->GetCurrentSceneProcessId();
+				mango.Frames(MangoFrames(f, n, seen, hz), pid ? pid : (uint32_t)getpid(), rate);
+			}
 			usleep(50000); // (its picture for them)
 			int w, h, stride, x0, y0, x1, y1;
 			const uint8_t *p = mango.Picture(w, h, stride);
 			if (told < 4 || !p || !MangoPart(p, stride, w, h, x0, y0, x1, y1)) // (its first ones may be the level's before, in this one's window)
 				continue;
+			if (!win.overlay.empty()) {
+				int x, y;
+				OnWindow(level, x1 - x0, win.w, x0, y0, x, y);
+				onWindow.Put(p + (size_t)y0 * stride + x0 * 4, stride, x1 - x0, y1 - y0, x, y, win.change);
+				if (debug)
+					fprintf(stderr, "perfhud: %d x %d on %s at %d, %d\n", x1 - x0, y1 - y0, win.overlay.c_str(), x, y);
+				continue;
+			}
 			// as large as it has been: a number with a digit less does not move the rest
 			if (!part[2] || x0 < part[0] || y0 < part[1] || x1 > part[2] || y1 > part[3]) {
 				const int all[4] = {part[2] ? std::min(x0, part[0]) : x0, part[2] ? std::min(y0, part[1]) : y0, std::max(x1, part[2]),
@@ -464,9 +523,9 @@ int main(int argc, char **argv)
 				VROverlay()->SetOverlayFlag(ov, VROverlayFlags_IsPremultiplied, true);
 			Show(gfx, surf, ov, p + (size_t)part[1] * stride + part[0] * 4, stride, part[2] - part[0], part[3] - part[1],
 			     (VkDeviceSize)MangoSize(4).w * MangoSize(4).h * 4);
-			if (!shown)
+			if (!shown || hidden)
 				VROverlay()->ShowOverlay(ov);
-			shown = true;
+			shown = true, hidden = false;
 			if (debug)
 				fprintf(stderr, "perfhud: %d x %d at %d, %d; %d frames known\n", part[2] - part[0], part[3] - part[1], part[0], part[1], n);
 			continue;
@@ -501,9 +560,16 @@ int main(int argc, char **argv)
 				reproj = 100.0 * (st.m_nNumReprojectedFrames - prev.m_nNumReprojectedFrames) / pres;
 			drops = (double)(st.m_nNumDroppedFrames - prev.m_nNumDroppedFrames);
 		}
-		const bool app = haveStats && st.m_nPid != 0;
+		const bool app = win.overlay.empty() && haveStats && st.m_nPid != 0;
 		if (!app)
 			fps = rate;
+		if (!win.overlay.empty()) {
+			const std::vector<uint64_t> f = apps.Frames();
+			uint64_t all = 0;
+			for (uint64_t ns : f)
+				all += ns;
+			fps = all ? f.size() * 1e9 / all : 0;
+		}
 		prev = st;
 		havePrev = haveStats;
 		L.push_back(Fmt("FPS %.0f", fps));
@@ -552,15 +618,22 @@ int main(int argc, char **argv)
 			L.resize(std::min<size_t>(L.size(), kMostLines));
 			const int H = (int)L.size() * kCellH + 2 * kPad;
 			Render(L, W, H, px);
+			if (!win.overlay.empty()) {
+				for (size_t i = 0; i < px.size(); i += 4) // the colours times their alpha: white on see-through black
+					for (int k = 0; k < 3; k++)
+						px[i + k] = px[i + k] * px[i + 3] / 255;
+				onWindow.Put(px.data(), W * 4, W, H, 10, 10, win.change);
+				continue;
+			}
 			Show(gfx, surf, ov, px.data(), W * 4, W, H, (VkDeviceSize)W * (kMostLines * kCellH + 2 * kPad) * 4);
 			if (L.size() != shownLines) {
 				shownLines = L.size();
 				Place(ov, 0, width, width * H / W, ox, oy, dist);
 			}
 		}
-		if (!shown) {
+		if (win.overlay.empty() && (!shown || hidden)) {
 			VROverlay()->ShowOverlay(ov);
-			shown = true;
+			shown = true, hidden = false;
 		}
 		if (debug)
 			fprintf(stderr, "perfhud: level %d\n%s", level, text.c_str());

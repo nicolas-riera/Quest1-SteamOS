@@ -244,7 +244,7 @@ static void gfx_init(Gfx &g, VkDeviceSize staging_bytes)
 }
 
 // in the pixels' own byte order: no swizzle on the CPU
-static void surface_init(Gfx &g, Surface &s, uint32_t w, uint32_t h, bool bgr)
+static void surface_init(Gfx &g, Surface &s, uint32_t w, uint32_t h, bool bgr, VkImageUsageFlags more = 0)
 {
 	s.width = w;
 	s.height = h;
@@ -263,7 +263,7 @@ static void surface_init(Gfx &g, Surface &s, uint32_t w, uint32_t h, bool bgr)
 	ii.arrayLayers = 1;
 	ii.samples = VK_SAMPLE_COUNT_1_BIT;
 	ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-	ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+	ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | more;
 	ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	VKCHECK(vkCreateImage(g.device, &ii, nullptr, &s.image));
 	VkMemoryRequirements mr;

@@ -47,6 +47,7 @@
  "app-update": "𓅱𓀀𓆓𓊽𓋹𓅬 𓊽𓀠 𓄿𓀀",
  "app-update-get": "𓆓𓅃𓋹𓃭𓆓𓋹𓅬 𓆗𓁛𓋴𓋹 {0}",
  "app-update-restart": "𓊽𓀠 𓄿𓀀 𓇋𓋴 𓁛𓋴𓊽𓁛𓊽𓋹𓅬",
+ "app-update-winget": "𓊽𓀠 𓄿𓀀 𓆗𓁛𓋴𓋹 {0}: {1}",
  "app-updated": "𓊽𓀠 𓄿𓀀 𓅃𓋴 𓅱𓀀𓆓𓊽𓆓 𓊽 𓆗𓁛𓋴𓋹 {0}",
  "driver-missing": "shut up, bozo 𓊽𓀠 𓀠𓆓𓋴𓊽 𓄿𓆓𓃀/𓃠𓋴𓊽𓃀𓊽 𓆓𓁛𓆗𓁛 𓇋𓋴 𓅓𓋴𓋹𓅬 (CURSE OF RA)",
  "driver-text": "𓅃𓋹𓆓𓅃𓋴 𓋹𓆓𓋴 𓇋𓊽 𓊽 𓋴 𓇌𓁛 𓀠𓆓𓋴𓊽 𓇳𓆗𓁛 USB. 𓇋𓊽 𓇋𓋴 𓅓𓊽 𓇳𓃠𓎛𓃭 𓆓𓁛𓆗𓁛, 𓆓𓅃𓋹𓃭𓆓 𓃠𓁛𓅓 𓊽𓀠𓁛 𓋴𓊽.",

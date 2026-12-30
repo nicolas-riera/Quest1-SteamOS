@@ -629,11 +629,28 @@ fn main() {
             }),
         ),
         (
+            "app-winget",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_updated(tf("app-update-winget", &["0.1.2", "winget upgrade nicolas-riera.Quest1-SteamOS"]).into());
+                a.set_app_told(true);
+            }),
+        ),
+        (
             "settings",
             Page::Headset,
             Box::new(|a| {
                 a.set_app_told(false);
                 a.set_settings_open(true);
+            }),
+        ),
+        (
+            "settings-winget",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_updated(tf("app-update-winget", &["0.1.2", "winget upgrade nicolas-riera.Quest1-SteamOS"]).into());
+                a.set_app_by_winget(true);
+                a.set_app_current(false);
             }),
         ),
     ];
