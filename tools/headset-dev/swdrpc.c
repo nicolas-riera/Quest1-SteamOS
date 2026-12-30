@@ -967,6 +967,58 @@ int main(int argc,char**argv){
     gp_done:
         cm_run();
     }
+    else if(!strcmp(verb,"resetdm")){
+        /* reset-to-DM test (issue #78, 2026-12-30). The controller's ECDH responder lives only in
+         * its SPL (DM-boot), not in elk-app which it runs normally. elk-app app-command 0x16 writes
+         * the retained "enter DM" reason (ctx+0x88) and deferred-resets -> the controller reboots
+         * into the SPL DM responder. This verb connects and sends that app command as a DM packet,
+         * then watches the link for the reboot (conn-state leaves the connected values). The on-air
+         * header is (pkt_id<<1)|class via FUN_00010f44 (class 1) / FUN_00010fbc (class 0); the pkt_id
+         * that routes to elk-app's app dispatch FUN_00028500 (registered at device-obj+0x2c) is the
+         * variable to pin -- pass it as [pkt_id]. opcode defaults to 0x16 (reset-to-DM); payload is
+         * the single opcode byte (case 0x16 reads no args). class defaults to 0 (command). No flash;
+         * the controller resets ITSELF (its own documented path), clean detach on exit.
+         *   usage: swdrpc resetdm <addr64hex> [pkt_id] [opcode=0x16] [class=0] [retries=800] */
+        if(argc<4){ fprintf(stderr,"usage: swdrpc resetdm <addr64hex> <pkt_id> [opcode=0x16] [class=0] [retries]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t pkt_id = parse_u32(argv[3]);
+        uint32_t opcode = argc>4 ? parse_u32(argv[4]) : 0x16;
+        uint32_t cls    = argc>5 ? parse_u32(argv[5]) : 0;
+        uint32_t retries= argc>6 ? parse_u32(argv[6]) : 800;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, SENDC1=0x10f44, SENDC0=0x10fbc, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        g_call_polls = 200000;
+        uint32_t r_con=0; int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50: hit=%d R0=0x%08x (%d)\n", h1, r_con, (int32_t)r_con);
+        if(!(h1 && r_con==0)){ printf("connect failed -- aborting resetdm\n"); goto rd_done; }
+        printf("*** DM-CONNECTED ***\n");
+        cm_halt();
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t datp=(sp-0x260)&~3u;
+        mem_write(datp, opcode & 0xffu);   /* payload byte0 = opcode (0x16 = reset-to-DM) */
+        uint32_t SEND = cls ? SENDC0 : SENDC1;
+        printf("send app-cmd: FUN_%05x(framing=0, pkt_id=0x%02x -> header 0x%02x, len=1, payload=[0x%02x])\n",
+               SEND, pkt_id, ((pkt_id&0x3f)<<1)|(cls&1), opcode);
+        uint32_t r_send=0; int hs=cm_call(SEND, 0, pkt_id, 1, datp, TRAP, &r_send);
+        printf("   send hit=%d R0=0x%08x (%d)\n", hs, r_send, (int32_t)r_send);
+        /* watch for the reboot: conn-state should leave the connected values (0x1077d/0x10989) */
+        printf("-- conn-state watch (reboot = link drops) --\n");
+        for(int k=0;k<25 && !g_abort;k++){
+            cm_run(); usleep(80000); cm_halt();
+            int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+            printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
+        }
+        printf("-- DM-in watch --\n"); cm_halt();
+        rx_capture(0x11ec0, 0x11f0c, 30, "dm");
+    rd_done:
+        cm_run();
+    }
     else if(!strcmp(verb,"connprobe")){
         /* DIAGNOSE the DM-connect -116 at the radio level: enter DM, then repeatedly kick the
          * connect FUN_00012b50 with a SMALL per-call retry budget and sample the connection state

@@ -2021,6 +2021,31 @@ RE across all four firmwares settled where the responder lives and how it is arm
   Quest 1 primitive (SWD-callable or an SPI op) that reproduces it — then one more live test with that opener and
   the new on-air transmit confirmation (`rx_capture` now counts the `0xca30` TX-trap skips).
 
+### 2026-12-30 (cont.): the opener diverges from our connect, and the lever is reset-to-DM (elk-app command 0x16) [I]
+
+Two findings this pass:
+
+- **The Quest 3 pairing opener and our `op 0xc8` diverge.** `FUN_0000e4e0` ("mode 8") is not a connect — it is a
+  task-kick that posts opcode `0xf9` to a dedicated pairing task that owns its own controller connection and TX.
+  The Quest 3 pairing flow never calls `dmm_connect` (`FUN_00046708`, twin of our `FUN_00012b50` / `op 0xc8`),
+  which is used only by non-pairing handlers (firmware/console/telemetry on a bonded device). So `op 0xc8` is a DM
+  **page**, not the pairing association — our correctly-framed `0x25` went out on a link the SPL does not treat as
+  a pairing session. The transmit layer itself converges (`FUN_00012440` == the Quest 3's `FUN_00045eec`); only the
+  connection context differs. The exact pairing-connection primitive dissolves into the RTOS task/mailbox layer —
+  the honest limit of static RE.
+- **The controller is probably still running elk-app.** The owner's Touch Plus never powers off, so "pairing mode"
+  is a button-hold while it is already on; whether that triggers the reset-reason reboot into the SPL DM responder
+  (vs just elk-app advertising) is unproven. If it stays in elk-app there is no ECDH responder at all, which alone
+  explains the silence.
+- **The lever: reset-to-DM.** elk-app's app-command dispatch `FUN_00028500` case `0x16` is reset-to-DM — it writes
+  the retained "enter DM" reason to `ctx+0x88` then deferred-resets (msg type 7), and reads **no arguments** (the
+  on-air command is the single opcode byte `0x16`); case `0x15` is reset-to-main. The dispatch is registered as the
+  device object's handler at `obj+0x2c` (wireless-init `FUN_00018a54`). So the plan: connect → send app command
+  `0x16` over the DM link to reboot the controller into SPL DM (only the SPL running, no elk-app to intercept) →
+  reconnect → `get_public_key` (`0x25`). A new `swdrpc resetdm` verb is prepared (opcode + pkt_id parameterized);
+  the one unknown left is which DM pkt_id routes an incoming packet to `FUN_00028500` (a deep fn-ptr trace through
+  the layered pulsar CL/TL stack, in progress). No flash: the controller resets itself, its own documented path.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
