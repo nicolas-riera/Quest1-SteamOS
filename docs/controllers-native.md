@@ -1813,6 +1813,47 @@ it released (normal mode). If the SPI stack keeps streaming the TP, the host has
 no flash; if it drops when `hold` releases, that tells us the link needs the DM `hold` kept, which is the next lever.
 The handover runner is written (`tp_handover.sh`); it runs at the next free headset window.
 
+### 2026-12-30 (cont.): the connect reproduced reliably, the link holds 24 s, and the handoff wall is the pairing key [V/I]
+
+Ran the handoff live across several attempts. Findings, in order:
+
+- **The connect is reproducible — a regression was the cause of earlier failures.** The DM-connect timed out
+  (`-116`) five times running; the diagnosis (a new `connprobe` verb that samples the connection state during connect
+  attempts) showed the state never left a stuck non-connected value. Root cause: the runner's `hold` step called the
+  **installed** `/usr/local/libexec/q1-pair-hal`, which has **no `hold` verb** (only scan/pair/unpair/paired/watch) —
+  so beacon mode was never stopped and the radio could not DM-connect. Using the local `/userdata/swd/q1-pair-hal-test`
+  (which has `hold`, stops beacon) the connect succeeds every time: `FUN_00012b50` R0=0, `DM-CONNECTED`, then
+  `CONN_NEG` (secure 0) and the pubkey both R0=0.
+- **The engaged link holds 24 s, no drop.** A long conn-state watch (`0x2000a1b0`) under SWD oscillated
+  `0x1077d`/`0x10989` for the full 24 s — the controller maintains the engagement itself (SWD only injected the
+  initial calls). So the earlier "engage-and-drop flicker" was the un-stopped-beacon case; with beacon stopped the
+  link is stable. **Persistence of the engaged link is physically possible.**
+- **But it is not a *validated* connection, and it cannot be handed to the normal stack.** The owner notes a real
+  connection makes the controller **vibrate + run an LED animation** — which never happens here. And every handoff
+  attempt leaves the Touch Plus at `connected=0` in `/run/q1track/controllers`:
+  - the HAL's `pair` (to trigger its own `0xc8` adopt of the live link) fails with `getManagementClient: bad reply`
+    while `hold` holds the HAL management client, and
+  - releasing `hold` so `pair` can run lets **beacon mode resume**, which drops the DM link (the Quest 2 reconnects,
+    the HAL's `0xc8` no longer finds the TP, falls to `0xca` → result 2). **DM mode (how the TP connects) and beacon
+    mode (how the normal stack serves the Quest 2 controllers) are mutually exclusive.**
+- **Both walls reduce to one:** for the TP to join normal (beacon) operation it must be **paired into the whitelist
+  with a valid AES-CCM key**. The engaged DM link is a transient, unvalidated half-connection without it.
+
+RE of the controller's pairing storage (`device_pairing_flash_storage.c`): the pairing record — host address, the
+**16-byte key**, metadata — is written to a flash table at **`0x3f0b8`** (16 × `0x2c`-byte entries) by `FUN_0001f21c`,
+through the NVMC flash-writer `FUN_0001eee8` (`NVMC.CONFIG` at `0x4001E504`). So when the controller pairs, **it flashes
+its own key** — that is the controller writing its own flash during normal pairing, not us flashing anything, so the
+no-flash rule is intact. The key arrives in the controller **via the pairing handshake** (host-provided, the way the
+Quest 3 sends the PDK), then the controller persists it.
+
+**This reopens host-driven pairing.** The "controller has no ECDH" verdict was read from `elk-app.bin` alone — but
+`elk-app.bin` is loaded at `0x14000`, and the key-config / crypto (`CNFPTR`, the KEK that protects the PDK exchange)
+lives in the firmware region **below `0x14000`** that is **not in that file**. So whether the TP does ECDH (→ we can
+play the Quest 3's host role with our own X25519 from `tools/headset-dev/touchpair/`, read the TP's pubkey, derive the
+KEK, send our chosen PDK, then inject that PDK into the Quest 1 whitelist) is **not settled** by `elk-app.bin`. The
+below-`0x14000` controller firmware (the SPL/bootloader members of the Quest 3 OTA's `ruby_prq_archive.bin`, alongside
+`elk-app.bin`/`deerfly-app.bin`) is being extracted to resolve it. That is the next step: no headset needed.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
