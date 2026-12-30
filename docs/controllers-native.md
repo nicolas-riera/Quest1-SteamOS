@@ -1993,6 +1993,34 @@ distinct from the app-command dispatch `FUN_00028500`, and whether the Quest 3 h
 before its pubkey. The run was clean: SWD detached, MCU `SYSRESETREQ`, tracking/HAL/monado active after, logs with
 the controller address shredded.
 
+### 2026-12-30 (cont.): the ECDH responder is SPL-only and runs only in DM-boot; the Quest 3 opens the session a different way than our connect [I]
+
+RE across all four firmwares settled where the responder lives and how it is armed:
+
+- **The ECDH responder exists only in the elk SPL.** elk-app (base `0x14000`) has no x25519/ecdh/public-key code at
+  all (zero strings, and its app-command dispatch `FUN_00028500` switches on payload byte 0 with no `0x12`/`0x11`
+  case). `get_public_key`/`pair_ecdh` exist only in the elk SPL (base `0x2100`).
+- **The SPL runs its DM pairing responder only when the controller is booted into DM mode.** The SPL reset-main
+  `FUN_00003060` is the controller's first stage; on a normal boot it validates and launches elk-app
+  (`&DAT_00014000`) and never runs the DM loop. Only specific boot-reason values make it fall through to
+  `FUN_00002df4` ("SPL (DM) started" → `FUN_00003894` sets the pairing state to 1 unconditionally, so
+  `get_public_key`'s `state != 0` gate then passes). So a normally-powered controller runs elk-app with **no ECDH
+  responder** — matching the live result (link held, send accepted, no reply).
+- **reset-to-DM is an elk-app command.** `FUN_00028500` case `0x16` writes the retained "enter DM" reason to
+  `ctx+0x88` and issues a deferred reset (msg type 7) — byte-identical to the console `reset_to_dm` handler
+  (`FUN_00020d00`); case `0x15` is reset-to-main. Holding the pairing buttons is itself a reset-reason reboot into
+  the SPL DM responder, so a button-held controller should already be in DM mode.
+- **But the Quest 3 pairing opens the session differently than our connect did.** The Q3 pair flow
+  (`FUN_00047770` → `FUN_0004835c` → `FUN_00044840` → `FUN_0000e4e0(dev, {dev,0,0,0,8}, 0,0)`) opens the session
+  with a **"mode 8" message-post** (radio open/connect, msg type `0xf9`), then sends the pubkey (`FUN_0004800c`,
+  tag `0x12`). It does **not** use the DM-management connect (`op 0xc8` / `FUN_00046708`, the twin of our Quest 1
+  `FUN_00012b50`). Our `getpub` opened with `op 0xc8`. Since the controller *was* in button-hold pairing mode when
+  it stayed silent, the likely gap is the **opener/routing**: `op 0xc8` may reach the controller without landing
+  our packet in the SPL's DM dispatch (`FUN_0000822c`), whereas the Quest 3's mode-8 open does. Being pinned now:
+  what the mode-8 open ultimately does, whether it converges with `op 0xc8` or targets the SPL responder, and the
+  Quest 1 primitive (SWD-callable or an SPI op) that reproduces it — then one more live test with that opener and
+  the new on-air transmit confirmation (`rx_capture` now counts the `0xca30` TX-trap skips).
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the

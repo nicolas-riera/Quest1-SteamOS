@@ -303,14 +303,14 @@ static void cm_detach(void){
  * everything else) complete normally; the check only ever wanted to catch a debugger. */
 #define ANTIDEBUG_BKPT 0x0000ca30u
 static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
-    int quiet=0, hits=0;
+    int quiet=0, hits=0, adskips=0;
     fpb_set(1,ha); fpb_set(2,hb); fpb_enable();
     for(int k=0;k<maxk && !g_abort;k++){
         cm_run();
         if(!wait_dhcsr(S_HALT, 40000)){ if(++quiet>=2) break; else continue; }
         quiet=0;
         uint32_t pc=0; cm_reg_read(15,&pc); uint32_t pcm=pc&~1u;
-        if(pcm==ANTIDEBUG_BKPT){ cm_reg_write(15,(ANTIDEBUG_BKPT+2)|1u); continue; } /* skip anti-debug trap */
+        if(pcm==ANTIDEBUG_BKPT){ adskips++; cm_reg_write(15,(ANTIDEBUG_BKPT+2)|1u); continue; } /* skip anti-debug trap (DM-TX critical section: proof the transmit path ran) */
         int ea=(pcm==(ha&~1u)), eb=(pcm==(hb&~1u));
         if(!ea && !eb){ printf("  [%s] halted elsewhere pc=0x%08x\n",phase,pc); break; }
         uint32_t r0=0,r1=0,r2=0,r3=0;
@@ -324,6 +324,8 @@ static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
         fpb_clear(1); fpb_clear(2); fpb_disable(); cm_step(); fpb_set(1,ha); fpb_set(2,hb); fpb_enable();
     }
     fpb_clear(1); fpb_clear(2); fpb_disable();
+    printf("  [%s] hits=%d, DM-TX anti-debug trap skipped %d× (%s)\n",
+           phase, hits, adskips, adskips?"transmit path ran -- packet went on-air":"NO TX seen in this window");
     return hits;
 }
 
@@ -838,6 +840,7 @@ int main(int argc,char**argv){
         uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
         uint32_t retries = argc>3 ? parse_u32(argv[3]) : 800;
         uint32_t dev     = argc>4 ? parse_u32(argv[4]) : 0;
+        uint32_t witers = argc>5 ? parse_u32(argv[5]) : 10;   /* conn-state watch iterations (×80ms); default 0.8s */
         const uint32_t ENTER=0x123f8, CONNECT=0x12b50, NEG=0x1ffc, SEND=0x12440;
         const uint32_t RXH=0x13324, RXH2=0x133d4, TRAP=0x004be;
         if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
@@ -889,12 +892,114 @@ int main(int argc,char**argv){
         rx_capture(RXH, RXH2, 40, "push");
         /* 4) conn-state: did the link survive the pubkey (progressing) or drop (rejected)? */
         printf("-- conn-state after pubkey --\n");
-        for(int k=0;k<10 && !g_abort;k++){
+        for(int k=0;k<(int)witers && !g_abort;k++){
             cm_run(); usleep(80000); cm_halt();
             int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
             printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
         }
     sp_done:
+        cm_run();
+    }
+    else if(!strcmp(verb,"getpub")){
+        /* DECISIVE get_public_key test (issue #78, 2026-12-30). The controller's SPL dispatch
+         * (FUN_0000822c) serves get_public_key in its READ-WITH-REPLY branch, case pkt_id 0x12 ->
+         * on-air header byte (0x12<<1)|1 = 0x25. Every prior live send used the wrong header: the
+         * pkt_id sweep tried 0..7 (headers 0x01..0x0f) and the FUN_00012440 sends set req_type 0
+         * whose transmitted pkt_id was not 0x12. This verb removes all ambiguity by calling
+         * FUN_00010f44(framing, pkt_id, len, payload) DIRECTLY with pkt_id=0x12 -- it hardcodes
+         * class 1 and sets the on-air header to 0x25, bypassing the request ring and its uncertain
+         * pkt_id header offset. If the SPL replies, its 32-byte public key comes up as DM-in
+         * (FUN_00011ec0 reg 0x8f / FUN_00011f0c reg 0x90 -> host op 0x90). The host pubkey here is a
+         * dummy (0x40..0x5f): the SPL stores it and replies with its own key regardless, which is
+         * all this test needs. Connect first; CONN_NEG (secure 0) to engage unless [neg]=0. No
+         * flash; clean detach on exit; the caller restarts tracking.
+         *   usage: swdrpc getpub <addr64hex> [retries=800] [dev=0] [neg=1] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc getpub <addr64hex> [retries] [dev] [neg]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t retries = argc>3 ? parse_u32(argv[3]) : 800;
+        uint32_t dev     = argc>4 ? parse_u32(argv[4]) : 0;
+        uint32_t do_neg  = argc>5 ? parse_u32(argv[5]) : 1;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, NEG=0x1ffc, SENDD=0x10f44, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        g_call_polls = 200000;
+        uint32_t r_con=0; int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+               lo,hi,retries,h1,r_con,(int32_t)r_con);
+        if(!(h1 && r_con==0)){ printf("connect failed -- aborting getpub\n"); goto gp_done; }
+        printf("*** DM-CONNECTED ***\n");
+        cm_halt();
+        int o; uint32_t hw=mem_read(0x2000b084,&o)&0xffu;
+        uint32_t dh = dev ? dev : hw;
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t p1=(sp-0x300)&~7u, p2=(sp-0x2e0)&~7u, datp=(sp-0x260)&~3u;
+        /* stage the 32-byte host pubkey (dummy, 0x40..0x5f) */
+        uint8_t pl[32]; for(int i=0;i<32;i++) pl[i]=(uint8_t)(0x40+i);
+        for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i,w); }
+        if(do_neg){
+            mem_write(p1, (dh&0xffu)<<8);              /* param_1 byte[1] = dev handle */
+            mem_write(p2+0, lo); mem_write(p2+4, hi);
+            mem_write(p2+8, 0); mem_write(p2+12, 0);   /* byte[8]=0 -> no secure-required assert */
+            printf("1) CONN_NEG: FUN_00001ffc(p1[dev=0x%02x], p2[secure=0])\n", dh);
+            uint32_t r_neg=0; int hn=cm_call(NEG, p1, p2, 0, 0, TRAP, &r_neg);
+            printf("   legacy-neg hit=%d R0=0x%08x\n", hn, r_neg);
+        }
+        /* 2) get_public_key via the DIRECT class-1 send -> on-air header 0x25 */
+        printf("2) get_public_key: FUN_00010f44(framing=0, pkt_id=0x12 -> header 0x25, len=32, pubkey@data)\n");
+        uint32_t r_send=0;
+        int hs=cm_call(SENDD, 0, 0x12, 32, datp, TRAP, &r_send);
+        printf("   send hit=%d R0=0x%08x (%d)\n", hs, r_send, (int32_t)r_send);
+        /* 3) watch the controller's DM-in for its pubkey reply (reg 0x8f / 0x90) */
+        printf("-- controller DM-in watch (reply to get_public_key) --\n");
+        cm_halt();
+        rx_capture(0x11ec0, 0x11f0c, 80, "dm");
+        printf("-- conn-state after send --\n");
+        for(int k=0;k<10 && !g_abort;k++){
+            cm_run(); usleep(80000); cm_halt();
+            int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+            printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
+        }
+    gp_done:
+        cm_run();
+    }
+    else if(!strcmp(verb,"connprobe")){
+        /* DIAGNOSE the DM-connect -116 at the radio level: enter DM, then repeatedly kick the
+         * connect FUN_00012b50 with a SMALL per-call retry budget and sample the connection state
+         * @0x2000a1b0 (+ handle @0x2000b084 + two conn-struct words) between kicks, so we see the
+         * state TRAJECTORY while the TP is in pairing: does it ever leave idle toward connected
+         * (0x10989/0x1077d), stall mid-handshake, or flip to a reject code? No flash; detaches on exit.
+         *   usage: swdrpc connprobe <addr64hex> [iters=30] [per_retries=40] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc connprobe <addr64hex> [iters] [retries]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t iters = argc>3 ? parse_u32(argv[3]) : 30;
+        uint32_t pr    = argc>4 ? parse_u32(argv[4]) : 40;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        int o;
+        printf("initial conn-state@2000a1b0=0x%08x handle@2000b084=0x%02x\n",
+               mem_read(0x2000a1b0,&o), mem_read(0x2000b084,&o)&0xffu);
+        for(uint32_t k=0;k<iters && !g_abort;k++){
+            g_call_polls=200000;
+            uint32_t r=0; int h=cm_call(CONNECT,lo,hi,pr,0,TRAP,&r);
+            g_call_polls=4000;
+            cm_halt();
+            uint32_t cs=mem_read(0x2000a1b0,&o);
+            uint32_t hw=mem_read(0x2000b084,&o)&0xffu;
+            uint32_t w1=mem_read(0x2000a1b4,&o), w2=mem_read(0x2000a1b8,&o);
+            printf("k=%2u connect R0=%d hit=%d | conn-state=0x%08x handle=0x%02x [+4=%08x +8=%08x]\n",
+                   k, (int32_t)r, h, cs, hw, w1, w2);
+            cm_run(); usleep(300000);
+        }
         cm_run();
     }
     else if(!strcmp(verb,"watch")){
