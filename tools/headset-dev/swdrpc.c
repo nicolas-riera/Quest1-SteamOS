@@ -287,6 +287,13 @@ static void cm_detach(void){
  * words at the pointer args, to see what the firmware does. Generic (works for the
  * host-push functions FUN_00013324/FUN_000133d4 and the DM RX handlers). Core must be
  * halted on entry; left halted on return. Returns the number of hits. */
+/* The firmware has an anti-debug trap: a `bkpt #0` at 0x0000ca30, taken only when
+ * DHCSR.C_DEBUGEN is set (i.e. a debugger is attached). It sits in the DM critical
+ * section, so the asynchronous DM transmit hits it and the core halts there whenever
+ * we are attached -- which stalls the very transmit we are trying to make. Stepping
+ * the PC past the halfword (to 0xca32 = `bx lr`) and resuming lets the transmit (and
+ * everything else) complete normally; the check only ever wanted to catch a debugger. */
+#define ANTIDEBUG_BKPT 0x0000ca30u
 static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
     int quiet=0, hits=0;
     fpb_set(1,ha); fpb_set(2,hb); fpb_enable();
@@ -295,6 +302,7 @@ static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
         if(!wait_dhcsr(S_HALT, 40000)){ if(++quiet>=2) break; else continue; }
         quiet=0;
         uint32_t pc=0; cm_reg_read(15,&pc); uint32_t pcm=pc&~1u;
+        if(pcm==ANTIDEBUG_BKPT){ cm_reg_write(15,(ANTIDEBUG_BKPT+2)|1u); continue; } /* skip anti-debug trap */
         int ea=(pcm==(ha&~1u)), eb=(pcm==(hb&~1u));
         if(!ea && !eb){ printf("  [%s] halted elsewhere pc=0x%08x\n",phase,pc); break; }
         uint32_t r0=0,r1=0,r2=0,r3=0;
@@ -309,6 +317,42 @@ static int rx_capture(uint32_t ha, uint32_t hb, int maxk, const char*phase){
     }
     fpb_clear(1); fpb_clear(2); fpb_disable();
     return hits;
+}
+
+/* Non-halting RAM watch: the AHB-AP reads physical memory while the core keeps
+ * running, so (unlike rx_capture, which halts on FPB hits and thereby stalls the
+ * radio RX timing) this lets the MCU actually receive the controller's reply.
+ * Snapshots a set of RAM windows, then polls them for ~duration_ms with the core
+ * free, printing every word that changes (addr: old -> new). This is how we catch
+ * the controller's pubkey reply to the ecdh_public_key request. */
+struct watchwin { uint32_t base; int nwords; const char*name; };
+static void nonhalt_watch(const struct watchwin*w,int nw,int iters,int step_ms){
+    /* allocate snapshot */
+    int total=0; for(int i=0;i<nw;i++) total+=w[i].nwords;
+    uint32_t *snap=(uint32_t*)calloc((size_t)total,sizeof(uint32_t));
+    uint32_t *cur =(uint32_t*)calloc((size_t)total,sizeof(uint32_t));
+    if(!snap||!cur){ free(snap); free(cur); return; }
+    cm_run();                       /* make sure the core is running (free) */
+    /* baseline */
+    { int idx=0; for(int i=0;i<nw;i++){ ap_write(0x0,CSW_INC32);
+        for(int j=0;j<w[i].nwords;j++){ int o; snap[idx++]=mem_read(w[i].base+4u*(uint32_t)j,&o); } } }
+    printf("-- non-halting watch (core running), %d iters x %dms --\n", iters, step_ms);
+    int any=0;
+    for(int k=0;k<iters && !g_abort;k++){
+        usleep((useconds_t)step_ms*1000);
+        int idx=0;
+        for(int i=0;i<nw;i++){ ap_write(0x0,CSW_INC32);
+            for(int j=0;j<w[i].nwords;j++){ int o; cur[idx]=mem_read(w[i].base+4u*(uint32_t)j,&o);
+                if(cur[idx]!=snap[idx]){
+                    printf("  t+%4dms %s %08x: %08x -> %08x\n",(k+1)*step_ms,w[i].name,
+                           w[i].base+4u*(uint32_t)j, snap[idx], cur[idx]);
+                    snap[idx]=cur[idx]; any++;
+                }
+                idx++;
+            } }
+    }
+    if(!any) printf("  (no RAM changes observed in watched windows)\n");
+    free(snap); free(cur);
 }
 
 /* ---- CLI ---------------------------------------------------------------- */
@@ -352,7 +396,8 @@ int main(int argc,char**argv){
      * run so a stuck session can't hang the tracking stack. */
     struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler = on_abort;
     sigaction(SIGTERM,&sa,NULL); sigaction(SIGINT,&sa,NULL); sigaction(SIGALRM,&sa,NULL);
-    alarm(35);
+    alarm(85);   /* self-limit under the harness `timeout 90`; a pkt_id sweep + slow bit-banged
+                  * SWD needs more than the original 35 s */
 
     gexport(GPIO_CLK); gexport(GPIO_IO);
     gdir(GPIO_CLK,"out");
@@ -507,7 +552,7 @@ int main(int argc,char**argv){
             cm_halt();
             int o; uint32_t st=mem_read(0x2000a1b0,&o);   /* ==0x10989/0x1077d when connected */
             uint32_t hw=mem_read(0x2000b084,&o)&0xffu;    /* DAT_00011fb0(0x2000af7c)+0x108 = handle */
-            uint32_t send_dev = devid ? devid : hw;
+            uint32_t send_dev = skipc ? devid : (devid ? devid : hw);
             printf("conn-state@2000a1b0=0x%08x  handle@2000b084=0x%02x  -> send dev=0x%02x\n", st, hw, send_dev);
             /* dump the connection / device region to locate the real device handle */
             printf("-- conn/device region --\n");
@@ -519,31 +564,84 @@ int main(int argc,char**argv){
                     mem_read(a,&o0),mem_read(a+4,&o1),mem_read(a+8,&o2),mem_read(a+12,&o3)); }
             /* Phase A: what the controller sends on its own after connect (negotiation) */
             printf("-- pre-send capture --\n");
-            rx_capture(RXH, RXH2, 6, "pre");
+            rx_capture(RXH, RXH2, 30, "pre");
             cm_halt();
-            /* Build a Q3-compatible pubkey request. Q1 FUN_00012440 emits a 19-byte app
-             * header (tag at payload[0x12]); Q3 FUN_00045eec emits 20 bytes (tag at
-             * payload[0x13], pubkey at [0x14]) and the controller's reply handler
-             * FUN_00048404 checks reply[0x13]==0x12. Match Q3 by keeping header[0x12]=0
-             * and PREPENDING the tag byte (0x12) to the data, so the wire payload is
-             * payload[0x12]=0, payload[0x13]=0x12, payload[0x14..]=pubkey. */
+            /* Build the pubkey request in the Q1-NATIVE framing. The Q1 legacy pair
+             * (FUN_00001ffc) calls FUN_00012440(req_type=1, dev, hdr, data[20], 0x20) with
+             * the tag at hdr[0x12] (=0x14 for legacy) and the Touch Plus DOES answer it (-1,
+             * declining legacy) -- so the Q1's wire layout and the req_type=1 pairing channel
+             * reach the controller's pairing handler. We mirror it exactly but swap in the
+             * ECDH content: tag 0x12 (pubkey) at hdr[0x12], 32-byte pubkey as the data, and
+             * hdr[0x10..0x11]=2000 so the stack waits for a reply. req_type is the SEND env
+             * (default 1 = the legacy/pairing channel; set SWDRPC_REQT to try 0). */
+            uint32_t reqt=1; { const char*e=getenv("SWDRPC_REQT"); if(e) reqt=(uint32_t)strtoul(e,0,0); }
+            int listen = getenv("SWDRPC_LISTEN")!=NULL;
             uint32_t sp=0; cm_reg_read(13,&sp);
             uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x60)&~3u, spc=(sp-0x300)&~7u;
-            uint32_t hdr[5]={0,0,0,0, 0x000007D0u}; /* [0x10..0x11]=2000 (LE), [0x12]=0, [0x13]=0 */
-            for(int i=0;i<5;i++) mem_write(hdrp+4u*i, hdr[i]);
-            uint8_t pl[36]; memset(pl,0,sizeof pl);
-            pl[0]=0x12;                                  /* the tag, now first data byte -> payload[0x13] */
-            for(int i=0;i<32;i++) pl[1+i]=(uint8_t)(0xB0+i);  /* dummy 32-byte pubkey (probe) */
-            for(int i=0;i<9;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i, w); }
-            uint32_t stk[1]={33};                        /* data length = 1 tag + 32 pubkey */
+            /* Q3-correct framing via the Q1 ring: FUN_00012440 only copies a 0x13-byte header
+             * (tag read from hb[0x12]) then the data, so the app packet it builds is
+             * [0x13-byte header][data]. The Touch Plus (Q3-era) wants the tag at app offset
+             * 0x13 and the 32-byte pubkey at 0x14 (= Q3's 20-byte header, tag@0x13). We get
+             * that by leaving hb[0x12]=0 (header padding) and PREPENDING the tag to the data:
+             * data = [0x12 tag][32B pubkey] -> on-air [header..hb[0x12]=0][0x12][pubkey] =
+             * tag@0x13, pubkey@0x14. The ring is the request/reply primitive (FUN_00022a68
+             * twin), so unlike the raw direct send it is what elicits a reply. */
+            uint8_t hb[20]; memset(hb,0,sizeof hb);
+            hb[0x10]=0xD0; hb[0x11]=0x07;   /* reply timeout 2000 (LE) */
+            hb[0x12]=0x00;                  /* header padding; real tag is prepended to data */
+            for(int i=0;i<5;i++){ uint32_t w; memcpy(&w,hb+4*i,4); mem_write(hdrp+4u*i,w); }
+            uint8_t pl[33]; pl[0]=0x12; for(int i=0;i<32;i++) pl[1+i]=(uint8_t)(0xB0+i); /* [tag][pubkey] */
+            for(int i=0;i<9;i++){ uint32_t w=0; memcpy(&w,pl+4*i, (4*i+4<=33)?4:(33-4*i)); mem_write(datp+4u*i, w); }
+            uint32_t stk[1]={0x21};                      /* data length = 33 ([tag]+32 pubkey) */
             uint32_t r_send=0;
-            int hs=cm_call_full(SEND, 0 /*req_type pubkey*/, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
-            printf("send-pubkey FUN_00012440(0,dev=0x%02x,hdr,data[33],tag@0x13): hit=%d R0=0x%08x (%d)\n",
-                   send_dev,hs,r_send,(int32_t)r_send);
+            int hs=cm_call_full(SEND, reqt, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
+            printf("send-pubkey FUN_00012440(req=%u,dev=0x%02x,tag@0x13=0x12,pubkey@0x14,len0x21): hit=%d R0=0x%08x (%d)\n",
+                   reqt,send_dev,hs,r_send,(int32_t)r_send);
+            if(listen){
+                /* Push the pubkey on the DM link via the direct active-link send FUN_00010f44. */
+                /* GROUND TRUTH from the Q1 RX handler FUN_00011ec0: the on-air DM app payload
+                 * is [tag][data] with the TAG AT OFFSET 0 (the RX side copies the received app
+                 * bytes to +0x13 after a locally-built 0x13-byte addr header, and the host reads
+                 * resp[0x13] = that first app byte = the tag). So the pubkey request app payload =
+                 * [0x12][32-byte pubkey], 33 bytes, tag at [0]. (Earlier tag@0x12/0x13 put it deep
+                 * in the data = wrong; the Q3 20-byte "header" was its internal request queue, not
+                 * the on-air layout.) pkt_id 0 = the pubkey DM channel (req_type). */
+                /* pkt_id SWEEP: the controller routes DM packets by pkt_id to different handlers
+                 * (pkt_id 0 = pairing-packet handler where opcode 0x12 is a no-op; pkt_id 1 = IMU
+                 * register access). The ECDH responder must be on another pkt_id. Send the pubkey
+                 * request ([0x12][32B pubkey], tag at [0] per the RX-handler ground truth) on
+                 * pkt_id 0..7 and breakpoint the Q1 RX handlers after each to catch which pkt_id
+                 * makes the controller reply. SWDRPC_PIDS=N restricts to a single pkt_id. */
+                const uint32_t SEND2=0x10f44;
+                int pid_lo=0, pid_hi=7; { const char*e=getenv("SWDRPC_PIDS"); if(e){ pid_lo=pid_hi=(int)strtoul(e,0,0);} }
+                for(int pid=pid_lo; pid<=pid_hi && !g_abort; pid++){
+                    cm_halt();
+                    uint32_t sp2=0; cm_reg_read(13,&sp2);
+                    uint32_t dp=(sp2-0x120)&~3u;
+                    uint8_t fp[33]; fp[0]=0x12; for(int i=0;i<32;i++) fp[1+i]=(uint8_t)(0xB0+i); /* [tag][pubkey] */
+                    for(int i=0;i<9;i++){ uint32_t w=0; memcpy(&w,fp+4*i,(4*i+4<=33)?4:(33-4*i)); mem_write(dp+4u*i,w); }
+                    uint32_t r2=0;
+                    int h2=cm_call(SEND2, send_dev, (uint32_t)pid, 33, dp, TRAP, &r2);
+                    printf("send pkt_id=%d: hit=%d R0=0x%08x -> rx:\n", pid, h2, r2);
+                    cm_halt();
+                    rx_capture(0x11ec0, 0x11f0c, 10, "rx");   /* catch any controller DM reply */
+                    cm_run(); usleep(150000);
+                }
+                /* now let the core run FREE (no FPB halting that breaks radio RX) and watch RAM
+                 * for the controller's reply over the Q3-confirmed ~3s window. */
+                static const struct watchwin ww[]={
+                    {0x20000c00, 160, "buf"},   /* host-push/DM scratch buffers      */
+                    {0x2000a180,  32, "a1x"},   /* conn-state / negotiation          */
+                    {0x2000b000,  48, "dev"},   /* device / handle region            */
+                };
+                nonhalt_watch(ww, 3, 30, 100);  /* 30 x 100ms = 3s, core free */
+                cm_run();
+                goto dm_done;
+            }
             /* Phase B: catch the controller's reply (its public key) */
             printf("-- post-send capture --\n");
             cm_halt();
-            rx_capture(RXH, RXH2, 10, "post");
+            rx_capture(RXH, RXH2, 90, "post");
             /* Phase B2: the ring send (FUN_00012440) may not drain on an active DM link.
              * Try the DIRECT DM data send FUN_00010f44(dev, pkt_id, len, data) with the
              * full 52-byte app payload built inline: 20-byte header (bytes 0x10-0x11 =
@@ -553,18 +651,18 @@ int main(int argc,char**argv){
                 cm_halt();
                 uint32_t sp2=0; cm_reg_read(13,&sp2);
                 uint32_t dp=(sp2-0x120)&~3u;
-                uint8_t fp[52]; memset(fp,0,sizeof fp);
+                uint8_t fp[51]; memset(fp,0,sizeof fp);  /* 19-byte hdr + 32-byte pubkey, Q1-native */
                 fp[0x10]=0xD0; fp[0x11]=0x07;   /* reply timeout 2000 (LE) */
-                fp[0x13]=0x12;                  /* tag */
-                for(int i=0;i<32;i++) fp[0x14+i]=(uint8_t)(0xB0+i); /* dummy pubkey */
+                fp[0x12]=0x12;                  /* tag = pubkey, Q1-native position */
+                for(int i=0;i<32;i++) fp[0x13+i]=(uint8_t)(0xB0+i); /* dummy pubkey */
                 for(int i=0;i<13;i++){ uint32_t w; memcpy(&w,fp+4*i,4); mem_write(dp+4u*i,w); }
                 uint32_t r2=0;
-                int h2=cm_call(SEND2, send_dev, 0 /*pkt_id*/, 52, dp, TRAP, &r2);
-                printf("send-direct FUN_00010f44(dev=0x%02x,pkt_id=0,len=52,payload): hit=%d R0=0x%08x\n",
+                int h2=cm_call(SEND2, send_dev, 1 /*pkt_id=pairing*/, 51, dp, TRAP, &r2);
+                printf("send-direct FUN_00010f44(dev=0x%02x,pkt_id=1,len=51,hdr[0x12]=0x12): hit=%d R0=0x%08x\n",
                        send_dev,h2,r2);
                 printf("-- post-direct capture --\n");
                 cm_halt();
-                rx_capture(RXH, RXH2, 10, "pdir");
+                rx_capture(RXH, RXH2, 90, "pdir");
             }
             /* Phase C: does the link survive the request, or did the controller reject it?
              * Poll the connection state a few times; a drop from 0x10989/0x1077d to another
@@ -576,9 +674,54 @@ int main(int argc,char**argv){
                 printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*60,cs,ok?"":" [?]");
             }
         }
+    dm_done:
         cm_run();
         if(setver){ mem_write(VERADDR, ver_orig);
             printf("version restored: 0x%08x <- 0x%08x\n", VERADDR, ver_orig); }
+    }
+    else if(!strcmp(verb,"watch")){
+        /* Arm an FPB breakpoint on one or two functions and wait (long budget) for hits,
+         * dumping r0-r3 + the first two stack words each time. Use it to capture the args
+         * a firmware-issued call uses (e.g. the dev handle FUN_00012440 gets during a real
+         * `q1-pair-hal pair`, run in parallel on the oculus_syncboss SPI channel).
+         *   usage: swdrpc watch <a1> [a2] [maxpolls] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc watch <a1> [a2] [maxpolls]\n"); rc=2; goto done; }
+        uint32_t a1=parse_u32(argv[2]);
+        uint32_t a2=argc>3?parse_u32(argv[3]):a1;
+        uint32_t budget=argc>4?parse_u32(argv[4]):4000000u;
+        /* Enable debug WITHOUT halting (a cm_halt tends to land in the BM critical section
+         * ~0xca30 and that confuses the resume); arm FPB on the fly while the core runs. */
+        mem_write(DHCSR, DBGKEY | C_DEBUGEN);
+        mem_write(DEMCR, 0);                           /* no vector-catch / DWT trace */
+        { uint32_t dwtf[4]={0xE0001028u,0xE0001038u,0xE0001048u,0xE0001058u};
+          for(int c=0;c<4;c++) mem_write(dwtf[c],0); } /* clear DWT comparators */
+        for(int c=0;c<6;c++) fpb_clear(c);            /* drop any stale code comparators */
+        fpb_set(1,a1); fpb_set(2,a2); fpb_enable();
+        printf("watching 0x%08x / 0x%08x (budget %u polls)\n", a1,a2,budget);
+        uint32_t used=0; int hits=0, elsewhere=0;
+        while(used<budget && !g_abort){
+            cm_run();
+            if(!wait_dhcsr(S_HALT, 40000)){ used+=40000; continue; }
+            uint32_t pc=0; cm_reg_read(15,&pc); uint32_t pcm=pc&~1u;
+            int ea=(pcm==(a1&~1u)), eb=(pcm==(a2&~1u));
+            if(!ea && !eb){
+                /* a stray halt (not our comparator): step past and carry on */
+                if(++elsewhere<=3) printf("  (halted elsewhere pc=0x%08x, stepping)\n",pc);
+                fpb_clear(1);fpb_clear(2);fpb_disable();cm_step();fpb_set(1,a1);fpb_set(2,a2);fpb_enable();
+                used+=20000; continue;
+            }
+            uint32_t r0=0,r1=0,r2=0,r3=0,sp=0; int o;
+            cm_reg_read(0,&r0);cm_reg_read(1,&r1);cm_reg_read(2,&r2);cm_reg_read(3,&r3);cm_reg_read(13,&sp);
+            printf("  HIT @%s r0=%08x r1=%08x r2=%08x r3=%08x", ea?"A":"B", r0,r1,r2,r3);
+            uint32_t dp=(r3>=0x20000000&&r3<0x20010000)?r3:(r2>=0x20000000&&r2<0x20010000)?r2:
+                        (r1>=0x20000000&&r1<0x20010000)?r1:0;
+            if(dp){ printf("  [%08x]:",dp); for(int i=0;i<14;i++){ uint32_t w=mem_read(dp+4u*i,&o); printf(" %08x",w);} }
+            printf("\n"); hits++;
+            fpb_clear(1);fpb_clear(2);fpb_disable();cm_step();fpb_set(1,a1);fpb_set(2,a2);fpb_enable();
+        }
+        for(int c=0;c<6;c++) fpb_clear(c); fpb_disable();
+        cm_run();
+        printf("watch done, hits=%d\n",hits);
     }
     else if(!strcmp(verb,"mem")){
         if(argc<3){ usage(); rc=2; goto done; }

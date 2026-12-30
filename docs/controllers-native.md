@@ -1345,6 +1345,43 @@ Touch Plus in pairing mode: connect, send the correctly-framed public-key reques
 controller emits a connection negotiation or a rejection at all — and, in the same window, test the version bump. New RE tooling for the
 function-pointer-reached code is in [tools/headset-dev/ghidra/](../tools/headset-dev/ghidra/).
 
+### 2026-12-30 (cont.): the controller now reacts — an anti-debug trap, the on-air framing, and a wall at the pairing endpoint [V/I]
+
+A long live session. The headway: the Touch Plus went from ignoring us entirely to **physically reacting**, and the remaining wall is now pinned to one
+thing — the DM endpoint its pairing responder listens on. All of this is RAM/SWD only; flash is never touched.
+
+- **An anti-debug trap blocked every transmit [V].** At flash `0x0000ca30` the firmware runs `bkpt #0`, reached by code that loads `DHCSR`, tests
+  `C_DEBUGEN` and breakpoints only when a debugger is attached. It sits in the DM transmit critical section, so with SWD attached the asynchronous DM
+  transmit halted there and our packets never left. The harness now skips it (on a halt at `0xca30`, set `PC = 0xca32` and resume); after that the direct
+  send `FUN_00010f44` returns 1 and the packet is actually sent. This was the reason the controller had been totally silent before.
+- **The Quest 1 sees the Touch Plus [V].** `q1-pair-hal scan` returns it on every call while it advertises, so the two-way radio works; silence was never
+  a visibility problem.
+- **Connecting engages the controller — the breakthrough [V].** With the trap skipped and a well-framed send on an active connection, `FUN_00012b50`
+  (DM connect) makes the controller **stop advertising and hold the link** (its LED goes from blinking to solid for the whole window, then blinks again
+  when we tear down). So the DM connect does reach it on-air and it accepts the connection. Skip-connect (ring to the advertising device) produces **no**
+  reaction, so pairing requires the connect first — consistent with the Quest 3 ("pair the *connected* DM device").
+- **On-air framing, from the Quest 1 RX handler [V].** `FUN_00011ec0` (the DM-data receive handler that pushes to reg `0x8f`) copies the received
+  application bytes to `+0x13` **after a locally-built 0x13-byte address header taken from the connection struct** (not from the packet). So the on-air
+  application payload is `[tag][data]` with the **tag at offset 0**; the host's `reply[0x13]` check reads exactly that first app byte. The Quest 3's
+  20-byte "header" is its internal request-queue layout (`[req_type][dev][len][header][data]` built by `FUN_00045eec`, enqueued via `FUN_00022a68`), not
+  the wire layout. So the public-key request app payload is `[0x12][32-byte public key]`, 33 bytes.
+- **The real wall: the DM endpoint (pkt_id) [I].** The controller routes DM packets by `pkt_id` to one of several handlers, registered by the
+  wireless-init `FUN_00018a54` at connection-struct `+0x2c..+0x3c`. `pkt_id 0` = `FUN_00028500` (`device_pairing_packet_handlers.c`), whose opcode switch
+  makes **`0x12` a no-op**; `pkt_id 1` = `FUN_000260a0`, an opcode table that turns out to be **IMU register access** (ICM-426xx, "Burst reads are not
+  supported…", `icm476xx.c`). So neither of the obvious channels is the ECDH responder. The harness now sweeps `pkt_id 0..7` in one connected session,
+  sending the public-key request on each and breakpointing the RX handlers (`FUN_00011ec0`/`FUN_00011f0c`) to catch which endpoint elicits a reply. Across
+  every send variant tried so far (ring and direct, tag at `[0x12]`/`[0x13]`/`[0]`, pkt_id 0 and 1) the controller **connects but sends nothing back** —
+  the RX handlers never fire. Determining the ECDH endpoint (or what else arms the responder in the connected state) is the open item.
+- **A hardware-safety lesson, learnt the hard way [V].** Trying to reset a wedged MCU by unbinding the **SyncBoss SPI driver** (`oculus_syncboss`,
+  `spi12.0`) triggers a **kernel BUG in `drivers/staging/oculus/miscfifo.c`** and leaves the sensor subsystem unrecoverable at runtime (rebind fails, no
+  `/dev/syncboss*`, tracking dead). **Never unbind `oculus_syncboss`** — only `oculus_swd` (the SWD GPIO driver) is safe to unbind/rebind. Recovery is a
+  reboot: the headset boots straight back into SteamOS (it is installed to a partition), clean, with tracking restored. Also: do not run the SWD harness
+  while `oculus_swd` is still bound — it glitches the HAL↔MCU SPI; always unbind it first.
+
+The harness (`tools/headset-dev/swdrpc.c`) gained: the anti-debug-trap skip, a non-halting RAM watch (`SWDRPC_LISTEN=1`, AHB-AP reads while the core runs
+so the radio RX is not disturbed), the on-air `[tag][data]` framing, and the `pkt_id` sweep (`SWDRPC_PIDS=N` to pin one). The pairing crypto itself
+(`tools/headset-dev/touchpair/`, X25519 + AES-CCM, KAT-tested) is version-independent and ready for whenever the controller replies with its public key.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
