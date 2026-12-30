@@ -12,6 +12,7 @@
 # Contents (paths in the image):
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
+#   /opt/quest1-freedreno   Mesa's OpenGL for the Adreno, for Desktop mode (src/freedreno-mesa)
 #   /usr/local/share/quest1/dxvk-sarek, games   Direct3D (DXVK-Sarek + dxvk/quest1.patch) and what a PC game gets (src/steamgames)
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr),
