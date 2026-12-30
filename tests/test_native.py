@@ -126,6 +126,7 @@ NATIVE = [
     ("src/xr-ahead/test_place.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_hold.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_device.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_hand_scroll.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_track.cpp", "c++", ["-std=c++17"]),

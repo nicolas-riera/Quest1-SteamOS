@@ -1456,3 +1456,45 @@ some made before SteamVR Input do, loses that hand when the player goes from one
 NOTHING SEEN says nothing either way. If "held" passes and "free" fails, SteamVR kept the level of the first device: the free hand is then to be tried with
 a higher hand priority. And by hand: the change both ways, the dashboard opened by the press that brings a controller back, the pinch, the fingers around a
 controller, Steam Link VR's hands, the Test Controller page.
+
+## 2026-12-30 Scrolling with the hands (#220)
+
+Worn, 2026-12-26: a pinch and drag scrolls neither the dashboard's pages nor windows. The gesture chosen by the maintainer is [UmeFrame](https://github.com/Minty245/UmeFrame)'s, hand
+tracking for the Steam Frame (MIT; read at 43296a2): **the thumb and the middle finger pinched, moved up or down, scroll; let go while moving and the page goes on by itself; any pinch
+stops it.** The index finger's pinch stays the click and the grab. The code is ours (`src/steamvr-quest1/hand_scroll.h`); from theirs come the gesture, the hand's
+speed that is a full stick (0.45 m/s at 1 m), the glide's 0.25 s, the laser that stays in place, and that the pinch that stops the page is no click.
+
+**How each menu scrolls** (read in the PC's SteamVR, `version.txt` 1796954977, and the PC's Steam client; the headset's arm64 ones are **[I]** the same):
+
+- vrcompositor reads two actions for the hand that has the laser, `/actions/scroll_smooth/in/Scroll` and `/actions/scroll_discrete/in/Scroll`, and sends the overlay
+  under the laser `VREvent_ScrollSmooth` or `VREvent_ScrollDiscrete`, as its flags ask **[V]**. A drag of the laser is a mouse drag, no more.
+- **Steam's page**: smooth. Steam's browser gives its page a wheel of `delta * viewport scale * 0.1 * page height`, cut to whole pixels at each event **[V]**.
+- **SteamVR's settings**: smooth, through its own web helper **[V]**. Some of its lists also follow a pressed mouse, so the index pinch and drag may already have moved them **[I]**.
+- **Desktop mode's windows and Encore**: discrete, as notches of a mouse's wheel (`q1overlay.h`) **[V]**.
+- All of it comes from the stick, by the bindings' mode "scroll" (`vrclient_x64.dll`): `deflection * 20 * time` for the smooth one, dead zone 0.01; for the discrete one the
+  deflection past 0.1, times 20, is added up at each picture and a notch goes out past 120 **[V]**.
+- Valve's own binding for tracked hands (Steam Link's, `vrcompositor_bindings_svl_hand_interaction_augmented.json`) has the index pinch as the click, the little finger's as the
+  right click, and nothing that scrolls **[V]**. No hand tracking of Valve's own on a Steam Frame was found to compare with **[G]**: UmeFrame is what brings hands to it.
+
+So the free hand's device moves its own `/input/joystick/y`, and every menu scrolls by the binding that is there already. The stick's bench had shown that it does (#220).
+
+**Why the trackpad of 2026-12-27 scrolled nothing.** At its start vrserver makes the controller type `oculus_touch` from Valve's `{oculus}/input/touch_profile.json`; the profile of a device
+whose type exists already is not looked at again **[V]**. Our `/input/trackpad` was in ours alone, so the binding's source had no type. The same holds for any new input: UmeFrame has one
+of its own (`/input/middle_pinch_scroll`) because its hands are a controller type of their own, which ours must not be (#288: games know the Touch).
+
+**More than a full stick.** 20 units a second is where a stick ends, a hand at 26 degrees a second at the scale taken from UmeFrame. In Steam's library #220 measured 180 pixels a second there, 2 to 3 pixels at each picture, and
+nothing at a deflection of 0.2: the cut to whole pixels explains those figures; why the library gets a sixth of what the store gets is not known. vrserver cuts a value to -1..1
+for the unit "two sided" and takes that of an unknown unit as it comes **[V]**, so the free hand's stick has one and goes to 3. If the headset's vrserver cuts it all the same, a fast drag scrolls less far. Slow drags
+never give less than 0.4, by turns, so that whole pixels and the discrete dead zone leave something of them.
+
+**The pinch.** Middle finger under 22 mm from the thumb, apart over 30 mm (the index finger: 22 and 28), each seen in two samples in a row, with the index finger further than 28 mm and 6 mm further
+than the middle one, and the palm not towards the user (the floating button's pinch). The index finger wins as long as nothing has scrolled, and no middle pinch starts within 0.15 s of a click. The way is the unfiltered ray's
+elevation: nothing below 1.5 degrees, then what stays within 0.5 is no move (a still hand's samples step 0.2 to 0.3). A hand not seen for a moment
+goes on from where it comes back; lost, or the dashboard closed, everything stops. Sideways scrolls nothing.
+
+**In games nothing is new**: all of this needs the dashboard open, as the index pinch's trigger does. Before, the middle, ring and little fingers' pinches were only bits of Steam Link VR's
+hand message for the PC (sections 21-22), and they still are. The headset's own menus have no right click by the little finger.
+
+**Checked**: `test_hand_scroll.cpp`, 40 made-up hands of each kind with the tracker's noise (a tremble of 10 s, a click, a slider, slow and fast drags both ways, let go while moving, stopped by each pinch, one wrong
+sample, a hand lost for 0.25 s), through a copy of SteamVR's formulas; the driver compiles for the headset. **Not on the headset yet.** To be tuned worn: how the tracker sees a middle pinch
+(the driver logs each: "middle pinch: ... closest 17 mm (index 41), moved 23 deg, stick up to 1.40, let go"), the scale (`kFullRadS`), the glide, and whether an index pinch with the middle finger close by ever scrolls.

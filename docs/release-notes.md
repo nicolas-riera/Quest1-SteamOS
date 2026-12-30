@@ -130,3 +130,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - PC app: an installation no longer stops at "holo.tar.zst: timed out" on a network whose IPv6 does not work
 - SteamVR no longer ends now and then as Steam restarts, after an update of Steam for example
 - A PC game that tracks hands no longer takes a hand that holds a controller for a free one each time a finger moves
+- With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it

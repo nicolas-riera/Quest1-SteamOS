@@ -55,6 +55,7 @@ COMPONENTS = {
                                  "src/steamvr-quest1/test_quest_game.cpp", "src/steamvr-quest1/test_menus_seen.cpp", "src/steamvr-quest1/test_dash_close.cpp",
                                   "src/steamvr-quest1/test_roomview_mesh.cpp", "src/steamvr-quest1/test_wmr_mode.cpp",
                                   "src/steamvr-quest1/test_hand_hold.cpp", "src/steamvr-quest1/test_hand_device.cpp",
+                                  "src/steamvr-quest1/test_hand_scroll.cpp",
                                   "src/steamvr-quest1/test_wmr_pose.cpp", "src/steamvr-quest1/test_wmr_leds.cpp",
                                   "src/steamvr-quest1/test_wmr_track.cpp", "src/steamvr-quest1/test_wmr_vtouch.cpp",
                                   "src/steamvr-quest1/test_wmr_pad.cpp", "src/steamvr-quest1/test_wmr_touchleds.cpp",
