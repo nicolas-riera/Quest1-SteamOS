@@ -7,7 +7,9 @@
 #  2. On the releases page, the draft's text, title and number can be edited, then "Publish release".
 #  3. That starts the last job here: published by a code owner? the files that were tested? do they download as a headset does
 #     it? If not, the release is withdrawn at once. It holds for any release, however it was made.
+#  4. Once it has passed, the project's Discord is told, with what is new and the downloads (tools/ci/discord.py): the secret DISCORD_WEBHOOK.
 # "withdraw" (same button): the last release is no longer offered, the one before is again.
+# "try the Discord message" (same button): the last release's, to the secret DISCORD_WEBHOOK_TEST, a channel of one's own. Nobody is pinged.
 # Every release has the same files, made by tools/ci/releases.py: manifest.json, native-arm64.tar.zst, boot-native-holo.img,
 # installer.img, tree.zip, and the PC apps, built from the same commit (releases.py APPS has their names), whose download buttons
 # are the first lines of its text.
@@ -19,7 +21,7 @@ on:
       action:
         description: "What to do"
         type: choice
-        options: [draft, withdraw]
+        options: [draft, withdraw, try the Discord message]
         default: draft
       version:
         description: "draft: its number, as 1.2.3 (empty: the next one)"
@@ -165,6 +167,19 @@ jobs:
           [ -n "$TAG" ] || { echo "::error::there is no release to withdraw"; exit 1; }
           python3 tools/ci/releases.py withdraw "$TAG"
 
+  try-discord:
+    name: the last release's message, to the channel for tests
+    needs: allowed
+    if: inputs.action == 'try the Discord message'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_WEBHOOK_TEST: ${{ secrets.DISCORD_WEBHOOK_TEST }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/ci/discord.py "$(python3 tools/ci/releases.py last)" --test
+
   published:
     name: what was just published
     if: github.event_name == 'release'
@@ -195,3 +210,19 @@ jobs:
       - name: Withdraw it, it does not download
         if: ${{ failure() && steps.verify.outcome == 'failure' }}
         run: python3 tools/ci/releases.py withdraw "$TAG"
+
+  # a job of its own: a release that Discord was not told of is a good release, and this one can be run again alone
+  discord:
+    name: tell the project's Discord
+    needs: published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: python3 tools/ci/discord.py "$TAG"

@@ -48,7 +48,7 @@ STUB = r"""
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
-typedef uint32_t u32; typedef uint64_t u64; typedef uint8_t u8;
+typedef uint32_t u32; typedef unsigned long u64; typedef uint8_t u8; /* (printed as %lx: uint64_t is a long long on macOS) */
 #define __init
 #define __initconst
 #define __read_mostly

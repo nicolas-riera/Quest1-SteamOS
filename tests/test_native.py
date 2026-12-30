@@ -131,6 +131,8 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/xr-ahead/test_place.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_hold.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_hand_device.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_hand_scroll.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_track.cpp", "c++", ["-std=c++17"]),
@@ -162,6 +164,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_cover.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_warp_soa.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_warp_split.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_picture.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_ctrls.c", "c", ["-std=gnu11", "-O2", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
@@ -171,6 +174,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_splash_fade.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page_join.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_edge_fill.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_key_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
@@ -267,7 +271,7 @@ def test_native(source, lang, flags, tmp_path):
     assert b.returncode == 0, b.stderr
     env = None
     if source in ("src/camtap/test_roomview_gpu.cpp", "src/q1desktop/test_hud_over.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
-                  "src/monado/src/xrt/compositor/main/test_page_join.c", "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
+                  "src/monado/src/xrt/compositor/main/test_page_join.c", "src/monado/src/xrt/compositor/main/test_edge_fill.c", "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
         # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)

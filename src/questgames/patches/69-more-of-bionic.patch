@@ -1,0 +1,338 @@
+Functions of Android's C library that ended a game at the first call (docs/quest-games.md, "Functions that no game had asked for yet"): the
+kinds of a number under their older names (encore/float_class.h), what sendto(), getcwd() and ppoll() are in a library built with
+-D_FORTIFY_SOURCE, err.h's warnings, IPv6's two addresses. And for 32-bit games, fifteen that Venture has for 64-bit ones alone.
+
+diff --git a/src/runtime/core/a32_a64_only.inc b/src/runtime/core/a32_a64_only.inc
+--- a/src/runtime/core/a32_a64_only.inc
++++ b/src/runtime/core/a32_a64_only.inc
+@@ -73,32 +73,17 @@
+ {"libandroid.so", "android_getCpuCount", "Android extension is outside the pinned A32 NDK header inventory."},
+ {"libandroid.so", "android_getCpuFamily", "Android extension is outside the pinned A32 NDK header inventory."},
+ {"libc.so", "__android_get_device_api_level", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "__fgets_chk", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "__poll_chk", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "__recvfrom_chk", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "android_set_abort_message", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "bcmp", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "bcopy", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "bzero", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "dirname", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "explicit_bzero", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "freeifaddrs", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "getifaddrs", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "getrandom", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "index", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "nftw", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "nftw64", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "personality", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "posix_spawn", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "posix_spawnp", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "pvalloc", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "qsort_r", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "rindex", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "secure_getenv", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "tcflush", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "tcgetattr", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libc.so", "tcsetattr", "Bionic extension has no audited ILP32 signature/layout adapter."},
+-{"libc.so", "valloc", "Bionic extension has no audited ILP32 signature/layout adapter."},
+ {"libcamera2ndk.so", "ACameraCaptureSession_close", "Camera NDK handles and callback layouts have no A32 adapters."},
+ {"libcamera2ndk.so", "ACameraCaptureSession_setRepeatingRequest", "Camera NDK handles and callback layouts have no A32 adapters."},
+ {"libcamera2ndk.so", "ACameraCaptureSession_stopRepeating", "Camera NDK handles and callback layouts have no A32 adapters."},
+diff --git a/src/runtime/core/a32_abi.cpp b/src/runtime/core/a32_abi.cpp
+--- a/src/runtime/core/a32_abi.cpp
++++ b/src/runtime/core/a32_abi.cpp
+@@ -204,6 +204,18 @@
+         {"libm.so", "__isnanf", {Kind::I32, "int"}, f32, false, "bionic libm.map.txt (LIBC_DEPRECATED)"},
+         {"libm.so", "isinf", {Kind::I32, "int"}, f64, false, "bionic libm.map.txt (LIBC_DEPRECATED)"},
+         {"libm.so", "isnan", {Kind::I32, "int"}, f64, false, "bionic libm.map.txt (LIBC_DEPRECATED)"},
++        // Encore: older headers' fpclassify(), isnormal(), signbit()
++        {"libm.so", "__fpclassify", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__fpclassifyd", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__fpclassifyf", {Kind::I32, "int"}, f32, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__isnormal", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "isnormal", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__isnormalf", {Kind::I32, "int"}, f32, false, "bionic fpclassify.cpp"},
++        {"libm.so", "isnormalf", {Kind::I32, "int"}, f32, false, "bionic fpclassify.cpp"},
++        {"libm.so", "isfinite", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "isfinitef", {Kind::I32, "int"}, f32, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__signbit", {Kind::I32, "int"}, f64, false, "bionic fpclassify.cpp"},
++        {"libm.so", "__signbitf", {Kind::I32, "int"}, f32, false, "bionic fpclassify.cpp"},
+         {"libm.so", "lgamma_rf", {Kind::F32, "float"}, f32_sign, false, "bionic libm.map.txt"}};
+     for (const auto& entry : legacy) if (entry.symbol == symbol) return &entry;
+   }
+@@ -361,7 +373,7 @@
+         i64{Kind::I64, "intmax_t"}, u64{Kind::U64, "uintmax_t"}, end{Kind::OutPtr, "char * *"},
+         wstr{Kind::Ptr, "const wchar_t *", 4}, wend{Kind::OutPtr, "wchar_t * *"}, va{Kind::VaList, "va_list"},
+         div{Kind::Layout, "imaxdiv_t", 16, 8}, locale{Kind::Handle, "locale_t"};
+-    static constexpr Type open[]{cstr, i32, i32}, mask[]{i32}, log[]{i32, cstr}, vlog[]{i32, cstr, va},
++    static constexpr Type open[]{cstr, i32, i32}, mask[]{i32}, log[]{i32, cstr}, vlog[]{i32, cstr, va}, text[]{cstr}, vtext[]{cstr, va},
+         parse[]{cstr, end, i32}, parse_l[]{cstr, end, i32, locale}, wparse[]{wstr, wend, i32}, one[]{i64}, two[]{i64, i64};
+     static constexpr std::string_view syslog = "bionic syslog.h", inttypes = "bionic inttypes.h";
+     static constexpr Descriptor entries[]{
+@@ -376,10 +388,36 @@
+         {"libc.so", "strtoumax_l", u64, parse_l, false, inttypes},
+         {"libc.so", "syslog", v, log, true, syslog},
+         {"libc.so", "vsyslog", v, vlog, false, syslog},
++        {"libc.so", "warn", v, text, true, "bionic err.h"},
++        {"libc.so", "warnx", v, text, true, "bionic err.h"},
++        {"libc.so", "vwarn", v, vtext, false, "bionic err.h"},
++        {"libc.so", "vwarnx", v, vtext, false, "bionic err.h"},
+         {"libc.so", "wcstoimax", i64, wparse, false, inttypes},
+         {"libc.so", "wcstoumax", u64, wparse, false, inttypes}};
+     for (const auto& entry : entries) if (entry.symbol == symbol) return &entry;
+   }
++  // Encore: plain pointers and sizes, which Venture answers for 64-bit games alone. Old 32-bit libraries still call the BSD names.
++  if (library == "libc.so") {
++    static constexpr Type v{Kind::Void, "void"}, ptr{Kind::Ptr, "void *"}, cptr{Kind::Ptr, "const void *"}, str{Kind::Ptr, "char *", 1},
++        cstr{Kind::Ptr, "const char *", 1}, size{Kind::Size, "size_t"}, i32{Kind::I32, "int"};
++    static constexpr Type zero[]{ptr, size}, copy[]{cptr, ptr, size}, compare[]{cptr, cptr, size}, find[]{cstr, i32}, text[]{cstr},
++        amount[]{size}, some[]{ptr, size, {Kind::U32, "unsigned int"}};
++    static constexpr std::string_view source = "bionic strings.h, libgen.h, malloc.h, sys/random.h";
++    static constexpr Descriptor entries[]{
++        {"libc.so", "android_set_abort_message", v, text, false, source},
++        {"libc.so", "bcmp", i32, compare, false, source},
++        {"libc.so", "bcopy", v, copy, false, source},
++        {"libc.so", "bzero", v, zero, false, source},
++        {"libc.so", "dirname", str, text, false, source},
++        {"libc.so", "explicit_bzero", v, zero, false, source},
++        {"libc.so", "getrandom", {Kind::SSize, "ssize_t"}, some, false, source},
++        {"libc.so", "index", str, find, false, source},
++        {"libc.so", "pvalloc", ptr, amount, false, source},
++        {"libc.so", "rindex", str, find, false, source},
++        {"libc.so", "secure_getenv", str, text, false, source},
++        {"libc.so", "valloc", ptr, amount, false, source}};
++    for (const auto& entry : entries) if (entry.symbol == symbol) return &entry;
++  }
+   // ELF general/local-dynamic TLS: void* __tls_get_addr(tls_index*), with
+   // bionic's ARM tls_index of two 32-bit words. Exported by libc, no header.
+   if (library == "libc.so" && symbol == "__tls_get_addr") {
+@@ -401,7 +439,9 @@
+         sp[]{str, i32, size, cstr}, vsp[]{str, i32, size, cstr, va}, open[]{cstr, i32}, openat[]{i32, cstr, i32},
+         rd[]{i32, ptr, size, size}, wr[]{i32, cptr, size, size}, prd[]{i32, ptr, size, off, size},
+         prd64[]{i32, ptr, size, off64, size}, pwr[]{i32, cptr, size, off, size}, pwr64[]{i32, cptr, size, off64, size},
+-        um[]{mode};
++        um[]{mode}, snd[]{i32, cptr, size, size, i32, cptr, {Kind::U32, "socklen_t"}}, cwd[]{str, size, size},
++        gets[]{str, i32, {Kind::Layout, "FILE *"}, size}, pol[]{{Kind::Layout, "struct pollfd *"}, {Kind::U32, "nfds_t"}, i32, size},
++        rcv[]{i32, ptr, size, size, i32, ptr, {Kind::OutPtr, "socklen_t *", 4, 4}};
+     static constexpr std::string_view source = "bionic bits/fortify";
+     static constexpr Descriptor fortify[]{
+         {"libc.so", "__memchr_chk", ptr, chr, false, source},
+@@ -416,6 +456,11 @@
+         {"libc.so", "__pwrite64_chk", ssize, pwr64, false, source},
+         {"libc.so", "__pwrite_chk", ssize, pwr, false, source},
+         {"libc.so", "__read_chk", ssize, rd, false, source},
++        {"libc.so", "__fgets_chk", str, gets, false, source},
++        {"libc.so", "__getcwd_chk", str, cwd, false, source},
++        {"libc.so", "__poll_chk", i32, pol, false, source},
++        {"libc.so", "__recvfrom_chk", ssize, rcv, false, source},
++        {"libc.so", "__sendto_chk", ssize, snd, false, source},
+         {"libc.so", "__snprintf_chk", i32, sn, true, source},
+         {"libc.so", "__sprintf_chk", i32, sp, true, source},
+         {"libc.so", "__stpcpy_chk", str, copy, false, source},
+diff --git a/src/runtime/hle/libc/files.cpp b/src/runtime/hle/libc/files.cpp
+--- a/src/runtime/hle/libc/files.cpp
++++ b/src/runtime/hle/libc/files.cpp
+@@ -238,6 +238,11 @@
+   std::memcpy(p, s.c_str(), s.size() + 1);
+   return p;
+ }
++// Encore: what getcwd() is in a library built with -D_FORTIFY_SOURCE for Android 7 and later, the OpenXR loader for one
++char* getcwd_checked(char* p, std::uint64_t size, std::uint64_t held) {
++  if (size > held) fatal("getcwd: prevented write past end of buffer");
++  return getcwd_file(p, size);
++}
+ char* realpath_file(const char* p, char* out) {
+   MappedPath m;
+   int r = p ? resolve_path(p, at_cwd, &m) : -err::efault;
+@@ -837,6 +842,7 @@
+   B("chdir", chdir_file);
+   B("fchdir", fchdir_file);
+   B("getcwd", getcwd_file);
++  B("__getcwd_chk", getcwd_checked);
+   B("realpath", realpath_file);
+   B("readlink", readlink_file);
+   B("readlinkat", readlink_at);
+diff --git a/src/runtime/hle/libc/net.cpp b/src/runtime/hle/libc/net.cpp
+--- a/src/runtime/hle/libc/net.cpp
++++ b/src/runtime/hle/libc/net.cpp
+@@ -1,4 +1,5 @@
+ #include "vfs_net.h"
++#include "core/address_space.h"
+ #include "core/thread_lifetime.h"
+ #include "abi32.h"
+ #include "libc_a.h"
+@@ -354,6 +355,9 @@
+ int poll_chk(PollFd* f, std::uint64_t n, int ms, std::uint64_t size) {
+   return n > size / sizeof(PollFd) ? failure(err::eoverflow) : poll_fn(f, n, ms);
+ }
++int ppoll_chk(PollFd* f, std::uint64_t n, const Timespec* t, const std::uint64_t* set, std::uint64_t size) {
++  return n > size / sizeof(PollFd) ? failure(err::eoverflow) : ppoll_fn(f, n, t, set);
++}
+ int select_fn(int n, std::uint64_t* rd, std::uint64_t* wr, std::uint64_t* ex, Timeval* timeout) {
+   if (n < 0 || n > 1024 ||
+       (timeout && (timeout->sec < 0 || timeout->usec < 0 || timeout->usec >= 1000000)))
+@@ -889,6 +893,12 @@
+   if (n > capacity) fatal("recvfrom: prevented write past buffer");
+   return recvfrom_fn(fd, p, n, flags, address, length);
+ }
++// Encore: the same for the other way, and for ppoll
++std::int64_t sendto_chk(int fd, const void* p, std::uint64_t n, std::uint64_t held, int flags, const void* address,
++                        std::uint32_t length) {
++  if (n > held) fatal("sendto: prevented read past end of buffer");
++  return sendto_fn(fd, p, n, flags, address, length);
++}
+ std::int64_t recv_fn(int fd, void* p, std::uint64_t n, int flags) {
+   return recvfrom_fn(fd, p, n, flags, nullptr, nullptr);
+ }
+@@ -1648,6 +1658,11 @@
+ }
+ }
+ void register_net(HleLibrary& lib) {
++  // Encore: netinet/in6.h's two addresses, "::" and "::1"
++  const auto addresses = AddressSpace::get().allocate(32, 3, "[in6addr]");
++  *g2h<std::uint8_t>(addresses + 31) = 1;
++  lib.add_data("in6addr_any", addresses);
++  lib.add_data("in6addr_loopback", addresses + 16);
+   if (process_config().isa() == GuestIsa::a32) {
+     // bionic poll.h / linux/{socket,in,un}.h: pollfd is int32 + two int16;
+     // sockaddr records contain fixed-width fields and socklen_t is four bytes.
+@@ -1659,7 +1674,8 @@
+     abi32::adapt<&epoll_pwait32>("epoll_pwait"); abi32::adapt<&epoll_pwait_fn>("epoll_pwait64");
+     abi32::adapt<&bind_fn>("bind"); abi32::adapt<&connect_fn>("connect");
+     abi32::adapt<&accept_fn>("accept"); abi32::adapt<&accept4_fn>("accept4");
+-    abi32::adapt<&sendto_fn>("sendto"); abi32::adapt<&recvfrom_fn>("recvfrom");
++    abi32::adapt<&sendto_fn>("sendto"); abi32::adapt<&sendto_chk>("__sendto_chk");
++    abi32::adapt<&recvfrom_chk>("__recvfrom_chk"); abi32::adapt<&poll_chk>("__poll_chk"); abi32::adapt<&recvfrom_fn>("recvfrom");
+     abi32::adapt<&getsockname_fn>("getsockname"); abi32::adapt<&getpeername_fn>("getpeername");
+     abi32::adapt<&getnameinfo_fn>("getnameinfo");
+     abi32::adapt<&getsockopt32>("getsockopt"); abi32::adapt<&setsockopt32>("setsockopt");
+@@ -1686,6 +1702,8 @@
+   B("poll", poll_fn);
+   B("ppoll", ppoll_fn);
+   B("__poll_chk", poll_chk);
++  B("__ppoll_chk", ppoll_chk);
++  B("__ppoll64_chk", ppoll_chk);
+   B("select", select_fn);
+   B("pselect", pselect_fn);
+   B("epoll_create1", epoll_create_fn);
+@@ -1705,6 +1723,7 @@
+   B("recv", recv_fn);
+   B("recvfrom", recvfrom_fn);
+   B("__recvfrom_chk", recvfrom_chk);
++  B("__sendto_chk", sendto_chk);
+   B("shutdown", shutdown_fn);
+   B("getsockopt", getsockopt_fn);
+   B("setsockopt", setsockopt_fn);
+diff --git a/src/runtime/hle/libc/stdio.cpp b/src/runtime/hle/libc/stdio.cpp
+--- a/src/runtime/hle/libc/stdio.cpp
++++ b/src/runtime/hle/libc/stdio.cpp
+@@ -566,6 +566,18 @@
+   auto s = std::string(text ? text : "") + ": Linux errno " + std::to_string(e) + "\n";
+   fwrite_fn(s.data(), 1, s.size(), standard[2]);
+ }
++// Encore: err.h's warnings, "program: text", with the error of errno behind it or not
++template <bool WithError, class Cursor>
++void warn_with(const char* fmt, Cursor a) {
++  const std::string error = WithError ? error_string(*GuestThread::current()->errno_location()) : "";
++  Args<Cursor> args(a);
++  std::string text;
++  try { if (fmt) text = stdio_format(fmt, args); }
++  catch (const PrintfError&) { return; }
++  if (WithError) text += (fmt ? ": " : "") + error;
++  text = "game: " + text + "\n";
++  fwrite_fn(text.data(), 1, text.size(), standard[2]);
++}
+ GuestFile* popen_fn(const char*, const char*) {
+   log::warn("libc", "popen is unavailable in the guest process");
+   failure(err::enosys);
+@@ -1098,7 +1110,7 @@
+   A("fwrite", fwrite_fn); A("__fread_chk", fread_chk); A("__fwrite_chk", fwrite_chk);
+   A("fgetc", fgetc_fn); A("getc", fgetc_fn); A("getc_unlocked", fgetc_fn);
+   A("fputc", fputc_fn); A("putc", fputc_fn); A("putc_unlocked", fputc_fn);
+-  A("fgets", fgets_fn); A("fputs", fputs_fn); A("malloc_info", malloc_info_fn); A("ungetc", ungetc_fn);
++  A("fgets", fgets_fn); A("__fgets_chk", fgets_chk); A("fputs", fputs_fn); A("malloc_info", malloc_info_fn); A("ungetc", ungetc_fn);
+   A("fgetc_unlocked", fgetc_fn); A("fputc_unlocked", fputc_fn); A("fgets_unlocked", fgets_fn);
+   A("fputs_unlocked", fputs_fn); A("fwrite_unlocked", fwrite_fn); A("fflush_unlocked", fflush_fn);
+   A("feof_unlocked", feof_fn); A("ferror_unlocked", ferror_fn); A("clearerr_unlocked", clearerr_fn);
+@@ -1118,6 +1130,8 @@
+   A("scanf", scanf32); A("vscanf", vscanf32); A("fscanf", scan<a32::VarArgs32>); A("vfscanf", scan<a32::VaList32>);
+   A("popen", popen_fn); A("pclose", pclose_fn);
+   A("syslog", syslog32); A("vsyslog", vsyslog32);
++  stdio_adapter32<&warn_with<true, a32::VarArgs32>>("warn"); stdio_adapter32<&warn_with<false, a32::VarArgs32>>("warnx");
++  stdio_adapter32<&warn_with<true, a32::VaList32>>("vwarn"); stdio_adapter32<&warn_with<false, a32::VaList32>>("vwarnx");
+ #undef A
+ }
+ }  // namespace
+@@ -1209,6 +1223,10 @@
+   B("putchar_unlocked", putchar_fn);
+   B("perror", perror_fn);
+   B("popen", popen_fn);
++  B("warn", (warn_with<true, VarArgs>));
++  B("warnx", (warn_with<false, VarArgs>));
++  B("vwarn", (warn_with<true, VaList>));
++  B("vwarnx", (warn_with<false, VaList>));
+   B("fmemopen", fmemopen_fn);
+   B("open_memstream", open_memstream_fn);
+   B("tmpfile", tmpfile_fn);
+diff --git a/src/runtime/hle/libm/libm.cpp b/src/runtime/hle/libm/libm.cpp
+--- a/src/runtime/hle/libm/libm.cpp
++++ b/src/runtime/hle/libm/libm.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "hle/libc/libc_a.h"
+ #include "hle/libc/abi32.h"
++#include "encore/float_class.h"
+ #pragma STDC FENV_ACCESS ON
+ namespace venture::hle::libc {
+ namespace {
+@@ -349,6 +350,26 @@
+ int finite_impl(T x) {
+   return std::isfinite(x);
+ }
++// Encore: the rest of bionic's fpclassify.cpp
++template <class T>
++int class_impl(T x) {
++  return encore::float_class(x);
++}
++template <class T>
++int normal_impl(T x) {
++  return encore::float_class(x) == encore::kNormal;
++}
++template <class T>
++int sign_impl(T x) {
++  return std::signbit(x);
++}
++template <int Kinds>  // of a long double: whether it is one of these, or its kind (0)
++void quad_class(CallContext& c) {
++  const auto q = c.cpu().v(0);
++  const int kind = encore::float_class(q.lo, q.hi);
++  c.return_x(Kinds ? (kind & Kinds) != 0 : kind);
++}
++void quad_sign(CallContext& c) { c.return_x(c.cpu().v(0).hi >> 63); }
+ template <class T>
+ T nan_impl(const char* tag) {
+   if constexpr (std::is_same_v<T, float>)
+@@ -554,6 +575,23 @@
+   libc::guest64::give_libm(lib);
+   bind<&finite_impl<float>>(lib, "__isfinitef");
+   bind<&finite_impl<double>>(lib, "__isfinite");
++  bind<&finite_impl<float>>(lib, "isfinitef");
++  bind<&finite_impl<double>>(lib, "isfinite");
++  bind<&class_impl<float>>(lib, "__fpclassifyf");
++  for (const char* name : {"__fpclassify", "__fpclassifyd"}) bind<&class_impl<double>>(lib, name);
++  for (const char* name : {"__isnormalf", "isnormalf"}) bind<&normal_impl<float>>(lib, name);
++  for (const char* name : {"__isnormal", "isnormal"}) bind<&normal_impl<double>>(lib, name);
++  bind<&sign_impl<float>>(lib, "__signbitf");
++  bind<&sign_impl<double>>(lib, "__signbit");
++  if (process_config().isa() != GuestIsa::a32) {
++    using namespace encore;
++    bind(lib, "__fpclassifyl", quad_class<0>);
++    bind(lib, "__isinfl", quad_class<kInfinite>);
++    bind(lib, "__isnanl", quad_class<kNan>);
++    for (const char* name : {"__isfinitel", "isfinitel"}) bind(lib, name, quad_class<kNormal | kSubnormal | kZero>);
++    for (const char* name : {"__isnormall", "isnormall"}) bind(lib, name, quad_class<kNormal>);
++    bind(lib, "__signbitl", quad_sign);
++  }
+ #undef Q
+ #undef M
+ #undef QX

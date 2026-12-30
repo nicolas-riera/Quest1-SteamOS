@@ -747,6 +747,10 @@ def running(*names):
     return False
 
 
+# what a restart of Steam would end: a Quest game, a stream (a name has 15 letters at most), a Windows game
+PLAYED = 'encore-cli', 'vrlink', 'streaming_clien', 'wineserver', 'wineserver64'
+
+
 class VrPage:
     """Steam started over by itself can come back as on a desktop, without its page in VR (issue #291): SteamVR's dashboard then stays over
     every game and nothing closes it. Said once for each start of Steam, to quest1-steam-page.path, which restarts it."""
@@ -761,7 +765,7 @@ class VrPage:
             self.since = None
             return
         self.since = self.clock() if self.since is None else self.since
-        if self.asked or self.clock() - self.since < NO_PAGE_S or running('encore-cli'):
+        if self.asked or self.clock() - self.since < NO_PAGE_S or running(*PLAYED):
             return
         self.asked = True
         self.say('no page in VR for %d s: Steam is started again' % NO_PAGE_S)

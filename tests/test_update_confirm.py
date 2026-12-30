@@ -63,3 +63,35 @@ def test_steady_is_measured_not_jumped_over(monkeypatch):
 def test_not_kept_when_it_does_not_run(monkeypatch):
     said, t, sr = verdict(monkeypatch, lambda t: {"steam.service": ("failed", 5)}, lambda t: t)
     assert said == ["systemctl reboot"] and sr.get("failed")[0] == "new" and not sr.get("try")
+
+
+def test_kept_while_something_else_holds_the_lock(tmp_path):
+    """quest1-update complete puts its files in place (quest1-complete.timer, 2 min after the start) as the version on trial is to be kept: confirm
+    waits for it. Refused, it would end there, and the version would go back after its three starts."""
+    import threading
+    import time
+
+    import sysroot
+    import update
+    sr = sysroot.Sysroot(str(tmp_path))
+    for v in ("1-old", "2-new"):
+        os.makedirs(sr.p("quest1/roots", v, "usr/lib/systemd"))
+        for f in ("usr/lib/systemd/systemd", ".complete"):
+            open(sr.p("quest1/roots", v, f), "w").close()
+    sr.set("default", "1-old")
+    sr.set("try", "2-new", 2, "-")
+    held = threading.Event()
+
+    def complete():
+        with update.lock(sr):
+            held.set()
+            time.sleep(1)
+    other = threading.Thread(target=complete)
+    other.start()
+    held.wait()
+    with pytest.raises(update.Error, match="already in progress"):
+        with update.lock(sr):  # an update that somebody asks for is refused, as before
+            pass
+    update.keep(sr, "2-new")
+    other.join()
+    assert (sr.get("default"), sr.get("previous"), sr.get("try")) == (["2-new"], ["1-old"], [])

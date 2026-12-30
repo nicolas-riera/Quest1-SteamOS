@@ -27,6 +27,14 @@ static inline int hoard_last_resort(double nothing_since, double now)
 	return nothing_since > 0 && now - nothing_since >= HOARD_LAST_S;
 }
 
+// Since when that is so; 0: it is over, as nothing was in danger any more for as long (danger_at: when it was last). The memory itself does not say it: 350
+// to 380 MB are available during any stream. Until 2026-12-30 a moment without anything to end was remembered through hours of one, and the next time memory
+// was short SteamVR went first, with a browser there to end.
+static inline double hoard_nothing(double nothing_since, double danger_at, double now)
+{
+	return now - danger_at < HOARD_LAST_S ? nothing_since : 0;
+}
+
 // Megabytes of shared pictures of process `pid`; `root`: "/sys/class/kgsl/kgsl/proc". 0 when it has none, or is gone
 static inline long hoard_mb(const char *root, int pid)
 {
