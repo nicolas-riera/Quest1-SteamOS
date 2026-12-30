@@ -122,7 +122,7 @@ and small things that belong together in one line. A release's text shows the li
 - More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
 - SteamVR no longer ends now and then, back at its start, as a game starts while another application closes
 - During a game, Steam's notifications (a low battery's too), the sign that somebody watches, floating windows, the volume's bar and the distance between the lenses show again, and SteamVR's "Next up" no longer stays over a game that has started
-- Encore: no more large broken blocks in the picture for a moment after a game has stood still
+- Encore: large broken blocks in the picture for a moment after a game has stood still are rarer; Gorilla Tag still shows some
 - No more small black dots in the sky as SteamVR's home gives way to a game
 - Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
 - Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
