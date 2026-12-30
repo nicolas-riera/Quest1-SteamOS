@@ -443,10 +443,11 @@ static int prepare_bionic_tls(struct tls_state *st)
 	return 0;
 }
 
-// Without the fix the driver may still work, or abort later with "stack corruption": say so, once.
+// Without the fix the driver may still work, or abort later with "stack corruption": say so, once. A raw write: stdio
+// can allocate (read_maps).
 static void say_no_copy(void)
 {
-	static const char text[] = "quest1_fextls: a thread calls the driver on its own thread pointer\n";
+	static const char text[] = "quest1_fextls: no TLS copy for this thread\n";
 	static int said;
 
 	if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))

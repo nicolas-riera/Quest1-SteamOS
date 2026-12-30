@@ -33,6 +33,8 @@ def test_tls_fix_is_an_fex_audit_library():
     assert "thread_in_bionic" in TLS
     assert "table_is_rela" in TLS
     assert "q1_vk_generic" in TLS
+    assert "st->map_end && tp >= st->map_start" not in TLS
+    assert "span > 1024 * 1024" not in TLS
     assert "vulkan.msm8998.so" in TLS
     assert "libbionictls.so" in SHIM
     assert "-lbionictls" not in NATIVE

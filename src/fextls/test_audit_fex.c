@@ -3,8 +3,11 @@
  *   FEX keys      the program's pthread keys stay its own
  *   FEX ended     the memory that ended threads leave (arm64)
  *   FEX lookup    functions looked up while another thread calls one (arm64)
- *   FEX stacks    threads with the default stack, and with a neighbour that goes away (arm64)
+ *   FEX stack     a thread on the default stack gets the TLS copy (arm64)
+ *   FEX keep      a word written on that copy is still there at the next call (arm64)
+ *   FEX stacks    threads with an 8 MB stack, and with a neighbour that goes away (arm64)
  *   FEX driver L  what the library L, test_audit_driver.c, keeps and starts (arm64)
+ *   FEX host L T  the thread's variables, changed on both sides of L's calls; T1, T2...: test_audit_tls.c (arm64)
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -96,13 +99,29 @@ static void *driver_thread(void *arg)
 	return arg;
 }
 
-/* mapped, not resident: an emulator keeps more of its own for each thread than a record has */
+/* What is mapped tells of a leak under an emulator too: /proc/self/maps has the program's own memory only. What is resident
+ * is the figure of the headset (256 KB, 2026-12-30); an emulator keeps megabytes of its own there for each thread. */
 static long mapped_kb(void)
+{
+	unsigned long a, b, sum = 0;
+	char line[400];
+	FILE *f = fopen("/proc/self/maps", "r");
+
+	if (!f)
+		exit(3);
+	while (fgets(line, sizeof line, f))
+		if (sscanf(line, "%lx-%lx", &a, &b) == 2 && strstr(line, " rw"))
+			sum += b - a;
+	fclose(f);
+	return (long)(sum / 1024);
+}
+
+static long resident_kb(void)
 {
 	long pages = 0;
 	FILE *f = fopen("/proc/self/statm", "r");
 
-	if (!f || fscanf(f, "%ld", &pages) != 1)
+	if (!f || fscanf(f, "%*s %ld", &pages) != 1)
 		exit(3);
 	fclose(f);
 	return pages * (sysconf(_SC_PAGESIZE) / 1024);
@@ -114,21 +133,71 @@ static int check_ended(void)
 	char *map = mmap(NULL, STACK + 2 * 65536, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	pthread_attr_t attr;
 	pthread_t t;
-	long before = 0;
+	long mapped = 0, resident = 0;
 
 	thread_pointer = (long (*)(void))android_dlsym(NULL, "thread_pointer");
 	mprotect(map + 65536, STACK, PROT_READ | PROT_WRITE);
 	pthread_attr_init(&attr);
 	pthread_attr_setstack(&attr, map + 65536, STACK);
 	for (int i = 0; i < 420; i++) {
-		if (i == 20)
-			before = mapped_kb();
+		if (i == 20) {
+			mapped = mapped_kb();
+			resident = resident_kb();
+		}
 		if (pthread_create(&t, &attr, driver_thread, NULL) != 0)
 			return 2;
 		pthread_join(t, NULL);
 	}
-	printf("%ld KB for 400 ended threads\n", mapped_kb() - before);
+	printf("%ld KB mapped, %ld KB resident for 400 ended threads\n", mapped_kb() - mapped, resident_kb() - resident);
 	return wrong;
+}
+
+static void *default_thread(void *arg)
+{
+	long own;
+
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(own));
+	if (thread_pointer() == own) {
+		fprintf(stderr, "the default stack ran on the thread's own pointer\n");
+		wrong = 1;
+	}
+	return arg;
+}
+
+static int check_stack(void)
+{
+	pthread_t t;
+
+	thread_pointer = (long (*)(void))android_dlsym(NULL, "thread_pointer");
+	if (pthread_create(&t, NULL, default_thread, NULL) != 0)
+		return 2;
+	pthread_join(t, NULL);
+	return wrong;
+}
+
+static int check_keep(void)
+{
+	long (*mark)(void);
+
+	thread_pointer = (long (*)(void))android_dlsym(NULL, "thread_pointer");
+	{
+		long own;
+		__asm__ volatile("mrs %0, tpidr_el0" : "=r"(own));
+		if (thread_pointer() == own) {
+			fprintf(stderr, "the mark was written on the thread's own pointer\n");
+			return 1;
+		}
+	}
+	mark = (long (*)(void))android_dlsym(NULL, "keep_mark");
+	if (mark() != 0) {
+		fprintf(stderr, "the first call already saw the mark\n");
+		return 1;
+	}
+	if (mark() != 1) {
+		fprintf(stderr, "the mark was gone at the next call\n");
+		return 1;
+	}
+	return 0;
 }
 
 static void *stacked_thread(void *arg)
@@ -224,6 +293,82 @@ static int check_driver(const char *path)
 	return wrong;
 }
 
+/* The program's side changes between two calls of the driver, and the driver's side calls the program back. */
+#define LATE 24
+static __thread long host_word;
+static long *(*late_word)(void);
+
+static long read_host_word(void)
+{
+	return host_word;
+}
+
+static long write_host_word(void)
+{
+	return host_word = 77;
+}
+
+static long late_address(void)
+{
+	return (long)late_word();
+}
+
+/* the first call of this thread comes from inside a dlopen; the error path of ld.so must not lead back there later */
+static int opens;
+void library_opened(void)
+{
+	if (opens++ == 0)
+		WANT(from_driver("driver_open")((long)"libnowhere.so.7"), 0);
+}
+
+static void *host_thread(void *arg)
+{
+	char path[512];
+	void *late;
+
+	for (int i = 1; i <= LATE; i++) {
+		snprintf(path, sizeof path, "%s%d.so", (char *)arg, i);
+		late = dlopen(path, RTLD_NOW);
+		if (!late) {
+			fprintf(stderr, "%s\n", dlerror());
+			wrong = 1;
+			break;
+		}
+		late_word = (long *(*)(void))dlsym(late, "late_word");
+		/* in turn: the driver's side meets the new module first, then the program's */
+		if (i % 2) {
+			long there = from_driver("driver_call")((long)late_address);
+			WANT(late_address() == there, 1);
+		} else {
+			long here = late_address();
+			WANT(from_driver("driver_call")((long)late_address) == here, 1);
+		}
+		host_word = i;
+		WANT(from_driver("driver_call")((long)read_host_word), i);
+	}
+	from_driver("driver_call")((long)write_host_word);
+	WANT(host_word, 77);
+	WANT(from_driver("driver_open")((long)"libnowhere.so.7"), 0);
+	WANT(dlopen("libnowhere.so.7", RTLD_NOW) != NULL, 0);
+	return NULL;
+}
+
+static int check_host(const char *path, char *late)
+{
+	pthread_t t;
+
+	driver = android_dlopen(path, RTLD_NOW);
+	if (!driver) {
+		fprintf(stderr, "%s\n", dlerror());
+		return 2;
+	}
+	pthread_create(&t, NULL, host_thread, late);
+	pthread_join(t, NULL);
+	WANT(opens, LATE);
+	WANT(*(int *)dlsym(driver, "driver_guards"), 0);
+	return wrong;
+}
+
 static void *calling_thread(void *arg)
 {
 	long n = 0;
@@ -264,10 +409,16 @@ int main(int argc, char **argv)
 		return check_ended();
 	if (!strcmp(what, "lookup"))
 		return check_lookup();
+	if (!strcmp(what, "stack"))
+		return check_stack();
+	if (!strcmp(what, "keep"))
+		return check_keep();
 	if (!strcmp(what, "stacks"))
 		return check_stacks();
 	if (!strcmp(what, "driver") && argc > 2)
 		return check_driver(argv[2]);
+	if (!strcmp(what, "host") && argc > 3)
+		return check_host(argv[2], argv[3]);
 #endif
 	return 2;
 }

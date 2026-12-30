@@ -92,6 +92,13 @@ long driver_errno(int value)
 	return 0;
 }
 
+/* a function of the program, called back on the driver's side, as FEX's callbacks are */
+long driver_call(long (*function)(void))
+{
+	volatile long r = function();
+	return r;
+}
+
 static void *own_thread(void *arg)
 {
 	GUARDED(allocate());
