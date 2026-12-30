@@ -1854,6 +1854,67 @@ KEK, send our chosen PDK, then inject that PDK into the Quest 1 whitelist) is **
 below-`0x14000` controller firmware (the SPL/bootloader members of the Quest 3 OTA's `ruby_prq_archive.bin`, alongside
 `elk-app.bin`/`deerfly-app.bin`) is being extracted to resolve it. That is the next step: no headset needed.
 
+### 2026-12-30 (cont.): the controller's below-image firmware read — it DOES do X25519 ECDH, and the whole handshake is three packets [I]
+
+The below-`0x14000` firmware was extracted and reversed. The earlier "no ECDH" verdict (from `elk-app.bin`
+alone) is **wrong**: the Touch Plus carries a complete X25519 + AES-CCM secure-pairing responder, in the **elk
+SPL** (the bootloader/radio image loaded at base `0x2100`, carved from the Quest 3 OTA's
+`elk-spl-updater.bin`). The host can drive it with the X25519 + AES-128-CCM we already have in
+`tools/headset-dev/touchpair/`. Mapped from the disassembly (addresses are into the SPL image, base `0x2100`):
+
+- **Crypto is textbook Curve25519.** X25519 scalar-mult-base (keygen, `0x934c`) and scalar-mult-var (shared
+  secret, `0x93c0`), the canonical RFC-7748 Montgomery ladder (`0x9890`) with the standard clamp
+  (`scalar[0] &= 0xf8`, `scalar[31] = (b & 0x3f) | 0x40`), and the a24 multiply by **121666** (`0xbba0`, the
+  `(A+2)/4` convention — which is why an earlier byte-scan for a literal `121665` found nothing). Output is
+  convention-independent, so our KAT-tested `touchpair/` X25519 produces the identical shared secret and
+  interoperates. No custom curve.
+- **KEK = shared_secret[0:16], no KDF** (`0x9084` copies the first 16 bytes of the shared secret straight into
+  the CCM key) — the same as the Quest 3 host role we already RE'd.
+- **The handshake is three DM/SPL packets**, dispatched in `pulsar_dm_device.c` (`0x822c`). Packet framing:
+  payload starts at byte 2 (byte 0 = header, byte 1 = DM sub-framing); `header = (pkt_id << 1) | class_bit`,
+  bit 7 (`0x80`) masked off (ack/more). Class bit 0 = command, 1 = read-with-reply.
+  1. **`get_public_key`** — pkt_id `0x12`, **header byte `0x25`** (read-with-reply). Request body = the host's
+     own 32-byte X25519 public key (the controller stores it); reply = the controller's 32-byte public key
+     (`0x3948`). Gate: state ≠ 0; it also generates the controller keypair on this call.
+  2. **`pair_ecdh`** — pkt_id `0x11`, **header byte `0x22`** (command). Body = `[8-byte CCM nonce/IV][24-byte
+     AES-CCM ciphertext]` (`0x3abc`). Gate: state ≥ 3. The controller computes the shared secret, AES-CCM
+     **decrypts** the 24 bytes (20-byte plaintext + 4-byte MIC) and expects plaintext length `0x14` = 20. The
+     20-byte plaintext = `[4-byte prefix/key-id][16-byte PDK]`; the **16-byte PDK (`plaintext[4:20]`) becomes
+     the stored link key** (written to the flash pairing record's `+0x14` slot — the controller flashing its
+     own key, as before). A no-PDK variant (`ecdh`, pkt_id `0x1d`, header `0x3a`, `0x3ac6`) instead stores
+     `shared_secret[0:16]` itself as the link key.
+- **State machine** (one byte at RAM `0x20000328`): `0` idle → `1` once the DM link is up ("SPL (DM) started",
+  `0x2df4` → `0x3894` arms pairing) → `get_public_key` (gate ≠0, generates keypair, → `3`) → `pair_ecdh` (gate
+  ≥3, → `5`). **Required order: DM up → `0x25` first → `0x22`.** Skipping `get_public_key` leaves state < 3 and
+  `pair_ecdh` rejects with "wrong state".
+
+**The host-driven sequence to implement** (over the engaged DM link): (1) bring the DM link up — already done,
+the connect holds 24 s; (2) send DM header `0x25` + our 32-byte pubkey, read the controller's 32-byte pubkey;
+(3) `shared = X25519(host_priv, ctrl_pub)`, `K = shared[0:16]`; (4) build the 20-byte plaintext
+`[4-byte prefix][16-byte PDK we choose]`, AES-CCM-encrypt it under `K` (4-byte MIC, an 8-byte nonce we pick);
+(5) send DM header `0x22` + `[nonce][ciphertext+MIC]`. The controller stores the PDK as its link key and runs
+its real connection (vibrate + LED animation). We then inject the same PDK into the Quest 1 whitelist so the TP
+reconnects via beacon like a Quest 2 controller. No flash by us — the controller writes its own key, exactly as
+in a genuine Quest 3 pairing.
+
+**Two open items before a live attempt**, both host-side (the controller side is fully mapped):
+
+- **The CCM nonce/AAD format.** The controller uses the nRF52 CCM hardware peripheral in its **BLE CCM\*** mode
+  (4-byte MIC, L=2, 1-byte AAD = the packet header, the 8 payload nonce bytes fill the IV via `0x904c`), **not**
+  generic RFC-3610 CCM with a free 13-byte nonce. Our `touchpair/aes_ccm.c` (RFC-3610) must be adapted to the
+  BT-LE CCM\* `B0`/`Ai`/AAD construction. The AES-128 core, the MIC length and the KEK are already correct; only
+  the nonce framing is left to lock down (nRF52 CCM datasheet + one live capture).
+- **The host→controller DM transport.** The three packets are SPL/DM-layer payloads carried over the engaged DM
+  link. We need the Quest 1 headset MCU's "send a DM data payload to the connected device" path — reachable from
+  the host over SPI (the Pulsar key/pubkey registers `0x8f`/`0x90`, `FUN_00011ec0`/`FUN_00011f0c`, are the likely
+  endpoints) or callable over SWD. That is the next RE target on `q1-syncboss.bin`.
+
+Addresses kept for the implementation: state `0x20000328`, controller priv `0x200002a1`, controller pub
+`0x200002c1`, host pub (stored) `0x200002e1`, shared secret `0x20000301`, decrypted plaintext `0x2000028d`;
+functions `get_public_key 0x3948`, `pair_ecdh 0x3abc`, `ecdh-no-pdk 0x3ac6`, keygen `0x934c`, shared `0x93c0`,
+ladder `0x9890`, a24-mul `0xbba0`, CCM key-load `0x9084`, CCM decrypt `0x9198`, CCM nonce-set `0x904c`, PDK store
+`0x38e8`, DM dispatch `0x822c`, arm-pairing `0x3894`.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
