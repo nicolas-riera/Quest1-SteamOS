@@ -19,7 +19,7 @@ static _Atomic unsigned u32_nibs; //!< entries in u32_ibs: none almost always (o
 #define U32_BUFS 4096
 static struct { uint64_t buf, mem, off; } u32_bufs[U32_BUFS];
 #define U32_MAPS 1024
-static struct { uint64_t mem; char *ptr; uint64_t off; } u32_maps[U32_MAPS];
+static struct { uint64_t mem; char *ptr; uint64_t off, size; } u32_maps[U32_MAPS];
 #define U32_PROBE 16
 
 static unsigned u32_home(uint64_t key, unsigned n) { return (unsigned)(((key >> 4) * 2654435761u) % n); }
@@ -52,6 +52,19 @@ static int u32_map_slot(uint64_t m, bool add)
 			free_at = (int)i;
 	}
 	return add ? (free_at >= 0 ? free_at : (int)h) : -1;
+}
+
+//! Under u32_lock: what a copy of size bytes at off in b reads, NULL where the program has not all of it mapped (reading past that is a fault, with the lock held).
+static const char *u32_source(VkBuffer b, uint64_t off, uint64_t size)
+{
+	const int bi = u32_buf_slot((uint64_t)b, false);
+	const int mi = bi >= 0 && u32_bufs[bi].mem ? u32_map_slot(u32_bufs[bi].mem, false) : -1;
+	if (mi < 0 || !u32_maps[mi].ptr)
+		return NULL;
+	const uint64_t at = u32_bufs[bi].off + off, from = u32_maps[mi].off, all = u32_maps[mi].size;
+	if (at < from || (all != VK_WHOLE_SIZE && (at - from > all || size > all - (at - from))))
+		return NULL;
+	return u32_maps[mi].ptr + (at - from);
 }
 
 //! The memory buffer b is bound to and where in it (quest1_rpmerge.c: qsp_bind), false if not known.
@@ -420,15 +433,13 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 		rm_buf_unknown(dst, r[i].dstOffset, r[i].size);
 	su_buf_unknown(cb, dst);
 	pthread_mutex_lock(&u32_lock);
-	const char *sp = NULL;
 	const int bi = u32_buf_slot((uint64_t)src, false);
-	const int mi = bi >= 0 ? u32_map_slot(u32_bufs[bi].mem, false) : -1;
-	if (mi >= 0 && u32_bufs[bi].mem && u32_maps[mi].ptr)
-		sp = u32_maps[mi].ptr + u32_bufs[bi].off - u32_maps[mi].off;
-	for (uint32_t k = 0; k < n; k++)
-		u32_note((uint64_t)dst, r[k].dstOffset,
-		         sp && r[k].size % 4 == 0 && u32_shaped((const uint16_t *)(sp + r[k].srcOffset), r[k].size / 2));
-	const uint8_t *vp = sp && n == 1 ? (const uint8_t *)sp + r[0].srcOffset : NULL;
+	const uint8_t *vp = NULL;
+	for (uint32_t k = 0; k < n; k++) {
+		const char *sp = u32_source(src, r[k].srcOffset, r[k].size);
+		u32_note((uint64_t)dst, r[k].dstOffset, sp && r[k].size % 4 == 0 && u32_shaped((const uint16_t *)sp, r[k].size / 2));
+		vp = n == 1 ? (const uint8_t *)sp : NULL;
+	}
 	const uint64_t smem = bi >= 0 && n == 1 && r[0].size == QSP_BYTES ? u32_bufs[bi].mem : 0;
 	const VkDeviceSize soff = smem ? u32_bufs[bi].off + r[0].srcOffset : 0;
 	pthread_mutex_unlock(&u32_lock);
@@ -493,7 +504,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device, uint32_
 	return r;
 }
 
-static void u32_map(VkDeviceMemory m, void *ptr, VkDeviceSize off)
+static void u32_map(VkDeviceMemory m, void *ptr, VkDeviceSize off, VkDeviceSize size)
 {
 	pthread_mutex_lock(&u32_lock);
 	int at = u32_map_slot((uint64_t)m, ptr != NULL); // (an unmap or a free: only where it was)
@@ -501,6 +512,7 @@ static void u32_map(VkDeviceMemory m, void *ptr, VkDeviceSize off)
 		u32_maps[at].mem = ptr ? (uint64_t)m : 0;
 		u32_maps[at].ptr = ptr;
 		u32_maps[at].off = off;
+		u32_maps[at].size = size;
 	}
 	pthread_mutex_unlock(&u32_lock);
 }
@@ -508,9 +520,14 @@ static void u32_map(VkDeviceMemory m, void *ptr, VkDeviceSize off)
 static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device, VkDeviceMemory m, VkDeviceSize off, VkDeviceSize size,
                                                 VkMemoryMapFlags f, void **pp)
 {
-	VkResult r = device_of(device)->MapMemory(device, m, off, size, f, pp);
-	if (r == VK_SUCCESS) {
-		u32_map(m, *pp, off);
+	// The shim marks a mapping that it moves elsewhere next, for a 32-bit program of Wine's: nothing can be read here then. Until 2026-12-30 the first copy
+	// out of one was a fault with u32_lock held, which Wine catches, and the next call waited for that lock for ever (Terraria, before its window came).
+	const bool moves = f & VK_MEMORY_MAP_PLACED_BIT_EXT;
+	VkResult r = device_of(device)->MapMemory(device, m, off, size, f & ~(VkMemoryMapFlags)VK_MEMORY_MAP_PLACED_BIT_EXT, pp);
+	if (r == VK_SUCCESS && moves) {
+		u32_map(m, NULL, 0, 0);
+	} else if (r == VK_SUCCESS) {
+		u32_map(m, *pp, off, size);
 		qrw_map(m, *pp);
 	}
 	return r;
@@ -518,13 +535,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device, VkDeviceMemory 
 
 static VKAPI_ATTR void VKAPI_CALL UnmapMemory(VkDevice device, VkDeviceMemory m)
 {
-	u32_map(m, NULL, 0);
+	u32_map(m, NULL, 0, 0);
 	device_of(device)->UnmapMemory(device, m);
 }
 
 static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice device, VkDeviceMemory m, const VkAllocationCallbacks *alloc)
 {
-	u32_map(m, NULL, 0);
+	u32_map(m, NULL, 0, 0);
 	qsp_free_memory(m); // (quest1_modifier.c)
 	qmc_free_memory(m); // (quest1_compose.c)
 	struct qnv_freed f;

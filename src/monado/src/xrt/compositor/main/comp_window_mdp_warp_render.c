@@ -111,7 +111,7 @@ warp_half(const struct warp_job *J, int h)
 	const struct q1_cover_grid held = {m->at.u0, m->at.u1, m->at.v0, m->at.v1, (float)D->in_w, (float)D->in_h, st->half[h].cells, m->fmask};
 	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
 	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
-		q1_soa_page_mask(&m->at, pg->half[h].rect, m->gmask, WARP_NV);
+		q1_soa_page_mask(&m->at, pg->half[h].rect, (float)D->in_w, (float)D->in_h, m->gmask, WARP_NV);
 		int from;
 		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
 		from *= WARP_GRID + 1;

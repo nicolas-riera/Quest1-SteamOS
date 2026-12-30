@@ -31,6 +31,13 @@ def test_a_game_gets_ours_and_its_launch_options_win():
     assert got["QUEST1_SNDSIM_PID"] == str(os.getpid())  # q1-sndsim finds the game by this
 
 
+def test_an_xna_game_draws_with_opengl_unless_its_launch_options_say_otherwise():
+    """FNA tries Vulkan first: Terraria never showed its window with it (2026-12-30)."""
+    assert q.command(["run", "g.exe"], {"HOME": "/h"}, 1400)[1]["FNA3D_FORCE_DRIVER"] == "OpenGL"
+    own = {"HOME": "/h", "FNA3D_FORCE_DRIVER": "D3D11"}
+    assert q.command(["run", "g.exe"], own, 1400)[1]["FNA3D_FORCE_DRIVER"] == "D3D11"
+
+
 def test_a_game_is_not_told_of_both_eyes_in_one_drawing():
     """The driver layer claims it for SteamVR and drops it: Unity drew both eyes into one picture, and the other was black."""
     layer = open(os.path.join(ROOT, "src", "vklayer-steamvr", "quest1_compat.c")).read()

@@ -119,10 +119,14 @@ NATIVE = [
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_hoard.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
+    ("src/fextls/test_fextls_threads.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
+    ("src/fextls/test_fextls_stubs.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
+    ("src/fextls/test_fextls_block.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
     ("src/q1desktop/test_app_frames.cpp", "c++", ["-std=c++17"]),
+    ("src/q1desktop/test_hud_over.cpp", "c++", ["-std=c++17", "-O1", "-ldl"] if os.name != "nt" else ["-std=c++17"]),
     ("src/q1perfhud/test_on_window.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/xr-ahead/test_place.cpp", "c++", ["-std=c++17"]),
@@ -166,6 +170,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_splash_fade.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_page_join.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_key_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
@@ -187,6 +192,7 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    "src/q1desktop/test_app_frames.cpp": "app_frames.h shares its page with mmap",
     "src/steamvr-quest1/test_menus_seen.cpp": "signals to other processes (kill, SIGCONT), and O_NOFOLLOW",
     "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs
@@ -234,6 +240,10 @@ LINUX_ONLY = {
     # it includes q1led.c whole: pipe2(), st_mtim, grp.h
     "src/memtrim/test_glchoice.c": "setenv(), strchrnul(): the environment of Steam's programs is Linux's",
     "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
+    # gettid(), tgkill(), mmap(), link.h
+    "src/fextls/test_fextls_threads.c": "the FEX thread record uses gettid and /proc/self/maps",
+    "src/fextls/test_fextls_stubs.c": "it includes quest1_fextls.c whole",
+    "src/fextls/test_fextls_block.c": "it includes quest1_fextls.c whole",
 }
 
 
@@ -256,8 +266,8 @@ def test_native(source, lang, flags, tmp_path):
                         str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
-    if source in ("src/camtap/test_roomview_gpu.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
-                  "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
+    if source in ("src/camtap/test_roomview_gpu.cpp", "src/q1desktop/test_hud_over.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
+                  "src/monado/src/xrt/compositor/main/test_page_join.c", "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
         # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)

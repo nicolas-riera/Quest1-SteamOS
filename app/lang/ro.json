@@ -47,6 +47,7 @@
  "app-update": "Actualizarea aplicației",
  "app-update-get": "Se descarcă versiunea {0}",
  "app-update-restart": "Aplicația repornește",
+ "app-update-winget": "A apărut versiunea {0} a aplicației: {1}",
  "app-updated": "Aplicația a fost actualizată la versiunea {0}",
  "driver-missing": "Lipsește driverul căștii",
  "driver-text": "Windows are nevoie de el ca să vadă casca prin USB. Este driverul oficial Meta, descărcat de pe site-ul lor.",

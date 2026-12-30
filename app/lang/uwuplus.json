@@ -47,6 +47,7 @@
  "app-update": "UwU UwU UwU",
  "app-update-get": "UwU UwU {0}",
  "app-update-restart": "UwU UwU UwU UwU",
+ "app-update-winget": "UwU {0} UwU: {1}",
  "app-updated": "UwU UwU UwU {0}",
  "driver-missing": "UwU UwU UwU/UwU UwU UwU UwU",
  "driver-text": "UwU UwU UwU UwU UwU UwU UwU UwU UwU. UwU UwU UwU'UwU UwU UwU, UwU UwU UwU UwU.",

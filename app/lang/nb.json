@@ -47,6 +47,7 @@
  "app-update": "Oppdaterer appen",
  "app-update-get": "Laster ned versjon {0}",
  "app-update-restart": "Appen starter på nytt",
+ "app-update-winget": "Versjon {0} av appen er ute: {1}",
  "app-updated": "Appen er oppdatert til versjon {0}",
  "driver-missing": "Headsettets driver mangler",
  "driver-text": "Windows trenger den for å se headsettet via USB. Det er Metas offisielle driver, lastet ned fra nettstedet deres.",

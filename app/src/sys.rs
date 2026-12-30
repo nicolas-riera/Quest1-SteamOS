@@ -174,16 +174,61 @@ mod os {
     /// A string of the registry.
     pub fn reg(key: &str, name: &str) -> Option<String> {
         // (not from reg.exe: it writes in the console's code page, and an accent of a folder's name was lost)
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
-        let (key, name) = (wide(key.strip_prefix(r"HKCU\")?), wide(name));
+        use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+        let (root, key) = hive(key)?;
+        let name = wide(name);
         let mut b = vec![0u16; 4096];
         let mut size = (b.len() * 2) as u32;
         let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
         let e = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size)
+            RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size)
         };
         let n = b.iter().position(|c| *c == 0)?;
         (e == 0 && n > 0).then(|| String::from_utf16_lossy(&b[..n]))
+    }
+
+    /// "HKCU\..." or "HKLM\...", as Windows wants it.
+    fn hive(key: &str) -> Option<(windows_sys::Win32::System::Registry::HKEY, Vec<u16>)> {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let (root, rest) = key.split_once('\\')?;
+        Some((if root == "HKLM" { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER }, wide(rest)))
+    }
+
+    /// The names of the keys in this one.
+    fn keys(key: &str) -> Vec<String> {
+        use windows_sys::Win32::System::Registry::{KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW};
+        let (Some((root, path)), mut out) = (hive(key), Vec::new()) else { return Vec::new() };
+        let mut h = std::ptr::null_mut();
+        use std::ptr::null_mut as nul;
+        unsafe {
+            if RegOpenKeyExW(root, path.as_ptr(), 0, KEY_READ, &mut h) != 0 {
+                return out;
+            }
+            loop {
+                let (mut b, mut n) = ([0u16; 256], 256);
+                if RegEnumKeyExW(h, out.len() as u32, b.as_mut_ptr(), &mut n, nul(), nul(), nul(), nul()) != 0 {
+                    break;
+                }
+                out.push(String::from_utf16_lossy(&b[..n as usize]));
+            }
+            RegCloseKey(h);
+        }
+        out
+    }
+
+    /// The programs of one file that winget installed, for this user or for all: their folder and their package. It keeps them in the list of
+    /// what is installed (winget-cli, PortableARPEntry.cpp).
+    pub fn winget_programs() -> Vec<(PathBuf, String)> {
+        ["HKCU", "HKLM"].iter().flat_map(|h| winget_in(&format!(r"{h}\Software\Microsoft\Windows\CurrentVersion\Uninstall"))).collect()
+    }
+
+    pub fn winget_in(list: &str) -> Vec<(PathBuf, String)> {
+        let of = |k: String| {
+            let of = |name: &str| reg(&format!(r"{list}\{k}"), name);
+            of("WinGetInstallerType").filter(|t| t == "portable")?;
+            Some((of("InstallLocation")?.into(), of("WinGetPackageIdentifier")?))
+        };
+        keys(list).into_iter().filter_map(of).collect()
     }
 
     pub fn language() -> String {
@@ -671,6 +716,32 @@ mod tests {
         let got = (os::reg(&key, "Personal"), os::reg(&key, "Other"));
         run(&["delete", &key, "/f"]);
         assert_eq!(got, (Some(r"%USERPROFILE%\Données d'été".into()), None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_winget_installed_is_in_its_list() {
+        let list = format!(r"HKCU\Software\Quest1-SteamOS-test-winget-{}", std::process::id());
+        let run = |args: &[&str]| assert!(quiet("reg").args(args).output().unwrap().status.success());
+        let add = |key: &str, name: &str, value: &str| run(&["add", &format!(r"{list}\{key}"), "/v", name, "/d", value, "/f"]);
+        // as it writes them, and one that an installer of its own put there
+        for (key, kind, id) in [("a.b_source", "portable", "a.b"), ("c.d_source", "portable", "c.d"), ("{0F}", "msi", "e.f")] {
+            add(key, "WinGetInstallerType", kind);
+            add(key, "WinGetPackageIdentifier", id);
+            add(key, "InstallLocation", &format!(r"C:\é\{key}"));
+        }
+        add("other", "InstallLocation", r"C:\other");
+        let got = os::winget_in(&list);
+        run(&["delete", &list, "/f"]);
+        assert_eq!(got, [(r"C:\é\a.b_source".into(), "a.b".to_string()), (r"C:\é\c.d_source".into(), "c.d".into())]);
+        assert!(os::winget_in(&list).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_program_needs_nothing_that_windows_lacks() {
+        // Visual C++'s runtime is not in Windows: 0.1.1 asked for VCRUNTIME140.dll, and does not start on a PC without it (.cargo/config.toml)
+        const { assert!(cfg!(target_feature = "crt-static")) };
     }
 
     #[cfg(windows)]

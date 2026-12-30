@@ -2,6 +2,7 @@
 //! told what happens through a `Tell`.
 pub mod agent;
 pub mod backup;
+pub mod cable;
 pub mod critical;
 #[cfg(test)]
 pub mod fake;

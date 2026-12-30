@@ -26,6 +26,38 @@ fn bundle_of(program: &Path) -> Option<PathBuf> {
     program.ancestors().nth(3).filter(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf)
 }
 
+/// The package that this app is, when winget put it there. That one alone replaces it then: a program that is not the file it installed any more
+/// is "modified", and winget neither updates nor removes it.
+#[cfg(windows)]
+pub fn winget() -> Option<String> {
+    package_of(&program().ok()?, crate::sys::winget_programs())
+}
+
+#[cfg(not(windows))]
+pub fn winget() -> Option<String> {
+    None
+}
+
+/// Whose folder is this program in? Not by its own name: winget starts it by the command's, a link to it or a second name of the same file.
+#[cfg(any(windows, test))]
+fn package_of(program: &Path, installed: Vec<(PathBuf, String)>) -> Option<String> {
+    let real = program.canonicalize().ok()?;
+    installed.into_iter().find(|(d, _)| d.canonicalize().is_ok_and(|d| Some(d.as_path()) == real.parent())).map(|p| p.1)
+}
+
+/// The later version that winget has of this package. A release comes there some days after it is out: until then there is nothing to say.
+pub fn at_winget(package: &str) -> Option<String> {
+    let r = web::release(web::Channel::Stable).ok().filter(|r| web::later(&r.tag, crate::VERSION))?;
+    web::small(&manifest(package, &r.tag), 1 << 16).is_ok().then_some(r.tag)
+}
+
+/// Where winget's list of packages has this version of one.
+fn manifest(package: &str, version: &str) -> String {
+    let first = package.chars().next().unwrap_or('_').to_lowercase();
+    let folder = package.replace('.', "/");
+    format!("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{first}/{folder}/{version}/{package}.yaml")
+}
+
 /// A build of the test version says the commit it was made from (prebuilt.yml): "test-20e3696".
 fn built_to_test(version: &str) -> Option<&str> {
     version.strip_prefix("test-")
@@ -43,7 +75,7 @@ pub fn tests(s: &Settings) -> bool {
 
 /// The version of its channel that this app is to become, if it is not that one.
 pub fn wanted(s: &Settings) -> Option<Release> {
-    if crate::VERSION == "dev" {
+    if crate::VERSION == "dev" || winget().is_some() {
         return None;
     }
     let test = tests(s);
@@ -69,10 +101,13 @@ pub fn is_new(kept: bool, ran: &str, version: &str) -> bool {
 /// Fetches the release's app beside this one and takes its place. The old one stays as .old until the next start: Windows does not
 /// let a running program go.
 pub fn replace(r: &Release, told: impl Fn(u64, u64)) -> Res<()> {
-    replace_at(&own()?, r, told)
+    replace_at(&own()?, winget(), r, told)
 }
 
-fn replace_at(me: &Path, r: &Release, told: impl Fn(u64, u64)) -> Res<()> {
+fn replace_at(me: &Path, winget: Option<String>, r: &Release, told: impl Fn(u64, u64)) -> Res<()> {
+    if let Some(p) = winget {
+        return Err(other(format!("installed by winget, which updates it: {p}")));
+    }
     let (url, size, sum) = r.app.clone().ok_or_else(|| other("no app in this release"))?;
     let new = me.with_extension("new");
     web::download(&url, &new, &sum, &Stop::default(), |d| told(d, size))?;
@@ -149,6 +184,34 @@ mod tests {
     }
 
     #[test]
+    fn what_winget_installed_is_replaced_by_winget_only() {
+        let d = std::env::temp_dir().join(format!("q1app-test-winget-{}", std::process::id()));
+        let (ours, own) = (d.join("someone.app_source"), d.join("Downloads"));
+        std::fs::create_dir_all(&ours).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        for p in [ours.join("App.exe"), own.join("App.exe")] {
+            std::fs::write(p, "old").unwrap();
+        }
+        // (the command's name, beside it)
+        std::fs::hard_link(ours.join("App.exe"), ours.join("app-command.exe")).unwrap();
+        let list = || vec![(PathBuf::new(), "no.folder".into()), (d.join("gone"), "gone.app".into()), (ours.clone(), "someone.app".to_string())];
+        assert_eq!(package_of(&ours.join("App.exe"), list()).as_deref(), Some("someone.app"));
+        assert_eq!(package_of(&ours.join("app-command.exe"), list()).as_deref(), Some("someone.app"));
+        assert_eq!(package_of(&own.join("App.exe"), list()), None, "the same program, downloaded by hand");
+        let r = Release { app: Some((serve(b"new version"), 11, web::hex(&Sha256::digest(b"new version")))), ..Default::default() };
+        assert!(replace_at(&ours.join("App.exe"), Some("someone.app".into()), &r, |_, _| {}).is_err());
+        assert_eq!(std::fs::read(ours.join("App.exe")).unwrap(), b"old");
+        assert!(!ours.join("App.new").exists() && !ours.join("App.old").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn wingets_list_has_a_folder_for_each_version() {
+        let at = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/";
+        assert_eq!(manifest("Some-One.App", "0.1.2"), format!("{at}s/Some-One/App/0.1.2/Some-One.App.yaml"));
+    }
+
+    #[test]
     fn each_channel_has_its_app() {
         let of = |tag: &str| Release { tag: tag.into(), app: Some((String::new(), 1, "aa".into())), ..Default::default() };
         let becomes = |tag: &str, version: &str, last: &str, own: &str| super::becomes(&of(tag), tag == "test", version, last, || own.into());
@@ -180,9 +243,9 @@ mod tests {
         std::fs::write(&me, "old").unwrap();
         let url = serve(b"new version");
         let of = |sum: &str| Release { app: Some((url.clone(), 11, sum.into())), ..Default::default() };
-        assert!(replace_at(&me, &of("00"), |_, _| {}).is_err());
+        assert!(replace_at(&me, None, &of("00"), |_, _| {}).is_err());
         assert_eq!(std::fs::read(&me).unwrap(), b"old");
-        replace_at(&me, &of(&web::hex(&Sha256::digest(b"new version"))), |_, _| {}).unwrap();
+        replace_at(&me, None, &of(&web::hex(&Sha256::digest(b"new version"))), |_, _| {}).unwrap();
         assert_eq!(std::fs::read(&me).unwrap(), b"new version");
         assert_eq!(std::fs::read(d.join("app.old")).unwrap(), b"old");
         std::fs::remove_dir_all(d).unwrap();

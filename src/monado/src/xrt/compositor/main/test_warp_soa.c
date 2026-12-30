@@ -58,10 +58,10 @@ main(void)
 		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
 		                                {rnd(-0.2f, 0.2f), rnd(-0.2f, 0.2f), -1}},
 		                          .radius = round & 1 ? rnd(1.2f, 3) : 0, .s = {0.5f, rnd(0.5f, 1.5f)}, .t = {0.5f, rnd(-2, -1)}};
-		q1_soa_page_mask(&f, p.rect, page, N);
+		q1_soa_page_mask(&f, p.rect, 1216, 1344, page, N);
 		q1_soa_page(&p, &f, &o, 0, N);
 		for (int i = 0; i < N; i++) {
-			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
+			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect, 1216, 1344));
 			for (int k = 0; k < 3; k++) {
 				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
 				float uv[2];

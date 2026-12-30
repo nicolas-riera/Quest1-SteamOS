@@ -1,0 +1,16 @@
+Test only, for a kernel built for QEMU (tools/build-boot.sh vm), whose machine has one kind of CPU: CPU 1 says that it has neither
+AES nor SHA2. What programs are told then (kernel/cpuid_emul.c, tools/vm/fexcheck.sh) must be without them on every CPU. The kernel
+warns of a "feature variation", as it should: read fexcheck's own lines.
+
+diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
+--- a/arch/arm64/kernel/cpuinfo.c
++++ b/arch/arm64/kernel/cpuinfo.c
+@@ -234,6 +234,8 @@
+ 	info->reg_id_aa64dfr0 = read_cpuid(SYS_ID_AA64DFR0_EL1);
+ 	info->reg_id_aa64dfr1 = read_cpuid(SYS_ID_AA64DFR1_EL1);
+ 	info->reg_id_aa64isar0 = read_cpuid(SYS_ID_AA64ISAR0_EL1);
++	if (smp_processor_id() == 1)
++		info->reg_id_aa64isar0 &= ~0xf0f0ULL;
+ 	info->reg_id_aa64isar1 = read_cpuid(SYS_ID_AA64ISAR1_EL1);
+ 	/*
+ 	 * Explicitly mask out 16KB granule since we donot

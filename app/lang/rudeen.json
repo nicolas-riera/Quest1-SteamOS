@@ -47,6 +47,7 @@
  "app-update": "The app is updating, touch nothing, dumbass",
  "app-update-get": "Downloading version {0}",
  "app-update-restart": "The app is restarting, wait two damn seconds",
+ "app-update-winget": "Version {0} of the app is out, type this yourself, dumbass: {1}",
  "app-updated": "The app was updated to version {0}, you're welcome, dumbass",
  "driver-missing": "You don't even have the headset's driver, dumbass",
  "driver-text": "Windows needs it to see your headset over USB. It is Meta's official driver, downloaded from their site. You don't need to understand it, just click and shut up.",
