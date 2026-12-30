@@ -235,6 +235,21 @@ On the headset with it (layer and shim replaced by hand, 2026-12-30): the window
 was available went from 1260 to 120 MB, `q1-memguard` ended the game, and ssh had not answered for 50 s. OpenGL loads the same menu in 200 to 280 MB. So OpenGL stays what
 XNA games are given; what Vulkan needs the memory for was not looked into.
 
+## Starting: Wine ran twice for each start (2026-12-30)
+
+Between Steam's command and the first line of a PC game's own program there are 29 to 38 s. A list of every process of a start (panels off, a small program of ours in Terraria's place):
+
+| from, to (s) | |
+| --- | --- |
+| 1.5 to 18.3 | `iscriptevaluator.exe legacycompat\evaluatorscript_105600.vdf`: Steam's container (6 s), then Wine from its start to its end (11 s) |
+| 18.3 to 20.4 | Steam |
+| 20.4 to 24.8 | the container again, for the game |
+| 24.8 to 31 | Proton's script, Wine, its desktop; then the program |
+
+The first is the game's install script (`installscript.vdf`): a few registry values, and Microsoft's .NET and XNA if a registry key says that they are not there. On Windows Steam does it at the installation; with Proton it does it
+before every start, and there is nothing left to do from the second one on. `q1-proton` notes each time that it went to its end, in the game's `compatdata` folder, and after two with the same script and the same Proton it ends at once
+(`script_done`). A changed script, another version of Proton or a new prefix begin anew. The container's start stays: Steam starts our tool inside it. A game without an install script had none of this.
+
 ## Starting: a 32-bit game's translated code is thrown away at each start, and keeping it did not help (2026-12-30)
 
 FEX has a cache on disk since 2609: each block of x86 code that it translated, with the hash of the code it came from (128 bits, checked again before the block is used). It works in Wine for
