@@ -38,6 +38,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 
 - Encore: older games made with Unity, such as POKER VR, no longer stay black as they start
 - Encore: games that open many files load faster: Pistol Whip is at its menu after 80 seconds instead of 110
+- Encore: a game no longer stands still for half a second or more right after its first picture (found by kd00r)
 - Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
 - A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
 - The play area's walls no longer stay almost invisible while the headset knows where it is

@@ -2137,6 +2137,17 @@ def test_the_garbage_of_the_start_is_not_left_for_the_first_song():
     assert '"-XX:MaxHeapFreeRatio=40"' in code
 
 
+def test_the_first_picture_does_not_stand_still_under_the_start_s_garbage():
+    """patches/24: collected at the first picture, that one stood still for 0.4 to 2.5 s (2026-12-30). It begins with the session, seconds before,
+    and the first picture is not handed over while it runs, for 3 s at most; nobody waits for it with the session's lock held."""
+    code = added("24-java-garbage.patch")
+    assert 'log::info("xr", "Host xrBeginSession result={}", int(result)), java::collect_start_garbage();' in code
+    assert code.count("collect_start_garbage()") == 3 and "frame_index == 1" not in (GAMES / "patches/24-java-garbage.patch").read_text(encoding="utf-8")
+    wait = code[code.index("if (!frame_index) {"):]
+    assert wait.index("mutex.unlock();") < wait.index("java::await_start_garbage();") < wait.index("mutex.lock();")
+    assert "start_done.wait_for(lock, std::chrono::seconds(3)" in code
+
+
 @posix
 def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
     """encore/eye_size.h, Beat Saber's own case played back: known by 1.206, started, ended while it showed its start (1008 wide),
