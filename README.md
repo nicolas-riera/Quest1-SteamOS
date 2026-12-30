@@ -34,6 +34,7 @@ Wi-Fi are driven natively.
 - **OpenGL games on the graphics chip**: Geometry Dash went from 24 to 59 pictures a second
 - **About 400 MB more memory for your games**, out of the headset's 4 GB
 - **The Steam Frame's own performance overlay**, in VR and on flat games
+- **Scroll with your bare hands** in the menus: pinch your thumb and middle finger, then move up or down. And each controller shows its side and battery on its handle
 
 And [everything that was fixed](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest).
 
@@ -64,7 +65,7 @@ And [everything that was fixed](https://github.com/nicolas-riera/Quest1-SteamOS/
 | --- | --- |
 | Boot | SteamOS with systemd, no Android underneath; the Steam Frame's logo and boot animation ([frame-mode](docs/frame-mode.md)) |
 | Steam Frame mode | Steam sees the headset as a Steam Frame; its VR UI is the main panel ([frame-mode](docs/frame-mode.md)) |
-| Hand tracking | Hands, pinch to click, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
+| Hand tracking | Hands, pinch to click, thumb and middle finger to scroll, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream, and a dark view where the controllers' lights shine ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height found by itself, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
 | Quick menu | Performance tab, with the Steam Frame's own overlay, and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
