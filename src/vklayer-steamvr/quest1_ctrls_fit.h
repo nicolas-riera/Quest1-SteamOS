@@ -233,6 +233,29 @@ static inline bool q1k_is_beam(const float lo[3], const float hi[3])
 	       fabsf(hi[2]) < 0.01f;
 }
 
+//! A laser that would fill an eye's picture: `ray` places it in the view of the middle between the eyes, `eye` is where each sits from there. It is a few millimetres
+//! wide and starts at a hand, so it has nothing to do nearer than this to an eye, nor any wider: as SteamVR recentres its room, one of its frames has the
+//! laser at its place in the old room, seen from the new one (2026-12-30, #303), and that can be anywhere. Not a number: true
+#define Q1K_FACE_M 0.07f
+#define Q1K_WIDE_M 0.03f
+static inline bool q1k_in_face(const float ray[12], const float eye[2][3])
+{
+	const float d[3] = {-ray[2], -ray[6], -ray[10]}, dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+	for (int c = 0; c < 2; c++)
+		if (!(ray[c] * ray[c] + ray[4 + c] * ray[4 + c] + ray[8 + c] * ray[8 + c] < Q1K_WIDE_M * Q1K_WIDE_M))
+			return true;
+	for (int e = 0; e < 2; e++) {
+		const float o[3] = {ray[3] - eye[e][0], ray[7] - eye[e][1], ray[11] - eye[e][2]};
+		float k = dd > 0 ? -(o[0] * d[0] + o[1] * d[1] + o[2] * d[2]) / dd : 0, off = 0;
+		k = k < 0 ? 0 : k > 1 ? 1 : k;
+		for (int r = 0; r < 3; r++)
+			off += (o[r] + k * d[r]) * (o[r] + k * d[r]);
+		if (!(off > Q1K_FACE_M * Q1K_FACE_M))
+			return true;
+	}
+	return false;
+}
+
 //! How far m's origin is from p
 static inline float q1k_off(const float m[12], const float p[3])
 {

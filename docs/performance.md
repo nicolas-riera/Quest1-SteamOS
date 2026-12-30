@@ -4,6 +4,21 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-30: the whole view blue as the room is recentred, the laser a metre wide (#303)
+
+Worn, with the dashboard open: at each recentre the laser "went into the face" for half a second and the whole view was blue.
+
+**Cause, in the layer's own picture of the controllers** (`quest1_ctrls.c`). A frame's controller sits in its hand by the frame with the least motion (the seat), and what differs from that is the same for all of the hand's parts: the largest of them is
+brought to the seat, the others go along. As SteamVR recentres its room it leaves the controllers' models out of two or three frames and draws the laser alone. The laser was the largest part then, so it was put where the model sits, with the model's
+size: a unit cylinder, a metre wide and a metre long, from the hand on. That stayed until the next frame whose parts were all known, which is longer the longer SteamVR takes for the frames of a recentre.
+
+**Fix.** Only a model is brought to the seat; a laser without one stays where its hand has it. And whatever the reason, a laser that comes within 7 cm of an eye or is wider than 3 cm is drawn by nobody (`q1k_in_face`), neither by the layer nor in
+SteamVR's frame, and the layer's log says so with its measures.
+
+**Measured on the headset** (unworn, panels on, two controllers simulated by the driver, the head turned and moved by a test build, four recentres with the dashboard open): with the second half of the fix alone, the log had five pictures or more with a laser of
+1000.0 mm, one frame after the room moved, from a list with one part. With both, none, and the laser was in 90 pictures a second all along. SteamVR's own frames had the laser more than 0.48 m from the eyes in each of 1695 frames
+around such recentres, by its button and by its API: it was never SteamVR's. `test_ctrls_gpu.c` has the frame with the laser alone: 1000 mm wide and 60 mm off without the fix. Left: worn.
+
 ## 2026-12-30: the dark line on Steam's page, the part of it that was left (#256)
 
 The owner still saw a thin black rectangle that moves with the head on a version that has the fix of 2026-12-26 (below). With the head still, pictures of the panels
