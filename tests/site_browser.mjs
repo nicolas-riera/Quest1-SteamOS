@@ -97,7 +97,9 @@ try {
       else failures.push(...bad.map((b) => `${at}: ${b}`));
     }
   }
-  await send('Browser.close');
+  // It may be gone before it answers: nothing would be left to wait for then, and node ends with 13 (2026-12-30)
+  const gone = new Promise((r) => (socket.onclose = r));
+  await Promise.race([send('Browser.close'), gone, sleep(5000)]);
 } catch (error) {
   failures.push(String(error));
 } finally {
