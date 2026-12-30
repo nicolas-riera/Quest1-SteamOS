@@ -66,7 +66,7 @@ main(void)
 		}
 		struct q1d_stream_half where = {.uv = {0, 0, 1, 1}};
 		memcpy(where.h, h, sizeof(h));
-		q1_soa_picture(&where, &at, &on, false, NV);
+		q1_soa_picture(&where, &at, &on, false, (NV + 3) & ~3);
 		for (int n = 0; n < NV; n++) { // each place, by its direction in the world
 			const float d[3] = {tan[0] + at.u[0][n] * (tan[1] - tan[0]), tan[2] + at.v[0][n] * (tan[3] - tan[2]), -1};
 			float w[3], e[3];
@@ -114,7 +114,7 @@ main(void)
 		memset(cells, 0, sizeof(cells));
 		CHECK(q1_ctrls_cells(&on, cells, w, H, all, 6 * GRID * GRID, idx) == 0 && !q1_ctrls_bounds(cells, w, H, used));
 		const float was = on.v[1][7];
-		q1_ctrls_half(&on, 1, NV);
+		q1_ctrls_half(&on, 1, (NV + 3) & ~3);
 		CHECK(fabsf(on.v[1][7] - 0.5f * (was + 1)) < 1e-6f);
 	}
 	printf(fails ? "%d checks failed\n" : "ok\n", fails);

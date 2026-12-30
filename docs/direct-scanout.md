@@ -676,7 +676,7 @@ Not checked: the headset, worn or in pictures of the panels.
 **The lens' edge walked.** The panel's corners lie beyond the eye's field and are black. In the warp's cells across that edge only the inner corners were clamped to the render, so on a turn the black began at them, up to a cell (36 x 40
 pixels) too soon, and on the opposite side the render went on past the edge. Both followed each vsync's turn: a black edge that trembles, in everything.
 
-Where the edge lies is the lens' alone. Those cells are cut there once now, when the warp is made (`quest1_warp_split.h`): 1258 whole cells and 549 pieces, and nothing else is ever drawn. A piece inside of the edge turns as any cell, clamped to the render. The
+Where the edge lies is the lens' alone. Those cells are cut there once now, when the warp is made (`quest1_warp_split.h`): 1258 whole cells and 555 pieces, and nothing else is ever drawn. A piece inside of the edge turns as any cell, clamped to the render. The
 three colours end one after the other there (the lens' chromatic aberration), and in that fringe, less than a cell wide, a piece keeps its unturned place along the axis that ends: each colour ends on the pixel it ends on with the head still. What the
 fringe shows is a frame's turn behind the rest, which no cut can hide without twice the vertices (tried: 1940 more, for the grid's 1681).
 
@@ -697,10 +697,28 @@ would have needed work in every pixel's shader, and dimmed what is still right.
 
 With the head still a frame is the same picture, to a rounding of 1 of 255. A picture under it is a little better: in the cells across the edge it was drawn out towards the corners (206,000 values off from the frame's own, 52,000 now).
 
-**What it costs.** The same shaders. Cells of a panel drawn for a game under an empty frame, a turn of 2 degrees, in cells of 36 x 40 pixels: 1236 with the inner shader and 188 with the general one before, 1246 and 154 now; 1424 and 1400 in all. These are
-1807 cells and pieces for 1424 cells, and 657 more vertices for the CPU to turn, less 330 or so of the grid that nothing shows: on the PC the two meshes of a panel took 57 us for 46. The headset's time (`mesh` in the warp's statistics) was not measured.
+**On the headset** (90 Hz, the dashboard with Steam's page, no room view, the picture turned by 0.5 to 5 degrees): the black pixels at a panel's edge that change with the turn went from 6,000 to 42,000, the more the further, to 2,100 to 5,000 at any
+angle, a part of them dark things in the picture. But the mesh, which the CPU makes for each vsync, took (turned by 1 degree) 1.07 to 1.11 ms for 0.68 to 0.71 (1.40 for 0.89 at low clocks), and the GPU 3.64 ms for 3.5.
 
-Tests: `test_warp_split.c` (the pieces cover what shows once, and each colour ends at the same points), `test_warp_edge.c` and `test_warp_soa.c` (the reach), `test_edge_fill.c`. Not checked: the headset, worn or in pictures of the panels.
+**The mesh's time taken back.** There were 657 more vertices, 330 of the grid's that nothing shows were still turned, and with a count that is not known when it is built, gcc no longer unrolled the loops. Now:
+- only the vertices that a cell or a piece has are kept, the grid's in their rows and then the cuts': 2100, of which 1335 are the grid's;
+- the turn of the head is made four vertices at a time as the rest is (`q1_soa_turn`). One by one it was half of the mesh's time;
+- the places are made as arrays at once and go into the vertex buffer in whole registers (`q1_soa_store`). They were written as vertices, read back into arrays, written as vertices and copied;
+- every count is a multiple of four, and each loop says so: no scalar rest. All of them are NEON in gcc 14's code for arm64;
+- a panel's texture coordinates are made for the pieces that show some of it, no longer for all of them.
+
+One panel's work, `warp_half` as it stands, on the PC (`test_warp_half.c`, which is a bench too), us:
+
+| | Before the edge was cut | Cut | Now |
+| --- | ---: | ---: | ---: |
+| the home with Steam's page | 70 | 103 | 51 |
+| a game, the menu closed | 48 | 70 | 32 |
+| a stream with Steam's page | 73 | 121 | 57 |
+| a game and two controllers | 73 | 104 | 60 |
+
+The pieces end where the last colour does, too: what is black beyond it is no longer shaded. The GPU draws 1343 cells' worth of a panel for the 1412 to 1429 before the edge was cut and 1400 at first, in 1258 whole cells and 555 pieces. The shaders are the same. This version was not measured on the headset.
+
+Tests: `test_warp_split.c` (the pieces cover what shows once, and each colour ends at the same points), `test_warp_half.c` (every vertex and list that a warp gets), `test_warp_edge.c` and `test_warp_soa.c` (the reach), `test_edge_fill.c`. Not checked: worn.
 
 ## 2026-12-18: a jump of the tracking is not turned in lens mode (#117)
 

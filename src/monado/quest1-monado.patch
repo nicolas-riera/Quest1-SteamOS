@@ -414,7 +414,7 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..89997ba
+index 0000000..a26dcae
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
 @@ -0,0 +1,1633 @@
@@ -734,7 +734,7 @@ index 0000000..89997ba
 +	uint32_t hud_mesh[2];   //!< the render's size that the head-locked overlays' meshes (no rotation) in the vertex buffer were made for; 0: none yet
 +	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 +	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
-+	float *hud_cpu;
++	struct q1_soa *hud_cpu;
 +	//! Steam Link VR's picture under the frame (warp_render): one set per half (the frame, the picture, the head-locked
 +	//! overlays: written for each warp, which waits for the GPU)
 +	VkDescriptorSetLayout comp_dsl;
@@ -5248,10 +5248,10 @@ index 0000000..b91003c
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..6448bbc
+index 0000000..e809d02
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1626 @@
+@@ -0,0 +1,1561 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5550,27 +5550,6 @@ index 0000000..6448bbc
 +	out[2] = 1.006f + 0.020f * rsq;
 +}
 +
-+//! Of one vertex of a mesh (v: its WARP_VTX_FLOATS), where each colour channel's place lies in the buffer it reads:
-+//! bit 4k + e set when channel k is beyond edge e (0 left, 1 right, 2 top, 3 bottom) with a margin for the bilinear
-+//! taps that still reach in from there (a place behind the eye, -10, is beyond the left edge); bit 12 when all three
-+//! are 3 texels or more inside it. Computed once per vertex, combined per cell: per cell and corner, the same tests
-+//! took ~2 ms of the warp thread's CPU a vsync (2026-12-04). Made by warp_build_mesh as it writes the vertex: a pass of
-+//! its own over the mesh, read back from memory, was ~14 % of the vsync thread's CPU (2026-12-05).
-+static inline uint16_t
-+warp_vertex_mask(const float *v)
-+{
-+	const float out = 0.004f, in = 0.002f; // ~6 and 3 texels of the eye's render
-+	uint16_t m = 1u << 12;
-+	for (int k = 0; k < 3; k++) {
-+		const float u = v[2 + 2 * k], w = v[3 + 2 * k];
-+		m |= (uint16_t)(((u < -out) | (u > 1.0f + out) << 1 | (w < -out) << 2 | (w > 1.0f + out) << 3) << (4 * k));
-+		if (u < in || u > 1.0f - in || w < in || w > 1.0f - in) {
-+			m &= (uint16_t)~(1u << 12);
-+		}
-+	}
-+	return m;
-+}
-+
 +//! Each half's cells, cut at the lens' edge (quest1_warp_split.h), and what they were made for: warp_build_mesh makes them, for its own half
 +static struct q1_split warp_split[2];
 +static struct
@@ -5580,15 +5559,9 @@ index 0000000..6448bbc
 +} warp_split_for[2];
 +_Static_assert(WARP_GRID == Q1_SPLIT_GRID, "the grid's cells are quest1_warp_split.h's");
 +
-+//! The mesh of one half buffer (h) of the output: WARP_VTX_FLOATS per vertex, x y (NDC) then u v (texture
-+//! coordinates) for red, green and blue.
-+//! D->lens: each vertex's view direction per channel through the lens model, turned by `delta`, projected into
-+//! the undistorted eye image (its tangent extent). Else the layer's image is already lens-corrected: the
-+//! direction goes back through the inverse lens model (green only, the same coordinates for the 3 channels).
-+//! mask: each vertex's warp_vertex_mask. The grid's vertices, then those of warp_split[h]: WARP_NV + warp_split[h].n of both.
++//! Each vertex's direction through the lens, by colour, x and y as tangents: what does not change with the head
 +static void
-+warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, float *out,
-+                uint16_t *mask)
++warp_lens_dirs(int h, float (*dir)[6])
 +{
 +	const int view = 1 - h; // half 0 (x = 0) is the right eye, view 1
 +	const float sx = view == 0 ? -1.0f : 1.0f;
@@ -5598,130 +5571,93 @@ index 0000000..6448bbc
 +	q1_decenter_shift_m(view, shift);
 +	const float lens_x = sx * Q1_LENS_TO_SCREEN_X - shift[0];
 +	const float lens_y = Q1_LENS_TO_SCREEN_Y - shift[1];
-+	// each vertex's view direction through the lens does not change: computed once per half. The three channels'
-+	// directions differ only by a scale of their x and y (q1_chroma): kept as green's and the scales.
-+	static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][2], chroma[2][(WARP_GRID + 1) * (WARP_GRID + 1)][3];
-+	static bool have_dirs[2];
-+	lens_inverse_init();
-+	if (!have_dirs[h]) {
-+		for (int j = 0; j <= WARP_GRID; j++) {
-+			for (int i = 0; i <= WARP_GRID; i++) {
-+				float u = 1.0f - (float)i / WARP_GRID, v = 1.0f - (float)j / WARP_GRID;
-+				float x = ((u - 0.5f) * Q1_PANEL_W_M + lens_x) / Q1_METERS_PER_TAN_ANGLE;
-+				float y = ((0.5f - v) * Q1_PANEL_H_M + lens_y) / Q1_METERS_PER_TAN_ANGLE;
-+				float rsq = x * x + y * y, s = q1_catmull_rom10(rsq);
-+				const int n = j * (WARP_GRID + 1) + i;
-+				dirs[h][n][0] = x * s;
-+				dirs[h][n][1] = y * s;
-+				q1_chroma(rsq, chroma[h][n]);
++	for (int j = 0; j <= WARP_GRID; j++) {
++		for (int i = 0; i <= WARP_GRID; i++) {
++			float u = 1.0f - (float)i / WARP_GRID, v = 1.0f - (float)j / WARP_GRID;
++			float x = ((u - 0.5f) * Q1_PANEL_W_M + lens_x) / Q1_METERS_PER_TAN_ANGLE;
++			float y = ((0.5f - v) * Q1_PANEL_H_M + lens_y) / Q1_METERS_PER_TAN_ANGLE;
++			float rsq = x * x + y * y, s = q1_catmull_rom10(rsq), chroma[3];
++			q1_chroma(rsq, chroma);
++			for (int k = 0; k < 3; k++) {
++				dir[j * (WARP_GRID + 1) + i][2 * k] = chroma[k] * (x * s);
++				dir[j * (WARP_GRID + 1) + i][2 * k + 1] = chroma[k] * (y * s);
 +			}
 +		}
-+		have_dirs[h] = true;
 +	}
-+	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
-+	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
++}
++
++//! Without the lens: the layer's image is already lens-corrected, and each direction goes back through the inverse lens model (green only, the
++//! same place for the three colours)
++static void
++warp_build_plain(int h, const float (*rows)[9], struct q1_soa *out)
++{
++	const struct q1_split *split = &warp_split[h];
++	const int view = 1 - h;
++	float shift[2];
++	q1_decenter_shift_m(view, shift);
++	const float lens_x = (view == 0 ? -1.0f : 1.0f) * Q1_LENS_TO_SCREEN_X - shift[0], lens_y = Q1_LENS_TO_SCREEN_Y - shift[1];
++	for (int j = 0; j <= WARP_GRID; j++) {
++		const float *m = rows[j];
++		for (int n = split->start[j]; n < (j < WARP_GRID ? split->start[j + 1] : split->n); n++) {
++			const float x = split->tx[1][n], y = split->ty[1][n];
++			const float r[3] = {m[0] * x + m[1] * y - m[2], m[3] * x + m[4] * y - m[5], m[6] * x + m[7] * y - m[8]};
++			float u = -10.0f, v = -10.0f; // behind the eye: black
++			if (r[2] < -0.05f) {
++				float x2, y2;
++				lens_inverse(-r[0] / r[2], -r[1] / r[2], &x2, &y2);
++				u = 0.5f - (x2 * Q1_METERS_PER_TAN_ANGLE - lens_x) / Q1_PANEL_W_M;
++				v = 0.5f + (y2 * Q1_METERS_PER_TAN_ANGLE - lens_y) / Q1_PANEL_H_M;
++			}
++			for (int k = 0; k < 3; k++) {
++				out->u[k][n] = u, out->v[k][n] = v;
++			}
++		}
++	}
++	q1_soa_extremes(out, split->n);
++}
++
++//! Where each vertex of one half buffer (h) of the output (warp_split[h]) lies in the frame's buffer, for red, green and blue.
++//! D->lens: each vertex's view direction per colour through the lens model, turned by the head's rotation since the frame (delta_top to delta_bot), projected into
++//! the undistorted eye image (its tangent extent), upright, the top of the view in the first row; and never beyond it: what a fast turn uncovers takes its edge
++//! (quest1_warp_edge.h).
++static void
++warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, struct q1_soa *out)
++{
++	lens_inverse_init();
 +	const float half[2] = {0.5f / (float)D->in_w, 0.5f / (float)D->in_h}; // (of the buffer that every channel's tap reads)
-+	struct q1_split *split = &warp_split[h];
-+	const float tan[4] = {tl, tr, tu, td};
++	const float tan[4] = {D->tan_l[h], D->tan_r[h], D->tan_u[h], D->tan_d[h]};
 +	const int lens = D->lens ? 2 : 1;
 +	if (warp_split_for[h].lens != lens || memcmp(warp_split_for[h].tan, tan, sizeof(tan)) != 0 ||
 +	    memcmp(warp_split_for[h].half, half, sizeof(half)) != 0) {
++		static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][6];
 +		warp_split_for[h].lens = lens;
 +		memcpy(warp_split_for[h].tan, tan, sizeof(tan));
 +		memcpy(warp_split_for[h].half, half, sizeof(half));
++		warp_lens_dirs(h, dirs[h]);
 +		if (!D->lens) {
-+			q1_split_none(split);
-+		} else {
-+			static float still[2][WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-+			for (int n = 0; n < (WARP_GRID + 1) * (WARP_GRID + 1); n++) {
-+				float *v = still[h] + WARP_VTX_FLOATS * n;
-+				v[0] = 2.0f * ((float)(n % (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
-+				v[1] = 2.0f * ((float)(n / (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
-+				const float *dv = dirs[h][n], *c = chroma[h][n];
-+				const bool seen = q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
-+				for (int k = 0; k < 3; k++) {
-+					v[2 + 2 * k] = q1_warp_edge_fill((c[k] * dv[0] - tl) * sx_tan, seen, half[0]);
-+					v[3 + 2 * k] = q1_warp_edge_fill((tu - c[k] * dv[1]) * sy_tan, seen, half[1]);
-+				}
-+			}
-+			if (!q1_split_make(split, still[h], half)) {
-+				U_LOG_W("mdp: warp: the lens' edge is not cut: too many pieces");
-+			}
++			q1_split_none(&warp_split[h], (const float(*)[6])dirs[h]);
++		} else if (!q1_split_make(&warp_split[h], (const float(*)[6])dirs[h], tan, half)) {
++			U_LOG_W("mdp: warp: the lens' edge is not cut: too many pieces");
 +		}
 +	}
-+	float turned[2][9]; // the first row's rotation, and the last one's
 +	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
-+	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
-+	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
-+	// rotation of (0, 0, -1): one rotation a vertex, then three multiply-adds and one division a channel.
++	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05), and one vertex after the other it was still
++	// half of the mesh's time (2026-12-30: four at a time now, q1_soa_turn). The row's rotation as a matrix.
++	float rows[WARP_GRID + 1][9];
 +	for (int j = 0; j <= WARP_GRID; j++) {
 +		// this row's rotation: rows are lit one after the other (MDP_SCAN_MS), the buffer's row 0 (NDC y -1) first
 +		float delta[4];
 +		quat_nlerp(delta_top, delta_bot, (float)j / WARP_GRID, delta);
 +		const float qx = delta[0], qy = delta[1], qz = delta[2], qw = delta[3];
-+		const float m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qz * qw), m02 = 2 * (qx * qz + qy * qw);
-+		const float m10 = 2 * (qx * qy + qz * qw), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qx * qw);
-+		const float m20 = 2 * (qx * qz - qy * qw), m21 = 2 * (qy * qz + qx * qw), m22 = 1 - 2 * (qx * qx + qy * qy);
-+		if (j == 0 || j == WARP_GRID) {
-+			memcpy(turned[j / WARP_GRID], (const float[9]){m00, m01, m02, m10, m11, m12, m20, m21, m22}, sizeof(turned[0]));
-+		}
-+		for (int i = 0; i <= WARP_GRID; i++) {
-+			float fx = (float)i / WARP_GRID, fy = (float)j / WARP_GRID;
-+			const int n = j * (WARP_GRID + 1) + i;
-+			float *vtx = out + WARP_VTX_FLOATS * n;
-+			vtx[0] = 2.0f * fx - 1.0f;
-+			vtx[1] = 2.0f * fy - 1.0f;
-+			if (!split->used[n]) { // (the panel never shows it: as if behind the eye, and beyond the render as its row's others are, q1_soa_rows)
-+				for (int k = 0; k < 3; k++) {
-+					vtx[2 + 2 * k] = -10.0f;
-+					vtx[3 + 2 * k] = j > WARP_GRID / 2 ? 10.0f : -10.0f;
-+				}
-+				mask[n] = 0;
-+				continue;
-+			}
-+			const float *dv = dirs[h][n];
-+			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
-+			// shown by the panel when the head does not turn: its turned place stays within the render, whose edge then
-+			// fills what a fast turn uncovers instead of the border's black (quest1_warp_edge.h)
-+			const bool seen = D->lens && q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
-+			for (int k = 0; k < 3; k++) {
-+				if (!D->lens && k != 1) {
-+					continue;
-+				}
-+				const float c = chroma[h][n][k];
-+				const float r[3] = {c * a[0] - m02, c * a[1] - m12, c * a[2] - m22};
-+				float tu_out = -10.0f, tv_out = -10.0f; // behind the eye: black
-+				if (r[2] < -0.05f) {
-+					const float iz = -1.0f / r[2];
-+					float tx = r[0] * iz, ty = r[1] * iz;
-+					if (D->lens) {
-+						// the undistorted image as vrcompositor leaves it in the half: upright, x along
-+						// the buffer's x, the top of the view (tu) in the first row
-+						tu_out = (tx - tl) * sx_tan;
-+						tv_out = (tu - ty) * sy_tan;
-+					} else {
-+						float x2, y2;
-+						lens_inverse(tx, ty, &x2, &y2);
-+						float su = (x2 * Q1_METERS_PER_TAN_ANGLE - lens_x) / Q1_PANEL_W_M + 0.5f;
-+						float sv = 0.5f - (y2 * Q1_METERS_PER_TAN_ANGLE - lens_y) / Q1_PANEL_H_M;
-+						tu_out = 1.0f - su;
-+						tv_out = 1.0f - sv;
-+					}
-+				}
-+				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half[0]);
-+				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half[1]);
-+			}
-+			if (!D->lens) {
-+				vtx[2] = vtx[6] = vtx[4];
-+				vtx[3] = vtx[7] = vtx[5];
-+			}
-+			mask[n] = warp_vertex_mask(vtx);
-+		}
++		const float m[9] = {1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw),
++		                    2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw),
++		                    2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)};
++		memcpy(rows[j], m, sizeof(m));
 +	}
-+	float *more = out + WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
-+	q1_split_turn(split, turned[0], turned[1], tl, tr, tu, td, half, more);
-+	for (int i = 0; i < split->n; i++) {
-+		mask[(WARP_GRID + 1) * (WARP_GRID + 1) + i] = warp_vertex_mask(more + WARP_VTX_FLOATS * i);
++	if (D->lens) {
++		q1_soa_turn(&warp_split[h], (const float(*)[9])rows, tan, half, out);
++	} else {
++		warp_build_plain(h, (const float(*)[9])rows, out);
 +	}
 +}
 +
@@ -6057,8 +5993,7 @@ index 0000000..6448bbc
 +	float rect[4];
 +};
 +
-+#define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
-+#define WARP_ALL Q1_SOA_N //!< a mesh's room: the grid's vertices, and those of warp_split
++#define WARP_ALL Q1_SOA_N //!< a mesh's room, in vertices (warp_split)
 +
 +//! An empty frame's cells (idx, n indices) put in two runs: first those that need nothing but the
 +//! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
@@ -6880,44 +6815,38 @@ index 0000000..6448bbc
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..2fe7af9
+index 0000000..2733220
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,756 @@
+@@ -0,0 +1,742 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
 +// the re-projection's rendering and snapshots.
 +
-+//! The part of the output the head-locked overlays' mesh (`mesh`, no rotation) maps from `rect` of their buffer: the
++//! The part of the output the head-locked overlays' mesh (`at`, no rotation) maps from `rect` of their buffer: the
 +//! cells whose texture coordinates (any channel) reach into it. Blending them over the whole panel cost ~2 ms of GPU
 +//! a vsync; SteamVR's HUD covers a small part of it. False when no cell does.
 +static bool
-+warp_hud_scissor(const struct mdp_direct *D, int h, const float *mesh, const float *rect, VkRect2D *out)
++warp_hud_scissor(const struct mdp_direct *D, int h, const struct q1_soa *at, const float *rect, VkRect2D *out)
 +{
 +	const float m = 0.01f; // texture coordinates: a margin for the quads' antialiased edges
 +	const float r0 = rect[0] - m, r1 = rect[1] - m, r2 = rect[2] + m, r3 = rect[3] + m;
 +	float x0 = 2, y0 = 2, x1 = -2, y1 = -2;
-+	for (uint32_t i = 0; i < warp_split[h].count; i += 6) {
-+		const uint16_t *q = warp_split[h].idx + i;
-+		const float *corner[4] = {mesh + WARP_VTX_FLOATS * q[0], mesh + WARP_VTX_FLOATS * q[1], mesh + WARP_VTX_FLOATS * q[2], mesh + WARP_VTX_FLOATS * q[4]};
++	const struct q1_split *split = &warp_split[h];
++	for (uint32_t i = 0; i < split->count; i += 6) {
++		const uint16_t *q = split->idx + i, corner[4] = {q[0], q[1], q[2], q[4]};
 +		float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
 +		for (int c = 0; c < 4; c++) {
-+			for (int k = 0; k < 3; k++) {
-+				u0 = fminf(u0, corner[c][2 + 2 * k]);
-+				u1 = fmaxf(u1, corner[c][2 + 2 * k]);
-+				v0 = fminf(v0, corner[c][3 + 2 * k]);
-+				v1 = fmaxf(v1, corner[c][3 + 2 * k]);
-+			}
++			u0 = fminf(u0, at->u0[corner[c]]), u1 = fmaxf(u1, at->u1[corner[c]]);
++			v0 = fminf(v0, at->v0[corner[c]]), v1 = fmaxf(v1, at->v1[corner[c]]);
 +		}
 +		if (u1 < r0 || u0 > r2 || v1 < r1 || v0 > r3) {
 +			continue;
 +		}
 +		for (int c = 0; c < 4; c++) {
-+			x0 = fminf(x0, corner[c][0]);
-+			x1 = fmaxf(x1, corner[c][0]);
-+			y0 = fminf(y0, corner[c][1]);
-+			y1 = fmaxf(y1, corner[c][1]);
++			x0 = fminf(x0, split->x[corner[c]]), x1 = fmaxf(x1, split->x[corner[c]]);
++			y0 = fminf(y0, split->y[corner[c]]), y1 = fmaxf(y1, split->y[corner[c]]);
 +		}
 +	}
 +	if (x1 < x0 || y1 < y0) {
@@ -6961,28 +6890,25 @@ index 0000000..2fe7af9
 +	const struct q1d_page *pg = J->pg;
 +	const int keyed = J->keyed;
 +	const size_t mesh_floats = WARP_VTX_FLOATS * WARP_ALL;
-+	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
-+	// write-combined); a set for each half: the two are made at once
++	// made in plain memory, and read again for the picture's and for the cells drawn (the vertex buffer is
++	// write-combined: q1_soa_store); a set for each half: the two are made at once
 +	static struct warp_half_mem
 +	{
-+		float cpu[WARP_VTX_FLOATS * WARP_ALL], made[WARP_VTX_FLOATS * WARP_ALL];
 +		struct q1_soa at, on; // (each vertex's places as arrays, quest1_warp_soa.h)
 +		uint16_t fmask[WARP_ALL], list[Q1_SPLIT_CELLS * 6];
 +		uint8_t imask[WARP_ALL], gmask[WARP_ALL];
 +	} mem[2];
 +	struct warp_half_mem *m = &mem[h];
-+	warp_build_mesh(D, h, J->delta_top, J->delta_bot, m->cpu, m->fmask);
++	warp_build_mesh(D, h, J->delta_top, J->delta_bot, &m->at);
 +	const struct q1_split *split = &warp_split[h];
-+	const int nv = WARP_NV + split->n;
-+	const size_t used = (size_t)nv * WARP_VTX_FLOATS * sizeof(float);
-+	memcpy(V->vptr + h * mesh_floats, m->cpu, used);
-+	q1_soa_from(&m->at, m->cpu, nv);
++	const int nv = split->n;
++	q1_soa_store(split, &m->at, V->vptr + h * mesh_floats, 0, nv);
++	q1_soa_well_in(&m->at, m->fmask, nv);
 +	const struct direct_buf *pic = J->pics[h];
 +	if (pic != NULL) {
 +		// (the edge drawn on, but not of a keyed picture: the room shows beyond it; nor of the home's surroundings, own_buf)
 +		q1_soa_picture(&st->half[h], &m->at, &m->on, !keyed && st->half[h].own_buf == 0, nv);
-+		q1_soa_to(&m->on, m->cpu, m->made, 0, nv);
-+		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, used);
++		q1_soa_store(split, &m->on, V->vptr + (4 + h) * mesh_floats, 0, nv);
 +		q1_soa_inner(&m->on, &st->half[h], m->imask, nv);
 +		for (int i = 0; st->empty && i < nv; i++) { // an empty frame's border: 3 texels inside its buffer
 +			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1) * 0x21);
@@ -7000,26 +6926,23 @@ index 0000000..2fe7af9
 +	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
 +	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
 +		q1_soa_page_mask(&m->at, pg->half[h].rect, (float)D->in_w, (float)D->in_h, m->gmask, nv);
-+		int from;
-+		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
-+		from *= WARP_GRID + 1;
-+		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
-+		V->page_density[h] = q1_soa_density(&m->on, m->gmask, WARP_GRID + 1, from / (WARP_GRID + 1), rows / (WARP_GRID + 1), (float)J->page->w,
-+		                                    (float)J->page->h, (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
-+		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
-+		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
-+		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
-+		// (and the pieces at the lens' edge, if one of them shows some of it)
-+		bool more = false;
-+		for (uint32_t i = split->whole; i < split->count && !more; i += 6) {
-+			const uint16_t *q = m->list + i;
-+			more = (m->gmask[q[0]] & m->gmask[q[1]] & m->gmask[q[2]] & m->gmask[q[4]] & 0xf) == 0;
++		float *to = V->vptr + (6 + h) * mesh_floats;
++		int row, first, last;
++		const int rows = q1_soa_rows(split, m->gmask, &row);
++		if (rows > 0) {
++			first = split->start[row] & ~3, last = split->start[row + rows];
++			const int count = (last - first + 3) & ~3;
++			q1_soa_page(&pg->half[h], &m->at, &m->on, first, count);
++			q1_soa_store(split, &m->on, to, first, count);
++			V->page_density[h] = q1_soa_density(split, &m->on, m->gmask, row, rows, (float)J->page->w, (float)J->page->h,
++			                                    (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
 +		}
-+		if (more) {
-+			q1_soa_page(&pg->half[h], &m->at, &m->on, WARP_NV, split->n);
-+			q1_soa_to(&m->on, m->cpu, m->made, WARP_NV, split->n);
-+			memcpy(V->vptr + (6 + h) * mesh_floats + WARP_NV * WARP_VTX_FLOATS, m->made + WARP_NV * WARP_VTX_FLOATS,
-+			       (size_t)split->n * WARP_VTX_FLOATS * sizeof(float));
++		// (and the pieces at the lens' edge that show some of it)
++		if (q1_soa_pieces(split, m->gmask, &first, &last)) {
++			first &= ~3;
++			const int count = (last + 1 - first + 3) & ~3;
++			q1_soa_page(&pg->half[h], &m->at, &m->on, first, count);
++			q1_soa_store(split, &m->on, to, first, count);
 +		}
 +		V->ncull[h] = q1_page_split(m->gmask, m->list, ncells, &V->page_edge[h], &V->page_in[h]);
 +		if (covers) { // those the frame holds nothing over come first
@@ -7051,8 +6974,7 @@ index 0000000..2fe7af9
 +		V->nctrls[h] = q1_ctrls_cells(&m->on, J->ctrls->cells[h], (float)D->in_w, (float)D->in_h, split->idx, split->count, m->list);
 +		if (V->nctrls[h] > 0) {
 +			q1_ctrls_half(&m->on, h, nv);
-+			q1_soa_to(&m->on, m->cpu, m->made, 0, nv);
-+			memcpy(V->vptr + (8 + h) * mesh_floats, m->made, used);
++			q1_soa_store(split, &m->on, V->vptr + (8 + h) * mesh_floats, 0, nv);
 +			memcpy(V->iptr + V->nidx * (2 + h), m->list, V->nctrls[h] * sizeof(uint16_t));
 +		}
 +	}
@@ -7340,18 +7262,17 @@ index 0000000..2fe7af9
 +	const size_t mesh_floats = WARP_VTX_FLOATS * WARP_ALL;
 +	// the head-locked overlays' mesh does not move: made once
 +	if (hud != NULL && (V->hud_mesh[0] != D->in_w || V->hud_mesh[1] != D->in_h)) {
-+		static uint16_t unused[WARP_ALL];
 +		static const float identity[4] = {0, 0, 0, 1};
 +		if (V->hud_cpu == NULL) {
-+			V->hud_cpu = malloc(2 * mesh_floats * sizeof(float));
++			V->hud_cpu = aligned_alloc(16, 2 * sizeof(*V->hud_cpu));
 +		}
 +		if (V->hud_cpu == NULL) {
 +			hud = NULL;
 +		} else {
 +			for (int h = 0; h < 2; h++) {
-+				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats, unused);
++				warp_build_mesh(D, h, identity, identity, &V->hud_cpu[h]);
++				q1_soa_store(&warp_split[h], &V->hud_cpu[h], V->vptr + (2 + h) * mesh_floats, 0, warp_split[h].n);
 +			}
-+			memcpy(V->vptr + 2 * mesh_floats, V->hud_cpu, 2 * mesh_floats * sizeof(float));
 +			V->hud_mesh[0] = D->in_w, V->hud_mesh[1] = D->in_h;
 +		}
 +	}
@@ -7513,7 +7434,7 @@ index 0000000..2fe7af9
 +			VkRect2D csc;
 +			VkPipeline hpipe = P->comp[keyed][1];
 +			if (hud_h && hpipe != VK_NULL_HANDLE &&
-+			    warp_hud_scissor(D, h, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &csc)) {
++			    warp_hud_scissor(D, h, &V->hud_cpu[h], D->latest_frame.hud_rect[h], &csc)) {
 +				vk->vkCmdSetScissor(cmd, 0, 1, &csc);
 +				// (an empty frame with head-locked overlays: its buffer holds what the eye's pass cleared it to)
 +				if (V->ninner[h] > 0 && P->comp_inner[keyed][1] != VK_NULL_HANDLE) {
@@ -7542,7 +7463,7 @@ index 0000000..2fe7af9
 +		vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 +		VkRect2D hsc;
 +		if (hud != NULL && (hud_halves & (1u << h)) &&
-+		    warp_hud_scissor(D, h, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &hsc)) {
++		    warp_hud_scissor(D, h, &V->hud_cpu[h], D->latest_frame.hud_rect[h], &hsc)) {
 +			vk->vkCmdSetScissor(cmd, 0, 1, &hsc);
 +			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->hud);
 +			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pl, 0, 1, &hud[h].combo, 0, NULL);
@@ -14882,10 +14803,10 @@ index 0000000..90ab40d
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_split.h b/src/xrt/compositor/main/quest1_warp_split.h
 new file mode 100644
-index 0000000..bb400e1
+index 0000000..e2f0c94
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_split.h
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,319 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -14917,21 +14838,29 @@ index 0000000..bb400e1
 +#include <string.h>
 +
 +#define Q1_SPLIT_GRID 40                                          //!< cells a side
-+#define Q1_SPLIT_NV ((Q1_SPLIT_GRID + 1) * (Q1_SPLIT_GRID + 1))   //!< the grid's vertices, which come first
-+#define Q1_SPLIT_MORE 1023                                        //!< at most so many more
++#define Q1_SPLIT_NV ((Q1_SPLIT_GRID + 1) * (Q1_SPLIT_GRID + 1))   //!< the grid's vertices
++#define Q1_SPLIT_MORE 1020                                        //!< at most so many more
++#define Q1_SPLIT_ALL (Q1_SPLIT_NV + 3 + Q1_SPLIT_MORE)            //!< room for both, each up to a multiple of four
 +#define Q1_SPLIT_CELLS 2600                                       //!< cells and pieces, six indices each
++_Static_assert(Q1_SPLIT_ALL % 4 == 0, "four at a time");
 +
++//! The vertices that the warp turns for each vsync, and nothing else: first those of the grid that a cell or a piece has, row after row (some 330 of its 1681
++//! are never seen), then the cuts'. Each kind of value apart, for NEON (quest1_warp_soa.h).
 +struct q1_split
 +{
-+	int n;          //!< vertices beside the grid's
-+	bool used[Q1_SPLIT_NV]; //!< the grid's own that a cell or a piece has: the others need no place
-+	uint32_t whole; //!< indices: first those of the grid's whole cells
-+	uint32_t count; //!< ... then those of the pieces, each as a cell: its corners are indices 0, 1, 2 and 4
++	int grid;                        //!< vertices of the grid
++	int cuts;                        //!< the first of the others, a multiple of four
++	int n;                           //!< all, up to a multiple of four
++	int start[Q1_SPLIT_GRID + 2];    //!< each of the grid's rows' first, and the end
++	uint32_t cells[Q1_SPLIT_GRID + 1]; //!< each row of whole cells' first index, and the end
++	uint32_t whole;                  //!< indices: first those of the grid's whole cells
++	uint32_t count;                  //!< ... then those of the pieces, each as a cell: its corners are indices 0, 1, 2 and 4
 +	uint16_t idx[Q1_SPLIT_CELLS * 6];
-+	float x[Q1_SPLIT_MORE], y[Q1_SPLIT_MORE]; //!< on the panel (NDC)
-+	float still[3][2][Q1_SPLIT_MORE];         //!< each colour's place in the render, u and v, the head still
-+	uint32_t held[2][Q1_SPLIT_MORE];          //!< whether u stays the still one, and v
-+};
++	float x[Q1_SPLIT_ALL], y[Q1_SPLIT_ALL];               //!< on the panel (NDC)
++	float tx[3][Q1_SPLIT_ALL], ty[3][Q1_SPLIT_ALL];       //!< each colour's direction with the head still, tangents
++	float still[3][2][Q1_SPLIT_ALL];                      //!< (the cuts' alone) each colour's place in the render, u and v, the head still
++	uint32_t held[2][Q1_SPLIT_ALL];                       //!< (the same) whether u stays the still one, and v
++} __attribute__((aligned(16)));
 +
 +struct q1_split_vertex
 +{
@@ -14983,20 +14912,19 @@ index 0000000..bb400e1
 +	out->n = out->n < 3 ? 0 : out->n;
 +}
 +
-+//! The index of a piece's vertex: the grid's own, one made before, or a new one. -1: no room
++//! The index of a piece's vertex, while they are made: the grid's own, one made before, or a new one after the grid's. -1: no room
 +static inline int
 +q1_split_index(struct q1_split *s, const struct q1_split_vertex *v, uint8_t held)
 +{
 +	if (v->grid >= 0 && held == 0) {
-+		s->used[v->grid] = true;
 +		return v->grid;
 +	}
-+	for (int i = s->n - 1; i >= 0; i--) {
++	for (int i = s->n - 1; i >= Q1_SPLIT_NV; i--) {
 +		if (s->x[i] == v->x && s->y[i] == v->y && (s->held[0][i] | s->held[1][i] << 1) == held) {
-+			return Q1_SPLIT_NV + i;
++			return i;
 +		}
 +	}
-+	if (s->n == Q1_SPLIT_MORE) {
++	if (s->n == Q1_SPLIT_NV + Q1_SPLIT_MORE) {
 +		return -1;
 +	}
 +	const int i = s->n++;
@@ -15004,7 +14932,7 @@ index 0000000..bb400e1
 +	for (int k = 0; k < 6; k++) {
 +		s->still[k / 2][k % 2][i] = v->at[k];
 +	}
-+	return Q1_SPLIT_NV + i;
++	return i;
 +}
 +
 +//! A piece as cells
@@ -15031,55 +14959,131 @@ index 0000000..bb400e1
 +	return true;
 +}
 +
-+//! Every cell of the grid, whole (no lens here, or no room above)
++//! The grid's vertices as they lie on the panel, all of them, with each colour's direction (dir: x and y of red, green and blue, tangents)
 +static inline void
-+q1_split_none(struct q1_split *s)
++q1_split_grid(struct q1_split *s, const float (*dir)[6])
 +{
-+	s->n = 0;
-+	s->count = 0;
-+	memset(s->used, true, sizeof(s->used));
-+	for (int j = 0; j < Q1_SPLIT_GRID; j++) {
-+		for (int i = 0; i < Q1_SPLIT_GRID; i++) {
-+			const uint16_t a = (uint16_t)(j * (Q1_SPLIT_GRID + 1) + i), b = a + 1, c = a + Q1_SPLIT_GRID + 1, d = c + 1;
-+			const uint16_t q[6] = {a, b, c, b, d, c};
-+			memcpy(s->idx + s->count, q, sizeof(q));
-+			s->count += 6;
++	for (int n = 0; n < Q1_SPLIT_NV; n++) {
++		s->x[n] = 2.0f * ((float)(n % (Q1_SPLIT_GRID + 1)) / Q1_SPLIT_GRID) - 1.0f;
++		s->y[n] = 2.0f * ((float)(n / (Q1_SPLIT_GRID + 1)) / Q1_SPLIT_GRID) - 1.0f;
++		for (int k = 0; k < 3; k++) {
++			s->tx[k][n] = dir[n][2 * k], s->ty[k][n] = dir[n][2 * k + 1];
 +		}
++		s->held[0][n] = s->held[1][n] = 0;
 +	}
-+	s->whole = s->count;
 +}
 +
-+//! Makes `s` of the grid's vertices with the head still (as the warp's: x, y, then u, v of red, green and blue; those that show the render clamped to
-+//! it, q1_warp_edge_fill). half: half a pixel of the render, along u and v. False: no room, and the grid is left whole
-+static inline bool
-+q1_split_make(struct q1_split *s, const float *still, const float half[2])
++//! Vertex `from` to the place `to`
++static inline void
++q1_split_move(struct q1_split *s, int from, int to)
 +{
-+	s->n = 0;
++	s->x[to] = s->x[from], s->y[to] = s->y[from], s->held[0][to] = s->held[0][from], s->held[1][to] = s->held[1][from];
++	for (int k = 0; k < 3; k++) {
++		s->tx[k][to] = s->tx[k][from], s->ty[k][to] = s->ty[k][from];
++		s->still[k][0][to] = s->still[k][0][from], s->still[k][1][to] = s->still[k][1][from];
++	}
++}
++
++//! The cells are made (their vertices: the grid's, then the cuts' from Q1_SPLIT_NV on): only the vertices that they have stay, the grid's first, then the
++//! cuts'; each kind up to a multiple of four, with its last one again
++static inline void
++q1_split_pack(struct q1_split *s)
++{
++	uint16_t to[Q1_SPLIT_ALL];
++	bool used[Q1_SPLIT_ALL] = {false};
++	for (uint32_t i = 0; i < s->count; i++) {
++		used[s->idx[i]] = true;
++	}
++	int n = 0;
++	for (int i = 0; i < Q1_SPLIT_NV; i++) {
++		if (i % (Q1_SPLIT_GRID + 1) == 0) {
++			s->start[i / (Q1_SPLIT_GRID + 1)] = n;
++		}
++		if (used[i]) {
++			q1_split_move(s, i, n);
++			to[i] = (uint16_t)n++;
++		}
++	}
++	s->start[Q1_SPLIT_GRID + 1] = s->grid = n;
++	s->cuts = (n + 3) & ~3;
++	// (cells that were cut leave corners beyond the edge unused, far more than the padding: the cuts move down, and nothing over them)
++	for (; n < s->cuts; n++) {
++		q1_split_move(s, s->grid - 1, n);
++	}
++	for (int i = Q1_SPLIT_NV; i < s->n; i++) {
++		q1_split_move(s, i, n);
++		to[i] = (uint16_t)n++;
++	}
++	for (; n % 4 != 0; n++) {
++		q1_split_move(s, n - 1, n);
++	}
++	s->n = n;
++	for (uint32_t i = 0; i < s->count; i++) {
++		s->idx[i] = to[s->idx[i]];
++	}
++}
++
++//! A whole cell of the grid
++static inline void
++q1_split_whole(struct q1_split *s, int cell)
++{
++	const uint16_t a = (uint16_t)(cell / Q1_SPLIT_GRID * (Q1_SPLIT_GRID + 1) + cell % Q1_SPLIT_GRID), b = a + 1, c = a + Q1_SPLIT_GRID + 1, d = c + 1;
++	const uint16_t q[6] = {a, b, c, b, d, c};
++	memcpy(s->idx + s->count, q, sizeof(q));
++	s->count += 6;
++}
++
++//! Every cell of the grid, whole (no lens here, or no room above)
++static inline void
++q1_split_none(struct q1_split *s, const float (*dir)[6])
++{
++	s->n = Q1_SPLIT_NV;
 +	s->count = 0;
-+	memset(s->used, false, sizeof(s->used));
++	q1_split_grid(s, dir);
++	for (int c = 0; c < Q1_SPLIT_GRID * Q1_SPLIT_GRID; c++) {
++		if (c % Q1_SPLIT_GRID == 0) {
++			s->cells[c / Q1_SPLIT_GRID] = s->count;
++		}
++		q1_split_whole(s, c);
++	}
++	s->cells[Q1_SPLIT_GRID] = s->whole = s->count;
++	q1_split_pack(s);
++}
++
++//! Makes `s` for a lens: dir, each vertex of the grid's directions by colour (q1_split_grid); tan: the tangents of the render's left, right, upper and lower
++//! edge; half: half a pixel of the render, along u and v. False: no room, and the grid is left whole
++static inline bool
++q1_split_make(struct q1_split *s, const float (*dir)[6], const float tan[4], const float half[2])
++{
++	const float w = tan[1] - tan[0], h = tan[2] - tan[3];
++	s->n = Q1_SPLIT_NV;
++	s->count = 0;
++	q1_split_grid(s, dir);
 +	bool ok = true;
 +	for (int pass = 0; pass < 2 && ok; pass++) { // the whole cells first
 +		for (int c = 0; c < Q1_SPLIT_GRID * Q1_SPLIT_GRID && ok; c++) {
++			if (pass == 0 && c % Q1_SPLIT_GRID == 0) {
++				s->cells[c / Q1_SPLIT_GRID] = s->count;
++			}
 +			const int a = c / Q1_SPLIT_GRID * (Q1_SPLIT_GRID + 1) + c % Q1_SPLIT_GRID;
 +			const int corner[4] = {a, a + 1, a + Q1_SPLIT_GRID + 1, a + Q1_SPLIT_GRID + 2};
 +			struct q1_split_vertex v[4];
 +			bool whole = true;
 +			for (int k = 0; k < 4; k++) {
-+				const float *f = still + 8 * corner[k];
-+				v[k] = (struct q1_split_vertex){.x = f[0], .y = f[1], .grid = corner[k]};
-+				memcpy(v[k].at, f + 2, sizeof(v[k].at));
-+				whole &= f[6] >= half[0] && f[6] <= 1 - half[0] && f[7] >= half[1] && f[7] <= 1 - half[1];
++				const float *d = dir[corner[k]];
++				const bool seen = q1_warp_edge_seen(d[2], d[3], tan[0], tan[1], tan[3], tan[2]); // (green's)
++				v[k] = (struct q1_split_vertex){.x = s->x[corner[k]], .y = s->y[corner[k]], .grid = corner[k]};
++				for (int m = 0; m < 3; m++) {
++					v[k].at[2 * m] = q1_warp_edge_fill((d[2 * m] - tan[0]) / w, seen, half[0]);
++					v[k].at[2 * m + 1] = q1_warp_edge_fill((tan[2] - d[2 * m + 1]) / h, seen, half[1]);
++				}
++				whole &= v[k].at[4] >= half[0] && v[k].at[4] <= 1 - half[0] && v[k].at[5] >= half[1] && v[k].at[5] <= 1 - half[1];
 +			}
 +			if (whole != (pass == 0)) {
 +				continue;
 +			}
 +			if (whole) {
-+				const uint16_t q[6] = {(uint16_t)a, (uint16_t)(a + 1), (uint16_t)corner[2], (uint16_t)(a + 1), (uint16_t)corner[3], (uint16_t)corner[2]};
-+				memcpy(s->idx + s->count, q, sizeof(q));
-+				s->count += 6;
-+				for (int k = 0; k < 4; k++) {
-+					s->used[corner[k]] = true;
-+				}
++				q1_split_whole(s, c);
 +				continue;
 +			}
 +			for (int t = 0; t < 2 && ok; t++) {
@@ -15094,13 +15098,11 @@ index 0000000..bb400e1
 +							low |= part[i].v[k].at[4 + axis] < half[axis];
 +						}
 +						const struct q1_split_poly p = part[i];
-+						q1_split_cut(&p, 4 + axis, low ? half[axis] : 1 - half[axis], low, &part[i], &part[n]);
-+						bool shows = false; // red ends last
-+						for (int k = 0; k < part[n].n; k++) {
-+							shows |= q1_split_side(&part[n].v[k], axis, low ? -half[axis] : 1 + half[axis], low) > 0;
-+						}
++						struct q1_split_poly out, black;
++						q1_split_cut(&p, 4 + axis, low ? half[axis] : 1 - half[axis], low, &part[i], &out);
++						q1_split_cut(&out, axis, low ? -half[axis] : 1 + half[axis], low, &part[n], &black); // (red ends last)
 +						held[n] = held[i] | (uint8_t)(1u << axis);
-+						n += shows;
++						n += part[n].n > 0;
 +					}
 +				}
 +				for (int i = 0; i < n && ok; i++) {
@@ -15109,57 +15111,21 @@ index 0000000..bb400e1
 +			}
 +		}
 +		if (pass == 0) {
-+			s->whole = s->count;
++			s->cells[Q1_SPLIT_GRID] = s->whole = s->count;
 +		}
 +	}
 +	if (!ok) {
-+		q1_split_none(s);
++		q1_split_none(s, dir);
++		return false;
 +	}
-+	return ok;
-+}
-+
-+#if defined(__GNUC__) && !defined(__clang__)
-+#pragma GCC push_options
-+#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
-+#endif
-+
-+//! The places of the vertices beside the grid's, into `out` (8 floats each, as the grid's): turned as the grid's are. top, bot: the rotations (row-major)
-+//! of the panel's first and last row, which are lit one after the other, and in between evenly (over the 4 degrees of a quick turn that is
-+//! half a pixel from the grid's own); l, r, u, d: the tangents of the render's edges. One kind of value after the other, for NEON: 657 vertices
-+static inline void
-+q1_split_turn(const struct q1_split *s, const float top[9], const float bot[9], float l, float r, float u, float d, const float half[2], float *restrict out)
-+{
-+	const float w = r - l, h = u - d, iw = 1 / w, ih = 1 / h, u0 = half[0], u1 = 1 - half[0], v0 = half[1], v1 = 1 - half[1];
-+	float m[9], by[9]; // (at the panel's middle, and for each of its halves)
-+	for (int k = 0; k < 9; k++) {
-+		m[k] = 0.5f * (top[k] + bot[k]), by[k] = 0.5f * (bot[k] - top[k]);
-+	}
-+	for (int i = 0; i < s->n; i++) {
-+		out[8 * i] = s->x[i], out[8 * i + 1] = s->y[i];
-+	}
-+	for (int k = 0; k < 3; k++) {
-+		float tu[Q1_SPLIT_MORE + 1], tv[Q1_SPLIT_MORE + 1];
-+		const float *restrict su = s->still[k][0], *restrict sv = s->still[k][1], *restrict at = s->y;
-+		for (int i = 0; i < s->n; i++) {
-+			const float x = l + su[i] * w, y = u - sv[i] * h, f = at[i];
-+			const float a = (m[0] + f * by[0]) * x + (m[1] + f * by[1]) * y - (m[2] + f * by[2]);
-+			const float b = (m[3] + f * by[3]) * x + (m[4] + f * by[4]) * y - (m[5] + f * by[5]);
-+			const float c = (m[8] + f * by[8]) - (m[6] + f * by[6]) * x - (m[7] + f * by[7]) * y; // how far in front of the eye
-+			const float z = 1 / (c > 0.05f ? c : 0.05f);
-+			const float p = (a * z - l) * iw, q = (u - b * z) * ih;
-+			const float pc = p < u0 ? u0 : p > u1 ? u1 : p, qc = q < v0 ? v0 : q > v1 ? v1 : q; // (q1_warp_edge_fill)
-+			tu[i] = s->held[0][i] ? su[i] : pc;
-+			tv[i] = s->held[1][i] ? sv[i] : qc;
-+		}
-+		for (int i = 0; i < s->n; i++) {
-+			out[8 * i + 2 + 2 * k] = tu[i], out[8 * i + 3 + 2 * k] = tv[i];
++	for (int i = Q1_SPLIT_NV; i < s->n; i++) { // the directions of the cuts
++		for (int k = 0; k < 3; k++) {
++			s->tx[k][i] = tan[0] + s->still[k][0][i] * w, s->ty[k][i] = tan[2] - s->still[k][1][i] * h;
 +		}
 +	}
++	q1_split_pack(s);
++	return true;
 +}
-+
-+#if defined(__GNUC__) && !defined(__clang__)
-+#pragma GCC pop_options
-+#endif
 diff --git a/src/xrt/compositor/main/quest1_warp_spv.h b/src/xrt/compositor/main/quest1_warp_spv.h
 new file mode 100644
 index 0000000..724158e
@@ -15732,10 +15698,10 @@ index 0000000..eb2db43
 +}
 diff --git a/src/xrt/compositor/main/test_edge_fill.c b/src/xrt/compositor/main/test_edge_fill.c
 new file mode 100644
-index 0000000..fe54708
+index 0000000..2bfd897
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_edge_fill.c
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,318 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_edge_fill.c: what a head turn uncovers beyond the render takes the render's edge (quest1_warp_edge.h), as bright as it is, and the panel ends where it
@@ -15868,20 +15834,30 @@ index 0000000..fe54708
 +	for (int h = 0; h < 2; h++) {
 +		static float at[ALL * 8], under[ALL * 8];
 +		static uint8_t frame[W * H * 4];
-+		static struct q1_split none;
++		static struct q1_split none; // every cell of the grid whole, each vertex where the warp had it: those that show the render clamped to it
++		static float whole[ALL * 8];
 +		static struct q1_soa a, o;
 +		const struct q1_split *split = mesh(h, 0, 0, 0, at);
-+		q1_split_none(&none);
++		q1_split_none(&none, (const float(*)[6])grid_dirs[h]);
++		for (int i = 0; i < none.n; i++) {
++			const float l = eye_l[h], w = eye_r[h] - l, *d = grid_dirs[h][i < NV ? i : NV - 1];
++			const bool seen = q1_warp_edge_seen(d[2], d[3], l, eye_r[h], eye_d, eye_u);
++			whole[8 * i] = none.x[i], whole[8 * i + 1] = none.y[i];
++			for (int k = 0; k < 3; k++) {
++				whole[8 * i + 2 + 2 * k] = q1_warp_edge_fill((d[2 * k] - l) / w, seen, 0.5f / EW);
++				whole[8 * i + 3 + 2 * k] = q1_warp_edge_fill((eye_u - d[2 * k + 1]) / (eye_u - eye_d), seen, 0.5f / EH);
++			}
++		}
 +		int off[4], most[4];
 +		for (int way = 0; way < 4; way++) { // the frame, whole and cut; the picture, whole and cut
 +			const struct q1_split *s = way & 1 ? split : &none;
-+			const float *places = way & 1 ? at : grid_still[h];
-+			const int nv = NV + s->n;
++			const float *places = way & 1 ? at : whole;
++			const int nv = s->n;
 +			struct q1d_stream_half sh;
 +			half_of(&in, h, 0, 0, &sh);
-+			q1_soa_from(&a, places, nv);
++			soa_of(places, nv, &a);
 +			q1_soa_picture(&sh, &a, &o, true, nv);
-+			q1_soa_to(&o, places, under, 0, nv);
++			q1_soa_store(s, &o, under, 0, nv);
 +			memcpy(verts, places, (size_t)nv * 8 * sizeof(float));
 +			memcpy(verts + 8 * ALL, under, (size_t)nv * 8 * sizeof(float));
 +			memcpy(idx, s->idx, sizeof(s->idx));
@@ -15924,8 +15900,8 @@ index 0000000..fe54708
 +		static float at[ALL * 8], under[ALL * 8];
 +		static struct q1_soa a, o;
 +		const struct q1_split *split = mesh(0, 0, 0, 0, at);
-+		const int nv = NV + split->n;
-+		q1_soa_from(&a, at, nv);
++		const int nv = split->n;
++		soa_of(at, nv, &a);
 +		memcpy(idx, split->idx, sizeof(split->idx));
 +		for (int m = 0; m < 3; m++) {
 +			memcpy(verts + m * 8 * ALL, at, sizeof(at));
@@ -15936,7 +15912,7 @@ index 0000000..fe54708
 +			struct q1d_stream_half sh;
 +			half_of(&in, 0, way == 0 ? g : way == 1 ? -g : 0, way == 2 ? g : way == 3 ? -g : 0, &sh);
 +			q1_soa_picture(&sh, &a, &o, true, nv);
-+			q1_soa_to(&o, at, under, 0, nv);
++			q1_soa_store(split, &o, under, 0, nv);
 +			memcpy(verts + 8 * ALL, under, sizeof(under));
 +			float pc[32] = {[16] = 1, 1, 1, 2, 1, 1, 1, 0, EW, EH};
 +			memcpy(pc, sh.inside, sizeof(sh.inside));
@@ -15991,13 +15967,13 @@ index 0000000..fe54708
 +				const float yaw = turns[t][0], pitch = turns[t][1], far = fabsf(yaw) + fabsf(pitch);
 +				struct q1d_stream_half sh = {.inside = {0.5f, 0.5f, 0.5f, 0.5f}};
 +				const struct q1_split *split = mesh(h, yaw, pitch, turns[t][2], at);
-+				const int nv = NV + split->n;
++				const int nv = split->n;
 +				memcpy(under, at, sizeof(at));
 +				if (S->pic || S->room) {
 +					half_of(&S->in, h, far > 0 ? S->late * yaw / far : 0, far > 0 ? S->late * pitch / far : 0, &sh);
-+					q1_soa_from(&a, at, nv);
++					soa_of(at, nv, &a);
 +					q1_soa_picture(&sh, &a, &o, S->fill, nv);
-+					q1_soa_to(&o, at, under, 0, nv);
++					q1_soa_store(split, &o, under, 0, nv);
 +				}
 +				memcpy(verts, at, sizeof(at));
 +				memcpy(verts + 8 * ALL, under, sizeof(at));
@@ -16749,7 +16725,7 @@ index 0000000..a8dabdc
 +}
 diff --git a/src/xrt/compositor/main/test_page_join.c b/src/xrt/compositor/main/test_page_join.c
 new file mode 100644
-index 0000000..242a726
+index 0000000..2767eed
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_page_join.c
 @@ -0,0 +1,195 @@
@@ -16812,16 +16788,13 @@ index 0000000..242a726
 +	}
 +}
 +
-+//! The six texture coordinates that a mesh gives the pixel (x, y), as the two triangles of its cell interpolate them
++//! The six texture coordinates that a mesh gives a place (fx, fy: 0..1) in a whole cell (q: its indices), as its two triangles interpolate them
 +static void
-+at_pixel(const float *m, int x, int y, float uv[6])
++in_cell(const float *m, const uint16_t *q, float fx, float fy, float uv[6])
 +{
-+	const int cw = W / GRID, ch = H / GRID, i = x / cw, j = y / ch;
-+	const float fx = ((float)(x % cw) + 0.5f) / (float)cw, fy = ((float)(y % ch) + 0.5f) / (float)ch;
-+	const float *a = m + 8 * (j * (GRID + 1) + i), *b = a + 8, *c = a + 8 * (GRID + 1), *d = c + 8;
-+	for (int k = 0; k < 6; k++) {
-+		uv[k] = fx + fy < 1 ? a[2 + k] + fx * (b[2 + k] - a[2 + k]) + fy * (c[2 + k] - a[2 + k])
-+		                    : d[2 + k] + (1 - fx) * (c[2 + k] - d[2 + k]) + (1 - fy) * (b[2 + k] - d[2 + k]);
++	const float *a = m + 8 * q[0], *b = m + 8 * q[1], *c = m + 8 * q[2], *d = m + 8 * q[4];
++	for (int k = 2; k < 8; k++) {
++		uv[k - 2] = fx + fy < 1 ? a[k] + fx * (b[k] - a[k]) + fy * (c[k] - a[k]) : d[k] + (1 - fx) * (c[k] - d[k]) + (1 - fy) * (b[k] - d[k]);
 +	}
 +}
 +
@@ -16872,12 +16845,12 @@ index 0000000..242a726
 +			static uint8_t mask[ALL];
 +			static uint16_t list[Q1_SPLIT_CELLS * 6];
 +			const struct q1_split *split = mesh(0, turns[t][0], turns[t][1], turns[t][2], at);
-+			const int nv = NV + split->n;
++			const int nv = split->n;
 +			// as warp_half
-+			q1_soa_from(&a, at, nv);
++			soa_of(at, nv, &a);
 +			q1_soa_page_mask(&a, p.rect, EW, EH, mask, nv);
 +			q1_soa_page(&p, &a, &o, 0, nv);
-+			q1_soa_to(&o, at, on, 0, nv);
++			q1_soa_store(split, &o, on, 0, nv);
 +			memcpy(list, split->idx, sizeof(list));
 +			uint32_t edge, in;
 +			const uint32_t none = q1_page_split(mask, list, split->count, &edge, &in);
@@ -16895,14 +16868,17 @@ index 0000000..242a726
 +			// each pixel of those cells whose three places are on the panel, a little inside of its own edges
 +			int darkest = 255, brightest = 0, bad = 0, in_bad = 0, looked = 0;
 +			for (uint32_t k = none; k < split->count; k += 6) {
-+				if (list[k] >= NV || list[k + 1] != list[k] + 1 || list[k + 4] != list[k] + GRID + 2) {
++				const float *c0 = at + 8 * list[k], *c1 = at + 8 * list[k + 4];
++				const int cx = (int)lroundf((c0[0] + 1) * W / 2), cy = (int)lroundf((c0[1] + 1) * H / 2);
++				if ((int)lroundf((c1[0] + 1) * W / 2) != cx + W / GRID || (int)lroundf((c1[1] + 1) * H / 2) != cy + H / GRID ||
++				    cx % (W / GRID) != 0 || cy % (H / GRID) != 0) {
 +					continue; // (a piece at the lens' edge)
 +				}
-+				const int cx = list[k] % (GRID + 1) * (W / GRID), cy = list[k] / (GRID + 1) * (H / GRID);
 +				for (int y = cy; y < cy + H / GRID; y++) {
 +					for (int x = cx; x < cx + W / GRID; x++) {
 +						float e[6], o_uv[6]; // the places in the eye's buffer (black beyond it), and on the panel
-+						at_pixel(at, x, y, e), at_pixel(on, x, y, o_uv);
++						const float fx = ((float)(x - cx) + 0.5f) / (W / GRID), fy = ((float)(y - cy) + 0.5f) / (H / GRID);
++						in_cell(at, list + k, fx, fy, e), in_cell(on, list + k, fx, fy, o_uv);
 +						bool on_it = true;
 +						for (int c = 0; c < 6; c++) {
 +							on_it &= o_uv[c] > 0.004f && o_uv[c] < 0.996f && e[c] > 0.002f && e[c] < 0.998f;
@@ -18162,10 +18138,10 @@ index 0000000..9217645
 +}
 diff --git a/src/xrt/compositor/main/test_warp_gpu.h b/src/xrt/compositor/main/test_warp_gpu.h
 new file mode 100644
-index 0000000..d4f6dfe
+index 0000000..4a7506f
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_gpu.h
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,396 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -18188,7 +18164,7 @@ index 0000000..d4f6dfe
 +#include <stdlib.h>
 +#include <string.h>
 +
-+#include "quest1_warp_split.h"
++#include "quest1_warp_soa.h"
 +
 +#define W 1440 // a panel
 +#define H 1600
@@ -18197,7 +18173,7 @@ index 0000000..d4f6dfe
 +#define GRID 40
 +#define UPLOAD (2560 * 2800 * 4) // the largest image
 +#define NV ((GRID + 1) * (GRID + 1))
-+#define ALL (NV + Q1_SPLIT_MORE) // a mesh's room: the grid's vertices, and those of the cells cut at the lens' edge
++#define ALL Q1_SPLIT_ALL // a mesh's room, in vertices: those of the grid that show, and those of its cells cut at the lens' edge
 +
 +#define FUNCS(X)                                                                                                       \
 +	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
@@ -18338,44 +18314,55 @@ index 0000000..d4f6dfe
 +	memcpy(m, r, sizeof(r));
 +}
 +
-+//! The grid's places with the head still, before its cells are cut, by half: made by its first mesh()
-+static float grid_still[2][NV * 8];
++//! Each vertex of the grid's directions through the lens, by half and colour (tangents), made by its first mesh()
++static float grid_dirs[2][NV][6];
 +
 +#ifdef Q1_REAL_MESH
 +#include Q1_REAL_MESH // mesh(h, yaw, pitch, roll, out)
 +#else
-+//! The grid of half h through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame, and
-+//! the vertices of its cells cut at the lens' edge. Returns those
++//! The vertices that the warp turns for half h (8 floats each: x, y, then u, v of red, green and blue), through a lens much like the headset's, the head
++//! turned by so many degrees since the frame. Returns its cells
 +static const struct q1_split *
 +mesh(int h, float yaw, float pitch, float roll, float *out)
 +{
 +	static struct q1_split split[2];
-+	float *still = grid_still[h];
-+	const float tl = eye_l[h], tr = eye_r[h], side = h == 0 ? 1 : -1, half[2] = {0.5f / EW, 0.5f / EH};
-+	float m[9];
-+	rotation(yaw, pitch, roll, m);
-+	for (int n = 0; n < NV; n++) {
-+		float *v = out + 8 * n, *f = still + 8 * n;
-+		f[0] = v[0] = 2.0f * (float)(n % (GRID + 1)) / GRID - 1, f[1] = v[1] = 2.0f * (float)(n / (GRID + 1)) / GRID - 1;
-+		const float x = 0.763f * v[0] + 0.077f * side, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.25f * r2 + 0.25f * r2 * r2;
-+		const bool seen = q1_warp_edge_seen(x * s, y * s, tl, tr, eye_d, eye_u);
-+		for (int c = 0; c < 3; c++) {
-+			const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
-+			const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
-+			v[2 + 2 * c] = q1_warp_edge_fill(((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - tl) / (tr - tl), seen, half[0]);
-+			v[3 + 2 * c] = q1_warp_edge_fill((eye_u - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (eye_u - eye_d), seen, half[1]);
-+			f[2 + 2 * c] = q1_warp_edge_fill((d[0] - tl) / (tr - tl), seen, half[0]);
-+			f[3 + 2 * c] = q1_warp_edge_fill((eye_u - d[1]) / (eye_u - eye_d), seen, half[1]);
++	static struct q1_soa at;
++	const float tan[4] = {eye_l[h], eye_r[h], eye_u, eye_d}, half[2] = {0.5f / EW, 0.5f / EH};
++	if (split[h].count == 0) {
++		for (int n = 0; n < NV; n++) {
++			const float x = 0.763f * (2.0f * (float)(n % (GRID + 1)) / GRID - 1) + (h == 0 ? 0.077f : -0.077f);
++			const float y = -0.848f * (2.0f * (float)(n / (GRID + 1)) / GRID - 1) - 0.07f, r2 = x * x + y * y, s = 1 + 0.25f * r2 + 0.25f * r2 * r2;
++			for (int c = 0; c < 3; c++) {
++				const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2);
++				grid_dirs[h][n][2 * c] = x * q, grid_dirs[h][n][2 * c + 1] = y * q;
++			}
++		}
++		if (!q1_split_make(&split[h], (const float(*)[6])grid_dirs[h], tan, half)) {
++			fprintf(stderr, "no room for the pieces at the lens' edge\n");
++			exit(1);
 +		}
 +	}
-+	if (split[h].count == 0 && !q1_split_make(&split[h], still, half)) {
-+		fprintf(stderr, "no room for the pieces at the lens' edge\n");
-+		exit(1);
++	static float rows[GRID + 1][9];
++	for (int j = 0; j <= GRID; j++) {
++		rotation(yaw, pitch, roll, rows[j]);
 +	}
-+	q1_split_turn(&split[h], m, m, tl, tr, eye_u, eye_d, half, out + 8 * NV);
++	q1_soa_turn(&split[h], (const float(*)[9])rows, tan, half, &at);
++	q1_soa_store(&split[h], &at, out, 0, split[h].n);
 +	return &split[h];
 +}
 +#endif
++
++//! A mesh's vertices as the warp has them
++static void
++soa_of(const float *mesh, int n, struct q1_soa *o)
++{
++	for (int i = 0; i < n; i++) {
++		for (int k = 0; k < 3; k++) {
++			o->u[k][i] = mesh[8 * i + 2 + 2 * k], o->v[k][i] = mesh[8 * i + 3 + 2 * k];
++		}
++	}
++	q1_soa_extremes(o, n);
++}
 +
 +static VkImage target;
 +static uint8_t *out, *up; //!< the panel's picture after draw(), and what goes to an image with fill(img, upload, ...)
@@ -18551,6 +18538,210 @@ index 0000000..d4f6dfe
 +	vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &c);
 +	submit();
 +}
+diff --git a/src/xrt/compositor/main/test_warp_half.c b/src/xrt/compositor/main/test_warp_half.c
+new file mode 100644
+index 0000000..53c5a1e
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_half.c
+@@ -0,0 +1,198 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_warp_half.c: warp_half as it stands in comp_window_mdp_warp_render.c, which makes one panel's vertices and lists of cells for each vsync, with
++// plain memory in the place of Vulkan's: tests/test_warp_mesh.py takes it out of its file (Q1_REAL_HALF). For the scenes that a warp has: every cell is
++// drawn once, and each vertex of a cell has the places that the functions for one vertex give. With arguments it is a bench of it instead, for the
++// headset's CPU (docs/direct-scanout.md): test_warp_half CPU TIMES, each scene's time for one half.
++#ifndef Q1_REAL_HALF
++#error "built by tests/test_warp_mesh.py"
++#endif
++#include Q1_REAL_HALF
++
++#include <time.h>
++
++static int fails;
++#define CHECK(c) \
++	do { \
++		if (!(c) && fails++ < 10) \
++			printf("%s:%d: %s (%s)\n", __FILE__, __LINE__, #c, scene); \
++	} while (0)
++static const char *scene = "";
++
++static struct mdp_direct D = {.lens = true, .in_w = 1216, .in_h = 1344, .height = 1600, .tan_l = {-0.9004f, -1.2799f}, .tan_r = {1.2799f, 0.9004f},
++                              .tan_u = {1.0724f, 1.0724f}, .tan_d = {-1.3270f, -1.3270f}};
++static struct direct_vk V;
++
++static double
++now(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return (double)t.tv_sec * 1e6 + (double)t.tv_nsec * 1e-3;
++}
++
++static int
++by_time(const void *a, const void *b)
++{
++	const double x = *(const double *)a, y = *(const double *)b;
++	return (x > y) - (x < y);
++}
++
++static int
++by_cell(const void *a, const void *b)
++{
++	return memcmp(a, b, 6 * sizeof(uint16_t));
++}
++
++static void
++quat(float yaw, float pitch, float q[4])
++{
++	const float k = 3.14159265f / 360, a = sinf(yaw * k), b = cosf(yaw * k), c = sinf(pitch * k), d = cosf(pitch * k);
++	q[0] = b * c, q[1] = a * d, q[2] = -a * c, q[3] = b * d;
++}
++
++//! Steam's page as wide as in its usual place: it reaches the lens' edge
++static bool
++page_of(int h, struct q1d_page_half *p)
++{
++	const float tl = D.tan_l[h], tr = D.tan_r[h], tu = D.tan_u[h], td = D.tan_d[h], c = cosf(0.05f), s = sinf(0.05f), big = 2.6f;
++	const float view[16] = {c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1};
++	const float model[16] = {big, 0, 0, 0.1f, 0, big, 0, -0.1f, 0, 0, big, -1.6f, 0, 0, 0, 1};
++	const float proj[16] = {2 / (tr - tl), 0, (tr + tl) / (tr - tl), 0, 0, 2 / (tu - td), (tu + td) / (tu - td), 0, 0, 0, -1, -0.1f, 0, 0, -1, 0};
++	const struct q1_page_draw d = {.model = model, .view = view, .proj = proj, .sy = 0.5625f, .sx = 1, .curved = true, .radius = 1.2f,
++	                               .span = 1 / 1.2f, .start = 0.5f / 1.2f, .ax = 0.5f, .bx = 1, .ay = 0.5f, .by = 1, .uv0 = {0, 1}, .uv1 = {1, 0}};
++	return q1_page_make(&d, 1216, 1344, p);
++}
++
++//! What warp_half made for half h, looked at vertex by vertex
++static void
++check(const struct warp_job *J, int h)
++{
++	const struct q1_split *s = &warp_split[h];
++	const size_t mesh = WARP_VTX_FLOATS * WARP_ALL;
++	const float *frame = V.vptr + h * mesh, *pic = V.vptr + (4 + h) * mesh, *page = V.vptr + (6 + h) * mesh, *ctrls = V.vptr + (8 + h) * mesh;
++	const uint16_t *list = V.iptr + V.nidx * h;
++	static uint16_t a[Q1_SPLIT_CELLS * 6], b[Q1_SPLIT_CELLS * 6];
++	CHECK(V.nlist[h] == s->count && V.ncull[h] + V.page_edge[h] + V.page_in[h] == s->count && s->count > s->whole);
++	memcpy(a, list, s->count * sizeof(*a)), memcpy(b, s->idx, s->count * sizeof(*b));
++	qsort(a, s->count / 6, 6 * sizeof(*a), by_cell), qsort(b, s->count / 6, 6 * sizeof(*b), by_cell);
++	CHECK(memcmp(a, b, s->count * sizeof(*a)) == 0);
++	const struct q1d_stream_half *sh = &D.latest_frame.stream.half[h];
++	for (uint32_t i = 0; i < s->count; i++) {
++		const int n = list[i];
++		const float *f = frame + 8 * n;
++		CHECK(f[0] == s->x[n] && f[1] == s->y[n]);
++		for (int k = 0; k < 3; k++) {
++			const float u = f[2 + 2 * k], v = f[3 + 2 * k], x = 2 * u - 1, y = 1 - 2 * v;
++			CHECK(u > -0.05f && u < 1.05f && v > -0.05f && v < 1.05f);
++			if (J->pics[h] != NULL) { // (nothing here is far enough for the fill's end)
++				const float *m = sh->h, w = x * m[2] + y * m[5] + m[8], t = sh->own_buf ? -10 : 1.0f / 1024;
++				const float pu = q1_warp_picture_fill(0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / w, t, 1e9f);
++				const float pv = q1_warp_picture_fill(0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / w, t, 1e9f);
++				CHECK(fabsf(pic[8 * n + 2 + 2 * k] - pu) < 1e-5f && fabsf(pic[8 * n + 3 + 2 * k] - pv) < 1e-5f && pic[8 * n] == s->x[n]);
++			}
++			if (i >= V.ncull[h]) {
++				float uv[2];
++				CHECK(q1_page_uv(&J->pg->half[h], u, v, uv, NULL));
++				CHECK(fabsf(page[8 * n + 2 + 2 * k] - uv[0]) < 2e-4f && fabsf(page[8 * n + 3 + 2 * k] - uv[1]) < 2e-4f);
++			}
++		}
++	}
++	int cut = 0; // pieces with some of the page
++	for (uint32_t i = 0; J->pg != NULL && i < s->count; i += 6) {
++		uint8_t m = 0xff;
++		for (int k = 0; k < 5; k++) {
++			m &= q1_page_mask(frame + 8 * list[i + k] + 2, J->pg->half[h].rect, 1216, 1344);
++			cut += k == 0 && i >= V.ncull[h] && list[i] >= s->cuts;
++		}
++		CHECK(i < V.ncull[h] ? (m & 0xf) != 0 : (m & 0xf) == 0 && (i >= V.ncull[h] + V.page_edge[h]) == (m >> 4 & 1));
++	}
++	CHECK(J->pg == NULL || (cut > 0 && V.page_in[h] > 1200 && V.page_density[h] > 0.5f && V.page_density[h] < 3));
++	CHECK((J->ctrls != NULL) == (V.nctrls[h] > 0));
++	for (uint32_t i = 0; i < V.nctrls[h]; i++) {
++		const int n = V.iptr[V.nidx * (2 + h) + i];
++		CHECK(n < s->n && ctrls[8 * n] == s->x[n] && ctrls[8 * n + 5] > 0.5f * (float)h - 0.05f && ctrls[8 * n + 5] < 0.5f * (float)h + 0.55f);
++	}
++}
++
++int
++main(int argc, char **argv)
++{
++	const int times = argc > 2 ? atoi(argv[2]) : 1;
++	if (argc > 1) {
++		cpu_set_t c;
++		CPU_ZERO(&c);
++		CPU_SET(atoi(argv[1]), &c);
++		if (sched_setaffinity(0, sizeof(c), &c) != 0) {
++			perror("the CPU");
++		}
++	}
++	static struct warp_pipes P;
++	V.vptr = aligned_alloc(64, (size_t)10 * WARP_VTX_FLOATS * WARP_ALL * sizeof(float));
++	V.nidx = Q1_SPLIT_CELLS * 6, V.iptr = aligned_alloc(64, 4 * V.nidx * sizeof(uint16_t));
++	memset(V.vptr, 0x7f, (size_t)10 * WARP_VTX_FLOATS * WARP_ALL * sizeof(float));
++	for (int i = 0; i < 4; i++) {
++		for (int k = 0; k < 4; k++) {
++			P.comp[i][k] = &P, P.comp_inner[i][k & 1] = &P, P.comp_core[i][k & 1] = &P;
++		}
++	}
++	const struct direct_buf pic = {0, 1216, 1344};
++	const struct direct_page page = {1920, 1080};
++	lens_inverse_init();
++	static const char *names[5] = {"the home with Steam's page", "a game, the menu closed", "a stream with Steam's page", "a game and two controllers", "a frame alone"};
++	double *took = malloc((size_t)times * sizeof(double));
++	for (int s = 0; s < 5; s++) {
++		scene = names[s];
++		struct q1d_stream *st = &D.latest_frame.stream;
++		struct q1d_page pg = {.place = 1};
++		struct direct_ctrls ctrls = {.q = {0, 0.004f, 0, 1}};
++		memset(st, 0, sizeof(*st));
++		D.latest_frame.q[3] = 1;
++		st->buf = s == 4 ? -1 : 0, st->empty = s == 1 || s == 3, st->srgb = st->trivial = 1;
++		for (int h = 0; h < 2; h++) {
++			struct q1d_stream_half *sh = &st->half[h];
++			memcpy(sh->h, (const float[9]){1, 0.002f, 0.01f, -0.002f, 1, 0.005f, 0.02f, -0.01f, 1}, sizeof(sh->h));
++			sh->uv[2] = sh->uv[3] = 1, sh->inside[0] = sh->inside[1] = sh->inside[2] = sh->inside[3] = 0.5f, sh->own_buf = s == 0 ? 6 : 0;
++			if (s == 2) {
++				memcpy(sh->place, (const float[4]){0.3f, 0.3f, 0.7f, 0.7f}, sizeof(sh->place));
++				memcpy(sh->tile, (const float[4]){0, 0.5f, 0.5f, 1}, sizeof(sh->tile));
++			}
++			for (int y = 12; y < 33; y++) { // drawn into: around the page, and its bar
++				sh->cells[y] = y < 14 || y > 28 ? 0x3ffffff0ull : 0x30000030ull;
++			}
++			sh->ncover = 200;
++			for (int y = 20; y < 27; y++) {
++				ctrls.cells[h][y] = 0x3e000f80ull;
++			}
++			if (!page_of(h, &pg.half[h])) {
++				printf("no such panel\n");
++				return 1;
++			}
++		}
++		for (int i = 0; i < times; i++) {
++			float a[4], b[4];
++			const float turn = 1 + 0.5f * sinf((float)i * 0.01f);
++			quat(turn, 0.3f, a), quat(turn * 1.1f, 0.33f, b);
++			const struct direct_buf *under = s == 4 ? NULL : &pic;
++			const struct warp_job job = {.D = &D, .V = &V, .P = &P, .delta_top = a, .delta_bot = b, .pics = {under, under},
++			                             .pg = s == 0 || s == 2 ? &pg : NULL, .page = &page, .ctrls = s == 3 ? &ctrls : NULL};
++			const double from = now();
++			warp_half(&job, 0);
++			warp_half(&job, 1);
++			took[i] = (now() - from) / 2;
++			if (times == 1) {
++				check(&job, 0);
++				check(&job, 1);
++			}
++		}
++		if (times > 1) {
++			qsort(took, (size_t)times, sizeof(double), by_time);
++			printf("%-28s one half: %6.1f us median, %6.1f best, %6.1f p90\n", scene, took[times / 2], took[0], took[times * 9 / 10]);
++		}
++	}
++	free(took);
++	if (!fails && times == 1) {
++		printf("test_warp_half: all checks passed\n");
++	}
++	return fails != 0;
++}
 diff --git a/src/xrt/compositor/main/test_warp_jump.c b/src/xrt/compositor/main/test_warp_jump.c
 new file mode 100644
 index 0000000..c986b76
@@ -18639,16 +18830,16 @@ index 0000000..c986b76
 +}
 diff --git a/src/xrt/compositor/main/test_warp_split.c b/src/xrt/compositor/main/test_warp_split.c
 new file mode 100644
-index 0000000..838d83b
+index 0000000..135975e
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_split.c
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,211 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_warp_split.c: quest1_warp_split.h: the warp's cells cut at the lens' edge cover what the panel shows of the render once, and nothing else
 +// needs drawing; with the head still each point reads the place it did in the whole grid; with the head turned each colour ends at the same
 +// points, and up to there every place is in the render. Build: gcc -std=gnu11 -O2 test_warp_split.c -o test_warp_split -lm
-+#include "quest1_warp_split.h"
++#include "quest1_warp_soa.h"
 +
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -18680,22 +18871,47 @@ index 0000000..838d83b
 +
 +static const float L = -0.9f, R = 1.28f, U = 1.07f, D = -1.33f;
 +
-+//! The grid's vertices through a lens, turned by m, those the panel shows with the head still clamped to the render: as warp_build_mesh
++//! The grid's vertices' directions through a lens
 +static void
-+grid(float bend, const float m[9], const float half[2], float *out)
++lens(float bend, float (*dir)[6])
 +{
 +	for (int n = 0; n < NV; n++) {
-+		float *v = out + 8 * n;
-+		v[0] = 2.0f * (float)(n % (G + 1)) / G - 1, v[1] = 2.0f * (float)(n / (G + 1)) / G - 1;
-+		const float x = 0.763f * v[0] + 0.077f, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + bend * (r2 + r2 * r2);
-+		const bool seen = q1_warp_edge_seen(x * s, y * s, L, R, D, U);
++		const float x = 0.763f * (2.0f * (float)(n % (G + 1)) / G - 1) + 0.077f, y = -0.848f * (2.0f * (float)(n / (G + 1)) / G - 1) - 0.07f;
++		const float r2 = x * x + y * y, s = 1 + bend * (r2 + r2 * r2);
 +		for (int k = 0; k < 3; k++) {
-+			const float q = s * (k == 0 ? 0.996f - 0.007f * r2 : k == 1 ? 1 : 1.006f + 0.02f * r2), a = x * q, b = y * q;
-+			const float e = -(m[6] * a + m[7] * b - m[8]);
-+			v[2 + 2 * k] = q1_warp_edge_fill(((m[0] * a + m[1] * b - m[2]) / e - L) / (R - L), seen, half[0]);
-+			v[3 + 2 * k] = q1_warp_edge_fill((U - (m[3] * a + m[4] * b - m[5]) / e) / (U - D), seen, half[1]);
++			const float q = s * (k == 0 ? 0.996f - 0.007f * r2 : k == 1 ? 1 : 1.006f + 0.02f * r2);
++			dir[n][2 * k] = x * q, dir[n][2 * k + 1] = y * q;
 +		}
 +	}
++}
++
++//! The place of a vertex in the render, turned by m, and clamped to it if the panel shows it with the head still: one after the other, as until 2026-12-30
++static void
++one(const float d[6], const float m[9], const float half[2], float at[6])
++{
++	const bool seen = q1_warp_edge_seen(d[2], d[3], L, R, D, U);
++	for (int k = 0; k < 3; k++) {
++		const float a = d[2 * k], b = d[2 * k + 1], e = -(m[6] * a + m[7] * b - m[8]);
++		at[2 * k] = q1_warp_edge_fill(((m[0] * a + m[1] * b - m[2]) / e - L) / (R - L), seen, half[0]);
++		at[2 * k + 1] = q1_warp_edge_fill((U - (m[3] * a + m[4] * b - m[5]) / e) / (U - D), seen, half[1]);
++	}
++}
++
++//! All of the split's vertices as a mesh, the head turned from rotation `top` at the first row to `bot` at the last
++static void
++turn(const struct q1_split *s, const float top[9], const float bot[9], const float half[2], float *mesh)
++{
++	static struct q1_soa at;
++	float rows[G + 1][9];
++	const float tan[4] = {L, R, U, D};
++	for (int j = 0; j <= G; j++) {
++		for (int k = 0; k < 9; k++) {
++			rows[j][k] = top[k] + (bot[k] - top[k]) * (float)j / G;
++		}
++	}
++	memset(&at, 0x7f, sizeof(at));
++	q1_soa_turn(s, (const float(*)[9])rows, tan, half, &at);
++	q1_soa_store(s, &at, mesh, 0, s->n);
 +}
 +
 +//! The place of the point (x, y) of the panel, in the triangle a, b, c of a mesh. False: beside it. `in`: how far inside, at least
@@ -18724,25 +18940,57 @@ index 0000000..838d83b
 +{
 +	srand(7);
 +	static struct q1_split s, none;
-+	static float still[8 * NV], first[8 * (NV + Q1_SPLIT_MORE)], turned[8 * (NV + Q1_SPLIT_MORE)];
++	static float dir[NV][6], still[8 * Q1_SPLIT_ALL], first[8 * Q1_SPLIT_ALL], turned[8 * Q1_SPLIT_ALL];
++	const float tan[4] = {L, R, U, D};
 +	const float half[2] = {0.5f / 1216, 0.5f / 1344}, identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 +	int dark = 0, fringe = 0;
-+	q1_split_none(&none);
-+	CHECK(none.n == 0 && none.count == G * G * 6 && none.whole == none.count);
 +	for (int round = 0; round < 6; round++) {
 +		const float bend = 0.22f + 0.03f * (float)round;
-+		grid(bend, identity, half, still);
-+		CHECK(q1_split_make(&s, still, half));
-+		CHECK(s.n > 100 && s.whole < s.count && s.count % 6 == 0 && s.whole % 6 == 0);
-+		for (uint32_t i = 0; i < s.count; i++) {
-+			CHECK(s.idx[i] < NV + s.n && (s.idx[i] >= NV || s.used[s.idx[i]]));
++		lens(bend, dir);
++		q1_split_none(&none, (const float(*)[6])dir);
++		CHECK(none.grid == NV && none.n == NV + 3 && none.count == G * G * 6 && none.whole == none.count);
++		for (int n = 0; n < NV; n++) {
++			still[8 * n] = none.x[n], still[8 * n + 1] = none.y[n];
++			one(dir[n], identity, half, still + 8 * n + 2);
 +		}
-+		memcpy(first, still, sizeof(still));
-+		q1_split_turn(&s, identity, identity, L, R, U, D, half, first + 8 * NV);
-+		float m[9];
-+		rotation(rnd(-0.09f, 0.09f), rnd(-0.09f, 0.09f), rnd(-0.05f, 0.05f), m);
-+		grid(bend, m, half, turned);
-+		q1_split_turn(&s, m, m, L, R, U, D, half, turned + 8 * NV);
++		CHECK(q1_split_make(&s, (const float(*)[6])dir, tan, half));
++		CHECK(s.grid < NV && s.cuts % 4 == 0 && s.cuts - s.grid < 4 && s.n % 4 == 0 && s.n > s.cuts + 100 && s.whole < s.count && s.count % 6 == 0 && s.whole % 6 == 0);
++		static bool used[Q1_SPLIT_ALL];
++		memset(used, 0, sizeof(used));
++		for (uint32_t i = 0; i < s.count; i++) {
++			CHECK(s.idx[i] < s.n && (s.idx[i] < s.grid || s.idx[i] >= s.cuts) && (i >= s.whole || s.idx[i] < s.grid));
++			used[s.idx[i]] = true;
++		}
++		for (int i = 0; i < s.n; i++) { // (nothing is turned for nothing)
++			CHECK(used[i] || (i >= s.grid && i < s.cuts) || i >= s.n - 3);
++		}
++		for (int j = 0; j <= G; j++) {
++			for (int i = s.start[j]; i < s.start[j + 1]; i++) {
++				CHECK(fabsf(s.y[i] - (2.0f * (float)j / G - 1)) < 1e-6f && (i == s.start[j] || s.x[i] > s.x[i - 1]));
++			}
++			for (uint32_t c = s.cells[j]; j < G && c < s.cells[j + 1]; c += 6) {
++				CHECK(s.idx[c] >= s.start[j] && s.idx[c] < s.start[j + 1] && s.idx[c + 2] >= s.start[j + 1] && s.idx[c + 2] < s.start[j + 2]);
++			}
++		}
++		CHECK(s.start[0] == 0 && s.start[G + 1] == s.grid && s.cells[0] == 0 && s.cells[G] == s.whole);
++		turn(&s, identity, identity, half, first);
++		float m[9], more[9];
++		const float yaw = rnd(-0.09f, 0.09f), pitch = rnd(-0.09f, 0.09f), roll = rnd(-0.05f, 0.05f);
++		rotation(yaw, pitch, roll, m), rotation(yaw * 1.2f, pitch * 1.2f, roll, more);
++		turn(&s, m, more, half, turned);
++		for (int i = 0; i < s.grid; i++) { // four at a time as one by one
++			float d[6], at[6], row[9];
++			for (int k = 0; k < 9; k++) {
++				row[k] = m[k] + (more[k] - m[k]) * 0.5f * (s.y[i] + 1);
++			}
++			for (int k = 0; k < 3; k++) {
++				d[2 * k] = s.tx[k][i], d[2 * k + 1] = s.ty[k][i];
++			}
++			one(d, row, half, at);
++			for (int k = 0; k < 6; k++) {
++				CHECK(fabsf(at[k] - turned[8 * i + 2 + k]) < 2e-6f);
++			}
++		}
 +		for (int i = 0; i < 6000; i++) {
 +			const float x = rnd(-1, 1), y = rnd(-1, 1);
 +			float whole[6], in = 0, at[6], now[6];
@@ -18787,11 +19035,11 @@ index 0000000..838d83b
 +	CHECK(dark > 100 && fringe > 100);
 +	// no room for the pieces (a grid that folds over the edge all over): whole, as before
 +	for (int n = 0; n < NV; n++) {
-+		for (int k = 2; k < 8; k++) {
-+			still[8 * n + k] = (n + n / (G + 1)) & 1 ? 1.4f : 0.6f;
++		for (int k = 0; k < 6; k++) {
++			dir[n][k] = (n + n / (G + 1)) & 1 ? 1.4f : 0.6f;
 +		}
 +	}
-+	CHECK(!q1_split_make(&s, still, half) && s.n == 0 && s.count == none.count && memcmp(s.idx, none.idx, sizeof(uint16_t) * none.count) == 0 && s.used[0]);
++	CHECK(!q1_split_make(&s, (const float(*)[6])dir, tan, half) && s.grid == NV && s.count == none.count && memcmp(s.idx, none.idx, sizeof(uint16_t) * none.count) == 0);
 +	if (!fails) {
 +		printf("test_warp_split: all checks passed (%d points of the fringe, %d beyond it)\n", fringe, dark);
 +	}
@@ -24115,17 +24363,17 @@ index 0000000..dc5b380
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_soa.h b/src/xrt/compositor/main/quest1_warp_soa.h
 new file mode 100755
-index 0000000..97ada47
+index 0000000..28f99e3
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_soa.h
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,400 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
 + * @file
 + * @brief The warp's per-vertex work, four vertices at a time.
 + *
-+ * Each vsync the warp takes the 1681 vertices of a panel through the picture's re-projection, a panel's cylinder and the places something was
++ * Each vsync the warp takes the vertices of a panel (quest1_warp_split.h: 1681 then, some 2000 now) through the picture's re-projection, a panel's cylinder and the places something was
 + * drawn at, three colour channels each. One vertex after the other, with the mesh of the frame itself, that was 1.9 ms of CPU of the 9.6 a
 + * vsync has at 104 Hz: the commit then came too late 300 times a minute as soon as Steam worked (2026-12-24). As arrays of one kind of value
 + * each, without a branch, the compiler makes NEON of them.
@@ -24144,12 +24392,13 @@ index 0000000..97ada47
 +
 +#if defined(__GNUC__) && !defined(__clang__)
 +#pragma GCC push_options
-+#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
++#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math", "finite-math-only", "no-signed-zeros")
 +#endif
 +
-+//! Vertices: the grid's and those of the cells cut at the lens' edge, a multiple of four
-+#define Q1_SOA_N (Q1_SPLIT_NV + Q1_SPLIT_MORE)
-+_Static_assert(Q1_SOA_N % 4 == 0, "four at a time");
++//! Vertices: the grid's and those of the cells cut at the lens' edge. Every function here takes a multiple of four of them, and works on `n & ~3`: the
++//! compiler then makes no scalar end for the rest. (2026-12-30: with a count that it did not know, as it had with 1681, that and what
++//! it no longer unrolled were a good part of 0.4 ms a vsync.)
++#define Q1_SOA_N Q1_SPLIT_ALL
 +
 +struct q1_soa
 +{
@@ -24158,8 +24407,9 @@ index 0000000..97ada47
 +} __attribute__((aligned(16)));
 +
 +static inline void
-+q1_soa_extremes(struct q1_soa *s, int n)
++q1_soa_extremes(struct q1_soa *restrict s, int n)
 +{
++	n &= ~3;
 +	for (int i = 0; i < n; i++) {
 +		const float a = s->u[0][i], b = s->u[1][i], c = s->u[2][i], d = a < b ? a : b, e = a < b ? b : a;
 +		s->u0[i] = d < c ? d : c;
@@ -24172,40 +24422,117 @@ index 0000000..97ada47
 +	}
 +}
 +
-+//! From the vertices of a mesh: x, y, then u, v of the three channels
++//! The places of the vertices from `at` in the frame's buffer, up to `to` and at most three more: turned by the rotation m (row-major) and clamped to the render
++//! (q1_warp_edge_fill). by: what the rotation has more for each unit down the panel (y), or NULL; then those that `held` says stay where they
++//! are with the head still. tan: the tangents of the render's left, right, upper and lower edge
 +static inline void
-+q1_soa_from(struct q1_soa *s, const float *mesh, int n)
++q1_soa_turn_some(const struct q1_split *restrict s, struct q1_soa *restrict o, int at, int to, const float m[9], const float *by, const float tan[4], const float half[2])
 +{
-+	for (int i = 0; i < n; i++) {
-+		const float *f = mesh + 8 * i;
-+		s->u[0][i] = f[2], s->v[0][i] = f[3];
-+		s->u[1][i] = f[4], s->v[1][i] = f[5];
-+		s->u[2][i] = f[6], s->v[2][i] = f[7];
++	const float iw = 1 / (tan[1] - tan[0]), ih = 1 / (tan[2] - tan[3]), l = tan[0], u = tan[2];
++	const float u0 = half[0], u1 = 1 - half[0], v0 = half[1], v1 = 1 - half[1];
++	const float m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7], m8 = m[8];
++	const int n = (to - at + 3) & ~3;
++	for (int k = 0; k < 3; k++) {
++		const float *restrict tx = s->tx[k] + at, *restrict ty = s->ty[k] + at;
++		float *restrict ou = o->u[k] + at, *restrict ov = o->v[k] + at;
++		if (by == NULL) {
++			for (int i = 0; i < n; i++) {
++				const float x = tx[i], y = ty[i], c = m8 - m6 * x - m7 * y; // (how far in front of the eye)
++				const float z = 1 / (c > 0.05f ? c : 0.05f);
++				const float p = ((m0 * x + m1 * y - m2) * z - l) * iw, q = (u - (m3 * x + m4 * y - m5) * z) * ih;
++				const float pl = p < u0 ? u0 : p, ql = q < v0 ? v0 : q;
++				ou[i] = pl > u1 ? u1 : pl;
++				ov[i] = ql > v1 ? v1 : ql;
++			}
++			continue;
++		}
++		const float b0 = by[0], b1 = by[1], b2 = by[2], b3 = by[3], b4 = by[4], b5 = by[5], b6 = by[6], b7 = by[7], b8 = by[8];
++		const float *restrict f = s->y + at, *restrict su = s->still[k][0] + at, *restrict sv = s->still[k][1] + at;
++		const uint32_t *restrict hu = s->held[0] + at, *restrict hv = s->held[1] + at;
++		for (int i = 0; i < n; i++) {
++			const float x = tx[i], y = ty[i], e = f[i], c = (m8 + e * b8) - (m6 + e * b6) * x - (m7 + e * b7) * y;
++			const float z = 1 / (c > 0.05f ? c : 0.05f);
++			const float p = (((m0 + e * b0) * x + (m1 + e * b1) * y - (m2 + e * b2)) * z - l) * iw;
++			const float q = (u - ((m3 + e * b3) * x + (m4 + e * b4) * y - (m5 + e * b5)) * z) * ih;
++			const float pl = p < u0 ? u0 : p, ql = q < v0 ? v0 : q;
++			const float pc = pl > u1 ? u1 : pl, qc = ql > v1 ? v1 : ql;
++			const float us = su[i], vs = sv[i]; // (read whether they are taken or not: no branch)
++			ou[i] = hu[i] ? us : pc;
++			ov[i] = hv[i] ? vs : qc;
++		}
 +	}
-+	q1_soa_extremes(s, n);
 +}
 +
-+//! To the vertices of a mesh at the places of `mesh`, n of them from `at`. Not straight into the vertex buffer: its memory is write-combined, and takes these
-+//! single values one by one, 0.5 ms a mesh; copied there whole (memcpy) it is a tenth of that
++//! Every vertex's places in the frame's buffer, the head turned since the frame. rows: the rotation (row-major) for each of the grid's rows, which are lit one after
++//! the other. The cuts between them take the first row's and the last one's in proportion: over the 4 degrees of a quick turn that is half a
++//! pixel from the rows' own
 +static inline void
-+q1_soa_to(const struct q1_soa *s, const float *mesh, float *out, int at, int n)
++q1_soa_turn(const struct q1_split *s, const float (*rows)[9], const float tan[4], const float half[2], struct q1_soa *o)
 +{
++	for (int j = 0; j <= Q1_SPLIT_GRID; j++) { // (each up to three into the next one's, which comes after, and the last into the padding)
++		q1_soa_turn_some(s, o, s->start[j], s->start[j + 1], rows[j], NULL, tan, half);
++	}
++	float mid[9], by[9]; // (y is 0 at the panel's middle, 1 at its last row)
++	for (int k = 0; k < 9; k++) {
++		mid[k] = 0.5f * (rows[0][k] + rows[Q1_SPLIT_GRID][k]), by[k] = 0.5f * (rows[Q1_SPLIT_GRID][k] - rows[0][k]);
++	}
++	if (s->n > s->cuts) {
++		q1_soa_turn_some(s, o, s->cuts, s->n, mid, by, tan, half);
++	}
++	q1_soa_extremes(o, s->n);
++}
++
++//! Of each vertex: bit 12 when its three places are 3 pixels or more inside of the frame's buffer (q1_cover_grid)
++static inline void
++q1_soa_well_in(const struct q1_soa *restrict f, uint16_t *restrict mask, int n)
++{
++	const float a = 0.002f, b = 1 - a;
++	n &= ~3;
++	for (int i = 0; i < n; i++) {
++		const uint32_t in = (f->u0[i] >= a) & (f->u1[i] <= b) & (f->v0[i] >= a) & (f->v1[i] <= b);
++		mask[i] = (uint16_t)(in << 12);
++	}
++}
++
++//! The n vertices from `at` as the shaders take them: x, y, then u, v of red, green and blue. Straight into the vertex buffer, one after the other and in whole registers: its
++//! memory is write-combined, and takes single values one by one, 0.5 ms a mesh (2026-12-24)
++static inline void
++q1_soa_store(const struct q1_split *restrict s, const struct q1_soa *restrict p, float *restrict out, int at, int n)
++{
++	n &= ~3;
++#ifdef __aarch64__
++	for (int i = at; i < at + n; i += 4) {
++		const float32x4x2_t a = vzipq_f32(vld1q_f32(s->x + i), vld1q_f32(s->y + i)), r = vzipq_f32(vld1q_f32(p->u[0] + i), vld1q_f32(p->v[0] + i));
++		const float32x4x2_t g = vzipq_f32(vld1q_f32(p->u[1] + i), vld1q_f32(p->v[1] + i)), b = vzipq_f32(vld1q_f32(p->u[2] + i), vld1q_f32(p->v[2] + i));
++		float *o = out + 8 * i;
++		for (int k = 0; k < 2; k++) { // two vertices: x y ur vr, ug vg ub vb, each
++			const float64x2_t xy = vreinterpretq_f64_f32(a.val[k]), ur = vreinterpretq_f64_f32(r.val[k]);
++			const float64x2_t ug = vreinterpretq_f64_f32(g.val[k]), ub = vreinterpretq_f64_f32(b.val[k]);
++			vst1q_f32(o + 16 * k, vreinterpretq_f32_f64(vzip1q_f64(xy, ur)));
++			vst1q_f32(o + 16 * k + 4, vreinterpretq_f32_f64(vzip1q_f64(ug, ub)));
++			vst1q_f32(o + 16 * k + 8, vreinterpretq_f32_f64(vzip2q_f64(xy, ur)));
++			vst1q_f32(o + 16 * k + 12, vreinterpretq_f32_f64(vzip2q_f64(ug, ub)));
++		}
++	}
++#else
 +	for (int i = at; i < at + n; i++) {
 +		float *o = out + 8 * i;
-+		o[0] = mesh[8 * i], o[1] = mesh[8 * i + 1];
-+		o[2] = s->u[0][i], o[3] = s->v[0][i];
-+		o[4] = s->u[1][i], o[5] = s->v[1][i];
-+		o[6] = s->u[2][i], o[7] = s->v[2][i];
++		o[0] = s->x[i], o[1] = s->y[i];
++		for (int k = 0; k < 3; k++) {
++			o[2 + 2 * k] = p->u[k][i], o[3 + 2 * k] = p->v[k][i];
++		}
 +	}
++#endif
 +}
 +
 +//! What a head turn uncovers beyond the picture takes its edge, as far as q1_warp_picture_reach says for the furthest of the places `o` that show a part of
 +//! the frame (`f`): q1_warp_picture_fill for each. The vertices around the frame too: a cell across the frame's border is cut there by the
 +//! frame's own texture, black and opaque beyond its edge; with those left where they were, the picture ended a cell too soon
 +static inline void
-+q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
++q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *restrict f, struct q1_soa *restrict o, int n)
 +{
 +	const float t = 1.0f / 1024; // a texel of a view: 1024 rows
++	n &= ~3;
 +	float a[2], b[2], per[2], size[2]; // the edges, the lesser first, and views by what the places are measured in
 +	for (int c = 0; c < 2; c++) {
 +		const float from = sh->uv[c], d = sh->uv[c + 2] - from;
@@ -24241,16 +24568,18 @@ index 0000000..97ada47
 +//! The places `f` of the frame's buffer through the picture's re-projection (q1d_stream_half's h and uv). Behind the eye: -10.
 +//! fill: see q1_soa_fill
 +static inline void
-+q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, bool fill, int n)
++q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *restrict f, struct q1_soa *restrict o, bool fill, int n)
 +{
 +	const float *m = sh->h;
 +	const float su = sh->uv[2] - sh->uv[0], sv = sh->uv[3] - sh->uv[1], ou = sh->uv[0], ov = sh->uv[1];
++	const float m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7], m8 = m[8];
++	n &= ~3;
 +	for (int k = 0; k < 3; k++) {
 +		const float *restrict fu = f->u[k], *restrict fv = f->v[k];
 +		float *restrict pu = o->u[k], *restrict pv = o->v[k];
 +		for (int i = 0; i < n; i++) {
 +			const float x = 2.0f * fu[i] - 1.0f, y = 1.0f - 2.0f * fv[i];
-+			const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
++			const float cx = x * m0 + y * m3 + m6, cy = x * m1 + y * m4 + m7, cw = x * m2 + y * m5 + m8;
 +			const int seen = (fu[i] > -5.0f) & (cw > 1e-6f);
 +			const float iw = 0.5f / (seen ? cw : 1.0f);
 +			const float a = ou + su * (0.5f + cx * iw), b = ov + sv * (0.5f - cy * iw);
@@ -24299,17 +24628,17 @@ index 0000000..97ada47
 +	}
 +}
 +
-+//! The rows of `row` vertices that a cell showing some of a panel has corners in (q1_page_mask of each vertex): from *first, as many as
++//! The rows of the grid's vertices that a cell showing some of a panel has corners in (q1_page_mask of each vertex): from *first, as many as
 +//! returned
 +static inline int
-+q1_soa_rows(const uint8_t *mask, int row, int rows, int *first)
++q1_soa_rows(const struct q1_split *s, const uint8_t *mask, int *first)
 +{
-+	int lo = rows, hi = -1;
++	int lo = Q1_SPLIT_GRID + 1, hi = -1;
 +	uint32_t before = 0xc; // whether all of the row before lies above the panel's rectangle, or all below
-+	for (int j = 0; j < rows; j++) {
++	for (int j = 0; j <= Q1_SPLIT_GRID; j++) {
 +		uint32_t beyond = 0xc;
-+		for (int i = 0; i < row; i++) {
-+			beyond &= mask[j * row + i];
++		for (int i = s->start[j]; i < s->start[j + 1]; i++) {
++			beyond &= mask[i];
 +		}
 +		if (j > 0 && (beyond & before) == 0) {
 +			lo = j - 1 < lo ? j - 1 : lo;
@@ -24321,13 +24650,32 @@ index 0000000..97ada47
 +	return hi < 0 ? 0 : hi + 1 - lo;
 +}
 +
++//! The first and the last of the cuts' vertices that a piece showing some of the panel has. False: none does
++static inline bool
++q1_soa_pieces(const struct q1_split *s, const uint8_t *mask, int *first, int *last)
++{
++	int lo = s->n, hi = -1;
++	for (uint32_t i = s->whole; i < s->count; i += 6) {
++		const uint16_t *q = s->idx + i;
++		if (mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]] & 0xf) {
++			continue;
++		}
++		for (int k = 0; k < 5; k++) {
++			lo = q[k] >= s->grid && q[k] < lo ? q[k] : lo, hi = q[k] >= s->grid && q[k] > hi ? q[k] : hi;
++		}
++	}
++	*first = lo, *last = hi;
++	return hi >= 0;
++}
++
 +//! The places `f` of the frame's buffer on a panel (q1_page_uv), of n vertices from `at`. Where the ray does not meet it: anything
 +static inline void
-+q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *f, struct q1_soa *o, int at, int n)
++q1_soa_page(const struct q1d_page_half *p, const struct q1_soa *restrict f, struct q1_soa *restrict o, int at, int n)
 +{
 +	const float oz = p->o[2] - p->radius, cc = p->o[0] * p->o[0] + oz * oz - p->radius * p->radius;
 +	const float ox = p->o[0], oy = p->o[1], s0 = p->s[0], s1 = p->s[1], t0 = p->t[0], t1 = p->t[1];
 +	const struct q1d_page_half q = *p;
++	n &= ~3;
 +	for (int k = 0; k < 3; k++) {
 +		const float *restrict fu = f->u[k] + at, *restrict fv = f->v[k] + at;
 +		float *restrict pu = o->u[k] + at, *restrict pv = o->v[k] + at;
@@ -24363,19 +24711,18 @@ index 0000000..97ada47
 +}
 +
 +//! How many texels of a panel's texture (w x h) there are for each pixel of the panels, in the cells wholly in it: from its coordinates `o`
-+//! at the vertices (q1_soa_page) of the `rows` rows of `row` from `from` on. A cell is `pixels` large. 0: no such cell
++//! at the vertices (q1_soa_page) of the grid's `rows` rows from `from` on. A cell is `pixels` large. 0: no such cell
 +static inline float
-+q1_soa_density(const struct q1_soa *o, const uint8_t *mask, int row, int from, int rows, float w, float h, float pixels)
++q1_soa_density(const struct q1_split *s, const struct q1_soa *o, const uint8_t *mask, int from, int rows, float w, float h, float pixels)
 +{
 +	const float *restrict u = o->u[1], *restrict v = o->v[1];
 +	float sum = 0;
 +	int n = 0;
-+	for (int j = from; j + 1 < from + rows; j++) {
-+		for (int i = j * row; i < j * row + row - 1; i++) {
-+			if (mask[i] & mask[i + 1] & mask[i + row] & mask[i + row + 1] & 0x10) {
-+				sum += fabsf((u[i + 1] - u[i]) * (v[i + row] - v[i]) - (u[i + row] - u[i]) * (v[i + 1] - v[i]));
-+				n++;
-+			}
++	for (uint32_t c = s->cells[from]; rows > 1 && c < s->cells[from + rows - 1]; c += 6) {
++		const int a = s->idx[c], b = s->idx[c + 1], d = s->idx[c + 2], e = s->idx[c + 4];
++		if (mask[a] & mask[b] & mask[d] & mask[e] & 0x10) {
++			sum += fabsf((u[b] - u[a]) * (v[d] - v[a]) - (u[d] - u[a]) * (v[b] - v[a]));
++			n++;
 +		}
 +	}
 +	return n > 0 ? sqrtf(sum * w * h / ((float)n * pixels)) : 0;
@@ -24383,11 +24730,12 @@ index 0000000..97ada47
 +
 +//! q1_page_mask of each vertex
 +static inline void
-+q1_soa_page_mask(const struct q1_soa *f, const float r[4], float w, float h, uint8_t *restrict mask, int n)
++q1_soa_page_mask(const struct q1_soa *restrict f, const float r[4], float w, float h, uint8_t *restrict mask, int n)
 +{
 +	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
 +	const float a = r[0], b = r[1], d = r[2], e = r[3], jx = Q1_PAGE_JOIN / w, jy = Q1_PAGE_JOIN / h;
 +	const float ia = a + jx, ib = b + jy, id = d - jx, ie = e - jy;
++	n &= ~3;
 +	for (int i = 0; i < n; i++) {
 +		const uint32_t in = (u0[i] >= ia) & (u1[i] <= id) & (v0[i] >= ib) & (v1[i] <= ie);
 +		mask[i] = (uint8_t)((u1[i] <= a ? 1u : 0u) | (u0[i] >= d ? 2u : 0u) | (v1[i] <= b ? 4u : 0u) | (v0[i] >= e ? 8u : 0u) |
@@ -24398,7 +24746,7 @@ index 0000000..97ada47
 +//! Of each vertex of the picture's places `f`: bit 0 when the three channels are inside its view, bits 1-4 when they all lie left of its
 +//! inset, right of it, above, below (warp_split_inner)
 +static inline void
-+q1_soa_inner(const struct q1_soa *f, const struct q1d_stream_half *sh, uint8_t *restrict mask, int n)
++q1_soa_inner(const struct q1_soa *restrict f, const struct q1d_stream_half *sh, uint8_t *restrict mask, int n)
 +{
 +	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
 +	const float a = sh->inside[0] - sh->inside[2], d = sh->inside[0] + sh->inside[2], b = sh->inside[1] - sh->inside[3],
@@ -24407,6 +24755,7 @@ index 0000000..97ada47
 +	// inside of where the inset blends (it is alone up to 80 % of its half size: inset_w in quest1_compose_spv.h), a little less
 +	const float mu = (p0 + p2) * 0.5f, mv = (p1 + p3) * 0.5f, hu = (p2 - p0) * 0.399f, hv = (p3 - p1) * 0.399f;
 +	const float c0 = mu - hu, c1 = mv - hv, c2 = mu + hu, c3 = mv + hv;
++	n &= ~3;
 +	for (int i = 0; i < n; i++) {
 +		const uint32_t core = (u0[i] > c0) & (u1[i] < c2) & (v0[i] > c1) & (v1[i] < c3);
 +		const uint32_t in = (u0[i] > a) & (u1[i] < d) & (v0[i] > b) & (v1[i] < e);
@@ -24420,10 +24769,10 @@ index 0000000..97ada47
 +#endif
 diff --git a/src/xrt/compositor/main/test_warp_soa.c b/src/xrt/compositor/main/test_warp_soa.c
 new file mode 100755
-index 0000000..92273f2
+index 0000000..63fd06e
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_soa.c
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,181 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_warp_soa.c: quest1_warp_soa.h gives what the functions for one vertex give (quest1_page.h, quest1_warp_cover.h), and what
@@ -24440,7 +24789,7 @@ index 0000000..92273f2
 +		if (!(c) && fails++ < 10) \
 +			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
 +	} while (0)
-+#define N 1681
++#define N 1684 // the grid's 1681 vertices, and up to a multiple of four
 +
 +static float
 +rnd(float a, float b)
@@ -24453,6 +24802,10 @@ index 0000000..92273f2
 +{
 +	static float mesh[8 * N], out[8 * N];
 +	static struct q1_soa f, o;
++	static struct q1_split grid; // every cell of the grid, and no lens
++	static float dir[Q1_SPLIT_NV][6];
++	q1_split_none(&grid, (const float(*)[6])dir);
++	CHECK(grid.n == N && grid.grid == N - 3 && grid.start[41] == N - 3 && grid.start[7] == 7 * 41);
 +	static uint8_t page[N], inner[N];
 +	int core = 0, blend = 0; // places where the inset is alone, and where it may blend
 +	int filled = 0, left = 0; // rounds with all of the fill, and with a place too far for it
@@ -24478,7 +24831,14 @@ index 0000000..92273f2
 +			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
 +			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
 +		}
-+		q1_soa_from(&f, mesh, N);
++		for (int i = 0; i < N; i++) {
++			for (int k = 0; k < 3; k++) {
++				f.u[k][i] = mesh[8 * i + 2 + 2 * k], f.v[k][i] = mesh[8 * i + 3 + 2 * k];
++			}
++		}
++		q1_soa_extremes(&f, N);
++		static uint16_t well[N];
++		q1_soa_well_in(&f, well, N);
 +		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
 +		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
 +		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
@@ -24488,6 +24848,11 @@ index 0000000..92273f2
 +		q1_soa_page(&p, &f, &o, 0, N);
 +		for (int i = 0; i < N; i++) {
 +			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect, 1216, 1344));
++			bool in = true;
++			for (int k = 2; k < 8; k++) {
++				in &= mesh[8 * i + k] >= 0.002f && mesh[8 * i + k] <= 1.0f - 0.002f;
++			}
++			CHECK(well[i] == (in ? 1u << 12 : 0));
 +			for (int k = 0; k < 3; k++) {
 +				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
 +				float uv[2];
@@ -24500,7 +24865,7 @@ index 0000000..92273f2
 +		float far = 0; // (the furthest place says how far the fill reaches)
 +		q1_soa_picture(&sh, &f, &o, fill, N);
 +		q1_soa_inner(&o, &sh, inner, N);
-+		q1_soa_to(&o, mesh, out, 0, N);
++		q1_soa_store(&grid, &o, out, 0, N);
 +		for (int i = 0; i < 3 * N && fill; i++) {
 +			const float u = mesh[8 * (i / 3) + 2 + 2 * (i % 3)], v = mesh[8 * (i / 3) + 3 + 2 * (i % 3)], *m = sh.h;
 +			const float x = 2 * u - 1, y = 1 - 2 * v, cw = x * m[2] + y * m[5] + m[8];
@@ -24512,7 +24877,7 @@ index 0000000..92273f2
 +		const float reach = q1_warp_picture_reach(far);
 +		filled += fill && reach > 100, left += fill && reach < 100;
 +		for (int i = 0; i < N; i++) {
-+			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
++			CHECK(out[8 * i] == grid.x[i] && out[8 * i + 1] == grid.y[i]);
 +			uint8_t in = 0x3f; // (bit 5: where the sharp inset is alone, 80 % of its half size, the test's margin the code's)
 +			const float *q = sh.place, mu = (q[0] + q[2]) / 2, mv = (q[1] + q[3]) / 2, hu = (q[2] - q[0]) * 0.399f, hv = (q[3] - q[1]) * 0.399f;
 +			bool edge = false; // on the limit itself, where the last digit decides
@@ -24548,7 +24913,7 @@ index 0000000..92273f2
 +	CHECK(core > 100 && blend > 100);
 +	{ // how many texels a pixel: a panel of 1860x2048 texels over cells of 36x40 pixels, turned, with 2 texels a pixel
 +		static struct q1_soa d;
-+		static uint8_t m[41 * 41];
++		static uint8_t m[N];
 +		const float c = cosf(0.3f) * 2, si = sinf(0.3f) * 2;
 +		for (int j = 0; j < 41; j++) {
 +			for (int i = 0; i < 41; i++) {
@@ -24557,14 +24922,14 @@ index 0000000..92273f2
 +				m[j * 41 + i] = i > 10 && i < 20 && j > 5 && j < 15 ? 0x10 : 0;
 +			}
 +		}
-+		CHECK(fabsf(q1_soa_density(&d, m, 41, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
-+		CHECK(fabsf(q1_soa_density(&d, m, 41, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
-+		CHECK(q1_soa_density(&d, m, 41, 20, 21, 1860, 2048, 36 * 40) == 0);
-+		CHECK(q1_soa_density(&d, m, 41, 0, 0, 1860, 2048, 36 * 40) == 0);
++		CHECK(fabsf(q1_soa_density(&grid, &d, m, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
++		CHECK(fabsf(q1_soa_density(&grid, &d, m, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
++		CHECK(q1_soa_density(&grid, &d, m, 20, 21, 1860, 2048, 36 * 40) == 0);
++		CHECK(q1_soa_density(&grid, &d, m, 0, 0, 1860, 2048, 36 * 40) == 0);
 +	}
 +	// the rows a panel needs: every cell that is not beside it has its corners in them
 +	for (int round = 0; round < 2000; round++) {
-+		uint8_t m[41 * 41];
++		uint8_t m[N] = {0};
 +		const float a = rnd(-0.2f, 1), b = a + rnd(0, 0.5f), tilt = rnd(-0.1f, 0.1f);
 +		for (int j = 0; j < 41; j++) {
 +			for (int i = 0; i < 41; i++) {
@@ -24573,7 +24938,7 @@ index 0000000..92273f2
 +			}
 +		}
 +		int from;
-+		const int n = q1_soa_rows(m, 41, 41, &from);
++		const int n = q1_soa_rows(&grid, m, &from);
 +		CHECK(from >= 0 && from + n <= 41);
 +		for (int j = 0; j < 40; j++) {
 +			for (int i = 0; i < 40; i++) {
@@ -26773,10 +27138,10 @@ index 0000000..70c1935
 +}
 diff --git a/src/xrt/compositor/main/quest1_ctrls.h b/src/xrt/compositor/main/quest1_ctrls.h
 new file mode 100755
-index 0000000..48d960d
+index 0000000..ff9c9bf
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_ctrls.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,107 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -26856,8 +27221,9 @@ index 0000000..48d960d
 +
 +//! The places in this eye's part to places in the whole picture: half 0 above half 1
 +static inline void
-+q1_ctrls_half(struct q1_soa *at, int half, int n)
++q1_ctrls_half(struct q1_soa *restrict at, int half, int n)
 +{
++	n &= ~3;
 +	for (int k = 0; k < 3; k++) {
 +		for (int i = 0; i < n; i++) {
 +			at->v[k][i] = 0.5f * (at->v[k][i] + (float)half);
@@ -27256,7 +27622,7 @@ index 0000000..fcb5020
 +};
 diff --git a/src/xrt/compositor/main/test_ctrls.c b/src/xrt/compositor/main/test_ctrls.c
 new file mode 100755
-index 0000000..ade0e44
+index 0000000..a37f2ba
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_ctrls.c
 @@ -0,0 +1,122 @@
@@ -27328,7 +27694,7 @@ index 0000000..ade0e44
 +		}
 +		struct q1d_stream_half where = {.uv = {0, 0, 1, 1}};
 +		memcpy(where.h, h, sizeof(h));
-+		q1_soa_picture(&where, &at, &on, false, NV);
++		q1_soa_picture(&where, &at, &on, false, (NV + 3) & ~3);
 +		for (int n = 0; n < NV; n++) { // each place, by its direction in the world
 +			const float d[3] = {tan[0] + at.u[0][n] * (tan[1] - tan[0]), tan[2] + at.v[0][n] * (tan[3] - tan[2]), -1};
 +			float w[3], e[3];
@@ -27376,7 +27742,7 @@ index 0000000..ade0e44
 +		memset(cells, 0, sizeof(cells));
 +		CHECK(q1_ctrls_cells(&on, cells, w, H, all, 6 * GRID * GRID, idx) == 0 && !q1_ctrls_bounds(cells, w, H, used));
 +		const float was = on.v[1][7];
-+		q1_ctrls_half(&on, 1, NV);
++		q1_ctrls_half(&on, 1, (NV + 3) & ~3);
 +		CHECK(fabsf(on.v[1][7] - 0.5f * (was + 1)) < 1e-6f);
 +	}
 +	printf(fails ? "%d checks failed\n" : "ok\n", fails);

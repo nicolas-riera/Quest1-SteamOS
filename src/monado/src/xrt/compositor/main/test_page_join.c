@@ -57,16 +57,13 @@ draw_frame(const struct q1d_page_half *p, uint8_t alpha, uint8_t *out)
 	}
 }
 
-//! The six texture coordinates that a mesh gives the pixel (x, y), as the two triangles of its cell interpolate them
+//! The six texture coordinates that a mesh gives a place (fx, fy: 0..1) in a whole cell (q: its indices), as its two triangles interpolate them
 static void
-at_pixel(const float *m, int x, int y, float uv[6])
+in_cell(const float *m, const uint16_t *q, float fx, float fy, float uv[6])
 {
-	const int cw = W / GRID, ch = H / GRID, i = x / cw, j = y / ch;
-	const float fx = ((float)(x % cw) + 0.5f) / (float)cw, fy = ((float)(y % ch) + 0.5f) / (float)ch;
-	const float *a = m + 8 * (j * (GRID + 1) + i), *b = a + 8, *c = a + 8 * (GRID + 1), *d = c + 8;
-	for (int k = 0; k < 6; k++) {
-		uv[k] = fx + fy < 1 ? a[2 + k] + fx * (b[2 + k] - a[2 + k]) + fy * (c[2 + k] - a[2 + k])
-		                    : d[2 + k] + (1 - fx) * (c[2 + k] - d[2 + k]) + (1 - fy) * (b[2 + k] - d[2 + k]);
+	const float *a = m + 8 * q[0], *b = m + 8 * q[1], *c = m + 8 * q[2], *d = m + 8 * q[4];
+	for (int k = 2; k < 8; k++) {
+		uv[k - 2] = fx + fy < 1 ? a[k] + fx * (b[k] - a[k]) + fy * (c[k] - a[k]) : d[k] + (1 - fx) * (c[k] - d[k]) + (1 - fy) * (b[k] - d[k]);
 	}
 }
 
@@ -117,12 +114,12 @@ main(int argc, char **argv)
 			static uint8_t mask[ALL];
 			static uint16_t list[Q1_SPLIT_CELLS * 6];
 			const struct q1_split *split = mesh(0, turns[t][0], turns[t][1], turns[t][2], at);
-			const int nv = NV + split->n;
+			const int nv = split->n;
 			// as warp_half
-			q1_soa_from(&a, at, nv);
+			soa_of(at, nv, &a);
 			q1_soa_page_mask(&a, p.rect, EW, EH, mask, nv);
 			q1_soa_page(&p, &a, &o, 0, nv);
-			q1_soa_to(&o, at, on, 0, nv);
+			q1_soa_store(split, &o, on, 0, nv);
 			memcpy(list, split->idx, sizeof(list));
 			uint32_t edge, in;
 			const uint32_t none = q1_page_split(mask, list, split->count, &edge, &in);
@@ -140,14 +137,17 @@ main(int argc, char **argv)
 			// each pixel of those cells whose three places are on the panel, a little inside of its own edges
 			int darkest = 255, brightest = 0, bad = 0, in_bad = 0, looked = 0;
 			for (uint32_t k = none; k < split->count; k += 6) {
-				if (list[k] >= NV || list[k + 1] != list[k] + 1 || list[k + 4] != list[k] + GRID + 2) {
+				const float *c0 = at + 8 * list[k], *c1 = at + 8 * list[k + 4];
+				const int cx = (int)lroundf((c0[0] + 1) * W / 2), cy = (int)lroundf((c0[1] + 1) * H / 2);
+				if ((int)lroundf((c1[0] + 1) * W / 2) != cx + W / GRID || (int)lroundf((c1[1] + 1) * H / 2) != cy + H / GRID ||
+				    cx % (W / GRID) != 0 || cy % (H / GRID) != 0) {
 					continue; // (a piece at the lens' edge)
 				}
-				const int cx = list[k] % (GRID + 1) * (W / GRID), cy = list[k] / (GRID + 1) * (H / GRID);
 				for (int y = cy; y < cy + H / GRID; y++) {
 					for (int x = cx; x < cx + W / GRID; x++) {
 						float e[6], o_uv[6]; // the places in the eye's buffer (black beyond it), and on the panel
-						at_pixel(at, x, y, e), at_pixel(on, x, y, o_uv);
+						const float fx = ((float)(x - cx) + 0.5f) / (W / GRID), fy = ((float)(y - cy) + 0.5f) / (H / GRID);
+						in_cell(at, list + k, fx, fy, e), in_cell(on, list + k, fx, fy, o_uv);
 						bool on_it = true;
 						for (int c = 0; c < 6; c++) {
 							on_it &= o_uv[c] > 0.004f && o_uv[c] < 0.996f && e[c] > 0.002f && e[c] < 0.998f;

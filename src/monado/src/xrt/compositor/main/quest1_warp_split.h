@@ -29,21 +29,29 @@
 #include <string.h>
 
 #define Q1_SPLIT_GRID 40                                          //!< cells a side
-#define Q1_SPLIT_NV ((Q1_SPLIT_GRID + 1) * (Q1_SPLIT_GRID + 1))   //!< the grid's vertices, which come first
-#define Q1_SPLIT_MORE 1023                                        //!< at most so many more
+#define Q1_SPLIT_NV ((Q1_SPLIT_GRID + 1) * (Q1_SPLIT_GRID + 1))   //!< the grid's vertices
+#define Q1_SPLIT_MORE 1020                                        //!< at most so many more
+#define Q1_SPLIT_ALL (Q1_SPLIT_NV + 3 + Q1_SPLIT_MORE)            //!< room for both, each up to a multiple of four
 #define Q1_SPLIT_CELLS 2600                                       //!< cells and pieces, six indices each
+_Static_assert(Q1_SPLIT_ALL % 4 == 0, "four at a time");
 
+//! The vertices that the warp turns for each vsync, and nothing else: first those of the grid that a cell or a piece has, row after row (some 330 of its 1681
+//! are never seen), then the cuts'. Each kind of value apart, for NEON (quest1_warp_soa.h).
 struct q1_split
 {
-	int n;          //!< vertices beside the grid's
-	bool used[Q1_SPLIT_NV]; //!< the grid's own that a cell or a piece has: the others need no place
-	uint32_t whole; //!< indices: first those of the grid's whole cells
-	uint32_t count; //!< ... then those of the pieces, each as a cell: its corners are indices 0, 1, 2 and 4
+	int grid;                        //!< vertices of the grid
+	int cuts;                        //!< the first of the others, a multiple of four
+	int n;                           //!< all, up to a multiple of four
+	int start[Q1_SPLIT_GRID + 2];    //!< each of the grid's rows' first, and the end
+	uint32_t cells[Q1_SPLIT_GRID + 1]; //!< each row of whole cells' first index, and the end
+	uint32_t whole;                  //!< indices: first those of the grid's whole cells
+	uint32_t count;                  //!< ... then those of the pieces, each as a cell: its corners are indices 0, 1, 2 and 4
 	uint16_t idx[Q1_SPLIT_CELLS * 6];
-	float x[Q1_SPLIT_MORE], y[Q1_SPLIT_MORE]; //!< on the panel (NDC)
-	float still[3][2][Q1_SPLIT_MORE];         //!< each colour's place in the render, u and v, the head still
-	uint32_t held[2][Q1_SPLIT_MORE];          //!< whether u stays the still one, and v
-};
+	float x[Q1_SPLIT_ALL], y[Q1_SPLIT_ALL];               //!< on the panel (NDC)
+	float tx[3][Q1_SPLIT_ALL], ty[3][Q1_SPLIT_ALL];       //!< each colour's direction with the head still, tangents
+	float still[3][2][Q1_SPLIT_ALL];                      //!< (the cuts' alone) each colour's place in the render, u and v, the head still
+	uint32_t held[2][Q1_SPLIT_ALL];                       //!< (the same) whether u stays the still one, and v
+} __attribute__((aligned(16)));
 
 struct q1_split_vertex
 {
@@ -95,20 +103,19 @@ q1_split_cut(const struct q1_split_poly *p, int k, float line, bool up, struct q
 	out->n = out->n < 3 ? 0 : out->n;
 }
 
-//! The index of a piece's vertex: the grid's own, one made before, or a new one. -1: no room
+//! The index of a piece's vertex, while they are made: the grid's own, one made before, or a new one after the grid's. -1: no room
 static inline int
 q1_split_index(struct q1_split *s, const struct q1_split_vertex *v, uint8_t held)
 {
 	if (v->grid >= 0 && held == 0) {
-		s->used[v->grid] = true;
 		return v->grid;
 	}
-	for (int i = s->n - 1; i >= 0; i--) {
+	for (int i = s->n - 1; i >= Q1_SPLIT_NV; i--) {
 		if (s->x[i] == v->x && s->y[i] == v->y && (s->held[0][i] | s->held[1][i] << 1) == held) {
-			return Q1_SPLIT_NV + i;
+			return i;
 		}
 	}
-	if (s->n == Q1_SPLIT_MORE) {
+	if (s->n == Q1_SPLIT_NV + Q1_SPLIT_MORE) {
 		return -1;
 	}
 	const int i = s->n++;
@@ -116,7 +123,7 @@ q1_split_index(struct q1_split *s, const struct q1_split_vertex *v, uint8_t held
 	for (int k = 0; k < 6; k++) {
 		s->still[k / 2][k % 2][i] = v->at[k];
 	}
-	return Q1_SPLIT_NV + i;
+	return i;
 }
 
 //! A piece as cells
@@ -143,55 +150,131 @@ q1_split_add(struct q1_split *s, const struct q1_split_poly *p, uint8_t held)
 	return true;
 }
 
-//! Every cell of the grid, whole (no lens here, or no room above)
+//! The grid's vertices as they lie on the panel, all of them, with each colour's direction (dir: x and y of red, green and blue, tangents)
 static inline void
-q1_split_none(struct q1_split *s)
+q1_split_grid(struct q1_split *s, const float (*dir)[6])
 {
-	s->n = 0;
-	s->count = 0;
-	memset(s->used, true, sizeof(s->used));
-	for (int j = 0; j < Q1_SPLIT_GRID; j++) {
-		for (int i = 0; i < Q1_SPLIT_GRID; i++) {
-			const uint16_t a = (uint16_t)(j * (Q1_SPLIT_GRID + 1) + i), b = a + 1, c = a + Q1_SPLIT_GRID + 1, d = c + 1;
-			const uint16_t q[6] = {a, b, c, b, d, c};
-			memcpy(s->idx + s->count, q, sizeof(q));
-			s->count += 6;
+	for (int n = 0; n < Q1_SPLIT_NV; n++) {
+		s->x[n] = 2.0f * ((float)(n % (Q1_SPLIT_GRID + 1)) / Q1_SPLIT_GRID) - 1.0f;
+		s->y[n] = 2.0f * ((float)(n / (Q1_SPLIT_GRID + 1)) / Q1_SPLIT_GRID) - 1.0f;
+		for (int k = 0; k < 3; k++) {
+			s->tx[k][n] = dir[n][2 * k], s->ty[k][n] = dir[n][2 * k + 1];
 		}
+		s->held[0][n] = s->held[1][n] = 0;
 	}
-	s->whole = s->count;
 }
 
-//! Makes `s` of the grid's vertices with the head still (as the warp's: x, y, then u, v of red, green and blue; those that show the render clamped to
-//! it, q1_warp_edge_fill). half: half a pixel of the render, along u and v. False: no room, and the grid is left whole
-static inline bool
-q1_split_make(struct q1_split *s, const float *still, const float half[2])
+//! Vertex `from` to the place `to`
+static inline void
+q1_split_move(struct q1_split *s, int from, int to)
 {
-	s->n = 0;
+	s->x[to] = s->x[from], s->y[to] = s->y[from], s->held[0][to] = s->held[0][from], s->held[1][to] = s->held[1][from];
+	for (int k = 0; k < 3; k++) {
+		s->tx[k][to] = s->tx[k][from], s->ty[k][to] = s->ty[k][from];
+		s->still[k][0][to] = s->still[k][0][from], s->still[k][1][to] = s->still[k][1][from];
+	}
+}
+
+//! The cells are made (their vertices: the grid's, then the cuts' from Q1_SPLIT_NV on): only the vertices that they have stay, the grid's first, then the
+//! cuts'; each kind up to a multiple of four, with its last one again
+static inline void
+q1_split_pack(struct q1_split *s)
+{
+	uint16_t to[Q1_SPLIT_ALL];
+	bool used[Q1_SPLIT_ALL] = {false};
+	for (uint32_t i = 0; i < s->count; i++) {
+		used[s->idx[i]] = true;
+	}
+	int n = 0;
+	for (int i = 0; i < Q1_SPLIT_NV; i++) {
+		if (i % (Q1_SPLIT_GRID + 1) == 0) {
+			s->start[i / (Q1_SPLIT_GRID + 1)] = n;
+		}
+		if (used[i]) {
+			q1_split_move(s, i, n);
+			to[i] = (uint16_t)n++;
+		}
+	}
+	s->start[Q1_SPLIT_GRID + 1] = s->grid = n;
+	s->cuts = (n + 3) & ~3;
+	// (cells that were cut leave corners beyond the edge unused, far more than the padding: the cuts move down, and nothing over them)
+	for (; n < s->cuts; n++) {
+		q1_split_move(s, s->grid - 1, n);
+	}
+	for (int i = Q1_SPLIT_NV; i < s->n; i++) {
+		q1_split_move(s, i, n);
+		to[i] = (uint16_t)n++;
+	}
+	for (; n % 4 != 0; n++) {
+		q1_split_move(s, n - 1, n);
+	}
+	s->n = n;
+	for (uint32_t i = 0; i < s->count; i++) {
+		s->idx[i] = to[s->idx[i]];
+	}
+}
+
+//! A whole cell of the grid
+static inline void
+q1_split_whole(struct q1_split *s, int cell)
+{
+	const uint16_t a = (uint16_t)(cell / Q1_SPLIT_GRID * (Q1_SPLIT_GRID + 1) + cell % Q1_SPLIT_GRID), b = a + 1, c = a + Q1_SPLIT_GRID + 1, d = c + 1;
+	const uint16_t q[6] = {a, b, c, b, d, c};
+	memcpy(s->idx + s->count, q, sizeof(q));
+	s->count += 6;
+}
+
+//! Every cell of the grid, whole (no lens here, or no room above)
+static inline void
+q1_split_none(struct q1_split *s, const float (*dir)[6])
+{
+	s->n = Q1_SPLIT_NV;
 	s->count = 0;
-	memset(s->used, false, sizeof(s->used));
+	q1_split_grid(s, dir);
+	for (int c = 0; c < Q1_SPLIT_GRID * Q1_SPLIT_GRID; c++) {
+		if (c % Q1_SPLIT_GRID == 0) {
+			s->cells[c / Q1_SPLIT_GRID] = s->count;
+		}
+		q1_split_whole(s, c);
+	}
+	s->cells[Q1_SPLIT_GRID] = s->whole = s->count;
+	q1_split_pack(s);
+}
+
+//! Makes `s` for a lens: dir, each vertex of the grid's directions by colour (q1_split_grid); tan: the tangents of the render's left, right, upper and lower
+//! edge; half: half a pixel of the render, along u and v. False: no room, and the grid is left whole
+static inline bool
+q1_split_make(struct q1_split *s, const float (*dir)[6], const float tan[4], const float half[2])
+{
+	const float w = tan[1] - tan[0], h = tan[2] - tan[3];
+	s->n = Q1_SPLIT_NV;
+	s->count = 0;
+	q1_split_grid(s, dir);
 	bool ok = true;
 	for (int pass = 0; pass < 2 && ok; pass++) { // the whole cells first
 		for (int c = 0; c < Q1_SPLIT_GRID * Q1_SPLIT_GRID && ok; c++) {
+			if (pass == 0 && c % Q1_SPLIT_GRID == 0) {
+				s->cells[c / Q1_SPLIT_GRID] = s->count;
+			}
 			const int a = c / Q1_SPLIT_GRID * (Q1_SPLIT_GRID + 1) + c % Q1_SPLIT_GRID;
 			const int corner[4] = {a, a + 1, a + Q1_SPLIT_GRID + 1, a + Q1_SPLIT_GRID + 2};
 			struct q1_split_vertex v[4];
 			bool whole = true;
 			for (int k = 0; k < 4; k++) {
-				const float *f = still + 8 * corner[k];
-				v[k] = (struct q1_split_vertex){.x = f[0], .y = f[1], .grid = corner[k]};
-				memcpy(v[k].at, f + 2, sizeof(v[k].at));
-				whole &= f[6] >= half[0] && f[6] <= 1 - half[0] && f[7] >= half[1] && f[7] <= 1 - half[1];
+				const float *d = dir[corner[k]];
+				const bool seen = q1_warp_edge_seen(d[2], d[3], tan[0], tan[1], tan[3], tan[2]); // (green's)
+				v[k] = (struct q1_split_vertex){.x = s->x[corner[k]], .y = s->y[corner[k]], .grid = corner[k]};
+				for (int m = 0; m < 3; m++) {
+					v[k].at[2 * m] = q1_warp_edge_fill((d[2 * m] - tan[0]) / w, seen, half[0]);
+					v[k].at[2 * m + 1] = q1_warp_edge_fill((tan[2] - d[2 * m + 1]) / h, seen, half[1]);
+				}
+				whole &= v[k].at[4] >= half[0] && v[k].at[4] <= 1 - half[0] && v[k].at[5] >= half[1] && v[k].at[5] <= 1 - half[1];
 			}
 			if (whole != (pass == 0)) {
 				continue;
 			}
 			if (whole) {
-				const uint16_t q[6] = {(uint16_t)a, (uint16_t)(a + 1), (uint16_t)corner[2], (uint16_t)(a + 1), (uint16_t)corner[3], (uint16_t)corner[2]};
-				memcpy(s->idx + s->count, q, sizeof(q));
-				s->count += 6;
-				for (int k = 0; k < 4; k++) {
-					s->used[corner[k]] = true;
-				}
+				q1_split_whole(s, c);
 				continue;
 			}
 			for (int t = 0; t < 2 && ok; t++) {
@@ -206,13 +289,11 @@ q1_split_make(struct q1_split *s, const float *still, const float half[2])
 							low |= part[i].v[k].at[4 + axis] < half[axis];
 						}
 						const struct q1_split_poly p = part[i];
-						q1_split_cut(&p, 4 + axis, low ? half[axis] : 1 - half[axis], low, &part[i], &part[n]);
-						bool shows = false; // red ends last
-						for (int k = 0; k < part[n].n; k++) {
-							shows |= q1_split_side(&part[n].v[k], axis, low ? -half[axis] : 1 + half[axis], low) > 0;
-						}
+						struct q1_split_poly out, black;
+						q1_split_cut(&p, 4 + axis, low ? half[axis] : 1 - half[axis], low, &part[i], &out);
+						q1_split_cut(&out, axis, low ? -half[axis] : 1 + half[axis], low, &part[n], &black); // (red ends last)
 						held[n] = held[i] | (uint8_t)(1u << axis);
-						n += shows;
+						n += part[n].n > 0;
 					}
 				}
 				for (int i = 0; i < n && ok; i++) {
@@ -221,54 +302,18 @@ q1_split_make(struct q1_split *s, const float *still, const float half[2])
 			}
 		}
 		if (pass == 0) {
-			s->whole = s->count;
+			s->cells[Q1_SPLIT_GRID] = s->whole = s->count;
 		}
 	}
 	if (!ok) {
-		q1_split_none(s);
+		q1_split_none(s, dir);
+		return false;
 	}
-	return ok;
-}
-
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC push_options
-#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
-#endif
-
-//! The places of the vertices beside the grid's, into `out` (8 floats each, as the grid's): turned as the grid's are. top, bot: the rotations (row-major)
-//! of the panel's first and last row, which are lit one after the other, and in between evenly (over the 4 degrees of a quick turn that is
-//! half a pixel from the grid's own); l, r, u, d: the tangents of the render's edges. One kind of value after the other, for NEON: 657 vertices
-static inline void
-q1_split_turn(const struct q1_split *s, const float top[9], const float bot[9], float l, float r, float u, float d, const float half[2], float *restrict out)
-{
-	const float w = r - l, h = u - d, iw = 1 / w, ih = 1 / h, u0 = half[0], u1 = 1 - half[0], v0 = half[1], v1 = 1 - half[1];
-	float m[9], by[9]; // (at the panel's middle, and for each of its halves)
-	for (int k = 0; k < 9; k++) {
-		m[k] = 0.5f * (top[k] + bot[k]), by[k] = 0.5f * (bot[k] - top[k]);
-	}
-	for (int i = 0; i < s->n; i++) {
-		out[8 * i] = s->x[i], out[8 * i + 1] = s->y[i];
-	}
-	for (int k = 0; k < 3; k++) {
-		float tu[Q1_SPLIT_MORE + 1], tv[Q1_SPLIT_MORE + 1];
-		const float *restrict su = s->still[k][0], *restrict sv = s->still[k][1], *restrict at = s->y;
-		for (int i = 0; i < s->n; i++) {
-			const float x = l + su[i] * w, y = u - sv[i] * h, f = at[i];
-			const float a = (m[0] + f * by[0]) * x + (m[1] + f * by[1]) * y - (m[2] + f * by[2]);
-			const float b = (m[3] + f * by[3]) * x + (m[4] + f * by[4]) * y - (m[5] + f * by[5]);
-			const float c = (m[8] + f * by[8]) - (m[6] + f * by[6]) * x - (m[7] + f * by[7]) * y; // how far in front of the eye
-			const float z = 1 / (c > 0.05f ? c : 0.05f);
-			const float p = (a * z - l) * iw, q = (u - b * z) * ih;
-			const float pc = p < u0 ? u0 : p > u1 ? u1 : p, qc = q < v0 ? v0 : q > v1 ? v1 : q; // (q1_warp_edge_fill)
-			tu[i] = s->held[0][i] ? su[i] : pc;
-			tv[i] = s->held[1][i] ? sv[i] : qc;
-		}
-		for (int i = 0; i < s->n; i++) {
-			out[8 * i + 2 + 2 * k] = tu[i], out[8 * i + 3 + 2 * k] = tv[i];
+	for (int i = Q1_SPLIT_NV; i < s->n; i++) { // the directions of the cuts
+		for (int k = 0; k < 3; k++) {
+			s->tx[k][i] = tan[0] + s->still[k][0][i] * w, s->ty[k][i] = tan[2] - s->still[k][1][i] * h;
 		}
 	}
+	q1_split_pack(s);
+	return true;
 }
-
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC pop_options
-#endif

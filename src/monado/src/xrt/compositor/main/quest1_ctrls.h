@@ -77,8 +77,9 @@ q1_ctrls_cells(const struct q1_soa *at, const uint64_t cells[Q1D_CELL_ROWS], flo
 
 //! The places in this eye's part to places in the whole picture: half 0 above half 1
 static inline void
-q1_ctrls_half(struct q1_soa *at, int half, int n)
+q1_ctrls_half(struct q1_soa *restrict at, int half, int n)
 {
+	n &= ~3;
 	for (int k = 0; k < 3; k++) {
 		for (int i = 0; i < n; i++) {
 			at->v[k][i] = 0.5f * (at->v[k][i] + (float)half);

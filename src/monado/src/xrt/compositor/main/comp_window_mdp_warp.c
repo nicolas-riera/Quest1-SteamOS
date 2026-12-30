@@ -296,27 +296,6 @@ q1_chroma(float rsq, float out[3])
 	out[2] = 1.006f + 0.020f * rsq;
 }
 
-//! Of one vertex of a mesh (v: its WARP_VTX_FLOATS), where each colour channel's place lies in the buffer it reads:
-//! bit 4k + e set when channel k is beyond edge e (0 left, 1 right, 2 top, 3 bottom) with a margin for the bilinear
-//! taps that still reach in from there (a place behind the eye, -10, is beyond the left edge); bit 12 when all three
-//! are 3 texels or more inside it. Computed once per vertex, combined per cell: per cell and corner, the same tests
-//! took ~2 ms of the warp thread's CPU a vsync (2026-12-04). Made by warp_build_mesh as it writes the vertex: a pass of
-//! its own over the mesh, read back from memory, was ~14 % of the vsync thread's CPU (2026-12-05).
-static inline uint16_t
-warp_vertex_mask(const float *v)
-{
-	const float out = 0.004f, in = 0.002f; // ~6 and 3 texels of the eye's render
-	uint16_t m = 1u << 12;
-	for (int k = 0; k < 3; k++) {
-		const float u = v[2 + 2 * k], w = v[3 + 2 * k];
-		m |= (uint16_t)(((u < -out) | (u > 1.0f + out) << 1 | (w < -out) << 2 | (w > 1.0f + out) << 3) << (4 * k));
-		if (u < in || u > 1.0f - in || w < in || w > 1.0f - in) {
-			m &= (uint16_t)~(1u << 12);
-		}
-	}
-	return m;
-}
-
 //! Each half's cells, cut at the lens' edge (quest1_warp_split.h), and what they were made for: warp_build_mesh makes them, for its own half
 static struct q1_split warp_split[2];
 static struct
@@ -326,15 +305,9 @@ static struct
 } warp_split_for[2];
 _Static_assert(WARP_GRID == Q1_SPLIT_GRID, "the grid's cells are quest1_warp_split.h's");
 
-//! The mesh of one half buffer (h) of the output: WARP_VTX_FLOATS per vertex, x y (NDC) then u v (texture
-//! coordinates) for red, green and blue.
-//! D->lens: each vertex's view direction per channel through the lens model, turned by `delta`, projected into
-//! the undistorted eye image (its tangent extent). Else the layer's image is already lens-corrected: the
-//! direction goes back through the inverse lens model (green only, the same coordinates for the 3 channels).
-//! mask: each vertex's warp_vertex_mask. The grid's vertices, then those of warp_split[h]: WARP_NV + warp_split[h].n of both.
+//! Each vertex's direction through the lens, by colour, x and y as tangents: what does not change with the head
 static void
-warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, float *out,
-                uint16_t *mask)
+warp_lens_dirs(int h, float (*dir)[6])
 {
 	const int view = 1 - h; // half 0 (x = 0) is the right eye, view 1
 	const float sx = view == 0 ? -1.0f : 1.0f;
@@ -344,130 +317,93 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 	q1_decenter_shift_m(view, shift);
 	const float lens_x = sx * Q1_LENS_TO_SCREEN_X - shift[0];
 	const float lens_y = Q1_LENS_TO_SCREEN_Y - shift[1];
-	// each vertex's view direction through the lens does not change: computed once per half. The three channels'
-	// directions differ only by a scale of their x and y (q1_chroma): kept as green's and the scales.
-	static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][2], chroma[2][(WARP_GRID + 1) * (WARP_GRID + 1)][3];
-	static bool have_dirs[2];
-	lens_inverse_init();
-	if (!have_dirs[h]) {
-		for (int j = 0; j <= WARP_GRID; j++) {
-			for (int i = 0; i <= WARP_GRID; i++) {
-				float u = 1.0f - (float)i / WARP_GRID, v = 1.0f - (float)j / WARP_GRID;
-				float x = ((u - 0.5f) * Q1_PANEL_W_M + lens_x) / Q1_METERS_PER_TAN_ANGLE;
-				float y = ((0.5f - v) * Q1_PANEL_H_M + lens_y) / Q1_METERS_PER_TAN_ANGLE;
-				float rsq = x * x + y * y, s = q1_catmull_rom10(rsq);
-				const int n = j * (WARP_GRID + 1) + i;
-				dirs[h][n][0] = x * s;
-				dirs[h][n][1] = y * s;
-				q1_chroma(rsq, chroma[h][n]);
+	for (int j = 0; j <= WARP_GRID; j++) {
+		for (int i = 0; i <= WARP_GRID; i++) {
+			float u = 1.0f - (float)i / WARP_GRID, v = 1.0f - (float)j / WARP_GRID;
+			float x = ((u - 0.5f) * Q1_PANEL_W_M + lens_x) / Q1_METERS_PER_TAN_ANGLE;
+			float y = ((0.5f - v) * Q1_PANEL_H_M + lens_y) / Q1_METERS_PER_TAN_ANGLE;
+			float rsq = x * x + y * y, s = q1_catmull_rom10(rsq), chroma[3];
+			q1_chroma(rsq, chroma);
+			for (int k = 0; k < 3; k++) {
+				dir[j * (WARP_GRID + 1) + i][2 * k] = chroma[k] * (x * s);
+				dir[j * (WARP_GRID + 1) + i][2 * k + 1] = chroma[k] * (y * s);
 			}
 		}
-		have_dirs[h] = true;
 	}
-	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
-	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
+}
+
+//! Without the lens: the layer's image is already lens-corrected, and each direction goes back through the inverse lens model (green only, the
+//! same place for the three colours)
+static void
+warp_build_plain(int h, const float (*rows)[9], struct q1_soa *out)
+{
+	const struct q1_split *split = &warp_split[h];
+	const int view = 1 - h;
+	float shift[2];
+	q1_decenter_shift_m(view, shift);
+	const float lens_x = (view == 0 ? -1.0f : 1.0f) * Q1_LENS_TO_SCREEN_X - shift[0], lens_y = Q1_LENS_TO_SCREEN_Y - shift[1];
+	for (int j = 0; j <= WARP_GRID; j++) {
+		const float *m = rows[j];
+		for (int n = split->start[j]; n < (j < WARP_GRID ? split->start[j + 1] : split->n); n++) {
+			const float x = split->tx[1][n], y = split->ty[1][n];
+			const float r[3] = {m[0] * x + m[1] * y - m[2], m[3] * x + m[4] * y - m[5], m[6] * x + m[7] * y - m[8]};
+			float u = -10.0f, v = -10.0f; // behind the eye: black
+			if (r[2] < -0.05f) {
+				float x2, y2;
+				lens_inverse(-r[0] / r[2], -r[1] / r[2], &x2, &y2);
+				u = 0.5f - (x2 * Q1_METERS_PER_TAN_ANGLE - lens_x) / Q1_PANEL_W_M;
+				v = 0.5f + (y2 * Q1_METERS_PER_TAN_ANGLE - lens_y) / Q1_PANEL_H_M;
+			}
+			for (int k = 0; k < 3; k++) {
+				out->u[k][n] = u, out->v[k][n] = v;
+			}
+		}
+	}
+	q1_soa_extremes(out, split->n);
+}
+
+//! Where each vertex of one half buffer (h) of the output (warp_split[h]) lies in the frame's buffer, for red, green and blue.
+//! D->lens: each vertex's view direction per colour through the lens model, turned by the head's rotation since the frame (delta_top to delta_bot), projected into
+//! the undistorted eye image (its tangent extent), upright, the top of the view in the first row; and never beyond it: what a fast turn uncovers takes its edge
+//! (quest1_warp_edge.h).
+static void
+warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, struct q1_soa *out)
+{
+	lens_inverse_init();
 	const float half[2] = {0.5f / (float)D->in_w, 0.5f / (float)D->in_h}; // (of the buffer that every channel's tap reads)
-	struct q1_split *split = &warp_split[h];
-	const float tan[4] = {tl, tr, tu, td};
+	const float tan[4] = {D->tan_l[h], D->tan_r[h], D->tan_u[h], D->tan_d[h]};
 	const int lens = D->lens ? 2 : 1;
 	if (warp_split_for[h].lens != lens || memcmp(warp_split_for[h].tan, tan, sizeof(tan)) != 0 ||
 	    memcmp(warp_split_for[h].half, half, sizeof(half)) != 0) {
+		static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][6];
 		warp_split_for[h].lens = lens;
 		memcpy(warp_split_for[h].tan, tan, sizeof(tan));
 		memcpy(warp_split_for[h].half, half, sizeof(half));
+		warp_lens_dirs(h, dirs[h]);
 		if (!D->lens) {
-			q1_split_none(split);
-		} else {
-			static float still[2][WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-			for (int n = 0; n < (WARP_GRID + 1) * (WARP_GRID + 1); n++) {
-				float *v = still[h] + WARP_VTX_FLOATS * n;
-				v[0] = 2.0f * ((float)(n % (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
-				v[1] = 2.0f * ((float)(n / (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
-				const float *dv = dirs[h][n], *c = chroma[h][n];
-				const bool seen = q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
-				for (int k = 0; k < 3; k++) {
-					v[2 + 2 * k] = q1_warp_edge_fill((c[k] * dv[0] - tl) * sx_tan, seen, half[0]);
-					v[3 + 2 * k] = q1_warp_edge_fill((tu - c[k] * dv[1]) * sy_tan, seen, half[1]);
-				}
-			}
-			if (!q1_split_make(split, still[h], half)) {
-				U_LOG_W("mdp: warp: the lens' edge is not cut: too many pieces");
-			}
+			q1_split_none(&warp_split[h], (const float(*)[6])dirs[h]);
+		} else if (!q1_split_make(&warp_split[h], (const float(*)[6])dirs[h], tan, half)) {
+			U_LOG_W("mdp: warp: the lens' edge is not cut: too many pieces");
 		}
 	}
-	float turned[2][9]; // the first row's rotation, and the last one's
 	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
-	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
-	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
-	// rotation of (0, 0, -1): one rotation a vertex, then three multiply-adds and one division a channel.
+	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05), and one vertex after the other it was still
+	// half of the mesh's time (2026-12-30: four at a time now, q1_soa_turn). The row's rotation as a matrix.
+	float rows[WARP_GRID + 1][9];
 	for (int j = 0; j <= WARP_GRID; j++) {
 		// this row's rotation: rows are lit one after the other (MDP_SCAN_MS), the buffer's row 0 (NDC y -1) first
 		float delta[4];
 		quat_nlerp(delta_top, delta_bot, (float)j / WARP_GRID, delta);
 		const float qx = delta[0], qy = delta[1], qz = delta[2], qw = delta[3];
-		const float m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qz * qw), m02 = 2 * (qx * qz + qy * qw);
-		const float m10 = 2 * (qx * qy + qz * qw), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qx * qw);
-		const float m20 = 2 * (qx * qz - qy * qw), m21 = 2 * (qy * qz + qx * qw), m22 = 1 - 2 * (qx * qx + qy * qy);
-		if (j == 0 || j == WARP_GRID) {
-			memcpy(turned[j / WARP_GRID], (const float[9]){m00, m01, m02, m10, m11, m12, m20, m21, m22}, sizeof(turned[0]));
-		}
-		for (int i = 0; i <= WARP_GRID; i++) {
-			float fx = (float)i / WARP_GRID, fy = (float)j / WARP_GRID;
-			const int n = j * (WARP_GRID + 1) + i;
-			float *vtx = out + WARP_VTX_FLOATS * n;
-			vtx[0] = 2.0f * fx - 1.0f;
-			vtx[1] = 2.0f * fy - 1.0f;
-			if (!split->used[n]) { // (the panel never shows it: as if behind the eye, and beyond the render as its row's others are, q1_soa_rows)
-				for (int k = 0; k < 3; k++) {
-					vtx[2 + 2 * k] = -10.0f;
-					vtx[3 + 2 * k] = j > WARP_GRID / 2 ? 10.0f : -10.0f;
-				}
-				mask[n] = 0;
-				continue;
-			}
-			const float *dv = dirs[h][n];
-			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
-			// shown by the panel when the head does not turn: its turned place stays within the render, whose edge then
-			// fills what a fast turn uncovers instead of the border's black (quest1_warp_edge.h)
-			const bool seen = D->lens && q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
-			for (int k = 0; k < 3; k++) {
-				if (!D->lens && k != 1) {
-					continue;
-				}
-				const float c = chroma[h][n][k];
-				const float r[3] = {c * a[0] - m02, c * a[1] - m12, c * a[2] - m22};
-				float tu_out = -10.0f, tv_out = -10.0f; // behind the eye: black
-				if (r[2] < -0.05f) {
-					const float iz = -1.0f / r[2];
-					float tx = r[0] * iz, ty = r[1] * iz;
-					if (D->lens) {
-						// the undistorted image as vrcompositor leaves it in the half: upright, x along
-						// the buffer's x, the top of the view (tu) in the first row
-						tu_out = (tx - tl) * sx_tan;
-						tv_out = (tu - ty) * sy_tan;
-					} else {
-						float x2, y2;
-						lens_inverse(tx, ty, &x2, &y2);
-						float su = (x2 * Q1_METERS_PER_TAN_ANGLE - lens_x) / Q1_PANEL_W_M + 0.5f;
-						float sv = 0.5f - (y2 * Q1_METERS_PER_TAN_ANGLE - lens_y) / Q1_PANEL_H_M;
-						tu_out = 1.0f - su;
-						tv_out = 1.0f - sv;
-					}
-				}
-				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half[0]);
-				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half[1]);
-			}
-			if (!D->lens) {
-				vtx[2] = vtx[6] = vtx[4];
-				vtx[3] = vtx[7] = vtx[5];
-			}
-			mask[n] = warp_vertex_mask(vtx);
-		}
+		const float m[9] = {1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw),
+		                    2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw),
+		                    2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)};
+		memcpy(rows[j], m, sizeof(m));
 	}
-	float *more = out + WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
-	q1_split_turn(split, turned[0], turned[1], tl, tr, tu, td, half, more);
-	for (int i = 0; i < split->n; i++) {
-		mask[(WARP_GRID + 1) * (WARP_GRID + 1) + i] = warp_vertex_mask(more + WARP_VTX_FLOATS * i);
+	if (D->lens) {
+		q1_soa_turn(&warp_split[h], (const float(*)[9])rows, tan, half, out);
+	} else {
+		warp_build_plain(h, (const float(*)[9])rows, out);
 	}
 }
 
@@ -803,8 +739,7 @@ struct warp_page_push
 	float rect[4];
 };
 
-#define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
-#define WARP_ALL Q1_SOA_N //!< a mesh's room: the grid's vertices, and those of warp_split
+#define WARP_ALL Q1_SOA_N //!< a mesh's room, in vertices (warp_split)
 
 //! An empty frame's cells (idx, n indices) put in two runs: first those that need nothing but the
 //! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,

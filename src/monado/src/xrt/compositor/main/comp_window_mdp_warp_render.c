@@ -3,35 +3,29 @@
 // comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
 // the re-projection's rendering and snapshots.
 
-//! The part of the output the head-locked overlays' mesh (`mesh`, no rotation) maps from `rect` of their buffer: the
+//! The part of the output the head-locked overlays' mesh (`at`, no rotation) maps from `rect` of their buffer: the
 //! cells whose texture coordinates (any channel) reach into it. Blending them over the whole panel cost ~2 ms of GPU
 //! a vsync; SteamVR's HUD covers a small part of it. False when no cell does.
 static bool
-warp_hud_scissor(const struct mdp_direct *D, int h, const float *mesh, const float *rect, VkRect2D *out)
+warp_hud_scissor(const struct mdp_direct *D, int h, const struct q1_soa *at, const float *rect, VkRect2D *out)
 {
 	const float m = 0.01f; // texture coordinates: a margin for the quads' antialiased edges
 	const float r0 = rect[0] - m, r1 = rect[1] - m, r2 = rect[2] + m, r3 = rect[3] + m;
 	float x0 = 2, y0 = 2, x1 = -2, y1 = -2;
-	for (uint32_t i = 0; i < warp_split[h].count; i += 6) {
-		const uint16_t *q = warp_split[h].idx + i;
-		const float *corner[4] = {mesh + WARP_VTX_FLOATS * q[0], mesh + WARP_VTX_FLOATS * q[1], mesh + WARP_VTX_FLOATS * q[2], mesh + WARP_VTX_FLOATS * q[4]};
+	const struct q1_split *split = &warp_split[h];
+	for (uint32_t i = 0; i < split->count; i += 6) {
+		const uint16_t *q = split->idx + i, corner[4] = {q[0], q[1], q[2], q[4]};
 		float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
 		for (int c = 0; c < 4; c++) {
-			for (int k = 0; k < 3; k++) {
-				u0 = fminf(u0, corner[c][2 + 2 * k]);
-				u1 = fmaxf(u1, corner[c][2 + 2 * k]);
-				v0 = fminf(v0, corner[c][3 + 2 * k]);
-				v1 = fmaxf(v1, corner[c][3 + 2 * k]);
-			}
+			u0 = fminf(u0, at->u0[corner[c]]), u1 = fmaxf(u1, at->u1[corner[c]]);
+			v0 = fminf(v0, at->v0[corner[c]]), v1 = fmaxf(v1, at->v1[corner[c]]);
 		}
 		if (u1 < r0 || u0 > r2 || v1 < r1 || v0 > r3) {
 			continue;
 		}
 		for (int c = 0; c < 4; c++) {
-			x0 = fminf(x0, corner[c][0]);
-			x1 = fmaxf(x1, corner[c][0]);
-			y0 = fminf(y0, corner[c][1]);
-			y1 = fmaxf(y1, corner[c][1]);
+			x0 = fminf(x0, split->x[corner[c]]), x1 = fmaxf(x1, split->x[corner[c]]);
+			y0 = fminf(y0, split->y[corner[c]]), y1 = fmaxf(y1, split->y[corner[c]]);
 		}
 	}
 	if (x1 < x0 || y1 < y0) {
@@ -75,28 +69,25 @@ warp_half(const struct warp_job *J, int h)
 	const struct q1d_page *pg = J->pg;
 	const int keyed = J->keyed;
 	const size_t mesh_floats = WARP_VTX_FLOATS * WARP_ALL;
-	// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
-	// write-combined); a set for each half: the two are made at once
+	// made in plain memory, and read again for the picture's and for the cells drawn (the vertex buffer is
+	// write-combined: q1_soa_store); a set for each half: the two are made at once
 	static struct warp_half_mem
 	{
-		float cpu[WARP_VTX_FLOATS * WARP_ALL], made[WARP_VTX_FLOATS * WARP_ALL];
 		struct q1_soa at, on; // (each vertex's places as arrays, quest1_warp_soa.h)
 		uint16_t fmask[WARP_ALL], list[Q1_SPLIT_CELLS * 6];
 		uint8_t imask[WARP_ALL], gmask[WARP_ALL];
 	} mem[2];
 	struct warp_half_mem *m = &mem[h];
-	warp_build_mesh(D, h, J->delta_top, J->delta_bot, m->cpu, m->fmask);
+	warp_build_mesh(D, h, J->delta_top, J->delta_bot, &m->at);
 	const struct q1_split *split = &warp_split[h];
-	const int nv = WARP_NV + split->n;
-	const size_t used = (size_t)nv * WARP_VTX_FLOATS * sizeof(float);
-	memcpy(V->vptr + h * mesh_floats, m->cpu, used);
-	q1_soa_from(&m->at, m->cpu, nv);
+	const int nv = split->n;
+	q1_soa_store(split, &m->at, V->vptr + h * mesh_floats, 0, nv);
+	q1_soa_well_in(&m->at, m->fmask, nv);
 	const struct direct_buf *pic = J->pics[h];
 	if (pic != NULL) {
 		// (the edge drawn on, but not of a keyed picture: the room shows beyond it; nor of the home's surroundings, own_buf)
 		q1_soa_picture(&st->half[h], &m->at, &m->on, !keyed && st->half[h].own_buf == 0, nv);
-		q1_soa_to(&m->on, m->cpu, m->made, 0, nv);
-		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, used);
+		q1_soa_store(split, &m->on, V->vptr + (4 + h) * mesh_floats, 0, nv);
 		q1_soa_inner(&m->on, &st->half[h], m->imask, nv);
 		for (int i = 0; st->empty && i < nv; i++) { // an empty frame's border: 3 texels inside its buffer
 			m->imask[i] &= (uint8_t)(0x1e | (m->fmask[i] >> 12 & 1) * 0x21);
@@ -114,26 +105,23 @@ warp_half(const struct warp_job *J, int h)
 	const bool covers = st->buf >= 0 && !st->empty && st->half[h].ncover != Q1D_COVER_ALL;
 	if (pg != NULL && pg->half[h].rect[2] > pg->half[h].rect[0]) {
 		q1_soa_page_mask(&m->at, pg->half[h].rect, (float)D->in_w, (float)D->in_h, m->gmask, nv);
-		int from;
-		const int rows = q1_soa_rows(m->gmask, WARP_GRID + 1, WARP_GRID + 1, &from) * (WARP_GRID + 1);
-		from *= WARP_GRID + 1;
-		q1_soa_page(&pg->half[h], &m->at, &m->on, from, rows);
-		V->page_density[h] = q1_soa_density(&m->on, m->gmask, WARP_GRID + 1, from / (WARP_GRID + 1), rows / (WARP_GRID + 1), (float)J->page->w,
-		                                    (float)J->page->h, (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
-		q1_soa_to(&m->on, m->cpu, m->made, from, rows);
-		memcpy(V->vptr + (6 + h) * mesh_floats + from * WARP_VTX_FLOATS, m->made + from * WARP_VTX_FLOATS,
-		       (size_t)rows * WARP_VTX_FLOATS * sizeof(float));
-		// (and the pieces at the lens' edge, if one of them shows some of it)
-		bool more = false;
-		for (uint32_t i = split->whole; i < split->count && !more; i += 6) {
-			const uint16_t *q = m->list + i;
-			more = (m->gmask[q[0]] & m->gmask[q[1]] & m->gmask[q[2]] & m->gmask[q[4]] & 0xf) == 0;
+		float *to = V->vptr + (6 + h) * mesh_floats;
+		int row, first, last;
+		const int rows = q1_soa_rows(split, m->gmask, &row);
+		if (rows > 0) {
+			first = split->start[row] & ~3, last = split->start[row + rows];
+			const int count = (last - first + 3) & ~3;
+			q1_soa_page(&pg->half[h], &m->at, &m->on, first, count);
+			q1_soa_store(split, &m->on, to, first, count);
+			V->page_density[h] = q1_soa_density(split, &m->on, m->gmask, row, rows, (float)J->page->w, (float)J->page->h,
+			                                    (float)MDP_HALF * (float)D->height / (WARP_GRID * WARP_GRID));
 		}
-		if (more) {
-			q1_soa_page(&pg->half[h], &m->at, &m->on, WARP_NV, split->n);
-			q1_soa_to(&m->on, m->cpu, m->made, WARP_NV, split->n);
-			memcpy(V->vptr + (6 + h) * mesh_floats + WARP_NV * WARP_VTX_FLOATS, m->made + WARP_NV * WARP_VTX_FLOATS,
-			       (size_t)split->n * WARP_VTX_FLOATS * sizeof(float));
+		// (and the pieces at the lens' edge that show some of it)
+		if (q1_soa_pieces(split, m->gmask, &first, &last)) {
+			first &= ~3;
+			const int count = (last + 1 - first + 3) & ~3;
+			q1_soa_page(&pg->half[h], &m->at, &m->on, first, count);
+			q1_soa_store(split, &m->on, to, first, count);
 		}
 		V->ncull[h] = q1_page_split(m->gmask, m->list, ncells, &V->page_edge[h], &V->page_in[h]);
 		if (covers) { // those the frame holds nothing over come first
@@ -165,8 +153,7 @@ warp_half(const struct warp_job *J, int h)
 		V->nctrls[h] = q1_ctrls_cells(&m->on, J->ctrls->cells[h], (float)D->in_w, (float)D->in_h, split->idx, split->count, m->list);
 		if (V->nctrls[h] > 0) {
 			q1_ctrls_half(&m->on, h, nv);
-			q1_soa_to(&m->on, m->cpu, m->made, 0, nv);
-			memcpy(V->vptr + (8 + h) * mesh_floats, m->made, used);
+			q1_soa_store(split, &m->on, V->vptr + (8 + h) * mesh_floats, 0, nv);
 			memcpy(V->iptr + V->nidx * (2 + h), m->list, V->nctrls[h] * sizeof(uint16_t));
 		}
 	}
@@ -454,18 +441,17 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	const size_t mesh_floats = WARP_VTX_FLOATS * WARP_ALL;
 	// the head-locked overlays' mesh does not move: made once
 	if (hud != NULL && (V->hud_mesh[0] != D->in_w || V->hud_mesh[1] != D->in_h)) {
-		static uint16_t unused[WARP_ALL];
 		static const float identity[4] = {0, 0, 0, 1};
 		if (V->hud_cpu == NULL) {
-			V->hud_cpu = malloc(2 * mesh_floats * sizeof(float));
+			V->hud_cpu = aligned_alloc(16, 2 * sizeof(*V->hud_cpu));
 		}
 		if (V->hud_cpu == NULL) {
 			hud = NULL;
 		} else {
 			for (int h = 0; h < 2; h++) {
-				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats, unused);
+				warp_build_mesh(D, h, identity, identity, &V->hud_cpu[h]);
+				q1_soa_store(&warp_split[h], &V->hud_cpu[h], V->vptr + (2 + h) * mesh_floats, 0, warp_split[h].n);
 			}
-			memcpy(V->vptr + 2 * mesh_floats, V->hud_cpu, 2 * mesh_floats * sizeof(float));
 			V->hud_mesh[0] = D->in_w, V->hud_mesh[1] = D->in_h;
 		}
 	}
@@ -627,7 +613,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			VkRect2D csc;
 			VkPipeline hpipe = P->comp[keyed][1];
 			if (hud_h && hpipe != VK_NULL_HANDLE &&
-			    warp_hud_scissor(D, h, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &csc)) {
+			    warp_hud_scissor(D, h, &V->hud_cpu[h], D->latest_frame.hud_rect[h], &csc)) {
 				vk->vkCmdSetScissor(cmd, 0, 1, &csc);
 				// (an empty frame with head-locked overlays: its buffer holds what the eye's pass cleared it to)
 				if (V->ninner[h] > 0 && P->comp_inner[keyed][1] != VK_NULL_HANDLE) {
@@ -656,7 +642,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 		VkRect2D hsc;
 		if (hud != NULL && (hud_halves & (1u << h)) &&
-		    warp_hud_scissor(D, h, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &hsc)) {
+		    warp_hud_scissor(D, h, &V->hud_cpu[h], D->latest_frame.hud_rect[h], &hsc)) {
 			vk->vkCmdSetScissor(cmd, 0, 1, &hsc);
 			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->hud);
 			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pl, 0, 1, &hud[h].combo, 0, NULL);

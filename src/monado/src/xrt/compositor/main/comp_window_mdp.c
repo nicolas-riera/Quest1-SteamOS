@@ -314,7 +314,7 @@ struct direct_vk
 	uint32_t hud_mesh[2];   //!< the render's size that the head-locked overlays' meshes (no rotation) in the vertex buffer were made for; 0: none yet
 	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
-	float *hud_cpu;
+	struct q1_soa *hud_cpu;
 	//! Steam Link VR's picture under the frame (warp_render): one set per half (the frame, the picture, the head-locked
 	//! overlays: written for each warp, which waits for the GPU)
 	VkDescriptorSetLayout comp_dsl;

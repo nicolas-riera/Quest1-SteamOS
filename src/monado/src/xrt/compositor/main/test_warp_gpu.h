@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "quest1_warp_split.h"
+#include "quest1_warp_soa.h"
 
 #define W 1440 // a panel
 #define H 1600
@@ -29,7 +29,7 @@
 #define GRID 40
 #define UPLOAD (2560 * 2800 * 4) // the largest image
 #define NV ((GRID + 1) * (GRID + 1))
-#define ALL (NV + Q1_SPLIT_MORE) // a mesh's room: the grid's vertices, and those of the cells cut at the lens' edge
+#define ALL Q1_SPLIT_ALL // a mesh's room, in vertices: those of the grid that show, and those of its cells cut at the lens' edge
 
 #define FUNCS(X)                                                                                                       \
 	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
@@ -170,44 +170,55 @@ rotation(float yaw, float pitch, float roll, float m[9])
 	memcpy(m, r, sizeof(r));
 }
 
-//! The grid's places with the head still, before its cells are cut, by half: made by its first mesh()
-static float grid_still[2][NV * 8];
+//! Each vertex of the grid's directions through the lens, by half and colour (tangents), made by its first mesh()
+static float grid_dirs[2][NV][6];
 
 #ifdef Q1_REAL_MESH
 #include Q1_REAL_MESH // mesh(h, yaw, pitch, roll, out)
 #else
-//! The grid of half h through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame, and
-//! the vertices of its cells cut at the lens' edge. Returns those
+//! The vertices that the warp turns for half h (8 floats each: x, y, then u, v of red, green and blue), through a lens much like the headset's, the head
+//! turned by so many degrees since the frame. Returns its cells
 static const struct q1_split *
 mesh(int h, float yaw, float pitch, float roll, float *out)
 {
 	static struct q1_split split[2];
-	float *still = grid_still[h];
-	const float tl = eye_l[h], tr = eye_r[h], side = h == 0 ? 1 : -1, half[2] = {0.5f / EW, 0.5f / EH};
-	float m[9];
-	rotation(yaw, pitch, roll, m);
-	for (int n = 0; n < NV; n++) {
-		float *v = out + 8 * n, *f = still + 8 * n;
-		f[0] = v[0] = 2.0f * (float)(n % (GRID + 1)) / GRID - 1, f[1] = v[1] = 2.0f * (float)(n / (GRID + 1)) / GRID - 1;
-		const float x = 0.763f * v[0] + 0.077f * side, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.25f * r2 + 0.25f * r2 * r2;
-		const bool seen = q1_warp_edge_seen(x * s, y * s, tl, tr, eye_d, eye_u);
-		for (int c = 0; c < 3; c++) {
-			const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
-			const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
-			v[2 + 2 * c] = q1_warp_edge_fill(((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - tl) / (tr - tl), seen, half[0]);
-			v[3 + 2 * c] = q1_warp_edge_fill((eye_u - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (eye_u - eye_d), seen, half[1]);
-			f[2 + 2 * c] = q1_warp_edge_fill((d[0] - tl) / (tr - tl), seen, half[0]);
-			f[3 + 2 * c] = q1_warp_edge_fill((eye_u - d[1]) / (eye_u - eye_d), seen, half[1]);
+	static struct q1_soa at;
+	const float tan[4] = {eye_l[h], eye_r[h], eye_u, eye_d}, half[2] = {0.5f / EW, 0.5f / EH};
+	if (split[h].count == 0) {
+		for (int n = 0; n < NV; n++) {
+			const float x = 0.763f * (2.0f * (float)(n % (GRID + 1)) / GRID - 1) + (h == 0 ? 0.077f : -0.077f);
+			const float y = -0.848f * (2.0f * (float)(n / (GRID + 1)) / GRID - 1) - 0.07f, r2 = x * x + y * y, s = 1 + 0.25f * r2 + 0.25f * r2 * r2;
+			for (int c = 0; c < 3; c++) {
+				const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2);
+				grid_dirs[h][n][2 * c] = x * q, grid_dirs[h][n][2 * c + 1] = y * q;
+			}
+		}
+		if (!q1_split_make(&split[h], (const float(*)[6])grid_dirs[h], tan, half)) {
+			fprintf(stderr, "no room for the pieces at the lens' edge\n");
+			exit(1);
 		}
 	}
-	if (split[h].count == 0 && !q1_split_make(&split[h], still, half)) {
-		fprintf(stderr, "no room for the pieces at the lens' edge\n");
-		exit(1);
+	static float rows[GRID + 1][9];
+	for (int j = 0; j <= GRID; j++) {
+		rotation(yaw, pitch, roll, rows[j]);
 	}
-	q1_split_turn(&split[h], m, m, tl, tr, eye_u, eye_d, half, out + 8 * NV);
+	q1_soa_turn(&split[h], (const float(*)[9])rows, tan, half, &at);
+	q1_soa_store(&split[h], &at, out, 0, split[h].n);
 	return &split[h];
 }
 #endif
+
+//! A mesh's vertices as the warp has them
+static void
+soa_of(const float *mesh, int n, struct q1_soa *o)
+{
+	for (int i = 0; i < n; i++) {
+		for (int k = 0; k < 3; k++) {
+			o->u[k][i] = mesh[8 * i + 2 + 2 * k], o->v[k][i] = mesh[8 * i + 3 + 2 * k];
+		}
+	}
+	q1_soa_extremes(o, n);
+}
 
 static VkImage target;
 static uint8_t *out, *up; //!< the panel's picture after draw(), and what goes to an image with fill(img, upload, ...)

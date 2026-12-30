@@ -130,20 +130,30 @@ still_as_whole(VkShaderModule cvs, VkShaderModule cfs, VkShaderModule wvs, VkSha
 	for (int h = 0; h < 2; h++) {
 		static float at[ALL * 8], under[ALL * 8];
 		static uint8_t frame[W * H * 4];
-		static struct q1_split none;
+		static struct q1_split none; // every cell of the grid whole, each vertex where the warp had it: those that show the render clamped to it
+		static float whole[ALL * 8];
 		static struct q1_soa a, o;
 		const struct q1_split *split = mesh(h, 0, 0, 0, at);
-		q1_split_none(&none);
+		q1_split_none(&none, (const float(*)[6])grid_dirs[h]);
+		for (int i = 0; i < none.n; i++) {
+			const float l = eye_l[h], w = eye_r[h] - l, *d = grid_dirs[h][i < NV ? i : NV - 1];
+			const bool seen = q1_warp_edge_seen(d[2], d[3], l, eye_r[h], eye_d, eye_u);
+			whole[8 * i] = none.x[i], whole[8 * i + 1] = none.y[i];
+			for (int k = 0; k < 3; k++) {
+				whole[8 * i + 2 + 2 * k] = q1_warp_edge_fill((d[2 * k] - l) / w, seen, 0.5f / EW);
+				whole[8 * i + 3 + 2 * k] = q1_warp_edge_fill((eye_u - d[2 * k + 1]) / (eye_u - eye_d), seen, 0.5f / EH);
+			}
+		}
 		int off[4], most[4];
 		for (int way = 0; way < 4; way++) { // the frame, whole and cut; the picture, whole and cut
 			const struct q1_split *s = way & 1 ? split : &none;
-			const float *places = way & 1 ? at : grid_still[h];
-			const int nv = NV + s->n;
+			const float *places = way & 1 ? at : whole;
+			const int nv = s->n;
 			struct q1d_stream_half sh;
 			half_of(&in, h, 0, 0, &sh);
-			q1_soa_from(&a, places, nv);
+			soa_of(places, nv, &a);
 			q1_soa_picture(&sh, &a, &o, true, nv);
-			q1_soa_to(&o, places, under, 0, nv);
+			q1_soa_store(s, &o, under, 0, nv);
 			memcpy(verts, places, (size_t)nv * 8 * sizeof(float));
 			memcpy(verts + 8 * ALL, under, (size_t)nv * 8 * sizeof(float));
 			memcpy(idx, s->idx, sizeof(s->idx));
@@ -186,8 +196,8 @@ late_and_later(VkPipeline pipe, VkImageView nothing, bool say)
 		static float at[ALL * 8], under[ALL * 8];
 		static struct q1_soa a, o;
 		const struct q1_split *split = mesh(0, 0, 0, 0, at);
-		const int nv = NV + split->n;
-		q1_soa_from(&a, at, nv);
+		const int nv = split->n;
+		soa_of(at, nv, &a);
 		memcpy(idx, split->idx, sizeof(split->idx));
 		for (int m = 0; m < 3; m++) {
 			memcpy(verts + m * 8 * ALL, at, sizeof(at));
@@ -198,7 +208,7 @@ late_and_later(VkPipeline pipe, VkImageView nothing, bool say)
 			struct q1d_stream_half sh;
 			half_of(&in, 0, way == 0 ? g : way == 1 ? -g : 0, way == 2 ? g : way == 3 ? -g : 0, &sh);
 			q1_soa_picture(&sh, &a, &o, true, nv);
-			q1_soa_to(&o, at, under, 0, nv);
+			q1_soa_store(split, &o, under, 0, nv);
 			memcpy(verts + 8 * ALL, under, sizeof(under));
 			float pc[32] = {[16] = 1, 1, 1, 2, 1, 1, 1, 0, EW, EH};
 			memcpy(pc, sh.inside, sizeof(sh.inside));
@@ -253,13 +263,13 @@ main(int argc, char **argv)
 				const float yaw = turns[t][0], pitch = turns[t][1], far = fabsf(yaw) + fabsf(pitch);
 				struct q1d_stream_half sh = {.inside = {0.5f, 0.5f, 0.5f, 0.5f}};
 				const struct q1_split *split = mesh(h, yaw, pitch, turns[t][2], at);
-				const int nv = NV + split->n;
+				const int nv = split->n;
 				memcpy(under, at, sizeof(at));
 				if (S->pic || S->room) {
 					half_of(&S->in, h, far > 0 ? S->late * yaw / far : 0, far > 0 ? S->late * pitch / far : 0, &sh);
-					q1_soa_from(&a, at, nv);
+					soa_of(at, nv, &a);
 					q1_soa_picture(&sh, &a, &o, S->fill, nv);
-					q1_soa_to(&o, at, under, 0, nv);
+					q1_soa_store(split, &o, under, 0, nv);
 				}
 				memcpy(verts, at, sizeof(at));
 				memcpy(verts + 8 * ALL, under, sizeof(at));
