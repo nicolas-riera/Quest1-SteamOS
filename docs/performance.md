@@ -4388,3 +4388,40 @@ explanation that fits everything seen, not a proof: the game was not started aga
   pictures are 1200 MB or more, and whatever it holds once there has been nothing else to end for 20 s without memory coming back.
   Tried with the same leak on purpose: at 79 MB available, 1803 MB of pictures, it was ended, and SteamVR was back 20 s later with 1848 MB available [M].
   What an idle SteamVR holds is 210 to 260 MB, and 80 more once a panel follows the head.
+
+## 2026-12-30: a folder of thousands of files, read before each file that Steam makes in it (#302)
+
+Terraria stayed at "Preallocating" for some 3.5 min: Steam reads the whole folder before each file it creates (12,800 pictures in `Content/Images`, some
+80 million names), and 94 % of that was the kernel's. ext4 gives the names of an indexed folder in the order of their hashes, so that a reading goes on at
+the right place whatever has changed since: for each name, each time, a hash, an allocation, and a place in a tree.
+
+**Reading the blocks one after the other, as in a folder without an index, is not safe.** It is as fast, and it was tried. When a file is added to a full
+block, half of that block's names go to a new one at the end of the folder and the others are moved together to its start: a reader that stood within the
+block misses names, one that was past it gets them twice, and a position that was kept (`telldir`) means nothing any more (all three read in
+the code). The test below stops at the last: "from a kept position: a name is missed".
+
+**What is done instead** (`kernel/ext4-readdir-order.patch`): the order stays, and is kept for each block with a copy of the block. A reading compares the block with
+the copy, 4 KB at once, and has the order for nothing when they are the same; between two of Steam's readings one block has changed, or two. The order depends
+on nothing but the block's bytes and the way names are hashed, so nothing has to tell it of a change, and it can't be used for too long. 256 blocks are kept at most (2 MB,
+some 28,000 files with short names), given back when memory is wanted. The tree still does what is rare: the first block of a folder, names of one
+hash in two blocks, encrypted folders. A name is hashed four bytes at a time too, for the first reading.
+
+In QEMU, with the headset's kernel (emulated: what counts is one beside the other):
+
+| 12,800 files | before | after |
+| --- | --- | --- |
+| each made after a reading of the folder, as Steam does | 122.9 s | 30.5 s |
+| a name, in a reading of them all | 1334 ns | 275 ns |
+| the same in instructions | 1391 | 270 |
+| the same names in a folder without an index | 252 ns | 277 ns |
+
+**Checked** by `tools/vm/readdir.sh` (in `scenarios.sh`): folders of 5 to 6000 names, blocks of 4 and 1 KB, files added, removed and renamed between two calls of a
+reading, buffers of all sizes. Each file that is there all along is given once, none twice, and from a kept position exactly those that came after it. All the names and
+positions given, 1.2 million, make one number: it is the same with the kernel before the patch, so programs see no difference. The same with two threads that change the folders while two others
+read them and the kernel is told to give its memory back. Without the patch the test fails for being too slow; with the comparison taken out, for a missed name.
+
+**On the headset** (2026-12-30, the boot image started with `fastboot boot`; Steam and SteamVR running, one fast CPU): 12,800 empty files made in one folder, the whole folder read before every 16th, took 4.40 s before
+and 1.94 to 2.11 s with the patch; a name in a reading of them all 808 ns before, 273 after. All files were counted at each reading. Steam, SteamVR, Beat Saber (71.8 pictures a second) and First Contact ran on that kernel, with nothing new
+in its log.
+
+**Not measured yet:** Terraria's installation there is what closes #302.

@@ -136,3 +136,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A PC game that runs on the headset no longer has a second, black window beside its own
 - PC games made with XNA, such as Terraria, show their picture on the headset itself, where they stopped before their window came
 - PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
+- Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
