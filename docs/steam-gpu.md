@@ -336,7 +336,7 @@ server ~0.5 ms; Xvfb is at ~30 % at 60 fps.
 
 ## Revert / debug
 
-- `QUEST1_STEAM_GPU=0` in steam.service's environment (e.g. a drop-in
+- `QUEST1_STEAM_GPU=0`, and `QUEST1_FREEDRENO=0` since 2026-12-30 ([freedreno-kgsl.md](freedreno-kgsl.md)), in steam.service's environment (e.g. a drop-in
   `/run/systemd/system/steam.service.d/gpu.conf` with `[Service]` `Environment=QUEST1_STEAM_GPU=0`, then
   `systemctl daemon-reload; systemctl restart steam`) -> Mesa llvmpipe as before.
 - `QUEST1_STEAM_GPU_ARGS` adds GPU-process args (e.g. `--use-angle=swiftshader`).

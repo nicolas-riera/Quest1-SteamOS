@@ -29,10 +29,10 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **The PC app says when it was updated**, and to which version
 - **Encore runs the oldest Quest games too**, those made in 32-bit, such as Oculus First Contact
 - **More room for games and menus**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of the graphics chip in a game
-- **Small PC games on the headset itself** (experimental): install one from Steam and start it, what it needs is set by itself. Few games were tried, large ones do not fit, and those that draw with OpenGL are slow
+- **Small PC games on the headset itself** (experimental): install one from Steam and start it, what it needs is set by itself. Few games were tried, and large ones do not fit
 - **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 - **The Steam Frame's own performance overlay**: the levels of Steam's quick menu show the same numbers and graphs as on a Frame
-- **Desktop mode draws with the graphics chip**: the desktop and its OpenGL programs no longer have the processor draw their pictures
+- **Games and programs that draw with OpenGL use the graphics chip**, in Steam and in Desktop mode: until now the processor drew their pictures. If one looks wrong, `QUEST1_FREEDRENO=0 %command%` in its launch options goes back
 
 ## Fixes
 

@@ -157,7 +157,7 @@ COMPONENTS = {
                       tests=[], headset="libhybris"),
     "memtrim": dict(owns=["src/memtrim/"], build="host", lang=C,
                     entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])],
-                    tests=["src/memtrim/test_holder_code.c", "src/memtrim/test_fewprocs.c", "src/memtrim/test_zerostream.c"],
+                    tests=["src/memtrim/test_holder_code.c", "src/memtrim/test_fewprocs.c", "src/memtrim/test_glchoice.c", "src/memtrim/test_zerostream.c"],
                     headset="Steam's memory use"),
     "steam-games": dict(owns=["src/steamgames/"], build="host", lang=C,
                         entries=[("src/steamgames/quest1_games.c", ["-std=gnu11"]), ("src/steamgames/q1_sndsim.c", ["-std=gnu11"])],

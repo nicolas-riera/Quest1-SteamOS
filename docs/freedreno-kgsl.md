@@ -175,19 +175,38 @@ the headset yet**: the numbers above are those of the library before it, and are
 - Submits that Mesa merges into one let go of their buffers before the kernel had the commands; `msm` hands them to the last one. A buffer that
   nothing else held could be freed under the GPU. Found by reading only.
 - One `/dev/kgsl-3d0` stayed open for each display that a program closed; a fence's descriptor for each submit that failed.
-- **Steam no longer starts with the library.** `steam-q1` exported it to the whole client: its web pages, and every program and game that Steam
-  starts. SteamVR's own web pages had stalled for 38 s with it, Steam's had been drawn wrong with it (above), and nothing was measured with the
-  whole client on it. By the scripts, it did not reach a game's container either once the `ld.so.conf.d` entry was gone: `steam-q1` sets
+- **It did not reach a game's container** once the `ld.so.conf.d` entry was gone, by the scripts: `steam-q1` set
   `PRESSURE_VESSEL_FILESYSTEMS_RO` again further down, without `/opt/quest1-freedreno`, and the container's start script
-  (`pressure-vessel-unruntime`) drops `LD_LIBRARY_PATH`.
-- **One switch for all of it**, `quest1-freedreno-run`, which Desktop mode starts Plasma with. It leaves the system's Mesa in place with
-  `QUEST1_FREEDRENO=0`, with `LIBGL_ALWAYS_SOFTWARE=1` (until now ignored: our Mesa has no software renderer, so the program had no OpenGL at all),
-  when the library is missing, and when the GPU's node can't be opened. It exports `LD_LIBRARY_PATH` alone: Mesa 25.2.7 does not read
-  `LIBGL_DRIVERS_PATH`, and the path of its EGL description would follow into a Flatpak's sandbox, which has no such file.
-- For a game: `/usr/local/bin/quest1-freedreno-run %command%` in its launch options. It names the library for the container too
-  (`SYSTEM_LD_LIBRARY_PATH`). Not tried in one yet.
+  (`pressure-vessel-unruntime`) drops `LD_LIBRARY_PATH`; it looks for the system's OpenGL with `SYSTEM_LD_LIBRARY_PATH`.
+- **`LIBGL_ALWAYS_SOFTWARE=1` left a program with no OpenGL at all**: our Mesa has no software renderer.
 
-To turn it off in Desktop mode: `Environment=QUEST1_FREEDRENO=0` in a drop-in of `steam.service`, then Steam restarted.
+### Who has it, and how to turn it off
+
+On for **Steam and all that it starts** (the client, native games, those in Steam's containers, the "+" menu's programs) and for **Desktop mode**: the
+owner's decision, it is what the library is for. Both are started through `quest1-freedreno-run` (`device/holo-freedreno.sh`), the one
+place that knows the environment: the library's folder at the end of `LD_LIBRARY_PATH`, so behind the Vulkan shim's, and in `SYSTEM_LD_LIBRARY_PATH` and
+`PRESSURE_VESSEL_FILESYSTEMS_RO` for the containers. `LIBGL_DRIVERS_PATH` is not set, Mesa 25.2.7 does not read it, nor the path of the EGL
+description, which a Flatpak would look for in its sandbox. Steam's web pages stay on ANGLE over Vulkan, and `MESA_EXTENSION_OVERRIDE` stays as it is.
+
+| To have the system's Mesa (llvmpipe) | |
+| --- | --- |
+| for all of it | `Environment=QUEST1_FREEDRENO=0` in a drop-in of `steam.service`, then Steam restarted |
+| for one game | `QUEST1_FREEDRENO=0 %command%` in its launch options |
+| the usual way of any Linux | `LIBGL_ALWAYS_SOFTWARE=1 %command%` does the same |
+| by itself | the library is missing, or `/dev/kgsl-3d0` can't be opened, as Steam or the desktop starts |
+
+A game inherits Steam's paths, so its launch options have to take them back out: `src/memtrim/quest1_glchoice.h` does, in the library that every
+process of Steam loads. It cuts them in the first process of the game's start (Steam's `reaper`), before the container looks for OpenGL.
+
+**SteamVR's programs do not have it**: vrserver, vrcompositor, the dashboard and its web pages (`vrwebhelper`, which stalled for 38 s with it) are
+started by units of their own (`quest1-steamvr`, `quest1-vrsession`, `quest1-frame-dashboard`), which take nothing from Steam's. One way
+round is left, a vrserver that SteamVR's client library starts for a program of Steam's while there is none: the same header cuts the paths for any
+program in `/opt/steamvr`. vrlink, which Steam starts for Steam Link VR, has them in its own environment; it draws with Vulkan.
+
+With `QUEST1_STEAM_GPU=0` or `QUEST1_STEAM_BROWSER_ANGLE=0` (steam-gpu.md), Steam's pages would now be on Freedreno, which drew them wrong:
+set `QUEST1_FREEDRENO=0` with them.
+
+Checked on a PC: `steam-q1`, `quest1-freedreno-run` and launch options run by `tests/test_freedreno_kgsl.py`. Not on the headset yet, nor in a container.
 
 ## Plan
 
