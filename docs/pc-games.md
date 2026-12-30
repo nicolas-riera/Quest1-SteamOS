@@ -25,7 +25,7 @@ in the list, as it was made at Steam's start and only from a Proton that was the
 On the headset: Geometry Dash, with the owner's choice taken off, had our tool within 3 s, started with it, and its process has `q1-proton`'s values. Not tried there: a headset on which Proton comes with the first game (that order is
 in `test_the_tool_is_listed_before_steam_has_proton_and_filled_once_it_does` only).
 
-**An OpenGL game stays slow**: Geometry Dash is one, and its picture is drawn by the CPU (Mesa's llvmpipe takes 2.4 cores). DXVK has no part in it. What would help is OpenGL on the GPU, pull request #281.
+**An OpenGL game was slow**: Geometry Dash is one, and its picture was drawn by the CPU (Mesa's llvmpipe takes 2.4 cores). DXVK has no part in it. Since 2026-12-30 Steam's games have OpenGL on the GPU ([freedreno-kgsl.md](freedreno-kgsl.md)): 23.8 to 59.4 pictures a second at its menu, for 0.7 cores instead of 3.4.
 
 ## The layers
 

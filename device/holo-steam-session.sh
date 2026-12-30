@@ -6,8 +6,8 @@
 #   steam-screen.service  shows the Steam screen in VR (xscreen); the Monado target keeps the
 #                     panels off while the proximity sensor says the headset is not worn
 # The webhelper's GPU process (Chromium) renders on the Adreno: ANGLE Vulkan through libhybris, with
-# X11 presentation by quest1_vkshim (docs/steam-gpu.md). QUEST1_STEAM_GPU=0 in steam.service's
-# environment goes back to Mesa llvmpipe.
+# X11 presentation by quest1_vkshim (docs/steam-gpu.md). QUEST1_STEAM_GPU=0 and
+# QUEST1_FREEDRENO=0 in steam.service's environment go back to Mesa llvmpipe.
 # Remote Play encodes on the headset's venus encoder: /dev/video-enc0 (the Frame's node name) and
 # libquest1_v4l2.so preloaded into the client, which turns Steam's mainline V4L2 calls into what the
 # downstream msm_vidc driver takes (src/v4l2shim, docs/streaming.md). The same library has the decoder
@@ -95,6 +95,11 @@ if { [ -e /etc/steamos-oobe-image ] || ! grep -qs '"AccountName"' "$users"; } &&
 	while [ $n -lt 60 ] && ! pgrep -x vrcompositor >/dev/null; do sleep 0.5; n=$((n + 1)); done
 	sleep 1
 fi
+# OpenGL on the GPU for the client and all that it starts, its games in their containers too (device/holo-freedreno.sh, which has the
+# environment that takes; docs/freedreno-kgsl.md). After the paths above: it adds its own behind them. QUEST1_FREEDRENO=0 here
+# keeps the system's llvmpipe, in a game's launch options for that game.
+gl=/usr/local/bin/quest1-freedreno-run
+[ -x $gl ] || gl=
 # exit status 42 = "restart me" (after a self-update), as steam.sh handles it
 while :; do
 	args=("$@")
@@ -107,7 +112,7 @@ while :; do
 		args=()
 		for a in "$@"; do [ "$a" = -skipinitialbootstrap ] || args+=("$a"); done
 	fi
-	$S/steamrtarm64/steam "${args[@]}"
+	$gl $S/steamrtarm64/steam "${args[@]}"
 	rc=$?
 	[ $rc -eq 42 ] || exit $rc
 	echo "steam-q1: client asked for a restart"

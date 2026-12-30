@@ -42,6 +42,7 @@ NATIVE = [
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_fewprocs.c", "c", ["-std=gnu11"]),
+    ("src/memtrim/test_glchoice.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_zerostream.c", "c", ["-std=gnu11", "-Wl,-z,relro,-z,now"]),
     ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/q1led/test_q1led_conf.c", "c", ["-std=gnu11", "-lm"]),
@@ -229,6 +230,7 @@ LINUX_ONLY = {
     # it includes quest1_compat_ring.c whole: a thread named by itself, program_invocation_short_name, and hooks of ioctl and mmap
     "src/vklayer-steamvr/test_lazy_ring.c": "the upload ring is the headset's kernel's",
     # it includes q1led.c whole: pipe2(), st_mtim, grp.h
+    "src/memtrim/test_glchoice.c": "setenv(), strchrnul(): the environment of Steam's programs is Linux's",
     "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
 }
 

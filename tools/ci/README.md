@@ -40,7 +40,7 @@ it again, then deletes everything:
    description and boot image, the Steam client, the `steamos` user and its groups, the tracking and logs settings, GTK 2,
    the first-boot setup file); every enabled unit link leads to a unit file; every `Exec*` program of the units in
    `/etc/systemd` exists and is executable (one on a run-time mount, `/system`, `/run`..., is a warning); `ldd` in the root
-   over our glibc ELF files in `/usr/local`, `/opt/monado`, `/opt/quest1-steamvr`, `/opt/hybris` (bionic-linked ones are
+   over our glibc ELF files in `/usr/local`, `/opt/monado`, `/opt/quest1-steamvr`, `/opt/quest1-freedreno`, `/opt/hybris` (bionic-linked ones are
    skipped: their libraries are Meta's, found at run time; Valve's GTK 2 copies only warn); `pacman -Dk`;
 5. `image_tests.py boot` (root): the system's own systemd as PID 1 in `systemd-nspawn` (private network, under a throwaway
    overlay), until the boot finishes or 15 minutes. It fails on core breakage only: a boot that does not finish, a state
