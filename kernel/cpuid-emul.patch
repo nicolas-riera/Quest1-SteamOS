@@ -1,8 +1,7 @@
-Userspace can read the CPU ID registers (Linux 4.11, 77c97b4ee212): Wine and FEX need them
-for AES, CRC32 and SHA. HWCAP_CPUID tells them the reads work. The values come from
-kernel/cpuid_emul.c, which hides the emulated LSE atomics.
-
-Only a test kernel has this (Q1_FEX=1). docs/games-scouting.md, "Kernel changes worth making".
+Programs may read the CPU's ID registers, and HWCAP_CPUID says so (Linux 4.11, 77c97b4ee212): FEX and
+Wine need them for AES, CRC32 and SHA. The values, what they hide and the bit itself are in
+kernel/cpuid_emul.c, which build-boot.sh copies. FPHP and ASIMDHP are here for their names in
+/proc/cpuinfo, which are counted by position: nothing sets them.
 
 diff --git a/arch/arm64/include/uapi/asm/hwcap.h b/arch/arm64/include/uapi/asm/hwcap.h
 --- a/arch/arm64/include/uapi/asm/hwcap.h
@@ -28,18 +27,6 @@ diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
  arm64-obj-$(CONFIG_ACPI)		+= acpi.o
  arm64-obj-$(CONFIG_RANDOMIZE_BASE)	+= kaslr.o
  arm64-obj-$(CONFIG_MSM_APP_API)		+= app_api.o
-diff --git a/arch/arm64/kernel/cpufeature.c b/arch/arm64/kernel/cpufeature.c
---- a/arch/arm64/kernel/cpufeature.c
-+++ b/arch/arm64/kernel/cpufeature.c
-@@ -858,6 +858,8 @@
- 	for (i = 0; hwcaps[i].matches; i++)
- 		if (hwcaps[i].matches(&hwcaps[i]))
- 			cap_set_hwcap(&hwcaps[i]);
-+	/* EL0 may read the ID registers (cpuid_emul.c) */
-+	elf_hwcap |= HWCAP_CPUID;
- }
- 
- void update_cpu_capabilities(const struct arm64_cpu_capabilities *caps,
 diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
 --- a/arch/arm64/kernel/cpuinfo.c
 +++ b/arch/arm64/kernel/cpuinfo.c
