@@ -217,6 +217,10 @@ into what `vkCmdCopyBuffer` copies (SteamVR's meshes with 32-bit indices, `u32_s
 next call waited for ever. Read in the code, the fault itself was not seen. The shim now tells the layer that a mapping moves, and the layer reads only
 what is inside of one (`tests/test_layer_indices.py`).
 
+On the headset with it (layer and shim replaced by hand, 2026-12-30): the window is there after 74 s, where it never came. It was still black at 225 s, the memory that
+was available went from 1260 to 120 MB, `q1-memguard` ended the game, and ssh had not answered for 50 s. OpenGL loads the same menu in 200 to 280 MB. So OpenGL stays what
+XNA games are given; what Vulkan needs the memory for was not looked into.
+
 ## Not for this GPU
 
 - **Direct3D 12:** vkd3d-proton needs Vulkan 1.3 and descriptors that can be updated after binding, which do not work here ([vulkan13.md](vulkan13.md)). Most
