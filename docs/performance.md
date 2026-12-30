@@ -4367,4 +4367,8 @@ reading, buffers of all sizes. Each file that is there all along is given once, 
 positions given, 1.2 million, make one number: it is the same with the kernel before the patch, so programs see no difference. The same with two threads that change the folders while two others
 read them and the kernel is told to give its memory back. Without the patch the test fails for being too slow; with the comparison taken out, for a missed name.
 
-**Not measured yet: the headset.** Terraria's installation there, with a boot image that has the patch, is what closes #302.
+**On the headset** (2026-12-30, the boot image started with `fastboot boot`; Steam and SteamVR running, one fast CPU): 12,800 empty files made in one folder, the whole folder read before every 16th, took 4.40 s before
+and 1.94 to 2.11 s with the patch; a name in a reading of them all 808 ns before, 273 after. All files were counted at each reading. Steam, SteamVR, Beat Saber (71.8 pictures a second) and First Contact ran on that kernel, with nothing new
+in its log.
+
+**Not measured yet:** Terraria's installation there is what closes #302.
