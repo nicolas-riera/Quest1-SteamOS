@@ -100,7 +100,7 @@ def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
     if broken:
         assert r.returncode == 1 and "FAILED %s:" % broken in r.stdout and "Kernel panic" in r.stdout
     else:
-        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 12, r.stdout + r.stderr
+        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 13, r.stdout + r.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs sh")
