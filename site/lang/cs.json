@@ -45,7 +45,7 @@
  "enc-installed": "Nainstalováno",
  "enc-installing": "Instalace",
  "enc-k1": "Hry z obchodu Mety potřebují účet Meta a musí být tvoje. Encore neobchází žádnou ochranu: při každém spuštění se ptá Mety a hra, kterou tvůj účet nevlastní, se nespustí. Tyto hry tedy nejde hrát offline.",
- "enc-k2": "U her se stovkami doplňků, třeba skladeb, se ty koupené zatím nestahují.",
+ "enc-k2": "32bitové hry, které patří k nejstarším, neběží. U her se stovkami doplňků, třeba skladeb, se ty koupené zatím nestahují.",
  "enc-lib": "Z nabídky prvního Questu, pro ty, kdo je vlastní",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

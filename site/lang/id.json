@@ -45,7 +45,7 @@
  "enc-installed": "Terinstal",
  "enc-installing": "Menginstal",
  "enc-k1": "Game dari toko Meta memerlukan akun Meta dan harus milikmu. Encore tidak mengakali perlindungan apa pun: ia bertanya ke Meta setiap kali game dimulai, dan game yang tidak dimiliki akunmu tidak akan jalan. Jadi game itu tidak bisa dimainkan offline.",
- "enc-k2": "Pada game dengan ratusan add-on, seperti lagu, yang sudah kamu beli belum diunduh.",
+ "enc-k2": "Game 32-bit, termasuk yang paling lama, tidak bisa jalan. Pada game dengan ratusan add-on, seperti lagu, yang sudah kamu beli belum diunduh.",
  "enc-lib": "Dari katalog Quest pertama, bagi yang memilikinya",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",

@@ -45,7 +45,7 @@
  "enc-installed": "Geïnstalleerd",
  "enc-installing": "Bezig met installeren",
  "enc-k1": "De games uit Meta's winkel vragen een Meta-account en moeten van jou zijn. Encore omzeilt geen enkele beveiliging: het vraagt het bij elke start aan Meta, en een game die je account niet bezit, start niet. Die games speel je dus niet offline.",
- "enc-k2": "Bij games met honderden extra's, zoals nummers, worden de gekochte nog niet gedownload.",
+ "enc-k2": "32-bits games, die tot de oudste behoren, werken niet. Bij games met honderden extra's, zoals nummers, worden de gekochte nog niet gedownload.",
  "enc-lib": "Uit het aanbod van de eerste Quest, voor wie ze bezit",
  "enc-mb1": "38 MB",
  "enc-mb2": "412 MB",
