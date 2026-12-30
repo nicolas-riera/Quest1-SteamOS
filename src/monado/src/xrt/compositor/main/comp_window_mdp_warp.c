@@ -357,6 +357,7 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 	}
 	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
 	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
+	const float half_u = 0.5f / (float)D->in_w, half_v = 0.5f / (float)D->in_h; // (the buffer that every channel's tap reads)
 	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
 	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
 	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
@@ -404,8 +405,8 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 						tv_out = 1.0f - sv;
 					}
 				}
-				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen);
-				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen);
+				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half_u);
+				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half_v);
 			}
 			if (!D->lens) {
 				vtx[2] = vtx[6] = vtx[4];

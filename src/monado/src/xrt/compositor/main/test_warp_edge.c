@@ -26,18 +26,20 @@ main(void)
 	CHECK(!q1_warp_edge_seen(1.2f, 1.3f, tl, tr, td, tu));
 	CHECK(!q1_warp_edge_seen(0.0f, -1.5f, tl, tr, td, tu));
 
-	// seen unturned: the turned place is kept inside the render
-	CHECK(q1_warp_edge_fill(0.5f, true) == 0.5f);
-	CHECK(q1_warp_edge_fill(1.25f, true) == 1.0f);
-	CHECK(q1_warp_edge_fill(-0.3f, true) == 0.0f);
-	CHECK(q1_warp_edge_fill(-10.0f, true) == 0.0f); // behind the eye
-	CHECK(q1_warp_edge_fill(0.0f, true) == 0.0f);
-	CHECK(q1_warp_edge_fill(1.0f, true) == 1.0f);
+	// seen unturned: the turned place is kept inside the render, at the middle of its last pixel (at its very edge a tap is half black)
+	const float half = 0.5f / 1216;
+	CHECK(q1_warp_edge_fill(0.5f, true, half) == 0.5f);
+	CHECK(q1_warp_edge_fill(1.25f, true, half) == 1.0f - half);
+	CHECK(q1_warp_edge_fill(-0.3f, true, half) == half);
+	CHECK(q1_warp_edge_fill(-10.0f, true, half) == half); // behind the eye
+	CHECK(q1_warp_edge_fill(0.0f, true, half) == half);
+	CHECK(q1_warp_edge_fill(1.0f, true, half) == 1.0f - half);
 
 	// not seen unturned: the place as it is (the sampler's black border there)
-	CHECK(q1_warp_edge_fill(1.25f, false) == 1.25f);
-	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
-	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
+	CHECK(q1_warp_edge_fill(1.25f, false, half) == 1.25f);
+	CHECK(q1_warp_edge_fill(1.0f, false, half) == 1.0f);
+	CHECK(q1_warp_edge_fill(-10.0f, false, half) == -10.0f);
+	CHECK(q1_warp_edge_fill(0.5f, false, half) == 0.5f);
 
 	// Steam Link VR's picture: what a turn uncovers beyond it takes its edge, a texel inside, up to 0.4 of the view
 	const float x = 1.0f / 1024;

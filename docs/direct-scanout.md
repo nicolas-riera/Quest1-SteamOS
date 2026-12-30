@@ -644,6 +644,37 @@ fisheye's atan2), and that ring lies inside the drawn part. Only on the nose sid
 undrawn past 64 degrees, which vrcompositor stretched as black past the picture's edge. It now draws the whole picture
 (`roomview_gpu.h`).
 
+### 2026-12-30: that edge as bright as it is (#226)
+
+The clamp was at the render's very edge, 0 or 1 of its buffer. The frame's sampler has an opaque black border, and a tap there is half the last pixel and half that black. So everything that
+a turn uncovered had half the edge's stored value, a dark band that comes and goes with the turn. The pictures under the frame had it too, though their own fill was right (`q1_soa_fill`, a 1024th of the view inside):
+the frame lies over them, and half of its black border with it.
+
+The clamp is half a pixel inside now (`q1_warp_edge_fill`, half a pixel of the buffer that Monado reads, `in_w` x `in_h`), for each of the three colours. No shader and no sampler changed, and the same cells are drawn, so it costs the
+GPU nothing. The black border stays, for the panel's corners beyond the eye's field.
+
+`test_edge_fill.c` draws flat grays of 150 with the committed shaders on Mesa's software Vulkan: both eyes, the four sides, turns of 0.5, 2 and 5 degrees. `tests/test_warp_mesh.py` builds it with
+`warp_build_mesh` itself. With that grid, of the 2.3 million pixels of a panel (the cells that the panel shows whole with the head still):
+
+| | Turn | Too dark, before | Its value | Now |
+| --- | ---: | ---: | ---: | ---: |
+| vrcompositor's frame, a panel's cells | 2 | up to 724 | from 89 | 0 |
+| | 5 | 20,317 to 42,056 | 75, in the corners 61 | 0 |
+| a game's picture, a stream's, the home's surroundings, the room view | 2 | up to 720 | from 118 | 0 |
+| | 5 | 20,211 to 41,844 | 109, in the corners 99 | 0 |
+
+A small game's picture (480 pixels wide, a part of a larger texture between bright neighbours) takes nothing of them. A picture less than 512 pixels wide has its own clamp nearer than half a pixel: at 480 the
+neighbour's share is 3 %. The spectator's picture has no fill, and its sampler no border: black beyond the frame, as before.
+
+**Still black, and not changed:**
+- **The lens' edge walks.** Where a cell has corners on both sides of the eye's field, only the inner ones are clamped, and the black begins at them: with the turn it moves by up to a cell (36 x 40 pixels). 3,600 to
+  5,800 pixels of a panel go black that way at 0.5 degrees, 14,600 to 22,700 at 2, 21,500 to 31,800 at 5. That is more than the dark band had at small turns, and it changes with each vsync's turn.
+- **A game's picture that is very late.** Its fill is all or nothing (0.4 of the view). With the same grid it holds up to 13.0 degrees to an eye's outer side, 18.5 to its inner one, 13.3 down and 16.8 up, between the head of the picture
+  and that of the frame. Beyond, all of the uncovered part is black from one frame to the next.
+- **A game that Monado does not composite** (its first frames, or "the old way" in the layer's log): vrcompositor turns its picture, and draws black beyond it.
+
+Not checked: the headset, worn or in pictures of the panels.
+
 ## 2026-12-18: a jump of the tracking is not turned in lens mode (#117)
 
 The user put the headset on after an hour off the head: for about a second "the SteamVR view was to the left, and in

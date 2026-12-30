@@ -29,13 +29,16 @@ q1_warp_edge_seen(float tx, float ty, float tl, float tr, float td, float tu)
 
 //! A texture coordinate of the render, clamped to it when its vertex is one the panel shows unturned (seen). A place
 //! behind the eye (-10) is clamped too.
+//! `half`: half a pixel of the render, along this axis: the clamp is at the middle of its last pixel. Until 2026-12-30 it was at the render's very
+//! edge, 0 or 1, where a tap is half that pixel and half the sampler's black border: all that a turn uncovered came out at half the edge's
+//! stored value, over a game's or a stream's picture too (test_edge_fill.c).
 static inline float
-q1_warp_edge_fill(float t, bool seen)
+q1_warp_edge_fill(float t, bool seen, float half)
 {
 	if (!seen) {
 		return t;
 	}
-	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+	return t < half ? half : t > 1.0f - half ? 1.0f - half : t;
 }
 
 /*!

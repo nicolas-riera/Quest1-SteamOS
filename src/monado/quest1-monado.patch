@@ -5248,10 +5248,10 @@ index 0000000..b91003c
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..a7ef5a7
+index 0000000..662e877
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1610 @@
+@@ -0,0 +1,1611 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5611,6 +5611,7 @@ index 0000000..a7ef5a7
 +	}
 +	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
 +	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
++	const float half_u = 0.5f / (float)D->in_w, half_v = 0.5f / (float)D->in_h; // (the buffer that every channel's tap reads)
 +	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
 +	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
 +	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
@@ -5658,8 +5659,8 @@ index 0000000..a7ef5a7
 +						tv_out = 1.0f - sv;
 +					}
 +				}
-+				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen);
-+				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen);
++				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half_u);
++				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half_v);
 +			}
 +			if (!D->lens) {
 +				vtx[2] = vtx[6] = vtx[4];
@@ -14717,10 +14718,10 @@ index 0000000..929beaa
 +}
 diff --git a/src/xrt/compositor/main/quest1_warp_edge.h b/src/xrt/compositor/main/quest1_warp_edge.h
 new file mode 100644
-index 0000000..f77f88e
+index 0000000..de5eb30
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_warp_edge.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -14752,13 +14753,16 @@ index 0000000..f77f88e
 +
 +//! A texture coordinate of the render, clamped to it when its vertex is one the panel shows unturned (seen). A place
 +//! behind the eye (-10) is clamped too.
++//! `half`: half a pixel of the render, along this axis: the clamp is at the middle of its last pixel. Until 2026-12-30 it was at the render's very
++//! edge, 0 or 1, where a tap is half that pixel and half the sampler's black border: all that a turn uncovered came out at half the edge's
++//! stored value, over a game's or a stream's picture too (test_edge_fill.c).
 +static inline float
-+q1_warp_edge_fill(float t, bool seen)
++q1_warp_edge_fill(float t, bool seen, float half)
 +{
 +	if (!seen) {
 +		return t;
 +	}
-+	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
++	return t < half ? half : t > 1.0f - half ? 1.0f - half : t;
 +}
 +
 +/*!
@@ -15411,6 +15415,222 @@ index 0000000..eb2db43
 +	printf("black lift: all checks passed\n");
 +	return 0;
 +}
+diff --git a/src/xrt/compositor/main/test_edge_fill.c b/src/xrt/compositor/main/test_edge_fill.c
+new file mode 100644
+index 0000000..6a842fe
+--- /dev/null
++++ b/src/xrt/compositor/main/test_edge_fill.c
+@@ -0,0 +1,210 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_edge_fill.c: what a head turn uncovers beyond the render takes the render's edge (quest1_warp_edge.h), as bright as it is. The warp's
++// committed shaders over flat gray pictures, the head turned to each of the four sides by up to 5 degrees since the frame, both eyes: a frame of
++// vrcompositor's, a game's picture and a stream's under it (quest1_warp_soa.h's own fill), one of a game whose picture is a small part of a
++// larger texture between bright neighbours, one that is late, the home's surroundings, the room view, a panel's cells. Every place that the
++// panel shows of the render with the head still has to stay that gray; where it does not, what lies beyond the render stays black.
++// Build: gcc -std=gnu11 -O2 test_edge_fill.c -o test_edge_fill -lm -ldl
++#include <stdio.h>
++#if !defined(__linux__) || !__has_include(<vulkan/vulkan.h>)
++int
++main(void)
++{
++	printf("no Vulkan headers here: skipped\n");
++	return 0;
++}
++#else
++#include "test_warp_gpu.h"
++
++#include "quest1_compose_spv.h"
++#include "quest1_page_spv.h"
++#include "quest1_warp_soa.h"
++#include "quest1_warp_spv.h"
++
++#define GRAY 150
++#define NEXT 250 // beside a picture, in the same buffer
++
++//! Where a picture lies in its buffer: w x h pixels, of which each half's x, y, pw, ph; the pixels `rows` above and below repeat its edge
++struct place
++{
++	uint32_t w, h;
++	uint32_t at[2][4], rows;
++};
++
++static const struct scene
++{
++	const char *name;
++	bool frame, pic, room, fill, empty;
++	uint32_t consts; // quest1_compose_spv.h's constants 0 to 7
++	struct place in;
++	float late;      // degrees that the head turned to the same side between the picture and the frame
++} scenes[] = {
++    {"vrcompositor's frame", .frame = true},
++    {"a panel's cells", .frame = true},
++    {"a game's picture", .pic = true, .fill = true, .in = {1216, 2704, {{0, 4, 1216, 1344}, {0, 1356, 1216, 1344}}, 4}},
++    {"a small game's, a part of its texture", .pic = true, .fill = true, .in = {960, 1072, {{240, 4, 480, 528}, {240, 540, 480, 528}}, 0}},
++    {"a late game's", .pic = true, .fill = true, .in = {1216, 2704, {{0, 4, 1216, 1344}, {0, 1356, 1216, 1344}}, 4}, .late = 4},
++    {"a stream's picture", .pic = true, .fill = true, .in = {1024, 4096, {{0, 1024, 1024, 1024}, {0, 0, 1024, 1024}}, 0}},
++    {"a stream's under an empty frame", .pic = true, .fill = true, .empty = true, .consts = 4,
++     .in = {1024, 4096, {{0, 1024, 1024, 1024}, {0, 0, 1024, 1024}}, 0}},
++    {"the home's surroundings", .pic = true, .in = {1216, 1344, {{0, 0, 1216, 1344}, {0, 0, 1216, 1344}}, 0}},
++    {"the room view", .room = true, .consts = 1 | 32 | 128, .in = {1216, 1344, {{0, 0, 1216, 1344}, {0, 0, 1216, 1344}}, 0}},
++};
++#define SCENES ((int)(sizeof(scenes) / sizeof(scenes[0])))
++
++static VkImageView
++flat(uint32_t w, uint32_t h, int gray, int alpha)
++{
++	VkImage img;
++	VkImageView v = image(w, h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &img);
++	for (uint32_t i = 0; i < w * h; i++) {
++		memset(up + 4 * i, gray, 3);
++		up[4 * i + 3] = (uint8_t)alpha;
++	}
++	fill(img, upload, w, h);
++	return v;
++}
++
++//! The picture's buffer for half `half`: gray where it is, bright elsewhere
++static VkImageView
++buffer_of(const struct place *p, int half)
++{
++	VkImage img;
++	VkImageView v = image(p->w, p->h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &img);
++	memset(up, NEXT, p->w * p->h * 4);
++	const uint32_t *a = p->at[half];
++	for (uint32_t y = a[1] - p->rows; y < a[1] + a[3] + p->rows; y++) {
++		memset(up + 4 * (y * p->w + a[0]), GRAY, 4 * a[2]);
++	}
++	for (uint32_t i = 0; i < p->w * p->h; i++) {
++		up[4 * i + 3] = 255;
++	}
++	fill(img, upload, p->w, p->h);
++	return v;
++}
++
++//! The picture's place for Monado (quest1_compose.c, qmc_half_params): drawn with the head turned by so many degrees from the frame's
++static void
++half_of(const struct place *p, int half, float yaw, float pitch, struct q1d_stream_half *sh)
++{
++	const float *a = (const float[4]){(float)p->at[half][0], (float)p->at[half][1], (float)p->at[half][2], (float)p->at[half][3]};
++	const float w = (float)p->w, h = (float)p->h;
++	memset(sh, 0, sizeof(*sh));
++	sh->uv[0] = a[0] / w, sh->uv[1] = a[1] / h, sh->uv[2] = (a[0] + a[2]) / w, sh->uv[3] = (a[1] + a[3]) / h;
++	for (int k = 0; k < 2; k++) {
++		sh->inside[k] = 0.5f * (sh->uv[k] + sh->uv[k + 2]), sh->inside[k + 2] = 0.5f * (sh->uv[k + 2] - sh->uv[k]);
++	}
++	const float l = eye_l[half], r = eye_r[half], u = eye_u, d = eye_d;
++	const float ray[3][3] = {{0.5f * (r - l), 0, 0}, {0, 0.5f * (u - d), 0}, {0.5f * (r + l), 0.5f * (u + d), -1}}; // of x, y and 1
++	float m[9];
++	rotation(yaw, pitch, 0, m);
++	for (int k = 0; k < 3; k++) {
++		float e[3];
++		for (int c = 0; c < 3; c++) {
++			e[c] = m[3 * c] * ray[k][0] + m[3 * c + 1] * ray[k][1] + m[3 * c + 2] * ray[k][2];
++		}
++		sh->h[3 * k] = (2 * e[0] + (r + l) * e[2]) / (r - l);
++		sh->h[3 * k + 1] = (2 * e[1] + (u + d) * e[2]) / (u - d);
++		sh->h[3 * k + 2] = -e[2];
++	}
++}
++
++int
++main(int argc, char **argv)
++{
++	(void)argv;
++	if (!gpu_open()) {
++		return 0;
++	}
++	const VkImageView solid = flat(EW, EH, GRAY, 255), nothing = flat(EW, EH, 0, 0), room = flat(EW, EH / 2, GRAY, 255);
++	const VkShaderModule cvs = module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), cfs = module(q1_compose_frag_spv, sizeof(q1_compose_frag_spv));
++	const VkShaderModule wvs = module(q1_warp_vert_spv, sizeof(q1_warp_vert_spv)), wfs = module(q1_warp_frag_spv, sizeof(q1_warp_frag_spv));
++	const VkShaderModule pfs = module(q1_page_frag_spv, sizeof(q1_page_frag_spv));
++	static const float turns[][2] = {{0, 0}, {0.5f, 0}, {-0.5f, 0}, {2, 0}, {-2, 0}, {5, 0}, {-5, 0}, {0, 0.5f}, {0, -0.5f}, {0, 2}, {0, -2}, {0, 5}, {0, -5}};
++	int fails = 0, run = 0;
++	all_cells(idx);
++	for (int s = 0; s < SCENES; s++) {
++		const struct scene *S = &scenes[s];
++		const VkPipeline pipe = s == 0 ? pipeline(wvs, wfs, 1, 0) : s == 1 ? pipeline(cvs, pfs, 3, 2) : pipeline(cvs, cfs, 3, S->consts);
++		for (int h = 0; h < 2; h++) {
++			static float still[NV * 8], at[NV * 8], under[NV * 8];
++			const VkImageView pic = S->pic ? buffer_of(&S->in, h) : nothing;
++			bind(0, border, S->frame ? solid : nothing), bind(1, edged, pic), bind(2, edged, solid), bind(3, edged, room);
++			mesh(h, 0, 0, 0, still);
++			for (unsigned t = 0; t < sizeof(turns) / sizeof(turns[0]); t++) {
++				static struct q1_soa a, o;
++				const float yaw = turns[t][0], pitch = turns[t][1], far = fabsf(yaw) + fabsf(pitch);
++				struct q1d_stream_half sh = {.inside = {0.5f, 0.5f, 0.5f, 0.5f}};
++				mesh(h, yaw, pitch, 0, at);
++				memcpy(under, at, sizeof(at));
++				if (S->pic || S->room) {
++					half_of(&S->in, h, far > 0 ? S->late * yaw / far : 0, far > 0 ? S->late * pitch / far : 0, &sh);
++					q1_soa_from(&a, at, NV);
++					q1_soa_picture(&sh, &a, &o, S->fill, NV);
++					q1_soa_to(&o, at, under, 0, NV);
++				}
++				memcpy(verts, at, sizeof(at));
++				memcpy(verts + 8 * NV, under, sizeof(at));
++				memcpy(verts + 2 * 8 * NV, at, sizeof(at));
++				float pc[32] = {[15] = S->room ? (float)(2 + (8 << h)) : 0, 1, 1, 1, 2, 1, 1, 1, 0, EW, EH, 0, 0, 0.4f, 0.4f, 0.6f, 0.6f};
++				memcpy(pc, sh.inside, sizeof(sh.inside));
++				if (s < 2) { // (the frame's shader: no lift; a panel's: nothing under it)
++					memset(pc, 0, 16 * sizeof(float));
++				}
++				const struct run r = {pipe, 0, GRID * GRID * 6};
++				draw(&r, 1, pc, 0);
++
++				// Each pixel of the panel: by where it looked in the render with the head still, and whether all of its cell's corners did
++				int shown = 0, dim = 0, black = 0, worst = 255, mixed = 0, mixed_dim = 0, mixed_black = 0, lit = 0, never = 0;
++				for (int y = 0; y < H; y++) {
++					for (int x = 0; x < W; x++) {
++						const float *c = still + 8 * (y / (H / GRID) * (GRID + 1) + x / (W / GRID));
++						const float *corner[4] = {c, c + 8, c + 8 * (GRID + 1), c + 8 * (GRID + 2)};
++						int in = 0;
++						for (int k = 0; k < 4; k++) { // (green's place: q1_warp_edge_seen's)
++							in += corner[k][4] >= 0 && corner[k][4] <= 1 && corner[k][5] >= 0 && corner[k][5] <= 1;
++						}
++						float uv[6];
++						at_pixel(still, x, y, uv);
++						bool inside = true;
++						for (int k = 0; k < 6; k++) {
++							inside &= uv[k] > (k & 1 ? 1.0f / EH : 1.0f / EW) && uv[k] < 1 - (k & 1 ? 1.0f / EH : 1.0f / EW);
++						}
++						const uint8_t *g = out + 4 * (y * W + x);
++						const int least = g[0] < g[1] ? g[0] < g[2] ? g[0] : g[2] : g[1] < g[2] ? g[1] : g[2];
++						const int most = g[0] > g[1] ? g[0] > g[2] ? g[0] : g[2] : g[1] > g[2] ? g[1] : g[2];
++						const bool off = least < GRAY - 3 || most > GRAY + 3;
++						if (in == 4) {
++							shown++, dim += off && least > 2, black += least <= 2;
++							worst = off && abs(least - GRAY) > abs(worst - GRAY) ? least : worst == 255 ? GRAY : worst;
++						} else if (in == 0) {
++							at_pixel(at, x, y, uv);
++							bool beyond = true; // (each colour)
++							for (int k = 0; k < 6; k += 2) {
++								beyond &= uv[k] < -1.0f / EW || uv[k] > 1 + 1.0f / EW || uv[k + 1] < -1.0f / EH || uv[k + 1] > 1 + 1.0f / EH;
++							}
++							never += beyond, lit += beyond && most > 2;
++						} else if (inside) {
++							mixed++, mixed_dim += off && least > 2, mixed_black += least <= 2;
++						}
++					}
++				}
++				run++;
++				const bool bad = dim || black || lit;
++				fails += bad;
++				if (bad || argc > 1) {
++					fprintf(stderr, "%s, %s eye, turned %.1f %.1f: %d of %d wrong (%d black), %d the furthest for %d; at the lens' edge %d dim, %d black of %d; %d of %d lit beyond it\n",
++					        S->name, h ? "left" : "right", (double)yaw, (double)pitch, dim + black, shown, black, worst, GRAY, mixed_dim, mixed_black, mixed, lit, never);
++				}
++			}
++		}
++	}
++	if (fails) {
++		fprintf(stderr, "edge fill: %d of %d pictures are wrong\n", fails, run);
++		return 1;
++	}
++	printf("edge fill: %d pictures, their edge as bright as the rest\n", run);
++	return 0;
++}
++#endif
 diff --git a/src/xrt/compositor/main/test_frame_hold.c b/src/xrt/compositor/main/test_frame_hold.c
 new file mode 100644
 --- /dev/null
@@ -16116,10 +16336,10 @@ index 0000000..a8dabdc
 +}
 diff --git a/src/xrt/compositor/main/test_page_join.c b/src/xrt/compositor/main/test_page_join.c
 new file mode 100644
-index 0000000..45d406a
+index 0000000..9d46783
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_page_join.c
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,171 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// test_page_join.c: a panel left out of the frame (quest1_page.h) shows no line where its edge, drawn into the frame, ends and its inside, read
@@ -16137,189 +16357,22 @@ index 0000000..45d406a
 +	return 0;
 +}
 +#else
-+#define VK_NO_PROTOTYPES
-+#include <vulkan/vulkan.h>
-+
-+#include <dlfcn.h>
-+#include <stdint.h>
-+#include <stdlib.h>
-+#include <string.h>
++#include "test_warp_gpu.h"
 +
 +#include "quest1_compose_spv.h"
 +#include "quest1_page_spv.h"
 +#include "quest1_warp_soa.h"
 +
-+#define W 1440 // a panel
-+#define H 1600
-+#define EW 1216 // an eye's buffer
-+#define EH 1344
-+#define GRID 40
-+#define NV ((GRID + 1) * (GRID + 1))
 +#define GRAY 150
-+
-+#define FUNCS(X)                                                                                                       \
-+	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
-+	X(GetImageMemoryRequirements) X(GetBufferMemoryRequirements) X(AllocateMemory) X(BindImageMemory)                  \
-+	X(BindBufferMemory) X(MapMemory) X(CreateSampler) X(CreateDescriptorSetLayout) X(CreateDescriptorPool)             \
-+	X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreatePipelineLayout) X(CreateRenderPass) X(CreateFramebuffer) \
-+	X(CreateShaderModule) X(CreateGraphicsPipelines) X(CreateCommandPool) X(AllocateCommandBuffers)                    \
-+	X(BeginCommandBuffer) X(EndCommandBuffer) X(CmdPipelineBarrier) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer)    \
-+	X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdBindVertexBuffers)      \
-+	X(CmdBindIndexBuffer) X(CmdPushConstants) X(CmdDrawIndexed) X(QueueSubmit) X(QueueWaitIdle)
-+#define X(n) static PFN_vk##n vk##n;
-+FUNCS(X)
-+#undef X
-+
-+static VkDevice dev;
-+static VkQueue queue;
-+static VkCommandBuffer cmd;
-+static VkPhysicalDeviceMemoryProperties mem_props;
-+
-+#define OK(e)                                                                                                          \
-+	do {                                                                                                               \
-+		VkResult r_ = (e);                                                                                             \
-+		if (r_ != VK_SUCCESS) {                                                                                        \
-+			fprintf(stderr, "%s:%d: %s: %d\n", __FILE__, __LINE__, #e, r_);                                            \
-+			exit(1);                                                                                                   \
-+		}                                                                                                              \
-+	} while (0)
-+
-+static VkDeviceMemory
-+memory(VkMemoryRequirements mr, VkMemoryPropertyFlags want)
-+{
-+	uint32_t type = 0;
-+	while (type < mem_props.memoryTypeCount &&
-+	       (!(mr.memoryTypeBits & (1u << type)) || (mem_props.memoryTypes[type].propertyFlags & want) != want)) {
-+		type++;
-+	}
-+	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = type};
-+	VkDeviceMemory m;
-+	OK(vkAllocateMemory(dev, &mai, NULL, &m));
-+	return m;
-+}
-+
-+static VkBuffer
-+buffer(VkDeviceSize size, VkBufferUsageFlags usage, void **map)
-+{
-+	VkBufferCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage};
-+	VkBuffer b;
-+	OK(vkCreateBuffer(dev, &ci, NULL, &b));
-+	VkMemoryRequirements mr;
-+	vkGetBufferMemoryRequirements(dev, b, &mr);
-+	VkDeviceMemory m = memory(mr, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-+	OK(vkBindBufferMemory(dev, b, m, 0));
-+	OK(vkMapMemory(dev, m, 0, VK_WHOLE_SIZE, 0, map));
-+	return b;
-+}
-+
-+static VkImageView
-+image(uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImage *img)
-+{
-+	VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-+	                        .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
-+	                        .samples = VK_SAMPLE_COUNT_1_BIT, .usage = usage};
-+	OK(vkCreateImage(dev, &ci, NULL, img));
-+	VkMemoryRequirements mr;
-+	vkGetImageMemoryRequirements(dev, *img, &mr);
-+	OK(vkBindImageMemory(dev, *img, memory(mr, 0), 0));
-+	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
-+	                             .format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-+	VkImageView v;
-+	OK(vkCreateImageView(dev, &vci, NULL, &v));
-+	return v;
-+}
-+
-+static void
-+begin(void)
-+{
-+	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-+	OK(vkBeginCommandBuffer(cmd, &bi));
-+}
-+
-+static void
-+submit(void)
-+{
-+	OK(vkEndCommandBuffer(cmd));
-+	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
-+	OK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
-+	OK(vkQueueWaitIdle(queue));
-+}
-+
-+static void
-+fill(VkImage img, VkBuffer from, uint32_t w, uint32_t h)
-+{
-+	VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-+	                          .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .image = img,
-+	                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-+	const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-+	begin();
-+	vkCmdPipelineBarrier(cmd, all, all, 0, 0, NULL, 0, NULL, 1, &b);
-+	VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-+	vkCmdCopyBufferToImage(cmd, from, img, b.newLayout, 1, &c);
-+	b.srcAccessMask = b.dstAccessMask, b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-+	b.oldLayout = b.newLayout, b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-+	vkCmdPipelineBarrier(cmd, all, all, 0, 0, NULL, 0, NULL, 1, &b);
-+	submit();
-+}
-+
-+static VkSampler
-+sampler(VkSamplerAddressMode mode)
-+{
-+	VkSamplerCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR,
-+	                          .minFilter = VK_FILTER_LINEAR, .addressModeU = mode, .addressModeV = mode, .addressModeW = mode,
-+	                          .borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK};
-+	VkSampler s;
-+	OK(vkCreateSampler(dev, &ci, NULL, &s));
-+	return s;
-+}
-+
-+static VkShaderModule
-+module(const uint32_t *code, size_t size)
-+{
-+	VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code};
-+	VkShaderModule m;
-+	OK(vkCreateShaderModule(dev, &ci, NULL, &m));
-+	return m;
-+}
-+
-+// the eye's view, tangents: left, right, up, down (half 0 is the right eye)
-+static const float TL = -0.9004f, TR = 1.2799f, TU = 1.0724f, TD = -1.3270f;
-+
-+#ifdef Q1_REAL_MESH
-+#include Q1_REAL_MESH // warp_build_mesh itself: mesh(yaw, pitch, roll, out)
-+#else
-+//! A panel's grid through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame
-+static void
-+mesh(float yaw, float pitch, float roll, float *out)
-+{
-+	const float k = 3.14159265f / 180, cy = cosf(yaw * k), sy = sinf(yaw * k), cp = cosf(pitch * k), sp = sinf(pitch * k);
-+	const float cr = cosf(roll * k), sr = sinf(roll * k);
-+	const float m[9] = {cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp, cp * sr, cp * cr, -sp,
-+	                    -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp};
-+	for (int j = 0; j <= GRID; j++) {
-+		for (int i = 0; i <= GRID; i++) {
-+			float *v = out + 8 * (j * (GRID + 1) + i);
-+			v[0] = 2.0f * (float)i / GRID - 1, v[1] = 2.0f * (float)j / GRID - 1;
-+			const float x = 0.763f * v[0] + 0.077f, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.36f * r2 + 0.35f * r2 * r2;
-+			for (int c = 0; c < 3; c++) {
-+				const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
-+				const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
-+				v[2 + 2 * c] = ((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - TL) / (TR - TL);
-+				v[3 + 2 * c] = (TU - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (TU - TD);
-+			}
-+		}
-+	}
-+}
-+#endif
 +
 +//! Steam's page as SteamVR draws it, 1.6 m away, seen by an eye that looks so many degrees aside (`curved`: bent to a cylinder)
 +static bool
 +panel(float yaw, float pitch, float roll, bool curved, struct q1d_page_half *p)
 +{
-+	const float k = 3.14159265f / 180, cy = cosf(yaw * k), sy = sinf(yaw * k), cp = cosf(pitch * k), sp = sinf(pitch * k);
-+	const float cr = cosf(roll * k), sr = sinf(roll * k);
-+	const float view[16] = {cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp, 0, cp * sr, cp * cr, -sp, 0,
-+	                        -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp, 0, 0, 0, 0, 1};
++	float r[9];
++	rotation(yaw, pitch, roll, r);
++	const float view[16] = {r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1};
++	const float TL = eye_l[0], TR = eye_r[0], TU = eye_u, TD = eye_d;
 +	const float model[16] = {2, 0, 0, 0.1f, 0, 2, 0, -0.1f, 0, 0, 2, -1.6f, 0, 0, 0, 1};
 +	const float proj[16] = {2 / (TR - TL), 0, (TR + TL) / (TR - TL), 0, 0, 2 / (TU - TD), (TU + TD) / (TU - TD), 0, 0, 0, -1, -0.1f, 0, 0, -1, 0};
 +	const struct q1_page_draw d = {.model = model, .view = view, .proj = proj, .sy = 0.5625f, .sx = 1, .curved = curved, .radius = 1.2f,
@@ -16349,137 +16402,24 @@ index 0000000..45d406a
 +int
 +main(int argc, char **argv)
 +{
-+	const char *ppm = argc > 1 ? argv[1] : NULL; // (to look at: the last picture)
-+	void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
-+	PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
-+	PFN_vkCreateInstance create_instance = gipa ? (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance") : NULL;
-+	VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0};
-+	VkInstanceCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
-+	VkInstance inst;
-+	VkPhysicalDevice phys;
-+	uint32_t n = 1;
-+	if (!create_instance || create_instance(&ici, NULL, &inst) != VK_SUCCESS ||
-+	    ((PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices"))(inst, &n, &phys) < 0 || n == 0) {
-+		printf("no Vulkan device: skipped\n");
++	const char *ppm = argc > 1 ? argv[1] : NULL; // (to look at: the first picture with a line)
++	if (!gpu_open()) {
 +		return 0;
 +	}
-+	const float prio = 1;
-+	VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1,
-+	                               .pQueuePriorities = &prio}; // (family 0 draws on every driver this runs on)
-+	VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci};
-+	if (((PFN_vkCreateDevice)gipa(inst, "vkCreateDevice"))(phys, &dci, NULL, &dev) != VK_SUCCESS) {
-+		printf("no Vulkan device: skipped\n");
-+		return 0;
-+	}
-+#define X(n) vk##n = (PFN_vk##n)gipa(inst, "vk" #n);
-+	FUNCS(X)
-+#undef X
-+	vkGetPhysicalDeviceMemoryProperties(phys, &mem_props);
-+	vkGetDeviceQueue(dev, 0, 0, &queue);
-+	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-+	                                .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
-+	VkCommandPool pool;
-+	OK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
-+	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .commandBufferCount = 1};
-+	OK(vkAllocateCommandBuffers(dev, &cbai, &cmd));
-+
-+	VkImage target, frame_img, page_img;
-+	VkImageView target_view = image(W, H, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &target);
++	VkImage frame_img, page_img;
 +	const VkImageUsageFlags read = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 +	VkImageView frame_view = image(EW, EH, read, &frame_img), page_view = image(16, 16, read, &page_img);
-+	uint8_t *out, *up;
-+	VkBuffer readback = buffer(W * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, (void **)&out);
-+	VkBuffer upload = buffer(EW * EH * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, (void **)&up);
 +	for (int i = 0; i < 16 * 16; i++) {
 +		memset(up + 4 * i, GRAY, 3);
 +		up[4 * i + 3] = 255;
 +	}
 +	fill(page_img, upload, 16, 16);
-+
-+	VkAttachmentDescription att = {.format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
-+	                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
-+	VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-+	VkSubpassDescription sub = {.colorAttachmentCount = 1, .pColorAttachments = &ref};
-+	VkRenderPassCreateInfo rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1, .pAttachments = &att,
-+	                               .subpassCount = 1, .pSubpasses = &sub};
-+	VkRenderPass rp;
-+	OK(vkCreateRenderPass(dev, &rpci, NULL, &rp));
-+	VkFramebufferCreateInfo fbci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = 1,
-+	                                .pAttachments = &target_view, .width = W, .height = H, .layers = 1};
-+	VkFramebuffer fb;
-+	OK(vkCreateFramebuffer(dev, &fbci, NULL, &fb));
-+
-+	VkDescriptorSetLayoutBinding b[4];
 +	for (uint32_t i = 0; i < 4; i++) {
-+		b[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
++		bind(i, i ? edged : border, i == 2 ? page_view : frame_view);
 +	}
-+	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 4, .pBindings = b};
-+	VkDescriptorSetLayout dsl;
-+	OK(vkCreateDescriptorSetLayout(dev, &dslci, NULL, &dsl));
-+	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4};
-+	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &psz};
-+	VkDescriptorPool dpool;
-+	OK(vkCreateDescriptorPool(dev, &dpci, NULL, &dpool));
-+	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 1,
-+	                                   .pSetLayouts = &dsl};
-+	VkDescriptorSet set;
-+	OK(vkAllocateDescriptorSets(dev, &dai, &set));
-+	const VkSampler border = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER), edged = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-+	for (uint32_t i = 0; i < 4; i++) {
-+		VkDescriptorImageInfo ii = {i ? edged : border, i == 2 ? page_view : frame_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-+		VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i, .descriptorCount = 1,
-+		                          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-+		vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
-+	}
-+	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float)};
-+	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
-+	                                   .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
-+	VkPipelineLayout pl;
-+	OK(vkCreatePipelineLayout(dev, &plci, NULL, &pl));
-+
 +	// the shader for the cells across the panel's rectangle (constant 1), and for those in it
-+	VkPipeline pipes[2];
 +	const VkShaderModule vs = module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), fs = module(q1_page_frag_spv, sizeof(q1_page_frag_spv));
-+	for (int k = 0; k < 2; k++) {
-+		const VkBool32 sv = k == 0;
-+		const VkSpecializationMapEntry me = {1, 0, sizeof(VkBool32)};
-+		const VkSpecializationInfo si = {1, &me, sizeof(sv), &sv};
-+		VkPipelineShaderStageCreateInfo st[2] = {
-+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
-+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si}};
-+		VkVertexInputBindingDescription vb[3];
-+		VkVertexInputAttributeDescription va[10] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0}};
-+		for (uint32_t i = 0; i < 3; i++) {
-+			vb[i] = (VkVertexInputBindingDescription){i, 8 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
-+		}
-+		for (uint32_t i = 0; i < 9; i++) {
-+			va[1 + i] = (VkVertexInputAttributeDescription){1 + i, i / 3, VK_FORMAT_R32G32_SFLOAT, (uint32_t)((2 + 2 * (i % 3)) * sizeof(float))};
-+		}
-+		VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-+		                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
-+		                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-+		VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-+		                                             .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-+		VkViewport vp = {0, 0, W, H, 0, 1};
-+		VkRect2D sc = {{0, 0}, {W, H}};
-+		VkPipelineViewportStateCreateInfo vps = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
-+		                                         .pViewports = &vp, .scissorCount = 1, .pScissors = &sc};
-+		VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
-+		VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-+		                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-+		VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = 0xf};
-+		VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
-+		                                          .pAttachments = &cba};
-+		VkGraphicsPipelineCreateInfo gpci = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st,
-+		                                     .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vps,
-+		                                     .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cb, .layout = pl,
-+		                                     .renderPass = rp};
-+		OK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &pipes[k]));
-+	}
-+	float *v;
-+	uint16_t *idx;
-+	VkBuffer vbuf = buffer(2 * NV * 8 * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, (void **)&v);
-+	VkBuffer ibuf = buffer(GRID * GRID * 6 * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, (void **)&idx);
++	const VkPipeline pipes[2] = {pipeline(vs, fs, 3, 2), pipeline(vs, fs, 3, 0)};
 +
 +	// where the eye looks beside the panel (the frame's), then the head's turn since the frame, in degrees
 +	static const float looks[][3] = {{0, 0, 0}, {6, -4, 0}, {-9, 5, 2}, {14, 2, -5}};
@@ -16498,46 +16438,25 @@ index 0000000..45d406a
 +			static struct q1_soa a, o;
 +			static uint8_t mask[NV + 3];
 +			static uint16_t list[GRID * GRID * 6];
-+			mesh(turns[t][0], turns[t][1], turns[t][2], at);
++			mesh(0, turns[t][0], turns[t][1], turns[t][2], at);
 +			// as warp_half
 +			q1_soa_from(&a, at, NV);
 +			q1_soa_page_mask(&a, p.rect, EW, EH, mask, NV);
 +			q1_soa_page(&p, &a, &o, 0, NV);
 +			q1_soa_to(&o, at, on, 0, NV);
-+			for (int j = 0, k = 0; j < GRID; j++) {
-+				for (int i = 0; i < GRID; i++, k += 6) {
-+					const uint16_t c = (uint16_t)(j * (GRID + 1) + i), q[6] = {c, c + 1, c + GRID + 1, c + 1, c + GRID + 2, c + GRID + 1};
-+					memcpy(list + k, q, sizeof(q));
-+				}
-+			}
++			all_cells(list);
 +			uint32_t edge, in;
 +			const uint32_t none = q1_page_split(mask, list, GRID * GRID * 6, &edge, &in);
 +			memcpy(idx, list, sizeof(list));
-+			memcpy(v, at, sizeof(at));
-+			memcpy(v + 8 * NV, on, sizeof(on));
++			memcpy(verts, at, sizeof(at));
++			memcpy(verts + 8 * NV, at, sizeof(at));
++			memcpy(verts + 2 * 8 * NV, on, sizeof(on));
 +
 +			// warp_draw_page, nothing under the panel
 +			float pc[32] = {[19] = 2, [16] = 1, [17] = 1, [18] = 1, [20] = 1, [21] = 1, [22] = 1};
 +			memcpy(pc + 28, p.rect, sizeof(p.rect));
-+			begin();
-+			VkClearValue clear = {.color = {.float32 = {1, 1, 1, 1}}};
-+			VkRenderPassBeginInfo rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
-+			                             .renderArea = {{0, 0}, {W, H}}, .clearValueCount = 1, .pClearValues = &clear};
-+			vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
-+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &set, 0, NULL);
-+			vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), pc);
-+			const VkBuffer bufs[3] = {vbuf, vbuf, vbuf};
-+			const VkDeviceSize offs[3] = {0, 0, sizeof(at)};
-+			vkCmdBindVertexBuffers(cmd, 0, 3, bufs, offs);
-+			vkCmdBindIndexBuffer(cmd, ibuf, 0, VK_INDEX_TYPE_UINT16);
-+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[0]);
-+			vkCmdDrawIndexed(cmd, edge, 1, none, 0, 0);
-+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[1]);
-+			vkCmdDrawIndexed(cmd, in, 1, none + edge, 0, 0);
-+			vkCmdEndRenderPass(cmd);
-+			VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {W, H, 1}};
-+			vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &c);
-+			submit();
++			const struct run r[2] = {{pipes[0], none, edge}, {pipes[1], none + edge, in}};
++			draw(r, 2, pc, 1);
 +
 +			// each pixel of those cells whose three places are on the panel, a little inside of its own edges
 +			int darkest = 255, brightest = 0, bad = 0, in_bad = 0, looked = 0;
@@ -16545,16 +16464,11 @@ index 0000000..45d406a
 +				const int cx = list[k] % (GRID + 1) * (W / GRID), cy = list[k] / (GRID + 1) * (H / GRID);
 +				for (int y = cy; y < cy + H / GRID; y++) {
 +					for (int x = cx; x < cx + W / GRID; x++) {
-+						const float fx = ((float)(x - cx) + 0.5f) / (W / GRID), fy = ((float)(y - cy) + 0.5f) / (H / GRID);
-+						const bool first = fx + fy < 1;
-+						const float w[3] = {first ? 1 - fx - fy : 1 - fy, first ? fx : fx + fy - 1, first ? fy : 1 - fx};
-+						const float *q[3] = {on + 8 * list[k + (first ? 0 : 3)], on + 8 * list[k + (first ? 1 : 4)], on + 8 * list[k + (first ? 2 : 5)]};
-+						const float *e[3] = {at + 8 * list[k + (first ? 0 : 3)], at + 8 * list[k + (first ? 1 : 4)], at + 8 * list[k + (first ? 2 : 5)]};
++						float e[6], o_uv[6]; // the places in the eye's buffer (black beyond it), and on the panel
++						at_pixel(at, x, y, e), at_pixel(on, x, y, o_uv);
 +						bool on_it = true;
-+						for (int ch = 2; ch < 8; ch++) {
-+							const float at_ch = w[0] * q[0][ch] + w[1] * q[1][ch] + w[2] * q[2][ch];
-+							const float in_eye = w[0] * e[0][ch] + w[1] * e[1][ch] + w[2] * e[2][ch]; // (black beyond the eye's buffer)
-+							on_it &= at_ch > 0.004f && at_ch < 0.996f && in_eye > 0.002f && in_eye < 0.998f;
++						for (int c = 0; c < 6; c++) {
++							on_it &= o_uv[c] > 0.004f && o_uv[c] < 0.996f && e[c] > 0.002f && e[c] < 0.998f;
 +						}
 +						if (!on_it) {
 +							continue;
@@ -17730,10 +17644,10 @@ index 0000000..bace083
 +}
 diff --git a/src/xrt/compositor/main/test_warp_edge.c b/src/xrt/compositor/main/test_warp_edge.c
 new file mode 100644
-index 0000000..e221cbf
+index 0000000..6325f78
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_warp_edge.c
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,59 @@
 +// Unit test of quest1_warp_edge.h: on a turn, the places of vertices the panel shows unturned stay within the render
 +// (its edge stretched), and the others keep their place (the panel's corners stay black).
 +// Build: gcc -std=gnu11 -O2 test_warp_edge.c -o test_warp_edge
@@ -17762,18 +17676,20 @@ index 0000000..e221cbf
 +	CHECK(!q1_warp_edge_seen(1.2f, 1.3f, tl, tr, td, tu));
 +	CHECK(!q1_warp_edge_seen(0.0f, -1.5f, tl, tr, td, tu));
 +
-+	// seen unturned: the turned place is kept inside the render
-+	CHECK(q1_warp_edge_fill(0.5f, true) == 0.5f);
-+	CHECK(q1_warp_edge_fill(1.25f, true) == 1.0f);
-+	CHECK(q1_warp_edge_fill(-0.3f, true) == 0.0f);
-+	CHECK(q1_warp_edge_fill(-10.0f, true) == 0.0f); // behind the eye
-+	CHECK(q1_warp_edge_fill(0.0f, true) == 0.0f);
-+	CHECK(q1_warp_edge_fill(1.0f, true) == 1.0f);
++	// seen unturned: the turned place is kept inside the render, at the middle of its last pixel (at its very edge a tap is half black)
++	const float half = 0.5f / 1216;
++	CHECK(q1_warp_edge_fill(0.5f, true, half) == 0.5f);
++	CHECK(q1_warp_edge_fill(1.25f, true, half) == 1.0f - half);
++	CHECK(q1_warp_edge_fill(-0.3f, true, half) == half);
++	CHECK(q1_warp_edge_fill(-10.0f, true, half) == half); // behind the eye
++	CHECK(q1_warp_edge_fill(0.0f, true, half) == half);
++	CHECK(q1_warp_edge_fill(1.0f, true, half) == 1.0f - half);
 +
 +	// not seen unturned: the place as it is (the sampler's black border there)
-+	CHECK(q1_warp_edge_fill(1.25f, false) == 1.25f);
-+	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
-+	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
++	CHECK(q1_warp_edge_fill(1.25f, false, half) == 1.25f);
++	CHECK(q1_warp_edge_fill(1.0f, false, half) == 1.0f);
++	CHECK(q1_warp_edge_fill(-10.0f, false, half) == -10.0f);
++	CHECK(q1_warp_edge_fill(0.5f, false, half) == 0.5f);
 +
 +	// Steam Link VR's picture: what a turn uncovers beyond it takes its edge, a texel inside, up to 0.4 of the view
 +	const float x = 1.0f / 1024;
@@ -17790,6 +17706,409 @@ index 0000000..e221cbf
 +	}
 +	printf("warp edge: all checks passed\n");
 +	return 0;
++}
+diff --git a/src/xrt/compositor/main/test_warp_gpu.h b/src/xrt/compositor/main/test_warp_gpu.h
+new file mode 100644
+index 0000000..fd9eda2
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_gpu.h
+@@ -0,0 +1,397 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief For the tests that draw a warp of the panels with its committed shaders (test_page_join.c, test_edge_fill.c), on any Vulkan device:
++ * a panel's picture, its grid through the lens, the frame's and the picture's buffers. Linux alone, with Vulkan's headers.
++ *
++ * With Q1_REAL_MESH the grid is Monado's own (warp_build_mesh, which tests/test_warp_mesh.py takes out of its file), else one much like it.
++ */
++#pragma once
++
++#define VK_NO_PROTOTYPES
++#include <vulkan/vulkan.h>
++
++#include <dlfcn.h>
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "quest1_warp_edge.h"
++
++#define W 1440 // a panel
++#define H 1600
++#define EW 1216 // an eye's buffer
++#define EH 1344
++#define GRID 40
++#define UPLOAD (2560 * 2800 * 4) // the largest image
++#define NV ((GRID + 1) * (GRID + 1))
++
++#define FUNCS(X)                                                                                                       \
++	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
++	X(GetImageMemoryRequirements) X(GetBufferMemoryRequirements) X(AllocateMemory) X(BindImageMemory)                  \
++	X(BindBufferMemory) X(MapMemory) X(CreateSampler) X(CreateDescriptorSetLayout) X(CreateDescriptorPool)             \
++	X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreatePipelineLayout) X(CreateRenderPass) X(CreateFramebuffer) \
++	X(CreateShaderModule) X(CreateGraphicsPipelines) X(CreateCommandPool) X(AllocateCommandBuffers)                    \
++	X(BeginCommandBuffer) X(EndCommandBuffer) X(CmdPipelineBarrier) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer)    \
++	X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdBindVertexBuffers)      \
++	X(CmdBindIndexBuffer) X(CmdPushConstants) X(CmdDrawIndexed) X(QueueSubmit) X(QueueWaitIdle)
++#define X(n) static PFN_vk##n vk##n;
++FUNCS(X)
++#undef X
++
++static VkDevice dev;
++static VkQueue queue;
++static VkCommandBuffer cmd;
++static VkPhysicalDeviceMemoryProperties mem_props;
++
++#define OK(e)                                                                                                          \
++	do {                                                                                                               \
++		VkResult r_ = (e);                                                                                             \
++		if (r_ != VK_SUCCESS) {                                                                                        \
++			fprintf(stderr, "%s:%d: %s: %d\n", __FILE__, __LINE__, #e, r_);                                            \
++			exit(1);                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++static VkDeviceMemory
++memory(VkMemoryRequirements mr, VkMemoryPropertyFlags want)
++{
++	uint32_t type = 0;
++	while (type < mem_props.memoryTypeCount &&
++	       (!(mr.memoryTypeBits & (1u << type)) || (mem_props.memoryTypes[type].propertyFlags & want) != want)) {
++		type++;
++	}
++	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = type};
++	VkDeviceMemory m;
++	OK(vkAllocateMemory(dev, &mai, NULL, &m));
++	return m;
++}
++
++static VkBuffer
++buffer(VkDeviceSize size, VkBufferUsageFlags usage, void **map)
++{
++	VkBufferCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage};
++	VkBuffer b;
++	OK(vkCreateBuffer(dev, &ci, NULL, &b));
++	VkMemoryRequirements mr;
++	vkGetBufferMemoryRequirements(dev, b, &mr);
++	VkDeviceMemory m = memory(mr, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
++	OK(vkBindBufferMemory(dev, b, m, 0));
++	OK(vkMapMemory(dev, m, 0, VK_WHOLE_SIZE, 0, map));
++	return b;
++}
++
++static VkImageView
++image(uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImage *img)
++{
++	VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
++	                        .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1,
++	                        .samples = VK_SAMPLE_COUNT_1_BIT, .usage = usage};
++	OK(vkCreateImage(dev, &ci, NULL, img));
++	VkMemoryRequirements mr;
++	vkGetImageMemoryRequirements(dev, *img, &mr);
++	OK(vkBindImageMemory(dev, *img, memory(mr, 0), 0));
++	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
++	                             .format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++	VkImageView v;
++	OK(vkCreateImageView(dev, &vci, NULL, &v));
++	return v;
++}
++
++static void
++begin(void)
++{
++	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
++	OK(vkBeginCommandBuffer(cmd, &bi));
++}
++
++static void
++submit(void)
++{
++	OK(vkEndCommandBuffer(cmd));
++	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
++	OK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
++	OK(vkQueueWaitIdle(queue));
++}
++
++static void
++fill(VkImage img, VkBuffer from, uint32_t w, uint32_t h)
++{
++	VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
++	                          .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .image = img,
++	                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++	const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++	begin();
++	vkCmdPipelineBarrier(cmd, all, all, 0, 0, NULL, 0, NULL, 1, &b);
++	VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
++	vkCmdCopyBufferToImage(cmd, from, img, b.newLayout, 1, &c);
++	b.srcAccessMask = b.dstAccessMask, b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
++	b.oldLayout = b.newLayout, b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++	vkCmdPipelineBarrier(cmd, all, all, 0, 0, NULL, 0, NULL, 1, &b);
++	submit();
++}
++
++static VkSampler
++sampler(VkSamplerAddressMode mode)
++{
++	VkSamplerCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR,
++	                          .minFilter = VK_FILTER_LINEAR, .addressModeU = mode, .addressModeV = mode, .addressModeW = mode,
++	                          .borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK};
++	VkSampler s;
++	OK(vkCreateSampler(dev, &ci, NULL, &s));
++	return s;
++}
++
++static VkShaderModule
++module(const uint32_t *code, size_t size)
++{
++	VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code};
++	VkShaderModule m;
++	OK(vkCreateShaderModule(dev, &ci, NULL, &m));
++	return m;
++}
++
++// the eyes' views, tangents, by the panel's half: the right eye's, the left one's
++static const float eye_l[2] = {-0.9004f, -1.2799f}, eye_r[2] = {1.2799f, 0.9004f}, eye_u = 1.0724f, eye_d = -1.3270f;
++
++//! The rotation of the head by so many degrees, row-major
++static void
++rotation(float yaw, float pitch, float roll, float m[9])
++{
++	const float k = 3.14159265f / 180, cy = cosf(yaw * k), sy = sinf(yaw * k), cp = cosf(pitch * k), sp = sinf(pitch * k);
++	const float cr = cosf(roll * k), sr = sinf(roll * k);
++	const float r[9] = {cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp, cp * sr, cp * cr, -sp,
++	                    -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp};
++	memcpy(m, r, sizeof(r));
++}
++
++#ifdef Q1_REAL_MESH
++#include Q1_REAL_MESH // mesh(h, yaw, pitch, roll, out)
++#else
++//! The grid of half h through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame
++static void
++mesh(int h, float yaw, float pitch, float roll, float *out)
++{
++	const float tl = eye_l[h], tr = eye_r[h], side = h == 0 ? 1 : -1;
++	float m[9];
++	rotation(yaw, pitch, roll, m);
++	for (int j = 0; j <= GRID; j++) {
++		for (int i = 0; i <= GRID; i++) {
++			float *v = out + 8 * (j * (GRID + 1) + i);
++			v[0] = 2.0f * (float)i / GRID - 1, v[1] = 2.0f * (float)j / GRID - 1;
++			const float x = 0.763f * v[0] + 0.077f * side, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.36f * r2 + 0.35f * r2 * r2;
++			const bool seen = q1_warp_edge_seen(x * s, y * s, tl, tr, eye_d, eye_u);
++			for (int c = 0; c < 3; c++) {
++				const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
++				const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
++				v[2 + 2 * c] = q1_warp_edge_fill(((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - tl) / (tr - tl), seen, 0.5f / EW);
++				v[3 + 2 * c] = q1_warp_edge_fill((eye_u - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (eye_u - eye_d), seen, 0.5f / EH);
++			}
++		}
++	}
++}
++#endif
++
++static VkImage target;
++static uint8_t *out, *up; //!< the panel's picture after draw(), and what goes to an image with fill(img, upload, ...)
++static VkBuffer readback, upload, vbuf, ibuf;
++static float *verts;    //!< three meshes: the frame's places, the picture's, a panel's or the head-locked overlays'
++static uint16_t *idx;
++static VkRenderPass rp;
++static VkFramebuffer fb;
++static VkDescriptorSet set;
++static VkPipelineLayout pl;
++static VkSampler border, edged; //!< the frame's (opaque black beyond it), and the others' (their edge), as warp_make's and warp_compose_init's
++
++//! False: no Vulkan device here (said so)
++static bool
++gpu_open(void)
++{
++	void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
++	PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
++	PFN_vkCreateInstance create_instance = gipa ? (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance") : NULL;
++	VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0};
++	VkInstanceCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
++	VkInstance inst;
++	VkPhysicalDevice phys;
++	uint32_t n = 1;
++	if (!create_instance || create_instance(&ici, NULL, &inst) != VK_SUCCESS ||
++	    ((PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices"))(inst, &n, &phys) < 0 || n == 0) {
++		printf("no Vulkan device: skipped\n");
++		return false;
++	}
++	const float prio = 1;
++	VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1,
++	                               .pQueuePriorities = &prio}; // (family 0 draws on every driver this runs on)
++	VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci};
++	if (((PFN_vkCreateDevice)gipa(inst, "vkCreateDevice"))(phys, &dci, NULL, &dev) != VK_SUCCESS) {
++		printf("no Vulkan device: skipped\n");
++		return false;
++	}
++#define X(n) vk##n = (PFN_vk##n)gipa(inst, "vk" #n);
++	FUNCS(X)
++#undef X
++	vkGetPhysicalDeviceMemoryProperties(phys, &mem_props);
++	vkGetDeviceQueue(dev, 0, 0, &queue);
++	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
++	                                .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
++	VkCommandPool pool;
++	OK(vkCreateCommandPool(dev, &cpci, NULL, &pool));
++	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .commandBufferCount = 1};
++	OK(vkAllocateCommandBuffers(dev, &cbai, &cmd));
++
++	VkImageView target_view = image(W, H, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &target);
++	readback = buffer(W * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, (void **)&out);
++	upload = buffer(UPLOAD, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, (void **)&up);
++	vbuf = buffer(3 * NV * 8 * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, (void **)&verts);
++	ibuf = buffer(GRID * GRID * 6 * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, (void **)&idx);
++	VkAttachmentDescription att = {.format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
++	                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
++	VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
++	VkSubpassDescription sub = {.colorAttachmentCount = 1, .pColorAttachments = &ref};
++	VkRenderPassCreateInfo rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1, .pAttachments = &att,
++	                               .subpassCount = 1, .pSubpasses = &sub};
++	OK(vkCreateRenderPass(dev, &rpci, NULL, &rp));
++	VkFramebufferCreateInfo fbci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = 1,
++	                                .pAttachments = &target_view, .width = W, .height = H, .layers = 1};
++	OK(vkCreateFramebuffer(dev, &fbci, NULL, &fb));
++
++	VkDescriptorSetLayoutBinding b[4];
++	for (uint32_t i = 0; i < 4; i++) {
++		b[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
++	}
++	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 4, .pBindings = b};
++	VkDescriptorSetLayout dsl;
++	OK(vkCreateDescriptorSetLayout(dev, &dslci, NULL, &dsl));
++	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4};
++	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &psz};
++	VkDescriptorPool dpool;
++	OK(vkCreateDescriptorPool(dev, &dpci, NULL, &dpool));
++	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool, .descriptorSetCount = 1,
++	                                   .pSetLayouts = &dsl};
++	OK(vkAllocateDescriptorSets(dev, &dai, &set));
++	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float)};
++	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
++	                                   .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
++	OK(vkCreatePipelineLayout(dev, &plci, NULL, &pl));
++
++	border = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER), edged = sampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
++	return true;
++}
++
++//! What the shader reads at a binding: 0 the frame's buffer (with `border`), 1 the picture under it, 2 a panel's texture, 3 the room view
++static void
++bind(uint32_t at, VkSampler s, VkImageView v)
++{
++	VkDescriptorImageInfo ii = {s, v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
++	VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = at, .descriptorCount = 1,
++	                          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
++	vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
++}
++
++//! Of `meshes` meshes, with the shader's specialization constants 0 to 7 as the bits of `consts`
++static VkPipeline
++pipeline(VkShaderModule vs, VkShaderModule fs, uint32_t meshes, uint32_t consts)
++{
++	VkBool32 sv[8];
++	VkSpecializationMapEntry me[8];
++	for (uint32_t i = 0; i < 8; i++) {
++		sv[i] = consts >> i & 1;
++		me[i] = (VkSpecializationMapEntry){i, i * sizeof(VkBool32), sizeof(VkBool32)};
++	}
++	const VkSpecializationInfo si = {8, me, sizeof(sv), sv};
++	VkPipelineShaderStageCreateInfo st[2] = {
++	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
++	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si}};
++	VkVertexInputBindingDescription vb[3];
++	VkVertexInputAttributeDescription va[10] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0}};
++	for (uint32_t i = 0; i < meshes; i++) {
++		vb[i] = (VkVertexInputBindingDescription){i, 8 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
++	}
++	for (uint32_t i = 0; i < 3 * meshes; i++) {
++		va[1 + i] = (VkVertexInputAttributeDescription){1 + i, i / 3, VK_FORMAT_R32G32_SFLOAT, (uint32_t)((2 + 2 * (i % 3)) * sizeof(float))};
++	}
++	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
++	                                           .vertexBindingDescriptionCount = meshes, .pVertexBindingDescriptions = vb,
++	                                           .vertexAttributeDescriptionCount = 1 + 3 * meshes, .pVertexAttributeDescriptions = va};
++	VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
++	                                             .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
++	VkViewport vp = {0, 0, W, H, 0, 1};
++	VkRect2D sc = {{0, 0}, {W, H}};
++	VkPipelineViewportStateCreateInfo vps = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
++	                                         .pViewports = &vp, .scissorCount = 1, .pScissors = &sc};
++	VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
++	VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
++	                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
++	VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = 0xf};
++	VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
++	                                          .pAttachments = &cba};
++	VkGraphicsPipelineCreateInfo gpci = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st,
++	                                     .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vps,
++	                                     .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cb, .layout = pl,
++	                                     .renderPass = rp};
++	VkPipeline p;
++	OK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &p));
++	return p;
++}
++
++//! A run of the indices drawn with a pipeline
++struct run
++{
++	VkPipeline pipe;
++	uint32_t from, n;
++};
++
++//! The panel's picture into `out`: `clear` where nothing is drawn. verts and idx hold the meshes and the cells, pc the push constants
++static void
++draw(const struct run *r, int n, const float pc[32], float clear)
++{
++	begin();
++	VkClearValue cv = {.color = {.float32 = {clear, clear, clear, 1}}};
++	VkRenderPassBeginInfo rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb,
++	                             .renderArea = {{0, 0}, {W, H}}, .clearValueCount = 1, .pClearValues = &cv};
++	vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
++	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &set, 0, NULL);
++	vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float), pc);
++	const VkBuffer bufs[3] = {vbuf, vbuf, vbuf};
++	const VkDeviceSize offs[3] = {0, NV * 8 * sizeof(float), 2 * NV * 8 * sizeof(float)};
++	vkCmdBindVertexBuffers(cmd, 0, 3, bufs, offs);
++	vkCmdBindIndexBuffer(cmd, ibuf, 0, VK_INDEX_TYPE_UINT16);
++	for (int i = 0; i < n; i++) {
++		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r[i].pipe);
++		vkCmdDrawIndexed(cmd, r[i].n, 1, r[i].from, 0, 0);
++	}
++	vkCmdEndRenderPass(cmd);
++	VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {W, H, 1}};
++	vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &c);
++	submit();
++}
++
++//! All the grid's cells, six indices each, as warp_cull writes them
++static void
++all_cells(uint16_t *list)
++{
++	for (int j = 0, k = 0; j < GRID; j++) {
++		for (int i = 0; i < GRID; i++, k += 6) {
++			const uint16_t c = (uint16_t)(j * (GRID + 1) + i), q[6] = {c, c + 1, c + GRID + 1, c + 1, c + GRID + 2, c + GRID + 1};
++			memcpy(list + k, q, sizeof(q));
++		}
++	}
++}
++
++//! The six texture coordinates that a mesh gives the pixel (x, y), as the two triangles of its cell interpolate them
++static void
++at_pixel(const float *m, int x, int y, float uv[6])
++{
++	const int cw = W / GRID, ch = H / GRID, i = x / cw, j = y / ch;
++	const float fx = ((float)(x % cw) + 0.5f) / (float)cw, fy = ((float)(y % ch) + 0.5f) / (float)ch;
++	const float *a = m + 8 * (j * (GRID + 1) + i), *b = a + 8, *c = a + 8 * (GRID + 1), *d = c + 8;
++	for (int k = 0; k < 6; k++) {
++		uv[k] = fx + fy < 1 ? a[2 + k] + fx * (b[2 + k] - a[2 + k]) + fy * (c[2 + k] - a[2 + k])
++		                    : d[2 + k] + (1 - fx) * (c[2 + k] - d[2 + k]) + (1 - fy) * (b[2 + k] - d[2 + k]);
++	}
 +}
 diff --git a/src/xrt/compositor/main/test_warp_jump.c b/src/xrt/compositor/main/test_warp_jump.c
 new file mode 100644
