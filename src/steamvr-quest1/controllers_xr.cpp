@@ -66,6 +66,8 @@ struct Hand
 	double drawLogAt = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};
+	HandScroll scroll; //!< the middle finger's pinch scrolls the menus (hand_scroll.h)
+	HeldRay heldRay;   //!< ... the laser staying where it was meanwhile
 	// the controller itself, for the hands / controllers switch (State::UpdateMode)
 	bool touched = false;     //!< a button, the trigger, the grip or the stick is pressed, pushed or touched
 	const char *touchedWhat = "";

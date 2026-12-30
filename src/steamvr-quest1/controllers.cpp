@@ -33,6 +33,7 @@
 #include "hand_draw.h"
 #include "hand_hold.h"
 #include "hand_pace.h"
+#include "hand_scroll.h"
 #include "hands.h"
 #include "quest_game.h"
 #include "handviz_shm.h"
@@ -443,8 +444,15 @@ public:
 		in->CreateBooleanComponent(container, "/input/grip/touch", &comp[C_GRIP_TOUCH]);
 		in->CreateScalarComponent(container, "/input/joystick/x", &comp[C_STICK_X], VRScalarType_Absolute,
 		                          VRScalarUnits_NormalizedTwoSided);
+		// The free hand's stick only scrolls (hand_scroll.h), and a fast hand needs more than a stick's full deflection. vrserver cuts the values of
+		// the two units there are to 0..1 and -1..1, and takes those of any other as they come (read in the PC's, 1796954977): where the headset's
+		// cuts them all the same, a fast drag goes less far.
+		EVRScalarUnits asItComes = VRScalarUnits_NormalizedTwoSided;
+		const int noneOfThem = 2;
+		static_assert(sizeof(asItComes) == sizeof(noneOfThem), "EVRScalarUnits");
+		memcpy(&asItComes, &noneOfThem, sizeof(asItComes));
 		in->CreateScalarComponent(container, "/input/joystick/y", &comp[C_STICK_Y], VRScalarType_Absolute,
-		                          VRScalarUnits_NormalizedTwoSided);
+		                          freeHand ? asItComes : VRScalarUnits_NormalizedTwoSided);
 		in->CreateBooleanComponent(container, "/input/joystick/click", &comp[C_STICK_CLICK]);
 		in->CreateBooleanComponent(container, "/input/joystick/touch", &comp[C_STICK_TOUCH]);
 		in->CreateBooleanComponent(container, "/input/thumbrest/touch", &comp[C_THUMBREST_TOUCH]);
