@@ -782,5 +782,6 @@ timing, and the clearing of its crash record if it has one; what is new for an o
 packets put in the old format before they are read. Nothing is sent to the controller. It shows the whole way, but for the old firmware itself.
 
 **Left**: that, on the headset; and a real pair with an old firmware: both hands' pose and rotation, each button, the vibration, sleep and wake, the
-battery. Until then the PC app still asks for the update before an installation. 1.15 and anything after 1.17 are in no package: they work if their packets are in the
-second format, else they are told as too old (a newer one is only silent).
+battery. Until then the PC app still asks for the update before an installation. Of 1.10.5 to 1.14.1 only the headers and v3's decoder were read, not their registers.
+1.15 and anything after 1.17 are in no package: 1.15 is read in the first format, a later one in the second, and what does not fit is left out (an older
+one is then told as too old, a newer one is only silent).
