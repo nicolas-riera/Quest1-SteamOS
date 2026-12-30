@@ -203,8 +203,8 @@ calls, so a bionic frame still sees the stack guard it saved. `libquest1_fextls.
 library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. Steam's session does not export
 `LD_AUDIT`: that would map the auditor into Steam, the web helpers and Encore. `steam-q1` keeps Valve's
 `fex-compat-tool` beside a wrapper, and the wrapper sets `LD_AUDIT` only when that helper starts. Each
-thread keeps its own TLS copy and side stack, and a destructor frees them when the thread ends, so a
-game with more than 16 Vulkan threads is not ended by the 17th. On 2026-12-28 the same guest
+thread keeps its own TLS copy and side stack, so a game with more than 16 Vulkan threads is not ended by
+the 17th (how they are given back: 2026-12-30, below). On 2026-12-28 the same guest
 `vulkaninfo`, with that library and a side copy of the shim, exited 0 and reported Adreno (TM) 540,
 Vulkan 1.1.128. The live shim was left in place. Later on 2026-12-28 the session script, the FEX
 wrapper and that library were installed, and Steam was restarted. Steam itself had no `LD_AUDIT`.
@@ -237,6 +237,26 @@ extension list, so a client that does not load the layer can still create an ins
 `FEX_MULTIBLOCK=0` stays a per-game setting. Terraria spun in FEX while multiblock was on and mapped its
 window only after it was off. Steam's helper already copies `STEAM_FEX_MULTIBLOCK` into that game's config.
 The default stays on.
+
+### 2026-12-30: ended threads, functions looked up while a game runs, an updated FEX tool
+
+A review of the above found three faults, off the headset: the library's arm64 code under `qemu-aarch64` with glibc 2.42, on a
+stand-in for libhybris (`tests/test_fextls_audit.py`), and the session script's own lines in a temporary folder. Not checked on the
+headset yet.
+
+- **The destructor never ran.** An audit library has a libc of its own. Its `pthread_key_create` gives numbers that the program's
+  libc gives too, and both keep the values in the same place of the thread: the library's key was the program's first key, whose value
+  became our record and whose destructor got it. 400 ended threads kept 121 MB (a 256 KB stack each). There is no key any more. A thread
+  finds its record in a TLS variable of the library, without a system call, and a thread that needs a record first takes back what ended
+  threads left (`tgkill` says which): it also covers the threads that FEX ends with a bare `exit`. The present thread's first
+  allocation may have hidden the same fault; it stays until FEX on the headset says that it can go.
+- **A function that one thread looked up could end another thread** that was calling one: the block of stubs lost its execute right for
+  each new function. All the stubs are now written before the first is given out, and read their function from a data page.
+- **After an update of FEX by Steam, the next start of Steam went back to the script of the first day**, saved once and for all.
+  Valve's script is now saved again whenever the one in place is not our wrapper, beside and then moved.
+
+Left open by the same review: the copy is not made for a thread whose stack mapping is larger than 1 MB (the shim's present thread
+has 8 MB), a neighbour of a thread's mapping that goes away, and a driver's own `pthread_setspecific` values, lost at its next call.
 
 ## #69: x86 games
 
