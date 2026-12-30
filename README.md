@@ -56,7 +56,7 @@ Wi-Fi are driven natively.
 | Hand tracking | Hands, pinch to click, laser, taking over by themselves when the controllers are put down, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream, and a dark view where the controllers' lights shine ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height found by itself, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
-| Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
+| Quick menu | Performance tab, with the Steam Frame's own overlay, and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | PC games on the headset itself | Experimental: small Windows games installed from Steam, few tried ([pc-games](docs/pc-games.md)) |
@@ -95,7 +95,7 @@ Android underneath, and each installed game gets its entry in your Steam library
 - An APK of your own (a streaming client, a port of a game made for the Quest 1...) is taken from the headset's Downloads,
   from what you copied from your PC or from a USB stick: alone, or in a ZIP or a folder with its data files. It needs no Meta
   account, unless Meta's store sells the app: then the account that owns it.
-- The library shows all the games, the installed ones or the others, and a page follows the downloads.
+- The library shows all the games, the installed ones or the others, and a page follows the downloads, several one after the other.
 - It asks once whether it may send how a game ran (frames per second, how it ended), without a name, an account or a device
   number; until you agree nothing is sent. A game's page then shows how it runs for others ([docs/game-reports.md](docs/game-reports.md)).
 - Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,
