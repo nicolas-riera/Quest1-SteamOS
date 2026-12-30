@@ -1539,6 +1539,45 @@ them precisely bogs down in the RTOS message-passing layers (`FUN_0000e4e0` is a
 ECDH is not disproven and the responder almost certainly exists, but finding the exact request that reaches it is a deep, open reverse-engineering effort, and
 blind live trial-and-error over bit-banged SWD is too slow to be the way through.
 
+### 2026-12-30 (cont.): the Quest 3's secure pairing is a state machine, and the missing step is the connection negotiation [V/I]
+
+Two results this step narrowed the search to one concrete, testable gap.
+
+**The drain mode is not the gate.** `SWDRPC_MODE2` forces the Quest 1 request drain (`FUN_00012604`) onto the reply-expecting transmit
+(`*0x2000a800 = 2` → `FUN_0000d130`, which sets up a reply slot and timeout) instead of fire-and-forget (`FUN_00010f44`). On the advertising
+Touch Plus the pubkey (tag `0x12`, req-type 0) was accepted (`R0 = 0`) and the mode was forced, but the capture was **183 beacons (`reg 0xe0`)
+and nothing else** — no controller reply. So whether the request expects a reply is not what arms the controller's responder.
+
+**The Quest 3 secure pairing, decompiled end to end.** `q3-syncboss` drives it as a state machine over a session struct at RAM `0x2001b118`
+(byte 0 = state, private key at `+1`, our public key at `+0x21`, the controller's public key at `+0x41`, device handle at `+0x98`):
+
+1. `FUN_0004835c(dev_handle, …)` — **opens the session** when the connected device reports a version whose high byte is `≥ 0x12` (the secure
+   threshold, checked in the caller `FUN_00047770`): it stores the handle, sets **state 1**, and kicks the first work item.
+2. `FUN_0004800c` — generates the X25519 key pair (`FUN_0002682c`), sets **state 2**, and sends our public key as the request **tag `0x12`**
+   via `FUN_00045eec(req_type 0, …)`. This is the **first on-air pairing packet**; there is no separate "begin secure" packet before it.
+3. `FUN_00048404` (the RX handler, wired to the pairing opcodes through `FUN_00047610`) — in state 2, on a reply whose `pkt[0x13] == 0x12`,
+   copies the controller's 32-byte public key to `+0x41` and sets **state 3**.
+4. `FUN_000481d4` — computes the shared secret (`FUN_000268c8`), draws an 8-byte nonce, AEAD-encrypts a confirmation (`FUN_0001b428`), sets
+   **state 4**, and sends it as **tag `0x1d`** (`FUN_00048118`); further states exchange tag `0x11` and install the key.
+
+The crypto (`FUN_0002682c` key-gen, `FUN_000268c8` DH, `FUN_0001b428` AEAD) runs in the Quest 3's CryptoCell, which the Quest 1's nRF52832
+does not have — which is exactly why the plan is **host-driven ECDH**, the Quest 1 MCU only relaying the packets.
+
+**The missing step is the connection negotiation, not the pubkey framing.** The Quest 3 sends the pubkey first, but only on a connection the
+controller has **engaged**. The Quest 1's own negotiation handler `FUN_00001ffc` sends precisely that engagement packet — **CONN_NEG, tag
+`0x14`, req-type 1, a 20-byte payload** (`[word @0x2000a814][16-byte nonce @0x2000a804]`, read live from the host identity block; the two
+`FUN_0001506c` calls around it are only logging) — and then does a **local** legacy whitelist add (`FUN_00012c04` → `FUN_00012f64`, no on-air
+packet). This matches the live behaviour exactly: in `legacyneg` the controller engages (one plaintext `reg 0x51` IMU frame) **then drops** —
+its own timeout, waiting for a secure ECDH handshake the Quest 1 legacy path never sends. Every cold pubkey send failed because there was
+**no CONN_NEG first**: the controller was never engaged, so it ignored the application packet.
+
+The `secpair` probe tests this directly, no flash: connect → `FUN_00001ffc` (secure flag forced 0, to send the real CONN_NEG and engage the
+controller) → **immediately** the pubkey (tag `0x12`) on the engaged link → watch `FUN_00011ec0`/`0x11f0c` for the controller's pubkey reply.
+A dummy 32-byte key is enough to prove the sequencing (the controller cannot validate a raw X25519 point and replies with its own key
+regardless); a real pairing then does the X25519 on the host and injects the derived key into the whitelist. If the controller replies here,
+the no-flash path is open; if it still does not, the engagement itself needs the host to declare a secure-capable version at the connection
+layer (the `≥ 0x12` check), which is the next thread.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
