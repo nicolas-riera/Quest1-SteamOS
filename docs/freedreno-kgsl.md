@@ -156,6 +156,39 @@ Monado/SteamVR restored cleanly.
   restarting `quest1-frame-dashboard` immediately restored `dashboard visible: 1` in 1 s. Desktop mode,
   `steam-q1`, and `quest1-freedreno-run` opt into `/opt/quest1-freedreno` explicitly.
 
+## 2026-12-30: review: what a window shows, and who gets the library
+
+Read against Mesa's `msm` backend, and run on a PC without a GPU: `src/freedreno-mesa/fake` stands in for `/dev/kgsl-3d0` under the built
+Mesa (arm64, through qemu, on Xvfb), and a program swaps five frames 300 ms apart, three times over. **Nothing of this section has run on
+the headset yet**: the numbers above are those of the library before it, and are to be measured again.
+
+- **A window showed the frame before the last one.** The double-buffered swap kept each frame back until the next swap. A game swaps
+  again at once; Plasma and its programs draw only when something changed, so what had just changed was not on the screen, and the second
+  frame of each window was not even given to the kernel (seen with the stand-in). The swap waits for its own frame again, as Mesa's own
+  does, and shows it. Factorio's 22.8 -> 26.2 FPS above came with that swap and MIT-SHM together; what MIT-SHM alone gives was not measured.
+- **The cached back buffer was read without its cache being synced.** The sync was in the backend's `cpu_prep`, which
+  `fd_bo_cpu_prep()` never reaches for a buffer that is idle or not shared, so for a window's: 0 sync calls in 15 swaps with the
+  stand-in, one a swap now (a `cpu_sync` hook). On the headset old lines are mostly pushed out of the cache by the rest of the picture, so what
+  it gave was at worst stale pieces of a picture. The sync costs time on each frame: glxgears' 231.7 fps was without it.
+- The front buffer is no longer cached: programs that take other windows' pictures (`GLX_EXT_texture_from_pixmap`) have the CPU write it, and
+  nothing cleaned the cache for the GPU after that.
+- Submits that Mesa merges into one let go of their buffers before the kernel had the commands; `msm` hands them to the last one. A buffer that
+  nothing else held could be freed under the GPU. Found by reading only.
+- One `/dev/kgsl-3d0` stayed open for each display that a program closed; a fence's descriptor for each submit that failed.
+- **Steam no longer starts with the library.** `steam-q1` exported it to the whole client: its web pages, and every program and game that Steam
+  starts. SteamVR's own web pages had stalled for 38 s with it, Steam's had been drawn wrong with it (above), and nothing was measured with the
+  whole client on it. By the scripts, it did not reach a game's container either once the `ld.so.conf.d` entry was gone: `steam-q1` sets
+  `PRESSURE_VESSEL_FILESYSTEMS_RO` again further down, without `/opt/quest1-freedreno`, and the container's start script
+  (`pressure-vessel-unruntime`) drops `LD_LIBRARY_PATH`.
+- **One switch for all of it**, `quest1-freedreno-run`, which Desktop mode starts Plasma with. It leaves the system's Mesa in place with
+  `QUEST1_FREEDRENO=0`, with `LIBGL_ALWAYS_SOFTWARE=1` (until now ignored: our Mesa has no software renderer, so the program had no OpenGL at all),
+  when the library is missing, and when the GPU's node can't be opened. It exports `LD_LIBRARY_PATH` alone: Mesa 25.2.7 does not read
+  `LIBGL_DRIVERS_PATH`, and the path of its EGL description would follow into a Flatpak's sandbox, which has no such file.
+- For a game: `/usr/local/bin/quest1-freedreno-run %command%` in its launch options. It names the library for the container too
+  (`SYSTEM_LD_LIBRARY_PATH`). Not tried in one yet.
+
+To turn it off in Desktop mode: `Environment=QUEST1_FREEDRENO=0` in a drop-in of `steam.service`, then Steam restarted.
+
 ## Plan
 
 1. Audit Mesa `25.2.7` `src/freedreno/drm/kgsl/` and `src/gallium/winsys/freedreno/drm/` against our 4.4

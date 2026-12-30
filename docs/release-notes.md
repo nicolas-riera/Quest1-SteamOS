@@ -32,7 +32,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **Small PC games on the headset itself** (experimental): install one from Steam and start it, what it needs is set by itself. Few games were tried, large ones do not fit, and those that draw with OpenGL are slow
 - **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 - **The Steam Frame's own performance overlay**: the levels of Steam's quick menu show the same numbers and graphs as on a Frame
-- **Hardware-accelerated OpenGL in Desktop mode** (Adreno 540 via Mesa Freedreno over KGSL, replacing software `llvmpipe`)
+- **Desktop mode draws with the graphics chip**: the desktop and its OpenGL programs no longer have the processor draw their pictures
 
 ## Fixes
 
