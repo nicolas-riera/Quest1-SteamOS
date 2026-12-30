@@ -197,6 +197,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   [SECS] [AHEAD]` compares SteamVR's pose predicted AHEAD seconds with its pose when that time comes: how right the
   driver's turn rate is (docs/controllers-native.md, "The controllers' turn rate"). Build as `posecheck.cpp`, with
   the headers in `/opt/steamvr/tools/hellovr_vulkan_linux/src/openvr/headers`; run as steamos.
+- `fake-old-lcon.patch` (not shipped, `git apply` to src/q1track for the test): a libq1jedi that takes a Quest 1 controller with Meta's last
+  firmware for one with 1.14.2, in the sensors HAL's memory alone (nothing is sent to the controller): `journalctl -u android-sensors-hal`
+  says "TEST", the settings page 1.14.2, and it must move and press as before (docs/controllers-native.md, section 11).
 - `wpa3-try.sh NAME PASSWORD_FILE [SECONDS] [shim]`: joins a WPA3 or WPA2/WPA3 Wi-Fi network as Steam does (key
   management SAE alone) for some seconds, writes what happened to `/run/q1wpa3.txt`, and goes back to the network of before
   by itself. With `shim`, on a kernel without `kernel/wifi-wpa3-version.patch` too (docs/rootfs-build.md, "Wi-Fi: WPA3").
