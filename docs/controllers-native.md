@@ -1419,6 +1419,37 @@ New harness verbs: `nativepair` (call the host's pair-by-address `FUN_000040d8` 
 `FUN_00001ffc` with `secure=0` and watch the controller's reply, the MCU→HAL push, and the conn-state). The faithful-Quest-3 public-key send is now the
 default `dmconnect` path (`SWDRPC_REQT`/`SWDRPC_TAG` to sweep).
 
+### 2026-12-30 (cont.): the secure guard lives in flash, and the no-flash FPB patch fights the MCU's sleep [V/I]
+
+The legacy negotiation makes the Touch Plus stream, so the only thing between that and the headset's own auto-reconnect is the secure-required panic
+(`FUN_00001ffc+0x24`: `cbnz r3 → FUN_00011a58`). Neutralising it persistently **without writing flash** was explored in depth and hit a hard wall.
+
+- **A SWD write-size bug, found and fixed [V].** `CSW_OFF32` was `0x23000010`, whose MEM-AP SIZE field is `0b000` (byte), so every "word" write to SRAM
+  stored only one byte (PPB/debug registers are word-forced, so `memw` to them had always looked right). Fixed to `0x23000002` (SIZE=word, no
+  auto-increment). That is why the first remap-table writes read back `0xffffff00`.
+- **The Cortex-M4 FPB here supports flash-patch remap [V].** `FP_CTRL = 0x00000260` → FPBv1 (REV 0), 6 code + 2 literal comparators; `FP_REMAP` is
+  writable (it defaults to `0x20000000`, which holds live firmware data, so the table must be relocated). New verbs `srammap` (scan SRAM for zero /
+  `0xffffffff` runs) and `sramtest` (write a sentinel, run the core, re-read — reject words the firmware touches) found a stable free run; `0x20000d60`
+  (a 129-word zero run in low SRAM, clear of the connection structs at `0x2000a1xx..0x2000c7xx`) is writable and untouched.
+- **The remap works — verified by single-step [V].** New verb `fpatch` writes the patched word `0x6862bf00` (`nop ; ldr r2,[r4,#4]`, replacing
+  `cbnz ; ldr`) into the remap slot, points `FP_REMAP` at it, arms `FP_COMP1` in remap mode (`REPLACE=00`) for `0x2020`, enables `FP_CTRL`, and self-tests
+  by stepping `0x2020` with `r3=1` (secure set): the core advances to `0x2022` (the NOP), proving the fetch is remapped. Flash is never written.
+- **But keeping the FPB enabled stops the MCU sleeping [V].** With `FP_CTRL.ENABLE=1` left on after detach, the next idle window hit `SyncBoss failed to
+  asleep within 5005ms` (`wait_for_syncboss_wake_state`, `syncboss_spi.c:1485`); the driver force-reset the MCU, released the cameras and brought
+  `android-trackingservice`/`android-sensors-hal` down, after which `syncboss_init()` timed out (`-110`) — the MCU wedged (it had taken the anti-debug
+  `bkpt` at `0xca30`, "Bad magic 0xcacacaca"). `cm_detach` does not drop the debug-power request either, yet ordinary sessions sleep fine, so the cause is
+  `FP_CTRL.ENABLE` itself, not debug power. Recovery without a full reboot: SWD `SYSRESETREQ` (`AIRCR = 0x05FA0004`) to unwedge the MCU, then restart the
+  tracking stack — tracking, sensors-hal and monado all came back and `paired` worked again. (libsyncboss logs "Quest 2 and Touch Plus controllers known
+  to libsyncboss; controller firmware updates refused" — the HAL recognises the type.)
+- **The wall.** The secure guard must be neutral during *every* connect (initial pair and auto-reconnect), but the no-flash way to neutralise it (an
+  enabled FPB remap) blocks the MCU's sleep and crashes the sensor stack; and any RAM/FPB state is wiped on the next MCU reset (frequent in normal use). On
+  normal power the Touch Plus "turns on but connects to nothing" (owner-observed). So the clean persistent fix is a 2-byte host-MCU flash patch
+  (`cbnz`→`nop` at `0x2020`), which the no-flash rule forbids. Being weighed with the owner: session-only SWD-driven operation, or revisiting the
+  constraint.
+
+Harness verbs added this step: `fpatch` (on/off; FPB flash-patch remap of `0x2020`, self-tested), `srammap`, `sramtest`. The `CSW_OFF32` byte-write bug
+is fixed.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the

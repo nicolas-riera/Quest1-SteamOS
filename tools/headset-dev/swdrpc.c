@@ -111,8 +111,11 @@ static uint32_t ap_read(uint8_t r,int*ok){return dpap_read(AP,r,ok);}
 #define DP_SELECT 0x8
 #define DP_RDBUFF 0xC
 #define ABORT_CLEAR 0x1E
-#define CSW_INC32 0x23000012u    /* 32-bit, auto-increment */
-#define CSW_OFF32 0x23000010u    /* 32-bit, no auto-increment (single word) */
+#define CSW_INC32 0x23000012u    /* 32-bit (SIZE=word), auto-increment */
+#define CSW_OFF32 0x23000002u    /* 32-bit (SIZE=word), no auto-increment (single word).
+                                  * NOTE: the old value 0x23000010 had SIZE=0 (BYTE), so writes to
+                                  * SRAM only stored one byte (PPB regs are word-forced, so those
+                                  * still worked); fixed to SIZE=word on 2026-12-30. */
 #define SEL(ap) (((uint32_t)(ap))<<24)
 
 static void select_ap(uint8_t apsel){ dp_write(DP_SELECT, SEL(apsel)); }
@@ -232,6 +235,11 @@ static void fpb_clear(uint32_t idx){ mem_write(FP_COMP0 + 4u*idx, 0); }
  * suits quick functions; a blocking worker (e.g. the DM connect retry loop)
  * needs more wall-clock time, so it is raised around that call. */
 static int g_call_polls = 4000;
+/* When set, the exit path leaves the Flash Patch unit (FP_CTRL/FP_COMP/FP_REMAP) ENABLED and
+ * only drops halting-debug (C_DEBUGEN) so the MCU can still sleep -- used by `fpatch` to keep a
+ * flash-patch remap live after we detach. */
+static int g_keep_fpb = 0;
+#define FP_REMAP 0xE0002004u
 
 static int cm_call_full(uint32_t func,uint32_t r0,uint32_t r1,uint32_t r2,uint32_t r3,
                         const uint32_t*stk,int nstk,uint32_t sp_set,
@@ -838,6 +846,156 @@ int main(int argc,char**argv){
         cm_run();
         printf("watch done, hits=%d\n",hits);
     }
+    else if(!strcmp(verb,"fpatch")){
+        /* Persistently (until the next MCU reset) neutralise the "Secure pairing not supported"
+         * panic so the host's OWN auto-reconnect negotiates legacy for a Touch Plus, exactly as
+         * it does for a Quest 2 controller -- WITHOUT writing flash. The guard is at flash
+         * 0x2020: `cbnz r3,#0x2030` (r3 = the connection packet's secure-required byte); taken,
+         * it reaches FUN_00011a58, a non-returning assert that resets the MCU. We use the
+         * Cortex-M FPBv1 flash-patch REMAP (FP_REMAP is writable here) to substitute the flash
+         * word at 0x2020 with a copy that NOPs the cbnz and keeps the following `ldr r2,[r4,#4]`:
+         *   flash  0x2020 = 0x6862b933  (cbnz r3,#0x2030 ; ldr r2,[r4,#4])
+         *   remap  0x2020 = 0x6862bf00  (nop            ; ldr r2,[r4,#4])
+         * The remap table lives in otherwise-unused SRAM (a 0xffffffff run found by `srammap`);
+         * FP_COMP<idx> in remap mode (REPLACE=00) points the fetch of 0x2020 at REMAP+idx*4.
+         * Remapping works with halting-debug OFF, so we leave C_DEBUGEN cleared (MCU can sleep)
+         * but FP_CTRL enabled. `fpatch off` tears it down. This only forces secure-capable
+         * controllers onto the legacy path (Quest 2 already uses legacy); flash is never touched.
+         *   usage: swdrpc fpatch [on|off] [remap_base_hex] [comp_idx] */
+        const char*mode = argc>2 ? argv[2] : "on";
+        /* remap-table base: 32-byte aligned, in a large stable free run FAR from the connection
+         * structs (0x2000a1xx..0x2000c7xx are written during a connect, the moment the remap must
+         * hold). 0x20000d60 is inside a 129-word zero run in low SRAM. sramtest confirms it is
+         * writable and firmware-untouched. */
+        uint32_t rbase = argc>3 ? parse_u32(argv[3]) : 0x20000d60u;
+        uint32_t cidx  = argc>4 ? parse_u32(argv[4]) : 1;             /* FP_COMP1 (comp0 is used by cm_call) */
+        const uint32_t TARGET=0x00002020u, ORIG=0x6862b933u, PATCH=0x6862bf00u;
+        if(rbase & 0x1fu){ fprintf(stderr,"remap base must be 32-byte aligned\n"); rc=2; goto done; }
+        ap_write(0x0, CSW_OFF32);
+        if(!strcmp(mode,"off")){
+            mem_write(FP_CTRL, (1u<<1));          /* KEY, ENABLE=0 */
+            mem_write(FP_COMP0 + 4u*cidx, 0);     /* clear the remap comparator */
+            int o=0; uint32_t c=mem_read(FP_CTRL,&o);
+            printf("fpatch off: FP_CTRL=0x%08x (ENABLE=%u)\n", c, c&1u);
+            goto done;
+        }
+        /* sanity: the flash word must be the cbnz guard we expect */
+        ap_write(0x0, CSW_INC32);
+        int oo=0; uint32_t cur=mem_read(TARGET,&oo);
+        ap_write(0x0, CSW_OFF32);
+        if(cur != ORIG){
+            fprintf(stderr,"flash 0x%08x = 0x%08x, expected 0x%08x -- aborting (wrong firmware?)\n",
+                    TARGET, cur, ORIG); rc=1; goto done;
+        }
+        uint32_t slot = rbase + 4u*cidx;
+        mem_write(slot, PATCH);                                   /* patched instruction word */
+        mem_write(FP_REMAP, rbase);                               /* remap table base (32B aligned) */
+        uint32_t comp = (TARGET & 0x1FFFFFFCu) | (0u<<30) | 1u;   /* REPLACE=00 (remap), ENABLE */
+        mem_write(FP_COMP0 + 4u*cidx, comp);
+        mem_write(FP_CTRL, (1u<<1)|(1u<<0));                      /* KEY|ENABLE */
+        /* verify */
+        ap_write(0x0, CSW_INC32);
+        int o1=0,o2=0,o3=0,o4=0;
+        uint32_t vctrl=mem_read(FP_CTRL,&o1), vcomp=mem_read(FP_COMP0+4u*cidx,&o2),
+                 vrem=mem_read(FP_REMAP,&o3), vslot=mem_read(slot,&o4);
+        printf("fpatch on:\n");
+        printf("  remap slot 0x%08x = 0x%08x (want 0x%08x)%s\n", slot, vslot, PATCH, vslot==PATCH?"":"  MISMATCH");
+        printf("  FP_REMAP   = 0x%08x (base 0x%08x)\n", vrem, rbase);
+        printf("  FP_COMP%u   = 0x%08x (want 0x%08x, REPLACE=remap)%s\n", cidx, vcomp, comp, vcomp==comp?"":"  MISMATCH");
+        printf("  FP_CTRL    = 0x%08x (ENABLE=%u)\n", vctrl, vctrl&1u);
+        printf("  flash 0x%08x stays 0x%08x (unwritten); core now fetches 0x%08x there\n", TARGET, ORIG, PATCH);
+        /* Functional self-test: single-step the core at 0x2020 with r3=1 (secure set, which WOULD
+         * branch to the assert without the patch). If the remap works, the core fetches the NOP
+         * and advances to 0x2022; if it still fetches the cbnz it branches to 0x2030. We save and
+         * restore the full context, so this one-instruction detour has no lasting effect. If it
+         * fails we tear the patch down rather than risk breaking Quest 2 controllers. */
+        if(cm_halt()){
+            uint32_t save[17]; int okregs=1;
+            for(uint32_t n=0;n<=16;n++){ if(!cm_reg_read(n,&save[n])) okregs=0; }
+            cm_reg_write(3, 1u);             /* r3 = secure flag set */
+            cm_reg_write(4, 0x20000000u);    /* r4 = valid RAM (harmless for the following ldr) */
+            cm_reg_write(15, TARGET | 1u);   /* PC -> 0x2020 (Thumb) */
+            cm_step();
+            uint32_t npc=0; cm_reg_read(15,&npc);
+            int works = ((npc & ~1u) == (TARGET+2u));
+            printf("  self-test: stepped 0x%08x with r3=1 -> PC=0x%08x  => %s\n",
+                   TARGET, npc, works?"NOP (patch WORKS)":"cbnz taken (patch FAILED)");
+            if(okregs) for(uint32_t n=0;n<=16;n++) cm_reg_write(n, save[n]);  /* restore context */
+            if(works){ g_keep_fpb = 1; }
+            else {
+                mem_write(FP_CTRL,(1u<<1)); mem_write(FP_COMP0+4u*cidx,0);    /* tear down */
+                printf("  patch torn down (FPB disabled) to avoid breaking other controllers\n");
+                rc=1;
+            }
+            cm_run();
+        } else {
+            printf("  could not halt for self-test; leaving patch enabled unverified\n");
+            g_keep_fpb = 1;
+        }
+    }
+    else if(!strcmp(verb,"sramtest")){
+        /* Find SRAM the firmware never writes (a safe home for the FPB remap table): write a
+         * sentinel to each given address, read it back immediately, let the core run a few
+         * seconds, then read again. A word that keeps the sentinel after the run is untouched by
+         * the firmware. (A connect still has to be tested separately, but this rejects hot words.)
+         *   usage: swdrpc sramtest <addr> [addr...]   (word-aligned) */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc sramtest <addr> [addr...]\n"); rc=2; goto done; }
+        int n = argc-2;
+        uint32_t *addr=(uint32_t*)calloc((size_t)n,4), *orig=(uint32_t*)calloc((size_t)n,4),
+                 *imm=(uint32_t*)calloc((size_t)n,4), *late=(uint32_t*)calloc((size_t)n,4);
+        if(!addr||!orig||!imm||!late){ free(addr);free(orig);free(imm);free(late); rc=1; goto done; }
+        for(int i=0;i<n;i++) addr[i]=parse_u32(argv[2+i]);
+        ap_write(0x0, CSW_INC32);
+        for(int i=0;i<n;i++){ int o; orig[i]=mem_read(addr[i],&o); }
+        ap_write(0x0, CSW_OFF32);
+        for(int i=0;i<n;i++){ uint32_t s=0x5EED0000u | (uint32_t)i; mem_write(addr[i], s); }
+        ap_write(0x0, CSW_INC32);
+        for(int i=0;i<n;i++){ int o; imm[i]=mem_read(addr[i],&o); }
+        printf("sramtest: wrote sentinels, letting the core run 4s...\n");
+        cm_run();
+        for(int k=0;k<40 && !g_abort;k++) usleep(100000);
+        ap_write(0x0, CSW_INC32);
+        for(int i=0;i<n;i++){ int o; late[i]=mem_read(addr[i],&o); }
+        /* restore originals */
+        ap_write(0x0, CSW_OFF32);
+        for(int i=0;i<n;i++) mem_write(addr[i], orig[i]);
+        for(int i=0;i<n;i++){
+            uint32_t want=0x5EED0000u|(uint32_t)i;
+            int wrote = (imm[i]==want), kept = (late[i]==want);
+            printf("  0x%08x orig=0x%08x imm=0x%08x late=0x%08x  %s%s\n",
+                   addr[i], orig[i], imm[i], late[i],
+                   wrote?"writable ":"WRITE-FAILED ", wrote?(kept?"SURVIVED (safe)":"overwritten (hot)"):"");
+        }
+        free(addr);free(orig);free(imm);free(late);
+    }
+    else if(!strcmp(verb,"srammap")){
+        /* Scan the 64 KiB SRAM for runs of all-zero and all-ones (0xffffffff) words, to find a
+         * region the firmware does not use -- a safe home for the FPB remap table (a 4-byte
+         * patched instruction that the flash-patch unit substitutes for the one at 0x2020).
+         *   usage: swdrpc srammap [minwords]  (default 8 = 32 bytes) */
+        uint32_t minw = argc>2 ? parse_u32(argv[2]) : 8;
+        const uint32_t base=0x20000000u, end=0x20010000u;
+        ap_write(0x0, CSW_INC32);
+        uint32_t runstart=0; int inrun=0; uint32_t runval=0; uint32_t nrun=0;
+        for(uint32_t a=base; a<end && !g_abort; a+=4){
+            int o=0; uint32_t v=mem_read(a,&o);
+            int freeish = (v==0u || v==0xffffffffu);
+            if(freeish && (!inrun || v==runval)){
+                if(!inrun){ inrun=1; runstart=a; runval=v; nrun=0; }
+                nrun++;
+            } else {
+                if(inrun && nrun>=minw)
+                    printf("  free-run 0x%08x..0x%08x  %u words (%u bytes)  val=0x%08x\n",
+                           runstart, a-4, nrun, nrun*4u, runval);
+                inrun=0;
+                if(freeish){ inrun=1; runstart=a; runval=v; nrun=1; }
+            }
+        }
+        if(inrun && nrun>=minw)
+            printf("  free-run 0x%08x..0x%08x  %u words (%u bytes)  val=0x%08x\n",
+                   runstart, end-4, nrun, nrun*4u, runval);
+        printf("srammap done (MSP grows down from the top; prefer a run far below it)\n");
+    }
     else if(!strcmp(verb,"mem")){
         if(argc<3){ usage(); rc=2; goto done; }
         uint32_t a=parse_u32(argv[2]);
@@ -864,8 +1022,18 @@ int main(int argc,char**argv){
 
 done:
     /* Always leave halting-debug disabled and the DAP released, so the MCU can
-     * sleep (a left-on C_DEBUGEN hangs the SyncBoss driver's sleep wait). */
-    if(brought_up) cm_detach();
+     * sleep (a left-on C_DEBUGEN hangs the SyncBoss driver's sleep wait). With a
+     * flash-patch remap installed (fpatch), keep the FPB enabled -- only drop
+     * C_DEBUGEN -- so the patch stays live while the MCU still sleeps. */
+    if(brought_up){
+        if(g_keep_fpb){
+            mem_write(DEMCR, 0);                 /* no vector-catch/DWT */
+            mem_write(DHCSR, DBGKEY|C_DEBUGEN);  /* resume (C_HALT=0) */
+            mem_write(DHCSR, DBGKEY);            /* C_DEBUGEN=0; FP_CTRL left enabled */
+        } else {
+            cm_detach();
+        }
+    }
     set_io_in(); gdir(GPIO_CLK,"in");
     if(clk_fd>=0) close(clk_fd);
     if(io_fd>=0) close(io_fd);
