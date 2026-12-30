@@ -40,8 +40,7 @@ def test_tls_fix_is_an_fex_audit_library():
     assert "0x29a3c4" not in TLS
     assert "libquest1_fextls.so" not in SHIM
     assert "quest1_fextls_rescan" not in SHIM
-    assert "pthread_key_create" in TLS
-    assert "release_state" in TLS
+    assert "pthread_key_create(" not in TLS  # test_fextls_audit.py
     assert "q1_thread_token" in TLS
     assert "side_stacks" not in TLS
     assert "MAX_THREADS" not in TLS

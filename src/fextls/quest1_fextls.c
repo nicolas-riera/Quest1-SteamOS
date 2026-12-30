@@ -30,6 +30,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <link.h>
 #include <pthread.h>
@@ -46,7 +47,8 @@
 #define SIDE_NEST 65536
 
 struct tls_state {
-	pid_t tid;
+	uint64_t owner; // a claim's number << 32 | the thread's id; 0: nobody's
+	pid_t pid;      // the process that mapped the record, never changed
 	uintptr_t glibc_tp;
 	uintptr_t bionic_tp;
 	uintptr_t copy_base;
@@ -56,7 +58,6 @@ struct tls_state {
 	int mode;
 	int enters;
 	int refreshing;
-	int registered;
 	unsigned char *side_base;
 	size_t side_used;
 	struct tls_state *next;
@@ -75,10 +76,15 @@ static int active;
 static int scanning;
 static uintptr_t start_tp;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_key_t state_key;
-static pthread_once_t state_once = PTHREAD_ONCE_INIT;
-static int state_key_ready;
 static struct tls_state *state_list;
+static uint32_t claims;
+
+// This thread's record. glibc clears a new thread's static TLS, also on a stack that it uses again, so a record
+// is never taken for that of an earlier thread with the same id. enter_bionic copies this word with the rest of
+// the block, so it reads the same on either thread pointer. initial-exec: ld.so itself calls the allocator
+// wrappers, and a dynamic TLS access there calls back into ld.so (2026-12-30: endless recursion on x86).
+#define STATIC_TLS __attribute__((tls_model("initial-exec")))
+static __thread STATIC_TLS struct tls_state *mine;
 
 static void *malloc_impl[MAX_IMPL];
 static void *free_impl[MAX_IMPL];
@@ -111,7 +117,7 @@ static void write_tp(uintptr_t value)
 #else
 // The host thread test compiles this file on x86. The thread pointer switch is
 // the headset's; the test only checks that each thread gets its own state.
-static __thread uintptr_t host_tp;
+static __thread STATIC_TLS uintptr_t host_tp;
 
 static uintptr_t read_tp(void)
 {
@@ -150,13 +156,8 @@ static size_t state_bytes(void)
 	return (sizeof(struct tls_state) + 4095u) & ~(size_t)4095u;
 }
 
-static void release_state(void *arg)
+static void release_memory(struct tls_state *st)
 {
-	struct tls_state *st = arg;
-	if (!st)
-		return;
-	if (st->mode && st->glibc_tp)
-		write_tp(st->glibc_tp);
 	if (st->copy_base && st->copy_span)
 		munmap((void *)st->copy_base, st->copy_span);
 	if (st->side_base)
@@ -164,103 +165,85 @@ static void release_state(void *arg)
 	st->copy_base = 0;
 	st->copy_span = 0;
 	st->side_base = NULL;
-	st->side_used = 0;
-	st->glibc_tp = 0;
-	st->bionic_tp = 0;
-	st->mode = 0;
-	st->enters = 0;
-	st->refreshing = 0;
-	st->registered = 0;
-	// The node stays mapped. Another thread may still be walking the list,
-	// and that walk can happen while the thread pointer is the bionic copy.
-	__atomic_store_n(&st->tid, 0, __ATOMIC_RELEASE);
 }
 
-static void make_state_key(void)
+static int thread_ended(pid_t pid, pid_t tid)
 {
-	if (pthread_key_create(&state_key, release_state) == 0)
-		state_key_ready = 1;
+	int saved = errno, ended = syscall(SYS_tgkill, pid, tid, 0) != 0 && errno == ESRCH;
+	errno = saved;
+	return ended;
 }
 
-static void register_destructor(struct tls_state *st)
+// A record for a thread that has none, and the memory of every thread that ended. There is no destructor: an
+// audit library has a libc of its own, whose pthread_key_create gives numbers that the program's libc gives too,
+// while both keep the values in the same place of the thread. The first key here was the program's first key:
+// its value became our record, its destructor got it, and ours never ran, so 400 ended threads kept 55 MB
+// (2026-12-30, glibc 2.42 under qemu). FEX also ends some threads with a bare exit(), which runs no destructor.
+//
+// The system calls, one for each living thread's record, are made once in a thread's life. What ended threads
+// hold stays until the next thread comes. A thread that is seen as ended cannot come back, and the claim's
+// number in `owner` lets one thread only take its record, even when another got the same id meanwhile.
+static struct tls_state *claim_state(void)
 {
-	if (!st || st->registered || !state_key_ready)
-		return;
-	// pthread_setspecific reads glibc's thread control block. The bionic
-	// copy is not that block (2026-12-28: la_activity died in
-	// pthread_mutex_lock after pthread TLS was consulted on that copy).
-	if (st->mode || read_tp() != st->glibc_tp)
-		return;
-	if (pthread_setspecific(state_key, st) == 0)
-		st->registered = 1;
-}
+	const pid_t pid = getpid(), tid = raw_tid();
+	const uint64_t me = (uint64_t)__atomic_add_fetch(&claims, 1, __ATOMIC_RELAXED) << 32 | (uint32_t)tid;
+	struct tls_state *st, *got = NULL, *head;
+	uint64_t owner;
 
-// Lookup is by thread id, not pthread TLS. A bionic frame calls the allocator
-// wrappers while the thread pointer is the copied block, and pthread TLS then
-// reads the wrong control block. The pthread key is only the destructor, set
-// while the glibc pointer is current, and it releases the TLS copy and the
-// side stack when the thread ends. A fixed table of 64 records left later
-// threads without the fix, and two new threads could take the same slot
-// (2026-12-28 review). The record is mapped, not allocated: this runs from
-// the allocator wrappers.
-static struct tls_state *state_for(pid_t tid)
-{
-	struct tls_state *st, *head;
-	pid_t empty;
-
-	if (!active && !state_key_ready)
-		pthread_once(&state_once, make_state_key);
-
-	for (st = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE); st;
-	     st = __atomic_load_n(&st->next, __ATOMIC_ACQUIRE)) {
-		if (st->tid == tid) {
-			register_destructor(st);
-			return st;
-		}
-	}
-	for (st = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE); st;
-	     st = __atomic_load_n(&st->next, __ATOMIC_ACQUIRE)) {
-		empty = 0;
-		if (!__atomic_compare_exchange_n(&st->tid, &empty, tid, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+	for (st = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE); st; st = st->next) {
+		// a forked child has the records of its parent's threads, one of which may be its own: they stay
+		if (st->pid != pid)
 			continue;
-		st->glibc_tp = read_tp();
-		st->bionic_tp = 0;
-		st->copy_base = 0;
-		st->copy_span = 0;
-		st->map_start = 0;
-		st->map_end = 0;
-		st->mode = 0;
-		st->enters = 0;
-		st->refreshing = 0;
-		st->registered = 0;
-		st->side_base = NULL;
-		st->side_used = 0;
-		register_destructor(st);
-		return st;
+		owner = __atomic_load_n(&st->owner, __ATOMIC_ACQUIRE);
+		if (owner ? !thread_ended(st->pid, (pid_t)(uint32_t)owner) : got != NULL)
+			continue;
+		if (!__atomic_compare_exchange_n(&st->owner, &owner, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+			continue;
+		release_memory(st);
+		if (got)
+			__atomic_store_n(&st->owner, 0, __ATOMIC_RELEASE);
+		else
+			got = st;
 	}
-	st = mmap(NULL, state_bytes(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (st == MAP_FAILED)
-		return NULL;
-	memset(st, 0, sizeof *st);
-	st->tid = tid;
-	st->glibc_tp = read_tp();
-	do {
+	if (!got) {
+		// mapped, not allocated: this may run below the allocator wrappers
+		got = mmap(NULL, state_bytes(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (got == MAP_FAILED)
+			return NULL;
+		got->owner = me;
+		got->pid = pid;
 		head = __atomic_load_n(&state_list, __ATOMIC_ACQUIRE);
-		st->next = head;
-	} while (!__atomic_compare_exchange_n(&state_list, &head, st, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
-	register_destructor(st);
-	return st;
+		do
+			got->next = head;
+		while (!__atomic_compare_exchange_n(&state_list, &head, got, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+	}
+	got->glibc_tp = read_tp();
+	got->bionic_tp = 0;
+	got->map_start = 0;
+	got->map_end = 0;
+	got->mode = 0;
+	got->enters = 0;
+	got->refreshing = 0;
+	got->side_used = 0;
+	return got;
+}
+
+static struct tls_state *state_for_me(void)
+{
+	if (!mine)
+		mine = claim_state();
+	return mine;
 }
 
 uintptr_t q1_thread_token(void)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = state_for_me();
 	return st ? (uintptr_t)st : 0;
 }
 
 static int thread_in_bionic(void)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = mine;
 	return st && st->mode && !st->refreshing;
 }
 
@@ -361,7 +344,7 @@ static int in_object(uintptr_t base, uintptr_t addr)
 // Adreno 540 once the copy was left alone). A larger mapping replaces the
 // previous copy only after that copy is no longer the thread pointer: the
 // recopy runs when the thread enters the bionic block, not while a bionic
-// frame is on it. The thread's destructor unmaps the copy that remains.
+// frame is on it. claim_state unmaps the copy of a thread that ended.
 static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 {
 	uintptr_t start, end, span, copy, offset, old = 0, old_span = 0;
@@ -423,7 +406,7 @@ static void enter_bionic(void)
 	struct tls_state *st;
 	if (!active)
 		return;
-	st = state_for(raw_tid());
+	st = state_for_me();
 	if (!st)
 		return;
 	if (st->mode) {
@@ -439,7 +422,7 @@ static void enter_bionic(void)
 
 static void leave_bionic(void)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = mine;
 	if (!st || !st->mode)
 		return;
 	if (st->enters > 1) {
@@ -449,13 +432,12 @@ static void leave_bionic(void)
 	write_tp(st->glibc_tp);
 	st->mode = 0;
 	st->enters = 0;
-	register_destructor(st);
 }
 
 static uintptr_t enter_glibc(void)
 {
 	uintptr_t saved = read_tp();
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = mine;
 	if (st && st->mode && st->glibc_tp && saved != st->glibc_tp)
 		write_tp(st->glibc_tp);
 	return saved;
@@ -463,17 +445,15 @@ static uintptr_t enter_glibc(void)
 
 static void resume_tp(uintptr_t saved)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = mine;
 	if (st && st->mode) {
 		// Put the bionic pointer back without recopying the TLS block. The
 		// allocator call ran on the glibc pointer; the bionic frame that called
 		// it still expects the guard it saved from this copy.
-		register_destructor(st);
 		write_tp(st->bionic_tp);
 		return;
 	}
 	write_tp(saved);
-	register_destructor(st);
 }
 
 static int impl_index(void **tab, int *n, void *fn)
@@ -1230,7 +1210,6 @@ __attribute__((constructor)) static void init(void)
 	if (!exe_is_fex())
 		return;
 	start_tp = read_tp();
-	pthread_once(&state_once, make_state_key);
 	active = 1;
 }
 
@@ -1239,7 +1218,6 @@ unsigned int la_version(unsigned int version)
 	(void)version;
 	if (exe_is_fex() && !start_tp) {
 		start_tp = read_tp();
-		pthread_once(&state_once, make_state_key);
 		active = 1;
 	}
 	return 2;
@@ -1390,7 +1368,7 @@ void q1_leave_bionic(void)
 
 void *q1_side_push(void)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = state_for_me();
 	void *top;
 
 	if (!st)
@@ -1411,7 +1389,7 @@ void *q1_side_push(void)
 
 void q1_side_pop(void)
 {
-	struct tls_state *st = state_for(raw_tid());
+	struct tls_state *st = mine;
 	if (st && st->side_used >= SIDE_NEST)
 		st->side_used -= SIDE_NEST;
 }

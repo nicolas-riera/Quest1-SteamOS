@@ -216,7 +216,7 @@ LINUX_ONLY = {
     "src/vklayer-steamvr/test_lazy_ring.c": "the upload ring is the headset's kernel's",
     # it includes q1led.c whole: pipe2(), st_mtim, grp.h
     "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
-    # gettid(), mmap(), link.h, and a pthread key destructor
+    # gettid(), tgkill(), mmap(), link.h
     "src/fextls/test_fextls_threads.c": "the FEX thread record uses gettid and /proc/self/maps",
 }
 
