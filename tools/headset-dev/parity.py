@@ -46,6 +46,8 @@ ALLOW = (
     (r"etc/NetworkManager/conf\.d/20-quest1-pmf\.conf$", "written while running (q1-wifikeys, holo-wifi.sh)"),
     (r"etc/pipewire/pipewire\.conf\.d/59-quest1-mic-names\.conf$", "written at each start (q1lang.py audio-names)"),
     (r"etc/systemd/system/android-trackingservice\.service\.d/hands-v72\.conf$", "written while running (holo-android-tracking.sh)"),
+    (r"etc/(skel/Desktop/|xdg/plasma-workspace/env/set-return-icon\.sh$)",
+     "the Deck's way out of its desktop: in an older version's list of the Frame's files, left out since 2026-12-26 (parts.py KDE_SKIP)"),
     (r"opt/steamvr/.*\.orig$", "holo-steamvr.sh's copy of Valve's file before its edit"),
     (r".*/__pycache__/", "Python's own cache"),
 )
