@@ -1484,8 +1484,28 @@ known defect: the enabled FPB remap blocks MCU sleep; a session SWD daemon gives
 whether `elk-app` has an ECDH/pairing responder at all, and on which endpoint — the pkt-id-0 application dispatch (`FUN_00028500`) ignores the ECDH
 opcodes, so if a responder exists it is on another endpoint (the connection-negotiation slot `CONN_NEG_SLOT`), in code Ghidra has not yet analysed. The
 absence of a Curve25519 literal in `elk-app` does not settle it: the `a24 = 121665` constant is commonly an inline `movw` immediate that a byte search
-misses. Resolving that — find the controller's pairing/ECDH responder and its endpoint, or prove it absent — is the next firmware step, and the fork being
-weighed with the owner.
+misses. Resolving that — find the controller's pairing/ECDH responder and its endpoint, or prove it absent — is the next firmware step.
+
+**Two findings that keep host-driven ECDH architecturally viable (same step):**
+
+- **The Quest 1 MCU has the link crypto; it only lacks the key derivation.** `q1-syncboss` references the nRF AES-CCM engine (`0x4000F000`) and keeps a
+  per-device AES key in its whitelist store (the earlier "keyable AES-CCM" finding). So once a per-device key (PDK) exists, the Quest 1 can hold the
+  encrypted link to a Touch Plus unaided. What it cannot do is *derive* that key: there is no ECDH in the Quest 1 MCU (no meaningful CryptoCell CC310
+  reference — the hardware ECDH the Quest 3 host uses is at `0x5002f248`, referenced repeatedly in `q3-syncboss` and absent here). Deriving the key in our
+  own host software (`tools/headset-dev/touchpair/`, already written and tested) and injecting it over SWD (`FUN_0000eb1c` live CCM key + the whitelist
+  store) is therefore the shape of a no-flash fix — *if* the controller completes its half of the exchange.
+- **The responder we need is in the pulsar transport/pairing layer, not the application layer.** `elk-app`'s wireless init `FUN_00018a54` builds a layered
+  pulsar stack and registers a family of handlers — link-layer, connection-layer and transport-layer tasks (`FUN_0002578c(ctx, handler, "pulsar_ll_dev"
+  / "pulsar_cl_dev" / "pulsar_tl_dev")`), plus device-level callbacks — all as raw code labels Ghidra left unanalysed. The pkt-id-0 **application** dispatch
+  `FUN_00028500` (which ignores the ECDH tags) is a different layer from where a pairing request would land. So the earlier "the controller never replies to
+  the pubkey request" was measured against the wrong layer: the requests were going to the application dispatch, not the transport/pairing responder. The
+  remaining work is to pin which transport-layer endpoint/pkt-id carries the pairing request, which needs force-disassembly through this fn-pointer, token-
+  logged stack (the same wall earlier passes hit). Whether a Touch Plus on the owner's older firmware even has that responder is still open, and is the
+  deciding unknown for the whole no-flash route.
+
+A caveat on the fingerprint test: searching `elk-app` (and `deerfly-app`) for the X25519 `a24` immediate and the scalar clamp finds nothing — but the same
+search finds nothing in `q3-syncboss` either, because its X25519 runs in the CC310 hardware, so a null result does not prove the controller lacks ECDH. It
+only moves the question to whether the controller's MCU has a CryptoCell, which these images do not settle.
 
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
