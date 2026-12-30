@@ -2122,6 +2122,31 @@ steps are the host X25519 + the `pair_ecdh` send (pkt_id `0x11`, header `0x22`) 
 (`FUN_0000eb1c`) — all already built in `tools/headset-dev/touchpair`. `tp_hgetpub.sh` wraps the verb with the
 HAL pairing-radio arm and the stack restore.
 
+**The exact remaining recipe (one connected SWD session, no flash), for the next live run with the controller
+held in pairing.** All the pieces are now pinned; do them in order without dropping the link:
+
+1. **Connect:** `hgetpub` path above (op-0xc8 central connect, `FUN_00001f38`, guard `0x20000b80`, address global
+   `0x20000b84`), poll `FUN_00010f18` until connected.
+2. **`get_public_key`:** send with our *real* host X25519 public key (not the dummy): `FUN_00010f44(0, 0x12, 32,
+   our_pubkey)` → on-air header `0x25`. Capture the controller's 32-byte reply from the DM-in handler
+   (`FUN_00011f0c`, host op `0x90`); `tp_parse_pubkey_reply` expects the key at offset 0 of the delivered data —
+   confirm the offset against the first real dump before trusting it.
+3. **Derive:** `shared = X25519(our_priv, their_pub)`; `KEK = shared[0:16]` (no KDF).
+4. **`pair_ecdh`:** pick a random 16-byte PDK (the link key) and an 8-byte nonce; build the 32-byte payload
+   `[8-byte nonce][AES-CCM(KEK, [4-byte prefix][16-byte PDK]) + 4-byte MIC]` (`tp_build_pairinfo_payload`; the
+   prefix does not affect the stored key — the SPL keeps plaintext[4:20]); send it class 0 with
+   `FUN_00010fbc(0, 0x11, 32, payload)` → header `0x22`.
+5. **Inject the key into the MCU (RAM, no flash):** stage the same 16-byte PDK, ensure the key-set busy guard
+   `*0x200090da == 0` (clear its low byte first if set), then `FUN_0000eb1c(pdk_ptr)` — it copies the 16 bytes to
+   `0x20008da0` and arms the nRF52 CCM peripheral (`0x4000f000`) so the Quest 1 link encrypts/decrypts with the
+   PDK. **Caution:** `FUN_0000eb1c` *faults and does not return* if the guard is non-zero when called, and it
+   rewrites live CCM registers — do it only with the link up and the guard clear, never blind. For persistence
+   across sessions, re-inject per session (never the flash whitelist).
+6. Detach, rebind `oculus_swd`, restart the stack.
+
+Not yet assembled into a single auto-firing verb on purpose: steps 2 (pubkey offset) and 5 (the CCM-arm guard) want
+one live confirmation each before they run unattended.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
