@@ -311,3 +311,7 @@ timed, and nothing there looks worth a change.
   Unity and Unreal games have a Direct3D 11 mode: `-force-d3d11`, `-dx11`.
 - **Geometry shaders and stream output:** the driver has none.
 - **Large games:** memory. Hand Lab leaves about 200 MB available while it loads its first level, and stands still.
+
+## Games that only exist for Linux
+
+Another way, FEX's Linux side, and off so far: [linux-x86.md](linux-x86.md) (2026-12-30).

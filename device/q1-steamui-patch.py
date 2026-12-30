@@ -79,6 +79,12 @@ game; class Compat then has our tool filled from it, and tells Steam to use it f
 with a Proton, once for each game: whoever unticks it, or chooses another one, keeps that. Without Proton's files Steam is given its own
 choice back, which has it fetch them.
 
+A Linux game made for PCs needs a part of the Steam Frame's system that is fetched once such a game is there (docs/linux-x86.md, off until
+`quest1-linux-x86 on`; without it there is no status file and nothing of this happens). Class LinuxGames shows a notice as the download starts, fails
+or ends, since a game started before that ends at once. And as that part has no graphics driver for x86, the game's OpenGL and Vulkan have to go to
+the headset's own: "ThunksDB_GL" and "ThunksDB_Vulkan" in the game's properties, both off in Steam. They are turned on once for each such
+game through Steam's own call; whoever has set something there keeps it.
+
 The dashboard's page is at 1280x720 because Steam is started with its own option -disablehighdpi (docs/performance.md, 2026-12-26).
 
 After an update of Steam: each patch looks for what it hooks in the Steam that runs, at each of its starts, keeps nothing of the last one,
@@ -111,6 +117,7 @@ SCRIPTS_SAY = dict(zip(PARTS, (('OnVRModeChanged', 'overlayStore'), ('Controller
                                ('SteamUIStore', 'm_WindowStore', 'BHasAppWindow', 'GetAppWindowIDs'))))
 SCRIPTS_SAY['the tool that Windows games run with'] = ('SpecifyCompatTool', 'RegisterForAppDetails', 'strCompatToolName', 'nCompatToolPriority',
                                                       'local_per_client_data')
+SCRIPTS_SAY['what Linux games need'] = ('SpecifyCompatExperiment', 'strCompatExperiment', 'ThunksDB_GL', 'ThunksDB_Vulkan', 'DisplayClientNotification')
 # The tool that Windows games run with, on Steam's side of it (class Compat): `ready`, whether the tool has Proton's files
 COMPAT = r'''((ready) => {
   const TOOL = 'quest1-sarek', KEY = 'quest1-compat', A = window.SteamClient?.Apps;
@@ -147,6 +154,42 @@ COMPAT = r'''((ready) => {
   }
   return 'ok ' + c.changed.splice(0).join(' ');
 })(%s)'''
+# Linux games made for PCs (class LinuxGames): those that Steam runs in one of its x86 runtimes
+THUNKS = r'''(() => {
+  const KEY = 'quest1-linux-games', A = window.SteamClient?.Apps;
+  if (typeof A?.SpecifyCompatExperiment !== 'function' || typeof A.RegisterForAppDetails !== 'function' || !window.appStore?.allApps) return 'wait';
+  let c = window.__q1LinuxGames;
+  if (!c) {
+    let given = [];
+    try { given = JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch (e) {}
+    c = window.__q1LinuxGames = { given: new Set(given), looked: new Map(), changed: [] };
+  }
+  const now = Date.now();
+  for (const app of window.appStore.allApps) {
+    if (![1, 2, 8].includes(app.app_type) || !app.local_per_client_data?.installed) { c.looked.delete(app.appid); continue; }
+    if (c.given.has(app.appid) || now - (c.looked.get(app.appid) ?? -Infinity) < 600000) continue;
+    c.looked.set(app.appid, now);
+    const reg = A.RegisterForAppDetails(app.appid, (d) => {
+      if (!d || !('strCompatToolName' in d) || !('strCompatExperiment' in d)) return;
+      setTimeout(() => reg?.unregister?.(), 0);
+      const name = d.strCompatToolName ?? '';
+      if (c.given.has(app.appid) || !/^steamlinuxruntime/i.test(name) || /-arm64$/i.test(name)) return;
+      c.given.add(app.appid);
+      localStorage.setItem(KEY, JSON.stringify([...c.given]));
+      if (d.strCompatExperiment) return;
+      A.SpecifyCompatExperiment(app.appid, 'ThunksDB_GL:1,ThunksDB_Vulkan:1');
+      c.changed.push(app.appid);
+    });
+  }
+  return 'ok ' + c.changed.splice(0).join(' ');
+})()'''
+# a notice in Steam's own way (3: as for a friend who comes online, the one kind with a title and a text of one's choice)
+NOTICE = r'''((title, body) => {
+  const N = window.SteamClient?.ClientNotifications;
+  if (typeof N?.DisplayClientNotification !== 'function') return 'none';
+  N.DisplayClientNotification(3, JSON.stringify({ title, body, state: 'online', steamid: '0' }), () => {});
+  return 'shown';
+})(%s, %s)'''
 NO_PAGE_S = 60  # Steam's page in VR not there after this long, with SteamVR running: it does not come any more
 WAIT_S = 180  # what a patch hooks comes as Steam starts: not there after this long, it is said
 PATCH = r'''(() => {
@@ -664,6 +707,34 @@ class Compat:
             tell('"Proton with DXVK-Sarek"', '%s for %s' % ('used' if ready else "given back to Steam's choice", ' '.join(answer[1:])))
 
 
+class LinuxGames:
+    """What installer/linux_x86.py says of its download, shown in Steam, and FEX's thunks for the games that need them (above)."""
+    WORDS = {'fetching': 'Getting what they need, %d MB. They start once it is here.', 'ready': 'Ready to start.',
+             'waiting': 'The download stopped. It goes on by itself.'}
+
+    def __init__(self, status='/run/quest1-linux-x86/status.json'):
+        self.status, self.shown = status, None
+
+    def push(self, url, tell):
+        try:
+            with open(self.status, encoding='utf-8') as f:
+                s = json.load(f)
+            state = s['state']
+        except (OSError, ValueError, KeyError):
+            return
+        # (ready with nothing downloaded: each start of the headset)
+        if state != self.shown and not (state == 'ready' and not s.get('fetched')):
+            words = s.get('message', '') if state == 'no-room' else self.WORDS.get(state, '')
+            words = words % (s.get('total', 0) / 1e6) if '%d' in words else words
+            if words:
+                tell('a notice for Linux games', '%s, %s' % (state, evaluate(url, NOTICE % (json.dumps('Linux games'), json.dumps(words)))))
+        self.shown = state
+        if state == 'ready':
+            answer = str(evaluate(url, THUNKS)).split()
+            if answer[:1] == ['ok'] and answer[1:]:
+                tell("Linux games on the headset's graphics", 'set for ' + ' '.join(answer[1:]))
+
+
 def running(*names):
     """Whether a program of one of these names runs"""
     for p in glob.glob('/proc/[0-9]*/comm'):
@@ -797,7 +868,7 @@ def page(title, pages=None):
 
 
 def main():
-    report, notes, compat = Report(), Notes(), Compat()
+    report, notes, compat, linux = Report(), Notes(), Compat(), LinuxGames()
     vr = VrPage(report.say)
     while True:
         state = 'no Steam UI'
@@ -811,6 +882,7 @@ def main():
                 report.parts(state)
                 notes.push(url, report.tell)
                 compat.push(url, report.tell)
+                linux.push(url, report.tell)
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             pass  # (Steam is not up, or went)
         time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)

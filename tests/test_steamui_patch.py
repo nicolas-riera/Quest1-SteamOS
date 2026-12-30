@@ -741,3 +741,45 @@ def test_the_tool_is_filled_when_proton_is_new(tmp_path):
     now[0] += c.AGAIN_S
     c.fill()
     assert ran.read_text() == "xx" and c.ready() is True
+
+
+# --- Linux games made for PCs ---------------------------------------------------------------------------------------------
+
+def test_linux_games_get_the_headsets_graphics_once(tmp_path):
+    """Those in an x86 runtime of Steam's, and nothing that somebody has set."""
+    out = node(tmp_path, """
+    const set = [], store = {};
+    globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+    const tools = { 1: ['steamlinuxruntime_sniper', ''], 2: ['steamlinuxruntime_4-arm64', ''], 3: ['quest1-sarek', ''], 4: ['SteamLinuxRuntime', 'Multiblock:0'], 5: ['', ''] };
+    const load = () => { globalThis.window = {
+      SteamClient: { Apps: {
+        SpecifyCompatExperiment: (id, x) => { set.push([id, x]); tools[id][1] = x; },
+        RegisterForAppDetails: (id, f) => { f({ strCompatToolName: tools[id][0], strCompatExperiment: tools[id][1] }); return { unregister() {} }; } } },
+      appStore: { allApps: [1, 2, 3, 4, 5].map((appid) => ({ appid, app_type: 1, local_per_client_data: { installed: true } })) } }; };
+    load();
+    const out = [], look = () => { out.push([(0, eval)(%s), set.splice(0)]); };
+    look(); tools[1][1] = ''; load(); look();
+    delete window.SteamClient.Apps.SpecifyCompatExperiment; look();
+    console.log(JSON.stringify(out));
+    """ % json.dumps(service().THUNKS))
+    assert out == [["ok 1", [[1, "ThunksDB_GL:1,ThunksDB_Vulkan:1"]]], ["ok ", []], ["wait", []]]
+
+
+def test_the_download_for_linux_games_is_shown_once_for_each_state(tmp_path, monkeypatch):
+    m, asked, said = service(), [], []
+    monkeypatch.setattr(m, "evaluate", lambda url, expr, timeout=5.0: asked.append(expr) or ("ok " if "SpecifyCompatExperiment" in expr else "shown"))
+    status = tmp_path / "status.json"
+    g = m.LinuxGames(str(status))
+
+    def push(**s):
+        if s:
+            status.write_text(json.dumps(s))
+        del asked[:]
+        g.push("url", lambda *a: said.append(a))
+        return [a.rsplit("})(", 1)[1] for a in asked if "DisplayClientNotification" in a]
+    assert push() == [] and asked == []  # switched off: no file
+    assert push(state="ready", fetched=0) == [] and len(asked) == 1  # a start of the headset
+    assert "90 MB" in push(state="fetching", total=90400000)[0]
+    assert push(state="fetching", total=90400000, done=5) == [] and asked == []  # (no game is touched before all is there)
+    assert "200 MB more" in push(state="no-room", message="Linux games need 200 MB more room")[0]
+    assert "Ready" in push(state="ready", fetched=618)[0] and push() == []

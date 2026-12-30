@@ -49,6 +49,7 @@ ALLOW = (
     (r"etc/(skel/Desktop/|xdg/plasma-workspace/env/set-return-icon\.sh$)",
      "the Deck's way out of its desktop: in an older version's list of the Frame's files, left out since 2026-12-26 (parts.py KDE_SKIP)"),
     (r"opt/steamvr/.*\.orig$", "holo-steamvr.sh's copy of Valve's file before its edit"),
+    (r"usr/share/guestos/fex-mesa$", "made once a Linux game needs it (quest1-linux-x86)"),
     (r".*/__pycache__/", "Python's own cache"),
 )
 
