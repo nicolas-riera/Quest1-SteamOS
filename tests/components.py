@@ -144,7 +144,7 @@ COMPONENTS = {
     "q1perfhud": dict(owns=["src/q1perfhud/"], build="sdk", tests=["src/q1perfhud/test_launch_watch.cpp", "src/q1perfhud/test_frame_gpu.cpp",
                                                                               "src/q1perfhud/test_mango_msg.cpp", "src/q1perfhud/test_on_window.cpp", "tests/test_mangoapp.py"],
                       headset="the HUD in VR; a game that fails to start leaves the dashboard"),
-    "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=["src/q1desktop/test_app_frames.cpp", "src/q1desktop/test_pointer_still.cpp", "src/q1desktop/test_phys_pointer.cpp", "tests/test_app_icon.py", "tests/test_overlay_upload.py"],
+    "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=["src/q1desktop/test_app_frames.cpp", "src/q1desktop/test_hud_over.cpp", "src/q1desktop/test_pointer_still.cpp", "src/q1desktop/test_phys_pointer.cpp", "tests/test_app_icon.py", "tests/test_overlay_upload.py"],
                       headset="the desktop in VR; a mouse and a keyboard on the desktop and on an app"),
     "q1screencast": dict(owns=["src/q1screencast/"], build="holo", tests=[], headset="screen capture"),
     "ksysgpu": dict(owns=["src/ksysgpu/"], build="holo", tests=[], headset="KDE's system monitor"),

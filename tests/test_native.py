@@ -123,6 +123,7 @@ NATIVE = [
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
     ("src/q1desktop/test_app_frames.cpp", "c++", ["-std=c++17"]),
+    ("src/q1desktop/test_hud_over.cpp", "c++", ["-std=c++17", "-O1", "-ldl"] if os.name != "nt" else ["-std=c++17"]),
     ("src/q1perfhud/test_on_window.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/xr-ahead/test_place.cpp", "c++", ["-std=c++17"]),
@@ -256,7 +257,7 @@ def test_native(source, lang, flags, tmp_path):
                         str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
-    if source in ("src/camtap/test_roomview_gpu.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
+    if source in ("src/camtap/test_roomview_gpu.cpp", "src/q1desktop/test_hud_over.cpp", "src/vklayer-steamvr/test_key_shaders.c", "src/monado/src/xrt/compositor/main/test_lift_shaders.c",
                   "src/monado/src/xrt/compositor/main/test_spect_gpu.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the

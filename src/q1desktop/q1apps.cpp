@@ -29,6 +29,7 @@
 // Usage (as steamos, SteamVR running): DISPLAY=:1 q1apps. Env: Q1A_HZ (max uploads per second per app, 72),
 // Q1A_WIDTH (overlay width in m, 2.67), Q1A_DEBUG=1. Exits when SteamVR quits (systemd starts it again).
 #include "app_frames.h"
+#include "hud_over.h"
 #include "nameless.h"
 #include "q1frames.h"
 #include "q1overlay.h"
@@ -96,8 +97,6 @@ struct App {
 	bool passed = false; // the overlay shows a direct window's own image (direct_upload)
 	bool icon = false;
 	double gone_since = 0, close_at = 0, last_upload = 0, last_check = 0;
-	VROverlayHandle_t hud = k_ulOverlayHandleInvalid; //!< the performance overlay on it (app_frames.h), made when there is one first
-	bool hud_shown = false;
 	double show_until = 0, show_next = 0; //!< a parked overlay given to this app: ShowDashboard again until it is shown
 	bool was_visible = false;
 };
@@ -114,8 +113,8 @@ static Window front; // the group raised under the cover, with the keyboard focu
 static Nameless<Window> nameless; // main windows that have no panel yet
 static AppFramesWriter looked_page; // for q1-perfhud
 static Window looked; // the group it is told of
-static AppHudReader hud_in; // from q1-perfhud
-static Surface hud_surf;
+static AppHudReader hud_in; // from q1-perfhud: drawn into the picture of the window that is looked at (hud_over.h)
+static HudGpu hud_gpu;
 static Gfx gfx;
 static bool gfx_ready;
 static float width_m = 2.67f;
@@ -598,9 +597,19 @@ static void direct_read(int s, double t)
 	}
 }
 
+//! Where the performance overlay is on this group's window; empty: it has none
+static Rect hud_rect(Window group)
+{
+	return group != None && group == looked && hud_in.w ? Rect{hud_in.x, hud_in.y, hud_in.x + hud_in.w, hud_in.y + hud_in.h}.cut({0, 0, W, H}) : Rect();
+}
+
+static HudPicture hud_picture() { return {hud_in.px.data(), hud_in.x, hud_in.y, hud_in.w, hud_in.h}; }
+
 //! Whether direct_upload gives the group's only window's own image to SteamVR (nothing of ours to draw).
 static bool direct_passes(Window group)
 {
+	if (!hud_rect(group).empty())
+		return false;
 	std::vector<Window> ws = app_windows(group);
 	int n = 0;
 	bool full = false;
@@ -671,7 +680,8 @@ static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 		d.cur = d.pending;
 		d.pending = -1;
 	};
-	if (ws.size() == 1 && ds.size() == 1 && ds[0].second->x == 0 && ds[0].second->y == 0 &&
+	const Rect hud = hud_rect(group);
+	if (hud.empty() && ws.size() == 1 && ds.size() == 1 && ds[0].second->x == 0 && ds[0].second->y == 0 &&
 	    (int)ds[0].second->w == W && (int)ds[0].second->h == H) {
 		Direct &d = *ds[0].second;
 		take(ds[0].first, d);
@@ -712,7 +722,31 @@ static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 			for (const Rect &q : parts)
 				v.push_back({d.img[d.cur], d.w, d.h, d.x, d.y, q.x0, q.y0, q.x1, q.y1});
 		}
-	return !v.empty() && upload_direct(gfx, a.surf, v);
+	if (v.empty() || !upload_direct(gfx, a.surf, v))
+		return false;
+	// The overlay over what was just copied, once for each pixel: a window's copy may lie under another one's
+	std::vector<Rect> on, next;
+	for (const DirectCopy &c : v) {
+		std::vector<Rect> parts{Rect{std::max(c.cx0, c.x), std::max(c.cy0, c.y), std::min(c.cx1, c.x + (int)c.w), std::min(c.cy1, c.y + (int)c.h)}.cut(hud)};
+		if (parts[0].empty())
+			continue;
+		for (const Rect &q : on) {
+			next.clear();
+			for (const Rect &part : parts)
+				subtract(part, q, next);
+			parts.swap(next);
+		}
+		on.insert(on.end(), parts.begin(), parts.end());
+	}
+	if (!on.empty()) {
+		std::vector<HudPart> parts;
+		for (const Rect &q : on)
+			parts.push_back({q.x0, q.y0, q.x1, q.y1});
+		static bool said;
+		if (!hud_gpu.Draw(gfx.instance, vkGetInstanceProcAddr, gfx.phys, gfx.device, gfx.family, gfx.queue, a.surf.image, a.surf.format, W, H, hud_picture(), parts) && !said)
+			said = true, fprintf(stderr, "q1apps: the performance overlay cannot be drawn on this window\n");
+	}
+	return true;
 }
 
 // A closed app's overlay is parked (no dashboard tab) and given to the next app instead of being destroyed.
@@ -720,7 +754,7 @@ static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 // overlay made after others were destroyed, every time, whatever the client does around DestroyOverlay; overlays that
 // are never destroyed never set it off.
 struct Parked {
-	VROverlayHandle_t ov, thumb, hud;
+	VROverlayHandle_t ov, thumb;
 	std::string key;
 	Surface surf;
 };
@@ -738,7 +772,7 @@ static void app_create(Window group, XID client, Window w)
 	if (!parked.empty()) {
 		Parked p = parked.back();
 		parked.pop_back();
-		a.ov = p.ov, a.thumb = p.thumb, a.hud = p.hud, a.key = p.key, a.surf = p.surf;
+		a.ov = p.ov, a.thumb = p.thumb, a.key = p.key, a.surf = p.surf;
 		VROverlay()->SetOverlayName(a.ov, a.name.c_str());
 		static const uint8_t clear_px[4] = {0, 0, 0, 0}; // the last app's icon goes until this one's comes
 		VROverlay()->SetOverlayRaw(a.thumb, (void *)clear_px, 1, 1, 4);
@@ -761,7 +795,7 @@ static void app_create(Window group, XID client, Window w)
 			return;
 		}
 		overlay_setup(a.ov, width_m, W, H);
-		surface_init(gfx, a.surf, W, H, true);
+		surface_init(gfx, a.surf, W, H, true, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 	}
 	a.canvas.assign((size_t)W * H * 4, 0);
 	a.dirty = {0, 0, W, H};
@@ -769,60 +803,6 @@ static void app_create(Window group, XID client, Window w)
 	        a.key.c_str());
 	menuhold_wake(); // (the dashboard's pages may stand still beside a PC game)
 	VROverlay()->ShowDashboard(a.key.c_str());
-}
-
-//! The performance overlay on the window that is looked at, as q1-perfhud gives it: a subview, which SteamVR lays on its window itself
-static void hud_poll()
-{
-	for (auto &it : apps) // no more on one that was looked at before
-		if (it.first != looked && it.second.hud_shown) {
-			VROverlay()->HideOverlay(it.second.hud);
-			it.second.hud_shown = false;
-		}
-	auto it = apps.find(looked);
-	if (it == apps.end())
-		return;
-	App &a = it->second;
-	if (!hud_in.Look(looked_page.Change()) && (a.hud_shown || !hud_in.w))
-		return;
-	if (!hud_in.w) {
-		if (a.hud_shown)
-			VROverlay()->HideOverlay(a.hud);
-		a.hud_shown = false;
-		return;
-	}
-	if (hud_in.w > W || hud_in.h > H)
-		return;
-	if (a.hud == k_ulOverlayHandleInvalid) {
-		const std::string key = a.key + ".hud";
-		const EVROverlayError e = VROverlay()->CreateSubviewOverlay(a.ov, key.c_str(), "Performance overlay", &a.hud);
-		if (e != VROverlayError_None) {
-			fprintf(stderr, "q1apps: CreateSubviewOverlay(%s): %s\n", key.c_str(), VROverlay()->GetOverlayErrorNameFromEnum(e));
-			a.hud = k_ulOverlayHandleInvalid;
-			return;
-		}
-		VROverlay()->SetOverlayFlag(a.hud, VROverlayFlags_IsPremultiplied, true);
-	}
-	if ((int)hud_surf.width < hud_in.w || (int)hud_surf.height < hud_in.h || (int)hud_surf.width > hud_in.w + 63 || (int)hud_surf.height > hud_in.h + 63) {
-		direct_wait(gfx); // SteamVR's copy of the one before
-		surface_destroy(gfx, hud_surf);
-		surface_init(gfx, hud_surf, std::min(W, (hud_in.w + 63) & ~31), std::min(H, (hud_in.h + 63) & ~31), true);
-		hud_surf.see_through = true;
-	}
-	static std::vector<uint32_t> all; // its numbers grow and shrink by a digit: the image stays, clear beside them
-	all.assign((size_t)hud_surf.width * hud_surf.height, 0);
-	for (int y = 0; y < hud_in.h; y++)
-		memcpy(all.data() + (size_t)y * hud_surf.width, hud_in.px.data() + (size_t)y * hud_in.w, (size_t)hud_in.w * 4);
-	if (upload(gfx, hud_surf, (const uint8_t *)all.data(), hud_surf.width * 4, 0, hud_surf.height) || !a.hud_shown) {
-		VRVulkanTextureData_t vk;
-		Texture_t tex = surface_texture(gfx, hud_surf, vk);
-		VROverlay()->SetOverlayTexture(a.hud, &tex);
-		direct_fence(gfx);
-	}
-	VROverlay()->SetSubviewPosition(a.hud, hud_in.x, hud_in.y);
-	if (!a.hud_shown)
-		VROverlay()->ShowOverlay(a.hud);
-	a.hud_shown = true;
 }
 
 static void app_destroy(Window group)
@@ -840,11 +820,10 @@ static void app_destroy(Window group)
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_VisibleInDashboard, false);
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, true);
 		VROverlay()->SetOverlayName(a.ov, "");
-		if (a.hud_shown)
-			VROverlay()->HideOverlay(a.hud);
-		parked.push_back({a.ov, a.thumb, a.hud, a.key, a.surf});
+		parked.push_back({a.ov, a.thumb, a.key, a.surf});
 	} else if (gfx_ready) {
 		direct_wait(gfx); // a direct copy may still write it
+		hud_gpu.Forget(a.surf.image);
 		surface_destroy(gfx, a.surf);
 	}
 	apps.erase(group);
@@ -865,6 +844,22 @@ static unsigned long window_pid(Window w)
 	if (data)
 		XFree(data);
 	return pid;
+}
+
+//! `g` is the window that is looked at from now on, and what q1-perfhud has for it. The part of a window's picture where the overlay was, and where it
+//! is, is made again.
+static void hud_poll(Window g)
+{
+	if (g != looked) {
+		mark(looked, hud_rect(looked));
+		looked_page.Look(g != None ? apps[g].key : "", g != None ? window_pid(g) : 0, W, H);
+	}
+	const Rect was = g == looked ? hud_rect(g) : Rect();
+	looked = g;
+	if (hud_in.Look(looked_page.Change())) {
+		mark(looked, was);
+		mark(looked, hud_rect(looked));
+	}
 }
 
 static bool is_steam_window(Window w)
@@ -1111,6 +1106,9 @@ static void composite(Window group, App &a, const Rect &r)
 			memcpy(a.canvas.data() + ((size_t)(c.y0 + y) * W + c.x0) * 4, s.img->data + (size_t)y * cw * 4,
 			       (size_t)cw * 4);
 	}
+	const Rect hud = hud_rect(group).cut(r);
+	if (!hud.empty()) // (where a direct window is, direct_upload draws both)
+		HudOver(a.canvas.data(), W, hud_picture(), {hud.x0, hud.y0, hud.x1, hud.y1});
 }
 
 // Closes a group's windows. The app's last group ends the app (killed 5 s later if still there); another group's
@@ -1411,10 +1409,7 @@ int main()
 			for (auto &it : apps)
 				if (it.second.was_visible && it.second.ov != k_ulOverlayHandleInvalid && !it.second.gone_since && (g == None || it.first == front))
 					g = it.first;
-			if (g != looked)
-				looked_page.Look(g != None ? apps[g].key : "", g != None ? window_pid(g) : 0, W, H);
-			looked = g;
-			hud_poll();
+			hud_poll(g);
 		}
 		// real mice and keyboards go to the app in front (the one the laser was on last, or shown last)
 		if (!seat && !apps.empty())

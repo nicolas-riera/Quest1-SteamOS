@@ -404,7 +404,7 @@ int main(int argc, char **argv)
 	AppFramesReader::Window win;
 	bool overVr = false;
 	double nowhere = 0; // since when there is no place for it
-	AppHudWriter onWindow; // q1apps shows it there
+	AppHudWriter onWindow; // q1apps draws it there
 	for (;;) {
 		// (mangoapp draws once for the frames of this time: 5 a second, as ours changed twice)
 		usleep(level > 0 && theirs ? 200000 : 500000);
