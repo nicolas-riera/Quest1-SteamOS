@@ -53,8 +53,6 @@ struct tls_state {
 	uintptr_t bionic_tp;
 	uintptr_t copy_base;
 	uintptr_t copy_span;
-	uintptr_t map_start;
-	uintptr_t map_end;
 	int mode;
 	int enters;
 	int refreshing;
@@ -219,8 +217,6 @@ static struct tls_state *claim_state(void)
 	}
 	got->glibc_tp = read_tp();
 	got->bionic_tp = 0;
-	got->map_start = 0;
-	got->map_end = 0;
 	got->mode = 0;
 	got->enters = 0;
 	got->refreshing = 0;
@@ -333,66 +329,63 @@ static int in_object(uintptr_t base, uintptr_t addr)
 	return 0;
 }
 
-// Copy the mapping that holds the glibc thread pointer. Bionic reads its guard
-// and its TLS slot from that layout, so the copy has to include the word before
-// the thread pointer as well as the guard at +40.
+// Copy the thread pointer's own block, not the stack that shares its mapping.
+// Bionic reads its guard at tp+40 and the slot at tp-8. glibc's pthread sits
+// just below the thread pointer: on this headset pthread_self() is tp-1824,
+// and a worker's mapping ends 3680 bytes after that (2026-12-30). The static
+// TLS block sits below the pthread; 1888 bytes in a small process. A default
+// 8 MB stack is one mapping with that block, and refusing every mapping over
+// 1 MB left those threads, the shim's present thread among them, on the glibc
+// pointer (review of 2026-12-30).
 //
-// The copy is made again when this thread next enters the bionic block. It is
-// not recopied around an allocator call: a bionic frame has already saved the
-// guard at +40, and replacing that word made the frame fail its stack check
-// (2026-12-28: guest vulkaninfo aborted with stack corruption, then reported
-// Adreno 540 once the copy was left alone). A larger mapping replaces the
-// previous copy only after that copy is no longer the thread pointer: the
-// recopy runs when the thread enters the bionic block, not while a bionic
-// frame is on it. claim_state unmaps the copy of a thread that ended.
+// The copy is made once. Copying glibc's block again on the next call wiped a
+// value the driver had written for the thread. It is not recopied around an
+// allocator call either: a bionic frame has already saved the guard at +40
+// (2026-12-28). The mapping is read only for that first copy, so a neighbour
+// that is unmapped later is not read. claim_state unmaps the copy of a thread
+// that ended.
+#define TLS_HEAD 8192
+#define TLS_TAIL_MAX 65536
+
+static unsigned tls_skipped;
+
 static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
 {
-	uintptr_t start, end, span, copy, offset, old = 0, old_span = 0;
-	// The glibc thread pointer stays in one mapping for the life of the
-	// thread. Reading /proc/self/maps on every Vulkan entry cost about 5 ms
-	// on the Terraria process (2231 lines, 2026-12-28): the main thread
-	// stayed in that read and the window stayed black.
-	if (st->map_end && tp >= st->map_start && tp < st->map_end) {
-		start = st->map_start;
-		end = st->map_end;
-	} else if (mapping_of(tp, &start, &end) != 0) {
+	uintptr_t start, end, self, span, copy, offset;
+
+	// The thread pointer stays put for the life of the thread. The copy
+	// keeps what bionic and the driver wrote.
+	if (st->copy_base && st->bionic_tp && st->glibc_tp == tp)
+		return 0;
+	if (mapping_of(tp, &start, &end) != 0)
 		return -1;
-	} else {
-		st->map_start = start;
-		st->map_end = end;
+	self = (uintptr_t)pthread_self();
+	// pthread and its static TLS are at the high end of a stack mapping, and
+	// in a mapping of their own on the main thread. A pthread that is not
+	// near the end of the mapping is not that layout.
+	if (self < start || self >= end || end - self > TLS_TAIL_MAX) {
+		if (!tls_skipped++)
+			fprintf(stderr, "quest1_fextls: no TLS copy for this thread\n");
+		return -1;
 	}
-	if (tp < start + 64 || tp + 64 > end)
+	if (self > start + TLS_HEAD)
+		start = self - TLS_HEAD;
+	if (tp < start + 64 || tp + 64 > end) {
+		if (!tls_skipped++)
+			fprintf(stderr, "quest1_fextls: no TLS copy for this thread\n");
 		return -1;
+	}
 	span = end - start;
-	if (span > 1024 * 1024)
-		return -1;
 	offset = tp - start;
-	if (!st->copy_base || st->copy_span < span) {
-		copy = (uintptr_t)mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (copy == (uintptr_t)MAP_FAILED)
-			return -1;
-		old = st->copy_base;
-		old_span = st->copy_span;
-		st->copy_base = copy;
-		st->copy_span = span;
-		st->bionic_tp = 0;
-	}
-	// glibc's loader keeps a stack pointer at tp-40. Refreshing that word
-	// copied a frame that had already returned, and the next loader error
-	// wrote through it (2026-12-28: guest vulkaninfo died in
-	// _dl_signal_exception). Keep the copy's own word.
-	{
-		uintptr_t keep_at = st->bionic_tp ? st->bionic_tp - 40 : 0;
-		unsigned long keep = keep_at ? *(unsigned long *)keep_at : 0;
-		memcpy((void *)st->copy_base, (void *)start, span);
-		st->glibc_tp = tp;
-		st->bionic_tp = st->copy_base + offset;
-		if (keep_at)
-			*(unsigned long *)(st->bionic_tp - 40) = keep;
-	}
+	copy = (uintptr_t)mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (copy == (uintptr_t)MAP_FAILED)
+		return -1;
+	memcpy((void *)copy, (void *)start, span);
 	// Leave the previous copy mapped. A bionic frame may still name it.
-	(void)old;
-	(void)old_span;
+	st->copy_base = copy;
+	st->copy_span = span;
+	st->glibc_tp = tp;
+	st->bionic_tp = copy + offset;
 	return 0;
 }
 
@@ -456,16 +449,27 @@ static void resume_tp(uintptr_t saved)
 	write_tp(saved);
 }
 
+static pthread_mutex_t impl_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int impl_index(void **tab, int *n, void *fn)
 {
 	int i;
+	// Two threads can bind the allocator at once. Without the lock both can
+	// take the same slot, and each then calls the other's function.
+	pthread_mutex_lock(&impl_lock);
 	for (i = 0; i < *n; i++)
-		if (tab[i] == fn)
+		if (tab[i] == fn) {
+			pthread_mutex_unlock(&impl_lock);
 			return i;
-	if (*n >= MAX_IMPL || !fn)
+		}
+	if (*n >= MAX_IMPL || !fn) {
+		pthread_mutex_unlock(&impl_lock);
 		return -1;
+	}
 	tab[*n] = fn;
-	return (*n)++;
+	i = (*n)++;
+	pthread_mutex_unlock(&impl_lock);
+	return i;
 }
 
 // libbionictls allocates its fake TLS from its constructor. A bind redirect

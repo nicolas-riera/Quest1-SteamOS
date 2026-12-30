@@ -3,6 +3,8 @@
  *   FEX keys      the program's pthread keys stay its own
  *   FEX ended     the memory that ended threads leave (arm64)
  *   FEX lookup    functions looked up while another thread calls one (arm64)
+ *   FEX stack     a thread on the default stack gets the TLS copy (arm64)
+ *   FEX keep      a word written on that copy is still there at the next call (arm64)
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -114,6 +116,54 @@ static void *calling_thread(void *arg)
 	return arg;
 }
 
+static void *default_thread(void *arg)
+{
+	long own;
+
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(own));
+	if (thread_pointer() == own) {
+		fprintf(stderr, "the default stack ran on the thread's own pointer\n");
+		wrong = 1;
+	}
+	return arg;
+}
+
+static int check_stack(void)
+{
+	pthread_t t;
+
+	thread_pointer = (long (*)(void))android_dlsym(NULL, "thread_pointer");
+	if (pthread_create(&t, NULL, default_thread, NULL) != 0)
+		return 2;
+	pthread_join(t, NULL);
+	return wrong;
+}
+
+static int check_keep(void)
+{
+	long (*mark)(void);
+
+	thread_pointer = (long (*)(void))android_dlsym(NULL, "thread_pointer");
+	{
+		long own;
+		__asm__ volatile("mrs %0, tpidr_el0" : "=r"(own));
+		if (thread_pointer() == own) {
+			fprintf(stderr, "the mark was written on the thread's own pointer\n");
+			return 1;
+		}
+	}
+	mark = (long (*)(void))android_dlsym(NULL, "keep_mark");
+	if (mark() != 0) {
+		fprintf(stderr, "the first call already saw the mark\n");
+		return 1;
+	}
+	if (mark() != 1) {
+		fprintf(stderr, "the mark was gone at the next call\n");
+		return 1;
+	}
+	return 0;
+}
+
 static int check_lookup(void)
 {
 	pthread_t t;
@@ -144,6 +194,10 @@ int main(int argc, char **argv)
 		return check_ended();
 	if (!strcmp(what, "lookup"))
 		return check_lookup();
+	if (!strcmp(what, "stack"))
+		return check_stack();
+	if (!strcmp(what, "keep"))
+		return check_keep();
 #endif
 	return 2;
 }

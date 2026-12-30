@@ -74,13 +74,26 @@ def test_the_arm64_programs_keys_stay_its_own(arm64):
 
 
 def test_ended_threads_leave_no_memory(arm64):
-    """400 of them, one after the other, each with a copy of its 256 KB stack: 110 MB when nothing is taken back."""
+    """400 of them, one after the other. The copy is the thread's TLS window, not its stack.
+    On the headset, 2026-12-30: 256 KB kept when ended threads are taken back, 8256 KB when they are not.
+    The old 30000 KB limit still passed with that leak."""
     r = run(arm64[0], "ended", arm64[1])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert int(r.stdout.split()[0]) < 30000, r.stdout
+    assert int(r.stdout.split()[0]) < 2000, r.stdout
 
 
 def test_a_function_looked_up_leaves_the_others_callable(arm64):
     for _ in range(3):
         r = run(arm64[0], "lookup", arm64[1])
         assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+
+
+def test_a_default_stack_gets_the_tls_copy(arm64):
+    """The default stack shares its mapping with the pthread, and that mapping is larger than 1 MB."""
+    r = run(arm64[0], "stack", arm64[1])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_word_written_on_the_copy_is_kept(arm64):
+    r = run(arm64[0], "keep", arm64[1])
+    assert r.returncode == 0, r.stdout + r.stderr

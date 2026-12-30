@@ -255,8 +255,25 @@ headset yet.
 - **After an update of FEX by Steam, the next start of Steam went back to the script of the first day**, saved once and for all.
   Valve's script is now saved again whenever the one in place is not our wrapper, beside and then moved.
 
-Left open by the same review: the copy is not made for a thread whose stack mapping is larger than 1 MB (the shim's present thread
-has 8 MB), a neighbour of a thread's mapping that goes away, and a driver's own `pthread_setspecific` values, lost at its next call.
+The same review left open the copy for a thread with the default stack, a neighbour of a thread's mapping that goes away, and a
+driver's own value, lost at the next call. Those are taken up below.
+
+### 2026-12-30: the TLS copy of a thread with the default stack
+
+The copy took the whole mapping that holds the thread pointer, and refused it above 1 MB. A thread with the default stack has its
+pthread and its static TLS in the same 8 MB mapping as the stack, so that thread stayed on the glibc pointer. On this headset
+`pthread_self()` is 1824 bytes below the thread pointer, a worker's mapping ends 3680 bytes after the pthread, and the static TLS of a
+small process is 1888 bytes. The copy is now the 8 KB below the pthread, through the end of that mapping, and only when the pthread
+sits within 64 KB of the end. The mapping is read for that first copy only. The copy is kept for the life of the thread, so a value
+written on it is still there at the next call. The allocator tables take a lock.
+
+Checked on the headset the same day, on the FEX kernel of 2026-12-27 14:47. The audit tests passed, including a thread on the default
+stack and a word kept from one call to the next. The ended-thread check had allowed 30000 KB: with the smaller copy, 400 threads that
+were not taken back kept 8256 KB and that check still passed. The limit is now 2000 KB. With the copies taken back, the same run kept
+256 KB. The library from before this change failed both of those. A Steam launch of Terraria then mapped the Quest shim, the Vulkan
+thunk and `vulkan.msm8998`, and opened a 1280x720 window. A capture of that window was black: 57600 sampled pixels, none above 8.
+Available memory fell from about 1280 MB to 139 MB, and the game was stopped. Steam, SteamVR and Monado stayed active. Kingspray then
+started, logged Adreno 540, and submitted frames.
 
 ## #69: x86 games
 
