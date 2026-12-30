@@ -424,6 +424,7 @@ REQUIRED = [
     ("usr/bin/steamos-polkit-helpers/steamos-update", "exec", "Steam's settings: updates (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/steamos-select-branch", "exec", "Steam's settings: the channel (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/jupiter-biosupdate", "exec", "Steam's settings: no BIOS to update (device/holo-update.sh)"),
+    ("usr/local/sbin/quest1-linux-x86", "exec", "Linux games made for PCs, off (device/holo-linux-x86.sh)"),
     ("sysroot/quest1/boot/default", "file", "the version that boots (installer/update.py)"),
     ("var/lib/pacman/local", "dir", "the version's package database (initrd/rootsel.sh)"),
     ("etc/quest1/log.conf", "file", "our logs switch (update.py --logs)"),

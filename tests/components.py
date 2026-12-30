@@ -33,6 +33,8 @@ COMPONENTS = {
                                   "installer/sources.json", "installer/meta-exclude.txt", "installer/slim.txt"], build=None,
                             tests=["tests/test_installer_parts.py", "tests/test_q1net.py"],
                             headset="an installed system that boots"),
+    "linux-x86": dict(owns=["installer/linux_x86.py", "installer/linux-x86.json", "device/holo-linux-x86.sh", "tools/linux-x86/"], build=None,
+                      tests=["tests/test_linux_x86.py"], headset="a Linux game made for PCs, started from Steam (docs/linux-x86.md)"),
     "vm": dict(owns=["tools/vm/"], build=None, tests=["tests/test_vm.py"], headset=None),
     "headset-languages": dict(owns=["src/q1lang/"], build=None, tests=["tests/test_headset_languages.py"],
                               headset="the settings page, the quick menu and the microphones' names in another language"),
