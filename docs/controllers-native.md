@@ -2147,6 +2147,45 @@ held in pairing.** All the pieces are now pinned; do them in order without dropp
 Not yet assembled into a single auto-firing verb on purpose: steps 2 (pubkey offset) and 5 (the CCM-arm guard) want
 one live confirmation each before they run unattended.
 
+### 2026-12-30 (cont.): live — the connect is reliable but the pubkey never replies, and reset-to-DM is not pkt_id 0x16 [V/I]
+
+The recipe above was run live with the controller held in pairing (`hgetpub`, then two new combined verbs `hresetdm` and
+`hpairdm`, all over the op-0xc8 HAL connect). What the runs settle:
+
+* **The connect is reliable.** The op-0xc8 central connect catches the pairing advertiser in ~50–100 ms and holds
+  (`FUN_00010f18` → connected), where the old directed page gave `-116`. [V]
+* **`get_public_key` gets no reply over that link.** Sent (header `0x25`, clean `R0`), with and without a prior legacy
+  CONN_NEG; the DM-in capture stays empty. [V] This matches the firmware: the controller runs **elk-app** while advertising
+  for pairing, and elk-app has no `get_public_key`/ECDH responder — that responder is **SPL-only** (DM-boot). So the link has
+  to be rebooted into SPL DM first; the lever is reset-to-DM.
+* **Sending pkt_id `0x16` over the HAL link does *not* reboot the controller.** Two runs (`bi3upozcy`, and `hpairdm` with an
+  extended 10 s drop-watch + connect-retry loop): the send lands (`R0=0x00000001`) but the link is held 10 s, no drop, no
+  reboot. [V] An earlier run's LED change (3 blinks + solid, user-observed) was **not reproduced** by the byte-identical send
+  (`hresetdm` and `hpairdm` emit the exact same `FUN_00010fbc(0, 0x16, 1, [0x16])`), so it was not caused by the `0x16` packet.
+
+**Why `0x16` does nothing here — the elk-app command handler read (Ghidra).** [V/I] `reset-to-DM` is app **opcode** `0x16`,
+but `0x16` is also the *SPL-flat* pkt_id form (`FUN_0000822c`, which runs only in DM-boot). In elk-app the app-command handler
+is **`FUN_00028500`**, installed by the device init `FUN_00018a54` as a callback on the **pulsar TL device** (`DAT_00018d78`,
+registered `"pulsar_tl_dev"`) at **TL+0x2c** — one of five TL slots (+0x2c…+0x3c = `FUN_00028500`, `FUN_000260a0`,
+`LAB_000227d0`, `FUN_000229dc`, `LAB_000227e0`). `FUN_00028500` switches on the payload's first byte (the opcode):
+
+* **opcode `0x16` = reset-to-DM:** writes the retained "enter DM" reason to `ctx+0x88` then posts HSM **event 7**
+  (`FUN_0002b9fc(*…c4, 7)`) — a deferred reset.
+* **opcode `0x15` = reset-to-main:** clears `ctx+0x8c` and posts the same event 7.
+* It handles opcodes 0x05,0x06,0x09,0x13,0x15,0x16,0x19,0x1a,0x20,0x28,0x34,0x43,0x47,0x49,0x4b,0x4c,0x4e,0x4f,0x50–0x53 and
+  0x97,0x9b,0x9d,0xa0,0xa1 — **none** is `get_public_key` or `pair_ecdh`. This **confirms** the elk-app TL layer cannot do
+  secure pairing; ECDH is SPL-only, and reset-to-DM to reboot into SPL DM is the required lever.
+
+**The open gap (one step, well-bounded).** To fire reset-to-DM from app mode the packet must carry opcode `0x16` to the
+**TL+0x2c endpoint**, i.e. the *on-air pkt_id that the TL demux routes to that slot* — which is **not** `0x16` (that is only
+the SPL-flat form). The TL demux that maps an incoming header to one of the five +0x2c…+0x3c callbacks is the last unknown
+(it dissolves into the pulsar LL/CL/TL layering set up in `FUN_00018a54`). `swdrpc rdsweep` was built to find it by sweeping
+class-0 pkt_ids with payload `[0x16]` and watching for the reboot, but it uses the directed-page connect (`FUN_00012b50`) that
+times out against a pairing advertiser; it must be ported to the op-0xc8 HAL connect (as `hgetpub`/`hpairdm` already are)
+before it can sweep live. Until then the live path is blocked at reset-to-DM, not at the crypto (host X25519 + CCM key
+injection remain built and KAT-proven). Verbs `hresetdm`/`hpairdm`/`hgetpub` are in `tools/headset-dev/swdrpc.c`; no flash was
+written and the MCU is left detached after each run.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the

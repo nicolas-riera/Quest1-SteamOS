@@ -982,11 +982,12 @@ int main(int argc,char**argv){
          * reply. No flash; clean detach on exit; the caller restarts tracking. Needs the controller held
          * in pairing mode (it does not self-advertise unbonded) and the HAL pairing radio armed.
          *   usage: swdrpc hgetpub <addr64hex> [polls=160] */
-        if(argc<3){ fprintf(stderr,"usage: swdrpc hgetpub <addr64hex> [polls]\n"); rc=2; goto done; }
+        if(argc<3){ fprintf(stderr,"usage: swdrpc hgetpub <addr64hex> [polls] [neg]\n"); rc=2; goto done; }
         unsigned long long dev64=strtoull(argv[2],NULL,16);
         uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
         uint32_t polls = argc>3 ? parse_u32(argv[3]) : 160;
-        const uint32_t ENTER=0x123f8, HCON=0x1f38, ISCONN=0x10f18, SENDD=0x10f44, TRAP=0x004be;
+        uint32_t do_neg = argc>4 ? parse_u32(argv[4]) : 0;
+        const uint32_t ENTER=0x123f8, HCON=0x1f38, ISCONN=0x10f18, SENDD=0x10f44, NEG=0x1ffc, TRAP=0x004be;
         const uint32_t G_GUARD=0x20000b80, CONNSTATE=0x2000a1b0;
         if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
         cm_run(); usleep(5000);
@@ -1015,6 +1016,20 @@ int main(int argc,char**argv){
         }
         if(!connected){ printf("HAL connect: never reached connected -- aborting hgetpub\n"); goto hg_done; }
         printf("*** DM-CONNECTED (HAL op-0xc8 path) ***\n");
+        if(do_neg){
+            /* CONN_NEG (FUN_00001ffc, secure forced 0): the Q1 connection-negotiation that
+             * demonstrably engages the TP (pushes an IMU frame) -- may transition it into the
+             * state where the ECDH responder is armed. dev handle from 0x2000b084 (0 on a fresh
+             * connect). p2 already holds the address; set p2[8..12]=0 (no secure-required assert). */
+            int oo; uint32_t dh=mem_read(0x2000b084,&oo)&0xffu;
+            mem_write(p1, (dh&0xffu)<<8);
+            mem_write(p2+8, 0); mem_write(p2+12, 0);
+            uint32_t r_neg=0; int hn=cm_call(NEG, p1, p2, 0, 0, TRAP, &r_neg);
+            printf("1b) CONN_NEG FUN_00001ffc(dev=0x%02x, secure=0): hit=%d R0=0x%08x\n", dh, hn, r_neg);
+            cm_run(); usleep(60000); cm_halt();
+            /* re-stage the pubkey at datp (CONN_NEG may have reused staging) */
+            for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i,w); }
+        }
         printf("2) get_public_key: FUN_00010f44(framing=0, pkt_id=0x12 -> header 0x25, len=32)\n");
         uint32_t r_send=0; int hs=cm_call(SENDD, 0, 0x12, 32, datp, TRAP, &r_send);
         printf("   send hit=%d R0=0x%08x (%d)\n", hs, r_send, (int32_t)r_send);
@@ -1027,6 +1042,143 @@ int main(int argc,char**argv){
             printf("   t+%dms conn-state=0x%08x\n",(k+1)*80,cs);
         }
     hg_done:
+        cm_run();
+    }
+    else if(!strcmp(verb,"hpairdm")){
+        /* Full reset-to-DM -> get_public_key in ONE continuous SWD session (issue #78, 2026-12-30),
+         * avoiding the second-process enter-DM that returned hit=0. Sequence: enter-DM once; HAL-connect
+         * (op-0xc8); send reset-to-DM (pkt_id 0x16 class 0 -> header 0x2c, payload [0x16]) which reboots
+         * the controller into its SPL bootloader DM responder; watch for the link drop (reboot); wait;
+         * re-connect (no second enter-DM -- still in DM); send get_public_key (header 0x25) and watch the
+         * DM-in for the 32-byte pubkey. The SPL (FUN_0000822c) serves get_public_key on a plain DM link,
+         * unlike elk-app. A pubkey reply = the whole ECDH path is open. No flash; clean detach on exit.
+         *   usage: swdrpc hpairdm <addr64hex> [resetpid=0x16] [waitms=2500] [polls=200] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc hpairdm <addr64hex> [resetpid] [waitms] [polls]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t rpid  = argc>3 ? parse_u32(argv[3]) : 0x16;
+        uint32_t waitms= argc>4 ? parse_u32(argv[4]) : 2500;
+        uint32_t polls = argc>5 ? parse_u32(argv[5]) : 200;
+        const uint32_t ENTER=0x123f8, HCON=0x1f38, ISCONN=0x10f18, SENDC=0x10fbc, SENDD=0x10f44, TRAP=0x004be;
+        const uint32_t G_GUARD=0x20000b80, CONNSTATE=0x2000a1b0;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000); cm_halt();
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t p1=(sp-0x300)&~7u, p2=(sp-0x2e0)&~7u, datp=(sp-0x260)&~3u, rstp=(sp-0x240)&~3u;
+        uint8_t pl[32]; for(int i=0;i<32;i++) pl[i]=(uint8_t)(0x40+i);
+        for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i,w); }
+        mem_write(rstp, 0x16);  /* reset-to-DM payload byte0 */
+        /* ---- connect #1 (elk-app) ---- */
+        int gf; uint32_t gw=mem_read(G_GUARD,&gf); mem_write(G_GUARD, gw & 0xffffff00u);
+        mem_write(p1, 0xff00u); mem_write(p2+0, lo); mem_write(p2+4, hi); mem_write(p2+8, 0);
+        printf("1) connect #1: FUN_00001f38(addr=0x%08x%08x)\n", hi, lo);
+        uint32_t r_hc=0; cm_call(HCON, p1, p2, 0, 0, TRAP, &r_hc);
+        int connected=0;
+        for(int k=0;k<(int)polls && !g_abort;k++){ cm_run(); usleep(50000); cm_halt();
+            uint32_t r_c=0; cm_call(ISCONN,0,0,0,0,TRAP,&r_c); if(r_c&1){connected=1;printf("   connected t+%dms\n",(k+1)*50);break;} }
+        if(!connected){ printf("connect #1 failed -- aborting\n"); goto hp_done; }
+        /* ---- reset-to-DM ---- */
+        uint32_t hdr=((rpid&0x3f)<<1);
+        printf("2) reset-to-DM FUN_00010fbc(pkt_id=0x%02x -> header 0x%02x, [0x16])\n", rpid, hdr);
+        uint32_t r_s=0; int hs=cm_call(SENDC, 0, rpid, 1, rstp, TRAP, &r_s);
+        printf("   send hit=%d R0=0x%08x\n", hs, r_s);
+        (void)waitms;
+        /* wait for the reboot: the link drops (isconn 1->0). The deferred reset timing varies (LED:
+         * 3 blinks, then solid = the short SPL DM window, then back to elk-app pairing), so watch up
+         * to 10s. */
+        int dropped=0, rebooted=0;
+        for(int k=0;k<100 && !g_abort;k++){ cm_run(); usleep(100000); cm_halt();
+            uint32_t r_c=0; cm_call(ISCONN,0,0,0,0,TRAP,&r_c);
+            if(!(r_c&1)){ if(++dropped>=2){ printf("   *** LINK DROPPED t+%dms -- rebooting ***\n",(k+1)*100); rebooted=1; break; } } else dropped=0; }
+        if(!rebooted){ printf("   link HELD 10s -- no reboot on pkt_id 0x%02x; aborting\n", rpid); goto hp_done; }
+        /* catch the SHORT SPL DM window: re-issue connect repeatedly while polling (the controller is
+         * booting SPL DM ~now and advertises only briefly before reverting to elk-app pairing). */
+        printf("3) catching SPL DM window (connect-retry)...\n");
+        int conn2=0;
+        for(int a=0; a<8 && !conn2 && !g_abort; a++){
+            gw=mem_read(G_GUARD,&gf); mem_write(G_GUARD, gw & 0xffffff00u);
+            mem_write(p1, 0xff00u); mem_write(p2+0, lo); mem_write(p2+4, hi); mem_write(p2+8, 0);
+            cm_call(HCON, p1, p2, 0, 0, TRAP, &r_hc);
+            for(int k=0;k<24 && !g_abort;k++){ cm_run(); usleep(50000); cm_halt();
+                uint32_t r_c=0; cm_call(ISCONN,0,0,0,0,TRAP,&r_c);
+                if(r_c&1){ conn2=1; int ok; uint32_t cs=mem_read(CONNSTATE,&ok);
+                    printf("   connected (attempt %d, t+%dms) conn=0x%08x\n",a+1,(k+1)*50,cs); break; } }
+        }
+        if(!conn2){ printf("connect #2 failed (missed SPL DM window / booted back to elk-app) -- aborting\n"); goto hp_done; }
+        for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i,w); }
+        printf("*** RECONNECTED in SPL DM ***\n");
+        printf("5) get_public_key FUN_00010f44(pkt_id=0x12 -> header 0x25, len=32)\n");
+        uint32_t r_gp=0; int hg=cm_call(SENDD, 0, 0x12, 32, datp, TRAP, &r_gp);
+        printf("   send hit=%d R0=0x%08x\n", hg, r_gp);
+        cm_halt(); rx_capture(0x11ec0, 0x11f0c, 90, "dm");
+        for(int k=0;k<10 && !g_abort;k++){ cm_run(); usleep(80000); cm_halt();
+            int ok; uint32_t cs=mem_read(CONNSTATE,&ok); printf("   t+%dms conn=0x%08x\n",(k+1)*80,cs); }
+    hp_done:
+        cm_run();
+    }
+    else if(!strcmp(verb,"hresetdm")){
+        /* reset-to-DM over the WORKING HAL connect (op-0xc8), to reboot the controller into its SPL
+         * bootloader DM responder (where get_public_key is served on a plain DM connection -- elk-app
+         * has no get_public_key responder). The command id is 0x16: SPL FUN_0000822c dispatches
+         * pkt_id=(byte0&0x7f)>>1, and case pkt_id 0x16 class 0 (on-air header 0x2c) -> FUN_00002a34 =
+         * reset-to-DM (case 0x15 -> reset-to-main); elk-app FUN_00028500 (app TL, switches on payload
+         * opcode) has opcode 0x16 = reset-to-DM. Default pkt_id 0x16 class 0 payload [0x16] covers the
+         * SPL-flat form (FUN_00002a34 ignores the payload) and, if pkt_id routes to elk's TL, opcode
+         * 0x16. Watches conn-state/isconn for the reboot (link leaves the connected set). No flash --
+         * the controller resets itself, its own documented path. Follow with hgetpub to reconnect +
+         * get_public_key once a reboot is seen.
+         *   usage: swdrpc hresetdm <addr64hex> [pkt_id=0x16] [payload=0x16] [class=0] [polls=160] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc hresetdm <addr64hex> [pkt_id] [payload] [class] [polls]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t pid   = argc>3 ? parse_u32(argv[3]) : 0x16;
+        uint32_t opc   = argc>4 ? parse_u32(argv[4]) : 0x16;
+        uint32_t cls   = argc>5 ? parse_u32(argv[5]) : 0;
+        uint32_t polls = argc>6 ? parse_u32(argv[6]) : 160;
+        const uint32_t ENTER=0x123f8, HCON=0x1f38, ISCONN=0x10f18, SENDC=0x10fbc, SENDR=0x10f44, TRAP=0x004be;
+        const uint32_t G_GUARD=0x20000b80, CONNSTATE=0x2000a1b0;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000); cm_halt();
+        int go; uint32_t gw=mem_read(G_GUARD,&go); mem_write(G_GUARD, gw & 0xffffff00u);
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t p1=(sp-0x300)&~7u, p2=(sp-0x2e0)&~7u, datp=(sp-0x260)&~3u;
+        mem_write(p1, 0xff00u);
+        mem_write(p2+0, lo); mem_write(p2+4, hi); mem_write(p2+8, 0);
+        mem_write(datp, opc & 0xffu);   /* payload byte0 = opcode */
+        printf("1) HAL connect (op-0xc8): FUN_00001f38(addr=0x%08x%08x)\n", hi, lo);
+        uint32_t r_hc=0; cm_call(HCON, p1, p2, 0, 0, TRAP, &r_hc);
+        int connected=0;
+        for(int k=0;k<(int)polls && !g_abort;k++){
+            cm_run(); usleep(50000); cm_halt();
+            uint32_t r_c=0; cm_call(ISCONN,0,0,0,0,TRAP,&r_c);
+            if(r_c&1){ connected=1; printf("   connected at t+%dms\n",(k+1)*50); break; }
+        }
+        if(!connected){ printf("HAL connect: never reached connected -- aborting hresetdm\n"); goto hr_done; }
+        printf("*** DM-CONNECTED ***\n");
+        uint32_t SEND = cls ? SENDR : SENDC;
+        uint32_t hdr = ((pid&0x3f)<<1)|(cls&1);
+        printf("2) reset-to-DM: %s(framing=0, pkt_id=0x%02x -> header 0x%02x, len=1, payload=[0x%02x])\n",
+               cls?"FUN_00010f44(class1)":"FUN_00010fbc(class0)", pid, hdr, opc);
+        uint32_t r_send=0; int hs=cm_call(SEND, 0, pid, 1, datp, TRAP, &r_send);
+        printf("   send hit=%d R0=0x%08x\n", hs, r_send);
+        printf("-- reboot watch (isconn->0 / link leaves connected set = reboot to DM) --\n");
+        int dropped=0;
+        for(int k=0;k<24 && !g_abort;k++){
+            cm_run(); usleep(100000); cm_halt();
+            uint32_t r_c=0; cm_call(ISCONN,0,0,0,0,TRAP,&r_c);
+            int ok; uint32_t cs=mem_read(CONNSTATE,&ok);
+            printf("   t+%dms isconn=%u conn-state=0x%08x\n",(k+1)*100,r_c,cs);
+            if(!(r_c&1)){ dropped++; if(dropped>=3){ printf("   *** LINK DROPPED -- possible reboot to DM ***\n"); break; } }
+            else dropped=0;
+        }
+        if(dropped<3) printf("   link HELD (no reboot) on pkt_id 0x%02x opcode 0x%02x\n", pid, opc);
+    hr_done:
         cm_run();
     }
     else if(!strcmp(verb,"resetdm")){
