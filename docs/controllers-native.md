@@ -2102,6 +2102,26 @@ visible and addressable while held in pairing). Connection: the one open primiti
 a directed page. Then the three-packet ECDH relay + the RAM key injection complete it, with a single physical
 button-hold and no flash.
 
+### 2026-12-30 (cont.): the connect primitive found — the HAL connects through the central task (op 0xc8), not the directed page [I]
+
+Traced why the directed page fails and the HAL does not. The MCU has a pulsar "central" task fed by
+`FUN_00000bd0` (a mailbox, opcode 5). **Both** the scan and the connect post opcode 5 to it:
+`q1-pair-hal scan` → host op `0xcb` → `FUN_00002a38` posts `{5, scan-descriptor 0x2935, 0, 0}`; the HAL connect
+→ host op `0xc8` → `FUN_00001f38` posts `{5, connect-descriptor 0xc01, retries, 0}` and writes the target address
+into the global at `0x20000b84` (with an in-progress guard byte at `0x20000b80`). This scan-initiated central
+connect is what catches an advertiser. The `swdrpc` verbs (`getpub`/`dmconnect`/`secpair`) instead used
+`FUN_00012b50` → `FUN_00010e94` → radio **event 8**, a lower-level *directed page* that never catches a
+controller advertising for pairing — hence the `-116`.
+
+A new verb `swdrpc hgetpub <addr>` drives the HAL path over SWD: clear the guard at `0x20000b80`, stage the
+address at the global `FUN_00001f38` reads, call `FUN_00001f38`, poll `FUN_00010f18` (connected?) while the
+central task runs between halts, and on connect send `get_public_key` (header `0x25`) and watch the DM-in for the
+32-byte reply. Built and smoke-tested with no controller present (connect never completes, clean cleanup); the
+live run needs the controller held in pairing. If it connects and the SPL replies its public key, the remaining
+steps are the host X25519 + the `pair_ecdh` send (pkt_id `0x11`, header `0x22`) + the RAM key injection
+(`FUN_0000eb1c`) — all already built in `tools/headset-dev/touchpair`. `tp_hgetpub.sh` wraps the verb with the
+HAL pairing-radio arm and the stack restore.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
