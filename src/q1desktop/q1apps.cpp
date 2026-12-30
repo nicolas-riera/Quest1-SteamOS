@@ -960,8 +960,11 @@ static void win_shown(Window w)
 {
 	Win &v = wins[w];
 	if (!apps.count(v.group)) {
-		if (v.group == w && NothingToShow(v.w, v.h, v.override_redirect)) // (win_configured sees it grow)
+		Lead(wins, w);
+		if (v.group == w && NothingToShow(v.w, v.h, v.override_redirect)) { // (win_configured sees it grow)
+			nameless.Gone(w);
 			return;
+		}
 		if (nameless.Waits(v.group, !window_name(v.group, "").empty(), now_s())) {
 			raise_cover();
 			return;
@@ -1037,11 +1040,14 @@ static void win_gone(Window w)
 	wins.erase(it);
 	nameless.Gone(w);
 	mark(v.group, v.rect());
-	bool more = false;
+	Window more = None;
 	for (auto &e : wins)
-		more = more || e.second.group == v.group;
-	if (!more && apps.count(v.group))
+		if (e.second.group == v.group && (more == None || NothingToShow(wins[more].w, wins[more].h, wins[more].override_redirect)))
+			more = e.first; // (one that has something to show, if there is)
+	if (more == None && apps.count(v.group))
 		apps[v.group].gone_since = now_s();
+	else if (more != None && !apps.count(v.group))
+		nameless.Next(more, now_s()); // (its main window never had a panel: Lead)
 }
 
 static void win_configured(const XConfigureEvent &c)

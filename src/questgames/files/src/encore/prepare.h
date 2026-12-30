@@ -16,8 +16,22 @@
 #include <vector>
 
 namespace encore {
-// Whether no other game than `id` runs. encore-run writes the process of `encore-cli play ID` into the file, which stays when that was killed.
+// Whether a stream or a Windows game runs: after an update of the engine all the games are prepared, some minutes with 550 MB, 150 s after the
+// headset's start (2026-12-30). /proc has 15 letters of a name.
+inline bool played_beside(const std::filesystem::path& proc = "/proc") {
+  std::error_code none;
+  for (std::filesystem::directory_iterator at(proc, none), end; !none && at != end; at.increment(none)) {
+    const std::string pid = at->path().filename().string();
+    if (pid.find_first_not_of("0123456789") != std::string::npos) continue;
+    std::string name;
+    std::getline(std::ifstream(at->path() / "comm"), name);
+    if (name == "vrlink" || name == "streaming_clien" || name.rfind("wineserver", 0) == 0) return true;
+  }
+  return false;
+}
+// Whether no other game than `id` runs, and no stream. encore-run writes the process of `encore-cli play ID` into the file, which stays when that was killed.
 inline bool may_prepare(const std::string& id, const char* runtime = std::getenv("XDG_RUNTIME_DIR"), const std::filesystem::path& proc = "/proc") {
+  if (played_beside(proc)) return false;
   long pid = 0;
   if (runtime) std::ifstream(std::filesystem::path(runtime) / "encore-game") >> pid;
   if (pid <= 0) return true;

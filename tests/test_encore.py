@@ -1593,7 +1593,7 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
     and not beside another game."""
     exe = build_native('#include "encore/prepare.h"\n#include <cstdio>\n' + r"""
     int main(int, char** v) {
-        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr));
+        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr, v[1]));
         for (const auto& w : encore::prepare_words("/g/org.a.b/7", "org.a.b", v[2], "/d", 5)) std::puts(w.c_str());
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
 
@@ -1613,6 +1613,13 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
     for done in ("int install(", "int add("):  # the store's games and those the user brought, once told that they are there
         body = cli[cli.index(done):]
         assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")
+    for n, (name, alone) in enumerate((("bash", True), ("vrlink", False), ("streaming_clien", False), ("wineserver64", False), ("wine", True))):
+        proc = tmp_path / ("proc%d" % n)
+        for pid, comm in (("1", "systemd"), ("x", "vrlink"), ("812", name)):
+            (proc / pid).mkdir(parents=True)
+            (proc / pid / "comm").write_text(comm + "\n")
+        (proc / "813").mkdir()  # (it went)
+        assert subprocess.run([exe, str(proc), ""], stdout=subprocess.PIPE, text=True, check=True).stdout.startswith("%d" % alone), name  # a stream, a Windows game
 
 
 def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
