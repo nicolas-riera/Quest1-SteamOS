@@ -256,12 +256,13 @@ q1_soa_density(const struct q1_soa *o, const uint8_t *mask, int row, int from, i
 
 //! q1_page_mask of each vertex
 static inline void
-q1_soa_page_mask(const struct q1_soa *f, const float r[4], uint8_t *restrict mask, int n)
+q1_soa_page_mask(const struct q1_soa *f, const float r[4], float w, float h, uint8_t *restrict mask, int n)
 {
 	const float *restrict u0 = f->u0, *restrict u1 = f->u1, *restrict v0 = f->v0, *restrict v1 = f->v1;
-	const float a = r[0], b = r[1], d = r[2], e = r[3];
+	const float a = r[0], b = r[1], d = r[2], e = r[3], jx = Q1_PAGE_JOIN / w, jy = Q1_PAGE_JOIN / h;
+	const float ia = a + jx, ib = b + jy, id = d - jx, ie = e - jy;
 	for (int i = 0; i < n; i++) {
-		const uint32_t in = (u0[i] >= a) & (u1[i] <= d) & (v0[i] >= b) & (v1[i] <= e);
+		const uint32_t in = (u0[i] >= ia) & (u1[i] <= id) & (v0[i] >= ib) & (v1[i] <= ie);
 		mask[i] = (uint8_t)((u1[i] <= a ? 1u : 0u) | (u0[i] >= d ? 2u : 0u) | (v1[i] <= b ? 4u : 0u) | (v0[i] >= e ? 8u : 0u) |
 		                    (in ? 16u : 0u));
 	}

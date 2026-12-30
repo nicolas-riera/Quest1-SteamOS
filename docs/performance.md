@@ -4,6 +4,35 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-30: the dark line on Steam's page, the part of it that was left (#256)
+
+The owner still saw a thin black rectangle that moves with the head on a version that has the fix of 2026-12-26 (below). With the head still, pictures of the panels
+had shown none. It was looked for on the PC this time, with a head that turns.
+
+**Cause.** The warp draws the page's cells with two shaders: the cells across the rectangle, whose shader joins the frame's part of the page to its own texture without a line, and
+those inside of it, whose shader knows of no join. A cell counted as inside from the rectangle's edge on. But the layer leaves the page out only from 2 to 3 of the frame's pixels inside of that
+edge, and a tap reads half a pixel further: a cell whose side fell into those 3.5 pixels had the join in it and the shader without it. The page was then as dark there as before
+the first fix. Which cells these are changes with every turn of the head, so pieces of the rectangle's outline came, went and slid along.
+
+**Fix** (`Q1_PAGE_JOIN`, `quest1_page.h`): a cell is inside only from 3.5 pixels of the frame inside of the rectangle. The shaders are the same.
+
+`test_page_join.c` goes the whole way of a warp on Mesa's software Vulkan: a panel of one gray, flat and bent, the frame with the hole, the turned grid, the cells' lists, the committed shader. With the
+warp's own mesh (`warp_build_mesh`, taken out of its file for the measurement) and the head turned by 0 to 3 degrees since the frame:
+
+| A gray of 150, 2808 pictures | Before | Now |
+| --- | ---: | ---: |
+| darkest value on the join | 130 | 150 |
+| pictures with a line | 2796 | 0 |
+| length of the outline that is dark: mean, most | 3 %, 32 % | 0 |
+
+What it adds: 9 of the 1600 cells of a panel (0.5 % of its pixels) go to the other shader. The GPU's time was not measured.
+
+What is ruled out: a gap between the two that opens as the head turns. The page's place is taken from the place in the frame's buffer, so both are turned by the same grid, with the same rotation, for each colour; a
+step to the side moves neither (the warp turns only).
+
+Not checked yet: worn, and pictures of the panels with the head moving. Left: the picture for the PC (the spectator's shader) still joins the two the old way.
+
+
 ## 2026-12-27: what all of it gives a PC game
 
 Old and new by turns, one start of Steam and SteamVR each, panels on, nobody wearing the headset, menus closed for 90 s, beside a program that only looks like a game: **1217 -> 1512 MB available**. The menu
@@ -930,7 +959,7 @@ of the stored value: in linear light much less than half, while the page's own t
 rectangle and the pixels at that place: the stored value is taken whole, then its part of the light. `test_lift_shaders.c` draws an even gray panel over the join: 58
 variants, one gray everywhere, where the shader before gave a darker line.
 
-Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size.
+Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size. And a part of the line, found on 2026-12-30 (above).
 
 ## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
 
