@@ -1,0 +1,46 @@
+#version 450
+// Set 1 has one of everything, and nobody binds it. A loop runs as often as a buffer of it says: zero times, or the GPU is
+// lost. Writes first, reads after, so that what may be written is not what is read. The sum goes to set 0, which is bound.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer Out { uint answer[]; };
+layout(set = 1, binding = 0) uniform Count { uint count; vec4 rest[255]; };
+layout(set = 1, binding = 1) uniform Offset { uvec4 with_offset; };
+layout(set = 1, binding = 2) buffer Stored { uint stored[]; };
+layout(set = 1, binding = 3) buffer Stored2 { uint stored_with_offset[]; };
+layout(set = 1, binding = 4) uniform sampler2D flat_[3];
+layout(set = 1, binding = 5) uniform sampler2DArray layers;
+layout(set = 1, binding = 6) uniform samplerCube cube;
+layout(set = 1, binding = 7) uniform sampler3D volume;
+layout(set = 1, binding = 8) uniform sampler1D line;
+layout(set = 1, binding = 9) uniform isampler2D signed_;
+layout(set = 1, binding = 10) uniform usampler2DArray unsigned_;
+layout(set = 1, binding = 11) uniform sampler2DShadow shadow;
+layout(set = 1, binding = 12) uniform texture2D alone;
+layout(set = 1, binding = 13) uniform sampler its_sampler;
+layout(set = 1, binding = 14) uniform samplerBuffer texels;
+layout(set = 1, binding = 15) uniform usamplerBuffer utexels;
+layout(set = 1, binding = 16, r32ui) uniform uimage2D image;
+layout(set = 1, binding = 17, rgba16f) uniform image2DArray image_layers;
+layout(set = 1, binding = 18, r32ui) uniform uimageBuffer image_texels;
+layout(set = 1, binding = 19) uniform sampler2DMS samples;
+void main() {
+	stored[5] = 7;
+	stored_with_offset[6] = 9;
+	imageStore(image, ivec2(0), uvec4(11));
+	imageStore(image_layers, ivec3(0), vec4(1));
+	imageStore(image_texels, 3, uvec4(13));
+	memoryBarrier();
+	barrier();
+	uint sum = 0;
+	for (uint i = 0; i < count; i++)
+		sum += 1000;
+	vec4 v = rest[254] + texture(layers, vec3(0.5)) + texture(cube, vec3(1, 0, 0)) + texture(volume, vec3(0.5)) + texture(line, 0.5) +
+	         texture(sampler2D(alone, its_sampler), vec2(0.5)) + texelFetch(texels, 9) + texelFetch(samples, ivec2(0), 2);
+	for (int i = 0; i < 3; i++)
+		v += texture(flat_[i], vec2(0.5));
+	v.xyz *= 256; // the fourth is the 1 of a format without it
+	sum += uint(v.x + v.y + v.z) + with_offset.x + uint(texture(signed_, vec2(0.5)).x) + texture(unsigned_, vec3(0.5)).x + texelFetch(utexels, 77).x;
+	answer[0] = sum;
+	answer[1] = 42;
+	answer[2] = uint(100 * texture(shadow, vec3(0.5, 0.5, 0.5)));
+}
