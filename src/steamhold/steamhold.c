@@ -14,6 +14,10 @@
 // The wait must be in the caller. A first version returned at once and closed 3 s later from a thread: vrserver, which
 // tries to reach Steam again every 0.5 s, got the old library back with its old state instead of a fresh one, and one of
 // Steam's own threads crashed in it at the second restart.
+//
+// The objects that Steam's library handed out go a step earlier, in SteamAPI_Shutdown itself, and the main thread may be about to use one: it
+// tells Steam's statistics of a session that ends (vrserver+0x116bb8, a call through an object that is gone) as Steam does. 3 times in 15 restarts
+// of Steam, 2026-12-30. So SteamAPI_Shutdown is held for a moment too, before it does anything.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <link.h>
@@ -21,6 +25,7 @@
 #include <unistd.h>
 
 #define HOLD_US 100000
+#define USED_US 300000 //!< for what the main thread still does with Steam as Steam goes
 
 typedef int (*dlclose_fn)(void *);
 
@@ -38,4 +43,12 @@ __attribute__((visibility("default"))) int dlclose(void *handle)
 	if (is_steamclient(handle))
 		usleep(HOLD_US);
 	return ((dlclose_fn)dlsym(RTLD_NEXT, "dlclose"))(handle);
+}
+
+__attribute__((visibility("default"))) void SteamAPI_Shutdown(void)
+{
+	void (*next)(void) = (void (*)(void))dlsym(RTLD_NEXT, "SteamAPI_Shutdown");
+	usleep(USED_US);
+	if (next)
+		next();
 }

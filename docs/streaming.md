@@ -2863,6 +2863,11 @@ The remedy is `src/steamhold`, preloaded into vrserver by `steamvr-q1`: before a
 in the thread that asked, so that a call that was under way returns first. Valve's binaries are not changed, every other library
 is closed as before. `test_steamhold.c` plays the two threads with a library of its own: it crashes with glibc's `dlclose`.
 
+**The objects go before the library does** (2026-12-30). vrserver still died at 3 of 15 Steam restarts, as it handed SteamVR's statistics of a session that ends to
+Steam: a call through an object of Steam's (vrserver `+0x116bb8`) that `SteamAPI_Shutdown` had taken back on the other thread, which stood in the wait above. The dumps
+showed another place, a jump into some library: the handler of the signal was Steam's too, and gone. `SteamAPI_Shutdown` is now held for 300 ms before it does anything.
+Steam restarted 30 times in a row after that, on the headset: the same vrserver all along. The test has a thread that still uses the object as another one shuts Steam down.
+
 **The wait has to be in the caller.** A first version returned at once and closed 3 s later from a thread. vrserver looks for the
 new Steam every 0.5 s: it got the old library again, with its old state, instead of a fresh copy, and one of Steam's worker
 threads crashed in it at the second restart. That crash is also what broke Steam's shared memory (docs/frame-mode.md, "What
