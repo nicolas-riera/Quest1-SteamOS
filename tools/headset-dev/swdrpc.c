@@ -486,14 +486,21 @@ int main(int argc,char**argv){
         int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
         printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
         cm_run(); usleep(50000);
-        /* connect: blocking retry loop, so give it a long poll budget */
-        uint32_t r_con=0;
-        g_call_polls = 200000;
-        int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
-        g_call_polls = 4000;
-        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
-               lo,hi,retries,h1,r_con,(int32_t)r_con);
-        if(h1 && r_con==0){
+        /* retries==0 => SKIP the connect: the pairing packet (ring FUN_00012440) does not
+         * need a connection, and the Q1/Q3 pair paths do NOT dmm_connect. Test sending the
+         * pubkey request straight to the advertising controller (dev = devid arg). */
+        int skipc = (retries==0);
+        uint32_t r_con=0; int h1=0;
+        if(!skipc){
+            g_call_polls = 200000;
+            h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+            g_call_polls = 4000;
+            printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+                   lo,hi,retries,h1,r_con,(int32_t)r_con);
+        } else {
+            printf("SKIP connect (retries=0): sending pubkey to advertising dev=0x%02x\n", devid);
+        }
+        if(skipc || (h1 && r_con==0)){
             printf("*** DM-CONNECTED ***\n");
             const uint32_t RXH=0x13324;    /* FUN_00013324(reg,flag,data,len) host push (0x90/0x7d...) */
             const uint32_t RXH2=0x133d4;   /* FUN_000133d4(reg,data,len) host push (0x8f DM data)      */
@@ -502,6 +509,14 @@ int main(int argc,char**argv){
             uint32_t hw=mem_read(0x2000b084,&o)&0xffu;    /* DAT_00011fb0(0x2000af7c)+0x108 = handle */
             uint32_t send_dev = devid ? devid : hw;
             printf("conn-state@2000a1b0=0x%08x  handle@2000b084=0x%02x  -> send dev=0x%02x\n", st, hw, send_dev);
+            /* dump the connection / device region to locate the real device handle */
+            printf("-- conn/device region --\n");
+            for(uint32_t a=0x2000b060;a<0x2000b0a8;a+=16){ int o0,o1,o2,o3;
+                printf("  %08x: %08x %08x %08x %08x\n", a,
+                    mem_read(a,&o0),mem_read(a+4,&o1),mem_read(a+8,&o2),mem_read(a+12,&o3)); }
+            for(uint32_t a=0x2000a1a8;a<0x2000a1f0;a+=16){ int o0,o1,o2,o3;
+                printf("  %08x: %08x %08x %08x %08x\n", a,
+                    mem_read(a,&o0),mem_read(a+4,&o1),mem_read(a+8,&o2),mem_read(a+12,&o3)); }
             /* Phase A: what the controller sends on its own after connect (negotiation) */
             printf("-- pre-send capture --\n");
             rx_capture(RXH, RXH2, 6, "pre");
@@ -529,6 +544,28 @@ int main(int argc,char**argv){
             printf("-- post-send capture --\n");
             cm_halt();
             rx_capture(RXH, RXH2, 10, "post");
+            /* Phase B2: the ring send (FUN_00012440) may not drain on an active DM link.
+             * Try the DIRECT DM data send FUN_00010f44(dev, pkt_id, len, data) with the
+             * full 52-byte app payload built inline: 20-byte header (bytes 0x10-0x11 =
+             * 2000 LE, byte 0x13 = tag 0x12) + 32-byte public key. */
+            {
+                const uint32_t SEND2=0x10f44;
+                cm_halt();
+                uint32_t sp2=0; cm_reg_read(13,&sp2);
+                uint32_t dp=(sp2-0x120)&~3u;
+                uint8_t fp[52]; memset(fp,0,sizeof fp);
+                fp[0x10]=0xD0; fp[0x11]=0x07;   /* reply timeout 2000 (LE) */
+                fp[0x13]=0x12;                  /* tag */
+                for(int i=0;i<32;i++) fp[0x14+i]=(uint8_t)(0xB0+i); /* dummy pubkey */
+                for(int i=0;i<13;i++){ uint32_t w; memcpy(&w,fp+4*i,4); mem_write(dp+4u*i,w); }
+                uint32_t r2=0;
+                int h2=cm_call(SEND2, send_dev, 0 /*pkt_id*/, 52, dp, TRAP, &r2);
+                printf("send-direct FUN_00010f44(dev=0x%02x,pkt_id=0,len=52,payload): hit=%d R0=0x%08x\n",
+                       send_dev,h2,r2);
+                printf("-- post-direct capture --\n");
+                cm_halt();
+                rx_capture(RXH, RXH2, 10, "pdir");
+            }
             /* Phase C: does the link survive the request, or did the controller reject it?
              * Poll the connection state a few times; a drop from 0x10989/0x1077d to another
              * value means the controller tore the connection down (a rejection signal). */
