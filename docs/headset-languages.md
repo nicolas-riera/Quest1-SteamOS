@@ -19,6 +19,10 @@ unreadable file gives English. No right-to-left language.
 | The desktop's overlay name | `steamos-nested-desktop` | at the desktop's next start |
 | The microphones' names | `holo-audio start` writes `/etc/pipewire/pipewire.conf.d/59-quest1-mic-names.conf`: PipeWire's `node.rules` give our nodes these names (no file in English) | at the next start of the headset |
 
+**The Quest games** (2026-12-29). All of them were in English (worn): a game asks the system for its language, and the engine answered with the system's locale, which Steam leaves at en_US. `encore-cli` now reads Steam's language as above at each start and hands it over as Horizon OS's
+tag, "fr-FR" (`src/questgames/files/src/encore/language.h`, `VENTURE_LOCALE`): to Java's locale, Meta's platform, and Android's `AConfiguration`, which said en-US on any headset (patch 61). The values reach the engine [M]; which of the installed games are translated is not listed.
+A language that Steam has and the games do not know leaves them at the system's. A game that wrote its language down at its first start keeps that one until it is changed in its own settings.
+
 **Adding a text**: its key in `en.json` and in the 29 files; `tests/test_headset_languages.py` fails until they are there
 and match what the surface says in English.
 

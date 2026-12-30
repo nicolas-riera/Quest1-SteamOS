@@ -1,7 +1,7 @@
 --- a/drivers/gpu/msm/kgsl_iommu.c
 +++ b/drivers/gpu/msm/kgsl_iommu.c
-@@ -543,6 +543,32 @@
- 	return 0;
+@@ -415,14 +415,41 @@
+ 	mutex_unlock(&device->mutex);
  }
  
 +#define KGSL_MAP_RETRIES 8
@@ -30,24 +30,50 @@
 +	msleep(5);
 +}
 +
- static int _iommu_map_sg_sync_pc(struct kgsl_pagetable *pt,
- 		uint64_t addr, struct kgsl_memdesc *memdesc,
- 		struct scatterlist *sg, int nents,
-@@ -550,8 +576,9 @@
+ static int _iommu_map_sync_pc(struct kgsl_pagetable *pt,
+ 		struct kgsl_memdesc *memdesc,
+ 		uint64_t gpuaddr, phys_addr_t physaddr,
+ 		uint64_t size, unsigned int flags)
  {
  	struct kgsl_iommu_pt *iommu_pt = pt->priv;
- 	size_t mapped;
 -	int ret;
+-
 +	int ret, tries = 0;
- 
++
 +retry:
  	ret = _lock_if_secure_mmu(memdesc, pt->mmu);
  	if (ret)
  		return ret;
-@@ -564,6 +591,21 @@
+@@ -434,6 +461,12 @@
+ 	_iommu_sync_mmu_pc(false);
  
  	_unlock_if_secure_mmu(memdesc, pt->mmu);
++
++	/* Quest 1: a guard page too may need a table (_iommu_map_sg_sync_pc) */
++	if (ret == -ENOMEM && tries++ < KGSL_MAP_RETRIES) {
++		_iommu_reclaim_for_tables(size);
++		goto retry;
++	}
  
+ 	if (ret) {
+ 		KGSL_CORE_ERR("map err: 0x%016llX, 0x%llx, 0x%x, %d\n",
+@@ -550,8 +583,9 @@
+ {
+ 	struct kgsl_iommu_pt *iommu_pt = pt->priv;
+ 	size_t mapped;
+-	int ret;
+-
++	int ret, tries = 0;
++
++retry:
+ 	ret = _lock_if_secure_mmu(memdesc, pt->mmu);
+ 	if (ret)
+ 		return ret;
+@@ -563,6 +597,21 @@
+ 	_iommu_sync_mmu_pc(false);
+ 
+ 	_unlock_if_secure_mmu(memdesc, pt->mmu);
++
 +	/*
 +	 * Quest 1: the page tables come from the atomic reserve (the SMMU driver
 +	 * fills them under a spinlock), which a burst of allocations empties
@@ -62,7 +88,6 @@
 +	if (mapped != 0 && tries != 0)
 +		pr_info_ratelimited("kgsl: %llu KB mapped on try %d, the atomic reserve was empty\n",
 +			memdesc->size >> 10, tries + 1);
-+
+ 
  	if (mapped == 0) {
  		KGSL_CORE_ERR("map sg err: 0x%016llX, %d, %x, %zd\n",
- 			addr, nents, flags, mapped);

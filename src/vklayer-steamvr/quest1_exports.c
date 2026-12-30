@@ -147,8 +147,7 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const V
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                      const VkAllocationCallbacks *alloc, VkDevice *out)
 {
-	const struct x_table *t = x_find(&x_instances, pd);
-	return ((PFN_vkCreateDevice)vkGetInstanceProcAddr(t ? t->handle : last_instance, "vkCreateDevice"))(pd, ci, alloc, out);
+	return ((PFN_vkCreateDevice)vkGetInstanceProcAddr(instance_of(pd), "vkCreateDevice"))(pd, ci, alloc, out);
 }
 EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *alloc)
 {

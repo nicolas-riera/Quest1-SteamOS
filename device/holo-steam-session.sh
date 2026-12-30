@@ -6,8 +6,8 @@
 #   steam-screen.service  shows the Steam screen in VR (xscreen); the Monado target keeps the
 #                     panels off while the proximity sensor says the headset is not worn
 # The webhelper's GPU process (Chromium) renders on the Adreno: ANGLE Vulkan through libhybris, with
-# X11 presentation by quest1_vkshim (docs/steam-gpu.md). QUEST1_STEAM_GPU=0 in steam.service's
-# environment goes back to Mesa llvmpipe.
+# X11 presentation by quest1_vkshim (docs/steam-gpu.md). QUEST1_STEAM_GPU=0 and
+# QUEST1_FREEDRENO=0 in steam.service's environment go back to Mesa llvmpipe.
 # Remote Play encodes on the headset's venus encoder: /dev/video-enc0 (the Frame's node name) and
 # libquest1_v4l2.so preloaded into the client, which turns Steam's mainline V4L2 calls into what the
 # downstream msm_vidc driver takes (src/v4l2shim, docs/streaming.md). The same library has the decoder
@@ -138,7 +138,8 @@ WRAP
 	# Adreno Vulkan driver from those trees (2026-12-27: without them the container's
 	# vkCreateInstance failed and STRAFE died in dxgi.dll). /usr/local stays visible as
 	# /run/host/usr/local; quest1_vkredirect maps the shim path there.
-	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
+	# /opt/hybris: what a game preloads from there (src/steamgames/q1-proton)
+	export PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex:/opt/hybris
 fi
 # Remote Play's hardware encoder (CGameStreamVideoStageV4L2 on /dev/video-enc0) through the msm_vidc translation
 [ -f /usr/local/lib/libquest1_v4l2.so ] && export LD_PRELOAD=/usr/local/lib/libquest1_v4l2.so${LD_PRELOAD:+:$LD_PRELOAD}
@@ -159,6 +160,11 @@ if { [ -e /etc/steamos-oobe-image ] || ! grep -qs '"AccountName"' "$users"; } &&
 	while [ $n -lt 60 ] && ! pgrep -x vrcompositor >/dev/null; do sleep 0.5; n=$((n + 1)); done
 	sleep 1
 fi
+# OpenGL on the GPU for the client and all that it starts, its games in their containers too (device/holo-freedreno.sh, which has the
+# environment that takes; docs/freedreno-kgsl.md). After the paths above: it adds its own behind them. QUEST1_FREEDRENO=0 here
+# keeps the system's llvmpipe, in a game's launch options for that game.
+gl=/usr/local/bin/quest1-freedreno-run
+[ -x $gl ] || gl=
 # exit status 42 = "restart me" (after a self-update), as steam.sh handles it
 while :; do
 	args=("$@")
@@ -171,7 +177,7 @@ while :; do
 		args=()
 		for a in "$@"; do [ "$a" = -skipinitialbootstrap ] || args+=("$a"); done
 	fi
-	$S/steamrtarm64/steam "${args[@]}"
+	$gl $S/steamrtarm64/steam "${args[@]}"
 	rc=$?
 	[ $rc -eq 42 ] || exit $rc
 	echo "steam-q1: client asked for a restart"
@@ -181,9 +187,12 @@ chmod 755 /usr/local/bin/steam-q1
 
 # DXVK-Sarek, when it is installed, as a compatibility tool of its own. Steam's Proton
 # folder stays untouched: a bind mount there left Steam unable to replace that Proton
-# (EBUSY, 2026-12-27). Nothing in this repository installs Sarek; without the DLLs this
+# (EBUSY, 2026-12-27). Without Sarek's DLLs (src/steamgames/dxvk, in a release's archive) this
 # only takes down a bind mount an earlier start left behind. 32-bit games load i386-windows.
-# A Windows game uses the tool only when Steam is told to run it with "Proton with DXVK-Sarek".
+# Steam reads the list of tools as it starts, and gets Proton itself with the first Windows game: the tool was missing until
+# the next start of Steam, and that game ran without our settings (worn, 2026-12-29). So it is there from the start, without
+# Proton's files, and q1-steamui-patch has it filled (--if-new, as Steam's user) once Steam has Proton, or a new version of it. The
+# same program makes it what a Windows game runs with, unless somebody chose another.
 cat > /usr/local/bin/quest1-sarek-tool <<'EOF'
 #!/bin/sh
 # Proton reads DXVK from the directory of the proton script it was started with
@@ -195,7 +204,9 @@ cat > /usr/local/bin/quest1-sarek-tool <<'EOF'
 set -eu
 STEAM=/home/steamos/.local/share/Steam
 SAREK=/usr/local/share/quest1/dxvk-sarek
-TOOL=$STEAM/compatibilitytools.d/quest1-sarek
+GAMES=/usr/local/share/quest1/games
+LISTED=$STEAM/compatibilitytools.d/quest1-sarek
+TOOL=$STEAM/.quest1-sarek.new # made here and put in place whole: Steam and a game may be reading the other
 
 # A failure here (disk full, a missing file, a read error, the unit's time limit) costs only this tool, never Steam: say
 # so once in the journal. Steam lists a tool by its compatibilitytool.vdf, written last but perhaps cut short (disk
@@ -204,10 +215,11 @@ report() {
 	rc=$?
 	[ "$rc" -ne 0 ] || return 0
 	echo "quest1-sarek-tool: failed (status $rc), no \"Proton with DXVK-Sarek\" until a later Steam start" >&2
-	rm -f "$TOOL/compatibilitytool.vdf" || true
-	[ ! -d "${TOOL%/*}" ] || chown steamos:steamos "${TOOL%/*}" || true
+	[ "${1:-}" = --if-new ] || rm -f "$LISTED/compatibilitytool.vdf" || true
+	rm -rf "$TOOL" || true
+	[ ! -d "${LISTED%/*}" ] || chown steamos:steamos "${LISTED%/*}" || true
 }
-trap report EXIT
+trap 'report "${1:-}"' EXIT
 trap 'exit 124' HUP INT TERM
 
 unmount_old() {
@@ -261,30 +273,71 @@ fill_dxvk() {
 	done
 }
 
-unmount_old
+# The whole tool, from the Proton there is.
+fill() {
+	mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
+	cp "$PROTON/proton" "$TOOL/proton"
+	cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
+	chmod 755 "$TOOL/proton"
+	# What a game needs on this headset is set by q1-proton, which then starts Proton's script (src/steamgames)
+	if [ -f "$GAMES/q1-proton" ]; then
+		cp "$GAMES/q1-proton" "$TOOL/q1-proton"
+		chmod 755 "$TOOL/q1-proton"
+		sed 's|"/proton |"/q1-proton |' "$PROTON/toolmanifest.vdf" > "$TOOL/toolmanifest.vdf"
+	fi
+	# A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
+	if [ -d "$PROTON/__pycache__" ]; then
+		mkdir -p "$TOOL/__pycache__"
+		link_missing "$PROTON/__pycache__" "$TOOL/__pycache__"
+	fi
+	link_missing "$PROTON" "$TOOL"
+	link_missing "$PROTON/files" "$TOOL/files"
+	link_missing "$PROTON/files/lib" "$TOOL/files/lib"
+	link_missing "$PROTON/files/lib/wine" "$TOOL/files/lib/wine"
+	link_missing "$PROTON/files/lib/wine/dxvk" "$TOOL/files/lib/wine/dxvk"
+	fill_dxvk aarch64-windows
+	fill_dxvk i386-windows
+	[ ! -f "$PROTON/version" ] || cp "$PROTON/version" "$TOOL/made-from"
+}
+
+[ "${1:-}" = --if-new ] || unmount_old
 [ -f "$SAREK/aarch64-windows/dxgi.dll" ] && [ -f "$SAREK/i386-windows/d3d9.dll" ] || exit 0
 PROTON=
 for P in "$STEAM"/steamapps/common/Proton*; do
-	[ -x "$P/proton" ] && [ -d "$P/files/lib/wine/dxvk" ] && PROTON=$P
+	# (the one for arm64: Steam can have others, for x86)
+	[ -x "$P/proton" ] && [ -d "$P/files/lib/wine/dxvk/aarch64-windows" ] && PROTON=$P
 done
-[ -n "$PROTON" ] || exit 0
-rm -rf "$TOOL"
-mkdir -p "$TOOL/files/lib/wine/dxvk/aarch64-windows" "$TOOL/files/lib/wine/dxvk/i386-windows"
-cp "$PROTON/proton" "$TOOL/proton"
-cp "$PROTON/toolmanifest.vdf" "$TOOL/toolmanifest.vdf"
-chmod 755 "$TOOL/proton"
-# A real __pycache__, so Python does not write bytecode into Steam's Proton folder.
-if [ -d "$PROTON/__pycache__" ]; then
-	mkdir -p "$TOOL/__pycache__"
-	link_missing "$PROTON/__pycache__" "$TOOL/__pycache__"
+# whole: "4", or "6" with an update that has not begun
+if [ -n "$PROTON" ] && [ -f "$STEAM/steamapps/appmanifest_4628740.acf" ] &&
+	! grep -q '"StateFlags"[[:space:]]*"[46]"' "$STEAM/steamapps/appmanifest_4628740.acf"; then
+	[ "${1:-}" != --if-new ] || exit 0
+	PROTON=
 fi
-link_missing "$PROTON" "$TOOL"
-link_missing "$PROTON/files" "$TOOL/files"
-link_missing "$PROTON/files/lib" "$TOOL/files/lib"
-link_missing "$PROTON/files/lib/wine" "$TOOL/files/lib/wine"
-link_missing "$PROTON/files/lib/wine/dxvk" "$TOOL/files/lib/wine/dxvk"
-fill_dxvk aarch64-windows
-fill_dxvk i386-windows
+if [ "${1:-}" = --if-new ]; then
+	[ -n "$PROTON" ] || exit 0
+	! cmp -s "$PROTON/version" "$LISTED/made-from" || exit 0
+fi
+rm -rf "$TOOL"
+if [ -n "$PROTON" ]; then
+	fill
+elif [ -f "$GAMES/q1-proton" ]; then
+	# Steam reads this as it starts too: what Proton 11.0-3's has, so that the runtime it wants comes with it
+	mkdir -p "$TOOL"
+	cp "$GAMES/q1-proton" "$TOOL/q1-proton"
+	chmod 755 "$TOOL/q1-proton"
+	cat > "$TOOL/toolmanifest.vdf" <<'VDF'
+"manifest"
+{
+  "version" "2"
+  "commandline" "/q1-proton %verb%"
+  "require_tool_appid" "4185400"
+  "use_sessions" "1"
+  "compatmanager_layer_name" "proton"
+}
+VDF
+else
+	exit 0
+fi
 cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
 "compatibilitytools"
 {
@@ -300,7 +353,13 @@ cat > "$TOOL/compatibilitytool.vdf" <<'VDF'
   }
 }
 VDF
-chown -R steamos:steamos "$STEAM/compatibilitytools.d"
+chown -R steamos:steamos "$TOOL"
+mkdir -p "${LISTED%/*}"
+chown steamos:steamos "${LISTED%/*}"
+rm -rf "$TOOL.old"
+[ ! -e "$LISTED" ] || mv "$LISTED" "$TOOL.old"
+mv "$TOOL" "$LISTED"
+rm -rf "$TOOL.old"
 EOF
 chmod 755 /usr/local/bin/quest1-sarek-tool
 rm -f /usr/local/bin/quest1-bind-sarek
@@ -794,7 +853,7 @@ BindReadOnlyPaths=/usr/share/quest1/steam-dt-model:/sys/firmware/devicetree/base
 Environment=QUEST1_STEAM_VR=1 QUEST1_STEAM_CEF_ARGS=
 Environment="MESA_EXTENSION_OVERRIDE=-GL_EXT_memory_object -GL_EXT_memory_object_fd -GL_EXT_semaphore -GL_EXT_semaphore_fd"
 # Games inherit this: Proton's container must see the Android partitions libhybris loads (docs/games-scouting.md).
-Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex
+Environment=PRESSURE_VESSEL_FILESYSTEMS_RO=/system:/vendor:/apex:/opt/hybris
 # -pipewire: Remote Play captures the screen through the ScreenCast portal (q1screencast above), not with OpenGL
 # -skipinitialbootstrap, as the Frame's RUNSTEAM.sh: the client is already installed (the image's), so it starts
 # without asking Valve's servers first and its first-boot setup (Wi-Fi, then login) runs offline. Without it a fresh

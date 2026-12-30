@@ -118,6 +118,18 @@ is in the **Advanced view**, in three groups:
   0.3 ms for the game and 0.1 for SteamVR with the GPU 70 % busy: a Quest game's drawing is on another queue than the one SteamVR times, and Monado puts the picture together.
   Beside the kernel's counter over the same 7 s: on the dashboard 38 % and `GPU 4.2` to `4.4 MS` of 11.1, in Beat Saber 63 % and `8.4` to `9.0 MS` of 13.9. The line `REPROJ` is still SteamVR's count: 30 to 57 % in that game while the
   layer counted 1 to 19 repeated pictures in 5 s, so it says little for a Quest game.
+- **2026-12-29: the Frame's own mangoapp** ("couldn't you just make the MangoHud that Steam includes work?"). gamescope does not run here, but mangoapp needs little of it: a System V message for each frame, and somebody
+  who puts its window over the game. `q1-perfhud` does both (`src/q1perfhud/mangoapp.h`): it starts mangoapp on a display of its own (Xvfb) with Steam's `mangohud.conf`, tells it of SteamVR's frames four times a second in one go, and its window,
+  see-through as it is, is the overlay's texture. So the four levels look as on a Frame; what q1-perfhud drew stays for a headset that does not have mangoapp yet, or where it does not start.
+  - The program and eleven libraries it was made with (its C library too, Holo's is older) come from the Frame's image, 7.5 MB, some 10 MB of its chunks (`installer/sources.json`, `frame_hud`; `installer/parts.py`, `frame_hud()`), into
+    `/usr/lib/quest1/mangoapp`. An install goes on without them, and the headset gets them later by itself.
+  - The chip: MangoHud knows this GPU's driver (kgsl) but reads its temperature as 0, since it only looks at files with an underscore in their name, and `temp` has none. It is shown an AMD chip instead: `q1-mangoapp-sys` makes a copy of
+    `/sys/class` in `/run/q1-mangoapp` with such a chip, one processor sensor and the battery, the unit binds it over the real one for these processes alone, and `q1-perfhud` writes the values: the busy time of above, the real clock and temperatures, kgsl's memory.
+  - Its frame times are the panels' periods that each picture was on show. SteamVR counts a game's frame that is a little late twice for the one before and never for itself; our layer shows it in its own time, so each gets its period
+    (`MangoFrames`). In Beat Saber the graph was all spikes without that, with 71 different pictures a second.
+  - What it sets by itself on a Frame (it knows one by its display's name) is added to its file: no fan, no power, no list of network interfaces, FEX's numbers at level 4.
+  - Measured in Beat Saber's menu [M], nobody wearing it: 71.8 pictures a second with the overlay hidden, at levels 3 and 4 and hidden again, 71.4 at level 1; level 3 said 72 FPS, GPU 61 % at 710 MHz and 54 C. All of it costs 7 % of one CPU at level 1, 14 at 2, 16 at 3
+    and 24 at 4 (mangoapp draws on the CPU: 19 to 65 % at its first size, 1280 x 800 ten times a second, so its window is only as large as each level needs), and 130 MB while it is shown, nothing when it is hidden. Not worn yet: its place and size in the view.
 - [H] "Show Perf Overlay in VR" is SteamVR's own graph (`perfcheck/perfGraphInHMD`, `DrawPerfGraph` in
   vrcompositor); nothing to add.
 

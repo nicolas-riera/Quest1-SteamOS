@@ -10,6 +10,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "installer"))
+import parts  # noqa: E402
 import payload  # noqa: E402
 import q1net  # noqa: E402
 
@@ -71,9 +72,16 @@ def ota(src):
     return "%s, %d partitions" % (big_file(src), len(p.parts))
 
 
+def hud(src):
+    """The Frame's performance overlay, whole: taken out of the image as an install does it."""
+    with tempfile.TemporaryDirectory() as t:
+        parts.frame_hud(src, t)
+    return "%d files" % len(src["frame_hud"]["files"])
+
+
 CHECKS = {"holo_rootfs": big_file, "holo_packages": databases, "steam_client": steam, "steam_frame_ota": frame,
           "meta_ota": ota, "hands_v72": ota,
-          "charger_font": small_file, "sense_models": small_file}
+          "charger_font": small_file, "sense_models": small_file, "frame_hud": hud}
 
 
 def main():
@@ -82,8 +90,8 @@ def main():
     bad = 0
     for name, check in CHECKS.items():
         try:
-            print("ok      %-16s %s" % (name, check(src[name])), flush=True)
-        except (q1net.Error, OSError, KeyError, ValueError) as e:
+            print("ok      %-16s %s" % (name, check(src if check is hud else src[name])), flush=True)
+        except (q1net.Error, parts.frame_ota.Error, parts.btrfsread.Error, OSError, KeyError, ValueError) as e:
             bad += 1
             print("%s%s: %s" % ("::error::" if os.environ.get("GITHUB_ACTIONS") else "FAILED  ", name, e), flush=True)
     sys.exit(1 if bad else 0)

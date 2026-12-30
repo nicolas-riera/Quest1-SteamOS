@@ -1,0 +1,48 @@
+What the converter of a game's Java code said is kept while no file that it read has changed (encore/known_answer.h).
+
+diff --git a/src/runtime/java/conversion.cpp b/src/runtime/java/conversion.cpp
+--- a/src/runtime/java/conversion.cpp
++++ b/src/runtime/java/conversion.cpp
+@@ -1,4 +1,5 @@
+ #include "java/conversion.h"
++#include "encore/known_answer.h"
+ 
+ #include <exception>
+ #include <filesystem>
+@@ -15,6 +16,10 @@
+ }
+ bool convert_apk(const ConversionOptions& options, ConvertedApk* output, std::string* error) {
+   try {
++    std::vector<std::string> reads{options.java, paths::utf8(paths::from_utf8(options.tools) / "ready"), options.apk};
++    reads.insert(reads.end(), options.framework_jars.begin(), options.framework_jars.end());
++    reads.insert(reads.end(), options.hierarchy_metadata.begin(), options.hierarchy_metadata.end());
++    const encore::KnownAnswer known(paths::from_utf8(options.cache) / "encore-known", options.package, std::move(reads));
+     // Cache paths can exceed MAX_PATH; the Java converter owns those file
+     // operations. Keep the subprocess result in the system temporary directory.
+     if (!std::filesystem::is_regular_file(paths::from_utf8(options.java)) ||
+@@ -71,13 +76,19 @@
+     args = {paths::utf8(launcher), paths::utf8(request)};
+ #endif
+     const auto output_file = directory / "output.txt";
+-    int code = platform::run_process(args, {"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"},
+-                                     &output_file);
++    const auto kept = known.answer();
++    int code = kept ? kept->code
++                    : platform::run_process(args, {"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"},
++                                            &output_file);
+     std::string report;
+-    if (std::filesystem::exists(result_file)) {
+-      std::ifstream input(result_file);
+-      nlohmann::json result;
+-      input >> result;
++    if (kept || std::filesystem::exists(result_file)) {
++      const std::string text = kept ? kept->text : [&] {
++        std::ifstream input(result_file, std::ios::binary);
++        return std::string{std::istreambuf_iterator<char>(input), {}};
++      }();
++      const auto result = nlohmann::json::parse(text);
++      if (!kept && ((!code && result.at("ready").get<bool>()) || (code == 2 && result.value("translation_complete", false))))
++        known.keep({code, text}, result.at("jar").get<std::string>(), result.value("report", std::string()));
+       report = result.value("report", std::string());
+       if (output) {
+         output->app_jar = result.at("jar").get<std::string>();

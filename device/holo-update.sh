@@ -196,13 +196,14 @@ WantedBy=sysinit.target
 EOF
 
 # --- what an install went on without ----------------------------------------------------------------------------------
-# The pictures of the PS VR2 Sense controllers and the charge screen's font come from servers that never stop an install (installer/parts.py,
+# The pictures of the PS VR2 Sense controllers, the charge screen's font and the Frame's performance overlay come from servers that never stop an install (installer/parts.py,
 # LATER). Until 2026-12-28 a headset whose install met one that did not answer stayed without them until its next update
 cat > $U/quest1-complete.service <<'EOF'
 [Unit]
 Description=Download what the installation had to go on without
 ConditionPathExists=|!/usr/lib/quest1/charger.ttf
 ConditionPathExists=|!/usr/lib/quest1/rendermodels/models.zip
+ConditionPathExists=|!/usr/lib/quest1/mangoapp/mangoapp
 After=network-online.target
 
 [Service]

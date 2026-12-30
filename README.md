@@ -59,12 +59,14 @@ Wi-Fi are driven natively.
 | Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
+| PC games on the headset itself | Experimental: small Windows games installed from Steam, few tried ([pc-games](docs/pc-games.md)) |
+| OpenGL | On the graphics chip, in Steam and in Desktop mode ([freedreno-kgsl](docs/freedreno-kgsl.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
 | Desktop mode | KDE Plasma in VR, apps in their own windows, fastfetch in its terminal ([desktop](docs/desktop.md)) |
 | Spectator | Steam's "share your view" |
 | Access | SSH over USB or Wi-Fi, serial console over USB; from the PC app, the headset's files as a disk and its terminal |
 | Updates | From Steam's settings, on the headset itself; a version that does not start goes back to the one before ([updates](docs/updates.md)) |
-| Languages | The headset's own settings and menus in Steam's language, 29 of them ([headset-languages](docs/headset-languages.md)) |
+| Languages | The headset's own settings and menus in Steam's language, 29 of them, and the Quest games that have it ([headset-languages](docs/headset-languages.md)) |
 
 ### Bonus
 

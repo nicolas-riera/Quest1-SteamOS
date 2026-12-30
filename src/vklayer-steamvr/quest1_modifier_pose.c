@@ -39,6 +39,7 @@
 // as for 2.17.
 enum { QSP_BYTES = 2800 };
 
+#include "../memguard/q1_menuhold.h"
 #include "quest1_pose_mems.h"
 
 static struct
@@ -95,8 +96,11 @@ static void qsp_note_copy(VkDevice device, VkDeviceMemory smem, VkDeviceSize off
 	if (map)
 		memcpy(&layers, map + off, sizeof(layers));
 	static struct q1_pose_app app; // (the render thread's)
-	if (map && q1_pose_app_shows(&app, layers, now_ns()))
-		atomic_store(&qs_app_ns, now_ns()); // (quest1_scanout.c, qs_pictured)
+	if (map && q1_pose_app_shows(&app, layers, now_ns())) {
+		const uint64_t now = now_ns(), before = atomic_exchange(&qs_app_ns, now); // (quest1_scanout.c, qs_pictured)
+		if (menuhold_first_picture(before, now))
+			menuhold_wake_panel(); // SteamVR's "Next up" goes: its page may stand still (q1_menuhold.h)
+	}
 	static uint32_t was = ~0u;
 	static int logged;
 	if (layers != was && logged++ < 4)

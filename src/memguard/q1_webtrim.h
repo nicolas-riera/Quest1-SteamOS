@@ -195,6 +195,23 @@ static inline int short_step(int is_short, long wanted_mb, long avail_mb)
 	return wanted_mb > 0 && (is_short || avail_mb < WEBTRIM_SHORT_MB);
 }
 
+// Its end reads up to 1 GB back from storage. Somebody who goes from one game to the next starts the second within seconds, and that one loaded while the
+// first one's pages came back into the memory it wanted, under the everyday limits as soon as they had: Gorilla Tag, started 4 s after another game, was
+// ended 115 s later, and starts alone with 340 MB to spare (2026-12-29). So the end waits, and a game that starts meanwhile stops it.
+#define SHORT_END_AFTER_S 20
+enum short_run { SHORT_IDLE, SHORT_BEGINS, SHORT_ENDS }; //!< what WEBTRIM_SHORT is doing
+enum short_do { SHORT_NOTHING, SHORT_ON, SHORT_OFF, SHORT_STOP };
+
+//! What to do now. to_short: short_step's; a_game: one runs; cut: an end was stopped half way; no_game_s: for how long none has run
+static inline enum short_do short_next(int is_short, int to_short, int a_game, enum short_run run, int cut, double no_game_s)
+{
+	if (run != SHORT_IDLE)
+		return run == SHORT_ENDS && a_game ? SHORT_STOP : SHORT_NOTHING;
+	if (to_short)
+		return !is_short || cut ? SHORT_ON : SHORT_NOTHING;
+	return is_short && no_game_s >= SHORT_END_AFTER_S ? SHORT_OFF : SHORT_NOTHING;
+}
+
 // What is a danger, by itself and in a game's short time. There, 2000 to 3100 reads a second from storage are how a game gets loaded: a quarter of the
 // size each, and with what is cold on storage. Pistol Whip did that for 40 s with 160 to 250 MB available, then ran at 72 pictures a second.
 struct guard_limits {

@@ -1,0 +1,118 @@
+Encore: a free block holds the address of the next one twice, the second time inverted, so that a game's write into memory that it has freed is seen, and the
+right one is used (docs/quest-games.md, "Written after it was freed"). mimalloc's own check (MI_ENCODE_FREELIST) misses a list and small writes, and costs more.
+mimalloc is under the MIT licence, Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen. The change to it:
+SPDX-License-Identifier: GPL-3.0-or-later
+
+diff --git a/include/mimalloc/internal.h b/include/mimalloc/internal.h
+--- a/include/mimalloc/internal.h
++++ b/include/mimalloc/internal.h
+@@ -823,10 +823,18 @@
+   #else
+   MI_UNUSED(keys); MI_UNUSED(null);
+   block->next = (mi_encoded_t)next;
++  block->next_inverted = ~(mi_encoded_t)next;
+   #endif
+   mi_track_mem_noaccess(block,sizeof(mi_block_t));
+ }
+ 
++// Encore: whether something wrote into a free block since it was put in its list, and what comes after such a block all the same (page.c).
++// Of a page's list, or of a heap's delayed one.
++static inline bool mi_block_is_written(const mi_block_t* block) {
++  return (block->next != ~block->next_inverted);
++}
++mi_block_t* _mi_block_next_written(const mi_page_t* page, mi_heap_t* heap, const mi_block_t* block);
++
+ static inline mi_block_t* mi_block_next(const mi_page_t* page, const mi_block_t* block) {
+   #ifdef MI_ENCODE_FREELIST
+   mi_block_t* next = mi_block_nextx(page,block,page->keys);
+@@ -838,7 +846,7 @@
+   }
+   return next;
+   #else
+-  MI_UNUSED(page);
++  if mi_unlikely(mi_block_is_written(block)) { return _mi_block_next_written(page, NULL, block); }
+   return mi_block_nextx(page,block,NULL);
+   #endif
+ }
+diff --git a/include/mimalloc/types.h b/include/mimalloc/types.h
+--- a/include/mimalloc/types.h
++++ b/include/mimalloc/types.h
+@@ -245,6 +245,7 @@
+ // free lists contain blocks
+ typedef struct mi_block_s {
+   mi_encoded_t next;
++  mi_encoded_t next_inverted;  // Encore: a game that writes into a block that it has given back is found by it
+ } mi_block_t;
+ 
+ #if MI_GUARDED
+diff --git a/src/alloc.c b/src/alloc.c
+--- a/src/alloc.c
++++ b/src/alloc.c
+@@ -66,6 +66,7 @@
+     #endif
+     if (page->free_is_zero) {
+       block->next = 0;
++      block->next_inverted = 0;
+       mi_track_mem_defined(block, page->block_size - MI_PADDING_SIZE);
+     }
+     else {
+@@ -78,7 +79,7 @@
+     memset(block, MI_DEBUG_UNINIT, mi_page_usable_block_size(page));
+   }
+   #elif (MI_SECURE!=0)
+-  if (!zero) { block->next = 0; } // don't leak internal data
++  if (!zero) { block->next = 0; block->next_inverted = 0; } // don't leak internal data
+   #endif
+ 
+   #if (MI_STAT>0)
+@@ -128,6 +129,7 @@
+ #endif
+ 
+ static inline mi_decl_restrict void* mi_heap_malloc_small_zero(mi_heap_t* heap, size_t size, bool zero) mi_attr_noexcept {
++  if (size < sizeof(mi_block_t)) { size = sizeof(mi_block_t); }  // Encore: what a free block holds
+   mi_assert(heap != NULL);
+   mi_assert(size <= MI_SMALL_SIZE_MAX);
+   #if MI_DEBUG
+diff --git a/src/page.c b/src/page.c
+--- a/src/page.c
++++ b/src/page.c
+@@ -317,6 +317,30 @@
+   }
+ }
+ 
++// Encore: whether p can be in a page's list of free blocks, or in a heap's of delayed ones
++static bool mi_is_listed_block(const mi_page_t* page, mi_heap_t* heap, const mi_block_t* p) {
++  if (((uintptr_t)p % MI_INTPTR_SIZE) != 0) return false;
++  if (page == NULL) {
++    if (!mi_is_in_heap_region(p)) return false;
++    const mi_segment_t* const segment = _mi_ptr_segment(p);
++    if (_mi_ptr_cookie(segment) != segment->cookie) return false;
++    page = _mi_segment_page_of(segment, p);
++    if (page->block_size == 0 || mi_page_heap(page) != heap) return false;
++  }
++  const size_t at = (size_t)((uintptr_t)p - (uintptr_t)page->page_start);
++  return (at < (size_t)page->capacity * page->block_size && at % page->block_size == 0);
++}
++
++// The game wrote over one of the two at least. The one that still names a block is right; without any the list ends here, and what followed is lost.
++mi_block_t* _mi_block_next_written(const mi_page_t* page, mi_heap_t* heap, const mi_block_t* block) {
++  mi_block_t* const one = (mi_block_t*)block->next;
++  mi_block_t* const two = (mi_block_t*)~block->next_inverted;
++  const bool is_one = (one != NULL && one != block && mi_is_listed_block(page, heap, one));
++  const bool is_two = (two != NULL && two != block && mi_is_listed_block(page, heap, two));
++  _mi_error_message(EFAULT, "free block written to at %p\n", block);
++  return (is_one == is_two ? NULL : is_one ? one : two);
++}
++
+ // returns true if all delayed frees were processed
+ bool _mi_heap_delayed_free_partial(mi_heap_t* heap) {
+   // take over the list (note: no atomic exchange since it is often NULL)
+@@ -326,7 +350,7 @@
+ 
+   // and free them all
+   while(block != NULL) {
+-    mi_block_t* next = mi_block_nextx(heap,block, heap->keys);
++    mi_block_t* next = (mi_block_is_written(block) ? _mi_block_next_written(NULL, heap, block) : mi_block_nextx(heap,block, heap->keys));
+     // use internal free instead of regular one to keep stats etc correct
+     if (!_mi_free_delayed_block(block)) {
+       // we might already start delayed freeing while another thread has not yet

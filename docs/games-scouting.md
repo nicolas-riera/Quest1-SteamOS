@@ -46,6 +46,8 @@ Wine is already the right shape. What still costs:
 | Ruby | `_isatty` lacks x86 code in ARM64EC Wine [R] | the Quest 2 port's fix, in a Proton we build |
 | WineD3D | Direct3D through OpenGL | host GL is llvmpipe. No way out |
 
+**2026-12-27:** the Direct3D 8 to 11 row below is built and measured: [pc-games.md](pc-games.md).
+
 ### Translation layers
 
 | Game API | Layer that can work here | Status |

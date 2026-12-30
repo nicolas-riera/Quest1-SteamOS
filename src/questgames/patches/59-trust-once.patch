@@ -1,0 +1,18 @@
+The certificates that a game's own code trusts are written once, not at each start (encore/trust_roots.h).
+
+diff --git a/src/runtime/java/app_launcher.cpp b/src/runtime/java/app_launcher.cpp
+--- a/src/runtime/java/app_launcher.cpp
++++ b/src/runtime/java/app_launcher.cpp
+@@ -1,3 +1,4 @@
++#include "encore/trust_roots.h"
+ #include "java/app_launcher.h"
+ 
+ #include <jni.h>
+@@ -159,6 +160,7 @@
+     if (!env->ExceptionCheck() && array) {
+       auto runtime = env->FindClass("com/venture/runtime/RuntimeEnvironment");
+       auto configure = runtime ? env->GetStaticMethodID(runtime, "configure", "([Ljava/lang/String;)V") : nullptr;
++      if (configure) encore::TrustRoots::once(env, runtime);
+       if (configure) env->CallStaticVoidMethod(runtime, configure, array);
+       if (!env->ExceptionCheck()) {
+         auto get = env->GetStaticMethodID(runtime, "get", "()Lcom/venture/runtime/RuntimeEnvironment;");

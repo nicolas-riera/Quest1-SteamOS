@@ -131,7 +131,8 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 		return false;
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->eye >= 0 && e->eye <= 1;
+	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->eye >= 0 && e->eye <= 1 &&
+	                  !(e->own && qs_covered(e->idx, 1u << e->eye));
 	const int eye = ours ? e->eye : 0;
 	const bool link = ours && !e->own;
 	struct q1w_draw d = {.n = n, .first = first, .base = base};

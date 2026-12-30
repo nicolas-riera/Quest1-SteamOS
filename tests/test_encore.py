@@ -127,7 +127,20 @@ def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
     while not ((tmp_path / "ran").exists() and (tmp_path / "ran").read_text()) and time.monotonic() < until:
         time.sleep(0.02)
     assert (tmp_path / "ran").read_text() == "prepare\n"
+    # as the headset starts: the same without Encore's window, and the games are made ready once Steam is open
+    (tmp_path / "lib/encore-cli").write_bytes(b"newest")
+    became = []
+    with monkeypatch.context() as c:
+        assert setup.READY_AFTER_S > 60
+        c.setattr(setup, "READY_AFTER_S", 0)
+        c.setattr(setup, "make_ready", lambda: became.append((engine / "encore-cli").read_bytes()))
+        for _ in range(2):  # and nothing at the next one
+            assert setup.main(["renew"]) == 0 and became == [b"newest"]
+    assert len(asked) == 1
+    # before that, Java's archive of classes. The release's java is no program here: without the archive all goes on
+    assert not (engine / setup.SHARED).exists() and not (engine / (setup.SHARED + ".new")).exists()
     assert setup.main(["remove"]) == 0 and not engine.exists()
+    assert setup.main(["renew"]) == 0 and not engine.exists()  # Encore was never opened: nothing is downloaded by itself
 
 
 @posix
@@ -255,6 +268,69 @@ def test_a_game_gets_the_object_of_its_opengl_context(setup, tmp_path):
     before = jar.read_bytes()
     setup.with_gl(str(jar))
     assert jar.read_bytes() == before
+
+
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_the_engine_takes_over_the_certificates_of_a_start(setup, tmp_path):
+    """The method that writes them has another name, by which the engine calls it (encore/trust_roots.h), and a native one stands in its place."""
+    def java(tool, *args):
+        r = subprocess.run([str(jdk() / tool), *args], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    name, kind = setup.TRUST
+    (tmp_path / "RuntimeEnvironment.java").write_text("""package com.venture.runtime; public final class RuntimeEnvironment { static final long A = 1L << 40;
+        static int before(int a) { return a + 1; } public static void configure() { %s(new RuntimeEnvironment()); System.out.println("configured"); }
+        private static void %s(RuntimeEnvironment e) { try { System.out.println("written " + before(1) + (e != null) + A); } finally { before(2); } }
+        static int after() { return 3; } }""" % (name, name))
+    (tmp_path / "Game.java").write_text("""public class Game { public static void main(String[] a) throws Exception { var c = com.venture.runtime.RuntimeEnvironment.class;
+        if (a.length == 0) { com.venture.runtime.RuntimeEnvironment.configure(); return; }
+        try { com.venture.runtime.RuntimeEnvironment.configure(); } catch (UnsatisfiedLinkError e) { System.out.println("the engine's"); }
+        var m = c.getDeclaredMethod(a[0], c); m.setAccessible(true); m.invoke(null, new Object[] {null}); } }""")
+    assert java("javac", "--release", "11", "-d", "out", "RuntimeEnvironment.java", "Game.java") == (0, "")
+    jar, inside = tmp_path / "half.jar", setup.RUNTIME + ".class"
+    with zipfile.ZipFile(jar, "w") as z:
+        z.write(tmp_path / "out" / inside, inside)
+    (tmp_path / "out" / inside).unlink()
+    run = ["java", "-Xverify:all", "-cp", "half.jar" + os.pathsep + "out", "Game"]
+    assert java(*run) == (0, "written 2true1099511627776\nconfigured\n")
+    setup.with_trust(str(jar))
+    assert java(*run, setup.ONCE) == (0, "the engine's\nwritten 2false1099511627776\n")
+    before = jar.read_bytes()
+    setup.with_trust(str(jar))
+    assert jar.read_bytes() == before
+    # the engine's own half of it speaks of the same two
+    ours = (Path(ROOT) / "src/questgames/files/src/encore/trust_roots.h").read_text(encoding="utf-8")
+    assert all('"%s"' % word in ours for word in (name, kind, setup.ONCE))
+
+
+@posix
+@pytest.mark.skipif(not jdk(), reason="needs a JDK, 21 or newer")
+def test_java_has_an_archive_of_the_classes_of_a_start(setup, tmp_path):
+    """Java takes the classes of its own and of the engine's Java half from it, for those very files and as they are named there."""
+    engine, seen = Path(setup.ENGINE), tmp_path / "Half.java"
+    (engine / setup.SHARED).parent.mkdir(parents=True)
+    (engine / "java/jdk/bin").mkdir()
+    (engine / "java/jdk/bin/java").symlink_to(jdk() / "java")
+    seen.write_text("public class Half { public static void main(String[] a) { System.out.println(new java.util.concurrent.ConcurrentSkipListMap<>()); } }")
+    subprocess.run([str(jdk() / "javac"), "-d", tmp_path / "out", seen], check=True, timeout=120)
+    for name in (setup.FRAMEWORK, "venture-java-bridge.jar"):
+        with zipfile.ZipFile(engine / name, "w") as z:
+            z.write(tmp_path / "out/Half.class", "Half.class" if name == setup.FRAMEWORK else "Other.class")
+    (tmp_path / "lib" / setup.CLASSES).write_text((ENCORE / setup.CLASSES).read_text(encoding="ascii") + "Half\nnot/There\n")
+    setup.share_classes()
+    shared = engine / setup.SHARED
+    assert shared.stat().st_size > 1 << 20 and not (engine / (setup.SHARED + ".new")).exists()
+    path = os.pathsep.join(str(engine / name) for name in (setup.FRAMEWORK, "venture-java-bridge.jar"))
+
+    def start():
+        r = subprocess.run([str(jdk() / "java"), "-XX:+UseSerialGC", "-XX:SharedArchiveFile=%s" % shared, "-Xlog:class+load", "-cp", path, "Half"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "{}" in r.stdout
+        return re.search(r" Half source: (.*)", r.stdout)[1]
+
+    assert "shared objects file" in start()
+    with zipfile.ZipFile(engine / setup.FRAMEWORK, "a") as z:  # another Java half
+        z.writestr("more", "x")
+    assert "shared objects file" not in start()
 
 
 @posix

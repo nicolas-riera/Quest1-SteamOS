@@ -28,6 +28,21 @@ static void *adder(void *arg)
 	return NULL;
 }
 
+// Both halves of a pair together, with the CPU's own instructions: always the same number twice
+static __attribute__((aligned(16))) uint64_t shared_pair[2];
+static volatile int pair_stop;
+
+static void *pair_writer(void *arg)
+{
+	for (uint64_t n = 1; !pair_stop; n++) {
+		uint64_t a, b;
+		uint32_t failed;
+		asm volatile("1: ldaxp %[a], %[b], [%[p]]\n stlxp %w[f], %[n], %[n], [%[p]]\n cbnz %w[f], 1b"
+			     : [a] "=&r"(a), [b] "=&r"(b), [f] "=&r"(failed) : [n] "r"(n), [p] "r"(shared_pair) : "memory");
+	}
+	return NULL;
+}
+
 static sigjmp_buf back;
 
 static void on_fault(int sig)
@@ -158,6 +173,26 @@ int main(void)
 		CHECK("caspal old hi", c1, 22);
 		CHECK("caspal mem lo", pair[0], 33);
 		CHECK("caspal mem hi", pair[1], 44);
+		c0 = 33, c1 = 45; // only one half is right: nothing is stored, both are given
+		asm volatile("caspal x4, x5, x6, x7, [%[p]]" : "+r"(c0), "+r"(c1) : "r"(n0), "r"(n1), [p] "r"(pair)
+			     : "memory");
+		CHECK("caspal fail old lo", c0, 33);
+		CHECK("caspal fail old hi", c1, 44);
+	}
+	// another thread changes both halves at once: a CASP that does not match never sees one of each (issue #297)
+	{
+		pthread_t t;
+		uint64_t torn = 0;
+		pthread_create(&t, NULL, pair_writer, NULL);
+		for (int i = 0; i < 2000000; i++) {
+			register uint64_t c0 asm("x4") = ~0ull, c1 asm("x5") = ~0ull, n0 asm("x6") = 0, n1 asm("x7") = 0;
+			asm volatile("caspal x4, x5, x6, x7, [%[p]]" : "+r"(c0), "+r"(c1) : "r"(n0), "r"(n1), [p] "r"(shared_pair)
+				     : "memory");
+			torn += c0 != c1;
+		}
+		pair_stop = 1;
+		pthread_join(t, NULL);
+		CHECK("caspal torn pairs", torn, 0);
 	}
 	// CASP 2x32
 	{

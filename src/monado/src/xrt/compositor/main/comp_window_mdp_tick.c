@@ -149,6 +149,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->fresh = false;
 		}
 		D->pend = -1;
+		D->keep = -1;
 		D->need_refresh = true;
 		D->commit_late = false;
 	} else if (vsync > 0 && D->latest >= 0 && D->commit_late) {
@@ -164,7 +165,17 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->stats.caught_up++;
 			D->stats.superseded++;
 		}
-		if (D->pend >= 0) {
+		const int64_t shown_at = vsync + (int64_t)(D->knobs.display_delay_ms * 1e6);
+		const struct direct_frame *next = D->pend >= 0 ? &D->pend_frame : &D->latest_frame;
+		if (D->fresh && D->keep >= 0 && next->pose_valid && !D->need_refresh && q1_hold_early(&D->hold, shown_at, next->time_ns, period)) {
+			// made for the vsync after this one: it waits, with the one behind it, and the frame before is turned once more (quest1_frame_hold.h)
+			newest = D->latest;
+			newest_frame = D->latest_frame;
+			D->latest = D->keep;
+			D->latest_frame = D->keep_frame;
+			D->fresh = false;
+			D->stats.waited++;
+		} else if (D->pend >= 0) {
 			newest = D->latest;
 			newest_frame = D->latest_frame;
 			D->latest = D->pend;
@@ -172,6 +183,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->pend = -1;
 			D->stats.queued++;
 		}
+		D->keep = -1; // (its buffer goes back after this tick)
 		if (direct_take_picture(D, &D->latest_frame, now)) {
 			D->need_refresh = true; // (a new picture under the frame shown before is a new view, however still the head)
 		}
@@ -200,14 +212,17 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		if (D->fresh && D->latest_frame.pose_valid) {
 			// how late each new frame reaches the panels against the time its pose was predicted for (the same
 			// display time as the warp's below): what the warp has to make up for
-			double age = (double)(vsync + (int64_t)(D->knobs.display_delay_ms * 1e6) - D->latest_frame.time_ns) / 1e6;
+			double age = (double)(shown_at - D->latest_frame.time_ns) / 1e6;
 			struct mdp_direct_stats *st = &D->stats;
 			st->age_ms_min = st->age_n == 0 || age < st->age_ms_min ? age : st->age_ms_min;
 			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
 			st->age_ms_sum += age;
 			st->age_n++;
+			st->age_early += age * 1e6 < -(double)period / 2;
+			st->age_late += age * 1e6 > (double)period / 2;
 			double report;
-			if (q1_pose_age_add(&D->pose_age, now, age, &report)) {
+			const double way = q1_hold_shown(&D->hold, D->latest_frame.frame, shown_at, D->latest_frame.time_ns, period, D->latest_frame.first_ns);
+			if (q1_pose_age_add(&D->pose_age, now, way, &report)) {
 				pose_age_tell(report);
 			}
 		}
@@ -441,6 +456,10 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		}
 		D->commit_late = committed && D->commit_ioctl_ns > U_TIME_1MS_IN_NS && done > period - U_TIME_1MS_IN_NS / 2;
 		if (newest >= 0) {
+			if (newest_frame.pose_valid && q1_hold_early(&D->hold, shown_at + period, newest_frame.time_ns, period)) {
+				D->keep = D->latest; // the one behind it will wait at the next tick
+				D->keep_frame = D->latest_frame;
+			}
 			D->latest = newest;
 			D->latest_frame = newest_frame;
 			D->fresh = true;
@@ -456,7 +475,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
 		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
 		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
-		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
+		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f, half a period and more early %u, late %u; waited for their vsync %u); tick %.1f ms before the "
 		        "vsync, display at vsync + %.1f ms",
 		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
 		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
@@ -468,7 +487,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
 		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
-		        s->age_ms_max, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
+		        s->age_ms_max, s->age_early, s->age_late, s->waited, D->tick_offset_ns != 0 ? (double)(period - D->tick_offset_ns) / 1e6 : 0.0,
 		        D->knobs.display_delay_ms);
 		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
 		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",

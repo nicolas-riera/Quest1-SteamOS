@@ -71,8 +71,9 @@ Everything above is the same, except gamescope:
   `q1-wait-dashboard`). Not yet measured on the headset.
 - Memory: Plasma with an app or two holds next to Steam and SteamVR since 2026-12-22 (end of this page). A stream as well
   was not tried: 4 GB are short for it.
-- Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
-  Chromium, which draws through Vulkan ("Chromium: the GPU and hardware video" below).
+- The desktop's OpenGL is on the Adreno through Mesa's Freedreno since 2026-12-30 ([freedreno-kgsl.md](freedreno-kgsl.md)); until then, and in the
+  measurements of this page, llvmpipe drew everything but the Flatpak Chromium, which draws through Vulkan ("Chromium: the GPU and hardware
+  video" below).
 - The keyboard types through the X keymap: characters missing from kwin's layout can't be typed.
 - Discover installs Flatpaks system-wide, through flatpak's system helper and polkit. SteamOS's rule allows it to wheel
   members in an active local session; here steamos has no seat session and is not in wheel, so our polkit rule

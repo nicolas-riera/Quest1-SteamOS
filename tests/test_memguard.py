@@ -155,7 +155,7 @@ def test_the_guard_runs_the_script_that_is_installed(root):
 
 
 def test_the_menus_are_woken_by_every_menu_button(root):
-    """Beside a PC game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
+    """Beside a game the menus' web UIs stand still, and one that does so opens no dashboard: the driver lets them go on at the press, for
     each kind of controller, and vrdash before it asks for the dashboard (src/memguard/q1_menuhold.h, 2026-12-27)."""
     d = Path(root) / "src/steamvr-quest1"
     for name, button in (("controllers.cpp", "C_SYSTEM_CLICK"), ("wmr.cpp", "C_SYSTEM")):
@@ -168,7 +168,7 @@ def test_the_menus_are_woken_by_every_menu_button(root):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script and signals")
 def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
-    """Steam's pages answer the power button's links, and stand still beside a PC game: no sleep and no power menu then, and a headset taken off
+    """Steam's pages answer the power button's links, and stand still beside a game: no sleep and no power menu then, and a headset taken off
     stayed awake until its battery was empty (found in review, 2026-12-28). The `steam` command wakes them before it hands the link over."""
     header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
     wake = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
@@ -180,8 +180,8 @@ def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
     script.write_text(text.replace(wake, str(mark)).replace(groups[0][0], str(tmp_path / "slice")))
     steam = tmp_path / ".local/share/Steam/steamrtarm64/steam"
     steam.parent.mkdir(parents=True)
-    # Steam, as the link gets to it: is the mark there, and do the pages still stand still?
-    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1; done\necho "$*"\n' % mark)
+    # Steam, as the link gets to it: is the mark there, and do the pages still stand still? (One that was just let go on may be running still, R: the same to us)
+    steam.write_text('#!/bin/sh\n[ -e "%s" ] && echo marked\nfor p in $PAGES; do ps -o stat= -p $p | cut -c1 | tr R S; done\necho "$*"\n' % mark)
     steam.chmod(0o755)
     pages = [subprocess.Popen(["sleep", "60"]) for _ in groups]
 
@@ -210,7 +210,7 @@ def test_a_steam_link_wakes_the_menus_first(root, tmp_path):
 
 
 def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
-    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a PC game."""
+    """Whoever hands Steam a steam:// link does it with /usr/local/bin/steam (holo-steam-session.sh), or nothing may answer beside a game."""
     link = re.compile(r"""["'`]steam://|\b(?:\S*steam|xdg-open|exec|"?\$\w+"?)\s+["']?steam://""")
     ours = re.compile(r"""\["(?:/usr/local/bin/)?steam", ["']steam://|(?:^|[\s;&|(])(?:/usr/local/bin/)?steam ["']?steam://|^\s*steam\(["']steam://""")
     for line, good in (('subprocess.run(["steam", "steam://x"])', True), ("exec /usr/local/bin/steam steam://x", True), ('    steam("steam://x")', True),
@@ -229,6 +229,14 @@ def test_every_steam_link_goes_through_the_command_that_wakes_the_menus(root):
     assert callers.count("holo-frame-mode.sh") == 3 and callers.count("encore-setup.py") == 2
     # the power button's steam(), which its three calls go through
     assert 'subprocess.Popen(["/usr/local/bin/steam", url]' in (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+
+
+def test_the_menus_stand_still_beside_encores_games_too(root):
+    """Encore says itself that a game runs (encore-wants-mb), and until 2026-12-28 only a game that Steam starts counted: a Quest game loaded beside
+    pages that nobody saw, which took the memory and the CPUs that it wanted."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert text.index("long wanted = webtrim_wanted(") < text.index("int a_game = wanted > 0;") < text.index("if (wanted <= 0) {")
+    assert "menuhold_wanted(loads, hidden," in text and "loads = a_game && menuhold_loads(game_played, t - game_since);" in text and "vrcold(t, a_game, avail_mb);" in text
 
 
 def test_the_menus_go_on_when_the_guard_ends(root):
@@ -251,6 +259,8 @@ def guard(root, tmp_path, build_native):
     assert last in helpers
     helpers = helpers.replace(last, last + """#undef MENUHOLD_WAKE
 #define MENUHOLD_WAKE "./user/quest1-menus-wake"
+#undef MENUHOLD_WAKE_PANEL
+#define MENUHOLD_WAKE_PANEL "./user/quest1-panel-wake"
 #undef WEBTRIM_FLAG
 #define WEBTRIM_FLAG "./user/quest1-dashboard-hidden"
 #undef WEBTRIM_SLICE
@@ -266,6 +276,74 @@ def guard(root, tmp_path, build_native):
         subprocess.run([exe], cwd=tmp_path, check=True, timeout=30)
 
     return run
+
+
+def test_a_panel_wakes_steamvrs_page_alone(guard):
+    """SteamVR's page draws "Next up" and the lenses' distance over a game. Beside a game it stood still, so the first stayed over Pistol Whip and the
+    second never showed (worn, 2026-12-29). A panel's wake lets that page go on, does not end the menus' pause, and holds a pause back that was due."""
+    guard("""
+	menus_held = 1;
+	assert(!menus_wait(1));
+	if (fork() == 0) {
+		usleep(100000);
+		_exit(close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644)));
+	}
+	const double from = now_s();
+	assert(!menus_wait(POLL_MS)); // (the menus stay asleep)
+	assert(panel_until > from + MENUHOLD_PANEL_S && panel_until < now_s() + MENUHOLD_PANEL_S && access(MENUHOLD_WAKE_PANEL, F_OK) != 0);
+	panel_until = 0;
+	menus_held = 0;
+	close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644));
+	menus_panel(); // one that comes while they go on is remembered too, and its file does not stay
+	assert(panel_until > 0 && access(MENUHOLD_WAKE_PANEL, F_OK) != 0);
+	return 0;
+""")
+
+
+def test_who_wakes_the_pages_for_their_panels(root):
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "woken || (panel_until && !menus_held)" in text
+    assert re.search(r"panel_until = 0;\s*if \(menus_held\)\s*menuhold_signal_to\(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGSTOP\);", text)
+    ipd = (Path(root) / "src/steamvr-quest1/driver_quest1_hmd.cpp").read_text(encoding="utf-8").split("void UpdateIpd()")[1]
+    assert ipd.index("menuhold_wake_panel();") < ipd.index("Prop_UserIpdMeters_Float")
+    layer = (Path(root) / "src/vklayer-steamvr/quest1_modifier_pose.c").read_text(encoding="utf-8")
+    assert re.search(r"if \(menuhold_first_picture\(before, now\)\)\s*menuhold_wake_panel\(\);", layer)
+    # the volume's bar is Steam's page's: the buttons' service wakes both, as the menu button does
+    header = (Path(root) / "src/memguard/q1_menuhold.h").read_text(encoding="utf-8")
+    keys = (Path(root) / "device/holo-audio.sh").read_text(encoding="utf-8")
+    mark = re.search(r'#define MENUHOLD_WAKE "([^"]+)"', header).group(1)
+    assert 'WAKE = "%s"' % mark in keys
+    step = keys.split("def step(key):")[1]
+    assert step.index('open(WAKE, "a").close()') < step.index("subprocess.run(")
+
+
+def test_next_up_is_taken_away_before_its_page_stands_still(guard):
+    """Gorilla Tag, worn, 2026-12-29: SteamVR's page was stopped as the game loaded and woken for 6 s at its first picture, with 5 MB of it left in
+    memory. "Next up" stayed until the menu was opened. Before that picture Steam's page alone stands still."""
+    guard("""
+	menus_stop(500, 0, 100, 190);
+	assert(menus_held && panel_until == 190 && !game_pictured);
+	close(open(MENUHOLD_WAKE_PANEL, O_WRONLY | O_CREAT, 0644)); // the first picture
+	menus_panel();
+	assert(game_pictured && panel_until > now_s() && panel_until <= now_s() + MENUHOLD_PANEL_S);
+	menus_go_on(500);
+	assert(!menus_held && !panel_until);
+	menus_stop(500, 1, 100, 190);
+	assert(menus_held && !panel_until);
+	return 0;""")
+
+
+def test_the_pages_are_not_stopped_while_they_read_themselves_back(root):
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert "menuhold_panel_ends(t >= panel_until, t - panel_since, busy[MENUHOLD_STEAMVR])" in text
+    assert re.search(r"game_pictured && \(busy\[MENUHOLD_STEAM\] \|\| busy\[MENUHOLD_STEAMVR\]\) && t - woken_at < MENUHOLD_BUSY_MOST_S\)\s*left_alone = t;", text)
+
+
+def test_a_games_limits_hold_as_soon_as_it_is_short(root):
+    """quest1-gameswap's file says that a game needs nearly all the memory there is, but that script is itself read from storage meanwhile."""
+    text = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    assert re.search(r"to_short = short_step\(is_short, wanted, avail_mb\);\s*short_asked = to_short;", text)
+    assert "GUARD_LIMITS[short_asked || access(WEBTRIM_SHORT_STATE, F_OK) == 0]" in text
 
 
 def test_only_the_wake_ends_a_look_early(guard):
@@ -310,7 +388,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 	FILE *f = fopen("./slice/steam.service/webui/cgroup.procs", "w");
 	fprintf(f, "%d\\n", page);
 	fclose(f);
-	menus_stop(500);
+	menus_stop(500, 1, now_s(), 0);
 	assert(menus_held && noter > 0 && noter != getpid());
 	const pid_t first = noter;
 	while (menus_noting())
@@ -319,7 +397,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 	menus_go_on(500);
 	assert(!menus_held);
 	// woken before the child is done: it ends, and the rest does not wait for it
-	menus_stop(500);
+	menus_stop(500, 1, now_s(), 0);
 	while (menus_noting())
 		usleep(1000);
 	noter = fork();
@@ -339,7 +417,7 @@ def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
 
 
 def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
-    """The keyboard is one of the pages that stand still beside a PC game: the driver lets them go on at the request and keeps them so until it
+    """The keyboard is one of the pages that stand still beside a game: the driver lets them go on at the request and keeps them so until it
     closes (src/steamvr-quest1/menus_seen.h, 2026-12-28)."""
     text = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
     assert re.search(r"== VREvent_KeyboardOpened_Global\)\s*menuhold_wake\(\);", text)
@@ -347,7 +425,7 @@ def test_a_keyboard_that_a_game_asks_for_wakes_the_menus(root):
 
 
 def test_every_program_that_opens_the_dashboard_wakes_the_menus_first(root):
-    """The dashboard's pages may stand still beside a PC game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
+    """The dashboard's pages may stand still beside a game (src/memguard/q1_menuhold.h): whoever calls ShowDashboard, now or in a later program,
     lets them go on a few lines before (q1apps did not, 2026-12-28)."""
     callers = {}
     for file in sorted((Path(root) / "src").rglob("*.cpp")) + sorted((Path(root) / "src").rglob("*.h")):

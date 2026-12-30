@@ -1,0 +1,58 @@
+A 64-bit game has its own copies of the small functions of Android's C library that it calls by the million (hle/libc/guest_a64.S,
+guest_a64_math.c): letters, locks that are free, sinf and cosf. What is rare goes on to the engine's.
+
+diff --git a/src/runtime/core/thread.cpp b/src/runtime/core/thread.cpp
+--- a/src/runtime/core/thread.cpp
++++ b/src/runtime/core/thread.cpp
+@@ -14,6 +14,7 @@
+ #endif
+ #include "core/profile.h"
+ #include "hle/libc/guest_a32.h"
++#include "hle/libc/guest_a64.h"
+ #include "core/hot_spots.h"
+ #include "core/invalidation_stats.h"
+ #include "core/xr_call_trace.h"
+@@ -204,6 +205,7 @@
+   if (cpu_->isa() == GuestIsa::a32 && !mutex_owner_index_)
+     mutex_owner_index_ = acquire_mutex_owner_index();
+   hle::libc::guest32::thread_words(*this);
++  hle::libc::guest64::thread_words(*this);
+   platform::bind_thread_priority(tid_);
+   if (!r.name.empty()) platform::name_native_thread(tid_, r.name);  // named before it ran
+   r.previous = current_thread;
+diff --git a/src/runtime/hle/libc/libc.cpp b/src/runtime/hle/libc/libc.cpp
+--- a/src/runtime/hle/libc/libc.cpp
++++ b/src/runtime/hle/libc/libc.cpp
+@@ -5,6 +5,7 @@
+ #include "core/signals.h"
+ #include "hle/libc/libc_parts.h"
+ #include "hle/libc/guest_a32.h"
++#include "hle/libc/guest_a64.h"
+ namespace venture::hle::libc {
+ void register_libraries() {
+   auto make = [](const char* name) {
+@@ -30,6 +31,7 @@
+   register_clock(*c);
+   register_syscall(*c);
+   guest32::give_libc(*c);
++  guest64::give_libc(*c);
+   Linker::get().register_hle_library(c);
+   std::shared_ptr<HleLibrary> libdl;
+   for (auto [name, registrar] : {std::pair{"libm.so", &register_libm},
+diff --git a/src/runtime/hle/libm/libm.cpp b/src/runtime/hle/libm/libm.cpp
+--- a/src/runtime/hle/libm/libm.cpp
++++ b/src/runtime/hle/libm/libm.cpp
+@@ -1,4 +1,5 @@
+ #include "hle/libc/guest_a32.h"
++#include "hle/libc/guest_a64.h"
+ #include <algorithm>
+ #include <atomic>
+ #include <bit>
+@@ -550,6 +551,7 @@
+   // Attack on Titan VR, GitHub #199).
+   bind<&isinf_impl<float>>(lib, "__isinff");
+   bind<&isinf_impl<double>>(lib, "__isinf");
++  libc::guest64::give_libm(lib);
+   bind<&finite_impl<float>>(lib, "__isfinitef");
+   bind<&finite_impl<double>>(lib, "__isfinite");
+ #undef Q

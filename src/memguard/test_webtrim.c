@@ -109,6 +109,12 @@ int main(void)
 	// a game that needs nearly all there is: from too little until no game runs, not back and forth
 	assert(!short_step(0, 1500, WEBTRIM_SHORT_MB) && short_step(0, 1500, WEBTRIM_SHORT_MB - 1) && short_step(1, 1500, 900));
 	assert(!short_step(1, 0, 100) && !short_step(0, 0, 100)); // never without a game: a stream, the browser
+	// from one game to the next: the end waits, and is stopped by a game that starts, whose settings are put again
+	assert(short_next(0, 1, 1, SHORT_IDLE, 0, 0) == SHORT_ON && short_next(1, 1, 1, SHORT_IDLE, 0, 0) == SHORT_NOTHING);
+	assert(short_next(1, 0, 0, SHORT_IDLE, 0, 4) == SHORT_NOTHING && short_next(1, 0, 0, SHORT_IDLE, 0, SHORT_END_AFTER_S) == SHORT_OFF);
+	assert(short_next(1, 0, 0, SHORT_ENDS, 0, 30) == SHORT_NOTHING && short_next(1, 1, 1, SHORT_ENDS, 0, 0) == SHORT_STOP);
+	assert(short_next(1, 1, 1, SHORT_ENDS, 1, 0) == SHORT_STOP && short_next(1, 1, 1, SHORT_IDLE, 1, 0) == SHORT_ON); // (told again until it is gone)
+	assert(short_next(0, 1, 1, SHORT_BEGINS, 0, 0) == SHORT_NOTHING && short_next(0, 0, 0, SHORT_IDLE, 0, 99) == SHORT_NOTHING);
 	// Pistol Whip as it loaded, then ran at 72: each of these ended it by the limits that hold otherwise
 	const struct guard_limits *const game = &GUARD_LIMITS[1];
 	static const struct { long mb; double faults; } loads[] = {{224, 3122}, {244, 3060}, {201, 2324}, {204, 2250}, {161, 2300}, {311, 1713}};

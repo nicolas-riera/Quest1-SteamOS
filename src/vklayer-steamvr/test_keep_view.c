@@ -67,6 +67,10 @@ int main(void)
 	CHECK(qkv_apply(&k, 0, &e, &key, false, 1499 * ms));
 	struct q1d_stream_half f = none();
 	CHECK(!qkv_apply(&k, 0, &f, &key, false, 1500 * ms));
+	struct qkv longer = k; // (a game's last copy stays longer while the GPU has nothing newer)
+	longer.longer_ns = 1500 * ms;
+	struct q1d_stream_half later = f;
+	CHECK(qkv_apply(&longer, 0, &later, &key, false, 2400 * ms) && !qkv_apply(&longer, 0, &f, &key, false, 3100 * ms));
 	CHECK(f.inside[2] == 0.0f);
 
 	// a newer view replaces the remembered one

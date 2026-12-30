@@ -76,6 +76,35 @@
       ]
     }
   },
+  "frame_hud": {
+    "comment": "The Steam Frame's performance overlay (mangoapp, of MangoHud, MIT) and the libraries it was made with, from the same image as steam_frame_ota: some 10 MB of its chunks. src/q1perfhud shows it; without it q1-perfhud draws numbers of its own, and the headset gets it later by itself (quest1-complete.timer).",
+    "files": [
+   {"to": "mangoapp", "from": "usr/bin/mangoapp", "size": 3307720,
+    "sha256": "13097d396c6bd186da0140a8130abdee2561e9bfd40fbc89b39a0ec989c2d0f2"},
+   {"to": "lib/ld-linux-aarch64.so.1", "from": "usr/lib/ld-linux-aarch64.so.1", "size": 201752,
+    "sha256": "fe314a9047505465dec58e7f048d53e7e74d26843ce7798f9dc3b33db7d2c83f"},
+   {"to": "lib/libc.so.6", "from": "usr/lib/libc.so.6", "size": 1722784,
+    "sha256": "b79fb152907e68e2d8a6cd871ab4d3c7a58de89482b6d29c32aeeaa417c51a80"},
+   {"to": "lib/libdl.so.2", "from": "usr/lib/libdl.so.2", "size": 67584,
+    "sha256": "95f2fd5bf1214b7e40d7d2b3b4239aab383204a14265e84b0cc9fcb1ed7b3986"},
+   {"to": "lib/libfmt.so.12", "from": "usr/lib/libfmt.so.12.1.0", "size": 133144,
+    "sha256": "02bd4f7e3c7e58d8f38c23f2d5c5d3c26948cc22dcd668bbed4aa022908a0c56"},
+   {"to": "lib/libglfw.so.3", "from": "usr/lib/libglfw.so.3.4", "size": 398640,
+    "sha256": "ed04e913afc590816bfcb94554142c197facda1d7a55ebb18c1a2676fffd53f2"},
+   {"to": "lib/libm.so.6", "from": "usr/lib/libm.so.6", "size": 788872,
+    "sha256": "2ff828bc53f05bc5465de815534829a98a9af63c6e65cbb41007a90cccbe742e"},
+   {"to": "lib/libpthread.so.0", "from": "usr/lib/libpthread.so.0", "size": 67592,
+    "sha256": "09541f5807248957bd17d1405bfb3904e1f08dd8c26d8241f5becc9e6d28d0c5"},
+   {"to": "lib/librt.so.1", "from": "usr/lib/librt.so.1", "size": 67656,
+    "sha256": "75dedeea544ed85f220cb2ab068beabb607019ca09ad48ec59e470c30b118058"},
+   {"to": "lib/libspdlog.so.1.17", "from": "usr/lib/libspdlog.so.1.17.0", "size": 395552,
+    "sha256": "f1b64a825227aa22339dd1d08e69d6cbd4fa186ba6fe9570a81787698bb07e6f"},
+   {"to": "lib/libtraceevent.so.1", "from": "usr/lib/libtraceevent.so.1.8.7", "size": 198728,
+    "sha256": "d6e58a72fef033dbf306a46495766fd89fff715c58b1a78bab5fa32c7d980ecf"},
+   {"to": "lib/libtracefs.so.1", "from": "usr/lib/libtracefs.so.1.8.3", "size": 167424,
+    "sha256": "775cb44d7c64122e2e31d0d300ca828b201a8c92195644a2e5ddea5c2a465c7b"}
+    ]
+  },
   "charger_font": {
     "comment": "The font of the charge's level while the headset is off (initrd/q1charger.c): SteamOS's own, from the server of Steam's web pages. The files inside Steam's client and SteamVR are not plain fonts. An install goes on without it, and the headset gets it later by itself (quest1-complete.timer).",
     "url": "https://store.fastly.steamstatic.com/public/shared/fonts/MotivaSans-Medium.ttf?v=4.015",

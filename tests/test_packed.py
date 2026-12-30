@@ -94,7 +94,7 @@ def named(scripts):
 def test_every_program_and_library_of_ours_that_a_script_names_is_made():
     scripts, built = device_text(), outputs(build_native())
     # installed with several files to one folder, from a folder a variable names
-    several = {"encore-engine", "encore-cli", "encore-setup.py", "android-api.txt"}
+    several = {"encore-engine", "encore-cli", "encore-setup.py", "android-api.txt", "java-classes.txt"}
     lines = build_native() + scripts
     missing = sorted(p for p in named(scripts) if not produced(p, built, scripts) and
                      not (os.path.basename(p) in several and os.path.basename(p) in lines))

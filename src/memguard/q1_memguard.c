@@ -42,7 +42,7 @@
 // hidden, or while a game wants memory and the dashboard has stayed shown since that game started, has the kernel
 // compress their memory into zram first (q1_webtrim.h, 2026-12-21, 2026-12-27).
 //
-// Beside a PC game of Steam's both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
+// Beside a game, Steam's or Encore's, both web UIs stand still while the dashboard is hidden (q1_menuhold.h, 2026-12-27), and what
 // SteamVR holds without touching it is compressed once (q1_vrcold.h).
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -67,6 +67,7 @@
 #include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
 #include "q1_menuhold.h"
 #include "q1_prefetch.h"
+#include "q1_hoard.h"
 #include "q1_vrcold.h"
 #include "q1_webtrim.h"
 
@@ -183,6 +184,25 @@ static int browser_of(int pid)
 	return pid;
 }
 
+// The first process of that name, -1 none
+static int named(const char *name)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int pid = -1;
+	while (d && pid < 0 && (e = readdir(d))) {
+		char path[64], comm[32];
+		if (!isdigit((unsigned char)e->d_name[0]))
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/comm", atoi(e->d_name));
+		if (read_into(path, comm, sizeof(comm)) > 0 && !strncmp(comm, name, strlen(name)) && comm[strlen(name)] == '\n')
+			pid = atoi(e->d_name);
+	}
+	if (d)
+		closedir(d);
+	return pid;
+}
+
 //! Scan /proc once: under pressure this runs at real-time priority. A smaller app child still wins
 //! over its browser, and any eligible app wins over Steam's UI renderer.
 static int pick_victim(long *mb, char *comm, size_t comm_size)
@@ -295,6 +315,11 @@ static int is_alive(long pid)
 }
 
 static int menus_held; // (q1_menuhold.h)
+static int short_asked; // a game needs nearly all the memory there is (short_step): its limits hold from then on, not from when WEBTRIM_SHORT has begun
+static double panel_until; // SteamVR's page alone goes on until then (menuhold_wake_panel), 0: it does not
+static double panel_since; // and since when
+static int game_pictured; // the game has had a picture (menuhold_pictured)
+static int game_played;   // and shows them steadily (menuhold_loads)
 static pid_t noter;    // the child that notes what they had in memory (menus_stop)
 static struct noted {
 	struct prefetch what;
@@ -324,10 +349,29 @@ static void menus_note(struct prefetch *to)
 	}
 }
 
-static void menus_stop(long avail_mb)
+//! The major faults so far of a web UI's processes.
+static long long menus_faults(enum menuhold_page page)
+{
+	char path[192], procs[4096], stat[1024];
+	long long sum = 0;
+	snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/webui/cgroup.procs", page == MENUHOLD_STEAM ? "steam.service" : "quest1-frame-dashboard.service");
+	if (read_into(path, procs, sizeof(procs)) <= 0)
+		return 0;
+	for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
+		snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+		if (read_into(path, stat, sizeof(stat)) > 0)
+			sum += menuhold_faults(stat);
+	}
+	return sum;
+}
+
+//! pictured: SteamVR's page stands still too; without a picture of the game's yet it goes on, until unpictured_until at most
+static void menus_stop(long avail_mb, int pictured, double t, double unpictured_until)
 {
 	menus_held = 1;
-	const int n = menuhold_signal(SIGSTOP);
+	const int n = pictured ? menuhold_signal(SIGSTOP) : menuhold_signal_to(MENUHOLD_STEAM, MENUHOLD_STEAM, SIGSTOP);
+	panel_since = t;
+	panel_until = pictured ? 0 : unpictured_until;
 	if (!had) {
 		struct noted *const m = mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 		if (m == MAP_FAILED)
@@ -352,6 +396,7 @@ static void menus_stop(long avail_mb)
 static void menus_go_on(long avail_mb)
 {
 	menus_held = 0;
+	panel_until = 0; // (both go on, for longer than a panel needs)
 	const int n = menuhold_signal(SIGCONT);
 	if (menus_noting()) // not done yet, so nothing was taken from them either: there is nothing to read back
 		kill(noter, SIGKILL);
@@ -394,6 +439,19 @@ static double now_s(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+//! Somebody has asked for a panel of SteamVR's (menuhold_wake_panel): its page goes on for a moment, or is not stopped before that.
+static void menus_panel(void)
+{
+	if (access(MENUHOLD_WAKE_PANEL, F_OK) != 0)
+		return;
+	unlink(MENUHOLD_WAKE_PANEL);
+	game_pictured = 1; // (or the lenses were moved: then "Next up" is seen to by the wake alone, as before)
+	panel_since = now_s();
+	panel_until = panel_since + MENUHOLD_PANEL_S;
+	if (menus_held)
+		say("SteamVR's web UI goes on for a panel (%d processes)\n", menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGCONT));
+}
+
 //! Waits for ms, or while the menus stand still until the dashboard's flag goes or somebody has woken them: they are not to wait for the next
 //! look. Whether that is so. Any other file that comes or goes there does not end the wait: the storage's faults a second are taken over WINDOW
 //! looks, and a few that came early made one burst look like a thrash.
@@ -416,25 +474,26 @@ static int menus_wait(int ms)
 		char events[4096];
 		while (read(fd, events, sizeof(events)) > 0) {
 		}
+		menus_panel();
 		if (access(MENUHOLD_WAKE, F_OK) == 0 || access(WEBTRIM_FLAG, F_OK) != 0)
 			return 1;
 	}
 	return 0;
 }
 
-//! SteamVR's own memory that it does not touch, beside a PC game (q1_vrcold.h).
-static void vrcold(double t, int steam_game, long avail_mb)
+//! SteamVR's own memory that it does not touch, beside a game (q1_vrcold.h).
+static void vrcold(double t, int a_game, long avail_mb)
 {
 	static double since, last = -1;
 	static pid_t packer;
 	const char *const current = WEBTRIM_SLICE VRCOLD_UNIT "/memory.current", *const high_path = WEBTRIM_SLICE VRCOLD_UNIT "/memory.high";
 	char val[64];
-	since = steam_game ? (since ? since : t) : 0;
-	if (!steam_game)
+	since = a_game ? (since ? since : t) : 0;
+	if (!a_game)
 		last = -1;
 	if (packer > 0 && waitpid(packer, NULL, WNOHANG) != 0)
 		packer = 0;
-	if (packer > 0 || !steam_game || read_into(current, val, sizeof(val)) < 0)
+	if (packer > 0 || !a_game || read_into(current, val, sizeof(val)) < 0)
 		return;
 	const long long used = atoll(val), high = vrcold_high(t - since, last < 0 ? -1 : t - last, used);
 	if (high < 0)
@@ -461,12 +520,12 @@ static void webtrim(double t, long avail_mb)
 	static int seen_hidden;
 	static int was_game;
 	static double left_alone; // since when the dashboard is hidden and nobody has woken the web UIs
-	int steam_game = 0;
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	char asked[16], game[16];
 	const char *const a = read_into(WEBTRIM_WANTED, asked, sizeof(asked)) > 0 ? asked : NULL;
 	long wanted = webtrim_wanted(a, a && read_into(WEBTRIM_GAME_PID, game, sizeof(game)) > 0 ? game : NULL, is_alive);
+	int a_game = wanted > 0; // Encore's says so itself, one that Steam starts is looked for below
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
 		char base[128], path[192], procs[12288], val[64];
@@ -502,7 +561,7 @@ static void webtrim(double t, long avail_mb)
 					const long size = read_into(link, args, sizeof(args));
 					if (size > 0 && webtrim_is_game(args, (size_t)size)) {
 						wanted = WEBTRIM_GAME_MB;
-						steam_game = 1;
+						a_game = 1;
 						break;
 					}
 				}
@@ -544,7 +603,8 @@ static void webtrim(double t, long avail_mb)
 		if (reclaimer[u] > 0)
 			continue;
 		const long long used = atoll(val);
-		const long keep_mb = !w->keep_mb ? 0 : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
+		const int panel = panel_until && !strcmp(w->exe, "vrwebhelper"); // (it draws one: not while it stands still)
+		const long keep_mb = !w->keep_mb ? 0 : panel ? w->game_keep_mb : menus_held && !menus_noting() ? MENUHOLD_KEEP_MB : wanted > 0 ? w->game_keep_mb : w->keep_mb;
 		// a game keeps the menus trimmed while the dashboard has stayed shown since it started. Shown again after
 		// a hide, the player asked for them, and the trim stops.
 		const long long high = webtrim_step(webtrim_trim_now(hidden, wanted, seen_hidden),
@@ -582,31 +642,75 @@ static void webtrim(double t, long avail_mb)
 
 	// a game that needs nearly all there is (short_step)
 	static pid_t changer;
+	static enum short_run run;
+	static int cut;
+	static double last_game;
 	const int is_short = access(WEBTRIM_SHORT_STATE, F_OK) == 0, to_short = short_step(is_short, wanted, avail_mb);
+	short_asked = to_short;
+	last_game = wanted > 0 || !last_game ? t : last_game;
 	if (changer > 0 && waitpid(changer, NULL, WNOHANG) != 0)
 		changer = 0;
-	if (to_short != is_short && changer <= 0 && access(WEBTRIM_SHORT, X_OK) == 0) {
-		say("a game %s (%ld MB available)\n", to_short ? "needs nearly all the memory there is" : "that needed nearly all the memory is gone", avail_mb);
+	run = changer > 0 ? run : SHORT_IDLE;
+	const enum short_do todo = short_next(is_short, to_short, wanted > 0, run, cut, t - last_game);
+	if (todo == SHORT_STOP) {
+		cut = 1;
+		kill(-changer, SIGTERM); // (swapoff leaves the file in use then)
+	} else if (todo != SHORT_NOTHING && access(WEBTRIM_SHORT, X_OK) == 0) {
+		const int on = todo == SHORT_ON;
+		say("a game %s (%ld MB available)\n", on ? "needs nearly all the memory there is" : "that needed nearly all the memory is gone", avail_mb);
+		run = on ? SHORT_BEGINS : SHORT_ENDS;
+		cut = 0;
 		changer = fork();
 		if (changer == 0) {
 			const struct sched_param normal = {.sched_priority = 0};
+			setpgid(0, 0);
 			sched_setscheduler(0, SCHED_OTHER, &normal);
-			execl(WEBTRIM_SHORT, WEBTRIM_SHORT, to_short ? "on" : "off", (char *)NULL);
+			execl(WEBTRIM_SHORT, WEBTRIM_SHORT, on ? "on" : "off", (char *)NULL);
 			_exit(1);
 		}
+		if (changer > 0)
+			setpgid(changer, changer); // (whichever of the two comes first)
 	}
 
 	const int woken = access(MENUHOLD_WAKE, F_OK) == 0;
 	if (woken)
 		unlink(MENUHOLD_WAKE);
+	static double game_since, faults_at, woken_at;
+	static long long faults_were[MENUHOLD_PAGES];
+	if (!a_game || !game_since) {
+		game_since = a_game ? t : 0;
+		game_pictured = game_played = 0;
+	}
+	if (access(MENUHOLD_PLAYED, F_OK) == 0) {
+		unlink(MENUHOLD_PLAYED);
+		game_played = a_game;
+	}
+	const int loads = a_game && menuhold_loads(game_played, t - game_since);
+	menus_panel();
+	int busy[MENUHOLD_PAGES] = {0};
+	const int look = loads && hidden && (!menus_held || panel_until);
+	for (int i = 0; look && i < MENUHOLD_PAGES; i++) {
+		const long long faults = menus_faults(i);
+		busy[i] = faults_at && menuhold_busy(faults_were[i], faults, t - faults_at);
+		faults_were[i] = faults;
+	}
+	faults_at = look ? t : 0;
+	woken_at = woken ? t : woken_at;
+	if (panel_until && menuhold_panel_ends(t >= panel_until, t - panel_since, busy[MENUHOLD_STEAMVR])) {
+		panel_until = 0;
+		if (menus_held)
+			menuhold_signal_to(MENUHOLD_STEAMVR, MENUHOLD_STEAMVR, SIGSTOP);
+	}
 	left_alone = hidden && !woken ? (left_alone ? left_alone : t) : 0;
+	if (left_alone && !menus_held && game_pictured && (busy[MENUHOLD_STEAM] || busy[MENUHOLD_STEAMVR]) && t - woken_at < MENUHOLD_BUSY_MOST_S)
+		left_alone = t; // (what was asked of them may not be drawn yet, the volume's bar, or not be taken away again)
 	while (waitpid(-1, NULL, WNOHANG) > 0) { // (the readers of menus_go_on; whoever waits for another child of ours is told that it is gone)
 	}
-	if (menuhold_wanted(steam_game, hidden, woken, left_alone ? t - left_alone : 0, menus_held) != menus_held) {
+	if (menuhold_wanted(loads, hidden, woken || (panel_until && !menus_held), left_alone ? t - left_alone : 0, menus_held) != menus_held) {
 		if (menus_held)
 			menus_go_on(avail_mb);
 		else
-			menus_stop(avail_mb);
+			menus_stop(avail_mb, menuhold_pictured(game_pictured, t - game_since), t, game_since + MENUHOLD_UNPICTURED_S);
 	}
 	static double held_since;
 	static int looked; // once in each pause
@@ -617,7 +721,7 @@ static void webtrim(double t, long avail_mb)
 		menus_gpudrop(avail_mb);
 	}
 
-	vrcold(t, steam_game, avail_mb);
+	vrcold(t, a_game, avail_mb);
 
 	// a game's own cold pages (gamebrake_high): the limit stays until there is room again
 	const char *const main_high = WEBTRIM_SLICE "steam.service/main/memory.high", *const main_used = WEBTRIM_SLICE "steam.service/main/memory.current";
@@ -673,6 +777,7 @@ int main(void)
 	long win_f[WINDOW] = {0};
 	unsigned int n = 0;
 	int nothing_logged = 0;
+	double nothing_since = 0;
 	for (;;) {
 		if (menus_wait(POLL_MS))
 			menus_go_on(field(meminfo, "MemAvailable:") >> 10);
@@ -691,7 +796,7 @@ int main(void)
 		if (n % 2 == 0)
 			webtrim(t, avail_mb);
 
-		const struct guard_limits *const lim = &GUARD_LIMITS[access(WEBTRIM_SHORT_STATE, F_OK) == 0];
+		const struct guard_limits *const lim = &GUARD_LIMITS[short_asked || access(WEBTRIM_SHORT_STATE, F_OK) == 0];
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
 		thrash_since = avail_mb < lim->thrash_mb ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && low_ends(lim, t - low_since, LOW_S, field(meminfo, "SwapFree:") >> 10, rate);
@@ -705,8 +810,20 @@ int main(void)
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
+		if (avail_mb >= MIRE_MB)
+			nothing_since = 0;
 		if ((!low && !thrash && !mired) || t < quiet_until)
 			continue;
+
+		const int compositor = named("vrcompositor");
+		const long hoard = compositor > 0 ? hoard_mb("/sys/class/kgsl/kgsl/proc", compositor) : 0;
+		if (compositor > 0 && (hoard_is_one(hoard) || hoard_last_resort(nothing_since, t)) && kill(compositor, SIGKILL) == 0) {
+			say("%ld MB available, %.0f storage faults/s: SteamVR starts again, its compositor kept %ld MB of pictures\n", avail_mb, rate, hoard);
+			nothing_since = 0;
+			low_since = thrash_since = mire = 0;
+			quiet_until = t + COOLDOWN_S;
+			continue;
+		}
 
 		char comm[64] = "?";
 		long mb = 0;
@@ -715,17 +832,21 @@ int main(void)
 			if (!nothing_logged++)
 				say("%ld MB available, %.0f storage faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
 				    VICTIM_MIN_MB);
+			nothing_since = nothing_since ? nothing_since : t;
 			quiet_until = t + COOLDOWN_S;
 			continue;
 		}
 		nothing_logged = 0;
+		nothing_since = 0;
 		if (kill(pid, SIGKILL) == 0) {
 			say("%ld MB available, %.0f storage faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
 			    pid, mb);
 			// Encore tells the user why a game went (src/questgames, encore/ending.h): by its time, SteamVR kills with the same signal
 			FILE *f = fopen("/run/q1-memguard-ended", "we");
 			if (f) {
-				fprintf(f, "%d\n", pid);
+				// (the kernel's log is written over within minutes, and with it why: 2026-12-29)
+				fprintf(f, "%d\n%ld MB available, %.0f storage faults/s, %s%s: %s, %ld MB resident\n", pid, avail_mb, rate,
+					low ? "low" : thrash ? "thrash" : "mire", lim == GUARD_LIMITS ? "" : " in a game's short time", comm, mb);
 				fclose(f);
 			}
 		}

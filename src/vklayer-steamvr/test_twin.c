@@ -26,7 +26,7 @@ int main(void)
 
 	// the room view: with the key alone, as before
 	CHECK(q1_twin_drawn(Q1_TWIN_ROOM, true, true) && !q1_twin_drawn(Q1_TWIN_ROOM, false, true) && !q1_twin_drawn(Q1_TWIN_ROOM, false, false));
-	// the stars: with any stream; at home as SteamVR draws them
+	// the stars: over a stream's or a game's picture; at home as SteamVR draws them
 	CHECK(q1_twin_drawn(Q1_TWIN_STARS, false, true) && q1_twin_drawn(Q1_TWIN_STARS, true, true) && !q1_twin_drawn(Q1_TWIN_STARS, false, false));
 	CHECK(!q1_twin_drawn(Q1_TWIN_NONE, true, true));
 

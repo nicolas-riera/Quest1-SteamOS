@@ -660,3 +660,83 @@ def test_steam_is_started_again_twice_an_hour_at_most(tmp_path):
     assert run(200) and run(400) and not run(500) and not run(3700) and run(3900) and not run(3950) and run(8000)
     (tmp_path / "steamos-oobe-image").write_text("")
     assert not run(90000)
+
+
+# --- a Windows game runs with our tool unless somebody chose another (2026-12-29) ---
+
+COMPAT = """
+const set = [], store = {};
+globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+const tools = { 1: ['proton-stable', 85], 2: ['proton_11-arm64', 250], 3: ['', 0], 4: ['proton-experimental', 100], 5: ['proton-stable', 85], 6: ['SteamLinuxRuntime_sniper', 100],
+  7: ['proton-stable', 85] };
+const app = (appid, app_type, installed = true) => ({ appid, app_type, local_per_client_data: { installed } });
+const load = () => { globalThis.window = {
+  SteamClient: { Apps: {
+    SpecifyCompatTool: (id, t) => { set.push([id, t]); tools[id] = t ? [t, 250] : ['proton-stable', 85]; },
+    RegisterForAppDetails: (id, f) => { f({ strCompatToolName: tools[id][0], nCompatToolPriority: tools[id][1] }); return { unregister() {} }; } } },
+  appStore: { allApps: [app(1, 1), app(2, 1), app(3, 1), app(4, 8), app(5, 1, false), app(6, 1), app(7, 4), app(2147483649, 1073741824)] } }; };
+load();
+const look = (ready) => (0, eval)(%s.replace('%%s', ready));
+const out = [];
+const step = (what) => { out.push([what, set.splice(0)]); };
+%s
+console.log(JSON.stringify(out));
+"""
+
+
+def compat(tmp_path, steps):
+    return node(tmp_path, COMPAT % (json.dumps(service().COMPAT), steps))
+
+
+def test_a_windows_game_gets_our_tool_once_and_a_choice_is_kept(tmp_path):
+    out = compat(tmp_path, """
+      step(look('true'));
+      step(look('true'));
+      tools[1] = ['proton-stable', 85];                                      // "Force the use of..." is unticked
+      load(); step(look('true'));                                            // ... and Steam's page is loaded again
+      window.appStore.allApps[4].local_per_client_data.installed = true;     // a game is installed
+      step(look('true'));
+    """)
+    ours = "quest1-sarek"
+    assert out == [["ok 1 4", [[1, ours], [4, ours]]], ["ok ", []], ["ok ", []], ["ok 5", [[5, ours]]]]
+
+
+def test_without_proton_a_game_gets_steams_choice_back(tmp_path):
+    """Steam then fetches Proton by itself, and the game is given our tool again."""
+    out = compat(tmp_path, """
+      step(look('true')); step(look('false')); step(look('false')); step(look('true'));
+    """)
+    assert [o[1] for o in out] == [[[1, "quest1-sarek"], [4, "quest1-sarek"]], [[1, ""], [4, ""]], [], [[1, "quest1-sarek"], [4, "quest1-sarek"]]]
+
+
+def test_a_steam_without_the_call_is_left_alone(tmp_path):
+    assert compat(tmp_path, "delete window.SteamClient.Apps.SpecifyCompatTool; step(look('true'));") == [["wait", []]]
+
+
+def test_the_tool_is_filled_when_proton_is_new(tmp_path):
+    import sys
+    m, now = service(), [100.0]
+    ran = tmp_path / "ran"
+    make = (sys.executable, "-c", "open(%r, 'a').write('x')" % str(ran))
+    c = m.Compat(str(tmp_path).replace("\\", "/"), make, lambda: now[0])
+    tool, proton = tmp_path / "compatibilitytools.d/quest1-sarek", tmp_path / "steamapps/common/Proton 11.0 (ARM64)"
+    inside = "files/lib/wine/dxvk/aarch64-windows"
+    tool.mkdir(parents=True)
+    c.fill()
+    assert not ran.exists() and c.ready() is None
+    now[0] += c.GONE_S
+    assert c.ready() is False
+    (proton / inside).mkdir(parents=True)
+    (proton / "version").write_text("1")
+    c.fill()
+    c.fill()
+    assert ran.read_text() == "x"  # (Steam still writes it: tried again, not at once)
+    now[0] += c.AGAIN_S
+    c.fill()
+    assert ran.read_text() == "xx"
+    (tool / inside).mkdir(parents=True)
+    (tool / inside / "dxgi.dll").write_text("")
+    (tool / "made-from").write_text("1")
+    now[0] += c.AGAIN_S
+    c.fill()
+    assert ran.read_text() == "xx" and c.ready() is True
