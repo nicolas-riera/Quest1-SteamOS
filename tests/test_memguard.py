@@ -395,6 +395,60 @@ def test_only_the_wake_ends_a_look_early(guard):
 	return 0;""")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux proc and scheduler APIs")
+def test_steamvr_does_not_pay_for_a_shortage_of_long_ago(root, tmp_path, build_native):
+    """The daemon's own verdict, step by step with made-up memory. Nothing to end for 20 s, and SteamVR goes; but not hours later, when there is a
+    browser to end: 350 MB available, as in any stream, never said that the first time was over."""
+    source = (Path(root) / "src/memguard/q1_memguard.c").read_text(encoding="utf-8")
+    helpers, main = source.split("int main(void)")
+    kept = main[main.index("double low_since = 0"):main.index("for (;;) {")].replace("double ", "static double ").replace("long ", "static long ") \
+        .replace("unsigned int ", "static unsigned int ").replace("int nothing_logged", "static int nothing_logged").replace("static static ", "static ")
+    verdict = main[main.index("const struct guard_limits *const lim"):main.rindex("\n\t}\n}")]
+    exe = build_native(helpers + r"""
+    static int browser, ended;
+    #define named(name) 4242
+    #define pick_victim(mb, comm, size) (browser ? 77 : -1)
+    #define kill(pid, sig) (ended = (pid), 0)
+    #define fopen(path, mode) NULL
+    static int step(double t, long avail_mb)
+    {
+        static char meminfo[] = "SwapTotal: 4194304 kB\nSwapFree: 4194304 kB\n";
+        const double rate = avail_mb < 100 ? 5000 : 20;
+        """ + kept + r"""
+        (void)win_t, (void)win_f;
+        ended = 0;
+        n = WINDOW;
+        for (int once = 1; once; once = 0) {
+            """ + verdict + r"""
+        }
+        return ended;
+    }
+    int main(void)
+    {
+        double t = 1000;
+        step(t - .5, 2000);
+        for (; t < 1015; t += .5)
+            if (step(t, 70)) // nothing to end, for less than 20 s
+                return 1;
+        for (; t < 8000; t += .5)
+            if (step(t, 350)) // a stream
+                return 2;
+        browser = 1;
+        int who = 0;
+        for (; !who && t < 8030; t += .5)
+            who = step(t, 70);
+        if (who != 77)
+            return 3;
+        browser = 0;
+        for (who = 0; !who && t < 8100; t += .5)
+            who = step(t, 70);
+        return who == 4242 ? 0 : 4; // nothing left, for long: SteamVR
+    }
+    """, lang="c", flags=["-I" + str(Path(root) / "src/memguard")])
+    done = subprocess.run([str(exe)], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
 def test_what_the_menus_had_is_noted_in_a_child(guard, tmp_path):
     """It reads the map of every page of up to 20 processes, and q1-memguard is real time: the game waited meanwhile (found in review, 2026-12-28)."""
     group = tmp_path / "slice/steam.service/webui"
