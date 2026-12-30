@@ -1450,6 +1450,43 @@ The legacy negotiation makes the Touch Plus stream, so the only thing between th
 Harness verbs added this step: `fpatch` (on/off; FPB flash-patch remap of `0x2020`, self-tested), `srammap`, `sramtest`. The `CSW_OFF32` byte-write bug
 is fixed.
 
+### 2026-12-30 (cont.): the legacy stream is only a flicker, and the refusal is the HAL's — where the no-flash wall really is [V/I]
+
+Re-measuring the legacy path objectively (output captured to a file, no `tail` truncation) and re-reading the two firmwares changed the picture in
+three ways.
+
+- **The legacy negotiation is a flicker, not a stream [V].** Driving `FUN_00001ffc` with the secure byte forced to 0, while the controller is in pairing
+  mode, makes the MCU push **exactly one** controller IMU report (reg `0x51`: timestamp, a gyro/accel triple, temperature ≈ 35.6 °C — plaintext, readable)
+  and then nothing but the beacon (reg `0xe0`). The controller's LED freezes for that instant, then resumes blinking: it engages, emits one frame, and
+  drops back to advertising. The DM-data-in handler (`FUN_00011ec0`) fires **not at all** — the controller never replies to the negotiation. So the earlier
+  "it streams as a controller" was over-read from a luckier run; the real behaviour is a momentary engage-and-drop. A daemon re-driving this would give a
+  stuttering flicker, not a usable controller.
+- **The data stream is plaintext [V].** That one IMU frame decodes to sensible floats and a temperature, so the controller→host data is *not* encrypted —
+  "secure pairing" is an authentication handshake, not an encrypted link. This matters: it means the Quest 1 MCU, which has no secure-link crypto, could in
+  principle relay a Touch Plus stream *if* the authentication could be completed.
+- **The refusal is the HAL's, and the secure flag is host-set [V].** On normal power the Touch Plus "connects to nothing" with **no** MCU panic, because
+  libsyncboss decides, from the device type, not to connect it at all: `pulsar_manager_pair.c` holds the strings `Device type 0x%x supports secure pairing
+  but host does not.` and `Pulsar device type 0x%x does not support legacy or ECDH pairing.` The connect/pair command (`0xca`) is a **host→MCU** command,
+  not a radio packet: the dispatcher `FUN_00005858` consumes a 16-slot SPI command ring (`0x200011a4`, `0xf8` bytes/slot), and `FUN_00001ffc` reads the
+  device **handle** (`param_1` byte 1) that only the host assigns. So the "secure required" byte that trips the flash guard is written by the HAL, per the
+  device type — it is not read from the controller's packet (correcting the previous entry). The guard only ever panics if the HAL is *made* to send a
+  secure connect; normally it bails earlier.
+- **libsyncboss has no crypto; the ECDH is in the MCU [V].** The host library contains **no** `ecdh/x25519/aes/sha/hkdf` code of any kind — it only
+  orchestrates. The CryptoCell CC310 (nRF52840 hardware ECDH) is referenced repeatedly in the Quest 3 host MCU (`q3-syncboss`, addresses `0x5002f248`,
+  `0x5002e9c4`) but **not** in the Quest 1 host MCU, nor in the controller's own `elk-app`/`deerfly-app` (only AES-CCM for the link and the RNG). So secure
+  pairing's ECDH runs in the *host* MCU's CryptoCell, which the Quest 1's nRF52832 physically lacks. A host-driven ECDH would therefore have to do the
+  curve maths in our own software (already written: `tools/headset-dev/touchpair/`) and push the handshake packets to the controller — provided the
+  controller actually has an ECDH responder to answer them.
+
+**Where that leaves the no-flash question.** The clean fix remains the 2-byte host-MCU flash patch, forbidden here. The no-flash alternatives each have a
+known defect: the enabled FPB remap blocks MCU sleep; a session SWD daemon gives only the flicker above. The one no-flash route still open on paper is
+**host-driven ECDH**: do the X25519/AES-CCM in software on the host and push the handshake to the controller over the DM channel. Its open premise is
+whether `elk-app` has an ECDH/pairing responder at all, and on which endpoint — the pkt-id-0 application dispatch (`FUN_00028500`) ignores the ECDH
+opcodes, so if a responder exists it is on another endpoint (the connection-negotiation slot `CONN_NEG_SLOT`), in code Ghidra has not yet analysed. The
+absence of a Curve25519 literal in `elk-app` does not settle it: the `a24 = 121665` constant is commonly an inline `movw` immediate that a byte search
+misses. Resolving that — find the controller's pairing/ECDH responder and its endpoint, or prove it absent — is the next firmware step, and the fork being
+weighed with the owner.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
