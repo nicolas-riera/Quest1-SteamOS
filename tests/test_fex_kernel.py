@@ -145,21 +145,26 @@ def test_hwcap_cpuid_comes_with_the_reads(root):
     assert "read_cpuid(" not in text
 
 
-def test_openat2_only_implements_resolve_in_root(root):
-    patch = open(os.path.join(root, "kernel", "openat2.patch"), encoding="utf-8").read()
-    assert "RESOLVE_IN_ROOT" in patch
-    assert "do_file_open_root" in patch
-    assert "__NR_openat2 437" in patch
-    assert "RESOLVE_BENEATH" not in patch.split("+++ b/fs/open.c", 1)[1]
-    # Other resolve bits must fail: glibc and systemd probe the syscall.
-    assert "khow.resolve & ~(u64)RESOLVE_IN_ROOT" in patch
-    assert "khow.flags & ~(u64)VALID_OPEN_FLAGS" in patch
-    assert "khow.mode & ~07777ULL" in patch
-    assert "O_CREAT | __O_TMPFILE" in patch
-    assert "-EINVAL" in patch
-    # FEX's RootFS fd is O_PATH; fdget() rejects FMODE_PATH and returns EBADF.
-    assert "fdget_raw(dfd)" in patch
-    assert "fdf = fdget(dfd)" not in patch
+def _function(patch, name):
+    """The lines that a patch has of a function after it, by the hunks' heads or its own first line"""
+    body = patch.split(name, 1)[1]
+    return body[:body.index("\n+}\n")]
+
+
+def test_openat2_is_the_whole_call(root):
+    """2026-12-30: the first one was file_open_root() with another name: it followed /proc/self/root out of the folder, and refused the four
+    other RESOLVE_ bits with EINVAL, where programs that look for the call wait for ENOSYS."""
+    patch = _read(root, "kernel", "openat2.patch")
+    added = "\n".join(l[1:] for l in patch.splitlines() if l.startswith("+"))
+    assert "file_open_root" not in added and "__NR_openat2 437" in added
+    for bit in ("NO_XDEV", "NO_MAGICLINKS", "NO_SYMLINKS", "BENEATH", "IN_ROOT"):
+        assert "if (tmp.resolve & RESOLVE_%s)\n\t\tlookup |= LOOKUP_%s;" % (bit, bit) in added
+        assert "LOOKUP_%s" % bit in patch.split("diff --git a/fs/namei.c", 1)[1].split("diff --git", 1)[0] or bit == "IN_ROOT"
+    jump = _function(patch, "+int nd_jump_link(struct path *path)")
+    assert "LOOKUP_IS_SCOPED" in jump and "-EXDEV" in jump and "-ELOOP" in jump
+    # both kinds of magic link hand the refusal on
+    assert "error = nd_jump_link(&path);" in added and "error = ERR_PTR(nd_jump_link(&ns_path));" in added
+    assert "nd->r_seq" in added and added.count("return -EAGAIN;") == 2 and "path_is_under(&nd->path, &nd->root)" in added
 
 
 def test_hostcflags_stay_off_unless_the_caller_sets_them(root):
