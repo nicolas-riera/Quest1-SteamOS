@@ -37,16 +37,36 @@ def test_a_release_with_little_is_told_whole():
     assert len(discord.messages("v0.2.0", _text(["one"], []), [])) == 1
 
 
-def test_the_real_notes_fit_into_what_discord_takes():
+def _told(said, title):
+    """What the messages say under this title, their pieces put together again."""
+    found = [b.split("\n", 1) for m in said for b in _boxes(m) if b.startswith("## " + title)]
+    many = len(found) > 1
+    assert [f[0] for f in found] == ["## %s%s" % (title, " (%d/%d)" % (n + 1, len(found)) if many else "") for n in range(len(found))]
+    return [f[1] for f in found]
+
+
+def test_the_real_notes_are_told_whole_and_no_line_is_cut():
     with open(os.path.join(ROOT, releases.NOTES), encoding="utf-8") as f:
         text = f.read()
     new, fixed = releases.features(text), releases.features(text, fixes=True)
-    cases = [(new, fixed)] + [(["x" * 300] * n, ["y" * 290] * n) for n in (1, 13, 400)] + [(["x" * 5000], ["y" * 5000])]
-    for case in cases:
-        for said in discord.messages("v10.20.30", _text(*case), list(releases.APPS)):
-            assert sum(len(b) for b in _boxes(said)) <= 4000
-    said = discord.messages("v9.9.9", _text(new, fixed), list(releases.APPS))
-    assert "more](https://github.com/" in _boxes(said[1])[0]  # what is left out is a link away
+    for case in [(new, fixed)] + [(["%d " % i + "x" * 300 for i in range(n)], ["%d " % i + "y" * 290 for i in range(n)]) for n in (1, 13, 14, 100)]:
+        said = discord.messages("v10.20.30", _text(*case), list(releases.APPS))
+        for title, lines in zip(("What's new", "Fixes"), case):
+            told = _told(said, title)
+            assert "\n".join(told).split("\n") == ["- " + x for x in lines]
+            assert len(told) == 1 or min(map(len, told)) > max(map(len, told)) / 2  # (no line alone in the last one)
+        assert all(sum(map(len, _boxes(m))) <= 4000 for m in said)
+        assert _boxes(said[0])[0].startswith("Hello") and sum("## Download" in b for m in said for b in _boxes(m)) == 1
+
+
+def test_a_line_that_no_message_can_hold_is_cut_where_a_reader_would():
+    line = "**A bold start**, then. " + "Some words, and [a link](https://example.com/a) with `some code`. " * 150
+    told = _told(discord.messages("v0.2.0", _text([line.strip()], [line.strip()]), []), "Fixes")
+    assert len(told) == 3 and all(t.endswith("`some code`.") for t in told) and " ".join(told) == "- " + line.strip()
+    for text, room, head in (("one two, three four", 12, "one two,"), ("one two three", 9, "one two"), ("ab **c d e** f", 9, "ab"), ("x" * 9, 4, "xxxx"),
+                             ("see [a b c](d) e", 9, "see")):
+        assert discord.cut(text, room)[0] == head
+    assert all(sum(map(len, _boxes(m))) <= 4000 for m in discord.messages("v0.2.0", _text(["x" * 9000], ["y" * 9000]), list(releases.APPS)))
 
 
 def test_only_the_role_is_pinged_once_and_nobody_by_a_test():
@@ -63,7 +83,7 @@ def test_a_text_that_the_maintainer_wrote_anew():
     assert "On GitHub" in _boxes(discord.messages("v0.2.0", "nothing of ours", [])[0])[1]
 
 
-def test_the_fixes_that_do_not_arrive_are_no_reason_to_ping_again(monkeypatch, capsys):
+def test_the_rest_that_does_not_arrive_are_no_reason_to_ping_again(monkeypatch, capsys):
     monkeypatch.setattr(discord, "release", lambda tag: (_text(["one"], ["two"]), []))
     monkeypatch.setenv("DISCORD_WEBHOOK", HOOK)
     sent = []
