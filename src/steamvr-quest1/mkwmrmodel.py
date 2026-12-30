@@ -22,6 +22,7 @@ from mkrendermodel import png_read, png_write  # noqa: E402 (pure-Python PNG, ne
 import statusmesh  # noqa: E402
 
 MODELS = {"reference": "microsoft-mixed-reality", "odyssey": "samsung-odyssey", "g2": "hp-mixed-reality"}
+STATUS_Z = 0.035  # metres: the handle's top, between the menu button and its end (statusmesh.py)
 TRACKPAD_TILT = 7.0  # degrees at the pad's edge when pressed there (SteamVR's WMR trackpads)
 GREY = 52  # the plastic's baked grey (SteamVR's WMR models: 32-63 of 255), times the ambient occlusion
 
@@ -345,7 +346,7 @@ def convert(src, kind, hand, outroot):
         if cname in comps and comps[cname][1]:
             entry["motion"] = comps[cname][1]
         desc["components"][cname] = entry
-    statusmesh.add(out, desc, "material.mtl", "mat")
+    statusmesh.add(out, desc, STATUS_Z)
     # the poses SteamVR and OpenXR apps take from the model
     pp = mdl.node("POINTING_POSE")
     aim = {"origin": [0.0, 0.0, 0.0], "rotate_xyz": [0.0, 0.0, 0.0]}

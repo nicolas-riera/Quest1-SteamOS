@@ -30,6 +30,8 @@ int main(void)
 	assert(hoard_mb(root, 8) == 310 && !hoard_is_one(hoard_mb(root, 8)));
 	assert(hoard_mb(root, 9) == 0 && hoard_mb(root, 10) == 0 && !hoard_is_one(0));
 	assert(!hoard_last_resort(0, 5000) && !hoard_last_resort(4990, 5000) && hoard_last_resort(4980, 5000));
+	assert(hoard_nothing(4980, 4999, 5000) == 4980 && hoard_nothing(4980, 4985, 5000) == 4980); // it goes on, with a pause
+	assert(hoard_nothing(100, 110, 5000) == 0 && hoard_nothing(0, 5000, 5000) == 0);
 	for (int pid = 7; pid < 10; pid++) {
 		char path[256];
 		snprintf(path, sizeof(path), "%s/%d/ion", root, pid);

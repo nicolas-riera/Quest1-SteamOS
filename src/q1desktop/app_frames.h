@@ -2,9 +2,8 @@
 //
 // q1apps shows the windows and sees each picture come; q1-perfhud lays the performance overlay on the window and says the application's own rate,
 // as gamescope does for mangoapp on the Steam Frame. Until 2026-12-30 it said SteamVR's rate and hung before the eyes, whatever was looked at.
-// Two files in the user's runtime folder: in one q1apps says what is looked at, in the other q1-perfhud puts its picture for that window. It has to be
-// q1apps that shows it: SteamVR draws the windows of its menu after every other overlay, so one that q1-perfhud laid 1 cm before the window was behind it
-// (seen worn). What lies on a window is a subview, and only the window's own process can make one.
+// Two files in the user's runtime folder: in one q1apps says what is looked at, in the other q1-perfhud puts its picture for that window. q1apps
+// draws it into the window's own picture (hud_over.h): SteamVR's overlays on that window were not seen.
 #pragma once
 
 #include <errno.h>

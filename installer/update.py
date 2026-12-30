@@ -148,11 +148,13 @@ def mounted(a):
 
 
 @contextlib.contextmanager
-def lock(sr):
+def lock(sr, wait=False):
+    """wait: for who has no second try (confirm). complete() holds it while it puts its files in place, about when a new version's first minutes
+    are over: refused there, the version stayed on trial, and one that ran well went back to the one before after three starts."""
     os.makedirs(sr.p(Q), exist_ok=True)
     with open(sr.p(Q, "lock"), "w") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except OSError:
             raise Error("an update is already in progress")
         yield
@@ -668,7 +670,7 @@ def confirm(a):
             f = sr.get("failed")
             if f and f[0] != me:
                 log("version %s was not kept: %s" % (f[0], " ".join(f[1:])))
-                with lock(sr):
+                with lock(sr, wait=True):
                     slot = bootimg.cmdline_slot()
                     # both slots start this version again; the one in use last. One that does not hold our image is left as it is:
                     # Meta's, with a system started from a PC (ready()), and an error here kept the failed version for good
@@ -706,7 +708,7 @@ def confirm(a):
 
 def keep(sr, me):
     """The version on trial becomes the one in use; both slots now hold its boot image."""
-    with lock(sr):
+    with lock(sr, wait=True):
         old, t = sr.current(), sr.get("try")
         if t[:1] != [me]:
             return

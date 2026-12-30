@@ -1,6 +1,7 @@
 //! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [still] [page...]`.
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
+use q1app::engine::cable::Others;
 use q1app::engine::meta::{self, Pad, Side, Versions};
 use q1app::engine::saves::{Back, Sum};
 use q1app::engine::work::{self, Course, Facts};
@@ -73,8 +74,8 @@ fn main() {
     a.set_usb_in_on(true);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
-    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[60, 72, 80, 90, 104], meta: Some(Versions { build: meta::LAST.into(), name: meta::NAME.into(), ..Default::default() }), taken: false };
-    let bad = Facts { battery: Some(18), taken: true, ..ok.clone() };
+    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[60, 72, 80, 90, 104], meta: Some(Versions { build: meta::LAST.into(), name: meta::NAME.into(), ..Default::default() }), others: Default::default() };
+    let bad = Facts { battery: Some(18), others: Others::Same, ..ok.clone() };
     let v7 = Versions { build: "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys".into(), name: "v7".into(), ..Default::default() };
     let old = Facts { meta: Some(v7), ..ok.clone() };
     let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
@@ -629,11 +630,28 @@ fn main() {
             }),
         ),
         (
+            "app-winget",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_updated(tf("app-update-winget", &["0.1.2", "winget upgrade nicolas-riera.Quest1-SteamOS"]).into());
+                a.set_app_told(true);
+            }),
+        ),
+        (
             "settings",
             Page::Headset,
             Box::new(|a| {
                 a.set_app_told(false);
                 a.set_settings_open(true);
+            }),
+        ),
+        (
+            "settings-winget",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_app_updated(tf("app-update-winget", &["0.1.2", "winget upgrade nicolas-riera.Quest1-SteamOS"]).into());
+                a.set_app_by_winget(true);
+                a.set_app_current(false);
             }),
         ),
     ];

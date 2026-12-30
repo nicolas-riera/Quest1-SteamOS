@@ -1,0 +1,5 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer Out { uint answer[]; };
+layout(set = 1, binding = 0) uniform sampler2DArray picture;
+void main() { answer[0] = uint(256 * texture(picture, vec3(0.5, 0.5, 1)).x); answer[1] = 42; }

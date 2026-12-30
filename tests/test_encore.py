@@ -991,10 +991,13 @@ def test_a_held_controller_is_not_taken_away_for_a_hand():
 
 
 def test_a_hand_out_of_sight_is_no_controller():
-    """In the hands' mode the device of a lost hand keeps no render model, by which a game is told that the hand holds nothing (encore/free_hands.h)."""
-    text = (Path(ROOT) / "src/steamvr-quest1/controllers_update.cpp").read_text(encoding="utf-8")
-    away = text[text.index("// hands mode, this hand not the device"):]
-    assert "d->SetHandModel(!frozen);" in away[:away.index("d->Publish(p);")]
+    """In the hands' mode the free hand's device stays the connected one, seen or not (test_hand_device.cpp has the rule), and it has no render model, by
+    which a game is told that the hand holds nothing (encore/free_hands.h)."""
+    driver = Path(ROOT) / "src/steamvr-quest1"
+    assert 'Prop_RenderModelName_String, freeHand ? "" : modelName.c_str()' in (driver / "controllers.cpp").read_text(encoding="utf-8")
+    text = (driver / "controllers_update.cpp").read_text(encoding="utf-8")
+    taken = text.index("const bool onHand = FreeHandIsDevice(handsMode, frozen);")
+    assert taken < text.index("d = freeHand[h];") < text.index("(onHand ? dev[h] : freeHand[h])->Park();") < text.rindex("d->Publish(p);")
 
 
 def test_the_wrist_points_at_the_knuckles(build_native):
@@ -1181,6 +1184,31 @@ def test_a_steamvr_that_has_just_started_is_asked_for_its_gpu_again(build_native
     patch = (GAMES / "patches/38-host-gpu.patch").read_text(encoding="utf-8")
     added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
     assert "encore::ask_host_gpu(" in added and "result != XR_ERROR_INSTANCE_LOST" in added
+
+
+def test_angle_uses_the_engines_own_vulkan(build_native):
+    """#263: ANGLE opens "libvulkan.so", past our shim and layer; the one that it hands to the engine's callback is not used."""
+    patch = (GAMES / "patches/68-angles-vulkan.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    callback = added[added.index("[](void*, PFN_vkGetInstanceProcAddr raw) {"):added.index("};\n", added.index("wrap_pipeline_loader"))]
+    exe = build_native("""
+        #include <cassert>
+        using PFN_vkGetInstanceProcAddr = int (*)();
+        static int ours() { return 1; }
+        static int libhybris_own() { return 2; }
+        static bool there = true;
+        static PFN_vkGetInstanceProcAddr loader() { return there ? ours : nullptr; }
+        static PFN_vkGetInstanceProcAddr wrap_pipeline_loader(PFN_vkGetInstanceProcAddr f) { return f; }
+        int main() {
+          PFN_vkGetInstanceProcAddr (*callback)(void*, PFN_vkGetInstanceProcAddr) = %s;
+          assert(callback(nullptr, libhybris_own)() == 1);
+          there = false;  // no libvulkan.so.1 at all: ANGLE's, better than none
+          assert(callback(nullptr, libhybris_own)() == 2);
+        }""" % callback)
+    subprocess.run([exe], check=True, timeout=10)
+    # `--gles-check` tries ANGLE where the headset's own driver is not used, and says what is wrong with it
+    assert "own ? std::string() : venture::gfx::check_angle()" in added
+    assert "gfx/angle_check.h" in added and (GAMES / "files/src/runtime/gfx/angle_check.cpp").exists()
 
 
 def test_both_of_a_games_apis_follow_a_recenter():
@@ -1593,7 +1621,8 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
     and not beside another game."""
     exe = build_native('#include "encore/prepare.h"\n#include <cstdio>\n' + r"""
     int main(int, char** v) {
-        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr));
+        std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr, v[1]));
+        if (*v[2] == '?') std::printf("%d%d\n", encore::nobody_wears(std::string(v[1]) + "/unworn"), encore::nobody_wears(v[1]));
         for (const auto& w : encore::prepare_words("/g/org.a.b/7", "org.a.b", v[2], "/d", 5)) std::puts(w.c_str());
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
 
@@ -1602,6 +1631,7 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
 
     assert run() == ["11", "--prepare", "--game", "/g/org.a.b/7", "--package", "org.a.b", "--parent-pid", "5", "--log", "/d/logs/org.a.b.prepare.log"]
     assert run("me")[-2:] == ["--account", "me"]
+    assert run("?")[1] == "01"  # (Monado's file is there while nobody wears the headset)
     (tmp_path / "encore-game").write_text("42\n")
     assert run()[0] == "11"  # it was killed, and left its file
     (tmp_path / "42").mkdir()
@@ -1610,9 +1640,20 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
         (tmp_path / "42/cmdline").write_bytes(b"".join(w.encode() + b"\0" for w in words))
         assert run()[0] == may + "1", words
     cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    # all the games after an update: only while nobody looks, and without keeping a game that was just installed waiting
+    assert "(wanted || encore::nobody_wears()) && encore::may_prepare(id)" in cli and "prepare_one(here, one, !id.empty());" in cli
+    one = cli[cli.index("void prepare_one("):cli.index("\nint prepare(")]
+    assert one.index("if (!may()) continue;") < one.index('"prepare.lock"') < one.rindex("if (!may()) continue;") < one.index("process.spawn(") and cli.count('"prepare.lock"') == 1
     for done in ("int install(", "int add("):  # the store's games and those the user brought, once told that they are there
         body = cli[cli.index(done):]
         assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")
+    for n, (name, alone) in enumerate((("bash", True), ("vrlink", False), ("streaming_clien", False), ("wineserver64", False), ("wine", True))):
+        proc = tmp_path / ("proc%d" % n)
+        for pid, comm in (("1", "systemd"), ("x", "vrlink"), ("812", name)):
+            (proc / pid).mkdir(parents=True)
+            (proc / pid / "comm").write_text(comm + "\n")
+        (proc / "813").mkdir()  # (it went)
+        assert subprocess.run([exe, str(proc), ""], stdout=subprocess.PIPE, text=True, check=True).stdout.startswith("%d" % alone), name  # a stream, a Windows game
 
 
 def test_a_ring_s_slots_share_one_chain_of_steamvr_s(build_native):
@@ -2135,6 +2176,17 @@ def test_the_garbage_of_the_start_is_not_left_for_the_first_song():
     code = added("24-java-garbage.patch")
     assert "ForceGarbageCollection()" in code and "java::collect_start_garbage();" in code and "once.exchange(true)" in code
     assert '"-XX:MaxHeapFreeRatio=40"' in code
+
+
+def test_the_first_picture_does_not_stand_still_under_the_start_s_garbage():
+    """patches/24: collected at the first picture, that one stood still for 0.4 to 2.5 s (2026-12-30). It begins with the session, seconds before,
+    and the first picture is not handed over while it runs, for 3 s at most; nobody waits for it with the session's lock held."""
+    code = added("24-java-garbage.patch")
+    assert 'log::info("xr", "Host xrBeginSession result={}", int(result)), java::collect_start_garbage();' in code
+    assert code.count("collect_start_garbage()") == 3 and "frame_index == 1" not in (GAMES / "patches/24-java-garbage.patch").read_text(encoding="utf-8")
+    wait = code[code.index("if (!frame_index) {"):]
+    assert wait.index("mutex.unlock();") < wait.index("java::await_start_garbage();") < wait.index("mutex.lock();")
+    assert "start_done.wait_for(lock, std::chrono::seconds(3)" in code
 
 
 @posix

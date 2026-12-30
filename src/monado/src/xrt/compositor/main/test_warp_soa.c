@@ -14,7 +14,7 @@ static int fails;
 		if (!(c) && fails++ < 10) \
 			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
 	} while (0)
-#define N 1681
+#define N 1684 // the grid's 1681 vertices, and up to a multiple of four
 
 static float
 rnd(float a, float b)
@@ -27,9 +27,13 @@ main(void)
 {
 	static float mesh[8 * N], out[8 * N];
 	static struct q1_soa f, o;
+	static struct q1_split grid; // every cell of the grid, and no lens
+	static float dir[Q1_SPLIT_NV][6];
+	q1_split_none(&grid, (const float(*)[6])dir);
+	CHECK(grid.n == N && grid.grid == N - 3 && grid.start[41] == N - 3 && grid.start[7] == 7 * 41);
 	static uint8_t page[N], inner[N];
 	int core = 0, blend = 0; // places where the inset is alone, and where it may blend
-	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
+	int filled = 0, left = 0; // rounds with all of the fill, and with a place too far for it
 	srand(3);
 	for (int i = 0; i < 100000; i++) {
 		const float y = rnd(-2, 2), x = rnd(-2, 2);
@@ -52,16 +56,28 @@ main(void)
 			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
 			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
 		}
-		q1_soa_from(&f, mesh, N);
+		for (int i = 0; i < N; i++) {
+			for (int k = 0; k < 3; k++) {
+				f.u[k][i] = mesh[8 * i + 2 + 2 * k], f.v[k][i] = mesh[8 * i + 3 + 2 * k];
+			}
+		}
+		q1_soa_extremes(&f, N);
+		static uint16_t well[N];
+		q1_soa_well_in(&f, well, N);
 		struct q1d_page_half p = {.rect = {0.2f, 0.4f, 0.7f, 0.8f}, .o = {rnd(-0.3f, 0.3f), rnd(-0.3f, 0.3f), rnd(1, 2)},
 		                          .d = {{rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f), rnd(-0.1f, 0.1f)},
 		                                {rnd(-0.1f, 0.1f), rnd(0.8f, 1.2f), rnd(-0.1f, 0.1f)},
 		                                {rnd(-0.2f, 0.2f), rnd(-0.2f, 0.2f), -1}},
 		                          .radius = round & 1 ? rnd(1.2f, 3) : 0, .s = {0.5f, rnd(0.5f, 1.5f)}, .t = {0.5f, rnd(-2, -1)}};
-		q1_soa_page_mask(&f, p.rect, page, N);
+		q1_soa_page_mask(&f, p.rect, 1216, 1344, page, N);
 		q1_soa_page(&p, &f, &o, 0, N);
 		for (int i = 0; i < N; i++) {
-			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect));
+			CHECK(page[i] == q1_page_mask(mesh + 8 * i + 2, p.rect, 1216, 1344));
+			bool in = true;
+			for (int k = 2; k < 8; k++) {
+				in &= mesh[8 * i + k] >= 0.002f && mesh[8 * i + k] <= 1.0f - 0.002f;
+			}
+			CHECK(well[i] == (in ? 1u << 12 : 0));
 			for (int k = 0; k < 3; k++) {
 				const float u = mesh[8 * i + 2 + 2 * k], v = mesh[8 * i + 3 + 2 * k];
 				float uv[2];
@@ -71,21 +87,22 @@ main(void)
 			}
 		}
 		const bool fill = round % 3 != 0;
-		bool all = fill; // (one place further than the fill goes, and there is none)
+		float far = 0; // (the furthest place says how far the fill reaches)
 		q1_soa_picture(&sh, &f, &o, fill, N);
 		q1_soa_inner(&o, &sh, inner, N);
-		q1_soa_to(&o, mesh, out, 0, N);
-		for (int i = 0; i < 3 * N && all; i++) {
+		q1_soa_store(&grid, &o, out, 0, N);
+		for (int i = 0; i < 3 * N && fill; i++) {
 			const float u = mesh[8 * (i / 3) + 2 + 2 * (i % 3)], v = mesh[8 * (i / 3) + 3 + 2 * (i % 3)], *m = sh.h;
 			const float x = 2 * u - 1, y = 1 - 2 * v, cw = x * m[2] + y * m[5] + m[8];
 			if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-				all = cw > 1e-6f && q1_warp_picture_near(0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw) &&
-				      q1_warp_picture_near(0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw);
+				const float fx = 0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw, fy = 0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw;
+				far = cw > 1e-6f ? fmaxf(far, fmaxf(fmaxf(-fx, fx - 1), fmaxf(-fy, fy - 1))) : 10;
 			}
 		}
-		filled += all, left += fill && !all;
+		const float reach = q1_warp_picture_reach(far);
+		filled += fill && reach > 100, left += fill && reach < 100;
 		for (int i = 0; i < N; i++) {
-			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
+			CHECK(out[8 * i] == grid.x[i] && out[8 * i + 1] == grid.y[i]);
 			uint8_t in = 0x3f; // (bit 5: where the sharp inset is alone, 80 % of its half size, the test's margin the code's)
 			const float *q = sh.place, mu = (q[0] + q[2]) / 2, mv = (q[1] + q[3]) / 2, hu = (q[2] - q[0]) * 0.399f, hv = (q[3] - q[1]) * 0.399f;
 			bool edge = false; // on the limit itself, where the last digit decides
@@ -96,8 +113,8 @@ main(void)
 				const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
 				if (u > -5 && cw > 1e-6f) {
 					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
-					if (all) {
-						fx = q1_warp_picture_fill(fx, 1.0f / 1024), fy = q1_warp_picture_fill(fy, 1.0f / 1024);
+					if (fill) {
+						fx = q1_warp_picture_fill(fx, 1.0f / 1024, reach), fy = q1_warp_picture_fill(fy, 1.0f / 1024, reach);
 					}
 					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * fx;
 					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * fy;
@@ -121,7 +138,7 @@ main(void)
 	CHECK(core > 100 && blend > 100);
 	{ // how many texels a pixel: a panel of 1860x2048 texels over cells of 36x40 pixels, turned, with 2 texels a pixel
 		static struct q1_soa d;
-		static uint8_t m[41 * 41];
+		static uint8_t m[N];
 		const float c = cosf(0.3f) * 2, si = sinf(0.3f) * 2;
 		for (int j = 0; j < 41; j++) {
 			for (int i = 0; i < 41; i++) {
@@ -130,14 +147,14 @@ main(void)
 				m[j * 41 + i] = i > 10 && i < 20 && j > 5 && j < 15 ? 0x10 : 0;
 			}
 		}
-		CHECK(fabsf(q1_soa_density(&d, m, 41, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
-		CHECK(fabsf(q1_soa_density(&d, m, 41, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
-		CHECK(q1_soa_density(&d, m, 41, 20, 21, 1860, 2048, 36 * 40) == 0);
-		CHECK(q1_soa_density(&d, m, 41, 0, 0, 1860, 2048, 36 * 40) == 0);
+		CHECK(fabsf(q1_soa_density(&grid, &d, m, 0, 41, 1860, 2048, 36 * 40) - 2) < 1e-2f);
+		CHECK(fabsf(q1_soa_density(&grid, &d, m, 6, 5, 1860, 2048, 36 * 40) - 2) < 1e-2f);
+		CHECK(q1_soa_density(&grid, &d, m, 20, 21, 1860, 2048, 36 * 40) == 0);
+		CHECK(q1_soa_density(&grid, &d, m, 0, 0, 1860, 2048, 36 * 40) == 0);
 	}
 	// the rows a panel needs: every cell that is not beside it has its corners in them
 	for (int round = 0; round < 2000; round++) {
-		uint8_t m[41 * 41];
+		uint8_t m[N] = {0};
 		const float a = rnd(-0.2f, 1), b = a + rnd(0, 0.5f), tilt = rnd(-0.1f, 0.1f);
 		for (int j = 0; j < 41; j++) {
 			for (int i = 0; i < 41; i++) {
@@ -146,7 +163,7 @@ main(void)
 			}
 		}
 		int from;
-		const int n = q1_soa_rows(m, 41, 41, &from);
+		const int n = q1_soa_rows(&grid, m, &from);
 		CHECK(from >= 0 && from + n <= 41);
 		for (int j = 0; j < 40; j++) {
 			for (int i = 0; i < 40; i++) {

@@ -1,0 +1,4 @@
+# Visual C++'s runtime goes into the program: Windows does not come with it, and without it the app does not start ("VCRUNTIME140.dll was not
+# found"). Most PCs have it from some other program, so nobody saw it (2026-12-30, #275).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

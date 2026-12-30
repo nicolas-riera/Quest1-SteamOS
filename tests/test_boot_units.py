@@ -367,6 +367,16 @@ def test_a_thread_others_wait_for_frees_no_memory_first():
     assert len(mounts) == 2 and all("lazytime" in m.split(",") for m in mounts)
 
 
+def test_a_folder_of_thousands_of_files_is_read_quickly():
+    """Steam reads the whole folder before each file it makes: 12,800 pictures took Terraria minutes, ext4 hashing and sorting every name each time
+    (issue #302). A block's order is kept with a copy of the block, and used only while both are the same: tools/vm/readdir.sh tries it."""
+    build = read(Path(ROOT) / "tools/build-boot.sh")
+    assert build.index('apply "$P/kernel/sec-$s.patch"') < build.index('apply "$P/kernel/ext4-readdir-order.patch"')
+    patch = read(Path(ROOT) / "kernel/ext4-readdir-order.patch")
+    assert re.search(r"^\+\s+memcmp\(leaf->data, bh->b_data, dir->i_sb->s_blocksize\)\) \{$", patch, re.M)
+    assert '"$HERE/readdir.sh"' in read(Path(ROOT) / "tools/vm/scenarios.sh")
+
+
 def test_swap_compresses_a_page_with_tables_for_a_page():
     """zstd was set up for data of unknown size: 768 KB of tables, 260 us of a small core for each page swapped out instead of
     110, next to the tracking (2026-12-22)."""

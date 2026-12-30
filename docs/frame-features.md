@@ -137,11 +137,15 @@ is in the **Advanced view**, in three groups:
   - over a window that q1apps shows, it lies at the window's top left corner, a pixel for a pixel, and tells of that application: q1apps notes when each of its pictures comes (`src/q1desktop/app_frames.h`,
     a file in the user's runtime folder), q1-perfhud tells mangoapp of them. Terraria's menu: 24 FPS and 40.9 ms on it, 25.2 pictures a second counted beside it;
   - anywhere else it is before the eyes, and only with the switch on. SteamVR's own graph comes with that switch too.
-  - SteamVR draws the windows of its menu after all other overlays: one laid 1 cm before the window was "visible" by OpenVR's word, at the right place to the pixel, and behind it for the owner. So q1-perfhud
-    hands its picture on (`AppHudPage`) and q1apps shows it as a subview of the window, which SteamVR always lays on it and which only the window's own process can make.
-  - Checked on the panels' own picture (lit, unworn): the text's white pixels are there in both eyes, 327 and 336 of those looked at, and none without the overlay.
-  - Beside the first try (the overlay of another process, moved between the window and the eyes) vrcompositor's GPU context had 40 page faults in 20 s, while it was worn. Their cause is not known; the way it is now
-    had none in the same steps, twice, with the panels lit.
+  - q1-perfhud hands its picture on (`AppHudPage`) and q1apps draws it into the window's own picture (`src/q1desktop/hud_over.h`), on the CPU for what comes from X, on the GPU for a window whose frames come directly.
+    Where the window is seen, the overlay is. While it is on, such a window's image is copied once more before SteamVR gets it; without it, it goes to SteamVR as it is, as before.
+  - Two other ways failed, and SteamVR called both "visible". An overlay 1 cm before the window: SteamVR draws its menu's windows after all others, so it was behind the window for the owner. A subview of the window: worn, nothing
+    was there, over Terraria and over Geometry Dash. A subview with its width and mouse scale given did show on a small test window with plain pictures, not on these.
+  - **What did not prove anything**: white pixels counted in the panels' picture with the overlay and without it (327 and 336 in the eyes, none without). The game's own picture and the surroundings change between two
+    pictures. What does: the game stopped (`SIGSTOP`), and a magenta picture in the overlay's place. As a subview, 13 to 16 such pixels, as many as without it. Now a full rectangle at the window's top left corner, gone with it. (The panels' picture is upside down: that
+    corner is at the lower right of it.) Then the real overlay at level 3 from Steam's own file, over Geometry Dash, there too. Levels 1 (28 x 33 pixels), 2 and 4 were handed on, and not looked for on the panels.
+  - Costs, in Geometry Dash's menu with nobody wearing it: q1apps 16 -> 23 % of one CPU at level 3, the X server 7 -> 12 %, over 5 s each, once.
+  - Beside the first try (the overlay of another process, moved between the window and the eyes) vrcompositor's GPU context had 40 page faults in 20 s, while it was worn. Their cause is not known. None since.
 
 ## 2026-12-21 A game that fails to start no longer stays in the dashboard
 

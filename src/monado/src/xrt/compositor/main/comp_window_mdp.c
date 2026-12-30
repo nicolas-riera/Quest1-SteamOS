@@ -311,10 +311,10 @@ struct direct_vk
 	VkDescriptorSetLayout hud_dsl; //!< the frame and its head-locked overlays
 	VkPipelineLayout hud_pl;
 	VkSampler hud_sampler;  //!< transparent border
-	bool hud_mesh;          //!< the head-locked overlays' meshes (no rotation) are in the vertex buffer
+	uint32_t hud_mesh[2];   //!< the render's size that the head-locked overlays' meshes (no rotation) in the vertex buffer were made for; 0: none yet
 	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
-	float *hud_cpu;
+	struct q1_soa *hud_cpu;
 	//! Steam Link VR's picture under the frame (warp_render): one set per half (the frame, the picture, the head-locked
 	//! overlays: written for each warp, which waits for the GPU)
 	VkDescriptorSetLayout comp_dsl;
@@ -328,10 +328,10 @@ struct direct_vk
 	VkDeviceMemory vmem, imem;
 	float *vptr;
 	uint32_t nidx;
-	//! the index buffer's mapping: all the cells (nidx indices), then each half's cells that show anything (warp_cull,
-	//! ncull[h] indices at nidx * (1 + h))
+	//! the index buffer's mapping: room for nidx indices for each half's cells that show anything (warp_split), nlist[h] of them at nidx * h. The first
+	//! ncull[h] are drawn from the frame's buffer and the picture under it alone
 	uint16_t *iptr;
-	uint32_t ncull[2];
+	uint32_t nlist[2], ncull[2];
 	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
 	//! last `page_free` where the frame holds nothing
 	uint32_t page_edge[2], page_in[2], page_free[2];
@@ -345,7 +345,7 @@ struct direct_vk
 	VkCommandBuffer cmd;
 	VkFence fence;
 	VkPipelineLayout ctrls_pl;
-	uint32_t nctrls[2];     //!< the cells that show some of the controllers, from nidx * (3 + h) in the index buffer
+	uint32_t nctrls[2];     //!< the cells that show some of the controllers, from nidx * (2 + h) in the index buffer
 	VkSemaphore ctrls_done; //!< as pic_done, for the controllers' picture (mdp_direct::ctrls)
 	VkSemaphore pic_done; //!< waited for by a warp whose picture the GPU may still be drawing (mdp_direct::pic_fence), or none
 	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)

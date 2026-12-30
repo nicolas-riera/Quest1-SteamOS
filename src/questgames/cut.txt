@@ -11,6 +11,7 @@ src/android_app
 src/android_game
 src/runtime/layoutlib
 src/runtime/hle/steam
+src/runtime/hle/vulkan/bound_sets.cpp
 src/runtime/platform/win32
 src/runtime/cpu/dynarmic_backend.cpp
 src/runtime/cpu/block_list.cpp
