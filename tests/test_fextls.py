@@ -85,6 +85,10 @@ def steam_start(tmp_path):
     begin, end = STEAM.index("\tfextool=$S/"), STEAM.index("\t# Proton's pressure-vessel hides host")
     tool = tmp_path / "steamapps/common/FEX-Emu/fex-compat-tool"
     tool.parent.mkdir(parents=True)
+    guest = tmp_path / "fex-mesa"  # the x86 libraries, without which such a game does not start
+    guest.mkdir()
+    lines = STEAM[begin:end].replace("/usr/share/guestos/fex-mesa", str(guest))
+    assert str(guest) in lines
     broken = tmp_path / "broken"
     broken.mkdir()
 
@@ -96,7 +100,7 @@ def steam_start(tmp_path):
             half = 'for to; do :; done; echo "#!/bin/sh" > "$to"; exit 1' if without == "cp" else 'echo "#!/bin/sh"; exit 1'
             (broken / without).write_text("#!/bin/sh\n%s\n" % half)
             (broken / without).chmod(0o755)
-        subprocess.run(["bash", "-c", STEAM[begin:end]], check=True, timeout=30, stderr=subprocess.DEVNULL if without else None,
+        subprocess.run(["bash", "-c", lines], check=True, timeout=30, stderr=subprocess.DEVNULL if without else None,
                        env={"S": str(tmp_path), "PATH": "%s:%s" % (broken, os.environ["PATH"])})
 
     return tool, start
@@ -136,6 +140,41 @@ def test_steams_newest_fex_tool_is_the_one_that_runs(steam_start):
     start()
     assert says(tool) == "third ThunksDB_Vulkan:1 run a game"
     assert sorted(p.name for p in tool.parent.iterdir()) == ["fex-compat-tool", "fex-compat-tool.quest1-real"]
+
+
+def test_steams_tool_is_untouched_where_no_such_game_can_start(steam_start, tmp_path):
+    tool, start = steam_start
+    guest = tmp_path / "fex-mesa"
+    guest.rmdir()
+    start()
+    assert not list(tool.parent.iterdir())
+    valve_gives(tool, "first")
+    before = tool.read_bytes(), tool.stat().st_mtime_ns
+    start()
+    assert (tool.read_bytes(), tool.stat().st_mtime_ns) == before
+    assert [p.name for p in tool.parent.iterdir()] == ["fex-compat-tool"]
+    guest.mkdir()
+    start()
+    assert says(tool) == "first ThunksDB_Vulkan:1 run a game"
+    guest.rmdir()  # and it comes back by itself
+    start()
+    assert (tool.read_bytes(), tool.stat().st_mtime_ns) == before
+    assert [p.name for p in tool.parent.iterdir()] == ["fex-compat-tool"]
+    guest.mkdir()
+    start()
+    guest.rmdir()
+    valve_gives(tool, "second")  # updated meanwhile: the older one does not come back
+    start()
+    assert says(tool) == "second without run a game"
+    assert [p.name for p in tool.parent.iterdir()] == ["fex-compat-tool"]
+
+
+def test_the_session_itself_has_nothing_of_it():
+    """Only the wrapper, between its two marks, sets what a game on FEX needs: Steam and every other game start as before."""
+    begin, end = STEAM.index("<<'WRAP'"), STEAM.index("\nWRAP\n")
+    session = "\n".join(l for l in (STEAM[:begin] + STEAM[end:]).splitlines() if not l.lstrip().startswith("#"))
+    for word in ("LD_AUDIT", "STEAM_COMPAT_FEX_CONFIG"):
+        assert word in STEAM[begin:end] and word not in session
 
 
 @pytest.mark.parametrize("without", ["cp", "cat"])

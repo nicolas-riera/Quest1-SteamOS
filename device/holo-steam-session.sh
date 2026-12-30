@@ -69,24 +69,22 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	export LD_LIBRARY_PATH=$V:$LD_LIBRARY_PATH
 	export LD_PRELOAD=/opt/hybris/lib/libbionictls.so:$V/libquest1_vkredirect.so${LD_PRELOAD:+:$LD_PRELOAD}
 	export QUEST1_VK_REDIRECT=$V/libvulkan.so.1 QUEST1_VKSHIM_WSI=1 QUEST1_STEAMVR_COMPAT=1
-	# FEX's helper drops LD_PRELOAD and keeps LD_AUDIT. The TLS fix is that audit
-	# library, and it stays inert unless the executable is FEX. The Vulkan thunk
-	# lets an x86 Linux guest call the host shim (docs/games-scouting.md).
-	# LD_AUDIT is not exported here: that mapped the auditor into Steam, the web
-	# helpers and Encore (2026-12-28 review). The wrapper sets it only when the
-	# helper starts. Valve's script stays beside the wrapper and is what runs.
-	# Steam also sets STEAM_COMPAT_FEX_CONFIG itself at launch, and an empty
-	# value replaces the session export (2026-12-28: compat_log recorded
-	# "STEAM_COMPAT_FEX_CONFIG = " and the guest stayed on llvmpipe). The
-	# wrapper turns the Vulkan thunk on when that value is empty. The
-	# container's libvulkan override still points at the system loader, so
-	# the audit library redirects that search to the shim.
-	export STEAM_COMPAT_FEX_CONFIG="${STEAM_COMPAT_FEX_CONFIG:+$STEAM_COMPAT_FEX_CONFIG,}ThunksDB_Vulkan:1"
-	# The host Wayland links are made at install, as root. Steam runs as steamos
-	# and cannot write /usr/local/lib.
+	# Linux games for PCs in Vulkan (docs/games-scouting.md, "FEX guest Vulkan on the Adreno"). Steam's FEX tool drops
+	# LD_PRELOAD and keeps LD_AUDIT, and our library for Meta's driver is that audit library. It is not exported here:
+	# that mapped it into Steam, the web helpers and Encore (2026-12-28 review). A wrapper of the tool sets it, and
+	# turns the Vulkan thunk on where Steam gives no choice: it empties STEAM_COMPAT_FEX_CONFIG at each launch, so an
+	# export here never came through (2026-12-28: compat_log had "STEAM_COMPAT_FEX_CONFIG = ", the guest was on llvmpipe).
+	# Valve's script keeps its bytes, beside the wrapper, and runs. It is at its own place wherever such a game cannot
+	# start anyway, without the x86 libraries: no file of Steam's is touched there.
 	fextool=$S/steamapps/common/FEX-Emu/fex-compat-tool
 	fexreal=$fextool.quest1-real
-	if [ -x "$fextool" ]; then
+	if [ ! -e /usr/share/guestos/fex-mesa ]; then
+		if grep -qs quest1-fextls "$fextool"; then
+			[ -x "$fexreal" ] && mv -f "$fexreal" "$fextool"
+		else
+			rm -f "$fexreal"
+		fi
+	elif [ -x "$fextool" ]; then
 		# Without the marker it is Valve's, at the first start or after Steam updated or
 		# repaired it: that one is kept from now on, in place of the older (2026-12-30: an
 		# update went back to the script of the first day). Copied beside, then moved: when

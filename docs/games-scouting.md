@@ -284,6 +284,20 @@ failed"; everything before it runs.
 **Terraria's black picture is not explained by this.** In the emulator the missing fix ends the program; it gives no black picture. To be
 seen on the headset.
 
+**Valve's `fex-compat-tool`.** Our rule is that no file of Valve's is patched. The wrapper leaves the script's bytes alone but takes its
+place in Steam's folder, which is against the rule in what it does. What is there now: it is only put where the x86 libraries are
+(`/usr/share/guestos/fex-mesa`), which no released version puts there, and Valve's script goes back to its place when they are not. Steam's session
+exports nothing of it any more. A way without it, read in Valve's sources but not proven (steam-runtime-tools 3d11181):
+
+- `STEAM_COMPAT_EMULATOR` names an `emulator.json`, whose `environment` is set for the emulator alone: the right place for `LD_AUDIT`. A file
+  of ours could name Valve's FEX. `PRESSURE_VESSEL_EMULATOR` goes before Steam's variable, **but it can't be set for the session**: the
+  container then runs every game's command with the emulator, without a look at what it is ("Steam wouldn't have told us to use an emulator if
+  not needed", `wrap-context.c`), Proton's arm64 games too. So it has to be set for one game, and the headset has to show first that
+  Steam starts FEX that way and not by `fex-compat-tool`.
+- `ThunksDB_Vulkan:1` can come from Steam's own setting of the game (`SpecifyCompatExperiment`), and the wrapper already leaves a value of Steam's alone.
+- Without any audit library: the shim itself could switch the thread pointer around its calls. It is the only caller of libhybris there. The
+  container's search for `libvulkan.so.1` would then still need another way to the shim.
+
 ## #69: x86 games
 
 ### Two ways, only one worth starting with
