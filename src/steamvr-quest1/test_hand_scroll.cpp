@@ -55,8 +55,13 @@ static Run Play(double seconds, const std::function<Hand(double)> &hand, double 
 	Run r;
 	r.fps = fps;
 	std::mt19937 g(seed);
-	std::normal_distribution<double> n(0, 1);
-	std::uniform_real_distribution<double> u(0.8, 1.25);
+	// (the standard's distributions give other numbers on macOS than on Linux from the same seed: there one tremble of 40 went past the threshold)
+	auto part = [](std::mt19937 &from) { return (from() + 0.5) / 4294967296.0; };
+	auto n = [part](std::mt19937 &from) {
+		const double size = sqrt(-2 * log(part(from)));
+		return size * cos(2 * M_PI * part(from));
+	};
+	auto u = [part](std::mt19937 &from) { return 0.8 + 0.45 * part(from); };
 	double nextSample = 0, nextUpdate = 0, nextFrame = 0, stick = 0, accum = 0;
 	bool indexDown = false;
 	double indexFlip = 0, seenIndex = 0.06;
