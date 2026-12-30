@@ -27,7 +27,8 @@
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
 #        (Q1_LEPTON=1 with "kernel" or "vm": a TEST kernel with what Android containers need, docs/lepton-prep.md)
-#        (Q1_FEX=1 with "kernel" or "vm": a TEST kernel with ID register reads, MAP_FIXED_NOREPLACE and openat2, docs/games-scouting.md)
+#        (Q1_FEX=1 with "kernel" or "vm": with what FEX's Linux side needs, ID register reads, MAP_FIXED_NOREPLACE and openat2, docs/games-scouting.md;
+#        Q1_FEX= without it. What a release has: the line "FEX=" below)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
 #        build-boot.sh vm <workdir> <kernel-out dir>          (Image.vm: the same kernel for QEMU's virt machine, tools/vm)
@@ -189,9 +190,10 @@ kernel() {
 		git -C kernel apply "$P/kernel/fuse-userns.patch"
 		LEPTON=$P/kernel/lepton.config
 	fi
-	# TEST kernel for FEX and Proton (issue #69): EL0 reads of the ID registers, MAP_FIXED_NOREPLACE,
-	# and the openat2 subset FEX uses for its RootFS. A release has none of these (docs/games-scouting.md).
-	if [ -n "${Q1_FEX:-}" ]; then
+	# Linux games for PCs (issue #69): programs may read the CPU's ID registers, MAP_FIXED_NOREPLACE, openat2 (docs/games-scouting.md,
+	# "2026-12-30"). "${Q1_FEX-1}" puts them in every kernel, a release's too; "${Q1_FEX-}" only in one built with Q1_FEX=1.
+	FEX=${Q1_FEX-}
+	if [ -n "$FEX" ]; then
 		cp "$P/kernel/cpuid_emul.c" kernel/arch/arm64/kernel/cpuid_emul.c
 		git -C kernel apply "$P/kernel/cpuid-emul.patch"
 		git -C kernel apply "$P/kernel/mmap-fixed-noreplace.patch"

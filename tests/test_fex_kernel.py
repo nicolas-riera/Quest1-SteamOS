@@ -17,22 +17,30 @@ def _read(root, *path):
         return f.read()
 
 
-def test_a_release_kernel_has_nothing_of_fex(root):
-    build = open(os.path.join(root, "tools", "build-boot.sh"), encoding="utf-8").read()
-    block = re.search(r"\n\tif \[ -n \"\$\{Q1_FEX:-\}\" \]; then\n(.*?)\n\tfi\n", build, re.S)
-    assert block, "build-boot.sh has no Q1_FEX block"
-    body = block.group(1)
-    assert "cpuid_emul.c" in body and "cpuid-emul.patch" in body and "mmap-fixed-noreplace.patch" in body
-    assert "openat2.patch" in body
-    rest = re.sub(r"(?m)^\s*#.*$", "", build.replace(block.group(0), ""))
-    assert "cpuid_emul.c" not in rest and "cpuid-emul.patch" not in rest
-    assert "mmap-fixed-noreplace.patch" not in rest
-    assert "openat2.patch" not in rest
+def test_one_line_decides_for_all_three(root):
+    build = _read(root, "tools", "build-boot.sh")
+    block = re.search(r"\n\tif \[ -n \"\$FEX\" \]; then\n(.*?)\n\tfi\n", build, re.S)
+    assert block, "build-boot.sh has no FEX block"
+    for name in NAMES + ("cpuid_emul.c",):
+        assert name in block.group(1), name
+        assert name not in re.sub(r"(?m)^\s*#.*$", "", build.replace(block.group(0), "")), name
+    # the word of whoever builds goes before the default, in both directions
+    (default,) = re.findall(r"(?m)^\tFEX=\$\{Q1_FEX-(1?)\}", build)
+    assert default in ("", "1")
     for folder in (".github", os.path.join("tools", "ci"), "installer"):
         for d, _, files in os.walk(os.path.join(root, folder)):
             for f in files:
                 with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
                     assert "Q1_FEX" not in h.read(), f
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs bash")
+def test_what_q1_fex_says_goes_before_the_default(root):
+    (line,) = re.findall(r"(?m)^\tFEX=.*$", _read(root, "tools", "build-boot.sh"))
+    default = "1" if "-1}" in line else ""
+    for env, want in (({}, default), ({"Q1_FEX": "1"}, "1"), ({"Q1_FEX": ""}, "")):
+        clean = {k: v for k, v in os.environ.items() if k != "Q1_FEX"}
+        assert subprocess.run(["bash", "-c", line + '; echo "$FEX"'], env=dict(clean, **env), capture_output=True, text=True).stdout.strip() == want
 
 
 # ---- cpuid_emul.c, on the PC: its values from made-up CPUs ----
@@ -165,6 +173,12 @@ def test_openat2_is_the_whole_call(root):
     # both kinds of magic link hand the refusal on
     assert "error = nd_jump_link(&path);" in added and "error = ERR_PTR(nd_jump_link(&ns_path));" in added
     assert "nd->r_seq" in added and added.count("return -EAGAIN;") == 2 and "path_is_under(&nd->path, &nd->root)" in added
+
+
+def test_the_virtual_machine_holds_all_three_against_linux(root):
+    assert '"$HERE/fexcheck.sh"' in _read(root, "tools", "vm", "scenarios.sh")
+    script = _read(root, "tools", "vm", "fexcheck.sh")
+    assert len(re.findall(r"(?m)^[0-9a-f]{64} \S+\.[ch]$", script)) == 7 and "sha256sum -c" in script
 
 
 def test_hostcflags_stay_off_unless_the_caller_sets_them(root):
