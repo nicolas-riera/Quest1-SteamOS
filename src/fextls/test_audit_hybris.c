@@ -16,6 +16,20 @@ static long thread_pointer(void)
 extern char many[];
 __asm__(".text\n.align 4\nmany:\n.rept 1200\n\tadd x0, x0, #1\n\tret\n.endr\n");
 
+/* A word the driver keeps for the thread. The next call has to see it. */
+static long keep_mark(void)
+{
+	uintptr_t tp;
+	long *slot;
+
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp));
+	slot = (long *)(tp + 16);
+	if (*slot == 0x5151)
+		return 1;
+	*slot = 0x5151;
+	return 0;
+}
+
 __attribute__((noinline)) void *android_dlopen(const char *name, int flag)
 {
 	/* kept in a variable: a call in tail position would look like one of the audit library, which has a libc apart */
@@ -29,5 +43,9 @@ __attribute__((noinline)) void *android_dlsym(void *handle, const char *name)
 	void *volatile found;
 	if (h)
 		return found = dlsym(h, name);
-	return !strcmp(name, "thread_pointer") ? (void *)thread_pointer : many + 8 * atoi(name);
+	if (!strcmp(name, "thread_pointer"))
+		return (void *)thread_pointer;
+	if (!strcmp(name, "keep_mark"))
+		return (void *)keep_mark;
+	return many + 8 * atoi(name);
 }

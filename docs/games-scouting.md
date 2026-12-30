@@ -279,10 +279,35 @@ failed"; everything before it runs.
   glibc calls: they go through a stub like the driver's functions. `memalign`, which `libgsl` uses, runs on glibc's pointer like `malloc`.
 - **Bionic's own area** (`bionic_tls`) is there for each thread. libbionictls gives it from its `pthread_create`, which FEX's threads never use.
 - Two threads that bind an allocator at the same instant each get theirs.
-- A thread that has to go without the copy says so once: `quest1_fextls: a thread calls the driver on its own thread pointer`.
+- A thread that has to go without the copy says so once: `quest1_fextls: no TLS copy for this thread`.
 
-**Terraria's black picture is not explained by this.** In the emulator the missing fix ends the program; it gives no black picture. To be
-seen on the headset.
+**On the headset, the same day** (kd00r's own version of this fix, 30cd9a10 of pull request 289, on the FEX kernel of 2026-12-27 14:47). They
+measured:
+
+- `pthread_self()` is 1824 bytes below the thread pointer, and a worker's mapping ends 3680 bytes after it: the layout above, on the real thing.
+- The audit tests passed, with a thread on the default stack and a word kept from one call to the next. The library before failed both.
+- 400 ended threads kept 256 KB, and 8256 KB when they were not taken back: the test's limit of 30000 KB let that pass. It is 2000 KB now.
+- Terraria, started from Steam, mapped the shim, the Vulkan thunk and `vulkan.msm8998`, and opened a window of 1280x720 that was black: 57600
+  pixels looked at, none above 8. Available memory went from about 1280 MB to 139 MB, and the game was stopped.
+- Steam, SteamVR and Monado stayed active. Kingspray then started, logged Adreno 540 and submitted frames.
+
+**Two versions, one kept.** Theirs made the copy once, from 8 KB below the pthread to the end of the mapping, and never touched it again. The
+tests of both, on both libraries, in the emulator:
+
+| | Copied once and kept | What a call changed goes back |
+| --- | --- | --- |
+| Meta's real driver, from the main thread and three with an 8 MB stack | runs | runs |
+| A thread with the default stack; a value of the driver's at its next call; the stack guard while `malloc` runs; an open that fails, first from inside `dlopen` | right | right |
+| A stack with other memory mapped right above it (seen with glibc 2.42: 1 MB more in the same mapping) | no copy above 64 KB | right: glibc's own size, nothing to look up |
+| A thread that the driver starts; `memalign` | the guard changes | right |
+| The driver's values at the thread's end | their destructor never runs | it runs, on the copy |
+| `errno` after a call; a variable of the program changed between two calls, or by a callback | that of the first call | right |
+
+Only the kept version (the second) is in the library. It has not run on the headset yet.
+
+**Terraria's black picture is probably the memory.** In the emulator the missing fix ends the program; it gives no black picture. With the
+fix the picture was as black, while the memory ran out. The Windows version of the game, in Vulkan on Proton, does the same without any of this:
+black, from 1260 to 120 MB, and then our memory guard ended it (2026-12-30).
 
 **Valve's `fex-compat-tool`.** Our rule is that no file of Valve's is patched. The wrapper leaves the script's bytes alone but takes its
 place in Steam's folder, which is against the rule in what it does. What is there now: it is only put where the x86 libraries are

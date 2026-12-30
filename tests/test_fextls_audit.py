@@ -4,6 +4,7 @@ test_fextls_threads.c includes the library's source, in the program's own namesp
 key was the program's first key (2026-12-30). The PC's own machine is enough for that one. The rest runs the library's arm64 code
 on a stand-in for libhybris: on an arm64 PC, or with an arm64 compiler and qemu-aarch64."""
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,10 @@ def build(folder, cc, hybris=False):
         subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-Wl,-soname,libhybris-common.so.1", "-o", libs[0], SOURCE / "test_audit_hybris.c", "-ldl"], check=True)
         (folder / "vendor").mkdir()
         subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-Wl,-z,now", "-o", folder / "vendor/libdriver.so", SOURCE / "test_audit_driver.c", "-ldl", "-lpthread"], check=True)
+        subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-o", folder / "late1.so", SOURCE / "test_audit_tls.c", "-ldl"], check=True)
+        for i in range(2, 25):
+            shutil.copy(folder / "late1.so", folder / ("late%d.so" % i))
+        libs.append("-Wl,--export-dynamic-symbol=library_opened")
     subprocess.run([cc, *FLAGS, "-pthread", "-o", folder / "FEX", SOURCE / "test_audit_fex.c", *libs, "-ldl"], check=True)
 
 
@@ -76,16 +81,30 @@ def test_the_arm64_programs_keys_stay_its_own(arm64):
 
 
 def test_ended_threads_leave_no_memory(arm64):
-    """400 of them, one after the other, each with its copy and its side stack: 254 MB mapped when nothing is taken back, else 16 (81 with glibc 2.42)."""
+    """400 of them, one after the other. On the headset, 2026-12-30: 256 KB resident when ended threads are taken back, 8256 KB when they are not,
+    which the limit of before (30000 KB) let pass."""
     r = run(arm64[0], "ended", arm64[1])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert int(r.stdout.split()[0]) < 150000, r.stdout
+    mapped, resident = (int(n) for n in re.findall(r"(-?\d+) KB", r.stdout))
+    assert mapped < 2000, r.stdout
+    assert arm64[1] or resident < 2000, r.stdout  # an emulator's own memory counts in it
 
 
 def test_a_function_looked_up_leaves_the_others_callable(arm64):
     for _ in range(3):
         r = run(arm64[0], "lookup", arm64[1])
         assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+
+
+def test_a_default_stack_gets_the_tls_copy(arm64):
+    """The default stack shares its mapping with the pthread, and that mapping is larger than 1 MB."""
+    r = run(arm64[0], "stack", arm64[1])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_word_written_on_the_copy_is_kept(arm64):
+    r = run(arm64[0], "keep", arm64[1])
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_a_thread_with_any_stack_has_the_copy(arm64):
@@ -97,5 +116,12 @@ def test_a_thread_with_any_stack_has_the_copy(arm64):
 def test_what_the_driver_keeps_for_a_thread_is_kept(arm64):
     """Values, errno, the stack guard while FEX's allocator runs, the threads that the driver starts."""
     r = run(arm64[0], "driver", arm64[1], arm64[0] / "vendor/libdriver.so")
+    assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+    assert not r.stderr
+
+
+def test_the_programs_own_variables_are_the_same_on_both_sides(arm64):
+    """Changed between two calls and in a callback, with libraries opened meanwhile, which moves the thread's table of modules."""
+    r = run(arm64[0], "host", arm64[1], arm64[0] / "vendor/libdriver.so", arm64[0] / "late")
     assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
     assert not r.stderr
