@@ -1785,6 +1785,34 @@ satisfy or bypass it with no flash — e.g. a Pulsar register (`get`/`set` op `0
 right pairing method, so the MCU's own connect runs the plain negotiation (tag `0x14`, secure 0) that already makes
 the TP hold and stream. That RE is the next step.
 
+### 2026-12-30 (cont.): the secure gate is firmware-internal — the host must take the relay, not ask the MCU [I]
+
+Read the ground truth in `swdrpc.c` (the SWD harness that already made the TP engage and stream). The
+"secure-required" check is **not** a host-settable register or a whitelist field: it is **byte `+8` of the argument
+struct** that the headset MCU's pairing task (`FUN_000040d8` → `FUN_00012f64`) builds for the negotiation handler
+`FUN_00001ffc`. The firmware fills that struct itself, from the device's advertised capability; for a Touch Plus
+(hwtype `0x17`) it sets byte `+8` ≠ 0, so `FUN_00001ffc` hits the "Secure pairing not supported" assert and the
+legacy negotiation is refused — that is the `fw status -1` the live HAL test saw. The SWD run only gets past it
+because it **rebuilds that struct by hand with byte `+8` = 0** (`mem_write(p2+8, 0)`) before calling
+`FUN_00001ffc`. The host, over the normal SPI command channel, never builds that struct — so no pure-SPI shim and no
+Pulsar register can clear the gate. (Flashing the guard, or an FPB remap of it, is out: no flash, and the FPB remap
+fights the MCU's sleep.)
+
+So the owner's framing is the right one: **the host takes the relay and drives the connection the firmware refuses
+to drive for `0x17`, in software, no flash.** The SWD harness is exactly that — it is software on the headset, not a
+flash write — and it already does the whole bring-up: enter DM, `connect` (`FUN_00012b50`), `CONN_NEG` with
+secure 0 (`FUN_00001ffc`), then the pubkey (`FUN_00012440`), after which the TP engages, holds and streams pose.
+Crucially, `swdrpc` **detaches cleanly on exit** (`cm_detach`: resume, then `C_DEBUGEN` = 0, no `SYSRESETREQ`), which
+is exactly what the SPI driver needs (a left-on `C_DEBUGEN` hangs its sleep wait). The reset that drops the link was
+only in the *test script's* cleanup, not in `swdrpc` itself.
+
+That turns "keep the connection" into one concrete, no-flash experiment: bring the TP up over SWD, **do not reset**,
+detach clean, rebind the SWD platform driver, and watch whether the live link survives into the **SPI stack**
+(`oculus_syncboss`) + HAL (`libq1jedi`'s Touch Plus type entry) — first with the pairing `hold` still held, then with
+it released (normal mode). If the SPI stack keeps streaming the TP, the host has handed off a working controller with
+no flash; if it drops when `hold` releases, that tells us the link needs the DM `hold` kept, which is the next lever.
+The handover runner is written (`tp_handover.sh`); it runs at the next free headset window.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
