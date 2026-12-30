@@ -178,7 +178,7 @@ COMPONENTS = {
     "xr-ahead": dict(owns=["src/xr-ahead/"], build="holo", tests=["src/xr-ahead/test_place.cpp", "tests/test_xr_ahead.py"],
                      headset="a Quest game's picture is drawn for the head at the time it is seen (tools/headset-dev)"),
     # a derivative of Venture under the GPL, fetched and built by its build.sh (src/questgames/NOTICE.md)
-    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_encore_a32.py", "tests/test_encore_inflate.py", "tests/test_quest_saves.py", "src/questgames/test/test_perf.cpp", "src/questgames/test/even_pace_test.cpp"],
+    "questgames": dict(owns=["src/questgames/"], build="holo", tests=["tests/test_encore.py", "tests/test_encore_apk.py", "tests/test_encore_a32.py", "tests/test_encore_inflate.py", "tests/test_encore_sets.py", "tests/test_quest_saves.py", "src/questgames/test/test_perf.cpp", "src/questgames/test/even_pace_test.cpp"],
                        headset="a game: picture, tracking, controllers, sound, memory"),
     "hangwatch": dict(owns=["src/hangwatch/"], build="host", lang=C,
                       entries=[("src/hangwatch/q1_hangwatch.c", ["-std=gnu11"])],
