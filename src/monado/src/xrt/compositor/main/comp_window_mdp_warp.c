@@ -317,12 +317,21 @@ warp_vertex_mask(const float *v)
 	return m;
 }
 
+//! Each half's cells, cut at the lens' edge (quest1_warp_split.h), and what they were made for: warp_build_mesh makes them, for its own half
+static struct q1_split warp_split[2];
+static struct
+{
+	float tan[4], half[2];
+	int lens; //!< 0: nothing made yet, 1: no lens, 2: with it
+} warp_split_for[2];
+_Static_assert(WARP_GRID == Q1_SPLIT_GRID, "the grid's cells are quest1_warp_split.h's");
+
 //! The mesh of one half buffer (h) of the output: WARP_VTX_FLOATS per vertex, x y (NDC) then u v (texture
 //! coordinates) for red, green and blue.
 //! D->lens: each vertex's view direction per channel through the lens model, turned by `delta`, projected into
 //! the undistorted eye image (its tangent extent). Else the layer's image is already lens-corrected: the
 //! direction goes back through the inverse lens model (green only, the same coordinates for the 3 channels).
-//! mask (WARP_NV entries): each vertex's warp_vertex_mask.
+//! mask: each vertex's warp_vertex_mask. The grid's vertices, then those of warp_split[h]: WARP_NV + warp_split[h].n of both.
 static void
 warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, float *out,
                 uint16_t *mask)
@@ -357,7 +366,36 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 	}
 	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
 	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
-	const float half_u = 0.5f / (float)D->in_w, half_v = 0.5f / (float)D->in_h; // (the buffer that every channel's tap reads)
+	const float half[2] = {0.5f / (float)D->in_w, 0.5f / (float)D->in_h}; // (of the buffer that every channel's tap reads)
+	struct q1_split *split = &warp_split[h];
+	const float tan[4] = {tl, tr, tu, td};
+	const int lens = D->lens ? 2 : 1;
+	if (warp_split_for[h].lens != lens || memcmp(warp_split_for[h].tan, tan, sizeof(tan)) != 0 ||
+	    memcmp(warp_split_for[h].half, half, sizeof(half)) != 0) {
+		warp_split_for[h].lens = lens;
+		memcpy(warp_split_for[h].tan, tan, sizeof(tan));
+		memcpy(warp_split_for[h].half, half, sizeof(half));
+		if (!D->lens) {
+			q1_split_none(split);
+		} else {
+			static float still[2][WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+			for (int n = 0; n < (WARP_GRID + 1) * (WARP_GRID + 1); n++) {
+				float *v = still[h] + WARP_VTX_FLOATS * n;
+				v[0] = 2.0f * ((float)(n % (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
+				v[1] = 2.0f * ((float)(n / (WARP_GRID + 1)) / WARP_GRID) - 1.0f;
+				const float *dv = dirs[h][n], *c = chroma[h][n];
+				const bool seen = q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
+				for (int k = 0; k < 3; k++) {
+					v[2 + 2 * k] = q1_warp_edge_fill((c[k] * dv[0] - tl) * sx_tan, seen, half[0]);
+					v[3 + 2 * k] = q1_warp_edge_fill((tu - c[k] * dv[1]) * sy_tan, seen, half[1]);
+				}
+			}
+			if (!q1_split_make(split, still[h], half)) {
+				U_LOG_W("mdp: warp: the lens' edge is not cut: too many pieces");
+			}
+		}
+	}
+	float turned[2][9]; // the first row's rotation, and the last one's
 	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
 	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
 	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
@@ -370,12 +408,23 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 		const float m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qz * qw), m02 = 2 * (qx * qz + qy * qw);
 		const float m10 = 2 * (qx * qy + qz * qw), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qx * qw);
 		const float m20 = 2 * (qx * qz - qy * qw), m21 = 2 * (qy * qz + qx * qw), m22 = 1 - 2 * (qx * qx + qy * qy);
+		if (j == 0 || j == WARP_GRID) {
+			memcpy(turned[j / WARP_GRID], (const float[9]){m00, m01, m02, m10, m11, m12, m20, m21, m22}, sizeof(turned[0]));
+		}
 		for (int i = 0; i <= WARP_GRID; i++) {
 			float fx = (float)i / WARP_GRID, fy = (float)j / WARP_GRID;
 			const int n = j * (WARP_GRID + 1) + i;
 			float *vtx = out + WARP_VTX_FLOATS * n;
 			vtx[0] = 2.0f * fx - 1.0f;
 			vtx[1] = 2.0f * fy - 1.0f;
+			if (!split->used[n]) { // (the panel never shows it: as if behind the eye, and beyond the render as its row's others are, q1_soa_rows)
+				for (int k = 0; k < 3; k++) {
+					vtx[2 + 2 * k] = -10.0f;
+					vtx[3 + 2 * k] = j > WARP_GRID / 2 ? 10.0f : -10.0f;
+				}
+				mask[n] = 0;
+				continue;
+			}
 			const float *dv = dirs[h][n];
 			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
 			// shown by the panel when the head does not turn: its turned place stays within the render, whose edge then
@@ -405,8 +454,8 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 						tv_out = 1.0f - sv;
 					}
 				}
-				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half_u);
-				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half_v);
+				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen, half[0]);
+				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen, half[1]);
 			}
 			if (!D->lens) {
 				vtx[2] = vtx[6] = vtx[4];
@@ -414,6 +463,11 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 			}
 			mask[n] = warp_vertex_mask(vtx);
 		}
+	}
+	float *more = out + WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
+	q1_split_turn(split, turned[0], turned[1], tl, tr, tu, td, half, more);
+	for (int i = 0; i < split->n; i++) {
+		mask[(WARP_GRID + 1) * (WARP_GRID + 1) + i] = warp_vertex_mask(more + WARP_VTX_FLOATS * i);
 	}
 }
 
@@ -750,40 +804,9 @@ struct warp_page_push
 };
 
 #define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
+#define WARP_ALL Q1_SOA_N //!< a mesh's room: the grid's vertices, and those of warp_split
 
-//! Whether a cell whose corners' masks (warp_vertex_mask) AND to a shows nothing: for every channel, its four corners
-//! beyond one same edge (a convex cell then lies wholly outside).
-static inline bool
-warp_cell_outside(uint16_t a)
-{
-	return (a & 0xf) && (a & 0xf0) && (a & 0xf00);
-}
-
-//! The cells of a half's mesh that show anything, as indices into out (returns how many): the others read only the
-//! frame's border (opaque black: the corners of the panel that lie beyond the eye's render, ~16 % of its pixels with
-//! the Quest 1's lens) and stay as the pass clears them, black. The picture composited under the frame shows only
-//! where the frame's buffer does; the head-locked overlays (hud: their mesh's masks) keep the cells they reach. Not in
-//! the mode without the lens (its places are the panel's).
-static uint32_t
-warp_cull(const struct mdp_direct *D, const uint16_t *frame, const uint16_t *hud, uint16_t *out)
-{
-	uint32_t n = 0;
-	for (int j = 0; j < WARP_GRID; j++) {
-		for (int i = 0; i < WARP_GRID; i++) {
-			uint16_t a = (uint16_t)(j * (WARP_GRID + 1) + i), b = a + 1, c = a + WARP_GRID + 1, d = c + 1;
-			if (D->lens && warp_cell_outside(frame[a] & frame[b] & frame[c] & frame[d]) &&
-			    (hud == NULL || warp_cell_outside(hud[a] & hud[b] & hud[c] & hud[d]))) {
-				continue;
-			}
-			uint16_t *q = out + n;
-			q[0] = a, q[1] = b, q[2] = c, q[3] = b, q[4] = d, q[5] = c;
-			n += 6;
-		}
-	}
-	return n;
-}
-
-//! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
+//! An empty frame's cells (idx, n indices) put in two runs: first those that need nothing but the
 //! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 //! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
 //! corners decide (masks: q1_soa_inner). Returns how many indices the first run has. Tested per pixel, the border,
@@ -1264,7 +1287,7 @@ warp_make(struct mdp_target *t)
 	VkAttachmentDescription att = {
 	    .format = VK_FORMAT_R8G8B8A8_UNORM,
 	    .samples = VK_SAMPLE_COUNT_1_BIT,
-	    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, // black where no cell is drawn (warp_cull)
+	    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, // black where no cell is drawn (warp_split)
 	    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
 	    .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 	    .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -1349,11 +1372,11 @@ warp_make(struct mdp_target *t)
 	// vertices (host visible): the two halves' meshes, rewritten for every warp, then the two of the head-locked
 	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it) and
 	// the two of a panel read from its own texture (the same) and the two of the controllers' picture; indices
-	const uint32_t nverts = 10 * (WARP_GRID + 1) * (WARP_GRID + 1);
-	V->nidx = WARP_GRID * WARP_GRID * 6;
+	const uint32_t nverts = 10 * WARP_ALL;
+	V->nidx = Q1_SPLIT_CELLS * 6;
 	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 5 * V->nidx * sizeof(uint16_t),
+	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 4 * V->nidx * sizeof(uint16_t),
 	                          .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
 	VkBuffer *bufs[2] = {&V->vbuf, &V->ibuf};
 	VkDeviceMemory *mems[2] = {&V->vmem, &V->imem};
@@ -1378,15 +1401,7 @@ warp_make(struct mdp_target *t)
 		if (k == 0) {
 			V->vptr = map;
 		} else {
-			uint16_t *idx = map;
 			V->iptr = map;
-			for (int j = 0; j < WARP_GRID; j++) {
-				for (int i = 0; i < WARP_GRID; i++) {
-					uint16_t a = (uint16_t)(j * (WARP_GRID + 1) + i), b = a + 1, c = a + WARP_GRID + 1, d = c + 1;
-					uint16_t *q = idx + 6 * (j * WARP_GRID + i);
-					q[0] = a, q[1] = b, q[2] = c, q[3] = b, q[4] = d, q[5] = c;
-				}
-			}
 		}
 	}
 

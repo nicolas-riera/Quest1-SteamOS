@@ -162,6 +162,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_cover.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_page.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_warp_soa.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_warp_split.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_picture.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_ctrls.c", "c", ["-std=gnu11", "-O2", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),

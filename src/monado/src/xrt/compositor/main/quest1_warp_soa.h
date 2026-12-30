@@ -15,7 +15,7 @@
 
 #include "quest1_page.h"
 #include "quest1_warp_cover.h"
-#include "quest1_warp_edge.h"
+#include "quest1_warp_split.h"
 
 #ifdef __aarch64__
 #include <arm_neon.h>
@@ -26,8 +26,9 @@
 #pragma GCC optimize("O3", "no-math-errno", "no-trapping-math")
 #endif
 
-//! Vertices, up to a multiple of four
-#define Q1_SOA_N 1684
+//! Vertices: the grid's and those of the cells cut at the lens' edge, a multiple of four
+#define Q1_SOA_N (Q1_SPLIT_NV + Q1_SPLIT_MORE)
+_Static_assert(Q1_SOA_N % 4 == 0, "four at a time");
 
 struct q1_soa
 {
@@ -77,34 +78,39 @@ q1_soa_to(const struct q1_soa *s, const float *mesh, float *out, int at, int n)
 	}
 }
 
-//! What a head turn uncovers beyond the picture takes its edge, unless one of its places `o` that show a part of the frame (`f`) is further
-//! than the fill goes (quest1_warp_edge.h). The vertices around the frame too: a cell across the frame's border is cut there by the
+//! What a head turn uncovers beyond the picture takes its edge, as far as q1_warp_picture_reach says for the furthest of the places `o` that show a part of
+//! the frame (`f`): q1_warp_picture_fill for each. The vertices around the frame too: a cell across the frame's border is cut there by the
 //! frame's own texture, black and opaque beyond its edge; with those left where they were, the picture ended a cell too soon
 static inline void
 q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
 {
-	const float t = 1.0f / 1024, far0 = -Q1_WARP_PICTURE_FILL, far1 = 1.0f + Q1_WARP_PICTURE_FILL; // a texel of a view: 1024 rows
-	float lo[2], hi[2], a[2], b[2]; // the furthest places, and the edges
+	const float t = 1.0f / 1024; // a texel of a view: 1024 rows
+	float a[2], b[2], per[2], size[2]; // the edges, the lesser first, and views by what the places are measured in
 	for (int c = 0; c < 2; c++) {
-		const float from = sh->uv[c], size = sh->uv[c + 2] - from;
-		lo[c] = from + size * (size > 0 ? far0 : far1), hi[c] = from + size * (size > 0 ? far1 : far0);
-		a[c] = from + size * (size > 0 ? t : 1.0f - t), b[c] = from + size * (size > 0 ? 1.0f - t : t);
+		const float from = sh->uv[c], d = sh->uv[c + 2] - from;
+		size[c] = fabsf(d), per[c] = 1.0f / (size[c] > 1e-6f ? size[c] : 1e-6f);
+		a[c] = from + d * (d > 0 ? t : 1.0f - t), b[c] = from + d * (d > 0 ? 1.0f - t : t);
 	}
-	uint32_t beyond = 0;
+	float far = 0;
 	for (int k = 0; k < 3; k++) {
 		const float *restrict fu = f->u[k], *restrict fv = f->v[k], *restrict pu = o->u[k], *restrict pv = o->v[k];
 		for (int i = 0; i < n; i++) {
 			const int in = (fu[i] >= 0.0f) & (fu[i] <= 1.0f) & (fv[i] >= 0.0f) & (fv[i] <= 1.0f);
-			const int near = (pu[i] >= lo[0]) & (pu[i] <= hi[0]) & (pv[i] >= lo[1]) & (pv[i] <= hi[1]);
-			beyond += (uint32_t)(in & !near);
+			const float ul = a[0] - pu[i], ur = pu[i] - b[0], vl = a[1] - pv[i], vr = pv[i] - b[1];
+			const float du = (ul > ur ? ul : ur) * per[0], dv = (vl > vr ? vl : vr) * per[1], d = in ? (du > dv ? du : dv) : 0;
+			far = d > far ? d : far;
 		}
 	}
-	for (int k = 0; k < 3 && beyond == 0; k++) {
+	const float reach = q1_warp_picture_reach(far - t), ru = reach * size[0], rv = reach * size[1];
+	for (int k = 0; k < 3; k++) {
 		float *restrict pu = o->u[k], *restrict pv = o->v[k];
 		for (int i = 0; i < n; i++) {
 			const float x = pu[i], y = pv[i];
 			const int in = x > -9.0f;
-			const float u = x < a[0] ? a[0] : x > b[0] ? b[0] : x, v = y < a[1] ? a[1] : y > b[1] ? b[1] : y;
+			// (what is left of the way beyond the reach)
+			const float ul = a[0] - x - ru, ur = x - b[0] - ru, vl = a[1] - y - rv, vr = y - b[1] - rv;
+			const float u = x < a[0] ? a[0] - (ul > 0 ? ul : 0) : x > b[0] ? b[0] + (ur > 0 ? ur : 0) : x;
+			const float v = y < a[1] ? a[1] - (vl > 0 ? vl : 0) : y > b[1] ? b[1] + (vr > 0 ? vr : 0) : y;
 			pu[i] = in ? u : x;
 			pv[i] = in ? v : y;
 		}

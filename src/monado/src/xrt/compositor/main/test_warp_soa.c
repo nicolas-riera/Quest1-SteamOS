@@ -29,7 +29,7 @@ main(void)
 	static struct q1_soa f, o;
 	static uint8_t page[N], inner[N];
 	int core = 0, blend = 0; // places where the inset is alone, and where it may blend
-	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
+	int filled = 0, left = 0; // rounds with all of the fill, and with a place too far for it
 	srand(3);
 	for (int i = 0; i < 100000; i++) {
 		const float y = rnd(-2, 2), x = rnd(-2, 2);
@@ -71,19 +71,20 @@ main(void)
 			}
 		}
 		const bool fill = round % 3 != 0;
-		bool all = fill; // (one place further than the fill goes, and there is none)
+		float far = 0; // (the furthest place says how far the fill reaches)
 		q1_soa_picture(&sh, &f, &o, fill, N);
 		q1_soa_inner(&o, &sh, inner, N);
 		q1_soa_to(&o, mesh, out, 0, N);
-		for (int i = 0; i < 3 * N && all; i++) {
+		for (int i = 0; i < 3 * N && fill; i++) {
 			const float u = mesh[8 * (i / 3) + 2 + 2 * (i % 3)], v = mesh[8 * (i / 3) + 3 + 2 * (i % 3)], *m = sh.h;
 			const float x = 2 * u - 1, y = 1 - 2 * v, cw = x * m[2] + y * m[5] + m[8];
 			if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-				all = cw > 1e-6f && q1_warp_picture_near(0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw) &&
-				      q1_warp_picture_near(0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw);
+				const float fx = 0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw, fy = 0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw;
+				far = cw > 1e-6f ? fmaxf(far, fmaxf(fmaxf(-fx, fx - 1), fmaxf(-fy, fy - 1))) : 10;
 			}
 		}
-		filled += all, left += fill && !all;
+		const float reach = q1_warp_picture_reach(far);
+		filled += fill && reach > 100, left += fill && reach < 100;
 		for (int i = 0; i < N; i++) {
 			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
 			uint8_t in = 0x3f; // (bit 5: where the sharp inset is alone, 80 % of its half size, the test's margin the code's)
@@ -96,8 +97,8 @@ main(void)
 				const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
 				if (u > -5 && cw > 1e-6f) {
 					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
-					if (all) {
-						fx = q1_warp_picture_fill(fx, 1.0f / 1024), fy = q1_warp_picture_fill(fy, 1.0f / 1024);
+					if (fill) {
+						fx = q1_warp_picture_fill(fx, 1.0f / 1024, reach), fy = q1_warp_picture_fill(fy, 1.0f / 1024, reach);
 					}
 					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * fx;
 					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * fy;

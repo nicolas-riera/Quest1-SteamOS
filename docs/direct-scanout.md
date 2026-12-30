@@ -666,14 +666,41 @@ GPU nothing. The black border stays, for the panel's corners beyond the eye's fi
 A small game's picture (480 pixels wide, a part of a larger texture between bright neighbours) takes nothing of them. A picture less than 512 pixels wide has its own clamp nearer than half a pixel: at 480 the
 neighbour's share is 3 %. The spectator's picture has no fill, and its sampler no border: black beyond the frame, as before.
 
-**Still black, and not changed:**
-- **The lens' edge walks.** Where a cell has corners on both sides of the eye's field, only the inner ones are clamped, and the black begins at them: with the turn it moves by up to a cell (36 x 40 pixels). 3,600 to
-  5,800 pixels of a panel go black that way at 0.5 degrees, 14,600 to 22,700 at 2, 21,500 to 31,800 at 5. That is more than the dark band had at small turns, and it changes with each vsync's turn.
-- **A game's picture that is very late.** Its fill is all or nothing (0.4 of the view). With the same grid it holds up to 13.0 degrees to an eye's outer side, 18.5 to its inner one, 13.3 down and 16.8 up, between the head of the picture
-  and that of the frame. Beyond, all of the uncovered part is black from one frame to the next.
-- **A game that Monado does not composite** (its first frames, or "the old way" in the layer's log): vrcompositor turns its picture, and draws black beyond it.
+**Still black, then:** the lens' edge walked with the turn, and a late game's fill went away at once: the next section. A game that Monado does not composite (its first frames, or "the old way" in the layer's log) is
+turned by vrcompositor, which draws black beyond its picture; that has not changed.
 
 Not checked: the headset, worn or in pictures of the panels.
+
+### 2026-12-30: the lens' edge stands still, and a late picture's fill draws back (#226)
+
+**The lens' edge walked.** The panel's corners lie beyond the eye's field and are black. In the warp's cells across that edge only the inner corners were clamped to the render, so on a turn the black began at them, up to a cell (36 x 40
+pixels) too soon, and on the opposite side the render went on past the edge. Both followed each vsync's turn: a black edge that trembles, in everything.
+
+Where the edge lies is the lens' alone. Those cells are cut there once now, when the warp is made (`quest1_warp_split.h`): 1258 whole cells and 549 pieces, and nothing else is ever drawn. A piece inside of the edge turns as any cell, clamped to the render. The
+three colours end one after the other there (the lens' chromatic aberration), and in that fringe, less than a cell wide, a piece keeps its unturned place along the axis that ends: each colour ends on the pixel it ends on with the head still. What the
+fringe shows is a frame's turn behind the rest, which no cut can hide without twice the vertices (tried: 1940 more, for the grid's 1681).
+
+**A late picture's fill** (a game's, a stream's) was all or nothing: one place further from the picture than 0.4 of the view, and all of the uncovered part was black in the next frame. It reaches less far now the further the picture is away, down to nothing when it is
+out of view (`q1_warp_picture_reach`), so the black comes in from the side and goes out again. That is a function of the way alone, without a state or a step: around the limit it is a sliver, and cannot blink. A fade
+would have needed work in every pixel's shader, and dimmed what is still right.
+
+`test_edge_fill.c`, with `warp_build_mesh` itself (`tests/test_warp_mesh.py`), gray pictures, both eyes, nine kinds of content, 16 turns:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| pictures that are not, value for value, what they are with the head still | 270 of 270 | 0 |
+| vrcompositor's frame, of the panel's 6.9 million values: gone black, black ones lit, at 0.5 degrees | up to 23,900 and 22,800 | 0 |
+| ... at 2 degrees | up to 83,900 and 91,200 | 0 |
+| ... at 5 degrees | up to 124,200 and 224,000 | 0 |
+| a game's picture a quarter of a degree later: the most of the panel that goes black at once | 10 to 17 % | 0.8 to 1.1 % |
+| ... black begins at (outer side, inner, down, up) | 13.25, 18.75, 13.5, 17 degrees | the same |
+
+With the head still a frame is the same picture, to a rounding of 1 of 255. A picture under it is a little better: in the cells across the edge it was drawn out towards the corners (206,000 values off from the frame's own, 52,000 now).
+
+**What it costs.** The same shaders. Cells of a panel drawn for a game under an empty frame, a turn of 2 degrees, in cells of 36 x 40 pixels: 1236 with the inner shader and 188 with the general one before, 1246 and 154 now; 1424 and 1400 in all. These are
+1807 cells and pieces for 1424 cells, and 657 more vertices for the CPU to turn, less 330 or so of the grid that nothing shows: on the PC the two meshes of a panel took 57 us for 46. The headset's time (`mesh` in the warp's statistics) was not measured.
+
+Tests: `test_warp_split.c` (the pieces cover what shows once, and each colour ends at the same points), `test_warp_edge.c` and `test_warp_soa.c` (the reach), `test_edge_fill.c`. Not checked: the headset, worn or in pictures of the panels.
 
 ## 2026-12-18: a jump of the tracking is not turned in lens mode (#117)
 

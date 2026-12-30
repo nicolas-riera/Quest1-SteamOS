@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "quest1_warp_edge.h"
+#include "quest1_warp_split.h"
 
 #define W 1440 // a panel
 #define H 1600
@@ -29,6 +29,7 @@
 #define GRID 40
 #define UPLOAD (2560 * 2800 * 4) // the largest image
 #define NV ((GRID + 1) * (GRID + 1))
+#define ALL (NV + Q1_SPLIT_MORE) // a mesh's room: the grid's vertices, and those of the cells cut at the lens' edge
 
 #define FUNCS(X)                                                                                                       \
 	X(GetPhysicalDeviceMemoryProperties) X(GetDeviceQueue) X(CreateImage) X(CreateImageView) X(CreateBuffer)           \
@@ -169,30 +170,42 @@ rotation(float yaw, float pitch, float roll, float m[9])
 	memcpy(m, r, sizeof(r));
 }
 
+//! The grid's places with the head still, before its cells are cut, by half: made by its first mesh()
+static float grid_still[2][NV * 8];
+
 #ifdef Q1_REAL_MESH
 #include Q1_REAL_MESH // mesh(h, yaw, pitch, roll, out)
 #else
-//! The grid of half h through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame
-static void
+//! The grid of half h through a lens much like the headset's, its three colours apart, the head turned by so many degrees since the frame, and
+//! the vertices of its cells cut at the lens' edge. Returns those
+static const struct q1_split *
 mesh(int h, float yaw, float pitch, float roll, float *out)
 {
-	const float tl = eye_l[h], tr = eye_r[h], side = h == 0 ? 1 : -1;
+	static struct q1_split split[2];
+	float *still = grid_still[h];
+	const float tl = eye_l[h], tr = eye_r[h], side = h == 0 ? 1 : -1, half[2] = {0.5f / EW, 0.5f / EH};
 	float m[9];
 	rotation(yaw, pitch, roll, m);
-	for (int j = 0; j <= GRID; j++) {
-		for (int i = 0; i <= GRID; i++) {
-			float *v = out + 8 * (j * (GRID + 1) + i);
-			v[0] = 2.0f * (float)i / GRID - 1, v[1] = 2.0f * (float)j / GRID - 1;
-			const float x = 0.763f * v[0] + 0.077f * side, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.36f * r2 + 0.35f * r2 * r2;
-			const bool seen = q1_warp_edge_seen(x * s, y * s, tl, tr, eye_d, eye_u);
-			for (int c = 0; c < 3; c++) {
-				const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
-				const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
-				v[2 + 2 * c] = q1_warp_edge_fill(((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - tl) / (tr - tl), seen, 0.5f / EW);
-				v[3 + 2 * c] = q1_warp_edge_fill((eye_u - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (eye_u - eye_d), seen, 0.5f / EH);
-			}
+	for (int n = 0; n < NV; n++) {
+		float *v = out + 8 * n, *f = still + 8 * n;
+		f[0] = v[0] = 2.0f * (float)(n % (GRID + 1)) / GRID - 1, f[1] = v[1] = 2.0f * (float)(n / (GRID + 1)) / GRID - 1;
+		const float x = 0.763f * v[0] + 0.077f * side, y = -0.848f * v[1] - 0.07f, r2 = x * x + y * y, s = 1 + 0.25f * r2 + 0.25f * r2 * r2;
+		const bool seen = q1_warp_edge_seen(x * s, y * s, tl, tr, eye_d, eye_u);
+		for (int c = 0; c < 3; c++) {
+			const float q = s * (c == 0 ? 0.996f - 0.007f * r2 : c == 1 ? 1 : 1.006f + 0.02f * r2), d[3] = {x * q, y * q, -1};
+			const float e = -(m[6] * d[0] + m[7] * d[1] + m[8] * d[2]);
+			v[2 + 2 * c] = q1_warp_edge_fill(((m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / e - tl) / (tr - tl), seen, half[0]);
+			v[3 + 2 * c] = q1_warp_edge_fill((eye_u - (m[3] * d[0] + m[4] * d[1] + m[5] * d[2]) / e) / (eye_u - eye_d), seen, half[1]);
+			f[2 + 2 * c] = q1_warp_edge_fill((d[0] - tl) / (tr - tl), seen, half[0]);
+			f[3 + 2 * c] = q1_warp_edge_fill((eye_u - d[1]) / (eye_u - eye_d), seen, half[1]);
 		}
 	}
+	if (split[h].count == 0 && !q1_split_make(&split[h], still, half)) {
+		fprintf(stderr, "no room for the pieces at the lens' edge\n");
+		exit(1);
+	}
+	q1_split_turn(&split[h], m, m, tl, tr, eye_u, eye_d, half, out + 8 * NV);
+	return &split[h];
 }
 #endif
 
@@ -247,8 +260,8 @@ gpu_open(void)
 	VkImageView target_view = image(W, H, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &target);
 	readback = buffer(W * H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, (void **)&out);
 	upload = buffer(UPLOAD, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, (void **)&up);
-	vbuf = buffer(3 * NV * 8 * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, (void **)&verts);
-	ibuf = buffer(GRID * GRID * 6 * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, (void **)&idx);
+	vbuf = buffer(3 * ALL * 8 * sizeof(float), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, (void **)&verts);
+	ibuf = buffer(Q1_SPLIT_CELLS * 6 * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, (void **)&idx);
 	VkAttachmentDescription att = {.format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
 	                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
 	VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -358,7 +371,7 @@ draw(const struct run *r, int n, const float pc[32], float clear)
 	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &set, 0, NULL);
 	vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 * sizeof(float), pc);
 	const VkBuffer bufs[3] = {vbuf, vbuf, vbuf};
-	const VkDeviceSize offs[3] = {0, NV * 8 * sizeof(float), 2 * NV * 8 * sizeof(float)};
+	const VkDeviceSize offs[3] = {0, ALL * 8 * sizeof(float), 2 * ALL * 8 * sizeof(float)};
 	vkCmdBindVertexBuffers(cmd, 0, 3, bufs, offs);
 	vkCmdBindIndexBuffer(cmd, ibuf, 0, VK_INDEX_TYPE_UINT16);
 	for (int i = 0; i < n; i++) {
@@ -369,29 +382,4 @@ draw(const struct run *r, int n, const float pc[32], float clear)
 	VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {W, H, 1}};
 	vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &c);
 	submit();
-}
-
-//! All the grid's cells, six indices each, as warp_cull writes them
-static void
-all_cells(uint16_t *list)
-{
-	for (int j = 0, k = 0; j < GRID; j++) {
-		for (int i = 0; i < GRID; i++, k += 6) {
-			const uint16_t c = (uint16_t)(j * (GRID + 1) + i), q[6] = {c, c + 1, c + GRID + 1, c + 1, c + GRID + 2, c + GRID + 1};
-			memcpy(list + k, q, sizeof(q));
-		}
-	}
-}
-
-//! The six texture coordinates that a mesh gives the pixel (x, y), as the two triangles of its cell interpolate them
-static void
-at_pixel(const float *m, int x, int y, float uv[6])
-{
-	const int cw = W / GRID, ch = H / GRID, i = x / cw, j = y / ch;
-	const float fx = ((float)(x % cw) + 0.5f) / (float)cw, fy = ((float)(y % ch) + 0.5f) / (float)ch;
-	const float *a = m + 8 * (j * (GRID + 1) + i), *b = a + 8, *c = a + 8 * (GRID + 1), *d = c + 8;
-	for (int k = 0; k < 6; k++) {
-		uv[k] = fx + fy < 1 ? a[2 + k] + fx * (b[2 + k] - a[2 + k]) + fy * (c[2 + k] - a[2 + k])
-		                    : d[2 + k] + (1 - fx) * (c[2 + k] - d[2 + k]) + (1 - fy) * (b[2 + k] - d[2 + k]);
-	}
 }

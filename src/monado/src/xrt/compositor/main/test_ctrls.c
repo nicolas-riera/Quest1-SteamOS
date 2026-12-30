@@ -85,7 +85,12 @@ main(void)
 		const int cx = rand() % 46, cy = rand() % 52;
 		cells[cy] |= 1ull << cx;
 		static uint16_t idx[GRID * GRID * 6];
-		const uint32_t n = q1_ctrls_cells(&on, cells, w, H, GRID, idx);
+		static uint16_t all[GRID * GRID * 6];
+		for (int c = 0; c < GRID * GRID; c++) {
+			const uint16_t a = (uint16_t)(c / GRID * (GRID + 1) + c % GRID), q[6] = {a, a + 1, a + GRID + 1, a + 1, a + GRID + 2, a + GRID + 1};
+			memcpy(all + 6 * c, q, sizeof(q));
+		}
+		const uint32_t n = q1_ctrls_cells(&on, cells, w, H, all, 6 * GRID * GRID, idx);
 		CHECK(n % 6 == 0 && n <= 6 * 12);
 		for (int j = 0; j < GRID; j++) {
 			for (int i = 0; i < GRID; i++) {
@@ -107,7 +112,7 @@ main(void)
 		CHECK(used[0] * w <= cx * Q1D_CELL && used[2] * w >= (cx + 1) * Q1D_CELL && used[1] * H <= cy * Q1D_CELL && used[3] * H >= (cy + 1) * Q1D_CELL);
 		CHECK(used[2] * w - used[0] * w <= 3.1f * Q1D_CELL && used[3] * H - used[1] * H <= 3.1f * Q1D_CELL);
 		memset(cells, 0, sizeof(cells));
-		CHECK(q1_ctrls_cells(&on, cells, w, H, GRID, idx) == 0 && !q1_ctrls_bounds(cells, w, H, used));
+		CHECK(q1_ctrls_cells(&on, cells, w, H, all, 6 * GRID * GRID, idx) == 0 && !q1_ctrls_bounds(cells, w, H, used));
 		const float was = on.v[1][7];
 		q1_ctrls_half(&on, 1, NV);
 		CHECK(fabsf(on.v[1][7] - 0.5f * (was + 1)) < 1e-6f);

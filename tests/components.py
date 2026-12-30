@@ -95,7 +95,7 @@ COMPONENTS = {
                           "src/monado/src/xrt/compositor/main/test_warp_jump.c",
                           "src/monado/src/xrt/compositor/main/test_cpu_floor.c",
                           "src/monado/src/xrt/compositor/main/test_frame_queue.c", "src/monado/src/xrt/compositor/main/test_frame_hold.c", "src/monado/src/xrt/compositor/main/test_tick_lead.c", "src/monado/src/xrt/compositor/main/test_warp_cover.c",
-                          "src/monado/src/xrt/compositor/main/test_page.c", "src/monado/src/xrt/compositor/main/test_warp_soa.c", "src/monado/src/xrt/compositor/main/test_picture.c", "src/monado/src/xrt/compositor/main/test_ctrls.c",
+                          "src/monado/src/xrt/compositor/main/test_page.c", "src/monado/src/xrt/compositor/main/test_warp_soa.c", "src/monado/src/xrt/compositor/main/test_warp_split.c", "src/monado/src/xrt/compositor/main/test_picture.c", "src/monado/src/xrt/compositor/main/test_ctrls.c",
                           "src/monado/src/xrt/compositor/main/test_pose_age.c", "src/monado/src/xrt/compositor/main/test_refresh.c", "src/monado/src/xrt/compositor/main/test_tone.c",
                           "src/monado/src/xrt/compositor/main/test_black_lift.c", "src/monado/src/xrt/compositor/main/test_splash_fade.c",
                           "src/monado/src/xrt/compositor/main/test_lift_shaders.c", "src/monado/src/xrt/compositor/main/test_page_join.c", "src/monado/src/xrt/compositor/main/test_edge_fill.c", "tests/test_warp_mesh.py", "tests/test_black_lift.py"],

@@ -57,6 +57,19 @@ draw_frame(const struct q1d_page_half *p, uint8_t alpha, uint8_t *out)
 	}
 }
 
+//! The six texture coordinates that a mesh gives the pixel (x, y), as the two triangles of its cell interpolate them
+static void
+at_pixel(const float *m, int x, int y, float uv[6])
+{
+	const int cw = W / GRID, ch = H / GRID, i = x / cw, j = y / ch;
+	const float fx = ((float)(x % cw) + 0.5f) / (float)cw, fy = ((float)(y % ch) + 0.5f) / (float)ch;
+	const float *a = m + 8 * (j * (GRID + 1) + i), *b = a + 8, *c = a + 8 * (GRID + 1), *d = c + 8;
+	for (int k = 0; k < 6; k++) {
+		uv[k] = fx + fy < 1 ? a[2 + k] + fx * (b[2 + k] - a[2 + k]) + fy * (c[2 + k] - a[2 + k])
+		                    : d[2 + k] + (1 - fx) * (c[2 + k] - d[2 + k]) + (1 - fy) * (b[2 + k] - d[2 + k]);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -99,23 +112,24 @@ main(int argc, char **argv)
 		draw_frame(&p, alphas[through], up);
 		fill(frame_img, upload, EW, EH);
 		for (unsigned t = 0; t < sizeof(turns) / sizeof(turns[0]); t++) {
-			static float at[NV * 8], on[NV * 8];
+			static float at[ALL * 8], on[ALL * 8];
 			static struct q1_soa a, o;
-			static uint8_t mask[NV + 3];
-			static uint16_t list[GRID * GRID * 6];
-			mesh(0, turns[t][0], turns[t][1], turns[t][2], at);
+			static uint8_t mask[ALL];
+			static uint16_t list[Q1_SPLIT_CELLS * 6];
+			const struct q1_split *split = mesh(0, turns[t][0], turns[t][1], turns[t][2], at);
+			const int nv = NV + split->n;
 			// as warp_half
-			q1_soa_from(&a, at, NV);
-			q1_soa_page_mask(&a, p.rect, EW, EH, mask, NV);
-			q1_soa_page(&p, &a, &o, 0, NV);
-			q1_soa_to(&o, at, on, 0, NV);
-			all_cells(list);
+			q1_soa_from(&a, at, nv);
+			q1_soa_page_mask(&a, p.rect, EW, EH, mask, nv);
+			q1_soa_page(&p, &a, &o, 0, nv);
+			q1_soa_to(&o, at, on, 0, nv);
+			memcpy(list, split->idx, sizeof(list));
 			uint32_t edge, in;
-			const uint32_t none = q1_page_split(mask, list, GRID * GRID * 6, &edge, &in);
+			const uint32_t none = q1_page_split(mask, list, split->count, &edge, &in);
 			memcpy(idx, list, sizeof(list));
 			memcpy(verts, at, sizeof(at));
-			memcpy(verts + 8 * NV, at, sizeof(at));
-			memcpy(verts + 2 * 8 * NV, on, sizeof(on));
+			memcpy(verts + 8 * ALL, at, sizeof(at));
+			memcpy(verts + 2 * 8 * ALL, on, sizeof(on));
 
 			// warp_draw_page, nothing under the panel
 			float pc[32] = {[19] = 2, [16] = 1, [17] = 1, [18] = 1, [20] = 1, [21] = 1, [22] = 1};
@@ -125,7 +139,10 @@ main(int argc, char **argv)
 
 			// each pixel of those cells whose three places are on the panel, a little inside of its own edges
 			int darkest = 255, brightest = 0, bad = 0, in_bad = 0, looked = 0;
-			for (uint32_t k = none; k < GRID * GRID * 6; k += 6) {
+			for (uint32_t k = none; k < split->count; k += 6) {
+				if (list[k] >= NV || list[k + 1] != list[k] + 1 || list[k + 4] != list[k] + GRID + 2) {
+					continue; // (a piece at the lens' edge)
+				}
 				const int cx = list[k] % (GRID + 1) * (W / GRID), cy = list[k] / (GRID + 1) * (H / GRID);
 				for (int y = cy; y < cy + H / GRID; y++) {
 					for (int x = cx; x < cx + W / GRID; x++) {

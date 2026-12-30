@@ -1,10 +1,11 @@
 // Copyright 2026, Quest1-SteamOS contributors
 // SPDX-License-Identifier: BSL-1.0
-// test_edge_fill.c: what a head turn uncovers beyond the render takes the render's edge (quest1_warp_edge.h), as bright as it is. The warp's
-// committed shaders over flat gray pictures, the head turned to each of the four sides by up to 5 degrees since the frame, both eyes: a frame of
-// vrcompositor's, a game's picture and a stream's under it (quest1_warp_soa.h's own fill), one of a game whose picture is a small part of a
-// larger texture between bright neighbours, one that is late, the home's surroundings, the room view, a panel's cells. Every place that the
-// panel shows of the render with the head still has to stay that gray; where it does not, what lies beyond the render stays black.
+// test_edge_fill.c: what a head turn uncovers beyond the render takes the render's edge (quest1_warp_edge.h), as bright as it is, and the panel ends where it
+// does with the head still (quest1_warp_split.h). The warp's committed shaders over flat gray pictures, the head turned by up to 5 degrees since the
+// frame, both eyes: a frame of vrcompositor's, a game's picture and a stream's under it (quest1_warp_soa.h's own fill), one of a game whose picture is a small
+// part of a larger texture between bright neighbours, one that is late, the home's surroundings, the room view, a panel's cells. Whatever the turn,
+// all of the panel has to be what it is with the head still: gray up to the lens' edge, the same pixels black beyond it. Then a picture with something in it, the
+// head still: as the grid gives it whole. Then a game's picture that is later and later: the black never comes or goes at once.
 // Build: gcc -std=gnu11 -O2 test_edge_fill.c -o test_edge_fill -lm -ldl
 #include <stdio.h>
 #if !defined(__linux__) || !__has_include(<vulkan/vulkan.h>)
@@ -110,6 +111,121 @@ half_of(const struct place *p, int half, float yaw, float pitch, struct q1d_stre
 	}
 }
 
+//! With something in every pixel and the head still, the cut grid against the whole one: a frame of vrcompositor's is the same, and a picture under a frame
+//! is where the frame would be. (In the whole grid's cells across the lens' edge it was drawn out: their outer corners' places were clamped to
+//! the picture, and all between them with it.) Returns how many are not
+static int
+still_as_whole(VkShaderModule cvs, VkShaderModule cfs, VkShaderModule wvs, VkShaderModule wfs, bool say)
+{
+	static const struct place in = {EW, EH, {{0, 0, EW, EH}, {0, 0, EW, EH}}, 0};
+	VkImage img;
+	const VkImageView v = image(EW, EH, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &img), clear = flat(EW, EH, 0, 0);
+	for (int i = 0; i < EW * EH * 4; i++) { // waves of 20 to 90 pixels
+		const float x = (float)(i / 4 % EW), y = (float)(i / 4 / EW), c = (float)(i % 4);
+		up[i] = i % 4 == 3 ? 255 : (uint8_t)(128 + 60 * sinf(x / (3 + c) + y / 15) + 50 * cosf(y / (4 + c) - x / 9));
+	}
+	fill(img, upload, EW, EH);
+	const VkPipeline pipes[2] = {pipeline(wvs, wfs, 1, 0), pipeline(cvs, cfs, 3, 0)};
+	int fails = 0;
+	for (int h = 0; h < 2; h++) {
+		static float at[ALL * 8], under[ALL * 8];
+		static uint8_t frame[W * H * 4];
+		static struct q1_split none;
+		static struct q1_soa a, o;
+		const struct q1_split *split = mesh(h, 0, 0, 0, at);
+		q1_split_none(&none);
+		int off[4], most[4];
+		for (int way = 0; way < 4; way++) { // the frame, whole and cut; the picture, whole and cut
+			const struct q1_split *s = way & 1 ? split : &none;
+			const float *places = way & 1 ? at : grid_still[h];
+			const int nv = NV + s->n;
+			struct q1d_stream_half sh;
+			half_of(&in, h, 0, 0, &sh);
+			q1_soa_from(&a, places, nv);
+			q1_soa_picture(&sh, &a, &o, true, nv);
+			q1_soa_to(&o, places, under, 0, nv);
+			memcpy(verts, places, (size_t)nv * 8 * sizeof(float));
+			memcpy(verts + 8 * ALL, under, (size_t)nv * 8 * sizeof(float));
+			memcpy(idx, s->idx, sizeof(s->idx));
+			bind(0, border, way < 2 ? v : clear), bind(1, edged, v), bind(2, edged, clear), bind(3, edged, clear);
+			float pc[32] = {0.5f, 0.5f, 0.5f, 0.5f, [16] = 1, 1, 1, 2, 1, 1, 1, 0, EW, EH};
+			if (way < 2) {
+				memset(pc, 0, sizeof(pc));
+			}
+			const struct run r = {pipes[way >> 1], 0, s->count};
+			draw(&r, 1, pc, 0);
+			if (way == 0) {
+				memcpy(frame, out, sizeof(frame));
+			}
+			off[way] = most[way] = 0;
+			for (int i = 0; i < W * H * 4; i++) {
+				const int d = abs(out[i] - frame[i]);
+				off[way] += d > (way < 2 ? 1 : 8), most[way] = d > most[way] ? d : most[way];
+			}
+		}
+		// (the picture's last pixel is a little inside of the frame's, and fades in another way)
+		const bool bad = off[1] > 0 || off[3] > off[2] / 2;
+		fails += bad;
+		if (bad || say) {
+			fprintf(stderr, "the head still, %s eye: a frame's values that the cut grid changes: %d (by %d at most); a picture's that are not where the frame's are: %d, %d with the whole grid\n",
+			        h ? "left" : "right", off[1], most[1], off[3], off[2]);
+		}
+	}
+	return fails;
+}
+
+//! A game's picture drawn for a head further and further from the frame's, half a degree at a time: how much of the panel goes black at once, at
+//! most. Returns how many of the ways to turn have more than a thirtieth of it
+static int
+late_and_later(VkPipeline pipe, VkImageView nothing, bool say)
+{
+	static const struct place in = {EW, EH, {{0, 0, EW, EH}, {0, 0, EW, EH}}, 0};
+	bind(0, border, nothing), bind(1, edged, buffer_of(&in, 0)), bind(2, edged, nothing), bind(3, edged, nothing);
+	int fails = 0;
+	for (int way = 0; way < 4; way++) {
+		static float at[ALL * 8], under[ALL * 8];
+		static struct q1_soa a, o;
+		const struct q1_split *split = mesh(0, 0, 0, 0, at);
+		const int nv = NV + split->n;
+		q1_soa_from(&a, at, nv);
+		memcpy(idx, split->idx, sizeof(split->idx));
+		for (int m = 0; m < 3; m++) {
+			memcpy(verts + m * 8 * ALL, at, sizeof(at));
+		}
+		int was = -1, still = 0, most = 0, last = 0;
+		float from = -1, at_most = 0;
+		for (float g = 0; g <= 40; g += g < 12 ? 6 : g < 22 ? 0.5f : 9) {
+			struct q1d_stream_half sh;
+			half_of(&in, 0, way == 0 ? g : way == 1 ? -g : 0, way == 2 ? g : way == 3 ? -g : 0, &sh);
+			q1_soa_picture(&sh, &a, &o, true, nv);
+			q1_soa_to(&o, at, under, 0, nv);
+			memcpy(verts + 8 * ALL, under, sizeof(under));
+			float pc[32] = {[16] = 1, 1, 1, 2, 1, 1, 1, 0, EW, EH};
+			memcpy(pc, sh.inside, sizeof(sh.inside));
+			const struct run r = {pipe, 0, split->count};
+			draw(&r, 1, pc, 0);
+			int black = 0;
+			for (int i = 0; i < W * H; i++) {
+				black += out[4 * i + 1] <= 2;
+			}
+			still = g == 0 ? black : still;
+			from = from < 0 && black > still + 500 ? g : from;
+			const int step = was < 0 ? 0 : abs(black - was);
+			if (g > 12 && g <= 22 && step > most) {
+				most = step, at_most = g;
+			}
+			was = black, last = black - still;
+		}
+		const bool bad = most > W * H / 30 || from < 12.5f || last < W * H / 20;
+		fails += bad;
+		if (bad || say) {
+			fprintf(stderr, "a game's picture, late by a turn to side %d: black from %.2f degrees, %.1f %% of the panel within half a degree at most (at %.2f), %.0f %% at 40\n", way,
+			        (double)from, 100.0 * most / (W * H), (double)at_most, 100.0 * last / (W * H));
+		}
+	}
+	return fails;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -121,90 +237,72 @@ main(int argc, char **argv)
 	const VkShaderModule cvs = module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), cfs = module(q1_compose_frag_spv, sizeof(q1_compose_frag_spv));
 	const VkShaderModule wvs = module(q1_warp_vert_spv, sizeof(q1_warp_vert_spv)), wfs = module(q1_warp_frag_spv, sizeof(q1_warp_frag_spv));
 	const VkShaderModule pfs = module(q1_page_frag_spv, sizeof(q1_page_frag_spv));
-	static const float turns[][2] = {{0, 0}, {0.5f, 0}, {-0.5f, 0}, {2, 0}, {-2, 0}, {5, 0}, {-5, 0}, {0, 0.5f}, {0, -0.5f}, {0, 2}, {0, -2}, {0, 5}, {0, -5}};
+	static const float turns[][3] = {{0, 0, 0}, {0.5f, 0, 0}, {-0.5f, 0, 0}, {2, 0, 0}, {-2, 0, 0}, {5, 0, 0}, {-5, 0, 0}, {0, 0.5f, 0}, {0, -0.5f, 0},
+	                                 {0, 2, 0}, {0, -2, 0}, {0, 5, 0}, {0, -5, 0}, {3, 4, 0}, {-3.5f, 3.5f, 2}, {1, -1, 5}};
 	int fails = 0, run = 0;
-	all_cells(idx);
 	for (int s = 0; s < SCENES; s++) {
 		const struct scene *S = &scenes[s];
 		const VkPipeline pipe = s == 0 ? pipeline(wvs, wfs, 1, 0) : s == 1 ? pipeline(cvs, pfs, 3, 2) : pipeline(cvs, cfs, 3, S->consts);
 		for (int h = 0; h < 2; h++) {
-			static float still[NV * 8], at[NV * 8], under[NV * 8];
+			static float at[ALL * 8], under[ALL * 8];
+			static uint8_t first[W * H * 4]; // the head still
 			const VkImageView pic = S->pic ? buffer_of(&S->in, h) : nothing;
 			bind(0, border, S->frame ? solid : nothing), bind(1, edged, pic), bind(2, edged, solid), bind(3, edged, room);
-			mesh(h, 0, 0, 0, still);
 			for (unsigned t = 0; t < sizeof(turns) / sizeof(turns[0]); t++) {
 				static struct q1_soa a, o;
 				const float yaw = turns[t][0], pitch = turns[t][1], far = fabsf(yaw) + fabsf(pitch);
 				struct q1d_stream_half sh = {.inside = {0.5f, 0.5f, 0.5f, 0.5f}};
-				mesh(h, yaw, pitch, 0, at);
+				const struct q1_split *split = mesh(h, yaw, pitch, turns[t][2], at);
+				const int nv = NV + split->n;
 				memcpy(under, at, sizeof(at));
 				if (S->pic || S->room) {
 					half_of(&S->in, h, far > 0 ? S->late * yaw / far : 0, far > 0 ? S->late * pitch / far : 0, &sh);
-					q1_soa_from(&a, at, NV);
-					q1_soa_picture(&sh, &a, &o, S->fill, NV);
-					q1_soa_to(&o, at, under, 0, NV);
+					q1_soa_from(&a, at, nv);
+					q1_soa_picture(&sh, &a, &o, S->fill, nv);
+					q1_soa_to(&o, at, under, 0, nv);
 				}
 				memcpy(verts, at, sizeof(at));
-				memcpy(verts + 8 * NV, under, sizeof(at));
-				memcpy(verts + 2 * 8 * NV, at, sizeof(at));
+				memcpy(verts + 8 * ALL, under, sizeof(at));
+				memcpy(verts + 2 * 8 * ALL, at, sizeof(at));
 				float pc[32] = {[15] = S->room ? (float)(2 + (8 << h)) : 0, 1, 1, 1, 2, 1, 1, 1, 0, EW, EH, 0, 0, 0.4f, 0.4f, 0.6f, 0.6f};
 				memcpy(pc, sh.inside, sizeof(sh.inside));
 				if (s < 2) { // (the frame's shader: no lift; a panel's: nothing under it)
 					memset(pc, 0, 16 * sizeof(float));
 				}
-				const struct run r = {pipe, 0, GRID * GRID * 6};
+				memcpy(idx, split->idx, sizeof(split->idx));
+				const struct run r = {pipe, 0, split->count};
 				draw(&r, 1, pc, 0);
 
-				// Each pixel of the panel: by where it looked in the render with the head still, and whether all of its cell's corners did
-				int shown = 0, dim = 0, black = 0, worst = 255, mixed = 0, mixed_dim = 0, mixed_black = 0, lit = 0, never = 0;
-				for (int y = 0; y < H; y++) {
-					for (int x = 0; x < W; x++) {
-						const float *c = still + 8 * (y / (H / GRID) * (GRID + 1) + x / (W / GRID));
-						const float *corner[4] = {c, c + 8, c + 8 * (GRID + 1), c + 8 * (GRID + 2)};
-						int in = 0;
-						for (int k = 0; k < 4; k++) { // (green's place: q1_warp_edge_seen's)
-							in += corner[k][4] >= 0 && corner[k][4] <= 1 && corner[k][5] >= 0 && corner[k][5] <= 1;
-						}
-						float uv[6];
-						at_pixel(still, x, y, uv);
-						bool inside = true;
-						for (int k = 0; k < 6; k++) {
-							inside &= uv[k] > (k & 1 ? 1.0f / EH : 1.0f / EW) && uv[k] < 1 - (k & 1 ? 1.0f / EH : 1.0f / EW);
-						}
-						const uint8_t *g = out + 4 * (y * W + x);
-						const int least = g[0] < g[1] ? g[0] < g[2] ? g[0] : g[2] : g[1] < g[2] ? g[1] : g[2];
-						const int most = g[0] > g[1] ? g[0] > g[2] ? g[0] : g[2] : g[1] > g[2] ? g[1] : g[2];
-						const bool off = least < GRAY - 3 || most > GRAY + 3;
-						if (in == 4) {
-							shown++, dim += off && least > 2, black += least <= 2;
-							worst = off && abs(least - GRAY) > abs(worst - GRAY) ? least : worst == 255 ? GRAY : worst;
-						} else if (in == 0) {
-							at_pixel(at, x, y, uv);
-							bool beyond = true; // (each colour)
-							for (int k = 0; k < 6; k += 2) {
-								beyond &= uv[k] < -1.0f / EW || uv[k] > 1 + 1.0f / EW || uv[k + 1] < -1.0f / EH || uv[k + 1] > 1 + 1.0f / EH;
-							}
-							never += beyond, lit += beyond && most > 2;
-						} else if (inside) {
-							mixed++, mixed_dim += off && least > 2, mixed_black += least <= 2;
-						}
+				// each colour of each pixel, against the head still; and there: gray, black, or the last pixel of a colour
+				if (t == 0) {
+					memcpy(first, out, sizeof(first));
+				}
+				int gray = 0, black = 0, end = 0, dim = 0, gone = 0, lit = 0;
+				for (int i = 0; i < W * H * 4; i++) {
+					if (i % 4 == 3) {
+						continue;
 					}
+					const int was = first[i], now = out[i];
+					gray += was >= GRAY - 3 && was <= GRAY + 3, black += was <= 2, end += was > 2 && was < GRAY - 3;
+					dim += abs(now - was) > 3 && now > 2 && was > 2, gone += now <= 2 && was > 5, lit += was <= 2 && now > 5;
 				}
 				run++;
-				const bool bad = dim || black || lit;
+				const bool bad = dim || gone || lit || gray < 5000000 || black < 100000 || end > 30000;
 				fails += bad;
 				if (bad || argc > 1) {
-					fprintf(stderr, "%s, %s eye, turned %.1f %.1f: %d of %d wrong (%d black), %d the furthest for %d; at the lens' edge %d dim, %d black of %d; %d of %d lit beyond it\n",
-					        S->name, h ? "left" : "right", (double)yaw, (double)pitch, dim + black, shown, black, worst, GRAY, mixed_dim, mixed_black, mixed, lit, never);
+					fprintf(stderr, "%s, %s eye, turned %.1f %.1f %.1f: of %d values gray with the head still, %d black and %d between, %d are another gray now, %d gone black, %d of the black lit\n",
+					        S->name, h ? "left" : "right", (double)yaw, (double)pitch, (double)turns[t][2], gray, black, end, dim, gone, lit);
 				}
 			}
 		}
 	}
+	fails += still_as_whole(cvs, cfs, wvs, wfs, argc > 1);
+	fails += late_and_later(pipeline(cvs, cfs, 3, 0), nothing, argc > 1);
 	if (fails) {
 		fprintf(stderr, "edge fill: %d of %d pictures are wrong\n", fails, run);
 		return 1;
 	}
-	printf("edge fill: %d pictures, their edge as bright as the rest\n", run);
+	printf("edge fill: %d pictures, each as bright up to the same edge\n", run);
 	return 0;
 }
 #endif
