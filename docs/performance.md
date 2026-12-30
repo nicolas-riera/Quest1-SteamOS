@@ -30,7 +30,16 @@ What it adds: 9 of the 1600 cells of a panel (0.5 % of its pixels) go to the oth
 What is ruled out: a gap between the two that opens as the head turns. The page's place is taken from the place in the frame's buffer, so both are turned by the same grid, with the same rotation, for each colour; a
 step to the side moves neither (the warp turns only).
 
-Not checked yet: worn, and pictures of the panels with the head moving. Left: the picture for the PC (the spectator's shader) still joins the two the old way.
+**On the headset** (2026-12-30, unworn, panels on, Steam's page made one gray, pictures of the panels with the warp turned by 20 angles from 0.1 to 2.6 degrees, pixels darker than the page with the page on both sides):
+
+| | Before | Now |
+| --- | ---: | ---: |
+| dark pixels in a picture | 153 to 311, other places at each angle | 140 to 183, the same place at nearly every angle |
+
+In another run of 6 angles, one picture of the version before had pieces of the line in all three colours (266 pixels, down to half of the page's value), none of the new one. What stays is no line: the page's upper
+edge in blue alone, which the lenses' correction puts beside the other colours'. The warp's GPU time shows no difference: 6.8 to 7.6 ms on average now, 7.1 to 7.5 before, by the run.
+
+Not checked yet: worn. Left: the picture for the PC (the spectator's shader) still joins the two the old way.
 
 
 ## 2026-12-27: what all of it gives a PC game
