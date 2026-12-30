@@ -404,7 +404,7 @@ int main(int argc,char**argv){
      * run so a stuck session can't hang the tracking stack. */
     struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler = on_abort;
     sigaction(SIGTERM,&sa,NULL); sigaction(SIGINT,&sa,NULL); sigaction(SIGALRM,&sa,NULL);
-    alarm(85);   /* self-limit under the harness `timeout 90`; a pkt_id sweep + slow bit-banged
+    alarm(280);   /* self-limit under the harness `timeout`; a pkt_id sweep + slow bit-banged
                   * SWD needs more than the original 35 s */
 
     gexport(GPIO_CLK); gexport(GPIO_IO);
@@ -572,7 +572,7 @@ int main(int argc,char**argv){
                     mem_read(a,&o0),mem_read(a+4,&o1),mem_read(a+8,&o2),mem_read(a+12,&o3)); }
             /* Phase A: what the controller sends on its own after connect (negotiation) */
             printf("-- pre-send capture --\n");
-            rx_capture(RXH, RXH2, 30, "pre");
+            rx_capture(RXH, RXH2, 3, "pre");
             cm_halt();
             /* Build the pubkey request in the Q1-NATIVE framing. The Q1 legacy pair
              * (FUN_00001ffc) calls FUN_00012440(req_type=1, dev, hdr, data[20], 0x20) with
@@ -636,8 +636,8 @@ int main(int argc,char**argv){
                     int h2=cm_call(SEND2, send_dev, (uint32_t)pid, 33, dp, TRAP, &r2);
                     printf("send pkt_id=%d: hit=%d R0=0x%08x -> rx:\n", pid, h2, r2);
                     cm_halt();
-                    rx_capture(0x11ec0, 0x11f0c, 10, "rx");   /* catch any controller DM reply */
-                    cm_run(); usleep(150000);
+                    rx_capture(0x11ec0, 0x11f0c, 6, "rx");   /* catch any controller DM reply */
+                    cm_run(); usleep(50000);
                 }
                 /* now let the core run FREE (no FPB halting that breaks radio RX) and watch RAM
                  * for the controller's reply over the Q3-confirmed ~3s window. */

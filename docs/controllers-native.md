@@ -1529,6 +1529,16 @@ request/reply responder, or by a live sweep of pkt-ids with the real handle and 
 made safe this step: the SWD scripts now end with a `SYSRESETREQ` (`AIRCR = 0x05FA0004`) before rebinding, so the MCU always restarts clean and the
 "failed to sleep" wedge no longer happens.
 
+A complete pkt-id sweep then tested the live side: with the controller connected (device handle `0`, so `dev=0` is right), the pubkey was sent both through the
+proper request primitive `FUN_00012440` (req-type 0, byte-exact) and raw on pkt-ids 0–4, and **none drew a reply** — no `reg 0x8f`/`0x90` push, no RX-handler
+hit, and a 30 × 100 ms non-halting RAM watch saw no change. So blindly sweeping pkt-ids does not arm the responder; the trigger is something more specific. The
+controller's architecture was also pinned while looking for where that responder lives: `elk-app` is the main nRF MCU (radio, pairing, crypto — the responder
+is here, in the fn-pointer/token-logged code Ghidra leaves unanalysed), and `deerfly-app` is **not** the radio but the **input MCU, a Renesas RA2E1**
+(`input_sampling.c`, `pinch.c`, `thumbstick.c`, `pcm_haptics.c`, `ra2e1_*.c`) with no crypto at all. Tracing the Quest 3's exact on-air request bytes to copy
+them precisely bogs down in the RTOS message-passing layers (`FUN_0000e4e0` is a generic queue post, not the radio transmit). The honest state: host-driven
+ECDH is not disproven and the responder almost certainly exists, but finding the exact request that reaches it is a deep, open reverse-engineering effort, and
+blind live trial-and-error over bit-banged SWD is too slow to be the way through.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
