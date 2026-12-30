@@ -1345,15 +1345,17 @@ void la_activity(uintptr_t *cookie, unsigned int flag)
 
 #define MAX_WRAP 1024
 
-struct vkwrap {
-	void *real;
-	void *stub;
+// The stubs are all written before the first is given out, and are never writable again: each reads its function
+// from the data page behind them. Written one by one, with the block writable and not executable meanwhile, a
+// function that one thread looked up ended another thread that was calling one (2026-12-30, 3 runs of 3 in qemu).
+struct wrap_block {
+	uint32_t code[MAX_WRAP][4];
+	void *real[MAX_WRAP];
+	void *generic;
 };
 
-static struct vkwrap wraps[MAX_WRAP];
+static struct wrap_block *wraps;
 static int wrap_n;
-static uint32_t *wrap_mem;
-static int wrap_used;
 static pthread_mutex_t wrap_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void q1_enter_bionic(void)
@@ -1403,59 +1405,59 @@ void *q1_vk_wrap_result(void *real, void *ret)
 
 extern void q1_vk_generic(void);
 
+static uint32_t load_literal(int reg, const void *insn, const void *data)
+{
+	return 0x58000000u | (uint32_t)(((const char *)data - (const char *)insn) / 4) << 5 | (uint32_t)reg;
+}
+
+static struct wrap_block *make_wraps(void)
+{
+	struct wrap_block *b = mmap(NULL, sizeof *b, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	int i;
+
+	if (b == MAP_FAILED)
+		return NULL;
+	for (i = 0; i < MAX_WRAP; i++) {
+		b->code[i][0] = load_literal(16, &b->code[i][0], &b->real[i]);
+		b->code[i][1] = load_literal(17, &b->code[i][1], &b->generic);
+		b->code[i][2] = 0xd61f0220; // br x17
+		b->code[i][3] = 0xd503201f; // nop
+	}
+	b->generic = (void *)q1_vk_generic;
+	__builtin___clear_cache((char *)b->code, (char *)b->code + sizeof b->code);
+	if (mprotect(b->code, sizeof b->code, PROT_READ | PROT_EXEC) != 0) {
+		munmap(b, sizeof *b);
+		return NULL;
+	}
+	return b;
+}
+
 static void *wrap_vk(void *real)
 {
-	uint32_t *stub;
-	uintptr_t value = (uintptr_t)real;
+	void *stub = real;
 	int i;
 
 	if (!real)
 		return NULL;
 	pthread_mutex_lock(&wrap_lock);
-	for (i = 0; i < wrap_n; i++) {
-		if (wraps[i].real == real) {
-			void *found = wraps[i].stub;
-			pthread_mutex_unlock(&wrap_lock);
-			return found;
+	if (!wraps)
+		wraps = make_wraps();
+	if (wraps) {
+		for (i = 0; i < wrap_n && wraps->real[i] != real; i++)
+			;
+		if (i < MAX_WRAP) {
+			if (i == wrap_n) {
+				wraps->real[i] = real;
+				wrap_n++;
+			}
+			stub = wraps->code[i];
 		}
 	}
-	if (wrap_n >= MAX_WRAP) {
-		pthread_mutex_unlock(&wrap_lock);
-		return real;
-	}
-	if (!wrap_mem) {
-		wrap_mem = mmap(NULL, MAX_WRAP * 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (wrap_mem == MAP_FAILED) {
-			wrap_mem = NULL;
-			pthread_mutex_unlock(&wrap_lock);
-			return real;
-		}
-	}
-	if (mprotect(wrap_mem, MAX_WRAP * 32, PROT_READ | PROT_WRITE) != 0) {
-		pthread_mutex_unlock(&wrap_lock);
-		return real;
-	}
-	stub = wrap_mem + wrap_used;
-	wrap_used += 8;
-	stub[0] = 0x580000d0;
-	stub[1] = 0x58000071;
-	stub[2] = 0xd61f0220;
-	stub[3] = 0xd503201f;
-	stub[4] = (uint32_t)(uintptr_t)q1_vk_generic;
-	stub[5] = (uint32_t)((uintptr_t)q1_vk_generic >> 32);
-	stub[6] = (uint32_t)value;
-	stub[7] = (uint32_t)(value >> 32);
-	__builtin___clear_cache((char *)stub, (char *)(stub + 8));
-	if (mprotect(wrap_mem, MAX_WRAP * 32, PROT_READ | PROT_EXEC) != 0) {
-		pthread_mutex_unlock(&wrap_lock);
-		return real;
-	}
-	wraps[wrap_n].real = real;
-	wraps[wrap_n].stub = stub;
-	wrap_n++;
 	pthread_mutex_unlock(&wrap_lock);
 	return stub;
 }
+
+_Static_assert(sizeof(((struct wrap_block *)0)->code) % 4096 == 0, "the stubs share no page with their data");
 
 #if defined(__aarch64__)
 __asm__(

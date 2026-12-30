@@ -78,3 +78,9 @@ def test_ended_threads_leave_no_memory(arm64):
     r = run(arm64[0], "ended", arm64[1])
     assert r.returncode == 0, r.stdout + r.stderr
     assert int(r.stdout.split()[0]) < 30000, r.stdout
+
+
+def test_a_function_looked_up_leaves_the_others_callable(arm64):
+    for _ in range(3):
+        r = run(arm64[0], "lookup", arm64[1])
+        assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)

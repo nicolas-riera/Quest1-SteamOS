@@ -152,7 +152,7 @@ COMPONENTS = {
                       tests=[], headset="libhybris"),
     "fextls": dict(owns=["src/fextls/"], build="holo", lang=C,
                    entries=[("src/fextls/quest1_fextls.c", ["-std=gnu11"])],
-                   tests=["tests/test_fextls.py", "tests/test_fextls_audit.py", "src/fextls/test_fextls_threads.c"],
+                   tests=["tests/test_fextls.py", "tests/test_fextls_audit.py", "src/fextls/test_fextls_threads.c", "src/fextls/test_fextls_stubs.c"],
                    headset="FEX guest Vulkan reaching the Adreno driver"),
     "memtrim": dict(owns=["src/memtrim/"], build="host", lang=C,
                     entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])],
