@@ -110,6 +110,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | What x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory; 2026-12-26 notes on Wine, the translation layers and FEX, a test kernel for ID register reads and `MAP_FIXED_NOREPLACE`, and the 2026-12-27 headset measurements |
+| [Linux games made for PCs](linux-x86.md) | FEX's Linux side: the part of the Frame's system it needs, fetched on demand; what the kernel lacks. Off |
 | [PC games from Steam](pc-games.md) | Windows games on the headset itself: the layers from Direct3D to the Adreno, how to switch it on, what was measured |
 | [Quest games one owns](quest-games.md) | Encore, not in the releases yet: the app, its engine made from Venture, how ownership is asked, what was tried |
 | [Preparing Lepton](lepton-prep.md) | Open Brush through Lepton: the test kernel, the guarded steps on the headset; WayVR, WiVRn, and the Quest 1 games one owns |
