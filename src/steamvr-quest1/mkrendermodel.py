@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # mkrendermodel.py <SteamVR runtime dir> <driver dir>: the Touch controllers' render models (rendermodels/quest1_controller*,
 # picked by controllers.cpp when present), copies of SteamVR's with three changes.
-# Each has the part "status", without which SteamVR left the controllers' icons at its panels' corner (statusmesh.py).
+# Each has the part "status", a square on the handle's top where SteamVR draws the controller's side and battery (statusmesh.py).
 # The Quest 1's right one has the Oculus logo on its Oculus button. SteamVR's oculus_quest_controller_right texture has the menu button's glyph (three
 # bars, as on the left controller) where the right controller's Oculus button is. This redraws
 # only that glyph in the copy's texture: the bars are painted over with the button face around them, and the logo
@@ -22,6 +22,7 @@ import statusmesh  # noqa: E402 (next to this file)
 MODELS = (("oculus_quest_controller", "quest1_controller"), ("oculus_quest2_controller", "quest1_controller2"),
           ("oculus_quest_plus_controller", "quest1_controller3"))
 LOGO_NAME = "oculus_quest2_controller_right"
+STATUS_Z = 0.11  # metres: the handle's top behind the face, clear of every button and of the ring (statusmesh.py)
 
 
 def png_read(path):
@@ -253,9 +254,7 @@ def make(runtime, driver, src_name, name):
                 g.write(re.sub(r"(?m)^(mtllib|map_\w+|bump|norm)([^\r\n]*)", lambda m: m.group(0).replace(src_name, name), s))
     with open(os.path.join(tmp, name + ".json")) as f:
         model = json.loads(f.read().replace(src_name, name))
-    with open(os.path.join(tmp, model["components"]["body"]["filename"]), encoding="latin-1") as f:
-        body = f.read()
-    statusmesh.add(tmp, model, *(re.search(r"(?m)^%s\s+(\S+)" % k, body).group(1) for k in ("mtllib", "usemtl")))
+    statusmesh.add(tmp, model, STATUS_Z)
     with open(os.path.join(tmp, name + ".json"), "w") as f:
         json.dump(model, f, indent=4)
     if name == "quest1_controller_right":
