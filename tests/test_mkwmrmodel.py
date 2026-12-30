@@ -121,14 +121,11 @@ def test_convert(tmp_path):
     (src / "microsoft-mixed-reality.profile.json").write_text(json.dumps(profile()))
     out = tmp_path / "out"
     out.mkdir()
-    placed = []
-    m.statusmesh.add = lambda folder, desc, z: (placed.append(z), desc["components"].__setitem__("status", {}))
     name, comps = m.convert(str(src), "reference", "right", str(out))
     assert name == "quest1_wmr_reference_right"
     d = out / name
     desc = json.loads((d / (name + ".json")).read_text())
     c = desc["components"]
-    assert "status" in c and placed == [m.STATUS_Z]
     assert set(c) >= {"body", "trigger", "thumbstick", "tip", "openxr_aim", "openxr_grip"}
     # the baked texture: max(base, 52 x occlusion), the emissive LEDs over it
     w, h, bpp, rows = m.png_read(str(d / "texture.png"))

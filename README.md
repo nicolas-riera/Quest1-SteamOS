@@ -34,7 +34,7 @@ Wi-Fi are driven natively.
 - **OpenGL games on the graphics chip**: Geometry Dash went from 24 to 59 pictures a second
 - **About 400 MB more memory for your games**, out of the headset's 4 GB
 - **The Steam Frame's own performance overlay**, in VR and on flat games
-- **Scroll with your bare hands** in the menus: pinch your thumb and middle finger, then move up or down. And each controller shows its side and battery on its handle
+- **Scroll with your bare hands** in the menus: pinch your thumb and middle finger, then move up or down
 
 And [everything that was fixed](https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest).
 

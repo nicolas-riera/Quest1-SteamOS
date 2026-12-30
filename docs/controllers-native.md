@@ -712,28 +712,3 @@ settings on each handle): it does not cut the picture to the icons there. Why is
 
 While a tracked hand is the device, `driver_quest1` says that it has no battery (`Quest1BatteryHand`): SteamVR passed the controller's to the
 PC during a stream, and it showed on the hands. The controller's is back with the controller. To be checked during a stream, with the hands.
-
-## 2026-12-30: the icons on the controller, a second try (#204)
-
-Not tried on the headset yet.
-
-**What SteamVR reads.** OpenVR's public documentation does not describe it; the source is SteamVR itself, read on a PC with it installed:
-- the dashboard (`resources/webinterface/dashboard`, the status panel) makes one panel per controller with
-  `rendermodel_component_device_index` and `rendermodel_component_name: "status"`, without a size of its own. Its page is 256 x 256 (CSS
-  `ControllerStatusRoot`): the side's icon above the battery. Both come from the device's role and battery properties, which the driver sets already;
-- the render models that have it (Valve's Index, Vive and Frame controllers): a component `status` with a mesh, `component_local`
-  (`origin`, `rotate_xyz`, metres and degrees, in the model's frame) and `visibility.default: false`. The mesh's UVs span the whole page (0..1). On the
-  Index, v grows towards the controller's front (-z) and u towards +x, on both hands. Index and Vive give it its own material and a 256 x 256 picture
-  (a test card there) that the panel replaces; the Frame's shares the body's colour texture.
-
-**What changed** (`statusmesh.py`). The part is now a 20 mm square laid 0.8 mm over the body's mesh, on the top of the handle, with its own
-`status.mtl` and a transparent 256 x 256 `status.png`, both made by the script. The first patch (2026-12-26) used the body's material and
-SteamVR drew its whole page on it; the separate picture, as Index and Vive, is the one difference we can remove without the headset. It is a guess.
-
-**Where.** Computed by the script from each body's mesh: z is chosen (0.11 m on the Touch models, 0.035 m on the Windows Mixed Reality ones),
-x is the middle of what is less than 3 mm under the handle's highest point there, y follows the surface. Checked on this PC's SteamVR Touch
-models (Quest 1, 2, 3) and on the pinned immersive-web files: no button or ring is over the square, on all twelve. A model whose body is not
-under the whole square is refused: for Touch, the driver then takes SteamVR's model.
-
-**To look at, worn**, dashboard open, on each kind: the two icons and nothing else of the page; upright and not mirrored; readable where the
-hand is (the palm may cover the square: z is the value to change, `STATUS_Z`); no body poking through; nothing left at the panels' corner.

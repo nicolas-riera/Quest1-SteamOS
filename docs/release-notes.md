@@ -36,7 +36,6 @@ and small things that belong together in one line. A release's text shows the li
 - **More of the graphics chip for games**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of it
 - **Curse of Ra**, a language of the PC app, in hieroglyphs
 - **For Unity games on the headset**: `QUEST1_SNDSIM=1 %command%` in a game's launch options lets its Steam Audio simulation rest, which took nearly a whole core; Budget Cuts' lobby went from 22 to 24-26 pictures a second
-- **Battery and side on the controllers**: with the dashboard open, each Touch or Windows Mixed Reality controller shows which hand it is and its charge on its own handle
 
 ## Fixes
 
