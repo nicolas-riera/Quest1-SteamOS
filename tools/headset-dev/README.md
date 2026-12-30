@@ -9,8 +9,6 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `two-cpu-kinds.patch` (test only, for a kernel built for QEMU): CPU 1 without AES and SHA2, to see what `kernel/cpuid_emul.c` tells programs then
   (docs/games-scouting.md, "2026-12-30").
 - `dis.py BIN ADDR [BEFORE AFTER]`: objdump around an address, adrp+add string references resolved.
-- `dotnet_scan.py FOLDER`: whether a Windows .NET game (XNA) could run on an arm64 Mono, and the native libraries it calls; reads its files, runs
-  nothing (docs/pc-games.md, "XNA games without FEX").
 - `parity.py [--native ARCHIVE]`: what the headset has against what the repository installs, read only (docs/updates.md,
   "Parity"); run it before calling a change done.
 - `snap.sh OUT.png`: snapshot of the next displayed frame, downscaled (camera image: private, never commit).

@@ -11,7 +11,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 D = os.path.join(ROOT, "src", "steamgames", "dotnet")
-sys.path.insert(0, os.path.join(ROOT, "tools", "headset-dev"))
+sys.path.insert(0, os.path.join(ROOT, "src", "steamgames", "dotnet"))
 import dotnet_scan  # noqa: E402
 import test_steam_table  # noqa: E402
 

@@ -13,7 +13,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd) MONO=$(realpath "$1") OUT=$(realpath -m "$2")
 mkdir -p "$OUT/ref" "$OUT/game/Content/sub" "$OUT/arm64"
 cd "$HERE"
-python3 -I - "$HERE/../../../../tools/headset-dev" "$MONO"/lib/mono/gac/Microsoft.Xna.Framework/*/Microsoft.Xna.Framework.dll "$OUT/ref/xna.pub" <<'P'
+python3 -I - "$HERE/.." "$MONO"/lib/mono/gac/Microsoft.Xna.Framework/*/Microsoft.Xna.Framework.dll "$OUT/ref/xna.pub" <<'P'
 import sys
 sys.path.insert(0, sys.argv[1])
 sys.dont_write_bytecode = True

@@ -281,7 +281,7 @@ pictures are right on Freedreno, and all that it tries beside the drawing. Its l
 
 The sums differ in the seventh digit: Mono's x86 code computes with x87. A game that relies on that, or two players of whom one runs this way, may differ in detail [G].
 
-**What a game needs**, `tools/headset-dev/dotnet_scan.py FOLDER` lists it without running the game:
+**What a game needs**, `src/steamgames/dotnet/dotnet_scan.py FOLDER` lists it without running the game:
 
 - *For every game:* IL alone. A library in C++/CLI ("mixed") is x86 code, and that game stays with FEX. No way around that.
 - *For every game with Steam:* `steam_api.dll`. Valve has it for arm64 Linux and Android since SDK 1.63 ([news](https://www.gamingonlinux.com/2025/11/steamworks-sdk-adds-support-for-linux-arm-and-android-and-it-seems-we-know-the-first-android-game-on-steam)); one for arm64 Windows was not found. Ours is below.

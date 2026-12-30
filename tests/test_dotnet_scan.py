@@ -1,10 +1,10 @@
-"""What a .NET game asks of an arm64 Mono (tools/headset-dev/dotnet_scan.py), on small files made here."""
+"""What a .NET game asks of an arm64 Mono (src/steamgames/dotnet/dotnet_scan.py), on small files made here."""
 import os
 import struct
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "tools", "headset-dev"))
+sys.path.insert(0, os.path.join(ROOT, "src", "steamgames", "dotnet"))
 import dotnet_scan as scan  # noqa: E402
 
 
