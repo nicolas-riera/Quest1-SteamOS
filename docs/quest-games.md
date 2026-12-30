@@ -206,7 +206,7 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | every way to share, or anything before it | ANGLE |
 
 A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE. A start that somebody ended does not count (2026-12-26): `encore-cli` puts the note back as it was. And ANGLE is not for good: when a start with it shows no picture either, the next one asks the driver again.
-Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (#263): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
+Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer started on the headset ("ANGLE went past our Vulkan layer", below): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
@@ -229,6 +229,21 @@ draws nothing. Its remedy, keeping every sample and resolving again, costs this 
 
 **Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images: their memory given to OpenGL, when format and size allow it. Its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.
+
+### ANGLE went past our Vulkan layer (2026-12-30)
+
+With ANGLE no game started: "Vulkan device creation failed: -3" (issue #263). **ANGLE opens `libvulkan.so`; the engine and SteamVR's client open `libvulkan.so.1`.** In `encore-run`'s `LD_LIBRARY_PATH`, the folder of our shim has only the second name, and the next folder, libhybris', has both.
+So ANGLE got libhybris' library itself, without the shim and the layer. What the traces of 2026-12-26 had said follows from that:
+
+- the layer saw one instance, SteamVR's client's own; ANGLE's was not made through it, so the mark of its `VkPhysicalDevice` was unknown there. The other handle "of the same instance" was that of the client's instance. No memory was spoilt;
+- the driver has no timeline semaphores, the layer adds them: the client found `VK_KHR_timeline_semaphore` missing and refused the device. ANGLE gave up, the engine made a device of its own by the same way, and that is where the -3 came from.
+
+**Now** the engine gives ANGLE the `vkGetInstanceProcAddr` that it uses itself (`patches/68-angles-vulkan.patch`: ANGLE of Venture's build asks for one). It also gets what the shim adds for Chromium's ANGLE that way (`QUEST1_VKSHIM_EMULATE=1`), which had no effect here.
+
+**`encore-engine --gles-check` tries ANGLE too** when the headset's own driver is not used, up to a picture read back (`gfx/angle_check.cpp`). Its last line is `gles: own driver`, `gles: ANGLE`, or `gles: neither. ANGLE:` and why; it ends with 0, 1 or 2.
+
+[T], on the PC: the arm64 engine, Venture's ANGLE, our shim and our layer in `qemu-aarch64` on Mesa's software Vulkan, with that driver made to say what the Adreno 540's does (Vulkan 1.1, none of the extensions that the shim and the layer add), and a small OpenXR runtime in the place of SteamVR's that asks for timeline semaphores. Without the patch: the same
+-3, with one instance in the layer's log. With it: ANGLE starts on the shared device and draws. **[G] until the headset says so**: that Qualcomm's driver carries ANGLE through the layer, and that a game's pictures arrive.
 
 ## A frame for SteamVR
 

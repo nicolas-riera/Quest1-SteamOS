@@ -1,0 +1,47 @@
+ANGLE, the way out when the headset's own OpenGL ES driver cannot carry a game, uses the same Vulkan as the engine and SteamVR's client (#263;
+docs/quest-games.md, "ANGLE went past our Vulkan layer"), and `--gles-check` says whether it starts (gfx/angle_check.h).
+
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -1036,7 +1036,13 @@
+                                                 angle_choose_physical,
+                                                 angle_create_device,
+                                                 angle_device_ready,
+-                                                [](void*, PFN_vkGetInstanceProcAddr raw) { return wrap_pipeline_loader(raw); }};
++                                                // Encore: ANGLE opened "libvulkan.so", which is libhybris' own here, and the engine and
++                                                // SteamVR's client "libvulkan.so.1", our shim and layer in front of it: SteamVR then did
++                                                // not know the device, nor find the timeline semaphores that the layer adds (#263)
++                                                [](void*, PFN_vkGetInstanceProcAddr raw) {
++                                                  const auto own = loader();
++                                                  return wrap_pipeline_loader(own ? own : raw);
++                                                }};
+   return callbacks;
+ }
+ bool borrow_angle_device(VkInstance i, VkPhysicalDevice p, VkDevice d,
+diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
+--- a/src/runtime/main.cpp
++++ b/src/runtime/main.cpp
+@@ -39,6 +39,7 @@
+ #include "encore/kernel.h"
+ #include "xr/host_xr.h"
+ #include "gfx/native_gles.h"
++#include "gfx/angle_check.h"
+ #include "host_check.h"
+ #include <chrono>
+ #include <condition_variable>
+@@ -477,8 +478,12 @@
+       else if (option == "--gles-check") {
+         // Encore: whether the headset's own OpenGL ES driver can carry a game (gfx/native_gles.h), step by step, and nothing else
+         const bool own = venture::gfx::native_gles::start_and_check_all();
+-        std::cout << (own ? "gles: own driver\n" : "gles: ANGLE\n") << std::flush;
+-        std::_Exit(own ? 0 : 1);
++        const auto wrong = own ? std::string() : venture::gfx::check_angle();
++        std::cout << (own             ? "gles: own driver\n"
++                      : wrong.empty() ? "gles: ANGLE\n"
++                                      : "gles: neither. ANGLE: " + wrong + "\n")
++                  << std::flush;
++        std::_Exit(own ? 0 : wrong.empty() ? 1 : 2);
+       }
+       else if (option == "--help") {
+         std::cout << "venture-runtime --game <install dir> [--boot-native | "
