@@ -308,6 +308,10 @@ off)
 esac
 EOF2
 chmod 755 /usr/local/sbin/quest1-gameswap
+# A headset that goes off or starts again in such a game leaves the file. Nothing took it away until the next game that needs one: 1 GB of the user's
+# storage, for good for who plays no other
+mkdir -p /etc/tmpfiles.d
+echo 'r! /var/swap/games' > /etc/tmpfiles.d/quest1-gameswap.conf
 
 [ -x /usr/local/sbin/q1-memguard ] && systemctl enable q1-memguard.service ||
 	echo "holo-perf: /usr/local/sbin/q1-memguard missing (tools/build-native.sh, or MGSRC=)" >&2

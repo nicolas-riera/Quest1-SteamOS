@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -145,6 +146,24 @@ def test_gameswap_puts_everything_back(root, tmp_path):
     assert run("on") == 0
     assert not file.exists() and [p.read_text().strip() for p in values] == ["8192", "3", "16"]
     assert run("off") == 0 and [p.read_text().strip() for p in values] == list(values.values())
+
+
+@pytest.mark.skipif(not shutil.which("systemd-tmpfiles"), reason="needs systemd-tmpfiles")
+def test_a_swap_file_that_a_power_cut_left_goes_at_the_next_start(root, tmp_path):
+    setup = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
+    line = re.search(r"^echo '(.*)' > /etc/tmpfiles\.d/quest1-gameswap\.conf$", setup, re.M).group(1)
+    file = re.search(r"^F=\$\{Q1_GAMESWAP_FILE:-([^}]*)\}", setup, re.M).group(1)
+    conf, left, swap = tmp_path / "etc/tmpfiles.d/quest1-gameswap.conf", tmp_path / file[1:], tmp_path / "var/swap/swapfile"
+    for p, text in ((conf, line + "\n"), (left, "x"), (swap, "x")):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def clean(*boot):
+        subprocess.run(["systemd-tmpfiles", "--remove", *boot, "--root=%s" % tmp_path, "quest1-gameswap.conf"], timeout=20, check=True)
+    clean()
+    assert left.exists()  # (not while the headset runs: a game may be on it)
+    clean("--boot")
+    assert not left.exists() and swap.exists()
 
 
 def test_the_guard_runs_the_script_that_is_installed(root):
