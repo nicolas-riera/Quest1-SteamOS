@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PORT: u16 = 8077;
-pub const ADDRESS: &str = "192.168.77.1:8077";
 
 /// Bytes that went through the cable, counted where they pass: the headset's downloads, the images, the backup.
 #[derive(Default)]
@@ -20,12 +19,13 @@ pub struct Meter {
 
 pub static CABLE: Meter = Meter { out: AtomicU64::new(0), back: AtomicU64::new(0) };
 
+/// Asked for each connection: the way there changes with this PC's networks.
 fn address() -> SocketAddr {
     #[cfg(test)]
     if true {
         return super::fake::address();
     }
-    ADDRESS.parse().unwrap()
+    super::cable::way(PORT)
 }
 
 pub fn answers() -> bool {
@@ -38,25 +38,28 @@ pub fn answers() -> bool {
 
 #[derive(Clone)]
 pub struct Agent {
-    address: SocketAddr,
+    /// None: the headset's, on the cable.
+    address: Option<SocketAddr>,
     http: ureq::Agent,
     /// The serial number of the headset that is meant, "" for any. They all have the same address.
     who: String,
 }
 
+/// The longest that a request's body may take, 4 MB at most: a headset that hangs in the middle of a restore closes nothing.
+const SEND: Duration = Duration::from_secs(60);
+
 impl Default for Agent {
     fn default() -> Self {
-        Agent::at(address())
+        Agent::sending(None, SEND)
     }
 }
 
 impl Agent {
     pub fn at(address: SocketAddr) -> Agent {
-        Agent::sending(address, Duration::from_secs(60))
+        Agent::sending(Some(address), SEND)
     }
 
-    /// `send`: the longest that a request's body may take, 4 MB at most: a headset that hangs in the middle of a restore closes nothing.
-    fn sending(address: SocketAddr, send: Duration) -> Agent {
+    fn sending(address: Option<SocketAddr>, send: Duration) -> Agent {
         let http = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(4)))
             .timeout_send_body(Some(send))
@@ -74,9 +77,8 @@ impl Agent {
         Agent { who: serial.into(), ..Agent::default() }
     }
 
-    #[cfg(test)]
     pub fn address(&self) -> SocketAddr {
-        self.address
+        self.address.unwrap_or_else(address)
     }
 
     pub fn who(&self) -> &str {
@@ -95,7 +97,7 @@ impl Agent {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.address)
+        format!("http://{}{path}", self.address())
     }
 
     fn read(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, path: &str) -> Res<Vec<u8>> {
@@ -165,7 +167,7 @@ impl Lent {
 struct Kept(Arc<Lent>, u64, Arc<TcpStream>);
 
 /// Both ways, for whoever waits on it in another thread too: on Windows that one waits on until its own call is cancelled.
-fn close(s: &TcpStream) {
+pub(super) fn close(s: &TcpStream) {
     let _ = s.shutdown(Shutdown::Both);
     #[cfg(windows)]
     unsafe {
@@ -187,11 +189,11 @@ impl Tunnels {
     pub fn lend(agent: &Agent, n: usize) -> Tunnels {
         let lent = Arc::new(Lent(Mutex::new(Some(HashMap::new()))));
         for _ in 0..n {
-            let (lent, address) = (lent.clone(), agent.address);
+            let (lent, agent) = (lent.clone(), agent.clone());
             std::thread::spawn(move || {
                 let mut said = String::new();
                 while !lent.over() {
-                    match offer(address, &lent) {
+                    match offer(agent.address(), &lent) {
                         // the connection to the server is made beside: it can take long, and the headset may want the next tunnel meanwhile
                         Ok((s, target)) => {
                             let lent = lent.clone();
@@ -370,7 +372,7 @@ mod tests {
     #[test]
     fn a_headset_that_takes_nothing_any_more_ends_the_request() {
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let agent = Agent::sending(l.local_addr().unwrap(), Duration::from_secs(1));
+        let agent = Agent::sending(Some(l.local_addr().unwrap()), Duration::from_secs(1));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let start = Instant::now();

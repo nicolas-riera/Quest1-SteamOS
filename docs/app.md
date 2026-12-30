@@ -11,10 +11,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **Finding the headset.** adb and fastboot are asked once a second; the installer's micro Linux and SteamOS are looked for on the
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
   Something else may have that address: a router, a virtual machine, a proxy (2026-12-27, a tester's log: the headset still in Horizon OS on
-  USB, ssh answering at `192.168.77.1` and nothing behind it, so the app showed SteamOS as installed, and no terminal, files or backup worked). Only a
-  connection whose own end is `192.168.77.2` counts, the one address that the headset gives a PC; the log says it when another one answers.
-  Not tried on such a network. A PC that has it and the headset on the same addresses may still not reach the headset once it runs the installer. **So the checks say it before anything is erased** (2026-12-27, issue #276): a line "Other networks, 192.168.77.x", orange, with what to do, when
-  this PC has an address of its own in `192.168.77.0/24` that is not the one a headset gives. The system is asked which address it would use on the way there, and nothing is sent. It holds nothing up: most of the time the headset is found all the same. A VPN that leads there through another address is not seen by it.
+  USB, ssh answering at `192.168.77.1` and nothing behind it, so the app showed SteamOS as installed, and no terminal, files or backup worked). So only what
+  answers at the end of the headset's cable counts, and everything that goes to the headset leaves by it: [below](#another-network-with-the-headsets-addresses-2026-12-30-issue-276).
 - **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
   started for.
 - **A headset that restarts and does not come back on USB** (its boot menu, the installer) is told after 60 s, on the page of a pulled cable: the cable
@@ -249,6 +247,53 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 - **The headset's network** is CDC-NCM, which macOS drives itself. The headset gives the Mac `192.168.77.2` by DHCP, without a
   router, so the Mac's internet should stay where it is. Untested: no Mac has had a headset plugged in.
 - **The process that watches** is the one macOS starts; it shows no icon of its own (`LSUIElement`), the window's process does.
+
+## Another network with the headset's addresses (2026-12-30, issue #276)
+
+The headset is always `192.168.77.1` and the PC `192.168.77.2`. When another network of the PC is `192.168.77.0/24` too, the PC has two ways to the same
+address and takes the one it prefers. In made-up networks on Linux (6.6), with another machine at `192.168.77.1`:
+
+| This PC on the other network | A plain connection reaches | From `192.168.77.2` | From `192.168.77.2`, by the cable's interface |
+| --- | --- | --- | --- |
+| `192.168.77.50` | the other machine | the other machine | the headset |
+| `192.168.77.2` too | the other machine | the other machine | the headset |
+| `192.168.77.50`, `rp_filter` 1 (strict) | the other machine | the other machine | nobody |
+| `192.168.77.1` itself (a virtual machine's network) | this PC | this PC | nobody |
+
+**So the app leaves by the cable's interface** (`app/src/engine/cable.rs`). The interface is the one that has `192.168.77.2`, the newest if there are two. A
+connection is bound to that address, and to the interface on Linux (`SO_BINDTODEVICE`, free for every user since Linux 5.7) and macOS (`IP_BOUND_IF`).
+Windows needs the address only: what leaves from an address leaves by its interface (Microsoft's "strong host" sends, the default since Vista).
+No setting of the PC changes, no administrator is asked, and the headset does not change: it works with every version installed already.
+
+ssh, the HTTP library and the desktop's file sharing choose no interface (OpenSSH's `-b` and `-B` only choose the address, which Linux does not follow).
+**When the routes lead somewhere else, and only then, they are given a door**: a port of `127.0.0.1` whose connections the app carries on by the
+cable. Without such a network nothing changes for them. The installation, the backups, the updates, the terminal, the logs, the saves
+and the command line all go through one of these two ways. What a door means:
+
+- it lives as long as the app: a terminal ends with it, and `q1steamos files` stays until `q1steamos files --close`;
+- **the files on Windows do not go through one**: Windows opens a share at the address and port it knows. Another port exists since Windows 11 24H2 only,
+  and a share on a port of the PC itself is also what a known attack on Windows looks like. The app says which network is in the way instead of
+  giving the share's password to the other machine.
+
+**Where it cannot work, the checks stop before anything is erased**: this PC itself has `192.168.77.1` on the other network, so that what is sent there never leaves
+the PC (Linux drops what the headset answers, too), or its `rp_filter` is strict. The line "Other networks, 192.168.77.x" is red then, and goes by itself once that network is off. With the
+other networks it stays orange and holds nothing up.
+
+Left out:
+
+- **IPv6 link-local**: the ports of a headset installed already are IPv4 only (ssh's maybe not), and the pairing comes before ssh. It would be the way for a
+  PC that is `192.168.77.1` itself, once the headset listens there.
+- **Another subnet on a clash**: the headset cannot know the PC's networks, and an old one would not follow.
+
+**What was run.** In network namespaces, as an ordinary user, with this version and the one before: OpenSSH's server behind the app's own pairing, Samba, and the
+installer's own `agent.py`. With the first two networks of the table, status, a command in the headset, an update of a version built on this PC, 30 MB of logs, the disk
+(read, written, closed), and 200 MB downloaded by the installer through the app's tunnels all worked and the bytes were the same; the version before found no headset.
+Without another network everything goes straight as before. `cargo test` makes these networks again on Linux where it may
+(`the_headset_is_reached_beside_a_network_with_its_addresses`).
+
+**Not run:** anything with a headset; Windows and macOS with such a network (on Windows, the tests of the loopback only; for macOS the code was compiled). Two
+networks that both give a Windows PC `192.168.77.2`: not known what Windows does. A VPN that leads to `192.168.77.0/24` through an address of its own is not named by the
+checks, but the cable is taken all the same.
 
 ## winget (2026-12-30, issue #275)
 
