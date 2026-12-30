@@ -1,11 +1,10 @@
-MAP_FIXED_NOREPLACE (Linux 4.17, a4ff8e8620d3): mmap at a given address, or -EEXIST if that
-range is already mapped. 4.4 ignores the flag, so FEX takes the 39-bit address space for a
+MAP_FIXED_NOREPLACE (Linux 4.17, a4ff8e8620d3): mmap at the given address, or -EEXIST if anything is
+mapped in that range. 4.4 ignores the flag and maps elsewhere, so FEX takes the 39-bit address space for a
 larger one and stops (docs/games-scouting.md).
 
-The overlap check is find_vma_intersection, as later kernels do: 4.17's first version only
-looked at the start of the range.
-
-Only a test kernel has this (Q1_FEX=1).
+The overlap check is find_vma_intersection, as Linux has it now: its first version only saw a mapping that
+holds the range's first page, and MAP_FIXED then took away one that begins later in it (7aa867dd8952, 4.19).
+do_mmap holds mmap_sem for writing: nothing comes between the look and the mapping.
 
 diff --git a/include/uapi/asm-generic/mman-common.h b/include/uapi/asm-generic/mman-common.h
 --- a/include/uapi/asm-generic/mman-common.h

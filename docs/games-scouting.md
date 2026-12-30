@@ -40,7 +40,7 @@ Wine is already the right shape. What still costs:
 
 | Item | State | What to do |
 | --- | --- | --- |
-| CPU features | No `HWCAP_CPUID`. FEX assumes no AES, CRC32, SHA. The Kryo has CRC and crypto [R] | ID register reads, ~50 lines: a test kernel, below |
+| CPU features | No `HWCAP_CPUID`. FEX assumes no AES, CRC32, SHA. The Kryo has CRC and crypto [R] | ID register reads: written, off by default (2026-12-30, below) |
 | Atomics | Valve/Armada Proton is `armv8.2-a`. LSE traps ~140 ns each [R] | rebuild Proton and FEX for `armv8-a` |
 | Sync | No ntsync, no `futex_waitv`. Scout: server-side synchronization [P] | `futex_waitv` later, only if a profile shows the server |
 | Ruby | `_isatty` lacks x86 code in ARM64EC Wine [R] | the Quest 2 port's fix, in a Proton we build |
@@ -125,7 +125,7 @@ title: fps, `lse_emul` count, FEX thread CPU, GPU busy, `/proc/meminfo`.
 The two kernel changes the table below calls small and safe are now patches, kept off the release the way Lepton's
 are: `Q1_FEX=1 tools/build-boot.sh kernel ...` ([#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)).
 They apply on Meta's tree after 4.4.302 and our patches. The headset was not on USB: nothing of this has run on the
-Kryo. `openat2` stays out: the scout marked it risky.
+Kryo. `openat2` stays out: the scout marked it risky. (Both files were rewritten since: "2026-12-30" below.)
 
 - **ID registers** (`kernel/cpuid_emul.c`, `kernel/cpuid-emul.patch`): an EL0 `MRS` of MIDR, MPIDR, REVIDR or an
   `ID_*` register returns the CPU's value and skips the instruction. `HWCAP_CPUID` is set, so Wine will try the
@@ -323,6 +323,94 @@ exports nothing of it any more. A way without it, read in Valve's sources but no
 - Without any audit library: the shim itself could switch the thread pointer around its calls. It is the only caller of libhybris there. The
   container's search for `libvulkan.so.1` would then still need another way to the shim.
 
+## 2026-12-30: the three kernel changes, as Linux has them
+
+For Linux games made for PCs ([#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69)) without a boot image of their own. The versions above were
+enough for FEX, not for every program of every headset: `openat2` said yes to a promise that it did not keep, and the ID registers showed what Linux
+hides. **In every kernel now**: one line of `tools/build-boot.sh` decides, `FEX=${Q1_FEX-1}`; `Q1_FEX=1` and `Q1_FEX=` choose for one build. Marks as above.
+
+### What each does now, and where Linux is still different
+
+| | Now | Still different from Linux |
+| --- | --- | --- |
+| `openat2` (`kernel/openat2.patch`, 5.6) | The whole call: the five `RESOLVE_` bits, in the path lookup itself as in Linux. In a root: `..` and absolute links stay, `/proc`'s magic links end with `EXDEV`, a rename or a mount meanwhile with `EAGAIN` when the path has `..`, and a last look before the file is handed out. What is not known is refused: `EINVAL`, `E2BIG` | `RESOLVE_CACHED` (5.12) is refused with `EINVAL`, as by 5.6 to 5.11. The kernel's own flag `FMODE_NONOTIFY` is refused, 5.6 drops it in silence. A `..` that lands under a mount counts for `RESOLVE_NO_XDEV`, as since 5.7. 32-bit ARM programs still get `ENOSYS` |
+| ID registers (`kernel/cpuid_emul.c`, 4.11) | One answer for all CPUs: what they have in common (`cpufeature.c` kept it already, `HWCAP` comes from it), and only what a `HWCAP` bit of this kernel announces. The rest reads as Linux's value for a hidden field, the 32-bit side's registers stay SIGILL. `HWCAP_CPUID` is set by the same function that makes the reads work | Half precision, SHA512, RDM and what came later are hidden: 4.4 has no `HWCAP` bit for them. The Kryo 280 (Armv8.0) has none of them [R]. `MIDR_EL1` is that of the CPU that the program is on, **in Linux too**. No `/sys/devices/system/cpu/cpu*/regs/identification/midr_el1` (4.8): FEX and Wine look there for the kind of each CPU, and do without [R] |
+| `MAP_FIXED_NOREPLACE` (`kernel/mmap-fixed-noreplace.patch`, 4.17) | Unchanged. It had 4.19's fix already: 4.17 took a mapping away that began later in the range | Nothing found |
+
+The one before was not only weak on paper: with a folder that moves in and out of the root, `RESOLVE_IN_ROOT` opened the file **outside** 83 times in 20,000 [P], and
+`/proc/self/root/...` each time [P]. Its `EINVAL` for the other bits was a fault of its own: a program that knows only `ENOSYS` as "not there" fails instead of taking its other way.
+
+### Tried in QEMU
+
+`tools/vm/fexcheck.sh IMAGE.vm WORK [with|without]`, two minutes, on a Cortex-A57 (no atomics, as the Kryo) and an A76; part of `tools/vm/scenarios.sh`. Its own checks (`fexcheck.c`)
+and Linux 6.1's own tests of `openat2` and `MAP_FIXED_NOREPLACE`, fetched [P]:
+
+| Kernel | Own checks | Linux's `openat2_test` | `resolve_test` | `rename_attack_test` |
+| --- | --- | --- | --- | --- |
+| today's | "none here", as it should | | | |
+| the test kernel of 2026-12-27 | 89 that fail | 7 of 116 fail | 61 of 88 fail | **1528 ways out in 40,000** |
+| **this one** | **none fails** | **116 good** | **88 good** | **none in 80,000** |
+
+- The same race with ours: 0 outside, 8791 `EAGAIN` in 20,000 (another CPU does nothing but rename). All mounts can be taken away after it, so no reference is lost.
+- Two kinds of CPU: QEMU's machine has one, so a test kernel lets CPU 1 say that it has no AES and SHA2 (`tools/headset-dev/two-cpu-kinds.patch`). The old one showed both on every CPU, against `HWCAP`; now all CPUs
+  say neither.
+- `EAGAIN` reaches FEX too, which does not try again: it takes the headset's own file of that name, as it does for one that its x86 folder lacks [R]. It needs a rename anywhere on the system within the
+  microseconds of a path with `..`, and is so on every Linux.
+- The A76 found a fault in the first version of this day: half precision was shown, which `HWCAP` does not have here.
+- Without `Q1_FEX` the source that is compiled is the same as before, line for line.
+
+### What a program start costs
+
+Traps for one start of a program of Holo's, counted in QEMU (`-d int`), with today's kernel and with this one. None of the others changed:
+
+| | Undefined instructions before | With `HWCAP_CPUID` |
+| --- | --- | --- |
+| `true`, `bash -c true`, `git --version`, `python3 -c pass` | 0 | **1 each**: glibc's loader |
+| `openssl version`, `curl --version` | 0 | **2**: OpenSSL makes one too |
+
+A read takes about 290 instructions in the kernel, an emulated atomic 317, `getppid` 203; `true` from its start to its end 456,000, so **0.07 % more**. An `open` and `close` of a file takes 0.6 % more
+instructions (the lookup asks for the new flags). **These are counts of an emulator, not the headset's times.** There an atomic's trap takes ~140 ns: a read could be some 200 to 500 ns [G], for each program once.
+
+### What programs choose differently
+
+From their sources, for the Kryo 280 (Qualcomm, parts 0x800 and 0x801 [R]) [R]:
+
+| | Reads | Changes here |
+| --- | --- | --- |
+| glibc 2.31 to 2.42 | `MIDR_EL1`, once a program | nothing: its own `memcpy` and others are for ThunderX, Falkor (Qualcomm 0xc00), Oryon (0x001, 0x002), Kunpeng, eMAG, A64FX, Neoverse. The generic ones stay |
+| OpenSSL 3.5, 3.6 | `MIDR_EL1` | nothing: only for Arm's A72, Neoverse, Apple, Ampere, Microsoft and Oryon. AES and SHA come from `HWCAP`, as before |
+| FFmpeg up to 6.1 | `ISAR0`, `ISAR1` (6.1), for DotProd and I8MM | nothing: both read as "not there", which is so. From 7.0 it asks `HWCAP` |
+| libatomic of GCC 15 | `ISAR1` | nothing: 0, no LRCPC3 |
+| Abseil's CRC32 | `MIDR_EL1` | nothing: a CPU that it does not know |
+| **Wine in Proton 11** | the `ID_AA64*` ones, only with `HWCAP_CPUID`, into the registry | **FEX's Windows side finds AES, CRC32 and SHA** and uses the CPU's instead of its own code. For Windows games this is the one gain |
+| **FEX's Linux side** | all, without asking | starts at all, and has AES, CRC32 and SHA |
+
+Among 2487 arm64 files of a Holo system on the PC (Steam and SteamVR are not among them), the ones above are those that hold such an instruction, with Go's and D's libraries. None calls `openat2` by a name or number that
+the search knows. Container tools do (runc, crun, and libglnx in Valve's pressure-vessel [G]): the reason why it has to be the whole call.
+
+### Can they be in every release's kernel?
+
+| | |
+| --- | --- |
+| `MAP_FIXED_NOREPLACE` | **Yes.** Only calls with a flag that means nothing today |
+| ID registers | **Yes, after a run of the whole system on the headset.** Each program makes a new kind of trap before `main`: if it failed on the Kryo, nothing would start. The boot image that is not flashed shows it in the first second |
+| `openat2` | **Yes, after the same run.** The change is in the path lookup that each `open` takes; without the new flags it does what it did |
+
+### On the headset
+
+**Run on 2026-12-30**, started with `fastboot boot`: SteamOS, Steam and SteamVR start as always; `fexcheck` as root says "ALL AS IN LINUX", `ISAR0 11120`, 8 CPUs, no way out of a root in 20,000 renames and 20,000 mounts (from an ssh
+session it has to be put into the root's cpuset first, or CPUs 0 to 3 are refused and it calls that wrong); Beat Saber 71.8 pictures a second, First Contact (32-bit) 66.8 to 72; nothing new in the kernel's log. Left: the log of a Windows game with Proton (step 5), a Linux game (step 6), a stream.
+
+The steps, for another version: `fastboot boot` only, never a flash:
+
+1. `Q1_FEX=1 tools/build-boot.sh kernel work ko-fex && tools/build-boot.sh image work ko-fex out/boot-fex.img`, then `fastboot boot out/boot-fex.img`. **Fails** if SteamOS does not start: every program reads `MIDR_EL1`.
+   A restart brings the installed kernel back.
+2. `aarch64-linux-gnu-gcc -static -O1 -o fexcheck tools/vm/fexcheck.c -lpthread`, copied and run as root. **Good:** "ALL AS IN LINUX", `ISAR0 11120` [G], 8 CPUs. **Not:** any "BAD line". It makes its mounts in a
+   namespace of its own, and takes its two files at the root away.
+3. `grep Features /proc/cpuinfo` ends with `cpuid`; `dmesg` has no "SANITY CHECK", "WARNING" or "undefined instruction" that the installed kernel does not have.
+4. A start of Steam and SteamVR as always: times, the count in `/sys/module/lse_emul/parameters/count`, controllers and hands, a Quest game of 64 and one of 32 bits, a stream. Nothing may differ.
+5. A Windows game with Proton 11: its log has no "Skipping ID register population".
+6. A Linux game (VVVVVV, 70300) with FEX's root file system.
 ## #69: x86 games
 
 ### Two ways, only one worth starting with
@@ -462,9 +550,9 @@ None is needed by today's release. Sizes are of the experiment, not of a reviewe
 | `CONFIG_ANDROID_PARANOID_NETWORK` off | Lepton (pasta) | config | yes for Linux programs; check Meta's tracking service still starts |
 | `CONFIG_SDCARD_FS` off | Lepton (storage) | config | likely; same check |
 | FUSE in user namespaces | Lepton (overlays, storage) | 5 files, +35/-19 | medium: any user may then mount FUSE. Needs a review next to 4.18's 8cb08329b080, 73f03c2b4b52 and 4ad769f3c346 (4.4 has no owner namespace on file systems) |
-| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 11 lines | yes: 4.17's own code. Test kernel: `kernel/mmap-fixed-noreplace.patch` (2026-12-26) |
-| ID register reads | FEX (Linux side); faster Proton | 50 lines | yes; must not announce the emulated atomics as real. Test kernel: `kernel/cpuid_emul.c` (2026-12-26) |
-| `openat2`, the subset FEX uses | FEX (Linux side) | 43 lines | risky if programs take it for the whole call: glibc and systemd probe it. Other `resolve` values must keep failing |
+| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 9 lines | yes. Written, off by default: "2026-12-30" above |
+| ID register reads | FEX (Linux side); faster Proton | ~160 lines | yes, once seen on the Kryo. Written, off by default: "2026-12-30" above |
+| `openat2` | FEX (Linux side); container tools | ~230 lines | as a subset it was not (it let a race out of the root); the whole call is, once seen on the headset. Written, off by default: "2026-12-30" above |
 
 ## How it was tried
 
