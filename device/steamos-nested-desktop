@@ -151,17 +151,14 @@ export XDG_RUNTIME_DIR=$NEW_XDG_RUNTIME_DIR
 # systemd unit's drop-in; device/holo-desktop.sh)
 export QT_PLUGIN_PATH=/usr/local/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}
 
-# Quest 1: Freedreno (FD540) OpenGL / GLES over KGSL for Plasma and desktop apps (docs/freedreno-kgsl.md).
-# Set QUEST1_FREEDRENO=0 or LIBGL_ALWAYS_SOFTWARE=1 to fall back to stock Mesa llvmpipe.
-if [ "${QUEST1_FREEDRENO:-1}" != 0 ] && [ -d /opt/quest1-freedreno/lib/dri ]; then
-    export LD_LIBRARY_PATH="/opt/quest1-freedreno/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export LIBGL_DRIVERS_PATH=/opt/quest1-freedreno/lib/dri
-    export __EGL_VENDOR_LIBRARY_FILENAMES=/opt/quest1-freedreno/share/glvnd/egl_vendor.d/50_mesa.json
-fi
+# Quest 1: Freedreno (FD540) OpenGL / GLES over KGSL for Plasma and desktop apps (docs/freedreno-kgsl.md,
+# device/holo-freedreno.sh). QUEST1_FREEDRENO=0 in steam.service's environment keeps stock Mesa's llvmpipe.
+gl=/usr/local/bin/quest1-freedreno-run
+[ -x $gl ] || gl=
 
 # Quest 1: in its own process group, ended when the overlay is closed from its control bar (on the Frame,
 # closing the app's window ends it)
-setsid dbus-run-session startplasma-wayland 9>&- &
+setsid $gl dbus-run-session startplasma-wayland 9>&- &
 plasma=$!
 while kill -0 $plasma 2>/dev/null; do
     kill -0 $q1d 2>/dev/null || { kill -TERM -- -$plasma 2>/dev/null || true; break; }
