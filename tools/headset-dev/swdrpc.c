@@ -605,6 +605,15 @@ int main(int argc,char**argv){
             uint8_t pl[32]; for(int i=0;i<32;i++) pl[i]=(uint8_t)(0xB0+i); /* pure 32B pubkey */
             for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i, w); }
             uint32_t stk[1]={0x20};                      /* data length = 32 (pure pubkey) */
+            /* SWDRPC_MODE2: force the request transport to mode 2 (the reply-EXPECTING
+             * transmit FUN_0000d130/FUN_0000d644, which sets up a reply slot + timeout)
+             * instead of mode 1 (FUN_00010f44, fire-and-forget). The drain FUN_00012604
+             * picks the path from *0x2000a800 (DAT_00012940): ==2 -> mode 2, ==1 -> mode 1.
+             * If the Touch Plus only answers a request sent on the reply channel, this is
+             * what makes its ECDH responder reply. Reset by the SYSRESETREQ at cleanup. */
+            if(getenv("SWDRPC_MODE2")){ int om=0; uint32_t mo=mem_read(0x2000a800,&om);
+                mem_write(0x2000a800,2); int mc=0; uint32_t mr=mem_read(0x2000a800,&mc);
+                printf("force mode2: *0x2000a800 0x%08x -> 0x%08x\n", mo, mr); }
             uint32_t r_send=0;
             int hs=cm_call_full(SEND, reqt, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
             printf("send-pubkey FUN_00012440(req=%u,dev=0x%02x,tag=0x%02x@hdr0x12,pubkey@data,len0x20): hit=%d R0=0x%08x (%d)\n",
@@ -800,6 +809,92 @@ int main(int argc,char**argv){
             printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
         }
     ln_done:
+        cm_run();
+    }
+    else if(!strcmp(verb,"secpair")){
+        /* THE SEQUENCING TEST (issue #78, 2026-12-30). Every cold pubkey send (dmconnect, mode-1
+         * and mode-2) drew NO reply from the Touch Plus; legacyneg (connect + CONN_NEG tag 0x14)
+         * made the TP engage (one reg-0x51 IMU frame) then drop. Decompiling the Quest 3 secure
+         * pairing (q3-syncboss FUN_0004835c/FUN_0004800c/FUN_00048404) shows the pubkey (tag 0x12)
+         * is the FIRST pairing packet -- but only on a connection the controller has ENGAGED, which
+         * the connection negotiation (tag 0x14) does. The Q1's own neg handler FUN_00001ffc sends
+         * that exact CONN_NEG (tag 0x14, req_type 1, 20-byte nonce from the host identity block at
+         * 0x2000a804/0x2000a814) and then does only a LOCAL legacy whitelist add (FUN_00012c04 ->
+         * FUN_00012f64, no on-air packet). So the TP's drop in legacyneg is its own timeout waiting
+         * for the secure ECDH the Q1 never sends.
+         *
+         * secpair closes that gap WITHOUT flash: connect, call FUN_00001ffc (secure flag forced 0
+         * so it sends the real CONN_NEG and engages the TP; the harmless local whitelist add fires
+         * too), then IMMEDIATELY send the ECDH pubkey (tag 0x12, req_type 0, 32-byte key) on the
+         * now-engaged link and watch for the controller's pubkey reply (FUN_00011ec0/0x11f0c DM-in).
+         * The pubkey here is a dummy: the TP cannot validate a raw X25519 point, so it replies with
+         * its own public key regardless -- which is all this test needs to prove the sequencing.
+         * A real pairing then does the X25519 on the host (libsyncboss has no crypto and the Q1
+         * nRF52832 has no CryptoCell) and injects the derived key into the whitelist. No flash is
+         * written; detaches on exit; the caller restarts tracking.
+         *   usage: swdrpc secpair <addr64hex> [retries] [dev] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc secpair <addr64hex> [retries] [dev]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t retries = argc>3 ? parse_u32(argv[3]) : 800;
+        uint32_t dev     = argc>4 ? parse_u32(argv[4]) : 0;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, NEG=0x1ffc, SEND=0x12440;
+        const uint32_t RXH=0x13324, RXH2=0x133d4, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        g_call_polls = 200000;
+        uint32_t r_con=0; int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+               lo,hi,retries,h1,r_con,(int32_t)r_con);
+        if(!(h1 && r_con==0)){ printf("connect failed -- aborting secpair\n"); goto sp_done; }
+        printf("*** DM-CONNECTED ***\n");
+        cm_halt();
+        int o; uint32_t hw=mem_read(0x2000b084,&o)&0xffu;
+        uint32_t dh = dev ? dev : hw;
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        /* stage CONN_NEG args (as legacyneg), the pubkey header+data, and a call stack, all in
+         * distinct free regions below SP so one setup serves both calls back-to-back. */
+        uint32_t p1=(sp-0x300)&~7u, p2=(sp-0x2e0)&~7u;
+        uint32_t hdrp=(sp-0x280)&~3u, datp=(sp-0x260)&~3u, spc=(sp-0x240)&~7u;
+        mem_write(p1, (dh&0xffu)<<8);              /* param_1 byte[1] = dev handle */
+        mem_write(p2+0, lo); mem_write(p2+4, hi);
+        mem_write(p2+8, 0); mem_write(p2+12, 0);   /* byte[8]=0 -> no secure-required assert */
+        /* pubkey request: Q1-native header (tag 0x12 @0x12, reply timeout 2000), 32-byte key */
+        uint8_t hb[20]; memset(hb,0,sizeof hb);
+        hb[0x10]=0xD0; hb[0x11]=0x07; hb[0x12]=0x12;
+        for(int i=0;i<5;i++){ uint32_t w; memcpy(&w,hb+4*i,4); mem_write(hdrp+4u*i,w); }
+        uint8_t pl[32]; for(int i=0;i<32;i++) pl[i]=(uint8_t)(0xB0+i);
+        for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i,w); }
+        uint32_t stk[1]={0x20};
+        /* 1) CONN_NEG (tag 0x14) -- engage the controller */
+        printf("1) CONN_NEG: FUN_00001ffc(p1[dev=0x%02x], p2[secure=0])\n", dh);
+        uint32_t r_neg=0; int hn=cm_call(NEG, p1, p2, 0, 0, TRAP, &r_neg);
+        printf("   legacy-neg hit=%d R0=0x%08x\n", hn, r_neg);
+        /* 2) pubkey (tag 0x12) -- send AT ONCE on the engaged link, before the TP times out */
+        uint32_t send_dev = dev ? dev : (hw ? hw : dh);
+        printf("2) pubkey: FUN_00012440(req=0,dev=0x%02x,tag=0x12,pubkey@data,len0x20)\n", send_dev);
+        uint32_t r_send=0;
+        int hs=cm_call_full(SEND, 0, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
+        printf("   send-pubkey hit=%d R0=0x%08x (%d)\n", hs, r_send, (int32_t)r_send);
+        /* 3) watch the controller's DM-in for its pubkey reply */
+        printf("-- controller DM-in watch (reply to pubkey) --\n");
+        cm_halt();
+        rx_capture(0x11ec0, 0x11f0c, 60, "dm");
+        printf("-- MCU->HAL push watch --\n");
+        cm_halt();
+        rx_capture(RXH, RXH2, 40, "push");
+        /* 4) conn-state: did the link survive the pubkey (progressing) or drop (rejected)? */
+        printf("-- conn-state after pubkey --\n");
+        for(int k=0;k<10 && !g_abort;k++){
+            cm_run(); usleep(80000); cm_halt();
+            int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+            printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
+        }
+    sp_done:
         cm_run();
     }
     else if(!strcmp(verb,"watch")){
