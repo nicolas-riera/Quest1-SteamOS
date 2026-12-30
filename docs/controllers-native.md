@@ -1578,6 +1578,42 @@ regardless); a real pairing then does the X25519 on the host and injects the der
 the no-flash path is open; if it still does not, the engagement itself needs the host to declare a secure-capable version at the connection
 layer (the `≥ 0x12` check), which is the next thread.
 
+### 2026-12-30 (cont.): the connection negotiation was the missing step — the controller engages, holds, and streams, no flash [V]
+
+The `secpair` sequence ran on a Touch Plus held in pairing (buttons kept down so it advertised through the whole
+attempt), with `oculus_swd` unbound and the controller driven over SWD. The result is the first persistent engagement:
+
+- **Connect succeeded** (`FUN_00012b50` → `R0 = 0`, `*** DM-CONNECTED ***`), then **CONN_NEG** (`FUN_00001ffc`, tag
+  `0x14`, secure flag forced 0) → `R0 = 0`, then the **pubkey** (`FUN_00012440`, req-type 0, tag `0x12`) → `R0 = 0`.
+- **The link held.** The connection state at `0x2000a1b0` stayed connected for the whole watch (~800 ms), alternating
+  between the two live values with no drop. This is the decisive change: `legacyneg` engaged the controller and then
+  **dropped after a single frame**; with the CONN_NEG engagement sent first the controller **stays connected**.
+- **The controller streamed input on the engaged link** — a `reg 0x50` push (a counter word followed by
+  quaternion-like floats) came up through the MCU→HAL path while connected. So once engaged, the Touch Plus behaves
+  like any connected controller and sends its reports, with no ECDH completed.
+- **No ECDH pubkey reply** (`reg 0x8f`/`0x90`) was seen with the dummy 32-byte key. The engagement and the stream do
+  not depend on it: the controller did not reject the link for want of a valid handshake within the window observed.
+
+This confirms the diagnosis of the previous step exactly: the wall was never the pubkey framing or the drain mode — it
+was that **no CONN_NEG (tag `0x14`) was ever sent**, so the controller was never engaged and ignored everything. With
+the engagement in place the controller connects, holds and streams, and **nothing was flashed** (headset partitions or
+MCU alike): the MCU was driven live over SWD and reset back (`SYSRESETREQ`) at the end, the stack healthy after
+(`tracking`/`hal`/`monado` all active).
+
+Two practical notes for re-running. The advertising window is **single-shot per arming**: the successful connect
+consumes it and the cleanup `SYSRESETREQ` drops the link, so an immediate second `secpair` gets `R0 = -116` (connect
+could not reach the controller) until the controller is put back into pairing. And the HAL's advertising report stays
+`advertising=0` throughout — expected, because the HAL filters the type `0x17` controller out of its own scan; it is
+not evidence the controller is absent, so `tp_secpair2.sh` no longer gates on it and goes straight to the SWD engage.
+
+**The wall moves to persistence.** The engaged link lives only as long as SWD drives it: the detach `SYSRESETREQ` ends
+it, and the running HAL still refuses type `0x17` at its own connect decision (`pulsar_manager_pair`). So the usable
+no-flash win has to come from one of two places, which is the next thread: either the running firmware **maintaining**
+the link itself after a whitelist add (so the HAL reads the `reg 0x50` reports it already delivers for other
+controllers), or the HAL being made to accept a device that is **already connected** rather than deciding at connect
+time. The ECDH reply, if the controller does expect a valid key to keep the link past a longer timeout, is wired next
+with the host-side X25519 already proven in `tools/headset-dev/touchpair/`.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
