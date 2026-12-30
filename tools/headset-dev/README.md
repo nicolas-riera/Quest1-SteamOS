@@ -249,6 +249,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `dprobe.cpp`: prints every second whether the dashboard is shown and whether the desktop overlay is active in it
   (build on the headset against the OpenVR headers, run as steamos with LD_LIBRARY_PATH to libopenvr_api.so).
 
+- `handsource.cpp held|free [SECONDS]`: an OpenXR game that asks SteamVR for unobstructed hands alone, and for any hand with its
+  source; PASS or FAIL per hand. With controllers held it must never get one, with them put down it must (docs/hand-tracking.md,
+  "2026-12-30"). Its head has the build and the environment.
 - `posecheck.cpp`: the HMD's pose in SteamVR's standing and raw spaces (averaged over 1 s), the standing zero pose and
   the play area; with the headset lying still, compare it across SteamVR restarts and standbys (docs/boundary.md,
   "The room moved at each SteamVR start"). Build on the headset: `g++ -O1 -I<openvr headers> posecheck.cpp -o posecheck

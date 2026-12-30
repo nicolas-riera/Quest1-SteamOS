@@ -36,6 +36,7 @@ and small things that belong together in one line. A release's text shows the li
 - **More of the graphics chip for games**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of it
 - **Curse of Ra**, a language of the PC app, in hieroglyphs
 - **For Unity games on the headset**: `QUEST1_SNDSIM=1 %command%` in a game's launch options lets its Steam Audio simulation rest, which took nearly a whole core; Budget Cuts' lobby went from 22 to 24-26 pictures a second
+- **Battery and side on the controllers**: with the dashboard open, each Touch or Windows Mixed Reality controller shows which hand it is and its charge on its own handle
 
 ## Fixes
 
@@ -143,3 +144,5 @@ and small things that belong together in one line. A release's text shows the li
 - PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
 - Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
 - Encore: games built with older tools, ports of old PC games and some games played with others no longer end at a call of Android that was missing
+- A PC game that tracks hands no longer takes a hand that holds a controller for a free one each time a finger moves
+- With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it

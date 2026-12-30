@@ -30,7 +30,7 @@ struct Hand
 	Vec calForward, calDown; //!< calibration samples: up while pointing forward / down
 	bool haveForward = false, haveDown = false;
 	// Meta's hand tracking (hands.cpp)
-	std::atomic<bool> handActive{false}; //!< the device is the tracked hand (no haptics then)
+	std::atomic<bool> handActive{false}; //!< the tracked hand is seen and in use (no haptics then)
 	bool everActive = false; //!< a hand was this device since the hands mode began (until then the controller shows)
 	uint32_t eventsBase = 0;  //!< q1handsd's count of this controller's uses when the hands mode began
 	bool eventsBaseSet = false;
@@ -66,6 +66,8 @@ struct Hand
 	double drawLogAt = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};
+	HandScroll scroll; //!< the middle finger's pinch scrolls the menus (hand_scroll.h)
+	HeldRay heldRay;   //!< ... the laser staying where it was meanwhile
 	// the controller itself, for the hands / controllers switch (State::UpdateMode)
 	bool touched = false;     //!< a button, the trigger, the grip or the stick is pressed, pushed or touched
 	const char *touchedWhat = "";
@@ -117,6 +119,7 @@ struct State
 	XrSpace view = XR_NULL_HANDLE;
 	bool questGame = false; //!< a Quest game runs: the left menu button is its own (quest_game.h), update thread only
 	TouchController *dev[2] = {};
+	TouchController *freeHand[2] = {}; //!< the same hands with no controller in them (hand_device.h)
 	Hand hands[2];
 	std::thread thread;
 	std::atomic<bool> running{false};

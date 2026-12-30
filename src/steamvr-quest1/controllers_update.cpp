@@ -261,6 +261,39 @@ void State::UpdateMode(double now)
 	PublishMode(wantHands ? "hands" : "controllers");
 }
 
+//! The pointer of a tracked hand, not filtered: a ray from the shoulder through a point between the index knuckle and the thumb's base, which stay put
+//! while the fingers pinch (it went through the fingertips' midpoint: every pinch moved it, user 2026-12-01)
+static void HandRay(const q1hands::Frame &hf, const Xform &link, const XrPosef &headAtHand, bool left, Vec &from, Vec &dir)
+{
+	from = Rotate(link.r, {hf.pointerPoint[0], hf.pointerPoint[1], hf.pointerPoint[2]});
+	from = {from.x + link.t.x, from.y + link.t.y, from.z + link.t.z};
+	const Quat qhead{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y, headAtHand.orientation.z};
+	// the ray's pivot: the shoulder, a little low (worn, 2026-12-02: from 20 cm under the eyes the ray pointed
+	// too low for a hand held at the chest)
+	const Vec off = Rotate(YawOf(qhead), {left ? -0.16 : 0.16, -0.26, 0.05});
+	dir = Normalize({from.x - headAtHand.position.x - off.x, from.y - headAtHand.position.y - off.y, from.z - headAtHand.position.z - off.z});
+}
+
+//! The pointer's frame: -Z along the ray, rolled level
+static Xform RayFrame(const Vec &from, const Vec &dir)
+{
+	const Vec z{-dir.x, -dir.y, -dir.z};
+	Vec x = Cross({0, 1, 0}, z);
+	if (Dot(x, x) < 1e-6)
+		x = {1, 0, 0};
+	x = Normalize(x);
+	return {FromBasis(x, Cross(z, x), z), from};
+}
+
+//! From the thumb's tip to a finger's (Meta's joints: 19 the thumb's, 20 to 23 the index to the little finger's), metres
+static double ThumbTo(const q1hands::Frame &hf, int finger)
+{
+	double dd = 0;
+	for (int k = 0; k < 3; k++)
+		dd += (hf.joints[20 + finger][k] - hf.joints[19][k]) * (hf.joints[20 + finger][k] - hf.joints[19][k]);
+	return sqrt(dd);
+}
+
 void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headValid, bool headTracked)
 {
 	TouchController *d = dev[h];
@@ -522,6 +555,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.pinchFlipAt = 0;
 			hd.ptrPos = OneEuro();
 			hd.ptrDir = OneEuro();
+			hd.scroll.Reset();
+			hd.heldRay.Reset();
 			hd.lastSampleNs = 0;
 			hd.draw.Reset();
 			CLog("quest1: %s hand tracked: the hand is the device\n", d->left ? "left" : "right");
@@ -532,6 +567,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (hd.handActive && (!handsMode || now - hd.handSeenAt > 0.3)) {
 		hd.handActive = false;
 		hd.haveHandVel = false;
+		hd.scroll.Reset();
+		hd.heldRay.Reset();
 		hd.handVel = hd.handAngVel = Vec{};
 		hd.lastHandT = 0;
 		hd.draw.Reset();
@@ -540,6 +577,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		CLog("quest1: %s hand lost\n", d->left ? "left" : "right");
 	}
 	const bool useHand = hd.handActive && handSeen;
+	// Hands mode, this hand not seen: until a hand has been, the controller shows where it was put down (its pose is only
+	// predicted from its IMU now); after, nothing, as Meta's OS. A hand out of sight is not a controller taken up: a game that
+	// asks what the hand holds hears that nothing changed (worn, 2026-12-27: Hand Physics Lab went over to its controllers
+	// each time both hands were lost)
+	const bool frozen = handsMode && ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
+	const bool onHand = FreeHandIsDevice(handsMode, frozen);
+	if (onHand) { // from here on `d` is the device in use, the other one is away
+		freeHand[h]->muted = d->muted;
+		memcpy(freeHand[h]->forced, d->forced, sizeof(d->forced));
+		memcpy(freeHand[h]->forcedValue, d->forcedValue, sizeof(d->forcedValue));
+		d = freeHand[h];
+	}
+	(onHand ? dev[h] : freeHand[h])->Park();
 
 	// gestures, debounced (user, 2026-12-01: one pinch gave a double click): the thumb and the index finger pinched
 	// (under 22 mm, apart again over 28 mm) for 20 ms, released for 30 ms, so a pinch's jitter makes one click. With
@@ -588,6 +638,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					hd.pinchKind = PK_TRIGGER;
 				else
 					hd.pinchKind = PK_NONE;
+				// one that stops the page a middle pinch has set going, or comes while that pinch moves it, is no press
+				if (hd.scroll.TakesIndexPinch(hd.pinchKind == PK_SYSTEM))
+					hd.pinchKind = PK_NONE;
+				if (hd.pinchKind == PK_TRIGGER)
+					hands[!h].scroll.StopGlide();
 				if (hd.pinchKind == PK_SYSTEM)
 					CLog("quest1: hands: %s system pinch (palm %.0f deg from the head, facing %.2f s; open %.0f mm for "
 					     "%.0f ms before, last press %.2f s ago)\n",
@@ -623,8 +678,22 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		gestureSystem = hd.pinchDown && hd.pinchKind == PK_SYSTEM ? 1.f : 0.f;
 		gestureTrigger = hd.pinchDown && hd.pinchKind == PK_TRIGGER ? 1.f : 0.f;
 	}
+	// The middle finger's pinch, moved up or down, scrolls the menus: the free hand's stick, which SteamVR scrolls every one of them by (hand_scroll.h).
+	// With the dashboard open only, as the trigger's pinch above: a game never has it.
+	HandScroll::Sample pinch, *newPinch = nullptr;
+	if (useHand && hf.sampleNs != hd.lastSampleNs) {
+		Vec from, dir;
+		HandRay(hf, {qx, tx}, headAtHand, d->left, from, dir);
+		pinch = {ThumbTo(hf, 1), hf.pinchDist, std::min(ThumbTo(hf, 2), ThumbTo(hf, 3)), asin(std::max(-1.0, std::min(1.0, dir.y)))};
+		newPinch = &pinch;
+	}
+	const float gestureStick = (float)hd.scroll.Step(now, newPinch, hd.handActive && dashboard, !hd.palmFacing, hd.pinchDown);
+	HandScroll::Drag drag;
+	if (hd.scroll.Ended(&drag))
+		CLog("quest1: hands: %s middle pinch: %.2f s, closest %.0f mm (index %.0f), moved %.0f deg, stick up to %.2f, %s\n", d->left ? "left" : "right",
+		     drag.lasted, drag.closest * 1000, drag.indexNearest * 1000, drag.degrees, drag.most, drag.why);
 	// each hand's own button (left Menu, right Oculus) is its "system": both are bound in our dashboard bindings
-	float system = std::max(bSystem, gestureSystem);
+	float system = ControlOf(onHand, bSystem, gestureSystem);
 	if (system > 0 && !hd.systemWasDown)
 		hd.systemIgnored = now < hd.movingUntil && IgnoreSystemWhileMoving(now);
 	hd.systemWasDown = system > 0;
@@ -637,20 +706,20 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	d->Set(C_SYSTEM_CLICK, toGame ? 0.f : system);
 	if (d->left)
 		d->Set(C_MENU_CLICK, toGame ? 1.f : 0.f);
-	d->Set(C_PRIMARY_CLICK, bPrimary);
-	d->Set(C_PRIMARY_TOUCH, tPrimary);
-	d->Set(C_SECONDARY_CLICK, bSecondary);
-	d->Set(C_SECONDARY_TOUCH, tSecondary);
-	float trigger = std::max(trigger0, gestureTrigger);
-	d->Set(C_TRIGGER_VALUE, trigger);
-	d->Set(C_TRIGGER_TOUCH, std::max(tTrigger, gestureTrigger));
-	d->Set(C_GRIP_VALUE, squeeze);
-	d->Set(C_GRIP_TOUCH, squeeze > 0.05f ? 1.f : 0.f); // no capacitive sensor on the grip
-	d->Set(C_STICK_X, stick.x);
-	d->Set(C_STICK_Y, stick.y);
-	d->Set(C_STICK_CLICK, bStick);
-	d->Set(C_STICK_TOUCH, tStick);
-	d->Set(C_THUMBREST_TOUCH, tThumbrest);
+	auto set = [&](Comp c, float controller, float gesture = 0) { d->Set(c, ControlOf(onHand, controller, gesture)); };
+	set(C_PRIMARY_CLICK, bPrimary);
+	set(C_PRIMARY_TOUCH, tPrimary);
+	set(C_SECONDARY_CLICK, bSecondary);
+	set(C_SECONDARY_TOUCH, tSecondary);
+	set(C_TRIGGER_VALUE, trigger0, gestureTrigger);
+	set(C_TRIGGER_TOUCH, tTrigger, gestureTrigger);
+	set(C_GRIP_VALUE, squeeze);
+	set(C_GRIP_TOUCH, squeeze > 0.05f ? 1.f : 0.f); // no capacitive sensor on the grip
+	set(C_STICK_X, stick.x);
+	set(C_STICK_Y, stick.y, gestureStick);
+	set(C_STICK_CLICK, bStick);
+	set(C_STICK_TOUCH, tStick);
+	set(C_THUMBREST_TOUCH, tThumbrest);
 
 	// The tracked hand. The device (the raw pose) is a Touch controller held by the hand: its openxr_grip on the
 	// hand's grip pose, so games that draw or hold things at the controller's poses put them in the hand. The driver
@@ -661,7 +730,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// Everything but the pose itself is done once per hand sample (~30 a second; the loop runs at 90 Hz).
 	const Quest1BatteryDevice battery = d->left ? Quest1Battery_Left : Quest1Battery_Right;
 	if (useHand) {
-		d->SetHandModel(true);
 		Quest1BatteryHand(battery, true);
 		Quat qs = Mul(qx, Quat{hf.rot[0], hf.rot[1], hf.rot[2], hf.rot[3]});
 		Vec pw = Rotate(qx, {hf.pos[0], hf.pos[1], hf.pos[2]});
@@ -669,20 +737,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (hf.sampleNs != hd.lastSampleNs) {
 			double dts = hd.lastSampleNs ? (hf.sampleNs - hd.lastSampleNs) * 1e-9 : 0;
 			hd.lastSampleNs = hf.sampleNs;
-			// The pointer: a ray from the shoulder through a point between the index knuckle and the thumb's base,
-			// which stay put while the fingers pinch (it went through the fingertips' midpoint: every pinch moved it,
-			// user 2026-12-01). Origin and direction are one-euro filtered per hand sample, nearly frozen from a
+			// The pointer (HandRay): origin and direction are one-euro filtered per hand sample, nearly frozen from a
 			// pinch's first sign to 0.25 s after it changed, so a click lands where the ray pointed.
-			Vec pp = Rotate(qx, {hf.pointerPoint[0], hf.pointerPoint[1], hf.pointerPoint[2]});
-			pp = {pp.x + tx.x, pp.y + tx.y, pp.z + tx.z};
-			Quat qhead{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y,
-			           headAtHand.orientation.z};
-			// the ray's pivot: the shoulder, a little low (worn, 2026-12-02: from 20 cm under the eyes the ray pointed
-			// too low for a hand held at the chest)
-			Vec shoulderOff = Rotate(YawOf(qhead), {d->left ? -0.16 : 0.16, -0.26, 0.05});
-			Vec shoulder{headAtHand.position.x + shoulderOff.x, headAtHand.position.y + shoulderOff.y,
-			             headAtHand.position.z + shoulderOff.z};
-			Vec dir = Normalize({pp.x - shoulder.x, pp.y - shoulder.y, pp.z - shoulder.z});
+			Vec pp, dir;
+			HandRay(hf, {qx, tx}, headAtHand, d->left, pp, dir);
 			bool steady = hd.pinchFlipAt > 0 || now - hd.pinchChangedAt < 0.25;
 			hd.ptrPosF = hd.ptrPos.Step(pp, dts, steady ? 0.3 : 1.5, steady ? 0.5 : 4.0);
 			hd.ptrDirF = Normalize(hd.ptrDir.Step(dir, dts, steady ? 0.15 : 0.8, steady ? 0.2 : 1.5));
@@ -696,24 +754,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.handDfh = Compose(Inverse(wrist), raw);
 
 			// the pointer's frame (-Z along the ray, rolled level) in the raw frame
-			const Vec dirF = hd.ptrDirF;
-			Vec zr{-dirF.x, -dirF.y, -dirF.z};
-			Vec xr_ = Cross({0, 1, 0}, zr);
-			if (Dot(xr_, xr_) < 1e-6)
-				xr_ = {1, 0, 0};
-			xr_ = Normalize(xr_);
-			Vec yr = Cross(zr, xr_);
-			const Xform tipInRaw = Compose(Inverse(raw), Xform{FromBasis(xr_, yr, zr), hd.ptrPosF});
-			d->HandPointer(tipInRaw);
+			const Xform tipInRaw = Compose(Inverse(raw), RayFrame(hd.ptrPosF, hd.ptrDirF));
+			if (!hd.heldRay.Away() && !hd.scroll.Moving()) // (else below, held)
+				d->HandPointer(tipInRaw);
 
 			// Steam Link VR's hand message: the thumb's tip on the middle, ring or little finger's (Meta's joints 19 and
 			// 21-23), pinched under 22 mm and apart again over 28 mm as the index pinch above; the system pinch
 			for (int f = 0; f < 3; f++) {
-				double dd = 0;
-				for (int k = 0; k < 3; k++)
-					dd += (hf.joints[21 + f][k] - hf.joints[19][k]) * (hf.joints[21 + f][k] - hf.joints[19][k]);
 				const uint32_t bit = 1u << (1 + f);
-				if (sqrt(dd) < ((hd.linkPinch & bit) ? 0.028 : 0.022))
+				if (ThumbTo(hf, 1 + f) < ((hd.linkPinch & bit) ? 0.028 : 0.022))
 					hd.linkPinch |= bit;
 				else
 					hd.linkPinch &= ~bit;
@@ -831,6 +880,18 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				     d->left ? "left" : "right", hd.draw.wrist.delay * 1e3, hd.draw.finger.delay * 1e3, hd.draw.age * 1e3);
 			}
 		}
+		// While the page moves the laser stays where it was in the room, whatever the hand does: its place in the hand is set anew at each update, and
+		// SteamVR is given no velocity to carry the hand, and the laser with it, on to the time of the picture
+		if (hd.scroll.Moving() || hd.heldRay.Away()) {
+			const Xform hand = Compose({qo, po}, dfhI), tip = Compose(hand, hd.linkTip);
+			Vec from = tip.t, dir = Rotate(tip.r, {0, 0, -1});
+			if (hd.heldRay.Step(now, hd.scroll.Moving(), from, dir)) {
+				d->HandPointer(Compose(Inverse(hand), RayFrame(from, dir)));
+				vo = wo = Vec{};
+			} else {
+				d->HandPointer(hd.linkTip);
+			}
+		}
 		DriverPose_t p{};
 		p.qWorldFromDriverRotation.w = 1;
 		Quest1FrameApply(p);
@@ -869,12 +930,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	PublishViz(h, nullptr, nullptr, Quat{}, Vec{});
 	PublishLink(h, nullptr, Xform{}, Xform{}, 0, 0);
 	if (handsMode) {
-		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down
-		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS
-		const bool frozen = ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
-		// out of sight is not a controller taken up: a game that asks what the hand holds hears that nothing changed (worn,
-		// 2026-12-27: Hand Physics Lab went over to its controllers each time both hands were lost)
-		d->SetHandModel(!frozen);
 		Quest1BatteryHand(battery, !frozen);
 		DriverPose_t p = frozen ? hd.frozen : DriverPose_t{};
 		if (!frozen) {
@@ -889,7 +944,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		d->Publish(p);
 		return;
 	}
-	d->SetHandModel(false);
 	Quest1BatteryHand(battery, false);
 
 	// pose
