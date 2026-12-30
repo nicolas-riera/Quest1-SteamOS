@@ -177,7 +177,8 @@ the headset yet**: the numbers above are those of the library before it, and are
 - One `/dev/kgsl-3d0` stayed open for each display that a program closed; a fence's descriptor for each submit that failed.
 - **It did not reach a game's container** once the `ld.so.conf.d` entry was gone, by the scripts: `steam-q1` set
   `PRESSURE_VESSEL_FILESYSTEMS_RO` again further down, without `/opt/quest1-freedreno`, and the container's start script
-  (`pressure-vessel-unruntime`) drops `LD_LIBRARY_PATH`; it looks for the system's OpenGL with `SYSTEM_LD_LIBRARY_PATH`.
+  (`pressure-vessel-unruntime`) drops `LD_LIBRARY_PATH` in the Steam Runtime of x86 and looks for the system's OpenGL with `SYSTEM_LD_LIBRARY_PATH`.
+  On arm64 it does neither: Steam gives the game library paths of its own, and the container takes the OpenGL that those lead to.
 - **`LIBGL_ALWAYS_SOFTWARE=1` left a program with no OpenGL at all**: our Mesa has no software renderer.
 
 ### Who has it, and how to turn it off
@@ -197,6 +198,9 @@ description, which a Flatpak would look for in its sandbox. Steam's web pages st
 
 A game inherits Steam's paths, so its launch options have to take them back out: `src/memtrim/quest1_glchoice.h` does, in the library that every
 process of Steam loads. It cuts them in the first process of the game's start (Steam's `reaper`), before the container looks for OpenGL.
+For a game that has it, the same place puts the library's folder back at the end of the `LD_LIBRARY_PATH` that Steam gave it, and sets
+`MESA_GL_VERSION_OVERRIDE=3.3` when nothing else is said: Mesa has OpenGL 3.1 for this chip, for want of geometry shaders, and refused a 3.2 or 3.3
+context, which most games ask for without using those. A game that needs 4.x, or geometry shaders, has to go back to the processor (above).
 
 **SteamVR's programs do not have it**: vrserver, vrcompositor, the dashboard and its web pages (`vrwebhelper`, which stalled for 38 s with it) are
 started by units of their own (`quest1-steamvr`, `quest1-vrsession`, `quest1-frame-dashboard`), which take nothing from Steam's. One way
@@ -206,7 +210,22 @@ program in `/opt/steamvr`. vrlink, which Steam starts for Steam Link VR, has the
 With `QUEST1_STEAM_GPU=0` or `QUEST1_STEAM_BROWSER_ANGLE=0` (steam-gpu.md), Steam's pages would now be on Freedreno, which drew them wrong:
 set `QUEST1_FREEDRENO=0` with them.
 
-Checked on a PC: `steam-q1`, `quest1-freedreno-run` and launch options run by `tests/test_freedreno_kgsl.py`. Not on the headset yet, nor in a container.
+### On the headset (2026-12-30)
+
+`glxinfo -B` through `quest1-freedreno-run`: `FD540`, `Accelerated: yes`; `llvmpipe` with `LIBGL_ALWAYS_SOFTWARE=1` or `QUEST1_FREEDRENO=0`. Of SteamVR's programs none has it mapped;
+Steam's client and its web helper do, and its pages still draw through ANGLE over Vulkan (`Loaded GL 3.1` in `webhelper_vr.txt` as before).
+
+A small GLX program in Steam's own container (`SteamLinuxRuntime_4-arm64`): llvmpipe with the folder in `SYSTEM_LD_LIBRARY_PATH` alone, `FD540` with it in `LD_LIBRARY_PATH`.
+
+**Geometry Dash** (Windows, OpenGL, in Proton's container), at its menu, 1280x720, whole pictures counted by XDamage for 8 s [M]:
+
+| | llvmpipe | Freedreno |
+| --- | ---: | ---: |
+| Pictures a second | 23.8 | **59.4** |
+| Longest gap | 66 ms | 37 ms |
+| The game's CPU, of one core | 339 % | 72 % |
+
+Its picture is right. Tests: `tests/test_freedreno_kgsl.py`, `src/memtrim/test_glchoice.c`.
 
 ## Plan
 

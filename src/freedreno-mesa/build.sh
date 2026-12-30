@@ -14,7 +14,7 @@ MESA_SHA256=b40232a642011820211aab5a9cdf754e106b0bce15044bc4496b0ac9615892ad
 mkdir -p "$W"
 TAR="$W/mesa-$MESA_VER.tar.xz"
 if [ ! -f "$TAR" ]; then
-	curl -fsSL --retry 5 --retry-delay 10 -o "$TAR" "$MESA_URL"
+	curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$TAR" "$MESA_URL"
 fi
 echo "$MESA_SHA256  $TAR" | sha256sum -c --quiet
 

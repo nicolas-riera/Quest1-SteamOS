@@ -329,7 +329,7 @@ ninja -C build -j$J >/dev/null
 DESTDIR=$D cmake --install build >/dev/null
 
 step freedreno
-curl -fsSL --retry 5 --retry-delay 10 -o "$S/mesa-$MESA_VER.tar.xz" "$MESA"
+curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$S/mesa-$MESA_VER.tar.xz" "$MESA"
 echo "$MESA_SHA256  $S/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
 rm -rf "$S/mesa-$MESA_VER"; tar -xf "$S/mesa-$MESA_VER.tar.xz" -C "$S"
 cd "$S/mesa-$MESA_VER"

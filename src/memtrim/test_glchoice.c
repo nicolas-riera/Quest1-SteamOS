@@ -52,6 +52,30 @@ int main(void)
 		glchoice_init(T[i].exe);
 		has_it(T[i].has_it);
 	}
+	// Steam starts a game with library paths of its own, without the library's: the reaper puts it back, and says OpenGL 3.3
+	const char *const before[] = {"/steam:/video/", "", NULL}, *const after[] = {"/steam:/video/:" L, L, L};
+	for (int i = 0; i < 3; i++) {
+		given(NULL, NULL);
+		before[i] ? setenv("LD_LIBRARY_PATH", before[i], 1) : unsetenv("LD_LIBRARY_PATH");
+		unsetenv("MESA_GL_VERSION_OVERRIDE");
+		glchoice_init("/steam/steam"); // not Steam itself
+		assert(before[i] ? !strcmp(getenv("LD_LIBRARY_PATH"), before[i]) : !getenv("LD_LIBRARY_PATH"));
+		assert(!getenv("MESA_GL_VERSION_OVERRIDE"));
+		glchoice_init(GAME);
+		has("LD_LIBRARY_PATH", after[i]);
+		has("MESA_GL_VERSION_OVERRIDE", "3.3");
+	}
+	given("0", NULL);
+	setenv("LD_LIBRARY_PATH", "/steam", 1), setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
+	glchoice_init(GAME); // the game that says no
+	has("LD_LIBRARY_PATH", "/steam");
+	given(NULL, NULL);
+	glchoice_init(GAME); // and one that says another version
+	has("MESA_GL_VERSION_OVERRIDE", "4.1");
+	unsetenv("SYSTEM_LD_LIBRARY_PATH"), setenv("LD_LIBRARY_PATH", "/steam", 1), unsetenv("MESA_GL_VERSION_OVERRIDE");
+	glchoice_init(GAME); // the library is not there, or the session has it off
+	has("LD_LIBRARY_PATH", "/steam");
+	assert(!getenv("MESA_GL_VERSION_OVERRIDE"));
 	cut(L ":/a:" L ":/b:" L, "/a:/b");
 	cut(L ":" L, "");
 	cut("/a:" L "/dri:" L "2", "/a:" L "/dri:" L "2");

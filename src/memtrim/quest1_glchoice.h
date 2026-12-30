@@ -43,12 +43,47 @@ static void glchoice_cut(const char *name, const char *path)
 	}
 }
 
+//! Whether `path` is in the list that variable `name` holds
+static int glchoice_has(const char *name, const char *path)
+{
+	const char *list = getenv(name);
+	const size_t n = strlen(path);
+	for (const char *p = list; p; p = strchr(p, ':') ? strchr(p, ':') + 1 : NULL)
+		if (!strncmp(p, path, n) && (!p[n] || p[n] == ':'))
+			return 1;
+	return 0;
+}
+
+//! The process that Steam starts a game with. Steam gives a game library paths of its own, without the library's, and on arm64 nothing puts
+//! SYSTEM_LD_LIBRARY_PATH back (pressure-vessel-unruntime does so in the Steam Runtime of x86 only): a game in a container had llvmpipe (Geometry
+//! Dash, 3.1 cores for it, 2026-12-30). The container takes the OpenGL that LD_LIBRARY_PATH leads to.
+//! And Mesa says OpenGL 3.1 for this chip, which has no geometry shaders: most games ask for a 3.2 or 3.3 and few use those, so they are given it.
+static void glchoice_game(void)
+{
+	const char *was = getenv("LD_LIBRARY_PATH");
+	if (!glchoice_has("SYSTEM_LD_LIBRARY_PATH", GLCHOICE_DIR "/lib"))
+		return; // the library is not there, or the session has it off
+	if (!glchoice_has("LD_LIBRARY_PATH", GLCHOICE_DIR "/lib")) {
+		char *now = malloc((was ? strlen(was) : 0) + sizeof(":" GLCHOICE_DIR "/lib"));
+		if (!now)
+			return;
+		strcpy(now, was ? was : "");
+		strcat(now, was && *was ? ":" GLCHOICE_DIR "/lib" : GLCHOICE_DIR "/lib");
+		setenv("LD_LIBRARY_PATH", now, 1);
+		free(now);
+	}
+	setenv("MESA_GL_VERSION_OVERRIDE", "3.3", 0); // (a game's launch options may say another)
+}
+
 //! At the start of each of Steam's processes, before main. exe: the program's path
 static void glchoice_init(const char *exe)
 {
-	const char *on = getenv("QUEST1_FREEDRENO");
-	if (!(on && !strcmp(on, "0")) && glchoice_off(getenv("LIBGL_ALWAYS_SOFTWARE")) && strncmp(exe, "/opt/steamvr/", 13))
+	const char *on = getenv("QUEST1_FREEDRENO"), *base = strrchr(exe, '/');
+	if (!(on && !strcmp(on, "0")) && glchoice_off(getenv("LIBGL_ALWAYS_SOFTWARE")) && strncmp(exe, "/opt/steamvr/", 13)) {
+		if (base && !strcmp(base, "/reaper"))
+			glchoice_game();
 		return;
+	}
 	glchoice_cut("LD_LIBRARY_PATH", GLCHOICE_DIR "/lib");
 	glchoice_cut("SYSTEM_LD_LIBRARY_PATH", GLCHOICE_DIR "/lib");
 	glchoice_cut("PRESSURE_VESSEL_FILESYSTEMS_RO", GLCHOICE_DIR);
