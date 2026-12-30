@@ -16,8 +16,22 @@
 #include <vector>
 
 namespace encore {
-// Whether no other game than `id` runs. encore-run writes the process of `encore-cli play ID` into the file, which stays when that was killed.
+// Whether a stream or a Windows game runs: after an update of the engine all the games are prepared, some minutes with 550 MB, 150 s after the
+// headset's start (2026-12-30). /proc has 15 letters of a name.
+inline bool played_beside(const std::filesystem::path& proc = "/proc") {
+  std::error_code none;
+  for (std::filesystem::directory_iterator at(proc, none), end; !none && at != end; at.increment(none)) {
+    const std::string pid = at->path().filename().string();
+    if (pid.find_first_not_of("0123456789") != std::string::npos) continue;
+    std::string name;
+    std::getline(std::ifstream(at->path() / "comm"), name);
+    if (name == "vrlink" || name == "streaming_clien" || name.rfind("wineserver", 0) == 0) return true;
+  }
+  return false;
+}
+// Whether no other game than `id` runs, and no stream. encore-run writes the process of `encore-cli play ID` into the file, which stays when that was killed.
 inline bool may_prepare(const std::string& id, const char* runtime = std::getenv("XDG_RUNTIME_DIR"), const std::filesystem::path& proc = "/proc") {
+  if (played_beside(proc)) return false;
   long pid = 0;
   if (runtime) std::ifstream(std::filesystem::path(runtime) / "encore-game") >> pid;
   if (pid <= 0) return true;
@@ -26,6 +40,13 @@ inline bool may_prepare(const std::string& id, const char* runtime = std::getenv
   std::vector<std::string> words;
   for (std::size_t at = 0; at < line.size(); at += words.back().size() + 1) words.emplace_back(line.c_str() + at);
   return words.size() < 3 || words[0].find("encore-cli") == std::string::npos || words[1] != "play" || words[2] == id;
+}
+// Whether nobody wears the headset: Monado keeps this file meanwhile. All the games at once, after an update of the engine, wait for that: with the converter at
+// work the view fell from 90 pictures a second to 69-84, whatever its priority (2026-12-30: 315 to 566 late in 22 s, none without it). A game that was just
+// installed does not wait: somebody wants to play it.
+inline bool nobody_wears(const std::filesystem::path& unworn = "/tmp/quest1-unworn") {
+  std::error_code none;
+  return std::filesystem::exists(unworn, none);
 }
 // The engine's arguments. `account`: as for a start, empty without one.
 inline std::vector<std::string> prepare_words(const std::filesystem::path& game, const std::string& package, const std::string& account,

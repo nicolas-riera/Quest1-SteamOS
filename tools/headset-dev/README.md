@@ -72,6 +72,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   recording: only with the wearer's go (docs/sleep.md, 2026-12-22).
 - `socsleep.py now [SECONDS]`, `socsleep.py sleep OUT [N] [MINUTES]`: who keeps the SoC's crystal on, so that a suspend never reaches
   vlow/vmin: the masters' votes the RPM shows and the bus clocks the kernel still votes for the sleep (docs/sleep.md, 2026-12-23).
+- `fexstats.py SECONDS`, started just before a PC game: how long FEX translates x86 code, for each program, and how many blocks it finds kept from
+  the start before, from FEX's own counters (docs/pc-games.md, 2026-12-30). Reads only.
 - `sharpchart.py make OUT.265`, `sharpchart.py compare A.ppm B.ppm`: a chart for the stream simulator, and how much of its detail two
   photographs of Monado's output have (docs/streaming.md, 2026-12-22, issue #140).
 - `horizon.py S [STEP]`: during a Steam Link VR stream, how long the PC allows from a picture's start to the moment it is to be seen
@@ -324,6 +326,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   the neck), and `headrec.py check FILE` compares the linear velocity with the position: how late, what size, of which point.
 - `edgeblack.py N` (as root on the headset, during a stream, with `fake-motion-monado.patch` and `QUEST1_WARP_USAGE=0`): how much
   of each eye a head turn leaves black, in N snapshots, which it deletes.
+- `questgames/missing.py ENGINE APK...`: what the libraries of Quest games ask of Android that Encore's engine does not have, without starting
+  a game (docs/quest-games.md, "Functions that no game had asked for yet"). `tools/vm/gamecalls.sh` then makes such calls in the engine.
 - `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
   `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
 - `questgames/inputs.py FILE`: what a Quest game receives from the controllers, from the engine's record (`VENTURE_AV_TELEMETRY=FILE` in steam.service's

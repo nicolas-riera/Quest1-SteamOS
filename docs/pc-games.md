@@ -95,7 +95,7 @@ flowchart LR
 | The container | `src/vklayer-steamvr/quest1_steamrt.h`, `device/holo-steam-session.sh` | It has a `/usr` of its own, ours at `/run/host` |
 
 A game's launch options go before the tool's values: `QUEST1_VR_SIZE=900x1000 %command%` for smaller pictures, `QUEST1_VR_RATE=off`,
-`QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`.
+`QUEST1_VKSHIM_BC_MAX=1024` for larger textures, `PROTON_NO_FSYNC=1`, `FEX_DISKCACHE=0` for no kept translations.
 
 ## What each part had to solve
 
@@ -234,6 +234,76 @@ what is inside of one (`tests/test_layer_indices.py`).
 On the headset with it (layer and shim replaced by hand, 2026-12-30): the window is there after 74 s, where it never came. It was still black at 225 s, the memory that
 was available went from 1260 to 120 MB, `q1-memguard` ended the game, and ssh had not answered for 50 s. OpenGL loads the same menu in 200 to 280 MB. So OpenGL stays what
 XNA games are given; what Vulkan needs the memory for was not looked into.
+
+## Starting: Wine ran twice for each start (2026-12-30)
+
+Between Steam's command and the first line of a PC game's own program there are 29 to 38 s. A list of every process of a start (panels off, a small program of ours in Terraria's place):
+
+| from, to (s) | |
+| --- | --- |
+| 1.5 to 18.3 | `iscriptevaluator.exe legacycompat\evaluatorscript_105600.vdf`: Steam's container (6 s), then Wine from its start to its end (11 s) |
+| 18.3 to 20.4 | Steam |
+| 20.4 to 24.8 | the container again, for the game |
+| 24.8 to 31 | Proton's script, Wine, its desktop; then the program |
+
+The first is the game's install script (`installscript.vdf`): a few registry values, and Microsoft's .NET and XNA if a registry key says that they are not there. On Windows Steam does it at the installation; with Proton it does it
+before every start, and there is nothing left to do from the second one on. `q1-proton` notes each time that it went to its end, in the game's `compatdata` folder, and after two with the same script and the same Proton it ends at once
+(`script_done`). A changed script, another version of Proton or a new prefix begin anew. The container's start stays: Steam starts our tool inside it. A game without an install script had none of this.
+
+## Starting: a 32-bit game's translated code is thrown away at each start, and keeping it did not help (2026-12-30)
+
+FEX has a cache on disk since 2609: each block of x86 code that it translated, with the hash of the code it came from (128 bits, checked again before the block is used). It works in Wine for
+32-bit (`libwow64fex.dll`) and 64-bit programs (`libarm64ecfex.dll`), and for Linux programs, and Proton 11.0-3 (FEX 2610, 14c92681) switches it on by itself (`FEX_DISKCACHE=1` in its `proton`
+script). It is kept in Steam's folder for the game: `steamapps/shadercache/<app>/fex-emu/DiskCache/<machine>/RWCacheDB_<program>.foz`, 1 GiB at most for each kind of program.
+
+**The fault.** As FEX starts it removes each `<machine>` folder that is not its own, taken for an older FEX's (`PruneStaleEntries`, `FEXCore/Source/Interface/Core/DiskCache.cpp`). The folder's name is a hash of what the CPU
+can do, and up to FEX 2611 that includes AVX, which a 64-bit program is given and a 32-bit one is not (`Source/Windows/Common/CPUFeatures.cpp`). So each kind removes the other's. Proton starts every game with its `steam.exe`, which
+for arm64 is a 64-bit program under FEX: **a 32-bit game's cache was removed at each start, just before the game**, and written again. 64-bit games keep theirs, unless a 32-bit program runs with them.
+FEX repaired it in 2612 (36aec0d54, "DiskCache: Moves SVE/AVX from HostFeatureHash to ProcessHash"); Proton Experimental has that, the released Proton 11.0-3 not.
+
+**What was tried** (branch `perf/pc-game-start`, not taken). `q1-proton` set `FEX_DISKCACHEPRUNESTALEENTRIES=0`, so nothing was removed as a program started, and did the cleaning itself, once for each version of Proton.
+
+**On the headset: nothing gained, and a cache that grows.** Terraria, panels off, the first 100 s of its main thread (`tools/headset-dev/fexstats.py`), one start as installed and then two with the cache kept:
+
+| | as installed | kept, first | kept, second |
+| --- | --- | --- | --- |
+| seconds that the thread translated | 33.1 | 35.4 | 34.6 |
+| of them, looking into the cache | 3.0 | 12.8 | 12.9 |
+| blocks translated / taken from the cache | 79,366 / 51,514 | 46,255 / 80,806 | 44,489 / 81,459 |
+| the cache's largest file before the start | 353 MB | 479 MB | 828 MB |
+
+A block that is found costs about as much as it saves in a cache of that size, on this storage, and some 45,000 blocks are translated anew each time whatever is kept: .NET writes them again and again. FEX's removal also
+keeps the cache small, which was 1.1 GB for this one game after the third start. When its menu came was not seen (the bench's picture of the screen stayed black); only the translating was measured. A game of native 32-bit code, without .NET, was not tried.
+
+**Measured on a PC only**, in an emulated arm64 (qemu-user) with GE-Proton11-8, which has the very same FEX (14c92681). The counts hold for the headset, the times say nothing about it:
+
+| | first start | second | third |
+| --- | --- | --- | --- |
+| a 32-bit program through Proton's script, FEX's default: blocks translated / taken from the cache | 869 / 1 | 869 / 1 | 869 / 1 |
+| the same, `FEX_DISKCACHEPRUNESTALEENTRIES=0` | 869 / 1 | 0 / 870 | 0 / 870 |
+| a 32-bit .NET program on Wine's Mono, as Terraria is one, started without `steam.exe`, option at 0 | 9533 / 4385 | 2492 / 10984 | 3 / 13887 |
+| ... seconds of the emulator's that the program ran, translating among them | 16.0, 11.6 | 10.9, 4.3 | 7.5, 1.5 |
+
+In the last case the code that Mono makes as it runs is found again too. Its cache took 48 MB. In the first two rows the program stood still before its own code (no Steam there; not looked into): what is counted is Wine's part of a start.
+
+"Half of the main thread is in FEX's code" is the game's own code running, translated, as well as the translating: `tools/headset-dev/fexstats.py` tells them apart (start it, then the game). The emulator's storage was the PC's, and its cache was 48 MB: the table above did not show what looking into a large one costs.
+
+**Settings that were looked at and left** (read in FEX 2610, not measured):
+
+| | Proton 11.0-3 | why it stays |
+| --- | --- | --- |
+| `Multiblock`, `MaxInst` | on, 500 | smaller blocks are translated sooner and run slower for as long as the game does; with the cache there is less to gain. FEX's shortcut for Unity's Mono needs both as they are |
+| `TSOEnabled` | on, half barriers; off for vectors and memcpy | above: a game with threads can go wrong without it |
+| `SMCChecks` | `mtrack` | `none` runs old code when a game changes its own, `full` checks each block at each run |
+| `X87ReducedPrecision` | on | already the fast way |
+| `DisableL2Cache`, `DynamicL1Cache` | on | they save memory, and memory is what is short here |
+| `DiskCacheMemorySize` | 0 | a second copy of the cache in memory |
+
+FEX's shortcut for Mono's changes to its own code (`MonoHacks`) knows `mono-2.0-bdwgc.dll` and `mono.dll`, Unity's, not Wine's `libmono-2.0-x86.dll`, in FEX's present source too: in the .NET program above, 2,900 writes into code were each a
+fault (0.5 s of 7.5). No setting changes that.
+
+Around FEX, Proton's script does this at each start: it takes away and makes again the links of its fonts, copies Steam's few libraries, and reads the prefix's version; the rest is skipped while Proton and the prefix are the same. Read, not
+timed, and nothing there looks worth a change.
 
 ## Not for this GPU
 

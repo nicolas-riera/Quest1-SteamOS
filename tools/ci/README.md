@@ -13,6 +13,10 @@
   test version. A pull request's app is built by `pr-checks.yml` alone.
 - `releases.py`: the test version, the releases, the checks before and after one is published, and their withdrawal
   (docs/updates.md, "From a push to a headset").
+- `discord.py`: a release told on the project's Discord once it has passed its checks (`release.yml`): a message with a ping of the role that asked for it, what is new and the downloads,
+  then the fixes. Discord takes 4000 characters in a message: a longer list goes on in the next one, between two lines. Its two webhooks are secrets of the repository: `DISCORD_WEBHOOK`, and `DISCORD_WEBHOOK_TEST` for a channel of one's own, where "release",
+  "try the Discord message" in the Actions tab sends the last release's without a ping. A webhook cannot write private messages: a server with nobody else in it is the way to look at one.
+  `discord.py v0.2.0 --file TEXT.md --show` prints what the next one would be
 - `winget.py`: the PC app's package for winget, from a release: three files, sent nowhere (docs/updates.md, "The app's package for winget").
 - `sources_check.py`: `sources.yml`, every day: what `installer/sources.json` pins is still on its owner's server.
 - `steamui_check.py`: `sources.yml`, every day: the scripts of the Steam client that Valve gives out, and of its beta, still have what

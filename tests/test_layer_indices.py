@@ -1,6 +1,9 @@
 """src/vklayer-steamvr/quest1_compat_cmdbuf.c: the buffers noted as holding 32-bit indices."""
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 
 def test_a_destroyed_buffer_is_forgotten(root, build_native):
@@ -93,6 +96,7 @@ int main(void)
     assert body.index("qbm_forget(") < body.index("->DestroyBuffer(")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs sys/mman.h")
 def test_a_copy_is_read_only_where_the_program_has_it_mapped(root, build_native):
     """Terraria with Vulkan, 2026-12-30: the shim had moved the mapping (a 32-bit program under Wine), the layer read its old place, and the
     fault left the lock held. The page after a mapping, and one that moved, cannot be read here either."""
@@ -104,7 +108,18 @@ def test_a_copy_is_read_only_where_the_program_has_it_mapped(root, build_native)
 #include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <vulkan/vulkan.h>
+// (what of vulkan.h it takes: GitHub's runners do not have that)
+#define VKAPI_ATTR
+#define VKAPI_CALL
+#define VK_WHOLE_SIZE (~0ull)
+typedef uint32_t VkFlags, VkMemoryMapFlags;
+typedef uint64_t VkDeviceSize;
+typedef enum { VK_SUCCESS = 0, VK_ERROR_MEMORY_MAP_FAILED = -5 } VkResult;
+enum { VK_MEMORY_MAP_PLACED_BIT_EXT = 1 };
+typedef struct VkDevice_T *VkDevice;
+typedef struct VkDeviceMemory_T *VkDeviceMemory;
+typedef struct VkBuffer_T *VkBuffer;
+typedef VkResult (*PFN_vkMapMemory)(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkMemoryMapFlags, void **);
 static VkMemoryMapFlags seen;
 static char *page;
 static VKAPI_ATTR VkResult VKAPI_CALL driver_map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **p)

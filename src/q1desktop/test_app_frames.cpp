@@ -81,9 +81,31 @@ int main()
 	assert(!n.Any());
 	assert(n.Waits(3, false, 20) && !n.Waits(3, true, 20.2) && !n.Any()); // its name came
 	assert(n.Waits(4, false, 30) && !n.Waits(4, false, 33.1) && !n.Any()); // it stays
+	n.Next(5, 40), n.Next(5, 41);
+	assert(n.Any() && n.since[5] == 40 && !n.Waits(5, true, 40.1) && !n.Any());
 
 	assert(NothingToShow(1, 1, true));                                    // Wine's
 	assert(!NothingToShow(1, 1, false) && !NothingToShow(200, 30, true)); // a main window, made to fill the screen; a menu
+
+	struct Win {
+		int group, w, h;
+		bool override_redirect;
+	};
+	{ // a menu opened in Proton's window without a name, which goes before it had a panel: the menu leads what is left
+		std::map<int, Win> wins = {{1, {1, 1280, 720, false}}, {2, {1, 200, 300, true}}, {3, {1, 90, 40, true}}, {4, {4, 640, 480, false}}};
+		Lead(wins, 2);
+		assert(wins[2].group == 1 && wins[3].group == 1); // it is there still
+		wins.erase(1);
+		Lead(wins, 2);
+		assert(wins[2].group == 2 && wins[3].group == 2 && wins[4].group == 4);
+	}
+	{ // in the group of Wine's window that never shows anything
+		std::map<int, Win> wins = {{1, {1, 1, 1, true}}, {2, {1, 400, 200, true}}};
+		Lead(wins, 1);
+		assert(wins[1].group == 1 && wins[2].group == 1);
+		Lead(wins, 2);
+		assert(wins[1].group == 1 && wins[2].group == 2);
+	}
 	puts("app_frames: the window looked at, its pictures, and who waits");
 	return 0;
 }
