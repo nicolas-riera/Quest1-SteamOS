@@ -1183,6 +1183,31 @@ def test_a_steamvr_that_has_just_started_is_asked_for_its_gpu_again(build_native
     assert "encore::ask_host_gpu(" in added and "result != XR_ERROR_INSTANCE_LOST" in added
 
 
+def test_angle_uses_the_engines_own_vulkan(build_native):
+    """#263: ANGLE opens "libvulkan.so", past our shim and layer; the one that it hands to the engine's callback is not used."""
+    patch = (GAMES / "patches/68-angles-vulkan.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    callback = added[added.index("[](void*, PFN_vkGetInstanceProcAddr raw) {"):added.index("};\n", added.index("wrap_pipeline_loader"))]
+    exe = build_native("""
+        #include <cassert>
+        using PFN_vkGetInstanceProcAddr = int (*)();
+        static int ours() { return 1; }
+        static int libhybris_own() { return 2; }
+        static bool there = true;
+        static PFN_vkGetInstanceProcAddr loader() { return there ? ours : nullptr; }
+        static PFN_vkGetInstanceProcAddr wrap_pipeline_loader(PFN_vkGetInstanceProcAddr f) { return f; }
+        int main() {
+          PFN_vkGetInstanceProcAddr (*callback)(void*, PFN_vkGetInstanceProcAddr) = %s;
+          assert(callback(nullptr, libhybris_own)() == 1);
+          there = false;  // no libvulkan.so.1 at all: ANGLE's, better than none
+          assert(callback(nullptr, libhybris_own)() == 2);
+        }""" % callback)
+    subprocess.run([exe], check=True, timeout=10)
+    # `--gles-check` tries ANGLE where the headset's own driver is not used, and says what is wrong with it
+    assert "own ? std::string() : venture::gfx::check_angle()" in added
+    assert "gfx/angle_check.h" in added and (GAMES / "files/src/runtime/gfx/angle_check.cpp").exists()
+
+
 def test_both_of_a_games_apis_follow_a_recenter():
     """OpenXR's and VrApi's spaces are made again once SteamVR has recentered (patches/13-recenter.patch)."""
     patch = (GAMES / "patches/13-recenter.patch").read_text(encoding="utf-8")

@@ -206,12 +206,29 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | every way to share, or anything before it | ANGLE |
 
 A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown. A start after one that was not begins with the next way to share; after three, ANGLE. A start that somebody ended does not count (2026-12-26): `encore-cli` puts the note back as it was. And ANGLE is not for good: when a start with it shows no picture either, the next one asks the driver again.
-Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer starts on the headset (#263): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
+Both were missing. A game that loads for a minute, closed three times meanwhile, left ANGLE behind for every game, and ANGLE itself no longer started on the headset ("ANGLE went past our Vulkan layer", below): no Quest game started any more, "Vulkan device creation failed: -3". `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
 [T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
 passes, 40 frames of two layers arrive with their rows and colours right, no descriptor is left open. The sync files are played there, with a driver that has none until it was asked three times. **[G] until the headset says so**: that
 Qualcomm's two drivers agree on a picture's layout, and that foveation works on such a texture.
+
+**ANGLE went past our Vulkan layer (2026-12-30).** With ANGLE no game started: "Vulkan device creation failed: -3" (issue #263). **ANGLE opens `libvulkan.so`; the engine and SteamVR's client open `libvulkan.so.1`.** In `encore-run`'s `LD_LIBRARY_PATH`, the folder of our shim has only the second name, and the next folder, libhybris', has both.
+So ANGLE got libhybris' library itself, without the shim and the layer. What the traces of 2026-12-26 had said follows from that:
+
+- the layer saw one instance, SteamVR's client's own; ANGLE's was not made through it, so the mark of its `VkPhysicalDevice` was unknown there. The other handle "of the same instance" was that of the client's instance. No memory was spoilt;
+- the driver has no timeline semaphores, the layer adds them: the client found `VK_KHR_timeline_semaphore` missing and refused the device. ANGLE gave up, the engine made a device of its own by the same way, and that is where the -3 came from.
+
+**Now** the engine gives ANGLE the `vkGetInstanceProcAddr` that it uses itself (`patches/68-angles-vulkan.patch`: ANGLE of Venture's build asks for one). It also gets what the shim adds for Chromium's ANGLE that way (`QUEST1_VKSHIM_EMULATE=1`), which had no effect here.
+
+**`encore-engine --gles-check` tries ANGLE too** when the headset's own driver is not used, up to a picture read back (`gfx/angle_check.cpp`). Its last line is `gles: own driver`, `gles: ANGLE`, or `gles: neither. ANGLE:` and why; it ends with 0, 1 or 2.
+
+[T], on the PC: the arm64 engine, Venture's ANGLE, our shim and our layer in `qemu-aarch64` on Mesa's software Vulkan, with that driver made to say what the Adreno 540's does (Vulkan 1.1, none of the extensions that the shim and the layer add), and a small OpenXR runtime in the place of SteamVR's that asks for timeline semaphores. Without the patch: the same
+-3, with one instance in the layer's log. With it: ANGLE starts on the shared device and draws. 
+
+**On the headset** (2026-12-30, the engine with this, `ENCORE_GLES=angle` given by hand, unworn, panels on) [M]: `--gles-check` says `gles: ANGLE`. Z-Race's demo ran for a minute, 33 to 58 pictures a second handed to SteamVR without an error (what they showed was
+not seen: the one picture of the panels that was taken was even gray). Beat Saber handed over 300, 48 a second, then ended in Qualcomm's `vulkan.msm8998.so` (a null address, on a thread of ANGLE's) as it put its quality settings in place. Oculus First Contact (32 bits) ended by itself after 11 s without
+one. On the headset's own driver the same engine has Beat Saber at 71.8 and First Contact at 65 to 72, as before. So the way out starts games again, not all of them.
 
 **Foveation works** [M]: 100 % of the stripes in the middle, 0 % at the edge, on the shared texture, two layers of 4 samples. In the run before it had seemed to do nothing: the check drew one triangle, which this driver
 most likely draws straight into memory, without the tiles that foveation makes smaller [G]. It draws as a game does now (depth, both cleared, 40 draws).
@@ -1652,6 +1669,34 @@ over. `src/questgames/test/fast_inflate_test.cpp` holds the two against each oth
 
 How much sooner a game is there was not measured: Pistol Whip's start varies by more than that with the memory that is left (102 to 113 s before, 146 s after, half an hour later on the same boot with Steam grown; once it was ended by the
 memory guard).
+
+### Functions that no game had asked for yet (2026-12-30)
+
+An engine that lacks a function of Android's lets the game start and ends it at the first call. Until now that was found one game at a time. Two tools find it before:
+
+- `tools/headset-dev/questgames/missing.py ENGINE APK...` reads what a game's libraries ask of Android and says what the engine has not. A second or two for each game, nothing is started. Over 20 packages that their authors give away (Team Beef's games of 2019 to 2024, Firefox Reality, Wolvic, WiVRn, ALVR, CitraVR; one of
+  them made with Unity) [T]: `warnx` in all of Team Beef's engines but Doom 3's, `__getcwd_chk`, `__sendto_chk`, `in6addr_any`. Of VrApi, OpenXR and Meta's platform library none of them asks for anything that is not there.
+- `tools/vm/gamecalls.sh` has a library made as a game's (`src/questgames/test/guest_libc_test.c`), for 64 or 32 bits, make such calls **in the engine itself**, in QEMU with the headset's kernel. Ten seconds.
+
+The same comparison with the lists that Android 10 publishes of its libraries' functions gave the rest. **Now there** (`patches/69-more-of-bionic.patch`), each called for real in QEMU, before (the first one ends the game) and after (all right) [T]:
+
+| | Who calls it |
+| --- | --- |
+| `__fpclassify` and its kin, `isnormal`, `isfinite`, `__signbit`... | libraries built against older headers: `fpclassify()` was these names there. `__isinff`, of the same file, had ended a game of Venture's users |
+| `__sendto_chk`, `__getcwd_chk`, `__ppoll_chk` | libraries built with `-D_FORTIFY_SOURCE` for Android 6 to 8 and later: `sendto()` is a game played with others |
+| `warn`, `warnx`, `vwarn`, `vwarnx` | ports of older games |
+| `in6addr_any`, `in6addr_loopback` | network code for IPv6 |
+| **for 32-bit games**: `bzero`, `bcopy`, `bcmp`, `index`, `rindex`, `dirname`, `__fgets_chk`, `__poll_chk`, `__recvfrom_chk`, `getrandom`, `valloc`... | Venture has them for 64-bit games and left them out here; the first five are what old C code calls |
+
+**Left out, the likeliest first** [R]. None was seen to stop a game that people play:
+
+- OpenGL ES 1 (180 of its 278 functions): a game of before 2012 brought to the Quest; Unity and Unreal do not use it;
+- `getifaddrs` for 32-bit games: a library that looks it up by name is told that it is not there and goes another way, one linked to it ends;
+- the calls of MediaCodec that a streaming client makes ("Video decoding", above): `AMediaCodec_setAsyncNotifyCallback`, `getName`, `setParameters`;
+- `ASharedMemory_*`, `AFontMatcher_*`, `tsearch` and `lsearch`, the serial port's `cf*` and `tc*`, extended attributes, `err` and `errx`;
+- AAudio and Vulkan for 32-bit games ("32-bit games", above), copy protected films (`AMediaDrm_*`), Android's binder.
+
+**Permissions** were read through as well: what the game declares is granted, the telephone's own (contacts, calls, `READ_PHONE_STATE`) denied, and the answer comes on the main thread as on Android, to an activity as to Unity's fragment. Nothing to change was found there.
 
 ### What Venture lacks of Android (2026-12-26)
 

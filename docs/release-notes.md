@@ -142,3 +142,4 @@ and small things that belong together in one line. A release's text shows the li
 - PC games made with XNA, such as Terraria, show their picture on the headset itself, where they stopped before their window came
 - PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
 - Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
+- Encore: games built with older tools, ports of old PC games and some games played with others no longer end at a call of Android that was missing

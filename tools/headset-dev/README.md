@@ -326,6 +326,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   the neck), and `headrec.py check FILE` compares the linear velocity with the position: how late, what size, of which point.
 - `edgeblack.py N` (as root on the headset, during a stream, with `fake-motion-monado.patch` and `QUEST1_WARP_USAGE=0`): how much
   of each eye a head turn leaves black, in N snapshots, which it deletes.
+- `questgames/missing.py ENGINE APK...`: what the libraries of Quest games ask of Android that Encore's engine does not have, without starting
+  a game (docs/quest-games.md, "Functions that no game had asked for yet"). `tools/vm/gamecalls.sh` then makes such calls in the engine.
 - `app-trace.patch` (test only, `git apply` to src/vklayer-steamvr, never commit it applied) with `questgames/try.sh trace APP` and
   `questgames/frames.py`: what holds a VR app's frames, submission by submission, across the app and vrcompositor.
 - `questgames/inputs.py FILE`: what a Quest game receives from the controllers, from the engine's record (`VENTURE_AV_TELEMETRY=FILE` in steam.service's
