@@ -191,6 +191,7 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    "src/q1desktop/test_app_frames.cpp": "app_frames.h shares its page with mmap",
     "src/steamvr-quest1/test_menus_seen.cpp": "signals to other processes (kill, SIGCONT), and O_NOFOLLOW",
     "src/questgames/test/test_perf.cpp": "it uses posix_spawn, mmap and sockets",
     # mkdtemp(); left out of NATIVE on Windows until 2026-12-24, which test_components took for a test nobody runs

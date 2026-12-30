@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn the_program_needs_nothing_that_windows_lacks() {
         // Visual C++'s runtime is not in Windows: 0.1.1 asked for VCRUNTIME140.dll, and does not start on a PC without it (.cargo/config.toml)
-        assert!(cfg!(target_feature = "crt-static"));
+        const { assert!(cfg!(target_feature = "crt-static")) };
     }
 
     #[cfg(windows)]
