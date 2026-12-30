@@ -296,7 +296,8 @@ on)
 	for q in $B/sd[a-z]/queue/read_ahead_kb; do keep "$q" 16; done
 	grep -q "^$F " $P/swaps && exit 0
 	rm -f "$F" # (left by a headset that was switched off meanwhile)
-	mkdir -p "${F%/*}" && fallocate -l 1000M "$F" && chmod 600 "$F" && mkswap "$F" > /dev/null && swapon -p 200 "$F" || rm -f "$F"
+	# (500 MB stay free at least: the game writes its saves there)
+	mkdir -p "${F%/*}" && [ "$(df -Pk "${F%/*}" | awk 'NR == 2 { print $4 }')" -ge 1536000 ] && fallocate -l 1000M "$F" && chmod 600 "$F" && mkswap "$F" > /dev/null && swapon -p 200 "$F" || rm -f "$F"
 	;;
 off)
 	while read -r f v; do echo "$v" > "$f"; done < "$S"

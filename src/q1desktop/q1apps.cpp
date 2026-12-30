@@ -1042,8 +1042,8 @@ static void win_gone(Window w)
 	mark(v.group, v.rect());
 	Window more = None;
 	for (auto &e : wins)
-		if (e.second.group == v.group && e.first != w)
-			more = e.first;
+		if (e.second.group == v.group && (more == None || NothingToShow(wins[more].w, wins[more].h, wins[more].override_redirect)))
+			more = e.first; // (one that has something to show, if there is)
 	if (more == None && apps.count(v.group))
 		apps[v.group].gone_since = now_s();
 	else if (more != None && !apps.count(v.group))

@@ -146,6 +146,12 @@ def test_gameswap_puts_everything_back(root, tmp_path):
     assert run("on") == 0
     assert not file.exists() and [p.read_text().strip() for p in values] == ["8192", "3", "16"]
     assert run("off") == 0 and [p.read_text().strip() for p in values] == list(values.values())
+    # room for the file and for nothing else: the game's saves go first
+    for free, there in ((1100000, False), (1600000, True)):
+        for name, body in (("fallocate", 'touch "$3"'), ("df", "echo Filesystem; echo /dev/x 9 9 %d 9%% /" % free)):
+            (tools / name).write_text("#!/bin/sh\n" + body + "\n")
+            (tools / name).chmod(0o755)
+        assert run("on") == 0 and file.exists() == there and run("off") == 0
 
 
 @pytest.mark.skipif(not shutil.which("systemd-tmpfiles"), reason="needs systemd-tmpfiles")
