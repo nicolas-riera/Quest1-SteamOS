@@ -33,6 +33,8 @@ TABLES = {
 }
 # the native libraries of Wine-Mono's own XNA (FNA), which it has for arm64
 XNA = {"fna3d", "sdl3", "sdl2", "faudio", "theorafile"}
+# x86 code that a game may carry along and never needs as it runs: XNA's makers of content, for the developer's PC
+BUILD_TIME = "microsoft.xna.framework.content.pipeline"
 
 
 class Image:
@@ -150,14 +152,39 @@ class Image:
     def references(self):
         return {self.text(row[6]): ".".join(map(str, row[:4])) for row in self.rows(35)}
 
+    def uses(self, library):
+        """{method of this file: what it uses of the other .NET file}. Mono looks for that file when it compiles such a method, not before."""
+        number = next((i for i, row in enumerate(self.rows(35), 1) if self.text(row[6]).lower() == library.lower()), None)
+        if number is None:
+            return {}
+        types = {i: self.text(row[2]) + "." + self.text(row[1]) for i, row in enumerate(self.rows(1), 1) if row[0] == number << 2 | 2}
+        tokens = {0x01000000 | i: name for i, name in types.items()}
+        for i, (parent, name, _) in enumerate(self.rows(10), 1):
+            if parent & 7 == 1 and parent >> 3 in types:
+                tokens[0x0a000000 | i] = types[parent >> 3] + "." + self.text(name)
+        owners = [(row[5], self.text(row[1])) for row in self.rows(2)]
+        out = {}
+        for i, (rva, impl, _, name, _, _) in enumerate(self.rows(6), 1):
+            if not rva or impl & 3:
+                continue
+            o = self.at(rva)
+            size, code = (self.d[o] >> 2, o + 1) if self.d[o] & 3 == 2 else (self.u32(o + 4), o + 12)
+            body = self.d[code:code + size]
+            found = {what for token, what in tokens.items() if struct.pack("<I", token) in body}
+            if found:
+                owner = [n for first, n in owners if first <= i]
+                out[(owner[-1] + "." if owner else "") + self.text(name)] = found
+        return out
+
     def steam(self):
         """The versions of Steam's interfaces that it asks for by name."""
         return sorted(set(re.findall(r"Steam[A-Z][A-Za-z]+\d{3}(?!\d)|STEAM[A-Z]+_INTERFACE_VERSION_?\d+", self.texts)))
 
 
-def scan(folder):
-    """(what each .NET file is, {native library: functions}, {native file of the game: machine}, Steam's interfaces)"""
+def scan(folder, images=None):
+    """(what each .NET file is, {native library: functions}, {native file of the game: machine}, Steam's interfaces). images: filled, {file: Image}"""
     files, calls, native, steam = {}, {}, {}, set()
+    images = {} if images is None else images
 
     def add(name, data):
         try:
@@ -169,8 +196,9 @@ def scan(folder):
             return
         kind = "mixed" if image.x86_code else "IL, x86 only" if image.flags & 2 and not image.flags & 0x20000 else "IL"
         files[name] = (kind, image.references())
+        images[name] = image
         for library, functions in image.calls().items():
-            calls.setdefault(library.lower(), set()).update(functions)
+            calls.setdefault(library.lower().strip(), set()).update(functions)
         steam.update(image.steam())
         for inner, content in image.resources:
             if content[:2] == b"MZ":
@@ -191,8 +219,16 @@ def own(library, native):
     return next((n for n in (base + ".dll", library) if n in native), None)
 
 
+def in_the_way(images, files):
+    """The mixed files that a game cannot do without, as far as this can tell: neither XNA's makers of content nor one that nothing here refers to."""
+    referred = {r.lower() for kind, references in files.values() if kind != "mixed" for r in references}
+    names = {n: re.split(r"[\\/!]", n)[-1].lower().rsplit(".", 1)[0] for n, (kind, _) in files.items() if kind == "mixed"}
+    return sorted(n for n, base in names.items() if n.lower().endswith(".exe") or base in referred and not base.startswith(BUILD_TIME))
+
+
 def main(folder):
-    files, calls, native, steam = scan(folder)
+    images = {}
+    files, calls, native, steam = scan(folder, images)
     print("== " + folder)
     for name, (kind, references) in files.items():
         xna = sorted("%s %s" % r for r in references.items() if r[0].startswith("Microsoft.Xna"))
@@ -206,9 +242,14 @@ def main(folder):
         print("native, called by none of these: " + ", ".join(unused))
     if steam:
         print("Steam's interfaces: " + " ".join(steam))
-    mixed = [n for n, (kind, _) in files.items() if kind == "mixed"]
+    for mixed in (n for n, (kind, _) in files.items() if kind == "mixed"):
+        library = re.split(r"[\\/!]", mixed)[-1].rsplit(".", 1)[0]
+        for name, image in images.items():
+            for method, what in sorted(image.uses(library).items()):
+                print("%s uses of %s: %s" % (name + ": " + method, library, ", ".join(sorted(what))))
+    stops = in_the_way(images, files)
     need = sorted({own(c, native) for c in calls} - {None})
-    print("->", "no .NET file here" if not files else "not on arm64: x86 code in " + ", ".join(mixed) if mixed
+    print("->", "no .NET file here" if not files else "not on arm64: x86 code in " + ", ".join(stops) if stops
           else "IL alone" + (", with an arm64 " + ", ".join(need) if need else ""))
 
 

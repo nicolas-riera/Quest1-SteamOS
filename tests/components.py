@@ -165,7 +165,7 @@ COMPONENTS = {
                     headset="Steam's memory use"),
     "steam-games": dict(owns=["src/steamgames/"], build="host", lang=C,
                         entries=[("src/steamgames/quest1_games.c", ["-std=gnu11"]), ("src/steamgames/q1_sndsim.c", ["-std=gnu11"])],
-                        tests=["tests/test_steam_games.py", "tests/test_q1clr.py", "src/steamgames/test_games_vr.c", "src/steamgames/test_games_waitv.c", "src/steamgames/test_sndsim.c"],
+                        tests=["tests/test_steam_games.py", "tests/test_q1clr.py", "tests/test_steam_table.py", "src/steamgames/test_games_vr.c", "src/steamgames/test_games_waitv.c", "src/steamgames/test_sndsim.c"],
                         headset="a game itself: its picture, its speed"),
     "smblinks": dict(owns=["src/smblinks/"], build="host", lang=C, entries=[("src/smblinks/smblinks.c", ["-std=gnu11"])],
                      tests=["src/smblinks/test_smblinks.c"], headset="nothing: tried against Samba on a PC (docs/pc-access.md)"),

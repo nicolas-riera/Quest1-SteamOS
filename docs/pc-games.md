@@ -238,8 +238,8 @@ XNA games are given; what Vulkan needs the memory for was not looked into.
 ## XNA games without FEX: Wine-Mono's arm64 build (2026-12-30)
 
 An XNA game is IL, code for no processor. Only its native libraries are x86, and the flag in its exe that asks for a 32-bit process. So can the IL be compiled to arm64 directly, and
-FEX left out? **Yes, on a PC with an emulated arm64: an XNA 4 program flagged x86 ran whole in an arm64 process, on the Mono that the headset's Proton has already.** Nothing ran on
-the headset, and no real game was tried. **[M]** measured or run on the PC, **[R]** read in a source, **[G]** guessed.
+FEX left out? **Yes: an XNA 4 program of our own, flagged x86, runs whole in an arm64 process on the headset, on the Mono that its Proton has already, 2.4 times as fast as under FEX.** No
+real game has run this way yet. **[M]** measured or run on the PC, in an emulated arm64, **[R]** read in a source, **[G]** guessed.
 
 **What is there.**
 
@@ -254,7 +254,7 @@ the headset, and no real game was tried. **[M]** measured or run on the PC, **[R
 - Microsoft's .NET 8 and 9 want glibc 2.23 on arm64 ([supported-os.md](https://github.com/dotnet/core/blob/main/release-notes/9.0/supported-os.md)); no lowest kernel is written there [R]. Without `membarrier`'s
   private command (Linux 4.14; the option is off in our 4.4) it falls back on `mprotect` to make all CPUs see a write (`process.cpp`) [R], which on arm64 may not do so [G]. XNA's .NET 4 exes are not made for them either, so they were left.
 
-**The prototype**, `src/steamgames/dotnet`: `q1clr.exe GAME.EXE`, an arm64 program of 150 lines. It has Wine's `mscoree` start Mono as usual, gives it the game as the program to run, and tells Mono
+**The prototype**, `src/steamgames/dotnet`: `q1clr.exe GAME.EXE`, a small arm64 program. It has Wine's `mscoree` start Mono as usual, gives it the game as the program to run, and tells Mono
 which arm64 library to take for a name (`mono_dllmap_insert`, the way Wine-Mono finds its own SDL). Tried with GE-Proton11-20 for arm64 (the same Wine-Mono 11.3.0) in qemu-user, with a small game of our own
 (`sample/`), compiled for x86 against Microsoft's names:
 
@@ -276,21 +276,37 @@ which arm64 library to take for a name (`mono_dllmap_insert`, the way Wine-Mono 
 | ... of them loads and stores with an order (`TSOEnabled`) | 17.5 million | 0.01 million | |
 | instructions to start and make the code, FEX's disk cache off | 10.6 billion | 0.9 billion | 12 times |
 
+**On the headset** (Proton 11.0-3, started by Steam, panels off, `bench 20`): 86.2 ms a round under FEX (0.79 / 74.4 / 5.25 / 5.33), 36.4 with q1clr (0.25 / 33.1 / 1.70 / 1.22), **2.37 times**. Its 30
+pictures are right on Freedreno, and all that it tries beside the drawing. Its log begins 29 to 38 s after the start whichever way: Steam's container, Proton's script and Wine come first.
+
 The sums differ in the seventh digit: Mono's x86 code computes with x87. A game that relies on that, or two players of whom one runs this way, may differ in detail [G].
 
 **What a game needs**, `tools/headset-dev/dotnet_scan.py FOLDER` lists it without running the game:
 
 - *For every game:* IL alone. A library in C++/CLI ("mixed") is x86 code, and that game stays with FEX. No way around that.
-- *For every game with Steam:* `steam_api.dll`. Valve has it for arm64 Linux and Android since SDK 1.63 ([news](https://www.gamingonlinux.com/2025/11/steamworks-sdk-adds-support-for-linux-arm-and-android-and-it-seems-we-know-the-first-android-game-on-steam)); one for arm64 Windows was not found.
-  It would have to be ours: a library that passes each call on to the running Steam through Proton's own arm64 `lsteamclient.dll`, which has every version of the interfaces and loads the client's
-  `~/.steam/sdkarm64/steamclient.so` [R]. A flat function is then a jump to a place in a table, and the places can be listed from Proton's sources. **It must only ever ask Steam:** `SteamAPI_Init` fails without
-  Steam, `SteamAPI_RestartAppIfNecessary` and ownership are Steam's answer. Valve's DRM wrapper does not take .NET programs ([its FAQ](https://partner.steamgames.com/doc/features/drm)), so there is none to meet in an IL exe [R].
+- *For every game with Steam:* `steam_api.dll`. Valve has it for arm64 Linux and Android since SDK 1.63 ([news](https://www.gamingonlinux.com/2025/11/steamworks-sdk-adds-support-for-linux-arm-and-android-and-it-seems-we-know-the-first-android-game-on-steam)); one for arm64 Windows was not found. Ours is below.
 - *For some:* their other native libraries, one by one (open ones can be built, a closed one cannot), and code that takes a pointer for 32 bits.
+  Lighting for keyboards, a file dialog, a window for writing Chinese can be done without: `stand_ins.c` says "no" for them in each one's own way.
+- A mixed library that only the developer's PC needs does not count: Terraria's folder has XNA's `Content.Pipeline`. The scanner names each method that uses such a one; Mono looks for the
+  library when it compiles that method, not before [G].
 - XACT, video and sound go through FNA's arm64 libraries: not tried. Only the .NET 4 runtime's name was tried, no game made with XNA 3.1.
 
-**Terraria**, from public sources (its files were not looked at): a .NET 4 exe for x86; `steam_api`, by `CSteamworks.dll` in older versions; `nfd` (open source), `ReLogic.Native.dll`, and lighting libraries for keyboards.
+**Our `steam_api.dll`** (`steam_api.c`) only ever asks the Steam that runs: `SteamAPI_Init` fails without it, and whether the game is owned is Steam's answer. Valve's DRM wrapper does not take .NET programs
+([its FAQ](https://partner.steamgames.com/doc/features/drm)), so there is none to meet in an IL exe [R].
+
+- Proton's `lsteamclient` would be the way, but its half for Windows' side is x86 alone (arm64ec), which an arm64 process cannot load (error 193) [M]; Proton's build leaves the arm64 one out on purpose [R]. Its other half,
+  `lsteamclient.so`, is arm64 and does the real work: it calls Steam's own library and turns structures, paths and messages from one side's form to the other's. Our library calls that half as the first one does, with Wine's
+  own way for it (`MemoryWineLoadUnixLibByName`, which FEX uses too). Both are used as they are.
+- What to put into the structure of each call is read from Proton's sources as this is built (`steam_table.py`): 1007 functions in 102 versions of interfaces, SDK 1.37 on. Nothing of them is in this repository.
+- The numbers of that half's functions change with each Proton. They are looked up by name in the file's own list of symbols, which Proton leaves in; without the list, the start fails and says so.
+- Not there, said in the log (`Q1CLR_LOG`) and answered with 0: hosting a server through Steam, the server browser, messages of the newer `SteamNetworkingSockets`, pictures of controller buttons.
+- Tried with a made-up Steam behind the real `lsteamclient.so` [M]: the functions of SDK 1.60's interfaces were called one by one, and 811 arrived where the headers
+  put them, as did the 36 of `ISteamHTMLSurface`, counted one place off by the made-up Steam (its destructor takes two places on Linux); Steamworks.NET 2024.8.0, its own source, starts, reads the
+  player's name, gets a callback and the answer to a call; and it fails as it should with no Steam, nobody signed in, no app number. With the real Steam: not yet.
+
+**Terraria**, from public sources and its list of calls: a .NET 4 exe for x86; `steam_api` as Steamworks.NET has it for SDK 1.60; `nfd`, `ReLogic.Native.dll`, `GNS_wrapper` (play by address) and lighting libraries for keyboards.
 [tModLoader's patches](https://github.com/tModLoader/tModLoader/tree/1.4.4/patches/TerrariaNetCore) show what 64 bits asked for: `SetWindowLong` (above) and a structure for `SHFileOperation` packed for 32 bits
-(moving a deleted world to the bin), a second stand-in [R].
+(moving a deleted world to the bin) [R]; q1clr answers that one too, not tried.
 
 **How fast it could be [G].** With the panels lit a picture takes 72 ms, 47 of them the drawing thread's work, and a little over half of that work was FEX's (measured without the panels). Made 2.2 to 3 times shorter,
 those 27 ms become 9 to 12: **17 to 19 pictures a second for 13.8**. With no cost at all for the game's code it would be 22: the wait for the GPU (19 ms) and the copying in libc stay, and those are the next lever.
@@ -298,11 +314,9 @@ Loading (2 min 30 s) and memory could gain more: of the first 100 s, FEX's trans
 Terraria held 1.2 GB and 1 GB more in swap, FEX's code among them.
 
 **What it would be**: not a second tool in Steam's list but a choice inside ours. `q1-proton` looks at the exe, and starts `q1clr.exe` with it when it is IL alone and every native library that it calls has an arm64
-stand-in; any other game goes the present way, and `QUEST1_DOTNET=0 %command%` too. The host is there, and the choice is a few lines.
-The Steam library is the work: a generator for the jumps, the start (`SteamAPI_Init`), the callbacks, `CSteamworks`' own names for older games; it can only be tried with a running Steam. Then each game's own libraries.
+stand-in; any other game goes the present way.
 
-**First steps on the headset**, before any of that work: `dotnet_scan.py` on the installed XNA games (does Terraria pass, and what does it call?); then `sample/` through Proton both ways, `bench 60` for the true ratio
-on this CPU and 30 pictures on Freedreno. Under 1.8 times, or a `mixed` Terraria, and it stops there. **Not known until then:** Mono's arm64 port on Linux 4.4 and this CPU, Proton's own script with q1clr in the game's place, an hour of play.
+**Not known yet:** Terraria itself, sound, an hour of play. `CSteamworks`, which games older than about 2017 call, has other names for Steam's functions: not there.
 
 ## Not for this GPU
 

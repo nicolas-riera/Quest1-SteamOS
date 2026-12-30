@@ -18,8 +18,8 @@ def pe(machine=0x14c, clr=None):
     return (head + optional + directories + section).ljust(0x200, b"\0") + data
 
 
-def assembly(name, flags=1, calls=(), references=(), methods=(), texts="", resources=()):
-    """A .NET file: calls [(library, function)], methods [their ImplFlags], resources [(name, content)]."""
+def assembly(name, flags=1, calls=(), references=(), methods=(), texts="", resources=(), uses=None):
+    """A .NET file: calls [(library, function)], methods [their ImplFlags], resources [(name, content)], uses (one of the references, a type, its member): by its method Main."""
     names, at = b"\0", {}
 
     def string(s):
@@ -34,12 +34,19 @@ def assembly(name, flags=1, calls=(), references=(), methods=(), texts="", resou
     for _, c in resources:
         offsets.append(len(content))
         content += struct.pack("<I", len(c)) + c
+    main = len(content)
+    if uses:
+        content += b"\x1a\x28" + struct.pack("<I", 0x0a000001) + b"\x2a"  # a method of 6 bytes: call the first member referred to, and return
     rows = {
         0: [struct.pack("<HHHHH", 0, string(name), 0, 0, 0)],
+        1: [struct.pack("<HHH", references.index(uses[0]) + 1 << 2 | 2, string(uses[1]), string("Space"))] if uses else [],
+        2: [struct.pack("<IHHHHH", 0, string("Program"), 0, 0, 1, 1)],
         6: [struct.pack("<IHHHHH", 0, impl, 0, string("m"), 0, 1) for impl in methods] +
+           ([struct.pack("<IHHHHH", 0x3000 + main, 0, 0, string("Main"), 0, 1)] if uses else []) +
            [struct.pack("<IHHHHH", 0, 0, 0x2000, string(f), 0, 1) for _, f in calls],
+        10: [struct.pack("<HHH", 1 << 3 | 1, string(uses[2]), 0)] if uses else [],
         26: [struct.pack("<H", string(x)) for x in libraries],
-        28: [struct.pack("<HHHH", 0, (len(methods) + i + 1) << 1 | 1, string(f), libraries.index(x) + 1) for i, (x, f) in enumerate(calls)],
+        28: [struct.pack("<HHHH", 0, (len(methods) + bool(uses) + i + 1) << 1 | 1, string(f), libraries.index(x) + 1) for i, (x, f) in enumerate(calls)],
         32: [struct.pack("<IHHHHIHHH", 0, 1, 0, 0, 0, 0, 1, string(name), 0)],
         35: [struct.pack("<HHHHIHHHH", 4, 0, 0, 0, 0, 0, string(r), 0, 0) for r in references],
         40: [struct.pack("<IIHH", o, 1, string(n), 0) for o, (n, _) in zip(offsets, resources)],
@@ -55,8 +62,8 @@ def assembly(name, flags=1, calls=(), references=(), methods=(), texts="", resou
         root += struct.pack("<II", o, len(s)) + n
         o += len(s)
     root += b"".join(s for _, s in streams)
-    clr = struct.pack("<IHHIIII", 72, 2, 5, 0x2000 + 72, len(root), flags, 0) + struct.pack("<II", 0x2000 + 72 + len(root), len(content))
-    return pe(clr=clr.ljust(72, b"\0") + root + content)
+    clr = struct.pack("<IHHIIII", 72, 2, 5, 0x2000 + 72, len(root), flags, 0) + struct.pack("<II", 0x3000, len(content))
+    return pe(clr=(clr.ljust(72, b"\0") + root).ljust(0x1000, b"\0") + content)  # the resources and the code at 0x3000
 
 
 def game(tmp_path, files):
@@ -84,11 +91,25 @@ def test_an_xna_game_is_il_whose_x86_libraries_need_a_stand_in(tmp_path, capsys)
 
 def test_x86_code_in_a_net_file_is_seen(tmp_path, capsys):
     """C++/CLI: its methods are machine code, and no arm64 Mono can load it. Its header may still say IL only."""
-    folder = game(tmp_path, {"Game.exe": assembly("Game", 1), "Wrapper.dll": assembly("Wrapper", 16), "Odd.dll": assembly("Odd", 1, methods=[0, 1 | 4])})
+    folder = game(tmp_path, {"Game.exe": assembly("Game", 1, references=["Wrapper", "Odd"]), "Wrapper.dll": assembly("Wrapper", 16), "Odd.dll": assembly("Odd", 1, methods=[0, 1 | 4])})
     files = scan.scan(folder)[0]
     assert {n: k for n, (k, _) in files.items()} == {"Game.exe": "IL", "Wrapper.dll": "mixed", "Odd.dll": "mixed"}
     scan.main(folder)
     assert "-> not on arm64: x86 code in Odd.dll, Wrapper.dll" in capsys.readouterr().out
+
+
+def test_a_mixed_file_that_the_game_does_without_does_not_stop_it(tmp_path, capsys):
+    """Terraria refers to the library that XNA's developers made content with, which is x86 code: Mono looks for it when the method that uses it is compiled."""
+    pipeline = "Microsoft.Xna.Framework.Content.Pipeline"
+    folder = game(tmp_path, {"Game.exe": assembly("Game", 3, references=["mscorlib", pipeline], uses=(pipeline, "Importer", "Import")),
+                             pipeline + ".dll": assembly(pipeline, 16), "Unused.dll": assembly("Unused", 16)})
+    scan.main(folder)
+    said = capsys.readouterr().out
+    assert "Game.exe: Program.Main uses of %s: Space.Importer, Space.Importer.Import" % pipeline in said or "Program.Main uses of %s: Space.Importer.Import" % pipeline in said
+    assert "-> IL alone" in said
+    images = {}
+    files = scan.scan(folder, images)[0]
+    assert scan.in_the_way(images, files) == [] and images["Game.exe"].uses("mscorlib") == {}
 
 
 def test_a_library_carried_inside_the_exe_is_looked_at_too(tmp_path):

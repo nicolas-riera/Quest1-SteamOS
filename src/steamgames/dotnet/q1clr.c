@@ -8,8 +8,12 @@
  * build, and gives it the game as the program to run, as _CorExeMain does. No file of the game's is changed.
  *
  * Q1CLR_LIBRARIES: a folder with arm64 libraries that stand in for the game's x86 ones of the same name.
+ * Q1CLR_LOG: a file for what was loaded and when, the first picture and the pictures a second.
  */
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
+#include "log.h"
 
 typedef void *(*fn_ptr)(void);
 typedef HRESULT (WINAPI *method)();
@@ -87,30 +91,148 @@ __declspec(dllexport) LONG WINAPI q1_SetWindowLong(HWND w, int what, LONG value)
 	return what == GWLP_WNDPROC ? low(SetWindowLongPtrW(w, what, value)) : SetWindowLongW(w, what, value);
 }
 
-/* the name with and without .dll, in any case: "i:" is Mono's sign for that */
+/* SHFILEOPSTRUCT is packed to 1 byte for x86 alone. .NET programs that say so for every processor give one that no 64-bit Windows can read (Terraria's
+ * "delete" of a world, to the bin): its strings are then 4 bytes too early. One that is right goes on as it is. */
+#pragma pack(push, 1)
+struct packed_operation {
+	HWND window;
+	UINT what;
+	const WCHAR *from, *to;
+	FILEOP_FLAGS flags;
+	BOOL aborted;
+	void *names;
+	const WCHAR *title;
+};
+#pragma pack(pop)
+
+__declspec(dllexport) int WINAPI q1_SHFileOperation(void *given)
+{
+	const SHFILEOPSTRUCTW *right = given;
+	struct packed_operation *p = given;
+	SHFILEOPSTRUCTW o = {0};
+	int answer;
+
+	if (right->pFrom && !IsBadReadPtr(right->pFrom, 2 * sizeof(WCHAR)))
+		return SHFileOperationW(given);
+	o.hwnd = p->window;
+	o.wFunc = p->what;
+	o.pFrom = p->from;
+	o.pTo = p->to;
+	o.fFlags = p->flags;
+	answer = SHFileOperationW(&o);
+	p->aborted = o.fAnyOperationsAborted;
+	return answer;
+}
+
+/* --- the log: which libraries, and the pictures. SDL shows each with gdi32's SwapBuffers: counted in between, in this process' copy of SDL's list of
+ * imports, and only when there is a log --------------------------------------------------------------------------- */
+
+static BOOL (WINAPI *show)(HDC);
+
+static BOOL WINAPI counted(HDC dc)
+{
+	static DWORD from, total;
+	static int pictures;
+	DWORD now = GetTickCount();
+
+	if (!total++) {
+		say("the first picture");
+		from = now;
+	} else if (pictures++, now - from >= 5000) {
+		say("%u.%u pictures a second (%u in all)", pictures * 1000 / (now - from), pictures * 10000 / (now - from) % 10, total);
+		pictures = 0;
+		from = now;
+	}
+	return show(dc);
+}
+
+static void count_pictures(char *image)
+{
+	IMAGE_NT_HEADERS *h = (IMAGE_NT_HEADERS *)(image + ((IMAGE_DOS_HEADER *)image)->e_lfanew);
+	IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(image + h->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+	DWORD was;
+
+	for (; d->Name; d++) {
+		IMAGE_THUNK_DATA *name = (IMAGE_THUNK_DATA *)(image + d->OriginalFirstThunk), *at = (IMAGE_THUNK_DATA *)(image + d->FirstThunk);
+
+		for (; d->OriginalFirstThunk && name->u1.AddressOfData; name++, at++)
+			if (!IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal) &&
+			    !lstrcmpA((char *)((IMAGE_IMPORT_BY_NAME *)(image + name->u1.AddressOfData))->Name, "SwapBuffers") &&
+			    VirtualProtect(at, sizeof(*at), PAGE_READWRITE, &was)) {
+				show = (void *)at->u1.Function;
+				at->u1.Function = (ULONG_PTR)counted;
+				VirtualProtect(at, sizeof(*at), was, &was);
+			}
+	}
+}
+
+struct name { USHORT length, room; WCHAR *text; };
+struct loaded { ULONG flags; const struct name *path, *file; void *image; ULONG size; };
+
+static void CALLBACK library(ULONG why, const struct loaded *l, void *x)
+{
+	if (why == 1)
+		say("+ %ls", l->file->text);
+}
+
+static DWORD WINAPI wait_for_sdl(void *x)
+{
+	HMODULE m;
+
+	while (!(m = GetModuleHandleW(L"SDL3.dll")))
+		Sleep(20);
+	Sleep(20); /* its imports are filled before it is started */
+	count_pictures((char *)m);
+	return 0;
+}
+
+static void watch(void)
+{
+	LONG (NTAPI *notify)(ULONG, void (CALLBACK *)(ULONG, const struct loaded *, void *), void *, void **);
+	void *cookie;
+
+	if (!GetEnvironmentVariableW(L"Q1CLR_LOG", NULL, 0))
+		return;
+	if ((notify = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification")))
+		notify(0, library, NULL, &cookie);
+	CloseHandle(CreateThread(NULL, 0, wait_for_sdl, NULL, 0, NULL));
+}
+
+/* what a DllImport of the library goes to, for one function or (NULL) for all the others: any case, with .dll and without, and with the blank at its end
+ * that Logitech's own sample has. The last one put in is the first one found, and a library's entry for one function would take the others too:
+ * so that for all comes last */
+static void take(const char *library, const char *function, const char *to, const char *as)
+{
+	static const char *const forms[] = {"i:%s", "i:%s.dll", "i:%s "};
+	void (*map)(void *, const char *, const char *, const char *, const char *) = (void *)mono("mono_dllmap_insert");
+	char name[MAX_PATH + 8];
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		wsprintfA(name, forms[i], library);
+		map(NULL, name, function, to, as);
+	}
+}
+
 static void stand_ins(void)
 {
-	void (*map)(void *, const char *, const char *, const char *, const char *) = (void *)mono("mono_dllmap_insert");
 	WCHAR dir[MAX_PATH], self[MAX_PATH];
 	DWORD n = GetEnvironmentVariableW(L"Q1CLR_LIBRARIES", dir, MAX_PATH);
 	WIN32_FIND_DATAW f;
 	HANDLE h;
 
 	GetModuleFileNameW(NULL, self, MAX_PATH);
-	map(NULL, "i:user32.dll", "SetWindowLong", utf8(self), "q1_SetWindowLong");
-	map(NULL, "i:user32", "SetWindowLong", utf8(self), "q1_SetWindowLong");
-	/* the last one put in is the first one found, and a library's entry for one function would take the others too */
-	map(NULL, "i:user32.dll", NULL, "user32.dll", NULL);
-	map(NULL, "i:user32", NULL, "user32.dll", NULL);
+	take("user32", "SetWindowLong", utf8(self), "q1_SetWindowLong");
+	take("user32", NULL, "user32.dll", NULL);
+	take("shell32", "SHFileOperation", utf8(self), "q1_SHFileOperation");
+	take("shell32", NULL, "shell32.dll", NULL);
 	if (!n || n >= MAX_PATH || (h = FindFirstFileW(join(dir, L"\\*.dll", L""), &f)) == INVALID_HANDLE_VALUE)
 		return;
 	do {
-		char *path = utf8(join(dir, L"\\", f.cFileName)), *name = utf8(join(L"i:", f.cFileName, L""));
+		char *name = utf8(f.cFileName);
 
-		map(NULL, name, NULL, path, NULL);
-		name = utf8(join(L"i:", f.cFileName, L""));
 		name[lstrlenA(name) - 4] = 0;
-		map(NULL, name, NULL, path, NULL);
+		take(name, NULL, utf8(join(dir, L"\\", f.cFileName)), NULL);
 	} while (FindNextFileW(h, &f));
 	FindClose(h);
 }
@@ -122,6 +244,7 @@ void start(void)
 	int argc, i, status = 0;
 	void *meta, *info, *host, *domain, *assembly, *cookie = NULL;
 
+	watch();
 	argw = CommandLineToArgvW(GetCommandLineW(), &argc);
 	if (argc < 2 || !GetFullPathNameW(argw[1], MAX_PATH, exe, &name) || !name)
 		ExitProcess(2);
@@ -139,9 +262,13 @@ void start(void)
 	((void (*)(void *, const char *, const char *))mono("mono_domain_set_config"))(domain, dir, utf8(join(exe, L".config", L"")));
 	stand_ins();
 	assembly = ((void *(*)(const char *, int *))mono("mono_assembly_open"))(argv[0], &status);
-	if (!assembly)
+	if (!assembly) {
+		say("the game's exe cannot be loaded, status %d", status);
 		ExitProcess(5);
+	}
+	say("Mono runs, the game begins");
 	status = ((int (*)(void *, void *, int, char **))mono("mono_jit_exec"))(domain, assembly, argc - 1, argv);
+	say("the game ended, status %d", status);
 	((void (*)(void))mono("mono_thread_manage"))();
 	((void (*)(void))mono("mono_runtime_quit"))();
 	ExitProcess(status);
