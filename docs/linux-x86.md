@@ -46,10 +46,11 @@ in a game's properties, for the Frame: `ThunksDB_GL` and `ThunksDB_Vulkan`, **of
 with `SteamClient.Apps.SpecifyCompatExperiment(appid, "ThunksDB_GL:1,ThunksDB_Vulkan:1")`. `q1-steamui-patch` (class `LinuxGames`) does so once for each such
 game, and leaves one alone where somebody has set something. Steam's current client for arm64 has all these names [M: `tools/ci/steamui_check.py`].
 
-This replaces a part of what pull request 289 puts into Valve's `fex-compat-tool`: that wrapper sets `ThunksDB_Vulkan:1` when Steam gives nothing, and Terraria's
-`FEX_MULTIBLOCK=0` is the third switch. What is left for the wrapper is `LD_AUDIT`, for Meta's Vulkan driver. To look at for it: `PRESSURE_VESSEL_EMULATOR` names an
-`emulator.json` that goes before Steam's `STEAM_COMPAT_EMULATOR`, and that file has an `environment` [R]. One of ours could name Valve's FEX and set
-`LD_AUDIT`, with no file of Valve's replaced. Whether Steam's FEX-Emu is started that way is to be seen on the headset (step 6 below).
+The wrapper that Steam's start puts before Valve's `fex-compat-tool` (`device/holo-steam-session.sh`, pull request 289) turns `ThunksDB_Vulkan` on as well when Steam gives nothing; where a game has the switches above,
+they win. Its own part is `LD_AUDIT`, for Meta's Vulkan driver ([games-scouting.md](games-scouting.md), "FEX guest Vulkan on the Adreno"). Both look for the same folder, `/usr/share/guestos/fex-mesa`: the wrapper comes with it, at
+the next start of Steam, and goes with it.
+
+`PRESSURE_VESSEL_EMULATOR` is no way to do this for the whole session: it names an emulator for every container that Steam starts, those of the arm64 tools and of Proton too, which must not run under FEX. It would have to be set for one game alone.
 
 ### A game that has a Windows build too
 
@@ -98,16 +99,9 @@ soldier and Steam Linux Runtime 4 containers, not tried.
 
 ## The kernel
 
-FEX's Linux side needs three patches that only the test kernel has (`Q1_FEX=1`). On a release `quest1-linux-x86 on` says what the kernel lacks and stays off, and nothing
-is downloaded: the kernel is asked, not its version. Whether each could be in every release:
-
-| Patch | What it changes for other programs | Judgement |
-| --- | --- | --- |
-| `mmap-fixed-noreplace.patch`, 11 lines | Only calls with a flag that 4.4 ignores today. A program that passes it already expects this answer | **Yes.** It is what Linux 4.17 does. In QEMU it answered right in each case [H] |
-| `cpuid-emul.patch` and `cpuid_emul.c`, ~150 lines | **Every program**: with `HWCAP_CPUID` announced, glibc reads the CPU's registers before `main`, one trap each. Others choose code by them: OpenSSL, FFmpeg, Wine | **Likely, after a run of the whole system.** Two differences from Linux 4.11 [R]: the values are those of the CPU that the program is on, where Linux gives what all CPUs have in common (the Kryo 280 has two kinds); and fields that Linux hides are shown. Both can be closed by a mask. To measure: Steam's start, and that Steam, SteamVR, Encore and the tracking run as before |
-| `openat2.patch`, ~110 lines | A program that asks for `RESOLVE_IN_ROOT` gets a yes, where it got "no such call" and took its own careful way | **Not as it is.** The real call refuses to follow `/proc`'s magic links (`EXDEV`); 4.4's `nd_jump_link` follows them, out of the root [R]. The programs that ask are mostly those that keep a container in [I]: they would trust an answer that is weaker than their own way. FEX itself expects `EXDEV` there, and has code for it [R]. With that refused in the patch, and a test, it could go in |
-
-They add a few KB. None touches the graphics or the tracking. The default is unchanged.
+FEX's Linux side needs three things that Linux 4.4 lacks: `MAP_FIXED_NOREPLACE`, the CPU's ID registers for programs, `openat2`. Every kernel of ours has them since
+2026-12-30, as Linux has them: [games-scouting.md](games-scouting.md), "the three kernel changes", with what was found wrong in the first versions, the tests, and the run
+on the headset. On an older boot image `quest1-linux-x86 on` says what the kernel lacks and stays off, and nothing is downloaded: the kernel is asked, not its version.
 
 ## What is there
 
@@ -123,15 +117,15 @@ The program fetched the real files from Valve's server into a folder on a PC, fo
 
 ## On the headset, in this order
 
-1. On today's kernel: `quest1-linux-x86 on` prints what is missing and ends with 3; `quest1-linux-x86 status` says off.
-2. `Q1_FEX=1 tools/build-boot.sh kernel work ko-fex`, `tools/build-boot.sh image work ko-fex out/boot-fex.img`, then `fastboot boot out/boot-fex.img`. In RAM only.
+1. On a kernel from before 2026-12-30: `quest1-linux-x86 on` prints what is missing and ends with 3; `quest1-linux-x86 status` says off.
+2. A boot image with the three kernel changes: any since 2026-12-30.
 3. The development headset has the whole folder: `mv /userdata/fex/ArchLinux /userdata/fex/ArchLinux.whole` and `rm /usr/share/guestos/fex-mesa`, or it is used instead.
 4. This branch as a local version (`tools/pack-local.py`, the app), then `quest1-linux-x86 on`. If FEX-Emu is there already the download starts: `journalctl -fu quest1-linux-x86`. Note its
    time and `MemAvailable`. Is FEX-Emu there on a headset that never had a Linux game? Then the trigger is too early.
-5. VVVVVV (70300), without pull request 289. Its Properties, Compatibility: both thunks are on (without them it has no OpenGL now). Does it start and draw? Were the notices seen, in VR?
+5. VVVVVV (70300), Steam restarted after step 4 for the wrapper. Its Properties, Compatibility: both thunks are on (without them it has no OpenGL now). Does it start and draw? Were the notices seen, in VR?
 6. In `steamapps/common/FEX-Emu`: `ls *.json` (an `emulator.json`?), and `readelf -V` on `GuestThunks/libGL-guest.so`: which `GLIBCXX`?
-7. While it runs, its `/proc/PID/maps` has `libGL-host.so` and Freedreno's driver. OpenGL needs no Meta driver, so none of 289's
-   `LD_AUDIT` [I]. Pictures a second, and a look at the picture. Vulkan games come after that, with 289.
+7. While it runs, its `/proc/PID/maps` has `libGL-host.so` and Freedreno's driver. OpenGL needs no Meta driver, so nothing
+   of the wrapper's [I]. Pictures a second, and a look at the picture. Vulkan games come after that.
 8. `quest1-linux-x86 off`: `/var/lib/quest1/linux-x86` has only `lock`. Then step 3 undone.
 
-It can be on for everybody once 5 and 7 are good and the three patches are in the release's kernel.
+It can be on for everybody once 5 and 7 are good.
