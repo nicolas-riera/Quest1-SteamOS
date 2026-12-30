@@ -136,7 +136,9 @@ an eye at 800x890 took 11 MB and 15 ms for each picture, and Budget Cuts' lobby 
 (`quest1_games_rate.h`), a third of the panels' at least.
 
 **Waiting.** Proton 11 has "fsync", but it needs `futex_waitv` (Linux 5.16), so each wait went through wineserver: 12.6 % of the main thread's time, 0.8 %
-with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed.
+with `quest1_games_waitv.h`. Wine makes the call through libc's `syscall()`, so nothing of Wine is changed. Until 2026-12-30 it
+woke threads that waited for something else: 79,000 wake-ups a second in Budget Cuts' first level, 17 % of its main thread's time. They are now told apart by
+address, and idle threads stay asleep (20.9 to 23.5 pictures a second there, with other changes for the test the same).
 
 **Steam Audio's simulation.** Unity games with Steam Audio run the sound simulation (phonon.dll) on one of Wine's thread-pool threads, named
 `wine_threadpool`: in Budget Cuts' lobby it took 81 to 85 % of a core. With `QUEST1_SNDSIM=1` in a game's launch options, `q1-proton` starts
