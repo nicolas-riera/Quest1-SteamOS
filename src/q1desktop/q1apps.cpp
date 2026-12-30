@@ -28,6 +28,8 @@
 //    cursor is empty, and it takes the pointer 1 s after the last laser input, so no app's cursor is streamed either.
 // Usage (as steamos, SteamVR running): DISPLAY=:1 q1apps. Env: Q1A_HZ (max uploads per second per app, 72),
 // Q1A_WIDTH (overlay width in m, 2.67), Q1A_DEBUG=1. Exits when SteamVR quits (systemd starts it again).
+#include "app_frames.h"
+#include "nameless.h"
 #include "q1frames.h"
 #include "q1overlay.h"
 #include "../memguard/q1_menuhold.h"
@@ -94,6 +96,8 @@ struct App {
 	bool passed = false; // the overlay shows a direct window's own image (direct_upload)
 	bool icon = false;
 	double gone_since = 0, close_at = 0, last_upload = 0, last_check = 0;
+	VROverlayHandle_t hud = k_ulOverlayHandleInvalid; //!< the performance overlay on it (app_frames.h), made when there is one first
+	bool hud_shown = false;
 	double show_until = 0, show_next = 0; //!< a parked overlay given to this app: ShowDashboard again until it is shown
 	bool was_visible = false;
 };
@@ -107,6 +111,11 @@ static std::map<Window, Win> wins; // mapped top-level windows but the cover
 static std::map<Window, App> apps; // by group (a main window)
 static std::set<XID> steam_clients; // X clients of Steam itself
 static Window front; // the group raised under the cover, with the keyboard focus
+static Nameless<Window> nameless; // main windows that have no panel yet
+static AppFramesWriter looked_page; // for q1-perfhud
+static Window looked; // the group it is told of
+static AppHudReader hud_in; // from q1-perfhud
+static Surface hud_surf;
 static Gfx gfx;
 static bool gfx_ready;
 static float width_m = 2.67f;
@@ -263,7 +272,7 @@ static void shm_init(Shm &s, int depth)
 	shmctl(s.info.shmid, IPC_RMID, nullptr); // gone once both sides detach
 }
 
-static std::string window_name(Window w)
+static std::string window_name(Window w, const char *none = "App")
 {
 	std::string name;
 	Atom type;
@@ -292,7 +301,7 @@ static std::string window_name(Window w)
 			XFree(ch.res_class);
 		}
 	}
-	return name.empty() ? "App" : name;
+	return name.empty() ? none : name;
 }
 
 //! The largest icon up to 256 px of a _NET_WM_ICON of n longs (each: its width, its height, its pixels): where it starts, n for none.
@@ -581,6 +590,8 @@ static void direct_read(int s, double t)
 			direct_send(s, Q1F_DONE, d.pending); // never copied: a newer frame came first
 		d.pending = m.index;
 		direct_place(d, t);
+		if (looked != None && group_of(d.top) == looked)
+			looked_page.Frame((uint64_t)(t * 1e9));
 		auto it = apps.find(group_of(d.top));
 		if (it != apps.end())
 			it->second.ddirty.add(d.rect().cut({0, 0, W, H}));
@@ -709,7 +720,7 @@ static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 // overlay made after others were destroyed, every time, whatever the client does around DestroyOverlay; overlays that
 // are never destroyed never set it off.
 struct Parked {
-	VROverlayHandle_t ov, thumb;
+	VROverlayHandle_t ov, thumb, hud;
 	std::string key;
 	Surface surf;
 };
@@ -727,7 +738,7 @@ static void app_create(Window group, XID client, Window w)
 	if (!parked.empty()) {
 		Parked p = parked.back();
 		parked.pop_back();
-		a.ov = p.ov, a.thumb = p.thumb, a.key = p.key, a.surf = p.surf;
+		a.ov = p.ov, a.thumb = p.thumb, a.hud = p.hud, a.key = p.key, a.surf = p.surf;
 		VROverlay()->SetOverlayName(a.ov, a.name.c_str());
 		static const uint8_t clear_px[4] = {0, 0, 0, 0}; // the last app's icon goes until this one's comes
 		VROverlay()->SetOverlayRaw(a.thumb, (void *)clear_px, 1, 1, 4);
@@ -760,6 +771,60 @@ static void app_create(Window group, XID client, Window w)
 	VROverlay()->ShowDashboard(a.key.c_str());
 }
 
+//! The performance overlay on the window that is looked at, as q1-perfhud gives it: a subview, which SteamVR lays on its window itself
+static void hud_poll()
+{
+	for (auto &it : apps) // no more on one that was looked at before
+		if (it.first != looked && it.second.hud_shown) {
+			VROverlay()->HideOverlay(it.second.hud);
+			it.second.hud_shown = false;
+		}
+	auto it = apps.find(looked);
+	if (it == apps.end())
+		return;
+	App &a = it->second;
+	if (!hud_in.Look(looked_page.Change()) && (a.hud_shown || !hud_in.w))
+		return;
+	if (!hud_in.w) {
+		if (a.hud_shown)
+			VROverlay()->HideOverlay(a.hud);
+		a.hud_shown = false;
+		return;
+	}
+	if (hud_in.w > W || hud_in.h > H)
+		return;
+	if (a.hud == k_ulOverlayHandleInvalid) {
+		const std::string key = a.key + ".hud";
+		const EVROverlayError e = VROverlay()->CreateSubviewOverlay(a.ov, key.c_str(), "Performance overlay", &a.hud);
+		if (e != VROverlayError_None) {
+			fprintf(stderr, "q1apps: CreateSubviewOverlay(%s): %s\n", key.c_str(), VROverlay()->GetOverlayErrorNameFromEnum(e));
+			a.hud = k_ulOverlayHandleInvalid;
+			return;
+		}
+		VROverlay()->SetOverlayFlag(a.hud, VROverlayFlags_IsPremultiplied, true);
+	}
+	if ((int)hud_surf.width < hud_in.w || (int)hud_surf.height < hud_in.h || (int)hud_surf.width > hud_in.w + 63 || (int)hud_surf.height > hud_in.h + 63) {
+		direct_wait(gfx); // SteamVR's copy of the one before
+		surface_destroy(gfx, hud_surf);
+		surface_init(gfx, hud_surf, std::min(W, (hud_in.w + 63) & ~31), std::min(H, (hud_in.h + 63) & ~31), true);
+		hud_surf.see_through = true;
+	}
+	static std::vector<uint32_t> all; // its numbers grow and shrink by a digit: the image stays, clear beside them
+	all.assign((size_t)hud_surf.width * hud_surf.height, 0);
+	for (int y = 0; y < hud_in.h; y++)
+		memcpy(all.data() + (size_t)y * hud_surf.width, hud_in.px.data() + (size_t)y * hud_in.w, (size_t)hud_in.w * 4);
+	if (upload(gfx, hud_surf, (const uint8_t *)all.data(), hud_surf.width * 4, 0, hud_surf.height) || !a.hud_shown) {
+		VRVulkanTextureData_t vk;
+		Texture_t tex = surface_texture(gfx, hud_surf, vk);
+		VROverlay()->SetOverlayTexture(a.hud, &tex);
+		direct_fence(gfx);
+	}
+	VROverlay()->SetSubviewPosition(a.hud, hud_in.x, hud_in.y);
+	if (!a.hud_shown)
+		VROverlay()->ShowOverlay(a.hud);
+	a.hud_shown = true;
+}
+
 static void app_destroy(Window group)
 {
 	App &a = apps[group];
@@ -775,7 +840,9 @@ static void app_destroy(Window group)
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_VisibleInDashboard, false);
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, true);
 		VROverlay()->SetOverlayName(a.ov, "");
-		parked.push_back({a.ov, a.thumb, a.key, a.surf});
+		if (a.hud_shown)
+			VROverlay()->HideOverlay(a.hud);
+		parked.push_back({a.ov, a.thumb, a.hud, a.key, a.surf});
 	} else if (gfx_ready) {
 		direct_wait(gfx); // a direct copy may still write it
 		surface_destroy(gfx, a.surf);
@@ -787,6 +854,19 @@ static void app_destroy(Window group)
 
 // Steam's own windows (its client and webhelper also draw on :1, e.g. Big Picture's window while it starts): not
 // apps it launched, left alone (Steam's UI reaches the headset as its own overlays)
+static unsigned long window_pid(Window w)
+{
+	Atom type;
+	int format;
+	unsigned long n, after, pid = 0;
+	unsigned char *data = nullptr;
+	if (XGetWindowProperty(dpy, w, a_pid, 0, 1, False, XA_CARDINAL, &type, &format, &n, &after, &data) == Success && data && n == 1)
+		pid = *(unsigned long *)data;
+	if (data)
+		XFree(data);
+	return pid;
+}
+
 static bool is_steam_window(Window w)
 {
 	std::string cls;
@@ -800,15 +880,10 @@ static bool is_steam_window(Window w)
 		c = tolower(c);
 	if (cls == "steam/steam" || cls.rfind("steamwebhelper/", 0) == 0)
 		return true;
-	Atom type;
-	int format;
-	unsigned long n, after;
-	unsigned char *data = nullptr;
 	bool steam = false;
-	if (XGetWindowProperty(dpy, w, a_pid, 0, 1, False, XA_CARDINAL, &type, &format, &n, &after, &data) == Success &&
-	    data && n == 1) {
+	if (const unsigned long pid = window_pid(w)) {
 		char path[64], comm[32] = "";
-		snprintf(path, sizeof(path), "/proc/%lu/comm", *(unsigned long *)data);
+		snprintf(path, sizeof(path), "/proc/%lu/comm", pid);
 		FILE *f = fopen(path, "r");
 		if (f) {
 			if (fgets(comm, sizeof(comm), f))
@@ -816,8 +891,6 @@ static bool is_steam_window(Window w)
 			fclose(f);
 		}
 	}
-	if (data)
-		XFree(data);
 	return steam;
 }
 
@@ -887,6 +960,29 @@ static void win_free(const Win &v)
 		XFreePixmap(dpy, v.pixmap);
 }
 
+//! Window w goes into its group's panel, which is made with the group's first window.
+static void win_shown(Window w)
+{
+	Win &v = wins[w];
+	if (!apps.count(v.group)) {
+		if (v.group == w && NothingToShow(v.w, v.h, v.override_redirect)) // (win_configured sees it grow)
+			return;
+		if (nameless.Waits(v.group, !window_name(v.group, "").empty(), now_s())) {
+			raise_cover();
+			return;
+		}
+		app_create(v.group, v.client, w);
+	}
+	App &a = apps[v.group];
+	a.gone_since = 0;
+	mark(v.group, v.rect());
+	if (!v.override_redirect) {
+		front = None; // a new main window or dialog is on top of its group: raise it and give it the focus
+		bring_front(v.group);
+	}
+	raise_cover();
+}
+
 static void win_mapped(Window w)
 {
 	XWindowAttributes at;
@@ -932,16 +1028,7 @@ static void win_mapped(Window w)
 	v.group = group_for(w, v);
 	DBG("mapped 0x%lx %dx%d+%d+%d%s, group 0x%lx\n", w, v.w, v.h, v.x, v.y, v.override_redirect ? " (override-redirect)" : "",
 	    v.group);
-	if (!apps.count(v.group))
-		app_create(v.group, v.client, w);
-	App &a = apps[v.group];
-	a.gone_since = 0;
-	mark(v.group, v.rect());
-	if (!v.override_redirect) {
-		front = None; // a new main window or dialog is on top of its group: raise it and give it the focus
-		bring_front(v.group);
-	}
-	raise_cover();
+	win_shown(w);
 }
 
 static void win_gone(Window w)
@@ -953,6 +1040,7 @@ static void win_gone(Window w)
 	DBG("gone 0x%lx, group 0x%lx\n", w, v.group);
 	win_free(v);
 	wins.erase(it);
+	nameless.Gone(w);
 	mark(v.group, v.rect());
 	bool more = false;
 	for (auto &e : wins)
@@ -973,8 +1061,11 @@ static void win_configured(const XConfigureEvent &c)
 			XFreePixmap(dpy, v.pixmap);
 		v.pixmap = None;
 	}
+	const bool grown = NothingToShow(v.w, v.h, v.override_redirect) && !NothingToShow(c.width, c.height, v.override_redirect);
 	v.x = c.x, v.y = c.y, v.w = c.width, v.h = c.height;
 	mark(v.group, v.rect());
+	if (grown)
+		win_shown(c.window);
 	if (c.window != cover && c.above != None)
 		raise_cover(); // something went above it
 }
@@ -1151,6 +1242,8 @@ int main()
 	fprintf(stderr, "q1apps: %dx%d, %zu app(s) at start\n", W, H, apps.size());
 
 	direct_listen();
+	if (!looked_page.Open())
+		fprintf(stderr, "q1apps: %s: %s\n", AppFramesPath().c_str(), strerror(errno));
 	XInput xi;
 	xi.dpy = dpy;
 	x_find_scratch(xi);
@@ -1167,6 +1260,8 @@ int main()
 					Win &v = it->second;
 					mark(v.group, {v.x + d->area.x, v.y + d->area.y, v.x + d->area.x + d->area.width,
 					                v.y + d->area.y + d->area.height});
+					if (looked != None && v.group == looked && !direct_shown(d->drawable))
+						looked_page.Frame((uint64_t)d->timestamp * 1000000); // the X server's clock, in ms
 				}
 				continue;
 			}
@@ -1197,6 +1292,16 @@ int main()
 		}
 
 		double t = now_s();
+		if (nameless.Any()) {
+			std::vector<Window> waiting;
+			for (auto &e : nameless.since)
+				waiting.push_back(e.first);
+			for (Window w : waiting)
+				if (wins.count(w))
+					win_shown(w);
+				else
+					nameless.Gone(w);
+		}
 		double due = 0; // when an app's changes held back by Q1A_HZ may go up
 		std::vector<Window> done;
 		for (auto &it : apps) {
@@ -1301,6 +1406,16 @@ int main()
 		}
 		for (Window g : done)
 			app_destroy(g);
+		{ // the window that is looked at: the one in front, else the first that is there
+			Window g = None;
+			for (auto &it : apps)
+				if (it.second.was_visible && it.second.ov != k_ulOverlayHandleInvalid && !it.second.gone_since && (g == None || it.first == front))
+					g = it.first;
+			if (g != looked)
+				looked_page.Look(g != None ? apps[g].key : "", g != None ? window_pid(g) : 0, W, H);
+			looked = g;
+			hud_poll();
+		}
 		// real mice and keyboards go to the app in front (the one the laser was on last, or shown last)
 		if (!seat && !apps.empty())
 			seat = xi.phys.open_seat() || true;
@@ -1355,7 +1470,7 @@ int main()
 			p.push_back({xi.phys.fd(), POLLIN, 0});
 		for (auto &it : directs)
 			p.push_back({it.first, POLLIN, 0});
-		double wait = apps.empty() && !spect.on ? 0.5 : 0.016;
+		double wait = !apps.empty() || spect.on ? 0.016 : nameless.Any() ? 0.05 : 0.5;
 		if (due)
 			wait = std::max(0.0, std::min(wait, due - now_s()));
 		timespec ts = {(time_t)wait, (long)((wait - (time_t)wait) * 1e9)};

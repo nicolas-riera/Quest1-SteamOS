@@ -131,7 +131,17 @@ is in the **Advanced view**, in three groups:
   - Measured in Beat Saber's menu [M], nobody wearing it: 71.8 pictures a second with the overlay hidden, at levels 3 and 4 and hidden again, 71.4 at level 1; level 3 said 72 FPS, GPU 61 % at 710 MHz and 54 C. All of it costs 7 % of one CPU at level 1, 14 at 2, 16 at 3
     and 24 at 4 (mangoapp draws on the CPU: 19 to 65 % at its first size, 1280 x 800 ten times a second, so its window is only as large as each level needs), and 130 MB while it is shown, nothing when it is hidden. Not worn yet: its place and size in the view.
 - [H] "Show Perf Overlay in VR" is SteamVR's own graph (`perfcheck/perfGraphInHMD`, `DrawPerfGraph` in
-  vrcompositor); nothing to add.
+  vrcompositor).
+- **2026-12-30: on the window of a flat game, and in VR only when asked** (the owner, worn, in Terraria: the overlay came whatever the switch for VR said, was not on the game and
+  did not tell of its performance). On the Frame gamescope draws it over a flat game. Here it always hung before the eyes, with SteamVR's own frames. Now:
+  - over a window that q1apps shows, it lies at the window's top left corner, a pixel for a pixel, and tells of that application: q1apps notes when each of its pictures comes (`src/q1desktop/app_frames.h`,
+    a file in the user's runtime folder), q1-perfhud tells mangoapp of them. Terraria's menu: 24 FPS and 40.9 ms on it, 25.2 pictures a second counted beside it;
+  - anywhere else it is before the eyes, and only with the switch on. SteamVR's own graph comes with that switch too.
+  - SteamVR draws the windows of its menu after all other overlays: one laid 1 cm before the window was "visible" by OpenVR's word, at the right place to the pixel, and behind it for the owner. So q1-perfhud
+    hands its picture on (`AppHudPage`) and q1apps shows it as a subview of the window, which SteamVR always lays on it and which only the window's own process can make.
+  - Checked on the panels' own picture (lit, unworn): the text's white pixels are there in both eyes, 327 and 336 of those looked at, and none without the overlay.
+  - Beside the first try (the overlay of another process, moved between the window and the eyes) vrcompositor's GPU context had 40 page faults in 20 s, while it was worn. Their cause is not known; the way it is now
+    had none in the same steps, twice, with the panels lit.
 
 ## 2026-12-21 A game that fails to start no longer stays in the dashboard
 
