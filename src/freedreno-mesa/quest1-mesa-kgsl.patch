@@ -693,7 +693,7 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_priv.h b/src/freedreno/drm/kgsl/kgsl_pr
 diff --git a/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c b/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c
 --- a/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c	1970-01-01 03:00:00.000000000 +0300
 +++ b/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c	2026-12-27 17:58:46.009055053 +0300
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,129 @@
 +#include "kgsl_priv.h"
 +#include "freedreno_ringbuffer_sp.h"
 +
@@ -758,6 +758,15 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c b/src/freedreno/drm/kgs
 +         break;
 +      }
 +
++      /* The last submit keeps the buffers of those merged into it until the
++       * kernel has them all. Dropped here, a buffer that nothing else held
++       * would be freed before the GPU reads it: its fence has no timestamp
++       * yet, so kgsl_bo_destroy() has nothing to wait for.
++       */
++      struct fd_submit_sp *fd_deferred_submit = to_fd_submit_sp(submit);
++      for (unsigned i = 0; i < fd_deferred_submit->nr_bos; i++)
++         fd_submit_append_bo(fd_submit, fd_deferred_submit->bos[i]);
++
 +      list_del(&submit->node);
 +      fd_submit_del(submit);
 +   }
@@ -784,10 +793,14 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c b/src/freedreno/drm/kgs
 +   };
 +
 +   int ret = kgsl_pipe_safe_ioctl(pipe->dev->fd, IOCTL_KGSL_GPU_COMMAND, &req);
-+   if (ret) {
++   if (ret)
 +      ERROR_MSG("submit failed %d (%s)", ret, strerror(errno));
-+      goto fail;
-+   }
++
++   if (fd_submit->in_fence_fd != -1)
++      close(fd_submit->in_fence_fd);
++
++   if (ret)
++      return ret;
 +
 +   fd_submit->out_fence->kfence = req.timestamp;
 +
@@ -796,17 +809,13 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_ringbuffer_sp.c b/src/freedreno/drm/kgs
 +      if (fd < 0) {
 +         ERROR_MSG("Failed to create sync file for timestamp (%s)",
 +                   strerror(errno));
-+         goto fail;
++         return -1;
 +      }
 +
 +      fd_submit->out_fence->fence_fd = fd;
 +   }
 +
-+   if (fd_submit->in_fence_fd != -1)
-+      close(fd_submit->in_fence_fd);
-+
-+fail:
-+   return ret;
++   return 0;
 +}
 +
 +struct fd_submit *
