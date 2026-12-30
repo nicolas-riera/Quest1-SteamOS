@@ -148,11 +148,11 @@ static void test_pairinfo_payload(void) {
     check(n == 3 + TP_HDR_LEN + TP_PAIRINFO_LEN, "pairing-info request length = 55");
     check(out[0] == TP_REQ_PAIR, "pairing-info request: req_type 1 (= pkt_id)");
     check(out[2] == TP_PAIRINFO_LEN, "pairing-info request: data length 32");
-    check(out[3 + 0x13] == TP_TAG_PAIR_PDK, "pairing-info request: tag 0x1d (with PDK)");
+    check(out[3 + 0x13] == TP_TAG_PAIR_PDK, "pairing-info request: pkt_id 0x11 (with PDK)");
 
     size_t n0 = tp_build_pairinfo_req(out, sizeof out, 0x07, payload, 0, TP_TAG_OFF_Q3);
     check(n0 == n && out[3 + 0x13] == TP_TAG_PAIR_NOPDK,
-          "pairing-info request: tag 0x11 (no PDK)");
+          "pairing-info request: pkt_id 0x1d (no PDK)");
 }
 
 static void test_parse_reply(void) {

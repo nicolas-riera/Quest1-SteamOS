@@ -1915,6 +1915,61 @@ functions `get_public_key 0x3948`, `pair_ecdh 0x3abc`, `ecdh-no-pdk 0x3ac6`, key
 ladder `0x9890`, a24-mul `0xbba0`, CCM key-load `0x9084`, CCM decrypt `0x9198`, CCM nonce-set `0x904c`, PDK store
 `0x38e8`, DM dispatch `0x822c`, arm-pairing `0x3894`.
 
+### 2026-12-30 (cont.): the host transport is pure SPI — the whole handshake runs with no SWD and no flash [I]
+
+Both sides of the wire are now mapped, and they agree byte-for-byte. The controller's SPL reads the DM packet as
+`byte0 = (pkt_id<<1)|class`, `byte1` = sub-framing (skipped), payload from `byte2`; the Quest 1 MCU's DM packet
+builder `FUN_00010bc8` writes exactly that (`ctx+0x27a = (pkt_id&0x3f)<<1 | class`, `ctx+0x279 = framing`, payload
+at `ctx+0x27c`). So the Quest 1 MCU already contains the relay we need; the host only has to feed it the two SPL
+packets and read one reply. Confirmed against both firmwares (`q1-syncboss.bin` in `~/q1ghidra`, the elk SPL in
+`~/splghidra`).
+
+**The relay is reachable over the ordinary SPI command channel — no SWD for the handshake.** Two host-command
+dispatchers forward a DM payload to the connected controller through `FUN_00012440` → the DM TX ring → the queue
+worker `FUN_00012604` → `FUN_00010f44` (class 1) / `FUN_00010fbc` (class 0) → `FUN_00010bc8`:
+
+- SPI op **`0x8f`** via dispatcher A (`FUN_00000c6c`) calls `FUN_00012440(type 0 → class 1)` — the read-with-reply
+  class, for **get_public_key** (on-air header byte `0x25`).
+- SPI op **`0x8f`** via dispatcher B (`FUN_00005834`), or op **`0xe2`** (rate-guarded), calls
+  `FUN_00012440(type 1 → class 0)` — the command class, for **pair_ecdh** (on-air header byte `0x22`).
+- Both send paths gate on the DM link being connected (`ctx+0x278 == 0` and the link-state accessor
+  `FUN_00011c70`), which the op-`0xc8` connect already satisfies for the 24 s the link holds.
+
+**The reply comes back up as an SPI notification.** The DM-RX callbacks push received data to the host via
+`FUN_00013324([op][sub][len][payload])`: the controller's 32-byte public key arrives as op **`0x90`** (41 bytes,
+built by `FUN_00011f0c` → `FUN_000041d4`, length `0x29`); generic received pairing data arrives as op **`0x8f`**
+(`FUN_00011ec0` → `FUN_000041e0`). So the host reads the controller pubkey off the normal `/dev/syncboss0` stream,
+tagged by reg id — no SWD read needed (as earlier sessions already found for reg `0x8f`/`0x90`).
+
+**The full host-driven loop, all over SPI:**
+1. DM-connect the advertising Touch Plus (op `0xc8` / `FUN_00012b50`) — works, 24 s window.
+2. Host → op `0x8f` (dispatcher A, type 0), pkt_id `0x12`, body = our 32-byte X25519 public key.
+3. Controller → host op `0x90` (41 bytes); take the 32-byte controller public key.
+4. Host: `shared = X25519(host_priv, ctrl_pub)`, `K = shared[0:16]`; AES-CCM-encrypt the 20-byte pairing-info
+   (`[4-byte prefix][16-byte PDK]`, 4-byte MIC, an 8-byte nonce we pick).
+5. Host → op `0x8f` (dispatcher B, type 1) or op `0xe2`, pkt_id `0x11`, body = `[8-byte nonce][24-byte ct+MIC]`.
+   The controller decrypts, stores the PDK as its link key, and runs its real connect.
+6. Inject the same PDK into the Quest 1 whitelist so the Touch Plus reconnects via beacon like a Quest 2
+   controller. No flash by us — the controller writes its own key, as in a genuine Quest 3 pairing.
+
+**The host crypto is confirmed correct against the controller's own firmware.** The CCM construction in
+`tools/headset-dev/touchpair/` (nonce = `[5 zero bytes][8-byte nonce]`, 1-byte AAD `0x00`, 4-byte MIC, KEK =
+`shared[0:16]` with no KDF) matches the SPL's CCM driver (`FUN_00009198` / `FUN_0000904c`) exactly — the earlier
+"to confirm on hardware" note is now firmware-confirmed, and two independent images (the Quest 3 headset and the
+Touch Plus SPL) give the same construction. One correction this pass: the with-PDK / no-PDK pkt_ids were swapped
+in `tp_proto.h` — the SPL dispatch is unambiguous, **pkt_id `0x11` (header `0x22`) carries the per-device key**
+(`FUN_000038e8(plaintext, 0)` stores `plaintext[4:20]`), pkt_id `0x1d` (header `0x3a`) is the no-PDK variant
+(stores the shared secret). Fixed, with the test updated; the full `touchpair` suite passes (32/32).
+
+**One offset left to pin, with a deterministic fallback.** The pure-SPI op-`0x8f` body is `[19-byte DM header][payload]`
+and the queue worker extracts the pkt_id from that header (likely offset 16, i.e. SPI arg byte `0x11`); that single
+byte offset wants a 2-minute live check (send get_public_key, watch for the op-`0x90` reply) or a little more ring
+RE. If it is fiddly, the SWD harness calls `FUN_00010f44(framing, pkt_id, len, payload)` (class 1, pkt_id `0x12`)
+and `FUN_00010fbc(...)` (class 0, pkt_id `0x11`) directly — they set the header bytes deterministically and
+self-gate on the link, bypassing the ring. Either way the key injection and whitelist add stay as before
+(`FUN_0000eb1c` live CCM key, `FUN_000040d8` whitelist). Next: assemble the SPI driver for the loop and run the
+first live pairing with the Touch Plus in pairing mode.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the

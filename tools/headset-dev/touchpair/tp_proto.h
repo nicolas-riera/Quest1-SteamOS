@@ -14,7 +14,7 @@
  *   4. plaintext = [4-byte FICR-id header][16-byte PDK]
  *      ciphertext = AES-128-CCM(KEK, nonce, plaintext) + 4-byte MIC
  *      payload = [8-byte nonce][24-byte ciphertext]            (32 bytes)
- *   5. send payload                                       (req_type 1, tag 0x1d, or 0x11 no-PDK)
+ *   5. send payload                              (req_type 1, pkt_id 0x11 with-PDK, or 0x1d no-PDK)
  *   6. on success the 16-byte PDK is the per-device link key.
  */
 #ifndef Q1_TOUCHPAIR_TP_PROTO_H
@@ -23,10 +23,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Response-matching tags, carried in the 20-byte request header. */
-#define TP_TAG_PUBKEY      0x12  /* public-key request/response            */
-#define TP_TAG_PAIR_PDK    0x1d  /* pairing info, with a per-device key     */
-#define TP_TAG_PAIR_NOPDK  0x11  /* pairing info, no per-device key         */
+/* DM/SPL pkt_id values (the endpoint the controller dispatches on). The
+ * on-air packet header byte 0 = (pkt_id << 1) | class_bit, class 1 =
+ * read-with-reply, class 0 = command; byte 1 is DM sub-framing (the
+ * controller skips it), payload from byte 2. Confirmed from the controller's
+ * own SPL dispatch (FUN_0000822c) and the Quest 1 MCU packet builder
+ * (FUN_00010bc8), 2026-12-30 — which fixed an earlier with/no-PDK swap. */
+#define TP_TAG_PUBKEY      0x12  /* get_public_key, class 1 -> header byte 0x25 */
+#define TP_TAG_PAIR_PDK    0x11  /* pair_ecdh, with per-device key, class 0 -> header 0x22 */
+#define TP_TAG_PAIR_NOPDK  0x1d  /* ecdh, no per-device key, class 0 -> header 0x3a */
 
 /* Offset of the tag byte inside the 20-byte header. The firmware versions
  * differ by one: Quest 2/3 use 0x13, the Quest 1 primitive (FUN_00012440)
@@ -73,8 +78,9 @@ void tp_derive_kek(uint8_t kek[16], const uint8_t shared_secret[32]);
 
 /* Build the 32-byte pairing-info payload: [8-byte nonce][CCM(KEK, header||PDK)+MIC].
  * The CCM nonce is [5 zero bytes][the 8-byte nonce] and the AAD is a single
- * 0x00 byte, matching the nRF CCM peripheral's BLE-style use (to confirm on
- * hardware). Returns 0 on success. */
+ * 0x00 byte: the nRF52 CCM peripheral's BLE-CCM* use (4-byte MIC, L=2, packet
+ * counter and direction 0, the 8 nonce bytes as the IV), confirmed from the
+ * controller's SPL (FUN_00009198 / FUN_0000904c, 2026-12-30). Returns 0. */
 int tp_build_pairinfo_payload(uint8_t out[TP_PAIRINFO_LEN],
                               const uint8_t shared_secret[32],
                               const uint8_t ficr_hdr[TP_FICR_HDR_LEN],
