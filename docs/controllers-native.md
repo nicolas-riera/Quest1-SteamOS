@@ -1970,6 +1970,29 @@ self-gate on the link, bypassing the ring. Either way the key injection and whit
 (`FUN_0000eb1c` live CCM key, `FUN_000040d8` whitelist). Next: assemble the SPI driver for the loop and run the
 first live pairing with the Touch Plus in pairing mode.
 
+### 2026-12-30 (cont.): live — the correct on-air header `0x25` sent, link held, still no reply: the wall is the responder's activation, not the framing [V]
+
+With the Touch Plus held in pairing mode, over SWD (no flash): DM-connect (`FUN_00012b50`, R0=0), engage
+(`FUN_00001ffc`, secure forced 0, R0=0), then — for the first time on the **correct endpoint** — `get_public_key`
+sent as `FUN_00010f44(framing=0, pkt_id=0x12)`, which hardcodes class 1 and so puts the on-air header byte at
+exactly `0x25`, the controller SPL's read-with-reply `get_public_key` case. The send was accepted (R0=1) and the
+link **held** (conn-state oscillating `0x1077d`/`0x10989` for the whole watch, no drop). **But the controller sent
+no reply** — no reg `0x8f`/`0x90`, no 32-byte public key.
+
+This is a clean negative that **rules out the framing**: every earlier "no reply" could be blamed on the wrong
+pkt_id/class (the sweeps used pkt_ids 0–7 → headers `0x01`–`0x0f`, and the `FUN_00012440` sends used req_type 0 →
+header `0x01`); this one used the firmware-confirmed `0x25` and still drew silence. So the blocker is not the
+packet shape — it is that **the SPL's ECDH responder is not active in the state we reach**. The leading
+hypothesis: the ECDH code (`get_public_key` `0x3948`, dispatch `0x822c`) lives in the elk **SPL**
+(bootloader/radio, base `0x2100`), and a controller in ordinary pairing mode is running elk-**app** (base
+`0x14000`), whose DM dispatch does not serve `0x25`. Reaching the SPL responder likely needs the controller put
+into its SPL/DM mode first — a "reset to DM" step (which Meta's `syncboss_input_tool` exposes as `--reset-to-dm`).
+The next question, under RE now (no headset): what arms the SPL's "SPL (DM) started" / `FUN_00003894`, whether a
+pairing-mode controller runs the SPL dispatch at all, whether elk-app has its own request/reply ECDH responder
+distinct from the app-command dispatch `FUN_00028500`, and whether the Quest 3 host issues a device-mode change
+before its pubkey. The run was clean: SWD detached, MCU `SYSRESETREQ`, tracking/HAL/monado active after, logs with
+the controller address shredded.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
