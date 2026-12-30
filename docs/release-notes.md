@@ -36,6 +36,7 @@ and small things that belong together in one line. A release's text shows the li
 - **More of the graphics chip for games**: what the headset does by itself to keep the picture still as you turn your head takes a quarter less of it
 - **Curse of Ra**, a language of the PC app, in hieroglyphs
 - **For Unity games on the headset**: `QUEST1_SNDSIM=1 %command%` in a game's launch options lets its Steam Audio simulation rest, which took nearly a whole core; Budget Cuts' lobby went from 22 to 24-26 pictures a second
+- **Battery and side on the controllers**: with the dashboard open, each Touch or Windows Mixed Reality controller shows which hand it is and its charge on its own handle
 
 ## Fixes
 
@@ -122,7 +123,7 @@ and small things that belong together in one line. A release's text shows the li
 - More memory for everything: Steam's and SteamVR's menus, and a program of ours that keeps watch, held some that they never used
 - SteamVR no longer ends now and then, back at its start, as a game starts while another application closes
 - During a game, Steam's notifications (a low battery's too), the sign that somebody watches, floating windows, the volume's bar and the distance between the lenses show again, and SteamVR's "Next up" no longer stays over a game that has started
-- Encore: no more large broken blocks in the picture for a moment after a game has stood still
+- Encore: large broken blocks in the picture for a moment after a game has stood still are rarer; Gorilla Tag still shows some
 - No more small black dots in the sky as SteamVR's home gives way to a game
 - Encore: a large game started right after another one, such as Gorilla Tag, is no longer ended for lack of memory as it loads
 - Encore: the view no longer trembles in games while the screens run at 80, 90 or 104 Hz, above all as they load
@@ -143,3 +144,5 @@ and small things that belong together in one line. A release's text shows the li
 - PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
 - Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
 - Encore: games built with older tools, ports of old PC games and some games played with others no longer end at a call of Android that was missing
+- A PC game that tracks hands no longer takes a hand that holds a controller for a free one each time a finger moves
+- With the hands, menus and windows scroll: pinch the thumb and the middle finger, then move up or down; let go while moving and the page goes on, any pinch stops it
