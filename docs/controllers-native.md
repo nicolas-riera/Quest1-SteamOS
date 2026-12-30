@@ -1649,6 +1649,21 @@ tracking is beacon-mode, so whether the HAL enumerates and reads it after `oculu
 the connect path (`0xc8`) instead of the pair path (`0xca`) — more reverse-engineering of the pair flow, but a pure
 software fix with no SWD at runtime.
 
+A closer read of `update_target_userdev` sharpens this and points route (B) at one concrete lever. The function does
+**not** choose pair-or-connect up front: it **always tries the DM-connect (op `0xc8`) first** (at file `0x18c34`), and
+only falls through to the pair (op `0xca`, at `0x18d84`) when the connect's out-parameter comes back "not connected"
+(`cbz w0, 18d48` after the `0xc8` call, then `ldr w7,[sp,#8]; cbz w7, <0xca>`). So the HAL *wants* to connect first;
+the `result 2` from the probe means the `0xc8` connect **failed for the Touch Plus and it fell through to the pair**.
+
+That is the opposite of the SWD probe, where the same `0xc8` (`FUN_00012b50`) returns 0 and connects. The most likely
+difference: the SWD probe **enters DM mode first** (`FUN_000123f8`) and stops beacon mode (the `q1-pair-hal hold`),
+whereas `FUN_00012b50` returns `-22` when the MCU is not in DM mode. The probe here issued `pair` with the MCU still in
+beacon mode (serving the three connected Quest 2 controllers), so the HAL's `0xc8` could not connect and dropped to the
+`0xca` pair the MCU refuses. The next test is therefore pure software, no SWD: deploy the type entry, **stop beacon
+mode and enter DM** (as the pairing flow does), and see whether the HAL's own `0xc8` then connects the Touch Plus —
+tracing the MCU commands (`sbtrace`) to watch the `0xc8` result directly. If it connects, the whole path is the HAL's,
+no flash and no runtime SWD.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
