@@ -425,7 +425,7 @@ if [ -n "$VKSRC" ]; then
 	# copy of the shim would find the hybris loader already initialized by the first one
 	gcc -std=gnu11 -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden \
 		-Wl,-soname,libvulkan.so.1 -Wl,-z,nodelete -o $V/libvulkan.so.1 \
-		"$VKSRC/quest1_vkshim.c" "$VKSRC/quest1_wsi_x11.c" -ldl -lpthread -lxcb -lxcb-shm
+		"$VKSRC/quest1_vkshim.c" "$VKSRC/quest1_vkshim_bc.c" "$VKSRC/quest1_wsi_x11.c" -ldl -lpthread -lxcb -lxcb-shm
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -o $V/libquest1_vkredirect.so "$VKSRC/quest1_vkredirect.c" -ldl
 	# FEX drops LD_PRELOAD. This audit library keeps a FEX guest on a usable thread pointer.
 	if [ -f "$VKSRC/../fextls/quest1_fextls.c" ]; then
