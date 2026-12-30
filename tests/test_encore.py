@@ -1594,6 +1594,7 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
     exe = build_native('#include "encore/prepare.h"\n#include <cstdio>\n' + r"""
     int main(int, char** v) {
         std::printf("%d%d\n", encore::may_prepare("7", v[1], v[1]), encore::may_prepare("7", nullptr, v[1]));
+        if (*v[2] == '?') std::printf("%d%d\n", encore::nobody_wears(std::string(v[1]) + "/unworn"), encore::nobody_wears(v[1]));
         for (const auto& w : encore::prepare_words("/g/org.a.b/7", "org.a.b", v[2], "/d", 5)) std::puts(w.c_str());
     }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
 
@@ -1602,6 +1603,7 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
 
     assert run() == ["11", "--prepare", "--game", "/g/org.a.b/7", "--package", "org.a.b", "--parent-pid", "5", "--log", "/d/logs/org.a.b.prepare.log"]
     assert run("me")[-2:] == ["--account", "me"]
+    assert run("?")[1] == "01"  # (Monado's file is there while nobody wears the headset)
     (tmp_path / "encore-game").write_text("42\n")
     assert run()[0] == "11"  # it was killed, and left its file
     (tmp_path / "42").mkdir()
@@ -1610,6 +1612,10 @@ def test_an_installation_does_what_the_first_start_would(build_native, tmp_path)
         (tmp_path / "42/cmdline").write_bytes(b"".join(w.encode() + b"\0" for w in words))
         assert run()[0] == may + "1", words
     cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    # all the games after an update: only while nobody looks, and without keeping a game that was just installed waiting
+    assert "(wanted || encore::nobody_wears()) && encore::may_prepare(id)" in cli and "prepare_one(here, one, !id.empty());" in cli
+    one = cli[cli.index("void prepare_one("):cli.index("\nint prepare(")]
+    assert one.index("if (!may()) continue;") < one.index('"prepare.lock"') < one.rindex("if (!may()) continue;") < one.index("process.spawn(") and cli.count('"prepare.lock"') == 1
     for done in ("int install(", "int add("):  # the store's games and those the user brought, once told that they are there
         body = cli[cli.index(done):]
         assert body.index('say({{"ok", true}') < body.index('spawn_alone(paths::executable().string(), {"prepare", ') < body.index("\n}\n")

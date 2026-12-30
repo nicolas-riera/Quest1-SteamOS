@@ -41,6 +41,13 @@ inline bool may_prepare(const std::string& id, const char* runtime = std::getenv
   for (std::size_t at = 0; at < line.size(); at += words.back().size() + 1) words.emplace_back(line.c_str() + at);
   return words.size() < 3 || words[0].find("encore-cli") == std::string::npos || words[1] != "play" || words[2] == id;
 }
+// Whether nobody wears the headset: Monado keeps this file meanwhile. All the games at once, after an update of the engine, wait for that: with the converter at
+// work the view fell from 90 pictures a second to 69-84, whatever its priority (2026-12-30: 315 to 566 late in 22 s, none without it). A game that was just
+// installed does not wait: somebody wants to play it.
+inline bool nobody_wears(const std::filesystem::path& unworn = "/tmp/quest1-unworn") {
+  std::error_code none;
+  return std::filesystem::exists(unworn, none);
+}
 // The engine's arguments. `account`: as for a start, empty without one.
 inline std::vector<std::string> prepare_words(const std::filesystem::path& game, const std::string& package, const std::string& account,
                                               const std::filesystem::path& data, int parent) {

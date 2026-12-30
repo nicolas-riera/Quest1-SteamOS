@@ -1620,6 +1620,8 @@ verified, once for each version of a game. YouTube VR has 16 MB of it, Virtuoso 
 
 - **One at a time** (`locks/prepare.lock`): two at once left 124 MB available. Venture's converter may take 2 GB, and took 1.8 for YouTube VR. `encore-setup.py` gives it 640 MB (`CONVERTER_HEAP`): 553 in use, 66 s instead of 63, and never less than 768 MB available [M].
 - **It gives way to another game**: it ends within 2 s when one starts, its converter too, which is the engine's grandchild and first went on alone with its 550 MB; it begins again after that game.
+- **All the games at once, after an update of the engine, wait until nobody wears the headset** (2026-12-30). With the converter at work the view fell from 90 pictures a second to 69 to 84 for minutes, 315 to 566 of them late in 22 s, and none late once it had
+  ended [M]: its priority keeps it off the CPU's time, not off the memory's. It stops when the headset is put on and begins again after. A game that was just installed is prepared at once, as somebody waits for it. All of them give way to a stream and to a Windows game too.
 - **A game uninstalled meanwhile** leaves nothing of it.
 - A start of the game itself before the end waits for what is left, as before.
 
