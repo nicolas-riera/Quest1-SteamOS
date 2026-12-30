@@ -4,7 +4,7 @@
 // from its own texture, begins; with the head where the frame was drawn for, and turned away from there by up to 3 degrees. The whole way that a
 // warp goes: the panel by its draw, the frame's buffer with the hole that the layer leaves, the bent and turned grid, its cells' lists
 // (quest1_warp_soa.h, q1_page_split) and the committed shader, on any Vulkan device (Mesa's software one will do; without one it says so and
-// passes). A flat gray panel has to come out as one gray.
+// passes). A flat gray panel has to come out as one gray, an opaque one and one that lets a little through (0.97; SteamVR's settings do).
 // Build: gcc -std=gnu11 -O2 test_page_join.c -o test_page_join -lm -ldl
 #include <stdio.h>
 #if !defined(__linux__) || !__has_include(<vulkan/vulkan.h>)
@@ -40,7 +40,7 @@ panel(float yaw, float pitch, float roll, bool curved, struct q1d_page_half *p)
 
 //! The frame's buffer: the panel, but for the hole that quest1_pagecut.c leaves (qpg_hole). Nothing around it
 static void
-draw_frame(const struct q1d_page_half *p, uint8_t *out)
+draw_frame(const struct q1d_page_half *p, uint8_t alpha, uint8_t *out)
 {
 	const int x0 = (int)ceilf(p->rect[0] * EW) + 2, y0 = (int)ceilf(p->rect[1] * EH) + 2;
 	const int x1 = (int)floorf(p->rect[2] * EW) - 2, y1 = (int)floorf(p->rect[3] * EH) - 2;
@@ -51,7 +51,7 @@ draw_frame(const struct q1d_page_half *p, uint8_t *out)
 			if (!(x >= x0 && x < x1 && y >= y0 && y < y1) && q1_page_uv(p, ((float)x + 0.5f) / EW, ((float)y + 0.5f) / EH, uv, NULL) &&
 			    uv[0] > 0 && uv[0] < 1 && uv[1] > 0 && uv[1] < 1) {
 				memset(out + 4 * (y * EW + x), GRAY, 3);
-				out[4 * (y * EW + x) + 3] = 255;
+				out[4 * (y * EW + x) + 3] = alpha;
 			}
 		}
 	}
@@ -64,16 +64,20 @@ main(int argc, char **argv)
 	if (!gpu_open()) {
 		return 0;
 	}
-	VkImage frame_img, page_img;
+	VkImage frame_img, page_img[2];
 	const VkImageUsageFlags read = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-	VkImageView frame_view = image(EW, EH, read, &frame_img), page_view = image(16, 16, read, &page_img);
-	for (int i = 0; i < 16 * 16; i++) {
-		memset(up + 4 * i, GRAY, 3);
-		up[4 * i + 3] = 255;
+	VkImageView frame_view = image(EW, EH, read, &frame_img), page_view[2];
+	static const uint8_t alphas[2] = {255, 247};
+	for (int k = 0; k < 2; k++) {
+		page_view[k] = image(16, 16, read, &page_img[k]);
+		for (int i = 0; i < 16 * 16; i++) {
+			memset(up + 4 * i, GRAY, 3);
+			up[4 * i + 3] = alphas[k];
+		}
+		fill(page_img[k], upload, 16, 16);
 	}
-	fill(page_img, upload, 16, 16);
 	for (uint32_t i = 0; i < 4; i++) {
-		bind(i, i ? edged : border, i == 2 ? page_view : frame_view);
+		bind(i, i ? edged : border, i == 2 ? page_view[0] : frame_view);
 	}
 	// the shader for the cells across the panel's rectangle (constant 1), and for those in it
 	const VkShaderModule vs = module(q1_compose_vert_spv, sizeof(q1_compose_vert_spv)), fs = module(q1_page_frag_spv, sizeof(q1_page_frag_spv));
@@ -83,13 +87,16 @@ main(int argc, char **argv)
 	static const float looks[][3] = {{0, 0, 0}, {6, -4, 0}, {-9, 5, 2}, {14, 2, -5}};
 	static const float turns[][3] = {{0, 0, 0}, {0.3f, 0, 0}, {1, 0.4f, 0}, {-2, 0.5f, 0.3f}, {3, -1.5f, 0.5f}, {0.5f, 3, 0}, {0, -1, 3}};
 	int fails = 0, run = 0, worst = 255;
-	for (unsigned l = 0; l < 2 * sizeof(looks) / sizeof(looks[0]); l++) {
+	for (unsigned l = 0; l < 4 * sizeof(looks) / sizeof(looks[0]); l++) {
+		const float *look = looks[l / 4];
+		const int through = l >> 1 & 1;
 		struct q1d_page_half p;
-		if (!panel(looks[l / 2][0], looks[l / 2][1], looks[l / 2][2], l & 1, &p)) {
+		if (!panel(look[0], look[1], look[2], l & 1, &p)) {
 			fprintf(stderr, "no such panel: %u\n", l);
 			return 1;
 		}
-		draw_frame(&p, up);
+		bind(2, edged, page_view[through]);
+		draw_frame(&p, alphas[through], up);
 		fill(frame_img, upload, EW, EH);
 		for (unsigned t = 0; t < sizeof(turns) / sizeof(turns[0]); t++) {
 			static float at[NV * 8], on[NV * 8];
@@ -146,9 +153,9 @@ main(int argc, char **argv)
 			worst = darkest < worst ? darkest : worst;
 			if (bad || looked < 100000 || argc > 2) {
 				fails += bad || looked < 100000;
-				fprintf(stderr, "%s panel seen %.0f %.0f %.0f degrees aside, the head turned by %.1f %.1f %.1f: %d to %d for %d, %d values (%d in cells inside of the rectangle; %u across, %u inside)\n",
-				        l & 1 ? "bent" : "flat", (double)looks[l / 2][0], (double)looks[l / 2][1], (double)looks[l / 2][2], (double)turns[t][0],
-				        (double)turns[t][1], (double)turns[t][2], darkest, brightest, GRAY, bad, in_bad, edge / 6, in / 6);
+				fprintf(stderr, "%s %s panel seen %.0f %.0f %.0f degrees aside, the head turned by %.1f %.1f %.1f: %d to %d for %d, %d values (%d in cells inside of the rectangle; %u across, %u inside)\n",
+				        l & 1 ? "bent" : "flat", through ? "translucent" : "opaque", (double)look[0], (double)look[1], (double)look[2],
+				        (double)turns[t][0], (double)turns[t][1], (double)turns[t][2], darkest, brightest, GRAY, bad, in_bad, edge / 6, in / 6);
 				if (ppm && bad) {
 					FILE *f = fopen(ppm, "wb");
 					fprintf(f, "P6\n%d %d\n255\n", W, H);
@@ -162,7 +169,7 @@ main(int argc, char **argv)
 		}
 	}
 	if (fails) {
-		fprintf(stderr, "page join: a line in %d of %d pictures, down to %d for %d\n", fails, run, worst, GRAY);
+		fprintf(stderr, "page join: a line in %d of %d pictures, the darkest %d for %d\n", fails, run, worst, GRAY);
 		return 1;
 	}
 	printf("page join: %d pictures, one gray\n", run);

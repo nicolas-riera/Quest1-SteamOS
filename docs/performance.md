@@ -30,7 +30,11 @@ What it adds: 9 of the 1600 cells of a panel (0.5 % of its pixels) go to the oth
 What is ruled out: a gap between the two that opens as the head turns. The page's place is taken from the place in the frame's buffer, so both are turned by the same grid, with the same rotation, for each colour; a
 step to the side moves neither (the warp turns only).
 
-**On the headset** (2026-12-30, unworn, panels on, Steam's page made one gray, pictures of the panels with the warp turned by 20 angles from 0.1 to 2.6 degrees, pixels darker than the page with the page on both sides):
+**A panel that lets a little through** (SteamVR's settings) had a faint bright line there instead: 155 for 150 with an alpha of 0.97, taken for the test, in all of 56 pictures. The frame's part of the join was laid *over* the panel's
+own texture by its alpha, and at the join that is the same panel twice. The share that the frame has of it is its alpha against the panel's: `quest1_page_spv.h` takes that now, and the line is gone. For an opaque panel it is the same number.
+Only the shader of the cells across the rectangle changed, in the pixels where the frame and the texture meet; the headset's GPU time was not measured with it.
+
+**On the headset** (2026-12-30, before that last change, unworn, panels on, Steam's page made one gray, pictures of the panels with the warp turned by 20 angles from 0.1 to 2.6 degrees, pixels darker than the page with the page on both sides):
 
 | | Before | Now |
 | --- | ---: | ---: |

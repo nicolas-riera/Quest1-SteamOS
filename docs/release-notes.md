@@ -41,7 +41,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
 - A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
 - What a quick turn of the head uncovers at the edge of the view is no longer half as bright as the rest, in games, in a stream and in SteamVR
-- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned
+- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned, and no faint bright ones on SteamVR's settings
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
