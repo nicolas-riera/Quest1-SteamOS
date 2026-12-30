@@ -956,6 +956,8 @@ A block has at least 16 bytes for it, as on Android. It is there for 64-bit and 
 
 The games are as fast as before, the two engines in turn on one boot (old, new, new, old) [M, unworn]: Oculus First Contact 64 to 66, 64 to 66, 66 to 68, 65 to 67 pictures a second a minute after its start, SUPERHOT VR (demo) 69 to 70, 69, 68 to 69, 68 to 69, Beat Saber the same pictures in the same seconds, Hand Physics Lab 54 to 56, 54 to 56, 55 to 57, 51 to 53 (64 to 68 in the afternoon, with the old one: not explained).
 All 11 starts of First Contact on the new one ran, and none had such a write: the crash of the report has not come back with either engine.
+2026-12-30: 22 more starts of it, each over another game that was closing, with 139 MB available at the least: all ran. They lasted 30 s each, and the crash
+of the report came some 40 s after the start; only the logs of the last two are kept, without such a write. Who writes is still not known.
 
 ### What a file costs (2026-12-28)
 
