@@ -6,7 +6,12 @@ is set when that helper starts, not for Steam's whole session. The shim does not
 open the library: loading the fix that late switched the thread pointer and then
 segfaulted.
 """
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SHIM = (ROOT / "src/vklayer-steamvr/quest1_vkshim.c").read_text(encoding="utf-8")
@@ -61,7 +66,6 @@ def test_session_enables_the_vulkan_thunk_and_the_audit_fix():
     assert "fex-compat-tool.quest1-real" in STEAM
     assert 'if [ -z "${STEAM_COMPAT_FEX_CONFIG:-}" ]; then' in STEAM
     assert "STEAM_COMPAT_FEX_CONFIG=ThunksDB_Vulkan:1" in STEAM
-    assert '[ -x "$fexreal" ] && ! grep -q quest1-fextls "$fexreal"' in STEAM
     assert "QUEST1_VKSHIM_LAYER=none" in STEAM
     assert "/run/host/usr/local/lib/quest1-vk-steam" in STEAM
     assert "/run/host/usr/local/lib/quest1-fex-host" in STEAM
@@ -74,3 +78,75 @@ def test_session_enables_the_vulkan_thunk_and_the_audit_fix():
     assert "libquest1_fextls.so" in STEAM
     assert "libquest1_fextls.so" in NATIVE
     assert "LD_AUDIT=/usr/local/lib/libquest1_fexaudit.so" not in STEAM
+
+
+@pytest.fixture
+def steam_start(tmp_path):
+    """One start of Steam, as far as the FEX tool goes: steam-q1's own lines, on a tool in a temporary folder."""
+    if os.name == "nt" or not shutil.which("bash"):
+        pytest.skip("needs a POSIX shell")
+    begin, end = STEAM.index("\tfextool=$S/"), STEAM.index("\t# Proton's pressure-vessel hides host")
+    tool = tmp_path / "steamapps/common/FEX-Emu/fex-compat-tool"
+    tool.parent.mkdir(parents=True)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+
+    def start(without=None):
+        """without: a program that writes half of its output and fails, as on a full disk"""
+        for p in broken.iterdir():
+            p.unlink()
+        if without:
+            half = 'for to; do :; done; echo "#!/bin/sh" > "$to"; exit 1' if without == "cp" else 'echo "#!/bin/sh"; exit 1'
+            (broken / without).write_text("#!/bin/sh\n%s\n" % half)
+            (broken / without).chmod(0o755)
+        subprocess.run(["bash", "-c", STEAM[begin:end]], check=True, timeout=30, stderr=subprocess.DEVNULL if without else None,
+                       env={"S": str(tmp_path), "PATH": "%s:%s" % (broken, os.environ["PATH"])})
+
+    return tool, start
+
+
+def valve_gives(tool, version):
+    """Steam writes a file beside, then moves it."""
+    new = tool.with_name("download")
+    new.write_text('#!/bin/sh\necho "%s ${STEAM_COMPAT_FEX_CONFIG:-without} $*"\n' % version)
+    new.chmod(0o755)
+    new.replace(tool)
+
+
+def says(tool):
+    env = {k: v for k, v in os.environ.items() if k not in ("STEAM_COMPAT_FEX_CONFIG", "LD_AUDIT")}
+    return subprocess.run([str(tool), "run", "a game"], capture_output=True, text=True, timeout=30, env=env).stdout.strip()
+
+
+def test_steams_newest_fex_tool_is_the_one_that_runs(steam_start):
+    tool, start = steam_start
+    start()  # no x86 game was installed yet
+    assert not list(tool.parent.iterdir())
+    valve_gives(tool, "first")
+    start()
+    assert says(tool) == "first ThunksDB_Vulkan:1 run a game"
+    start()
+    assert says(tool) == "first ThunksDB_Vulkan:1 run a game"
+    valve_gives(tool, "second")
+    start()
+    assert says(tool) == "second ThunksDB_Vulkan:1 run a game"
+    start()
+    assert says(tool) == "second ThunksDB_Vulkan:1 run a game"
+    tool.unlink()  # Steam removes its own files, and brings the tool back later
+    start()
+    assert not tool.exists()
+    valve_gives(tool, "third")
+    start()
+    assert says(tool) == "third ThunksDB_Vulkan:1 run a game"
+    assert sorted(p.name for p in tool.parent.iterdir()) == ["fex-compat-tool", "fex-compat-tool.quest1-real"]
+
+
+@pytest.mark.parametrize("without", ["cp", "cat"])
+def test_a_half_written_file_is_never_the_fex_tool(steam_start, without):
+    tool, start = steam_start
+    for version in ("first", "second"):
+        valve_gives(tool, version)
+        start(without)
+        assert says(tool) == version + " without run a game"
+        start()
+        assert says(tool) == version + " ThunksDB_Vulkan:1 run a game"

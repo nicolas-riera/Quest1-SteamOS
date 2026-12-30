@@ -87,13 +87,18 @@ if [ "${QUEST1_STEAM_VR:-0}" = 1 ]; then
 	fextool=$S/steamapps/common/FEX-Emu/fex-compat-tool
 	fexreal=$fextool.quest1-real
 	if [ -x "$fextool" ]; then
-		if ! grep -q quest1-fextls "$fextool" && [ ! -e "$fexreal" ]; then
-			cp -p "$fextool" "$fexreal" || true
+		# Without the marker it is Valve's, at the first start or after Steam updated or
+		# repaired it: that one is kept from now on, in place of the older (2026-12-30: an
+		# update went back to the script of the first day). Copied beside, then moved: when
+		# the copy fails, Valve's new script stays where it is and runs without the wrapper.
+		ours=1
+		if ! grep -q quest1-fextls "$fextool"; then
+			cp -p "$fextool" "$fexreal.new" && mv -f "$fexreal.new" "$fexreal" || ours=
 		fi
 		# Rewrite the wrapper on each Steam start. A wrapper already marked
 		# quest1-fextls would otherwise keep an older copy.
-		if [ -x "$fexreal" ] && ! grep -q quest1-fextls "$fexreal"; then
-			cat > "$fextool.quest1-new" <<'WRAP'
+		if [ -n "$ours" ] && [ -x "$fexreal" ] && ! grep -q quest1-fextls "$fexreal"; then
+			if cat > "$fextool.quest1-new" <<'WRAP'
 #!/bin/sh
 # quest1-fextls: LD_AUDIT for this FEX helper only.
 real=$(dirname "$0")/fex-compat-tool.quest1-real
@@ -124,7 +129,9 @@ export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/run/host/usr/local/lib/qu
 export QUEST1_VKSHIM_LAYER=none
 exec "$real" "$@"
 WRAP
-			chmod 755 "$fextool.quest1-new" && mv "$fextool.quest1-new" "$fextool"
+			then
+				chmod 755 "$fextool.quest1-new" && mv -f "$fextool.quest1-new" "$fextool"
+			fi
 		fi
 	fi
 	# Proton's pressure-vessel hides host /system, /vendor and /apex. libhybris loads the
