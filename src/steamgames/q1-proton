@@ -39,6 +39,8 @@ def settings(free_mb):
         "QUEST1_COMPAT_FAKE_EXTS": "VK_KHR_timeline_semaphore,VK_EXT_extended_dynamic_state3,VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_display_control",
         "DXVK_CONFIG": "d3d11.disableMsaa = True;dxvk.numCompilerThreads = 2;dxvk.numShaderCompilerThreads = 2",
         "PROTON_DXVK_D3D8": "1",
+        # XNA games (Proton runs them on FNA) take SDL's Vulkan first, and Terraria then waits for ever before its window is shown (2026-12-30)
+        "FNA3D_FORCE_DRIVER": "OpenGL",
         # a helper for launchers' windows: 144 MB beside a game (2026-12-26)
         "PROTON_USE_XALIA": "0",
         # two more that a VR game does nothing with: Unity's crash reporter (x86, so with a translator of its own) and the screen keyboard

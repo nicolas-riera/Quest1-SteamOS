@@ -202,6 +202,16 @@ The BC part now sees that mapping too (`test_bc_map.c`, against a made-up driver
 `main` merged: 841 copies, none left as it was, and the textures look right. Loading is a little slower, as they are now rewritten. The game still
 shows 32 to 35 pictures a second.
 
+## Terraria: OpenGL for XNA games (2026-12-30)
+
+Terraria's Windows build (105600, 32-bit, XNA) runs on FNA, which Proton has in the place of Microsoft's XNA. FNA's list of drivers is SDL's GPU interface (Vulkan), then
+Direct3D 11, then OpenGL (`FNA3D.c`), and it keeps the first one that says it works. With Vulkan the game stopped before its window was shown; where it waits is not known
+yet. With `FNA3D_FORCE_DRIVER=OpenGL`, on Freedreno ([steam-gpu.md](steam-gpu.md)), it is played: the owner, worn, found its picture right. So the tool asks for OpenGL,
+and a game's launch options still win (`FNA3D_FORCE_DRIVER=D3D11 %command%`).
+
+On the headset, its menu, nobody wearing it: the window is black for about 2 min 30 s while the game loads, then 22.7 pictures a second. The game's main thread runs 71 % of
+the time on one of the fast CPUs, and the GPU is busy for a quarter of it at 257 MHz: it is not the GPU that limits it.
+
 ## Not for this GPU
 
 - **Direct3D 12:** vkd3d-proton needs Vulkan 1.3 and descriptors that can be updated after binding, which do not work here ([vulkan13.md](vulkan13.md)). Most
