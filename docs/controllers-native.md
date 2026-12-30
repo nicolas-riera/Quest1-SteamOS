@@ -1507,6 +1507,28 @@ A caveat on the fingerprint test: searching `elk-app` (and `deerfly-app`) for th
 search finds nothing in `q3-syncboss` either, because its X25519 runs in the CC310 hardware, so a null result does not prove the controller lacks ECDH. It
 only moves the question to whether the controller's MCU has a CryptoCell, which these images do not settle.
 
+### 2026-12-30 (cont.): the pessimism was wrong — the controller's ECDH responder was being judged by the wrong handler [V/I]
+
+Re-reading the controller's packet dispatch overturned the "the Touch Plus ignores the ECDH pubkey" conclusion. `elk-app`'s `FUN_00028500` switches on
+**payload byte 0** — the application opcode — with cases `{5,6,9,0x13,0x15,0x16,0x19,0x1a,0x20,0x28,0x34…,0x97,0x9b,0x9d,0xa0,0xa1}`. But a secure-pairing
+request is not an application command: the Quest 3's request primitive (`FUN_00045eec`) builds a packet whose first 20 bytes are a header (byte 0 = 0) with the
+tag at offset `0x13`. Fed to `FUN_00028500`, byte 0 = 0 falls under its "< 5 → return 0" guard, so it is ignored **whatever the tag is**. In other words
+`FUN_00028500` is the application-command dispatch, not the request/reply responder; the ECDH tags (`0x12`/`0x1d`/`0x11`) are handled a layer up, by the
+handler that parses the 20-byte header and reads the tag, which then calls `FUN_00028500` only for application-command tags. Since a Quest 3 does pair Touch
+Plus controllers, that responder exists. The earlier "no reply to the pubkey" was the request never reaching it, not the controller lacking ECDH — so the
+pessimistic "no-flash is probably infeasible" is **withdrawn**. Host-driven ECDH is back on the table.
+
+Comparing the two request primitives at the struct level: the Quest 3 `FUN_00045eec(req_type, dev, header, data, len)` enqueues a 273-byte element
+`[req_type][dev][len][20-byte header][data ≤0xfa]` into a ring and kicks a transmit worker; the reply is tracked by the tag at `header[0x13]` with a 1000 ms
+timeout and sent to the connected device's **handle** (`param_2`). The Quest 1 twin `FUN_00012440` is the same shape but copies only a **19-byte** header
+(`param_3[0..18]`, tag at `[0x12]`) — it drops byte `0x13` — and enqueues into its own ring with a smaller payload cap. The on-air bytes can be matched by
+shifting the tag, so the packet is not the obstacle. Two things remain unverified and either could explain the controller's silence: the **device handle**
+(the Quest 3 sends to the real connection handle; our sends used `dev=0`, never confirmed to be the fresh connection's handle) and **which pkt-id/handler the
+responder listens on** (the request must land on the responder, not the application dispatch). Resolving these — by force-disassembling the controller's
+request/reply responder, or by a live sweep of pkt-ids with the real handle and the byte-exact framing — is the continuing no-flash work. The live probe was
+made safe this step: the SWD scripts now end with a `SYSRESETREQ` (`AIRCR = 0x05FA0004`) before rebinding, so the MCU always restarts clean and the
+"failed to sleep" wedge no longer happens.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
