@@ -44,7 +44,9 @@ and small things that belong together in one line. A release's text shows the li
 - Encore: a game no longer stands still for half a second or more right after its first picture (found by kd00r)
 - Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
 - A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
-- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned
+- The black edge at the corners of the view no longer trembles as the head turns, and a game that is late no longer has the side of the view go black at once
+- What a quick turn of the head uncovers at the edge of the view is no longer half as bright as the rest, in games, in a stream and in SteamVR
+- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned, and no faint bright ones on SteamVR's settings
 - Recentring the view with the dashboard open no longer fills the whole view with blue for half a second
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
