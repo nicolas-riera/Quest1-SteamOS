@@ -4,7 +4,7 @@ use crate::engine::backup::System;
 use crate::engine::meta::{self, Need, Versions};
 use crate::engine::saves::{self, Back, Sum};
 use crate::engine::work::{self, Course, Facts, Work};
-use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
+use crate::engine::{self, Event, Fault, Stop, Tell, backup, cable, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Known as Row, Look, Main, Pad, Page, Part, Stop as StopKind, T, Theme};
@@ -756,7 +756,7 @@ impl State {
             // (asked again as long as it is old: someone may be updating it by hand)
             let meta = if peek || old { meta::versions(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
-            let taken = headset::addresses_taken();
+            let others = cable::others();
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
@@ -765,7 +765,7 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
-                s.facts.taken = taken;
+                s.facts.others = others;
                 // (read before an update that ran meanwhile, it would bring the old versions back)
                 if meta.is_some() && s.job.is_none() && s.page != Page::Confirm {
                     s.facts.meta = meta;

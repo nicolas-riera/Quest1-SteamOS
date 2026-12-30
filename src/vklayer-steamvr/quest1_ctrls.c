@@ -304,7 +304,25 @@ static void qk_note(VkCommandBuffer cb)
 	qk_other(cb, s.eye, (float[4]){rect[0] - near, rect[1] - near, rect[2] + near, rect[3] + near}, o.near, (VkPipeline)s.pipe);
 }
 
-//! Before an indexed draw: true when it is one of a controller's parts and the layer draws it.
+//! A laser that would go through an eye (q1k_in_face): not drawn, by vrcompositor (of: "a frame") or by the layer ("the layer"); `ray`: in the view of the eyes' middle.
+//! Said once a second, with what is known then: that is how the cause of #303 was found
+static void qk_face(const char *of, const float ray[12])
+{
+	static _Atomic uint64_t said;
+	static _Atomic unsigned times;
+	const unsigned n = atomic_fetch_add(&times, 1) + 1;
+	if (ns_since(&said) < 1000000000ull)
+		return;
+	atomic_store(&said, now_ns());
+	pthread_mutex_lock(&qk.lock);
+	const unsigned agree = qk.way.n, parts = qk.now.n;
+	const char *why = qk.why;
+	pthread_mutex_unlock(&qk.lock);
+	LOG("the controllers: a laser through the face left out of %s (%u so far): from %.2f %.2f %.2f to %.2f %.2f %.2f, %.1f mm wide; %u frames since the room moved, %u parts, last: %s\n", of, n, ray[3], ray[7], ray[11],
+	    ray[3] - ray[2], ray[7] - ray[6], ray[11] - ray[10], sqrtf(ray[0] * ray[0] + ray[4] * ray[4] + ray[8] * ray[8]) * 1e3f, agree, parts, why ? why : "as known");
+}
+
+//! Before an indexed draw: true when it is one of a controller's parts and the layer draws it, or a laser that nobody is to draw.
 static bool qk_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t first, int32_t base, uint32_t first_instance)
 {
 	if (!qs_scene_w || atomic_load(&qk_is_off))
@@ -373,6 +391,15 @@ static bool qk_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 		qk_panel(cb, &d, vs, fs);
 	if (!boxed || !d.view || vs[125] != 0 || !(model || ray || quad)) // (125: its texture coordinates are turned)
 		return false;
+	if (ray) {
+		static const float eyes[2][2][3] = {{{0, 0, 0}, {0.064f, 0, 0}}, {{-0.064f, 0, 0}, {0, 0, 0}}};
+		float at[12];
+		q1k_mul(vs + 16, d.model, at);
+		if (q1k_in_face(at, eyes[eye])) {
+			qk_face("a frame of SteamVR's", at);
+			return true;
+		}
+	}
 	if (quad) {
 		float wide = 0; // its longest side
 		for (int c = 0; c < 3; c++)
@@ -520,7 +547,9 @@ static const char *qk_seat_locked(struct qk_list *l, const struct q1_frame_pose 
 			return "a model in no hand";
 		p->hand = (uint8_t)hand;
 		q1k_mul(inv[hand], d, p->model);
-		if (body[hand] < 0 || l->p[body[hand]].n < p->n)
+		// (a model, never the laser: as the room is recentred SteamVR leaves the models out of two or three frames, and the laser alone, put where the model
+		// sits, was a cylinder of a metre around the head: the whole view blue, worn 2026-12-30, #303)
+		if (p->kind == QK_MODEL && (body[hand] < 0 || l->p[body[hand]].n < p->n))
 			body[hand] = (int)i;
 	}
 	for (int k = 0; k < 2; k++) {

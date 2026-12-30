@@ -38,8 +38,11 @@ words of somebody who uses the headset. A release's text shows the lines that th
 
 - Encore: older games made with Unity, such as POKER VR, no longer stay black as they start
 - Encore: games that open many files load faster: Pistol Whip is at its menu after 80 seconds instead of 110
+- Encore: a game no longer stands still for half a second or more right after its first picture (found by kd00r)
 - Encore: every game starts a few seconds sooner: Beat Saber shows its first picture after about 20 seconds instead of 25
 - A PC game that sets up its graphics more than once no longer crashes as it starts (Beat Saber with "Proton with DXVK-Sarek")
+- No more thin dark lines on Steam's page in the dashboard that came, went and slid along as the head turned
+- Recentring the view with the dashboard open no longer fills the whole view with blue for half a second
 - The play area's walls no longer stay almost invisible while the headset knows where it is
 - Pulling the USB cable during a stream no longer freezes and restarts the headset
 - A Windows Mixed Reality controller that was put down for a while is followed again when it is picked up, instead of standing still with only its buttons working
@@ -71,7 +74,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A game that was closed no longer stays in the menu as if it was still running
 - The performance overlay shows how long the GPU really works on each picture: in a Quest game it said nearly nothing
 - No more small black dots in the sky while the PC's picture comes in, as a stream begins
-- PC app: before an installation it says when another network of your PC has the headset's addresses, and what to do
+- PC app: the headset is reached even when another network of your PC has the same addresses; where that cannot work, it says so before anything is erased
 - The headset no longer freezes and starts again while a game takes more memory than there is: the game is ended, and Encore says why
 - Encore: a game started within seconds after another one no longer runs with SteamVR's menu open over it, much slower than it should
 - The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game
@@ -133,3 +136,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A PC game that runs on the headset no longer has a second, black window beside its own
 - PC games made with XNA, such as Terraria, show their picture on the headset itself, where they stopped before their window came
 - PC app: it starts on a Windows where no other program brought Visual C++'s runtime ("VCRUNTIME140.dll was not found")
+- Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins

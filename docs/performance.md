@@ -4,6 +4,59 @@ Where the frame time goes and what was tried. Current numbers and the direct sca
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 
+## 2026-12-30: the whole view blue as the room is recentred, the laser a metre wide (#303)
+
+Worn, with the dashboard open: at each recentre the laser "went into the face" for half a second and the whole view was blue.
+
+**Cause, in the layer's own picture of the controllers** (`quest1_ctrls.c`). A frame's controller sits in its hand by the frame with the least motion (the seat), and what differs from that is the same for all of the hand's parts: the largest of them is
+brought to the seat, the others go along. As SteamVR recentres its room it leaves the controllers' models out of two or three frames and draws the laser alone. The laser was the largest part then, so it was put where the model sits, with the model's
+size: a unit cylinder, a metre wide and a metre long, from the hand on. That stayed until the next frame whose parts were all known, which is longer the longer SteamVR takes for the frames of a recentre.
+
+**Fix.** Only a model is brought to the seat; a laser without one stays where its hand has it. And whatever the reason, a laser that comes within 7 cm of an eye or is wider than 3 cm is drawn by nobody (`q1k_in_face`), neither by the layer nor in
+SteamVR's frame, and the layer's log says so with its measures.
+
+**Measured on the headset** (unworn, panels on, two controllers simulated by the driver, the head turned and moved by a test build, four recentres with the dashboard open): with the second half of the fix alone, the log had five pictures or more with a laser of
+1000.0 mm, one frame after the room moved, from a list with one part. With both, none, and the laser was in 90 pictures a second all along. SteamVR's own frames had the laser more than 0.48 m from the eyes in each of 1695 frames
+around such recentres, by its button and by its API: it was never SteamVR's. `test_ctrls_gpu.c` has the frame with the laser alone: 1000 mm wide and 60 mm off without the fix. Left: worn.
+
+## 2026-12-30: the dark line on Steam's page, the part of it that was left (#256)
+
+The owner still saw a thin black rectangle that moves with the head on a version that has the fix of 2026-12-26 (below). With the head still, pictures of the panels
+had shown none. It was looked for on the PC this time, with a head that turns.
+
+**Cause.** The warp draws the page's cells with two shaders: the cells across the rectangle, whose shader joins the frame's part of the page to its own texture without a line, and
+those inside of it, whose shader knows of no join. A cell counted as inside from the rectangle's edge on. But the layer leaves the page out only from 2 to 3 of the frame's pixels inside of that
+edge, and a tap reads half a pixel further: a cell whose side fell into those 3.5 pixels had the join in it and the shader without it. The page was then as dark there as before
+the first fix. Which cells these are changes with every turn of the head, so pieces of the rectangle's outline came, went and slid along.
+
+**Fix** (`Q1_PAGE_JOIN`, `quest1_page.h`): a cell is inside only from 3.5 pixels of the frame inside of the rectangle. The shaders are the same.
+
+`test_page_join.c` goes the whole way of a warp on Mesa's software Vulkan: a panel of one gray, flat and bent, the frame with the hole, the turned grid, the cells' lists, the committed shader. With the
+warp's own mesh (`warp_build_mesh`, taken out of its file for the measurement) and the head turned by 0 to 3 degrees since the frame:
+
+| A gray of 150, 2808 pictures | Before | Now |
+| --- | ---: | ---: |
+| darkest value on the join | 130 | 150 |
+| pictures with a line | 2796 | 0 |
+| length of the outline that is dark: mean, most | 3 %, 32 % | 0 |
+
+What it adds: 9 of the 1600 cells of a panel (0.5 % of its pixels) go to the other shader. The GPU's time was not measured.
+
+What is ruled out: a gap between the two that opens as the head turns. The page's place is taken from the place in the frame's buffer, so both are turned by the same grid, with the same rotation, for each colour; a
+step to the side moves neither (the warp turns only).
+
+**On the headset** (2026-12-30, unworn, panels on, Steam's page made one gray, pictures of the panels with the warp turned by 20 angles from 0.1 to 2.6 degrees, pixels darker than the page with the page on both sides):
+
+| | Before | Now |
+| --- | ---: | ---: |
+| dark pixels in a picture | 153 to 311, other places at each angle | 140 to 183, the same place at nearly every angle |
+
+In another run of 6 angles, one picture of the version before had pieces of the line in all three colours (266 pixels, down to half of the page's value), none of the new one. What stays is no line: the page's upper
+edge in blue alone, which the lenses' correction puts beside the other colours'. The warp's GPU time shows no difference: 6.8 to 7.6 ms on average now, 7.1 to 7.5 before, by the run.
+
+Not checked yet: worn. Left: the picture for the PC (the spectator's shader) still joins the two the old way.
+
+
 ## 2026-12-27: what all of it gives a PC game
 
 Old and new by turns, one start of Steam and SteamVR each, panels on, nobody wearing the headset, menus closed for 90 s, beside a program that only looks like a game: **1217 -> 1512 MB available**. The menu
@@ -930,7 +983,7 @@ of the stored value: in linear light much less than half, while the page's own t
 rectangle and the pixels at that place: the stored value is taken whole, then its part of the light. `test_lift_shaders.c` draws an even gray panel over the join: 58
 variants, one gray everywhere, where the shader before gave a darker line.
 
-Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size.
+Left: the picture for the PC (the spectator's shader) joins the two in the same way, at a smaller size. And a part of the line, found on 2026-12-30 (above).
 
 ## 2026-12-24 (night): Steam's page over a 104 Hz stream: read by Monado itself, cleared where drawn, and CPUs to run on
 
@@ -4335,3 +4388,40 @@ explanation that fits everything seen, not a proof: the game was not started aga
   pictures are 1200 MB or more, and whatever it holds once there has been nothing else to end for 20 s without memory coming back.
   Tried with the same leak on purpose: at 79 MB available, 1803 MB of pictures, it was ended, and SteamVR was back 20 s later with 1848 MB available [M].
   What an idle SteamVR holds is 210 to 260 MB, and 80 more once a panel follows the head.
+
+## 2026-12-30: a folder of thousands of files, read before each file that Steam makes in it (#302)
+
+Terraria stayed at "Preallocating" for some 3.5 min: Steam reads the whole folder before each file it creates (12,800 pictures in `Content/Images`, some
+80 million names), and 94 % of that was the kernel's. ext4 gives the names of an indexed folder in the order of their hashes, so that a reading goes on at
+the right place whatever has changed since: for each name, each time, a hash, an allocation, and a place in a tree.
+
+**Reading the blocks one after the other, as in a folder without an index, is not safe.** It is as fast, and it was tried. When a file is added to a full
+block, half of that block's names go to a new one at the end of the folder and the others are moved together to its start: a reader that stood within the
+block misses names, one that was past it gets them twice, and a position that was kept (`telldir`) means nothing any more (all three read in
+the code). The test below stops at the last: "from a kept position: a name is missed".
+
+**What is done instead** (`kernel/ext4-readdir-order.patch`): the order stays, and is kept for each block with a copy of the block. A reading compares the block with
+the copy, 4 KB at once, and has the order for nothing when they are the same; between two of Steam's readings one block has changed, or two. The order depends
+on nothing but the block's bytes and the way names are hashed, so nothing has to tell it of a change, and it can't be used for too long. 256 blocks are kept at most (2 MB,
+some 28,000 files with short names), given back when memory is wanted. The tree still does what is rare: the first block of a folder, names of one
+hash in two blocks, encrypted folders. A name is hashed four bytes at a time too, for the first reading.
+
+In QEMU, with the headset's kernel (emulated: what counts is one beside the other):
+
+| 12,800 files | before | after |
+| --- | --- | --- |
+| each made after a reading of the folder, as Steam does | 122.9 s | 30.5 s |
+| a name, in a reading of them all | 1334 ns | 275 ns |
+| the same in instructions | 1391 | 270 |
+| the same names in a folder without an index | 252 ns | 277 ns |
+
+**Checked** by `tools/vm/readdir.sh` (in `scenarios.sh`): folders of 5 to 6000 names, blocks of 4 and 1 KB, files added, removed and renamed between two calls of a
+reading, buffers of all sizes. Each file that is there all along is given once, none twice, and from a kept position exactly those that came after it. All the names and
+positions given, 1.2 million, make one number: it is the same with the kernel before the patch, so programs see no difference. The same with two threads that change the folders while two others
+read them and the kernel is told to give its memory back. Without the patch the test fails for being too slow; with the comparison taken out, for a missed name.
+
+**On the headset** (2026-12-30, the boot image started with `fastboot boot`; Steam and SteamVR running, one fast CPU): 12,800 empty files made in one folder, the whole folder read before every 16th, took 4.40 s before
+and 1.94 to 2.11 s with the patch; a name in a reading of them all 808 ns before, 273 after. All files were counted at each reading. Steam, SteamVR, Beat Saber (71.8 pictures a second) and First Contact ran on that kernel, with nothing new
+in its log.
+
+**Not measured yet:** Terraria's installation there is what closes #302.

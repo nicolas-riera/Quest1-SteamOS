@@ -4,7 +4,8 @@
 #   2. that version starts, cannot run well (SteamVR and Meta's services need the headset): the one before comes back by itself;
 #   3. the same version, found good: it is kept over a restart, and `quest1-update rollback` goes back.
 # Beside it, the kernel alone: the USB cable pulled while its network sends (unplug.sh), control groups notified while their inodes are freed (notify.sh),
-# 32-bit code inside a 64-bit process (a32run.sh), what FEX needs, all of it or nothing (fexcheck.sh).
+# 32-bit code inside a 64-bit process (a32run.sh), folders read while files come and go in them (readdir.sh), what FEX needs, all of it or
+# nothing (fexcheck.sh).
 # USERDATA.raw: a file installed by installer/update.py fresh; PACKED, NEXT: folders of releases.py pack, the installed version
 # and the next one. Logs in WORK. Needs qemu-system-aarch64, qemu-img, sgdisk, losetup.
 set -euo pipefail
@@ -19,7 +20,8 @@ python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$NEXT" >"$W/http.log" 2>&1 &
 HTTP=$!; trap 'kill $HTTP 2>/dev/null || true' EXIT
 
 # These, the kernel alone, beside the update: what they say comes at the end.
-(rc=0; "$HERE/unplug.sh" "$KERNEL" "$W" || rc=1; "$HERE/notify.sh" "$KERNEL" "$W" || rc=1; "$HERE/a32run.sh" "$KERNEL" "$W" || rc=1; "$HERE/fexcheck.sh" "$KERNEL" "$W" || rc=1; exit $rc) >"$W/kernel.txt" 2>&1 &
+(rc=0; "$HERE/unplug.sh" "$KERNEL" "$W" || rc=1; "$HERE/notify.sh" "$KERNEL" "$W" || rc=1; "$HERE/a32run.sh" "$KERNEL" "$W" || rc=1
+	"$HERE/readdir.sh" "$KERNEL" "$W" || rc=1; "$HERE/fexcheck.sh" "$KERNEL" "$W" || rc=1; exit $rc) >"$W/kernel.txt" 2>&1 &
 ALONE=$!
 
 over() { qemu-img create -q -f qcow2 -b "$1" -F "$2" "$3"; }
