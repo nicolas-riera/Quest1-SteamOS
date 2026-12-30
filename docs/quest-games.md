@@ -1251,6 +1251,7 @@ with or without this change, so what stopped it when it was worn is something el
 a moment after each such move SteamVR's OpenXR says that this hand is tracked, and as a free one (the driver has one device for a hand, whatever it holds, so its skeleton is declared fully tracked). A VrApi game
 has one device for each hand, and the engine put the "tracked hand" in the controller's place: a thumb laid on the stick took away the controller whose stick it clicks. **Now** a hand whose device has a render model holds a
 controller, and no hand is given for it (`patches/48-held-is-no-hand.patch`, `encore/free_hands.h`).
+For every other game the driver has a device of its own for the free hand since 2026-12-30 (#288, [hand-tracking.md](hand-tracking.md), "2026-12-30").
 
 Why no bench had shown it: a simulated press did not move the drawn hand. It does now (`controllers_update.cpp`). Phantom's page, a thumb laid on both sticks and three clicks, one run each: [R]
 
