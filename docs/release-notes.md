@@ -126,3 +126,5 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The performance overlay no longer fills the headset's memory while it is shown, near 2 GB in an hour
 - When memory is full and no application is left to end, SteamVR starts again by itself, where the headset stayed frozen until it was turned off
 - Programs made for newer chips no longer read, very rarely, half of an old value and half of a new one
+- Encore: games draw their picture for where the head is going to be, no longer for where it was: less of a black edge on the side one turns to, and what is near follows the head's movements better
+- PC app: an installation no longer stops at "holo.tar.zst: timed out" on a network whose IPv6 does not work

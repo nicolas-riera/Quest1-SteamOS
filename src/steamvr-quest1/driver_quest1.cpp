@@ -51,6 +51,7 @@
 #include "camera.h"
 #include "chaperone_frame.h"
 #include "quest1_ctrl_pose.h"
+#include "quest1_head_ahead.h"
 #include "quest1_hmd_pose.h"
 #include "quest1_lens_model.h"
 #include "controllers.h"
@@ -430,6 +431,8 @@ public:
 	bool haveTrackedPos = false;
 	int64_t lastWhenNs = 0; //!< CLOCK_MONOTONIC time of the last LocateAhead's prediction (same thread as its caller)
 	std::atomic<int64_t> lastAheadNs{0}; //!< and when that was
+	bool aheadValid = false;             //!< and how the head moved then (quest1_head_ahead.h)
+	float aheadVel[3] = {}, aheadAng[3] = {};
 	void RecordFramePose(uint64_t frame, const XrPosef &pose);
 	//! Set by the HMD's Activate/Deactivate (vrserver's thread), called by the display socket thread: under its mutex,
 	//! called on a copy outside it (2026-12-12 review: unguarded, Deactivate could destroy it mid-call: vrserver

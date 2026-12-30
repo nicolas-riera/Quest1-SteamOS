@@ -157,6 +157,10 @@ limit: each tunnel took four files, and one whose headset side had ended kept th
 open after 50 downloads, no tunnel came any more and nothing said why. Now a tunnel takes two, both are closed as the headset closes (12 files
 after 200 downloads), the app asks the system for 8192 as it starts, and what keeps a tunnel from coming is in its log (`app/src/engine/agent.rs`).
 
+A server's addresses are asked side by side, IPv6 and IPv4 in turn, 0.3 s apart, and the first that answers is taken (2026-12-30, #301). They were asked one by one,
+15 s each, and the headset gives a download up after 20 s without a byte: on a network whose IPv6 leads nowhere, `holo.tar.zst`, whose server has two IPv6 addresses
+before its IPv4 ones, timed out at every try, while GitHub, which has none, answered. That this is what the reporter's network does is not confirmed.
+
 ## By hand (Linux, WSL)
 
 ```sh

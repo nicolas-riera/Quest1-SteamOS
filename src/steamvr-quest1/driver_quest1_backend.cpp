@@ -276,7 +276,9 @@ bool XrBackend::LocateAhead(DriverPose_t &pose, XrPosef *xrPose)
 		vsync = 0;
 	lastWhenNs = q1_pose_at_vsync(monoNs, (int64_t)ahead, vsync, period, lastWhenNs);
 	XrTime when = Now() + (XrTime)(lastWhenNs - monoNs);
-	XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+	XrSpaceVelocity vel{XR_TYPE_SPACE_VELOCITY};
+	XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION, &vel};
+	aheadValid = false;
 	if (XR_FAILED(pxrLocateSpace(view, local, when, &loc)) ||
 	    !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
 		pose.result = TrackingResult_Running_OutOfRange;
@@ -292,7 +294,17 @@ bool XrBackend::LocateAhead(DriverPose_t &pose, XrPosef *xrPose)
 	pose.vecPosition[0] = loc.pose.position.x;
 	pose.vecPosition[1] = loc.pose.position.y;
 	pose.vecPosition[2] = loc.pose.position.z;
-	// no velocities: SteamVR must not extrapolate, the pose is already predicted
+	// no velocities: SteamVR must not extrapolate, the pose is already predicted. The headset's own games get them on their own way
+	// (quest1_head_ahead.h), as their pictures are seen later than vrcompositor's frame
+	if (vel.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT) {
+		const float back[4] = {-loc.pose.orientation.x, -loc.pose.orientation.y, -loc.pose.orientation.z, loc.pose.orientation.w};
+		const bool moves = (vel.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
+		const float v[3] = {moves ? vel.linearVelocity.x : 0, moves ? vel.linearVelocity.y : 0, moves ? vel.linearVelocity.z : 0};
+		const float w[3] = {vel.angularVelocity.x, vel.angularVelocity.y, vel.angularVelocity.z};
+		q1_ahead_turn(back, v, aheadVel);
+		q1_ahead_turn(back, w, aheadAng);
+		aheadValid = true;
+	}
 	pose.poseIsValid = true;
 	pose.willDriftInYaw = true; // 3DoF IMU, no magnetometer
 	return true;

@@ -9,10 +9,12 @@
 set -e
 L=/usr/local/lib/encore
 A=/usr/share/applications
+X=/usr/share/openxr/1/api_layers/implicit.d/quest1_head_ahead.json
 case "$1" in
 install) ;;
 uninstall)
 	rm -rf "$L"
+	rm -f $X /usr/local/lib/libquest1_xr_ahead.so
 	systemctl disable quest1-encore.service quest1-encore-engine.service 2>/dev/null || true
 	rm -f /etc/systemd/system/quest1-encore.service /etc/systemd/system/quest1-encore-engine.service
 	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/*/apps/encore.svg /usr/share/icons/hicolor/*/apps/encore.png
@@ -34,6 +36,9 @@ if [ "$F" != "$L" ]; then
 	done
 fi
 install -m 755 "$S/encore-run" "$L/encore-run"
+# where a game's picture is drawn for: an OpenXR layer (src/xr-ahead), which only encore-run turns on. No manifest without its library: the
+# loader would complain at each start
+if [ -f /usr/local/lib/libquest1_xr_ahead.so ]; then install -Dm644 "$S/../xr-ahead/quest1_head_ahead.json" $X; else rm -f $X; fi
 install -m 644 "$S/encore-setup.py" "$S/android-api.txt" "$S/java-classes.txt" "$L/"
 install -m 755 "$S/encore" /usr/local/bin/encore
 H=/usr/share/icons/hicolor
