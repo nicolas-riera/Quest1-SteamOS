@@ -47,6 +47,7 @@
  "app-update": "L'appli se met à jour, touche à rien, abruti",
  "app-update-get": "Téléchargement de la version {0}",
  "app-update-restart": "L'appli redémarre, attends deux secondes, bordel",
+ "app-update-winget": "La version {0} de l'appli est sortie, tape ça toi-même, abruti : {1}",
  "app-updated": "L'appli a été mise à jour : version {0}, dis merci, abruti",
  "driver-missing": "T'as même pas le pilote du casque, abruti",
  "driver-text": "Windows en a besoin pour voir ton casque en USB. C'est le pilote officiel de Meta, téléchargé sur son site. T'as rien à comprendre, clique et ferme ta gueule.",

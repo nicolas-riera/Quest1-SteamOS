@@ -47,6 +47,7 @@
  "app-update": "Uppdaterar appen",
  "app-update-get": "Hämtar version {0}",
  "app-update-restart": "Appen startar om",
+ "app-update-winget": "Version {0} av appen är ute: {1}",
  "app-updated": "Appen har uppdaterats till version {0}",
  "driver-missing": "Headsetets drivrutin saknas",
  "driver-text": "Windows behöver den för att se ditt headset via USB. Det är Metas officiella drivrutin, hämtad från deras webbplats.",

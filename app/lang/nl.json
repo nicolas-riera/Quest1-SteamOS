@@ -47,6 +47,7 @@
  "app-update": "App wordt bijgewerkt",
  "app-update-get": "Versie {0} downloaden",
  "app-update-restart": "De app start opnieuw",
+ "app-update-winget": "Versie {0} van de app is uit: {1}",
  "app-updated": "De app is bijgewerkt naar versie {0}",
  "driver-missing": "Het stuurprogramma van de headset ontbreekt",
  "driver-text": "Windows heeft het nodig om je headset via USB te zien. Het is het officiële stuurprogramma van Meta, gedownload van hun site.",

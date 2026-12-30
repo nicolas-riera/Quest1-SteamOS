@@ -47,6 +47,7 @@
  "app-update": "Atualização do app",
  "app-update-get": "Baixando a versão {0}",
  "app-update-restart": "O app está reiniciando",
+ "app-update-winget": "Saiu a versão {0} do app: {1}",
  "app-updated": "O app foi atualizado para a versão {0}",
  "driver-missing": "Falta o driver do headset",
  "driver-text": "O Windows precisa dele para ver seu headset por USB. É o driver oficial da Meta, baixado do site dela.",

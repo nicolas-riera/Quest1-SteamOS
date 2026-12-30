@@ -67,6 +67,21 @@ that all versions share. That is why an update can be interrupted, and why going
   change workflows and releases, so write access is only for who may release.
 - Every day `sources.yml` checks that what an install takes from Valve and Meta's mirror is still there.
 
+**The app's package for winget** (issue #275; from the first release that `winget.py` takes, and not submitted yet). After step 7 is green, on a Windows PC with
+`winget install Microsoft.WingetCreate` done once:
+
+```powershell
+$d = python tools/ci/winget.py out/winget     # the last release; the folder of its three files
+winget validate --manifest $d
+wingetcreate submit $d                         # opens the pull request in microsoft/winget-pkgs; the first time it asks to sign in to GitHub
+```
+
+The same three lines for the first version and for each later one; `wingetcreate update` would carry the last accepted files over instead, and what changes in ours
+would be lost. By hand and not in `release.yml`: the pull request is made by an account, so a workflow needs a classic token of the maintainer's with
+`public_repo`, which can write to every public repository of theirs, this one and its releases included (fine-grained tokens do not work with it). That is
+too much to leave in a workflow for one command per release. **A withdrawn release** stays in winget until a pull request there removes its folder: the
+releases that went out bad are the reason to submit after some days rather than at once.
+
 A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
 sources) and the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` (Linux, the window), `q1steamos` (Linux, the command line
 alone) and `Quest1-SteamOS.dmg`. The test version has the same files (the app since 2026-12-27: until then a change of the app alone made no new test

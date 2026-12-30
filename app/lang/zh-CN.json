@@ -47,6 +47,7 @@
  "app-update": "正在更新应用",
  "app-update-get": "正在下载版本 {0}",
  "app-update-restart": "应用正在重启",
+ "app-update-winget": "应用版本 {0} 已发布：{1}",
  "app-updated": "应用已更新到版本 {0}",
  "driver-missing": "缺少头显驱动程序",
  "driver-text": "Windows 需要它才能通过 USB 识别头显。这是 Meta 的官方驱动，从其网站下载。",

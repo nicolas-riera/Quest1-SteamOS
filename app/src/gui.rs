@@ -3288,6 +3288,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_channel(s.test_versions as i32);
     a.set_app_channel(crate::update::tests(&s) as i32);
     APP_CHANNEL.store(crate::update::tests(&s), Ordering::Relaxed);
+    a.set_app_by_winget(crate::update::winget().is_some());
     if crate::update::is_new(kept, &s.app_ran, crate::VERSION) {
         a.set_app_updated(tf("app-updated", &[crate::update::name()]).into());
         a.set_app_told(true);
@@ -3410,6 +3411,19 @@ static APP_CHANNEL: AtomicBool = AtomicBool::new(false);
 /// The app becomes the one of its channel, if it is not. `back`: to where it was, when it could not.
 fn update_app(settings: Settings, back: impl FnOnce(&mut State) + Send + 'static) {
     std::thread::spawn(move || {
+        if let Some(p) = crate::update::winget() {
+            if let Some(v) = crate::update::at_winget(&p) {
+                logs::line(&format!("app update: winget has {v} of {p}"));
+                post(move |s| {
+                    let ui = s.ui();
+                    let a = ui.global::<App>();
+                    a.set_app_updated(tf("app-update-winget", &[&v, &format!("winget upgrade {p}")]).into());
+                    a.set_app_told(true);
+                    a.set_app_current(false);
+                });
+            }
+            return;
+        }
         let Some(r) = crate::update::wanted(&settings) else { return };
         let tag = r.name();
         // GitHub may answer half a minute later: something may run on the headset by then, and the app would end under it

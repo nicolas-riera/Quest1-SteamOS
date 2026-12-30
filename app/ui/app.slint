@@ -125,7 +125,8 @@ export global App {
     in property <float> wall-gap; // between two covers, in widths of one
     in-out property <int> channel; // 0 stable, 1 test
     in-out property <int> app-channel; // the app's own
-    in property <string> app-updated;   // "The app was updated to version 1.0.1"
+    in property <string> app-updated;   // "The app was updated to version 1.0.1", or that winget has a later one
+    in property <bool> app-by-winget;   // winget installed it: no versions to choose, it follows winget's
     in-out property <bool> app-told;    // that line is there; it goes by itself
     in property <string> operation-title;
     in property <string> operation-end;
