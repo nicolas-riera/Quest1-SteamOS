@@ -1729,6 +1729,33 @@ below-`0x14000` region (the bootloader/radio firmware, in the Quest 3 OTA's `rub
 SWD would also give the key, but it means opening the controller — ruled out by the owner. Until the below-`0x14000`
 firmware is read, the honest status is: **strongly indicated infeasible from the headset alone, not yet proven.**
 
+### 2026-12-30 (cont.): the headset MCU's connection negotiation does not invoke the key exchange — the lever is the plain connect, not the secure path [I]
+
+The owner's direction: the no-flash path exists, find the *how* — so read the question from the headset MCU
+(`q1-syncboss.bin`, which we hold in full) rather than the controller region we cannot read. What matters for a
+permanent, no-flash solution is whether the connection the headset drives can hold **without** the symmetric key
+exchange (which needs the per-device key we established is bound to the controller's UICR).
+
+Reading the headset MCU's radio message layer in Ghidra:
+
+- The message dispatch `FUN_00005858` processes a ring of control records and switches on a type byte. Case `0xCA`
+  is the connection-negotiation emitter `FUN_00001ffc`, which sends an on-air **tag `0x14`** message through the
+  generic control sender `FUN_00012440`. Its negotiation header is built from **zeroed stack fields** plus firmware
+  constants (`DAT_00012ccc` / `DAT_00012cc4`): there is no live secure flag raised for a given controller type in
+  this emitter — the breakthrough's "force secure 0" matches what this code already does by default.
+- The key-exchange registers are emitted by **different** functions: `FUN_00011f0c` writes a 32-byte buffer to
+  **pulsar reg `0x90`** (`FUN_000041d4` → `FUN_00013324(0x90, …, 0x29)`), and `FUN_00011ec0` writes to **reg `0x8f`**
+  (`FUN_000041e0` → `FUN_000133d4(0x8f, …)`). These are the X25519-style pubkey exchange (reg `0x8f`/`0x90`) — the
+  path that needs the per-device key. `FUN_00001ffc` (the connection negotiation) **does not call them**.
+
+So on the headset side the connection negotiation and the key exchange are **separate paths**: the MCU can negotiate
+and hold a link (tag `0x14`) without ever running the key exchange (reg `0x8f`/`0x90`). That is exactly what the live
+SWD run showed — the controller connects, holds and streams pose with the negotiation alone. It means the remaining
+work is not the key at all; it is to drive that same plain connection through the **normal stack**, not SWD. The
+concrete lever stands: the HAL's `update_target_userdev` issues the DM-connect op (`0xc8`) first, which fails only
+because the MCU is in beacon mode; put the MCU in DM mode (the pairing flow's own `hold`) and the HAL's own connect
+should establish the link. Next step is that live test, headset-side, no flash.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
