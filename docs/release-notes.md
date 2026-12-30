@@ -33,6 +33,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - **PC games: the sound simulation rests** (ask for it with `QUEST1_SNDSIM=1` in a game's launch options): a Unity game's Steam Audio thread is paused 95 % of the time it runs, only while it is in translated code; Budget Cuts' lobby went from 22 to 24-26 pictures a second
 - **The Steam Frame's own performance overlay**: the levels of Steam's quick menu show the same numbers and graphs as on a Frame
 - **Games and programs that draw with OpenGL use the graphics chip**, in Steam and in Desktop mode: until now the processor drew their pictures. If one looks wrong, `QUEST1_FREEDRENO=0 %command%` in its launch options goes back
+- **Battery and side on the controllers**: with the dashboard open, each Touch or Windows Mixed Reality controller shows which hand it is and its charge on its own handle
 
 ## Fixes
 
