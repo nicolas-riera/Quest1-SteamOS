@@ -285,21 +285,43 @@ fn carry(s: Kept, target: &str, lent: &Arc<Lent>) {
     }
 }
 
-/// The first of the server's addresses that answers. The headset waits for 45 s (installer/agent.py).
+/// The first of the server's addresses that answers.
 fn reach(target: &str) -> io::Result<TcpStream> {
-    let end = Instant::now() + Duration::from_secs(30);
-    let mut why = io::ErrorKind::NotFound.into();
-    for a in target.to_socket_addrs()? {
-        let left = end.saturating_duration_since(Instant::now()).min(Duration::from_secs(15));
-        if left.is_zero() {
-            break;
+    first_of(target.to_socket_addrs()?.collect(), |a| TcpStream::connect_timeout(&a, ANSWERS))
+}
+
+/// The headset gives a download up after 20 s without a byte (installer/q1net.py, SILENCE): what does not answer is known before that.
+const ANSWERS: Duration = Duration::from_secs(12);
+/// How long an address has for itself before the next one is asked too.
+const NEXT: Duration = Duration::from_millis(300);
+
+/// One address after the other, IPv6 and IPv4 in turn, without waiting for the one before to give up; the first that answers is taken. They were
+/// asked one by one, 15 s each: on a network whose IPv6 leads nowhere, Valve's server (two IPv6 addresses before its IPv4 ones) was never
+/// reached before the headset gave up, and GitHub, which has none, was (issue #301, 2026-12-30).
+fn first_of<T: Send + 'static>(addresses: Vec<SocketAddr>, connect: impl Fn(SocketAddr) -> io::Result<T> + Clone + Send + 'static) -> io::Result<T> {
+    let (six, four): (Vec<_>, Vec<_>) = addresses.into_iter().partition(SocketAddr::is_ipv6);
+    let (mut six, mut four) = (six.into_iter(), four.into_iter());
+    let mut turns = std::iter::from_fn(move || Some([six.next(), four.next()])).take_while(|t| t.iter().any(Option::is_some)).flatten().flatten().peekable();
+    let (tell, told) = std::sync::mpsc::channel();
+    let end = Instant::now() + ANSWERS;
+    let (mut asked, mut why) = (0, io::Error::from(io::ErrorKind::NotFound));
+    loop {
+        if let Some(a) = turns.next() {
+            let (tell, connect) = (tell.clone(), connect.clone());
+            std::thread::Builder::new().spawn(move || tell.send(connect(a)))?;
+            asked += 1;
         }
-        match TcpStream::connect_timeout(&a, left) {
-            Ok(t) => return Ok(t),
-            Err(e) => why = e,
+        if asked == 0 {
+            return Err(why);
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        match told.recv_timeout(if turns.peek().is_some() { left.min(NEXT) } else { left }) {
+            Ok(Ok(t)) => return Ok(t),
+            Ok(Err(e)) => (asked, why) = (asked - 1, e),
+            Err(_) if left.is_zero() || turns.peek().is_none() => return Err(io::ErrorKind::TimedOut.into()),
+            Err(_) => {}
         }
     }
-    Err(why)
 }
 
 fn pump(mut from: &TcpStream, mut to: &TcpStream, count: &AtomicU64) {
@@ -419,6 +441,28 @@ mod tests {
         drop(tunnels);
         let e = c.read(&mut b);
         assert!(!matches!(&e, Ok(1..)) && !e.is_err_and(|e| matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)), "still open");
+    }
+
+    /// Issue #301: a network whose IPv6 leads nowhere, and a server with two IPv6 addresses before its IPv4 one.
+    #[test]
+    fn addresses_that_never_answer_do_not_keep_the_others_waiting() {
+        let six = |n: u16| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, n], 443));
+        let four = SocketAddr::from(([192, 0, 2, 1], 443));
+        let answers = move |a: SocketAddr| {
+            if a.is_ipv6() {
+                std::thread::sleep(Duration::from_secs(5));
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(a)
+        };
+        let start = Instant::now();
+        assert_eq!(first_of(vec![six(1), six(2), four], answers).unwrap(), four);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // one that is refused at once is followed at once, and the last one's reason is said
+        assert_eq!(first_of(vec![six(1), four], |a| if a.is_ipv6() { Err(io::ErrorKind::ConnectionRefused.into()) } else { Ok(a) }).unwrap(), four);
+        let refused = first_of(vec![six(1), four], |_| Err::<(), _>(io::ErrorKind::ConnectionRefused.into()));
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
+        assert_eq!(first_of(vec![], |_| Ok(())).unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

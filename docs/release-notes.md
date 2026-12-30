@@ -125,3 +125,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - The performance overlay no longer fills the headset's memory while it is shown, near 2 GB in an hour
 - When memory is full and no application is left to end, SteamVR starts again by itself, where the headset stayed frozen until it was turned off
 - Programs made for newer chips no longer read, very rarely, half of an old value and half of a new one
+- PC app: an installation no longer stops at "holo.tar.zst: timed out" on a network whose IPv6 does not work
