@@ -49,7 +49,7 @@ def header(root, tmp_path):
     text = (STUB + lens + cut(warp, "static void\nquat_nlerp(", "//! Test and tuning knobs") +
             cut(warp, "#define LENS_INV_N", "static uint32_t\nwarp_memory_type(") + MESH)
     path = tmp_path / "real_mesh.h"
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_text(text, encoding="utf-8")
     return path
 
 
