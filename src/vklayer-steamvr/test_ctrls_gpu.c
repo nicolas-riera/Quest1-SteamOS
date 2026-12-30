@@ -513,6 +513,24 @@ int main(void)
 			printf("run %d: something in front, or not\n", run_), fails++;
 		atomic_store(&qk_hold_ns, 0);
 
+		// SteamVR recentres its room: the models are gone from a frame or two, the laser alone is there. It stays the thin one in its hand (it was put where the
+		// model sits, a metre wide, until 2026-12-30: #303)
+		{
+			const struct qk_list before = qk.now;
+			const struct q1k_seat seats[2] = {qk.seat[0], qk.seat[1]};
+			frame(cb, head, hand, tip, seat, false, false, 0);
+			qk.l[0].p[0] = qk.l[0].p[1];
+			qk.l[0].n = 1, qk.l[0].quads = 0;
+			qk_submit(D, cb);
+			const float *at = qk.now.p[0].model, wide = sqrtf(at[0] * at[0] + at[4] * at[4] + at[8] * at[8]);
+			const float off = sqrtf((at[3] - tip[3]) * (at[3] - tip[3]) + (at[7] - tip[7]) * (at[7] - tip[7]) + (at[11] - tip[11]) * (at[11] - tip[11]));
+			if (qk.now.n != 1 || !(wide < 0.005f) || !(off < 0.005f))
+				printf("run %d: a laser without its model: %u parts, %.0f mm wide, %.0f mm off\n", run_, qk.now.n, wide * 1e3f, off * 1e3f), fails++;
+			if (memcmp(seats, qk.seat, sizeof(seats)) != 0)
+				printf("run %d: a laser moved the model's seat\n", run_), fails++;
+			qk.now = before;
+		}
+
 		// a vsync later: both elsewhere, and the hand on its way
 		h.pos[0] -= 0.12f, h.pos[1] += 0.06f, h.q[2] += 0.12f, h.q[1] -= 0.08f;
 		h.vel[0] = 0.5f, h.vel[1] = -0.3f, h.ang[1] = 2;
