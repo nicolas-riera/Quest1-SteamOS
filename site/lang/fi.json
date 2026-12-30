@@ -45,7 +45,7 @@
  "enc-installed": "Asennettu",
  "enc-installing": "Asennetaan",
  "enc-k1": "Metan kaupan pelit vaativat Meta-tilin, ja niiden pitää olla omiasi. Encore ei kierrä mitään suojausta: se kysyy Metalta jokaisella käynnistyksellä, eikä peli, jota tilisi ei omista, käynnisty. Niitä pelejä ei siis voi pelata ilman verkkoa.",
- "enc-k2": "32-bittiset pelit, vanhimpien joukosta, eivät toimi. Peleissä, joissa on satoja lisäosia, kuten kappaleita, ostettuja ei vielä ladata.",
+ "enc-k2": "Peleissä, joissa on satoja lisäosia, kuten kappaleita, ostettuja ei vielä ladata.",
  "enc-lib": "Ensimmäisen Questin valikoimasta, niille jotka omistavat ne",
  "enc-mb1": "38 Mt",
  "enc-mb2": "412 Mt",
