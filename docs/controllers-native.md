@@ -1705,6 +1705,30 @@ holds); if it requires a secret provisioned by Meta that is not derivable from p
 handler is the next target (`elk-app` in Ghidra: JDK 25 + Ghidra 12.2, project re-imported, the fn-pointer-reached
 handlers force-disassembled).
 
+### 2026-12-30 (cont.): the controller's link key is tied to its own UICR — the pairing crypto is below the image [I]
+
+Tracing the controller's AES-CCM further (with the fn-pointer-reached code force-disassembled — 209 functions defined):
+
+- The connection-negotiation routine `FUN_00023b4c` drives the CCM (base `0x4000F000`): it sets `MODE`, `INPTR`,
+  `OUTPTR`, `SCRATCHPTR` and kicks `TASKS_KSGEN`/`TASKS_CRYPT`, and writes the per-packet counter/IV into a connection
+  context at RAM **`0x20006e3c`**. It does **not** set `CNFPTR` (`0x4000F508`, the pointer to the key+counter config).
+- A reliable scan of the whole image finds **`CNFPTR` is never written anywhere in `elk-app`**, and the only reads of
+  the 16-byte key are from **UICR `0x10001080`** (or a flash fallback at **`0x3c004`**) — both outside the image, i.e.
+  provisioned at manufacture. `elk-app` is loaded at `0x14000` (a "dAeH" header, with a bootloader/radio region below
+  it that is not in this file); the `CNFPTR` setup and the key handling live there.
+
+So the controller's link/pairing key is a **per-device value bound to the controller's own UICR**, and the code that
+configures the CCM with it is in the firmware region below `0x14000`. This is consistent with a deliberate design that
+cryptographically binds each controller — the host must possess (or derive) that per-device key to pair, which is
+exactly what a third party does not have.
+
+The one way left to tell whether the key is a **pure per-device secret** (→ no-flash headset-only pairing is
+infeasible) or **derivable from public data** such as the controller's address (→ it reopens) is to read that
+below-`0x14000` region (the bootloader/radio firmware, in the Quest 3 OTA's `ruby_prq_archive.bin` alongside
+`elk-app.bin`/`deerfly-app.bin`) and find the key-derivation / `CNFPTR` setup there. Reading the controller's UICR over
+SWD would also give the key, but it means opening the controller — ruled out by the owner. Until the below-`0x14000`
+firmware is read, the honest status is: **strongly indicated infeasible from the headset alone, not yet proven.**
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
