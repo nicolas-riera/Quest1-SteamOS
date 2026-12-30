@@ -51,6 +51,32 @@ diff --git a/src/egl/drivers/dri2/platform_surfaceless.c b/src/egl/drivers/dri2/
     if (!driver_loaded && disp->Options.ForceSoftware) {
        _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
        driver_loaded = surfaceless_probe_device_sw(disp);
+diff --git a/src/freedreno/drm/freedreno_bo.c b/src/freedreno/drm/freedreno_bo.c
+--- a/src/freedreno/drm/freedreno_bo.c	2025-11-12 20:53:52.000000000 +0300
++++ b/src/freedreno/drm/freedreno_bo.c	2026-12-27 17:58:46.009055053 +0300
+@@ -685,8 +685,11 @@
+ {
+    enum fd_bo_state state = fd_bo_state(bo);
+ 
+-   if (state == FD_BO_STATE_IDLE)
++   if (state == FD_BO_STATE_IDLE) {
++      if ((op & FD_BO_PREP_READ) && bo->funcs->cpu_sync)
++         bo->funcs->cpu_sync(bo);
+       return 0;
++   }
+ 
+    MESA_TRACE_FUNC();
+ 
+@@ -734,6 +737,9 @@
+    /* expire completed fences */
+    fd_bo_state(bo);
+ 
++   if ((op & FD_BO_PREP_READ) && bo->funcs->cpu_sync)
++      bo->funcs->cpu_sync(bo);
++
+    /* None shared buffers will not have any external usage (ie. fences
+     * that we are not aware of) so nothing more to do.
+     */
 diff --git a/src/freedreno/drm/freedreno_device.c b/src/freedreno/drm/freedreno_device.c
 --- a/src/freedreno/drm/freedreno_device.c	2025-11-12 20:53:52.000000000 +0300
 +++ b/src/freedreno/drm/freedreno_device.c	2026-12-27 17:58:46.009055053 +0300
@@ -86,11 +112,30 @@ diff --git a/src/freedreno/drm/freedreno_device.c b/src/freedreno/drm/freedreno_
     if (!dev)
        return NULL;
  
+diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
+--- a/src/freedreno/drm/freedreno_priv.h	2025-11-12 20:53:52.000000000 +0300
++++ b/src/freedreno/drm/freedreno_priv.h	2026-12-27 17:58:46.009055053 +0300
+@@ -417,6 +417,14 @@
+    int (*offset)(struct fd_bo *bo, uint64_t *offset);
+    void *(*map)(struct fd_bo *bo);
+    int (*cpu_prep)(struct fd_bo *bo, struct fd_pipe *pipe, uint32_t op);
++
++   /**
++    * Optional, called by fd_bo_cpu_prep() each time the GPU is done with the
++    * bo and the CPU is about to read it, for backends with CPU caches that
++    * the GPU does not snoop.
++    */
++   void (*cpu_sync)(struct fd_bo *bo);
++
+    int (*madvise)(struct fd_bo *bo, int willneed);
+    uint64_t (*iova)(struct fd_bo *bo);
+    void (*set_name)(struct fd_bo *bo, const char *fmt, va_list ap);
 diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 --- a/src/freedreno/drm/kgsl/kgsl_bo.c	1970-01-01 03:00:00.000000000 +0300
 +++ b/src/freedreno/drm/kgsl/kgsl_bo.c	2026-12-27 17:59:53.395164375 +0300
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,239 @@
 +#include "kgsl_priv.h"
++#include "util/os_file.h"
 +#include "util/os_mman.h"
 +
 +static uint64_t
@@ -123,26 +168,50 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +static int
 +kgsl_bo_cpu_prep(struct fd_bo *bo, struct fd_pipe *pipe, uint32_t op)
 +{
-+   struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
-+   if (kgsl_bo->cached && (op & (FD_BO_PREP_READ | FD_BO_PREP_WRITE))) {
-+      struct kgsl_gpumem_sync_cache req = {
-+         .id = bo->handle,
-+         .op = ((op & FD_BO_PREP_READ) ? KGSL_GPUMEM_CACHE_INV : 0) |
-+               ((op & FD_BO_PREP_WRITE) ? KGSL_GPUMEM_CACHE_CLEAN : 0),
-+      };
-+      kgsl_pipe_safe_ioctl(bo->dev->fd, IOCTL_KGSL_GPUMEM_SYNC_CACHE, &req);
-+   }
++   /* Only reached for shared buffers, for implicit sync: KGSL has none */
 +   return 0;
++}
++
++/* The Adreno 540 does not snoop the CPU's caches: what they still hold of a
++ * cached buffer from the frame read before has to go, or it is read again.
++ * Not in cpu_prep(): fd_bo_cpu_prep() returns before it for a buffer that is
++ * idle or not shared, which a window's back buffer always is.
++ */
++static void
++kgsl_bo_cpu_sync(struct fd_bo *bo)
++{
++   if (!to_kgsl_bo(bo)->cached)
++      return;
++
++   struct kgsl_gpumem_sync_cache req = {
++      .id = bo->handle,
++      .op = KGSL_GPUMEM_CACHE_FLUSH,
++   };
++   if (kgsl_pipe_safe_ioctl(bo->dev->fd, IOCTL_KGSL_GPUMEM_SYNC_CACHE, &req))
++      ERROR_MSG("GPUMEM_SYNC_CACHE failed (%s)", strerror(errno));
++}
++
++static int
++kgsl_bo_dmabuf(struct fd_bo *bo)
++{
++   /* KGSL exports no dma-buf of its own memory */
++   return -1;
++}
++
++static void
++free_id(struct fd_device *dev, uint32_t handle)
++{
++   struct kgsl_gpumem_free_id req = {
++      .id = handle,
++   };
++
++   kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
 +}
 +
 +void
 +kgsl_bo_close_handle(struct fd_bo *bo)
 +{
-+   struct kgsl_gpumem_free_id req = {
-+      .id = bo->handle,
-+   };
-+
-+   kgsl_pipe_safe_ioctl(bo->dev->fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
++   free_id(bo->dev, bo->handle);
 +}
 +
 +static void
@@ -155,6 +224,10 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +      struct fd_pipe *pipe = bo->fences[i]->pipe;
 +      pipe->funcs->wait(pipe, bo->fences[i], OS_TIMEOUT_INFINITE);
 +   }
++
++   struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
++   if (kgsl_bo->bo_type == KGSL_BO_IMPORT && kgsl_bo->import_fd >= 0)
++      close(kgsl_bo->import_fd);
 +
 +   fd_bo_fini_common(bo);
 +}
@@ -192,9 +265,12 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +   .map = kgsl_bo_map,
 +   .madvise = kgsl_bo_madvise,
 +   .cpu_prep = kgsl_bo_cpu_prep,
++   .cpu_sync = kgsl_bo_cpu_sync,
++   .dmabuf = kgsl_bo_dmabuf,
 +   .destroy = kgsl_bo_destroy,
 +};
 +
++/* Takes the handle over: it is freed when no bo can be made of it. */
 +struct fd_bo *
 +kgsl_bo_from_handle(struct fd_device *dev, uint32_t size, uint32_t handle)
 +{
@@ -205,12 +281,15 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +
 +   if (kgsl_pipe_safe_ioctl(dev->fd, IOCTL_KGSL_GPUOBJ_INFO, &req)) {
 +      ERROR_MSG("Failed to get handle info (%s)", strerror(errno));
++      free_id(dev, handle);
 +      return NULL;
 +   }
 +
 +   struct kgsl_bo *kgsl_bo = calloc(1, sizeof(*kgsl_bo));
-+   if (!kgsl_bo)
++   if (!kgsl_bo) {
++      free_id(dev, handle);
 +      return NULL;
++   }
 +
 +   bo = &kgsl_bo->base;
 +   bo->dev = dev;
@@ -250,7 +329,8 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +
 +   struct kgsl_bo *kgsl_bo = to_kgsl_bo(bo);
 +   kgsl_bo->bo_type = KGSL_BO_IMPORT;
-+   kgsl_bo->import_fd = fd;
++   /* mapped later, when the caller may have closed its own */
++   kgsl_bo->import_fd = os_dupfd_cloexec(fd);
 +
 +   return bo;
 +}
@@ -268,9 +348,11 @@ diff --git a/src/freedreno/drm/kgsl/kgsl_bo.c b/src/freedreno/drm/kgsl/kgsl_bo.c
 +
 +   /* Use writeback-cached memory for scanout/display targets so drisw
 +    * X11/Wayland readback runs at cached memory bandwidth (~2.5 GB/s vs
-+    * ~220 MB/s write-combined on Adreno 540).
++    * ~220 MB/s write-combined on Adreno 540). kgsl_bo_cpu_sync() keeps those
++    * reads right; nothing cleans the caches after a CPU write, so this is not
++    * for buffers that the CPU fills.
 +    */
-+   bool cached = ((flags & FD_BO_SCANOUT) != 0) || (((flags & FD_BO_CACHED_COHERENT) != 0) && ((flags & _FD_BO_NOSYNC) == 0));
++   bool cached = (flags & FD_BO_SCANOUT) != 0;
 +   if (cached)
 +      req.flags |= ((uint64_t)KGSL_CACHEMODE_WRITEBACK << KGSL_CACHEMODE_SHIFT);
 +
@@ -761,17 +843,10 @@ diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dr
  /**************************************************************************
   *
   * Copyright 2009, VMware, Inc.
-@@ -210,6 +211,18 @@
+@@ -210,6 +211,11 @@
  
     screen->base.screen->fence_reference(screen->base.screen,
           &drawable->throttle_fence, NULL);
-+   if (drawable->kgsl_prev_fence) {
-+      screen->base.screen->fence_finish(screen->base.screen, NULL,
-+            drawable->kgsl_prev_fence, OS_TIMEOUT_INFINITE);
-+      screen->base.screen->fence_reference(screen->base.screen,
-+            &drawable->kgsl_prev_fence, NULL);
-+   }
-+   pipe_resource_reference(&drawable->kgsl_prev_tex, NULL);
 +   if (drawable->kgsl_shmaddr) {
 +      shmdt(drawable->kgsl_shmaddr);
 +      drawable->kgsl_shmaddr = NULL;
@@ -783,16 +858,14 @@ diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dr
 diff --git a/src/gallium/frontends/dri/dri_drawable.h b/src/gallium/frontends/dri/dri_drawable.h
 --- a/src/gallium/frontends/dri/dri_drawable.h	2025-11-12 20:53:52.000000000 +0300
 +++ b/src/gallium/frontends/dri/dri_drawable.h	2026-12-27 17:59:53.395164375 +0300
-@@ -92,6 +92,13 @@
+@@ -92,6 +92,11 @@
     /* generic for swrast */
     unsigned buffer_age;
  
-+   /* Quest 1 Freedreno KGSL drisw MIT-SHM & double-buffered present */
++   /* Quest 1 Freedreno KGSL drisw present through MIT-SHM */
 +   int kgsl_shmid;
 +   char *kgsl_shmaddr;
 +   size_t kgsl_shmsize;
-+   struct pipe_resource *kgsl_prev_tex;
-+   struct pipe_fence_handle *kgsl_prev_fence;
 +
     /* kopper */
     struct kopper_loader_info info;
@@ -894,87 +967,36 @@ diff --git a/src/gallium/frontends/dri/drisw.c b/src/gallium/frontends/dri/drisw
  }
  
  static inline void
-@@ -276,11 +354,49 @@
-                        drawable->msaa_textures[ST_ATTACHMENT_BACK_LEFT]);
-       }
- 
--      screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
--                                        fence, OS_TIMEOUT_INFINITE);
--      screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
--      drisw_copy_to_front(ctx->st->pipe, drawable, ptex, nrects, nrects ? stack_boxes : NULL);
--      drawable->buffer_age = 1;
-+      if (!screen->base.screen->flush_frontbuffer && drawable->stvis.samples <= 1 &&
-+          !screen->swrast_no_present) {
-+         /* Double-buffered ping-pong: present previous frame via MIT-SHM while
-+          * the GPU renders the current frame asynchronously.
-+          */
-+         struct pipe_resource *prev = drawable->kgsl_prev_tex;
-+         if (prev && prev->width0 == ptex->width0 && prev->height0 == ptex->height0 &&
-+             prev->format == ptex->format) {
-+            if (drawable->kgsl_prev_fence) {
-+               screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
-+                                                 drawable->kgsl_prev_fence, OS_TIMEOUT_INFINITE);
-+               screen->base.screen->fence_reference(screen->base.screen,
-+                                                    &drawable->kgsl_prev_fence, NULL);
-+               drisw_copy_to_front(ctx->st->pipe, drawable, prev, 0, NULL);
-+            }
-+            drawable->textures[ST_ATTACHMENT_BACK_LEFT] = prev;
-+            drawable->kgsl_prev_tex = ptex;
-+            drawable->kgsl_prev_fence = fence;
-+            drawable->buffer_age = 0;
-+         } else {
-+            if (drawable->kgsl_prev_fence) {
-+               screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
-+                                                 drawable->kgsl_prev_fence, OS_TIMEOUT_INFINITE);
-+               screen->base.screen->fence_reference(screen->base.screen,
-+                                                    &drawable->kgsl_prev_fence, NULL);
-+            }
-+            pipe_resource_reference(&drawable->kgsl_prev_tex, NULL);
-+            /* Present first frame synchronously, then allocate twin backbuffer */
-+            screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
-+                                              fence, OS_TIMEOUT_INFINITE);
-+            screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
-+            drisw_copy_to_front(ctx->st->pipe, drawable, ptex, nrects, nrects ? stack_boxes : NULL);
-+            struct pipe_resource templ = *ptex;
-+            drawable->kgsl_prev_tex = screen->base.screen->resource_create(screen->base.screen, &templ);
-+            drawable->buffer_age = 0;
-+         }
-+      } else {
-+         screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
-+                                           fence, OS_TIMEOUT_INFINITE);
-+         screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
-+         drisw_copy_to_front(ctx->st->pipe, drawable, ptex, nrects, nrects ? stack_boxes : NULL);
-+         drawable->buffer_age = 1;
-+      }
- 
-       /* TODO: remove this if the framebuffer state doesn't change. */
-       st_context_invalidate_state(ctx->st, ST_INVALIDATE_FB_STATE);
-@@ -503,8 +619,11 @@
+@@ -503,8 +581,18 @@
           dri_drawable_get_format(drawable, statts[i], &format, &bind);
  
           /* if we don't do any present, no need for display targets */
 -         if (statts[i] != ST_ATTACHMENT_DEPTH_STENCIL && !screen->swrast_no_present)
 +         if (statts[i] != ST_ATTACHMENT_DEPTH_STENCIL && !screen->swrast_no_present) {
              bind |= PIPE_BIND_DISPLAY_TARGET;
-+            if (!screen->base.screen->flush_frontbuffer)
-+               bind |= PIPE_BIND_LINEAR | PIPE_BIND_SCANOUT;
++            if (!screen->base.screen->flush_frontbuffer) {
++               bind |= PIPE_BIND_LINEAR;
++               /* SCANOUT: cached (kgsl_bo_new()), for the back buffer's
++                * readback. Not the front one, which the CPU writes for
++                * GLX_EXT_texture_from_pixmap (drisw_update_tex_buffer()).
++                */
++               if (statts[i] == ST_ATTACHMENT_BACK_LEFT)
++                  bind |= PIPE_BIND_SCANOUT;
++            }
 +         }
  
           if (format == PIPE_FORMAT_NONE)
              continue;
-@@ -626,8 +745,19 @@
+@@ -626,8 +714,16 @@
     }
  
     bool success = false;
 +   if (!debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false)) {
 +      int kgsl_fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
 +      if (kgsl_fd >= 0) {
-+         if (pipe_loader_drm_probe_fd(&screen->dev, kgsl_fd, false)) {
-+            screen->fd = kgsl_fd;
-+            success = true;
-+         } else {
-+            close(kgsl_fd);
-+         }
++         /* the loader keeps a duplicate */
++         success = pipe_loader_drm_probe_fd(&screen->dev, kgsl_fd, false);
++         close(kgsl_fd);
 +      }
 +   }
  #ifdef HAVE_DRISW_KMS
