@@ -540,6 +540,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		CLog("quest1: %s hand lost\n", d->left ? "left" : "right");
 	}
 	const bool useHand = hd.handActive && handSeen;
+	// Hands mode, this hand not seen: until a hand has been, the controller shows where it was put down (its pose is only
+	// predicted from its IMU now); after, nothing, as Meta's OS. A hand out of sight is not a controller taken up: a game that
+	// asks what the hand holds hears that nothing changed (worn, 2026-12-27: Hand Physics Lab went over to its controllers
+	// each time both hands were lost)
+	const bool frozen = handsMode && ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
+	const bool onHand = FreeHandIsDevice(handsMode, frozen);
+	if (onHand) { // from here on `d` is the device in use, the other one is away
+		freeHand[h]->muted = d->muted;
+		memcpy(freeHand[h]->forced, d->forced, sizeof(d->forced));
+		memcpy(freeHand[h]->forcedValue, d->forcedValue, sizeof(d->forcedValue));
+		d = freeHand[h];
+	}
+	(onHand ? dev[h] : freeHand[h])->Park();
 
 	// gestures, debounced (user, 2026-12-01: one pinch gave a double click): the thumb and the index finger pinched
 	// (under 22 mm, apart again over 28 mm) for 20 ms, released for 30 ms, so a pinch's jitter makes one click. With
@@ -624,7 +637,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		gestureTrigger = hd.pinchDown && hd.pinchKind == PK_TRIGGER ? 1.f : 0.f;
 	}
 	// each hand's own button (left Menu, right Oculus) is its "system": both are bound in our dashboard bindings
-	float system = std::max(bSystem, gestureSystem);
+	float system = ControlOf(onHand, bSystem, gestureSystem);
 	if (system > 0 && !hd.systemWasDown)
 		hd.systemIgnored = now < hd.movingUntil && IgnoreSystemWhileMoving(now);
 	hd.systemWasDown = system > 0;
@@ -637,20 +650,20 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	d->Set(C_SYSTEM_CLICK, toGame ? 0.f : system);
 	if (d->left)
 		d->Set(C_MENU_CLICK, toGame ? 1.f : 0.f);
-	d->Set(C_PRIMARY_CLICK, bPrimary);
-	d->Set(C_PRIMARY_TOUCH, tPrimary);
-	d->Set(C_SECONDARY_CLICK, bSecondary);
-	d->Set(C_SECONDARY_TOUCH, tSecondary);
-	float trigger = std::max(trigger0, gestureTrigger);
-	d->Set(C_TRIGGER_VALUE, trigger);
-	d->Set(C_TRIGGER_TOUCH, std::max(tTrigger, gestureTrigger));
-	d->Set(C_GRIP_VALUE, squeeze);
-	d->Set(C_GRIP_TOUCH, squeeze > 0.05f ? 1.f : 0.f); // no capacitive sensor on the grip
-	d->Set(C_STICK_X, stick.x);
-	d->Set(C_STICK_Y, stick.y);
-	d->Set(C_STICK_CLICK, bStick);
-	d->Set(C_STICK_TOUCH, tStick);
-	d->Set(C_THUMBREST_TOUCH, tThumbrest);
+	auto set = [&](Comp c, float controller, float gesture = 0) { d->Set(c, ControlOf(onHand, controller, gesture)); };
+	set(C_PRIMARY_CLICK, bPrimary);
+	set(C_PRIMARY_TOUCH, tPrimary);
+	set(C_SECONDARY_CLICK, bSecondary);
+	set(C_SECONDARY_TOUCH, tSecondary);
+	set(C_TRIGGER_VALUE, trigger0, gestureTrigger);
+	set(C_TRIGGER_TOUCH, tTrigger, gestureTrigger);
+	set(C_GRIP_VALUE, squeeze);
+	set(C_GRIP_TOUCH, squeeze > 0.05f ? 1.f : 0.f); // no capacitive sensor on the grip
+	set(C_STICK_X, stick.x);
+	set(C_STICK_Y, stick.y);
+	set(C_STICK_CLICK, bStick);
+	set(C_STICK_TOUCH, tStick);
+	set(C_THUMBREST_TOUCH, tThumbrest);
 
 	// The tracked hand. The device (the raw pose) is a Touch controller held by the hand: its openxr_grip on the
 	// hand's grip pose, so games that draw or hold things at the controller's poses put them in the hand. The driver
@@ -661,7 +674,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// Everything but the pose itself is done once per hand sample (~30 a second; the loop runs at 90 Hz).
 	const Quest1BatteryDevice battery = d->left ? Quest1Battery_Left : Quest1Battery_Right;
 	if (useHand) {
-		d->SetHandModel(true);
 		Quest1BatteryHand(battery, true);
 		Quat qs = Mul(qx, Quat{hf.rot[0], hf.rot[1], hf.rot[2], hf.rot[3]});
 		Vec pw = Rotate(qx, {hf.pos[0], hf.pos[1], hf.pos[2]});
@@ -869,12 +881,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	PublishViz(h, nullptr, nullptr, Quat{}, Vec{});
 	PublishLink(h, nullptr, Xform{}, Xform{}, 0, 0);
 	if (handsMode) {
-		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down
-		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS
-		const bool frozen = ShowPutDown(hd.haveFrozen, hands[0].everActive, hands[1].everActive, manualHands);
-		// out of sight is not a controller taken up: a game that asks what the hand holds hears that nothing changed (worn,
-		// 2026-12-27: Hand Physics Lab went over to its controllers each time both hands were lost)
-		d->SetHandModel(!frozen);
 		Quest1BatteryHand(battery, !frozen);
 		DriverPose_t p = frozen ? hd.frozen : DriverPose_t{};
 		if (!frozen) {
@@ -889,7 +895,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		d->Publish(p);
 		return;
 	}
-	d->SetHandModel(false);
 	Quest1BatteryHand(battery, false);
 
 	// pose
