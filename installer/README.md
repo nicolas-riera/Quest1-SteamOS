@@ -159,7 +159,7 @@ after 200 downloads), the app asks the system for 8192 as it starts, and what ke
 
 A server's addresses are asked side by side, IPv6 and IPv4 in turn, 0.3 s apart, and the first that answers is taken (2026-12-30, #301). They were asked one by one,
 15 s each, and the headset gives a download up after 20 s without a byte: on a network whose IPv6 leads nowhere, `holo.tar.zst`, whose server has two IPv6 addresses
-before its IPv4 ones, timed out at every try, while GitHub, which has none, answered. That this is what the reporter's network does is not confirmed.
+before its IPv4 ones, timed out at every try, while GitHub, which has none, answered. With IPv6 turned off in their Windows, the reporter's installation went on.
 
 ## By hand (Linux, WSL)
 
