@@ -1664,6 +1664,47 @@ mode and enter DM** (as the pairing flow does), and see whether the HAL's own `0
 tracing the MCU commands (`sbtrace`) to watch the `0xc8` result directly. If it connects, the whole path is the HAL's,
 no flash and no runtime SWD.
 
+### 2026-12-30 (cont.): the controller's own firmware — no ECDH on it; the secure pairing is symmetric AES-CCM with a per-device key [I]
+
+To settle whether host-driven ECDH could ever work, the controller firmware (`elk-app`, the Touch Plus's main nRF MCU,
+base `0x14000`) was reverse-engineered rather than guessed at live. The question "does the controller reply to our
+public key with its own?" reduces to "can the controller do X25519 at all?".
+
+A reliable (recursive, Ghidra) scan of every resolved reference from `elk-app`'s code into the peripheral and FICR/UICR
+ranges:
+
+- **AES-CCM (`0x4000F000`): 34 references** — a full driver (the connection-negotiation path `FUN_00023b4c` and the
+  crypt/key-stream completion handlers). The link crypto.
+- **RNG (`0x4000D000`): 9 references** — a routine that reads **8 random bytes** (a nonce).
+- **FICR/UICR: 25 references** — it reads `FICR.PART` (`0x10000100`, the chip id) and a **16-byte value** that it copies
+  from either **UICR `0x10001080`** or a flash fallback at **`0x3c004`** (both outside the firmware image, i.e. written
+  at provisioning) — a per-device key.
+- **CryptoCell CC310 (`0x5002A000`-`0x5002BFFF`): zero. AES-ECB (`0x4000E000`): zero.**
+
+The CC310 is the only nRF crypto engine that does X25519/ECDH, and the Quest 3 **headset** (`q3-syncboss`) does
+reference it. `elk-app` references it nowhere, and has no software X25519 either (no Curve25519 `a24` = 121665 constant,
+in data or as a `movw` immediate; checked reliably, not by the linear byte scan that earlier gave false negatives on
+even the FICR reads). So the controller **cannot perform ECDH** — it has only symmetric AES-CCM, an RNG, and a
+provisioned 16-byte key.
+
+Consequences:
+
+- **Host-driven ECDH is dead.** The controller would never answer a public-key request with an ECDH public key,
+  because it has no ECDH. The `touchpair/` X25519 work does not apply to this controller.
+- The controller's "secure pairing" is a **symmetric AES-CCM** exchange (8-byte RNG nonce, 16-byte key), not a
+  key-agreement. This matches the live behaviour: with the connection negotiation sent, the controller engages and
+  streams **plaintext** IMU, then drops when the symmetric auth the host never provides does not arrive.
+- Because the controller has no ECDH, its **original pairing cannot be ECDH-based** either — it must be a simpler
+  symmetric scheme, which is consistent with the owner's controller being on older firmware. That is hopeful: a scheme
+  the host can drive, if the pairing accepts a host-provided key.
+
+The open, deciding question is now **how fresh pairing (the `ENTER_PAIRING_MODE` path, HSM state 9) establishes the
+16-byte key**: if it accepts a key the host sends (which the controller then stores in its own UICR — the controller's
+write, not us flashing anything), the no-flash path is open (send our key, the controller keeps it, the AES-CCM link
+holds); if it requires a secret provisioned by Meta that is not derivable from public data, it is not. The state-9
+handler is the next target (`elk-app` in Ghidra: JDK 25 + Ghidra 12.2, project re-imported, the fn-pointer-reached
+handlers force-disassembled).
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
