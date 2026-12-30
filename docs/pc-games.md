@@ -235,7 +235,7 @@ On the headset with it (layer and shim replaced by hand, 2026-12-30): the window
 was available went from 1260 to 120 MB, `q1-memguard` ended the game, and ssh had not answered for 50 s. OpenGL loads the same menu in 200 to 280 MB. So OpenGL stays what
 XNA games are given; what Vulkan needs the memory for was not looked into.
 
-## Starting: a 32-bit game's translated code was thrown away at each start (2026-12-30)
+## Starting: a 32-bit game's translated code is thrown away at each start, and keeping it did not help (2026-12-30)
 
 FEX has a cache on disk since 2609: each block of x86 code that it translated, with the hash of the code it came from (128 bits, checked again before the block is used). It works in Wine for
 32-bit (`libwow64fex.dll`) and 64-bit programs (`libarm64ecfex.dll`), and for Linux programs, and Proton 11.0-3 (FEX 2610, 14c92681) switches it on by itself (`FEX_DISKCACHE=1` in its `proton`
@@ -246,8 +246,19 @@ can do, and up to FEX 2611 that includes AVX, which a 64-bit program is given an
 for arm64 is a 64-bit program under FEX: **a 32-bit game's cache was removed at each start, just before the game**, and written again. 64-bit games keep theirs, unless a 32-bit program runs with them.
 FEX repaired it in 2612 (36aec0d54, "DiskCache: Moves SVE/AVX from HostFeatureHash to ProcessHash"); Proton Experimental has that, the released Proton 11.0-3 not.
 
-**What we do.** `q1-proton` sets `FEX_DISKCACHEPRUNESTALEENTRIES=0`, so nothing is removed as a program starts, and does the cleaning itself, once for each version of Proton (`forget_old_translations`,
-the version is noted in `fex-emu/quest1-proton-version`). It stays right with a FEX that has the repair. `FEX_DISKCACHEPRUNESTALEENTRIES=1 %command%` gives a game FEX's own way back, `FEX_DISKCACHE=0 %command%` no cache at all.
+**What was tried** (branch `perf/pc-game-start`, not taken). `q1-proton` set `FEX_DISKCACHEPRUNESTALEENTRIES=0`, so nothing was removed as a program started, and did the cleaning itself, once for each version of Proton.
+
+**On the headset: nothing gained, and a cache that grows.** Terraria, panels off, the first 100 s of its main thread (`tools/headset-dev/fexstats.py`), one start as installed and then two with the cache kept:
+
+| | as installed | kept, first | kept, second |
+| --- | --- | --- | --- |
+| seconds that the thread translated | 33.1 | 35.4 | 34.6 |
+| of them, looking into the cache | 3.0 | 12.8 | 12.9 |
+| blocks translated / taken from the cache | 79,366 / 51,514 | 46,255 / 80,806 | 44,489 / 81,459 |
+| the cache's largest file before the start | 353 MB | 479 MB | 828 MB |
+
+A block that is found costs about as much as it saves in a cache of that size, on this storage, and some 45,000 blocks are translated anew each time whatever is kept: .NET writes them again and again. FEX's removal also
+keeps the cache small, which was 1.1 GB for this one game after the third start. When its menu came was not seen (the bench's picture of the screen stayed black); only the translating was measured. A game of native 32-bit code, without .NET, was not tried.
 
 **Measured on a PC only**, in an emulated arm64 (qemu-user) with GE-Proton11-8, which has the very same FEX (14c92681). The counts hold for the headset, the times say nothing about it:
 
@@ -260,8 +271,7 @@ the version is noted in `fex-emu/quest1-proton-version`). It stays right with a 
 
 In the last case the code that Mono makes as it runs is found again too. Its cache took 48 MB. In the first two rows the program stood still before its own code (no Steam there; not looked into): what is counted is Wine's part of a start.
 
-**Not known: what it gains on the headset.** "Half of the main thread is in FEX's code" is the game's own code running, translated, as well as the translating, and only the second gets shorter. `tools/headset-dev/fexstats.py` tells them apart:
-start it, then the game, twice for each way. Nor is it known whether Steam itself ever empties `shadercache`, or what the cache of a large game takes on the storage.
+"Half of the main thread is in FEX's code" is the game's own code running, translated, as well as the translating: `tools/headset-dev/fexstats.py` tells them apart (start it, then the game). The emulator's storage was the PC's, and its cache was 48 MB: the table above did not show what looking into a large one costs.
 
 **Settings that were looked at and left** (read in FEX 2610, not measured):
 
