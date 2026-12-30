@@ -1756,6 +1756,35 @@ concrete lever stands: the HAL's `update_target_userdev` issues the DM-connect o
 because the MCU is in beacon mode; put the MCU in DM mode (the pairing flow's own `hold`) and the HAL's own connect
 should establish the link. Next step is that live test, headset-side, no flash.
 
+### 2026-12-30 (cont.): the live HAL+DM test — the TP is seen in DM, but the MCU refuses the connect for hwtype 0x17 (`fw status -1`) [V]
+
+Ran the lever on the device, no flash: deploy the Touch Plus type entry (`libq1jedi`), reload tracking (log confirms
+"Quest 2 **and Touch Plus** controllers known to libsyncboss"), enter DM with the pairing flow's own `hold` (stops
+beacon, stops the Quest 2 controllers for the window), then let the HAL's `pair` drive its connect. Headset not worn
+(prox `uncovered`), done inside the shared lock.
+
+Two runs told the story:
+
+- First run, the controller was **not** armed → the HAL stopped at `pulsar_manager_pair.c(38): Failed to wait for DM
+  device ad`. So the HAL's connect waits for the target's **DM advertisement** first; with no ad there is nothing to
+  connect to. (Not a failure of the lever — the test was blank.)
+- Second run, the controller **in pairing mode** (LED blinking) → the HAL got past the ad wait and reached
+  `pulsar_manager_pair.c(129): Failed to pair with device with **fw status -1**`, with repeated
+  `oculus_syncboss spi12.0: Bad magic number detected: 0xcacacaca` / `SPI transaction rejected by SyncBoss` on the
+  wire. The TP stayed `connected=0` throughout. The headset stayed healthy and everything was restored.
+
+So with everything in place — DM mode, the controller advertising, the type entry loaded — the normal stack **does**
+reach the headset MCU, and the **MCU itself refuses the connect/pair for hwtype `0x17`, returning `fw status -1`**
+(the `0xca` transaction is rejected at the SPI magic level). This is the same wall the SWD run had to go around by
+calling the MCU's connection routine directly: the gate is **inside the headset MCU's connect/pair command handler**,
+keyed on the controller type / pairing method, not in the HAL recognition, not in DM mode, not in the key exchange.
+
+That narrows the "how" precisely: find, in `q1-syncboss.bin`, the host-command handler for connect (`0xc8`) / pair
+(`0xca`) and the type/whitelist/pairing-method check that returns `-1` for `0x17`, then a **host-reachable** way to
+satisfy or bypass it with no flash — e.g. a Pulsar register (`get`/`set` op `0x70`) or a whitelist entry with the
+right pairing method, so the MCU's own connect runs the plain negotiation (tag `0x14`, secure 0) that already makes
+the TP hold and stream. That RE is the next step.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
