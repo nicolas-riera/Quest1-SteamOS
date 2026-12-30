@@ -47,6 +47,22 @@ int main()
 	// the press that brings the controllers back is the controller's alone; a pinch is the free hand's
 	CHECK(ControlOf(true, 1, 0) == 0 && ControlOf(false, 1, 0) == 1);
 	CHECK(ControlOf(true, 0, 1) == 1 && ControlOf(true, 1, 1) == 1);
+
+	// the model goes once, after SteamVR has had the device for a while, and the hand is seen only after that; again for a device given anew
+	ModelTakenAway model;
+	for (int turn = 0; turn < 2; turn++) {
+		int went = 0;
+		double wentAt = 0, seenAt = 0;
+		CHECK(!model.Step(9, false) && !model.Seen(9));
+		for (int i = 0; i <= 90; i++) {
+			const double now = 10 + turn * 5 + i / 90.0;
+			if (model.Step(now, true))
+				went++, wentAt = now;
+			if (!seenAt && model.Seen(now))
+				seenAt = now;
+		}
+		CHECK(went == 1 && wentAt - 10 - turn * 5 > 0.39 && seenAt - wentAt > 0.15 && seenAt - wentAt < 0.25);
+	}
 	printf("ok\n");
 	return 0;
 }

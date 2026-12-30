@@ -1446,7 +1446,11 @@ The press that ends the hands' mode goes to the controller alone: on both device
 What it costs: a second device for each hand in SteamVR's list, off while the other is in use; and a game that keeps the device number it found at its start, as
 some made before SteamVR Input do, loses that hand when the player goes from one to the other, as between a Touch and a WMR controller.
 
-**Checked**: the driver compiles for the headset, and `test_hand_device.cpp` has the rule. **Not on the headset yet.** To do there, `tools/headset-dev/handsource.cpp`:
+**No model, but not from the start.** The first driver gave the free hand's device no render model as it came. Worn, 2026-12-30: SteamVR's own `generic_controller` in both hands
+(vrcompositor's log loads it as the device comes). A model taken away later leaves nothing, as with the one device before. So the device comes with the Touch's model, its pose not valid, loses
+it after 0.4 s and is seen 0.2 s later, once in a SteamVR session (`ModelTakenAway`). With a made-up hand: `generic_controller` is no longer loaded.
+
+**Checked**: `test_hand_device.cpp` has the rule. Worn, 2026-12-30: from the controllers to the hands and back works. **Not run yet**, `tools/headset-dev/handsource.cpp`:
 
 | | Before | Must be |
 | --- | --- | --- |
@@ -1496,5 +1500,6 @@ goes on from where it comes back; lost, or the dashboard closed, everything stop
 hand message for the PC (sections 21-22), and they still are. The headset's own menus have no right click by the little finger.
 
 **Checked**: `test_hand_scroll.cpp`, 40 made-up hands of each kind with the tracker's noise (a tremble of 10 s, a click, a slider, slow and fast drags both ways, let go while moving, stopped by each pinch, one wrong
-sample, a hand lost for 0.25 s), through a copy of SteamVR's formulas; the driver compiles for the headset. **Not on the headset yet.** To be tuned worn: how the tracker sees a middle pinch
+sample, a hand lost for 0.25 s), through a copy of SteamVR's formulas; the driver compiles for the headset. On the headset, 2026-12-30: a made-up hand scrolled Steam's page (the stick went to 3, so vrserver does not cut it), and worn it works. Still to be tuned, should somebody find it
+wrong: how the tracker sees a middle pinch
 (the driver logs each: "middle pinch: ... closest 17 mm (index 41), moved 23 deg, stick up to 1.40, let go"), the scale (`kFullRadS`), the glide, and whether an index pinch with the middle finger close by ever scrolls.

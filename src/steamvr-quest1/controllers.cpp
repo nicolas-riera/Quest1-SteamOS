@@ -579,8 +579,8 @@ public:
 		const std::string own = q1kind::OwnRenderModel(quest2, left);
 		const bool ours = access(("/opt/quest1-steamvr/quest1/resources/rendermodels/" + own + "/" + own + ".json").c_str(), R_OK) == 0;
 		modelName = noModel ? "" : ours ? "{quest1}" + own : q1kind::RenderModel(quest2, left);
-		// (none for the free hand: q1handviz draws it, and Encore knows it by that, encore/free_hands.h)
-		p->SetStringProperty(container, Prop_RenderModelName_String, freeHand ? "" : modelName.c_str());
+		// (the free hand's goes a moment later, Publish)
+		p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
 	}
 	//! Update thread: the hand now holds a Quest 2 controller, or a Quest 1 one (the device and its serial stay)
 	void SetQuest2(bool q2)
@@ -627,6 +627,18 @@ public:
 				CLog("quest1: TrackedDeviceAdded refused the %s controller\n", left ? "left" : "right");
 		}
 		parked = false;
+		if (freeHand) { // no model: q1handviz draws it, and Encore knows it by that (encore/free_hands.h)
+			const double now = MonoSeconds();
+			if (model.Step(now, activated))
+				VRProperties()->SetStringProperty(container, Prop_RenderModelName_String, "");
+			if (!model.Seen(now)) {
+				DriverPose_t unseen = p;
+				unseen.poseIsValid = false;
+				unseen.result = TrackingResult_Running_OutOfRange;
+				Give(unseen);
+				return;
+			}
+		}
 		Quest1SharePose(left ? 0 : 1, false, p, !pointerOnHand); // (the connected device's alone: the page has one place a hand)
 		Give(p);
 	}
@@ -663,6 +675,7 @@ private:
 	bool added = false; //!< update thread: SteamVR has it
 	bool parked = false; //!< update thread: Park done
 	double connectedAt = 0;
+	ModelTakenAway model; //!< update thread, the free hand's
 	std::mutex poseMutex;
 	DriverPose_t lastPose{};
 };

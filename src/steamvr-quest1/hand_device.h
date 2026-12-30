@@ -32,4 +32,33 @@ constexpr float ControlOf(bool freeHand, float controller, float gesture)
 	return freeHand ? gesture : controller;
 }
 
+//! The free hand has no render model. But SteamVR draws its own generic controller in place of a device that has none as it comes (worn, 2026-12-30:
+//! Steam controllers in both hands), and nothing for one whose model is taken away afterwards. So it comes with the Touch's, not to be seen.
+class ModelTakenAway
+{
+public:
+	//! Each update: whether the model goes now. `there`: SteamVR has the device
+	bool Step(double now, bool there)
+	{
+		if (!there) {
+			since = 0;
+			gone = false;
+			return false;
+		}
+		if (since == 0)
+			since = now;
+		if (gone || now - since < kWithModelS)
+			return false;
+		return gone = true;
+	}
+	//! ... and whether the hand may be seen: a little later, as SteamVR has to hear of it
+	bool Seen(double now) const { return gone && now - since >= kWithModelS + kHeardS; }
+
+	static constexpr double kWithModelS = 0.4, kHeardS = 0.2;
+
+private:
+	double since = 0;
+	bool gone = false;
+};
+
 } // namespace q1hand

@@ -994,7 +994,8 @@ def test_a_hand_out_of_sight_is_no_controller():
     """In the hands' mode the free hand's device stays the connected one, seen or not (test_hand_device.cpp has the rule), and it has no render model, by
     which a game is told that the hand holds nothing (encore/free_hands.h)."""
     driver = Path(ROOT) / "src/steamvr-quest1"
-    assert 'Prop_RenderModelName_String, freeHand ? "" : modelName.c_str()' in (driver / "controllers.cpp").read_text(encoding="utf-8")
+    assert 'if (model.Step(now, activated))\n\t\t\t\tVRProperties()->SetStringProperty(container, Prop_RenderModelName_String, "");' in (
+        driver / "controllers.cpp").read_text(encoding="utf-8")
     text = (driver / "controllers_update.cpp").read_text(encoding="utf-8")
     taken = text.index("const bool onHand = FreeHandIsDevice(handsMode, frozen);")
     assert taken < text.index("d = freeHand[h];") < text.index("(onHand ? dev[h] : freeHand[h])->Park();") < text.rindex("d->Publish(p);")
