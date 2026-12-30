@@ -225,7 +225,15 @@ A small GLX program in Steam's own container (`SteamLinuxRuntime_4-arm64`): llvm
 | Longest gap | 66 ms | 37 ms |
 | The game's CPU, of one core | 339 % | 72 % |
 
-Its picture is right. Tests: `tests/test_freedreno_kgsl.py`, `src/memtrim/test_glchoice.c`.
+Its picture is right. **Each frame is the one just swapped**: a window that draws once a second and is read back 60 ms later was right 30 times of 30. That has its price:
+glxgears at 800x600 has 122 pictures a second beside SteamVR (llvmpipe 112), where it had 231.7 before the CPU's cache was synced.
+
+**Memory**: none seen. Steam 70 s after its start, on, off, on, off: its processes held 779, 799, 800 and 836 MB, the driver 262, 280, 278 and 275.
+
+**Desktop mode**: Plasma's shell has it. KWin has not: in its window on an X server without DRI3 it composes with the CPU, for 2 to 3 % of a core, with the library or without. A window's new
+colour was on the desktop's screen 27 to 118 ms later with it, 43 to 75 without, 8 changes each.
+
+Not measured: OpenGL games other than this one, and nobody has worn it. Tests: `tests/test_freedreno_kgsl.py`, `src/memtrim/test_glchoice.c`.
 
 ## Plan
 
