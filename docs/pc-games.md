@@ -211,6 +211,20 @@ and a game's launch options still win (`FNA3D_FORCE_DRIVER=D3D11 %command%`).
 On the headset, its menu, nobody wearing it: the window is black for about 2 min 30 s while the game loads, then 22.7 pictures a second. The game's main thread runs 71 % of
 the time on one of the fast CPUs, and the GPU is busy for a quarter of it at 257 MHz: it is not the GPU that limits it.
 
+**What limits it, and what did not help (2026-12-30).** With the panels lit it is slower: 13.2 to 14.6 pictures a second, a median of 68 to 71 ms between two. The drawing thread runs for 66 % of
+the time at 2304 MHz and waits for the GPU for 26 %; without the panels 48 % of the process' samples are in code that FEX made, 19 % in libc (nearly all one copy loop), 8 % in Mesa, 7 % in the kernel. Measured on the
+menu, panels lit, brightness at its lowest, a start of the game for each line, two windows of 12 s in each:
+
+| | pictures a second |
+| --- | --- |
+| as installed | 13.8, 13.2 |
+| Mesa's swap, its copy and its wait for the X server on a thread of their own (branch `perf/fna-games`, 2522e603) | 11.5, 11.1 |
+| `mesa_glthread=true` | 13.8, 13.4 |
+
+The thread for the swap makes it worse and was not taken; why was not looked into. The big cores' floor at 2304 MHz instead of 1651, by turns in one start: 9.1 / 13.8 / 13.3 / 13.7 (the second and the fourth at 2304): too uneven to say
+anything, and the governor is at 2304 by itself for most of it. Read in FEX and Proton: x87 is not it (Proton 11 sets `X87ReducedPrecision` for all games). `TSOEnabled` is left on: the Kryo 280 has no LRCPC, so each ordinary load and
+store is an acquire and a release, which costs, but without it a game with threads can go wrong at any time.
+
 **Why Vulkan stopped, for every 32-bit game.** Its main thread waited in our own layer's `vkBindBufferMemory` for a lock that no other thread was at (gdb on the game). Wine
 wants a 32-bit game's memory below 4 GB, so the shim moves each mapping there with `mremap` and leaves nothing readable at the old address. The layer, which looks
 into what `vkCmdCopyBuffer` copies (SteamVR's meshes with 32-bit indices, `u32_shaped`), had noted the old address. The first copy was a fault with the lock held; Wine catches it, and the
