@@ -1614,6 +1614,41 @@ controllers), or the HAL being made to accept a device that is **already connect
 time. The ECDH reply, if the controller does expect a valid key to keep the link past a longer timeout, is wired next
 with the host-side X25519 already proven in `tools/headset-dev/touchpair/`.
 
+### 2026-12-30 (cont.): the HAL integration (`libq1jedi`'s Touch Plus type entry) recognizes the controller — the gap left is the connect, not the type [V]
+
+`libq1jedi` already adds a Touch Plus entry to libsyncboss's controller-type table (commit for #78; `q1touchplus.h`
+`q1tp_entry`, a copy of the legacy LCON entry with the radio byte `0x17`). The headset's installed build did **not**
+have it yet (its HAL logs `Quest 2 controllers known to libsyncboss`, not `… and Touch Plus`). Built the current
+`libq1jedi` on the headset, backed up and deployed it to `/data/local/tmp/libq1jedi.so`, restarted Meta's stack, and
+probed with the controller advertising — then restored the original build.
+
+What the type entry changes, confirmed by reverse-engineering libsyncboss (sha1 `85a1788…`, the build `q1jedi.h`
+targets): the type lookup (the function at file `0x188ec`) loads the table pointer from `*(base + 0x45FE0)` — exactly
+the slot `libq1jedi` patches — and walks it matching byte 0 == 1 (a controller) and byte 1 == the radio hardware byte.
+Without a `0x17` entry the lookup returns NULL and the connect path (`syncboss_internal_input_update_target_userdev`)
+bails on the null; that is the "connects to nothing". With the entry it returns it, and the connect path reads the
+entry's pairing-method word at `+0x98` (1 = legacy, 2 = secure; LCON's is `1`, verified in the image) — so the Touch
+Plus is treated as a legacy controller and the secure-pairing refusal is never reached.
+
+Live result with the entry deployed (controller advertising):
+
+- the HAL loads it — `q1jedi: Quest 2 **and Touch Plus** controllers known to libsyncboss`;
+- `scan` sees the controller; it is added to the HAL `paired` set and appears in `/run/q1track/controllers` as a known
+  controller of device type 4 (the legacy type it is told), right side;
+- **but it is not connected** — its `/run/q1track/controllers` line reads `connected = 0`, and `pair` returns result 2.
+  No live link, no input.
+
+So the type entry is necessary and works (the HAL now **knows** the controller), but it is not sufficient: the HAL's
+`pair` still issues the pair command (op `0xca`), which the MCU refuses for radio type `0x17`. The only command that
+establishes a link is the DM-connect (op `0xc8`) followed by the CONN_NEG — which the SWD probe does and the HAL does
+not, because the HAL only issues `0xc8` for a controller already in its (flash-backed, so unwritable here) whitelist.
+The remaining no-flash routes, both needing this type entry in place, are: **(A)** establish the link over SWD
+(`0xc8` + CONN_NEG, proven) and hand it to the running HAL — open question: the SWD link is a DM-mode link while normal
+tracking is beacon-mode, so whether the HAL enumerates and reads it after `oculus_swd` is rebound (without the
+`SYSRESETREQ`, to keep the link) is untested; **(B)** hook libsyncboss in `libq1jedi` so the controller's pair takes
+the connect path (`0xc8`) instead of the pair path (`0xca`) — more reverse-engineering of the pair flow, but a pure
+software fix with no SWD at runtime.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
