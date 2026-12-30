@@ -36,6 +36,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "unstable-winit-030", "unstable-fontique-012"], optional = true }
+# a connection that leaves by the headset's cable whatever the routes say (engine/cable.rs)
+socket2 = { version = "0.6", features = ["all"] }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "3.6", features = ["json"] }
 zstd = "0.14"

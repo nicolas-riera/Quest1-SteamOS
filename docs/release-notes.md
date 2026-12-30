@@ -71,7 +71,7 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - A game that was closed no longer stays in the menu as if it was still running
 - The performance overlay shows how long the GPU really works on each picture: in a Quest game it said nearly nothing
 - No more small black dots in the sky while the PC's picture comes in, as a stream begins
-- PC app: before an installation it says when another network of your PC has the headset's addresses, and what to do
+- PC app: the headset is reached even when another network of your PC has the same addresses; where that cannot work, it says so before anything is erased
 - The headset no longer freezes and starts again while a game takes more memory than there is: the game is ended, and Encore says why
 - Encore: a game started within seconds after another one no longer runs with SteamVR's menu open over it, much slower than it should
 - The picture behind SteamVR's menu is darker again while the menu is open, over a stream and over a Quest game

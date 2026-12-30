@@ -5,7 +5,7 @@ use super::backup::{Copy, System};
 use super::web::{self, Channel};
 use super::meta::{self, Need, Versions};
 use super::scan::{Place, Stay, place};
-use super::{Event, Fault, Res, Stop, Tell, headset, other, scan, tools};
+use super::{Event, Fault, Res, Stop, Tell, cable, headset, other, scan, tools};
 use crate::lang::{t, tf};
 use crate::sys;
 use serde_json::{Value, json};
@@ -917,8 +917,8 @@ pub struct Facts {
     pub rates: &'static [u32],
     /// Meta's system and the controllers' firmware; None: not known.
     pub meta: Option<Versions>,
-    /// Another network of this PC has the headset's addresses (headset::addresses_taken).
-    pub taken: bool,
+    /// The other networks of this PC.
+    pub others: cable::Others,
 }
 
 impl Facts {
@@ -1005,9 +1005,9 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
             Some(false) => check("net", false, t("net-none"), t("net-help")),
         },
     ];
-    // (no fault either: most of the time the headset is found all the same)
-    if f.taken {
-        l.push(Check { help: t("lan-help"), ..check("lan", true, "192.168.77.x".into(), String::new()) });
+    // (where the headset is reached all the same, it is said and holds nothing up)
+    if f.others != cable::Others::Elsewhere {
+        l.push(Check { help: t("lan-help"), ..check("lan", f.others == cable::Others::Same, "192.168.77.x".into(), String::new()) });
     }
     // (an old one is no fault: the app brings the last one, after the backup)
     if let Some(v) = &f.meta {
@@ -1615,12 +1615,15 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None, taken: false };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[60, 72], meta: None, others: cable::Others::Elsewhere };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         // another network with the headset's addresses is said, and holds nothing up
-        let c = checks(&Facts { taken: true, ..ok.clone() }, Some(1 << 40), Some(true));
+        let c = checks(&Facts { others: cable::Others::Same, ..ok.clone() }, Some(1 << 40), Some(true));
         assert!(c.iter().all(|c| c.ok == Some(true)));
         assert_eq!(c.iter().filter(|c| !c.help.is_empty()).map(|c| c.id).collect::<Vec<_>>(), ["lan"]);
+        // where it keeps the headset from being reached, nothing is erased
+        let c = checks(&Facts { others: cable::Others::Taken, ..ok.clone() }, Some(1 << 40), Some(true));
+        assert_eq!(c.iter().filter(|c| c.ok == Some(false) && !c.help.is_empty()).map(|c| c.id).collect::<Vec<_>>(), ["lan"]);
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));
         assert_eq!(c.iter().filter(|c| c.ok == Some(false) && !c.help.is_empty()).map(|c| c.id).collect::<Vec<_>>(), ["battery", "room", "net"]);
