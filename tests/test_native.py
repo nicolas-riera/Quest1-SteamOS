@@ -122,6 +122,7 @@ NATIVE = [
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
+    ("src/xr-ahead/test_place.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_hand_hold.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),

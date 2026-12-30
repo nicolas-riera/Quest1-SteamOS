@@ -311,6 +311,8 @@ if [ -n "${ENCORE:-}" ]; then
 	cd "$R/src/encore"
 	g++ -std=c++17 -O2 -Wall -o $D/usr/local/lib/encore/encore-app main.cpp view.cpp picture.cpp \
 		$(pkg-config --cflags --libs pangocairo cairo-xlib x11 libwebp libturbojpeg)
+	# the head as it will be when a game's picture is seen: an OpenXR layer in the games' process (device/holo-encore.sh has its manifest)
+	g++ -std=c++17 -O2 -Wall -fPIC -shared -fvisibility=hidden -o $D/usr/local/lib/libquest1_xr_ahead.so "$R/src/xr-ahead/xr_ahead.cpp"
 fi
 
 step monado

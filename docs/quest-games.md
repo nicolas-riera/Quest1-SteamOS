@@ -1377,6 +1377,29 @@ Space Slurpies from its start, panels at 90 Hz with a recorded motion of the hea
 Loaded, one frame in four waits, and the driver predicts 40 ms ahead. In a model of both sides (`test_frame_hold.c`) it costs 3 ms from the pose to the panels without load, 8 with a burst of it every second. Tried on the way there: with the driver told when a frame is shown instead of when it came,
 none was off either, but 684 of 720 frames queued behind another, a period later than they needed to be. A game's frames that take longer than theirs are still shown twice, which nothing here changes.
 
+### The head a picture is drawn for (2026-12-30)
+
+`driver_quest1` gives SteamVR the head's pose for the frame that vrcompositor makes next, and no velocity: vrcompositor has to draw with the very pose that Monado is told. A game's picture is seen later than that frame, and the game says for when it wants the head
+(`xrLocateViews`), but SteamVR had only that one pose to give. So games drew for where the head had been. Monado's warp makes up for the turn, not for the movement, and a picture turned by several frames ends before the view does, on the side one turns to: a black edge there.
+
+The driver now writes the head's velocity beside each pose (`quest1_head_ahead.h`, `/dev/shm/quest1-head-ahead`), and an OpenXR layer in the game's process (`src/xr-ahead`) takes the head on from SteamVR's pose to the time that the game asked for. Only `encore-run` turns it on
+(`QUEST1_HEAD_AHEAD`; `QUEST1_HEAD_AHEAD_OFF=1` leaves it out). The controllers need nothing: they have their velocity in SteamVR.
+
+Beat Saber's menu, 72 pictures a second, a head turned by 10 degrees to each side every 2 s, 15 s each; without, with and without again, on the same start of the headset [M]:
+
+| | without | with |
+| --- | ---: | ---: |
+| The head a game gets, against the one at the time it asked for | 23 and 27 ms late | right (0.1 ms) |
+| The head of the picture shown, against the one it is shown with | 38 and 42 ms late | 21 ms late |
+
+In runs before these, with more late pictures, the second line was 43 and 49 ms without and 33 to 42 ms with it.
+
+**What is left** is not the pose: a game's picture is seen later than SteamVR told the game. **Aiming further than the game asks was tried in a model and left out** (made-up turns of up to 400 degrees a second, the head moving about the neck): aimed 50 ms short, a picture's place is off by 6.2 mm (rms),
+33 ms short by 5.0, 16 ms short by 4.5, and not short at all by 4.7, as the guess itself goes wrong that far ahead, while the picture shakes more with each step (0.45, 0.51, 0.60, 0.69 mm).
+A shorter way from the game to the panels would help more than a longer guess.
+
+The loader takes `enable_environment` and `disable_environment` of an OpenXR manifest as strings only, not as Vulkan's objects, and leaves a layer without the second one out with no word in the game's log (`tests/test_xr_ahead.py`). Not judged yet by someone who wears the headset.
+
 ### "Up next" (2026-12-25)
 
 As a game of Steam's starts, SteamVR shows its picture and "Up next" until its first frame. A game of Encore's had none (worn session of that day). How SteamVR
