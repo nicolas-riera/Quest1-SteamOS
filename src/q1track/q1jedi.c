@@ -20,12 +20,14 @@
 
 #include "q1ctlpick.h"
 #include "q1jedi.h"
+#include "q1touchplus.h"
 
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) fprintf(stderr, "q1jedi: " __VA_ARGS__)
 
-static uint64_t g_table[3];
+static uint64_t g_table[4];
 static uint8_t g_entry[Q1JEDI_ENTRY_SIZE] __attribute__((aligned(16)));
+static uint8_t g_entry_tp[Q1JEDI_ENTRY_SIZE] __attribute__((aligned(16)));
 static int (*g_up_to_date)(void *dev);
 static uint64_t g_callbacks[4];
 static int (*g_keep)(uint8_t *state, uint32_t type, const uint8_t *data);
@@ -53,9 +55,11 @@ static int keep(uint8_t *state, uint32_t type, const uint8_t *data)
 static void touches(uint8_t *record, void *h, const uint8_t *state, void *dev)
 {
 	g_touches(record, h, state, dev);
+	uint32_t type;
+	memcpy(&type, (const uint8_t *)dev + 16, sizeof(type));
 	for (int i = 0; i < 4; i++)
 		if (g_touch[i].state == state && g_touch[i].there)
-			q1jedi_touches(record, g_touch[i].raw);
+			q1tp_decode_touches(record, type, g_touch[i].raw, g_touch[i].there);
 }
 
 static void notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
@@ -70,7 +74,7 @@ static int up_to_date(void *dev)
 {
 	uint32_t type;
 	memcpy(&type, (const uint8_t *)dev + 16, sizeof(type));
-	return q1jedi_is_jedi(type) ? 1 : g_up_to_date(dev);
+	return q1tp_skip_version_check(type) ? 1 : g_up_to_date(dev);
 }
 
 /* new instructions seen by the instruction fetch (no libgcc helper: bionic has none) */
@@ -138,6 +142,11 @@ __attribute__((constructor)) static void start(void)
 	g_process = (void (*)(void *, void *, const uint8_t *, const uint8_t *, const uint8_t *, uint32_t, const void *))(uintptr_t)(base + Q1JEDI_PROCESS);
 	g_lcon = (void (*)(void *, void *, const uint8_t *, uint32_t))(uintptr_t)(base + Q1JEDI_LCON_NOTIFY);
 	q1jedi_patch(base, tramp, (uint64_t)(uintptr_t)up_to_date, g_table, g_entry, "q1-no-firmware.bin", (uint64_t)(uintptr_t)notify);
+	/* add the Touch Plus entry as a third in the table (issue #78): q1jedi_patch left g_table = {LCON, Jedi, NULL}; extend to
+	 * {LCON, Jedi, Touch Plus, NULL}. The table slot already points to g_table, and nothing of libsyncboss runs yet. */
+	q1tp_entry(g_entry_tp, base + Q1JEDI_LCON, "q1-no-firmware.bin", (uint64_t)(uintptr_t)notify);
+	g_table[2] = (uint64_t)(uintptr_t)g_entry_tp;
+	g_table[3] = 0;
 	flush(tramp, 32);
 	mprotect(tramp, 4096, PROT_READ | PROT_EXEC);
 	flush(base + Q1JEDI_UP_TO_DATE, 16);
@@ -145,7 +154,7 @@ __attribute__((constructor)) static void start(void)
 	protect(base, Q1JEDI_UP_TO_DATE, PROT_READ | PROT_EXEC);
 	protect(base, Q1JEDI_UPDATE, PROT_READ | PROT_EXEC);
 	protect(base, Q1JEDI_TABLE_SLOT, PROT_READ);
-	LOG("Quest 2 controllers known to libsyncboss; controller firmware updates refused\n");
+	LOG("Quest 2 and Touch Plus controllers known to libsyncboss; controller firmware updates refused\n");
 }
 
 /* --- one controller a hand (q1ctlpick.h): the three functions the HAL reads the controllers with, all it calls of that kind --- */

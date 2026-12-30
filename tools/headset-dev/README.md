@@ -403,3 +403,22 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   shows the panels as if worn (as `QUEST1_IGNORE_PROX=1`), without a restart.
 - `multimodal_try.py check|run|undo` (on the headset, as root, worn): the first try of controllers and hands at once (a camera mux
   configuration of ours bound over Meta's, numbers per step, all undone); docs/hand-tracking.md, "Multimodal: the first try".
+- `swdprobe.c` (on the headset, as root; `gcc -O2 -o swdprobe swdprobe.c`): a **read-only** SWD/DAP probe of the SyncBoss nRF52832,
+  bit-banged over sysfs GPIO (swdclk gpio 58, swdio gpio 59; never the reset gpio 126). Reads IDCODE, CTRL-AP APPROTECTSTATUS, FICR and
+  MEM-AP memory; no halt, no reset, no target writes. Run it with `oculus_swd` unbound so the GPIOs are free, then rebind:
+  `echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/unbind; ./swdprobe; echo -n c1ba000.spi:oculusnrf@0:swd@0 > /sys/bus/platform/drivers/oculus_swd/bind`.
+  Used to prove the non-flash SWD route for Touch Plus (docs/controllers-native.md §10). GPL-2.0, a userspace port of the kernel swd.c.
+- `swdrpc.c` (on the headset, as root; `gcc -O2 -o swdrpc swdrpc.c`): extends `swdprobe.c` with the ARMv7-M debug primitives the
+  Touch Plus pairing harness needs — MEM-AP **write**, and halt / run / status and core-register read/write via `DHCSR`/`DCRSR`/`DCRDR`
+  (verbs: `regs`, `halt [hold]`, `run`, `regw`, `mem`, `memw`). **Halting pauses the IMU/tracking**, so run it only in a bench window,
+  with `oculus_swd` unbound (as above), and with the maintainer's go; it never drives reset and never writes flash. Not yet run on the
+  device — brought up incrementally (halt → read registers → resume). It is the base for the SWD-driven ECDH handshake
+  (docs/controllers-native.md §10, "the SWD-RPC harness"). The call-a-function and FPB-breakpoint steps are added during that bring-up.
+- `sbtrace.c` (bionic `LD_PRELOAD` for the sensors HAL): hex-logs `/dev/syncboss0` and `/dev/syncboss_control0` read/write/ioctl traffic
+  while `/run/q1sbtrace` exists (the high-rate stream0 is not traced), to reverse-engineer the controller pairing (DM) command protocol.
+  Build bionic-linked (like `src/q1track/build.sh`): `B=/apex/com.android.runtime/lib64/bionic; gcc -std=gnu11 -O2 -shared -fPIC
+  -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden -Wl,-soname,libq1wmrhal.so -Wl,-z,now
+  -Wl,--allow-shlib-undefined -o libsbtrace.so sbtrace.c $B/libc.so $B/libdl.so`. The bionic linker only loads preloads from `/odm/lib64`,
+  so for a test it is shipped by shadowing the `libq1wmrhal.so` bind source (`/data/local/tmp/libq1wmrhal.so`) — WMR controllers are off
+  while it is in place; restore the file and restart. Test-only; never left in the shipped HAL preload list. Logs hold controller
+  addresses/serials — personal data; never commit a capture. Used for the Touch Plus pairing RE (docs/controllers-native.md §10).

@@ -365,9 +365,30 @@ static void on_term(int sig)
 	g_stop = 1;
 }
 
+// Hold the management client (which stops the controllers' input / BM radio mode) for `seconds`, so that an
+// out-of-band step (e.g. the SWD pairing harness, issue #78) can drive a DM connect while the radio is free.
+// Enumerates once first (reg 0x7c), which also populates the MCU's advertising-device list. Diagnostic only.
+static int hold_client(uint32_t mgmt, int seconds)
+{
+	uint64_t ids[8];
+	int n = 8;
+	if (list(mgmt, MGMT_DESC, 2, ADV_SIZE, 0, ids, &n) != 0)
+		return 2;
+	printf("holding (advertising=%d) for %ds\n", n, seconds);
+	fflush(stdout);
+	const double end = now_s() + seconds;
+	while (!g_stop && now_s() < end) {
+		if (getppid() == 1)
+			break;
+		usleep(200000);
+	}
+	printf("released\n");
+	return 0;
+}
+
 static int usage(void)
 {
-	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw | --serial] | watch <seconds>\n");
+	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw | --serial] | watch <seconds> | hold <seconds>\n");
 	return 3;
 }
 
@@ -385,7 +406,7 @@ int main(int argc, char **argv)
 		addr = strtoull(argv[2], &end, 16);
 		if (*end || !addr)
 			return usage();
-	} else if (!strcmp(cmd, "watch")) {
+	} else if (!strcmp(cmd, "watch") || !strcmp(cmd, "hold")) {
 		if (argc != 3 || atoi(argv[2]) < 1 || atoi(argv[2]) > 600)
 			return usage();
 		// the burst ends with the caller: q1pairing stops it when the page closes, and its death ends it too
@@ -394,7 +415,7 @@ int main(int argc, char **argv)
 	} else if (strcmp(cmd, "scan") && strcmp(cmd, "paired"))
 		return usage();
 	// pairController waits for the controller (the HAL times out first); never hang the caller
-	alarm(!strcmp(cmd, "watch") ? atoi(argv[2]) + 60 : 60);
+	alarm(!strcmp(cmd, "watch") || !strcmp(cmd, "hold") ? atoi(argv[2]) + 60 : 60);
 
 	bfd = open("/dev/hwbinder", O_RDWR | O_CLOEXEC);
 	int ver = 0;
@@ -427,6 +448,8 @@ int main(int argc, char **argv)
 		rc = list(mgmt, MGMT_DESC, 2, ADV_SIZE, argc > 2 && !strcmp(argv[2], "--raw") ? LIST_RAW : LIST_IDS, NULL, NULL);
 	else if (!strcmp(cmd, "watch"))
 		rc = watch(mgmt, atoi(argv[2]));
+	else if (!strcmp(cmd, "hold"))
+		rc = hold_client(mgmt, atoi(argv[2]));
 	else
 		rc = pair_call(mgmt, isPair ? 5 : 6, addr);
 	dispose(mgmt);
