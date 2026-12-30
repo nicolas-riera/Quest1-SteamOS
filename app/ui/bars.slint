@@ -287,7 +287,7 @@ export component Settings inherits Rectangle {
                             Row { first: true; name: T.language; Select { label: T.language; options: App.languages; index <=> App.language; chosen(i) => { App.set-language(i); } } }
                             Row { name: T.theme; Select { label: T.theme; options: [T.theme-system, T.theme-dark, T.theme-light]; index <=> App.look; chosen(i) => { App.set-look(i); } } }
                             Row { name: T.channel; Select { label: T.channel; options: [T.channel-stable, T.channel-test]; index <=> App.channel; chosen(i) => { App.set-channel(i); } } }
-                            Row { name: T.channel-app; Select { label: T.channel-app; options: [T.channel-stable, T.channel-test]; index <=> App.app-channel; chosen(i) => { App.set-app-channel(i); } } }
+                            if !App.app-by-winget : Row { name: T.channel-app; Select { label: T.channel-app; options: [T.channel-stable, T.channel-test]; index <=> App.app-channel; chosen(i) => { App.set-app-channel(i); } } }
                             Row {
                                 name: T.backup-folder;
                                 Label { text: App.backup-dir; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; overflow: elide; max-width: 200px; }
@@ -311,6 +311,7 @@ export component Settings inherits Rectangle {
                                 Label { text: "Quest1-SteamOS " + App.version; font-weight: 600; wrap: no-wrap; }
                                 if App.app-current : Label { text: T.up-to-date; color: Theme.good; wrap: no-wrap; }
                             }
+                            if App.app-by-winget && !App.app-current : Label { text: App.app-updated; }
                             Label { text: T.unofficial; }
                             FlexboxLayout {
                                 spacing: 12px;

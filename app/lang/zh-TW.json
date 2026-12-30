@@ -47,6 +47,7 @@
  "app-update": "正在更新應用程式",
  "app-update-get": "正在下載版本 {0}",
  "app-update-restart": "應用程式正在重新啟動",
+ "app-update-winget": "應用程式版本 {0} 已推出：{1}",
  "app-updated": "應用程式已更新到版本 {0}",
  "driver-missing": "缺少頭戴裝置的驅動程式",
  "driver-text": "Windows 需要它才能透過 USB 辨識頭戴裝置。這是 Meta 的官方驅動程式，從其網站下載。",
