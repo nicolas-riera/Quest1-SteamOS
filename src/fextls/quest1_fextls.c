@@ -51,13 +51,11 @@ struct tls_state {
 	pid_t pid;      // the process that mapped the record, never changed
 	uintptr_t glibc_tp;
 	uintptr_t bionic_tp;
-	uintptr_t copy_base;
-	uintptr_t copy_span;
-	uintptr_t map_start;
-	uintptr_t map_end;
+	void *maps;     // copy, seen and Bionic's own area, in one mapping
+	uint64_t *copy; // the thread's block as Android code has it
+	uint64_t *seen; // the thread's block as it was when copied
 	int mode;
 	int enters;
-	int refreshing;
 	unsigned char *side_base;
 	size_t side_used;
 	struct tls_state *next;
@@ -86,12 +84,14 @@ static uint32_t claims;
 #define STATIC_TLS __attribute__((tls_model("initial-exec")))
 static __thread STATIC_TLS struct tls_state *mine;
 
-static void *malloc_impl[MAX_IMPL];
-static void *free_impl[MAX_IMPL];
-static void *calloc_impl[MAX_IMPL];
-static void *realloc_impl[MAX_IMPL];
-static void *memalign_impl[MAX_IMPL];
-static int malloc_n, free_n, calloc_n, realloc_n, memalign_n;
+// The functions that never run on the copy, each with the implementations that were found for it. The last three only
+// for the Android libraries (wrapper_for).
+enum kind { MALLOC, FREE, CALLOC, REALLOC, POSIX_MEMALIGN, MEMALIGN, KEY_CREATE, THREAD_CREATE, THREAD_EXIT, KINDS };
+static const char *const kind_names[KINDS] = {
+	"malloc", "free", "calloc", "realloc", "posix_memalign", "memalign",
+	"pthread_key_create", "pthread_create", "pthread_exit",
+};
+static void *impl[KINDS][MAX_IMPL];
 
 static void *(*real_android_dlopen)(const char *, int);
 static void *(*real_android_dlsym)(void *, const char *);
@@ -156,14 +156,48 @@ static size_t state_bytes(void)
 	return (sizeof(struct tls_state) + 4095u) & ~(size_t)4095u;
 }
 
+// A thread's block, from its thread pointer: glibc's struct pthread lies before it, and the static TLS of the
+// program and its libraries from it on. The two sizes are the same for every thread. They come from the two private
+// symbols that glibc keeps for debuggers and sanitizers (GLIBC_PRIVATE, there in 2.41 and 2.42).
+extern const uint32_t _thread_db_sizeof_pthread __attribute__((weak));
+extern void _dl_get_tls_static_info(size_t *size, size_t *align) __attribute__((weak));
+#define BIONIC_AREA (64 * 1024) // as in src/bionictls: bionic_tls is ~20 KB on Android 10
+static size_t tls_before, tls_after;
+
+static int measure_tls(void)
+{
+	size_t after = 0, align = 0;
+
+	if (__atomic_load_n(&tls_after, __ATOMIC_ACQUIRE))
+		return 0;
+	if (!&_thread_db_sizeof_pthread || !_dl_get_tls_static_info)
+		return -1;
+	_dl_get_tls_static_info(&after, &align);
+	if (!after || align > 4096 || _thread_db_sizeof_pthread < 64 || _thread_db_sizeof_pthread % 8)
+		return -1;
+	tls_before = _thread_db_sizeof_pthread;
+	__atomic_store_n(&tls_after, (after + 7) & ~(size_t)7, __ATOMIC_RELEASE);
+	return 0;
+}
+
+// one copy, wherever it starts in its first page
+static size_t copy_room(void)
+{
+	return (tls_before + tls_after + 2 * 4096 - 1) & ~(size_t)4095;
+}
+
+static size_t maps_size(void)
+{
+	return 2 * copy_room() + BIONIC_AREA;
+}
+
 static void release_memory(struct tls_state *st)
 {
-	if (st->copy_base && st->copy_span)
-		munmap((void *)st->copy_base, st->copy_span);
+	if (st->maps)
+		munmap(st->maps, maps_size());
 	if (st->side_base)
 		munmap(st->side_base, SIDE_SIZE);
-	st->copy_base = 0;
-	st->copy_span = 0;
+	st->maps = NULL;
 	st->side_base = NULL;
 }
 
@@ -219,11 +253,8 @@ static struct tls_state *claim_state(void)
 	}
 	got->glibc_tp = read_tp();
 	got->bionic_tp = 0;
-	got->map_start = 0;
-	got->map_end = 0;
 	got->mode = 0;
 	got->enters = 0;
-	got->refreshing = 0;
 	got->side_used = 0;
 	return got;
 }
@@ -244,14 +275,14 @@ uintptr_t q1_thread_token(void)
 static int thread_in_bionic(void)
 {
 	struct tls_state *st = mine;
-	return st && st->mode && !st->refreshing;
+	return st && st->mode;
 }
 
 static void scan_android(void);
 
-// stdio can allocate. A refresh runs while allocator binds are redirected, so
-// the maps walk uses raw reads and a stack buffer (2026-12-28: fopen here
-// re-entered the allocator wrappers and guest vulkaninfo stopped returning).
+// stdio can allocate, and allocator binds are redirected, so the maps walk uses
+// raw reads and a stack buffer (2026-12-28: fopen here re-entered the allocator
+// wrappers and guest vulkaninfo stopped returning).
 static int read_maps(int (*visit)(const char *line, void *arg), void *arg)
 {
 	char buf[512];
@@ -333,72 +364,93 @@ static int in_object(uintptr_t base, uintptr_t addr)
 	return 0;
 }
 
-// Copy the mapping that holds the glibc thread pointer. Bionic reads its guard
-// and its TLS slot from that layout, so the copy has to include the word before
-// the thread pointer as well as the guard at +40.
+// Android code runs on a copy of the thread's block. It reads its stack guard at +40, where the program has a
+// thread-local variable: in FEX one that the allocator changes (2026-12-27).
 //
-// The copy is made again when this thread next enters the bionic block. It is
-// not recopied around an allocator call: a bionic frame has already saved the
-// guard at +40, and replacing that word made the frame fail its stack check
-// (2026-12-28: guest vulkaninfo aborted with stack corruption, then reported
-// Adreno 540 once the copy was left alone). A larger mapping replaces the
-// previous copy only after that copy is no longer the thread pointer: the
-// recopy runs when the thread enters the bionic block, not while a bionic
-// frame is on it. claim_state unmaps the copy of a thread that ended.
-static int copy_tls_mapping(struct tls_state *st, uintptr_t tp)
+// Until 2026-12-30 the whole mapping around the thread pointer was copied, and nothing at all when it was larger
+// than 1 MB: a thread with the default stack of 8 MB, the shim's present thread among them, ran the driver without
+// the fix. The mapping's bounds were kept too, and a neighbour that had merged with it and went away ended the next
+// call. A thread's block has a known size, whatever lies around it.
+//
+// What is written in the copy is the thread's as well. libgsl, libcutils, libllvm-glnext and libc++ (the driver's
+// thread-local variables) keep values with pthread_setspecific, in struct pthread; glibc puts errno there, and its
+// table of TLS modules. Written over at the next call, a value read 0 and its memory stayed. So the bytes that were
+// changed go back to the thread's own block after the call. The others do not: the allocator ran on the own block
+// meanwhile, and may have changed them there.
+//
+// One word is Bionic's own, -8 (bionic_tls), and stays apart. Of the others the driver and its libraries read only
+// +8 and +40, and write none (their code, disassembled, 2026-12-30).
+//
+// Nothing is copied around an allocator call: a bionic frame has already saved the guard at +40, and replacing that
+// word made the frame fail its stack check (2026-12-28: guest vulkaninfo aborted with stack corruption).
+static size_t bionic_word(void)
 {
-	uintptr_t start, end, span, copy, offset, old = 0, old_span = 0;
-	// The glibc thread pointer stays in one mapping for the life of the
-	// thread. Reading /proc/self/maps on every Vulkan entry cost about 5 ms
-	// on the Terraria process (2231 lines, 2026-12-28): the main thread
-	// stayed in that read and the window stayed black.
-	if (st->map_end && tp >= st->map_start && tp < st->map_end) {
-		start = st->map_start;
-		end = st->map_end;
-	} else if (mapping_of(tp, &start, &end) != 0) {
-		return -1;
-	} else {
-		st->map_start = start;
-		st->map_end = end;
+	return tls_before / 8 - 1;
+}
+
+static void copy_in(struct tls_state *st, const uint64_t *block)
+{
+	uint64_t area = st->copy[bionic_word()];
+
+	memcpy(st->seen, block, tls_before + tls_after);
+	memcpy(st->copy, block, tls_before + tls_after);
+	if (area)
+		st->copy[bionic_word()] = area;
+}
+
+static void copy_back(const struct tls_state *st, uint64_t *block)
+{
+	const size_t words = (tls_before + tls_after) / 8;
+	size_t i;
+	int b;
+
+	for (i = 0; i < words; i++) {
+		const char *now = (const char *)&st->copy[i], *then = (const char *)&st->seen[i];
+
+		if (st->copy[i] == st->seen[i] || i == bionic_word())
+			continue;
+		for (b = 0; b < 8; b++)
+			if (now[b] != then[b])
+				((char *)&block[i])[b] = now[b];
 	}
-	if (tp < start + 64 || tp + 64 > end)
-		return -1;
-	span = end - start;
-	if (span > 1024 * 1024)
-		return -1;
-	offset = tp - start;
-	if (!st->copy_base || st->copy_span < span) {
-		copy = (uintptr_t)mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (copy == (uintptr_t)MAP_FAILED)
-			return -1;
-		old = st->copy_base;
-		old_span = st->copy_span;
-		st->copy_base = copy;
-		st->copy_span = span;
-		st->bionic_tp = 0;
-	}
-	// glibc's loader keeps a stack pointer at tp-40. Refreshing that word
-	// copied a frame that had already returned, and the next loader error
-	// wrote through it (2026-12-28: guest vulkaninfo died in
-	// _dl_signal_exception). Keep the copy's own word.
-	{
-		uintptr_t keep_at = st->bionic_tp ? st->bionic_tp - 40 : 0;
-		unsigned long keep = keep_at ? *(unsigned long *)keep_at : 0;
-		memcpy((void *)st->copy_base, (void *)start, span);
-		st->glibc_tp = tp;
-		st->bionic_tp = st->copy_base + offset;
-		if (keep_at)
-			*(unsigned long *)(st->bionic_tp - 40) = keep;
-	}
-	// Leave the previous copy mapped. A bionic frame may still name it.
-	(void)old;
-	(void)old_span;
-	return 0;
 }
 
 static int prepare_bionic_tls(struct tls_state *st)
 {
-	return copy_tls_mapping(st, read_tp());
+	uintptr_t start;
+	char *maps;
+
+	if (measure_tls() != 0)
+		return -1;
+	start = st->glibc_tp - tls_before;
+	if (st->maps) {
+		copy_in(st, (const uint64_t *)start);
+		return 0;
+	}
+	maps = mmap(NULL, maps_size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (maps == MAP_FAILED)
+		return -1;
+	// at the same place in a page as the block: its variables keep their alignment
+	st->copy = (uint64_t *)(maps + (start & 4095));
+	st->seen = (uint64_t *)(maps + copy_room() + (start & 4095));
+	st->bionic_tp = (uintptr_t)st->copy + tls_before;
+	copy_in(st, (const uint64_t *)start);
+	// libbionictls gives each thread an area for Bionic, by its own pthread_create. FEX's threads do not come from
+	// it: the tool drops LD_PRELOAD, and the shim opens it when they are there already.
+	if (!st->copy[bionic_word()])
+		st->copy[bionic_word()] = (uint64_t)(uintptr_t)(maps + 2 * copy_room());
+	st->maps = maps;
+	return 0;
+}
+
+// Without the fix the driver may still work, or abort later with "stack corruption": say so, once.
+static void say_no_copy(void)
+{
+	static const char text[] = "quest1_fextls: a thread calls the driver on its own thread pointer\n";
+	static int said;
+
+	if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+		syscall(SYS_write, 2, text, sizeof text - 1);
 }
 
 static void enter_bionic(void)
@@ -413,8 +465,10 @@ static void enter_bionic(void)
 		st->enters++;
 		return;
 	}
-	if (prepare_bionic_tls(st) != 0)
+	if (prepare_bionic_tls(st) != 0) {
+		say_no_copy();
 		return;
+	}
 	write_tp(st->bionic_tp);
 	st->mode = 1;
 	st->enters = 1;
@@ -432,6 +486,7 @@ static void leave_bionic(void)
 	write_tp(st->glibc_tp);
 	st->mode = 0;
 	st->enters = 0;
+	copy_back(st, (uint64_t *)(st->glibc_tp - tls_before));
 }
 
 static uintptr_t enter_glibc(void)
@@ -456,167 +511,159 @@ static void resume_tp(uintptr_t saved)
 	write_tp(saved);
 }
 
-static int impl_index(void **tab, int *n, void *fn)
+static void *wrap_vk(void *real);
+
+// Two threads may bind at once: a place is taken once, and never changes.
+static int impl_index(void **tab, void *fn)
 {
 	int i;
-	for (i = 0; i < *n; i++)
-		if (tab[i] == fn)
+	for (i = 0; i < MAX_IMPL; i++) {
+		void *there = __atomic_load_n(&tab[i], __ATOMIC_ACQUIRE);
+		if (!there && __atomic_compare_exchange_n(&tab[i], &there, fn, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
 			return i;
-	if (*n >= MAX_IMPL || !fn)
-		return -1;
-	tab[*n] = fn;
-	return (*n)++;
+		if (there == fn)
+			return i;
+	}
+	return -1;
 }
 
 // libbionictls allocates its fake TLS from its constructor. A bind redirect
 // that switches the thread pointer that early crashed ld.so (2026-12-28:
 // FEX true exited 139 in q1_calloc1). Switch only while this thread is on
 // the bionic copy.
+#define ON_GLIBC(call) do { \
+	const int in_bionic = thread_in_bionic(); \
+	uintptr_t saved = in_bionic ? enter_glibc() : 0; \
+	call; \
+	if (in_bionic) \
+		resume_tp(saved); \
+} while (0)
+
 static void *call_malloc(int i, size_t n)
 {
-	void *(*real)(size_t) = malloc_impl[i];
-	uintptr_t saved;
-	void *p;
-	if (!real)
-		return NULL;
-	if (!thread_in_bionic())
-		return real(n);
-	saved = enter_glibc();
-	p = real(n);
-	resume_tp(saved);
+	void *(*real)(size_t) = impl[MALLOC][i];
+	void *p = NULL;
+	if (real)
+		ON_GLIBC(p = real(n));
 	return p;
 }
 
 static void call_free(int i, void *p)
 {
-	void (*real)(void *) = free_impl[i];
-	uintptr_t saved;
-	if (!real)
-		return;
-	if (!thread_in_bionic()) {
-		real(p);
-		return;
-	}
-	saved = enter_glibc();
-	real(p);
-	resume_tp(saved);
+	void (*real)(void *) = impl[FREE][i];
+	if (real)
+		ON_GLIBC(real(p));
 }
 
-static void *call_calloc(int i, size_t n, size_t m)
+static void *call_two(enum kind k, int i, size_t a, size_t b)
 {
-	void *(*real)(size_t, size_t) = calloc_impl[i];
-	uintptr_t saved;
-	void *p;
-	if (!real)
-		return NULL;
-	if (!thread_in_bionic())
-		return real(n, m);
-	saved = enter_glibc();
-	p = real(n, m);
-	resume_tp(saved);
+	void *(*real)(size_t, size_t) = impl[k][i];
+	void *p = NULL;
+	if (real)
+		ON_GLIBC(p = real(a, b));
 	return p;
 }
 
 static void *call_realloc(int i, void *p, size_t n)
 {
-	void *(*real)(void *, size_t) = realloc_impl[i];
-	uintptr_t saved;
-	void *out;
-	if (!real)
-		return NULL;
-	if (!thread_in_bionic())
-		return real(p, n);
-	saved = enter_glibc();
-	out = real(p, n);
-	resume_tp(saved);
+	void *(*real)(void *, size_t) = impl[REALLOC][i];
+	void *out = NULL;
+	if (real)
+		ON_GLIBC(out = real(p, n));
 	return out;
 }
 
-static int call_memalign(int i, void **mem, size_t align, size_t size)
+static int call_posix_memalign(int i, void **mem, size_t align, size_t size)
 {
-	int (*real)(void **, size_t, size_t) = memalign_impl[i];
-	uintptr_t saved;
-	int rc;
-	if (!real)
-		return 12;
-	if (!thread_in_bionic())
-		return real(mem, align, size);
-	saved = enter_glibc();
-	rc = real(mem, align, size);
-	resume_tp(saved);
+	int (*real)(void **, size_t, size_t) = impl[POSIX_MEMALIGN][i];
+	int rc = ENOMEM;
+	if (real)
+		ON_GLIBC(rc = real(mem, align, size));
 	return rc;
 }
 
-#define WRAP_MALLOC(i) static void *q1_malloc##i(size_t n) { return call_malloc(i, n); }
-#define WRAP_FREE(i) static void q1_free##i(void *p) { call_free(i, p); }
-#define WRAP_CALLOC(i) static void *q1_calloc##i(size_t n, size_t m) { return call_calloc(i, n, m); }
-#define WRAP_REALLOC(i) static void *q1_realloc##i(void *p, size_t n) { return call_realloc(i, p, n); }
-#define WRAP_MEMALIGN(i) static int q1_memalign##i(void **m, size_t a, size_t s) { return call_memalign(i, m, a, s); }
-#define WRAP_ALL(i) WRAP_MALLOC(i) WRAP_FREE(i) WRAP_CALLOC(i) WRAP_REALLOC(i) WRAP_MEMALIGN(i)
-WRAP_ALL(0) WRAP_ALL(1) WRAP_ALL(2) WRAP_ALL(3) WRAP_ALL(4) WRAP_ALL(5) WRAP_ALL(6) WRAP_ALL(7)
-
-static void *const malloc_wrap[MAX_IMPL] = {
-	(void *)q1_malloc0, (void *)q1_malloc1, (void *)q1_malloc2, (void *)q1_malloc3,
-	(void *)q1_malloc4, (void *)q1_malloc5, (void *)q1_malloc6, (void *)q1_malloc7,
-};
-static void *const free_wrap[MAX_IMPL] = {
-	(void *)q1_free0, (void *)q1_free1, (void *)q1_free2, (void *)q1_free3,
-	(void *)q1_free4, (void *)q1_free5, (void *)q1_free6, (void *)q1_free7,
-};
-static void *const calloc_wrap[MAX_IMPL] = {
-	(void *)q1_calloc0, (void *)q1_calloc1, (void *)q1_calloc2, (void *)q1_calloc3,
-	(void *)q1_calloc4, (void *)q1_calloc5, (void *)q1_calloc6, (void *)q1_calloc7,
-};
-static void *const realloc_wrap[MAX_IMPL] = {
-	(void *)q1_realloc0, (void *)q1_realloc1, (void *)q1_realloc2, (void *)q1_realloc3,
-	(void *)q1_realloc4, (void *)q1_realloc5, (void *)q1_realloc6, (void *)q1_realloc7,
-};
-static void *const memalign_wrap[MAX_IMPL] = {
-	(void *)q1_memalign0, (void *)q1_memalign1, (void *)q1_memalign2, (void *)q1_memalign3,
-	(void *)q1_memalign4, (void *)q1_memalign5, (void *)q1_memalign6, (void *)q1_memalign7,
-};
-
-static int wrapped_in(void *fn, void *const *tab)
+// glibc calls a key's destructor and a thread's first function on the thread's own pointer. Those of an Android
+// library are Android code, so they get a stub like the driver's functions. libgsl and the driver start threads of
+// their own (their imports, 2026-12-30); before this, such a thread went without the copy for its whole life. The new
+// thread's block comes from the allocator, by ld.so's own pointer to it, so pthread_create runs on glibc's pointer.
+static int call_key_create(int i, pthread_key_t *key, void (*destructor)(void *))
 {
-	int i;
-	for (i = 0; i < MAX_IMPL; i++)
-		if (fn == tab[i])
-			return 1;
-	return 0;
+	int (*real)(pthread_key_t *, void (*)(void *)) = impl[KEY_CREATE][i];
+	void (*stub)(void *) = wrap_vk(destructor);
+	int rc = EAGAIN;
+	if (real)
+		ON_GLIBC(rc = real(key, stub));
+	return rc;
 }
+
+static int call_thread_create(int i, pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg)
+{
+	int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = impl[THREAD_CREATE][i];
+	void *(*stub)(void *) = wrap_vk(fn);
+	int rc = EAGAIN;
+	if (real)
+		ON_GLIBC(rc = real(t, attr, stub, arg));
+	return rc;
+}
+
+// The thread does not come back to the stub it is in: it leaves the copy here, for good.
+static void call_thread_exit(int i, void *value)
+{
+	void (*real)(void *) = impl[THREAD_EXIT][i];
+	struct tls_state *st = mine;
+	if (st && st->mode) {
+		st->enters = 1;
+		leave_bionic();
+	}
+	real(value);
+}
+
+#define WRAP_ALL(i) \
+	static void *q1_malloc##i(size_t n) { return call_malloc(i, n); } \
+	static void q1_free##i(void *p) { call_free(i, p); } \
+	static void *q1_calloc##i(size_t n, size_t m) { return call_two(CALLOC, i, n, m); } \
+	static void *q1_realloc##i(void *p, size_t n) { return call_realloc(i, p, n); } \
+	static int q1_posix_memalign##i(void **m, size_t a, size_t n) { return call_posix_memalign(i, m, a, n); } \
+	static void *q1_memalign##i(size_t a, size_t n) { return call_two(MEMALIGN, i, a, n); } \
+	static int q1_key_create##i(pthread_key_t *k, void (*d)(void *)) { return call_key_create(i, k, d); } \
+	static int q1_thread_create##i(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *p) { return call_thread_create(i, t, a, f, p); } \
+	static void q1_thread_exit##i(void *v) { call_thread_exit(i, v); }
+WRAP_ALL(0) WRAP_ALL(1) WRAP_ALL(2) WRAP_ALL(3) WRAP_ALL(4) WRAP_ALL(5) WRAP_ALL(6) WRAP_ALL(7)
+_Static_assert(MAX_IMPL == 8, "a wrapper for each implementation");
+
+#define EACH(f) { (void *)f##0, (void *)f##1, (void *)f##2, (void *)f##3, (void *)f##4, (void *)f##5, (void *)f##6, (void *)f##7 }
+static void *const wrappers[KINDS][MAX_IMPL] = {
+	EACH(q1_malloc), EACH(q1_free), EACH(q1_calloc), EACH(q1_realloc), EACH(q1_posix_memalign), EACH(q1_memalign),
+	EACH(q1_key_create), EACH(q1_thread_create), EACH(q1_thread_exit),
+};
 
 static int is_wrapper(void *fn)
 {
-	return wrapped_in(fn, malloc_wrap) || wrapped_in(fn, free_wrap) || wrapped_in(fn, calloc_wrap) ||
-	       wrapped_in(fn, realloc_wrap) || wrapped_in(fn, memalign_wrap);
+	int k, i;
+	for (k = 0; k < KINDS; k++)
+		for (i = 0; i < MAX_IMPL; i++)
+			if (fn == wrappers[k][i])
+				return 1;
+	return 0;
 }
 
-static void *wrapper_for(const char *name, void *current)
+// android: whether an Android library asks. The threads and keys of the others are not its concern.
+static int kind_of(const char *name, int android)
 {
-	int i;
-	if (!name || !current || is_wrapper(current))
+	int k;
+	for (k = 0; k < (android ? KINDS : KEY_CREATE); k++)
+		if (strcmp(name, kind_names[k]) == 0)
+			return k;
+	return -1;
+}
+
+static void *wrapper_for(const char *name, void *current, int android)
+{
+	int k, i;
+	if (!name || !current || (k = kind_of(name, android)) < 0 || is_wrapper(current))
 		return NULL;
-	if (strcmp(name, "malloc") == 0) {
-		i = impl_index(malloc_impl, &malloc_n, current);
-		return i < 0 ? NULL : malloc_wrap[i];
-	}
-	if (strcmp(name, "free") == 0) {
-		i = impl_index(free_impl, &free_n, current);
-		return i < 0 ? NULL : free_wrap[i];
-	}
-	if (strcmp(name, "calloc") == 0) {
-		i = impl_index(calloc_impl, &calloc_n, current);
-		return i < 0 ? NULL : calloc_wrap[i];
-	}
-	if (strcmp(name, "realloc") == 0) {
-		i = impl_index(realloc_impl, &realloc_n, current);
-		return i < 0 ? NULL : realloc_wrap[i];
-	}
-	if (strcmp(name, "posix_memalign") == 0) {
-		i = impl_index(memalign_impl, &memalign_n, current);
-		return i < 0 ? NULL : memalign_wrap[i];
-	}
-	return NULL;
+	i = impl_index(impl[k], current);
+	return i < 0 ? NULL : wrappers[k][i];
 }
 
 struct prot_query {
@@ -710,7 +757,7 @@ static int table_is_rela(const Elf64_Rela *rela, size_t bytes, int jump_slot)
 }
 
 static int patch_rela(uintptr_t base, const Elf64_Rela *rela, size_t bytes, const Elf64_Sym *syms, const char *str,
-		      int jump_slot)
+		      int jump_slot, int android)
 {
 	int patched = 0;
 	if (!syms || !str || !table_is_rela(rela, bytes, jump_slot))
@@ -728,8 +775,7 @@ static int patch_rela(uintptr_t base, const Elf64_Rela *rela, size_t bytes, cons
 		if (!syms[symi].st_name)
 			continue;
 		name = str + syms[symi].st_name;
-		if (strcmp(name, "malloc") && strcmp(name, "free") && strcmp(name, "calloc") &&
-		    strcmp(name, "realloc") && strcmp(name, "posix_memalign"))
+		if (kind_of(name, android) < 0)
 			continue;
 		slot = rela[i].r_offset;
 		if (slot < base)
@@ -750,7 +796,7 @@ static int patch_rela(uintptr_t base, const Elf64_Rela *rela, size_t bytes, cons
 		// Leave the slot alone; la_symbind redirects the bind when it resolves.
 		if (in_object(base, (uintptr_t)current))
 			continue;
-		wrap = wrapper_for(name, current);
+		wrap = wrapper_for(name, current, android);
 		if (!wrap || current == wrap)
 			continue;
 		// 2026-12-28: an unchecked relocation table made this write land on the
@@ -761,7 +807,7 @@ static int patch_rela(uintptr_t base, const Elf64_Rela *rela, size_t bytes, cons
 	return patched;
 }
 
-static int patch_dyn(uintptr_t base, const Elf64_Dyn *dyn)
+static int patch_dyn(uintptr_t base, const Elf64_Dyn *dyn, int android)
 {
 	const Elf64_Rela *jmprel = NULL, *rela = NULL;
 	const Elf64_Sym *syms = NULL;
@@ -785,7 +831,7 @@ static int patch_dyn(uintptr_t base, const Elf64_Dyn *dyn)
 		else if (dyn->d_tag == DT_STRTAB)
 			str = (const char *)ptr;
 	}
-	return patch_rela(base, jmprel, pltrelsz, syms, str, 1) + patch_rela(base, rela, relasz, syms, str, 0);
+	return patch_rela(base, jmprel, pltrelsz, syms, str, 1, android) + patch_rela(base, rela, relasz, syms, str, 0, android);
 }
 
 static int skip_object(const char *name)
@@ -1040,7 +1086,6 @@ static void *android_dlopen(const char *filename, int flag)
 	return handle;
 }
 
-static void *wrap_vk(void *real);
 static void *raw_gipa;
 static void *raw_gdpa;
 
@@ -1165,7 +1210,7 @@ static int scan_visit(const char *line, void *arg)
 		for (i = 0; i < eh->e_phnum; i++)
 			if (ph[i].p_type == PT_DYNAMIC)
 				dyn = (const Elf64_Dyn *)(base + ph[i].p_vaddr);
-		patch_dyn(base, dyn);
+		patch_dyn(base, dyn, 1);
 	}
 	return 0;
 }
@@ -1195,7 +1240,7 @@ static void patch_pending(void)
 	for (i = 0; i < pending_n; i++) {
 		if (skip_object(pending[i].name))
 			continue;
-		patch_dyn(pending[i].base, pending[i].dyn);
+		patch_dyn(pending[i].base, pending[i].dyn, 0);
 		if (pending[i].name[0] && strstr(pending[i].name, "libhybris-common"))
 			hook_hybris(pending[i].base);
 	}
@@ -1332,7 +1377,7 @@ uintptr_t la_symbind64(Elf64_Sym *sym, unsigned int ndx, uintptr_t *refcook, uin
 	// Do not redirect android_dlopen here. The entry hook already sends those
 	// calls to the wrapper, and a redirected bind made the wrapper call itself
 	// (2026-12-28: guest vulkaninfo logged 16001 nested opens and never returned).
-	wrap = wrapper_for(symname, (void *)real);
+	wrap = wrapper_for(symname, (void *)real, 0);
 	return wrap ? (uintptr_t)wrap : real;
 }
 

@@ -22,15 +22,17 @@ def build(folder, cc, hybris=False):
     libs = []
     if hybris:
         libs = [folder / "libhybris-common.so.1", "-Wl,-rpath," + str(folder)]
-        subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-Wl,-soname,libhybris-common.so.1", "-o", libs[0], SOURCE / "test_audit_hybris.c"], check=True)
-    subprocess.run([cc, *FLAGS, "-pthread", "-o", folder / "FEX", SOURCE / "test_audit_fex.c", *libs], check=True)
+        subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-Wl,-soname,libhybris-common.so.1", "-o", libs[0], SOURCE / "test_audit_hybris.c", "-ldl"], check=True)
+        (folder / "vendor").mkdir()
+        subprocess.run([cc, *FLAGS, "-fPIC", "-shared", "-Wl,-z,now", "-o", folder / "vendor/libdriver.so", SOURCE / "test_audit_driver.c", "-ldl", "-lpthread"], check=True)
+    subprocess.run([cc, *FLAGS, "-pthread", "-o", folder / "FEX", SOURCE / "test_audit_fex.c", *libs, "-ldl"], check=True)
 
 
-def run(folder, what, emulator=()):
+def run(folder, what, emulator=(), *more):
     audit = "LD_AUDIT=%s" % (folder / "libquest1_fextls.so")
     # qemu gives the variable to the program, not to the PC's own ld.so
     command = [*emulator, "-E", audit] if emulator else ["env", audit]
-    return subprocess.run([*command, folder / "FEX", what], capture_output=True, text=True, timeout=300)
+    return subprocess.run([*command, folder / "FEX", what, *more], capture_output=True, text=True, timeout=300)
 
 
 def loads_an_auditor(folder, cc, emulator=()):
@@ -74,13 +76,26 @@ def test_the_arm64_programs_keys_stay_its_own(arm64):
 
 
 def test_ended_threads_leave_no_memory(arm64):
-    """400 of them, one after the other, each with a copy of its 256 KB stack: 110 MB when nothing is taken back."""
+    """400 of them, one after the other, each with its copy and its side stack: 254 MB mapped when nothing is taken back, else 16 (81 with glibc 2.42)."""
     r = run(arm64[0], "ended", arm64[1])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert int(r.stdout.split()[0]) < 30000, r.stdout
+    assert int(r.stdout.split()[0]) < 150000, r.stdout
 
 
 def test_a_function_looked_up_leaves_the_others_callable(arm64):
     for _ in range(3):
         r = run(arm64[0], "lookup", arm64[1])
         assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+
+
+def test_a_thread_with_any_stack_has_the_copy(arm64):
+    """The default stack is 8 MB. A second thread's stack shares its mapping with a neighbour, which goes away between two calls."""
+    r = run(arm64[0], "stacks", arm64[1])
+    assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+
+
+def test_what_the_driver_keeps_for_a_thread_is_kept(arm64):
+    """Values, errno, the stack guard while FEX's allocator runs, the threads that the driver starts."""
+    r = run(arm64[0], "driver", arm64[1], arm64[0] / "vendor/libdriver.so")
+    assert r.returncode == 0, (r.returncode, r.stdout + r.stderr)
+    assert not r.stderr

@@ -121,6 +121,7 @@ NATIVE = [
     ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
     ("src/fextls/test_fextls_threads.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/fextls/test_fextls_stubs.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
+    ("src/fextls/test_fextls_block.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
@@ -240,6 +241,7 @@ LINUX_ONLY = {
     # gettid(), tgkill(), mmap(), link.h
     "src/fextls/test_fextls_threads.c": "the FEX thread record uses gettid and /proc/self/maps",
     "src/fextls/test_fextls_stubs.c": "it includes quest1_fextls.c whole",
+    "src/fextls/test_fextls_block.c": "it includes quest1_fextls.c whole",
 }
 
 

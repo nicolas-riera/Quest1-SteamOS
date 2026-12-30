@@ -257,8 +257,32 @@ headset yet.
 - **After an update of FEX by Steam, the next start of Steam went back to the script of the first day**, saved once and for all.
   Valve's script is now saved again whenever the one in place is not our wrapper, beside and then moved.
 
-Left open by the same review: the copy is not made for a thread whose stack mapping is larger than 1 MB (the shim's present thread
-has 8 MB), a neighbour of a thread's mapping that goes away, and a driver's own `pthread_setspecific` values, lost at its next call.
+### 2026-12-30: every thread has the fix, and what the driver keeps for it
+
+The same review left three faults open. They are fixed, off the headset, and this time against the real thing: Holo's root in a
+folder on a PC, our libhybris, the shim of this tree and Meta's libraries out of the public OTA, under `qemu-aarch64`, with a program
+named `FEX` whose allocator changes its thread-local variables. There is no GPU there, so `vkCreateInstance` answers "initialization
+failed"; everything before it runs.
+
+| | Without the library | The library before | Now |
+| --- | --- | --- | --- |
+| Main thread: the driver loaded, its extensions, an instance asked for | `stack corruption detected`, as on the headset on 2026-12-27 | runs | runs |
+| The same from a thread with the default stack (8 MB) | - | **`stack corruption detected`** | runs, 3 threads of 3 |
+
+- **What is copied has a known size**: `struct pthread` and the static TLS, 1824 and 2080 bytes with that program, for any stack. It was
+  the whole mapping around the thread pointer, at each Vulkan call, and nothing above 1 MB: the shim's present thread went without. A
+  neighbour of that mapping that went away ended the next call; no bounds are kept any more, and `/proc/self/maps` is not read for it.
+- **What the driver keeps for a thread stays.** `libgsl`, `libllvm-glnext`, `libcutils` and `libc++` (the driver's own thread-local
+  variables) all use `pthread_setspecific`, by their import tables. Its values lie in the copy, which each call wrote over. The bytes that a
+  call changed now go back to the thread's own block; `errno` with them.
+- **A key's destructor and the threads that the driver starts** (`libgsl` and the driver import `pthread_create`) are Android code that
+  glibc calls: they go through a stub like the driver's functions. `memalign`, which `libgsl` uses, runs on glibc's pointer like `malloc`.
+- **Bionic's own area** (`bionic_tls`) is there for each thread. libbionictls gives it from its `pthread_create`, which FEX's threads never use.
+- Two threads that bind an allocator at the same instant each get theirs.
+- A thread that has to go without the copy says so once: `quest1_fextls: a thread calls the driver on its own thread pointer`.
+
+**Terraria's black picture is not explained by this.** In the emulator the missing fix ends the program; it gives no black picture. To be
+seen on the headset.
 
 ## #69: x86 games
 
