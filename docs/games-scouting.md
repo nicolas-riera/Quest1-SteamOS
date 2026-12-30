@@ -186,6 +186,118 @@ After that, STRAFE created a D3D11 device and a 1280x720 window. RSS climbed tow
 MemAvailable fell to about 250 MB, so the process was stopped. The BC decode lives in that local
 Sarek build, not in this repository.
 
+## 2026-12-28: FEX guest Vulkan on the Adreno
+
+An x86 Linux guest reaches the Adreno only through FEX's Vulkan thunk and the host shim. The guest's own
+`libvulkan` stays on llvmpipe. The manual launch that worked used the RootFS at `/userdata/fex/ArchLinux`,
+`FEX_PORTABLE=1`, the Steam FEX thunk directories, and a per-run config with the Vulkan thunk on.
+`fex-compat-tool` turns that thunk on when `STEAM_COMPAT_FEX_CONFIG` contains `ThunksDB_Vulkan:1`, and it
+deletes `LD_PRELOAD` before starting FEX. Steam sets that variable itself when a game starts. On
+2026-12-28 the compatibility log recorded `STEAM_COMPAT_FEX_CONFIG =` with an empty value, which
+replaced the session export. The FEX wrapper sets `ThunksDB_Vulkan:1` when the value is empty.
+
+With the shim and `QUEST1_VKSHIM_LAYER=none`, guest `vulkaninfo` loaded the Adreno driver and then aborted in
+bionic `__stack_chk_fail`. FEX was running host code on a copy of the thread pointer, and the driver's
+`calloc` updated the bionic stack guard on that copy. `src/fextls` restores the glibc thread pointer around
+`malloc`, `calloc`, `realloc`, `free` and `posix_memalign` in a FEX process, including the copies in the
+Android libraries libhybris maps. The copy of the thread pointer is left in place across those allocator
+calls, so a bionic frame still sees the stack guard it saved. `libquest1_fextls.so` is the `LD_AUDIT`
+library, because the helper keeps `LD_AUDIT` and deletes `LD_PRELOAD`. Steam's session does not export
+`LD_AUDIT`: that would map the auditor into Steam, the web helpers and Encore. `steam-q1` keeps Valve's
+`fex-compat-tool` beside a wrapper, and the wrapper sets `LD_AUDIT` only when that helper starts. Each
+thread keeps its own TLS copy and side stack, so a game with more than 16 Vulkan threads is not ended by
+the 17th (how they are given back: 2026-12-30, below). On 2026-12-28 the same guest
+`vulkaninfo`, with that library and a side copy of the shim, exited 0 and reported Adreno (TM) 540,
+Vulkan 1.1.128. The live shim was left in place. Later on 2026-12-28 the session script, the FEX
+wrapper and that library were installed, and Steam was restarted. Steam itself had no `LD_AUDIT`.
+The menus were unchanged, an Encore game started, and VVVVVV started from Steam. A Steam launch of
+Terraria then drew, and that launch took about 2 minutes. The game was still slow. The live shim
+stayed the installed copy. That launch had an empty `STEAM_COMPAT_FEX_CONFIG`, and the guest mapped
+llvmpipe. After the wrapper set `ThunksDB_Vulkan:1` on an empty value, a Steam launch mapped
+`libvulkan-host.so`. The same launch still mapped guest `libGL` and the llvmpipe shader cache, and
+it did not map the Adreno driver. A later Steam launch asked Terraria for the Vulkan driver with
+`FNA3D_FORCE_DRIVER=SDLGPU` and `SDL_GPU_DRIVER=vulkan`. FEX loaded the Vulkan host thunk and the
+TLS library, then opened `/run/host/usr/lib/libvulkan.so.1.4.328`. The game exited with
+`SDL_HINT_GPU_DRIVER vulkan unsupported`. Inside the Soldier container `/usr/local` is hidden, and
+pressure-vessel's aarch64 `libvulkan.so.1` override points at that system loader. A container
+`dlopen` with the shim directory on `LD_LIBRARY_PATH` still opened the override. The audit library
+redirects a FEX `libvulkan.so.1` search to the Quest shim. The same search sends
+`libwayland-server.so.0` and `libwayland-egl.so.1` to the host libraries, because Soldier's
+override directories carry the container copies. Reading `/proc/self/maps` on every Vulkan
+entry kept the Terraria thread in that read. The mapping is now read once and reused while the
+thread pointer stays inside it. A present thread also does one allocation before it waits, so a
+thread started from a Vulkan call does not exit before FEX's allocator has set it up.
+After that, a Steam launch of Terraria mapped the Quest shim, the Vulkan thunk and
+`vulkan.msm8998`, and opened a window. Captures of that window were opaque black. The watches
+stopped when available memory fell, before the window had stayed up for a minute. The picture
+is not finished.
+
+The Adreno driver also lists `VK_EXT_debug_utils` and then fails `vkCreateInstance` when a client enables it.
+The SteamVR layer already dropped that name. The shim now drops it too, and leaves it out of the instance
+extension list, so a client that does not load the layer can still create an instance.
+
+`FEX_MULTIBLOCK=0` stays a per-game setting. Terraria spun in FEX while multiblock was on and mapped its
+window only after it was off. Steam's helper already copies `STEAM_FEX_MULTIBLOCK` into that game's config.
+The default stays on.
+
+### 2026-12-30: ended threads, functions looked up while a game runs, an updated FEX tool
+
+A review of the above found three faults, off the headset: the library's arm64 code under `qemu-aarch64` with glibc 2.42, on a
+stand-in for libhybris (`tests/test_fextls_audit.py`), and the session script's own lines in a temporary folder. Not checked on the
+headset yet.
+
+- **The destructor never ran.** An audit library has a libc of its own. Its `pthread_key_create` gives numbers that the program's
+  libc gives too, and both keep the values in the same place of the thread: the library's key was the program's first key, whose value
+  became our record and whose destructor got it. 400 ended threads kept 121 MB (a 256 KB stack each). There is no key any more. A thread
+  finds its record in a TLS variable of the library, without a system call, and a thread that needs a record first takes back what ended
+  threads left (`tgkill` says which): it also covers the threads that FEX ends with a bare `exit`. The present thread's first
+  allocation may have hidden the same fault; it stays until FEX on the headset says that it can go.
+- **A function that one thread looked up could end another thread** that was calling one: the block of stubs lost its execute right for
+  each new function. All the stubs are now written before the first is given out, and read their function from a data page.
+- **After an update of FEX by Steam, the next start of Steam went back to the script of the first day**, saved once and for all.
+  Valve's script is now saved again whenever the one in place is not our wrapper, beside and then moved.
+
+### 2026-12-30: every thread has the fix, and what the driver keeps for it
+
+The same review left three faults open. They are fixed, off the headset, and this time against the real thing: Holo's root in a
+folder on a PC, our libhybris, the shim of this tree and Meta's libraries out of the public OTA, under `qemu-aarch64`, with a program
+named `FEX` whose allocator changes its thread-local variables. There is no GPU there, so `vkCreateInstance` answers "initialization
+failed"; everything before it runs.
+
+| | Without the library | The library before | Now |
+| --- | --- | --- | --- |
+| Main thread: the driver loaded, its extensions, an instance asked for | `stack corruption detected`, as on the headset on 2026-12-27 | runs | runs |
+| The same from a thread with the default stack (8 MB) | - | **`stack corruption detected`** | runs, 3 threads of 3 |
+
+- **What is copied has a known size**: `struct pthread` and the static TLS, 1824 and 2080 bytes with that program, for any stack. It was
+  the whole mapping around the thread pointer, at each Vulkan call, and nothing above 1 MB: the shim's present thread went without. A
+  neighbour of that mapping that went away ended the next call; no bounds are kept any more, and `/proc/self/maps` is not read for it.
+- **What the driver keeps for a thread stays.** `libgsl`, `libllvm-glnext`, `libcutils` and `libc++` (the driver's own thread-local
+  variables) all use `pthread_setspecific`, by their import tables. Its values lie in the copy, which each call wrote over. The bytes that a
+  call changed now go back to the thread's own block; `errno` with them.
+- **A key's destructor and the threads that the driver starts** (`libgsl` and the driver import `pthread_create`) are Android code that
+  glibc calls: they go through a stub like the driver's functions. `memalign`, which `libgsl` uses, runs on glibc's pointer like `malloc`.
+- **Bionic's own area** (`bionic_tls`) is there for each thread. libbionictls gives it from its `pthread_create`, which FEX's threads never use.
+- Two threads that bind an allocator at the same instant each get theirs.
+- A thread that has to go without the copy says so once: `quest1_fextls: a thread calls the driver on its own thread pointer`.
+
+**Terraria's black picture is not explained by this.** In the emulator the missing fix ends the program; it gives no black picture. To be
+seen on the headset.
+
+**Valve's `fex-compat-tool`.** Our rule is that no file of Valve's is patched. The wrapper leaves the script's bytes alone but takes its
+place in Steam's folder, which is against the rule in what it does. What is there now: it is only put where the x86 libraries are
+(`/usr/share/guestos/fex-mesa`), which no released version puts there, and Valve's script goes back to its place when they are not. Steam's session
+exports nothing of it any more. A way without it, read in Valve's sources but not proven (steam-runtime-tools 3d11181):
+
+- `STEAM_COMPAT_EMULATOR` names an `emulator.json`, whose `environment` is set for the emulator alone: the right place for `LD_AUDIT`. A file
+  of ours could name Valve's FEX. `PRESSURE_VESSEL_EMULATOR` goes before Steam's variable, **but it can't be set for the session**: the
+  container then runs every game's command with the emulator, without a look at what it is ("Steam wouldn't have told us to use an emulator if
+  not needed", `wrap-context.c`), Proton's arm64 games too. So it has to be set for one game, and the headset has to show first that
+  Steam starts FEX that way and not by `fex-compat-tool`.
+- `ThunksDB_Vulkan:1` can come from Steam's own setting of the game (`SpecifyCompatExperiment`), and the wrapper already leaves a value of Steam's alone.
+- Without any audit library: the shim itself could switch the thread pointer around its calls. It is the only caller of libhybris there. The
+  container's search for `libvulkan.so.1` would then still need another way to the shim.
+
 ## #69: x86 games
 
 ### Two ways, only one worth starting with

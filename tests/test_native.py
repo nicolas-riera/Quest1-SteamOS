@@ -119,6 +119,9 @@ NATIVE = [
     ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_hoard.c", "c", ["-std=gnu11"]),
     ("src/memguard/test_menuhold.c", "c", ["-std=gnu11"]),
+    ("src/fextls/test_fextls_threads.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
+    ("src/fextls/test_fextls_stubs.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
+    ("src/fextls/test_fextls_block.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/q1perfhud/test_launch_watch.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_frame_gpu.cpp", "c++", ["-std=c++17"]),
     ("src/q1perfhud/test_mango_msg.cpp", "c++", ["-std=c++17"]),
@@ -236,6 +239,10 @@ LINUX_ONLY = {
     # it includes q1led.c whole: pipe2(), st_mtim, grp.h
     "src/memtrim/test_glchoice.c": "setenv(), strchrnul(): the environment of Steam's programs is Linux's",
     "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
+    # gettid(), tgkill(), mmap(), link.h
+    "src/fextls/test_fextls_threads.c": "the FEX thread record uses gettid and /proc/self/maps",
+    "src/fextls/test_fextls_stubs.c": "it includes quest1_fextls.c whole",
+    "src/fextls/test_fextls_block.c": "it includes quest1_fextls.c whole",
 }
 
 

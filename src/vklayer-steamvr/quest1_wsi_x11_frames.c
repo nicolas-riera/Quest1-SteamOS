@@ -165,6 +165,7 @@ static void direct_off_locked(struct swapchain *sc)
 static void *direct_reader(void *arg)
 {
 	struct swapchain *sc = arg;
+	wsi_thread_alloc_init();
 	for (;;) {
 		struct q1f_msg m;
 		ssize_t n = recv(sc->dsock, &m, sizeof(m), 0);
