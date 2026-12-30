@@ -1666,7 +1666,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL PlacedMapMemory2(VkDevice d, const VkMemor
 	if (!size)
 		return VK_ERROR_MEMORY_MAP_FAILED;
 	void *ptr = NULL;
-	VkResult r = map(d, info->memory, info->offset, size, 0, &ptr);
+	// (our layer is told that it moves: MapMemory in quest1_compat_cmdbuf.c takes the flag off again)
+	VkResult r = map(d, info->memory, info->offset, size, want && layer_gdpa ? VK_MEMORY_MAP_PLACED_BIT_EXT : 0, &ptr);
 	if (r != VK_SUCCESS || !want) {
 		if (r == VK_SUCCESS)
 			*data = ptr;

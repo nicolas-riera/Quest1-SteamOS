@@ -205,12 +205,17 @@ shows 32 to 35 pictures a second.
 ## Terraria: OpenGL for XNA games (2026-12-30)
 
 Terraria's Windows build (105600, 32-bit, XNA) runs on FNA, which Proton has in the place of Microsoft's XNA. FNA's list of drivers is SDL's GPU interface (Vulkan), then
-Direct3D 11, then OpenGL (`FNA3D.c`), and it keeps the first one that says it works. With Vulkan the game stopped before its window was shown; where it waits is not known
-yet. With `FNA3D_FORCE_DRIVER=OpenGL`, on Freedreno ([steam-gpu.md](steam-gpu.md)), it is played: the owner, worn, found its picture right. So the tool asks for OpenGL,
+Direct3D 11, then OpenGL (`FNA3D.c`), and it keeps the first one that says it works. With Vulkan the game stopped before its window was shown (below). With `FNA3D_FORCE_DRIVER=OpenGL`, on Freedreno ([steam-gpu.md](steam-gpu.md)), it is played: the owner, worn, found its picture right. So the tool asks for OpenGL,
 and a game's launch options still win (`FNA3D_FORCE_DRIVER=D3D11 %command%`).
 
 On the headset, its menu, nobody wearing it: the window is black for about 2 min 30 s while the game loads, then 22.7 pictures a second. The game's main thread runs 71 % of
 the time on one of the fast CPUs, and the GPU is busy for a quarter of it at 257 MHz: it is not the GPU that limits it.
+
+**Why Vulkan stopped, for every 32-bit game.** Its main thread waited in our own layer's `vkBindBufferMemory` for a lock that no other thread was at (gdb on the game). Wine
+wants a 32-bit game's memory below 4 GB, so the shim moves each mapping there with `mremap` and leaves nothing readable at the old address. The layer, which looks
+into what `vkCmdCopyBuffer` copies (SteamVR's meshes with 32-bit indices, `u32_shaped`), had noted the old address. The first copy was a fault with the lock held; Wine catches it, and the
+next call waited for ever. Read in the code, the fault itself was not seen. The shim now tells the layer that a mapping moves, and the layer reads only
+what is inside of one (`tests/test_layer_indices.py`).
 
 ## Not for this GPU
 
