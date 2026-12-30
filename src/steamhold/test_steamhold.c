@@ -23,6 +23,15 @@ static void *main_loop(void *arg)
 	return in_client() == 42 ? (void *)1 : NULL; // 60 ms in the library
 }
 
+static int *object;
+
+static void *last_use(void *arg)
+{
+	(void)arg;
+	usleep(60000);
+	return *object == 42 ? (void *)1 : NULL;
+}
+
 static int mapped(const char *name)
 {
 	char line[512];
@@ -63,6 +72,23 @@ int main(void)
 
 	assert(dlclose(other) == 0);
 	assert(!mapped("/other.so"));
+
+#ifndef PLAIN
+	// and what the library handed out: the main thread is about to use it as another thread shuts Steam down
+	char make[600], path[300];
+	snprintf(path, sizeof(path), "%s/libsteam_api.so", dir);
+	snprintf(make, sizeof(make), "echo 'int object = 42; void SteamAPI_Shutdown(void) { object = 0; }' | cc -xc -shared -fPIC -o %s -", path);
+	assert(system(make) == 0);
+	void *api = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+	assert(api);
+	object = dlsym(api, "object");
+	assert(*object == 42);
+	assert(pthread_create(&t, NULL, last_use, NULL) == 0);
+	SteamAPI_Shutdown();
+	assert(*object == 0); // it is shut down all the same, by the time the call returns
+	pthread_join(t, &ok);
+	assert(ok);
+#endif
 
 	char cmd[300];
 	snprintf(cmd, sizeof(cmd), "rm -r %s", dir);
