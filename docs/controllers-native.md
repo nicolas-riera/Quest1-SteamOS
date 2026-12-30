@@ -107,11 +107,12 @@ telemetry, 0x90 pulsar advertisement, **0x8f pulsar data**, 0x93 devices changed
 | 20 | 0x8f | IMU sample-loss counter `{u64 id; u32 1; u32 missed}` | n/a |
 | 24 | 0x8f chunk 8 | ADC stream (only after `syncboss_input_set_adc_stream_enable`) | `ControllerInputADCData` |
 
-Pulsar data is only decoded in beacon mode (state 2). If the controller's app or SPL firmware
-differs from the expected version, **all its data is silently dropped**
+Pulsar data is only decoded in beacon mode (state 2). If the controller's app firmware is not the expected version (the same
+major and minor, no older patch; a different SPL version is only logged), **all its data is silently dropped**
 (`process_beacon_mode_pulsar_data`). Setting the environment variable
 `SYNCBOSS_DISABLE_FW_VERSION_CHECK=1` (or prop `persist.vendor.syncbosshal.disable_fw_version_check=true`)
-skips this check. It does not trigger any update [V].
+skips this check, and the one of the SyncBoss chip's firmware. It does not trigger any update [V]. It is no way to use an old
+controller: section 11.
 
 ### Radio notification (`LCON_process_notification` → `controller_process_notification`) [V]
 
@@ -251,7 +252,7 @@ firmware path set, and the property area. No Android daemon is needed for this p
 
 1. Enumeration lists 2 paired LCON devices (left and right) before any button press.
 2. After a button press: `connected`, record 3 at about 500 Hz and record 8 per notification.
-   `fw` should be 1.17.2. If it is not, the data is dropped: retry with `--no-fw-check`.
+   `fw` should be 1.17.2. If it is not, the data is dropped: retry with `--no-fw-check` (1.16 and later; section 11).
 3. Button, touch and analog mapping. Check the trigger inversion and the stick sign.
 4. Haptic pulse is felt; it stops when 0 is sent.
 5. `min(host-ts)` is about equal for the headset and the controllers (shared time base).
@@ -712,3 +713,74 @@ settings on each handle): it does not cut the picture to the icons there. Why is
 
 While a tracked hand is the device, `driver_quest1` says that it has no battery (`Quest1BatteryHand`): SteamVR passed the controller's to the
 PC during a stream, and it showed on the hands. The controller's is back with the controller. To be checked during a stream, with the hands.
+
+## 11. Quest 1 controllers with another firmware (2026-12-30, issue #267)
+
+Status: **written and proven off the headset; not tried on one yet, nor with a controller that has an old firmware.** [R] = read in Meta's
+binaries (v3, v7, v10, v12, v28, v32, v33, v35, v37 and v50: `libsyncboss.so`, `lcon_archive.bin`, from the public packages), [E] = Meta's own
+code run on a PC in an emulator, [G] = inferred.
+
+A pair with 1.14.2 connected and did nothing. The wish: a controller works as it is, whatever its firmware. Reading only: nothing below
+writes to a controller.
+
+### Meta's switch is not the way
+
+* `syncboss_version_checks_disabled` has two callers [R]: `process_pulsar_data` (the controllers' data, any type, older or newer) and
+  `syncboss_init`, where it skips the check of the **SyncBoss chip**: a headset below v49 would start with a chip that the library does not
+  know instead of saying so (issue #261, docs/meta-update.md).
+* The data then goes to the same decoder, which reads 1.14.2's packets with the wrong format. 1000 old packets through v50's decoder: no IMU
+  record at all, 1000 wrong button records [E]. The controller would press buttons by itself, and never move.
+
+### What differs between the versions
+
+| | 1.10.5 to 1.14.2 (v3 to v32) | 1.16.1 (v33 to v35), 1.17.2 (v37 to v50) |
+| --- | --- | --- |
+| before each chunk of a notification | 1 byte: type in bits 0-2, length in bits 3-7 | 2 bytes: type 0-4, length 5-11, part number 12-14, last part 15 |
+| types | 0 to 7 | 0 to 11, the first eight the same |
+
+Everything else that the tracking needs is the same [R]:
+
+* the bytes in each chunk (time stamp, order and scale of the IMU, stick, trigger and grip, buttons, touches, levels, state), and the 23
+  bytes before them. The same random packets through v32's decoder, and rewritten with the new headers through v50's: the same IMU and
+  input records, 3000 of 3000 (the first one has no IMU record in either). v33's and v50's on the same packets: 1937 of 1937 [E];
+* the registers read at the connection, their numbers and sizes (versions, IMU scales, serial numbers, battery), and the factory
+  calibration (`0x2b`), read in the firmware images of 1.14.2 and 1.17.2 too;
+* **the LEDs**: register `0x28` takes the same two periods (33 333 and 40 000 us) and on-times in both firmwares, and centres the flash the
+  same way (minus half the on-time). v50's library sends 4 more bytes, a delay, which neither firmware reads. v32 and v50 ask for the same: 33 333 and 19;
+* the vibration (`0x97`, one byte). The long vibrations' `0x9b` is not in 1.14.2: `q1trackd` asks for simple ones only.
+
+### Meta's tracking service
+
+It never looks at the version itself: the HAL tells it "another firmware is asked for" (`PairedControllerInfo` +0x11). A controller that needs one is
+not connected until it was updated, except with `persist.ovr.skipctrlfwupdate`, which we set: `requiresFirmwareUpdate()` is then always no [R].
+
+### What libq1jedi does (`src/q1track/q1lcon.h`)
+
+* The library's table of types gets a copy of the LCON entry with Meta's own flag "another version will do" (+0x90, 0 for LCON; only the version
+  check reads it) and our radio handler. The MCU's check stays. As for the Quest 2 controllers: in the sensors HAL's memory, only
+  if the library is the known build; else all is as before.
+* The handler gives the packets of a version that fits to Meta's decoder as they are. Below 1.16 it rewrites the headers; for any other version it
+  passes on what is in the format that Meta's decoder reads. What is in neither goes nowhere: no button by chance.
+* While a controller is being read at its connection the check still answers no for another version: Meta's code then does without a
+  register that it could not read.
+* The library logs "firmware version mismatch" and then "version mismatch ignored": `fakelogd` takes the controller off its list, so the settings page
+  and the PC app show it as any other, with its version. If 500 packets in a row make no sense, libq1jedi logs the first line again, and both say
+  that the firmware is too old. The same if libq1jedi is not there or does not know the library.
+
+### Can it start an update, or write to a controller?
+
+No [R]. The answer of the version check has four readers: the data, the list for the HAL, the reading of the registers, a function that nothing calls. None
+of them starts anything. Only `syncboss_input_update_firmware` leads to `input_update_firmware`: it is refused twice by libq1jedi (exported name, and the function
+behind it), its archives are hidden from both processes, and the tracking service does not ask (above; with the flag it is told that nothing is to be updated).
+Pairing is `syncboss_input_pair` alone. What a connected controller is sent is what each one is, whatever its version, before this change too: the LED's
+timing, and the clearing of its crash record if it has one; what is new for an old one is a correction of the LED's timing if its packets say
+50 Hz for 60 or the reverse, and vibrations. All are volatile settings but the crash record.
+
+### Try it without an old controller
+
+`tools/headset-dev/fake-old-lcon.patch`: a test build of libq1jedi that takes a controller with 1.17.2 for one with 1.14.2: the version in the HAL's memory, and its
+packets put in the old format before they are read. Nothing is sent to the controller. It shows the whole way, but for the old firmware itself.
+
+**Left**: that, on the headset; and a real pair with an old firmware: both hands' pose and rotation, each button, the vibration, sleep and wake, the
+battery. Until then the PC app still asks for the update before an installation. 1.15 and anything after 1.17 are in no package: they work if their packets are in the
+second format, else they are told as too old (a newer one is only silent).

@@ -131,3 +131,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - SteamVR no longer ends now and then as Steam restarts, after an update of Steam for example
 - The performance overlay lies on the window of a flat game and tells of that game, and shows elsewhere in VR only when "Show Perf Overlay in VR" is on
 - A PC game that runs on the headset no longer has a second, black window beside its own
+- Quest 1 Touch controllers whose firmware was never updated by a late version of Horizon OS move and press like the others, instead of doing nothing

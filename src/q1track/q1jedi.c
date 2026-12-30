@@ -3,7 +3,7 @@
  * A bionic library, preloaded into two of Meta's processes; it changes them in memory and nothing on disk.
  *  - sensors HAL: libsyncboss is taught the Jedi controller and can no longer update a controller's firmware
  *    (q1jedi.h, all or nothing), and the HAL is told of one controller a hand, the last one a button was pressed on
- *    (q1ctlpick.h), whatever its kind;
+ *    (q1ctlpick.h), whatever its kind. A Quest 1 controller is taken whatever its firmware, read only (q1lcon.h);
  *  - trackingservice: a Jedi controller gets the Quest 2's LED model (getControllerModel, imported from
  *    libtrackingutils, so this definition comes first).
  * Built by tools/build-native.sh and src/q1track/build.sh.
@@ -15,11 +15,14 @@
 #include <string.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "q1ctlpick.h"
 #include "q1jedi.h"
+#include "q1lcon.h"
 
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) fprintf(stderr, "q1jedi: " __VA_ARGS__)
@@ -66,11 +69,92 @@ static void notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
 		g_lcon(h, dev, packet, len);
 }
 
+/* --- Quest 1 controllers with any firmware (q1lcon.h) --- */
+static uint8_t g_lcon_entry[Q1JEDI_ENTRY_SIZE] __attribute__((aligned(16)));
+static const void *g_lcon_callbacks;
+static int g_any_firmware; /* 0: this library's build is not the known one, Meta's check stays as it is */
+static struct q1lcon_version g_asked;
+static struct q1lcon_told g_told[4];
+
+static uint32_t dev_u32(const void *dev, uint32_t at)
+{
+	uint32_t v;
+	memcpy(&v, (const uint8_t *)dev + at, sizeof(v));
+	return v;
+}
+
+/* In Meta's words, to the log it writes to itself (device/fakelogd.py, which SteamVR's settings page and the PC app know it from). Straight to
+ * the socket: liblog is in another linker namespace than this library's, where dlsym() may not look */
+#ifndef LOGDW
+#define LOGDW "/dev/socket/logdw"
+#endif
+static void tell(uint32_t id, struct q1lcon_version v, int news)
+{
+	struct sockaddr_un to = {.sun_family = AF_UNIX, .sun_path = LOGDW};
+	static const char tag[] = "SyncBossHAL";
+	char line[12 + sizeof(tag) + 160] = {0}; /* the log's number, thread and time (11 bytes, not read there), the priority, the tag */
+	const size_t at = 12 + sizeof(tag);
+	int n;
+	if (!news)
+		return;
+	line[11] = news > 0 ? 5 : 4;
+	memcpy(line + 12, tag, sizeof(tag));
+	if (news > 0)
+		n = snprintf(line + at, sizeof(line) - at, "Controller %08xxxxxxxxx firmware version mismatch.  Expected: %i.%i.%i, Actual: %i.%i.%i", id,
+			     g_asked.major, g_asked.minor, g_asked.patch, v.major, v.minor, v.patch);
+	else
+		n = snprintf(line + at, sizeof(line) - at, "Controller %08xxxxxxxxx version mismatch ignored.", id);
+	const int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0)
+		return;
+	sendto(s, line, at + (size_t)n + 1, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to));
+	close(s);
+}
+
+/* A packet of an LCON, in the library's stream thread as always: Meta's own way for the version it was made for */
+static void lcon_notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
+{
+	const struct q1lcon_version v = q1lcon_version((const uint8_t *)dev + Q1LCON_DEV_FW);
+	if (q1lcon_fits(v, g_asked)) {
+		g_lcon(h, dev, packet, len);
+		return;
+	}
+	if (packet[0x12] != 1 || !q1jedi_whole(len) || (len & 0xff) < 0x17)
+		return; /* not its state: an old one says 1 here, and the 4 bytes of its own log come first */
+	const uint8_t *in = packet + 0x17;
+	const uint32_t n = (len & 0xff) - 0x17;
+	uint8_t out[Q1LCON_ROOM];
+	int read;
+	if (q1lcon_one_byte(v)) {
+		const uint32_t made = q1lcon_rewrite(in, n, out);
+		read = made > 0;
+		if (read) /* without the 4 bytes of the controller's own log (no pointer: Meta's code then leaves it) */
+			g_process(h, dev, packet, 0, out, made + 4, g_lcon_callbacks);
+	} else {
+		read = q1lcon_sound(in, n);
+		if (read)
+			g_lcon(h, dev, packet, len);
+	}
+	const uint32_t id = dev_u32(dev, Q1LCON_DEV_ID);
+	for (int i = 0; i < 4; i++)
+		if (!g_told[i].id || g_told[i].id == id) {
+			g_told[i].id = id;
+			tell(id, v, q1lcon_news(&g_told[i], read));
+			break;
+		}
+}
+
 static int up_to_date(void *dev)
 {
-	uint32_t type;
-	memcpy(&type, (const uint8_t *)dev + 16, sizeof(type));
-	return q1jedi_is_jedi(type) ? 1 : g_up_to_date(dev);
+	const uint32_t type = dev_u32(dev, Q1LCON_DEV_TYPE);
+	if (q1jedi_is_jedi(type))
+		return 1;
+	const int yes = g_up_to_date(dev);
+	/* while a controller of another version is being read, "no" as before: Meta's code then does without a register that it does not have */
+	if (yes && g_any_firmware && dev_u32(dev, Q1LCON_DEV_STATE) != Q1LCON_DEV_READY &&
+	    !q1lcon_fits(q1lcon_version((const uint8_t *)dev + Q1LCON_DEV_FW), g_asked))
+		return 0;
+	return yes;
 }
 
 /* new instructions seen by the instruction fetch (no libgcc helper: bionic has none) */
@@ -138,6 +222,15 @@ __attribute__((constructor)) static void start(void)
 	g_process = (void (*)(void *, void *, const uint8_t *, const uint8_t *, const uint8_t *, uint32_t, const void *))(uintptr_t)(base + Q1JEDI_PROCESS);
 	g_lcon = (void (*)(void *, void *, const uint8_t *, uint32_t))(uintptr_t)(base + Q1JEDI_LCON_NOTIFY);
 	q1jedi_patch(base, tramp, (uint64_t)(uintptr_t)up_to_date, g_table, g_entry, "q1-no-firmware.bin", (uint64_t)(uintptr_t)notify);
+	if (q1lcon_known(base, base + Q1JEDI_LCON)) {
+		uint64_t asked;
+		memcpy(&asked, base + Q1JEDI_LCON + Q1LCON_ENTRY_FW, sizeof(asked));
+		g_asked = q1lcon_version((const uint8_t *)(uintptr_t)asked);
+		g_lcon_callbacks = base + Q1JEDI_CALLBACKS;
+		q1lcon_entry(g_lcon_entry, sizeof(g_lcon_entry), base + Q1JEDI_LCON, (uint64_t)(uintptr_t)lcon_notify);
+		g_any_firmware = 1;
+		g_table[0] = (uint64_t)(uintptr_t)g_lcon_entry;
+	}
 	flush(tramp, 32);
 	mprotect(tramp, 4096, PROT_READ | PROT_EXEC);
 	flush(base + Q1JEDI_UP_TO_DATE, 16);
@@ -145,7 +238,8 @@ __attribute__((constructor)) static void start(void)
 	protect(base, Q1JEDI_UP_TO_DATE, PROT_READ | PROT_EXEC);
 	protect(base, Q1JEDI_UPDATE, PROT_READ | PROT_EXEC);
 	protect(base, Q1JEDI_TABLE_SLOT, PROT_READ);
-	LOG("Quest 2 controllers known to libsyncboss; controller firmware updates refused\n");
+	LOG("Quest 2 controllers known to libsyncboss, Quest 1 ones taken with %s firmware; controller firmware updates refused\n",
+	    g_any_firmware ? "any" : "Meta's last");
 }
 
 /* --- one controller a hand (q1ctlpick.h): the three functions the HAL reads the controllers with, all it calls of that kind --- */
