@@ -74,4 +74,10 @@ def test_a_controller_with_an_old_firmware_is_listed():
     assert len(out) == 1
     mod["firmware"]("Controller 11111111xxxxxxxx version mismatch ignored.")
     assert out[-1] == ""
+    # one that libq1jedi takes: both lines at each connection, never left in the list; back in it if its data makes no sense
+    for words in (line % "1.14.2", "Controller 11111111xxxxxxxx version mismatch ignored."):
+        mod["firmware"](words)
+    assert out[-1] == "" and mod["old_firmware"] == {}
+    mod["firmware"](line % "1.14.2")
+    assert out[-1] == "11111111 1.14.2\n"
     assert "\n    if 'version mismatch' in msg:\n        firmware(msg)\n" in text[text.index("def handle"):]

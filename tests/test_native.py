@@ -68,6 +68,7 @@ NATIVE = [
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1jedi.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1lcon.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/q1track/test_q1touchplus.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1ctlpick.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
@@ -235,6 +236,7 @@ LINUX_ONLY = {
     "src/smblinks/test_smblinks.c": "it replaces glibc's fstatat",
     # gettid() (glibc; macOS has none: the macOS CI job failed to build it, 2026-12-21), mmap(), stat(): it includes
     # q1wmrhal.c whole
+    "src/q1track/test_q1lcon.c": "it includes q1jedi.c whole: link.h",
     "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal names its threads' ids with gettid() and maps shared memory",
     # steamhold.c walks the loaded libraries with link.h, and the test reads /proc/self/maps (macOS has neither: its CI job
     # failed to build it, 2026-12-22)

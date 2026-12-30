@@ -1,0 +1,54 @@
+diff --git a/src/q1track/q1jedi.c b/src/q1track/q1jedi.c
+index 616fbcee..8204c830 100644
+--- a/src/q1track/q1jedi.c
++++ b/src/q1track/q1jedi.c
+@@ -111,6 +111,26 @@ static void tell(uint32_t id, struct q1lcon_version v, int news)
+ 	close(s);
+ }
+ 
++/* TEST ONLY: a controller with Meta's last firmware taken for one with 1.14.2, in this process's memory alone (nothing is sent to it): the
++ * version in the library's cache, and its packets put in the format of 1.14.2 before lcon_notify reads them */
++static uint8_t g_fake[Q1LCON_CHUNKS_MAX];
++static uint32_t as_old(const uint8_t *in, uint32_t n)
++{
++	uint32_t at = 0, made = 0;
++	while (at + 2 < n && n <= sizeof(g_fake)) {
++		const uint32_t head = in[at] | in[at + 1] << 8, type = head & 31, len = head >> 5 & 0x7f;
++		if (at + 2 + len > n)
++			break;
++		if (type < 8 && head >> 12 == 8 && len < 32) {
++			g_fake[made] = (uint8_t)(len << 3 | type);
++			memcpy(g_fake + made + 1, in + at + 2, len);
++			made += 1 + len;
++		}
++		at += 2 + len;
++	}
++	return made;
++}
++
+ /* A packet of an LCON, in the library's stream thread as always: Meta's own way for the version it was made for */
+ static void lcon_notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
+ {
+@@ -121,8 +141,8 @@ static void lcon_notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
+ 	}
+ 	if (packet[0x12] != 1 || !q1jedi_whole(len) || (len & 0xff) < 0x17)
+ 		return; /* not its state: an old one says 1 here, and the 4 bytes of its own log come first */
+-	const uint8_t *in = packet + 0x17;
+-	const uint32_t n = (len & 0xff) - 0x17;
++	const uint32_t n = as_old(packet + 0x17, (len & 0xff) - 0x17); /* TEST ONLY */
++	const uint8_t *in = g_fake;
+ 	uint8_t out[Q1LCON_ROOM];
+ 	int read;
+ 	if (q1lcon_one_byte(v)) {
+@@ -149,6 +169,11 @@ static int up_to_date(void *dev)
+ 	const uint32_t type = dev_u32(dev, Q1LCON_DEV_TYPE);
+ 	if (q1jedi_is_jedi(type))
+ 		return 1;
++	if (g_any_firmware && dev_u32(dev, Q1LCON_DEV_STATE) != Q1LCON_DEV_READY && q1lcon_fits(q1lcon_version((uint8_t *)dev + Q1LCON_DEV_FW), g_asked)) {
++		static const uint8_t old[4] = {1, 14, 2, 0}; /* TEST ONLY */
++		memcpy((uint8_t *)dev + Q1LCON_DEV_FW, old, sizeof(old));
++		LOG("TEST: this controller is taken for one with firmware 1.14.2\n");
++	}
+ 	const int yes = g_up_to_date(dev);
+ 	/* while a controller of another version is being read, "no" as before: Meta's code then does without a register that it does not have */
+ 	if (yes && g_any_firmware && dev_u32(dev, Q1LCON_DEV_STATE) != Q1LCON_DEV_READY &&

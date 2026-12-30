@@ -206,7 +206,8 @@ Meta's library takes no data from a controller whose firmware is not the version
 it moves. Such a pair, last used under Horizon OS v12 to v32, did that on a tester's headset without a word. The library names it in its log at each
 connection (`Controller <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: 1.14.2`); `fakelogd` now keeps those that are older in
 `/run/q1track/ctlfirmware`, `q1-pairing` gives the page their version (`oldFirmware`), and the row says "Firmware 1.14.2 is too old: this controller works
-once Horizon OS has updated it" in place of its charge, in the headset's language. With the library's own check switched off the row is as before.
+once Horizon OS has updated it" in place of its charge, in the headset's language. **Since 2026-12-30** libq1jedi reads such a controller's data
+(docs/controllers-native.md, section 11) and the row is as any other's; the words stay for one whose data still does not come.
 SteamOS still writes no controller's firmware.
 
 **Every controller's version** is on its row too ("Connected, 80 % · Firmware 1.17.2 · Serial number ..."), as the owner asked. The HAL's

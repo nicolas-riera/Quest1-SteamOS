@@ -7,7 +7,8 @@
 //   --amp N         haptic amplitude 0..255 (default 160)
 //   --headset-imu   also enable the headset IMU (to compare time bases)
 //   --no-fw-check   set SYNCBOSS_DISABLE_FW_VERSION_CHECK=1 (input data is dropped when the
-//                   controller firmware differs from the version libsyncboss expects, 1.17.2)
+//                   controller firmware differs from the version libsyncboss expects, 1.17.2).
+//                   Below 1.16 the packets have another format and come out wrong: docs, section 11
 //   --quiet         only print enumeration changes and the final summary
 //
 // Safety: only calls syncboss_init/deinit, imu_enable/disable, input_start/stop,

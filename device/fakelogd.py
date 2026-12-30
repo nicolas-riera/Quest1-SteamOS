@@ -14,9 +14,11 @@
 # OVRRemoteService stand-in, without which trackingservice reports no controller. ovrstub announces a controller
 # once it is connected: trackingservice ignores every announcement after a first one it could not act on.
 #
-# And the controllers whose firmware is older than Meta's library asks for: it drops all their data, so they connect and do nothing
-# (issue #267). "Controller <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: 1.14.2" each time one connects; they go to
-# /run/q1track/ctlfirmware, "<first 8 hex of the device id> <its version>" per line, for q1-pairing. Only Horizon OS updates them.
+# And the controllers that connect and do nothing because their firmware is older than Meta's library asks for (issue #267): "Controller
+# <8 hex>xxxxxxxx firmware version mismatch.  Expected: 1.17.2, Actual: 1.14.2" each time one connects, and right after it "version mismatch
+# ignored" for one that libq1jedi (src/q1track/q1lcon.h) gets the data of: such a one is not listed. libq1jedi says "mismatch" again if that data
+# makes no sense. They go to /run/q1track/ctlfirmware, "<first 8 hex of the device id> <its version>" per line, for q1-pairing. Only Horizon
+# OS updates them.
 #
 # The journal gets warnings and errors only, at most BURST lines per tag every 10 s (then a count of
 # what was dropped): Meta's tracking logs ~300 lines/s (CONSTELLATION, VioInit...), which cost
@@ -166,7 +168,7 @@ def battery(msg):
 
 FIRMWARE = '/run/q1track/ctlfirmware'
 firmware_re = re.compile(r'Controller ([0-9a-f]{8})\w* firmware version mismatch\.\s+Expected: ([\d.]+), Actual: ([\d.]+)')
-ignored_re = re.compile(r'Controller ([0-9a-f]{8})\w* version mismatch ignored')  # (its switch SYNCBOSS_DISABLE_FW_VERSION_CHECK)
+ignored_re = re.compile(r'Controller ([0-9a-f]{8})\w* version mismatch ignored')  # (its data is taken all the same)
 old_firmware = {}
 
 

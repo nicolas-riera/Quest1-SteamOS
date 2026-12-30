@@ -11,7 +11,8 @@ Tags: **[V]** read in Meta's files, or seen on a headset; **[W]** said by Meta's
 ## Why
 
 - Meta's `libsyncboss`, which SteamOS uses, drops all the data of a controller whose firmware is not the one it was built with
-  ([controllers-native.md](controllers-native.md)), and it compares the sensors' MCU (SyncBoss) the same way. SteamOS never writes either.
+  ([controllers-native.md](controllers-native.md)), and it compares the sensors' MCU (SyncBoss) the same way. SteamOS never writes either. Since
+  2026-12-30 it reads the controllers with an older one all the same (section 11 there), not tried with a real one yet.
 - What each version brings [V]:
 
 | | controllers (`lcon_archive.bin`) | sensors (`syncboss.bin`) |
