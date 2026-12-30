@@ -2046,6 +2046,62 @@ Two findings this pass:
   the one unknown left is which DM pkt_id routes an incoming packet to `FUN_00028500` (a deep fn-ptr trace through
   the layered pulsar CL/TL stack, in progress). No flash: the controller resets itself, its own documented path.
 
+### 2026-12-30 (cont.): the real wall is radio discovery, not crypto — the HAL filtered the controller's type; the host must do the ECDH and relay through the MCU [V/I]
+
+A session that moved the blocker decisively and ruled several things out.
+
+**The MCU's DM transmit path, pinned exactly.** `FUN_00010f44(framing, pkt_id, len, data)` and `FUN_00010fbc(...)`
+both call `FUN_00010bc8(framing, class, pkt_id, len, data)`, which writes the on-air header byte as
+`((pkt_id & 0x3f) << 1) | (class & 1)` and sets the DM-busy flag at `ctx+0x278`. `f44` hardcodes class 1 (read),
+`fbc` class 0 (command). This confirms `getpub` really put header `0x25` (pkt_id `0x12`) on air and the reset-to-DM
+test put `0x6c` (pkt_id `0x36`, class 0). The host never hardcodes the pkt_id: the queue worker `FUN_00012604`
+reads it from the queued request, which the SPI relay (`FUN_00005834`/`FUN_00000c6c`, host command `0x8f`) fills
+from the HAL's payload. So an app-command's pkt_id is chosen by the HAL, and sweeping pkt_ids blindly (the `0x36`
+reset-to-DM attempt — link never dropped, controller ignored it) is the wrong way to find it.
+
+**The actual wall was the HAL's type filter, not the radio and not the crypto.** `q1-pair-hal scan` (read-only
+discovery) returned nothing for the Touch Plus even with it held in pairing mode — until the TP-aware `libq1jedi`
+shim was deployed. The installed shim was the un-patched Quest-2-only build (no "Touch Plus" string); building and
+deploying the shim that adds the Touch Plus to libsyncboss's controller-type table (`q1tp_entry`, in-memory only,
+no flash, no on-disk Meta binary touched) logs "Quest 2 and Touch Plus controllers known to libsyncboss" and then
+`scan` **returns the controller's address** while it advertises. So the Quest 1 radio *can* see the Touch Plus's
+pairing advertisement; libsyncboss was discarding it as an unknown hardware type. The controller advertises on its
+own identity address, not a random pairing address.
+
+**But discovery needs a physical button-hold.** A 2.5-minute read-only scan loop with nobody holding the pairing
+buttons (the controller freshly unpaired) found nothing: this Touch Plus does **not** self-advertise when
+unbonded. Pairing therefore needs someone to hold the pairing buttons; it cannot be driven start-to-finish with no
+one at the headset.
+
+**The SWD directed-page connect is the wrong primitive.** `FUN_00012b50` (the blocking directed page used by the
+`dmconnect`/`getpub`/`secpair` verbs) times out `-116` against a controller that is advertising for pairing, even
+while the HAL's scan sees it. The precondition `*DAT_00012bd8==1` holds (radio is in DM mode), so the connect is
+attempted but never completes: a directed page to the identity address does not catch an advertiser. The HAL
+reaches the controller because it *scans then connects*. The connect to replicate is the scan-initiated one
+(`FUN_00001f38`, host op `0xc8`, async via `FUN_00000bd0`), preceded by the MCU scan the HAL arms — not the
+directed `FUN_00012b50`. Finding and driving that MCU scan primitive over SWD (or letting the HAL own the link and
+relaying through it) is the open item.
+
+**libsyncboss does not implement the ECDH — this fixes the architecture.** Its `pulsar_manager_pair.c` strings are
+only capability messages: "Pulsar device type 0x%x does not support legacy or ECDH pairing", "Device type 0x%x
+supports secure pairing but host does not", "Using %s pairing", "Failed to pair with device with fw status %i".
+There is no X25519/Curve25519 code in libsyncboss; it delegates the pairing crypto to the MCU ("host"), and the
+Quest 1 MCU's old firmware cannot do the Touch Plus's secure pairing, so a native pair returns **fw status -1**.
+That is the expected and final confirmation that the host must take the relay: *we* run the X25519 + AES-CCM
+(already firmware-exact, `tools/headset-dev/touchpair`), send `get_public_key`/`pair_ecdh` as raw DM packets that
+the MCU only forwards, and inject the resulting per-device link key into the MCU's RAM (`FUN_0000eb1c`). The MCU
+never needs to understand ECDH.
+
+**Do not use the HAL's `pair`/`watch`.** The native pair (`FUN_00001ffc`, host op `0xCA`) calls
+`FUN_00012c04 → FUN_00012f64`, which writes the flash-backed whitelist on enqueue — a flash write, forbidden here.
+`q1-pair-hal watch` auto-pairs whatever it discovers and so hits the same path; only `scan` is read-only. Use
+`scan` for discovery and drive the key path ourselves (RAM, no flash).
+
+**Where it stands.** Crypto: solved and firmware-exact. Radio discovery: solved (TP-aware shim; the controller is
+visible and addressable while held in pairing). Connection: the one open primitive — a scan-initiated connect, not
+a directed page. Then the three-packet ECDH relay + the RAM key injection complete it, with a single physical
+button-hold and no flash.
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
