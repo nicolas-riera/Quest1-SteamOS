@@ -574,29 +574,33 @@ int main(int argc,char**argv){
              * ECDH content: tag 0x12 (pubkey) at hdr[0x12], 32-byte pubkey as the data, and
              * hdr[0x10..0x11]=2000 so the stack waits for a reply. req_type is the SEND env
              * (default 1 = the legacy/pairing channel; set SWDRPC_REQT to try 0). */
-            uint32_t reqt=1; { const char*e=getenv("SWDRPC_REQT"); if(e) reqt=(uint32_t)strtoul(e,0,0); }
+            uint32_t reqt=0; { const char*e=getenv("SWDRPC_REQT"); if(e) reqt=(uint32_t)strtoul(e,0,0); }
+            uint32_t tag=0x12; { const char*e=getenv("SWDRPC_TAG"); if(e) tag=(uint32_t)strtoul(e,0,0); }
             int listen = getenv("SWDRPC_LISTEN")!=NULL;
             uint32_t sp=0; cm_reg_read(13,&sp);
             uint32_t hdrp=(sp-0x80)&~3u, datp=(sp-0x60)&~3u, spc=(sp-0x300)&~7u;
-            /* Q3-correct framing via the Q1 ring: FUN_00012440 only copies a 0x13-byte header
-             * (tag read from hb[0x12]) then the data, so the app packet it builds is
-             * [0x13-byte header][data]. The Touch Plus (Q3-era) wants the tag at app offset
-             * 0x13 and the 32-byte pubkey at 0x14 (= Q3's 20-byte header, tag@0x13). We get
-             * that by leaving hb[0x12]=0 (header padding) and PREPENDING the tag to the data:
-             * data = [0x12 tag][32B pubkey] -> on-air [header..hb[0x12]=0][0x12][pubkey] =
-             * tag@0x13, pubkey@0x14. The ring is the request/reply primitive (FUN_00022a68
-             * twin), so unlike the raw direct send it is what elicits a reply. */
+            /* FAITHFUL replication of the Q3 ecdh_public_key send (q3-syncboss FUN_0004800c),
+             * which is proven against a real Touch Plus. The Q3 calls its request/reply primitive
+             * FUN_00045eec(req_type=0, dev, header, data=pubkey, len=0x20) with header[0x10..0x11]=
+             * 2000 (reply timeout) and the tag 0x12 in the header (at header[0x13] in the Q3's
+             * 20-byte header). The Q1's twin primitive FUN_00012440 has the IDENTICAL signature
+             * but reads the tag from header[0x12] (its header is one byte shorter), so the same
+             * logical request maps to: req_type=0, header[0x10..0x11]=2000, header[0x12]=tag,
+             * data = the PURE 32-byte public key, len=0x20. (Earlier attempts used req_type=1,
+             * prepended the tag to the data and len 0x21 -- none matched the Q3; the elk pkt_id-0
+             * dispatch also treats 0x12 as a no-op, so the reply must come via this req/reply
+             * channel, not a raw send.) SWDRPC_REQT / SWDRPC_TAG override for sweeping. */
             uint8_t hb[20]; memset(hb,0,sizeof hb);
             hb[0x10]=0xD0; hb[0x11]=0x07;   /* reply timeout 2000 (LE) */
-            hb[0x12]=0x00;                  /* header padding; real tag is prepended to data */
+            hb[0x12]=(uint8_t)tag;          /* tag in the Q1-native header position */
             for(int i=0;i<5;i++){ uint32_t w; memcpy(&w,hb+4*i,4); mem_write(hdrp+4u*i,w); }
-            uint8_t pl[33]; pl[0]=0x12; for(int i=0;i<32;i++) pl[1+i]=(uint8_t)(0xB0+i); /* [tag][pubkey] */
-            for(int i=0;i<9;i++){ uint32_t w=0; memcpy(&w,pl+4*i, (4*i+4<=33)?4:(33-4*i)); mem_write(datp+4u*i, w); }
-            uint32_t stk[1]={0x21};                      /* data length = 33 ([tag]+32 pubkey) */
+            uint8_t pl[32]; for(int i=0;i<32;i++) pl[i]=(uint8_t)(0xB0+i); /* pure 32B pubkey */
+            for(int i=0;i<8;i++){ uint32_t w; memcpy(&w,pl+4*i,4); mem_write(datp+4u*i, w); }
+            uint32_t stk[1]={0x20};                      /* data length = 32 (pure pubkey) */
             uint32_t r_send=0;
             int hs=cm_call_full(SEND, reqt, send_dev, hdrp, datp, stk,1, spc, TRAP, &r_send);
-            printf("send-pubkey FUN_00012440(req=%u,dev=0x%02x,tag@0x13=0x12,pubkey@0x14,len0x21): hit=%d R0=0x%08x (%d)\n",
-                   reqt,send_dev,hs,r_send,(int32_t)r_send);
+            printf("send-pubkey FUN_00012440(req=%u,dev=0x%02x,tag=0x%02x@hdr0x12,pubkey@data,len0x20): hit=%d R0=0x%08x (%d)\n",
+                   reqt,send_dev,tag,hs,r_send,(int32_t)r_send);
             if(listen){
                 /* Push the pubkey on the DM link via the direct active-link send FUN_00010f44. */
                 /* GROUND TRUTH from the Q1 RX handler FUN_00011ec0: the on-air DM app payload
@@ -678,6 +682,117 @@ int main(int argc,char**argv){
         cm_run();
         if(setver){ mem_write(VERADDR, ver_orig);
             printf("version restored: 0x%08x <- 0x%08x\n", VERADDR, ver_orig); }
+    }
+    else if(!strcmp(verb,"nativepair")){
+        /* Invoke the Q1's OWN pair-by-address routine on the advertising controller and let
+         * the native firmware drive the WHOLE sequence (connect + connection negotiation
+         * [legacy nonce, tag 0x14, req_type 1, FUN_00001ffc] + whitelist add) exactly as it
+         * pairs a Quest 2 controller -- instead of us hand-crafting ECDH packets the old-fw
+         * Touch Plus never answers. FUN_000040d8(addr_lo, addr_hi) queues the pairing work
+         * item (FUN_00012f64) and kicks the task; we then let the core run and breakpoint:
+         *   NEG   = FUN_00001ffc  -> the negotiation ran; its param_2 (r1) struct holds the
+         *                            device's "secure required" flag at byte +8. If byte+8 != 0
+         *                            the device demands secure/ECDH (legacy is refused);
+         *   ASSERT= FUN_00011a58  -> the "Secure pairing not supported" panic (caught here so
+         *                            the MCU does not actually reset).
+         * No flash is written; detaches on exit; the caller restarts tracking.
+         *   usage: swdrpc nativepair <addr64hex> [retries] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc nativepair <addr64hex> [retries]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t retries = argc>3 ? parse_u32(argv[3]) : 800;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, PAIR=0x40d8;
+        const uint32_t NEG=0x1ffc, ASSERT=0x11a58, RXH=0x13324, RXH2=0x133d4, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        /* connect first (so the device is a live DM connection the pairing task can negotiate) */
+        g_call_polls = 200000;
+        uint32_t r_con=0; int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+               lo,hi,retries,h1,r_con,(int32_t)r_con);
+        /* queue the native pairing for this address */
+        uint32_t r_pair=0; int hp=cm_call(PAIR, lo, hi, 0, 0, TRAP, &r_pair);
+        printf("native-pair FUN_000040d8(0x%08x,0x%08x): hit=%d R0=0x%08x\n", lo,hi,hp,r_pair);
+        /* let the task run; catch the negotiation and the secure-not-supported assert */
+        printf("-- negotiation / assert watch --\n");
+        cm_halt();
+        rx_capture(NEG, ASSERT, 120, "neg");
+        /* then watch the host RX handlers for the controller's negotiation reply */
+        printf("-- controller reply watch --\n");
+        cm_halt();
+        rx_capture(RXH, RXH2, 60, "rx");
+        /* conn-state: did the link survive (paired) or drop (rejected)? */
+        printf("-- conn-state --\n");
+        for(int k=0;k<10 && !g_abort;k++){
+            cm_run(); usleep(80000); cm_halt();
+            int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+            printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
+        }
+        cm_run();
+    }
+    else if(!strcmp(verb,"legacyneg")){
+        /* Call the Q1's OWN connection-negotiation + pair handler FUN_00001ffc directly, with
+         * the device's "secure required" flag forced to 0. FUN_00001ffc then (a) sends the
+         * legacy nonce connection negotiation -- FUN_00012440(req_type=1, dev, hdr, data[20]=
+         * host nonce/key from DAT_00012cc4/ccc, tag 0x14 @ hdr[0x12]) -- and (b) whitelist-pairs
+         * the device (FUN_00012c04 -> FUN_00012f64), exactly as it pairs a Quest 2 controller.
+         * It asserts "Secure pairing not supported" only when param_2 byte[8] != 0, so we zero
+         * it. We hand-build param_1 (byte[1]=dev handle) and param_2 ([0]=addr_lo,[4]=addr_hi,
+         * [8]=0) in RAM below SP, then watch the controller's reply (FUN_00011ec0 DM-data in)
+         * and the conn-state. No flash is written; detaches on exit.
+         *   usage: swdrpc legacyneg <addr64hex> [retries] [dev] */
+        if(argc<3){ fprintf(stderr,"usage: swdrpc legacyneg <addr64hex> [retries] [dev]\n"); rc=2; goto done; }
+        unsigned long long dev64=strtoull(argv[2],NULL,16);
+        uint32_t lo=(uint32_t)dev64, hi=(uint32_t)(dev64>>32);
+        uint32_t retries = argc>3 ? parse_u32(argv[3]) : 800;
+        uint32_t dev     = argc>4 ? parse_u32(argv[4]) : 0;
+        const uint32_t ENTER=0x123f8, CONNECT=0x12b50, NEG=0x1ffc;
+        const uint32_t RXH=0x13324, RXH2=0x133d4, TRAP=0x004be;
+        if(!cm_halt()){ fprintf(stderr,"halt failed\n"); rc=1; goto done; }
+        cm_run(); usleep(5000);
+        uint32_t r_enter=0; int h0=cm_call(ENTER,0,0,0,0,TRAP,&r_enter);
+        printf("enter-DM FUN_000123f8(): hit=%d R0=0x%08x\n", h0, r_enter);
+        cm_run(); usleep(50000);
+        g_call_polls = 200000;
+        uint32_t r_con=0; int h1=cm_call(CONNECT, lo, hi, retries, 0, TRAP, &r_con);
+        g_call_polls = 4000;
+        printf("connect FUN_00012b50(0x%08x,0x%08x,%u): hit=%d R0=0x%08x (%d)\n",
+               lo,hi,retries,h1,r_con,(int32_t)r_con);
+        if(!(h1 && r_con==0) ){ printf("connect failed -- aborting legacyneg\n"); goto ln_done; }
+        printf("*** DM-CONNECTED ***\n");
+        cm_halt();
+        /* locate the live device handle (0 works for connect; also read b084) */
+        int o; uint32_t hw=mem_read(0x2000b084,&o)&0xffu;
+        uint32_t dh = dev ? dev : hw;
+        uint32_t sp=0; cm_reg_read(13,&sp);
+        uint32_t p1=(sp-0x300)&~7u, p2=(sp-0x2e0)&~7u;
+        mem_write(p1, (dh&0xffu)<<8);          /* param_1 byte[1] = dev handle */
+        mem_write(p2+0, lo); mem_write(p2+4, hi);
+        mem_write(p2+8, 0); mem_write(p2+12, 0);  /* byte[8]=0 -> no secure-required assert */
+        printf("calling FUN_00001ffc(p1=%08x[dev=0x%02x], p2=%08x[addr,secure=0])\n", p1, dh, p2);
+        uint32_t r_neg=0; int hn=cm_call(NEG, p1, p2, 0, 0, TRAP, &r_neg);
+        printf("legacy-neg FUN_00001ffc: hit=%d R0=0x%08x\n", hn, r_neg);
+        /* Phase 1: controller's reply to the tag-0x14 negotiation (DM data in) */
+        printf("-- controller DM-in watch (reply to negotiation) --\n");
+        cm_halt();
+        rx_capture(0x11ec0, 0x11f0c, 60, "dm");
+        /* Phase 2: anything the MCU forwards up to the HAL (reg 0x51 controller reports etc.) */
+        printf("-- MCU->HAL push watch --\n");
+        cm_halt();
+        rx_capture(RXH, RXH2, 40, "push");
+        /* Phase 3: conn-state -- survived (paired) or dropped (rejected)? */
+        printf("-- conn-state --\n");
+        for(int k=0;k<10 && !g_abort;k++){
+            cm_run(); usleep(80000); cm_halt();
+            int ok=0; uint32_t cs=mem_read(0x2000a1b0,&ok);
+            printf("   t+%dms conn-state=0x%08x%s\n",(k+1)*80,cs,ok?"":" [?]");
+        }
+    ln_done:
+        cm_run();
     }
     else if(!strcmp(verb,"watch")){
         /* Arm an FPB breakpoint on one or two functions and wait (long budget) for hits,

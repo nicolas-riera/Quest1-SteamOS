@@ -1382,6 +1382,43 @@ The harness (`tools/headset-dev/swdrpc.c`) gained: the anti-debug-trap skip, a n
 so the radio RX is not disturbed), the on-air `[tag][data]` framing, and the `pkt_id` sweep (`SWDRPC_PIDS=N` to pin one). The pairing crypto itself
 (`tools/headset-dev/touchpair/`, X25519 + AES-CCM, KAT-tested) is version-independent and ready for whenever the controller replies with its public key.
 
+### 2026-12-30 (cont.): ECDH is a dead end on this controller — the legacy negotiation makes it stream, and the wall moves to persistence [V/I]
+
+Re-reading the Quest 3 and controller firmware against each other resolved why the public-key request never gets a reply, and found a path that **does**
+work. All of it is RAM/SWD only; flash is never written.
+
+- **The public-key send was being framed wrong — and even corrected, it is the wrong protocol [I].** The Quest 3's `ecdh_public_key` send
+  (`FUN_0004800c`) calls its request/reply primitive `FUN_00045eec(req_type=0, dev, header, data=public_key, len=0x20)` with `header[0x10..0x11]=2000`
+  (reply timeout) and the tag `0x12` in the header. The Quest 1's twin primitive `FUN_00012440` has the identical signature but reads the tag from
+  `header[0x12]` (its header is one byte shorter). The harness now mirrors the Quest 3 faithfully (`req_type=0`, `header[0x12]=0x12`, the pure 32-byte key,
+  `len=0x20`); earlier tries used `req_type=1`, a tag prepended to the data and `len 0x21`. The corrected send still draws **no reply**.
+- **The controller firmware does not implement the ECDH responder on any reachable channel [I].** In `elk-app` the `pkt_id 0` dispatch (`FUN_00028500`,
+  `device_pairing_packet_handlers.c`) handles opcodes `5,6,9,0x13,0x15,0x16,0x19,0x1a,0x20,0x28,0x34,0x43,0x47,0x49,0x4b,0x4c,0x4e,0x4f,0x50..0x53,…` — the
+  ECDH opcodes `0x11/0x12/0x1d` fall through to `default → return 0`. There are **no** `ecdh`/`public_key`/`25519` strings, and **none of the Curve25519
+  constants** (notably `a24 = 121665 = 0x1DB41`) appear in the binary. So this controller cannot answer a public-key read. A connected Touch Plus sends only
+  its periodic beacon/keepalive (reg `0xe0`, 14 bytes) and never fires the DM-data receive handler `FUN_00011ec0` for our requests.
+- **The Quest 1 host is legacy-only, and that is the working path [V].** The host string is "Secure pairing not supported"; its connection handler
+  `FUN_00001ffc` sends a **legacy nonce negotiation** — `FUN_00012440(req_type=1, dev, header, data[20] = host nonce/key, tag 0x14 @ header[0x12])` — then
+  whitelist-pairs the device (`FUN_00012c04 → FUN_00012f64`). It *asserts* "Secure pairing not supported" only when the device struct's "secure required"
+  byte (`param_2[8]`) is non-zero.
+- **Breakthrough — the legacy negotiation makes the Touch Plus behave as a controller [V].** Calling `FUN_00001ffc` directly over SWD with `param_2[8]`
+  forced to 0 (new harness verb `legacyneg`: build `param_1` with the dev handle at byte 1 and `param_2` with the address and `secure=0` in RAM, then call)
+  runs without the assert, and **immediately the MCU starts pushing controller IMU reports up to the HAL** — reg `0x50`/`0x51`, 36/22 bytes, a timestamp +
+  an accelerometer unit vector (|·|≈1 g) + a constant ≈34.5 (temperature). These reports appear **only after the negotiation**: a plain `FUN_00012b50`
+  connect (210 push samples) shows reg `0xe0` beacons and nothing else. So the Touch Plus **accepts the legacy negotiation** and comes alive as a streaming
+  controller; the ECDH detour was unnecessary for this (old-firmware) unit. Its reported IMU is an ICM-20601, firmware 1.17.2.
+- **The remaining wall is persistence, and it is in flash [I].** The secure-required guard is `FUN_00001ffc+0x24`: `ldrb r3,[r4,#8]; cbnz r3, <assert>`
+  (`FUN_00011a58`, which does not return — i.e. it *panics/resets the MCU*, matching the observed "connects then the stack wedges"). NOP-ing that `cbnz`
+  would make the host's **own** auto-reconnect negotiate legacy for the Touch Plus — but `FUN_00001ffc` is at `0x1ffc`, in **flash**, so it cannot be
+  RAM-patched, and flashing is off the table. Options under study: an FPB flash-patch/remap (needs `C_DEBUGEN`, which blocks MCU sleep), or relying on the
+  whitelist entry the legacy path created (the Touch Plus is now in the HAL `paired` list) so the host's reconnect reads a stored `secure=0` and never hits
+  the assert. The latter is the next test: with the unit whitelisted and the normal stack running (SWD rebound), does the host reconnect and stream it on its
+  own, without the harness driving the link.
+
+New harness verbs: `nativepair` (call the host's pair-by-address `FUN_000040d8` and watch the negotiation / assert / reply) and `legacyneg` (call
+`FUN_00001ffc` with `secure=0` and watch the controller's reply, the MCU→HAL push, and the conn-state). The faithful-Quest-3 public-key send is now the
+default `dmconnect` path (`SWDRPC_REQT`/`SWDRPC_TAG` to sweep).
+
 ## 2026-12-26: a hand and a battery at the corner of SteamVR's panels (#203, #204)
 
 The user: each time a SteamVR panel opens, a hand and a battery show at its top left. Seen in a snapshot: two hands and a row of batteries beside the
