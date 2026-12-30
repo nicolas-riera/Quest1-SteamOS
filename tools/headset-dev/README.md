@@ -6,6 +6,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `lepton/`: Android games through Valve's Lepton (issue #94, docs/lepton-prep.md, which has the steps): `guard.py NAME --minutes N -- COMMAND`
   runs any risky experiment under a memory limit, a time limit and a watchdog, with a log on /userdata; `lepton-check.sh`, `setup.sh`,
   `lepton-q1`; `userns-caps.c`: the test of `kernel/fuse-userns.patch`.
+- `two-cpu-kinds.patch` (test only, for a kernel built for QEMU): CPU 1 without AES and SHA2, to see what `kernel/cpuid_emul.c` tells programs then
+  (docs/games-scouting.md, "2026-12-30").
 - `dis.py BIN ADDR [BEFORE AFTER]`: objdump around an address, adrp+add string references resolved.
 - `parity.py [--native ARCHIVE]`: what the headset has against what the repository installs, read only (docs/updates.md,
   "Parity"); run it before calling a change done.

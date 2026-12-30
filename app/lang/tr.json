@@ -47,6 +47,7 @@
  "app-update": "Uygulama güncelleniyor",
  "app-update-get": "{0} sürümü indiriliyor",
  "app-update-restart": "Uygulama yeniden başlıyor",
+ "app-update-winget": "Uygulamanın {0} sürümü çıktı: {1}",
  "app-updated": "Uygulama {0} sürümüne güncellendi",
  "driver-missing": "Başlığın sürücüsü eksik",
  "driver-text": "Windows'un başlığınızı USB üzerinden görmesi için gerekli. Meta'nın sitesinden indirilen resmî sürücüsüdür.",

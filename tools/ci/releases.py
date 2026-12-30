@@ -91,6 +91,11 @@ class GitHub:
         """The names of its files."""
         return [a["name"] for a in json.loads(self.gh("release", "view", tag, "-R", self.repo, "--json", "assets"))["assets"]]
 
+    def asset(self, tag, name):
+        """What GitHub says of a release's file: its digest ("sha256:..."), the release's day (2026-12-31)."""
+        r = json.loads(self.gh("release", "view", tag, "-R", self.repo, "--json", "assets,publishedAt"))
+        return {"digest": next(a["digest"] for a in r["assets"] if a["name"] == name), "date": r["publishedAt"][:10]}
+
     def upload(self, tag, *paths):
         self.gh("release", "upload", tag, *paths, "-R", self.repo, "--clobber")
 

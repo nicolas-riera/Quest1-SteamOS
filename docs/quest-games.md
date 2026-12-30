@@ -230,6 +230,43 @@ draws nothing. Its remedy, keeping every sample and resolving again, costs this 
 **Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images: their memory given to OpenGL, when format and size allow it. Its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.
 
+### A set that nobody bound (2026-12-30)
+
+PokerStars - Vegas Infinite (Unity, Vulkan) stops at a GPU hang after its first pictures (issue #294). Right before the first of the kernel's two faults its log had "Venture cannot bind null descriptors at set N of pipeline layout ...: the device has no nullDescriptor", for two layouts, and for two more later [M].
+
+**That line did not say that the game draws without a set** [R]. The engine looked as a pipeline was bound, at every set of its layout, and wrote the line if one had not been bound yet; a game may bind its sets after that, before it draws. It also counted sets that no shader of the pipeline reads. Another line, "Set N ... was never bound or pushed by the
+game", came at the next pipeline or at the end of the recording, and is the one to look for in the old logs: the issue does not speak of it. So whether this game draws without a set is **not known**.
+
+What Vulkan says [R]: each set that the shaders use ("statically") has to be bound, with a compatible layout, when a draw comes; one that they do not use need not be. Otherwise anything may happen. On Horizon OS nobody looked at it: the game's calls went to the same driver, and what that does without a set is not known.
+
+**Now** (`hle/vulkan/bound_sets.cpp`, ours in the place of Venture's; `encore/shader_reads.h`, `encore/stand_ins.h`): a set that the pipeline's shaders read and that holds nothing as the pipeline is bound gets a stand-in, and the game's own set takes its place when it comes. Which sets, and what kind of picture each binding is taken for (flat, layered, cube, integers,
+depth, samples), is read in the shaders. A stand-in holds pictures of one texel and buffers, all zero, so that a loop that counts up to a number in one ends. What a shader may write is apart from what is only read. Everything is made once a device, when it is first needed. The game's own sets are never replaced, not even by a pipeline whose layout is not
+compatible with them: Vulkan lets a game go back to the pipeline before, and they are valid again. The log names that case too.
+
+| In the game's log | What it means |
+| --- | --- |
+| `The game binds a pipeline before its sets: they take the place of stand-ins`, once | no fault: the case of the old line |
+| `Graphics pipeline ... reads set 1 (0 uniform buffer, 1 image with sampler (2D, layers)), which the game had not bound up to ...: stand-ins are there` | the game used that pipeline without the set, unless it drew nothing with it (draws are not hooked) |
+| the same, `nothing is there`, after a line `no stand-in for set ...: ` with the reason | the same, and nothing was done |
+| `..., bound by the game for a pipeline layout that is not compatible, up to ...: left as it is` | the game's own set, for another layout |
+
+[T], on Mesa's software driver with Vulkan's validation layer (`tests/test_encore_sets.py`): a shader that reads one of every kind of binding and that nobody gives a set reads zeros and ends, twice, though it writes where it may; the validation layer has nothing to say. Without the stand-ins the same program crashes. An input attachment in a pass, pushed
+descriptors, one set taken for two kinds of picture, and a set missing below one that the game bound are there too. What the real driver does with the stand-ins is still to be seen.
+
+What it costs a game that binds everything [T, a PC, calls to an empty driver]: 5 to 9 ns for each draw's two binds. Such a game gets no bind more if its sets come first; if the pipeline does, one more for each set index, once a command buffer. A shader of 6 KB is read in 6 to 8 µs as it is made.
+
+**What else may hang the GPU there**, the likeliest first:
+
+1. *A shader that does not end, or too much work in one go.* The first fault's status, `E600BDC1`, has the shader processors, the rasterizer and the pixel back end busy (`HLSQ`, `SP`, `RAS`, `RB`) [R, the bits' names in the kernel's `a5xx.xml.h`]. A loop that counts up to a number from a missing set would look like that, and so would a very long one: the kernel ends what
+   takes over 2 s, and then writes `gpu timeout ctx` before the fault. The second, `D300B1C1`, has no shader processor busy: it may be another fault, or what the first one's skipped work left behind [G].
+2. *Shaders that are not the game's any more* [R]: the engine drops every "lower precision is enough" and sets each variable that is not set to zero, both for a PC's GPUs, and asks the driver for checked buffer accesses. Horizon OS did none of it. The first makes long shaders longer on this GPU. `VENTURE_VULKAN_ZERO_INIT_LOCALS=0` and
+   `VENTURE_VULKAN_ROBUST_ACCESS=0` turn two of them off for a comparison.
+3. *A descriptor that the game never wrote, in a set that it did bind.* The engine fills these on a GPU with null descriptors, and not here [R]. On Horizon OS nothing filled them either, with the same driver, so this alone does not explain a difference.
+4. *The density map* that the engine hands out, of full density, to a game with foveation [R]: nothing speaks for it or against it yet.
+
+Ruled out: that our own side disturbs the game's sets [R]. The engine binds sets of its own in the game's command buffers only to decode textures that the GPU cannot, on the compute side, and puts the game's back; our Vulkan layer does so in SteamVR's programs alone. And a semaphore or fence that nobody signals: kgsl holds such work back before the GPU gets it, and says
+"possible gpu syncpoint deadlock", with no `gpu fault` [R].
+
 ## A frame for SteamVR
 
 2026-12-24, after the third run.
@@ -800,6 +837,10 @@ the pieces of 64 kB that are still the file's after the relocation, compared byt
 **The start's garbage (2026-12-25).** 13 to 15 s into Beat Saber's first song the picture stood still for 1.1 to 1.2 s, in two starts of three; 2.6 s once with the dashboard open [M, the engine's `[stall]` lines: cause gc, 17,000 to 20,000 pages read back]. It was the Java machine's collector.
 Its heap has 110 MB after the start, of which 37 live, and was collected when the young generation was full, about a minute later: by then it had gone to zram, and all of it came back page by page with the Java machine stopped. It is collected at the first frame now, where a game loads
 anyway, in 0.7 to 0.9 s on a thread of its own, and the heap gives back what it does not use (patch 24). Three starts of three without a stall in the song [M]. The stall of 1.2 to 1.4 s while a song is loaded, 1 to 2 s before it begins, is the game's own and as long as before.
+
+**Before the first picture (2026-12-30).** At the first frame the collection is seen after all: the game's threads stand still in it, and its first picture stays for as long. In the logs of the last 18 starts of ten games [M]: 0.33 to 1.34 s,
+and 2.5 s in one of Gorilla Tag with little memory left (30,000 pages read back). kd00r measured the same in Kingspray (0.33 to 0.53 s, one picture held for 502 ms by SteamVR) and had it done before the first picture. It begins with the OpenXR session now, 0.2 to 14 s before the first picture in the same logs (Gorilla Tag 14 s,
+Pistol Whip 6.7, Phantom 2.2, Beat Saber 0.4 to 0.6), beside the game's own loading. The first picture waits for it only if it still runs, 3 s at most (the log says "The first picture waited ... for the start's garbage").
 
 **A game that stands still in its own collector (2026-12-25).** One start of Beat Saber among the 40 or so of that night never drew again, 35 s after it began [M]. In the engine's log seven of its threads wait in the signal handler of Unity's collector (`sigsuspend`), and the main thread waits
 for a lock; one of the seven had been waiting for the collector's own lock, which the thread that stops the others holds [R, the game's code at these addresses]. Likely the main thread needs a lock that a stopped one holds: neither can go on, and nothing outside

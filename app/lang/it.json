@@ -47,6 +47,7 @@
  "app-update": "Aggiornamento dell'app",
  "app-update-get": "Scaricamento della versione {0}",
  "app-update-restart": "L'app si sta riavviando",
+ "app-update-winget": "È uscita la versione {0} dell'app: {1}",
  "app-updated": "L'app è stata aggiornata alla versione {0}",
  "driver-missing": "Manca il driver del visore",
  "driver-text": "Windows ne ha bisogno per vedere il visore via USB. È il driver ufficiale di Meta, scaricato dal suo sito.",

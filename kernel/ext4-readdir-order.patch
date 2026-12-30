@@ -1,0 +1,493 @@
+--- a/fs/ext4/dir.c
++++ b/fs/ext4/dir.c
+@@ -24,6 +24,9 @@
+ #include <linux/fs.h>
+ #include <linux/buffer_head.h>
+ #include <linux/slab.h>
++#include <linux/hash.h>
++#include <linux/shrinker.h>
++#include <linux/sort.h>
+ #include "ext4.h"
+ #include "xattr.h"
+ 
+@@ -405,6 +408,267 @@
+ }
+ 
+ 
++/*
++ * The order of the names of one block of an indexed directory, with a copy of
++ * the block as it was when that order was found.
++ *
++ * Steam reads a whole folder before each file it makes in it: for each name,
++ * each time, the hash, an allocation and a place in a tree (2026-12-30, issue
++ * #302), though of all the folder's blocks only the one that took the file has
++ * changed.  The order follows from what the block holds and from how names
++ * are hashed, and from nothing else, so it stands for as long as the block is
++ * the same, byte for byte.  That is looked at each time: nobody has to say that
++ * a block has changed, and an order kept for too long is only of no use.
++ */
++struct ext4_dir_leaf {
++	char		*data;		/* the copy */
++	__u32		seed[4];
++	int		hash_version;
++	int		count;
++	struct leaf_name {
++		__u32	hash;
++		__u32	minor_hash;
++		__u32	offset;		/* in the block */
++	} names[0];
++};
++
++#define LEAF_NAMES	((PAGE_SIZE - sizeof(struct ext4_dir_leaf)) / \
++			 sizeof(struct leaf_name))
++
++/*
++ * What is kept: 256 blocks of 8 KB each at most, less when memory is wanted.
++ * Who uses one takes it out, so it is never shared.
++ */
++#define LEAF_SLOTS_BITS	8
++static struct ext4_dir_leaf *leaf_slots[1 << LEAF_SLOTS_BITS];
++static atomic_t leaves_kept = ATOMIC_INIT(0);
++
++static struct ext4_dir_leaf *swap_leaf(unsigned int slot,
++				       struct ext4_dir_leaf *leaf)
++{
++	struct ext4_dir_leaf *old = xchg(&leaf_slots[slot], leaf);
++
++	atomic_add(!!leaf - !!old, &leaves_kept);
++	return old;
++}
++
++static void free_leaf(struct ext4_dir_leaf *leaf)
++{
++	if (!leaf)
++		return;
++	free_page((unsigned long)leaf->data);
++	free_page((unsigned long)leaf);
++}
++
++static struct ext4_dir_leaf *alloc_leaf(void)
++{
++	const gfp_t gfp = GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN;
++	struct ext4_dir_leaf *leaf = (void *)__get_free_page(gfp);
++
++	if (!leaf)
++		return NULL;
++	leaf->data = (void *)__get_free_page(gfp);
++	if (!leaf->data) {
++		free_page((unsigned long)leaf);
++		return NULL;
++	}
++	return leaf;
++}
++
++static unsigned long count_leaves(struct shrinker *s, struct shrink_control *sc)
++{
++	return max(atomic_read(&leaves_kept), 0);
++}
++
++static unsigned long scan_leaves(struct shrinker *s, struct shrink_control *sc)
++{
++	static atomic_t next = ATOMIC_INIT(0);
++	unsigned long freed = 0;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(leaf_slots) && freed < sc->nr_to_scan; i++) {
++		unsigned int slot = atomic_inc_return(&next) %
++				    ARRAY_SIZE(leaf_slots);
++		struct ext4_dir_leaf *leaf;
++
++		if (!READ_ONCE(leaf_slots[slot]))
++			continue;
++		leaf = swap_leaf(slot, NULL);
++		freed += !!leaf;
++		free_leaf(leaf);
++	}
++	return freed ? freed : SHRINK_STOP;
++}
++
++static struct shrinker leaves_shrinker = {
++	.count_objects = count_leaves,
++	.scan_objects = scan_leaves,
++	.seeks = DEFAULT_SEEKS,
++};
++
++int __init ext4_init_dir_leaves(void)
++{
++	return register_shrinker(&leaves_shrinker);
++}
++
++void ext4_exit_dir_leaves(void)
++{
++	int i;
++
++	unregister_shrinker(&leaves_shrinker);
++	for (i = 0; i < ARRAY_SIZE(leaf_slots); i++)
++		free_leaf(swap_leaf(i, NULL));
++}
++
++static int cmp_leaf_names(const void *a, const void *b)
++{
++	const struct leaf_name *x = a, *y = b;
++
++	if (x->hash != y->hash)
++		return x->hash < y->hash ? -1 : 1;
++	if (x->minor_hash != y->minor_hash)
++		return x->minor_hash < y->minor_hash ? -1 : 1;
++	return (int)x->offset - (int)y->offset;
++}
++
++static void swap_leaf_names(void *a, void *b, int size)
++{
++	swap(*(struct leaf_name *)a, *(struct leaf_name *)b);
++}
++
++/* Find the order of the names in the block; false: not a block for this */
++static bool sort_leaf(struct ext4_dir_leaf *leaf, struct inode *dir,
++		      struct buffer_head *bh, struct dx_hash_info *hinfo)
++{
++	const unsigned int size = dir->i_sb->s_blocksize;
++	struct ext4_dir_entry_2 *de;
++	struct leaf_name *name;
++	unsigned int offset;
++
++	leaf->count = 0;
++	leaf->hash_version = hinfo->hash_version;
++	memcpy(leaf->seed, hinfo->seed, sizeof(leaf->seed));
++	memcpy(leaf->data, bh->b_data, size);
++	for (offset = 0; offset < size - EXT4_DIR_REC_LEN(0);
++	     offset += ext4_rec_len_from_disk(de->rec_len, size)) {
++		de = (struct ext4_dir_entry_2 *)(leaf->data + offset);
++		if (ext4_check_dir_entry(dir, NULL, de, bh, leaf->data, size,
++					 offset))
++			return false;
++		if (!de->inode)
++			continue;
++		if (leaf->count == LEAF_NAMES)
++			return false;
++		ext4fs_dirhash(de->name, de->name_len, hinfo);
++		name = &leaf->names[leaf->count++];
++		name->hash = hinfo->hash;
++		name->minor_hash = hinfo->minor_hash;
++		name->offset = offset;
++	}
++	sort(leaf->names, leaf->count, sizeof(struct leaf_name),
++	     cmp_leaf_names, swap_leaf_names);
++	return true;
++}
++
++/* Done with the block that the reader is in: keep its order for the next one */
++void ext4_htree_put_leaf(struct dir_private_info *info)
++{
++	if (info->leaf)
++		free_leaf(swap_leaf(info->leaf_slot, info->leaf));
++	info->leaf = NULL;
++}
++
++/*
++ * Have the names of one block given in their order, from start_hash on,
++ * without entering them in the tree.  Returns how many they are, or a negative
++ * number if the tree has to do it.
++ */
++int ext4_htree_get_leaf(struct file *dir_file, struct buffer_head *bh,
++			ext4_lblk_t block, struct dx_hash_info *hinfo,
++			__u32 start_hash, __u32 start_minor_hash)
++{
++	struct dir_private_info *info = dir_file->private_data;
++	struct inode *dir = file_inode(dir_file);
++	const unsigned int slot = (hash_long(dir->i_ino, LEAF_SLOTS_BITS) +
++				   block) % ARRAY_SIZE(leaf_slots);
++	struct ext4_dir_leaf *leaf;
++	int low = 0, high;
++
++	if (dir->i_sb->s_blocksize > PAGE_SIZE)
++		return -EINVAL;
++	leaf = swap_leaf(slot, NULL);
++	if (!leaf || leaf->hash_version != hinfo->hash_version ||
++	    memcmp(leaf->seed, hinfo->seed, sizeof(leaf->seed)) ||
++	    memcmp(leaf->data, bh->b_data, dir->i_sb->s_blocksize)) {
++		if (!leaf)
++			leaf = alloc_leaf();
++		if (!leaf)
++			return -ENOMEM;
++		if (!sort_leaf(leaf, dir, bh, hinfo)) {
++			free_leaf(leaf);
++			return -EINVAL;
++		}
++	}
++	info->leaf = leaf;
++	info->leaf_slot = slot;
++
++	/* the first name that is not before the start */
++	high = leaf->count;
++	while (low < high) {
++		const int mid = (low + high) / 2;
++		const struct leaf_name *name = &leaf->names[mid];
++
++		if (name->hash < start_hash ||
++		    (name->hash == start_hash &&
++		     name->minor_hash < start_minor_hash))
++			low = mid + 1;
++		else
++			high = mid;
++	}
++	info->leaf_at = low;
++	if (low == leaf->count)
++		ext4_htree_put_leaf(info);
++	return info->leaf ? leaf->count - low : 0;
++}
++
++/*
++ * Give the names of the block the reader is in: all that are left, or only the
++ * next one with those of the very same hash.  Returns false if there was no
++ * room for one of them.
++ */
++static bool give_leaf(struct file *file, struct dir_context *ctx, bool all)
++{
++	struct dir_private_info *info = file->private_data;
++	struct super_block *sb = file_inode(file)->i_sb;
++	const struct leaf_name *name = &info->leaf->names[info->leaf_at];
++	const struct leaf_name *end = &info->leaf->names[info->leaf->count];
++	const struct ext4_dir_entry_2 *de;
++
++	do {
++		info->curr_hash = name->hash;
++		info->curr_minor_hash = name->minor_hash;
++		ctx->pos = hash2pos(file, name->hash, name->minor_hash);
++		de = (void *)(info->leaf->data + name->offset);
++		if (!dir_emit(ctx, de->name, de->name_len,
++			      le32_to_cpu(de->inode),
++			      get_dtype(sb, de->file_type)))
++			return false;
++		info->leaf_at++;
++		if (++name == end) {
++			ext4_htree_put_leaf(info);
++			info->curr_hash = info->next_hash;
++			info->curr_minor_hash = 0;
++			if (info->next_hash == ~0)
++				ctx->pos = ext4_get_htree_eof(file);
++			return true;
++		}
++	} while (all || (name->hash == info->curr_hash &&
++			 name->minor_hash == info->curr_minor_hash));
++	info->curr_hash = name->hash;
++	info->curr_minor_hash = name->minor_hash;
++	return true;
++}
++
+ static struct dir_private_info *ext4_htree_create_dir_info(struct file *filp,
+ 							   loff_t pos)
+ {
+@@ -420,6 +684,7 @@
+ 
+ void ext4_htree_free_dir_info(struct dir_private_info *p)
+ {
++	ext4_htree_put_leaf(p);
+ 	free_rb_tree_fname(&p->root);
+ 	kfree(p);
+ }
+@@ -540,6 +805,7 @@
+ 
+ 	/* Some one has messed with f_pos; reset the world */
+ 	if (info->last_pos != ctx->pos) {
++		ext4_htree_put_leaf(info);
+ 		free_rb_tree_fname(&info->root);
+ 		info->curr_node = NULL;
+ 		info->extra_fname = NULL;
+@@ -549,9 +815,14 @@
+ 
+ 	/*
+ 	 * If there are any leftover names on the hash collision
+-	 * chain, return them first.
++	 * chain, return them first.  So with the name of a block that the
++	 * last call had no room for, whatever has changed since.
+ 	 */
+-	if (info->extra_fname) {
++	if (info->leaf) {
++		if (!give_leaf(file, ctx, false) ||
++		    ctx->pos == ext4_get_htree_eof(file))
++			goto finished;
++	} else if (info->extra_fname) {
+ 		if (call_filldir(file, ctx, info->extra_fname))
+ 			goto finished;
+ 		info->extra_fname = NULL;
+@@ -565,8 +836,9 @@
+ 		 * or the inode has changed since we last read in the
+ 		 * cached entries.
+ 		 */
+-		if ((!info->curr_node) ||
++		if ((!info->curr_node && !info->leaf) ||
+ 		    (file->f_version != inode->i_version)) {
++			ext4_htree_put_leaf(info);
+ 			info->curr_node = NULL;
+ 			free_rb_tree_fname(&info->root);
+ 			file->f_version = inode->i_version;
+@@ -582,6 +854,13 @@
+ 			info->curr_node = rb_first(&info->root);
+ 		}
+ 
++		if (info->leaf) {
++			if (!give_leaf(file, ctx, true) ||
++			    ctx->pos == ext4_get_htree_eof(file))
++				break;
++			continue;
++		}
++
+ 		fname = rb_entry(info->curr_node, struct fname, rb_hash);
+ 		info->curr_hash = fname->hash;
+ 		info->curr_minor_hash = fname->minor_hash;
+--- a/fs/ext4/ext4.h
++++ b/fs/ext4/ext4.h
+@@ -2080,6 +2080,9 @@
+ 	struct rb_root	root;
+ 	struct rb_node	*curr_node;
+ 	struct fname	*extra_fname;
++	struct ext4_dir_leaf *leaf;	/* or a block's names, sorted already */
++	unsigned int	leaf_slot;
++	unsigned int	leaf_at;
+ 	loff_t		last_pos;
+ 	__u32		curr_hash;
+ 	__u32		curr_minor_hash;
+@@ -2413,6 +2416,12 @@
+ 				struct ext4_dir_entry_2 *dirent,
+ 				struct ext4_str *ent_name);
+ extern void ext4_htree_free_dir_info(struct dir_private_info *p);
++extern int ext4_htree_get_leaf(struct file *dir_file, struct buffer_head *bh,
++			       ext4_lblk_t block, struct dx_hash_info *hinfo,
++			       __u32 start_hash, __u32 start_minor_hash);
++extern void ext4_htree_put_leaf(struct dir_private_info *info);
++extern int ext4_init_dir_leaves(void);
++extern void ext4_exit_dir_leaves(void);
+ extern int ext4_find_dest_de(struct inode *dir, struct inode *inode,
+ 			     struct buffer_head *bh,
+ 			     void *buf, int buf_size,
+--- a/fs/ext4/hash.c
++++ b/fs/ext4/hash.c
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/fs.h>
+ #include <linux/cryptohash.h>
++#include <asm/unaligned.h>
+ #include "ext4.h"
+ 
+ #define DELTA 0x9E3779B9
+@@ -97,7 +98,6 @@
+ static void str2hashbuf_unsigned(const char *msg, int len, __u32 *buf, int num)
+ {
+ 	__u32	pad, val;
+-	int	i;
+ 	const unsigned char *ucp = (const unsigned char *) msg;
+ 
+ 	pad = (__u32)len | ((__u32)len << 8);
+@@ -106,16 +106,11 @@
+ 	val = pad;
+ 	if (len > num*4)
+ 		len = num * 4;
+-	for (i = 0; i < len; i++) {
+-		if ((i % 4) == 0)
+-			val = pad;
+-		val = ((int) ucp[i]) + (val << 8);
+-		if ((i % 4) == 3) {
+-			*buf++ = val;
+-			val = pad;
+-			num--;
+-		}
+-	}
++	/* four bytes at a time: every name of a directory comes through here */
++	for (; len >= 4; len -= 4, ucp += 4, num--)
++		*buf++ = get_unaligned_be32(ucp);
++	while (len--)
++		val = *ucp++ + (val << 8);
+ 	if (--num >= 0)
+ 		*buf++ = val;
+ 	while (--num >= 0)
+--- a/fs/ext4/namei.c
++++ b/fs/ext4/namei.c
+@@ -1051,6 +1051,8 @@
+ 	int ret, err;
+ 	__u32 hashval;
+ 	struct ext4_str tmp_str;
++	/* "." and "..", of the first block, are not where their hashes say */
++	bool by_tree = start_hash <= 2 || ext4_encrypted_inode(file_inode(dir_file));
+ 
+ 	dxtrace(printk(KERN_DEBUG "In htree_fill_tree, start hash: %x:%x\n",
+ 		       start_hash, start_minor_hash));
+@@ -1077,6 +1079,7 @@
+ 		*next_hash = ~0;
+ 		return count;
+ 	}
++again:
+ 	hinfo.hash = start_hash;
+ 	hinfo.minor_hash = 0;
+ 	frame = dx_probe(NULL, dir, &hinfo, frames);
+@@ -1107,9 +1110,24 @@
+ 	}
+ 
+ 	while (1) {
++		struct buffer_head *bh;
++
+ 		block = dx_get_block(frame->at);
+-		ret = htree_dirblock_to_tree(dir_file, dir, block, &hinfo,
+-					     start_hash, start_minor_hash);
++		ret = -1;
++		if (!by_tree && !count) {
++			bh = ext4_read_dirblock(dir, block, DIRENT);
++			if (IS_ERR(bh)) {
++				err = PTR_ERR(bh);
++				goto errout;
++			}
++			ret = ext4_htree_get_leaf(dir_file, bh, block, &hinfo,
++						  start_hash, start_minor_hash);
++			brelse(bh);
++		}
++		if (ret < 0)
++			ret = htree_dirblock_to_tree(dir_file, dir, block,
++						     &hinfo, start_hash,
++						     start_minor_hash);
+ 		if (ret < 0) {
+ 			err = ret;
+ 			goto errout;
+@@ -1131,6 +1149,14 @@
+ 		if ((ret == 0) ||
+ 		    (count && ((hashval & 1) == 0)))
+ 			break;
++		/* names of one hash in two blocks: the tree puts them together */
++		if (((struct dir_private_info *)dir_file->private_data)->leaf) {
++			ext4_htree_put_leaf(dir_file->private_data);
++			dx_release(frames);
++			by_tree = true;
++			count = 0;
++			goto again;
++		}
+ 	}
+ 	dx_release(frames);
+ 	dxtrace(printk(KERN_DEBUG "Fill tree: returned %d entries, "
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -5546,6 +5546,9 @@
+ 	err = init_inodecache();
+ 	if (err)
+ 		goto out1;
++	err = ext4_init_dir_leaves();
++	if (err)
++		goto out0;
+ 	register_as_ext3();
+ 	register_as_ext2();
+ 	err = register_filesystem(&ext4_fs_type);
+@@ -5556,6 +5559,8 @@
+ out:
+ 	unregister_as_ext2();
+ 	unregister_as_ext3();
++	ext4_exit_dir_leaves();
++out0:
+ 	destroy_inodecache();
+ out1:
+ 	ext4_mballoc_ready = 0;
+@@ -5579,6 +5584,7 @@
+ 	unregister_as_ext2();
+ 	unregister_as_ext3();
+ 	unregister_filesystem(&ext4_fs_type);
++	ext4_exit_dir_leaves();
+ 	destroy_inodecache();
+ 	ext4_exit_mballoc();
+ 	ext4_exit_sysfs();

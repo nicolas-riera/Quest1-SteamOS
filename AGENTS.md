@@ -347,6 +347,7 @@ measurement, and say what you checked and what you didn't.
   `test`, `chore`, `refactor`), then a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4` and the sections
   of its template (bug, feature or task), always with a "Done when" and the doc page with the measurements. Issues
   are public: the rules of section 3 apply. Keep each issue's status current as the work moves (Backlog, In progress, In review, Done).
+  Assign the issue to whoever works on it as the work starts (an agent: to the person it works for), so that nobody takes it up twice.
 - **Commits**: small and frequent. Subject line `area: what changed`, then a body that explains the cause, the fix
   and what was checked on the headset (see `git log`). Don't commit build outputs (`.gitignore` lists them).
 - **`main` is the maintainer's** (2026-12-20, as other contributors join): only the maintainer (`nicolas-riera`)

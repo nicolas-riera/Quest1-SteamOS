@@ -47,6 +47,7 @@
  "app-update": "App wird aktualisiert",
  "app-update-get": "Version {0} wird geladen",
  "app-update-restart": "Die App startet neu",
+ "app-update-winget": "Version {0} der App ist da: {1}",
  "app-updated": "Die App wurde auf Version {0} aktualisiert",
  "driver-missing": "Der Headset-Treiber fehlt",
  "driver-text": "Windows braucht ihn, um dein Headset über USB zu erkennen. Es ist Metas offizieller Treiber, von Metas Website geladen.",

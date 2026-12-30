@@ -150,8 +150,9 @@ int main(void)
 	      (unsigned long long)st.samples[0], (unsigned long long)st.samples_lost[0]);
 	CHECK(st.samples[1] == 0 && st.connected[1] == 0, "right controller");
 	CHECK(st.connected[0] > 0, "left connected");
-	/* q1trackd's poses come every 2 ms here and are kept 5 ms apart: ~150 in 1 s, fewer on a slow CI runner */
-	CHECK(st.poses >= 40 && st.head_valid == st.poses, "poses %llu, head valid %llu", (unsigned long long)st.poses,
+	/* q1trackd's poses come every 2 ms here and are kept 5 ms apart: ~150 in 1 s. How many is the machine's: a macOS runner whose
+	 * sleeps overshot gave 37 beside all of the 29 frame sets (2026-12-30), so they are counted against those, not against the clock */
+	CHECK(st.poses >= st.frames && st.head_valid == st.poses, "poses %llu, head valid %llu", (unsigned long long)st.poses,
 	      (unsigned long long)st.head_valid);
 
 	/* every image as written */

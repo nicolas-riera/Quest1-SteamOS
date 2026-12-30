@@ -88,7 +88,7 @@ main(void)
 					uv[j * (G + 1) + i][2 * c] = 0.5f + dx + q * (x - roll * y);
 					uv[j * (G + 1) + i][2 * c + 1] = 0.5f + dy + q * (y + roll * x);
 				}
-				mask[j * (G + 1) + i] = q1_page_mask(uv[j * (G + 1) + i], p.rect);
+				mask[j * (G + 1) + i] = q1_page_mask(uv[j * (G + 1) + i], p.rect, 1500, 1664);
 			}
 		}
 		uint32_t n = 0;
@@ -113,7 +113,7 @@ main(void)
 			const uint16_t *q = idx + k;
 			CHECK(q[1] == q[0] + 1 && q[2] == q[0] + G + 1 && q[4] == q[2] + 1 && q[3] == q[1] && q[5] == q[2]);
 			CHECK(seen[q[0]]++ == 0);
-			int hit = 0, all = 1;
+			int hit = 0, all = 1, join = 0; // (the frame holds the page, or a tap reads it, up to 3.5 of its pixels inside of the rectangle)
 			for (int s = 0; s < 6; s++) {
 				const float fx = rnd(0, 1), fy = rnd(0, 1);
 				for (int c = 0; c < 3; c++) {
@@ -127,10 +127,12 @@ main(void)
 					const int outside = g[0] < p.rect[0] - 1e-5f || g[0] > p.rect[2] + 1e-5f || g[1] < p.rect[1] - 1e-5f ||
 					                    g[1] > p.rect[3] + 1e-5f;
 					hit |= inside, all &= !outside;
+					join |= g[0] < p.rect[0] + 3.49f / 1500 || g[0] > p.rect[2] - 3.49f / 1500 || g[1] < p.rect[1] + 3.49f / 1664 ||
+					        g[1] > p.rect[3] - 3.49f / 1664;
 				}
 			}
 			CHECK(k >= none || !hit);      // nothing of the page in a cell drawn without it
-			CHECK(k < none + edge || all); // and nothing else in one drawn without looking
+			CHECK(k < none + edge || (all && !join)); // and nothing else in one drawn without looking, nor where the two meet
 		}
 		for (uint32_t k = 0; k < n; k += 6) {
 			CHECK(seen[was[k]] == 1);

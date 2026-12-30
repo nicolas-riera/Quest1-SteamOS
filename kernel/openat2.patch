@@ -1,30 +1,488 @@
-openat2 subset: resolve 0 like openat, RESOLVE_IN_ROOT via file_open_root.
-Other resolve bits return EINVAL so glibc and systemd do not take this for
-the full call. Unknown flag bits, and a mode without O_CREAT or O_TMPFILE,
-return EINVAL the way the real call does. Syscall 437; the table was 435
-after pidfd_open.
-diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
---- a/include/uapi/linux/fcntl.h
-+++ b/include/uapi/linux/fcntl.h
-@@ -88,5 +88,18 @@
- #define AT_STATX_DONT_SYNC	0x4000
- #define AT_EMPTY_PATH		0x1000	/* Allow empty relative pathname */
+openat2 (Linux 5.6, fddb5d430ad9), whole: RESOLVE_IN_ROOT, RESOLVE_BENEATH, RESOLVE_NO_XDEV, RESOLVE_NO_MAGICLINKS and
+RESOLVE_NO_SYMLINKS, by the lookup itself (fs/namei.c), as Linux does it (8db52c7e7ee1, adb21d2b526f, ab87f9a56c8e,
+72ba29297e14, 4b99d4996979, 278121417a72). FEX needs RESOLVE_IN_ROOT for its x86 root file system. Programs that look for the
+call take a yes for all of it: container tools trust it to stay in a folder that somebody else can change.
+
+What a scoped lookup (IN_ROOT, BENEATH) gives:
+- ".." at the root stays there (EXDEV for BENEATH), an absolute link starts at the root (EXDEV for BENEATH);
+- /proc's magic links are refused with EXDEV: they lead anywhere;
+- a rename or a mount anywhere during a walk with ".." gives EAGAIN: a folder moved out of the root meanwhile has
+  a ".." that never meets the root;
+- a last look before the file is handed out: under the root, or EXDEV.
+Flags, modes, resolve bits and a longer struct that are not known are refused as there: EINVAL, E2BIG.
+
+A lookup without these flags does what it did. Syscall 437: 435 and 436 are clone3 and close_range, not here.
+
+diff --git a/fs/namei.c b/fs/namei.c
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -518,7 +518,7 @@
+ 	struct path	root;
+ 	struct inode	*inode; /* path.dentry.d_inode */
+ 	unsigned int	flags;
+-	unsigned	seq, m_seq;
++	unsigned	seq, m_seq, r_seq;
+ 	int		last_type;
+ 	unsigned	depth;
+ 	int		total_link_count;
+@@ -878,12 +878,20 @@
+ 	int status;
  
-+/* openat2 resolve flags. Only RESOLVE_IN_ROOT is implemented on this kernel. */
-+#define RESOLVE_NO_XDEV		0x01
-+#define RESOLVE_NO_MAGICLINKS	0x02
-+#define RESOLVE_NO_SYMLINKS	0x04
-+#define RESOLVE_BENEATH		0x08
-+#define RESOLVE_IN_ROOT		0x10
-+
-+struct open_how {
-+	__u64 flags;
-+	__u64 mode;
-+	__u64 resolve;
-+};
-+
+ 	if (nd->flags & LOOKUP_RCU) {
+-		if (!(nd->flags & LOOKUP_ROOT))
++		/* a scoped lookup needs its root until the check below */
++		if (!(nd->flags & (LOOKUP_ROOT | LOOKUP_IS_SCOPED)))
+ 			nd->root.mnt = NULL;
+ 		if (unlikely(unlazy_walk(nd, NULL, 0)))
+ 			return -ECHILD;
+ 	}
  
- #endif /* _UAPI_LINUX_FCNTL_H */
++	/*
++	 * The walk keeps a scoped lookup inside its root by itself. This is the last look: whatever a fault above let through, no
++	 * file outside of the root is handed out (Linux 5.6).
++	 */
++	if (unlikely(nd->flags & LOOKUP_IS_SCOPED) && !path_is_under(&nd->path, &nd->root))
++		return -EXDEV;
++
+ 	if (likely(!(nd->flags & LOOKUP_JUMPED))) {
+ 		success_walk_trace(nd);
+ 		return 0;
+@@ -923,6 +931,12 @@
+ 	} while (read_seqcount_retry(&fs->seq, seq));
+ }
+ 
++/* the process's own root must never become that of a scoped lookup: path_init() gave it one, and nothing takes it away before the end */
++static inline bool scoped_root_lost(struct nameidata *nd)
++{
++	return WARN_ON_ONCE(!nd->root.mnt && (nd->flags & LOOKUP_IS_SCOPED));
++}
++
+ static void path_put_conditional(struct path *path, struct nameidata *nd)
+ {
+ 	dput(path->dentry);
+@@ -944,16 +958,34 @@
+ 
+ /*
+  * Helper to directly jump to a known parsed path from ->follow_link,
+- * caller must have taken a reference to path beforehand.
++ * caller must have taken a reference to path beforehand. On an error that
++ * reference is gone.
+  */
+-void nd_jump_link(struct path *path)
++int nd_jump_link(struct path *path)
+ {
+ 	struct nameidata *nd = current->nameidata;
++	int error = -ELOOP;
++
++	if (unlikely(nd->flags & LOOKUP_NO_MAGICLINKS))
++		goto err;
++
++	error = -EXDEV;
++	if (unlikely(nd->flags & LOOKUP_NO_XDEV) && nd->path.mnt != path->mnt)
++		goto err;
++	/* such a link leads anywhere, also out of the root */
++	if (unlikely(nd->flags & LOOKUP_IS_SCOPED))
++		goto err;
++
+ 	path_put(&nd->path);
+ 
+ 	nd->path = *path;
+ 	nd->inode = nd->path.dentry->d_inode;
+ 	nd->flags |= LOOKUP_JUMPED;
++	return 0;
++
++err:
++	path_put(path);
++	return error;
+ }
+ 
+ static inline void put_link(struct nameidata *nd)
+@@ -1132,6 +1164,9 @@
+ 	int error;
+ 	const char *res;
+ 
++	if (unlikely(nd->flags & LOOKUP_NO_SYMLINKS))
++		return ERR_PTR(-ELOOP);
++
+ 	if (!(nd->flags & LOOKUP_RCU)) {
+ 		touch_atime(&last->link);
+ 		cond_resched();
+@@ -1160,10 +1195,16 @@
+ 		}
+ 	}
+ 	if (*res == '/') {
++		if (unlikely(nd->flags & LOOKUP_BENEATH))
++			return ERR_PTR(-EXDEV);
++		if (unlikely(scoped_root_lost(nd)))
++			return ERR_PTR(-ENOTRECOVERABLE);
+ 		if (nd->flags & LOOKUP_RCU) {
+ 			struct dentry *d;
+ 			if (!nd->root.mnt)
+ 				set_root_rcu(nd);
++			if (unlikely(nd->flags & LOOKUP_NO_XDEV) && nd->path.mnt != nd->root.mnt)
++				return ERR_PTR(-ECHILD);
+ 			nd->path = nd->root;
+ 			d = nd->path.dentry;
+ 			nd->inode = d->d_inode;
+@@ -1173,6 +1214,8 @@
+ 		} else {
+ 			if (!nd->root.mnt)
+ 				set_root(nd);
++			if (unlikely(nd->flags & LOOKUP_NO_XDEV) && nd->path.mnt != nd->root.mnt)
++				return ERR_PTR(-EXDEV);
+ 			path_put(&nd->path);
+ 			nd->path = nd->root;
+ 			path_get(&nd->root);
+@@ -1363,8 +1406,12 @@
+ 		mntput(path->mnt);
+ 	if (ret == -EISDIR)
+ 		ret = 0;
+-	if (need_mntput)
+-		nd->flags |= LOOKUP_JUMPED;
++	if (need_mntput) {
++		if (unlikely(nd->flags & LOOKUP_NO_XDEV) && ret == 0)
++			ret = -EXDEV;
++		else
++			nd->flags |= LOOKUP_JUMPED;
++	}
+ 	if (unlikely(ret < 0))
+ 		path_put_conditional(path, nd);
+ 	return ret;
+@@ -1421,6 +1468,8 @@
+ 		mounted = __lookup_mnt(path->mnt, path->dentry);
+ 		if (!mounted)
+ 			break;
++		if (unlikely(nd->flags & LOOKUP_NO_XDEV))
++			return false;
+ 		path->mnt = &mounted->mnt;
+ 		path->dentry = mounted->mnt.mnt_root;
+ 		nd->flags |= LOOKUP_JUMPED;
+@@ -1443,8 +1492,11 @@
+ 		set_root_rcu(nd);
+ 
+ 	while (1) {
+-		if (path_equal(&nd->path, &nd->root))
++		if (path_equal(&nd->path, &nd->root)) {
++			if (unlikely(nd->flags & LOOKUP_BENEATH))
++				return -ECHILD;
+ 			break;
++		}
+ 		if (nd->path.dentry != nd->path.mnt->mnt_root) {
+ 			struct dentry *old = nd->path.dentry;
+ 			struct dentry *parent = old->d_parent;
+@@ -1469,6 +1521,8 @@
+ 				return -ECHILD;
+ 			if (&mparent->mnt == nd->path.mnt)
+ 				break;
++			if (unlikely(nd->flags & LOOKUP_NO_XDEV))
++				return -ECHILD;
+ 			/* we know that mountpoint was pinned */
+ 			nd->path.dentry = mountpoint;
+ 			nd->path.mnt = &mparent->mnt;
+@@ -1483,6 +1537,8 @@
+ 			return -ECHILD;
+ 		if (!mounted)
+ 			break;
++		if (unlikely(nd->flags & LOOKUP_NO_XDEV))
++			return -ECHILD;
+ 		nd->path.mnt = &mounted->mnt;
+ 		nd->path.dentry = mounted->mnt.mnt_root;
+ 		inode = nd->path.dentry->d_inode;
+@@ -1560,6 +1616,8 @@
+ 
+ static int follow_dotdot(struct nameidata *nd)
+ {
++	struct vfsmount *mnt;
++
+ 	if (!nd->root.mnt)
+ 		set_root(nd);
+ 
+@@ -1568,6 +1626,8 @@
+ 
+ 		if (nd->path.dentry == nd->root.dentry &&
+ 		    nd->path.mnt == nd->root.mnt) {
++			if (unlikely(nd->flags & LOOKUP_BENEATH))
++				return -EXDEV;
+ 			break;
+ 		}
+ 		if (nd->path.dentry != nd->path.mnt->mnt_root) {
+@@ -1580,9 +1640,15 @@
+ 		}
+ 		if (!follow_up(&nd->path))
+ 			break;
++		if (unlikely(nd->flags & LOOKUP_NO_XDEV))
++			return -EXDEV;
+ 	}
++	mnt = nd->path.mnt;
+ 	follow_mount(&nd->path);
+ 	nd->inode = nd->path.dentry->d_inode;
++	/* something is mounted over the parent (Linux says so since 5.7) */
++	if (unlikely(nd->flags & LOOKUP_NO_XDEV) && nd->path.mnt != mnt)
++		return -EXDEV;
+ 	return 0;
+ }
+ 
+@@ -1800,10 +1866,25 @@
+ static inline int handle_dots(struct nameidata *nd, int type)
+ {
+ 	if (type == LAST_DOTDOT) {
+-		if (nd->flags & LOOKUP_RCU) {
+-			return follow_dotdot_rcu(nd);
+-		} else
+-			return follow_dotdot(nd);
++		int error;
++
++		if (unlikely(scoped_root_lost(nd)))
++			return -ENOTRECOVERABLE;
++		if (nd->flags & LOOKUP_RCU)
++			error = follow_dotdot_rcu(nd);
++		else
++			error = follow_dotdot(nd);
++		if (error || likely(!(nd->flags & LOOKUP_IS_SCOPED)))
++			return error;
++		/*
++		 * Something was renamed or mounted meanwhile: a directory that left the root under our feet has a ".." that never
++		 * meets the root. Whether it was this one is not known: the caller tries again, or does without (Linux 5.6).
++		 */
++		smp_rmb();
++		if (unlikely(__read_seqcount_retry(&mount_lock.seqcount, nd->m_seq)))
++			return -EAGAIN;
++		if (unlikely(__read_seqcount_retry(&rename_lock.seqcount, nd->r_seq)))
++			return -EAGAIN;
+ 	}
+ 	return 0;
+ }
+@@ -2138,6 +2219,18 @@
+ 	}
+ }
+ 
++/* the root of a scoped lookup is where it starts */
++static inline void set_scoped_root(struct nameidata *nd)
++{
++	if (likely(!(nd->flags & LOOKUP_IS_SCOPED)))
++		return;
++	nd->root = nd->path;
++	if (nd->flags & LOOKUP_RCU)
++		nd->root_seq = nd->seq;
++	else
++		path_get(&nd->root);
++}
++
+ static const char *path_init(struct nameidata *nd, unsigned flags)
+ {
+ 	int retval = 0;
+@@ -2176,7 +2269,11 @@
+ 	nd->root.mnt = NULL;
+ 
+ 	nd->m_seq = read_seqbegin(&mount_lock);
+-	if (*s == '/') {
++	if (unlikely(flags & LOOKUP_IS_SCOPED))
++		nd->r_seq = read_seqbegin(&rename_lock);
++	if (*s == '/' && likely(!(flags & LOOKUP_IN_ROOT))) {
++		if (unlikely(flags & LOOKUP_BENEATH))
++			return ERR_PTR(-EXDEV);
+ 		if (flags & LOOKUP_RCU) {
+ 			rcu_read_lock();
+ 			set_root_rcu(nd);
+@@ -2201,6 +2298,7 @@
+ 		} else {
+ 			get_fs_pwd(current->fs, &nd->path);
+ 		}
++		set_scoped_root(nd);
+ 	} else {
+ 		/* Caller must check execute permissions on the starting path component */
+ 		struct fd f = fdget_raw(nd->dfd);
+@@ -2227,6 +2325,7 @@
+ 			path_get(&nd->path);
+ 			nd->inode = nd->path.dentry->d_inode;
+ 		}
++		set_scoped_root(nd);
+ 		fdput(f);
+ 		return s;
+ 	}
+diff --git a/fs/open.c b/fs/open.c
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1039,7 +1039,8 @@
+ }
+ EXPORT_SYMBOL(file_open_root);
+ 
+-long do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)
++/* lookup: what openat2 asks for, LOOKUP_* */
++static long do_sys_open_lookup(int dfd, const char __user *filename, int flags, umode_t mode, int lookup)
+ {
+ 	struct open_flags op;
+ 	int fd = build_open_flags(flags, mode, &op);
+@@ -1047,6 +1048,7 @@
+ 
+ 	if (fd)
+ 		return fd;
++	op.lookup_flags |= lookup;
+ 
+ 	tmp = getname(filename);
+ 	if (IS_ERR(tmp))
+@@ -1067,6 +1069,11 @@
+ 	return fd;
+ }
+ 
++long do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)
++{
++	return do_sys_open_lookup(dfd, filename, flags, mode, 0);
++}
++
+ SYSCALL_DEFINE3(open, const char __user *, filename, int, flags, umode_t, mode)
+ {
+ 	if (force_o_largefile())
+@@ -1084,6 +1091,73 @@
+ 	return do_sys_open(dfd, filename, flags, mode);
+ }
+ 
++/* Linux 5.4's copy_struct_from_user: what a newer program says in fields that this kernel does not know has to be zero */
++static int copy_open_how(struct open_how *how, const void __user *from, size_t usize)
++{
++	size_t i;
++
++	if (usize < OPEN_HOW_SIZE_VER0)
++		return -EINVAL;
++	if (usize > PAGE_SIZE)
++		return -E2BIG;
++	for (i = sizeof(*how); i < usize; i++) {
++		char c;
++
++		if (get_user(c, (const char __user *)from + i))
++			return -EFAULT;
++		if (c)
++			return -E2BIG;
++	}
++	return copy_from_user(how, from, sizeof(*how)) ? -EFAULT : 0;
++}
++
++/*
++ * openat2, as in Linux 5.6. The lookups are fs/namei.c's (LOOKUP_IS_SCOPED). Unlike open and openat it refuses what it does not know:
++ * build_open_flags() above drops that in silence, so it is looked at here.
++ */
++SYSCALL_DEFINE4(openat2, int, dfd, const char __user *, filename,
++		struct open_how __user *, how, size_t, usize)
++{
++	struct open_how tmp;
++	int lookup = 0;
++	int err;
++
++	BUILD_BUG_ON(sizeof(struct open_how) != OPEN_HOW_SIZE_VER0);
++
++	err = copy_open_how(&tmp, how, usize);
++	if (err)
++		return err;
++
++	if (tmp.flags & ~(u64)(unsigned int)VALID_OPEN_FLAGS)
++		return -EINVAL;
++	if (tmp.resolve & ~(u64)VALID_RESOLVE_FLAGS)
++		return -EINVAL;
++	/* the way out of the root is refused, or leads back to it: not both */
++	if ((tmp.resolve & RESOLVE_BENEATH) && (tmp.resolve & RESOLVE_IN_ROOT))
++		return -EINVAL;
++	if (tmp.mode & ~((tmp.flags & (O_CREAT | __O_TMPFILE)) ? (u64)S_IALLUGO : 0))
++		return -EINVAL;
++	if ((tmp.flags & O_PATH) && (tmp.flags & ~(u64)(O_DIRECTORY | O_NOFOLLOW | O_PATH | O_CLOEXEC)))
++		return -EINVAL;
++
++	if (tmp.resolve & RESOLVE_NO_XDEV)
++		lookup |= LOOKUP_NO_XDEV;
++	if (tmp.resolve & RESOLVE_NO_MAGICLINKS)
++		lookup |= LOOKUP_NO_MAGICLINKS;
++	if (tmp.resolve & RESOLVE_NO_SYMLINKS)
++		lookup |= LOOKUP_NO_SYMLINKS;
++	if (tmp.resolve & RESOLVE_BENEATH)
++		lookup |= LOOKUP_BENEATH;
++	if (tmp.resolve & RESOLVE_IN_ROOT)
++		lookup |= LOOKUP_IN_ROOT;
++
++	/* O_LARGEFILE is only for what is not O_PATH */
++	if (!(tmp.flags & O_PATH) && force_o_largefile())
++		tmp.flags |= O_LARGEFILE;
++
++	return do_sys_open_lookup(dfd, filename, tmp.flags, tmp.mode, lookup);
++}
++
+ #ifndef __alpha__
+ 
+ /*
+diff --git a/fs/proc/base.c b/fs/proc/base.c
+--- a/fs/proc/base.c
++++ b/fs/proc/base.c
+@@ -1807,8 +1807,7 @@
+ 	if (error)
+ 		goto out;
+ 
+-	nd_jump_link(&path);
+-	return NULL;
++	error = nd_jump_link(&path);
+ out:
+ 	return ERR_PTR(error);
+ }
+diff --git a/fs/proc/namespaces.c b/fs/proc/namespaces.c
+--- a/fs/proc/namespaces.c
++++ b/fs/proc/namespaces.c
+@@ -45,7 +45,7 @@
+ 	if (ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS)) {
+ 		error = ns_get_path(&ns_path, task, ns_ops);
+ 		if (!error)
+-			nd_jump_link(&ns_path);
++			error = ERR_PTR(nd_jump_link(&ns_path));
+ 	}
+ 	put_task_struct(task);
+ 	return error;
+diff --git a/include/linux/fcntl.h b/include/linux/fcntl.h
+--- a/include/linux/fcntl.h
++++ b/include/linux/fcntl.h
+@@ -2,6 +2,7 @@
+ #define _LINUX_FCNTL_H
+ 
+ #include <uapi/linux/fcntl.h>
++#include <uapi/linux/openat2.h>
+ 
+ /* list of all valid flags for the open/openat flags argument: */
+ #define VALID_OPEN_FLAGS \
+@@ -10,6 +11,12 @@
+ 	 FASYNC	| O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW | \
+ 	 O_NOATIME | O_CLOEXEC | O_PATH | __O_TMPFILE)
+ 
++/* what openat2 knows of struct open_how's resolve, and its first published size */
++#define VALID_RESOLVE_FLAGS \
++	(RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS | \
++	 RESOLVE_BENEATH | RESOLVE_IN_ROOT)
++#define OPEN_HOW_SIZE_VER0	24
++
+ #ifndef force_o_largefile
+ #define force_o_largefile() (BITS_PER_LONG != 32)
+ #endif
+diff --git a/include/linux/namei.h b/include/linux/namei.h
+--- a/include/linux/namei.h
++++ b/include/linux/namei.h
+@@ -44,6 +44,14 @@
+ #define LOOKUP_ROOT		0x2000
+ #define LOOKUP_EMPTY		0x4000
+ 
++/* What openat2 may ask for (Linux 5.6) */
++#define LOOKUP_NO_SYMLINKS	0x010000 /* no symbolic links */
++#define LOOKUP_NO_MAGICLINKS	0x020000 /* none of /proc's links that lead to a file without a path */
++#define LOOKUP_NO_XDEV		0x040000 /* no way into another mount */
++#define LOOKUP_BENEATH		0x080000 /* no way out of the starting point */
++#define LOOKUP_IN_ROOT		0x100000 /* the starting point is the root */
++#define LOOKUP_IS_SCOPED	(LOOKUP_BENEATH | LOOKUP_IN_ROOT)
++
+ extern int user_path_at_empty(int, const char __user *, unsigned, struct path *, int *empty);
+ 
+ static inline int user_path_at(int dfd, const char __user *name, unsigned flags,
+@@ -88,7 +96,7 @@
+ extern struct dentry *lock_rename(struct dentry *, struct dentry *);
+ extern void unlock_rename(struct dentry *, struct dentry *);
+ 
+-extern void nd_jump_link(struct path *path);
++extern int __must_check nd_jump_link(struct path *path);
+ 
+ static inline void nd_terminate_link(void *name, size_t len, size_t maxlen)
+ {
 diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
 --- a/include/linux/syscalls.h
 +++ b/include/linux/syscalls.h
@@ -56,123 +514,33 @@ diff --git a/include/uapi/asm-generic/unistd.h b/include/uapi/asm-generic/unistd
  
  /*
   * All syscalls below here should go away really,
-diff --git a/fs/open.c b/fs/open.c
---- a/fs/open.c
-+++ b/fs/open.c
-@@ -1084,6 +1084,116 @@
- 	return do_sys_open(dfd, filename, flags, mode);
- }
- 
-+static long do_sys_open_in_root(int dfd, const char __user *filename,
-+				int flags, umode_t mode)
-+{
-+	struct open_flags op;
-+	int fd = build_open_flags(flags, mode, &op);
-+	struct filename *tmp;
-+	struct file *f;
-+	struct path root;
-+	struct fd fdf = { .file = NULL };
+diff --git a/include/uapi/linux/openat2.h b/include/uapi/linux/openat2.h
+new file mode 100644
+--- /dev/null
++++ b/include/uapi/linux/openat2.h
+@@ -0,0 +1,25 @@
++#ifndef _UAPI_LINUX_OPENAT2_H
++#define _UAPI_LINUX_OPENAT2_H
 +
-+	if (fd)
-+		return fd;
-+	if (force_o_largefile())
-+		op.open_flag |= O_LARGEFILE;
-+
-+	tmp = getname(filename);
-+	if (IS_ERR(tmp))
-+		return PTR_ERR(tmp);
-+
-+	if (dfd == AT_FDCWD) {
-+		get_fs_pwd(current->fs, &root);
-+	} else {
-+		/* FEX opens the RootFS with O_PATH|O_DIRECTORY. fdget() rejects
-+		 * FMODE_PATH (2026-12-27: openat2 then returned EBADF and the
-+		 * guest could not load libc.so.6). path_init uses fdget_raw. */
-+		fdf = fdget_raw(dfd);
-+		if (!fdf.file) {
-+			putname(tmp);
-+			return -EBADF;
-+		}
-+		if (!d_can_lookup(fdf.file->f_path.dentry)) {
-+			fdput(fdf);
-+			putname(tmp);
-+			return -ENOTDIR;
-+		}
-+		root = fdf.file->f_path;
-+		path_get(&root);
-+	}
-+
-+	fd = get_unused_fd_flags(flags);
-+	if (fd >= 0) {
-+		f = do_file_open_root(root.dentry, root.mnt, tmp->name, &op);
-+		if (IS_ERR(f)) {
-+			put_unused_fd(fd);
-+			fd = PTR_ERR(f);
-+		} else {
-+			fsnotify_open(f);
-+			fd_install(fd, f);
-+		}
-+	}
-+	path_put(&root);
-+	if (fdf.file)
-+		fdput(fdf);
-+	putname(tmp);
-+	return fd;
-+}
-+
++#include <linux/types.h>
 +
 +/*
-+ * openat2 subset for FEX (and anything that probes the syscall).
++ * How openat2 opens a file (Linux 5.6). Unknown bits are refused with EINVAL.
 + *
-+ * resolve == 0 behaves like openat. RESOLVE_IN_ROOT uses file_open_root so
-+ * the guest RootFS can be a directory fd. Other resolve bits return EINVAL:
-+ * glibc and systemd probe openat2, and must not take a partial implementation
-+ * for the full call (docs/games-scouting.md).
-+ *
-+ * 2026-12-27: without this, FEX starts the guest and then cannot load
-+ * libc.so.6 (openat2 is ENOSYS, FEX 2612 only falls back on EXDEV).
-+ * The dirfd is taken with fdget_raw: FEX opens the RootFS O_PATH.
++ * @flags: O_*
++ * @mode: for O_CREAT and O_TMPFILE, zero without them
++ * @resolve: RESOLVE_*
 + */
-+SYSCALL_DEFINE4(openat2, int, dfd, const char __user *, filename,
-+		struct open_how __user *, how, size_t, usize)
-+{
-+	struct open_how khow;
-+	size_t i;
++struct open_how {
++	__u64 flags;
++	__u64 mode;
++	__u64 resolve;
++};
 +
-+	if (usize < sizeof(khow))
-+		return -EINVAL;
-+	if (copy_from_user(&khow, how, sizeof(khow)))
-+		return -EFAULT;
-+	for (i = sizeof(khow); i < usize; i++) {
-+		char c;
++#define RESOLVE_NO_XDEV		0x01 /* no way into another mount, bind mounts too */
++#define RESOLVE_NO_MAGICLINKS	0x02 /* none of /proc's links that lead to a file without a path */
++#define RESOLVE_NO_SYMLINKS	0x04 /* no symbolic links */
++#define RESOLVE_BENEATH		0x08 /* no way out of the directory: EXDEV */
++#define RESOLVE_IN_ROOT		0x10 /* the directory is "/" for the path and its links, as after a chroot */
 +
-+		if (get_user(c, (char __user *)how + i))
-+			return -EFAULT;
-+		if (c)
-+			return -E2BIG;
-+	}
-+	/* openat2 refuses what openat ignores: unknown flag bits, and a mode
-+	 * without O_CREAT or O_TMPFILE. A probe must not take this subset for
-+	 * the full call (2026-12-27). */
-+	if (khow.flags & ~(u64)VALID_OPEN_FLAGS)
-+		return -EINVAL;
-+	if (khow.mode & ~07777ULL)
-+		return -EINVAL;
-+	if (khow.mode && !(khow.flags & (O_CREAT | __O_TMPFILE)))
-+		return -EINVAL;
-+	if (khow.resolve & ~(u64)RESOLVE_IN_ROOT)
-+		return -EINVAL;
-+
-+	if (khow.resolve & RESOLVE_IN_ROOT)
-+		return do_sys_open_in_root(dfd, filename, (int)khow.flags,
-+					   (umode_t)khow.mode);
-+
-+	if (force_o_largefile())
-+		khow.flags |= O_LARGEFILE;
-+	return do_sys_open(dfd, filename, (int)khow.flags, (umode_t)khow.mode);
-+}
-+
-+
- #ifndef __alpha__
- 
- /*
++#endif /* _UAPI_LINUX_OPENAT2_H */

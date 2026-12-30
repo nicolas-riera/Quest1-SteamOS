@@ -1,0 +1,8 @@
+#version 450
+// A game's: a number of set 0, with an offset, plus one of set 1; the layout has a set 2 that is not read
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform A { uint a; };
+layout(set = 1, binding = 0) uniform B { uint b; };
+layout(set = 1, binding = 1) buffer Out { uint answer[]; };
+layout(set = 2, binding = 0) uniform C { uint c; };
+void main() { answer[0] = a + b; answer[1] = 42; }
