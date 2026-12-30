@@ -14,7 +14,7 @@
 #     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/panel-60hz.patch + kernel/wifi-wpa3-version.patch
 #     + kernel/wifi-wpa3-reconnect.patch + kernel/boot-bench-short.patch
 #     + kernel/sec-*.patch (security, docs/kernel-security.md) + kernel/ether-unplug.patch + kernel/kernfs-notify-atomic.patch
-#     + kernel/rpm-no-memory.patch + kernel/kgsl-addr-sleep.patch
+#     + kernel/rpm-no-memory.patch + kernel/ext4-readdir-order.patch + kernel/kgsl-addr-sleep.patch
 #     + kernel/cma-for-everyone.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -175,6 +175,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/kernfs-notify-atomic.patch"
 	# a message to the power controller that found no memory counted as sent: its sender, and the storage behind it, waited for ever (issue #280)
 	git -C kernel apply "$P/kernel/rpm-no-memory.patch"
+	# a folder of thousands of files is read five times faster: the order of each of its blocks is kept until that block changes (issue #302)
+	git -C kernel apply "$P/kernel/ext4-readdir-order.patch"
 	# the GPU: the note of a buffer's address came from the atomic reserve too, and a small buffer was refused (issue #292)
 	git -C kernel apply "$P/kernel/kgsl-addr-sleep.patch"
 	# 224 MB that only new anonymous pages could use, 156 of them kept for protected video (issue #211)

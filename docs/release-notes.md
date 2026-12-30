@@ -129,3 +129,4 @@ words of somebody who uses the headset. A release's text shows the lines that th
 - Encore: games draw their picture for where the head is going to be, no longer for where it was: less of a black edge on the side one turns to, and what is near follows the head's movements better
 - PC app: an installation no longer stops at "holo.tar.zst: timed out" on a network whose IPv6 does not work
 - SteamVR no longer ends now and then as Steam restarts, after an update of Steam for example
+- Games with thousands of files in one folder, such as Terraria, stay at "Preallocating" for much less long before their download begins
